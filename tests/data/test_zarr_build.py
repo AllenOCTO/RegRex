@@ -1384,3 +1384,54 @@ class TestDP05CoordinateCorrection:
         # right_pad=200 → 0 left-invalid, 2 right-invalid bins (each 100 bp)
         assert int(coords.loc[0, "tgt_n_left_invalid"]) == 0
         assert int(coords.loc[0, "tgt_n_right_invalid"]) == 2
+
+
+class TestBuildFromCfgMultiSpeciesInventory:
+    """Regression: build_from_cfg reuses one root across species -- earlier registrations
+    must survive later species being written (github.com/AllenOCTO/RegRex/pull/431 review)."""
+
+    @staticmethod
+    def _write_inputs(temp_dir: Path, name: str, seed: int) -> dict:
+        fasta_path = temp_dir / f"{name}.fa"
+        fasta_path.write_text(f">chr1\n{'ACGT' * 5000}\n")
+        Fasta(str(fasta_path)).close()
+
+        bed_path = temp_dir / f"{name}.bed"
+        bed_path.write_text("chr1\t0\t1000\nchr1\t2000\t3000\n")
+
+        bw_path = temp_dir / f"{name}.bw"
+        bw = pyBigWig.open(str(bw_path), "w")
+        bw.addHeader([("chr1", 20000)])
+        bw.addEntries(["chr1", "chr1"], [0, 2000], ends=[1000, 3000], values=[float(seed), float(seed + 1)])
+        bw.close()
+        return {
+            "fasta": str(fasta_path),
+            "bed": str(bed_path),
+            "chrom_mapping": None,
+            "bigwigs": {"Track": str(bw_path)},
+        }
+
+    def test_native_coords_registered_for_every_species_not_just_the_last(self, temp_dir):
+        zarr_path = temp_dir / "dataset.zarr"
+        species = {name: self._write_inputs(temp_dir, name, seed) for seed, name in enumerate(["sp_a", "sp_b", "sp_c"])}
+        cfg = {
+            "out_zarr": str(zarr_path),
+            "sequence_length": 500,
+            "bin_size": 100,
+            "batch_size": 64,
+            "species": species,
+        }
+
+        build_from_cfg(cfg)
+
+        from regrex.data.dataset import open_dataset
+
+        handle = open_dataset(zarr_path.parent)
+        registered = {e.species: e for e in handle.registered_tables}
+        assert set(registered) == set(species), (
+            f"expected all 3 species registered, got {sorted(registered)} "
+            "(a stale root handle re-stamping schema_version wiped earlier registrations)"
+        )
+        for name in species:
+            assert registered[name].storage == "zarr"
+        assert handle.is_self_contained

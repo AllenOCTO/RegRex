@@ -427,3 +427,21 @@ def test_dataset_filter_missing_sidecar_raises(specific_zarr):
             species=specific_zarr["species"],
             split_config=split_config,
         )
+
+
+def test_write_specificity_parquet_supports_fsspec_schemes_pyarrow_cannot_resolve_itself(tmp_path):
+    """Regression: pq.write_table(bare_url) only resolves schemes PyArrow implements a
+    filesystem for; a scheme like memory:// used to fail before the table could be registered
+    (github.com/AllenOCTO/RegRex/pull/431 review)."""
+    df = pd.DataFrame({"id": ["a", "b"], "specificity": [0.1, 0.2], "method": "gini", "is_specific": [True, False]})
+    meta = {"method": "gini", "rule": "std"}
+
+    out = write_specificity_parquet(df, meta, "memory://spec-write-regression/x.parquet")
+
+    assert out == "memory://spec-write-regression/x.parquet"
+    from regrex.utils.remote_paths import open_binary
+
+    with open_binary(out) as handle:
+        table = pq.read_table(handle)
+    pd.testing.assert_frame_equal(table.to_pandas(), df)
+    assert json.loads(table.schema.metadata[b"regrex_specificity"])["method"] == "gini"

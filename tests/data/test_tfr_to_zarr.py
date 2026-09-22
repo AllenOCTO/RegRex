@@ -6,7 +6,6 @@ from pyfaidx import Fasta
 
 from regrex.data.tfr_to_zarr import (
     _build_fold_split_map,
-    _is_remote,
     _join,
     _target_invalid_counts,
     assign_splits_from_folds,
@@ -14,6 +13,7 @@ from regrex.data.tfr_to_zarr import (
     decode_target,
     extract_padded_indices,
 )
+from regrex.utils.remote_paths import is_remote
 from regrex.utils.sequence_encoding import N_INDEX, seq_to_indices
 
 
@@ -132,7 +132,7 @@ def test_assign_splits_from_folds_regenerates_column_without_arrays(tmp_path):
 
 def test_join_keeps_gs_url_intact():
     assert _join("gs://bucket/data", "tables", "x.parquet") == "gs://bucket/data/tables/x.parquet"
-    assert _is_remote("gs://bucket/x") and not _is_remote("/local/x")
+    assert is_remote("gs://bucket/x") and not is_remote("/local/x")
 
 
 def test_process_shard_writes_global_indices_and_guards_short_shard(tmp_path, monkeypatch):

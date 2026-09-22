@@ -59,6 +59,24 @@ def open_binary(path: str | Path) -> BinaryIO:
     return Path(path).open("rb")
 
 
+def open_binary_write(path: str | Path) -> BinaryIO:
+    """Open a path for binary writing, transparently handling fsspec URLs.
+
+    Writing through the returned handle (e.g. with ``pyarrow.parquet.write_table``) works for any
+    fsspec scheme, including ones PyArrow has no built-in filesystem for (``memory://``, and any
+    other scheme without a corresponding ``pyarrow.fs`` implementation): PyArrow given a bare
+    remote path/URL string resolves the filesystem itself and only recognizes a few schemes.
+    Local parent directories are created; remote ones are created implicitly by the write.
+    """
+    if is_remote(path):
+        import fsspec
+
+        return fsspec.open(str(path), "wb").open()
+    local = Path(path)
+    local.parent.mkdir(parents=True, exist_ok=True)
+    return local.open("wb")
+
+
 def rglob(pattern: str) -> list[str]:
     """Glob local or remote (fsspec) paths, returning fully-qualified paths."""
     if is_remote(pattern):

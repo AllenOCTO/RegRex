@@ -46,13 +46,14 @@ from regrex.data.table_inventory import (
     read_inventory,
     refresh_registration,
     register_native_table,
+    register_table,
     require_registered_present,
     table_digest,
     table_filename,
     verify_entry,
 )
 from regrex.utils.logger import setup_logger
-from regrex.utils.remote_paths import path_exists, rjoin, rparent, rrelative, rsame
+from regrex.utils.remote_paths import is_remote, path_exists, rjoin, rparent, rrelative, rsame
 
 logger = setup_logger(__name__)
 
@@ -357,6 +358,47 @@ def publish_native_table(
         species_group, kind, frame, expected_ids=species_group[ID_COLUMN], provenance=provenance
     )
     return register_native_table(store_path, species, kind, digest, produced_by, migrated_from=migrated_from)
+
+
+def write_coords_table(
+    store_path: str | Path,
+    species_group: zarr.Group,
+    frame: pd.DataFrame,
+    *,
+    tables_dir: str | Path | None,
+    produced_by: str,
+) -> str:
+    """Write a species' coords table and return its resolved location.
+
+    Builders share this so the choice between native and legacy Parquet output, and the
+    resulting location, is made in exactly one place.
+
+    Args:
+        store_path: The ``*.zarr`` store.
+        species_group: Open, writable species group holding ``seq``/``target``/``id``.
+        frame: Coords table to store.
+        tables_dir: ``None`` (the default for new builds) stores the table natively inside the
+            store; an explicit directory writes and registers a
+            ``<tables_dir>/<species>_coords.parquet`` sidecar there instead (the external-table
+            workflow).
+        produced_by: Component recorded as provenance.
+
+    Returns:
+        The resolved location: the native table's node path for ``tables_dir=None``, else the
+        written Parquet file's path.
+    """
+    if tables_dir is None:
+        entry = publish_native_table(store_path, species_group, "coords", frame, produced_by=produced_by)
+        return entry.resolve(rparent(store_path), store_path)
+    species = str(species_group.basename)
+    if not is_remote(tables_dir):
+        Path(tables_dir).mkdir(parents=True, exist_ok=True)
+    coords_path = resolve_table_path(store_path, species, "coords", tables_dir)
+    frame.to_parquet(coords_path, index=False)
+    register_table(
+        store_path=store_path, species=species, kind="coords", table_path=coords_path, produced_by=produced_by
+    )
+    return coords_path
 
 
 def rewrite_table(

@@ -92,22 +92,32 @@ def _table_source(inventory: TableInventory, store_path: str, root: zarr.Group, 
 def stamp_schema_version(root: zarr.Group) -> None:
     """Write the current schema version onto the dataset store root.
 
-    Idempotent for an unstamped store or one already at the current version. Both builders
-    open stores in append mode, so a store carrying a *different* version is refused rather
-    than overwritten: silently restamping would mislabel the on-disk layout.
+    Idempotent for an unstamped store or one already at the current version -- and, when already
+    at the current version, a true no-op that does not touch the store. A ``zarr.Group``'s
+    ``.attrs`` is a client-side snapshot: ``.attrs[key] = ...`` writes that whole snapshot back,
+    not just the one key, so a second call through a long-lived ``root`` handle (e.g. a builder
+    that writes several species through one shared root) would silently erase anything written
+    to the store meanwhile through a *different* handle, such as a table registered for an
+    earlier species. Skipping the write once nothing needs to change avoids that.
+
+    Both builders open stores in append mode, so a store carrying a *different* version is
+    refused rather than overwritten: silently restamping would mislabel the on-disk layout.
 
     Raises:
         ValueError: The root already carries a schema version other than the current one.
     """
     existing = root.attrs.get(SCHEMA_VERSION_KEY)
-    if existing is not None and (existing_version := int(cast(int, existing))) != REGREX_DATASET_SCHEMA_VERSION:
+    if existing is None:
+        root.attrs[SCHEMA_VERSION_KEY] = REGREX_DATASET_SCHEMA_VERSION
+        return
+    existing_version = int(cast(int, existing))
+    if existing_version != REGREX_DATASET_SCHEMA_VERSION:
         msg = (
             f"Store already carries schema version {existing_version}, current is "
             f"{REGREX_DATASET_SCHEMA_VERSION}; refusing to overwrite (would mislabel the layout)."
         )
         logger.error(msg)
         raise ValueError(msg)
-    root.attrs[SCHEMA_VERSION_KEY] = REGREX_DATASET_SCHEMA_VERSION
 
 
 def read_schema_version(root: zarr.Group) -> int:

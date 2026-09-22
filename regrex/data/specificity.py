@@ -35,7 +35,7 @@ import pyarrow.parquet as pq
 import zarr
 
 from regrex.utils.logger import setup_logger
-from regrex.utils.remote_paths import is_remote, path_exists
+from regrex.utils.remote_paths import is_remote, open_binary_write, path_exists
 
 logger = setup_logger(__name__)
 
@@ -322,10 +322,6 @@ def write_specificity_parquet(
     Returns:
         The resolved output path (a ``Path`` locally, the URL string when remote).
     """
-    if not is_remote(out_path):
-        out_path = Path(out_path)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-
     import regrex
 
     table = pa.Table.from_pandas(df, preserve_index=False)
@@ -336,9 +332,12 @@ def write_specificity_parquet(
     md[b"regrex_specificity"] = json.dumps(metadata_out).encode("utf-8")
 
     table = table.replace_schema_metadata(md)
-    pq.write_table(table, str(out_path))
+    # Written through a binary handle, not a bare path string: PyArrow resolves a bare remote
+    # path/URL itself and only recognizes a handful of schemes (not e.g. "memory://").
+    with open_binary_write(out_path) as handle:
+        pq.write_table(table, handle)
     logger.info(f"Wrote specificity sidecar: {out_path}")
-    return out_path
+    return Path(out_path) if not is_remote(out_path) else out_path
 
 
 # ---------------------------------------------------------------------------

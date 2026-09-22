@@ -561,6 +561,55 @@ class TestBuilders:
         assert open_dataset(tmp_path / "ds").species[0].coords_source == "registered-parquet"
 
 
+class TestWriteCoordsTable:
+    """The coords-writing helper both builders (zarr_build, tfr_to_zarr) share.
+
+    Regression: with ``tables_dir=None`` (native, the new default), the caller must get back a
+    usable location string instead of an unset local (a ``NameError`` at the tail of
+    ``convert_species``'s summary construction, github.com/AllenOCTO/RegRex/pull/431 review).
+    """
+
+    def test_native_default_returns_a_resolved_location_and_registers(self, tmp_path):
+        from regrex.data.table_access import write_coords_table
+
+        store = tmp_path / "ds" / "data.zarr"
+        root = zarr.open_group(str(store), mode="w")
+        group = _make_species_group(root, SPECIES)
+
+        location = write_coords_table(store, group, _coords(), tables_dir=None, produced_by="test")
+
+        assert location and isinstance(location, str)
+        entry = read_inventory(zarr.open_group(str(store), mode="r")).entry_for(SPECIES, "coords")
+        assert entry is not None and entry.storage == "zarr" and entry.path in location
+
+    def test_explicit_tables_dir_returns_the_parquet_path_and_registers(self, tmp_path):
+        from regrex.data.table_access import write_coords_table
+
+        store = tmp_path / "ds" / "data.zarr"
+        tables_dir = tmp_path / "ds" / "tables"
+        root = zarr.open_group(str(store), mode="w")
+        group = _make_species_group(root, SPECIES)
+
+        location = write_coords_table(store, group, _coords(), tables_dir=tables_dir, produced_by="test")
+
+        assert location == str(tables_dir / f"{SPECIES}_coords.parquet")
+        assert Path(location).exists()
+        entry = read_inventory(zarr.open_group(str(store), mode="r")).entry_for(SPECIES, "coords")
+        assert entry is not None and entry.storage == "parquet"
+
+    def test_remote_tables_dir_is_supported(self, memory_root):
+        from regrex.data.table_access import write_coords_table
+
+        store = f"{memory_root}/data.zarr"
+        root = zarr.open_group(store, mode="w")
+        group = _make_species_group(root, SPECIES)
+
+        location = write_coords_table(store, group, _coords(), tables_dir=f"{memory_root}/tables", produced_by="test")
+
+        assert location == f"{memory_root}/tables/{SPECIES}_coords.parquet"
+        assert load_table(store, SPECIES, "coords").shape[0] == N
+
+
 # ---------------------------------------------------------------------------
 # Migration
 # ---------------------------------------------------------------------------
@@ -852,6 +901,59 @@ class TestRemote:
         assert [(r.kind, r.status) for r in results] == [("coords", "migrated"), ("specificity", "no-source")]
         assert fsspec.filesystem("memory").exists(sidecar.removeprefix("memory://"))
         _assert_same_selection(before, _selection(_dataset(store)))
+
+
+# ---------------------------------------------------------------------------
+# Orthology index verification
+# ---------------------------------------------------------------------------
+
+
+class TestOrthologyIndexVerification:
+    def test_verify_on_init_checks_the_splits_dir_table_not_the_canonical_one(self, tmp_path, monkeypatch):
+        """Regression: verify_on_init used to re-resolve coords with no override, so it could
+        validate self.indices (built from an explicit splits_dir) against an unrelated,
+        differently-located coords table instead (github.com/AllenOCTO/RegRex/pull/431 review).
+
+        The dataset legitimately resolves coords twice regardless of the bug -- once for padding
+        (always the canonical/registered table) and once for the orthology split (the splits_dir
+        override) -- so what distinguishes fixed from buggy behaviour is which override
+        *verification itself* requests, not how many distinct tables exist overall. Note that
+        ``_resolve_table`` memoizes by key, so a spy on the module-level resolver would miss a
+        cache-hit call entirely; the spy instead wraps the bound ``_resolve_table`` method, which
+        runs on every logical request whether or not it hits the cache.
+        """
+        from regrex.data.zarr_dataset import SingleSpecieDataset
+
+        # A registered, native coords table at the canonical location -- present (used for
+        # padding), but must not be what verification reads, since it did not produce self.indices.
+        _build_native(tmp_path / "ds")
+        splits_dir = tmp_path / "external_splits"
+        splits_dir.mkdir()
+        _coords().to_parquet(splits_dir / f"{SPECIES}_coords.parquet", index=False)
+
+        coords_overrides: list[str | None] = []
+        real_resolve_table = SingleSpecieDataset._resolve_table
+
+        def spy(self, kind, path_override=None, tables_dir_override=None):
+            if kind == "coords":
+                coords_overrides.append(tables_dir_override)
+            return real_resolve_table(self, kind, path_override=path_override, tables_dir_override=tables_dir_override)
+
+        monkeypatch.setattr(SingleSpecieDataset, "_resolve_table", spy)
+
+        _dataset(
+            tmp_path / "ds",
+            config={"method": "orthology", "splits_dir": str(splits_dir)},
+            verify_on_init=True,
+        )
+
+        # Last coords resolution is the one made inside _verify_index_correspondence (it runs
+        # after everything else in __init__); it must reuse the splits_dir override.
+        assert coords_overrides[-1] == str(splits_dir), (
+            f"verification resolved coords with tables_dir_override={coords_overrides[-1]!r}, "
+            f"expected the splits_dir override {str(splits_dir)!r} that produced self.indices "
+            f"(all coords resolutions, in order: {coords_overrides})"
+        )
 
 
 # ---------------------------------------------------------------------------

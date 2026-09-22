@@ -42,10 +42,8 @@ from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
 from regrex.data.dataset import stamp_schema_version
-from regrex.data.table_access import publish_native_table, update_table
-from regrex.data.table_inventory import register_table
+from regrex.data.table_access import update_table, write_coords_table
 from regrex.utils.logger import setup_logger
-from regrex.utils.remote_paths import is_remote as _is_remote
 from regrex.utils.remote_paths import rglob as _glob
 from regrex.utils.remote_paths import rjoin as _join
 from regrex.utils.sequence_encoding import N_INDEX, NUM_BASES, seq_to_indices
@@ -750,24 +748,7 @@ def convert_species(
     id_arr[:] = np.array(id_list, dtype=f"U{max_id}")
     id_arr.attrs["description"] = "Window identifiers aligned row-for-row with the coords table"
 
-    if tables_dir is None:
-        # Native table inside the store, aligned against the id array written above. Published
-        # (registered) only after it was written and read back.
-        publish_native_table(out_zarr, g, "coords", coords, produced_by="regrex.data.tfr_to_zarr")
-    else:
-        # Explicit legacy/external sidecar directory.
-        if not _is_remote(tables_dir):
-            Path(tables_dir).mkdir(parents=True, exist_ok=True)
-        coords_path = _join(tables_dir, f"{species_name}_coords.parquet")
-        coords.to_parquet(coords_path, index=False)
-        # Registered only now: the inventory must describe tables that exist on disk.
-        register_table(
-            store_path=out_zarr,
-            species=species_name,
-            kind="coords",
-            table_path=coords_path,
-            produced_by="regrex.data.tfr_to_zarr",
-        )
+    coords_path = write_coords_table(out_zarr, g, coords, tables_dir=tables_dir, produced_by="regrex.data.tfr_to_zarr")
 
     summary = {
         "species": species_name,

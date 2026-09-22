@@ -24,6 +24,7 @@ import pandas as pd
 import zarr
 
 from regrex.data.table_access import publish_native_table, resolve_table
+from regrex.data.table_inventory import register_table
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__, level="DEBUG")
@@ -235,7 +236,19 @@ def create_tiny_multispecie_zarr(
                 native_species.add(specie)
             else:
                 output_tables_dir.mkdir(parents=True, exist_ok=True)
-                subset_coords.to_parquet(output_tables_dir / f"{specie}_coords.parquet", index=False)
+                sidecar_path = output_tables_dir / f"{specie}_coords.parquet"
+                subset_coords.to_parquet(sidecar_path, index=False)
+                # Registered only when the input's own coords table was registered: an
+                # unregistered (genuinely legacy) input stays unregistered in the tiny copy,
+                # matching its own provenance rather than inventing one for it.
+                if coords_ref.entry is not None:
+                    register_table(
+                        store_path=output_zarr,
+                        species=specie,
+                        kind="coords",
+                        table_path=sidecar_path,
+                        produced_by="scripts/create_tiny_dataset.py",
+                    )
 
             logger.info(f"SUCCESS: {specie} complete: {len(splits_df)} samples total.")
             logger.info(

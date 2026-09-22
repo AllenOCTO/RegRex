@@ -245,7 +245,7 @@ class SingleSpecieDataset(Dataset):
             logger.info(f"  similarity_species: {self.similarity_species}")
 
         if verify_on_init and split_config.get("method") == "orthology":
-            self._verify_index_correspondence()
+            self._verify_index_correspondence(tables_dir_override=split_config.get("splits_dir"))
 
     @classmethod
     def from_dataset_dir(cls, path: str | Path, species: str, split: str, **kwargs: Any) -> "SingleSpecieDataset":
@@ -610,17 +610,28 @@ class SingleSpecieDataset(Dataset):
             self._table_identity = {kind: ref.identity() for kind, ref in sorted(self._used_tables.items())}
         return self._table_identity
 
-    def _verify_index_correspondence(self, n_random_checks: int = 20, check_boundaries: bool = True):
+    def _verify_index_correspondence(
+        self,
+        n_random_checks: int = 20,
+        check_boundaries: bool = True,
+        tables_dir_override: str | Path | None = None,
+    ):
         """
-        Verify that parquet table indices correspond correctly to zarr array positions when using orthology-based splits.
+        Verify that the coords table's rows correspond correctly to zarr array positions.
 
         Args:
             n_random_checks: Number of random samples to verify
             check_boundaries: If True, always check first and last indices
+            tables_dir_override: The same ``splits_dir`` (or other override) passed to
+                ``_compute_split_indices`` for this dataset. ``_resolve_table`` caches per
+                exact override, so an orthology split built from an explicit ``splits_dir``
+                must be verified against that same override -- otherwise this could silently
+                resolve and validate an unrelated, differently-located coords table instead
+                of the one that actually produced ``self.indices``.
         """
         logger.info(f"[{self.species}][{self.split}] Verifying index correspondence...")
 
-        coords_ref = self._resolve_table("coords")
+        coords_ref = self._resolve_table("coords", tables_dir_override=tables_dir_override)
 
         if not coords_ref.exists:
             logger.warning(f"Cannot verify: {coords_ref.location} not found")

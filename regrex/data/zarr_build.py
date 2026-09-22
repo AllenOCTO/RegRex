@@ -16,8 +16,8 @@ from zarr.codecs import Blosc
 
 from regrex.data.bigwig_signal import bigwig_bins_intervals
 from regrex.data.dataset import stamp_schema_version
-from regrex.data.table_access import publish_native_table
-from regrex.data.table_inventory import register_table, store_path_of
+from regrex.data.table_access import write_coords_table
+from regrex.data.table_inventory import store_path_of
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
 from regrex.utils.sequence_utils import adjust_sequence_to_length
@@ -702,29 +702,10 @@ def write_species(
     id_arr.attrs["description"] = "Window identifiers aligned row-for-row with the coords table"
     logger.info(f"[{name}] Added id array: shape={id_arr.shape}")
 
-    if tables_dir is None:
-        # Native table inside the store. Published (registered) only after it was written and
-        # read back, so the inventory describes a table that exists and matches.
-        publish_native_table(
-            store_path_of(root),
-            g,
-            "coords",
-            coords,
-            produced_by="regrex.data.zarr_build.write_species",
-        )
-    else:
-        # Explicit legacy/external sidecar directory.
-        tables_dir.mkdir(parents=True, exist_ok=True)
-        output_coords = tables_dir / f"{name}_coords.parquet"
-        coords.to_parquet(output_coords, index=False)
-        logger.info(f"[{name}] wrote {output_coords}")
-        register_table(
-            store_path=store_path_of(root),
-            species=name,
-            kind="coords",
-            table_path=output_coords,
-            produced_by="regrex.data.zarr_build.write_species",
-        )
+    coords_location = write_coords_table(
+        store_path_of(root), g, coords, tables_dir=tables_dir, produced_by="regrex.data.zarr_build.write_species"
+    )
+    logger.info(f"[{name}] wrote coords table: {coords_location}")
 
     if alignment_dir and other_species:
         logger.info(f"[{name}] Adding cross-species similarity...")
