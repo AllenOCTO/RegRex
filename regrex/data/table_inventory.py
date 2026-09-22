@@ -1,16 +1,15 @@
 """Versioned inventory of the tabular sidecars a RegRex dataset owns.
 
-A RegRex dataset directory holds one Zarr store plus co-located ``tables/*.parquet``
-sidecars (coords, specificity). Nothing in the store used to record *which* tables
-belong to it, so a deleted, replaced, or stale sidecar degraded silently: a missing
-coords parquet turned into all-valid masks, and a rebuilt-but-not-regenerated
-specificity table could select the wrong rows.
+Every dataset table -- a native Zarr table inside the store, or a co-located
+``tables/*.parquet`` sidecar -- can be *registered*: recorded in the store root attrs with its
+dataset-relative path, row count, digest, kind, and provenance. Builders register a table only
+**after** a successful write, so the inventory never advertises a table that does not exist.
 
-The inventory closes that gap. Builders register each table **after** a successful
-write, recording its dataset-relative path, row count, SHA-256 digest, kind, and
-provenance. Readers verify registered tables once per dataset open and fail loudly on a
-missing or stale file, while unregistered (legacy) tables keep working on the historical
-path with a warning.
+Readers verify a registered table once per dataset open and fail loudly on a missing or stale
+one, so a deleted, replaced, or stale table cannot silently degrade a run (a missing coords table
+turning into all-valid masks, or a rebuilt-but-not-reregistered specificity table selecting the
+wrong rows). An unregistered table -- one nothing has registered -- keeps working on its
+canonical path, with a warning.
 
 Storage
 -------
@@ -225,8 +224,8 @@ class TableEntry:
     def identity(self) -> dict[str, object]:
         """Content identity for cache keys, deliberately free of filesystem paths.
 
-        Parquet entries keep their historical identity; native entries add ``storage`` so a
-        logical digest can never be mistaken for a parquet byte digest.
+        A Parquet entry's identity is unchanged; a native entry adds ``storage`` so its logical
+        digest can never be mistaken for a Parquet byte digest.
         """
         identity: dict[str, object] = {
             "kind": self.kind,

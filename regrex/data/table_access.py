@@ -1,8 +1,8 @@
 """Single place that decides where a dataset's coords/specificity table comes from.
 
-Readers, builders and scripts used to join ``tables/<species>_<kind>.parquet`` themselves. They
-now go through :func:`resolve_table`, which applies one precedence rule and returns a
-:class:`TableRef` that can be read, identified for caches, and rewritten.
+Readers, builders and scripts resolve a table through :func:`resolve_table`, which applies one
+precedence rule and returns a :class:`TableRef` that can be read, identified for caches, and
+rewritten.
 
 Precedence (first match wins)
 -----------------------------
@@ -14,9 +14,9 @@ Precedence (first match wins)
    registered table raises; it never falls back to another location or encoding.
 3. **Unregistered native group**: ignored with a warning -- registration is the commit point, so
    it is an interrupted write.
-4. **Canonical legacy sidecar** ``<dataset_dir>/tables/<species>_<kind>.parquet``. It may be
-   absent; each caller then keeps its historical behaviour (all-valid masks for coords, an error
-   for splits and specificity).
+4. **Sidecar Parquet table** at ``<dataset_dir>/tables/<species>_<kind>.parquet``, for a dataset
+   built without native tables. It may be absent; each caller then applies its own default
+   (all-valid masks for coords, an error for splits and specificity).
 """
 
 from __future__ import annotations
@@ -153,7 +153,7 @@ class TableRef:
     def check_ids(self, zarr_ids: Any) -> None:
         """Full, chunked check that a native table's ``id`` column equals ``<species>/id``.
 
-        Parquet tables keep their historical (sampled) checks; this is a no-op for them.
+        A Parquet table is sample-verified by its own caller instead; this is a no-op for it.
         """
         if self.is_native:
             check_id_alignment(

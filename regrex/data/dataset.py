@@ -119,9 +119,9 @@ def resolve_store_path(path: str | Path) -> str:
     """Resolve a dataset path to its Zarr store root.
 
     Accepts either the store itself (``.../foo.zarr``) or a dataset directory containing
-    exactly one ``*.zarr`` store alongside a ``tables/`` sibling. This keeps the loader
-    tolerant of both the formal dataset-directory layout and callers that already hold a
-    store path (the historical behaviour).
+    exactly one ``*.zarr`` store alongside an optional ``tables/`` sibling. This keeps the
+    loader tolerant of both the dataset-directory layout and callers that already hold a
+    store path directly.
 
     Args:
         path: A ``*.zarr`` store, or a directory containing exactly one.

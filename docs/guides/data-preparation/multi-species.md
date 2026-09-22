@@ -227,26 +227,23 @@ dataset.zarr/
 │   ├── seq/          # Optional: sequences
 │   ├── similarity/   # Similarity matrices or related data
 │   ├── target/       # Signal [n_windows, n_bins, n_celltypes]
-│   └── zarr.json
+│   └── tables/
+│       └── coords/   # Window coordinates (native table)
 ├── Macaca_mulatta/
 │   ├── seq/
 │   ├── similarity/
-│   └── target/
-├── Callithrix_jacchus/
-│   ├── seq/
-│   ├── similarity/
-│   └── target/
-└── tables/
-    ├── Homo_sapiens_coords.parquet
-    ├── Macaca_mulatta_coords.parquet
-    └── Callithrix_jacchus_coords.parquet
+│   ├── target/
+│   └── tables/coords/
+└── Callithrix_jacchus/
+    ├── seq/
+    ├── similarity/
+    ├── target/
+    └── tables/coords/
 ```
 
-This is the legacy layout. Datasets built by current RegRex keep each species' coordinates
-natively inside the store (`<species>/tables/coords`); see the
-[Data Preparation Overview](overview.md#native-tables). Split assignment
-(`scripts/assign_orthology_splits.py`) then updates the native table in place, and
-`split_config.splits_dir` can be left unset.
+See the [Data Preparation Overview](overview.md#native-tables) for the table layout.
+Split assignment (`scripts/assign_orthology_splits.py`) updates each species' coords table
+in place, so `split_config.splits_dir` can be left unset.
 
 ### 6. Create orthology-aware data splits
 

@@ -231,18 +231,17 @@ This will:
 
 ```console
 dataset.zarr/
-├── Homo_sapiens/
-│   ├── seq/          # Sequences (if store_seq_onehot=true)
-│   └── target/       # Signal values [n_windows, n_bins, n_celltypes]
-└── tables/
-    └── Homo_sapiens_coords.parquet  # Window coordinates (legacy layout)
+└── Homo_sapiens/
+    ├── seq/                  # Sequences (if store_seq_onehot=true)
+    ├── target/               # Signal values [n_windows, n_bins, n_celltypes]
+    ├── id/                   # Window identifiers
+    └── tables/
+        └── coords/           # Window coordinates (native table)
 ```
 
-Datasets built by current RegRex store the coordinates natively inside the store
-(`Homo_sapiens/tables/coords`) and have no `tables/` directory; see
-[Data Preparation Overview](overview.md#native-tables) for the layout and for
-`scripts/migrate_dataset_tables.py`, which converts a legacy dataset without touching the
-Parquet files.
+See [Data Preparation Overview](overview.md#native-tables) for the table layout, and
+`scripts/migrate_dataset_tables.py` for reading a dataset built with an older RegRex
+version, which stores coordinates as a `tables/<species>_coords.parquet` sidecar instead.
 
 ### 6. Verify the dataset
 

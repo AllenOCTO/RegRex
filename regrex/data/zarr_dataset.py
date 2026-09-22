@@ -114,10 +114,10 @@ class SingleSpecieDataset(Dataset):
             verify_tables: Verify tables registered in the dataset's table inventory
                 (SHA-256 for parquet sidecars, logical digest plus a full ``id`` alignment check
                 for native Zarr tables) once during initialization. Registered tables that are
-                missing always raise; stale ones raise when verifying. Unregistered legacy
-                sidecars are read as before.
+                missing always raise; stale ones raise when verifying. An unregistered table is
+                read from its canonical path with a warning and no integrity check.
         """
-        # Accept the canonical dataset directory as well as the historical store path.
+        # Accept the dataset directory as well as the *.zarr store path directly.
         store_path = resolve_store_path(zarr_root)
         self.zarr_root = store_path if is_remote(store_path) else Path(store_path)
         self.dataset_dir = rparent(store_path)
