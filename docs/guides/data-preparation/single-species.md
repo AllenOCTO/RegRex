@@ -235,11 +235,12 @@ dataset.zarr/
     ├── seq/                  # Sequences (if store_seq_onehot=true)
     ├── target/               # Signal values [n_windows, n_bins, n_celltypes]
     ├── id/                   # Window identifiers
-    └── tables/
-        └── coords/           # Window coordinates (native table)
+    └── annotations/
+        ├── regions/          # Window coordinates (regions annotation)
+        └── tracks/           # Track identity (tracks annotation)
 ```
 
-See [Data Preparation Overview](overview.md#native-tables) for the table layout.
+See [Data Preparation Overview](overview.md#regions-and-tracks-annotations) for the annotation layout.
 
 ### 6. Verify the dataset
 
@@ -291,7 +292,7 @@ for batch in train_loader:
 
 - `batch['seq']`: Sequence `[batch_size, seq_length]` (A=0, C=1, G=2, T=3, N=4)
 - `batch['target']`: Target data `[batch_size, n_bins, n_celltypes]`
-- `batch['index']`: Index id that can be mapped back to genomic coordinates from the coords table
+- `batch['index']`: Index id that can be mapped back to genomic coordinates from the `regions` annotation
 
 Optionally, if similarity data is included:
 
@@ -342,10 +343,10 @@ Then check that the created dataset matches these summaries:
 import pandas as pd
 import zarr
 
-from regrex.data.table_access import load_table
+from regrex.data.dataset_store import resolve
 
-# Registered native coordinates table from the built dataset
-df = load_table("tests/fixtures/toy_dataset/dataset.zarr", "Homo_sapiens", "coords")
+# Registered regions annotation from the built dataset
+df = resolve("tests/fixtures/toy_dataset/dataset.zarr", "Homo_sapiens", "regions").read()
 
 # Columns in bigWigAverageOverBed output: name size covered sum mean0 mean
 signal1_df = pd.read_csv(

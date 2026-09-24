@@ -26,8 +26,9 @@ import zarr
 from regrex.data.dataset_store import publish_frame, resolve, stamp_schema_version
 from regrex.utils.logger import setup_logger
 
-_LEGACY_TRACK_ATTRS = ("celltype_names", "n_celltypes", "descriptions")
-"""Group/array attrs superseded by the ``tracks`` annotation; never copied into the tiny store."""
+_TRACK_NAME_ATTRS = ("celltype_names", "n_celltypes", "descriptions")
+"""Group/array attrs describing track identity; that identity lives in the ``tracks`` annotation,
+so these are never copied into the tiny store."""
 
 logger = setup_logger(__name__, level="DEBUG")
 
@@ -202,9 +203,7 @@ def create_tiny_multispecie_zarr(
             # Create the species group in destination
             specie_group = input_root[specie]
             dest_specie_group = destination_root.create_group(specie)
-            dest_specie_group.attrs.update(
-                {k: v for k, v in specie_group.attrs.items() if k not in _LEGACY_TRACK_ATTRS}
-            )
+            dest_specie_group.attrs.update({k: v for k, v in specie_group.attrs.items() if k not in _TRACK_NAME_ATTRS})
 
             # Iterate through all arrays in the species group (never "annotations", a subgroup)
             for array_name in specie_group.array_keys():
@@ -212,8 +211,8 @@ def create_tiny_multispecie_zarr(
                 arr = specie_group[array_name]
                 subsetted_data = arr.oindex[new_indices]
                 dest_arr = dest_specie_group.create_array(array_name, data=subsetted_data, chunks=arr.chunks)
-                # Copy array-level attributes, minus the ones the tracks annotation now owns
-                dest_arr.attrs.update({k: v for k, v in arr.attrs.items() if k not in _LEGACY_TRACK_ATTRS})
+                # Copy array-level attributes, excluding track identity (owned by the tracks annotation)
+                dest_arr.attrs.update({k: v for k, v in arr.attrs.items() if k not in _TRACK_NAME_ATTRS})
 
             # Publish the subsetted regions and the (unsubsetted) tracks annotation into the tiny copy
             subset_regions = splits_df.reset_index(drop=True)

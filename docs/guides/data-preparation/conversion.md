@@ -1,0 +1,60 @@
+# Converting datasets with Parquet annotations
+
+This page is temporary: it covers `scripts/convert_parquet_annotations.py`, which converts a
+dataset's Parquet coords/specificity sidecars into the `regions`/`tracks` Xarray annotations
+described in the [Data Preparation Overview](overview.md#regions-and-tracks-annotations). It
+will be removed once every dataset has been converted.
+
+## When you need this
+
+Before the `regions`/`tracks` annotations existed, a RegRex dataset kept its per-window metadata
+as Parquet sidecars next to the Zarr store:
+
+```console
+<dataset_dir>/
+    data.zarr/                      attrs: regrex_table_inventory (legacy, optional)
+    tables/
+        <species>_coords.parquet        chrom, start, end, id, ... [, split, fold, ...]
+        <species>_specificity.parquet   id, specificity, method, is_specific  (optional)
+```
+
+New datasets built by `zarr_build.py`, `tfr_to_zarr.py` or `convert_published_tfrecords.py`
+already publish `regions`/`tracks` annotations directly and never need this script.
+
+## Converting a dataset
+
+```bash
+# Validate every source table without writing anything
+uv run python scripts/convert_parquet_annotations.py --store /path/to/data.zarr --dry-run
+
+# Convert all species with seq+target
+uv run python scripts/convert_parquet_annotations.py --store /path/to/data.zarr
+
+# Convert selected species, or Parquet sidecars outside <dataset_dir>/tables
+uv run python scripts/convert_parquet_annotations.py --store gs://bucket/ds/data.zarr \
+    --species human --tables-dir /path/to/tables
+```
+
+For each requested species the script:
+
+- reads `<species>_coords.parquet` (renaming `chrom` -> `chromosome` if present) and verifies
+  its `id` column matches `<species>/id` exactly;
+- merges `<species>_specificity.parquet` (if present) into `specificity_score`/`is_specific` by
+  `id`;
+- builds the `tracks` annotation from the `celltype_names` (+ `descriptions`) attrs already on
+  `target`/the species group;
+- publishes both as the `regions`/`tracks` annotations, recording
+  `provenance={"converted_from": {"path": ..., "sha256": ...}}`;
+- sets the root schema version to 2 and removes the superseded `regrex_table_inventory` root
+  attr and the now-duplicated `celltype_names`/`n_celltypes`/`descriptions` attrs.
+
+The Parquet files, and the `seq`/`target`/`id` arrays, are never modified or deleted. A species
+that already carries registered `regions`/`tracks` annotations is verified and skipped, not
+silently re-converted. Re-running after a failure partway through is safe.
+
+## After conversion
+
+Runtime readers (`SingleSpecieDataset`, `ZarrDataModule`, orthology indexing, specificity
+filtering) read only the registered `regions`/`tracks` annotations; they never fall back to the
+Parquet sidecars. For orthology or annotation-based splitting, the dataset's own `regions`
+annotation must contain the intended `split` column.

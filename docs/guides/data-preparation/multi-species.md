@@ -227,23 +227,24 @@ dataset.zarr/
 │   ├── seq/          # Optional: sequences
 │   ├── similarity/   # Similarity matrices or related data
 │   ├── target/       # Signal [n_windows, n_bins, n_celltypes]
-│   └── tables/
-│       └── coords/   # Window coordinates (native table)
+│   └── annotations/
+│       ├── regions/  # Window coordinates (regions annotation)
+│       └── tracks/   # Track identity (tracks annotation)
 ├── Macaca_mulatta/
 │   ├── seq/
 │   ├── similarity/
 │   ├── target/
-│   └── tables/coords/
+│   └── annotations/regions/, annotations/tracks/
 └── Callithrix_jacchus/
     ├── seq/
     ├── similarity/
     ├── target/
-    └── tables/coords/
+    └── annotations/regions/, annotations/tracks/
 ```
 
-See the [Data Preparation Overview](overview.md#native-tables) for the table layout.
-Split assignment (`scripts/assign_orthology_splits.py`) updates each species' registered
-coords table.
+See the [Data Preparation Overview](overview.md#regions-and-tracks-annotations) for the
+annotation layout. Split assignment (`scripts/assign_orthology_splits.py`) writes a new
+`split` variable into each species' registered `regions` annotation.
 
 ### 6. Create orthology-aware data splits
 
@@ -270,8 +271,8 @@ uv run python scripts/assign_orthology_splits.py \
 - `--overlap-threshold-percent`: Minimum overlap to consider windows as overlapping (30% recommended)
 - `--seed`: Random seed for reproducibility
 
-The `split` column is written into each species' registered native coords table
-via `update_table`.
+The `split` variable is written into each species' registered `regions` annotation
+via `regrex.data.dataset_store.set_variables`.
 
 <details>
 <summary>Orthology graph details</summary>
@@ -328,17 +329,17 @@ via `update_table`.
 2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Homo_sapiens: 597 sequences
 2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Macaca_mulatta: 724 sequences
 2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus: 628 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     | Adding split assignments to the coords tables...
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.table_access | INFO     | [Homo_sapiens] Updated the dataset's coords table with split assignments
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     | Adding split assignments to the regions annotation (column='split')...
+2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     | [Homo_sapiens] Updated the regions annotation with split assignments ('split')
 2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     |   train: 29,473
 2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     |   val:   1,356
 2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     |   test:  597
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | regrex.data.table_access | INFO     | [Macaca_mulatta] Updated the dataset's coords table with split assignments
+2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | [Macaca_mulatta] Updated the regions annotation with split assignments ('split')
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | WARNING  | [Macaca_mulatta] 566/29739 windows not in orthology graph (excluded from splits)
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   train: 27,095
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   val:   1,354
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   test:  724
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | regrex.data.table_access | INFO     | [Callithrix_jacchus] Updated the dataset's coords table with split assignments
+2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | [Callithrix_jacchus] Updated the regions annotation with split assignments ('split')
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | WARNING  | [Callithrix_jacchus] 29/28643 windows not in orthology graph (excluded from splits)
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   train: 26,634
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   val:   1,352
@@ -346,7 +347,7 @@ via `update_table`.
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | SUMMARY
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | Updated coords tables:
+2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | Updated regions annotations:
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens: dataset table
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   Macaca_mulatta: dataset table
 2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   Callithrix_jacchus: dataset table
@@ -363,7 +364,8 @@ via `update_table`.
 
 - Some windows may not be in the orthology graph (e.g., 566 macaque windows unmapped)
 - These unmapped windows are excluded from splits
-- Each species' own coords table gains a `split` column indicating train/val/test assignment; nothing is written outside the dataset store
+- Each species' own `regions` annotation gains a `split` variable indicating train/val/test
+  assignment; nothing is written outside the dataset store
 
 ### 7. Configure the `datamodule`
 
@@ -378,7 +380,7 @@ species:
   - Macaca_mulatta
   - Callithrix_jacchus
 split_config:
-  method: orthology
+  method: annotation
 batch_size: 2
 num_workers: 16
 pin_memory: true
@@ -390,8 +392,9 @@ seed: ${seed}
 **Key parameters:**
 
 - `mode: multi-species`: Enables multi-species data loading
-- `split_config.method: orthology`: Use the orthology-aware splits already written into each
-  species' own coords table by `scripts/assign_orthology_splits.py` -- no directory to point at
+- `split_config.method: annotation`: Read the `split` variable already written into each
+  species' own `regions` annotation by `scripts/assign_orthology_splits.py` (default column
+  name `split`; override with `split_config.column`)
 - `samples_per_specie`: Optional limit on samples per species (null = use all)
 
 ### 8. Understanding the splits
@@ -488,21 +491,22 @@ batch = {
 ### Check split assignments
 
 ```python
-from regrex.data.table_access import load_table
+from regrex.data.dataset_store import resolve
 
 store = "/scratch1/basal_ganglia_overlap/dataset.zarr"
 
-# Load split assignments for each species, from their own registered coords table
+# Load split assignments for each species, from their own registered regions annotation
 for species in ['Homo_sapiens', 'Macaca_mulatta', 'Callithrix_jacchus']:
-    df = load_table(store, species, "coords")
+    df = resolve(store, species, "regions").read()
 
     print(f"\n{species}:")
     print(f"  Total windows: {len(df)}")
     print(f"  Split distribution:")
     print(df['split'].value_counts().sort_index())
 
-    # Check for unmapped windows
-    unmapped = df[df['split'].isna()]
+    # Check for unmapped windows (split variables cannot hold missing values;
+    # "unassigned" is the sentinel for windows outside the orthology graph)
+    unmapped = df[df['split'] == 'unassigned']
     if len(unmapped) > 0:
         print(f"  Unmapped windows: {len(unmapped)}")
 ```
@@ -510,14 +514,14 @@ for species in ['Homo_sapiens', 'Macaca_mulatta', 'Callithrix_jacchus']:
 ### Check orthology relationships
 
 ```python
-from regrex.data.table_access import load_table
+from regrex.data.dataset_store import resolve
 
 store = "/scratch1/basal_ganglia_overlap/dataset.zarr"
 
 # Load coordinates for all species
 coords = {}
 for species in ['Homo_sapiens', 'Macaca_mulatta', 'Callithrix_jacchus']:
-    coords[species] = load_table(store, species, "coords")
+    coords[species] = resolve(store, species, "regions").read()
 
 # Verify that orthologous windows are in the same split
 # (This requires loading the orthology graph to map which windows are orthologous)

@@ -1,8 +1,8 @@
-# Specificity table for two-stage peak-regression fine-tuning.
+# Specificity scoring for two-stage peak-regression fine-tuning.
 #
 # Computes a per-region scalar (Gini or proportion) across cell types and a
-# boolean `is_specific` flag, stored as the native table `<species>/tables/specificity`
-# inside the store and registered in the dataset table inventory.
+# boolean `is_specific` flag, written as `specificity_score`/`is_specific` variables of the
+# species' `regions` annotation.
 #
 # Typical invocation:
 #   uv run python scripts/compute_specificity.py \
@@ -37,5 +37,5 @@ aggregator: mean_all
 # chunks over the region (N) axis so large peak zarrs never load fully into RAM.
 chunk_size: 8192
 
-# Refuse to overwrite an already-registered specificity table unless true.
+# Refuse to overwrite existing specificity_score/is_specific variables unless true.
 overwrite: false

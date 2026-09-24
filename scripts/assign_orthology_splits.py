@@ -11,8 +11,8 @@ This script:
    attrs. Windows outside the orthology graph are written as ``"unassigned"`` (annotation string
    variables cannot hold missing values); ``in_orthology_graph`` records which rows were assigned.
 
-The dataset's ``regions`` annotation must already be published (see
-scripts/convert_parquet_annotations.py for a dataset that still keeps Parquet sidecars). The
+The dataset's ``regions`` annotation must already be published (run
+scripts/convert_parquet_annotations.py first for a dataset with Parquet annotations). The
 updated split column can then be used directly by the datamodule for training.
 
 Usage:

@@ -103,9 +103,8 @@ tracks/
 
 ### Output Format
 
-A RegRex dataset is **self-describing and self-contained**, following the same mental
-model as AnnData/`.h5ad`: one Zarr *store* holds the aligned arrays **and** the per-window
-coordinate/annotation tables of each species. Open it in one call with
+A RegRex dataset is **self-describing and self-contained**: one Zarr *store* holds the
+aligned arrays **and** the regions and tracks annotations of each species. Open it in one call with
 [`open_dataset`](../../api/data.md), inspect it with `.describe()`, and load a split with
 `SingleSpecieDataset.from_dataset_dir(...)`. Either the store or the directory containing
 it can be passed to readers.
@@ -113,119 +112,102 @@ it can be passed to readers.
 ```console
 dataset_dir/
 └── data.zarr/                         # Zarr store (the dataset root)
-    ├── zarr.json                      # root attrs: regrex_dataset_schema_version, regrex_table_inventory
+    ├── zarr.json                      # root attrs: regrex_dataset_schema_version, regrex_annotations
     ├── human/                         # one group per species
     │   ├── seq        (N, L)          # integer-encoded DNA windows
-    │   ├── target     (N, output_bins, C)   # binned signal per cell type / track
-    │   ├── id         (N,)            # window identifiers; row i of every array and table
-    │   ├── tables/
-    │   │   ├── coords/                # native table: chrom/start/end/id, padding, fold/split, ...
-    │   │   └── specificity/           # optional native table: id, specificity, is_specific
-    │   └── attrs      celltype_names, bin_size, target_length, target_mode, ...
+    │   ├── target     (N, output_bins, C)   # binned signal per output track; attrs bin_size, target_length, target_mode
+    │   ├── id         (N,)            # window identifiers; row i of every array and annotation
+    │   └── annotations/
+    │       ├── regions/<generation>/  # one row per window: chromosome, start, end, split, ...
+    │       └── tracks/<generation>/   # one row per output track: track_id, description, ...
     └── mouse/ ...
 ```
 
 ```mermaid
 graph TD
-    STORE["data.zarr/<br/>store root: schema_version + table inventory"] --> SP["human/ &nbsp; mouse/ &nbsp; ...<br/>one group per species"]
+    STORE["data.zarr/<br/>store root: schema_version + annotation inventory"] --> SP["human/ &nbsp; mouse/ &nbsp; ...<br/>one group per species"]
     SP --> SEQ["seq (N, L)"]
     SP --> TGT["target (N, output_bins, C)"]
     SP --> ID["id (N,)"]
-    SP --> TABLES["tables/"]
-    SP --> ATTR["attrs: celltype_names, bin_size, ..."]
-    TABLES --> COORDS["coords (native table)"]
-    TABLES --> SPEC["specificity (native table, optional)"]
+    SP --> ANN["annotations/"]
+    ANN --> REGIONS["regions/&lt;generation&gt;<br/>dim region, indexed by id"]
+    ANN --> TRACKS["tracks/&lt;generation&gt;<br/>dim track, indexed by track_id"]
 ```
 
-Reading the layout in AnnData terms:
+| Component | Role |
+|-----------|------|
+| **store** (`data.zarr/`) | The dataset root; its attrs carry `regrex_dataset_schema_version` and the annotation inventory (`regrex_annotations`). |
+| **species group** (`human/`) | One self-contained dataset per species. |
+| **`seq`** `(N, L)` | Integer-encoded DNA windows (see the [sequence encoding contract](../../index.md)). |
+| **`target`** `(N, output_bins, C)` | Binned regulatory signal per output track `C`. |
+| **`annotations/regions/<generation>`** | One row per window: required `chromosome`, `start`, `end`; optional split assignments (e.g. `split`, `fold_0`) and specificity (`specificity_score`, `is_specific`). Aligned row-for-row to the arrays via `id`. |
+| **`annotations/tracks/<generation>`** | One row per output track, indexed by `track_id` (the ordered track names), plus identity metadata such as `description`. |
 
-| Component | Role | AnnData analogue |
-|-----------|------|------------------|
-| **store** (`data.zarr/`) | The dataset root; its attrs carry `regrex_dataset_schema_version` and the table inventory. | The `.h5ad` file |
-| **species group** (`human/`) | One self-contained dataset per species. | One `AnnData` object |
-| **`seq`** `(N, L)` | Integer-encoded DNA windows (see the [sequence encoding contract](../../index.md)). | `.obs`-indexed inputs |
-| **`target`** `(N, output_bins, C)` | Binned regulatory signal per cell type / track `C`. | `.X` |
-| **`attrs`** | `celltype_names`, `bin_size`, `target_length`, `target_mode`, and source-specific keys. | `.uns` |
-| **`tables/<kind>`** | Per-window coordinates/padding (`coords`) and optional specificity (`specificity`), aligned row-for-row to the arrays via `id`. | `.obs` |
+The **schema version** on the store root describes how the arrays are laid out (currently `2`).
+The **annotation inventory** (`regrex_annotations`) names, independently, which generation of
+`regions` and `tracks` is authoritative for each species.
 
-The **schema version** on the store root describes how the arrays were built.
-The table inventory is versioned independently; both describe the dataset's structure.
+### Regions and tracks annotations
 
-### Native tables
+Each annotation is an [`xarray.Dataset`](https://docs.xarray.dev/) of 1-D variables along its
+axis dimension (`region` or `track`), stored under `<species>/annotations/<axis>/<generation>`.
+Only integer, float, boolean and string variables are supported. Missing values are explicit:
+a float variable may hold `NaN` unless required; integer, boolean and string variables cannot
+be missing.
 
-Each table is a Zarr group of ordinary Zarr arrays, laid out like an AnnData `dataframe`
-(so `anndata.io.read_elem` can read it; RegRex itself does not depend on `anndata`):
-numeric and boolean columns are plain arrays, strings are variable-length UTF-8 arrays,
-and categoricals and nullable columns are small `codes`/`categories` or `values`/`mask`
-groups. Large columns live in arrays; attributes only hold small descriptors such as
-`regrex_provenance` (for example the specificity method and thresholds).
+- **`regions`** -- dimension `region`, indexed by `id`. Row *i* describes `seq[i]`, `target[i]`
+  and `id[i]`. Requires `chromosome`, `start`, `end`; optional variables include split
+  assignments (several schemes may coexist, e.g. `split` and `fold_0`; values are `train`,
+  `val`, `test` or `unassigned`) and specificity (`specificity_score`, `is_specific`).
+- **`tracks`** -- dimension `track`, indexed by `track_id`. Row *j* describes
+  `target[:, :, j]`; optional variables include identity metadata such as `description`.
 
-- **Row alignment.** A table has a default `0..N-1` index and a unique, non-null `id`
-  column that must equal `<species>/id` exactly. Writers check this in
-  full; a verifying reader re-checks it in bounded chunks. Rows are never reordered.
-- **Types.** bool, int8-64, uint8-64, float32/64, str (nulls allowed), pandas nullable
-  `Int*`/`UInt*`/`boolean`, and categoricals of str/int/float/bool. Anything else
-  (datetimes, mixed objects, lists, float16, ...) raises a `TypeError` naming the column;
-  nothing is coerced to strings. String columns read back as `object` with `None` for
-  nulls.
-- **Order.** Column order and row order are part of the table and survive a round trip.
+### Reading annotations
 
-### Reading dataset tables
+Use `regrex.data.dataset_store.resolve` to read a registered annotation:
 
-`SingleSpecieDataset` (and anything built on it: DataModules, orthology indexing,
-specificity filtering) reads exactly one thing for `coords`/`specificity`: a **registered
-native Zarr table**:
+```python
+from regrex.data.dataset_store import resolve
 
-- Required tables must be present and registered in the store's inventory.
-  A missing registration or missing table raises an actionable `FileNotFoundError`.
-- A registered native table that no longer matches its digest raises `ValueError` (or, with
-  `verify_tables=False`, loads anyway -- its cache identity then reflects the table's
-  *current* content, not the stale registration).
+regions = resolve(store_path, "human", "regions").read()   # pandas.DataFrame
+tracks = resolve(store_path, "human", "tracks").dataset()  # xarray.Dataset
+```
 
-Builders and editing scripts publish registered tables inside the dataset.
+Presence is always checked. With the default `verify=True`, `resolve` also checks row count,
+alignment (`regions` against `id`; `tracks` against `target`'s track axis) and the logical
+digest, raising `InvalidAnnotationError` on any violation and `MissingAnnotationError` when
+nothing is registered. `SingleSpecieDataset`/`ZarrDataModule` always resolve both `regions` and
+`tracks`; their `verify_annotations` argument controls whether the full contract runs once at
+construction (`True`, the default) or only presence is checked (`False`, with the loaded
+content's cache identity marked `verified: False` instead of reusing the registered digest).
 
-`open_dataset(...)` enforces the same boundary. It succeeds only when every species has a
-registered, present native `coords` table. A registered specificity table, when present, must also
-be native and present. This detects incomplete datasets before training.
+`open_dataset(...)` is a lighter, read-only survey: it discovers whichever `regions`/`tracks`
+annotations are registered per species (without requiring or verifying them) and reports their
+variables/row counts through `RegRexDataset.describe()`.
 
-With `split_config.method: orthology`, the dataset's own coords table must carry the
-`split` column.
+With `split_config.method: annotation`, the dataset's own `regions` annotation must carry the
+configured split column (default `split`).
 
-### Integrity and cache identity
+### Integrity, replacement and cache identity
 
-The store root carries a **table inventory**: for every registered native table its kind,
-store-relative location, row count, logical digest, and the tool that produced it.
-Builders and scripts register a table only after writing it successfully, so the inventory
-never advertises a table that does not exist. The inventory uses `version: 2` to identify
-its format.
+Replacing an annotation (recomputing specificity, overwriting a split column, ...) writes a new
+generation, verifies it, and only then switches the inventory entry to it; a failed write or
+verification leaves the previous generation authoritative, and the superseded generation is
+deleted after the switch. This is a preparation step run by one writer while no process reads
+the dataset -- concurrent writers, or reading while writing, are unsupported.
 
-- **Digest.** A native table's digest is a SHA-256 over its *logical* content: column names, order, logical dtypes,
-  values and nulls. Rechunking, recompression or moving the dataset does not change it;
-  changing any value, dtype, column or row order does. Provenance attributes are
-  excluded, and per-column digests are stored to name the column that changed.
+- **Digest.** An annotation's digest is a SHA-256 over its *logical* content: variable names,
+  order, logical dtypes and values. Rechunking or moving the store leaves it unchanged;
+  changing any value, dtype, variable or row order changes it. Provenance attrs are excluded.
 - **Verification** happens once per dataset construction (or explicitly via
-  `RegRexDataset.verify_tables()`), never per sample. It reads only the table's columns,
-  not `seq` or `target`. `open_dataset()` and `.describe()` read attributes and array
-  metadata only.
-- **Cache identity.** Every native table a dataset actually reads enters its cache identity,
-  never its filesystem path. Verified registered tables reuse their registered logical digest;
-  with verification disabled, the table is digested from what is on disk and marked
-  `verified: false`. Native identities carry `storage: "zarr"`. A relocated, unchanged
-  dataset keeps its identity.
-- **Partial writes and concurrency.** A rewrite is stored as a new immutable generation,
-  read back and matched against its digest, and only then published by changing the inventory
-  pointer. A failed write or failed inventory update leaves the previous generation registered
-  and readable. Unregistered generations are ignored and may be cleaned up later. Concurrent
-  writers of one inventory are not supported.
+  `RegRexDataset.verify_annotations()`), never per sample. `open_dataset()` and `.describe()`
+  read attributes and array metadata only.
+- **Cache identity.** Every annotation a dataset actually reads enters its cache identity as
+  `{axis, n_rows, sha256}`, never its filesystem path. A verified reference reuses the
+  registered digest; with verification disabled, it is digested from what is on disk and
+  marked `verified: False`. A relocated, unchanged dataset keeps its identity.
 
-For datasets created with earlier releases, see the separate
-[dataset migration instructions](migration.md).
-
-!!! note "Target-processing additions (#411)"
-    The in-flight target-processing work adds derived `target__<pipeline_id>` arrays inside
-    each species group and a top-level `target_processing/` group describing how they were
-    produced. These are **not** present on `dev`; `open_dataset` lists any `target__*`
-    arrays it finds and ignores non-species groups.
+To convert a dataset with Parquet annotations, see the [conversion instructions](conversion.md).
 
 ## Quick Comparison
 
@@ -266,7 +248,7 @@ For datasets created with earlier releases, see the separate
 
 Datasets are built through the Hydra-configured `zarr_build` entry point, not a direct
 function call: the build reads a `preprocess` config (genome, regions, bigWigs, window and
-bin sizes) from `conf/` and writes the store with its registered native tables.
+bin sizes) from `conf/` and writes the store with its registered `regions`/`tracks` annotations.
 
 ```bash
 uv run python -m regrex.data.zarr_build preprocess=single_species
