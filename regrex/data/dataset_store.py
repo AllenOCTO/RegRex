@@ -1,0 +1,514 @@
+"""Store contract of a RegRex dataset: schema version, annotation inventory and publication.
+
+A dataset is one Zarr store. Each species group holds ``seq``, ``target`` and ``id`` arrays and
+its annotations (see :mod:`regrex.data.annotations`)::
+
+    data.zarr/                      attrs: regrex_dataset_schema_version, regrex_annotations
+    └── <species>/
+        ├── seq, target, id
+        └── annotations/
+            ├── regions/<generation>
+            └── tracks/<generation>
+
+The inventory (``regrex_annotations`` root attr) names the authoritative generation of every
+annotation together with its row count and logical digest. Replacing an annotation writes a new
+generation, verifies it, and only then switches the inventory entry to it; a failed write or
+verification leaves the previous generation authoritative. The superseded generation is deleted
+after the switch.
+
+Replacing annotations is a preparation step run by one writer while no process reads the dataset.
+Concurrent writers, or reading while writing, are unsupported. On local disk and object stores
+the inventory update is a single atomic metadata-object replacement.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal, NoReturn, cast
+from uuid import uuid4
+
+import numpy as np
+import pandas as pd
+import xarray as xr
+import zarr
+from zarr.core.common import JSON
+
+from regrex.data import annotations as ann
+from regrex.data.annotations import (
+    PROVENANCE_ATTR,
+    AnnotationAxis,
+    AxisName,
+    InvalidAnnotationError,
+    MissingAnnotationError,
+)
+from regrex.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+DATASET_SCHEMA_VERSION = 2
+"""Schema version of the store layout this codebase reads and writes."""
+
+SCHEMA_VERSION_ATTR = "regrex_dataset_schema_version"
+"""Root attr holding the store's schema version."""
+
+INVENTORY_ATTR = "regrex_annotations"
+"""Root attr holding the annotation inventory."""
+
+ANNOTATIONS_GROUP = "annotations"
+
+CONVERSION_HINT = (
+    "Convert datasets with Parquet annotations using `python scripts/convert_parquet_annotations.py "
+    "--store <store>`, or rebuild the dataset."
+)
+
+
+class UnsupportedDatasetError(ValueError):
+    """The store does not use the dataset schema version this codebase supports."""
+
+
+def _fail(exc_type: type[Exception], message: str) -> NoReturn:
+    logger.error(message)
+    raise exc_type(message)
+
+
+def read_schema_version(root: zarr.Group) -> int | None:
+    """Schema version stamped on the store root, or ``None`` when absent."""
+    raw = root.attrs.get(SCHEMA_VERSION_ATTR)
+    return None if raw is None else int(cast(int, raw))
+
+
+def require_supported_schema(root: zarr.Group, store_path: str) -> None:
+    """Raise unless the store carries :data:`DATASET_SCHEMA_VERSION`.
+
+    Raises:
+        UnsupportedDatasetError: Absent or different schema version.
+    """
+    version = read_schema_version(root)
+    if version != DATASET_SCHEMA_VERSION:
+        found = "no schema version" if version is None else f"schema version {version}"
+        _fail(
+            UnsupportedDatasetError,
+            f"{store_path} has {found}; this RegRex reads schema version {DATASET_SCHEMA_VERSION}. {CONVERSION_HINT}",
+        )
+
+
+def stamp_schema_version(root: zarr.Group) -> None:
+    """Stamp :data:`DATASET_SCHEMA_VERSION` onto a store being built.
+
+    A no-op when already stamped: ``zarr.Group.attrs`` writes back its whole client-side snapshot,
+    so re-stamping through a long-lived handle would erase inventory entries registered meanwhile
+    through another handle.
+
+    Raises:
+        UnsupportedDatasetError: The store carries a different schema version.
+    """
+    version = read_schema_version(root)
+    if version is None:
+        root.attrs[SCHEMA_VERSION_ATTR] = DATASET_SCHEMA_VERSION
+    elif version != DATASET_SCHEMA_VERSION:
+        _fail(
+            UnsupportedDatasetError,
+            f"Store carries schema version {version}, current is {DATASET_SCHEMA_VERSION}; refusing to write into it.",
+        )
+
+
+def store_path_of(root: zarr.Group) -> str:
+    """Path or URL backing an open store root (local ``file://`` prefix stripped)."""
+    path = str(root.store_path)
+    prefix = "file://"
+    return path[len(prefix) :] if path.startswith(prefix) else path
+
+
+@dataclass(frozen=True)
+class AnnotationEntry:
+    """Inventory record of the authoritative generation of one annotation.
+
+    Attributes:
+        species: Species group.
+        axis: ``"regions"`` or ``"tracks"``.
+        path: Store-relative path of the generation group.
+        n_rows: Rows along the axis at registration.
+        sha256: Logical digest at registration.
+        produced_by: Component that wrote this generation.
+        regrex_version: RegRex version that wrote this generation.
+    """
+
+    species: str
+    axis: AxisName
+    path: str
+    n_rows: int
+    sha256: str
+    produced_by: str
+    regrex_version: str
+
+    def to_dict(self) -> dict[str, JSON]:
+        """Attr-compatible representation."""
+        return {
+            "species": self.species,
+            "axis": self.axis,
+            "path": self.path,
+            "n_rows": self.n_rows,
+            "sha256": self.sha256,
+            "produced_by": self.produced_by,
+            "regrex_version": self.regrex_version,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> AnnotationEntry:
+        """Rebuild an entry; malformed records raise :class:`InvalidAnnotationError`."""
+        try:
+            axis = ann.get_axis(str(data["axis"])).name
+            return cls(
+                species=str(data["species"]),
+                axis=axis,
+                path=str(data["path"]),
+                n_rows=int(data["n_rows"]),
+                sha256=str(data["sha256"]),
+                produced_by=str(data["produced_by"]),
+                regrex_version=str(data["regrex_version"]),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            return _fail(InvalidAnnotationError, f"Malformed annotation inventory entry {dict(data)!r}: {exc}")
+
+    def identity(self) -> dict[str, object]:
+        """Content identity for cache keys, free of filesystem paths."""
+        return {"axis": self.axis, "n_rows": self.n_rows, "sha256": self.sha256}
+
+
+@dataclass(frozen=True)
+class AnnotationInventory:
+    """Registered annotations of one dataset, at most one entry per ``(species, axis)``."""
+
+    entries: tuple[AnnotationEntry, ...] = ()
+
+    def __post_init__(self) -> None:
+        keys = [(e.species, e.axis) for e in self.entries]
+        duplicates = sorted({k for k in keys if keys.count(k) > 1})
+        if duplicates:
+            _fail(InvalidAnnotationError, f"Annotation inventory registers {duplicates} more than once.")
+
+    def entry_for(self, species: str, axis: AxisName) -> AnnotationEntry | None:
+        """Registered entry, or ``None``."""
+        return next((e for e in self.entries if e.species == species and e.axis == axis), None)
+
+    def with_entry(self, entry: AnnotationEntry) -> AnnotationInventory:
+        """Copy in which ``entry`` replaces any entry for the same ``(species, axis)``."""
+        kept = [e for e in self.entries if (e.species, e.axis) != (entry.species, entry.axis)]
+        return AnnotationInventory(tuple(sorted([*kept, entry], key=lambda e: (e.species, e.axis))))
+
+    def to_dict(self) -> dict[str, JSON]:
+        """Attr-compatible representation."""
+        return {"entries": [e.to_dict() for e in self.entries]}
+
+
+def read_inventory(root: zarr.Group) -> AnnotationInventory:
+    """Annotation inventory of a store root (empty when none is registered yet).
+
+    Raises:
+        InvalidAnnotationError: The inventory attr is malformed or has duplicate entries.
+    """
+    raw = root.attrs.get(INVENTORY_ATTR)
+    if raw is None:
+        return AnnotationInventory()
+    entries = raw.get("entries") if isinstance(raw, Mapping) else None
+    if not isinstance(entries, list):
+        return _fail(InvalidAnnotationError, f"Malformed {INVENTORY_ATTR!r} attr: expected {{'entries': [...]}}.")
+    return AnnotationInventory(tuple(AnnotationEntry.from_dict(cast(Mapping[str, Any], e)) for e in entries))
+
+
+@dataclass(frozen=True)
+class AnnotationStatus:
+    """Verification outcome of one registered annotation.
+
+    Attributes:
+        entry: The checked entry.
+        state: ``"ok"``, ``"missing"`` (registered group absent) or ``"invalid"`` (malformed,
+            misaligned, wrong row count or digest mismatch).
+        detail: Explanation for non-``"ok"`` states.
+    """
+
+    entry: AnnotationEntry
+    state: Literal["ok", "missing", "invalid"]
+    detail: str = ""
+
+
+def _label(species: str, axis: AxisName) -> str:
+    return f"[{species}] {axis} annotation"
+
+
+def _species_group(root: zarr.Group, species: str) -> zarr.Group:
+    node = root.get(species)
+    if not isinstance(node, zarr.Group):
+        return _fail(KeyError, f"Store has no species group {species!r}.")
+    return node
+
+
+def _check_aligned(ds: xr.Dataset, axis: AnnotationAxis, species_group: zarr.Group, *, label: str) -> None:
+    """Regions must match ``<species>/id`` row for row; tracks must match ``target``'s track axis."""
+    if axis.name == "regions":
+        ann.check_alignment(ds, axis, np.asarray(cast(zarr.Array, species_group["id"])[:]), label=label)
+        return
+    n_tracks = int(cast(zarr.Array, species_group["target"]).shape[-1])
+    if int(ds.sizes[axis.dim]) != n_tracks:
+        _fail(InvalidAnnotationError, f"{label}: {ds.sizes[axis.dim]} tracks but 'target' has {n_tracks}.")
+
+
+def _load_checked(root: zarr.Group, entry: AnnotationEntry) -> xr.Dataset:
+    """Load a registered generation and apply the full verification contract.
+
+    Raises:
+        MissingAnnotationError: The registered group is absent.
+        InvalidAnnotationError: Malformed, wrong row count, misaligned, or digest mismatch.
+    """
+    label = _label(entry.species, entry.axis)
+    if not isinstance(root.get(entry.path), zarr.Group):
+        _fail(MissingAnnotationError, f"{label}: registered generation {entry.path!r} is missing from the store.")
+    axis = ann.get_axis(entry.axis)
+    ds = ann.read(root.store, entry.path, axis, label=label)
+    if int(ds.sizes[axis.dim]) != entry.n_rows:
+        _fail(InvalidAnnotationError, f"{label}: {ds.sizes[axis.dim]} rows but {entry.n_rows} are registered.")
+    _check_aligned(ds, axis, _species_group(root, entry.species), label=label)
+    digest = ann.annotation_digest(ds, axis)
+    if digest.sha256 != entry.sha256:
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: content changed since registration (digest {entry.sha256[:12]} -> {digest.sha256[:12]}); "
+            "re-run the step that wrote it.",
+        )
+    return ds
+
+
+def check_entry(root: zarr.Group, entry: AnnotationEntry) -> AnnotationStatus:
+    """Apply the verification contract to one entry and report the outcome instead of raising.
+
+    Only contract violations are reported; I/O failures propagate.
+    """
+    try:
+        _load_checked(root, entry)
+    except MissingAnnotationError as exc:
+        return AnnotationStatus(entry, "missing", str(exc))
+    except InvalidAnnotationError as exc:
+        return AnnotationStatus(entry, "invalid", str(exc))
+    return AnnotationStatus(entry, "ok")
+
+
+class AnnotationRef:
+    """A resolved, registered annotation. Content is loaded at most once per reference."""
+
+    def __init__(self, root: zarr.Group, entry: AnnotationEntry, ds: xr.Dataset | None) -> None:
+        self.root = root
+        self.entry = entry
+        self.axis = ann.get_axis(entry.axis)
+        self.verified = ds is not None
+        self._ds = ds
+
+    @property
+    def species(self) -> str:
+        """Species group."""
+        return self.entry.species
+
+    def dataset(self) -> xr.Dataset:
+        """The annotation as an in-memory :class:`xarray.Dataset`."""
+        if self._ds is None:
+            self._ds = ann.read(self.root.store, self.entry.path, self.axis, label=_label(self.species, self.axis.name))
+        return self._ds
+
+    def read(self, columns: Sequence[str] | None = None) -> pd.DataFrame:
+        """DataFrame view with the ID column first and a default RangeIndex."""
+        return ann.to_frame(self.dataset(), self.axis, columns)
+
+    def identity(self) -> dict[str, object]:
+        """Content identity for cache keys.
+
+        A verified reference reuses the registered digest. An unverified one is digested from the
+        loaded content and marked ``verified: False``, so a cache never matches changed content.
+        """
+        if self.verified:
+            return self.entry.identity()
+        digest = ann.annotation_digest(self.dataset(), self.axis)
+        return {"axis": self.axis.name, "n_rows": digest.n_rows, "sha256": digest.sha256, "verified": False}
+
+
+def open_store(store_path: str | Path, mode: Literal["r", "a"] = "r") -> zarr.Group:
+    """Open a dataset store root and require the supported schema version."""
+    root = zarr.open_group(str(store_path), mode=mode)
+    require_supported_schema(root, str(store_path))
+    return root
+
+
+def resolve(
+    store_path: str | Path,
+    species: str,
+    axis: AxisName,
+    *,
+    root: zarr.Group | None = None,
+    inventory: AnnotationInventory | None = None,
+    verify: bool = True,
+) -> AnnotationRef:
+    """Resolve a registered annotation.
+
+    Presence is always checked. With ``verify=True`` the full contract is applied (row count,
+    alignment, digest) and the loaded content is kept on the reference.
+
+    Args:
+        store_path: Dataset store.
+        species: Species group.
+        axis: Annotation axis.
+        root: Already-open store root to reuse.
+        inventory: Already-read inventory to reuse.
+        verify: Apply the full verification contract.
+
+    Raises:
+        UnsupportedDatasetError: The store uses another schema version.
+        MissingAnnotationError: Not registered, or the registered group is absent.
+        InvalidAnnotationError: Verification failed.
+    """
+    root = root if root is not None else open_store(store_path)
+    inventory = inventory if inventory is not None else read_inventory(root)
+    entry = inventory.entry_for(species, axis)
+    label = _label(species, axis)
+    if entry is None:
+        _fail(MissingAnnotationError, f"{label} is not registered in {store_path}; rebuild the dataset.")
+    if verify:
+        return AnnotationRef(root, entry, _load_checked(root, entry))
+    if not isinstance(root.get(entry.path), zarr.Group):
+        _fail(MissingAnnotationError, f"{label}: registered generation {entry.path!r} is missing from the store.")
+    return AnnotationRef(root, entry, None)
+
+
+def publish(
+    store_path: str | Path,
+    species: str,
+    axis: AxisName,
+    ds: xr.Dataset,
+    *,
+    produced_by: str,
+    provenance: Mapping[str, Any] | None = None,
+) -> AnnotationEntry:
+    """Write, verify and register a new generation of an annotation, replacing the previous one.
+
+    Steps: validate and check alignment in memory; delete unregistered generations left by earlier
+    failed attempts; write a new generation; read it back through the full verification contract;
+    switch the inventory entry to it; delete the superseded generation. A failure before the
+    switch leaves the previous generation authoritative, and a retry succeeds.
+
+    Args:
+        store_path: Dataset store.
+        species: Species group (must hold ``id`` and ``target``).
+        axis: Annotation axis.
+        ds: The annotation.
+        produced_by: Component writing it (recorded in the inventory).
+        provenance: JSON mapping stored as the dataset-level provenance attr; when omitted the
+            attr already on ``ds`` (if any) is kept.
+
+    Returns:
+        The registered entry.
+    """
+    import regrex
+
+    schema = ann.get_axis(axis)
+    label = _label(species, axis)
+    ds = ann.validate(ds, schema, label=label)
+    if provenance is not None:
+        ds.attrs[PROVENANCE_ATTR] = dict(provenance)
+    try:
+        json.dumps(ds.attrs)
+        json.dumps({str(n): ds[n].attrs for n in ds.variables})
+    except TypeError as exc:
+        _fail(InvalidAnnotationError, f"{label}: attrs must be JSON-serializable: {exc}")
+
+    root = open_store(store_path, mode="a")
+    species_group = _species_group(root, species)
+    _check_aligned(ds, schema, species_group, label=label)
+    previous = read_inventory(root).entry_for(species, axis)
+
+    axis_group = species_group.require_group(ANNOTATIONS_GROUP).require_group(axis)
+    for name in list(axis_group.group_keys()):
+        stale = f"{species}/{ANNOTATIONS_GROUP}/{axis}/{name}"
+        if previous is None or stale != previous.path:
+            logger.info("%s: deleting unregistered generation %s.", label, stale)
+            del axis_group[name]
+
+    path = f"{species}/{ANNOTATIONS_GROUP}/{axis}/{uuid4().hex}"
+    ann.write(ds, str(store_path), path, schema)
+    expected = ann.annotation_digest(ds, schema)
+    entry = AnnotationEntry(
+        species=species,
+        axis=axis,
+        path=path,
+        n_rows=expected.n_rows,
+        sha256=expected.sha256,
+        produced_by=produced_by,
+        regrex_version=regrex.__version__,
+    )
+    # A fresh handle: a long-lived root would write back stale cached attrs.
+    fresh = zarr.open_group(str(store_path), mode="a")
+    _load_checked(fresh, entry)
+    fresh.attrs[INVENTORY_ATTR] = read_inventory(fresh).with_entry(entry).to_dict()
+    logger.info("%s: registered %s (%d rows).", label, path, entry.n_rows)
+
+    if previous is not None and previous.path != path and isinstance(fresh.get(previous.path), zarr.Group):
+        del fresh[previous.path]
+    return entry
+
+
+def publish_frame(
+    store_path: str | Path,
+    species: str,
+    axis: AxisName,
+    frame: pd.DataFrame,
+    *,
+    produced_by: str,
+    provenance: Mapping[str, Any] | None = None,
+    variable_attrs: Mapping[str, Mapping[str, Any]] | None = None,
+) -> AnnotationEntry:
+    """:func:`publish` a DataFrame holding the axis ID column (``id`` or ``track_id``)."""
+    schema = ann.get_axis(axis)
+    ds = ann.from_frame(frame, schema, label=_label(species, axis), variable_attrs=variable_attrs)
+    return publish(store_path, species, axis, ds, produced_by=produced_by, provenance=provenance)
+
+
+def set_variables(
+    store_path: str | Path,
+    species: str,
+    axis: AxisName,
+    variables: Mapping[str, Any],
+    *,
+    produced_by: str,
+    overwrite: bool = False,
+    variable_attrs: Mapping[str, Mapping[str, Any]] | None = None,
+) -> AnnotationEntry:
+    """Add (or, with ``overwrite``, replace) variables of a registered annotation.
+
+    All other variables, their attrs and the dataset-level provenance are kept. A replaced
+    variable's attrs are replaced by ``variable_attrs`` for it, so metadata describing the old
+    values does not survive. ``produced_by`` is recorded on every written variable.
+
+    Raises:
+        InvalidAnnotationError: A variable already exists and ``overwrite`` is False, or values
+            violate the schema.
+    """
+    ref = resolve(store_path, species, axis)
+    ds = ref.dataset()
+    label = _label(species, axis)
+    existing = sorted(set(variables) & {str(n) for n in ds.data_vars})
+    if existing and not overwrite:
+        _fail(
+            InvalidAnnotationError,
+            f"{label} already has variable(s) {existing}; pass overwrite=True to replace them, or use new names.",
+        )
+    variable_attrs = variable_attrs or {}
+    updated = ds.assign(
+        {
+            name: (
+                ref.axis.dim,
+                ann.normalize_values(f"{label} {name!r}", values, required=ref.axis.required.get(name)),
+                {"produced_by": produced_by, **dict(variable_attrs.get(name, {}))},
+            )
+            for name, values in variables.items()
+        }
+    )
+    return publish(store_path, species, axis, updated, produced_by=produced_by)
