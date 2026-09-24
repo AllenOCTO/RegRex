@@ -42,3 +42,15 @@ def test_replacing_a_split_scheme_requires_overwrite(tmp_path):
         assign(["human"], _splits([3], [2], [0, 1]), store)
     assign(["human"], _splits([3], [2], [0, 1]), store, overwrite=True)
     assert resolve(store, "human", "regions").read()["split"].tolist() == ["test", "test", "val", "train"]
+
+
+def test_existing_column_in_any_species_blocks_every_write(tmp_path):
+    store = make_store(tmp_path / "s.zarr", species="human", n_regions=4)
+    make_store(store, species="mouse", n_regions=4)
+    assign = assign_orthology_splits.assign_splits_to_regions
+    splits = {name: {"human": idx, "mouse": idx} for name, idx in (("train", [0, 1]), ("val", [2]), ("test", [3]))}
+    assign(["mouse"], splits, store, column="fold_0")
+
+    with pytest.raises(InvalidAnnotationError, match="fold_0"):
+        assign(["human", "mouse"], splits, store, column="fold_0")
+    assert "fold_0" not in resolve(store, "human", "regions").read().columns

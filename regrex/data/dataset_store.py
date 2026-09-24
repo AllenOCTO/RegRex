@@ -35,6 +35,7 @@ import pandas as pd
 import xarray as xr
 import zarr
 from zarr.core.common import JSON
+from zarr.storage import FsspecStore, LocalStore
 
 from regrex.data import annotations as ann
 from regrex.data.annotations import (
@@ -116,10 +117,17 @@ def stamp_schema_version(root: zarr.Group) -> None:
 
 
 def store_path_of(root: zarr.Group) -> str:
-    """Path or URL backing an open store root (local ``file://`` prefix stripped)."""
-    path = str(root.store_path)
-    prefix = "file://"
-    return path[len(prefix) :] if path.startswith(prefix) else path
+    """Local path or fsspec URL (e.g. ``gs://bucket/x.zarr``) of an open store root.
+
+    Raises:
+        ValueError: The store is neither local nor fsspec-backed.
+    """
+    store = root.store
+    if isinstance(store, LocalStore):
+        return str(store.root)
+    if isinstance(store, FsspecStore):
+        return str(store.fs.unstrip_protocol(store.path))
+    return _fail(ValueError, f"Cannot derive a path for a {type(store).__name__}; open the dataset from a path or URL.")
 
 
 @dataclass(frozen=True)

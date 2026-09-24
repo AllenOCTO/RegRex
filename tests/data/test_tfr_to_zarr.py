@@ -119,7 +119,7 @@ def test_build_fold_split_map_rejects_val_test_overlap():
 
 
 def test_join_keeps_gs_url_intact():
-    assert _join("gs://bucket/data", "tables", "x.parquet") == "gs://bucket/data/tables/x.parquet"
+    assert _join("gs://bucket/data", "human", "seq") == "gs://bucket/data/human/seq"
     assert is_remote("gs://bucket/x") and not is_remote("/local/x")
 
 

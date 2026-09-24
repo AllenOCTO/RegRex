@@ -412,6 +412,28 @@ class TestWriteSpeciesIntegration:
         # Should only have 1 valid window
         assert root["test"]["seq"].shape[0] == 1
 
+    def test_duplicate_window_ids_fail_before_writing(self, temp_dir, test_files):
+        """Peaks sharing a midpoint map to one window ID; the build fails before touching arrays."""
+        fasta_path, _, bw_path = test_files
+        bed_path = temp_dir / "dup.bed"
+        bed_path.write_text("chr1\t200\t800\nchr1\t300\t700\n")
+
+        root = zarr.open_group(str(temp_dir / "test.zarr"), mode="w")
+        existing = root.require_group("test").create_array("seq", data=np.zeros((1, 1), dtype=np.int8))
+
+        with pytest.raises(ValueError, match="occur more than once"):
+            write_species(
+                root=root,
+                name="test",
+                fasta_path=str(fasta_path),
+                bed_path=str(bed_path),
+                bigwigs={"Astrocyte": str(bw_path)},
+                L=1000,
+                bin_size=100,
+                B=2,
+            )
+        assert root["test"]["seq"].shape == existing.shape
+
     def test_onehot_storage(self, temp_dir, test_files):
         """Test one-hot encoding storage"""
         fasta_path, bed_path, bw_path = test_files
@@ -1311,8 +1333,8 @@ class TestDP05CoordinateCorrection:
                         agg_name="mean",
                     )
 
-    def test_target_invalidity_in_coords_parquet(self, temp_dir):
-        """write_species stores tgt_n_left_invalid / tgt_n_right_invalid in coords."""
+    def test_target_invalidity_in_regions_annotation(self, temp_dir):
+        """write_species stores tgt_n_left_invalid / tgt_n_right_invalid in the regions annotation."""
         from pyfaidx import Fasta
 
         fasta_path = temp_dir / "dp05.fa"

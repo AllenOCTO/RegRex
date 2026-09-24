@@ -72,13 +72,6 @@ _PRODUCED_BY = "scripts/convert_parquet_annotations.py"
 _TABLE_INVENTORY_ATTR = "regrex_table_inventory"
 """Root attr of the legacy (pre-annotation) table inventory; removed once conversion succeeds."""
 
-"""Sentinel for a missing value in an optional legacy string column.
-
-Annotation string variables cannot hold missing values, so a null e.g. ``split`` entry (a window
-outside any split) is filled with this sentinel rather than silently dropped or left to fail
-validation.
-"""
-
 
 @dataclass(frozen=True)
 class AnnotationConversion:

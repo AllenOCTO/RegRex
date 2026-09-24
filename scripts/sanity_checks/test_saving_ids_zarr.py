@@ -66,7 +66,7 @@ try:
         compressor=comp,
     )
     id_arr[:] = np.array(id_list, dtype=f"U{max_len_id}")
-    id_arr.attrs["description"] = "Window identifiers matching coords.parquet"
+    id_arr.attrs["description"] = "Window identifiers aligned with the regions annotation"
 
     logger.info("✅ SUCCESS: Created id array")
     logger.info(f"   Shape: {id_arr.shape}")

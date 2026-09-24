@@ -31,7 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
-from regrex.data.annotations import SPLIT_NAMES, UNASSIGNED_SPLIT
+from regrex.data.annotations import SPLIT_NAMES, UNASSIGNED_SPLIT, InvalidAnnotationError
 from regrex.data.dataset_store import resolve, set_variables
 from regrex.data.orthology import build_orthology_index, create_component_splits
 from regrex.utils.logger import setup_logger
@@ -155,13 +155,19 @@ def assign_splits_to_regions(
     Returns:
         Dict with split counts per species.
     """
-    stats = {}
-
+    # Check every species before writing any, so a failure cannot leave species on different schemes.
+    planned = {}
     for species in species_list:
-        ref = resolve(store_path, species, "regions")
-        n_rows = int(ref.dataset().sizes[ref.axis.dim])
-        split = _split_values(n_rows, splits, species)
+        regions = resolve(store_path, species, "regions").dataset()
+        if column in regions.data_vars and not overwrite:
+            msg = f"[{species}] regions annotation already has {column!r}; pass --overwrite or choose another --column."
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        planned[species] = _split_values(int(regions.sizes["region"]), splits, species)
 
+    stats = {}
+    for species, split in planned.items():
+        n_rows = len(split)
         set_variables(
             store_path,
             species,

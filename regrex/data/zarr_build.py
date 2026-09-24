@@ -1,3 +1,4 @@
+import collections
 import math
 import multiprocessing as mp
 import time
@@ -479,6 +480,18 @@ def write_species(
     celltype_names = list(bigwigs.keys())  # Preserves dict order (Python 3.7+)
     logger.debug(f"[{name}] Cell types (n={F}): {', '.join(celltype_names)}")
 
+    # Apply chromosome name mapping for stored IDs (e.g., NCBI accessions → UCSC names)
+    id_chroms = [translate_chromosome_name(c, chrom_mapping or {}) for c in chroms]
+    id_list = [f"{c}_{s}_{e}" for c, s, e in zip(id_chroms, starts, ends, strict=False)]
+    duplicates = sorted({i for i, count in collections.Counter(id_list).items() if count > 1})
+    if duplicates:
+        msg = (
+            f"[{name}] {len(duplicates)} window ID(s) occur more than once, e.g. {duplicates[:3]}; windows "
+            "(after length adjustment) must be unique. Deduplicate the input regions before building."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
     # zarr v3 arrays
     g = root.require_group(name)
     stamp_schema_version(root)
@@ -498,9 +511,6 @@ def write_species(
     if "id" in g:
         del g["id"]
 
-    # Apply chromosome name mapping for stored IDs (e.g., NCBI accessions → UCSC names)
-    id_chroms = [translate_chromosome_name(c, chrom_mapping or {}) for c in chroms]
-    id_list = [f"{c}_{s}_{e}" for c, s, e in zip(id_chroms, starts, ends, strict=False)]
     max_len_id = 100
     # check if max_len_id is sufficient
     actual_max_len_id = max(len(id_str) for id_str in id_list)

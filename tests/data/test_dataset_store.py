@@ -362,3 +362,15 @@ def test_malformed_non_mapping_inventory_entry_raises_contract_error(tmp_path):
     root.attrs[INVENTORY_ATTR] = {"entries": ["not-a-mapping"]}
     with pytest.raises(InvalidAnnotationError, match="Malformed"):
         read_inventory(zarr.open_group(store, mode="r"))
+
+
+@pytest.mark.parametrize("remote", [False, True])
+def test_store_path_of_round_trips_local_and_fsspec_stores(tmp_path, remote):
+    from regrex.data.dataset_store import store_path_of
+
+    url = f"memory://paths-{uuid.uuid4().hex}.zarr" if remote else str(tmp_path / "p.zarr")
+    make_store(url)
+    path = store_path_of(zarr.open_group(url, mode="r"))
+    assert resolve(path, "human", "regions").read().shape[0] == 4
+    if not remote:
+        assert path == url
