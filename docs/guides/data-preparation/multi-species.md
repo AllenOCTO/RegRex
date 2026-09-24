@@ -242,7 +242,7 @@ dataset.zarr/
     └── annotations/regions/, annotations/tracks/
 ```
 
-See the [Data Preparation Overview](overview.md#regions-and-tracks-annotations) for the
+See [Datasets](../datasets.md#layout) for the
 annotation layout. Split assignment (`scripts/assign_orthology_splits.py`) writes a new
 `split` variable into each species' registered `regions` annotation.
 

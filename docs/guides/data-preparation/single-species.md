@@ -240,7 +240,7 @@ dataset.zarr/
         └── tracks/           # Track identity (tracks annotation)
 ```
 
-See [Data Preparation Overview](overview.md#regions-and-tracks-annotations) for the annotation layout.
+See [Datasets](../datasets.md#layout) for the annotation layout.
 
 ### 6. Verify the dataset
 

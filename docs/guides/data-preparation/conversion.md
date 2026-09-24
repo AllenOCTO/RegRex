@@ -2,7 +2,7 @@
 
 This page is temporary: it covers `scripts/convert_parquet_annotations.py`, which converts a
 dataset's Parquet coords/specificity sidecars into the `regions`/`tracks` Xarray annotations
-described in the [Data Preparation Overview](overview.md#regions-and-tracks-annotations). It
+described in [Datasets](../datasets.md#layout). It
 will be removed once every dataset has been converted.
 
 ## When you need this
