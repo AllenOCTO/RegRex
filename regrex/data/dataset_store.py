@@ -171,7 +171,7 @@ class AnnotationEntry:
                 regrex_version=str(data["regrex_version"]),
             )
         except (KeyError, TypeError, ValueError) as exc:
-            return _fail(InvalidAnnotationError, f"Malformed annotation inventory entry {dict(data)!r}: {exc}")
+            return _fail(InvalidAnnotationError, f"Malformed annotation inventory entry {data!r}: {exc}")
 
     def identity(self) -> dict[str, object]:
         """Content identity for cache keys, free of filesystem paths."""
@@ -247,8 +247,14 @@ def _species_group(root: zarr.Group, species: str) -> zarr.Group:
 
 
 def _check_aligned(ds: xr.Dataset, axis: AnnotationAxis, species_group: zarr.Group, *, label: str) -> None:
-    """Regions must match ``<species>/id`` row for row; tracks must match ``target``'s track axis."""
+    """Regions must match ``<species>/id`` row for row (and ``seq``/``target`` row counts); tracks
+    must match ``target``'s track axis."""
     if axis.name == "regions":
+        n_rows = int(ds.sizes[axis.dim])
+        for name in ("seq", "target"):
+            n_array = int(cast(zarr.Array, species_group[name]).shape[0])
+            if n_array != n_rows:
+                _fail(InvalidAnnotationError, f"{label}: {n_rows} regions but {name!r} has {n_array} rows.")
         ann.check_alignment(ds, axis, np.asarray(cast(zarr.Array, species_group["id"])[:]), label=label)
         return
     n_tracks = int(cast(zarr.Array, species_group["target"]).shape[-1])
@@ -264,8 +270,7 @@ def _load_checked(root: zarr.Group, entry: AnnotationEntry) -> xr.Dataset:
         InvalidAnnotationError: Malformed, wrong row count, misaligned, or digest mismatch.
     """
     label = _label(entry.species, entry.axis)
-    if not isinstance(root.get(entry.path), zarr.Group):
-        _fail(MissingAnnotationError, f"{label}: registered generation {entry.path!r} is missing from the store.")
+    require_present(root, entry)
     axis = ann.get_axis(entry.axis)
     ds = ann.read(root.store, entry.path, axis, label=label)
     if int(ds.sizes[axis.dim]) != entry.n_rows:
@@ -332,6 +337,28 @@ class AnnotationRef:
         return {"axis": self.axis.name, "n_rows": digest.n_rows, "sha256": digest.sha256, "verified": False}
 
 
+def require_present(root: zarr.Group, entry: AnnotationEntry) -> zarr.Group:
+    """The registered generation group, without reading values.
+
+    Raises:
+        MissingAnnotationError: The registered group is absent.
+    """
+    group = root.get(entry.path)
+    if not isinstance(group, zarr.Group):
+        _fail(
+            MissingAnnotationError,
+            f"{_label(entry.species, entry.axis)}: registered generation {entry.path!r} is missing from the store.",
+        )
+    return group
+
+
+def variable_names(root: zarr.Group, entry: AnnotationEntry) -> tuple[str, ...]:
+    """Variable names of a registered annotation, read from group metadata only (no values)."""
+    group = require_present(root, entry)
+    dim = ann.get_axis(entry.axis).dim
+    return tuple(sorted(str(name) for name in group.array_keys() if name != dim))
+
+
 def open_store(store_path: str | Path, mode: Literal["r", "a"] = "r") -> zarr.Group:
     """Open a dataset store root and require the supported schema version."""
     root = zarr.open_group(str(store_path), mode=mode)
@@ -374,8 +401,7 @@ def resolve(
         _fail(MissingAnnotationError, f"{label} is not registered in {store_path}; rebuild the dataset.")
     if verify:
         return AnnotationRef(root, entry, _load_checked(root, entry))
-    if not isinstance(root.get(entry.path), zarr.Group):
-        _fail(MissingAnnotationError, f"{label}: registered generation {entry.path!r} is missing from the store.")
+    require_present(root, entry)
     return AnnotationRef(root, entry, None)
 
 

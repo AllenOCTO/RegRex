@@ -10,6 +10,7 @@ import pandas as pd
 import zarr
 
 from regrex.data.dataset_store import publish_frame, stamp_schema_version
+from regrex.utils.sequence_encoding import NUM_BASES
 
 
 def publish_annotations(
@@ -53,7 +54,7 @@ def make_store(
         )
     n = len(regions)
     group = root.require_group(species)
-    group.create_array("seq", data=rng.integers(0, 4, size=(n, input_length), dtype=np.int8), overwrite=True)
+    group.create_array("seq", data=rng.integers(0, NUM_BASES, size=(n, input_length), dtype=np.int8), overwrite=True)
     group.create_array("target", data=rng.random((n, output_bins, len(track_ids)), dtype=np.float32), overwrite=True)
     ids = group.create_array("id", shape=(n,), dtype=str, overwrite=True)
     ids[:] = np.asarray(regions["id"], dtype=object)

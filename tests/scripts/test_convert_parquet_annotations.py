@@ -20,9 +20,11 @@ from regrex.data.annotations import InvalidAnnotationError
 from regrex.data.dataset_store import (
     DATASET_SCHEMA_VERSION,
     INVENTORY_ATTR,
+    read_inventory,
     read_schema_version,
     resolve,
 )
+from regrex.utils.sequence_encoding import NUM_BASES
 from tests.data.store_helpers import make_store
 
 L, OUTPUT_BINS, C, N = 24, 4, 3, 8
@@ -68,7 +70,7 @@ def _build_legacy(dataset_dir: Path, *, specificity: bool = False, split_with_nu
     root = zarr.open_group(str(store), mode="w")  # no schema version stamped -- the oldest layout
     group = root.create_group(SPECIES)
     rng = np.random.default_rng(0)
-    group.create_array("seq", data=rng.integers(0, 4, size=(N, L), dtype=np.uint8))
+    group.create_array("seq", data=rng.integers(0, NUM_BASES, size=(N, L), dtype=np.uint8))
     group.create_array("target", data=rng.random((N, OUTPUT_BINS, C)).astype(np.float32))
     group.create_array("id", data=np.array(_ids(), dtype="U32"))
     group.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
@@ -204,6 +206,27 @@ def test_retry_after_registration_failure_succeeds(tmp_path, convert, monkeypatc
     assert results[0].species == SPECIES and results[0].status == "converted"
 
 
+def test_retry_after_failure_between_regions_and_tracks_succeeds(tmp_path, convert, monkeypatch):
+    store = _build_legacy(tmp_path / "ds")
+    original = convert.publish_frame
+
+    def fail_on_tracks(store_path, species, axis, *args, **kwargs):
+        if axis == "tracks":
+            raise RuntimeError("simulated tracks failure")
+        return original(store_path, species, axis, *args, **kwargs)
+
+    monkeypatch.setattr(convert, "publish_frame", fail_on_tracks)
+    with pytest.raises(RuntimeError, match="simulated tracks failure"):
+        convert.convert_parquet_annotations(store)
+    assert read_inventory(zarr.open_group(store, mode="r")).entry_for(SPECIES, "tracks") is None
+
+    monkeypatch.setattr(convert, "publish_frame", original)
+    results = convert.convert_parquet_annotations(store)
+    assert results[0].status == "converted"
+    root = zarr.open_group(store, mode="r")
+    assert "celltype_names" not in root[SPECIES]["target"].attrs
+
+
 def test_unknown_species_is_rejected(tmp_path, convert):
     _build_legacy(tmp_path / "ds")
     store = tmp_path / "ds" / "data.zarr"
@@ -218,7 +241,7 @@ def test_missing_coords_parquet_is_rejected(tmp_path, convert):
     root = zarr.open_group(str(store), mode="w")
     group = root.create_group(SPECIES)
     rng = np.random.default_rng(0)
-    group.create_array("seq", data=rng.integers(0, 4, size=(N, L), dtype=np.uint8))
+    group.create_array("seq", data=rng.integers(0, NUM_BASES, size=(N, L), dtype=np.uint8))
     group.create_array("target", data=rng.random((N, OUTPUT_BINS, C)).astype(np.float32))
     group.create_array("id", data=np.array(_ids(), dtype="U32"))
     group.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]

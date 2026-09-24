@@ -8,8 +8,7 @@ This script:
 3. Computes component-based train/val/test splits using orthology
 4. Writes the split assignment into each species' ``regions`` annotation as a new variable
    (``--column``, default ``split``), with the split parameters recorded as that variable's
-   attrs. Windows outside the orthology graph are written as ``"unassigned"`` (annotation string
-   variables cannot hold missing values); ``in_orthology_graph`` records which rows were assigned.
+   attrs. Windows outside the orthology graph are ``"unassigned"``.
 
 The dataset's ``regions`` annotation must already be published (run
 scripts/convert_parquet_annotations.py first for a dataset with Parquet annotations). The
@@ -32,18 +31,11 @@ from pathlib import Path
 
 import numpy as np
 
-from regrex.data.annotations import UNASSIGNED_SPLIT
+from regrex.data.annotations import SPLIT_NAMES, UNASSIGNED_SPLIT
 from regrex.data.dataset_store import resolve, set_variables
 from regrex.data.orthology import build_orthology_index, create_component_splits
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import path_exists
-
-"""Sentinel written for windows outside the orthology graph.
-
-Annotation string variables cannot hold missing values (see :mod:`regrex.data.annotations`), so a
-window not covered by any split is recorded as this string rather than ``None``; the companion
-``in_orthology_graph`` boolean variable is the authoritative "was this window assigned" flag.
-"""
 
 logger = setup_logger(__name__, show_stats=False, level="INFO")
 
@@ -133,18 +125,15 @@ def load_orthology_graph(path: Path):
     return graph_data
 
 
-def _split_arrays(n_rows: int, splits: dict, species: str) -> tuple[np.ndarray, np.ndarray]:
-    """Per-row ``split`` (str) and ``in_orthology_graph`` (bool) arrays from ``splits``."""
+def _split_values(n_rows: int, splits: dict, species: str) -> np.ndarray:
+    """Per-row split names from ``splits``; windows outside the orthology graph are unassigned."""
     split = np.full(n_rows, UNASSIGNED_SPLIT, dtype=object)
-    in_orthology_graph = np.zeros(n_rows, dtype=bool)
-    for split_name in ("train", "val", "test"):
-        indices = splits[split_name][species]
-        split[indices] = split_name
-        in_orthology_graph[indices] = True
-    return split, in_orthology_graph
+    for split_name in SPLIT_NAMES:
+        split[splits[split_name][species]] = split_name
+    return split
 
 
-def assign_splits_to_coords_tables(
+def assign_splits_to_regions(
     species_list: list[str],
     splits: dict,
     store_path: Path | str,
@@ -171,16 +160,16 @@ def assign_splits_to_coords_tables(
     for species in species_list:
         ref = resolve(store_path, species, "regions")
         n_rows = int(ref.dataset().sizes[ref.axis.dim])
-        split, in_orthology_graph = _split_arrays(n_rows, splits, species)
+        split = _split_values(n_rows, splits, species)
 
         set_variables(
             store_path,
             species,
             "regions",
-            {column: split, "in_orthology_graph": in_orthology_graph},
+            {column: split},
             produced_by="scripts/assign_orthology_splits.py",
             overwrite=overwrite,
-            variable_attrs={column: dict(provenance or {}), "in_orthology_graph": {"column": column}},
+            variable_attrs={column: dict(provenance or {})},
         )
         logger.info(f"[{species}] Updated the regions annotation with split assignments ({column!r})")
 
@@ -265,7 +254,7 @@ def main():
     # Update each species' regions annotation in place. The split parameters are recorded as the
     # written variable's own attrs -- no separate metadata file.
     logger.info(f"Adding split assignments to the regions annotation (column={args.column!r})...")
-    stats = assign_splits_to_coords_tables(
+    stats = assign_splits_to_regions(
         species_list=args.species,
         splits=splits,
         store_path=args.zarr_root,

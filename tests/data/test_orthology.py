@@ -105,6 +105,8 @@ def temp_zarr_structure(tmp_path, sample_coords_data):
     for species, coords_df in sample_coords_data.items():
         grp = root.create_group(species)
         grp.create_array("id", data=np.array(coords_df["id"].tolist()))
+        grp.create_array("seq", data=np.zeros((len(coords_df), 1), dtype=np.int8))
+        grp.create_array("target", data=np.zeros((len(coords_df), 1, 1), dtype=np.float32))
         publish_frame(str(zarr_root), species, "regions", coords_df, produced_by="test")
 
     return zarr_root

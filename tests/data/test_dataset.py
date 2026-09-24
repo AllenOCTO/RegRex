@@ -111,7 +111,7 @@ def test_open_dataset_rejects_unsupported_schema_version(tmp_path):
         open_dataset(store)
 
 
-def test_open_dataset_discovers_species_tables_and_describe(tiny_dataset):
+def test_open_dataset_discovers_species_annotations_and_describe(tiny_dataset):
     ds = open_dataset(tiny_dataset["dataset_dir"])
 
     # 'target_processing' has no seq/target and is not a species.
@@ -184,3 +184,14 @@ def test_from_dataset_dir_matches_direct(tmp_path):
     torch.testing.assert_close(a["seq"], b["seq"])
     torch.testing.assert_close(a["target"], b["target"])
     torch.testing.assert_close(a["content_mask"], b["content_mask"])
+
+
+def test_open_dataset_reads_no_annotation_values(tiny_dataset, monkeypatch):
+    """Surveying a dataset uses annotation metadata only."""
+    import regrex.data.annotations as ann
+
+    def fail(*args, **kwargs):
+        raise AssertionError("open_dataset loaded annotation values")
+
+    monkeypatch.setattr(ann, "read", fail)
+    assert open_dataset(tiny_dataset["store"]).species

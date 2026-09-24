@@ -1390,7 +1390,7 @@ def test_regions_row_count_must_match_zarr(tmp_path):
         }
     )
 
-    with pytest.raises(InvalidAnnotationError, match="1 rows.*2"):
+    with pytest.raises(InvalidAnnotationError, match="1 regions but 'seq' has 2 rows"):
         publish_frame(str(zarr_root), "human", "regions", coords_df, produced_by="test fixture")
 
 

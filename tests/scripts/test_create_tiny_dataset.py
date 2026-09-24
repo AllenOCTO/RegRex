@@ -10,6 +10,7 @@ import pytest
 import zarr
 
 from regrex.data.dataset_store import publish_frame, read_inventory, stamp_schema_version
+from regrex.utils.sequence_encoding import NUM_BASES
 
 _SCRIPT = Path(__file__).parents[2] / "scripts" / "create_tiny_dataset.py"
 _spec = importlib.util.spec_from_file_location("create_tiny_dataset", _SCRIPT)
@@ -30,7 +31,7 @@ def _build_input(input_path: Path) -> zarr.Group:
     root = zarr.open_group(str(store), mode="w")
     stamp_schema_version(root)
     group = root.create_group(SPECIES)
-    group.create_array("seq", data=rng.integers(0, 4, size=(N, L), dtype=np.uint8))
+    group.create_array("seq", data=rng.integers(0, NUM_BASES, size=(N, L), dtype=np.uint8))
     group.create_array("target", data=rng.random((N, OUTPUT_BINS, C)).astype(np.float32))
     group.create_array("id", data=np.array([f"w{i}" for i in range(N)], dtype="U8"))
     return group

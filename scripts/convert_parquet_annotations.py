@@ -231,28 +231,23 @@ def _check_already_converted(root: zarr.Group, species: str) -> AnnotationConver
     """Verified skip for a species already carrying registered annotations, else ``None``.
 
     Raises:
-        InvalidAnnotationError: The schema version is current but the annotations are missing,
-            inconsistent, or fail verification -- never silently re-converted or skipped.
+        InvalidAnnotationError: Both annotations are registered but one fails verification.
+            A species with only one registered axis (an interrupted conversion) is converted again.
     """
     inventory = read_inventory(root)
     regions_entry = inventory.entry_for(species, "regions")
     tracks_entry = inventory.entry_for(species, "tracks")
-    if regions_entry is None and tracks_entry is None:
+    if regions_entry is None or tracks_entry is None:
+        if regions_entry is not None or tracks_entry is not None:
+            logger.info("[%s] resuming a partially converted species.", species)
         return None
     for entry, axis in ((regions_entry, "regions"), (tracks_entry, "tracks")):
-        if entry is None:
-            _fail(
-                InvalidAnnotationError,
-                f"[{species}] schema version is already {DATASET_SCHEMA_VERSION} but the {axis} annotation is "
-                "not registered; the store is inconsistent.",
-            )
         status = check_entry(root, entry)
         if status.state != "ok":
             _fail(
                 InvalidAnnotationError, f"[{species}] registered {axis} annotation is {status.state}: {status.detail}"
             )
     logger.info(f"[{species}] already converted (schema version {DATASET_SCHEMA_VERSION}); skipping.")
-    assert regions_entry is not None and tracks_entry is not None  # narrowed by the loop above
     return AnnotationConversion(species, "already-converted", regions_entry.n_rows, tracks_entry.n_rows)
 
 
@@ -326,11 +321,15 @@ def convert_parquet_annotations(
     for name in names:
         status = _check_already_converted(reader, name) if version == DATASET_SCHEMA_VERSION else None
         if status is not None:
+            if not dry_run:
+                _clear_legacy_attrs(store, name)
             results.append(status)
             continue
         to_convert.append(name)
 
     if not to_convert:
+        if not dry_run:
+            _remove_table_inventory_attr(store)
         return tuple(results)
     if version not in (None, 1, DATASET_SCHEMA_VERSION):
         _fail(ValueError, f"unexpected schema version {version}; expected unset, 1, or {DATASET_SCHEMA_VERSION}.")

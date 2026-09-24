@@ -341,3 +341,24 @@ class TestMemoryBackend:
         ref = resolve(store, SPECIES, "regions", verify=True)
         assert ref.verified is True
         assert ref.read()["id"].tolist() == [f"{SPECIES}_{i}" for i in range(3)]
+
+
+@pytest.mark.parametrize("array", ["seq", "target"])
+def test_regions_must_match_seq_and_target_row_counts(tmp_path, array):
+    store = make_store(tmp_path / "s.zarr", n_regions=4)
+    group = zarr.open_group(store, mode="a")["human"]
+    shape = group[array].shape
+    group.create_array(array, shape=(shape[0] + 1, *shape[1:]), dtype=group[array].dtype, overwrite=True)
+    root = zarr.open_group(store, mode="r")
+    entry = read_inventory(root).entry_for("human", "regions")
+    status = check_entry(root, entry)
+    assert status.state == "invalid"
+    assert f"{array!r} has 5 rows" in status.detail
+
+
+def test_malformed_non_mapping_inventory_entry_raises_contract_error(tmp_path):
+    store = make_store(tmp_path / "s.zarr")
+    root = zarr.open_group(store, mode="a")
+    root.attrs[INVENTORY_ATTR] = {"entries": ["not-a-mapping"]}
+    with pytest.raises(InvalidAnnotationError, match="Malformed"):
+        read_inventory(zarr.open_group(store, mode="r"))

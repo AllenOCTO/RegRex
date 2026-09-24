@@ -22,7 +22,8 @@ from regrex.data.dataset_store import (
     check_entry,
     open_store,
     read_inventory,
-    resolve,
+    require_present,
+    variable_names,
 )
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import path_exists, rglob, rjoin
@@ -194,15 +195,12 @@ def open_dataset(path: str | Path) -> RegRexDataset:
             raise ValueError(msg)
         n_samples, output_bins, n_celltypes = tgt_shape
 
-        region_variables: tuple[str, ...] = ()
-        if inventory.entry_for(name, "regions") is not None:
-            region_ref = resolve(store_path, name, "regions", root=root, inventory=inventory, verify=False)
-            region_variables = tuple(str(v) for v in region_ref.dataset().data_vars)
-
-        n_tracks: int | None = None
-        if inventory.entry_for(name, "tracks") is not None:
-            tracks_ref = resolve(store_path, name, "tracks", root=root, inventory=inventory, verify=False)
-            n_tracks = int(tracks_ref.dataset().sizes[tracks_ref.axis.dim])
+        regions_entry = inventory.entry_for(name, "regions")
+        region_variables = variable_names(root, regions_entry) if regions_entry is not None else ()
+        tracks_entry = inventory.entry_for(name, "tracks")
+        if tracks_entry is not None:
+            require_present(root, tracks_entry)
+        n_tracks = tracks_entry.n_rows if tracks_entry is not None else None
 
         target_arrays = tuple(k for k in sorted(grp.array_keys()) if k == "target" or k.startswith("target__"))
         species.append(
