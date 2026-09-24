@@ -138,7 +138,7 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
     Returns:
         Tuple of integer-encoded sequences (N, L) and metadata DataFrame.
     """
-    from regrex.data.table_access import resolve_table
+    from regrex.data.dataset_store import resolve as resolve_annotation
     from regrex.data.zarr_dataset import SingleSpecieDataset
 
     split = cfg_data.get("split", "test")
@@ -175,9 +175,9 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
         [dataset[i]["seq"] for i in tqdm(range(len(dataset)), desc="Loading sequences", unit="seq")]
     )
 
-    # The dataset above already verified its registered native coords table exists.
-    coords_ref = resolve_table(dataset.zarr_root, species, "coords", verify=False)
-    meta = coords_ref.read().iloc[dataset.indices].reset_index(drop=True)
+    # The dataset above already resolved its registered regions annotation.
+    regions_ref = resolve_annotation(dataset.zarr_root, species, "regions", verify=False)
+    meta = regions_ref.read().iloc[dataset.indices].reset_index(drop=True)
 
     return sequences, meta
 

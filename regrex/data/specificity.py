@@ -1,24 +1,21 @@
 """
 Per-region specificity scoring for peak-regression fine-tuning.
 
-Produces a per-region scalar (Gini or proportion) across cell types and a
-boolean ``is_specific`` flag for the native Zarr table ``<species>/tables/specificity``.
-Downstream, :class:`~regrex.data.zarr_dataset.SingleSpecieDataset`
-can filter its split indices to keep only rows flagged specific, enabling
-two-stage training (pretrain on all peaks, then fine-tune on specific peaks).
+Produces a per-region scalar (Gini or proportion) across cell types and a boolean
+``is_specific`` flag, meant to be published as variables on the species' ``regions``
+annotation (see :mod:`regrex.data.annotations`). Downstream,
+:class:`~regrex.data.zarr_dataset.SingleSpecieDataset` filters its split indices to keep only
+rows flagged specific, enabling two-stage training (pretrain on all peaks, then fine-tune on
+specific peaks).
 
-Table schema
-------------
-Native: ``<species>/tables/specificity``
-
-Columns:
-    id           str    Must match ``<species>/id[i]`` in the zarr.
+:func:`compute_specificity` returns a DataFrame with columns:
+    id           str    Must match ``<species>/id[i]`` (and the regions annotation's ``id``).
     specificity  f32    Per-region scalar (e.g. max Gini across cell types).
     method       str    Constant across the file: "gini" or "proportion".
     is_specific  bool   Result of applying the configured rule + threshold.
 
-Provenance (method, rule, thresholds, aggregator, zarr_root, and the RegRex version) is kept
-in the native table's regrex_provenance attr.
+Provenance (method, rule, thresholds, aggregator, zarr_root, and the RegRex version) is returned
+alongside for the caller to attach to the published annotation.
 """
 
 from __future__ import annotations
@@ -40,7 +37,6 @@ __all__ = [
     "compute_proportion",
     "apply_std_rule",
     "compute_specificity",
-    "specificity_mask_from_frame",
 ]
 
 
@@ -297,63 +293,3 @@ def compute_specificity(
         "score_threshold": stats["threshold"],
     }
     return df, meta
-
-
-def specificity_mask_from_frame(
-    df: pd.DataFrame,
-    zarr_id_array: zarr.Array | np.ndarray,
-    species: str,
-    n_random_checks: int = 20,
-) -> np.ndarray:
-    """Boolean specificity mask from a table with ``id`` and ``is_specific`` columns.
-
-    The table is materialized from the native Zarr table; ids are
-    sample-verified against the zarr ``id`` array.
-
-    Args:
-        df: Table with ``id`` (str) and ``is_specific`` (bool) columns, one row per window.
-        zarr_id_array: The zarr ``id`` array (or an equivalent numpy array).
-        species: Species name (used only in log/error messages).
-        n_random_checks: Number of random positions to sample-verify.
-
-    Returns:
-        Boolean mask of shape ``(N,)`` aligned to the zarr rows.
-
-    Raises:
-        ValueError: If lengths mismatch, verified ids do not match, or ``is_specific`` has nulls.
-    """
-    zarr_len = int(zarr_id_array.shape[0])
-    if len(df) != zarr_len:
-        msg = (
-            f"[{species}] specificity table length {len(df)} does not match "
-            f"zarr length {zarr_len}. Rebuild the table for this zarr."
-        )
-        logger.error(msg)
-        raise ValueError(msg)
-
-    # Sample-verify id alignment (mirrors coords verification in zarr_dataset).
-    check_positions = {0, zarr_len - 1}
-    if zarr_len > 2 and n_random_checks > 0:
-        n_random = min(n_random_checks, zarr_len - 2)
-        rng = np.random.default_rng(0)
-        check_positions.update(int(i) for i in rng.choice(zarr_len, size=n_random, replace=False))
-
-    ids_df = df["id"].to_numpy()
-    for pos in sorted(check_positions):
-        z_id = str(zarr_id_array[pos])
-        s_id = str(ids_df[pos])
-        if z_id != s_id:
-            msg = (
-                f"[{species}] id mismatch at position {pos}: "
-                f"zarr='{z_id}' specificity table='{s_id}'. The table is out of sync with the zarr."
-            )
-            logger.error(msg)
-            raise ValueError(msg)
-
-    logger.debug(f"[{species}] specificity table id alignment verified ({len(check_positions)} positions).")
-
-    if df["is_specific"].isna().any():
-        msg = f"[{species}] specificity table has null 'is_specific' values; a selection mask cannot contain nulls."
-        logger.error(msg)
-        raise ValueError(msg)
-    return df["is_specific"].to_numpy(dtype=bool)

@@ -13,7 +13,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 
-from regrex.data.table_access import resolve_table
+from regrex.data.dataset_store import resolve as resolve_annotation
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__, show_stats=False, level="INFO")
@@ -32,14 +32,14 @@ def compute_within_species_overlaps(
     threshold_percent: float = 30.0,
 ) -> list[tuple[str, str, float]]:
     """
-    Compute overlapping windows within a species from coordinate table.
+    Compute overlapping windows within a species from a regions annotation frame.
 
     Only checks consecutive windows on each chromosome (assumes sorted order
     from bedtools makewindows). In this case overlaps can only occur between
     consecutive windows.
 
     Args:
-        coords_df: DataFrame with columns ['chrom', 'start', 'end', 'id']
+        coords_df: DataFrame with columns ['chromosome', 'start', 'end', 'id']
         threshold_percent: Minimum overlap percentage to include (default: 30.0)
 
     Returns:
@@ -55,7 +55,7 @@ def compute_within_species_overlaps(
     overlaps = []
 
     # Group by chromosome to avoid cross-chromosome comparisons
-    for _, group in coords_df.groupby("chrom"):
+    for _, group in coords_df.groupby("chromosome"):
         # Sort by start position (should already be sorted, but ensure it)
         group = group.sort_values("start").reset_index(drop=True)
 
@@ -110,11 +110,11 @@ def build_orthology_index(
     """
     logger.info(f"Building orthology index for {len(species_list)} species")
 
-    # Load coordinate tables for each species -- resolve_table raises if a species has no
-    # registered native coords table.
+    # Load the regions annotation for each species -- resolve() raises if a species has no
+    # registered regions annotation.
     species_coords = {}
     for species in species_list:
-        species_coords[species] = resolve_table(zarr_root, species, "coords").read()
+        species_coords[species] = resolve_annotation(zarr_root, species, "regions").read()
         logger.info(f"  {species}: {len(species_coords[species])} windows")
 
     # Add within-species overlap edges

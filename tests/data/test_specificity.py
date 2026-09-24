@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 import zarr
 
+from regrex.data.dataset_store import publish_frame, set_variables, stamp_schema_version
 from regrex.data.specificity import (
     _gini_1d,
     aggregate_target,
@@ -14,9 +15,7 @@ from regrex.data.specificity import (
     compute_gini,
     compute_proportion,
     compute_specificity,
-    specificity_mask_from_frame,
 )
-from regrex.data.table_access import publish_native_table, write_coords_table
 from regrex.data.zarr_dataset import SingleSpecieDataset
 
 # ---------------------------------------------------------------------------
@@ -133,27 +132,33 @@ def specific_zarr(tmp_path):
     seq = rng.integers(0, 4, size=(n, 32), dtype=np.uint8)
 
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
     grp = root.create_group(species)
     grp.create_array("seq", data=seq)
-    tgt_arr = grp.create_array("target", data=target_3d)
-    tgt_arr.attrs["celltype_names"] = [f"ct_{i}" for i in range(f)]
-    grp.attrs["celltype_names"] = [f"ct_{i}" for i in range(f)]
+    grp.create_array("target", data=target_3d)
 
     ids = np.array([f"chr1_{i}_{i + 1}" for i in range(n)], dtype="U40")
     grp.create_array("id", data=ids)
 
-    # coords table — all on chr1 so we can put everything into train.
+    # regions annotation — all on chr1 so we can put everything into train.
     coords = pd.DataFrame(
         {
-            "chrom": ["chr1"] * n,
+            "id": ids,
+            "chromosome": ["chr1"] * n,
             "start": np.arange(n),
             "end": np.arange(n) + 1,
-            "id": ids,
             "left_pad": np.zeros(n, dtype=int),
             "right_pad": np.zeros(n, dtype=int),
         }
     )
-    write_coords_table(str(zarr_root), grp, coords, produced_by="test fixture")
+    publish_frame(str(zarr_root), species, "regions", coords, produced_by="test fixture")
+    publish_frame(
+        str(zarr_root),
+        species,
+        "tracks",
+        pd.DataFrame({"track_id": [f"ct_{i}" for i in range(f)]}),
+        produced_by="test fixture",
+    )
 
     return {
         "zarr_root": zarr_root,
@@ -246,23 +251,6 @@ def test_compute_specificity_invalid_chunk_size_raises(specific_zarr):
         )
 
 
-def test_specificity_mask_detects_length_mismatch(specific_zarr):
-    species = specific_zarr["species"]
-    df = pd.DataFrame({"id": specific_zarr["ids"][:5], "is_specific": np.zeros(5, dtype=bool)})
-    zarr_group = zarr.open(str(specific_zarr["zarr_root"]), mode="r")[species]
-    with pytest.raises(ValueError, match="length"):
-        specificity_mask_from_frame(df, zarr_group["id"], species=species)
-
-
-def test_specificity_mask_detects_id_mismatch(specific_zarr):
-    species = specific_zarr["species"]
-    n = len(specific_zarr["ids"])
-    df = pd.DataFrame({"id": [f"bogus_{i}" for i in range(n)], "is_specific": np.zeros(n, dtype=bool)})
-    zarr_group = zarr.open(str(specific_zarr["zarr_root"]), mode="r")[species]
-    with pytest.raises(ValueError, match="id mismatch"):
-        specificity_mask_from_frame(df, zarr_group["id"], species=species)
-
-
 # ---------------------------------------------------------------------------
 # Integration: SingleSpecieDataset with specificity_filter
 # ---------------------------------------------------------------------------
@@ -271,21 +259,19 @@ def test_specificity_mask_detects_id_mismatch(specific_zarr):
 def _write_specificity_table(specific_zarr, std_threshold: float = 0.0):
     # Threshold 0.0 flags the fixture's specific half deterministically; see
     # test_compute_specificity_end_to_end for rationale.
-    df, meta = compute_specificity(
+    df, _meta = compute_specificity(
         zarr_root=specific_zarr["zarr_root"],
         species=specific_zarr["species"],
         method="gini",
         rule="std",
         std_threshold=std_threshold,
     )
-    species_group = zarr.open_group(str(specific_zarr["zarr_root"]), mode="a")[specific_zarr["species"]]
-    publish_native_table(
+    set_variables(
         specific_zarr["zarr_root"],
-        species_group,
-        "specificity",
-        df,
+        specific_zarr["species"],
+        "regions",
+        {"specificity_score": df["specificity"].to_numpy(), "is_specific": df["is_specific"].to_numpy()},
         produced_by="test fixture",
-        provenance=meta,
     )
     return df, None
 
@@ -376,8 +362,8 @@ def test_dataset_filter_respects_apply_to(specific_zarr):
     assert len(val_ds) == n_total
 
 
-def test_dataset_filter_missing_table_raises(specific_zarr):
-    # No native table written.
+def test_dataset_filter_missing_variable_raises(specific_zarr):
+    # is_specific was never published on the regions annotation.
     split_config = {
         "method": "chromosome",
         "train_chroms": ["chr1"],
@@ -385,7 +371,7 @@ def test_dataset_filter_missing_table_raises(specific_zarr):
         "test_chroms": [],
         "specificity_filter": {"enabled": True},
     }
-    with pytest.raises(FileNotFoundError, match="no registered native specificity table"):
+    with pytest.raises(ValueError, match="run scripts/compute_specificity.py"):
         SingleSpecieDataset(
             zarr_root=specific_zarr["zarr_root"],
             split="train",

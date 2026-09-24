@@ -1,11 +1,19 @@
 """Data preparation & data loading tools."""
 
+from .annotations import InvalidAnnotationError, MissingAnnotationError
 from .base import BaseSequenceData
 from .dataset import (
-    REGREX_DATASET_SCHEMA_VERSION,
     RegRexDataset,
     open_dataset,
     resolve_store_path,
+)
+from .dataset_store import (
+    DATASET_SCHEMA_VERSION,
+    AnnotationEntry,
+    AnnotationInventory,
+    AnnotationStatus,
+    UnsupportedDatasetError,
+    read_inventory,
 )
 from .genomic_data import GenomicData
 from .sequence_data import SequenceData
@@ -21,7 +29,6 @@ from .synthetic import (
     generate_synthetic_sequences_batch,
     load_synthetic_sequences,
 )
-from .table_inventory import TableEntry, TableInventory, TableStatus, read_inventory
 from .target_transforms import BorzoiSquashedScale, SoftClipParams, TargetTransform
 from .variant_data import VariantData
 
@@ -30,10 +37,13 @@ __all__ = [
     "RegRexDataset",
     "open_dataset",
     "resolve_store_path",
-    "REGREX_DATASET_SCHEMA_VERSION",
-    "TableEntry",
-    "TableInventory",
-    "TableStatus",
+    "DATASET_SCHEMA_VERSION",
+    "UnsupportedDatasetError",
+    "AnnotationEntry",
+    "AnnotationInventory",
+    "AnnotationStatus",
+    "InvalidAnnotationError",
+    "MissingAnnotationError",
     "read_inventory",
     "GenomicData",
     "SequenceData",

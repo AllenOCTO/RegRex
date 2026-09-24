@@ -8,6 +8,8 @@ import pandas as pd
 import pytest
 import zarr
 
+from regrex.data.annotations import MissingAnnotationError
+from regrex.data.dataset_store import publish_frame, stamp_schema_version
 from regrex.data.orthology import (
     build_orthology_index,
     create_component_splits,
@@ -15,7 +17,6 @@ from regrex.data.orthology import (
     load_orthology_index,
     save_orthology_index,
 )
-from regrex.data.table_access import write_coords_table
 
 
 @pytest.fixture
@@ -51,7 +52,7 @@ def sample_coords_data():
     coords = {
         "human": pd.DataFrame(
             {
-                "chrom": ["chr1", "chr1", "chr2", "chr3", "chr4", "chr5"],
+                "chromosome": ["chr1", "chr1", "chr2", "chr3", "chr4", "chr5"],
                 "start": [1000, 3000, 1000, 1000, 1000, 1000],
                 "end": [2000, 4000, 2000, 2000, 2000, 2000],
                 "id": [
@@ -66,7 +67,7 @@ def sample_coords_data():
         ),
         "mouse": pd.DataFrame(
             {
-                "chrom": ["chr1", "chr1", "chr2", "chr3"],
+                "chromosome": ["chr1", "chr1", "chr2", "chr3"],
                 "start": [5000, 7000, 5000, 5000],
                 "end": [6000, 8000, 6000, 6000],
                 "id": [
@@ -79,7 +80,7 @@ def sample_coords_data():
         ),
         "rat": pd.DataFrame(
             {
-                "chrom": ["chr1", "chr1", "chr3", "chr4"],
+                "chromosome": ["chr1", "chr1", "chr3", "chr4"],
                 "start": [3000, 5000, 3000, 3000],
                 "end": [4000, 6000, 4000, 4000],
                 "id": [
@@ -96,14 +97,15 @@ def sample_coords_data():
 
 @pytest.fixture
 def temp_zarr_structure(tmp_path, sample_coords_data):
-    """Create a zarr store with a registered native coords table per species."""
+    """Create a zarr store with a registered regions annotation per species."""
     zarr_root = tmp_path / "test_dataset.zarr"
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
 
     for species, coords_df in sample_coords_data.items():
         grp = root.create_group(species)
         grp.create_array("id", data=np.array(coords_df["id"].tolist()))
-        write_coords_table(str(zarr_root), grp, coords_df, produced_by="test")
+        publish_frame(str(zarr_root), species, "regions", coords_df, produced_by="test")
 
     return zarr_root
 
@@ -182,11 +184,12 @@ class TestBuildOrthologyIndex:
             assert "__" in key if len(key.split("__")) > 1 else True
 
     def test_missing_coords_file(self, tmp_path, sample_orthology_graph):
-        """Test that a species with no registered native coords table raises an error."""
+        """Test that a species with no registered regions annotation raises an error."""
         zarr_root = tmp_path / "test_dataset.zarr"
-        zarr.open_group(str(zarr_root), mode="w")
+        root = zarr.open_group(str(zarr_root), mode="w")
+        stamp_schema_version(root)
 
-        with pytest.raises(FileNotFoundError, match="no registered native coords table"):
+        with pytest.raises(MissingAnnotationError, match="is not registered"):
             build_orthology_index(
                 zarr_root=zarr_root,
                 orthology_graph=sample_orthology_graph,

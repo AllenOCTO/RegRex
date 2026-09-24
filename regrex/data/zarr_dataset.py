@@ -9,14 +9,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import torch
-import zarr
 from torch.utils.data import Dataset, Sampler
 
 from regrex.data.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
 from regrex.data.dataset import resolve_store_path
-from regrex.data.specificity import specificity_mask_from_frame
-from regrex.data.table_access import TableRef, resolve_table
-from regrex.data.table_inventory import TableInventory, TableKind, read_inventory
+from regrex.data.dataset_store import AnnotationInventory, AnnotationRef, open_store, read_inventory, resolve
 from regrex.data.target_storage import resolve_target_array
 from regrex.data.target_transforms import ZARR_ATTR_PREFIX, SoftClipParams
 from regrex.utils.logger import setup_logger
@@ -25,27 +22,20 @@ from regrex.utils.remote_paths import is_remote, rparent
 logger = setup_logger(__name__)
 
 
-def build_celltype_union_mapping(zarr_root: Path, species_list: list[str]) -> dict:
-    """Build mapping of cell types across species."""
-    zarr_group = zarr.open(str(zarr_root), mode="r")
+def build_celltype_union_mapping(zarr_root: str | Path, species_list: list[str]) -> dict:
+    """Build a union mapping of track (cell type) names across species, from each species'
+    tracks annotation (see :mod:`regrex.data.annotations`)."""
+    store_path = str(zarr_root)
+    root = open_store(store_path)
+    inventory = read_inventory(root)
 
     # Collect cell types per species
     specie_celltypes = {}
     all_celltypes = set()
 
     for species in species_list:
-        specie_group = zarr_group[species]
-
-        # Get cell type names from metadata
-        if "celltype_names" in specie_group.attrs:
-            celltypes = specie_group.attrs["celltype_names"]
-        elif "celltype_names" in specie_group["target"].attrs:
-            celltypes = specie_group["target"].attrs["celltype_names"]
-        else:
-            msg = f"No celltype_names metadata found for {species}"
-            logger.error(msg)
-            raise ValueError(msg)
-
+        tracks_ref = resolve(store_path, species, "tracks", root=root, inventory=inventory, verify=False)
+        celltypes = list(tracks_ref.read()["track_id"])
         specie_celltypes[species] = celltypes
         all_celltypes.update(celltypes)
 
@@ -93,7 +83,7 @@ class SingleSpecieDataset(Dataset):
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
         verify_on_init: bool = True,
         target_array: str = "target",
-        verify_tables: bool = True,
+        verify_annotations: bool = True,
     ):
         """
         Args:
@@ -110,12 +100,12 @@ class SingleSpecieDataset(Dataset):
                 its position in this list — it determines the crop window (falling back
                 to a deterministic center crop when absent) that later augmentations
                 such as `ReverseComplement` operate on.
-            verify_on_init: If True and split_config method is 'orthology', verify index correspondence on init
-            verify_tables: Verify the dataset's registered native tables (logical digest plus a
-                full ``id`` alignment check) once during initialization. A required table
-                (coords; specificity when the specificity filter is enabled) that is missing or
-                not a registered native table always raises, pointing to the migration script;
-                stale ones raise only when verifying.
+            verify_on_init: If True and split_config method is 'annotation', verify index
+                correspondence on init.
+            verify_annotations: Verify the dataset's regions and tracks annotations (full
+                contract: presence, row count, digest, ID alignment) once during
+                initialization. With False, only presence is checked -- no separate or
+                sampled ID checks are performed on top of that.
         """
         # Accept the dataset directory as well as the *.zarr store path directly.
         store_path = resolve_store_path(zarr_root)
@@ -124,19 +114,24 @@ class SingleSpecieDataset(Dataset):
         self.split = split
         self.species = species
         self.target_array = target_array
-        self.verify_tables = verify_tables
+        self.verify_annotations = verify_annotations
 
-        # Open zarr before splitting: the table inventory lives on the store root and
-        # governs how the coords table is resolved and verified.
-        self.zarr_group = zarr.open_group(str(self.zarr_root), mode="r")
+        # Open the store and its annotation inventory once; both the regions and tracks
+        # annotations below reuse this single root and inventory.
+        self.zarr_group = open_store(str(self.zarr_root))
         self.specie_group = self.zarr_group[species]
-        self.inventory: TableInventory = read_inventory(self.zarr_group)
-        self._resolved_tables: dict[TableKind, TableRef] = {}
-        # Every table this dataset actually reads, keyed by kind. Overridden/unregistered
-        # tables are recorded too, so a cache identity cannot ignore mask or row-selection
-        # content that came from outside the inventory.
-        self._used_tables: dict[TableKind, TableRef] = {}
-        self._table_identity: dict[str, object] | None = None
+        self.inventory: AnnotationInventory = read_inventory(self.zarr_group)
+
+        self._regions_ref: AnnotationRef = resolve(
+            store_path, species, "regions", root=self.zarr_group, inventory=self.inventory, verify=verify_annotations
+        )
+        # Read once and reuse for splitting, padding columns and the specificity filter.
+        self._regions = self._regions_ref.read()
+
+        self._tracks_ref: AnnotationRef = resolve(
+            store_path, species, "tracks", root=self.zarr_group, inventory=self.inventory, verify=verify_annotations
+        )
+        self.celltype_names = list(self._tracks_ref.read()["track_id"])
 
         # Compute split indices based on configuration
         self.indices = self._compute_split_indices(split_config)
@@ -146,7 +141,7 @@ class SingleSpecieDataset(Dataset):
 
         # Get arrays
         self.sequences = self.specie_group["seq"]
-        self.targets = resolve_target_array(self.specie_group, target_array)
+        self.targets = resolve_target_array(self.specie_group, target_array, track_names=self.celltype_names)
 
         # shift_pad is the flank (bases) stored on each side of the model-input
         # window at build time. Zarr datasets built before stochastic shift was
@@ -155,49 +150,39 @@ class SingleSpecieDataset(Dataset):
         self.shift_pad = int(self.sequences.attrs.get("shift_pad", 0))
         self.input_length = self.sequences.shape[1] - 2 * self.shift_pad
 
-        # Load per-window padding from the coords table so __getitem__ can produce a geometric
-        # content_mask (and target_mask) without reading the full sequence array. A native coords
-        # table is mandatory (see regrex.data.table_access); this raises if it is missing or
-        # unregistered rather than silently treating the dataset as all-valid.
-        coords_ref = self._resolve_table("coords")
+        # Load per-window padding from the (already loaded) regions annotation so
+        # __getitem__ can produce a geometric content_mask (and target_mask) without
+        # reading the full sequence array.
         self._padding: np.ndarray | None = None  # (N, 4) int32: [left_pad, right_pad, n_left_inv, n_right_inv]
         self._has_target_invalidity = False
-        _coords = coords_ref.read()
-        if len(_coords) != self.sequences.shape[0]:
-            msg = (
-                f"[{species}] coords table has {len(_coords)} rows but the zarr "
-                f"sequence array has {self.sequences.shape[0]}"
-            )
-            logger.error(msg)
-            raise ValueError(msg)
-        self._check_native_ids(coords_ref)
-        if "left_pad" in _coords.columns and "right_pad" in _coords.columns:
-            lp = _coords["left_pad"].values.astype(np.int32)
-            rp = _coords["right_pad"].values.astype(np.int32)
+        regions = self._regions
+        if "left_pad" in regions.columns and "right_pad" in regions.columns:
+            lp = regions["left_pad"].values.astype(np.int32)
+            rp = regions["right_pad"].values.astype(np.int32)
             target_invalidity_columns = {"tgt_n_left_invalid", "tgt_n_right_invalid"}
-            missing_target_invalidity = target_invalidity_columns - set(_coords.columns)
+            missing_target_invalidity = target_invalidity_columns - set(regions.columns)
             self._has_target_invalidity = not missing_target_invalidity
             if missing_target_invalidity:
                 logger.warning(
-                    "[%s] coords table lacks target-invalidity columns %s; "
+                    "[%s] regions annotation lacks target-invalidity variable(s) %s; "
                     "'target_mask' will be omitted so training derives it from 'content_mask'.",
                     species,
                     sorted(missing_target_invalidity),
                 )
             nl = (
-                _coords["tgt_n_left_invalid"].values.astype(np.int32)
-                if "tgt_n_left_invalid" in _coords.columns
-                else np.zeros(len(_coords), dtype=np.int32)
+                regions["tgt_n_left_invalid"].values.astype(np.int32)
+                if "tgt_n_left_invalid" in regions.columns
+                else np.zeros(len(regions), dtype=np.int32)
             )
             nr = (
-                _coords["tgt_n_right_invalid"].values.astype(np.int32)
-                if "tgt_n_right_invalid" in _coords.columns
-                else np.zeros(len(_coords), dtype=np.int32)
+                regions["tgt_n_right_invalid"].values.astype(np.int32)
+                if "tgt_n_right_invalid" in regions.columns
+                else np.zeros(len(regions), dtype=np.int32)
             )
             self._padding = np.stack([lp, rp, nl, nr], axis=1)
         else:
             logger.warning(
-                "[%s] coords table lacks 'left_pad'/'right_pad' columns; "
+                "[%s] regions annotation lacks 'left_pad'/'right_pad' variables; "
                 "content_mask will be all-valid and 'target_mask' will be omitted.",
                 species,
             )
@@ -210,16 +195,6 @@ class SingleSpecieDataset(Dataset):
             self.augmentations.insert(0, CenterCrop())
         for aug in self.augmentations:
             aug.validate(self)
-
-        if "celltype_names" in self.specie_group.attrs:
-            self.celltype_names = self.specie_group.attrs["celltype_names"]
-        elif "celltype_names" in self.targets.attrs:
-            self.celltype_names = self.targets.attrs["celltype_names"]
-        else:
-            # Fallback: use indices
-            logger.warning(f"[{species}] No celltype_names in metadata, using indices")
-            n_celltypes = self.targets.shape[2]
-            self.celltype_names = [f"celltype_{i}" for i in range(n_celltypes)]
 
         # Similarity (optional)
         self.has_similarity = "similarity" in self.specie_group
@@ -234,8 +209,8 @@ class SingleSpecieDataset(Dataset):
         if self.has_similarity:
             logger.info(f"  similarity_species: {self.similarity_species}")
 
-        if verify_on_init and split_config.get("method") == "orthology":
-            self._verify_index_correspondence()
+        if verify_on_init and split_config.get("method") == "annotation":
+            self._verify_index_correspondence(column=split_config.get("column", "split"))
 
     @classmethod
     def from_dataset_dir(cls, path: str | Path, species: str, split: str, **kwargs: Any) -> "SingleSpecieDataset":
@@ -243,7 +218,7 @@ class SingleSpecieDataset(Dataset):
 
         Resolves ``path`` to its Zarr store -- either the ``*.zarr`` store itself or a dataset
         directory containing one -- then delegates to the normal constructor, which reads the
-        dataset's own registered native tables.
+        dataset's own registered annotations.
 
         Args:
             path: Dataset directory or the ``*.zarr`` store path.
@@ -263,30 +238,22 @@ class SingleSpecieDataset(Dataset):
 
         Args:
             split_config: Dict with keys:
-                - method: 'chromosome' or 'orthology'
+                - method: 'chromosome' or 'annotation'
                 - For chromosome: train_chroms, val_chroms, test_chroms
-                - For orthology: none; the dataset's own coords table must carry 'split'
+                - For annotation: column (default 'split'); the dataset's own regions
+                  annotation must carry that variable
 
         Returns:
             List of zarr indices for this split
         """
-        if split_config.get("tables_dir") is not None:
-            msg = (
-                "split_config['tables_dir'] is no longer supported: coords always come from the "
-                "dataset's own registered native table. Migrate an external table into the "
-                "dataset with scripts/migrate_dataset_tables.py."
-            )
-            logger.error(msg)
-            raise ValueError(msg)
-
         split_method = split_config.get("method")
 
         if split_method == "chromosome":
             return self._split_by_chromosome(split_config)
-        elif split_method == "orthology":
-            return self._split_by_orthology(split_config)
+        elif split_method == "annotation":
+            return self._split_by_annotation(split_config)
         else:
-            msg = f"split_config.method must be 'chromosome' or 'orthology', got: {split_method}"
+            msg = f"split_config.method must be 'chromosome' or 'annotation', got: {split_method}"
             logger.error(msg)
             raise ValueError(msg)
 
@@ -294,8 +261,8 @@ class SingleSpecieDataset(Dataset):
         """Split by chromosome (declarative, no preprocessing needed).
 
         Args:
-            split_config: Must contain {split}_chroms for each split. Coords always come from
-                the dataset's own registered native table.
+            split_config: Must contain {split}_chroms for each split. Chromosomes always come
+                from the dataset's own regions annotation.
 
                 Each ``{split}_chroms`` accepts these forms:
                 - an explicit list -> exactly those chromosomes;
@@ -311,8 +278,7 @@ class SingleSpecieDataset(Dataset):
         Returns:
             List of indices for windows on specified chromosomes
         """
-        coords_ref = self._resolve_table("coords")
-        coords = coords_ref.read()
+        coords = self._regions
 
         # Get chromosome list for this split
         chr_key = f"{self.split}_chroms"
@@ -374,7 +340,7 @@ class SingleSpecieDataset(Dataset):
             reserved = _reserved(split_config.get("val_chroms"), "val_chroms") | _reserved(
                 split_config.get("test_chroms"), "test_chroms"
             )
-            chr_list = sorted(set(coords["chrom"].unique()) - reserved)
+            chr_list = sorted(set(coords["chromosome"].unique()) - reserved)
             if len(chr_list) == 0:
                 msg = (
                     f"[{self.species}] train_chroms is 'auto' but val_chroms/test_chroms "
@@ -395,12 +361,12 @@ class SingleSpecieDataset(Dataset):
             return []
 
         # Filter by chromosome
-        indices = coords[coords["chrom"].isin(chr_list)].index.tolist()
+        indices = coords[coords["chromosome"].isin(chr_list)].index.tolist()
 
         if len(indices) == 0:
             msg = (
                 f"No windows found for split='{self.split}' with chromosomes {chr_list}. "
-                f"Available chromosomes: {sorted(coords['chrom'].unique())}"
+                f"Available chromosomes: {sorted(coords['chromosome'].unique())}"
             )
             logger.error(msg)
             raise ValueError(msg)
@@ -408,88 +374,60 @@ class SingleSpecieDataset(Dataset):
         logger.debug(f"[{self.species}] {self.split}: {len(indices)} windows on chromosomes {chr_list}")
         return indices
 
-    def _split_by_orthology(self, split_config: dict) -> list[int]:
-        """Load precomputed orthology splits from the dataset's own coords table.
+    def _split_by_annotation(self, split_config: dict) -> list[int]:
+        """Load precomputed splits from a variable on the dataset's own regions annotation.
 
         Args:
-            split_config: The dataset's registered native coords table must carry the 'split'
-                column (write it with ``scripts/assign_orthology_splits.py``, which updates the
-                table in place). ``splits_dir`` (a legacy external-table override) is no longer
-                supported and raises if present.
+            split_config: ``column`` (default ``"split"``) names the regions-annotation
+                variable holding train/val/test assignments. Naming the variable lets one
+                dataset hold several split schemes at once (e.g. ``split``, ``fold_0``, ...)
+                and a config select one.
 
         Returns:
             List of indices for this split
         """
-        if split_config.get("splits_dir") is not None:
-            msg = (
-                "split_config['splits_dir'] is no longer supported: orthology splits are read "
-                "from the dataset's own registered native coords table. Run "
-                "scripts/assign_orthology_splits.py against this dataset (it updates the table "
-                "in place) instead of pointing at a separate splits directory."
-            )
-            logger.error(msg)
-            raise ValueError(msg)
-
-        coords_ref = self._resolve_table("coords")
-        coords = coords_ref.read()
-        coords_path = coords_ref.location
-        if "split" not in coords.columns:
-            msg = (
-                f"No 'split' column in {coords_path}. "
-                f"Run: python scripts/assign_orthology_splits.py "
-                f"--zarr-root {self.zarr_root} "
-                f"--orthology-graph <path> "
-                f"--species {' '.join([self.species])} ..."
-            )
+        column = split_config.get("column", "split")
+        regions = self._regions
+        if column not in regions.columns:
+            available = sorted(c for c in regions.columns if c != "id")
+            msg = f"[{self.species}] no {column!r} variable in the regions annotation. Available: {available}."
             logger.error(msg)
             raise ValueError(msg)
 
         # Filter by split
-        split_coords = coords[coords["split"] == self.split]
+        split_regions = regions[regions[column] == self.split]
 
-        if len(split_coords) == 0:
-            available_splits = coords["split"].dropna().unique()
+        if len(split_regions) == 0:
+            available_splits = regions[column].dropna().unique()
             msg = (
-                f"No windows found for split='{self.split}' in {coords_path}. "
-                f"Available splits: {sorted(available_splits)}"
+                f"[{self.species}] no windows found for split={self.split!r} in regions "
+                f"annotation variable {column!r}. Available values: {sorted(available_splits)}."
             )
             logger.error(msg)
             raise ValueError(msg)
 
         # Use .index which corresponds to zarr indices
-        indices = split_coords.index.tolist()
+        indices = split_regions.index.tolist()
 
-        logger.debug(f"[{self.species}] {self.split}: {len(indices)} windows (orthology-aware)")
+        logger.debug(f"[{self.species}] {self.split}: {len(indices)} windows (annotation column={column!r})")
         return indices
 
     def _apply_specificity_filter(self, split_config: dict) -> None:
         """Optionally restrict ``self.indices`` to specific peaks.
 
         Reads ``split_config["specificity_filter"]`` and, when enabled and the current split is
-        listed in ``apply_to``, loads the dataset's own registered native specificity table and
-        intersects the base split indices with rows where ``is_specific`` is ``True``.
+        listed in ``apply_to``, intersects the base split indices with rows where the (already
+        loaded) regions annotation's ``is_specific`` variable is ``True``.
 
         Split-config schema::
 
             specificity_filter:
               enabled: bool              # default false; no-op when false
               apply_to: [train, val, test]   # default: all three
-
-        Table id alignment is verified in full against ``<species>/id`` to catch stale/rebuilt
-        zarrs.
         """
         filt_cfg = split_config.get("specificity_filter") or {}
         if not filt_cfg.get("enabled", False):
             return
-        for legacy_key in ("table_path", "tables_dir"):
-            if filt_cfg.get(legacy_key) is not None or split_config.get(legacy_key) is not None:
-                msg = (
-                    f"specificity_filter no longer accepts a {legacy_key!r} override: the "
-                    "specificity table is always the dataset's own registered native table. "
-                    "Migrate an external table into the dataset with scripts/migrate_dataset_tables.py."
-                )
-                logger.error(msg)
-                raise ValueError(msg)
 
         apply_to = filt_cfg.get("apply_to", ["train", "val", "test"])
         if self.split not in apply_to:
@@ -499,21 +437,15 @@ class SingleSpecieDataset(Dataset):
             )
             return
 
-        if "id" not in self.specie_group:
+        if "is_specific" not in self._regions.columns:
             msg = (
-                f"[{self.species}] specificity_filter requires an 'id' array in the zarr "
-                f"(built by zarr_build). Rebuild the zarr or disable the filter."
+                f"[{self.species}] specificity_filter is enabled but the regions annotation has "
+                "no 'is_specific' variable; run scripts/compute_specificity.py to compute it."
             )
             logger.error(msg)
             raise ValueError(msg)
 
-        table_ref = self._resolve_table("specificity")
-        self._check_native_ids(table_ref)
-        mask = specificity_mask_from_frame(
-            table_ref.read(columns=["id", "is_specific"]),
-            zarr_id_array=self.specie_group["id"],
-            species=self.species,
-        )
+        mask = self._regions["is_specific"].to_numpy(dtype=bool)
 
         before = len(self.indices)
         self.indices = [i for i in self.indices if mask[i]]
@@ -522,89 +454,60 @@ class SingleSpecieDataset(Dataset):
         if after == 0:
             msg = (
                 f"[{self.species}][{self.split}] specificity_filter removed all {before} "
-                f"windows. Loosen the threshold or check that {table_ref.location} matches this split."
+                "windows. Loosen the threshold or check that the regions annotation matches this split."
             )
             logger.error(msg)
             raise ValueError(msg)
 
         logger.info(
             f"[{self.species}][{self.split}] specificity_filter: {after}/{before} windows kept "
-            f"({100.0 * after / max(1, before):.1f}%); table={table_ref.location}"
+            f"({100.0 * after / max(1, before):.1f}%)"
         )
 
-    def _resolve_table(self, kind: TableKind) -> TableRef:
-        """Resolve one table: see :mod:`regrex.data.table_access` -- it must be a registered,
-        native, present, unstale table (no Parquet fallback, no override). Resolved (and
-        verified) once per kind and recorded as used, so its content enters cache identities.
-
-        Raises:
-            FileNotFoundError: No native table is registered for ``kind``.
-            ValueError: The registered table's content no longer matches its digest.
-        """
-        ref = self._resolved_tables.get(kind)
-        if ref is None:
-            ref = resolve_table(
-                self.zarr_root,
-                self.species,
-                kind,
-                root=self.zarr_group,
-                inventory=self.inventory,
-                verify=self.verify_tables,
-            )
-            self._resolved_tables[kind] = ref
-        self._used_tables[kind] = ref
-        return ref
-
-    def _check_native_ids(self, ref: TableRef) -> None:
-        """Full ``id`` alignment check for the table (once verification is enabled)."""
-        if self.verify_tables and "id" in self.specie_group:
-            ref.check_ids(self.specie_group["id"])
-
     @property
-    def table_identity(self) -> dict[str, object]:
-        """Content identity of every table this dataset actually read.
+    def annotation_identity(self) -> dict[str, object]:
+        """Content identity of the regions and tracks annotations this dataset read.
 
-        A table read with verification enabled reuses its registered digest; one read with
-        ``verify_tables=False`` is digested from disk instead and marked ``verified: False``, so
-        an evaluation cache is never reused when the masks or row selection it was built from
-        changed without a corresponding registration. Every entry carries ``storage: "zarr"``.
+        A verified annotation reuses its registered digest; one read with
+        ``verify_annotations=False`` is digested from disk instead and marked ``verified: False``,
+        so an evaluation cache is never reused when the masks or row selection it was built from
+        changed without a corresponding registration.
 
         Paths never enter the identity, so relocating a dataset does not invalidate caches.
         """
-        if self._table_identity is None:
-            self._table_identity = {kind: ref.identity() for kind, ref in sorted(self._used_tables.items())}
-        return self._table_identity
+        return {"regions": self._regions_ref.identity(), "tracks": self._tracks_ref.identity()}
 
-    def _verify_index_correspondence(self, n_random_checks: int = 20, check_boundaries: bool = True):
+    def _verify_index_correspondence(
+        self, column: str | None = None, n_random_checks: int = 20, check_boundaries: bool = True
+    ):
         """
-        Verify that the coords table's rows correspond correctly to zarr array positions.
+        Verify that the regions annotation's rows correspond correctly to zarr array positions.
 
         Args:
+            column: Split-annotation variable being verified against, for log messages only.
             n_random_checks: Number of random samples to verify
             check_boundaries: If True, always check first and last indices
         """
-        logger.info(f"[{self.species}][{self.split}] Verifying index correspondence...")
+        logger.info("[%s][%s] Verifying index correspondence (split column=%r)...", self.species, self.split, column)
 
-        coords_ref = self._resolve_table("coords")
-
-        coords = coords_ref.read()
+        coords = self._regions
 
         # Check 1: Index must be sequential 0-based (FAST - just metadata check)
         if not coords.index.equals(pd.RangeIndex(len(coords))):
             logger.error(
-                f"[{self.species}] coords table index is not sequential 0-based! "
+                f"[{self.species}] regions annotation index is not sequential 0-based! "
                 f"Index: min={coords.index.min()}, max={coords.index.max()}, len={len(coords)}"
             )
             raise ValueError(
-                f"Coords table index must be sequential 0-based (0 to {len(coords) - 1}) for zarr correspondence."
+                f"Regions annotation index must be sequential 0-based (0 to {len(coords) - 1}) for zarr correspondence."
             )
 
         # Check 2: Lengths must match
         zarr_len = self.sequences.shape[0]
         coords_len = len(coords)
         if zarr_len != coords_len:
-            logger.error(f"[{self.species}] Length mismatch! zarr: {zarr_len}, coords table: {coords_len}")
-            raise ValueError("Zarr and coords table lengths don't match!")
+            logger.error(f"[{self.species}] Length mismatch! zarr: {zarr_len}, regions annotation: {coords_len}")
+            raise ValueError("Zarr and regions annotation lengths don't match!")
 
         # Check 3: If 'id' exists in zarr, verify samples
         if "id" not in self.specie_group:
@@ -646,11 +549,11 @@ class SingleSpecieDataset(Dataset):
             if zarr_id != coords_id:
                 logger.error(
                     f"[{self.species}] ID mismatch at position {zarr_idx}:\n"
-                    f"  zarr ID:        '{zarr_id}'\n"
-                    f"  coords table ID: '{coords_id}'"
+                    f"  zarr ID:            '{zarr_id}'\n"
+                    f"  regions annotation ID: '{coords_id}'"
                 )
                 raise ValueError(
-                    "ID mismatch detected - zarr arrays and coords table are not synchronized! "
+                    "ID mismatch detected - zarr arrays and the regions annotation are not synchronized! "
                     "This likely means the dataset was created incorrectly."
                 )
 
@@ -687,7 +590,7 @@ class SingleSpecieDataset(Dataset):
         target = torch.from_numpy(self.targets[zarr_idx])
 
         # Compute geometric content_mask (L_wide,) and target_mask (T,) from
-        # per-window padding stored in the coords table.  The content_mask
+        # per-window padding stored in the regions annotation.  The content_mask
         # marks synthetic fill (chromosome-end padding) as False; real genomic
         # bases — including ambiguous N — are True.  The same crop/shift/RC
         # applied to seq must be applied to content_mask.
@@ -772,7 +675,7 @@ class MultiSpecieRandomDataset(Dataset):
         seed: int = 42,
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
         target_array: str = "target",
-        verify_tables: bool = True,
+        verify_annotations: bool = True,
     ):
         """
         Args:
@@ -789,6 +692,7 @@ class MultiSpecieRandomDataset(Dataset):
                 `Augmentation` instances — each species gets its own freshly-built
                 instances so per-species state (e.g. `StochasticShift`'s effective
                 `max_shift` after `validate`) can't leak across species.
+            verify_annotations: Forwarded to each per-species SingleSpecieDataset.
         """
         store_path = resolve_store_path(zarr_root)
         self.zarr_root = store_path if is_remote(store_path) else Path(store_path)
@@ -810,7 +714,7 @@ class MultiSpecieRandomDataset(Dataset):
                 split_config=split_config,
                 target_array=target_array,
                 augmentations=augmentations,
-                verify_tables=verify_tables,
+                verify_annotations=verify_annotations,
             )
 
             self.datasets[species] = dataset

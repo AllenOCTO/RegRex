@@ -230,3 +230,17 @@ def test_resolve_rejects_source_array_track_order_mismatch(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="track order"):
         resolve_target_array(group, "target_affine")
+
+
+def test_resolve_rejects_dataset_track_names_mismatch(tmp_path) -> None:
+    # The dataset's authoritative track order (the tracks annotation's track_id, passed in as
+    # track_names) is checked against the derived array's recorded order, independent of any
+    # legacy celltype_names attrs.
+    group = _group(tmp_path)
+    record = _record()  # track_names = ("track_a", "track_b")
+    _publish_derived(group, record)
+
+    with pytest.raises(ValueError, match="track order"):
+        resolve_target_array(group, "target_affine", track_names=["track_b", "track_a"])
+
+    assert resolve_target_array(group, "target_affine", track_names=["track_a", "track_b"]).path == "target_affine"

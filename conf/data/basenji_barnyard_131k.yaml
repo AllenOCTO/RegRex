@@ -10,7 +10,7 @@ species:
   - human
   - mouse
 split_config:
-  method: orthology
+  method: annotation
 batch_size: 1
 num_workers: 8
 pin_memory: true

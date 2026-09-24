@@ -6,7 +6,7 @@ species:
   - Macaca_mulatta
   - Callithrix_jacchus
 split_config:
-  method: orthology
+  method: annotation
 batch_size: 4
 num_workers: 16
 pin_memory: true

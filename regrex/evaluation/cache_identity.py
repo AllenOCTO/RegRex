@@ -20,7 +20,10 @@ from regrex.data.target_transforms import BorzoiSquashedScale
 from regrex.models.base import BaseModel
 from regrex.utils.versioning import get_git_info
 
-PREDICTION_CACHE_SCHEMA_VERSION = 4
+PREDICTION_CACHE_SCHEMA_VERSION = 5
+"""Bumped from 4: dataset identity now reports annotation (regions/tracks) content under an
+"annotations" key instead of the legacy per-table "tables" key, invalidating caches built with
+the previous key."""
 _HASH_CHUNK_SIZE_BYTES = 1024 * 1024
 _PATH_KEY_SUFFIXES = ("_path", "_root", "_dir")
 _ZARR_METADATA_NAMES = {".zarray", ".zattrs", ".zgroup", ".zmetadata", "zarr.json"}
@@ -284,23 +287,24 @@ def _target_view_identity(dataset: object) -> dict[str, object]:
     return identity
 
 
-def _table_identity(dataset: object) -> dict[str, object]:
-    """Content identity of every native table the dataset actually read.
+def _annotation_identity(dataset: object) -> dict[str, object]:
+    """Content identity of the regions/tracks annotations the dataset actually read.
 
-    Coords determine split membership and the padding-derived masks; a specificity table,
-    when the filter is enabled, determines which rows are selected. Both therefore change
-    what a cache holds and must be part of its identity. Verified native tables contribute
-    their registered logical digest. With verification disabled, the table is digested from
-    what is on disk and marked unverified. Only content -- rows, digest, kind, and verification
-    status -- contributes, never filesystem paths, so a relocated dataset still hits its cache.
+    The regions annotation determines split membership and the padding-derived masks; its
+    ``is_specific`` variable, when the filter is enabled, determines which rows are selected.
+    Both therefore change what a cache holds and must be part of its identity. A verified
+    annotation contributes its registered logical digest. With verification disabled, it is
+    digested from what is on disk and marked unverified. Only content -- rows, digest, axis, and
+    verification status -- contributes, never filesystem paths, so a relocated dataset still hits
+    its cache.
 
-    Datasets that expose no table identity at all (for example non-Zarr or mock datasets)
+    Datasets that expose no annotation identity at all (for example non-Zarr or mock datasets)
     contribute nothing, leaving those cache identities byte-for-byte unchanged.
     """
-    tables = getattr(dataset, "table_identity", None)
-    if not isinstance(tables, Mapping) or not tables:
+    annotations = getattr(dataset, "annotation_identity", None)
+    if not isinstance(annotations, Mapping) or not annotations:
         return {}
-    return {"tables": _canonical_value(dict(tables))}
+    return {"annotations": _canonical_value(dict(annotations))}
 
 
 def build_dataset_cache_identity(dataset: object) -> dict[str, object]:
@@ -326,7 +330,7 @@ def build_dataset_cache_identity(dataset: object) -> dict[str, object]:
                 str(species): _indices_identity(indices) for species, indices in sorted(sampling_indices.items())
             }
     identity.update(_target_view_identity(dataset))
-    identity.update(_table_identity(dataset))
+    identity.update(_annotation_identity(dataset))
     nested_datasets = getattr(dataset, "datasets", None)
     if isinstance(nested_datasets, Mapping):
         identity["datasets"] = {

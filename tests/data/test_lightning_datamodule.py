@@ -23,7 +23,7 @@ class MockSingleSpecieDataset:
         split_config,
         target_array="target",
         augmentations=None,
-        verify_tables=True,
+        verify_annotations=True,
     ):
         self.zarr_root = zarr_root
         self.split = split
@@ -56,7 +56,7 @@ class MockMultiSpecieRandomDataset:
         samples_per_specie=None,
         seed=42,
         augmentations=None,
-        verify_tables=True,
+        verify_annotations=True,
     ):
         self.zarr_root = zarr_root
         self.split = split

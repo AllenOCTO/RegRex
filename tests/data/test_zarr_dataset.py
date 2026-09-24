@@ -10,8 +10,9 @@ import zarr
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
+from regrex.data.annotations import InvalidAnnotationError
 from regrex.data.augmentations import ReverseComplement, StochasticShift
-from regrex.data.table_access import write_coords_table
+from regrex.data.dataset_store import publish_frame, read_inventory, stamp_schema_version
 from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
 from regrex.data.target_storage import (
     TARGET_MATERIALIZATIONS_ATTR,
@@ -26,6 +27,15 @@ from regrex.data.zarr_dataset import (
     collate_multispecies_random,
 )
 from regrex.utils.sequence_encoding import NUM_BASES
+from tests.data.store_helpers import make_store
+
+
+def _publish(zarr_root, species: str, coords_df: pd.DataFrame, track_ids) -> None:
+    """Publish regions + tracks annotations for a species already holding seq/target/id."""
+    publish_frame(str(zarr_root), species, "regions", coords_df, produced_by="test fixture")
+    publish_frame(
+        str(zarr_root), species, "tracks", pd.DataFrame({"track_id": list(track_ids)}), produced_by="test fixture"
+    )
 
 
 @pytest.fixture
@@ -40,6 +50,7 @@ def toy_zarr_data(tmp_path):
 
     # Create zarr store
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
 
     # Dataset parameters
     species_list = ["human", "mouse", "rat"]
@@ -63,9 +74,7 @@ def toy_zarr_data(tmp_path):
 
         # Targets (float32), have to be positive
         grp.create_array("target", data=np.abs(np.random.randn(n, T, C)).astype(np.float32))
-
-        # Celltype names as metadata
-        grp.attrs["celltype_names"] = [f"celltype_{i}" for i in range(C)]
+        track_ids = [f"celltype_{i}" for i in range(C)]
 
         # Similarity (2 other species)
         n_other = len(species_list) - 1
@@ -84,15 +93,15 @@ def toy_zarr_data(tmp_path):
         grp.create_array("id", data=np.array(ids))
         coords_df = pd.DataFrame(
             {
-                "chrom": chroms,
+                "id": ids,
+                "chromosome": chroms,
                 "start": np.arange(n) * 1000,
                 "end": (np.arange(n) + 1) * 1000,
-                "id": ids,
                 "left_pad": np.zeros(n, dtype=int),
                 "right_pad": np.zeros(n, dtype=int),
             }
         )
-        write_coords_table(str(zarr_root), grp, coords_df, produced_by="test fixture")
+        _publish(zarr_root, species, coords_df, track_ids)
 
     # Create split config for chromosome-based splits
     split_config = {
@@ -213,6 +222,7 @@ def test_reverse_complement_index_mode_preserves_n_and_padding(tmp_path):
     zarr_root = tmp_path / "ns.zarr"
 
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
     _, T, C, n = 10, 4, 2, 20
     grp = root.create_group("human")
 
@@ -221,22 +231,22 @@ def test_reverse_complement_index_mode_preserves_n_and_padding(tmp_path):
     seqs = np.tile(seq_template, (n, 1))
     grp.create_array("seq", data=seqs)
     grp.create_array("target", data=np.ones((n, T, C), dtype=np.float32))
-    grp.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
+    track_ids = [f"ct_{i}" for i in range(C)]
 
     chroms = ["chr1"] * 12 + ["chr2"] * 4 + ["chr3"] * 4
     ids = [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)]
     grp.create_array("id", data=np.array(ids))
     coords_df = pd.DataFrame(
         {
-            "chrom": chroms,
+            "id": ids,
+            "chromosome": chroms,
             "start": np.arange(n) * 1000,
             "end": (np.arange(n) + 1) * 1000,
-            "id": ids,
             "left_pad": np.zeros(n, dtype=int),
             "right_pad": np.zeros(n, dtype=int),
         }
     )
-    write_coords_table(str(zarr_root), grp, coords_df, produced_by="test fixture")
+    _publish(zarr_root, "human", coords_df, track_ids)
 
     split_config = {
         "method": "chromosome",
@@ -278,6 +288,7 @@ def test_reverse_complement_onehot_mode(toy_zarr_data, tmp_path):
     zarr_root = tmp_path / "onehot.zarr"
 
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
     L, T, C, n = 100, 8, 5, 40
     grp = root.create_group("human")
 
@@ -288,7 +299,7 @@ def test_reverse_complement_onehot_mode(toy_zarr_data, tmp_path):
         seqs[i, np.arange(L), indices] = 1.0
     grp.create_array("seq", data=seqs)
     grp.create_array("target", data=np.abs(np.random.randn(n, T, C)).astype(np.float32))
-    grp.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
+    track_ids = [f"ct_{i}" for i in range(C)]
 
     n_train = int(0.6 * n)
     n_val = int(0.2 * n)
@@ -297,15 +308,15 @@ def test_reverse_complement_onehot_mode(toy_zarr_data, tmp_path):
     grp.create_array("id", data=np.array(ids))
     coords_df = pd.DataFrame(
         {
-            "chrom": chroms,
+            "id": ids,
+            "chromosome": chroms,
             "start": np.arange(n) * 1000,
             "end": (np.arange(n) + 1) * 1000,
-            "id": ids,
             "left_pad": np.zeros(n, dtype=int),
             "right_pad": np.zeros(n, dtype=int),
         }
     )
-    write_coords_table(str(zarr_root), grp, coords_df, produced_by="test fixture")
+    _publish(zarr_root, "human", coords_df, track_ids)
 
     split_config = {
         "method": "chromosome",
@@ -363,6 +374,7 @@ def shift_zarr_data(tmp_path):
     zarr_root = tmp_path / "shift.zarr"
 
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
     shift_pad = 5
     L = 20  # model input length
     L_wide = L + 2 * shift_pad
@@ -372,22 +384,22 @@ def shift_zarr_data(tmp_path):
     seq_arr = grp.create_array("seq", data=np.random.randint(0, NUM_BASES, size=(n, L_wide), dtype=np.uint8))
     seq_arr.attrs["shift_pad"] = shift_pad
     grp.create_array("target", data=np.abs(np.random.randn(n, T, C)).astype(np.float32))
-    grp.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
+    track_ids = [f"ct_{i}" for i in range(C)]
 
     chroms = ["chr1"] * n
     ids = [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)]
     grp.create_array("id", data=np.array(ids))
     coords_df = pd.DataFrame(
         {
-            "chrom": chroms,
+            "id": ids,
+            "chromosome": chroms,
             "start": np.arange(n) * 1000,
             "end": (np.arange(n) + 1) * 1000,
-            "id": ids,
             "left_pad": np.zeros(n, dtype=int),
             "right_pad": np.zeros(n, dtype=int),
         }
     )
-    write_coords_table(str(zarr_root), grp, coords_df, produced_by="test fixture")
+    _publish(zarr_root, "human", coords_df, track_ids)
 
     split_config = {"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []}
     return {"zarr_root": zarr_root, "split_config": split_config, "shift_pad": shift_pad, "L": L}
@@ -1202,6 +1214,7 @@ def padded_zarr_data(tmp_path):
     zarr_root = tmp_path / "pad_test.zarr"
 
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
     L, T, C = 1000, 8, 3
     N = 2
 
@@ -1209,16 +1222,16 @@ def padded_zarr_data(tmp_path):
     seq_arr = grp.create_array("seq", data=np.random.randint(0, 5, size=(N, L), dtype=np.int8))
     seq_arr.attrs["shift_pad"] = 0
     grp.create_array("target", data=np.abs(np.random.randn(N, T, C)).astype(np.float32))
-    grp.attrs["celltype_names"] = [f"ct{i}" for i in range(C)]
+    track_ids = [f"ct{i}" for i in range(C)]
 
     ids = ["chr1_0_1000", "chr1_5000_6000"]
     grp.create_array("id", data=np.array(ids))
     coords_df = pd.DataFrame(
         {
-            "chrom": ["chr1", "chr1"],
+            "id": ids,
+            "chromosome": ["chr1", "chr1"],
             "start": [0, 5000],
             "end": [1000, 6000],
-            "id": ids,
             # First window: 100 bp left pad, 0 right pad
             "left_pad": [100, 0],
             "right_pad": [0, 0],
@@ -1227,7 +1240,7 @@ def padded_zarr_data(tmp_path):
             "tgt_n_right_invalid": [0, 0],
         }
     )
-    write_coords_table(str(zarr_root), grp, coords_df, produced_by="test fixture")
+    _publish(zarr_root, "human", coords_df, track_ids)
 
     return {"zarr_root": zarr_root, "L": L, "T": T, "C": C}
 
@@ -1291,22 +1304,22 @@ def test_dataset_returns_target_mask(padded_zarr_data):
 
 
 def test_legacy_dataset_without_padding_columns_omits_target_mask(tmp_path):
-    """A coords table without padding metadata cannot provide an explicit target mask."""
+    """A regions annotation without padding variables cannot provide an explicit target mask."""
     zarr_root = tmp_path / "legacy.zarr"
 
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
     L, T, C = 100, 4, 2
     grp = root.create_group("human")
     seq_arr = grp.create_array("seq", data=np.random.randint(0, 5, size=(2, L), dtype=np.int8))
     seq_arr.attrs["shift_pad"] = 0
     grp.create_array("target", data=np.abs(np.random.randn(2, T, C)).astype(np.float32))
-    grp.attrs["celltype_names"] = ["ct0", "ct1"]
 
-    # Legacy schema: no left_pad / right_pad columns
+    # No left_pad / right_pad variables
     ids = ["chr1_0_100", "chr1_100_200"]
     grp.create_array("id", data=np.array(ids))
-    coords_df = pd.DataFrame({"chrom": ["chr1", "chr1"], "start": [0, 100], "end": [100, 200], "id": ids})
-    write_coords_table(str(zarr_root), grp, coords_df, produced_by="test fixture")
+    coords_df = pd.DataFrame({"id": ids, "chromosome": ["chr1", "chr1"], "start": [0, 100], "end": [100, 200]})
+    _publish(zarr_root, "human", coords_df, ["ct0", "ct1"])
 
     ds = SingleSpecieDataset(
         zarr_root=zarr_root,
@@ -1325,23 +1338,23 @@ def test_legacy_target_invalidity_falls_back_to_content_mask(tmp_path, caplog):
     zarr_root = tmp_path / "legacy_target_mask.zarr"
 
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
     grp = root.create_group("human")
     seq_arr = grp.create_array("seq", data=np.zeros((1, 512), dtype=np.int8))
     seq_arr.attrs["shift_pad"] = 0
     grp.create_array("target", data=np.ones((1, 4, 2), dtype=np.float32))
-    grp.attrs["celltype_names"] = ["ct0", "ct1"]
     grp.create_array("id", data=np.array(["chr1_0_512"]))
     coords_df = pd.DataFrame(
         {
-            "chrom": ["chr1"],
+            "id": ["chr1_0_512"],
+            "chromosome": ["chr1"],
             "start": [0],
             "end": [512],
-            "id": ["chr1_0_512"],
             "left_pad": [256],
             "right_pad": [0],
         }
     )
-    write_coords_table(str(zarr_root), grp, coords_df, produced_by="test fixture")
+    _publish(zarr_root, "human", coords_df, ["ct0", "ct1"])
 
     ds = SingleSpecieDataset(
         zarr_root=zarr_root,
@@ -1354,31 +1367,31 @@ def test_legacy_target_invalidity_falls_back_to_content_mask(tmp_path, caplog):
     assert not sample["content_mask"][:256].any()
     assert sample["content_mask"][256:].all()
     assert "target_mask" not in sample
-    assert "target-invalidity columns" in caplog.text
+    assert "target-invalidity variable(s)" in caplog.text
 
 
-def test_coords_row_count_must_match_zarr(tmp_path):
-    """Publishing a coords table with fewer rows than the zarr arrays must be rejected at write time."""
-    zarr_root = tmp_path / "mismatched_coords.zarr"
+def test_regions_row_count_must_match_zarr(tmp_path):
+    """Publishing a regions annotation with fewer rows than the zarr arrays must be rejected."""
+    zarr_root = tmp_path / "mismatched_regions.zarr"
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
     grp = root.create_group("human")
     grp.create_array("seq", data=np.zeros((2, 100), dtype=np.int8))
     grp.create_array("target", data=np.ones((2, 4, 1), dtype=np.float32))
     grp.create_array("id", data=np.array(["chr1_0_100", "chr1_100_200"]))
-    grp.attrs["celltype_names"] = ["ct0"]
     coords_df = pd.DataFrame(
         {
-            "chrom": ["chr1"],
+            "id": ["chr1_0_100"],
+            "chromosome": ["chr1"],
             "start": [0],
             "end": [100],
-            "id": ["chr1_0_100"],
             "left_pad": [0],
             "right_pad": [0],
         }
     )
 
-    with pytest.raises(ValueError, match="1 rows.*2"):
-        write_coords_table(str(zarr_root), grp, coords_df, produced_by="test fixture")
+    with pytest.raises(InvalidAnnotationError, match="1 rows.*2"):
+        publish_frame(str(zarr_root), "human", "regions", coords_df, produced_by="test fixture")
 
 
 def test_single_specie_dataset_selects_published_target_array(toy_zarr_data) -> None:
@@ -1400,7 +1413,7 @@ def test_single_specie_dataset_selects_published_target_array(toy_zarr_data) -> 
         "output_space": "derived",
         "pipeline_fingerprint": fingerprint,
         "materialization_fingerprint": "test-materialization-hash",
-        "track_names": list(group.attrs["celltype_names"]),
+        "track_names": [f"celltype_{i}" for i in range(toy_zarr_data["C"])],
         "shape": list(derived_values.shape),
         "dtype": str(derived_values.dtype),
     }
@@ -1446,3 +1459,98 @@ class TestTargetTransformParams:
 
         assert params.track_names == tuple(f"celltype_{i}" for i in range(n))
         assert params.sum_stat == ("mean",) * n
+
+
+# ---------------------------------------------------------------------------
+# Split by regions-annotation column, tracks-annotation labels, and annotation
+# verification (dataset-integrity foundation)
+# ---------------------------------------------------------------------------
+
+
+def _annotation_store(tmp_path, name: str = "annot.zarr"):
+    """A tiny single-species store with two split schemes on the regions annotation."""
+    regions = pd.DataFrame(
+        {
+            "id": ["a", "b", "c", "d"],
+            "chromosome": ["chr1"] * 4,
+            "start": [0, 100, 200, 300],
+            "end": [100, 200, 300, 400],
+            "split": ["train", "train", "val", "test"],
+            "fold_0": ["val", "train", "train", "test"],
+        }
+    )
+    store = tmp_path / name
+    make_store(store, species="human", n_regions=4, regions=regions)
+    return store
+
+
+def test_split_by_annotation_uses_default_split_column(tmp_path):
+    """split_config.method='annotation' with no `column` reads the 'split' variable."""
+    store = _annotation_store(tmp_path)
+    dataset = SingleSpecieDataset(
+        zarr_root=store, split="train", species="human", split_config={"method": "annotation"}
+    )
+    assert set(dataset.indices) == {0, 1}
+
+
+def test_split_by_annotation_selects_named_column(tmp_path):
+    """Naming a different regions-annotation variable selects that split scheme instead."""
+    store = _annotation_store(tmp_path)
+    dataset = SingleSpecieDataset(
+        zarr_root=store,
+        split="train",
+        species="human",
+        split_config={"method": "annotation", "column": "fold_0"},
+    )
+    assert set(dataset.indices) == {1, 2}
+
+
+def test_split_by_annotation_unknown_column_raises(tmp_path):
+    """An unknown split column names the available regions-annotation variables."""
+    store = _annotation_store(tmp_path)
+    with pytest.raises(ValueError, match="no 'nonexistent' variable"):
+        SingleSpecieDataset(
+            zarr_root=store,
+            split="train",
+            species="human",
+            split_config={"method": "annotation", "column": "nonexistent"},
+        )
+
+
+def test_celltype_names_come_from_tracks_annotation(tmp_path):
+    """The dataset's celltype_names are the tracks annotation's track_id, in row order."""
+    store = tmp_path / "tracks.zarr"
+    make_store(store, species="human", n_regions=4, track_ids=["tA", "tB", "tC"])
+    dataset = SingleSpecieDataset(
+        zarr_root=store,
+        split="train",
+        species="human",
+        split_config={"method": "chromosome", "train_chroms": "auto", "val_chroms": [], "test_chroms": []},
+    )
+    assert dataset.celltype_names == ["tA", "tB", "tC"]
+
+
+def test_verify_annotations_true_catches_tampered_value(tmp_path):
+    """verify_annotations=True re-checks the registered digest; False trusts the store as-is."""
+    store = tmp_path / "tampered.zarr"
+    make_store(store, species="human", n_regions=4)
+
+    root = zarr.open_group(str(store), mode="r")
+    entry = read_inventory(root).entry_for("human", "regions")
+    assert entry is not None
+
+    # Tamper with the registered generation directly, bypassing publish()/set_variables().
+    group = zarr.open_group(str(store), mode="a")
+    group[entry.path]["start"][0] += 12345
+
+    split_config = {"method": "chromosome", "train_chroms": "auto", "val_chroms": [], "test_chroms": []}
+    with pytest.raises(InvalidAnnotationError, match="content changed"):
+        SingleSpecieDataset(
+            zarr_root=store, split="train", species="human", split_config=split_config, verify_annotations=True
+        )
+
+    # With verification disabled, only presence is checked -- the tampered value is not caught.
+    dataset = SingleSpecieDataset(
+        zarr_root=store, split="train", species="human", split_config=split_config, verify_annotations=False
+    )
+    assert len(dataset) == 4
