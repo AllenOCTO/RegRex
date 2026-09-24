@@ -320,4 +320,7 @@ def read(store: Any, group: str, axis: AnnotationAxis, *, label: str) -> xr.Data
         ).load()
     except (KeyError, TypeError, ValueError) as exc:
         return _fail(InvalidAnnotationError, f"{label}: {group!r} is not a readable annotation: {exc}")
+    for variable in ds.variables.values():
+        # Decoding exposes the storage fill value as an attr; it is not annotation metadata.
+        variable.attrs.pop("_FillValue", None)
     return validate(ds, axis, label=label)
