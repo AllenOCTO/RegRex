@@ -43,6 +43,10 @@ For each requested species the script:
   `id`;
 - builds the `tracks` annotation from the `celltype_names` (+ `descriptions`) attrs already on
   `target`/the species group;
+- describes every column: known columns get standard descriptions; `split`/`fold*` columns whose
+  values are split names get role `split`; raw fold labels (e.g. `fold3`, `valid`) are kept with a
+  plain description; any other column gets a generic description and a logged warning, so review
+  and improve those descriptions after converting;
 - publishes both as the `regions`/`tracks` annotations, recording
   `provenance={"converted_from": {"path": ..., "sha256": ...}}`;
 - sets the root schema version to 2 and removes the superseded `regrex_table_inventory` root
@@ -56,5 +60,5 @@ silently re-converted. Re-running after a failure partway through is safe.
 
 Runtime readers (`SingleSpecieDataset`, `ZarrDataModule`, orthology indexing, specificity
 filtering) read only the registered `regions`/`tracks` annotations; they never fall back to the
-Parquet sidecars. For orthology or annotation-based splitting, the dataset's own `regions`
-annotation must contain the intended `split` column.
+Parquet sidecars. For annotation-based splitting, the `regions` annotation must contain a
+split scheme with role `split`; check `open_dataset(store).species[0].split_options`.

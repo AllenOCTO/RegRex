@@ -243,8 +243,8 @@ dataset.zarr/
 ```
 
 See [Datasets](../datasets.md#layout) for the
-annotation layout. Split assignment (`scripts/assign_orthology_splits.py`) writes a new
-`split` variable into each species' registered `regions` annotation.
+annotation layout. Split assignment (`scripts/assign_orthology_splits.py`) adds a split scheme
+(role `split`) to each species' `regions` annotation.
 
 ### 6. Create orthology-aware data splits
 
@@ -270,9 +270,13 @@ uv run python scripts/assign_orthology_splits.py \
 - `--ratios`: Train/validation/test split proportions
 - `--overlap-threshold-percent`: Minimum overlap to consider windows as overlapping (30% recommended)
 - `--seed`: Random seed for reproducibility
+- `--column`: Name of the split scheme to write (default `split`); use e.g. `fold_0` to add another
+  scheme next to existing ones
+- `--description`: One-line description of the scheme (default: method and key parameters)
+- `--overwrite`: Replace an existing scheme of the same name
 
-The `split` variable is written into each species' registered `regions` annotation
-via `regrex.data.dataset_store.set_variables`.
+Every species is checked before anything is written, so all species end up on the same scheme.
+Select it for training with `split_config: {method: annotation, column: <name>}`.
 
 <details>
 <summary>Orthology graph details</summary>
