@@ -85,7 +85,7 @@ RegRexDataset(schema_version=2)
   species (1):
     [regions] human  rows=6  sha256=7c5e0258a0b7  human/annotations/regions/4188...
     [tracks] human  rows=3  sha256=eb26ae031bbc  human/annotations/tracks/7eea...
-    human  N=6  bins=4  C=3  targets=['target']  region_vars=['chromosome', 'end', 'split', 'start']  n_tracks=3  split_variables=['split']
+    human  N=6  bins=4  C=3  targets=['target']  region_vars=['chromosome', 'end', 'split', 'start']  n_tracks=3  split_options=['chromosome', 'split']
 ```
 
 Per-species facts are also available as fields:
@@ -95,6 +95,7 @@ human = ds.species[0]
 human.n_samples, human.output_bins, human.n_celltypes  # (6, 4, 3)
 human.region_variables                                 # ('chromosome', 'end', 'split', 'start')
 human.split_variables                                  # ('split',)
+human.split_options                                    # ('chromosome', 'split'): empty means not trainable yet
 human.target_arrays                                    # ('target',)
 ```
 
@@ -223,6 +224,8 @@ several variables in one publication. Other variables, their attrs and the prove
 ## Good practices
 
 - **Survey before loading.** Start with `open_dataset().describe()`; it never reads values.
+- **Check it can train.** `species.split_options` lists the usable splits; add one with `add_split`
+  if it is empty.
 - **Slice arrays.** Index `target`/`seq` by rows and tracks instead of reading them whole,
   especially on cloud storage.
 - **Keep verification on.** Use `verify_annotations: false` only for quick local iteration; the

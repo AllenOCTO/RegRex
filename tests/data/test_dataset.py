@@ -199,7 +199,7 @@ def test_open_dataset_lists_split_variables(tiny_dataset):
     mouse = next(s for s in ds.species if s.name == "mouse")
     assert mouse.split_variables == ()
 
-    assert "split_variables=['split']" in ds.describe()
+    assert "split_options=['chromosome', 'split']" in ds.describe()
 
 
 def test_open_dataset_reads_no_annotation_values(tiny_dataset, monkeypatch):
@@ -211,3 +211,23 @@ def test_open_dataset_reads_no_annotation_values(tiny_dataset, monkeypatch):
 
     monkeypatch.setattr(ann, "read", fail)
     assert open_dataset(tiny_dataset["store"]).species
+
+
+def test_split_options_list_chromosome_and_split_variables(tmp_path):
+    from regrex.data.annotations import split_info
+
+    regions = pd.DataFrame(
+        {
+            "id": ["a", "b"],
+            "chromosome": ["chr1", "chr2"],
+            "start": [0, 10],
+            "end": [5, 15],
+            "fold_0": ["train", "test"],
+        }
+    )
+    with_coords = make_store(tmp_path / "c.zarr", n_regions=2, regions=regions, variables={"fold_0": split_info("F0.")})
+    bare = make_store(tmp_path / "b.zarr", n_regions=2, annotations=False)
+
+    assert open_dataset(with_coords).species[0].split_options == ("chromosome", "fold_0")
+    assert open_dataset(bare).species[0].split_options == ()
+    assert "none (add a split to train)" in open_dataset(bare).describe()

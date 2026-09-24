@@ -115,6 +115,14 @@ class SpeciesInfo:
     n_tracks: int | None = None
     split_variables: tuple[str, ...] = ()
 
+    @property
+    def split_options(self) -> tuple[str, ...]:
+        """Ways this species can be split for training: ``"chromosome"`` when the regions
+        annotation has coordinates (``split_config.method: chromosome``), then each split
+        variable (``method: annotation`` with ``column``). Empty means it cannot be trained yet."""
+        by_chromosome = ("chromosome",) if "chromosome" in self.region_variables else ()
+        return by_chromosome + self.split_variables
+
 
 @dataclass(frozen=True, repr=False)
 class RegRexDataset:
@@ -173,7 +181,7 @@ class RegRexDataset:
         lines += [
             f"    {s.name}  N={s.n_samples}  bins={s.output_bins}  C={s.n_celltypes}  "
             f"targets={list(s.target_arrays)}  region_vars={list(s.region_variables)}  "
-            f"n_tracks={s.n_tracks}  split_variables={list(s.split_variables)}"
+            f"n_tracks={s.n_tracks}  split_options={list(s.split_options) or 'none (add a split to train)'}"
             for s in self.species
         ]
         return "\n".join(lines)
