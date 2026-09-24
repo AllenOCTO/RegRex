@@ -1,4 +1,4 @@
-"""Compute per-species specificity tables from a built zarr.
+"""Compute per-species specificity and write it into the ``regions`` annotation.
 
 Usage:
     uv run python scripts/compute_specificity.py \
@@ -10,19 +10,19 @@ Usage:
         preprocess.std_threshold=1.0
 
 ``preprocess.zarr_root`` accepts either the dataset directory or the ``*.zarr`` store inside it.
-Each species' table is stored natively in the store at ``<species>/tables/specificity`` and
-registered in the dataset table inventory.
+Each species' scores are written as the ``specificity_score`` and ``is_specific`` variables of its
+``regions`` annotation (see :mod:`regrex.data.annotations`); pass ``preprocess.overwrite=true`` to
+replace them.
 """
 
 from __future__ import annotations
 
 import hydra
-import zarr
 from omegaconf import DictConfig, OmegaConf
 
 from regrex.data.dataset import resolve_store_path
+from regrex.data.dataset_store import resolve, set_variables
 from regrex.data.specificity import compute_specificity
-from regrex.data.table_access import publish_native_table, resolve_table
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import path_exists
 
@@ -41,13 +41,10 @@ def _resolve_species(cfg: dict) -> tuple[str, list[str]]:
     return store_path, species_list
 
 
-def _already_registered(store_path: str, species: str) -> bool:
-    """True when this species already has a registered (native) specificity table."""
-    try:
-        resolve_table(store_path, species, "specificity", verify=False)
-    except FileNotFoundError:
-        return False
-    return True
+def _already_has_specificity(store_path: str, species: str) -> bool:
+    """True when this species' ``regions`` annotation already carries specificity scores."""
+    ref = resolve(store_path, species, "regions", verify=False)
+    return "specificity_score" in ref.dataset().data_vars
 
 
 def run(cfg: dict) -> None:
@@ -66,9 +63,10 @@ def run(cfg: dict) -> None:
     overwrite = bool(cfg.get("overwrite", False))
 
     for species in species_list:
-        if _already_registered(store_path, species) and not overwrite:
+        if _already_has_specificity(store_path, species) and not overwrite:
             msg = (
-                f"[{species}] a specificity table is already registered. Pass preprocess.overwrite=true to replace it."
+                f"[{species}] specificity_score is already registered in the regions annotation. "
+                "Pass preprocess.overwrite=true to replace it."
             )
             logger.error(msg)
             raise FileExistsError(msg)
@@ -82,15 +80,43 @@ def run(cfg: dict) -> None:
             aggregator=aggregator,  # type: ignore[arg-type]
             chunk_size=chunk_size,
         )
-        # Published (registered) only after it was written and read back.
-        species_group = zarr.open_group(store_path, mode="a")[species]
-        publish_native_table(
+
+        ref = resolve(store_path, species, "regions", verify=False)
+        n_rows = int(ref.dataset().sizes[ref.axis.dim])
+        if len(df) != n_rows:
+            msg = f"[{species}] specificity scores cover {len(df)} rows but the regions annotation has {n_rows}."
+            logger.error(msg)
+            raise ValueError(msg)
+
+        variable_attrs = {
+            "specificity_score": {
+                "method": method,
+                "rule": rule,
+                "std_threshold": std_threshold,
+                "threshold": meta["score_threshold"],
+                "aggregator": aggregator,
+                "source": "target",
+            },
+            "is_specific": {
+                "method": method,
+                "rule": rule,
+                "std_threshold": std_threshold,
+                "threshold": meta["score_threshold"],
+                "source": "specificity_score",
+            },
+        }
+        set_variables(
             store_path,
-            species_group,  # type: ignore[arg-type]
-            "specificity",
-            df,
+            species,
+            "regions",
+            {"specificity_score": df["specificity"].to_numpy(), "is_specific": df["is_specific"].to_numpy()},
             produced_by="scripts/compute_specificity.py",
-            provenance=meta,
+            overwrite=overwrite,
+            variable_attrs=variable_attrs,
+        )
+        logger.info(
+            f"[{species}] wrote specificity_score/is_specific to the regions annotation "
+            f"({meta['n_specific']}/{meta['n_total']} specific)."
         )
 
 

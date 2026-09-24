@@ -14,8 +14,7 @@ import zarr
 from pyfaidx import Fasta
 
 from regrex.data import zarr_build as zarr_build_module
-from regrex.data.dataset import REGREX_DATASET_SCHEMA_VERSION, SCHEMA_VERSION_KEY
-from regrex.data.table_access import load_table
+from regrex.data.dataset_store import DATASET_SCHEMA_VERSION, SCHEMA_VERSION_ATTR, resolve
 from regrex.data.zarr_build import (
     bigwig_bins_strict,
     build_from_cfg,
@@ -338,20 +337,21 @@ class TestWriteSpeciesIntegration:
         # Verify structure
         assert "test" in root
         # The builder stamps the dataset schema version on the store root.
-        assert root.attrs[SCHEMA_VERSION_KEY] == REGREX_DATASET_SCHEMA_VERSION
+        assert root.attrs[SCHEMA_VERSION_ATTR] == DATASET_SCHEMA_VERSION
         test_group = root["test"]
         assert test_group["seq"].shape == (2, 1000)
         assert test_group["target"].shape == (2, 10, 1)
 
-        # Verify cell type metadata
-        assert test_group.attrs["celltype_names"] == ["Astrocyte"]
-        assert test_group.attrs["n_celltypes"] == 1
-        assert test_group["target"].attrs["celltype_names"] == ["Astrocyte"]
+        # Verify cell type metadata is the tracks annotation, not group/array attrs.
+        assert "celltype_names" not in test_group.attrs
+        assert "celltype_names" not in test_group["target"].attrs
+        tracks = resolve(str(zarr_path), "test", "tracks").read()
+        assert tracks["track_id"].tolist() == ["Astrocyte"]
 
-        # Verify coords table
-        coords = load_table(str(zarr_path), "test", "coords")
+        # Verify regions annotation
+        coords = resolve(str(zarr_path), "test", "regions").read()
         assert len(coords) == 2
-        assert all(col in coords.columns for col in ["chrom", "start", "end", "left_pad", "right_pad"])
+        assert all(col in coords.columns for col in ["chromosome", "start", "end", "left_pad", "right_pad"])
 
     def test_multiple_cell_types(self, temp_dir, test_files):
         """Test with multiple cell types"""
@@ -382,8 +382,8 @@ class TestWriteSpeciesIntegration:
 
         test_group = root["test"]
         assert test_group["target"].shape == (2, 10, 2)  # 2 cell types
-        assert test_group.attrs["celltype_names"] == ["Astrocyte", "L5_ET"]
-        assert test_group.attrs["n_celltypes"] == 2
+        tracks = resolve(str(zarr_path), "test", "tracks").read()
+        assert tracks["track_id"].tolist() == ["Astrocyte", "L5_ET"]
 
     def test_window_filtering(self, temp_dir, test_files):
         """Test that invalid windows are filtered"""
@@ -516,9 +516,9 @@ class TestWriteSpeciesIntegration:
         np.testing.assert_array_equal(target[1, :, 0], np.full(10, 2.0, dtype=np.float32))
 
     def test_written_coords_are_registered(self, temp_dir, test_files):
-        """The builder publishes the coords sidecar to the dataset table inventory."""
-        from regrex.data.native_tables import native_table_digest, open_native_table
-        from regrex.data.table_inventory import read_inventory
+        """The builder publishes the regions/tracks annotations to the annotation inventory."""
+        from regrex.data.annotations import REGIONS, annotation_digest
+        from regrex.data.dataset_store import read_inventory
 
         fasta_path, bed_path, bw_path = test_files
         zarr_path = temp_dir / "test.zarr"
@@ -535,13 +535,11 @@ class TestWriteSpeciesIntegration:
             B=2,
         )
 
-        entry = read_inventory(zarr.open_group(str(zarr_path), mode="r")).entry_for("test", "coords")
+        entry = read_inventory(zarr.open_group(str(zarr_path), mode="r")).entry_for("test", "regions")
         assert entry is not None
-        assert entry.path == "test/tables/coords"
-        assert entry.storage == "zarr"
-        assert entry.external is False
-        table = open_native_table(root["test"], "coords")
-        digest = native_table_digest(table)
+        assert entry.produced_by == "regrex.data.zarr_build.write_species"
+        ref = resolve(str(zarr_path), "test", "regions")
+        digest = annotation_digest(ref.dataset(), REGIONS)
         assert (entry.sha256, entry.n_rows) == (digest.sha256, digest.n_rows)
 
 
@@ -724,8 +722,8 @@ class TestChromosomeMappingInZarr:
             chrom_mapping=chrom_mapping,
         )
 
-        coords = load_table(str(zarr_path), "test", "coords")
-        assert all(coords["chrom"] == "chr1")
+        coords = resolve(str(zarr_path), "test", "regions").read()
+        assert all(coords["chromosome"] == "chr1")
 
     def test_data_correct_with_mapping(self, temp_dir, test_files_with_mapping):
         """Sequence and target data should be correctly read using original names."""
@@ -1038,7 +1036,7 @@ class TestShiftPad:
     def test_coords_describe_central_window_not_widened_extent(self, temp_dir, shift_pad_files):
         """Coords keep meaning the central-L window, not the widened storage extent."""
         _, zarr_path = self._build(temp_dir, shift_pad_files, shift_pad=10, tag="coords")
-        coords = load_table(str(zarr_path), "test", "coords")
+        coords = resolve(str(zarr_path), "test", "regions").read()
         assert coords.loc[0, "start"] == 100000
         assert coords.loc[0, "end"] == 101000
 
@@ -1348,7 +1346,7 @@ class TestDP05CoordinateCorrection:
             B=1,
         )
 
-        coords = load_table(str(zarr_path), "test", "coords")
+        coords = resolve(str(zarr_path), "test", "regions").read()
         assert "tgt_n_left_invalid" in coords.columns
         assert "tgt_n_right_invalid" in coords.columns
         # right_pad=200 → 0 left-invalid, 2 right-invalid bins (each 100 bp)
@@ -1394,14 +1392,13 @@ class TestBuildFromCfgMultiSpeciesInventory:
 
         build_from_cfg(cfg)
 
-        from regrex.data.dataset import open_dataset
+        from regrex.data.dataset_store import read_inventory
 
-        handle = open_dataset(zarr_path.parent)
-        registered = {e.species: e for e in handle.registered_tables}
-        assert set(registered) == set(species), (
-            f"expected all 3 species registered, got {sorted(registered)} "
+        inventory = read_inventory(zarr.open_group(str(zarr_path), mode="r"))
+        registered_regions = {e.species for e in inventory.entries if e.axis == "regions"}
+        registered_tracks = {e.species for e in inventory.entries if e.axis == "tracks"}
+        assert registered_regions == set(species), (
+            f"expected all 3 species' regions registered, got {sorted(registered_regions)} "
             "(a stale root handle re-stamping schema_version wiped earlier registrations)"
         )
-        for name in species:
-            assert registered[name].storage == "zarr"
-        assert handle.is_self_contained
+        assert registered_tracks == set(species)

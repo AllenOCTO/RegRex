@@ -39,7 +39,7 @@ import pandas as pd
 import zarr
 from scipy.stats import pearsonr
 
-from regrex.data.table_access import load_table
+from regrex.data.dataset_store import resolve
 from regrex.data.tfr_to_zarr import (
     SOURCE_SPECS,
     _iter_examples,
@@ -89,7 +89,8 @@ def validate(
         logger.error(msg)
         raise ValueError(msg)
 
-    coords = load_table(zarr_root, species, "coords")
+    coords = resolve(zarr_root, species, "regions").read()
+    track_ids = resolve(zarr_root, species, "tracks").read()["track_id"].tolist()
     base = _split_base_offsets(coords)
     tfr_dir = rjoin(species_dir, "tfrecords")
     # Records/shard is constant (last shard partial), so a source record at (shard i, record j)
@@ -181,6 +182,7 @@ def validate(
         num_targets,
         bin_size,
         spec,
+        track_ids,
         out_dir,
     )
     _plot_track_scatter(
@@ -234,6 +236,7 @@ def _plot_coverage_overlay(
     num_targets,
     bin_size,
     spec,
+    track_ids,
     out_dir,
 ):
     """Overlay source vs zarr coverage over bins for the top-signal tracks of one region."""
@@ -245,7 +248,7 @@ def _plot_coverage_overlay(
     x = np.arange(target_bins) * bin_size / 1000.0  # kb along the target window
 
     fig, axes = plt.subplots(len(top_tracks), 1, figsize=(9, 2.1 * len(top_tracks)), sharex=True)
-    names = tgt_arr.attrs.get("celltype_names", [f"t{i}" for i in range(num_targets)])
+    names = track_ids if track_ids else [f"t{i}" for i in range(num_targets)]
     for ax, ti in zip(np.atleast_1d(axes), top_tracks, strict=False):
         ax.fill_between(x, s_tgt[:, ti], color="#94a3b8", label="source TFRecord", step="mid")
         ax.plot(x, z_tgt[:, ti], color="#2563eb", lw=0.7, label="zarr", drawstyle="steps-mid")

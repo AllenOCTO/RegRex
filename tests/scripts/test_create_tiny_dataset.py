@@ -9,9 +9,7 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data.dataset import stamp_schema_version
-from regrex.data.table_access import write_coords_table
-from regrex.data.table_inventory import read_inventory
+from regrex.data.dataset_store import publish_frame, read_inventory, stamp_schema_version
 
 _SCRIPT = Path(__file__).parents[2] / "scripts" / "create_tiny_dataset.py"
 _spec = importlib.util.spec_from_file_location("create_tiny_dataset", _SCRIPT)
@@ -21,10 +19,11 @@ _spec.loader.exec_module(create_tiny_dataset)
 
 SPECIES = "human"
 N, L, OUTPUT_BINS, C = 6, 16, 2, 3
+TRACK_IDS = [f"ct_{i}" for i in range(C)]
 
 
 def _build_input(input_path: Path) -> zarr.Group:
-    """A dataset directory with seq/target/id arrays but no coords table yet."""
+    """A dataset directory with seq/target/id arrays but no annotations yet."""
     input_path.mkdir(parents=True, exist_ok=True)
     store = input_path / "dataset.zarr"
     rng = np.random.default_rng(0)
@@ -40,7 +39,7 @@ def _build_input(input_path: Path) -> zarr.Group:
 def _coords_frame() -> pd.DataFrame:
     return pd.DataFrame(
         {
-            "chrom": ["chr1"] * N,
+            "chromosome": ["chr1"] * N,
             "start": np.arange(N),
             "end": np.arange(N) + 1,
             "id": [f"w{i}" for i in range(N)],
@@ -49,31 +48,54 @@ def _coords_frame() -> pd.DataFrame:
     )
 
 
-def test_native_input_stays_registered_in_the_tiny_copy(tmp_path):
-    """The tiny copy's coords table is always a registered, native Zarr table."""
-    group = _build_input(tmp_path / "in")
+def test_tiny_copy_publishes_regions_and_tracks(tmp_path):
+    """The tiny copy's regions/tracks annotations are registered and content-correct."""
+    _build_input(tmp_path / "in")
     store = tmp_path / "in" / "dataset.zarr"
-    write_coords_table(store, group, _coords_frame(), produced_by="test")
+    publish_frame(store, SPECIES, "regions", _coords_frame(), produced_by="test")
+    publish_frame(store, SPECIES, "tracks", pd.DataFrame({"track_id": TRACK_IDS}), produced_by="test")
     output_path = tmp_path / "out"
 
     create_tiny_dataset.create_tiny_multispecie_zarr(
         input_path=tmp_path / "in", output_path=output_path, species_list=[SPECIES], n_samples=2, seed=0
     )
 
-    inventory = read_inventory(zarr.open_group(str(output_path / "dataset.zarr"), mode="r"))
-    entry = inventory.entry_for(SPECIES, "coords")
-    assert entry is not None
-    assert entry.storage == "zarr"
+    out_store = str(output_path / "dataset.zarr")
+    inventory = read_inventory(zarr.open_group(out_store, mode="r"))
+    regions_entry = inventory.entry_for(SPECIES, "regions")
+    tracks_entry = inventory.entry_for(SPECIES, "tracks")
+    assert regions_entry is not None and tracks_entry is not None
+    assert regions_entry.n_rows == 2  # n_samples=2 requested
+    assert tracks_entry.n_rows == C  # tracks are copied in full, not subsetted
 
 
-def test_legacy_parquet_input_is_rejected_with_migration_guidance(tmp_path):
-    """A Parquet-only input can no longer be sampled without migrating it first."""
+def test_missing_regions_annotation_is_rejected(tmp_path):
+    """A store without a published regions annotation cannot be sampled."""
     _build_input(tmp_path / "in")
-    tables = tmp_path / "in" / "tables"
-    tables.mkdir()
-    coords_path = tables / f"{SPECIES}_coords.parquet"
-    _coords_frame().to_parquet(coords_path, index=False)
-    with pytest.raises(FileNotFoundError, match="migrate_dataset_tables"):
+    with pytest.raises(FileNotFoundError):
         create_tiny_dataset.create_tiny_multispecie_zarr(
             input_path=tmp_path / "in", output_path=tmp_path / "out", species_list=[SPECIES], n_samples=2, seed=0
         )
+
+
+def test_legacy_track_attrs_are_not_copied(tmp_path):
+    """celltype_names/n_celltypes/descriptions attrs are stripped from the tiny copy."""
+    group = _build_input(tmp_path / "in")
+    group.attrs["celltype_names"] = TRACK_IDS
+    group.attrs["n_celltypes"] = C
+    group["target"].attrs["celltype_names"] = TRACK_IDS
+    group["target"].attrs["descriptions"] = TRACK_IDS
+    store = tmp_path / "in" / "dataset.zarr"
+    publish_frame(store, SPECIES, "regions", _coords_frame(), produced_by="test")
+    publish_frame(store, SPECIES, "tracks", pd.DataFrame({"track_id": TRACK_IDS}), produced_by="test")
+    output_path = tmp_path / "out"
+
+    create_tiny_dataset.create_tiny_multispecie_zarr(
+        input_path=tmp_path / "in", output_path=output_path, species_list=[SPECIES], n_samples=2, seed=0
+    )
+
+    dest_group = zarr.open_group(str(output_path / "dataset.zarr"), mode="r")[SPECIES]
+    assert "celltype_names" not in dest_group.attrs
+    assert "n_celltypes" not in dest_group.attrs
+    assert "celltype_names" not in dest_group["target"].attrs
+    assert "descriptions" not in dest_group["target"].attrs

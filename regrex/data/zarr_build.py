@@ -15,9 +15,7 @@ from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
 from regrex.data.bigwig_signal import bigwig_bins_intervals
-from regrex.data.dataset import stamp_schema_version
-from regrex.data.table_access import write_coords_table
-from regrex.data.table_inventory import store_path_of
+from regrex.data.dataset_store import publish_frame, stamp_schema_version, store_path_of
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
 from regrex.utils.sequence_utils import adjust_sequence_to_length
@@ -516,14 +514,9 @@ def write_species(
         "target", shape=(N, T, F), chunks=(chunk_size, T, min(512, F)), dtype="float32", compressor=comp
     )
 
-    tgt_arr.attrs["celltype_names"] = celltype_names
-    tgt_arr.attrs["n_celltypes"] = F
     tgt_arr.attrs["target_mode"] = "bed_region" if bed_region_mode else "central_window"
     tgt_arr.attrs["target_length"] = target_length  # None in BED-region mode (per-region widths)
     tgt_arr.attrs["bin_size"] = bin_size  # None in BED-region mode (one bin per region)
-
-    g.attrs["celltype_names"] = celltype_names
-    g.attrs["n_celltypes"] = len(celltype_names)
 
     # Counts (N,) that accumulate as batches are processed. Stored in coords to
     # let the dataset reconstruct target_mask without reading back the full target array.
@@ -670,11 +663,11 @@ def write_species(
     finally:
         fa.close()
 
-    # coords table — includes target-invalidity counts so the dataset can
+    # Region coords — includes target-invalidity counts so the dataset can
     # reconstruct target_mask without re-reading the target array.
     coords = pd.DataFrame(
         {
-            "chrom": id_chroms,
+            "chromosome": id_chroms,
             "start": starts,
             "end": ends,
             "id": id_list,
@@ -689,7 +682,7 @@ def write_species(
     )
 
     # Add ID array to zarr to match coords for data verification whenever subsetting & potentially plotting.
-    # Written before the coords table: a native table is aligned against this array in full.
+    # Written before the regions annotation: it is validated against this array in full.
     id_arr = g.create_array(
         "id",
         shape=(N,),
@@ -698,13 +691,35 @@ def write_species(
         compressor=comp,
     )
     id_arr[:] = np.array(id_list, dtype=f"U{max_len_id}")
-    id_arr.attrs["description"] = "Window identifiers aligned row-for-row with the coords table"
+    id_arr.attrs["description"] = "Window identifiers aligned row-for-row with the regions annotation"
     logger.info(f"[{name}] Added id array: shape={id_arr.shape}")
 
-    coords_location = write_coords_table(
-        store_path_of(root), g, coords, produced_by="regrex.data.zarr_build.write_species"
+    store_path = store_path_of(root)
+    regions_entry = publish_frame(
+        store_path,
+        name,
+        "regions",
+        coords,
+        produced_by="regrex.data.zarr_build.write_species",
+        provenance={
+            "fasta": str(fasta_path),
+            "bed": str(bed_path),
+            "sequence_length": L,
+            "bin_size": bin_size,
+            "target_length": target_length,
+            "aggregation_method": agg_name,
+        },
     )
-    logger.info(f"[{name}] wrote coords table: {coords_location}")
+    logger.info(f"[{name}] published regions annotation: {regions_entry.path}")
+
+    tracks_entry = publish_frame(
+        store_path,
+        name,
+        "tracks",
+        pd.DataFrame({"track_id": celltype_names}),
+        produced_by="regrex.data.zarr_build.write_species",
+    )
+    logger.info(f"[{name}] published tracks annotation: {tracks_entry.path}")
 
     if alignment_dir and other_species:
         logger.info(f"[{name}] Adding cross-species similarity...")

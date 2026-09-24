@@ -3,8 +3,9 @@
 The canonical RegRex zarr layout is produced by
 :func:`regrex.data.zarr_build.write_species` (which bins bigWigs). This module writes the
 *same* on-disk contract -- ``seq`` / ``target`` / ``id`` arrays, group + array attrs, and the
-native ``<species>/tables/coords`` table -- but sources sequences and targets from the
-published TFRecords instead of re-binning bigWigs. This reproduces the official
+``regions``/``tracks`` annotations (see :mod:`regrex.data.annotations`) -- but sources
+sequences and targets from the published TFRecords instead of re-binning bigWigs. This
+reproduces the official
 train/valid/test (Enformer) or cross-validation fold (Borzoi) partitions exactly, so a model
 trained here matches what ``enformer-pytorch`` / ``borzoi-pytorch`` were trained on.
 
@@ -41,8 +42,7 @@ import zarr
 from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
-from regrex.data.dataset import stamp_schema_version
-from regrex.data.table_access import update_table, write_coords_table
+from regrex.data.dataset_store import publish_frame, resolve, set_variables, stamp_schema_version
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import rglob as _glob
 from regrex.utils.remote_paths import rjoin as _join
@@ -369,30 +369,34 @@ def _with_fold_splits(
 def assign_dataset_splits_from_folds(
     store_path: str | Path, species: str, val_folds: Sequence[int], test_folds: Sequence[int]
 ) -> dict[str, int]:
-    """Regenerate a dataset's ``split`` column from its ``fold`` column, keeping it consistent.
+    """Regenerate a dataset's ``split`` variable from its ``fold`` variable, keeping it consistent.
 
-    Works through the shared table layer: the dataset's registered native coords table is
-    rewritten in place and re-registered. Only the coords table is touched, never the
-    sequence/target arrays.
+    Reads the species' registered ``regions`` annotation, recomputes ``split`` from its ``fold``
+    variable, and replaces the ``split`` variable in place via
+    :func:`regrex.data.dataset_store.set_variables`. Only the ``split`` variable is touched, never
+    the sequence/target arrays or any other annotation variable.
 
     Args:
         store_path: The ``*.zarr`` store of the dataset.
-        species: Species group whose coords table to update.
+        species: Species group whose ``regions`` annotation to update.
         val_folds: Fold indices assigned to ``val``.
         test_folds: Fold indices assigned to ``test``.
 
     Returns:
         Per-split window counts.
     """
-    counts: dict[str, int] = {}
-
-    def _apply(coords: pd.DataFrame) -> pd.DataFrame:
-        updated, result = _with_fold_splits(coords, val_folds, test_folds, f"[{species}] coords table")
-        counts.update(result)
-        return updated
-
-    update_table(
-        store_path, species, "coords", _apply, produced_by="regrex.data.tfr_to_zarr.assign_dataset_splits_from_folds"
+    frame = resolve(store_path, species, "regions").read(["id", "fold"])
+    updated, counts = _with_fold_splits(frame, val_folds, test_folds, f"[{species}] regions annotation")
+    set_variables(
+        store_path,
+        species,
+        "regions",
+        {"split": updated["split"].to_numpy()},
+        produced_by="regrex.data.tfr_to_zarr.assign_dataset_splits_from_folds",
+        overwrite=True,
+        variable_attrs={
+            "split": {"method": "fold_reassignment", "val_folds": list(val_folds), "test_folds": list(test_folds)}
+        },
     )
     return counts
 
@@ -554,20 +558,15 @@ def convert_species(
         dtype=target_dtype,
         compressor=comp,
     )
-    tgt_arr.attrs["celltype_names"] = identifiers
-    tgt_arr.attrs["n_celltypes"] = num_targets
     tgt_arr.attrs["target_mode"] = "central_window"
     tgt_arr.attrs["target_length"] = target_bins * bin_size
     tgt_arr.attrs["bin_size"] = bin_size
-    tgt_arr.attrs["descriptions"] = descriptions
     tgt_arr.attrs["source"] = source
     # Per-track transform params (for the Borzoi soft-clip inverse); stored so the transform is
     # reproducible from the zarr alone. Values are already applied to the stored targets.
     for col in TRACK_PARAM_COLUMNS:
         if col in targets_df:
             tgt_arr.attrs[f"track_{col}"] = targets_df[col].tolist()
-    g.attrs["celltype_names"] = identifiers
-    g.attrs["n_celltypes"] = num_targets
 
     # Global index where each fold's records start (fold appearance order == zarr write order).
     offsets, _off = {}, 0
@@ -649,7 +648,7 @@ def convert_species(
                 tgt_buf.append(target.astype(target_dtype))
                 coords_rows.append(
                     {
-                        "chrom": chrom,
+                        "chromosome": chrom,
                         "start": start,
                         "end": end,
                         "id": f"{chrom}_{start}_{end}",
@@ -700,7 +699,7 @@ def convert_species(
     # Explicit columns (drops the parallel path's internal "gidx" sort key).
     coords = pd.DataFrame(coords_rows)[
         [
-            "chrom",
+            "chromosome",
             "start",
             "end",
             "id",
@@ -716,9 +715,34 @@ def convert_species(
     max_id = max(MAX_ID_LEN, max(len(s) for s in id_list))
     id_arr = g.create_array("id", shape=(running,), chunks=(chunk_size,), dtype=f"U{max_id}", compressor=comp)
     id_arr[:] = np.array(id_list, dtype=f"U{max_id}")
-    id_arr.attrs["description"] = "Window identifiers aligned row-for-row with the coords table"
+    id_arr.attrs["description"] = "Window identifiers aligned row-for-row with the regions annotation"
 
-    coords_path = write_coords_table(out_zarr, g, coords, produced_by="regrex.data.tfr_to_zarr")
+    provenance = {
+        "source": source,
+        "species_dir": str(species_dir),
+        "genome_index": genome_index,
+        "input_length": input_length,
+        "bin_size": bin_size,
+        "shift_pad": shift_pad,
+        "fasta": str(fasta_path) if fasta_path is not None else None,
+    }
+    regions_entry = publish_frame(
+        out_zarr,
+        species_name,
+        "regions",
+        coords,
+        produced_by="regrex.data.tfr_to_zarr.convert_species",
+        provenance=provenance,
+    )
+    tracks_frame = pd.DataFrame({"track_id": identifiers, "description": descriptions})
+    tracks_entry = publish_frame(
+        out_zarr,
+        species_name,
+        "tracks",
+        tracks_frame,
+        produced_by="regrex.data.tfr_to_zarr.convert_species",
+        provenance=provenance,
+    )
 
     summary = {
         "species": species_name,
@@ -727,7 +751,8 @@ def convert_species(
         "target_shape": (running, target_bins, num_targets),
         "target_dtype": target_dtype,
         "per_split": coords["split"].value_counts().to_dict(),
-        "coords_path": str(coords_path),
+        "regions_path": regions_entry.path,
+        "tracks_path": tracks_entry.path,
         "verified_mismatches": mismatches,
     }
     logger.info(f"[{species_name}] done: {summary}")
@@ -807,7 +832,7 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
         rows.append(
             {
                 "gidx": gstart + n,
-                "chrom": chrom,
+                "chromosome": chrom,
                 "start": start,
                 "end": end,
                 "id": f"{chrom}_{start}_{end}",

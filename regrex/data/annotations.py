@@ -47,6 +47,12 @@ ANNOTATION_CHUNK_ROWS = 65_536
 (which dominates on cloud storage). Not tuned against measured workloads; chunking and sharding of
 annotations versus long profiles is follow-up work."""
 
+SPLIT_NAMES = ("train", "val", "test")
+"""Values a split variable assigns to regions used for training, validation and testing."""
+
+UNASSIGNED_SPLIT = "unassigned"
+"""Split value of regions excluded from every split (string variables cannot be missing)."""
+
 PROVENANCE_ATTR = "regrex_provenance"
 """Dataset-level attr holding a JSON mapping describing how the annotation was produced."""
 

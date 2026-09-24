@@ -1,0 +1,248 @@
+"""Tests for scripts/convert_parquet_annotations.py.
+
+This is the only place Parquet sidecars are read: the package's runtime code (regrex.data)
+requires a dataset's regions/tracks metadata to already be published Xarray annotations. These
+tests build legacy (pre-annotation, Parquet-sidecar) datasets directly and drive the conversion
+through it.
+"""
+
+import hashlib
+import importlib.util
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+import zarr
+
+from regrex.data.annotations import InvalidAnnotationError
+from regrex.data.dataset_store import (
+    DATASET_SCHEMA_VERSION,
+    INVENTORY_ATTR,
+    read_schema_version,
+    resolve,
+)
+from tests.data.store_helpers import make_store
+
+L, OUTPUT_BINS, C, N = 24, 4, 3, 8
+SPECIES = "human"
+_TABLE_INVENTORY_ATTR = "regrex_table_inventory"  # legacy root attr the conversion removes
+
+
+def _ids(n: int = N) -> list[str]:
+    return [f"{SPECIES}_w{i}" for i in range(n)]
+
+
+def _coords(n: int = N, *, split_with_nulls: bool = False) -> pd.DataFrame:
+    half = n // 2
+    split = ["train", "val", "test", None] * n if split_with_nulls else ["train"] * n
+    return pd.DataFrame(
+        {
+            "chrom": ["chr1"] * half + ["chr2"] * (n - half),
+            "start": np.arange(n, dtype="int64") * L,
+            "end": (np.arange(n, dtype="int64") + 1) * L,
+            "id": _ids(n),
+            "left_pad": np.zeros(n, dtype="int32"),
+            "right_pad": np.zeros(n, dtype="int32"),
+            "split": split[:n],
+        }
+    )
+
+
+def _specificity(n: int = N) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "id": _ids(n),
+            "specificity": np.linspace(0, 1, n, dtype="float32"),
+            "method": "gini",
+            "is_specific": np.arange(n) % 2 == 0,
+        }
+    )
+
+
+def _build_legacy(dataset_dir: Path, *, specificity: bool = False, split_with_nulls: bool = False) -> Path:
+    """Dataset directory whose regions/tracks metadata is still Parquet sidecars (pre-annotations)."""
+    dataset_dir.mkdir(parents=True, exist_ok=True)
+    store = dataset_dir / "data.zarr"
+    root = zarr.open_group(str(store), mode="w")  # no schema version stamped -- the oldest layout
+    group = root.create_group(SPECIES)
+    rng = np.random.default_rng(0)
+    group.create_array("seq", data=rng.integers(0, 4, size=(N, L), dtype=np.uint8))
+    group.create_array("target", data=rng.random((N, OUTPUT_BINS, C)).astype(np.float32))
+    group.create_array("id", data=np.array(_ids(), dtype="U32"))
+    group.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
+    group.attrs["n_celltypes"] = C
+    group["target"].attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
+    group["target"].attrs["descriptions"] = [f"cell type {i}" for i in range(C)]
+    root.attrs[_TABLE_INVENTORY_ATTR] = {"version": 1, "tables": []}
+
+    tables = dataset_dir / "tables"
+    tables.mkdir()
+    _coords(split_with_nulls=split_with_nulls).to_parquet(tables / f"{SPECIES}_coords.parquet", index=False)
+    if specificity:
+        _specificity().to_parquet(tables / f"{SPECIES}_specificity.parquet", index=False)
+    return store
+
+
+def _species_group(store, mode: str = "a") -> zarr.Group:
+    return zarr.open_group(str(store), mode=mode)[SPECIES]  # type: ignore[return-value]
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _load_script(name: str):
+    """Import a top-level ``scripts/`` module by path (they are not an importable package)."""
+    path = Path(__file__).resolve().parents[2] / "scripts" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+CONVERT_SCRIPT = _load_script("convert_parquet_annotations")
+
+
+@pytest.fixture(scope="module")
+def convert():
+    return CONVERT_SCRIPT
+
+
+def test_converts_publishes_annotations_and_leaves_originals_untouched(tmp_path, convert):
+    store = _build_legacy(tmp_path / "ds", specificity=True)
+    sidecars = sorted((tmp_path / "ds" / "tables").glob("*.parquet"))
+    hashes = {p.name: _sha256(p) for p in sidecars}
+    arrays_before = {name: _species_group(store, mode="r")[name][:] for name in ("seq", "target", "id")}
+
+    results = convert.convert_parquet_annotations(store)
+
+    assert [(r.species, r.status, r.n_regions, r.n_tracks) for r in results] == [(SPECIES, "converted", N, C)]
+    assert {p.name: _sha256(p) for p in sidecars} == hashes  # originals byte-identical
+    for name, before_array in arrays_before.items():  # arrays untouched
+        np.testing.assert_array_equal(_species_group(store, mode="r")[name][:], before_array)
+
+    root = zarr.open_group(str(store), mode="r")
+    assert read_schema_version(root) == DATASET_SCHEMA_VERSION
+    assert _TABLE_INVENTORY_ATTR not in root.attrs
+    species_group = root[SPECIES]
+    assert "celltype_names" not in species_group.attrs and "n_celltypes" not in species_group.attrs
+    assert "celltype_names" not in species_group["target"].attrs  # type: ignore[index]
+    assert "descriptions" not in species_group["target"].attrs  # type: ignore[index]
+
+    regions = resolve(store, SPECIES, "regions").read()
+    assert list(regions["id"]) == _ids()
+    assert "chromosome" in regions.columns and "chrom" not in regions.columns
+    assert regions["specificity_score"].tolist() == pytest.approx(np.linspace(0, 1, N).tolist())
+    tracks = resolve(store, SPECIES, "tracks").read()
+    assert tracks["track_id"].tolist() == [f"ct_{i}" for i in range(C)]
+    assert tracks["description"].tolist() == [f"cell type {i}" for i in range(C)]
+
+
+def test_null_split_values_get_the_unassigned_sentinel(tmp_path, convert):
+    store = _build_legacy(tmp_path / "ds", split_with_nulls=True)
+    convert.convert_parquet_annotations(store)
+    regions = resolve(store, SPECIES, "regions").read()
+    assert "unassigned" in regions["split"].tolist()
+    assert not regions["split"].isna().any()
+
+
+def test_dry_run_validates_and_writes_nothing(tmp_path, convert):
+    store = _build_legacy(tmp_path / "ds", specificity=True)
+
+    results = convert.convert_parquet_annotations(store, dry_run=True)
+
+    assert [(r.species, r.status, r.n_regions, r.n_tracks) for r in results] == [(SPECIES, "would-convert", N, C)]
+    root = zarr.open_group(str(store), mode="r")
+    assert read_schema_version(root) is None
+    assert _TABLE_INVENTORY_ATTR in root.attrs
+    assert "annotations" not in root[SPECIES]
+
+
+def test_already_converted_store_is_skipped_after_verification(tmp_path, convert):
+    store = tmp_path / "already.zarr"
+    make_store(store, species=SPECIES, n_regions=N, track_ids=[f"ct_{i}" for i in range(C)])
+
+    results = convert.convert_parquet_annotations(store)
+
+    assert [(r.species, r.status) for r in results] == [(SPECIES, "already-converted")]
+
+
+def test_already_converted_but_invalid_annotation_raises(tmp_path, convert):
+    store = tmp_path / "broken.zarr"
+    make_store(store, species=SPECIES, n_regions=N, track_ids=[f"ct_{i}" for i in range(C)])
+    root = zarr.open_group(str(store), mode="a")
+    entry = root.attrs[INVENTORY_ATTR]["entries"][0]
+    del root[entry["path"]]  # remove the registered generation without updating the inventory
+
+    with pytest.raises(InvalidAnnotationError, match="missing"):
+        convert.convert_parquet_annotations(store)
+
+
+def test_retry_after_registration_failure_succeeds(tmp_path, convert, monkeypatch):
+    store = _build_legacy(tmp_path / "ds")
+    import regrex.data.dataset_store as dataset_store_module
+
+    original = dataset_store_module._load_checked
+    calls = {"n": 0}
+
+    def flaky(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("simulated registration failure")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(dataset_store_module, "_load_checked", flaky)
+
+    with pytest.raises(RuntimeError, match="simulated registration failure"):
+        convert.convert_parquet_annotations(store)
+
+    results = convert.convert_parquet_annotations(store)
+    assert results[0].species == SPECIES and results[0].status == "converted"
+
+
+def test_unknown_species_is_rejected(tmp_path, convert):
+    _build_legacy(tmp_path / "ds")
+    store = tmp_path / "ds" / "data.zarr"
+    with pytest.raises(ValueError, match="not found in the store"):
+        convert.convert_parquet_annotations(store, species=["mouse"])
+
+
+def test_missing_coords_parquet_is_rejected(tmp_path, convert):
+    dataset_dir = tmp_path / "ds"
+    dataset_dir.mkdir()
+    store = dataset_dir / "data.zarr"
+    root = zarr.open_group(str(store), mode="w")
+    group = root.create_group(SPECIES)
+    rng = np.random.default_rng(0)
+    group.create_array("seq", data=rng.integers(0, 4, size=(N, L), dtype=np.uint8))
+    group.create_array("target", data=rng.random((N, OUTPUT_BINS, C)).astype(np.float32))
+    group.create_array("id", data=np.array(_ids(), dtype="U32"))
+    group.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
+
+    with pytest.raises(FileNotFoundError, match="no coords Parquet"):
+        convert.convert_parquet_annotations(store)
+
+
+def test_misaligned_coords_parquet_is_rejected(tmp_path, convert):
+    store = _build_legacy(tmp_path / "ds")
+    path = tmp_path / "ds" / "tables" / f"{SPECIES}_coords.parquet"
+    _coords().iloc[::-1].reset_index(drop=True).to_parquet(path, index=False)
+
+    with pytest.raises(InvalidAnnotationError, match="ids"):
+        convert.convert_parquet_annotations(store)
+    assert "annotations" not in _species_group(store, mode="r")
+
+
+def test_cli_wrapper_runs_dry_run_and_conversion(tmp_path, convert):
+    store = _build_legacy(tmp_path / "ds")
+
+    convert.main(["--store", str(store), "--dry-run"])
+    assert "annotations" not in _species_group(store, mode="r")
+
+    convert.main(["--store", str(store)])
+    regions = resolve(store, SPECIES, "regions").read()
+    assert len(regions) == N

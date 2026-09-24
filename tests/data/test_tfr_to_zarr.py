@@ -1,19 +1,23 @@
 """Unit tests for the TFRecord -> zarr converter (regrex.data.tfr_to_zarr)."""
 
 import numpy as np
+import pandas as pd
 import pytest
 from pyfaidx import Fasta
 
+from regrex.data.dataset_store import resolve
 from regrex.data.tfr_to_zarr import (
     _build_fold_split_map,
     _join,
     _target_invalid_counts,
+    assign_dataset_splits_from_folds,
     decode_sequence,
     decode_target,
     extract_padded_indices,
 )
 from regrex.utils.remote_paths import is_remote
 from regrex.utils.sequence_encoding import N_INDEX, seq_to_indices
+from tests.data.store_helpers import make_store
 
 
 def _onehot_bytes(indices: np.ndarray) -> bytes:
@@ -202,3 +206,27 @@ def test_shift_pad_central_window_matches_at_contig_start(tmp_path):
     narrow, _, _ = extract_padded_indices(fa, "chr1", 0, 200, input_length)
     wide, _, _ = extract_padded_indices(fa, "chr1", 0, 200, input_length + 2 * shift_pad)
     np.testing.assert_array_equal(wide[shift_pad : shift_pad + input_length], narrow)
+
+
+def test_assign_dataset_splits_from_folds_rewrites_split_variable(tmp_path):
+    """Regenerating 'split' from 'fold' replaces only that variable of the regions annotation."""
+    store = tmp_path / "d.zarr"
+    n = 8
+    regions = pd.DataFrame(
+        {
+            "id": [f"w{i}" for i in range(n)],
+            "chromosome": ["chr1"] * n,
+            "start": list(range(n)),
+            "end": [s + 1 for s in range(n)],
+            "fold": [f"fold{i % 4}" for i in range(n)],
+        }
+    )
+    make_store(store, species="human", n_regions=n, regions=regions)
+
+    counts = assign_dataset_splits_from_folds(store, "human", val_folds=[1], test_folds=[2])
+
+    frame = resolve(store, "human", "regions").read()
+    assert set(frame.loc[frame["fold"] == "fold1", "split"]) == {"val"}
+    assert set(frame.loc[frame["fold"] == "fold2", "split"]) == {"test"}
+    assert set(frame.loc[frame["fold"].isin(["fold0", "fold3"]), "split"]) == {"train"}
+    assert counts == {"val": 2, "test": 2, "train": 4}

@@ -23,15 +23,18 @@ import numpy as np
 import pandas as pd
 import zarr
 
-from regrex.data.table_access import publish_native_table, resolve_table
+from regrex.data.dataset_store import publish_frame, resolve, stamp_schema_version
 from regrex.utils.logger import setup_logger
+
+_LEGACY_TRACK_ATTRS = ("celltype_names", "n_celltypes", "descriptions")
+"""Group/array attrs superseded by the ``tracks`` annotation; never copied into the tiny store."""
 
 logger = setup_logger(__name__, level="DEBUG")
 
 
 def verify_dataset_integrity(zarr_path: Path, species: str) -> bool:
     """
-    Verify dataset integrity between zarr and its native coords table.
+    Verify dataset integrity between zarr and its regions annotation.
 
     Args:
         zarr_path: Path to zarr store
@@ -49,15 +52,15 @@ def verify_dataset_integrity(zarr_path: Path, species: str) -> bool:
 
     specie_group = zarr_group[species]
 
-    # Load coords -- resolve_table raises if it is not a registered native table.
-    coords = resolve_table(zarr_path, species, "coords").read()
+    # Load coords -- resolve() raises if the regions annotation is not registered/valid.
+    coords = resolve(zarr_path, species, "regions").read()
 
     # Check if lengths match
     zarr_len = specie_group["seq"].shape[0]
     coords_len = len(coords)
 
     if zarr_len != coords_len:
-        logger.error(f"[{species}] Length mismatch! zarr: {zarr_len}, coords table: {coords_len}")
+        logger.error(f"[{species}] Length mismatch! zarr: {zarr_len}, regions annotation: {coords_len}")
         return False
 
     logger.info(f"[{species}] ✓ Lengths match: {zarr_len} samples")
@@ -65,14 +68,14 @@ def verify_dataset_integrity(zarr_path: Path, species: str) -> bool:
     # Check if index is sequential 0-based
     if not coords.index.equals(pd.RangeIndex(len(coords))):
         logger.error(
-            f"[{species}] coords table index is not sequential 0-based! "
+            f"[{species}] regions annotation index is not sequential 0-based! "
             f"Index: min={coords.index.min()}, max={coords.index.max()}, len={len(coords)}"
         )
         return False
 
     logger.info(f"[{species}] ✓ Index is sequential 0-based")
 
-    # Check if id in coords table matches id in zarr
+    # Check if id in the regions annotation matches id in zarr
     if "id" not in specie_group:
         logger.warning(f"[{species}] No 'id' array in zarr, skipping ID verification")
         logger.info(f"[{species}] ✓ Basic integrity verified")
@@ -96,7 +99,7 @@ def verify_dataset_integrity(zarr_path: Path, species: str) -> bool:
     if mismatches:
         logger.error(f"[{species}] Found ID mismatches (showing first {len(mismatches)}):")
         for idx, zarr_id, coords_id in mismatches:
-            logger.error(f"  Position {idx}: zarr='{zarr_id}', coords table='{coords_id}'")
+            logger.error(f"  Position {idx}: zarr='{zarr_id}', regions annotation='{coords_id}'")
 
         # Count total mismatches if we stopped early
         if len(mismatches) >= 10:
@@ -159,6 +162,11 @@ def create_tiny_multispecie_zarr(
     # Open zarr stores (no context manager needed)
     input_root = zarr.open(str(input_zarr), mode="r")
     destination_root = zarr.open(str(output_zarr), mode="w")
+    if not isinstance(destination_root, zarr.Group):
+        msg = f"Expected a Zarr group at {output_zarr}, got {type(destination_root).__name__}."
+        logger.error(msg)
+        raise TypeError(msg)
+    stamp_schema_version(destination_root)
     processed_species = []
     try:
         # Process each specie
@@ -169,12 +177,12 @@ def create_tiny_multispecie_zarr(
                 logger.warning(f"Specie {specie} not found in input zarr, skipping")
                 continue
 
-            # read the coords table -- resolve_table raises if it is not a registered native table
-            coords_ref = resolve_table(input_zarr, specie, "coords")
-            splits_df = coords_ref.read()
+            # read the regions annotation -- resolve() raises if it is not registered/valid
+            regions_ref = resolve(input_zarr, specie, "regions")
+            splits_df = regions_ref.read()
             # check if 'split' column exists
             if "split" not in splits_df.columns:
-                msg = f"'split' column not found in {coords_ref.location}"
+                msg = f"'split' column not found in the regions annotation for {specie!r}"
                 logger.error(msg)
                 raise ValueError(msg)
 
@@ -194,25 +202,41 @@ def create_tiny_multispecie_zarr(
             # Create the species group in destination
             specie_group = input_root[specie]
             dest_specie_group = destination_root.create_group(specie)
-            dest_specie_group.attrs.update(specie_group.attrs)
+            dest_specie_group.attrs.update(
+                {k: v for k, v in specie_group.attrs.items() if k not in _LEGACY_TRACK_ATTRS}
+            )
 
-            # Iterate through all arrays in the species group
+            # Iterate through all arrays in the species group (never "annotations", a subgroup)
             for array_name in specie_group.array_keys():
                 logger.debug(f"  Subsetting {specie}/{array_name}...")
                 arr = specie_group[array_name]
                 subsetted_data = arr.oindex[new_indices]
                 dest_arr = dest_specie_group.create_array(array_name, data=subsetted_data, chunks=arr.chunks)
-                # Copy array-level attributes
-                dest_arr.attrs.update(arr.attrs)
+                # Copy array-level attributes, minus the ones the tracks annotation now owns
+                dest_arr.attrs.update({k: v for k, v in arr.attrs.items() if k not in _LEGACY_TRACK_ATTRS})
 
-            # save the sampled coords as a native table in the tiny copy
-            subset_coords = splits_df.reset_index(drop=True)
-            publish_native_table(
+            # Publish the subsetted regions and the (unsubsetted) tracks annotation into the tiny copy
+            subset_regions = splits_df.reset_index(drop=True)
+            provenance = {
+                "subsetted_from": {"store": str(input_zarr), "species": specie},
+                "n_sampled_rows": len(subset_regions),
+            }
+            publish_frame(
                 output_zarr,
-                dest_specie_group,
-                "coords",
-                subset_coords,
+                specie,
+                "regions",
+                subset_regions,
                 produced_by="scripts/create_tiny_dataset.py",
+                provenance=provenance,
+            )
+            tracks_df = resolve(input_zarr, specie, "tracks").read()
+            publish_frame(
+                output_zarr,
+                specie,
+                "tracks",
+                tracks_df,
+                produced_by="scripts/create_tiny_dataset.py",
+                provenance=provenance,
             )
 
             logger.info(f"SUCCESS: {specie} complete: {len(splits_df)} samples total.")

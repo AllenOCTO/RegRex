@@ -4,15 +4,16 @@ Compute and save orthology-aware splits for multi-species datasets.
 
 This script:
 1. Loads orthology graph from enhancer-designer-data outputs
-2. Loads each species' registered native coords table
+2. Loads each species' registered ``regions`` annotation
 3. Computes component-based train/val/test splits using orthology
-4. Adds the 'split' column to each species' native coords table, rewritten in place and
-   re-registered (so integrity checks and cache identities follow the change), with the split
-   parameters recorded in the table's own provenance attr
+4. Writes the split assignment into each species' ``regions`` annotation as a new variable
+   (``--column``, default ``split``), with the split parameters recorded as that variable's
+   attrs. Windows outside the orthology graph are written as ``"unassigned"`` (annotation string
+   variables cannot hold missing values); ``in_orthology_graph`` records which rows were assigned.
 
-The dataset's coords tables must already be native (see scripts/migrate_dataset_tables.py for a
-dataset built before native tables existed). The updated coords can then be used directly by the
-datamodule for training.
+The dataset's ``regions`` annotation must already be published (see
+scripts/convert_parquet_annotations.py for a dataset that still keeps Parquet sidecars). The
+updated split column can then be used directly by the datamodule for training.
 
 Usage:
     python scripts/assign_orthology_splits.py \\
@@ -24,16 +25,25 @@ Usage:
 """
 
 import argparse
+import collections
 import pickle
 from datetime import datetime
 from pathlib import Path
 
-import pandas as pd
+import numpy as np
 
+from regrex.data.annotations import UNASSIGNED_SPLIT
+from regrex.data.dataset_store import resolve, set_variables
 from regrex.data.orthology import build_orthology_index, create_component_splits
-from regrex.data.table_access import update_table
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import path_exists
+
+"""Sentinel written for windows outside the orthology graph.
+
+Annotation string variables cannot hold missing values (see :mod:`regrex.data.annotations`), so a
+window not covered by any split is recorded as this string rather than ``None``; the companion
+``in_orthology_graph`` boolean variable is the authoritative "was this window assigned" flag.
+"""
 
 logger = setup_logger(__name__, show_stats=False, level="INFO")
 
@@ -94,6 +104,17 @@ def parse_args():
         default=30.0,
         help="Overlap threshold percentage for within-species edges (default: 30.0)",
     )
+    parser.add_argument(
+        "--column",
+        default="split",
+        help="Regions annotation variable to write the split assignment into (default: split). "
+        "Use a different name to add a second split scheme alongside an existing one.",
+    )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Replace an existing --column variable (default: refuse if it already exists)",
+    )
     return parser.parse_args()
 
 
@@ -112,58 +133,64 @@ def load_orthology_graph(path: Path):
     return graph_data
 
 
-def _with_split_columns(coords: pd.DataFrame, splits: dict, species: str) -> pd.DataFrame:
-    """Return ``coords`` with 'split' and 'in_orthology_graph' columns from ``splits``."""
-    coords = coords.copy()
-    coords["split"] = None
-    # Mark which windows are in the orthology graph
-    coords["in_orthology_graph"] = False
-    for split_name in ["train", "val", "test"]:
+def _split_arrays(n_rows: int, splits: dict, species: str) -> tuple[np.ndarray, np.ndarray]:
+    """Per-row ``split`` (str) and ``in_orthology_graph`` (bool) arrays from ``splits``."""
+    split = np.full(n_rows, UNASSIGNED_SPLIT, dtype=object)
+    in_orthology_graph = np.zeros(n_rows, dtype=bool)
+    for split_name in ("train", "val", "test"):
         indices = splits[split_name][species]
-        coords.loc[indices, "split"] = split_name
-        coords.loc[indices, "in_orthology_graph"] = True
-    return coords
+        split[indices] = split_name
+        in_orthology_graph[indices] = True
+    return split, in_orthology_graph
 
 
 def assign_splits_to_coords_tables(
     species_list: list[str],
     splits: dict,
     store_path: Path | str,
+    *,
+    column: str = "split",
+    overwrite: bool = False,
     provenance: dict | None = None,
 ) -> dict:
-    """Add 'split' column to each species' registered native coords table, in place.
+    """Write the split assignment into each species' registered ``regions`` annotation.
 
     Args:
-        species_list: List of species names
-        splits: Output from create_component_splits
-        store_path: Dataset store whose coords tables to update.
-        provenance: Small JSON descriptor kept beside the native table.
+        species_list: List of species names.
+        splits: Output from create_component_splits.
+        store_path: Dataset store whose ``regions`` annotation to update.
+        column: Variable name to write the split assignment into.
+        overwrite: Replace an existing ``column`` variable.
+        provenance: Small JSON descriptor recorded as ``column``'s variable attrs.
 
     Returns:
-        Dict with split counts per species
+        Dict with split counts per species.
     """
     stats = {}
 
     for species in species_list:
-        coords = update_table(
+        ref = resolve(store_path, species, "regions")
+        n_rows = int(ref.dataset().sizes[ref.axis.dim])
+        split, in_orthology_graph = _split_arrays(n_rows, splits, species)
+
+        set_variables(
             store_path,
             species,
-            "coords",
-            lambda frame, sp=species: _with_split_columns(frame, splits, sp),
+            "regions",
+            {column: split, "in_orthology_graph": in_orthology_graph},
             produced_by="scripts/assign_orthology_splits.py",
-            provenance=provenance,
+            overwrite=overwrite,
+            variable_attrs={column: dict(provenance or {}), "in_orthology_graph": {"column": column}},
         )
-        logger.info(f"[{species}] Updated the dataset's coords table with split assignments")
+        logger.info(f"[{species}] Updated the regions annotation with split assignments ({column!r})")
 
         # Check for unassigned windows
-        n_unassigned = coords["split"].isna().sum()
+        n_unassigned = int((split == UNASSIGNED_SPLIT).sum())
         if n_unassigned > 0:
-            logger.warning(
-                f"[{species}] {n_unassigned}/{len(coords)} windows not in orthology graph (excluded from splits)"
-            )
+            logger.warning(f"[{species}] {n_unassigned}/{n_rows} windows not in orthology graph (excluded from splits)")
 
         # Log statistics
-        split_counts = coords["split"].value_counts().to_dict()
+        split_counts = dict(collections.Counter(split.tolist()))
         stats[species] = split_counts
 
         logger.info(f"  train: {split_counts.get('train', 0):,}")
@@ -176,11 +203,13 @@ def assign_splits_to_coords_tables(
 def split_params(args: argparse.Namespace) -> dict:
     """Parameters that determine the split, for reproducibility."""
     return {
+        "method": "orthology_component_split",
         "orthology_graph": str(args.orthology_graph),
         "zarr_root": str(args.zarr_root),
         "species": args.species,
         "split_ratios": args.ratios,
         "seed": args.seed,
+        "min_component_size": args.min_component_size,
         "created_at": datetime.now().isoformat(),
     }
 
@@ -233,23 +262,25 @@ def main():
         min_component_size=args.min_component_size,
     )
 
-    # Update each species' registered native coords table in place. The split parameters are
-    # recorded in the table's own provenance attr -- no separate metadata file.
-    logger.info("Adding split assignments to the coords tables...")
+    # Update each species' regions annotation in place. The split parameters are recorded as the
+    # written variable's own attrs -- no separate metadata file.
+    logger.info(f"Adding split assignments to the regions annotation (column={args.column!r})...")
     stats = assign_splits_to_coords_tables(
         species_list=args.species,
         splits=splits,
         store_path=args.zarr_root,
-        provenance={"orthology_split": split_params(args)},
+        column=args.column,
+        overwrite=args.overwrite,
+        provenance=split_params(args),
     )
 
     # Print summary
     logger.info("=" * 80)
     logger.info("SUMMARY")
     logger.info("=" * 80)
-    logger.info("Updated coords tables:")
+    logger.info("Updated regions annotations:")
     for species in args.species:
-        logger.info(f"  {species}: dataset table")
+        logger.info(f"  {species}: regions annotation")
     logger.info("Total sequences:")
     for split_name in ["train", "val", "test"]:
         total = sum(stats[sp].get(split_name, 0) for sp in args.species)
