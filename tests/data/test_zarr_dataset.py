@@ -1303,7 +1303,7 @@ def test_dataset_returns_target_mask(padded_zarr_data):
     assert sample["target_mask"][1:].all(), "Bins 1+ should be valid"
 
 
-def test_legacy_dataset_without_padding_columns_omits_target_mask(tmp_path):
+def test_dataset_without_padding_columns_omits_target_mask(tmp_path):
     """A regions annotation without padding variables cannot provide an explicit target mask."""
     zarr_root = tmp_path / "legacy.zarr"
 
@@ -1462,8 +1462,7 @@ class TestTargetTransformParams:
 
 
 # ---------------------------------------------------------------------------
-# Split by regions-annotation column, tracks-annotation labels, and annotation
-# verification (dataset-integrity foundation)
+# Split by regions-annotation column, tracks-annotation labels, and annotation verification
 # ---------------------------------------------------------------------------
 
 
@@ -1477,6 +1476,8 @@ def _annotation_store(tmp_path, name: str = "annot.zarr"):
             "end": [100, 200, 300, 400],
             "split": ["train", "train", "val", "test"],
             "fold_0": ["val", "train", "train", "test"],
+            "fold_1": ["train", "unassigned", "val", "test"],
+            "typo": ["train", "validation", "val", "test"],
         }
     )
     store = tmp_path / name
@@ -1514,6 +1515,26 @@ def test_split_by_annotation_unknown_column_raises(tmp_path):
             split="train",
             species="human",
             split_config={"method": "annotation", "column": "nonexistent"},
+        )
+
+
+def test_split_by_annotation_excludes_unassigned_regions(tmp_path):
+    """Regions marked unassigned belong to no split."""
+    store = _annotation_store(tmp_path)
+    config = {"method": "annotation", "column": "fold_1"}
+    selected = [
+        set(SingleSpecieDataset(zarr_root=store, split=split, species="human", split_config=config).indices)
+        for split in ("train", "val", "test")
+    ]
+    assert selected == [{0}, {2}, {3}]
+
+
+def test_split_by_annotation_rejects_unknown_split_values(tmp_path):
+    """A misspelled split value fails instead of silently dropping regions."""
+    store = _annotation_store(tmp_path)
+    with pytest.raises(ValueError, match="unknown split value"):
+        SingleSpecieDataset(
+            zarr_root=store, split="train", species="human", split_config={"method": "annotation", "column": "typo"}
         )
 
 

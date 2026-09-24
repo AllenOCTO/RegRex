@@ -196,11 +196,11 @@ def compute_specificity(
     aggregator: Literal["mean_all", "max"] = "mean_all",
     chunk_size: int = 8192,
 ) -> tuple[pd.DataFrame, dict]:
-    """Compute the specificity table for one species.
+    """Compute per-region specificity scores for one species.
 
-    Reads ``<zarr_root>/<species>/target`` and ``<zarr_root>/<species>/id`` and
-    returns the native-table dataframe alongside a metadata dict recording the
-    exact parameters used (for provenance).
+    Reads ``<zarr_root>/<species>/target`` and ``<zarr_root>/<species>/id`` and returns a
+    dataframe with columns ``id``, ``specificity``, ``method`` and ``is_specific``, alongside a
+    metadata dict recording the exact parameters used (for provenance).
 
     The target array is streamed over the region (``N``) axis in ``chunk_size``
     blocks: only the aggregated ``(N, C)`` slice per chunk and the final
@@ -218,7 +218,8 @@ def compute_specificity(
         chunk_size: Number of regions read per streaming block.
 
     Returns:
-        Tuple of (dataframe with the native table schema, metadata dict).
+        Tuple of (dataframe with columns ``id``, ``specificity``, ``method``, ``is_specific``,
+        metadata dict).
 
     Raises:
         ValueError: If the zarr layout is not as expected, or the method/rule is

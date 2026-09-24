@@ -11,6 +11,7 @@ import pandas as pd
 import torch
 from torch.utils.data import Dataset, Sampler
 
+from regrex.data.annotations import SPLIT_NAMES, UNASSIGNED_SPLIT
 from regrex.data.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
 from regrex.data.dataset import resolve_store_path
 from regrex.data.dataset_store import AnnotationInventory, AnnotationRef, open_store, read_inventory, resolve
@@ -394,7 +395,15 @@ class SingleSpecieDataset(Dataset):
             logger.error(msg)
             raise ValueError(msg)
 
-        # Filter by split
+        unknown = sorted(set(regions[column]) - {*SPLIT_NAMES, UNASSIGNED_SPLIT})
+        if unknown:
+            msg = (
+                f"[{self.species}] regions annotation variable {column!r} holds unknown split value(s) "
+                f"{unknown}; expected {[*SPLIT_NAMES, UNASSIGNED_SPLIT]}."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
         split_regions = regions[regions[column] == self.split]
 
         if len(split_regions) == 0:

@@ -2,11 +2,10 @@
 LightningDataModule for single-species and multi-species sequence-to-function training.
 """
 
-import functools
 import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import lightning as L
 from omegaconf import OmegaConf
@@ -138,37 +137,26 @@ class ZarrDataModule(L.LightningDataModule):
             ValueError: ``self.mode`` is neither ``"single-species"`` nor ``"multi-species"``.
         """
         is_train = split == "train"
-        augmentations = self.augmentations if is_train else None
-
+        common: dict[str, Any] = {
+            "zarr_root": self.zarr_root,
+            "split": split,
+            "split_config": self.split_config,
+            "target_array": self.target_array,
+            "verify_annotations": self.verify_annotations,
+            "augmentations": self.augmentations if is_train else None,
+        }
         if self.mode == "single-species":
-            build_single = functools.partial(
-                SingleSpecieDataset,
-                zarr_root=self.zarr_root,
-                species=self.species[0],
-                split_config=self.split_config,
-                target_array=self.target_array,
-                verify_annotations=self.verify_annotations,
-            )
-            return build_single(split=split, augmentations=augmentations)
-        elif self.mode == "multi-species":
-            build_multi = functools.partial(
-                MultiSpecieRandomDataset,
-                zarr_root=self.zarr_root,
+            return SingleSpecieDataset(species=self.species[0], **common)
+        if self.mode == "multi-species":
+            return MultiSpecieRandomDataset(
                 species_list=self.species,
-                split_config=self.split_config,
-                target_array=self.target_array,
                 seed=self.seed,
-                verify_annotations=self.verify_annotations,
-            )
-            return build_multi(
-                split=split,
-                augmentations=augmentations,
                 samples_per_specie=self.samples_per_specie if is_train else None,
+                **common,
             )
-        else:
-            msg = f"Unknown mode: {self.mode}"
-            logger.error(msg)
-            raise ValueError(msg)
+        msg = f"Unknown mode: {self.mode}"
+        logger.error(msg)
+        raise ValueError(msg)
 
     def setup(self, stage: str | None = None) -> None:
         """Create datasets for each split.

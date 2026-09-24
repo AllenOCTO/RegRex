@@ -629,7 +629,7 @@ def write_species(
             bw_time = time.time() - bw_time_start
 
             # Compute per-window invalid bin counts from batch_mask.
-            # The parquet schema represents contiguous invalid edge runs, so fail
+            # The regions annotation represents contiguous invalid edge runs, so fail
             # loudly if a returned mask ever violates that geometry.
             for k, window_mask in enumerate(batch_mask):
                 valid_bins = np.flatnonzero(window_mask)

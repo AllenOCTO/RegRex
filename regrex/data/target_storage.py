@@ -298,11 +298,11 @@ def _validate_track_order(
     (``dataset_track_names``, resolved by the caller). A derived array published in a different
     track order would be silently mislabeled. The record only guarantees
     ``shape[-1] == len(track_names)``, not the order, so it is additionally checked here against
-    every legacy ``celltype_names`` attr present (group, source array, and the selected array) --
-    not just the first found -- since those disagreeing among themselves is itself an
-    inconsistency to reject. That legacy comparison is target-processing's own concern for
-    internal consistency of a derived array's recorded attrs; it does not replace the tracks
-    annotation as the dataset's label source.
+    every per-array ``celltype_names`` attr present (group, source array, and the selected array)
+    -- not just the first found -- since those disagreeing among themselves is itself an
+    inconsistency to reject. That comparison is target-processing's own concern for internal
+    consistency of a derived array's recorded attrs; it does not replace the tracks annotation as
+    the dataset's label source.
     """
     source = group["target"] if "target" in group else None
     checks = [

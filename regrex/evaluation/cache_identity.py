@@ -21,9 +21,9 @@ from regrex.models.base import BaseModel
 from regrex.utils.versioning import get_git_info
 
 PREDICTION_CACHE_SCHEMA_VERSION = 5
-"""Bumped from 4: dataset identity now reports annotation (regions/tracks) content under an
-"annotations" key instead of the legacy per-table "tables" key, invalidating caches built with
-the previous key."""
+"""Schema version of the prediction cache identity payload. Dataset identity reports a
+dataset's annotation (regions/tracks) content under an "annotations" key; this version is part
+of the identity, so changing it invalidates existing caches."""
 _HASH_CHUNK_SIZE_BYTES = 1024 * 1024
 _PATH_KEY_SUFFIXES = ("_path", "_root", "_dir")
 _ZARR_METADATA_NAMES = {".zarray", ".zattrs", ".zgroup", ".zmetadata", "zarr.json"}
