@@ -44,6 +44,25 @@ def test_replacing_a_split_scheme_requires_overwrite(tmp_path):
     assert resolve(store, "human", "regions").read()["split"].tolist() == ["test", "test", "val", "train"]
 
 
+def test_written_split_carries_role_split_and_a_description(tmp_path):
+    store = make_store(tmp_path / "s.zarr", n_regions=4)
+    assign_orthology_splits.assign_splits_to_regions(["human"], _splits([0, 1], [2], [3]), store)
+
+    ds = resolve(store, "human", "regions").dataset()
+    assert ds["split"].attrs["role"] == "split"
+    assert ds["split"].attrs["description"] == assign_orthology_splits.DEFAULT_SPLIT_DESCRIPTION
+
+
+def test_custom_description_is_recorded(tmp_path):
+    store = make_store(tmp_path / "s.zarr", n_regions=4)
+    assign_orthology_splits.assign_splits_to_regions(
+        ["human"], _splits([0, 1], [2], [3]), store, description="A custom split description."
+    )
+
+    ds = resolve(store, "human", "regions").dataset()
+    assert ds["split"].attrs["description"] == "A custom split description."
+
+
 def test_existing_column_in_any_species_blocks_every_write(tmp_path):
     store = make_store(tmp_path / "s.zarr", species="human", n_regions=4)
     make_store(store, species="mouse", n_regions=4)

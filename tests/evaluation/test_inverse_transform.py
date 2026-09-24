@@ -251,9 +251,22 @@ def multi_species_zarr(tmp_path):
                 "right_pad": np.zeros(n, dtype=int),
             }
         )
-        publish_frame(str(zarr_root), species, "regions", coords, produced_by="test fixture")
         publish_frame(
-            str(zarr_root), species, "tracks", pd.DataFrame({"track_id": ["a", "b"]}), produced_by="test fixture"
+            str(zarr_root),
+            species,
+            "regions",
+            coords,
+            description="Test regions annotation.",
+            variables={"left_pad": "Test variable left_pad.", "right_pad": "Test variable right_pad."},
+            produced_by="test fixture",
+        )
+        publish_frame(
+            str(zarr_root),
+            species,
+            "tracks",
+            pd.DataFrame({"track_id": ["a", "b"]}),
+            description="Test tracks annotation.",
+            produced_by="test fixture",
         )
 
     return zarr_root, {"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": ["chr1"]}

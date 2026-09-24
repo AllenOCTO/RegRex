@@ -1,10 +1,11 @@
 # Datasets
 
 !!! tip "TL;DR"
-    A RegRex dataset is **one Zarr store**. Per species it holds the sequence and target arrays plus
-    two **annotations**, stored with Xarray: `regions` (one row per window) and `tracks` (one row per
-    output track). Open it with `open_dataset()`, read annotations with `resolve(...).read()`, and
-    change them only through `set_variables()` or the preparation scripts, never by hand.
+    A RegRex dataset is **one Zarr store**. Per species it holds `seq`, `target` and `id` arrays and,
+    optionally, two described **annotations** stored with Xarray: `regions` (one row per window) and
+    `tracks` (one row per output track). Open it with `open_dataset()`, read annotations with
+    `resolve(...).read()`, and change them with `add_split()`/`add_variable()` or the preparation
+    scripts, never by hand.
 
 ## Layout
 
@@ -24,8 +25,18 @@ data.zarr/                            root attrs: regrex_dataset_schema_version,
 | `seq` | Integer-encoded windows (`A=0, C=1, G=2, T=3, N=4`, padding `-1`). | row *i* |
 | `target` | Binned signal, `(N, output_bins, C)`. Derived views may sit next to it as `target__<name>`. | row *i*, track *j* |
 | `id` | Stable window identifiers. | row *i* |
-| `regions` | Coordinates (`chromosome`, `start`, `end`, required), split schemes (`split`, `fold_0`, ...), specificity (`specificity_score`, `is_specific`) and any other per-window facts. | `id`, row for row |
-| `tracks` | `track_id` (the ordered track names used as `celltype_names`) and per-track metadata such as `description`. | `target`'s last axis |
+| `regions` (optional) | Coordinates (`chromosome`, `start`, `end`; all or none), split schemes (`split`, `fold_0`, ...), specificity (`specificity_score`, `is_specific`) and any other per-window facts. | `id`, row for row |
+| `tracks` (optional) | `track_id` (the ordered track names used as `celltype_names`) and per-track metadata such as `description`. Without it, tracks are named `track_0`, `track_1`, .... | `target`'s last axis |
+
+### Descriptions and roles
+
+Every annotation and every variable carries a one-line `description`; writes without one fail.
+A variable may also declare a `role` that RegRex checks and uses:
+
+| Role | Variables | Checked | Used by |
+|------|-----------|---------|---------|
+| `coordinate` | `chromosome` (str), `start`, `end` (int, 0-based half-open) | kinds, all-or-none | `method: chromosome`, orthology, inference windows |
+| `split` | any name, e.g. `split`, `fold_0` | values are `train`, `val`, `test` or `unassigned` | `method: annotation` + `column` |
 
 The root attr `regrex_annotations` is the **inventory**: for every species and axis it names the
 authoritative generation, its row count and its content digest.
@@ -34,6 +45,11 @@ authoritative generation, its row count and its content digest.
 
 - **One store, everything aligned.** Row *i* of `seq`, `target`, `id` and `regions` describes the
   same window; row *j* of `tracks` describes `target[:, :, j]`. Nothing lives in side files.
+- **Arrays are the minimum; annotations add meaning.** `seq`, `target` and `id` alone make a valid
+  dataset. Features that need an annotation (a split, specificity filtering, orthology) say so
+  when used.
+- **Self-describing.** Every annotation and variable says what it holds; roles tell RegRex which
+  variables are coordinates or split schemes.
 - **Annotations describe; arrays hold signal.** Facts about windows or tracks are annotation
   variables. Large numeric data stays in Zarr arrays that loaders read chunk by chunk.
 - **Explicit schema.** Variables are 1-D integer, float, boolean or string. Only optional float
@@ -69,7 +85,7 @@ RegRexDataset(schema_version=2)
   species (1):
     [regions] human  rows=6  sha256=7c5e0258a0b7  human/annotations/regions/4188...
     [tracks] human  rows=3  sha256=eb26ae031bbc  human/annotations/tracks/7eea...
-    human  N=6  bins=4  C=3  targets=['target']  region_vars=['chromosome', 'end', 'split', 'start']  n_tracks=3
+    human  N=6  bins=4  C=3  targets=['target']  region_vars=['chromosome', 'end', 'split', 'start']  n_tracks=3  split_variables=['split']
 ```
 
 Per-species facts are also available as fields:
@@ -78,6 +94,7 @@ Per-species facts are also available as fields:
 human = ds.species[0]
 human.n_samples, human.output_bins, human.n_celltypes  # (6, 4, 3)
 human.region_variables                                 # ('chromosome', 'end', 'split', 'start')
+human.split_variables                                  # ('split',)
 human.target_arrays                                    # ('target',)
 ```
 
@@ -155,8 +172,9 @@ split_config:
     apply_to: [train]
 ```
 
-Split values are `train`, `val`, `test` or `unassigned`; any other value is an error, so a typo
-cannot silently drop rows.
+`column` must name a variable with role `split`. `method: chromosome` needs the coordinate
+variables. Without a usable split, the dataset fails at construction with a message saying what to
+add.
 
 ## Change annotations
 
@@ -168,24 +186,39 @@ Use the preparation scripts for standard steps. Each writes through the same fai
 | Specificity | `scripts/compute_specificity.py` | `specificity_score`, `is_specific` |
 | Tiny copy for tests | `scripts/create_tiny_dataset.py` | a subsetted store with both annotations |
 
-For bespoke variables, call `set_variables`:
+For your own variables, use the one-call helpers. Extra keyword arguments are stored as attrs:
 
 ```python
-import numpy as np
-from regrex.data.dataset_store import set_variables
+from regrex.data.dataset_store import add_split, add_variable
 
-set_variables(
+add_split(store, "human", "fold_0", folds, description="Random split, seed 0.", seed=0)
+add_variable(store, "human", "regions", "gc", gc, description="GC fraction of the sequence.")
+```
+
+On a dataset with only `seq`, `target` and `id`, the first call also creates the regions
+annotation; describe it with `annotation_description="Synthetic MPRA library, 230 bp."`.
+
+To write a whole annotation at once, pass the table and one description per column. A plain string
+is a description; `split_info(...)` or `VariableInfo(...)` adds a role or attrs:
+
+```python
+from regrex.data.annotations import split_info
+from regrex.data.dataset_store import publish_frame
+
+publish_frame(
     store,
     "human",
     "regions",
-    {"fold_0": np.array(["val", "train", "train", "test", "train", "unassigned"], dtype=object)},
-    produced_by="notebook: manual fold assignment",
-    variable_attrs={"fold_0": {"method": "manual", "seed": 0}},
+    frame,  # id, chromosome, start, end, split, gc
+    description="Basal ganglia ATAC peaks, hg38, 131 kb windows.",
+    variables={"split": split_info("Chromosome holdout: chr8/chr10 val, chr9/chr18 test."), "gc": "GC fraction."},
+    produced_by="notebook: peak selection",
 )
 ```
 
-Other variables, their attrs and the annotation's provenance are kept. Passing `overwrite=True`
-replaces an existing variable together with its attrs.
+`set_variables(store, species, axis, {name: Variable(values, description, role=...)})` writes
+several variables in one publication. Other variables, their attrs and the provenance are kept;
+`overwrite=True` replaces an existing variable together with its metadata.
 
 ## Good practices
 
@@ -199,12 +232,15 @@ replaces an existing variable together with its attrs.
   test regions identical in every scheme.
 - **Exclude with `unassigned`, not by deleting rows.** Rows stay aligned with the arrays; the split
   simply skips them.
-- **Record provenance.** Give every write a meaningful `produced_by` and describe the method and
-  parameters in `variable_attrs`.
+- **Describe for a newcomer.** A description should make sense to someone who never saw the
+  notebook that wrote it: what the values are, how they were made, key parameters.
+- **Mark split schemes.** Use `add_split` (or `split_info`) so the scheme is checked and selectable.
+- **Record provenance.** Give every write a meaningful `produced_by` and keep method parameters as
+  attrs.
 - **Prepare, then train.** Change annotations in a preparation step before training, from one
   process, while no job reads the dataset.
 - **Never edit stores by hand.** Writing into annotation groups or the inventory directly breaks
-  the digest, and the next verified open fails. Use `set_variables` or rebuild.
+  the digest, and the next verified open fails. Use the write helpers or rebuild.
 - **Move stores freely.** Copying or relocating a store keeps its content identity, so caches
   still match.
 
@@ -215,7 +251,8 @@ replaces an existing variable together with its attrs.
 | `regrex.data.open_dataset(path)` | Metadata-only survey: species, shapes, annotation variables. |
 | `RegRexDataset.describe()` / `.verify_annotations()` | Summary / full integrity check of every annotation. |
 | `regrex.data.dataset_store.resolve(store, species, axis)` | Registered annotation; `.read()` → DataFrame, `.dataset()` → Xarray. |
-| `regrex.data.dataset_store.set_variables(...)` | Add or replace annotation variables safely. |
+| `regrex.data.dataset_store.add_split(...)` / `add_variable(...)` | Add one described variable (creating regions if needed). |
+| `regrex.data.dataset_store.set_variables(...)` | Add or replace several variables in one publication. |
 | `regrex.data.dataset_store.publish_frame(...)` | Write a whole annotation (used by builders). |
 | `regrex.data.dataset_store.read_inventory(root)` | Registered generations, row counts and digests. |
 

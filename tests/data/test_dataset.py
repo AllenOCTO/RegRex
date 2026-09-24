@@ -11,6 +11,8 @@ from regrex.data.dataset_store import (
     DATASET_SCHEMA_VERSION,
     SCHEMA_VERSION_ATTR,
     UnsupportedDatasetError,
+    Variable,
+    add_split,
     set_variables,
     stamp_schema_version,
 )
@@ -63,7 +65,7 @@ def tiny_dataset(tmp_path):
         store,
         "human",
         "regions",
-        {"is_specific": np.zeros(N_SAMPLES["human"], dtype=bool)},
+        {"is_specific": Variable(np.zeros(N_SAMPLES["human"], dtype=bool), description="Test specificity flag.")},
         produced_by="test",
     )
     return {"dataset_dir": tmp_path, "store": store}
@@ -184,6 +186,20 @@ def test_from_dataset_dir_matches_direct(tmp_path):
     torch.testing.assert_close(a["seq"], b["seq"])
     torch.testing.assert_close(a["target"], b["target"])
     torch.testing.assert_close(a["content_mask"], b["content_mask"])
+
+
+def test_open_dataset_lists_split_variables(tiny_dataset):
+    """SpeciesInfo.split_variables names role-'split' regions variables, and describe() shows them."""
+    add_split(tiny_dataset["store"], "human", "split", ["train"] * N_SAMPLES["human"], description="Test split.")
+
+    ds = open_dataset(tiny_dataset["dataset_dir"])
+    human = next(s for s in ds.species if s.name == "human")
+    assert human.split_variables == ("split",)
+
+    mouse = next(s for s in ds.species if s.name == "mouse")
+    assert mouse.split_variables == ()
+
+    assert "split_variables=['split']" in ds.describe()
 
 
 def test_open_dataset_reads_no_annotation_values(tiny_dataset, monkeypatch):

@@ -6,10 +6,10 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pytest
 import zarr
 
-from regrex.data.dataset_store import publish_frame, read_inventory, stamp_schema_version
+from regrex.data.annotations import split_info
+from regrex.data.dataset_store import publish_frame, read_inventory, resolve, stamp_schema_version
 from regrex.utils.sequence_encoding import NUM_BASES
 
 _SCRIPT = Path(__file__).parents[2] / "scripts" / "create_tiny_dataset.py"
@@ -49,12 +49,27 @@ def _coords_frame() -> pd.DataFrame:
     )
 
 
+def _publish_source_annotations(store: Path) -> None:
+    """Publish the regions/tracks annotations a source dataset would already carry."""
+    publish_frame(
+        store,
+        SPECIES,
+        "regions",
+        _coords_frame(),
+        description="Test regions.",
+        variables={"split": split_info("Test split.")},
+        produced_by="test",
+    )
+    publish_frame(
+        store, SPECIES, "tracks", pd.DataFrame({"track_id": TRACK_IDS}), description="Test tracks.", produced_by="test"
+    )
+
+
 def test_tiny_copy_publishes_regions_and_tracks(tmp_path):
     """The tiny copy's regions/tracks annotations are registered and content-correct."""
     _build_input(tmp_path / "in")
     store = tmp_path / "in" / "dataset.zarr"
-    publish_frame(store, SPECIES, "regions", _coords_frame(), produced_by="test")
-    publish_frame(store, SPECIES, "tracks", pd.DataFrame({"track_id": TRACK_IDS}), produced_by="test")
+    _publish_source_annotations(store)
     output_path = tmp_path / "out"
 
     create_tiny_dataset.create_tiny_multispecie_zarr(
@@ -70,13 +85,42 @@ def test_tiny_copy_publishes_regions_and_tracks(tmp_path):
     assert tracks_entry.n_rows == C  # tracks are copied in full, not subsetted
 
 
-def test_missing_regions_annotation_is_rejected(tmp_path):
-    """A store without a published regions annotation cannot be sampled."""
+def test_missing_regions_annotation_is_skipped(tmp_path):
+    """Annotations are optional: a source without one is still copied, sampled uniformly."""
     _build_input(tmp_path / "in")
-    with pytest.raises(FileNotFoundError):
-        create_tiny_dataset.create_tiny_multispecie_zarr(
-            input_path=tmp_path / "in", output_path=tmp_path / "out", species_list=[SPECIES], n_samples=2, seed=0
-        )
+    output_path = tmp_path / "out"
+
+    create_tiny_dataset.create_tiny_multispecie_zarr(
+        input_path=tmp_path / "in", output_path=output_path, species_list=[SPECIES], n_samples=2, seed=0
+    )
+
+    out_store = str(output_path / "dataset.zarr")
+    dest_group = zarr.open_group(out_store, mode="r")[SPECIES]
+    assert dest_group["seq"].shape[0] == 2
+    inventory = read_inventory(zarr.open_group(out_store, mode="r"))
+    assert inventory.entry_for(SPECIES, "regions") is None
+    assert inventory.entry_for(SPECIES, "tracks") is None
+
+
+def test_descriptions_and_split_role_are_preserved(tmp_path):
+    """Subsetting via isel + publish() (not a rebuilt DataFrame) keeps every annotation's
+    description/role/attrs intact."""
+    _build_input(tmp_path / "in")
+    store = tmp_path / "in" / "dataset.zarr"
+    _publish_source_annotations(store)
+    output_path = tmp_path / "out"
+
+    create_tiny_dataset.create_tiny_multispecie_zarr(
+        input_path=tmp_path / "in", output_path=output_path, species_list=[SPECIES], n_samples=2, seed=0
+    )
+
+    out_store = str(output_path / "dataset.zarr")
+    regions_ds = resolve(out_store, SPECIES, "regions").dataset()
+    assert regions_ds.attrs["description"] == "Test regions."
+    assert regions_ds["split"].attrs["description"] == "Test split."
+    assert regions_ds["split"].attrs["role"] == "split"
+    tracks_ds = resolve(out_store, SPECIES, "tracks").dataset()
+    assert tracks_ds.attrs["description"] == "Test tracks."
 
 
 def test_legacy_track_attrs_are_not_copied(tmp_path):
@@ -87,8 +131,7 @@ def test_legacy_track_attrs_are_not_copied(tmp_path):
     group["target"].attrs["celltype_names"] = TRACK_IDS
     group["target"].attrs["descriptions"] = TRACK_IDS
     store = tmp_path / "in" / "dataset.zarr"
-    publish_frame(store, SPECIES, "regions", _coords_frame(), produced_by="test")
-    publish_frame(store, SPECIES, "tracks", pd.DataFrame({"track_id": TRACK_IDS}), produced_by="test")
+    _publish_source_annotations(store)
     output_path = tmp_path / "out"
 
     create_tiny_dataset.create_tiny_multispecie_zarr(

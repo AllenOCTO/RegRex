@@ -23,7 +23,8 @@ import numpy as np
 import pandas as pd
 import zarr
 
-from regrex.data.dataset_store import publish_frame, resolve, stamp_schema_version
+from regrex.data.annotations import MissingAnnotationError
+from regrex.data.dataset_store import publish, resolve, stamp_schema_version
 from regrex.utils.logger import setup_logger
 
 _TRACK_NAME_ATTRS = ("celltype_names", "n_celltypes", "descriptions")
@@ -53,8 +54,13 @@ def verify_dataset_integrity(zarr_path: Path, species: str) -> bool:
 
     specie_group = zarr_group[species]
 
-    # Load coords -- resolve() raises if the regions annotation is not registered/valid.
-    coords = resolve(zarr_path, species, "regions").read()
+    # Annotations are optional: a tiny copy of a source without a regions annotation has none
+    # either, so there is nothing to check against.
+    try:
+        coords = resolve(zarr_path, species, "regions").read()
+    except MissingAnnotationError:
+        logger.warning(f"[{species}] No regions annotation in the tiny dataset; skipping annotation checks.")
+        return True
 
     # Check if lengths match
     zarr_len = specie_group["seq"].shape[0]
@@ -123,6 +129,21 @@ def verify_dataset_integrity(zarr_path: Path, species: str) -> bool:
     return True
 
 
+def _sample_positions(
+    n_rows: int, split: pd.Series | None, *, fraction: float, n_samples: int | None, seed: int
+) -> list[int]:
+    """Row positions to keep: sampled per split group when ``split`` is given, as one group
+    otherwise (no split scheme to sample within)."""
+    frame = pd.DataFrame({"_split": split if split is not None else pd.Series(["all"] * n_rows)})
+    if n_samples is not None:
+        sampled = frame.groupby("_split", group_keys=False).apply(
+            lambda x: x.sample(n=min(n_samples, len(x)), random_state=seed)
+        )
+    else:
+        sampled = frame.groupby("_split", group_keys=False).sample(frac=fraction, random_state=seed)
+    return sorted(sampled.index.tolist())
+
+
 def create_tiny_multispecie_zarr(
     input_path: Path,
     output_path: Path,
@@ -178,30 +199,27 @@ def create_tiny_multispecie_zarr(
                 logger.warning(f"Specie {specie} not found in input zarr, skipping")
                 continue
 
-            # read the regions annotation -- resolve() raises if it is not registered/valid
-            regions_ref = resolve(input_zarr, specie, "regions")
-            splits_df = regions_ref.read()
-            # check if 'split' column exists
-            if "split" not in splits_df.columns:
-                msg = f"'split' column not found in the regions annotation for {specie!r}"
-                logger.error(msg)
-                raise ValueError(msg)
+            specie_group = input_root[specie]
+            n_rows = int(specie_group["seq"].shape[0])
 
-            if n_samples is not None:
-                splits_df = splits_df.groupby("split", group_keys=False).apply(
-                    lambda x: x.sample(n=min(n_samples, len(x)), random_state=seed)
-                )
-            else:
-                splits_df = splits_df.groupby("split", group_keys=False).sample(frac=fraction, random_state=seed)
+            # The regions annotation is optional; sample uniformly (one group) without it.
+            try:
+                regions_ref = resolve(input_zarr, specie, "regions")
+                regions_ds = regions_ref.dataset()
+            except MissingAnnotationError:
+                logger.warning(f"[{specie}] No regions annotation in the source; sampling uniformly.")
+                regions_ds = None
 
-            new_indices = sorted(splits_df.index.tolist())
-            splits_df = splits_df.sort_index()
+            split = None
+            if regions_ds is not None:
+                if "split" in regions_ds.data_vars:
+                    split = pd.Series(np.asarray(regions_ds["split"].values))
+                else:
+                    logger.warning(f"[{specie}] regions annotation has no 'split' column; sampling uniformly.")
 
-            # add original index for verification later
-            splits_df["original_index"] = splits_df.index
+            new_indices = _sample_positions(n_rows, split, fraction=fraction, n_samples=n_samples, seed=seed)
 
             # Create the species group in destination
-            specie_group = input_root[specie]
             dest_specie_group = destination_root.create_group(specie)
             dest_specie_group.attrs.update({k: v for k, v in specie_group.attrs.items() if k not in _TRACK_NAME_ATTRS})
 
@@ -214,36 +232,51 @@ def create_tiny_multispecie_zarr(
                 # Copy array-level attributes, excluding track identity (owned by the tracks annotation)
                 dest_arr.attrs.update({k: v for k, v in arr.attrs.items() if k not in _TRACK_NAME_ATTRS})
 
-            # Publish the subsetted regions and the (unsubsetted) tracks annotation into the tiny copy
-            subset_regions = splits_df.reset_index(drop=True)
             provenance = {
                 "subsetted_from": {"store": str(input_zarr), "species": specie},
-                "n_sampled_rows": len(subset_regions),
+                "n_sampled_rows": len(new_indices),
             }
-            publish_frame(
-                output_zarr,
-                specie,
-                "regions",
-                subset_regions,
-                produced_by="scripts/create_tiny_dataset.py",
-                provenance=provenance,
-            )
-            tracks_df = resolve(input_zarr, specie, "tracks").read()
-            publish_frame(
-                output_zarr,
-                specie,
-                "tracks",
-                tracks_df,
-                produced_by="scripts/create_tiny_dataset.py",
-                provenance=provenance,
-            )
 
-            logger.info(f"SUCCESS: {specie} complete: {len(splits_df)} samples total.")
-            logger.info(
-                f"train: {len(splits_df[splits_df['split'] == 'train'])}, "
-                f"val: {len(splits_df[splits_df['split'] == 'val'])}, "
-                f"test: {len(splits_df[splits_df['split'] == 'test'])}"
-            )
+            # Publish the subsetted SOURCE regions annotation directly (isel + publish), so every
+            # column's description/role/attrs survives -- never rebuilt from a bare DataFrame.
+            if regions_ds is not None:
+                subset_regions_ds = regions_ds.isel({regions_ref.axis.dim: new_indices})
+                publish(
+                    output_zarr,
+                    specie,
+                    "regions",
+                    subset_regions_ds,
+                    produced_by="scripts/create_tiny_dataset.py",
+                    provenance=provenance,
+                )
+            else:
+                logger.info(f"[{specie}] No regions annotation to copy.")
+
+            # Tracks are copied whole (never subsetted); skip if the source has none.
+            try:
+                tracks_ds = resolve(input_zarr, specie, "tracks").dataset()
+            except MissingAnnotationError:
+                logger.info(f"[{specie}] No tracks annotation to copy.")
+            else:
+                publish(
+                    output_zarr,
+                    specie,
+                    "tracks",
+                    tracks_ds,
+                    produced_by="scripts/create_tiny_dataset.py",
+                    provenance=provenance,
+                )
+
+            if split is not None:
+                subset_split = split.iloc[new_indices]
+                logger.info(f"SUCCESS: {specie} complete: {len(new_indices)} samples total.")
+                logger.info(
+                    f"train: {int((subset_split == 'train').sum())}, "
+                    f"val: {int((subset_split == 'val').sum())}, "
+                    f"test: {int((subset_split == 'test').sum())}"
+                )
+            else:
+                logger.info(f"SUCCESS: {specie} complete: {len(new_indices)} samples total (no split scheme).")
             processed_species.append(specie)
 
     finally:

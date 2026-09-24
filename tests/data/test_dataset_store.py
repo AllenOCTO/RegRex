@@ -13,12 +13,15 @@ import zarr
 import zarr.core.attributes as zattrs
 
 from regrex.data import annotations as ann
-from regrex.data.annotations import PROVENANCE_ATTR, InvalidAnnotationError
+from regrex.data.annotations import PROVENANCE_ATTR, InvalidAnnotationError, VariableInfo
 from regrex.data.dataset_store import (
     INVENTORY_ATTR,
     SCHEMA_VERSION_ATTR,
     MissingAnnotationError,
     UnsupportedDatasetError,
+    Variable,
+    add_split,
+    add_variable,
     check_entry,
     publish_frame,
     read_inventory,
@@ -209,7 +212,7 @@ class TestPublishSafety:
             }
         )
         with pytest.raises(OSError, match="simulated failure"):
-            publish_frame(store, SPECIES, "regions", new_frame, produced_by="test")
+            publish_frame(store, SPECIES, "regions", new_frame, description="Test regions.", produced_by="test")
         monkeypatch.undo()
 
         # The previous generation is still authoritative.
@@ -217,7 +220,7 @@ class TestPublishSafety:
         pd.testing.assert_frame_equal(after_failure, before)
 
         # A retry succeeds, and the orphaned generation from the failed attempt is gone.
-        publish_frame(store, SPECIES, "regions", new_frame, produced_by="test")
+        publish_frame(store, SPECIES, "regions", new_frame, description="Test regions.", produced_by="test")
         after_retry = resolve(store, SPECIES, "regions", verify=True).read()
         assert after_retry["chromosome"].tolist() == ["chrX"] * len(before)
 
@@ -241,7 +244,7 @@ class TestPublishSafety:
                 "end": [1, 2, 3],
             }
         )
-        publish_frame(store, SPECIES, "regions", new_frame, produced_by="test")
+        publish_frame(store, SPECIES, "regions", new_frame, description="Test regions.", produced_by="test")
 
         root = zarr.open_group(str(store), mode="r")
         second_entry = read_inventory(root).entry_for(SPECIES, "regions")
@@ -262,7 +265,15 @@ class TestPublishSafety:
             }
         )
         with pytest.raises(InvalidAnnotationError, match="JSON-serializable"):
-            publish_frame(store, SPECIES, "regions", frame, produced_by="test", provenance={"tags": {1, 2, 3}})
+            publish_frame(
+                store,
+                SPECIES,
+                "regions",
+                frame,
+                description="Test regions.",
+                produced_by="test",
+                provenance={"tags": {1, 2, 3}},
+            )
 
 
 class TestSetVariables:
@@ -281,16 +292,17 @@ class TestSetVariables:
             SPECIES,
             "regions",
             frame,
+            description="Test regions.",
+            variables={"score": VariableInfo("Test score.", attrs={"unit": "au", "note": "orig"})},
             produced_by="setup",
             provenance={"source": "setup"},
-            variable_attrs={"score": {"unit": "au", "note": "orig"}},
         )
 
     def test_adding_new_variable_keeps_existing_variables_attrs_and_provenance(self, tmp_path: Path) -> None:
         store = make_store(tmp_path / "ds", species=SPECIES, n_regions=3)
         self._publish_base(store)
 
-        set_variables(store, SPECIES, "regions", {"split": ["train", "val", "test"]}, produced_by="splitter")
+        add_split(store, SPECIES, "split", ["train", "val", "test"], description="Holdout.", produced_by="splitter")
 
         ds = resolve(store, SPECIES, "regions").dataset()
         assert ds["score"].values.tolist() == [1.0, 2.0, 3.0]
@@ -302,7 +314,9 @@ class TestSetVariables:
     def test_existing_name_without_overwrite_raises_invalid(self, tmp_path: Path) -> None:
         store = make_store(tmp_path / "ds", species=SPECIES, n_regions=4)
         with pytest.raises(InvalidAnnotationError, match="overwrite=True"):
-            set_variables(store, SPECIES, "regions", {"chromosome": ["chrX"] * 4}, produced_by="test")
+            add_variable(
+                store, SPECIES, "regions", "chromosome", ["chrX"] * 4, description="Chromosome.", role="coordinate"
+            )
 
     def test_overwrite_replaces_values_and_attrs(self, tmp_path: Path) -> None:
         store = make_store(tmp_path / "ds", species=SPECIES, n_regions=3)
@@ -312,26 +326,39 @@ class TestSetVariables:
             store,
             SPECIES,
             "regions",
-            {"score": [9.0, 9.0, 9.0]},
+            {"score": Variable([9.0, 9.0, 9.0], "Rescaled score.", attrs={"unit": "normalized"})},
             produced_by="rescaler",
             overwrite=True,
-            variable_attrs={"score": {"unit": "normalized"}},
         )
 
         ds = resolve(store, SPECIES, "regions").dataset()
         assert ds["score"].values.tolist() == [9.0, 9.0, 9.0]
         assert ds["score"].attrs["unit"] == "normalized"
         assert ds["score"].attrs["produced_by"] == "rescaler"
+        assert ds["score"].attrs["description"] == "Rescaled score."
         assert "note" not in ds["score"].attrs
 
     def test_multiple_split_columns_coexist(self, tmp_path: Path) -> None:
         store = make_store(tmp_path / "ds", species=SPECIES, n_regions=4)
-        set_variables(store, SPECIES, "regions", {"split": ["train", "val", "test", "train"]}, produced_by="splitter")
-        set_variables(store, SPECIES, "regions", {"fold_0": ["train", "train", "val", "test"]}, produced_by="splitter")
+        add_split(store, SPECIES, "split", ["train", "val", "test", "train"], description="Holdout.")
+        add_split(store, SPECIES, "fold_0", ["train", "train", "val", "test"], description="Fold 0.")
 
         ds = resolve(store, SPECIES, "regions").dataset()
         assert ds["split"].values.tolist() == ["train", "val", "test", "train"]
         assert ds["fold_0"].values.tolist() == ["train", "train", "val", "test"]
+        assert ann.split_variables(ds) == ["fold_0", "split"]
+
+    def test_add_split_rejects_unknown_values_before_writing(self, tmp_path: Path) -> None:
+        store = make_store(tmp_path / "ds", species=SPECIES, n_regions=4)
+        before = read_inventory(zarr.open_group(store, mode="r"))
+        with pytest.raises(InvalidAnnotationError, match="unknown split value"):
+            add_split(store, SPECIES, "fold_0", ["train", "valid", "test", "train"], description="Fold 0.")
+        assert read_inventory(zarr.open_group(store, mode="r")) == before
+
+    def test_add_variable_requires_description(self, tmp_path: Path) -> None:
+        store = make_store(tmp_path / "ds", species=SPECIES, n_regions=4)
+        with pytest.raises(InvalidAnnotationError, match="every variable needs"):
+            add_variable(store, SPECIES, "regions", "gc", [0.1, 0.2, 0.3, 0.4], description=" ")
 
 
 class TestMemoryBackend:
@@ -374,3 +401,23 @@ def test_store_path_of_round_trips_local_and_fsspec_stores(tmp_path, remote):
     assert resolve(path, "human", "regions").read().shape[0] == 4
     if not remote:
         assert path == url
+
+
+class TestCreateRegions:
+    def test_add_split_creates_regions_for_a_bare_dataset(self, tmp_path: Path) -> None:
+        store = make_store(tmp_path / "ds", species=SPECIES, n_regions=4, annotations=False)
+        with pytest.raises(MissingAnnotationError, match="annotation_description"):
+            add_split(store, SPECIES, "split", ["train", "val", "test", "train"], description="Holdout.")
+
+        add_split(
+            store,
+            SPECIES,
+            "split",
+            ["train", "val", "test", "train"],
+            description="Holdout.",
+            annotation_description="Synthetic MPRA sequences.",
+        )
+        ds = resolve(store, SPECIES, "regions").dataset()
+        assert ds.attrs["description"] == "Synthetic MPRA sequences."
+        assert ann.split_variables(ds) == ["split"]
+        assert "chromosome" not in ds

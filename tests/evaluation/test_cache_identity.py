@@ -161,11 +161,17 @@ class TestAnnotationIdentity:
         return build_dataset_cache_identity(dataset)["annotations"]
 
     def test_annotation_content_changes_identity(self, tmp_path):
-        from regrex.data.dataset_store import set_variables
+        from regrex.data.dataset_store import Variable, set_variables
 
         store = self._store(tmp_path / "a.zarr")
         before = self._identity(store)
-        set_variables(store, "human", "regions", {"score": np.arange(4, dtype=np.float64)}, produced_by="tests")
+        set_variables(
+            store,
+            "human",
+            "regions",
+            {"score": Variable(np.arange(4, dtype=np.float64), description="Test score.")},
+            produced_by="tests",
+        )
         assert self._identity(store)["regions"] != before["regions"]
         assert self._identity(store)["tracks"] == before["tracks"]
 

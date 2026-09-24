@@ -11,7 +11,7 @@ import pandas as pd
 import torch
 from torch.utils.data import Dataset, Sampler
 
-from regrex.data.annotations import SPLIT_NAMES, UNASSIGNED_SPLIT
+from regrex.data.annotations import ROLE_SPLIT, split_variables
 from regrex.data.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
 from regrex.data.dataset import resolve_store_path
 from regrex.data.dataset_store import AnnotationInventory, AnnotationRef, open_store, read_inventory, resolve
@@ -21,6 +21,14 @@ from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import is_remote, rparent
 
 logger = setup_logger(__name__)
+
+DEFAULT_TRACK_NAME_PREFIX = "track_"
+"""Prefix for synthesized per-track names when a species has no registered tracks annotation."""
+
+
+def _default_track_names(n_tracks: int) -> list[str]:
+    """Synthesized track names ``track_0, track_1, ...`` for a species with no tracks annotation."""
+    return [f"{DEFAULT_TRACK_NAME_PREFIX}{j}" for j in range(n_tracks)]
 
 
 def build_celltype_union_mapping(zarr_root: str | Path, species_list: list[str]) -> dict:
@@ -35,8 +43,13 @@ def build_celltype_union_mapping(zarr_root: str | Path, species_list: list[str])
     all_celltypes = set()
 
     for species in species_list:
-        tracks_ref = resolve(store_path, species, "tracks", root=root, inventory=inventory, verify=False)
-        celltypes = list(tracks_ref.read()["track_id"])
+        if inventory.entry_for(species, "tracks") is not None:
+            tracks_ref = resolve(store_path, species, "tracks", root=root, inventory=inventory, verify=False)
+            celltypes = list(tracks_ref.read()["track_id"])
+        else:
+            n_tracks = int(root[species]["target"].shape[-1])  # type: ignore[index]
+            celltypes = _default_track_names(n_tracks)
+            logger.warning("[%s] no tracks annotation registered; using default track names %s.", species, celltypes)
         specie_celltypes[species] = celltypes
         all_celltypes.update(celltypes)
 
@@ -73,6 +86,12 @@ class SingleSpecieDataset(Dataset):
 
     Use for: Training single-species baselines or when you want similarity
     weights for cross-species prediction.
+
+    The regions and tracks annotations are both optional (a store with only ``seq``/``target``/
+    ``id`` is valid); each is resolved only if registered. Their absence is tolerated where the
+    dataset can proceed without them (default track names, all-valid padding), and raised as a
+    clear ``ValueError`` where a requested feature genuinely needs one (``split_config.method``,
+    the specificity filter).
     """
 
     def __init__(
@@ -123,16 +142,49 @@ class SingleSpecieDataset(Dataset):
         self.specie_group = self.zarr_group[species]
         self.inventory: AnnotationInventory = read_inventory(self.zarr_group)
 
-        self._regions_ref: AnnotationRef = resolve(
-            store_path, species, "regions", root=self.zarr_group, inventory=self.inventory, verify=verify_annotations
-        )
-        # Read once and reuse for splitting, padding columns and the specificity filter.
-        self._regions = self._regions_ref.read()
+        # Annotations are optional: seq/target/id alone is a valid dataset. Row-count agreement
+        # among the three is cheap (metadata only) and checked regardless of annotations.
+        seq_len = int(self.specie_group["seq"].shape[0])
+        target_len = int(self.specie_group["target"].shape[0])
+        id_len = int(self.specie_group["id"].shape[0])
+        if not seq_len == target_len == id_len:
+            msg = (
+                f"[{species}] 'seq', 'target' and 'id' row counts disagree "
+                f"(seq={seq_len}, target={target_len}, id={id_len})."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
 
-        self._tracks_ref: AnnotationRef = resolve(
-            store_path, species, "tracks", root=self.zarr_group, inventory=self.inventory, verify=verify_annotations
+        # Resolve each annotation only if it is registered; an unregistered axis is absent by
+        # design (see the module docstring in `regrex.data.annotations`), not an error.
+        self._regions_ref: AnnotationRef | None = None
+        if self.inventory.entry_for(species, "regions") is not None:
+            self._regions_ref = resolve(
+                store_path,
+                species,
+                "regions",
+                root=self.zarr_group,
+                inventory=self.inventory,
+                verify=verify_annotations,
+            )
+        # Read once (when present) and reuse for splitting, padding columns and the
+        # specificity filter. Absent: an empty frame with no columns to look up.
+        self._regions: pd.DataFrame = (
+            self._regions_ref.read() if self._regions_ref is not None else pd.DataFrame(index=pd.RangeIndex(seq_len))
         )
-        self.celltype_names = list(self._tracks_ref.read()["track_id"])
+
+        self._tracks_ref: AnnotationRef | None = None
+        if self.inventory.entry_for(species, "tracks") is not None:
+            self._tracks_ref = resolve(
+                store_path, species, "tracks", root=self.zarr_group, inventory=self.inventory, verify=verify_annotations
+            )
+            self.celltype_names = list(self._tracks_ref.read()["track_id"])
+        else:
+            n_tracks = int(self.specie_group["target"].shape[-1])
+            self.celltype_names = _default_track_names(n_tracks)
+            logger.warning(
+                "[%s] no tracks annotation registered; using default track names %s.", species, self.celltype_names
+            )
 
         # Compute split indices based on configuration
         self.indices = self._compute_split_indices(split_config)
@@ -140,9 +192,12 @@ class SingleSpecieDataset(Dataset):
         # Optional per-region specificity filter (applied on top of the base split).
         self._apply_specificity_filter(split_config)
 
-        # Get arrays
+        # Get arrays. Track-order validation against the tracks annotation only applies when
+        # one is registered; synthesized default names are not an authoritative label source.
         self.sequences = self.specie_group["seq"]
-        self.targets = resolve_target_array(self.specie_group, target_array, track_names=self.celltype_names)
+        self.targets = resolve_target_array(
+            self.specie_group, target_array, track_names=self.celltype_names if self._tracks_ref is not None else None
+        )
 
         # shift_pad is the flank (bases) stored on each side of the model-input
         # window at build time. Zarr datasets built before stochastic shift was
@@ -279,6 +334,13 @@ class SingleSpecieDataset(Dataset):
         Returns:
             List of indices for windows on specified chromosomes
         """
+        if self._regions_ref is None or "chromosome" not in self._regions.columns:
+            msg = (
+                f"[{self.species}] split_config.method 'chromosome' needs a regions annotation with "
+                "coordinates; add one with publish_frame or use method: annotation."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
         coords = self._regions
 
         # Get chromosome list for this split
@@ -382,28 +444,32 @@ class SingleSpecieDataset(Dataset):
             split_config: ``column`` (default ``"split"``) names the regions-annotation
                 variable holding train/val/test assignments. Naming the variable lets one
                 dataset hold several split schemes at once (e.g. ``split``, ``fold_0``, ...)
-                and a config select one.
+                and a config select one. The named variable must carry role ``split``
+                (see `regrex.data.annotations`); its values are then guaranteed by the
+                annotation's own write-time validation, so they are not re-checked here.
 
         Returns:
             List of indices for this split
         """
         column = split_config.get("column", "split")
-        regions = self._regions
-        if column not in regions.columns:
-            available = sorted(c for c in regions.columns if c != "id")
-            msg = f"[{self.species}] no {column!r} variable in the regions annotation. Available: {available}."
-            logger.error(msg)
-            raise ValueError(msg)
-
-        unknown = sorted(set(regions[column]) - {*SPLIT_NAMES, UNASSIGNED_SPLIT})
-        if unknown:
+        if self._regions_ref is None:
             msg = (
-                f"[{self.species}] regions annotation variable {column!r} holds unknown split value(s) "
-                f"{unknown}; expected {[*SPLIT_NAMES, UNASSIGNED_SPLIT]}."
+                f"[{self.species}] split_config.method 'annotation' needs a regions annotation; "
+                "add one with publish_frame, add_variable, or add_split."
             )
             logger.error(msg)
             raise ValueError(msg)
 
+        available = split_variables(self._regions_ref.dataset())
+        if column not in available:
+            msg = (
+                f"[{self.species}] regions annotation has no split variable {column!r} "
+                f"(needs {ROLE_SPLIT!r} role); available split variables: {available}."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+        regions = self._regions
         split_regions = regions[regions[column] == self.split]
 
         if len(split_regions) == 0:
@@ -482,9 +548,16 @@ class SingleSpecieDataset(Dataset):
         so an evaluation cache is never reused when the masks or row selection it was built from
         changed without a corresponding registration.
 
-        Paths never enter the identity, so relocating a dataset does not invalidate caches.
+        Paths never enter the identity, so relocating a dataset does not invalidate caches. An
+        axis with no registered annotation is omitted entirely, rather than contributing an
+        identity for content that was never read.
         """
-        return {"regions": self._regions_ref.identity(), "tracks": self._tracks_ref.identity()}
+        identity: dict[str, object] = {}
+        if self._regions_ref is not None:
+            identity["regions"] = self._regions_ref.identity()
+        if self._tracks_ref is not None:
+            identity["tracks"] = self._tracks_ref.identity()
+        return identity
 
     def _verify_index_correspondence(
         self, column: str | None = None, n_random_checks: int = 20, check_boundaries: bool = True

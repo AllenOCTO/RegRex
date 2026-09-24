@@ -230,3 +230,9 @@ def test_assign_dataset_splits_from_folds_rewrites_split_variable(tmp_path):
     assert set(frame.loc[frame["fold"] == "fold2", "split"]) == {"test"}
     assert set(frame.loc[frame["fold"].isin(["fold0", "fold3"]), "split"]) == {"train"}
     assert counts == {"val": 2, "test": 2, "train": 4}
+    # The rewritten variable carries role "split" and a description; "fold" (raw labels, not
+    # necessarily train/val/test) is untouched and keeps its own, non-split, role.
+    ds = resolve(store, "human", "regions").dataset()
+    assert ds["split"].attrs["role"] == "split"
+    assert ds["split"].attrs["description"]
+    assert ds["fold"].attrs.get("role") is None

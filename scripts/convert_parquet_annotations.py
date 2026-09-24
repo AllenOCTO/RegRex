@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, NoReturn
@@ -52,7 +52,16 @@ import numpy as np
 import pandas as pd
 import zarr
 
-from regrex.data.annotations import REGIONS, TRACKS, UNASSIGNED_SPLIT, InvalidAnnotationError, from_frame
+from regrex.data.annotations import (
+    REGIONS,
+    SPLIT_NAMES,
+    TRACKS,
+    UNASSIGNED_SPLIT,
+    InvalidAnnotationError,
+    VariableInfo,
+    from_frame,
+    split_info,
+)
 from regrex.data.dataset_store import (
     DATASET_SCHEMA_VERSION,
     SCHEMA_VERSION_ATTR,
@@ -71,6 +80,74 @@ ConversionStatus = Literal["converted", "would-convert", "already-converted"]
 _PRODUCED_BY = "scripts/convert_parquet_annotations.py"
 _TABLE_INVENTORY_ATTR = "regrex_table_inventory"
 """Root attr of the legacy (pre-annotation) table inventory; removed once conversion succeeds."""
+
+KNOWN_REGION_DESCRIPTIONS: dict[str, str] = {
+    "fold": "Source fold label of the window (e.g. fold3, valid); map it to a split scheme before training.",
+    "left_pad": "Synthetic padding bases added on the left of the stored window (bp).",
+    "right_pad": "Synthetic padding bases added on the right of the stored window (bp).",
+    "tgt_n_left_invalid": "Number of target bins invalid on the left edge due to target-window padding.",
+    "tgt_n_right_invalid": "Number of target bins invalid on the right edge due to target-window padding.",
+    "specificity_score": "Specificity score converted from the legacy specificity Parquet sidecar.",
+    "is_specific": (
+        "True where specificity_score marks the region as cell-type specific "
+        "(converted from the legacy specificity Parquet sidecar)."
+    ),
+}
+"""Descriptions of legacy coords/specificity columns with a fixed, known meaning."""
+
+KNOWN_TRACK_DESCRIPTIONS: dict[str, str] = {
+    "description": "Track description carried over from the legacy 'descriptions' attr.",
+}
+"""Descriptions of legacy tracks columns with a fixed, known meaning."""
+
+
+def _is_split_scheme(values: pd.Series) -> bool:
+    return values.dtype == object and set(values.dropna()) <= {*SPLIT_NAMES, UNASSIGNED_SPLIT}
+
+
+def _variable_infos(
+    frame: pd.DataFrame, known: Mapping[str, str], skip: Sequence[str], *, source: str, label: str
+) -> dict[str, str | VariableInfo]:
+    """Per-column descriptions for a legacy table: known columns, ``split``/``fold*`` columns whose
+    values are split names as role ``split``, and a generic, logged description for anything else."""
+    infos: dict[str, str | VariableInfo] = {}
+    unknown: list[str] = []
+    for name in (str(c) for c in frame.columns):
+        if name in skip:
+            continue
+        if (name == "split" or name.startswith("fold")) and _is_split_scheme(frame[name]):
+            infos[name] = split_info(f"Split scheme converted from the legacy Parquet column {name!r}.")
+        elif name in known:
+            infos[name] = known[name]
+        else:
+            infos[name] = f"Converted from {source} column {name!r}."
+            unknown.append(name)
+    if unknown:
+        logger.warning("%s: no known description for column(s) %s; using a generic description.", label, unknown)
+    return infos
+
+
+@dataclass(frozen=True)
+class _PreparedSpecies:
+    """One species' converted annotations, ready to validate (dry run) or publish.
+
+    Attributes:
+        coords: The ``regions`` frame.
+        tracks: The ``tracks`` frame.
+        provenance: Shared provenance recorded on both annotations.
+        region_description: Description of the ``regions`` annotation.
+        region_variables: Per-column descriptions/roles of ``coords``.
+        track_description: Description of the ``tracks`` annotation.
+        track_variables: Per-column descriptions/roles of ``tracks``.
+    """
+
+    coords: pd.DataFrame
+    tracks: pd.DataFrame
+    provenance: dict
+    region_description: str
+    region_variables: dict[str, str | VariableInfo]
+    track_description: str
+    track_variables: dict[str, str | VariableInfo]
 
 
 @dataclass(frozen=True)
@@ -156,7 +233,7 @@ def _fill_missing_splits(frame: pd.DataFrame, *, label: str) -> pd.DataFrame:
 
 def _read_and_validate(
     store: str, dataset_dir: str, reader: zarr.Group, species: str, tables_dir: str | Path | None
-) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+) -> _PreparedSpecies:
     """Read, merge and validate one species' legacy tables into ``(regions, tracks, provenance)``.
 
     Validates against the annotation schema (raises on failure) but writes nothing, so this is
@@ -215,9 +292,37 @@ def _read_and_validate(
     if descriptions is not None:
         tracks["description"] = descriptions
 
-    from_frame(coords, REGIONS, label=f"[{species}] regions")  # raises on schema violation
-    from_frame(tracks, TRACKS, label=f"[{species}] tracks")
-    return coords, tracks, provenance
+    region_description = f"Regions converted from the legacy coords Parquet {coords_path}."
+    region_variables = _variable_infos(
+        coords,
+        KNOWN_REGION_DESCRIPTIONS,
+        [*REGIONS.coordinates, REGIONS.id_name],
+        source=coords_path,
+        label=f"[{species}] regions",
+    )
+    track_description = f"Tracks converted from the legacy 'celltype_names'/'descriptions' attrs of {species!r}."
+    track_variables = _variable_infos(
+        tracks,
+        KNOWN_TRACK_DESCRIPTIONS,
+        [TRACKS.id_name],
+        source=coords_path,
+        label=f"[{species}] tracks",
+    )
+
+    # Raises on schema violation; also everything a --dry-run needs to check.
+    from_frame(
+        coords, REGIONS, label=f"[{species}] regions", description=region_description, variables=region_variables
+    )
+    from_frame(tracks, TRACKS, label=f"[{species}] tracks", description=track_description, variables=track_variables)
+    return _PreparedSpecies(
+        coords=coords,
+        tracks=tracks,
+        provenance=provenance,
+        region_description=region_description,
+        region_variables=region_variables,
+        track_description=track_description,
+        track_variables=track_variables,
+    )
 
 
 def _check_already_converted(root: zarr.Group, species: str) -> AnnotationConversion | None:
@@ -331,18 +436,36 @@ def convert_parquet_annotations(
 
     if dry_run:
         for name in to_convert:
-            coords, tracks, _ = prepared[name]
-            results.append(AnnotationConversion(name, "would-convert", len(coords), len(tracks)))
+            p = prepared[name]
+            results.append(AnnotationConversion(name, "would-convert", len(p.coords), len(p.tracks)))
         return tuple(results)
 
     _set_schema_version(store)
     for name in to_convert:
-        coords, tracks, provenance = prepared[name]
-        publish_frame(store, name, "regions", coords, produced_by=_PRODUCED_BY, provenance=provenance)
-        publish_frame(store, name, "tracks", tracks, produced_by=_PRODUCED_BY, provenance=provenance)
+        p = prepared[name]
+        publish_frame(
+            store,
+            name,
+            "regions",
+            p.coords,
+            description=p.region_description,
+            variables=p.region_variables,
+            produced_by=_PRODUCED_BY,
+            provenance=p.provenance,
+        )
+        publish_frame(
+            store,
+            name,
+            "tracks",
+            p.tracks,
+            description=p.track_description,
+            variables=p.track_variables,
+            produced_by=_PRODUCED_BY,
+            provenance=p.provenance,
+        )
         _clear_legacy_attrs(store, name)
-        results.append(AnnotationConversion(name, "converted", len(coords), len(tracks)))
-        logger.info(f"[{name}] converted: {len(coords)} regions, {len(tracks)} tracks.")
+        results.append(AnnotationConversion(name, "converted", len(p.coords), len(p.tracks)))
+        logger.info(f"[{name}] converted: {len(p.coords)} regions, {len(p.tracks)} tracks.")
 
     _remove_table_inventory_attr(store)
     return tuple(results)

@@ -38,6 +38,20 @@ __all__ = [
     "build_from_cfg",
 ]
 
+REGION_VARIABLE_DESCRIPTIONS: dict[str, str] = {
+    "left_pad": "Synthetic padding bases added on the left of the stored window (bp).",
+    "right_pad": "Synthetic padding bases added on the right of the stored window (bp).",
+    "tgt_n_left_invalid": (
+        "Number of target bins invalid on the left edge because their conceptual span falls "
+        "partly or fully outside the real genomic region (due to target-window padding)."
+    ),
+    "tgt_n_right_invalid": (
+        "Number of target bins invalid on the right edge because their conceptual span falls "
+        "partly or fully outside the real genomic region (due to target-window padding)."
+    ),
+}
+"""Descriptions of the non-coordinate ``regions`` columns :func:`write_species` writes."""
+
 
 def load_chromosome_mapping(mapping_file: str | None) -> dict:
     """
@@ -710,6 +724,8 @@ def write_species(
         name,
         "regions",
         coords,
+        description=f"Windows from {bed_path} ({L} bp).",
+        variables=REGION_VARIABLE_DESCRIPTIONS,
         produced_by="regrex.data.zarr_build.write_species",
         provenance={
             "fasta": str(fasta_path),
@@ -727,6 +743,7 @@ def write_species(
         name,
         "tracks",
         pd.DataFrame({"track_id": celltype_names}),
+        description=f"Tracks from {F} bigWig files.",
         produced_by="regrex.data.zarr_build.write_species",
     )
     logger.info(f"[{name}] published tracks annotation: {tracks_entry.path}")

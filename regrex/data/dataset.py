@@ -2,7 +2,7 @@
 
 Current datasets are one Zarr store at schema version :data:`DATASET_SCHEMA_VERSION` (see
 :mod:`regrex.data.dataset_store`). Each species group contains aligned ``seq``, ``target`` and
-``id`` arrays plus registered ``regions`` and ``tracks`` annotations (see
+``id`` arrays plus, optionally, registered ``regions`` and ``tracks`` annotations (see
 :mod:`regrex.data.annotations`).
 """
 
@@ -14,6 +14,7 @@ from typing import cast
 
 import zarr
 
+from regrex.data.annotations import ROLE_ATTR, ROLE_SPLIT, get_axis
 from regrex.data.dataset_store import (
     DATASET_SCHEMA_VERSION,
     AnnotationEntry,
@@ -29,6 +30,21 @@ from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import path_exists, rglob, rjoin
 
 logger = setup_logger(__name__)
+
+
+def _split_variable_names(root: zarr.Group, entry: AnnotationEntry | None) -> tuple[str, ...]:
+    """Names of the registered regions variables with role ``split``, from array attrs only.
+
+    Reads each variable array's attrs directly off the Zarr group metadata -- the same cheap,
+    metadata-only survey :func:`~regrex.data.dataset_store.variable_names` does -- rather than
+    loading and validating the annotation's values.
+    """
+    if entry is None:
+        return ()
+    group = require_present(root, entry)
+    dim = get_axis(entry.axis).dim
+    names = (name for name in group.array_keys() if name != dim)
+    return tuple(sorted(name for name in names if group[name].attrs.get(ROLE_ATTR) == ROLE_SPLIT))
 
 
 def resolve_store_path(path: str | Path) -> str:
@@ -85,6 +101,9 @@ class SpeciesInfo:
             none is registered.
         n_tracks: Row count of the registered tracks annotation, or ``None`` when none is
             registered.
+        split_variables: Names of the regions variables with role ``split`` -- the values
+            ``split_config: {method: annotation, column: ...}`` can select -- or ``()`` when no
+            regions annotation is registered.
     """
 
     name: str
@@ -94,6 +113,7 @@ class SpeciesInfo:
     target_arrays: tuple[str, ...]
     region_variables: tuple[str, ...] = ()
     n_tracks: int | None = None
+    split_variables: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, repr=False)
@@ -153,7 +173,7 @@ class RegRexDataset:
         lines += [
             f"    {s.name}  N={s.n_samples}  bins={s.output_bins}  C={s.n_celltypes}  "
             f"targets={list(s.target_arrays)}  region_vars={list(s.region_variables)}  "
-            f"n_tracks={s.n_tracks}"
+            f"n_tracks={s.n_tracks}  split_variables={list(s.split_variables)}"
             for s in self.species
         ]
         return "\n".join(lines)
@@ -197,6 +217,7 @@ def open_dataset(path: str | Path) -> RegRexDataset:
 
         regions_entry = inventory.entry_for(name, "regions")
         region_variables = variable_names(root, regions_entry) if regions_entry is not None else ()
+        split_vars = _split_variable_names(root, regions_entry)
         tracks_entry = inventory.entry_for(name, "tracks")
         if tracks_entry is not None:
             require_present(root, tracks_entry)
@@ -212,6 +233,7 @@ def open_dataset(path: str | Path) -> RegRexDataset:
                 target_arrays=target_arrays,
                 region_variables=region_variables,
                 n_tracks=n_tracks,
+                split_variables=split_vars,
             )
         )
 

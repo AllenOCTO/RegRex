@@ -152,6 +152,34 @@ def test_null_split_values_get_the_unassigned_sentinel(tmp_path, convert):
     assert not regions["split"].isna().any()
 
 
+def test_split_column_gets_role_split_and_descriptions_mention_the_source(tmp_path, convert):
+    store = _build_legacy(tmp_path / "ds", specificity=True)
+    convert.convert_parquet_annotations(store)
+    ds = resolve(store, SPECIES, "regions").dataset()
+    assert ds["split"].attrs["role"] == "split"
+    assert ds["split"].attrs["description"]
+    assert "coords.parquet" in ds.attrs["description"]
+    assert ds["specificity_score"].attrs["description"]
+    assert ds["is_specific"].attrs["description"]
+    tracks_ds = resolve(store, SPECIES, "tracks").dataset()
+    assert tracks_ds.attrs["description"]
+    assert tracks_ds["description"].attrs["description"]
+
+
+def test_unknown_column_gets_generic_description_and_warns(tmp_path, convert, caplog):
+    dataset_dir = tmp_path / "ds"
+    store = _build_legacy(dataset_dir)
+    coords_path = dataset_dir / "tables" / f"{SPECIES}_coords.parquet"
+    _coords().assign(mystery=np.arange(N)).to_parquet(coords_path, index=False)
+
+    with caplog.at_level("WARNING"):
+        convert.convert_parquet_annotations(store)
+
+    ds = resolve(store, SPECIES, "regions").dataset()
+    assert "mystery" in ds["mystery"].attrs["description"]
+    assert "mystery" in caplog.text
+
+
 def test_dry_run_validates_and_writes_nothing(tmp_path, convert):
     store = _build_legacy(tmp_path / "ds", specificity=True)
 
@@ -269,3 +297,15 @@ def test_cli_wrapper_runs_dry_run_and_conversion(tmp_path, convert):
     convert.main(["--store", str(store)])
     regions = resolve(store, SPECIES, "regions").read()
     assert len(regions) == N
+
+
+def test_raw_fold_labels_are_not_marked_as_split(tmp_path, convert):
+    store = _build_legacy(tmp_path / "ds")
+    path = Path(store).parent / "tables" / f"{SPECIES}_coords.parquet"
+    frame = pd.read_parquet(path)
+    frame["fold"] = ["fold0", "valid"] * (len(frame) // 2) + ["fold0"] * (len(frame) % 2)
+    frame.to_parquet(path, index=False)
+
+    convert.convert_parquet_annotations(store)
+    regions = resolve(store, SPECIES, "regions").dataset()
+    assert "role" not in regions["fold"].attrs

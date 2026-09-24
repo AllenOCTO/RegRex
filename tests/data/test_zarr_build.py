@@ -564,6 +564,30 @@ class TestWriteSpeciesIntegration:
         digest = annotation_digest(ref.dataset(), REGIONS)
         assert (entry.sha256, entry.n_rows) == (digest.sha256, digest.n_rows)
 
+    def test_regions_and_tracks_have_descriptions(self, temp_dir, test_files):
+        """Annotation and column descriptions are built from the build's own inputs."""
+        fasta_path, bed_path, bw_path = test_files
+        zarr_path = temp_dir / "test.zarr"
+        root = zarr.open_group(str(zarr_path), mode="w")
+
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"Astrocyte": str(bw_path)},
+            L=1000,
+            bin_size=100,
+            B=2,
+        )
+
+        regions_ds = resolve(str(zarr_path), "test", "regions").dataset()
+        assert str(bed_path) in regions_ds.attrs["description"]
+        for name in ("left_pad", "right_pad", "tgt_n_left_invalid", "tgt_n_right_invalid"):
+            assert regions_ds[name].attrs["description"]
+        tracks_ds = resolve(str(zarr_path), "test", "tracks").dataset()
+        assert "1 bigWig" in tracks_ds.attrs["description"]
+
 
 class TestBuildFromCfgChunkSize:
     """Tests for chunk_size config behavior in build_from_cfg."""

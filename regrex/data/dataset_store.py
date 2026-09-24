@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, NoReturn, cast
 from uuid import uuid4
@@ -40,10 +40,13 @@ from zarr.storage import FsspecStore, LocalStore
 from regrex.data import annotations as ann
 from regrex.data.annotations import (
     PROVENANCE_ATTR,
+    ROLE_SPLIT,
     AnnotationAxis,
     AxisName,
     InvalidAnnotationError,
     MissingAnnotationError,
+    Role,
+    VariableInfo,
 )
 from regrex.utils.logger import setup_logger
 
@@ -495,54 +498,185 @@ def publish_frame(
     axis: AxisName,
     frame: pd.DataFrame,
     *,
+    description: str,
+    variables: Mapping[str, str | VariableInfo] | None = None,
     produced_by: str,
     provenance: Mapping[str, Any] | None = None,
-    variable_attrs: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> AnnotationEntry:
-    """:func:`publish` a DataFrame holding the axis ID column (``id`` or ``track_id``)."""
+    """:func:`publish` a DataFrame holding the axis ID column (``id`` or ``track_id``).
+
+    Args:
+        store_path: Dataset store.
+        species: Species group.
+        axis: Annotation axis.
+        frame: One row per axis entry.
+        description: One line describing the annotation.
+        variables: Per column, its description or a :class:`VariableInfo` (for a role or attrs).
+            Coordinates may be omitted; they get canonical descriptions.
+        produced_by: Component writing it.
+        provenance: JSON mapping describing how it was produced.
+
+    Example:
+        >>> publish_frame(store, "human", "regions", frame, description="ATAC peaks, hg38",
+        ...               variables={"split": split_info("Chromosome holdout"), "gc": "GC fraction"},
+        ...               produced_by="notebook")  # doctest: +SKIP
+    """
     schema = ann.get_axis(axis)
-    ds = ann.from_frame(frame, schema, label=_label(species, axis), variable_attrs=variable_attrs)
+    ds = ann.from_frame(frame, schema, label=_label(species, axis), description=description, variables=variables)
     return publish(store_path, species, axis, ds, produced_by=produced_by, provenance=provenance)
+
+
+@dataclass(frozen=True)
+class Variable:
+    """Values of one annotation variable together with its metadata.
+
+    Attributes:
+        values: 1-D values, one per axis entry.
+        description: One line saying what the values mean.
+        role: Optional role (``"coordinate"`` or ``"split"``).
+        attrs: Further JSON-serializable attrs, e.g. method parameters.
+    """
+
+    values: Any
+    description: str
+    role: Role | None = None
+    attrs: Mapping[str, Any] = field(default_factory=dict)
 
 
 def set_variables(
     store_path: str | Path,
     species: str,
     axis: AxisName,
-    variables: Mapping[str, Any],
+    variables: Mapping[str, Variable],
     *,
     produced_by: str,
     overwrite: bool = False,
-    variable_attrs: Mapping[str, Mapping[str, Any]] | None = None,
+    annotation_description: str | None = None,
 ) -> AnnotationEntry:
-    """Add (or, with ``overwrite``, replace) variables of a registered annotation.
+    """Add (or, with ``overwrite``, replace) variables of an annotation in one publication.
 
-    All other variables, their attrs and the dataset-level provenance are kept. A replaced
-    variable's attrs are replaced by ``variable_attrs`` for it, so metadata describing the old
-    values does not survive. ``produced_by`` is recorded on every written variable.
+    All other variables, their attrs and the annotation's provenance are kept. A replaced
+    variable's attrs are replaced too, so metadata describing the old values does not survive.
+    ``produced_by`` is recorded on every written variable. A species without a regions annotation
+    gets one, indexed by ``<species>/id`` and described by ``annotation_description``.
 
     Raises:
         InvalidAnnotationError: A variable already exists and ``overwrite`` is False, or values
-            violate the schema.
+            or metadata violate the schema.
+        MissingAnnotationError: The annotation does not exist and cannot be created (tracks, or
+            no ``annotation_description``).
     """
-    ref = resolve(store_path, species, axis)
-    ds = ref.dataset()
+    schema = ann.get_axis(axis)
     label = _label(species, axis)
+    ds = _existing_or_new(store_path, species, schema, annotation_description, label=label)
     existing = sorted(set(variables) & {str(n) for n in ds.data_vars})
     if existing and not overwrite:
         _fail(
             InvalidAnnotationError,
             f"{label} already has variable(s) {existing}; pass overwrite=True to replace them, or use new names.",
         )
-    variable_attrs = variable_attrs or {}
     updated = ds.assign(
         {
             name: (
-                ref.axis.dim,
-                ann.normalize_values(f"{label} {name!r}", values, required=ref.axis.required.get(name)),
-                {"produced_by": produced_by, **dict(variable_attrs.get(name, {}))},
+                schema.dim,
+                ann.normalize_values(f"{label} {name!r}", var.values, kind=schema.coordinates.get(name)),
+                {
+                    **VariableInfo(var.description, role=var.role, attrs=var.attrs).to_attrs(),
+                    "produced_by": produced_by,
+                },
             )
-            for name, values in variables.items()
+            for name, var in variables.items()
         }
     )
     return publish(store_path, species, axis, updated, produced_by=produced_by)
+
+
+def _existing_or_new(
+    store_path: str | Path, species: str, schema: AnnotationAxis, description: str | None, *, label: str
+) -> xr.Dataset:
+    """The registered annotation, or a new, empty regions annotation indexed by ``<species>/id``."""
+    root = open_store(store_path)
+    entry = read_inventory(root).entry_for(species, schema.name)
+    if entry is not None:
+        return resolve(store_path, species, schema.name, root=root).dataset()
+    if schema.name != "regions":
+        _fail(MissingAnnotationError, f"{label} is not registered; publish it with publish_frame (it needs track_id).")
+    if description is None:
+        _fail(
+            MissingAnnotationError,
+            f"{label} does not exist yet; pass annotation_description=... to create it from '{species}/id'.",
+        )
+    ids = np.asarray(cast(zarr.Array, _species_group(root, species)["id"])[:], dtype=object)
+    return xr.Dataset(coords={schema.dim: ids}, attrs={ann.DESCRIPTION_ATTR: description})
+
+
+INTERACTIVE_PRODUCER = "interactive"
+"""Default ``produced_by`` for single-variable writes from notebooks and scripts."""
+
+
+def add_variable(
+    store_path: str | Path,
+    species: str,
+    axis: AxisName,
+    name: str,
+    values: Any,
+    *,
+    description: str,
+    role: Role | None = None,
+    overwrite: bool = False,
+    produced_by: str = INTERACTIVE_PRODUCER,
+    annotation_description: str | None = None,
+    **attrs: Any,
+) -> AnnotationEntry:
+    """Add one variable to an annotation (see :func:`set_variables`).
+
+    Extra keyword arguments are stored as the variable's attrs.
+
+    Example:
+        >>> add_variable(store, "human", "regions", "gc", gc, description="GC fraction")  # doctest: +SKIP
+    """
+    variable = Variable(values, description, role=role, attrs=attrs)
+    return set_variables(
+        store_path,
+        species,
+        axis,
+        {name: variable},
+        produced_by=produced_by,
+        overwrite=overwrite,
+        annotation_description=annotation_description,
+    )
+
+
+def add_split(
+    store_path: str | Path,
+    species: str,
+    name: str,
+    values: Any,
+    *,
+    description: str,
+    overwrite: bool = False,
+    produced_by: str = INTERACTIVE_PRODUCER,
+    annotation_description: str | None = None,
+    **attrs: Any,
+) -> AnnotationEntry:
+    """Add a split scheme (role ``split``) to a species' regions annotation.
+
+    Values must be ``train``, ``val``, ``test`` or ``unassigned``. Select the scheme for training
+    with ``split_config: {method: annotation, column: <name>}``.
+
+    Example:
+        >>> add_split(store, "human", "fold_0", folds, description="Orthology split, seed 0")  # doctest: +SKIP
+    """
+    return add_variable(
+        store_path,
+        species,
+        "regions",
+        name,
+        values,
+        description=description,
+        role=ROLE_SPLIT,
+        overwrite=overwrite,
+        produced_by=produced_by,
+        annotation_description=annotation_description,
+        **attrs,
+    )

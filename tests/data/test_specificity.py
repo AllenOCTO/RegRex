@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data.dataset_store import publish_frame, set_variables, stamp_schema_version
+from regrex.data.dataset_store import Variable, publish_frame, set_variables, stamp_schema_version
 from regrex.data.specificity import (
     _gini_1d,
     aggregate_target,
@@ -151,12 +151,21 @@ def specific_zarr(tmp_path):
             "right_pad": np.zeros(n, dtype=int),
         }
     )
-    publish_frame(str(zarr_root), species, "regions", coords, produced_by="test fixture")
+    publish_frame(
+        str(zarr_root),
+        species,
+        "regions",
+        coords,
+        description="Test regions annotation.",
+        variables={"left_pad": "Test variable left_pad.", "right_pad": "Test variable right_pad."},
+        produced_by="test fixture",
+    )
     publish_frame(
         str(zarr_root),
         species,
         "tracks",
         pd.DataFrame({"track_id": [f"ct_{i}" for i in range(f)]}),
+        description="Test tracks annotation.",
         produced_by="test fixture",
     )
 
@@ -270,7 +279,10 @@ def _write_specificity_table(specific_zarr, std_threshold: float = 0.0):
         specific_zarr["zarr_root"],
         specific_zarr["species"],
         "regions",
-        {"specificity_score": df["specificity"].to_numpy(), "is_specific": df["is_specific"].to_numpy()},
+        {
+            "specificity_score": Variable(df["specificity"].to_numpy(), description="Test specificity score."),
+            "is_specific": Variable(df["is_specific"].to_numpy(), description="Test specificity flag."),
+        },
         produced_by="test fixture",
     )
     return df, None

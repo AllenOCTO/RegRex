@@ -31,8 +31,8 @@ from pathlib import Path
 
 import numpy as np
 
-from regrex.data.annotations import SPLIT_NAMES, UNASSIGNED_SPLIT, InvalidAnnotationError
-from regrex.data.dataset_store import resolve, set_variables
+from regrex.data.annotations import ROLE_SPLIT, SPLIT_NAMES, UNASSIGNED_SPLIT, InvalidAnnotationError
+from regrex.data.dataset_store import Variable, resolve, set_variables
 from regrex.data.orthology import build_orthology_index, create_component_splits
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import path_exists
@@ -107,6 +107,12 @@ def parse_args():
         action="store_true",
         help="Replace an existing --column variable (default: refuse if it already exists)",
     )
+    parser.add_argument(
+        "--description",
+        default=None,
+        help="Description recorded on the split variable (default: auto-generated from "
+        "--orthology-graph, --ratios and --seed).",
+    )
     return parser.parse_args()
 
 
@@ -133,6 +139,17 @@ def _split_values(n_rows: int, splits: dict, species: str) -> np.ndarray:
     return split
 
 
+DEFAULT_SPLIT_DESCRIPTION = "Orthology-aware train/val/test split via connected components in the orthology graph."
+
+
+def default_description(args: argparse.Namespace) -> str:
+    """Auto-generated ``--description`` from the method and its key parameters."""
+    return (
+        f"Orthology-aware split via connected components in {args.orthology_graph} "
+        f"(ratios={tuple(args.ratios)}, min_component_size={args.min_component_size}, seed={args.seed})."
+    )
+
+
 def assign_splits_to_regions(
     species_list: list[str],
     splits: dict,
@@ -141,6 +158,7 @@ def assign_splits_to_regions(
     column: str = "split",
     overwrite: bool = False,
     provenance: dict | None = None,
+    description: str | None = None,
 ) -> dict:
     """Write the split assignment into each species' registered ``regions`` annotation.
 
@@ -151,10 +169,12 @@ def assign_splits_to_regions(
         column: Variable name to write the split assignment into.
         overwrite: Replace an existing ``column`` variable.
         provenance: Small JSON descriptor recorded as ``column``'s variable attrs.
+        description: One line describing the split method; default :data:`DEFAULT_SPLIT_DESCRIPTION`.
 
     Returns:
         Dict with split counts per species.
     """
+    description = description or DEFAULT_SPLIT_DESCRIPTION
     # Check every species before writing any, so a failure cannot leave species on different schemes.
     planned = {}
     for species in species_list:
@@ -172,10 +192,9 @@ def assign_splits_to_regions(
             store_path,
             species,
             "regions",
-            {column: split},
+            {column: Variable(split, description=description, role=ROLE_SPLIT, attrs=dict(provenance or {}))},
             produced_by="scripts/assign_orthology_splits.py",
             overwrite=overwrite,
-            variable_attrs={column: dict(provenance or {})},
         )
         logger.info(f"[{species}] Updated the regions annotation with split assignments ({column!r})")
 
@@ -267,6 +286,7 @@ def main():
         column=args.column,
         overwrite=args.overwrite,
         provenance=split_params(args),
+        description=args.description or default_description(args),
     )
 
     # Print summary

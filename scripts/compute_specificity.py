@@ -21,7 +21,7 @@ import hydra
 from omegaconf import DictConfig, OmegaConf
 
 from regrex.data.dataset import resolve_store_path
-from regrex.data.dataset_store import resolve, set_variables
+from regrex.data.dataset_store import Variable, resolve, set_variables
 from regrex.data.specificity import compute_specificity
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import path_exists
@@ -88,31 +88,44 @@ def run(cfg: dict) -> None:
             logger.error(msg)
             raise ValueError(msg)
 
-        variable_attrs = {
-            "specificity_score": {
-                "method": method,
-                "rule": rule,
-                "std_threshold": std_threshold,
-                "threshold": meta["score_threshold"],
-                "aggregator": aggregator,
-                "source": "target",
-            },
-            "is_specific": {
-                "method": method,
-                "rule": rule,
-                "std_threshold": std_threshold,
-                "threshold": meta["score_threshold"],
-                "source": "specificity_score",
-            },
+        variables = {
+            "specificity_score": Variable(
+                df["specificity"].to_numpy(),
+                description=(
+                    f"Specificity score computed via the {method!r} method over targets "
+                    f"({aggregator!r}); rule={rule!r} flags scores above {meta['score_threshold']:.6g} "
+                    "as specific (see is_specific)."
+                ),
+                attrs={
+                    "method": method,
+                    "rule": rule,
+                    "std_threshold": std_threshold,
+                    "threshold": meta["score_threshold"],
+                    "aggregator": aggregator,
+                    "source": "target",
+                },
+            ),
+            "is_specific": Variable(
+                df["is_specific"].to_numpy(),
+                description=(
+                    f"True where specificity_score exceeds the {rule!r} threshold ({meta['score_threshold']:.6g})."
+                ),
+                attrs={
+                    "method": method,
+                    "rule": rule,
+                    "std_threshold": std_threshold,
+                    "threshold": meta["score_threshold"],
+                    "source": "specificity_score",
+                },
+            ),
         }
         set_variables(
             store_path,
             species,
             "regions",
-            {"specificity_score": df["specificity"].to_numpy(), "is_specific": df["is_specific"].to_numpy()},
+            variables,
             produced_by="scripts/compute_specificity.py",
             overwrite=overwrite,
-            variable_attrs=variable_attrs,
         )
         logger.info(
             f"[{species}] wrote specificity_score/is_specific to the regions annotation "

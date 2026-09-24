@@ -42,7 +42,8 @@ import zarr
 from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
-from regrex.data.dataset_store import publish_frame, resolve, set_variables, stamp_schema_version
+from regrex.data.annotations import ROLE_SPLIT, VariableInfo, split_info
+from regrex.data.dataset_store import Variable, publish_frame, resolve, set_variables, stamp_schema_version
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import rglob as _glob
 from regrex.utils.remote_paths import rjoin as _join
@@ -56,6 +57,24 @@ TFRECORD_COMPRESSION = "ZLIB"
 SEQ_FEATURE = "sequence"
 TARGET_FEATURE = "target"
 MAX_ID_LEN = 100
+
+REGION_VARIABLES: dict[str, str | VariableInfo] = {
+    "left_pad": "Synthetic padding bases added on the left of the stored window (bp).",
+    "right_pad": "Synthetic padding bases added on the right of the stored window (bp).",
+    "tgt_n_left_invalid": "Number of target bins invalid on the left edge due to target-window padding.",
+    "tgt_n_right_invalid": "Number of target bins invalid on the right edge due to target-window padding.",
+    "fold": (
+        "Raw source split/fold label from sequences.bed (e.g. train/valid/test for Enformer, "
+        "or foldN for Borzoi's cross-validation folds); not itself a train/val/test split."
+    ),
+    "split": split_info("Normalized train/val/test split, derived from the source's split/fold label."),
+}
+"""Descriptions of the regions columns :func:`convert_species` writes."""
+
+TRACK_VARIABLES: dict[str, str | VariableInfo] = {
+    "description": "Track description from the source dataset's targets.txt.",
+}
+"""Descriptions of the tracks columns :func:`convert_species` writes beyond ``track_id``."""
 
 
 @dataclass(frozen=True)
@@ -391,12 +410,16 @@ def assign_dataset_splits_from_folds(
         store_path,
         species,
         "regions",
-        {"split": updated["split"].to_numpy()},
+        {
+            "split": Variable(
+                updated["split"].to_numpy(),
+                description="Split reassigned from the fold column for a chosen val/test fold replicate.",
+                role=ROLE_SPLIT,
+                attrs={"method": "fold_reassignment", "val_folds": list(val_folds), "test_folds": list(test_folds)},
+            )
+        },
         produced_by="regrex.data.tfr_to_zarr.assign_dataset_splits_from_folds",
         overwrite=True,
-        variable_attrs={
-            "split": {"method": "fold_reassignment", "val_folds": list(val_folds), "test_folds": list(test_folds)}
-        },
     )
     return counts
 
@@ -731,6 +754,8 @@ def convert_species(
         species_name,
         "regions",
         coords,
+        description=f"Regions converted from {source} TFRecords in {species_dir} ({input_length} bp).",
+        variables=REGION_VARIABLES,
         produced_by="regrex.data.tfr_to_zarr.convert_species",
         provenance=provenance,
     )
@@ -740,6 +765,8 @@ def convert_species(
         species_name,
         "tracks",
         tracks_frame,
+        description=f"Tracks converted from {source} TFRecords in {species_dir} ({num_targets} tracks).",
+        variables=TRACK_VARIABLES,
         produced_by="regrex.data.tfr_to_zarr.convert_species",
         provenance=provenance,
     )
