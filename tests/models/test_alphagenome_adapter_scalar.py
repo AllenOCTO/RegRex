@@ -24,6 +24,7 @@ from regrex.models.head_adapters import (
 )
 from regrex.models.pooling import AdaptiveAvgPoolFlatten, FlattenPool, MeanPool
 from regrex.models.readout_head import ScalarReadoutHead
+from regrex.utils.fill_strategies import FillConfig
 from regrex.utils.sequence_encoding import NUC_TO_IDX, NUM_BASES, PADDING_INDEX, indices_to_onehot
 
 from .test_alphagenome_wrapper import _BIN_SIZE, _TEST_BINS, _TEST_INPUT, mock_alphagenome_cls  # noqa: F401
@@ -186,6 +187,40 @@ class TestAdaptivePoolingContentMask:
             torch.testing.assert_close(features, pooled_features[0])
         for prediction in predictions[1:]:
             torch.testing.assert_close(prediction, predictions[0], rtol=1e-6, atol=1e-7)
+
+    def test_predict_on_design_forwards_mask_and_honors_fill_override(self, ag_wrapper):
+        torch.manual_seed(7)
+        ag_wrapper.model.encoder = _BinnedStubEncoder()
+        adapter = _scalar_adapter(
+            ag_wrapper,
+            num_tracks=2,
+            in_channels=NUM_BASES,
+            pooling=AdaptiveAvgPoolFlatten(output_bins=2),
+        )
+        indices = torch.full((1, _MPRA_LENGTH), NUC_TO_IDX["A"])
+        indices[:, -1] = NUC_TO_IDX["C"]
+        content = indices_to_onehot(indices)
+        design = content.permute(0, 2, 1)
+
+        encoder_lengths = []
+        hook = ag_wrapper.model.encoder.register_forward_pre_hook(
+            lambda _module, inputs: encoder_lengths.append(inputs[0].shape[1])
+        )
+        direct = adapter.forward_onehot(content)
+        default = adapter.predict_on_design(design, fill=FillConfig(strategy="N"))
+        exclude = adapter.predict_on_design(
+            design,
+            fill=FillConfig(strategy="pad_token", include_fill_in_signal=False),
+        )
+        adapter.predict_on_design(
+            design,
+            fill=FillConfig(strategy="N", include_fill_in_signal=True),
+        )
+        hook.remove()
+
+        torch.testing.assert_close(default, direct[:, 0], rtol=1e-6, atol=1e-7)
+        torch.testing.assert_close(exclude, direct[:, 0], rtol=1e-6, atol=1e-7)
+        assert encoder_lengths == [_MPRA_LENGTH, _MPRA_LENGTH, _MPRA_LENGTH, adapter.input_length]
 
     def test_mixed_lengths_preserve_order_and_gradients(self, ag_wrapper):
         torch.manual_seed(7)

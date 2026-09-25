@@ -317,9 +317,9 @@ class BaseModel(ABC, nn.Module):
 
         - binned models (``output_bins > 1``): ``None``/``False`` extract the insert
           bins only (historical behaviour); ``True`` returns all output bins.
-        - scalar/GAP models (``output_bins == 1``): the single bin already pools the
-          whole window, so fill cannot be separated — ``None``/``True`` return it, and
-          explicit ``False`` raises (excluding fill requires masked pooling, out of scope).
+        - scalar/GAP models (``output_bins == 1``): models that consume content masks
+          exclude fill for ``None``/``False`` and include it for ``True``. Models without
+          masked pooling include fill for ``None``/``True`` and reject explicit ``False``.
 
         Non-``center`` placement is only defined when the output spans the full input
         (``output_bins * bin_size == input_length``) for binned models; otherwise it raises.
@@ -360,8 +360,18 @@ class BaseModel(ABC, nn.Module):
         )
         x_padded.requires_grad_(True)
 
-        # Forward pass via the differentiable one-hot path
-        out = self.forward_onehot(x_padded, species=species)  # (B, output_bins, C)
+        include_fill = fill.include_fill_in_signal
+
+        # Forward pass via the differentiable one-hot path. Content-mask consumers
+        # exclude fill by default; callers can explicitly request the full frame.
+        if self.consumes_content_mask and include_fill is not True:
+            out = self.forward_onehot(  # type: ignore[call-arg]
+                x_padded,
+                species=species,
+                content_mask=content_mask,
+            )
+        else:
+            out = self.forward_onehot(x_padded, species=species)
 
         # Validate that the actual output matches the declared output_bins.
         actual_output_bins = out.shape[1]
@@ -374,15 +384,14 @@ class BaseModel(ABC, nn.Module):
             logger.error(msg)
             raise ValueError(msg)
 
-        include_fill = fill.include_fill_in_signal
         if self.output_bins == 1:
-            # Scalar/GAP: the single bin pools the whole window; fill cannot be separated.
-            if include_fill is False:
+            # Scalar/GAP: excluding fill requires a content-mask-aware pooling path.
+            if include_fill is False and not self.consumes_content_mask:
                 msg = (
                     "include_fill_in_signal=False is not achievable for a scalar/GAP model "
                     f"(output_bins=1): its single bin pools the entire {self.input_length} bp window "
-                    "including fill. Excluding fill requires masked pooling (separate PR). Use "
-                    "include_fill_in_signal=True/None or a binned model."
+                    "including fill. Use include_fill_in_signal=True/None, a content-mask-aware "
+                    "pooling model, or a binned model."
                 )
                 logger.error(msg)
                 raise ValueError(msg)
