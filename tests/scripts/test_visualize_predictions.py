@@ -1,6 +1,10 @@
 """Tests for config-reading logic in scripts/visualize_predictions.py."""
 
+import numpy as np
+import pytest
 from omegaconf import OmegaConf
+
+from scripts import visualize_predictions
 
 
 def _read_model_config(hparams: dict) -> tuple[int, int, int]:
@@ -47,3 +51,52 @@ class TestReadModelConfig:
         assert bin_size == 64
         assert output_bins == 896  # default
         assert seq_length == 196608  # default
+
+
+class TestGetTargets:
+    def test_missing_track_fails_before_opening_any_bigwig(self, tmp_path, monkeypatch):
+        """Missing expected tracks must not be represented as all-zero targets."""
+        present_path = tmp_path / "B__cell__All_Coverage.bw"
+        present_path.touch()
+
+        def open_bigwig(_):
+            pytest.fail("BigWig files must not be opened after preflight failure")
+
+        monkeypatch.setattr(visualize_predictions.pyBigWig, "open", open_bigwig)
+
+        with pytest.raises(FileNotFoundError) as exc_info:
+            visualize_predictions.get_targets(str(tmp_path), ["B_cell", "CD8_T_cell"], "chr1", 0, 4, 2)
+
+        assert "CD8_T_cell" in str(exc_info.value)
+        assert str(tmp_path / "CD8__T__cell__All_Coverage.bw") in str(exc_info.value)
+
+    def test_present_all_zero_tracks_are_returned_as_valid_data(self, tmp_path, monkeypatch):
+        """A present BigWig containing zeros must remain distinguishable from a missing one."""
+        paths = [
+            tmp_path / "B__cell__All_Coverage.bw",
+            tmp_path / "CD8__T__cell__All_Coverage.bw",
+        ]
+        for path in paths:
+            path.touch()
+
+        class FakeBigWig:
+            def close(self):
+                pass
+
+        opened_paths = []
+
+        def open_bigwig(path):
+            opened_paths.append(path)
+            return FakeBigWig()
+
+        monkeypatch.setattr(visualize_predictions.pyBigWig, "open", open_bigwig)
+        monkeypatch.setattr(
+            visualize_predictions,
+            "bigwig_bins_intervals",
+            lambda **kwargs: np.zeros(kwargs["T"], dtype=np.float32),
+        )
+
+        targets = visualize_predictions.get_targets(str(tmp_path), ["B_cell", "CD8_T_cell"], "chr1", 0, 4, 2)
+
+        np.testing.assert_array_equal(targets, np.zeros((2, 2), dtype=np.float32))
+        assert opened_paths == [str(path) for path in paths]

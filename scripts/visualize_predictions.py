@@ -40,19 +40,22 @@ def get_targets(
     if length % bin_size != 0:
         raise ValueError(f"Region length {length} is not divisible by bin_size {bin_size}")
 
+    expected_paths = {
+        cell_type: bigwig_dir / f"{cell_type.replace('_', '__')}__All_Coverage.bw" for cell_type in cell_types
+    }
+    missing_paths = {cell_type: path for cell_type, path in expected_paths.items() if not path.is_file()}
+    if missing_paths:
+        missing_tracks = ", ".join(f"{cell_type} ({path})" for cell_type, path in missing_paths.items())
+        message = f"Missing expected BigWig track(s): {missing_tracks}"
+        logger.error(message)
+        raise FileNotFoundError(message)
+
     # Initialize output array
     targets = np.zeros((n_bins, len(cell_types)), dtype=np.float32)
 
     # Process each cell type
     for i, cell_type in enumerate(cell_types):
-        # Convert cell_type name to BigWig filename
-        # Expected format: B_cell -> B__cell__All_Coverage.bw
-        bw_filename = cell_type.replace("_", "__") + "__All_Coverage.bw"
-        bw_path = bigwig_dir / bw_filename
-
-        if not bw_path.exists():
-            logger.warning("BigWig file not found: %s", bw_path)
-            continue
+        bw_path = expected_paths[cell_type]
 
         # Open BigWig and extract binned values
         bw = pyBigWig.open(str(bw_path))
