@@ -36,7 +36,8 @@ Wheels include the same Hydra YAML configs as the repository's `conf/` tree.
 Installed entrypoints discover them through `pkg://regrex.conf`, independently
 of the working directory. Source-checkout entrypoints use the checkout's `conf/`
 directory, located relative to the package rather than the working directory;
-continue authoring source configs there.
+continue authoring source configs there. Editable installs such as `uv sync` use
+this same source layout, so edits to `conf/` do not require rebuilding a wheel.
 
 After installation, preview the training configuration without starting a run:
 

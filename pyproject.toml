@@ -59,6 +59,8 @@ no-build-isolation-package = ["flash-attn"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["regrex", "conf"]
+# Editable installs use the source layout, not the wheel-only conf prefix rewrite.
+dev-mode-dirs = ["."]
 
 [tool.hatch.build.targets.wheel.sources]
 "conf" = "regrex/conf"
