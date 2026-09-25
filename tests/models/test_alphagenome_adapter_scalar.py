@@ -24,6 +24,8 @@ from regrex.models.head_adapters import (
 )
 from regrex.models.pooling import AdaptiveAvgPoolFlatten, FlattenPool, MeanPool
 from regrex.models.readout_head import ScalarReadoutHead
+from regrex.utils.fill_strategies import FillConfig
+from regrex.utils.sequence_encoding import NUC_TO_IDX, NUM_BASES, PADDING_INDEX, indices_to_onehot
 
 from .test_alphagenome_wrapper import _BIN_SIZE, _TEST_BINS, _TEST_INPUT, mock_alphagenome_cls  # noqa: F401
 
@@ -42,6 +44,14 @@ class _StubEncoder(nn.Module):
     def forward(self, x: torch.Tensor):
         h = self.proj(x).transpose(1, 2)  # (B, C, L)
         trunk = nn.functional.adaptive_avg_pool1d(h, self.out_bins)  # (B, C, T)
+        return trunk, None
+
+
+class _BinnedStubEncoder(nn.Module):
+    """AlphaGenome-geometry stub with 128-bp, ceil-mode encoder bins."""
+
+    def forward(self, x: torch.Tensor):
+        trunk = nn.functional.max_pool1d(x.transpose(1, 2), kernel_size=128, stride=128, ceil_mode=True)
         return trunk, None
 
 
@@ -132,6 +142,159 @@ class TestReadoutDelegation:
         adapter = _scalar_adapter(ag_wrapper, num_tracks=1, in_channels=32)
         assert adapter.readout.head.in_features == 32
         assert adapter.forward_onehot(_onehot(2)).shape == (2, 1, 1)
+
+
+class TestAdaptivePoolingContentMask:
+    def test_adaptive_pooling_is_the_only_new_mask_consumer(self, ag_wrapper):
+        adaptive = _scalar_adapter(ag_wrapper, pooling=AdaptiveAvgPoolFlatten(2))
+        fixed = _scalar_adapter(ag_wrapper, pooling=FlattenPool(_STUB_BINS))
+        assert adaptive.consumes_content_mask is True
+        assert fixed.consumes_content_mask is False
+
+    @pytest.mark.parametrize("padding_value", [0.0, 0.25, 1.0])
+    def test_scalar_prediction_is_padding_invariant(self, ag_wrapper, padding_value):
+        torch.manual_seed(7)
+        ag_wrapper.model.encoder = _BinnedStubEncoder()
+        adapter = _scalar_adapter(
+            ag_wrapper,
+            num_tracks=2,
+            in_channels=4,
+            pooling=AdaptiveAvgPoolFlatten(output_bins=2),
+        )
+        indices = torch.full((1, _MPRA_LENGTH), NUC_TO_IDX["A"])
+        indices[:, -1] = NUC_TO_IDX["C"]
+        content = indices_to_onehot(indices)
+
+        pooled_features = []
+        hook = adapter.readout.pooling.register_forward_hook(
+            lambda _module, _inputs, output: pooled_features.append(output)
+        )
+        predictions = [adapter.forward_onehot(content)]
+        for frame_length in (_MPRA_LENGTH, 512, 1024):
+            left_padding = (frame_length - _MPRA_LENGTH) // 2
+            frame = torch.full((1, frame_length, NUM_BASES), padding_value)
+            frame[:, left_padding : left_padding + _MPRA_LENGTH] = content
+            mask = torch.zeros(1, frame_length, dtype=torch.bool)
+            mask[:, left_padding : left_padding + _MPRA_LENGTH] = True
+            predictions.append(adapter.forward_onehot(frame, content_mask=mask))
+        hook.remove()
+
+        for features in pooled_features:
+            torch.testing.assert_close(
+                features.reshape(1, 2, NUM_BASES)[:, :, NUC_TO_IDX["C"]],
+                torch.tensor([[0.0, 0.5]]),
+            )
+            torch.testing.assert_close(features, pooled_features[0])
+        for prediction in predictions[1:]:
+            torch.testing.assert_close(prediction, predictions[0], rtol=1e-6, atol=1e-7)
+
+    def test_predict_on_design_forwards_mask_and_honors_fill_override(self, ag_wrapper):
+        torch.manual_seed(7)
+        ag_wrapper.model.encoder = _BinnedStubEncoder()
+        adapter = _scalar_adapter(
+            ag_wrapper,
+            num_tracks=2,
+            in_channels=NUM_BASES,
+            pooling=AdaptiveAvgPoolFlatten(output_bins=2),
+        )
+        indices = torch.full((1, _MPRA_LENGTH), NUC_TO_IDX["A"])
+        indices[:, -1] = NUC_TO_IDX["C"]
+        content = indices_to_onehot(indices)
+        design = content.permute(0, 2, 1)
+
+        encoder_lengths = []
+        hook = ag_wrapper.model.encoder.register_forward_pre_hook(
+            lambda _module, inputs: encoder_lengths.append(inputs[0].shape[1])
+        )
+        direct = adapter.forward_onehot(content)
+        default = adapter.predict_on_design(design, fill=FillConfig(strategy="N"))
+        exclude = adapter.predict_on_design(
+            design,
+            fill=FillConfig(strategy="pad_token", include_fill_in_signal=False),
+        )
+        adapter.predict_on_design(
+            design,
+            fill=FillConfig(strategy="N", include_fill_in_signal=True),
+        )
+        hook.remove()
+
+        torch.testing.assert_close(default, direct[:, 0], rtol=1e-6, atol=1e-7)
+        torch.testing.assert_close(exclude, direct[:, 0], rtol=1e-6, atol=1e-7)
+        assert encoder_lengths == [_MPRA_LENGTH, _MPRA_LENGTH, _MPRA_LENGTH, adapter.input_length]
+
+    def test_mixed_lengths_preserve_order_and_gradients(self, ag_wrapper):
+        torch.manual_seed(7)
+        ag_wrapper.model.encoder = _BinnedStubEncoder()
+        adapter = _scalar_adapter(ag_wrapper, num_tracks=2, in_channels=NUM_BASES, pooling=AdaptiveAvgPoolFlatten(2))
+        lengths = [_MPRA_LENGTH, 128, 513, _MPRA_LENGTH]
+        contents = []
+        for length, terminal_base in zip(lengths, ("C", "G", "T", "G"), strict=True):
+            indices = torch.full((1, length), NUC_TO_IDX["A"])
+            indices[:, -1] = NUC_TO_IDX[terminal_base]
+            contents.append(indices_to_onehot(indices).requires_grad_())
+        expected = torch.cat([adapter.forward_onehot(content) for content in contents])
+        expected.sum().backward()
+
+        frame_length = 1024
+        frame = torch.full((len(lengths), frame_length, NUM_BASES), 0.25)
+        mask = torch.zeros(len(lengths), frame_length, dtype=torch.bool)
+        for sample_index, (length, content) in enumerate(zip(lengths, contents, strict=True)):
+            start = (frame_length - length) // 2
+            frame[sample_index, start : start + length] = content.detach()[0]
+            mask[sample_index, start : start + length] = True
+        frame.requires_grad_()
+
+        encoder_shapes = []
+        hook = ag_wrapper.model.encoder.register_forward_pre_hook(
+            lambda _module, inputs: encoder_shapes.append(tuple(inputs[0].shape))
+        )
+        actual = adapter.forward_onehot(frame, content_mask=mask)
+        hook.remove()
+        torch.testing.assert_close(actual, expected)
+        assert encoder_shapes == [(1, 128, NUM_BASES), (2, _MPRA_LENGTH, NUM_BASES), (1, 513, NUM_BASES)]
+
+        actual.sum().backward()
+        assert frame.grad is not None
+        assert torch.isfinite(frame.grad).all()
+        assert torch.count_nonzero(frame.grad[mask]) > 0
+        torch.testing.assert_close(frame.grad[~mask], torch.zeros_like(frame.grad[~mask]))
+        for sample_index, content in enumerate(contents):
+            assert content.grad is not None
+            torch.testing.assert_close(frame.grad[sample_index, mask[sample_index]], content.grad[0])
+
+    def test_integer_forward_extracts_content_before_encoding(self, ag_wrapper):
+        ag_wrapper.model.encoder = _BinnedStubEncoder()
+        adapter = _scalar_adapter(ag_wrapper, in_channels=NUM_BASES, pooling=AdaptiveAvgPoolFlatten(2))
+        content = torch.full((1, _MPRA_LENGTH), NUC_TO_IDX["A"])
+        content[:, -1] = NUC_TO_IDX["C"]
+        frame = torch.full((1, 512), PADDING_INDEX)
+        start = (frame.size(1) - _MPRA_LENGTH) // 2
+        frame[:, start : start + _MPRA_LENGTH] = content
+
+        torch.testing.assert_close(
+            adapter.forward(frame, content_mask=frame != PADDING_INDEX),
+            adapter.forward(content),
+        )
+
+    def test_invalid_bp_mask_or_encoder_geometry_fails_clearly(self, ag_wrapper):
+        ag_wrapper.model.encoder = _BinnedStubEncoder()
+        adapter = _scalar_adapter(ag_wrapper, in_channels=NUM_BASES, pooling=AdaptiveAvgPoolFlatten(2))
+        sequences = _onehot(1)
+        mask = torch.ones(1, _MPRA_LENGTH, dtype=torch.bool)
+        with pytest.raises(ValueError, match="content_mask shape"):
+            adapter.forward_onehot(sequences, content_mask=mask[:, :-1])
+        with pytest.raises(ValueError, match="dtype bool"):
+            adapter.forward_onehot(sequences, content_mask=mask.float())
+        with pytest.raises(ValueError, match="non-empty"):
+            adapter.forward_onehot(sequences, content_mask=torch.zeros_like(mask))
+        disjoint = torch.zeros_like(mask)
+        disjoint[:, 0] = True
+        disjoint[:, -1] = True
+        with pytest.raises(ValueError, match="centered contiguous"):
+            adapter.forward_onehot(sequences, content_mask=disjoint)
+        ag_wrapper.model.encoder = _StubEncoder(out_dim=NUM_BASES, out_bins=4)
+        with pytest.raises(ValueError, match="encoder returned"):
+            adapter.forward_onehot(sequences, content_mask=mask)
 
 
 class TestGradientFlow:

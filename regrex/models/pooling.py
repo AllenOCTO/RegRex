@@ -74,14 +74,12 @@ class PoolingStrategy(nn.Module):
     Subclasses implement :meth:`feature_dim` — so the readout head can size its MLP before
     any forward — and :meth:`forward`. ``forward`` receives channels-last ``x`` and an
     optional ``bin_mask`` ``(B, input_bins)`` bool (``True`` = real content; ``None`` = all
-    content). All strategies are fully differentiable (no host-synchronising ops), so they
-    are safe in ``forward`` / ``forward_onehot`` and training paths.
+    content). All strategies are differentiable with respect to ``x`` and safe in
+    ``forward`` / ``forward_onehot`` and training paths.
 
-    ``bin_mask`` is a forward-looking hook: the AlphaGenome scalar adapter does **not** yet
-    supply one (it always calls the head with ``bin_mask=None``), so today every strategy
-    sees the full bin axis as content. Wiring a base-pair content mask down to encoder-bin
-    resolution is tracked in issue #260; until then the mask-aware branches are exercised
-    only by unit tests that pass a ``bin_mask`` directly.
+    The AlphaGenome scalar adapter extracts biological spans before encoding for
+    :class:`AdaptiveAvgPoolFlatten`; its encoder outputs need no ``bin_mask``.
+    Other strategies retain their existing adapter behavior.
     """
 
     def feature_dim(self, in_channels: int) -> int:
@@ -188,13 +186,12 @@ class AdaptiveAvgPoolFlatten(PoolingStrategy):
     a varying bin count while still keeping some positional resolution, and flattens the
     result (hence the ``Flatten`` suffix — it is not a mean).
 
-    Pooling spans the **full** bin axis, so it is only correct when every bin is content.
-    A ``bin_mask`` is **not supported** and raises: with padding, adaptive pooling over the
-    full axis would shift the pooling windows and denominator (e.g. valid ``[1, 3]`` padded
-    to four bins pools to ``1.0`` for ``output_bins=1``, not the valid-span ``2.0``), so
-    silently accepting a mask would return biased values. Per-sample *valid-span* pooling
-    (resampling only each sample's content bins) is deferred until the ``bin_mask`` hook is
-    wired end-to-end (#260); until then the current MPRA path passes ``bin_mask=None``.
+    With a ``bin_mask``, each row must contain one non-empty contiguous valid span
+    (``True`` = content). Each sample is pooled over that span only, then the fixed-width
+    results are stacked. Padding of otherwise identical bin representations cannot change
+    the pooled result, but this cannot undo alignment or boundary effects from an encoder
+    that has already processed padded sequences. Partial edge bins retained by the caller
+    are part of the span. ``None`` preserves the original behavior and pools every input bin.
     """
 
     def __init__(self, output_bins: int) -> None:
@@ -210,14 +207,37 @@ class AdaptiveAvgPoolFlatten(PoolingStrategy):
 
     def forward(self, x: torch.Tensor, bin_mask: torch.Tensor | None = None) -> torch.Tensor:
         batch, _length, channels = x.shape
-        if bin_mask is not None:
-            msg = (
-                "AdaptiveAvgPoolFlatten does not support bin_mask: it pools over the full bin "
-                "axis, so a mask would bias the result (valid-span pooling is deferred, #260). "
-                "Pass bin_mask=None."
-            )
+        if bin_mask is None:
+            pooled = nn.functional.adaptive_avg_pool1d(x.transpose(1, 2), self.output_bins).transpose(1, 2)
+            return pooled.reshape(batch, self.output_bins * channels)
+
+        if bin_mask.shape != (batch, _length):
+            msg = f"bin_mask shape {tuple(bin_mask.shape)} must be (B, input_bins) = {(batch, _length)}."
             logger.error(msg)
             raise ValueError(msg)
-        # (B, T, C) -> (B, C, T) -> adaptive pool -> (B, C, output_bins) -> (B, output_bins, C)
-        pooled = nn.functional.adaptive_avg_pool1d(x.transpose(1, 2), self.output_bins).transpose(1, 2)
+        if bin_mask.dtype != torch.bool:
+            msg = f"bin_mask must have dtype bool, got {bin_mask.dtype}."
+            logger.error(msg)
+            raise ValueError(msg)
+        bin_mask = bin_mask.to(device=x.device)
+        has_content = bin_mask.any(dim=1)
+        # A True after a False that followed content identifies a disjoint span.
+        seen_content = bin_mask.cumsum(dim=1) > 0
+        seen_gap_after_content = ((~bin_mask) & seen_content).cumsum(dim=1) > 0
+        disjoint = (bin_mask & seen_gap_after_content).any(dim=1)
+        if not bool(has_content.all()):
+            msg = "bin_mask must contain a non-empty valid span for every sample."
+            logger.error(msg)
+            raise ValueError(msg)
+        if bool(disjoint.any()):
+            msg = "bin_mask must contain one contiguous valid span per sample."
+            logger.error(msg)
+            raise ValueError(msg)
+
+        pooled_rows = []
+        for sample, sample_mask in zip(x, bin_mask, strict=True):
+            valid = sample[sample_mask].transpose(0, 1).unsqueeze(0)  # (1, C, valid_bins)
+            row = nn.functional.adaptive_avg_pool1d(valid, self.output_bins).transpose(1, 2)
+            pooled_rows.append(row)
+        pooled = torch.cat(pooled_rows, dim=0)  # (B, output_bins, C)
         return pooled.reshape(batch, self.output_bins * channels)

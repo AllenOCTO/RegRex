@@ -187,11 +187,78 @@ class TestAdaptiveAvgPoolFlatten:
         with pytest.raises(ValueError, match="output_bins"):
             AdaptiveAvgPoolFlatten(0)
 
-    def test_raises_on_bin_mask(self):
-        # Pooling spans the full axis; a mask would bias the result (valid-span deferred, #260),
-        # so it must fail loudly rather than silently return a padding-dependent value.
-        with pytest.raises(ValueError, match="bin_mask"):
-            AdaptiveAvgPoolFlatten(1)(torch.randn(1, 4, 3), torch.ones(1, 4, dtype=torch.bool))
+    @pytest.mark.parametrize(
+        ("valid_bins", "padding", "output_bins"),
+        [
+            (1, (1, 1), 1),
+            (3, (1, 1), 2),
+            (3, (2, 2), 4),
+            (5, (3, 3), 3),
+        ],
+    )
+    def test_padding_invariance(self, valid_bins, padding, output_bins):
+        """The same biological bins pool identically in larger centered frames."""
+        torch.manual_seed(valid_bins * 10 + output_bins)
+        content = torch.randn(valid_bins, 4)
+        expected = AdaptiveAvgPoolFlatten(output_bins)(content.unsqueeze(0))
+
+        left, right = padding
+        padded = torch.randn(1, left + valid_bins + right, 4) * 100
+        padded[:, left : left + valid_bins] = content
+        mask = torch.zeros(1, padded.size(1), dtype=torch.bool)
+        mask[:, left : left + valid_bins] = True
+
+        actual = AdaptiveAvgPoolFlatten(output_bins)(padded, mask)
+        torch.testing.assert_close(actual, expected, rtol=1e-6, atol=1e-7)
+
+    def test_no_padding_output_bins_equal_input_bins_matches_flatten(self):
+        x = torch.randn(3, 5, 4)
+        mask = torch.ones(3, 5, dtype=torch.bool)
+        actual = AdaptiveAvgPoolFlatten(output_bins=5)(x, mask)
+        torch.testing.assert_close(actual, x.reshape(3, 20), rtol=1e-6, atol=1e-7)
+
+    def test_batch_composition_invariance(self):
+        frame = torch.randn(2, 9, 3) * 100
+        mask = torch.zeros(2, 9, dtype=torch.bool)
+        content_a = torch.randn(3, 3)
+        content_b = torch.randn(5, 3)
+        frame[0, 3:6] = content_a
+        frame[1, 2:7] = content_b
+        mask[0, 3:6] = True
+        mask[1, 2:7] = True
+        pooling = AdaptiveAvgPoolFlatten(4)
+
+        alone = pooling(frame[:1], mask[:1])
+        batched = pooling(frame, mask)
+
+        torch.testing.assert_close(batched[0], alone[0], rtol=1e-6, atol=1e-7)
+        assert batched.shape == (2, 3 * 4)
+
+    def test_masked_pooling_preserves_gradients(self):
+        x = torch.randn(2, 7, 3, requires_grad=True)
+        mask = torch.tensor(
+            [[False, True, True, True, False, False, False], [False, True, True, True, True, True, False]]
+        )
+        AdaptiveAvgPoolFlatten(4)(x, mask).sum().backward()
+        assert x.grad is not None and torch.isfinite(x.grad).all()
+
+    @pytest.mark.parametrize(
+        "mask",
+        [
+            torch.zeros(1, 4, dtype=torch.bool),
+            torch.tensor([[True, False, True, False]]),
+        ],
+    )
+    def test_rejects_empty_or_disjoint_span(self, mask):
+        with pytest.raises(ValueError, match="non-empty|contiguous"):
+            AdaptiveAvgPoolFlatten(2)(torch.randn(1, 4, 3), mask)
+
+    def test_rejects_wrong_mask_shape_or_dtype(self):
+        pooling = AdaptiveAvgPoolFlatten(2)
+        with pytest.raises(ValueError, match="bin_mask shape"):
+            pooling(torch.randn(1, 4, 3), torch.ones(1, 3, dtype=torch.bool))
+        with pytest.raises(ValueError, match="dtype bool"):
+            pooling(torch.randn(1, 4, 3), torch.ones(1, 4))
 
 
 @pytest.mark.parametrize("pooling", _STRATEGIES)

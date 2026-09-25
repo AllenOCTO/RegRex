@@ -21,7 +21,7 @@ import torch
 import torch.nn as nn
 
 from regrex.models.base import BaseModel
-from regrex.models.pooling import MeanPool, PoolingStrategy
+from regrex.models.pooling import AdaptiveAvgPoolFlatten, MeanPool, PoolingStrategy
 from regrex.models.readout_head import ScalarReadoutHead
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_onehot
@@ -582,7 +582,7 @@ class AlphaGenomeAdapter(BaseAdapter):
             f"Created AlphaGenomeAdapter (scalar): pooling={type(resolved_pooling).__name__}, num_tracks={num_tracks}"
         )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, content_mask: torch.Tensor | None = None) -> torch.Tensor:
         """
         Forward pass with integer-encoded or one-hot input.
 
@@ -595,15 +595,25 @@ class AlphaGenomeAdapter(BaseAdapter):
         """
         if self._readout == "tracks":
             return self.adapted_model.forward(x)
-        return self.forward_onehot(indices_to_onehot(x))
+        return self.forward_onehot(indices_to_onehot(x), content_mask=content_mask)
 
-    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
+    def forward_onehot(
+        self,
+        x: torch.Tensor,
+        species: str | None = None,
+        content_mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """
         Forward pass with one-hot input.
 
         Args:
             x: One-hot ``(B, L, 4)`` sequence.
             species: Unused; organism is fixed at wrapper construction time.
+            content_mask: Optional bp-resolution ``(B, L)`` boolean mask. In scalar
+                adaptive-pooling mode, ``True`` positions must form one centered,
+                contiguous biological span per sample. Spans are extracted before
+                encoding and batched by length so the encoder context is independent
+                of the surrounding frame.
 
         Returns:
             ``(B, output_bins, C)`` for ``readout="tracks"``, ``(B, 1, C)`` for
@@ -617,10 +627,68 @@ class AlphaGenomeAdapter(BaseAdapter):
         # Read the encoder through the wrapped model (already registered under
         # base_model.model) rather than holding a second reference to it.
         ag_model = cast(AlphaGenome, self.base_model.model)
+        if content_mask is not None and self.consumes_content_mask:
+            return self._forward_content_spans(x, content_mask)
         trunk, _ = ag_model.encoder(x)  # (B, C, T), channels-first
-        # bin_mask is left None: the bp content mask is not yet reduced to encoder-bin
-        # resolution (hook tracked in #260), so pooling sees the full bin axis as content.
         return self.readout(trunk.transpose(1, 2))  # -> (B, T, C) -> (B, 1, C)
+
+    def _forward_content_spans(
+        self,
+        x: torch.Tensor,
+        content_mask: torch.Tensor,
+    ) -> torch.Tensor:
+        """Encode equal-length biological spans together, preserving order and gradients."""
+        from alphagenome_pytorch import AlphaGenome
+
+        from regrex.models.alphagenome import ALPHAGENOME_DEFAULT_BIN_SIZE
+
+        input_shape = (x.size(0), x.size(1))
+        if tuple(content_mask.shape) != input_shape:
+            msg = f"content_mask shape {tuple(content_mask.shape)} must match sequence shape {input_shape}."
+            logger.error(msg)
+            raise ValueError(msg)
+        if content_mask.dtype != torch.bool:
+            msg = f"content_mask must have dtype bool, got {content_mask.dtype}."
+            logger.error(msg)
+            raise ValueError(msg)
+
+        content_mask = content_mask.to(device=x.device)
+        valid_bp = content_mask.sum(dim=1)
+        if not bool((valid_bp > 0).all()):
+            msg = "content_mask must contain a non-empty valid span for every sample."
+            logger.error(msg)
+            raise ValueError(msg)
+        bp_start = (input_shape[1] - valid_bp) // 2
+        bp_positions = torch.arange(input_shape[1], device=content_mask.device).unsqueeze(0)
+        expected_mask = (bp_positions >= bp_start.unsqueeze(1)) & (bp_positions < (bp_start + valid_bp).unsqueeze(1))
+        if not bool((content_mask == expected_mask).all()):
+            msg = "content_mask must contain one centered contiguous valid span per sample."
+            logger.error(msg)
+            raise ValueError(msg)
+
+        ag_model = cast(AlphaGenome, self.base_model.model)
+        predictions = []
+        sample_order = []
+        for length in valid_bp.unique():
+            sample_indices = torch.where(valid_bp == length)[0]
+            sequences = x[sample_indices][content_mask[sample_indices]].reshape(sample_indices.numel(), -1, x.size(2))
+            trunk, _ = ag_model.encoder(sequences)
+            expected_bins = (sequences.size(1) + ALPHAGENOME_DEFAULT_BIN_SIZE - 1) // ALPHAGENOME_DEFAULT_BIN_SIZE
+            if trunk.size(2) != expected_bins:
+                msg = (
+                    f"AlphaGenome encoder returned {trunk.size(2)} bins for L={sequences.size(1)}; "
+                    f"expected ceil(L / {ALPHAGENOME_DEFAULT_BIN_SIZE}) = {expected_bins}."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            predictions.append(self.readout(trunk.transpose(1, 2)))
+            sample_order.append(sample_indices)
+        return torch.cat(predictions, dim=0)[torch.cat(sample_order).argsort()]
+
+    @property
+    def consumes_content_mask(self) -> bool:
+        """Consume bp masks only for scalar valid-span adaptive pooling."""
+        return self._readout == "scalar" and isinstance(self.readout.pooling, AdaptiveAvgPoolFlatten)
 
     @property
     def input_length(self) -> int:
