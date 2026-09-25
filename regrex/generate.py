@@ -11,12 +11,13 @@ import wandb
 from dotenv import load_dotenv
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
+from regrex._config import _config_path
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__, level="DEBUG")
 
 
-@hydra.main(version_base=None, config_path="../conf", config_name="config_generate")
+@hydra.main(version_base=None, config_path=_config_path(), config_name="config_generate")
 def main(cfg: DictConfig):
     """Main generation function with new modular architecture."""
     load_dotenv()

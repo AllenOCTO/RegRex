@@ -43,6 +43,7 @@ from dotenv import load_dotenv
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
+from regrex._config import _config_path
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
 from regrex.training.two_stage import run_second_stage
@@ -120,7 +121,7 @@ def _run_inloop_test(trainer: L.Trainer, model: L.LightningModule, datamodule) -
         )
 
 
-@hydra.main(version_base=None, config_path="../conf", config_name="config_train")
+@hydra.main(version_base=None, config_path=_config_path(), config_name="config_train")
 def main(cfg: DictConfig):
     """Main entry point for training and finetuning."""
     load_dotenv()
