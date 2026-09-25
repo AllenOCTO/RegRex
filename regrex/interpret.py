@@ -45,6 +45,7 @@ from dotenv import load_dotenv
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
+from regrex._config import _config_path
 from regrex.inference import _load_seq_data
 from regrex.inference_tasks import (
     run_contributions,
@@ -68,7 +69,7 @@ VALID_TASKS = (
 )
 
 
-@hydra.main(version_base=None, config_path="../conf", config_name="config_interpret")
+@hydra.main(version_base=None, config_path=_config_path(), config_name="config_interpret")
 def main(cfg: DictConfig) -> None:
     """Run an interpretability analysis task."""
     load_dotenv()

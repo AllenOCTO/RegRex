@@ -1,0 +1,180 @@
+"""Source and real-wheel Hydra discovery without running experiment code."""
+
+import subprocess
+import sys
+import sysconfig
+from pathlib import Path
+from zipfile import ZipFile
+
+import pytest
+import yaml
+from hydra import compose, initialize_config_dir
+from omegaconf import OmegaConf
+
+from regrex import _config
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# -I -S excludes cwd, PYTHONPATH, and editable-install .pth files. Dependencies
+# remain available, but every regrex module must come from the wheel target.
+WHEEL_PROBE = """
+import runpy
+import sys
+from importlib.resources import files
+from pathlib import Path
+
+site = Path(sys.argv[1])
+sys.path[:0] = sys.argv[1:3]
+sys.argv = sys.argv[3:]
+import regrex
+from regrex._config import _config_path
+
+assert Path(regrex.__file__).is_relative_to(site), regrex.__file__
+assert Path(str(files("regrex.conf"))).is_relative_to(site)
+assert _config_path() == "pkg://regrex.conf"
+try:
+    if sys.argv[0] == "regrex-train":
+        runpy.run_path(str(site / "bin" / "regrex-train"), run_name="__main__")
+    else:
+        runpy.run_module(sys.argv[0], run_name="__main__")
+except SystemExit as exc:
+    assert exc.code in (None, 0), exc.code
+for name, module in tuple(sys.modules.items()):
+    if name == "regrex" or name.startswith("regrex."):
+        assert Path(module.__file__).is_relative_to(site), (name, module.__file__)
+"""
+
+
+def _run(command: list[str], cwd: Path) -> str:
+    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=False, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+@pytest.fixture
+def decoy_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Supply an unrelated cwd/conf that must never become the config root."""
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    (conf / "config_train.yaml").write_text("decoy: true\n")
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def test_source_discovery_is_cwd_independent(decoy_cwd: Path) -> None:
+    assert Path(_config.__file__).resolve() == ROOT / "regrex" / "_config.py"
+    assert _config._config_path() == str(ROOT / "conf")
+    with initialize_config_dir(config_dir=_config._config_path(), version_base=None):
+        cfg = compose(config_name="config_train", overrides=["data=single_species_toy"])
+    assert cfg.seed == 2137
+    assert "decoy" not in cfg
+
+
+@pytest.mark.parametrize(("project_name", "has_configs"), [(None, True), ("unrelated", True), ("regrex-bio", False)])
+def test_unverified_or_missing_source_configs_fail(
+    decoy_cwd: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    project_name: str | None,
+    has_configs: bool,
+) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    if project_name is not None:
+        (source / "pyproject.toml").write_text(f'[project]\nname = "{project_name}"\n')
+    if has_configs:
+        (source / "conf").mkdir()
+        (source / "conf" / "config_train.yaml").write_text("decoy: true\n")
+    monkeypatch.setattr(_config, "__file__", str(source / "regrex" / "_config.py"))
+    with pytest.raises(FileNotFoundError, match="Reinstall regrex-bio"):
+        _config._config_path()
+    assert "RegRex Hydra configs were not found" in caplog.text
+
+
+@pytest.fixture(scope="module")
+def installed_wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Build with native Hatch tooling and install only this wheel, without deps."""
+    stage = tmp_path_factory.mktemp("config-wheel")
+    dist = stage / "dist"
+    _run(["uv", "build", "--wheel", "--out-dir", str(dist)], ROOT)
+    (wheel,) = dist.glob("*.whl")
+    with ZipFile(wheel) as archive:
+        packaged = {
+            name.removeprefix("regrex/conf/"): archive.read(name)
+            for name in archive.namelist()
+            if name.startswith("regrex/conf/") and name.endswith(".yaml")
+        }
+        source = {
+            path.relative_to(ROOT / "conf").as_posix(): path.read_bytes() for path in (ROOT / "conf").rglob("*.yaml")
+        }
+        assert packaged == source
+        assert "regrex/conf/__init__.py" in archive.namelist()
+    site = stage / "site"
+    _run(["uv", "pip", "install", "--no-deps", "--target", str(site), str(wheel)], ROOT)
+    return site
+
+
+def _wheel_cli(site: Path, cwd: Path, entrypoint: str, *args: str) -> object:
+    assert not cwd.is_relative_to(ROOT), "Run wheel probes outside the source checkout"
+    before = set(cwd.rglob("*"))
+    output = _run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            "-B",
+            "-c",
+            WHEEL_PROBE,
+            str(site),
+            sysconfig.get_path("purelib"),
+            entrypoint,
+            *args,
+        ],
+        cwd,
+    )
+    assert set(cwd.rglob("*")) == before, "Config-only CLI created run outputs"
+    return yaml.safe_load(output)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("entrypoint", "config_name", "overrides"),
+    [
+        ("regrex-train", "config_train", ["data=single_species_toy", "model=dilated_cnn", "seed=17"]),
+        ("regrex-train", "config_finetune", ["data=single_species_toy", "optimizer=adamw"]),
+        ("regrex.evaluate", "config_evaluate", ["eval=example_bigwig_tracks"]),
+        ("regrex.generate", "config_generate", ["data=generate/fasta"]),
+        ("regrex.inference", "config_inference", ["data=inference/synthetic"]),
+        ("regrex.interpret", "config_interpret", ["model=dilated_cnn"]),
+        ("regrex.variant_effects", "config_variant_effects", ["seed=17"]),
+    ],
+)
+def test_wheel_cli_matches_source_composition(
+    installed_wheel: Path, decoy_cwd: Path, entrypoint: str, config_name: str, overrides: list[str]
+) -> None:
+    with initialize_config_dir(config_dir=_config._config_path(), version_base=None):
+        expected = compose(config_name=config_name, overrides=overrides)
+    config_args = ["--config-name", config_name] if config_name == "config_finetune" else []
+    actual = _wheel_cli(installed_wheel, decoy_cwd, entrypoint, "--cfg", "job", *config_args, *overrides)
+    assert actual == OmegaConf.to_container(expected, resolve=False)
+
+
+@pytest.mark.integration
+def test_wheel_cli_preserves_explicit_config_path(installed_wheel: Path, decoy_cwd: Path) -> None:
+    external = decoy_cwd / "external"
+    external.mkdir()
+    (external / "custom.yaml").write_text("value: external\n")
+    actual = _wheel_cli(
+        installed_wheel,
+        decoy_cwd,
+        "regrex-train",
+        "--cfg",
+        "job",
+        "--config-path",
+        str(external),
+        "--config-name",
+        "custom",
+        "value=override",
+    )
+    assert actual == {"value": "override"}

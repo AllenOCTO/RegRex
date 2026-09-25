@@ -43,6 +43,9 @@ dependencies = [
     "xarray>=2026.7.0",
 ]
 
+[project.scripts]
+regrex-train = "regrex.train:main"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
@@ -55,7 +58,10 @@ default-groups = []
 no-build-isolation-package = ["flash-attn"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["regrex"]
+packages = ["regrex", "conf"]
+
+[tool.hatch.build.targets.wheel.sources]
+"conf" = "regrex/conf"
 
 [[tool.uv.index]]
 name = "pytorch-cu128"

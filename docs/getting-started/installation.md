@@ -30,6 +30,28 @@ uv sync
 !!! tip "Prefer a container?"
     A general-purpose GPU Docker image is provided at the project root — see [Docker](../infrastructure/docker.md).
 
+## Configuration discovery
+
+Wheels include the same Hydra YAML configs as the repository's `conf/` tree.
+Installed entrypoints discover them through `pkg://regrex.conf`, independently
+of the working directory. Source-checkout entrypoints use the checkout's `conf/`
+directory, located relative to the package rather than the working directory;
+continue authoring source configs there.
+
+After installation, preview the training configuration without starting a run:
+
+```bash
+regrex-train --cfg job
+regrex-train --config-name config_finetune --cfg job
+```
+
+Omit `--cfg job` to train after supplying the required data/model settings.
+In a checkout, use `uv run regrex-train` or the existing
+`uv run python regrex/train.py` command. Config names, group overrides such as
+`data=single_species_toy`, and Hydra's explicit
+`--config-path /absolute/path/to/conf --config-name my_config` remain supported.
+A `conf/` directory in the working directory is never selected implicitly.
+
 ## Dependency groups
 
 Dependencies are organized into groups so you only install what you need:

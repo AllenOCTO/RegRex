@@ -40,6 +40,7 @@ from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
+from regrex._config import _config_path
 from regrex.data.sequence_data import SequenceData
 from regrex.inference_tasks import run_embeddings
 from regrex.utils.logger import setup_logger
@@ -228,7 +229,7 @@ def load_sequences_from_synthetic(cfg_data: DictConfig, target_length: int) -> t
 # ---------------------------------------------------------------------------
 
 
-@hydra.main(version_base=None, config_path="../conf", config_name="config_inference")
+@hydra.main(version_base=None, config_path=_config_path(), config_name="config_inference")
 def main(cfg: DictConfig) -> None:
     """Run inference tasks on sequences from a tabular file."""
     load_dotenv()
