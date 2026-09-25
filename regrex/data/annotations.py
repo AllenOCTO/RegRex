@@ -1,0 +1,494 @@
+"""Sequence and track annotations of a RegRex dataset, stored with Xarray inside the Zarr store.
+
+Each species group carries two annotation axes next to its ``seq``, ``target`` and ``id`` arrays:
+
+* ``sequences`` -- one row per sequence (a genomic window or a synthetic construct), dimension
+  ``sequence``, indexed by ``id``. Row ``i`` describes ``<species>/seq[i]``, ``target[i]`` and
+  ``id[i]``. Genome coordinates (``chromosome``, ``start``, ``end``) are optional but
+  all-or-none; other variables include split schemes
+  (``split``, ``fold_0``, ...) and specificity (``specificity_score``, ``is_specific``).
+* ``tracks`` -- one row per output track, dimension ``track``, indexed by ``track_id``. Row ``j``
+  describes ``target[:, :, j]``.
+
+Both annotations are optional. An annotation is an :class:`xarray.Dataset` of 1-D variables
+along the axis dimension, described by a required ``description`` attr, as is every variable.
+A variable may declare a ``role`` that RegRex checks and uses:
+
+* ``coordinate`` -- ``chromosome`` (str), ``start`` and ``end`` (int, BED convention).
+* ``split`` -- values in ``train``/``val``/``test``/``unassigned``; selectable for training.
+
+Only integer, float, boolean and string variables are supported. Only float variables that are
+not coordinates may hold missing values (``NaN``); integer, boolean and string variables always
+carry a value. Values violating these rules are rejected before anything is written.
+
+Integrity
+---------
+:func:`annotation_digest` hashes the logical content -- variable names, logical dtypes, roles and values
+-- so rechunking or moving the store leaves it unchanged, while any change to a value, dtype,
+variable, role or row order changes it. Descriptions and provenance are excluded.
+
+This module holds the schema only; storage lives in :mod:`regrex.data.dataset_store` and the
+public write operations in :mod:`regrex.data.annotation_access`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal, NoReturn
+
+import numpy as np
+import pandas as pd
+import xarray as xr
+
+from regrex.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+AxisName = Literal["sequences", "tracks"]
+VariableKind = Literal["int", "float", "bool", "str"]
+
+SPLIT_NAMES = ("train", "val", "test")
+"""Values a split variable assigns to sequences used for training, validation and testing."""
+
+UNASSIGNED_SPLIT = "unassigned"
+"""Split value of sequences excluded from every split (string variables cannot be missing)."""
+
+DESCRIPTION_ATTR = "description"
+"""Attr holding the required one-line description of an annotation or variable."""
+
+ROLE_ATTR = "role"
+"""Variable attr naming its role, if any."""
+
+Role = Literal["coordinate", "split"]
+ROLE_COORDINATE: Role = "coordinate"
+ROLE_SPLIT: Role = "split"
+ROLES: tuple[Role, ...] = (ROLE_COORDINATE, ROLE_SPLIT)
+
+PROVENANCE_ATTR = "regrex_provenance"
+"""Dataset-level attr holding a JSON mapping describing how the annotation was produced."""
+
+_DIGEST_TAG = b"regrex-annotation-v2"
+
+
+class MissingAnnotationError(FileNotFoundError):
+    """A required annotation is not registered or not present in the store."""
+
+
+class InvalidAnnotationError(ValueError):
+    """Annotation content violates the schema, is misaligned, or no longer matches its digest."""
+
+
+def _fail(exc_type: type[Exception], message: str) -> NoReturn:
+    logger.error(message)
+    raise exc_type(message)
+
+
+@dataclass(frozen=True)
+class AnnotationAxis:
+    """Schema of one annotation axis.
+
+    Attributes:
+        name: Axis name, also the store group name under ``<species>/annotations``.
+        dim: Xarray dimension name.
+        id_name: Name of the index coordinate (and of the ID column in DataFrame form).
+        coordinates: Coordinate variables with their kinds; present all together or not at all.
+    """
+
+    name: AxisName
+    dim: str
+    id_name: str
+    coordinates: Mapping[str, VariableKind]
+
+    @property
+    def reserved(self) -> tuple[str, str]:
+        """Names identifying the axis (dimension and ID column); never usable as variables."""
+        return (self.dim, self.id_name)
+
+    def column_order(self, names: Sequence[str]) -> list[str]:
+        """Deterministic column order: coordinates first, then the rest sorted."""
+        rest = sorted(n for n in names if n not in self.coordinates)
+        return [n for n in self.coordinates if n in names] + rest
+
+
+SEQUENCES = AnnotationAxis("sequences", "sequence", "id", {"chromosome": "str", "start": "int", "end": "int"})
+TRACKS = AnnotationAxis("tracks", "track", "track_id", {})
+
+COORDINATE_DESCRIPTIONS = {
+    "chromosome": "Chromosome of the genomic window.",
+    "start": "Window start, 0-based inclusive (bp).",
+    "end": "Window end, 0-based exclusive (bp).",
+}
+"""Canonical descriptions of the coordinate variables, used when none is given."""
+
+
+@dataclass(frozen=True)
+class VariableInfo:
+    """Metadata of one annotation variable.
+
+    Attributes:
+        description: One line saying what the values mean (required, non-empty).
+        role: Optional role RegRex checks and uses (``"coordinate"`` or ``"split"``).
+        attrs: Further JSON-serializable attrs, e.g. method parameters.
+    """
+
+    description: str
+    role: Role | None = None
+    attrs: Mapping[str, Any] = field(default_factory=dict)
+
+    def to_attrs(self) -> dict[str, Any]:
+        """Attrs stored on the variable."""
+        attrs = {**dict(self.attrs), DESCRIPTION_ATTR: self.description}
+        if self.role is not None:
+            attrs[ROLE_ATTR] = self.role
+        return attrs
+
+
+def split_info(description: str, **attrs: Any) -> VariableInfo:
+    """:class:`VariableInfo` of a split scheme."""
+    return VariableInfo(description, role=ROLE_SPLIT, attrs=attrs)
+
+
+AXES: dict[str, AnnotationAxis] = {axis.name: axis for axis in (SEQUENCES, TRACKS)}
+
+
+def get_axis(name: str) -> AnnotationAxis:
+    """Axis schema by name."""
+    if name not in AXES:
+        return _fail(ValueError, f"Unknown annotation axis {name!r}; expected one of {sorted(AXES)}.")
+    return AXES[name]
+
+
+@dataclass(frozen=True)
+class AnnotationDigest:
+    """Logical content digest of one annotation."""
+
+    n_rows: int
+    sha256: str
+
+
+def _kind(values: np.ndarray) -> VariableKind | None:
+    kind = values.dtype.kind
+    if kind in "iu":
+        return "int"
+    if kind == "f":
+        return "float"
+    if kind == "b":
+        return "bool"
+    if kind in "OUT":
+        return "str"
+    return None
+
+
+def _as_strings(label: str, values: np.ndarray) -> np.ndarray:
+    """Object array of ``str``; rejects ``None``/``NaN``/non-string entries."""
+    out = np.asarray(values, dtype=object)
+    bad = [i for i, v in enumerate(out) if not isinstance(v, str)]
+    if bad:
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: string values cannot be missing or non-string; first offending row {bad[0]} "
+            f"holds {out[bad[0]]!r} ({len(bad)} row(s) total).",
+        )
+    return out
+
+
+def normalize_values(label: str, values: Any, *, kind: VariableKind | None = None) -> np.ndarray:
+    """Convert one column to a supported NumPy array, enforcing the missing-value rules.
+
+    Args:
+        label: Context for error messages.
+        values: 1-D values.
+        kind: Required kind; such a variable also cannot hold ``NaN``.
+    """
+    if isinstance(values, pd.Series | pd.Index):
+        dtype = values.dtype
+        if isinstance(dtype, pd.CategoricalDtype):
+            _fail(InvalidAnnotationError, f"{label}: categorical values are unsupported; cast to str first.")
+        if isinstance(dtype, pd.api.extensions.ExtensionDtype) and not isinstance(dtype, pd.StringDtype):
+            if bool(np.asarray(values.isna()).any()):
+                _fail(
+                    InvalidAnnotationError,
+                    f"{label}: {dtype} holds missing values; only float variables may be missing (as NaN).",
+                )
+            values = values.to_numpy(dtype=dtype.numpy_dtype)  # type: ignore[attr-defined]
+        else:
+            values = values.to_numpy()
+    arr = np.asarray(values)
+    if arr.ndim != 1:
+        _fail(InvalidAnnotationError, f"{label}: expected a 1-D variable, got shape {arr.shape}.")
+    actual = _kind(arr)
+    if actual is None:
+        _fail(InvalidAnnotationError, f"{label}: unsupported dtype {arr.dtype}; use int, float, bool or str.")
+    if actual == "str":
+        arr = _as_strings(label, arr)
+    if kind is not None and actual != kind:
+        _fail(InvalidAnnotationError, f"{label}: must be {kind}, got {arr.dtype}.")
+    if actual == "float" and kind is not None and np.isnan(arr).any():
+        _fail(InvalidAnnotationError, f"{label}: cannot hold NaN.")
+    return arr
+
+
+def _description_of(attrs: Mapping[str, Any]) -> str | None:
+    value = attrs.get(DESCRIPTION_ATTR)
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _check_variable_metadata(
+    label: str, name: str, values: np.ndarray, attrs: Mapping[str, Any], axis: AnnotationAxis
+) -> None:
+    where = f"{label} {name!r}"
+    if _description_of(attrs) is None:
+        _fail(InvalidAnnotationError, f"{where}: every variable needs a non-empty {DESCRIPTION_ATTR!r}.")
+    role = attrs.get(ROLE_ATTR)
+    if role is not None and role not in ROLES:
+        _fail(InvalidAnnotationError, f"{where}: unknown role {role!r}; expected one of {list(ROLES)}.")
+    if (role == ROLE_COORDINATE) != (name in axis.coordinates):
+        allowed = list(axis.coordinates) or "none on this axis"
+        _fail(InvalidAnnotationError, f"{where}: role {ROLE_COORDINATE!r} is reserved for coordinates ({allowed}).")
+    if role == ROLE_SPLIT:
+        if _kind(values) != "str":
+            _fail(InvalidAnnotationError, f"{where}: a split variable must hold strings.")
+        unknown = sorted(set(values.tolist()) - {*SPLIT_NAMES, UNASSIGNED_SPLIT})
+        if unknown:
+            _fail(
+                InvalidAnnotationError,
+                f"{where}: unknown split value(s) {unknown}; expected {[*SPLIT_NAMES, UNASSIGNED_SPLIT]}.",
+            )
+
+
+def split_variables(ds: xr.Dataset) -> list[str]:
+    """Names of the variables with role ``split``."""
+    return sorted(str(name) for name in ds.data_vars if ds[name].attrs.get(ROLE_ATTR) == ROLE_SPLIT)
+
+
+def validate(ds: xr.Dataset, axis: AnnotationAxis, *, label: str) -> xr.Dataset:
+    """Check an annotation against its axis schema and return it with normalized dtypes.
+
+    Raises:
+        InvalidAnnotationError: Wrong dimensions, missing/duplicate IDs, incomplete coordinates,
+            missing descriptions, invalid roles or split values, unsupported dtypes or disallowed
+            missing values.
+    """
+    if set(ds.dims) != {axis.dim}:
+        _fail(InvalidAnnotationError, f"{label}: expected the single dimension {axis.dim!r}, got {dict(ds.sizes)}.")
+    if axis.dim not in ds.coords:
+        _fail(InvalidAnnotationError, f"{label}: missing the {axis.dim!r} index coordinate ({axis.id_name}).")
+    if _description_of(ds.attrs) is None:
+        _fail(InvalidAnnotationError, f"{label}: the annotation needs a non-empty {DESCRIPTION_ATTR!r}.")
+    present = [name for name in axis.coordinates if name in ds.data_vars]
+    if present and len(present) != len(axis.coordinates):
+        missing = [name for name in axis.coordinates if name not in present]
+        _fail(InvalidAnnotationError, f"{label}: coordinates are all-or-none; missing {missing}.")
+    ids = _as_strings(f"{label} {axis.id_name}", ds[axis.dim].values)
+    if len(set(ids)) != len(ids):
+        _fail(InvalidAnnotationError, f"{label}: {axis.id_name} values must be unique.")
+    extra_coords = [name for name in ds.coords if name != axis.dim]
+    if extra_coords:
+        _fail(InvalidAnnotationError, f"{label}: unexpected coordinate(s) {extra_coords}; store them as variables.")
+    check_not_reserved([str(name) for name in ds.data_vars], axis, label=label)
+    variables = {}
+    for name in ds.data_vars:
+        key = str(name)
+        values = normalize_values(f"{label} {key!r}", ds[name].values, kind=axis.coordinates.get(key))
+        _check_variable_metadata(label, key, values, ds[name].attrs, axis)
+        variables[key] = (axis.dim, values, dict(ds[name].attrs))
+    if axis.name == SEQUENCES.name and all(name in variables for name in axis.coordinates):
+        chromosome = variables["chromosome"][1]
+        start = variables["start"][1]
+        end = variables["end"][1]
+        empty_chromosome = np.flatnonzero([not value.strip() for value in chromosome])
+        if empty_chromosome.size:
+            i = int(empty_chromosome[0])
+            _fail(InvalidAnnotationError, f"{label}: chromosome must be non-empty; row {i} is empty.")
+        negative_start = np.flatnonzero(start < 0)
+        if negative_start.size:
+            i = int(negative_start[0])
+            _fail(InvalidAnnotationError, f"{label}: start must be nonnegative; row {i} holds {start[i]}.")
+        invalid_interval = np.flatnonzero(end <= start)
+        if invalid_interval.size:
+            i = int(invalid_interval[0])
+            _fail(
+                InvalidAnnotationError,
+                f"{label}: BED coordinates require end > start; row {i} holds start={start[i]}, end={end[i]}.",
+            )
+    return xr.Dataset(variables, coords={axis.dim: ids}, attrs=dict(ds.attrs))
+
+
+def check_metadata_serializable(ds: xr.Dataset, *, label: str) -> None:
+    """Require annotation and variable attrs to be JSON-serializable before publication.
+
+    Raises:
+        InvalidAnnotationError: Metadata cannot be represented in the store.
+    """
+    try:
+        json.dumps(ds.attrs)
+        json.dumps({str(name): ds[name].attrs for name in ds.variables})
+    except (TypeError, ValueError) as exc:
+        _fail(InvalidAnnotationError, f"{label}: attrs must be JSON-serializable: {exc}")
+
+
+def from_frame(
+    frame: pd.DataFrame,
+    axis: AnnotationAxis,
+    *,
+    label: str,
+    description: str,
+    variables: Mapping[str, str | VariableInfo] | None = None,
+    attrs: Mapping[str, Any] | None = None,
+) -> xr.Dataset:
+    """Build a validated annotation from a DataFrame holding the ID column ``axis.id_name``.
+
+    Args:
+        frame: One row per axis entry; the index is ignored and row order is preserved.
+        axis: Axis schema.
+        label: Context for error messages.
+        description: One line describing the annotation.
+        variables: Per column, its description or a :class:`VariableInfo`. Coordinates default
+            to :data:`COORDINATE_DESCRIPTIONS` with role ``coordinate``.
+        attrs: Further annotation-level attrs (e.g. provenance).
+    """
+    columns = [str(c) for c in frame.columns]
+    duplicates = sorted({c for c in columns if columns.count(c) > 1})
+    if duplicates:
+        _fail(InvalidAnnotationError, f"{label}: duplicate column name(s) {duplicates}.")
+    if axis.id_name not in columns:
+        _fail(InvalidAnnotationError, f"{label}: missing the ID column {axis.id_name!r}.")
+    ids = frame[axis.id_name]
+    if isinstance(ids.dtype, pd.CategoricalDtype):
+        _fail(InvalidAnnotationError, f"{label}: categorical {axis.id_name} values are unsupported; cast to str.")
+    ids_arr = _as_strings(f"{label} {axis.id_name}", ids.to_numpy())
+    infos = {name: info_of(info) for name, info in (variables or {}).items()}
+    for name in axis.coordinates:
+        infos.setdefault(name, VariableInfo(COORDINATE_DESCRIPTIONS[name], role=ROLE_COORDINATE))
+    value_columns = [name for name in columns if name != axis.id_name]
+    check_not_reserved(value_columns, axis, label=label)
+    undescribed = [name for name in value_columns if name not in infos]
+    if undescribed:
+        _fail(InvalidAnnotationError, f"{label}: no description given for column(s) {undescribed}.")
+    unknown = sorted(set(infos) - set(value_columns) - set(axis.coordinates))
+    if unknown:
+        _fail(InvalidAnnotationError, f"{label}: descriptions given for absent column(s) {unknown}.")
+    data = {
+        name: (
+            axis.dim,
+            normalize_values(f"{label} {name!r}", frame[name], kind=axis.coordinates.get(name)),
+            infos[name].to_attrs(),
+        )
+        for name in value_columns
+    }
+    ds = xr.Dataset(data, coords={axis.dim: ids_arr}, attrs={**dict(attrs or {}), DESCRIPTION_ATTR: description})
+    return validate(ds, axis, label=label)
+
+
+def check_not_reserved(names: Sequence[str], axis: AnnotationAxis, *, label: str) -> None:
+    """Reject variable names that would shadow the axis identifiers (see :attr:`AnnotationAxis.reserved`).
+
+    Raises:
+        InvalidAnnotationError: A name equals the axis dimension or ID column.
+    """
+    clashes = sorted(set(names) & set(axis.reserved))
+    if clashes:
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: {clashes} identify the {axis.name} axis and cannot be used as variable names.",
+        )
+
+
+def info_of(info: str | VariableInfo) -> VariableInfo:
+    """A plain string is shorthand for ``VariableInfo(description)``."""
+    return VariableInfo(info) if isinstance(info, str) else info
+
+
+def to_frame(ds: xr.Dataset, axis: AnnotationAxis, columns: Sequence[str] | None = None) -> pd.DataFrame:
+    """DataFrame view with the ID column first and a default RangeIndex.
+
+    Args:
+        ds: A validated annotation.
+        axis: Its axis schema.
+        columns: Variables to include (default: all, coordinates first then sorted).
+    """
+    names = axis.column_order([str(n) for n in ds.data_vars]) if columns is None else list(columns)
+    unknown = [n for n in names if n not in ds.data_vars and n != axis.id_name]
+    if unknown:
+        _fail(
+            KeyError,
+            f"Annotation {axis.name!r} has no variable(s) {unknown}; available: {sorted(map(str, ds.data_vars))}.",
+        )
+    data = {axis.id_name: np.asarray(ds[axis.dim].values, dtype=object)}
+    data.update({n: ds[n].values for n in names if n != axis.id_name})
+    return pd.DataFrame(data)
+
+
+def _hash_values(hasher: Any, values: np.ndarray) -> None:
+    kind = _kind(values)
+    if kind == "str":
+        for value in values:
+            encoded = str(value).encode("utf-8")
+            hasher.update(len(encoded).to_bytes(8, "little"))
+            hasher.update(encoded)
+        return
+    if kind == "float":
+        # Canonicalize NaN payloads so every missing value hashes identically.
+        values = np.where(np.isnan(values), np.nan, values)
+    little = values.astype(values.dtype.newbyteorder("<"), copy=False)
+    hasher.update(np.ascontiguousarray(little).tobytes())
+
+
+def annotation_digest(ds: xr.Dataset, axis: AnnotationAxis) -> AnnotationDigest:
+    """Logical content digest of a validated annotation (see module docstring)."""
+    hasher = hashlib.sha256(_DIGEST_TAG)
+    n_rows = int(ds.sizes[axis.dim])
+    hasher.update(f"{axis.name}\0{n_rows}\0".encode())
+    items = [(axis.id_name, np.asarray(ds[axis.dim].values, dtype=object), "")]
+    items += [
+        (str(name), ds[name].values, ds[name].attrs.get(ROLE_ATTR) or "") for name in sorted(ds.data_vars, key=str)
+    ]
+    for name, values, role in items:
+        dtype = "str" if _kind(values) == "str" else values.dtype.newbyteorder("<").str
+        hasher.update(f"{name}\0{dtype}\0{role}\0".encode())
+        _hash_values(hasher, values)
+    return AnnotationDigest(n_rows=n_rows, sha256=hasher.hexdigest())
+
+
+def check_alignment(ds: xr.Dataset, axis: AnnotationAxis, expected_ids: np.ndarray, *, label: str) -> None:
+    """Require the annotation's IDs to equal ``expected_ids`` row for row.
+
+    Raises:
+        InvalidAnnotationError: Row count or any ID differs.
+    """
+    ids = np.asarray(ds[axis.dim].values, dtype=object)
+    expected = np.asarray(expected_ids, dtype=object)
+    if ids.shape != expected.shape:
+        _fail(InvalidAnnotationError, f"{label}: {ids.shape[0]} rows but the dataset has {expected.shape[0]}.")
+    mismatch = np.flatnonzero(ids != expected)
+    if mismatch.size:
+        i = int(mismatch[0])
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: {axis.id_name} differs from the dataset at row {i} ({ids[i]!r} != {expected[i]!r}; "
+            f"{mismatch.size} row(s) differ).",
+        )
+
+
+@dataclass(frozen=True)
+class AnnotationVariable:
+    """Values of one annotation variable together with its metadata.
+
+    Attributes:
+        values: 1-D values, one per axis entry.
+        description: One line saying what the values mean.
+        role: Optional role (``"coordinate"`` or ``"split"``).
+        attrs: Further JSON-serializable attrs, e.g. method parameters.
+    """
+
+    values: Any
+    description: str
+    role: Role | None = None
+    attrs: Mapping[str, Any] = field(default_factory=dict)
+
+    def info(self) -> VariableInfo:
+        """The metadata part, validated and serialized like any other variable's."""
+        return VariableInfo(self.description, role=self.role, attrs=self.attrs)

@@ -11,6 +11,8 @@ import zarr
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader, Dataset
 
+from regrex.data.annotation_access import publish_frame
+from regrex.data.dataset_store import stamp_schema_version
 from regrex.data.target_transforms import BorzoiSquashedScale, SoftClipParams
 from regrex.data.zarr_dataset import MultiSpecieRandomDataset
 from regrex.evaluation.evaluator import run_evaluation
@@ -227,29 +229,46 @@ class TestResolveUntransform:
 def multi_species_zarr(tmp_path):
     """Two-species zarr where only `human` records target-space params."""
     zarr_root = tmp_path / "multi.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
 
     n, length, bins, n_tracks = 4, 32, 2, 2
     for species in ("human", "mouse"):
         grp = root.create_group(species)
         grp.create_array("seq", data=np.random.randint(0, NUM_BASES, size=(n, length), dtype=np.uint8))
         target = grp.create_array("target", data=np.abs(np.random.randn(n, bins, n_tracks)).astype(np.float32))
-        grp.attrs["celltype_names"] = ["a", "b"]
         if species == "human":
             for key, value in BorzoiSquashedScale(make_params()).zarr_attrs().items():
                 target.attrs[key] = value
-        pd.DataFrame(
+        ids = [f"chr1_{i}" for i in range(n)]
+        grp.create_array("id", data=np.array(ids))
+        coords = pd.DataFrame(
             {
-                "chrom": ["chr1"] * n,
+                "id": ids,
+                "chromosome": ["chr1"] * n,
                 "start": np.arange(n) * length,
                 "end": (np.arange(n) + 1) * length,
-                "id": [f"chr1_{i}" for i in range(n)],
                 "left_pad": np.zeros(n, dtype=int),
                 "right_pad": np.zeros(n, dtype=int),
             }
-        ).to_parquet(tables_dir / f"{species}_coords.parquet", index=False)
+        )
+        publish_frame(
+            str(zarr_root),
+            species,
+            "sequences",
+            coords,
+            description="Test sequence annotation.",
+            variables={"left_pad": "Test variable left_pad.", "right_pad": "Test variable right_pad."},
+            produced_by="test fixture",
+        )
+        publish_frame(
+            str(zarr_root),
+            species,
+            "tracks",
+            pd.DataFrame({"track_id": ["a", "b"]}),
+            description="Test tracks annotation.",
+            produced_by="test fixture",
+        )
 
     return zarr_root, {"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": ["chr1"]}
 

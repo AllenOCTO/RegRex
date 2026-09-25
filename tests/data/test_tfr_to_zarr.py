@@ -1,20 +1,54 @@
 """Unit tests for the TFRecord -> zarr converter (regrex.data.tfr_to_zarr)."""
 
+import json
+
 import numpy as np
+import pandas as pd
 import pytest
+import zarr
 from pyfaidx import Fasta
 
+from regrex.data.dataset_store import UnsupportedDatasetError, resolve
 from regrex.data.tfr_to_zarr import (
     _build_fold_split_map,
-    _is_remote,
     _join,
     _target_invalid_counts,
-    assign_splits_from_folds,
+    assign_dataset_splits_from_folds,
+    convert_species,
     decode_sequence,
     decode_target,
     extract_padded_indices,
 )
+from regrex.utils.remote_paths import is_remote
 from regrex.utils.sequence_encoding import N_INDEX, seq_to_indices
+from tests.data.store_helpers import make_store
+
+
+def test_format2_rejected_before_replacing_arrays(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "statistics.json").write_text(
+        json.dumps({"seq_length": 8, "num_targets": 1, "target_length": 2, "pool_width": 4})
+    )
+    (source / "targets.txt").write_text("identifier\ntrack-a\n")
+    (source / "sequences.bed").write_text("chr1\t0\t8\tfold0\n")
+    store = tmp_path / "format2.zarr"
+    root = zarr.open_group(str(store), mode="w", zarr_format=2)
+    root.create_group("human").create_array("seq", data=seq_to_indices("ACGTACGT")[None, :])
+    before = {p.relative_to(store): p.read_bytes() for p in store.rglob("*") if p.is_file()}
+    with pytest.raises(UnsupportedDatasetError, match="Zarr format 3; found format 2"):
+        convert_species(
+            source,
+            "human",
+            None,
+            store,
+            source="borzoi",
+            input_length=8,
+            bin_size=4,
+            split_map={"fold0": "train"},
+            verify_every=0,
+        )
+    assert {p.relative_to(store): p.read_bytes() for p in store.rglob("*") if p.is_file()} == before
 
 
 def _onehot_bytes(indices: np.ndarray) -> bytes:
@@ -115,24 +149,9 @@ def test_build_fold_split_map_rejects_val_test_overlap():
         _build_fold_split_map(["fold0", "fold1"], val_folds=[0], test_folds=[0])
 
 
-def test_assign_splits_from_folds_regenerates_column_without_arrays(tmp_path):
-    """A different CV replicate is a cheap parquet rewrite -- no zarr touched."""
-    import pandas as pd
-
-    coords = pd.DataFrame({"id": ["a", "b", "c"], "fold": ["fold0", "fold3", "fold4"], "split": ["x", "x", "x"]})
-    p = tmp_path / "sp_coords.parquet"
-    coords.to_parquet(p, index=False)
-    counts = assign_splits_from_folds(p, val_folds=[4], test_folds=[3])
-    out = pd.read_parquet(p)
-    assert out.loc[out.fold == "fold3", "split"].item() == "test"
-    assert out.loc[out.fold == "fold4", "split"].item() == "val"
-    assert out.loc[out.fold == "fold0", "split"].item() == "train"
-    assert counts == {"train": 1, "test": 1, "val": 1}
-
-
 def test_join_keeps_gs_url_intact():
-    assert _join("gs://bucket/data", "tables", "x.parquet") == "gs://bucket/data/tables/x.parquet"
-    assert _is_remote("gs://bucket/x") and not _is_remote("/local/x")
+    assert _join("gs://bucket/data", "human", "seq") == "gs://bucket/data/human/seq"
+    assert is_remote("gs://bucket/x") and not is_remote("/local/x")
 
 
 def test_process_shard_writes_global_indices_and_guards_short_shard(tmp_path, monkeypatch):
@@ -218,3 +237,33 @@ def test_shift_pad_central_window_matches_at_contig_start(tmp_path):
     narrow, _, _ = extract_padded_indices(fa, "chr1", 0, 200, input_length)
     wide, _, _ = extract_padded_indices(fa, "chr1", 0, 200, input_length + 2 * shift_pad)
     np.testing.assert_array_equal(wide[shift_pad : shift_pad + input_length], narrow)
+
+
+def test_assign_dataset_splits_from_folds_rewrites_split_variable(tmp_path):
+    """Regenerating 'split' from 'fold' replaces only that variable of the sequence annotation."""
+    store = tmp_path / "d.zarr"
+    n = 8
+    sequences = pd.DataFrame(
+        {
+            "id": [f"w{i}" for i in range(n)],
+            "chromosome": ["chr1"] * n,
+            "start": list(range(n)),
+            "end": [s + 1 for s in range(n)],
+            "fold": [f"fold{i % 4}" for i in range(n)],
+        }
+    )
+    make_store(store, species="human", n_sequences=n, sequences=sequences)
+
+    counts = assign_dataset_splits_from_folds(store, "human", val_folds=[1], test_folds=[2])
+
+    frame = resolve(store, "human", "sequences").read()
+    assert set(frame.loc[frame["fold"] == "fold1", "split"]) == {"val"}
+    assert set(frame.loc[frame["fold"] == "fold2", "split"]) == {"test"}
+    assert set(frame.loc[frame["fold"].isin(["fold0", "fold3"]), "split"]) == {"train"}
+    assert counts == {"val": 2, "test": 2, "train": 4}
+    # The rewritten variable carries role "split" and a description; "fold" (raw labels, not
+    # necessarily train/val/test) is untouched and keeps its own, non-split, role.
+    ds = resolve(store, "human", "sequences").dataset()
+    assert ds["split"].attrs["role"] == "split"
+    assert ds["split"].attrs["description"]
+    assert ds["fold"].attrs.get("role") is None

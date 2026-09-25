@@ -79,10 +79,11 @@ uv run python regrex/train.py \
     model=alphagenome \
     data=single_species_tables \
     data.zarr_root=/path/to/alphagenome_data.zarr \
-    data.split_config.tables_dir=/path/to/alphagenome_tables \
     trainer.max_epochs=5 \
     name=alphagenome_test
 ```
+
+The dataset's `sequences` annotation must be registered in the Zarr store's annotation inventory.
 
 AlphaGenome exposes one prediction-space setting for both integer and one-hot
 inputs:

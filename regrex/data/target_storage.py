@@ -289,21 +289,29 @@ def _validate_track_order(
     target: zarr.Array,
     array_name: str,
     record: TargetMaterializationRecord,
+    *,
+    dataset_track_names: Sequence[str] | None = None,
 ) -> None:
     """Reject a derived array whose track order disagrees with the dataset's authoritative labels.
 
-    The dataset labels tracks by ``celltype_names``, so a derived array published in a different
+    The dataset's authoritative track order is the tracks annotation's ``track_id``
+    (``dataset_track_names``, resolved by the caller). A derived array published in a different
     track order would be silently mislabeled. The record only guarantees
-    ``shape[-1] == len(track_names)``, not the order, so it is checked here against every source of
-    track metadata present (group, source array, and the selected array) -- not just the first
-    found -- since those sources disagreeing is itself an inconsistency to reject.
+    ``shape[-1] == len(track_names)``, not the order, so it is additionally checked here against
+    every per-array ``celltype_names`` attr present (group, source array, and the selected array)
+    -- not just the first found -- since those disagreeing among themselves is itself an
+    inconsistency to reject. That comparison is target-processing's own concern for internal
+    consistency of a derived array's recorded attrs; it does not replace the tracks annotation as
+    the dataset's label source.
     """
     source = group["target"] if "target" in group else None
-    checks = (
+    checks = [
         ("group celltype_names", _read_track_names(group)),
         ("source array celltype_names", _read_track_names(source) if isinstance(source, zarr.Array) else None),
         (f"array {array_name!r} celltype_names", _read_track_names(target)),
-    )
+    ]
+    if dataset_track_names is not None:
+        checks.append(("tracks annotation track_id", tuple(dataset_track_names)))
     for label, names in checks:
         if names is not None and names != record.track_names:
             msg = (
@@ -319,11 +327,20 @@ def resolve_target_array(
     array_name: str = "target",
     *,
     expected_pipeline_fingerprint: str | None = None,
+    track_names: Sequence[str] | None = None,
 ) -> zarr.Array:
     """Resolve a source or published derived target array.
 
     The canonical source array named "target" remains backwards compatible.
     Any other array must have a completed record in the materialization registry.
+
+    Args:
+        group: The species group.
+        array_name: Source or published derived target array to resolve.
+        expected_pipeline_fingerprint: When resolving a derived array, the pipeline fingerprint
+            it must carry.
+        track_names: The dataset's authoritative track order (the tracks annotation's
+            ``track_id``), checked against a derived array's recorded track order.
     """
     if array_name not in group:
         msg = f"target array {array_name!r} does not exist"
@@ -370,7 +387,7 @@ def resolve_target_array(
         msg = f"target array {array_name!r} dtype {target.dtype} disagrees with its record {record.dtype!r}"
         logger.error(msg)
         raise ValueError(msg)
-    _validate_track_order(group, target, array_name, record)
+    _validate_track_order(group, target, array_name, record, dataset_track_names=track_names)
     if expected_pipeline_fingerprint is not None and record.pipeline_fingerprint != expected_pipeline_fingerprint:
         msg = (
             f"target array {array_name!r} has pipeline fingerprint {record.pipeline_fingerprint}, "

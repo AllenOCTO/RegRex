@@ -58,6 +58,9 @@ htmlcov/
 *.swo
 *~
 
+# Local git worktrees
+.worktrees/
+
 # OS
 .DS_Store
 Thumbs.db

@@ -13,6 +13,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 
+from regrex.data.dataset_store import resolve as resolve_annotation
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__, show_stats=False, level="INFO")
@@ -31,14 +32,14 @@ def compute_within_species_overlaps(
     threshold_percent: float = 30.0,
 ) -> list[tuple[str, str, float]]:
     """
-    Compute overlapping windows within a species from coordinate table.
+    Compute overlapping windows within a species from a sequence annotation frame.
 
     Only checks consecutive windows on each chromosome (assumes sorted order
     from bedtools makewindows). In this case overlaps can only occur between
     consecutive windows.
 
     Args:
-        coords_df: DataFrame with columns ['chrom', 'start', 'end', 'id']
+        coords_df: DataFrame with columns ['chromosome', 'start', 'end', 'id']
         threshold_percent: Minimum overlap percentage to include (default: 30.0)
 
     Returns:
@@ -54,7 +55,7 @@ def compute_within_species_overlaps(
     overlaps = []
 
     # Group by chromosome to avoid cross-chromosome comparisons
-    for _, group in coords_df.groupby("chrom"):
+    for _, group in coords_df.groupby("chromosome"):
         # Sort by start position (should already be sorted, but ensure it)
         group = group.sort_values("start").reset_index(drop=True)
 
@@ -81,10 +82,9 @@ def compute_within_species_overlaps(
 
 
 def build_orthology_index(
-    zarr_root: Path,
+    zarr_root: str | Path,
     orthology_graph: nx.Graph,
     species_list: list[str],
-    tables_dir: Path | None = None,
     add_within_species_edges: bool = True,
     overlap_threshold_percent: float = 30.0,
 ) -> dict:
@@ -92,10 +92,9 @@ def build_orthology_index(
     Build mapping between orthology graph nodes and zarr array indices.
 
     Args:
-        zarr_root: Path to zarr root (e.g., toy_dataset.zarr)
+        zarr_root: Path or fsspec URL to zarr root (e.g., toy_dataset.zarr, gs://bucket/x.zarr)
         orthology_graph: NetworkX graph with (species, window_id) nodes
         species_list: List of species names
-        tables_dir: Path to tables directory (default: zarr_root.parent / "tables")
         add_within_species_edges: If True, add edges for overlapping windows
                                  within each species (default: True)
         overlap_threshold_percent: Minimum overlap % to add edge (default: 30.0)
@@ -109,20 +108,13 @@ def build_orthology_index(
             - 'species': List of species
             - 'metadata': Various statistics
     """
-    if tables_dir is None:
-        tables_dir = zarr_root.parent / "tables"
-
     logger.info(f"Building orthology index for {len(species_list)} species")
 
-    # Load coordinate tables for each species
+    # Load the sequence annotation for each species -- resolve() raises if a species has no
+    # registered sequence annotation.
     species_coords = {}
     for species in species_list:
-        coords_path = tables_dir / f"{species}_coords.parquet"
-        if not coords_path.exists():
-            msg = f"Coords file not found: {coords_path}"
-            logger.error(msg)
-            raise FileNotFoundError(msg)
-        species_coords[species] = pd.read_parquet(coords_path)
+        species_coords[species] = resolve_annotation(zarr_root, species, "sequences").read()
         logger.info(f"  {species}: {len(species_coords[species])} windows")
 
     # Add within-species overlap edges

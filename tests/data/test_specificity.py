@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import json
-
 import numpy as np
 import pandas as pd
-import pyarrow.parquet as pq
 import pytest
 import zarr
 
+from regrex.data.annotation_access import publish_frame, set_annotation_variables
+from regrex.data.annotations import AnnotationVariable
+from regrex.data.dataset_store import stamp_schema_version
 from regrex.data.specificity import (
     _gini_1d,
     aggregate_target,
@@ -17,8 +17,6 @@ from regrex.data.specificity import (
     compute_gini,
     compute_proportion,
     compute_specificity,
-    load_specificity_mask,
-    write_specificity_parquet,
 )
 from regrex.data.zarr_dataset import SingleSpecieDataset
 
@@ -115,19 +113,17 @@ def test_apply_std_rule_matches_manual():
 
 @pytest.fixture
 def specific_zarr(tmp_path):
-    """Toy zarr with 40 regions, T=1, F=4, deliberately mixed specificity."""
+    """Toy zarr with 40 sequences, T=1, F=4, deliberately mixed specificity."""
     zarr_root = tmp_path / "test.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
 
     species = "Homo_sapiens"
     n, f = 40, 4
 
     rng = np.random.default_rng(0)
 
-    # Half the regions are broad (uniform across cell types); half are
-    # cell-type-specific (one-hot with noise). Broad regions -> low Gini,
-    # specific regions -> high Gini.
+    # Half the sequences are broad (uniform across cell types); half are
+    # cell-type-specific (one-hot with noise). Broad sequences -> low Gini,
+    # specific sequences -> high Gini.
     broad = np.abs(rng.normal(loc=1.0, scale=0.05, size=(n // 2, f))).astype(np.float32)
     specific = np.zeros((n // 2, f), dtype=np.float32)
     for i in range(n // 2):
@@ -138,31 +134,45 @@ def specific_zarr(tmp_path):
     seq = rng.integers(0, 4, size=(n, 32), dtype=np.uint8)
 
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
     grp = root.create_group(species)
     grp.create_array("seq", data=seq)
-    tgt_arr = grp.create_array("target", data=target_3d)
-    tgt_arr.attrs["celltype_names"] = [f"ct_{i}" for i in range(f)]
-    grp.attrs["celltype_names"] = [f"ct_{i}" for i in range(f)]
+    grp.create_array("target", data=target_3d)
 
     ids = np.array([f"chr1_{i}_{i + 1}" for i in range(n)], dtype="U40")
     grp.create_array("id", data=ids)
 
-    # coords parquet — all on chr1 so we can put everything into train.
+    # sequence annotation — all on chr1 so we can put everything into train.
     coords = pd.DataFrame(
         {
-            "chrom": ["chr1"] * n,
+            "id": ids,
+            "chromosome": ["chr1"] * n,
             "start": np.arange(n),
             "end": np.arange(n) + 1,
-            "id": ids,
             "left_pad": np.zeros(n, dtype=int),
             "right_pad": np.zeros(n, dtype=int),
         }
     )
-    coords.to_parquet(tables_dir / f"{species}_coords.parquet", index=False)
+    publish_frame(
+        str(zarr_root),
+        species,
+        "sequences",
+        coords,
+        description="Test sequence annotation.",
+        variables={"left_pad": "Test variable left_pad.", "right_pad": "Test variable right_pad."},
+        produced_by="test fixture",
+    )
+    publish_frame(
+        str(zarr_root),
+        species,
+        "tracks",
+        pd.DataFrame({"track_id": [f"ct_{i}" for i in range(f)]}),
+        description="Test tracks annotation.",
+        produced_by="test fixture",
+    )
 
     return {
         "zarr_root": zarr_root,
-        "tables_dir": tables_dir,
         "species": species,
         "n_broad": n // 2,
         "n_specific": n // 2,
@@ -171,11 +181,11 @@ def specific_zarr(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# End-to-end compute + write + load
+# Compute + native-table integration
 # ---------------------------------------------------------------------------
 
 
-def test_compute_specificity_end_to_end(specific_zarr, tmp_path):
+def test_compute_specificity_end_to_end(specific_zarr):
     # Threshold 0.0 (mean itself) reliably separates the fixture's bimodal Gini
     # distribution (broad ~0.0, specific ~0.75); the standard 1-std threshold
     # would require a more heavy-tailed distribution to trigger.
@@ -191,7 +201,7 @@ def test_compute_specificity_end_to_end(specific_zarr, tmp_path):
     assert len(df) == specific_zarr["n_broad"] + specific_zarr["n_specific"]
     assert (df["method"] == "gini").all()
 
-    # Specific regions (second half) should have much higher Gini than broad ones.
+    # Specific sequences (second half) should have much higher Gini than broad ones.
     broad_scores = df["specificity"].to_numpy()[: specific_zarr["n_broad"]]
     specific_scores = df["specificity"].to_numpy()[specific_zarr["n_broad"] :]
     assert specific_scores.mean() > broad_scores.mean() + 0.3
@@ -208,18 +218,6 @@ def test_compute_specificity_end_to_end(specific_zarr, tmp_path):
     assert meta["rule"] == "std"
     assert meta["std_threshold"] == 0.0
     assert meta["n_total"] == len(df)
-
-    # Round-trip through parquet, including custom metadata.
-    out_path = tmp_path / "tables" / f"{specific_zarr['species']}_specificity.parquet"
-    write_specificity_parquet(df, meta, out_path)
-    assert out_path.exists()
-
-    table = pq.read_table(out_path)
-    md = table.schema.metadata or {}
-    assert b"regrex_specificity" in md
-    provenance = json.loads(md[b"regrex_specificity"].decode("utf-8"))
-    assert provenance["method"] == "gini"
-    assert provenance["rule"] == "std"
 
 
 def test_compute_specificity_unknown_method_raises(specific_zarr):
@@ -264,69 +262,38 @@ def test_compute_specificity_invalid_chunk_size_raises(specific_zarr):
         )
 
 
-def test_load_specificity_mask_detects_length_mismatch(specific_zarr, tmp_path):
-    species = specific_zarr["species"]
-    # Sidecar with only half the rows.
-    ids = specific_zarr["ids"][:5]
-    df = pd.DataFrame(
-        {
-            "id": ids,
-            "specificity": np.zeros(5, dtype=np.float32),
-            "method": "gini",
-            "is_specific": np.zeros(5, dtype=bool),
-        }
-    )
-    out = tmp_path / "bad.parquet"
-    df.to_parquet(out)
-
-    zarr_group = zarr.open(str(specific_zarr["zarr_root"]), mode="r")[species]
-    with pytest.raises(ValueError, match="length"):
-        load_specificity_mask(out, zarr_group["id"], species=species)
-
-
-def test_load_specificity_mask_detects_id_mismatch(specific_zarr, tmp_path):
-    species = specific_zarr["species"]
-    n = len(specific_zarr["ids"])
-    # Same length but wrong ids.
-    bad_ids = np.array([f"bogus_{i}" for i in range(n)], dtype="U40")
-    df = pd.DataFrame(
-        {
-            "id": bad_ids,
-            "specificity": np.zeros(n, dtype=np.float32),
-            "method": "gini",
-            "is_specific": np.zeros(n, dtype=bool),
-        }
-    )
-    out = tmp_path / "bad.parquet"
-    df.to_parquet(out)
-
-    zarr_group = zarr.open(str(specific_zarr["zarr_root"]), mode="r")[species]
-    with pytest.raises(ValueError, match="id mismatch"):
-        load_specificity_mask(out, zarr_group["id"], species=species)
-
-
 # ---------------------------------------------------------------------------
 # Integration: SingleSpecieDataset with specificity_filter
 # ---------------------------------------------------------------------------
 
 
-def _write_sidecar(specific_zarr, std_threshold: float = 0.0):
+def _write_specificity_table(specific_zarr, std_threshold: float = 0.0):
     # Threshold 0.0 flags the fixture's specific half deterministically; see
     # test_compute_specificity_end_to_end for rationale.
-    df, meta = compute_specificity(
+    df, _meta = compute_specificity(
         zarr_root=specific_zarr["zarr_root"],
         species=specific_zarr["species"],
         method="gini",
         rule="std",
         std_threshold=std_threshold,
     )
-    out_path = specific_zarr["tables_dir"] / f"{specific_zarr['species']}_specificity.parquet"
-    write_specificity_parquet(df, meta, out_path)
-    return df, out_path
+    set_annotation_variables(
+        specific_zarr["zarr_root"],
+        specific_zarr["species"],
+        "sequences",
+        {
+            "specificity_score": AnnotationVariable(
+                df["specificity"].to_numpy(), description="Test specificity score."
+            ),
+            "is_specific": AnnotationVariable(df["is_specific"].to_numpy(), description="Test specificity flag."),
+        },
+        produced_by="test fixture",
+    )
+    return df, None
 
 
 def test_dataset_filter_reduces_indices_to_specific_only(specific_zarr):
-    df, _ = _write_sidecar(specific_zarr)
+    df, _ = _write_specificity_table(specific_zarr)
     n_specific = int(df["is_specific"].sum())
 
     split_config = {
@@ -351,7 +318,7 @@ def test_dataset_filter_reduces_indices_to_specific_only(specific_zarr):
 
 
 def test_dataset_filter_disabled_is_noop(specific_zarr):
-    _write_sidecar(specific_zarr)
+    _write_specificity_table(specific_zarr)
 
     n_total = len(specific_zarr["ids"])
     split_config = {
@@ -372,7 +339,7 @@ def test_dataset_filter_disabled_is_noop(specific_zarr):
 
 
 def test_dataset_filter_respects_apply_to(specific_zarr):
-    df, _ = _write_sidecar(specific_zarr)
+    df, _ = _write_specificity_table(specific_zarr)
     n_specific = int(df["is_specific"].sum())
     n_total = len(specific_zarr["ids"])
 
@@ -411,8 +378,26 @@ def test_dataset_filter_respects_apply_to(specific_zarr):
     assert len(val_ds) == n_total
 
 
-def test_dataset_filter_missing_sidecar_raises(specific_zarr):
-    # No sidecar written.
+@pytest.mark.parametrize("split", ["train", "val", "test"])
+def test_filter_preserves_explicitly_empty_chromosome_split(specific_zarr, split):
+    _write_specificity_table(specific_zarr)
+    dataset = SingleSpecieDataset(
+        zarr_root=specific_zarr["zarr_root"],
+        species=specific_zarr["species"],
+        split=split,
+        split_config={
+            "method": "chromosome",
+            "train_chroms": [],
+            "val_chroms": [],
+            "test_chroms": [],
+            "specificity_filter": {"enabled": True},
+        },
+    )
+    assert len(dataset) == 0
+
+
+def test_dataset_filter_missing_variable_raises(specific_zarr):
+    # is_specific was never published on the sequence annotation.
     split_config = {
         "method": "chromosome",
         "train_chroms": ["chr1"],
@@ -420,7 +405,7 @@ def test_dataset_filter_missing_sidecar_raises(specific_zarr):
         "test_chroms": [],
         "specificity_filter": {"enabled": True},
     }
-    with pytest.raises(FileNotFoundError, match="specificity sidecar"):
+    with pytest.raises(ValueError, match="run scripts/compute_specificity.py"):
         SingleSpecieDataset(
             zarr_root=specific_zarr["zarr_root"],
             split="train",

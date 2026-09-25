@@ -13,7 +13,7 @@ Datasets:
   * ``borzoi`` (``borzoi-paper``): human 7611 / mouse 2608 stranded tracks, 524,288 bp input
     (integer sequence read directly), 6144x32 bp bins, 8-fold CV. The stored ``split`` uses the
     released-replicate assignment test=fold3 / val=fold4; the ground-truth ``fold`` column lets
-    ``regrex.data.tfr_to_zarr.assign_splits_from_folds`` re-derive any other replicate's split
+    ``regrex.data.tfr_to_zarr.assign_dataset_splits_from_folds`` re-derive any other replicate's split
     without re-converting.
 
 Sequences are FASTA-verified against the records on a sampled subset during the run

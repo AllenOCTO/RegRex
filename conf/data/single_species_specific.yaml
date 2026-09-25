@@ -1,15 +1,14 @@
-# Scalar (peak-regression) data config with the per-region specificity filter,
+# Scalar (peak-regression) data config with the per-sequence specificity filter,
 # modeled on the DeepBICCN2 setup: mouse (mm10) cortex, dilated_cnn architecture,
-# one scalar accessibility value per cell type per region.
+# one scalar accessibility value per cell type per sequence.
 #
 # Mirrors single_species_scalar.yaml but for mouse and restricts each split to
-# windows flagged specific in the sidecar
-# `<zarr_root>.parent/tables/<species>_specificity.parquet`.
+# windows flagged specific in the dataset's own sequence annotation (`is_specific` variable).
 #
 # Prerequisites:
 #   1. Zarr built in peak-regression mode with `zarr_build.py` (scalar target,
 #      e.g. target_length over a 2114 bp window => T == 1).
-#   2. Sidecar computed once via `scripts/compute_specificity.py`.
+#   2. `is_specific` computed once via `scripts/compute_specificity.py`.
 #
 # See conf/config_finetune_specific.yaml for a matching fine-tune preset.
 
@@ -26,8 +25,7 @@ split_config:
 
   specificity_filter:
     enabled: true
-    # null resolves to `<zarr_root>.parent/tables/<species>_specificity.parquet`.
-    table_path: null
+    # Always the dataset's own sequence annotation; no override.
     # Filter all splits by default; override to e.g. [train] to keep val/test
     # on the full peak set for comparable metrics.
     apply_to: [train, val, test]

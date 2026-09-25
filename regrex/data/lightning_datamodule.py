@@ -5,7 +5,7 @@ LightningDataModule for single-species and multi-species sequence-to-function tr
 import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import lightning as L
 from omegaconf import OmegaConf
@@ -19,9 +19,10 @@ from regrex.data.zarr_dataset import (
     collate_multispecies_random,
 )
 from regrex.utils.logger import setup_logger
-from regrex.utils.remote_paths import is_remote
 
 logger = setup_logger(__name__)
+
+SplitName = Literal["train", "val", "test"]
 
 
 class ZarrDataModule(L.LightningDataModule):
@@ -43,11 +44,12 @@ class ZarrDataModule(L.LightningDataModule):
         seed: int = 42,  # for multi-species random sampling
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
         target_array: str = "target",
+        verify_annotations: bool = True,
     ):
         """Initialize the data module.
 
         Args:
-            zarr_root: Path to the root zarr store.
+            zarr_root: Dataset directory or the ``*.zarr`` store inside it.
             mode: ``"single-species"`` or ``"multi-species"``.
             species: Species name(s) to load.
             split_config: Train/val/test split configuration.
@@ -56,7 +58,7 @@ class ZarrDataModule(L.LightningDataModule):
             num_workers: DataLoader worker processes.
             pin_memory: Pin GPU memory for faster transfers.
             drop_last: Drop the last incomplete batch.
-            samples_per_specie: Samples per species per epoch (multi-species only).
+            samples_per_specie: Samples per species per epoch (multi-species, train only).
             seed: Random seed for multi-species sampling.
             augmentations: Ordered list of augmentations applied to the train dataset
                 only; val/test are never augmented. Each entry is a bare name (e.g.
@@ -64,6 +66,8 @@ class ZarrDataModule(L.LightningDataModule):
                 (e.g. ``{"stochastic_shift": {"max_shift": 4, "p_no_shift": 0.25}}``).
                 See `regrex.data.augmentations` for the registry and
                 `SingleSpecieDataset` for how the list is applied.
+            verify_annotations: Verify the dataset's sequence and tracks annotations once
+                per dataset construction (see `SingleSpecieDataset`).
         """
         super().__init__()
         self.save_hyperparameters(ignore=["split_config"])
@@ -79,7 +83,9 @@ class ZarrDataModule(L.LightningDataModule):
             if OmegaConf.is_config(_val):
                 self.hparams[_key] = OmegaConf.to_container(_val, resolve=True)
 
-        self.zarr_root = zarr_root if is_remote(zarr_root) else Path(zarr_root)
+        # Kept as configured: the dataset constructors resolve it in setup(), so data may appear
+        # after construction (e.g. in prepare_data) and remote URLs are passed through untouched.
+        self.zarr_root = zarr_root
         self.mode = mode
         self.split_config = split_config
         self.target_array = target_array
@@ -90,6 +96,7 @@ class ZarrDataModule(L.LightningDataModule):
         self.pin_memory = pin_memory
         self.drop_last = drop_last
         self.augmentations = augmentations
+        self.verify_annotations = verify_annotations
 
         # Normalize species to list
         if isinstance(species, str):
@@ -101,6 +108,37 @@ class ZarrDataModule(L.LightningDataModule):
         self.val_dataset: SingleSpecieDataset | MultiSpecieRandomDataset | None = None
         self.test_dataset: SingleSpecieDataset | MultiSpecieRandomDataset | None = None
 
+    def _make_dataset(self, split: SplitName) -> SingleSpecieDataset | MultiSpecieRandomDataset:
+        """Construct the dataset for one split, sharing kwargs across single/multi-species modes.
+
+        Augmentations and (for multi-species) ``samples_per_specie`` apply only to the
+        ``"train"`` split; val/test are never augmented and use the dataset's default epoch length.
+
+        Raises:
+            ValueError: ``self.mode`` is neither ``"single-species"`` nor ``"multi-species"``.
+        """
+        is_train = split == "train"
+        common: dict[str, Any] = {
+            "zarr_root": self.zarr_root,
+            "split": split,
+            "split_config": self.split_config,
+            "target_array": self.target_array,
+            "verify_annotations": self.verify_annotations,
+            "augmentations": self.augmentations if is_train else None,
+        }
+        if self.mode == "single-species":
+            return SingleSpecieDataset(species=self.species[0], **common)
+        if self.mode == "multi-species":
+            return MultiSpecieRandomDataset(
+                species_list=self.species,
+                seed=self.seed,
+                samples_per_specie=self.samples_per_specie if is_train else None,
+                **common,
+            )
+        msg = f"Unknown mode: {self.mode}"
+        logger.error(msg)
+        raise ValueError(msg)
+
     def setup(self, stage: str | None = None) -> None:
         """Create datasets for each split.
 
@@ -110,74 +148,15 @@ class ZarrDataModule(L.LightningDataModule):
             stage: ``"train"``, ``"test"``, or ``None`` (both).
         """
         if stage == "train" or stage is None:
-            if self.mode == "single-species":
-                self.train_dataset = SingleSpecieDataset(
-                    zarr_root=self.zarr_root,
-                    split="train",
-                    species=self.species[0],
-                    split_config=self.split_config,
-                    target_array=self.target_array,
-                    augmentations=self.augmentations,
-                )
-                self.val_dataset = SingleSpecieDataset(
-                    zarr_root=self.zarr_root,
-                    split="val",
-                    species=self.species[0],
-                    split_config=self.split_config,
-                    target_array=self.target_array,
-                )
-            elif self.mode == "multi-species":
-                self.train_dataset = MultiSpecieRandomDataset(
-                    zarr_root=self.zarr_root,
-                    split="train",
-                    species_list=self.species,
-                    split_config=self.split_config,
-                    target_array=self.target_array,
-                    samples_per_specie=self.samples_per_specie,
-                    seed=self.seed,
-                    augmentations=self.augmentations,
-                )
-                self.val_dataset = MultiSpecieRandomDataset(
-                    zarr_root=self.zarr_root,
-                    split="val",
-                    species_list=self.species,
-                    split_config=self.split_config,
-                    target_array=self.target_array,
-                    samples_per_specie=None,
-                    seed=self.seed,
-                )
-            else:
-                msg = f"Unknown mode: {self.mode}"
-                logger.error(msg)
-                raise ValueError(msg)
+            self.train_dataset = self._make_dataset("train")
+            self.val_dataset = self._make_dataset("val")
 
             if self.val_dataset is not None and len(self.val_dataset) == 0:
                 logger.info("Validation split is empty; skipping validation.")
                 self.val_dataset = None
 
         if stage == "test" or stage is None:
-            if self.mode == "single-species":
-                self.test_dataset = SingleSpecieDataset(
-                    zarr_root=self.zarr_root,
-                    split="test",
-                    species=self.species[0],
-                    split_config=self.split_config,
-                    target_array=self.target_array,
-                )
-            elif self.mode == "multi-species":
-                self.test_dataset = MultiSpecieRandomDataset(
-                    zarr_root=self.zarr_root,
-                    split="test",
-                    species_list=self.species,
-                    split_config=self.split_config,
-                    target_array=self.target_array,
-                    samples_per_specie=None,
-                    seed=self.seed,
-                )
-            else:
-                msg = f"Unknown mode: {self.mode}"
-                logger.error(msg)
-                raise ValueError(msg)
+            self.test_dataset = self._make_dataset("test")
 
             if self.test_dataset is not None and len(self.test_dataset) == 0:
                 logger.info("Test split is empty; skipping test.")

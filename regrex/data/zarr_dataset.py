@@ -9,41 +9,56 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import torch
-import zarr
 from torch.utils.data import Dataset, Sampler
 
+from regrex.data.annotations import ROLE_SPLIT, InvalidAnnotationError, MissingAnnotationError, split_variables
 from regrex.data.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
-from regrex.data.dataset import _default_tables_dir, _path_exists, resolve_store_path
-from regrex.data.specificity import load_specificity_mask
+from regrex.data.dataset import resolve_store_path
+from regrex.data.dataset_store import (
+    AnnotationInventory,
+    AnnotationRef,
+    open_store,
+    read_inventory,
+    resolve,
+    validate_species_arrays,
+)
 from regrex.data.target_storage import resolve_target_array
 from regrex.data.target_transforms import ZARR_ATTR_PREFIX, SoftClipParams
 from regrex.utils.logger import setup_logger
-from regrex.utils.remote_paths import is_remote, rjoin
+from regrex.utils.remote_paths import is_remote, rparent
 
 logger = setup_logger(__name__)
 
+DEFAULT_TRACK_NAME_PREFIX = "track_"
+"""Prefix for synthesized per-track names when a species has no registered tracks annotation."""
 
-def build_celltype_union_mapping(zarr_root: Path, species_list: list[str]) -> dict:
-    """Build mapping of cell types across species."""
-    zarr_group = zarr.open(str(zarr_root), mode="r")
+
+def _default_track_names(n_tracks: int) -> list[str]:
+    """Synthesized track names ``track_0, track_1, ...`` for a species with no tracks annotation."""
+    return [f"{DEFAULT_TRACK_NAME_PREFIX}{j}" for j in range(n_tracks)]
+
+
+def build_celltype_union_mapping(zarr_root: str | Path, species_list: list[str]) -> dict:
+    """Build a union mapping of track (cell type) names across species, from each species'
+    tracks annotation (see :mod:`regrex.data.annotations`)."""
+    store_path = str(zarr_root)
+    root = open_store(store_path)
+    inventory = read_inventory(root)
 
     # Collect cell types per species
     specie_celltypes = {}
     all_celltypes = set()
 
     for species in species_list:
-        specie_group = zarr_group[species]
-
-        # Get cell type names from metadata
-        if "celltype_names" in specie_group.attrs:
-            celltypes = specie_group.attrs["celltype_names"]
-        elif "celltype_names" in specie_group["target"].attrs:
-            celltypes = specie_group["target"].attrs["celltype_names"]
-        else:
-            msg = f"No celltype_names metadata found for {species}"
+        if inventory.entry_for(species, "tracks") is None:
+            msg = (
+                f"[{species}] cannot build a cross-species track union without a registered, "
+                "verified tracks annotation."
+            )
             logger.error(msg)
-            raise ValueError(msg)
-
+            raise MissingAnnotationError(msg)
+        tracks_ref = resolve(store_path, species, "tracks", root=root, inventory=inventory)
+        celltypes = list(tracks_ref.read()["track_id"])
         specie_celltypes[species] = celltypes
         all_celltypes.update(celltypes)
 
@@ -80,6 +95,12 @@ class SingleSpecieDataset(Dataset):
 
     Use for: Training single-species baselines or when you want similarity
     weights for cross-species prediction.
+
+    The sequence and tracks annotations are both optional (a store with only ``seq``/``target``/
+    ``id`` is valid); each is resolved only if registered. Their absence is tolerated where the
+    dataset can proceed without them (default track names, all-valid padding), and raised as a
+    clear ``ValueError`` where a requested feature genuinely needs one (``split_config.method``,
+    the specificity filter).
     """
 
     def __init__(
@@ -89,12 +110,12 @@ class SingleSpecieDataset(Dataset):
         species: str,
         split_config: dict,
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
-        verify_on_init: bool = True,
         target_array: str = "target",
+        verify_annotations: bool = True,
     ):
         """
         Args:
-            zarr_root: Path to zarr root
+            zarr_root: Dataset directory or the ``*.zarr`` store inside it
             split: 'train', 'val', or 'test'
             species: Species name
             split_config: Split configuration (see _compute_split_indices)
@@ -107,26 +128,75 @@ class SingleSpecieDataset(Dataset):
                 its position in this list — it determines the crop window (falling back
                 to a deterministic center crop when absent) that later augmentations
                 such as `ReverseComplement` operate on.
-            verify_on_init: If True and split_config method is 'orthology', verify index correspondence on init
+            verify_annotations: Verify the dataset's sequence and tracks annotations (full
+                contract: presence, row count, digest, ID alignment) once during
+                initialization. With False, only presence is checked -- no separate or
+                sampled ID checks are performed on top of that.
         """
-        self.zarr_root = zarr_root if is_remote(zarr_root) else Path(zarr_root)
+        # Accept the dataset directory as well as the *.zarr store path directly.
+        store_path = resolve_store_path(zarr_root)
+        self.zarr_root = store_path if is_remote(store_path) else Path(store_path)
+        self.dataset_dir = rparent(store_path)
         self.split = split
         self.species = species
         self.target_array = target_array
+        self.verify_annotations = verify_annotations
+
+        # Open the store and its annotation inventory once; both the sequence and tracks
+        # annotations below reuse this single root and inventory.
+        self.zarr_group = open_store(str(self.zarr_root))
+        self.specie_group = self.zarr_group[species]
+        self.inventory: AnnotationInventory = read_inventory(self.zarr_group)
+
+        # Annotations are optional, but the core arrays always obey the same metadata-only
+        # contract. ``verify_annotations=False`` skips annotation digest/alignment work only.
+        seq_len, _output_bins, _n_tracks = validate_species_arrays(self.specie_group, label=f"[{species}]")
+
+        # Resolve each annotation only if it is registered; an unregistered axis is absent by
+        # design (see the module docstring in `regrex.data.annotations`), not an error.
+        self._sequences_ref: AnnotationRef | None = None
+        if self.inventory.entry_for(species, "sequences") is not None:
+            self._sequences_ref = resolve(
+                store_path,
+                species,
+                "sequences",
+                root=self.zarr_group,
+                inventory=self.inventory,
+                verify=verify_annotations,
+            )
+        # Read once (when present) and reuse for splitting, padding columns and the
+        # specificity filter. Absent: an empty frame with no columns to look up.
+        self._sequences: pd.DataFrame = (
+            self._sequences_ref.read()
+            if self._sequences_ref is not None
+            else pd.DataFrame(index=pd.RangeIndex(seq_len))
+        )
+
+        self._tracks_ref: AnnotationRef | None = None
+        if self.inventory.entry_for(species, "tracks") is not None:
+            self._tracks_ref = resolve(
+                store_path, species, "tracks", root=self.zarr_group, inventory=self.inventory, verify=verify_annotations
+            )
+            self.celltype_names = list(self._tracks_ref.read()["track_id"])
+        else:
+            n_tracks = int(self.specie_group["target"].shape[-1])
+            self.celltype_names = _default_track_names(n_tracks)
+            logger.warning(
+                "[%s] no tracks annotation registered; using default track names %s.", species, self.celltype_names
+            )
 
         # Compute split indices based on configuration
         self.indices = self._compute_split_indices(split_config)
 
-        # Open zarr
-        self.zarr_group = zarr.open(str(self.zarr_root), mode="r")
-        self.specie_group = self.zarr_group[species]
-
-        # Optional per-region specificity filter (applied on top of the base split).
+        # Optional per-sequence specificity filter (applied on top of the base split).
         self._apply_specificity_filter(split_config)
 
-        # Get arrays
+        # Get arrays. Track-order validation against the tracks annotation only applies when
+        # one is registered; synthesized default names are not an authoritative label source.
         self.sequences = self.specie_group["seq"]
-        self.targets = resolve_target_array(self.specie_group, target_array)
+        self.targets = resolve_target_array(
+            self.specie_group, target_array, track_names=self.celltype_names if self._tracks_ref is not None else None
+        )
 
         # shift_pad is the flank (bases) stored on each side of the model-input
         # window at build time. Zarr datasets built before stochastic shift was
@@ -135,62 +205,78 @@ class SingleSpecieDataset(Dataset):
         self.shift_pad = int(self.sequences.attrs.get("shift_pad", 0))
         self.input_length = self.sequences.shape[1] - 2 * self.shift_pad
 
-        # Load per-window padding from the coords parquet so __getitem__ can
-        # produce a geometric content_mask (and target_mask) without reading the
-        # full sequence array. Legacy parquets without target-invalidity columns
-        # omit target_mask so training can derive it from content_mask.
-        tables_dir = _default_tables_dir(self.zarr_root, split_config.get("tables_dir"))
-        coords_path = rjoin(tables_dir, f"{self.species}_coords.parquet")
+        # Load per-window padding from the (already loaded) sequence annotation so
+        # __getitem__ can produce a geometric content_mask (and target_mask) without
+        # reading the full sequence array.
         self._padding: np.ndarray | None = None  # (N, 4) int32: [left_pad, right_pad, n_left_inv, n_right_inv]
         self._has_target_invalidity = False
-        if _path_exists(coords_path):
-            _coords = pd.read_parquet(coords_path)
-            if len(_coords) != self.sequences.shape[0]:
+        sequences = self._sequences
+        padding_columns = {"left_pad", "right_pad"}
+        present_padding = padding_columns & set(sequences.columns)
+        if present_padding and present_padding != padding_columns:
+            missing = sorted(padding_columns - present_padding)
+            msg = f"[{species}] sequence annotation has incomplete padding metadata; missing {missing}."
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        target_invalidity_columns = {"tgt_n_left_invalid", "tgt_n_right_invalid"}
+        present_target_invalidity = target_invalidity_columns & set(sequences.columns)
+        if present_target_invalidity and present_target_invalidity != target_invalidity_columns:
+            missing = sorted(target_invalidity_columns - present_target_invalidity)
+            msg = f"[{species}] sequence annotation has incomplete target-invalidity metadata; missing {missing}."
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        validated_target_invalidity: tuple[np.ndarray, np.ndarray] | None = None
+        if target_invalidity_columns <= set(sequences.columns):
+            target_bins = int(self.targets.shape[1])
+            nl = self._validated_counts(sequences, "tgt_n_left_invalid", target_bins)
+            nr = self._validated_counts(sequences, "tgt_n_right_invalid", target_bins)
+            invalid_target = np.flatnonzero(nl.astype(np.int64) + nr.astype(np.int64) > target_bins)
+            if invalid_target.size:
+                i = int(invalid_target[0])
                 msg = (
-                    f"[{species}] coords parquet has {len(_coords)} rows but the zarr "
-                    f"sequence array has {self.sequences.shape[0]}"
+                    f"[{species}] tgt_n_left_invalid + tgt_n_right_invalid exceeds target bins={target_bins} "
+                    f"at row {i} ({nl[i]} + {nr[i]})."
                 )
                 logger.error(msg)
-                raise ValueError(msg)
-            if "left_pad" in _coords.columns and "right_pad" in _coords.columns:
-                lp = _coords["left_pad"].values.astype(np.int32)
-                rp = _coords["right_pad"].values.astype(np.int32)
-                target_invalidity_columns = {"tgt_n_left_invalid", "tgt_n_right_invalid"}
-                missing_target_invalidity = target_invalidity_columns - set(_coords.columns)
-                self._has_target_invalidity = not missing_target_invalidity
-                if missing_target_invalidity:
-                    logger.warning(
-                        "[%s] coords parquet lacks target-invalidity columns %s; "
-                        "'target_mask' will be omitted so training derives it from "
-                        "'content_mask' (legacy dataset). Rebuild the zarr to store "
-                        "explicit target validity.",
-                        species,
-                        sorted(missing_target_invalidity),
-                    )
-                nl = (
-                    _coords["tgt_n_left_invalid"].values.astype(np.int32)
-                    if "tgt_n_left_invalid" in _coords.columns
-                    else np.zeros(len(_coords), dtype=np.int32)
+                raise InvalidAnnotationError(msg)
+            validated_target_invalidity = (nl, nr)
+        if validated_target_invalidity is not None and not padding_columns <= set(sequences.columns):
+            msg = (
+                f"[{species}] target-invalidity metadata requires both 'left_pad' and 'right_pad' "
+                "so target and content masks remain consistent."
+            )
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        if padding_columns <= set(sequences.columns):
+            lp = self._validated_counts(sequences, "left_pad", self.input_length)
+            rp = self._validated_counts(sequences, "right_pad", self.input_length)
+            invalid_padding = np.flatnonzero(lp.astype(np.int64) + rp.astype(np.int64) > self.input_length)
+            if invalid_padding.size:
+                i = int(invalid_padding[0])
+                msg = (
+                    f"[{species}] left_pad + right_pad exceeds input_length={self.input_length} "
+                    f"at row {i} ({lp[i]} + {rp[i]})."
                 )
-                nr = (
-                    _coords["tgt_n_right_invalid"].values.astype(np.int32)
-                    if "tgt_n_right_invalid" in _coords.columns
-                    else np.zeros(len(_coords), dtype=np.int32)
-                )
-                self._padding = np.stack([lp, rp, nl, nr], axis=1)
-            else:
+                logger.error(msg)
+                raise InvalidAnnotationError(msg)
+            self._has_target_invalidity = validated_target_invalidity is not None
+            if validated_target_invalidity is None:
                 logger.warning(
-                    "[%s] coords parquet lacks 'left_pad'/'right_pad' columns; "
-                    "content_mask will be all-valid and 'target_mask' will be omitted "
-                    "(legacy dataset). Rebuild the zarr to enable accurate masking.",
+                    "[%s] sequence annotation lacks target-invalidity variable(s); "
+                    "'target_mask' will be omitted so training derives it from 'content_mask'.",
                     species,
                 )
+            nl, nr = (
+                validated_target_invalidity
+                if validated_target_invalidity is not None
+                else (np.zeros(len(sequences), dtype=np.int32), np.zeros(len(sequences), dtype=np.int32))
+            )
+            self._padding = np.stack([lp, rp, nl, nr], axis=1)
         else:
             logger.warning(
-                "[%s] coords parquet not found at %s; content_mask will be all-valid "
-                "and 'target_mask' will be omitted.",
+                "[%s] sequence annotation lacks 'left_pad'/'right_pad' variables; "
+                "content_mask will be all-valid and 'target_mask' will be omitted.",
                 species,
-                coords_path,
             )
 
         self.augmentations = build_augmentations(augmentations)
@@ -201,16 +287,6 @@ class SingleSpecieDataset(Dataset):
             self.augmentations.insert(0, CenterCrop())
         for aug in self.augmentations:
             aug.validate(self)
-
-        if "celltype_names" in self.specie_group.attrs:
-            self.celltype_names = self.specie_group.attrs["celltype_names"]
-        elif "celltype_names" in self.targets.attrs:
-            self.celltype_names = self.targets.attrs["celltype_names"]
-        else:
-            # Fallback: use indices
-            logger.warning(f"[{species}] No celltype_names in metadata, using indices")
-            n_celltypes = self.targets.shape[2]
-            self.celltype_names = [f"celltype_{i}" for i in range(n_celltypes)]
 
         # Similarity (optional)
         self.has_similarity = "similarity" in self.specie_group
@@ -225,17 +301,13 @@ class SingleSpecieDataset(Dataset):
         if self.has_similarity:
             logger.info(f"  similarity_species: {self.similarity_species}")
 
-        if verify_on_init and split_config.get("method") == "orthology":
-            self._verify_index_correspondence()
-
     @classmethod
     def from_dataset_dir(cls, path: str | Path, species: str, split: str, **kwargs: Any) -> "SingleSpecieDataset":
         """Construct from a dataset directory (or a store path) using the canonical layout.
 
         Resolves ``path`` to its Zarr store -- either the ``*.zarr`` store itself or a dataset
-        directory containing one -- then delegates to the normal constructor. The co-located
-        ``tables/`` sidecars are discovered by the existing default resolution
-        (``<store>.parent/tables``), so no loading logic is duplicated.
+        directory containing one -- then delegates to the normal constructor, which reads the
+        dataset's own registered annotations.
 
         Args:
             path: Dataset directory or the ``*.zarr`` store path.
@@ -255,9 +327,10 @@ class SingleSpecieDataset(Dataset):
 
         Args:
             split_config: Dict with keys:
-                - method: 'chromosome' or 'orthology'
+                - method: 'chromosome' or 'annotation'
                 - For chromosome: train_chroms, val_chroms, test_chroms
-                - For orthology: splits_dir (path to precomputed splits)
+                - For annotation: column (default 'split'); the dataset's own sequence
+                  annotation must carry that variable
 
         Returns:
             List of zarr indices for this split
@@ -266,10 +339,10 @@ class SingleSpecieDataset(Dataset):
 
         if split_method == "chromosome":
             return self._split_by_chromosome(split_config)
-        elif split_method == "orthology":
-            return self._split_by_orthology(split_config)
+        elif split_method == "annotation":
+            return self._split_by_annotation(split_config)
         else:
-            msg = f"split_config.method must be 'chromosome' or 'orthology', got: {split_method}"
+            msg = f"split_config.method must be 'chromosome' or 'annotation', got: {split_method}"
             logger.error(msg)
             raise ValueError(msg)
 
@@ -277,11 +350,8 @@ class SingleSpecieDataset(Dataset):
         """Split by chromosome (declarative, no preprocessing needed).
 
         Args:
-            split_config: Must contain {split}_chroms for each split.
-                Optionally accepts ``tables_dir`` to override the default
-                ``zarr_root.parent / "tables"`` location. Useful when multiple
-                zarr datasets with different window sizes share the same parent
-                directory (e.g. Enformer 196 kbp and Borzoi 524 kbp datasets).
+            split_config: Must contain {split}_chroms for each split. Chromosomes always come
+                from the dataset's own sequence annotation.
 
                 Each ``{split}_chroms`` accepts these forms:
                 - an explicit list -> exactly those chromosomes;
@@ -297,16 +367,14 @@ class SingleSpecieDataset(Dataset):
         Returns:
             List of indices for windows on specified chromosomes
         """
-        # Load coords — allow explicit override via split_config["tables_dir"]
-        tables_dir = _default_tables_dir(self.zarr_root, split_config.get("tables_dir"))
-        coords_path = rjoin(tables_dir, f"{self.species}_coords.parquet")
-
-        if not _path_exists(coords_path):
-            msg = f"Coords file not found: {coords_path}"
+        if self._sequences_ref is None or "chromosome" not in self._sequences.columns:
+            msg = (
+                f"[{self.species}] split_config.method 'chromosome' needs a sequence annotation with "
+                "coordinates; add one with publish_frame or use method: annotation."
+            )
             logger.error(msg)
-            raise FileNotFoundError(msg)
-
-        coords = pd.read_parquet(coords_path)
+            raise ValueError(msg)
+        coords = self._sequences
 
         # Get chromosome list for this split
         chr_key = f"{self.split}_chroms"
@@ -368,7 +436,7 @@ class SingleSpecieDataset(Dataset):
             reserved = _reserved(split_config.get("val_chroms"), "val_chroms") | _reserved(
                 split_config.get("test_chroms"), "test_chroms"
             )
-            chr_list = sorted(set(coords["chrom"].unique()) - reserved)
+            chr_list = sorted(set(coords["chromosome"].unique()) - reserved)
             if len(chr_list) == 0:
                 msg = (
                     f"[{self.species}] train_chroms is 'auto' but val_chroms/test_chroms "
@@ -389,12 +457,12 @@ class SingleSpecieDataset(Dataset):
             return []
 
         # Filter by chromosome
-        indices = coords[coords["chrom"].isin(chr_list)].index.tolist()
+        indices = coords[coords["chromosome"].isin(chr_list)].index.tolist()
 
         if len(indices) == 0:
             msg = (
                 f"No windows found for split='{self.split}' with chromosomes {chr_list}. "
-                f"Available chromosomes: {sorted(coords['chrom'].unique())}"
+                f"Available chromosomes: {sorted(coords['chromosome'].unique())}"
             )
             logger.error(msg)
             raise ValueError(msg)
@@ -402,75 +470,74 @@ class SingleSpecieDataset(Dataset):
         logger.debug(f"[{self.species}] {self.split}: {len(indices)} windows on chromosomes {chr_list}")
         return indices
 
-    def _split_by_orthology(self, split_config: dict) -> list[int]:
-        """Load precomputed orthology splits from disk.
+    def _split_by_annotation(self, split_config: dict) -> list[int]:
+        """Load precomputed splits from a variable on the dataset's own sequence annotation.
 
         Args:
-            split_config: Must contain 'splits_dir' pointing to directory
-                         with *_coords.parquet files including 'split' column.
+            split_config: ``column`` (default ``"split"``) names the sequence-annotation
+                variable holding train/val/test assignments. Naming the variable lets one
+                dataset hold several split schemes at once (e.g. ``split``, ``fold_0``, ...)
+                and a config select one. The named variable must carry role ``split``
+                (see `regrex.data.annotations`); its values are then guaranteed by the
+                annotation's own write-time validation, so they are not re-checked here.
 
         Returns:
-            List of indices for this split
+            List of indices for this split, empty when no val/test rows were assigned.
+
+        Raises:
+            ValueError: Missing annotation/split role, or no training rows.
         """
-        # Load coords from tables_dir
-        splits_dir = split_config.get("splits_dir")
-        if splits_dir is None:
-            msg = "'splits_dir' must be provided in split_config for orthology-based splitting."
-            logger.error(msg)
-            raise ValueError(msg)
-        coords_path = rjoin(splits_dir, f"{self.species}_coords.parquet")
-
-        if not _path_exists(coords_path):
-            raise FileNotFoundError(f"Coords file not found: {coords_path}")
-
-        # Check if splits have been assigned
-        coords = pd.read_parquet(coords_path)
-        if "split" not in coords.columns:
+        column = split_config.get("column", "split")
+        if self._sequences_ref is None:
             msg = (
-                f"No 'split' column in {coords_path}. "
-                f"Run: python scripts/assign_orthology_splits.py "
-                f"--zarr-root {self.zarr_root} "
-                f"--orthology-graph <path> "
-                f"--species {' '.join([self.species])} ..."
+                f"[{self.species}] split_config.method 'annotation' needs a sequence annotation; "
+                "add one with publish_frame, add_annotation_variable, or add_split."
             )
             logger.error(msg)
             raise ValueError(msg)
 
-        # Filter by split
-        split_coords = coords[coords["split"] == self.split]
-
-        if len(split_coords) == 0:
-            available_splits = coords["split"].dropna().unique()
+        available = split_variables(self._sequences_ref.dataset())
+        if column not in available:
             msg = (
-                f"No windows found for split='{self.split}' in {coords_path}. "
-                f"Available splits: {sorted(available_splits)}"
+                f"[{self.species}] sequence annotation has no split variable {column!r} "
+                f"(needs {ROLE_SPLIT!r} role); available split variables: {available}."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+        sequences = self._sequences
+        split_sequences = sequences[sequences[column] == self.split]
+
+        if len(split_sequences) == 0:
+            if self.split in ("val", "test"):
+                logger.info("[%s] %s: no rows assigned in annotation column %r.", self.species, self.split, column)
+                return []
+            available_splits = sequences[column].dropna().unique()
+            msg = (
+                f"[{self.species}] no windows found for split={self.split!r} in the sequence "
+                f"annotation variable {column!r}. Available values: {sorted(available_splits)}."
             )
             logger.error(msg)
             raise ValueError(msg)
 
         # Use .index which corresponds to zarr indices
-        indices = split_coords.index.tolist()
+        indices = split_sequences.index.tolist()
 
-        logger.debug(f"[{self.species}] {self.split}: {len(indices)} windows (orthology-aware)")
+        logger.debug(f"[{self.species}] {self.split}: {len(indices)} windows (annotation column={column!r})")
         return indices
 
     def _apply_specificity_filter(self, split_config: dict) -> None:
         """Optionally restrict ``self.indices`` to specific peaks.
 
-        Reads ``split_config["specificity_filter"]`` and, when enabled and the
-        current split is listed in ``apply_to``, loads the sidecar parquet and
-        intersects the base split indices with rows where ``is_specific`` is
-        ``True``.
+        Reads ``split_config["specificity_filter"]`` and, when enabled and the current split is
+        listed in ``apply_to``, intersects the base split indices with rows where the (already
+        loaded) sequence annotation's ``is_specific`` variable is ``True``.
 
         Split-config schema::
 
             specificity_filter:
               enabled: bool              # default false; no-op when false
-              table_path: str | null     # default: <zarr_root>.parent/tables/<species>_specificity.parquet
               apply_to: [train, val, test]   # default: all three
-
-        Sidecar id alignment is sample-verified against ``<species>/id`` to
-        catch stale/rebuilt zarrs.
         """
         filt_cfg = split_config.get("specificity_filter") or {}
         if not filt_cfg.get("enabled", False):
@@ -484,135 +551,78 @@ class SingleSpecieDataset(Dataset):
             )
             return
 
-        if "id" not in self.specie_group:
+        if "is_specific" not in self._sequences.columns:
             msg = (
-                f"[{self.species}] specificity_filter requires an 'id' array in the zarr "
-                f"(built by zarr_build). Rebuild the zarr or disable the filter."
+                f"[{self.species}] specificity_filter is enabled but the sequence annotation has "
+                "no 'is_specific' variable; run scripts/compute_specificity.py to compute it."
             )
             logger.error(msg)
             raise ValueError(msg)
 
-        table_path = self._resolve_specificity_table_path(split_config, filt_cfg)
-        mask = load_specificity_mask(
-            table_path=table_path,
-            zarr_id_array=self.specie_group["id"],
-            species=self.species,
-        )
+        values = self._sequences["is_specific"].to_numpy()
+        if values.dtype.kind != "b":
+            msg = f"[{self.species}] 'is_specific' must contain boolean values, got dtype {values.dtype}."
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        mask = values
 
         before = len(self.indices)
         self.indices = [i for i in self.indices if mask[i]]
         after = len(self.indices)
 
-        if after == 0:
+        if before > 0 and after == 0:
             msg = (
                 f"[{self.species}][{self.split}] specificity_filter removed all {before} "
-                f"windows. Loosen the threshold or check that {table_path} matches this split."
+                "windows. Loosen the threshold or check that the sequence annotation matches this split."
             )
             logger.error(msg)
             raise ValueError(msg)
 
         logger.info(
             f"[{self.species}][{self.split}] specificity_filter: {after}/{before} windows kept "
-            f"({100.0 * after / max(1, before):.1f}%); sidecar={table_path}"
+            f"({100.0 * after / max(1, before):.1f}%)"
         )
 
-    def _resolve_specificity_table_path(self, split_config: dict, filt_cfg: dict) -> str:
-        """Resolve the specificity sidecar path, defaulting to the tables dir."""
-        table_path = filt_cfg.get("table_path")
-        if table_path is not None:
-            return str(table_path)
+    @property
+    def annotation_identity(self) -> dict[str, object]:
+        """Content identity of the sequence and tracks annotations this dataset read.
 
-        tables_dir = _default_tables_dir(self.zarr_root, split_config.get("tables_dir"))
-        return rjoin(tables_dir, f"{self.species}_specificity.parquet")
+        A verified annotation reuses its registered digest; one read with
+        ``verify_annotations=False`` is digested from disk instead and marked ``verified: False``,
+        so an evaluation cache is never reused when the masks or row selection it was built from
+        changed without a corresponding registration.
 
-    def _verify_index_correspondence(self, n_random_checks: int = 20, check_boundaries: bool = True):
+        Paths never enter the identity, so relocating a dataset does not invalidate caches. An
+        axis with no registered annotation is omitted entirely, rather than contributing an
+        identity for content that was never read.
         """
-        Verify that parquet table indices correspond correctly to zarr array positions when using orthology-based splits.
+        identity: dict[str, object] = {}
+        if self._sequences_ref is not None:
+            identity["sequences"] = self._sequences_ref.identity()
+        if self._tracks_ref is not None:
+            identity["tracks"] = self._tracks_ref.identity()
+        return identity
 
-        Args:
-            n_random_checks: Number of random samples to verify
-            check_boundaries: If True, always check first and last indices
-        """
-        logger.info(f"[{self.species}][{self.split}] Verifying index correspondence...")
-
-        tables_dir = _default_tables_dir(self.zarr_root, None)
-        coords_path = rjoin(tables_dir, f"{self.species}_coords.parquet")
-
-        if not _path_exists(coords_path):
-            logger.warning(f"Cannot verify: {coords_path} not found")
-            return
-
-        coords = pd.read_parquet(coords_path)
-
-        # Check 1: Index must be sequential 0-based (FAST - just metadata check)
-        if not coords.index.equals(pd.RangeIndex(len(coords))):
-            logger.error(
-                f"[{self.species}] Parquet index is not sequential 0-based! "
-                f"Index: min={coords.index.min()}, max={coords.index.max()}, len={len(coords)}"
-            )
-            raise ValueError(
-                f"Parquet index must be sequential 0-based (0 to {len(coords) - 1}) for zarr correspondence. "
-                f"Did you forget reset_index(drop=True) when creating this file?"
-            )
-
-        # Check 2: Lengths must match
-        zarr_len = self.sequences.shape[0]
-        coords_len = len(coords)
-        if zarr_len != coords_len:
-            logger.error(f"[{self.species}] Length mismatch! zarr: {zarr_len}, parquet: {coords_len}")
-            raise ValueError("Zarr and parquet lengths don't match!")
-
-        # Check 3: If 'id' exists in zarr, verify samples
-        if "id" not in self.specie_group:
-            logger.warning(
-                f"[{self.species}] No 'id' array in zarr, skipping detailed verification. "
-                f"Only verified that indices are sequential and lengths match."
-            )
-            return
-
-        # Determine which indices to check
-        check_indices = set()
-
-        # Always check boundaries if requested
-        if check_boundaries and len(self.indices) > 0:
-            check_indices.add(self.indices[0])  # First
-            check_indices.add(self.indices[-1])  # Last
-
-        # Add random samples
-        if len(self.indices) > 2:
-            n_random = min(n_random_checks, len(self.indices) - 2)  # -2 for boundaries
-            random_dataset_indices = np.random.choice(len(self.indices), size=n_random, replace=False)
-            for dataset_idx in random_dataset_indices:
-                check_indices.add(self.indices[dataset_idx])
-
-        # Verify each selected index
-        for zarr_idx in sorted(check_indices):
-            # Bounds check
-            if zarr_idx >= len(coords) or zarr_idx >= self.sequences.shape[0]:
-                logger.error(
-                    f"[{self.species}] Index out of bounds! "
-                    f"zarr_idx={zarr_idx}, coords_len={len(coords)}, zarr_len={self.sequences.shape[0]}"
-                )
-                raise ValueError(f"Index {zarr_idx} out of bounds")
-
-            # ID correspondence check
-            zarr_id = self.specie_group["id"][zarr_idx]
-            coords_id = coords.iloc[zarr_idx]["id"]
-
-            if zarr_id != coords_id:
-                logger.error(
-                    f"[{self.species}] ID mismatch at position {zarr_idx}:\n"
-                    f"  zarr ID:    '{zarr_id}'\n"
-                    f"  parquet ID: '{coords_id}'"
-                )
-                raise ValueError(
-                    "ID mismatch detected - zarr arrays and parquet table are not synchronized! "
-                    "This likely means the dataset was created incorrectly."
-                )
-
-        logger.debug(
-            f"[{self.species}][{self.split}] ✓ Index correspondence verified ({len(check_indices)} positions checked)"
-        )
+    def _validated_counts(self, sequences: pd.DataFrame, name: str, upper_bound: int) -> np.ndarray:
+        """Return one runtime count column after strict integer and range validation."""
+        values = sequences[name].to_numpy()
+        if values.dtype.kind not in "iu":
+            msg = f"[{self.species}] {name!r} must contain integers, got dtype {values.dtype}."
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        negative = np.flatnonzero(values < 0)
+        if negative.size:
+            i = int(negative[0])
+            msg = f"[{self.species}] {name!r} must be nonnegative; row {i} holds {values[i]}."
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        too_large = np.flatnonzero(values > upper_bound)
+        if too_large.size:
+            i = int(too_large[0])
+            msg = f"[{self.species}] {name!r} exceeds its bound {upper_bound}; row {i} holds {values[i]}."
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        return values.astype(np.int32)
 
     def target_transform_params(self) -> SoftClipParams | None:
         """Per-track soft-clip params describing the stored target space, if recorded.
@@ -643,7 +653,7 @@ class SingleSpecieDataset(Dataset):
         target = torch.from_numpy(self.targets[zarr_idx])
 
         # Compute geometric content_mask (L_wide,) and target_mask (T,) from
-        # per-window padding stored in the coords parquet.  The content_mask
+        # per-window padding stored in the sequence annotation.  The content_mask
         # marks synthetic fill (chromosome-end padding) as False; real genomic
         # bases — including ambiguous N — are True.  The same crop/shift/RC
         # applied to seq must be applied to content_mask.
@@ -728,10 +738,11 @@ class MultiSpecieRandomDataset(Dataset):
         seed: int = 42,
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
         target_array: str = "target",
+        verify_annotations: bool = True,
     ):
         """
         Args:
-            zarr_root: Path to zarr root
+            zarr_root: Dataset directory or the ``*.zarr`` store inside it
             split: 'train', 'val', or 'test'
             species_list: List of species to include
             split_config: Split configuration (passed to SingleSpecieDataset)
@@ -744,8 +755,10 @@ class MultiSpecieRandomDataset(Dataset):
                 `Augmentation` instances — each species gets its own freshly-built
                 instances so per-species state (e.g. `StochasticShift`'s effective
                 `max_shift` after `validate`) can't leak across species.
+            verify_annotations: Forwarded to each per-species SingleSpecieDataset.
         """
-        self.zarr_root = zarr_root if is_remote(zarr_root) else Path(zarr_root)
+        store_path = resolve_store_path(zarr_root)
+        self.zarr_root = store_path if is_remote(store_path) else Path(store_path)
         self.split = split
         self.species_list = species_list
         self.seed = seed
@@ -758,20 +771,34 @@ class MultiSpecieRandomDataset(Dataset):
 
         for species in species_list:
             dataset = SingleSpecieDataset(
-                zarr_root=zarr_root,
+                zarr_root=self.zarr_root,
                 split=split,
                 species=species,
                 split_config=split_config,
                 target_array=target_array,
                 augmentations=augmentations,
+                verify_annotations=verify_annotations,
             )
 
             self.datasets[species] = dataset
             self.dataset_sizes[species] = len(dataset)
             self.celltype_names[species] = dataset.celltype_names
 
-        # Determine epoch length
-        if samples_per_specie is None:
+        empty_species = [name for name, size in self.dataset_sizes.items() if size == 0]
+        if split in ("val", "test") and empty_species and len(empty_species) != len(species_list):
+            nonempty_species = [name for name, size in self.dataset_sizes.items() if size > 0]
+            msg = (
+                f"[{split}] cannot bundle empty species {empty_species} with nonempty species {nonempty_species}. "
+                "Select species with rows for this split, or provide rows for every bundled species."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+        # Bundles require one row per species; an entirely absent evaluation split has no bundles.
+        if split in ("val", "test") and len(empty_species) == len(species_list):
+            self.samples_per_specie = 0
+            logger.info("[%s] All species have empty splits; no evaluation samples.", split)
+        elif samples_per_specie is None:
             # Use smallest dataset to avoid over-sampling any species
             self.samples_per_specie = min(self.dataset_sizes.values())
             logger.info(f"[{split}] Using smallest dataset size: {self.samples_per_specie}")

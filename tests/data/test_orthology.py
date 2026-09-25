@@ -6,7 +6,11 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 import pytest
+import zarr
 
+from regrex.data.annotation_access import publish_frame
+from regrex.data.annotations import MissingAnnotationError
+from regrex.data.dataset_store import stamp_schema_version
 from regrex.data.orthology import (
     build_orthology_index,
     create_component_splits,
@@ -49,7 +53,7 @@ def sample_coords_data():
     coords = {
         "human": pd.DataFrame(
             {
-                "chrom": ["chr1", "chr1", "chr2", "chr3", "chr4", "chr5"],
+                "chromosome": ["chr1", "chr1", "chr2", "chr3", "chr4", "chr5"],
                 "start": [1000, 3000, 1000, 1000, 1000, 1000],
                 "end": [2000, 4000, 2000, 2000, 2000, 2000],
                 "id": [
@@ -64,7 +68,7 @@ def sample_coords_data():
         ),
         "mouse": pd.DataFrame(
             {
-                "chrom": ["chr1", "chr1", "chr2", "chr3"],
+                "chromosome": ["chr1", "chr1", "chr2", "chr3"],
                 "start": [5000, 7000, 5000, 5000],
                 "end": [6000, 8000, 6000, 6000],
                 "id": [
@@ -77,7 +81,7 @@ def sample_coords_data():
         ),
         "rat": pd.DataFrame(
             {
-                "chrom": ["chr1", "chr1", "chr3", "chr4"],
+                "chromosome": ["chr1", "chr1", "chr3", "chr4"],
                 "start": [3000, 5000, 3000, 3000],
                 "end": [4000, 6000, 4000, 4000],
                 "id": [
@@ -94,24 +98,21 @@ def sample_coords_data():
 
 @pytest.fixture
 def temp_zarr_structure(tmp_path, sample_coords_data):
-    """Create a temporary zarr-like directory structure with coord tables."""
+    """Create a zarr store with a registered sequence annotation per species."""
     zarr_root = tmp_path / "test_dataset.zarr"
-    zarr_root.mkdir()
-
-    # Create empty zarr groups (just directories for structure)
-    for species in ["human", "mouse", "rat"]:
-        (zarr_root / species).mkdir()
-
-    # Create tables directory with parquet files
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir()
+    root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
 
     for species, coords_df in sample_coords_data.items():
-        coords_path = tables_dir / f"{species}_coords.parquet"
-        # Don't write index column, the iterrows() will use the implicit integer index
-        coords_df.to_parquet(coords_path, index=False)
+        grp = root.create_group(species)
+        grp.create_array("id", data=np.array(coords_df["id"].tolist()))
+        grp.create_array("seq", data=np.zeros((len(coords_df), 1), dtype=np.int8))
+        grp.create_array("target", data=np.zeros((len(coords_df), 1, 1), dtype=np.float32))
+        publish_frame(
+            str(zarr_root), species, "sequences", coords_df, description="Test sequence annotation.", produced_by="test"
+        )
 
-    return zarr_root, tables_dir
+    return zarr_root
 
 
 class TestBuildOrthologyIndex:
@@ -119,20 +120,13 @@ class TestBuildOrthologyIndex:
 
     def test_basic_index_building(self, temp_zarr_structure, sample_orthology_graph):
         """Test basic orthology index building."""
-        zarr_root, tables_dir = temp_zarr_structure
+        zarr_root = temp_zarr_structure
         species_list = ["human", "mouse", "rat"]
-
-        # Debug: check what the parquet file looks like
-        test_df = pd.read_parquet(tables_dir / "human_coords.parquet")
-        print(f"\nDataFrame index: {test_df.index}")
-        print(f"DataFrame shape: {test_df.shape}")
-        print(f"First few rows:\n{test_df.head()}")
 
         index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
             species_list=species_list,
-            tables_dir=tables_dir,
         )
 
         # Check structure
@@ -142,14 +136,13 @@ class TestBuildOrthologyIndex:
 
     def test_bidirectional_mapping(self, temp_zarr_structure, sample_orthology_graph):
         """Test that node-to-zarr and zarr-to-node mappings are consistent."""
-        zarr_root, tables_dir = temp_zarr_structure
+        zarr_root = temp_zarr_structure
         species_list = ["human", "mouse", "rat"]
 
         index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
             species_list=species_list,
-            tables_dir=tables_dir,
         )
 
         # Check that graph nodes are mapped correctly
@@ -163,12 +156,11 @@ class TestBuildOrthologyIndex:
 
     def test_unmapped_sequences(self, temp_zarr_structure, sample_orthology_graph):
         """Test that sequences not in graph are not mapped."""
-        zarr_root, tables_dir = temp_zarr_structure
+        zarr_root = temp_zarr_structure
         index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
             species_list=["human", "mouse", "rat"],
-            tables_dir=tables_dir,
         )
 
         # chr5:1000-2000 is in coords but not in graph
@@ -177,12 +169,11 @@ class TestBuildOrthologyIndex:
 
     def test_metadata_format(self, temp_zarr_structure, sample_orthology_graph):
         """Test metadata contains correct statistics and format."""
-        zarr_root, tables_dir = temp_zarr_structure
+        zarr_root = temp_zarr_structure
         index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
             species_list=["human", "mouse", "rat"],
-            tables_dir=tables_dir,
         )
 
         metadata = index["metadata"]
@@ -198,18 +189,16 @@ class TestBuildOrthologyIndex:
             assert "__" in key if len(key.split("__")) > 1 else True
 
     def test_missing_coords_file(self, tmp_path, sample_orthology_graph):
-        """Test that missing coords file raises error."""
+        """Test that a species with no registered sequence annotation raises an error."""
         zarr_root = tmp_path / "test_dataset.zarr"
-        zarr_root.mkdir()
-        tables_dir = tmp_path / "tables"
-        tables_dir.mkdir()
+        root = zarr.open_group(str(zarr_root), mode="w")
+        stamp_schema_version(root)
 
-        with pytest.raises(FileNotFoundError, match="Coords file not found"):
+        with pytest.raises(MissingAnnotationError, match="is not registered"):
             build_orthology_index(
                 zarr_root=zarr_root,
                 orthology_graph=sample_orthology_graph,
                 species_list=["human", "mouse", "rat"],
-                tables_dir=tables_dir,
             )
 
 
@@ -219,12 +208,11 @@ class TestCreateComponentSplits:
     @pytest.fixture
     def sample_orthology_index(self, temp_zarr_structure, sample_orthology_graph):
         """Create a sample orthology index for testing."""
-        zarr_root, tables_dir = temp_zarr_structure
+        zarr_root = temp_zarr_structure
         return build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
             species_list=["human", "mouse", "rat"],
-            tables_dir=tables_dir,
         )
 
     def test_basic_split_creation(self, sample_orthology_index):
@@ -318,7 +306,7 @@ class TestCreateComponentSplits:
 
     def test_empty_splits_with_no_components(self, temp_zarr_structure):
         """Test error handling when no components meet min_size criteria."""
-        zarr_root, tables_dir = temp_zarr_structure
+        zarr_root = temp_zarr_structure
 
         # Create graph with only singletons
         singleton_graph = nx.Graph()
@@ -329,7 +317,6 @@ class TestCreateComponentSplits:
             zarr_root=zarr_root,
             orthology_graph=singleton_graph,
             species_list=["human", "mouse", "rat"],
-            tables_dir=tables_dir,
         )
 
         # Should raise error when filtering with min_size=2
@@ -342,13 +329,12 @@ class TestSaveLoadOrthologyIndex:
 
     def test_save_and_load_roundtrip(self, tmp_path, temp_zarr_structure, sample_orthology_graph):
         """Test that save/load preserves all data."""
-        zarr_root, tables_dir = temp_zarr_structure
+        zarr_root = temp_zarr_structure
 
         original_index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
             species_list=["human", "mouse", "rat"],
-            tables_dir=tables_dir,
         )
 
         # Save with graph
@@ -365,12 +351,11 @@ class TestSaveLoadOrthologyIndex:
 
     def test_save_without_graph(self, tmp_path, temp_zarr_structure, sample_orthology_graph):
         """Test saving without graph to reduce file size."""
-        zarr_root, tables_dir = temp_zarr_structure
+        zarr_root = temp_zarr_structure
         index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
             species_list=["human", "mouse", "rat"],
-            tables_dir=tables_dir,
         )
 
         save_path = tmp_path / "test_index_no_graph.pkl"
@@ -382,12 +367,11 @@ class TestSaveLoadOrthologyIndex:
 
     def test_save_creates_directory(self, tmp_path, temp_zarr_structure, sample_orthology_graph):
         """Test that save creates parent directories if needed."""
-        zarr_root, tables_dir = temp_zarr_structure
+        zarr_root = temp_zarr_structure
         index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
             species_list=["human", "mouse", "rat"],
-            tables_dir=tables_dir,
         )
 
         # Save to nested path that doesn't exist
@@ -407,12 +391,11 @@ class TestGetSplitIndices:
     @pytest.fixture
     def sample_splits(self, temp_zarr_structure, sample_orthology_graph):
         """Create sample splits for testing."""
-        zarr_root, tables_dir = temp_zarr_structure
+        zarr_root = temp_zarr_structure
         index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
             species_list=["human", "mouse", "rat"],
-            tables_dir=tables_dir,
         )
         return create_component_splits(index, (0.6, 0.2, 0.2), seed=42)
 
@@ -453,26 +436,24 @@ class TestEdgeCases:
 
     def test_empty_graph(self, temp_zarr_structure):
         """Test handling of empty orthology graph."""
-        zarr_root, tables_dir = temp_zarr_structure
+        zarr_root = temp_zarr_structure
         empty_graph = nx.Graph()
 
         index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=empty_graph,
             species_list=["human", "mouse", "rat"],
-            tables_dir=tables_dir,
         )
 
         assert len(index["node_to_zarr"]) == 0
 
     def test_all_mapped_sequences_used(self, temp_zarr_structure, sample_orthology_graph):
         """Test that all mapped sequences appear in exactly one split."""
-        zarr_root, tables_dir = temp_zarr_structure
+        zarr_root = temp_zarr_structure
         index = build_orthology_index(
             zarr_root=zarr_root,
             orthology_graph=sample_orthology_graph,
             species_list=["human", "mouse", "rat"],
-            tables_dir=tables_dir,
         )
 
         splits = create_component_splits(index, (0.6, 0.2, 0.2), seed=42)

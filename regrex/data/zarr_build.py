@@ -1,3 +1,4 @@
+import collections
 import math
 import multiprocessing as mp
 import time
@@ -14,8 +15,9 @@ from omegaconf import DictConfig, OmegaConf
 from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
+from regrex.data.annotation_access import publish_frame
 from regrex.data.bigwig_signal import bigwig_bins_intervals
-from regrex.data.dataset import stamp_schema_version
+from regrex.data.dataset_store import stamp_schema_version, store_path_of
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
 from regrex.utils.sequence_utils import adjust_sequence_to_length
@@ -36,6 +38,20 @@ __all__ = [
     "write_species",
     "build_from_cfg",
 ]
+
+SEQUENCE_VARIABLE_DESCRIPTIONS: dict[str, str] = {
+    "left_pad": "Synthetic padding bases added on the left of the stored window (bp).",
+    "right_pad": "Synthetic padding bases added on the right of the stored window (bp).",
+    "tgt_n_left_invalid": (
+        "Number of target bins invalid on the left edge because their conceptual span falls "
+        "partly or fully outside the real genomic region (due to target-window padding)."
+    ),
+    "tgt_n_right_invalid": (
+        "Number of target bins invalid on the right edge because their conceptual span falls "
+        "partly or fully outside the real genomic region (due to target-window padding)."
+    ),
+}
+"""Descriptions of the non-coordinate ``sequences`` columns :func:`write_species` writes."""
 
 
 def load_chromosome_mapping(mapping_file: str | None) -> dict:
@@ -300,7 +316,6 @@ def write_species(
     L: int,  # length of the stored sequence window
     bin_size: int | None,  # size of each target bin; None (with target_length None) -> one bin per BED region
     B: int,  # batch size
-    tables_dir: Path,
     target_length: int | None = None,  # central region to score; None -> full window L (or BED region, see below)
     chunk_size: int | None = None,
     agg_name: Literal["mean", "sum"] = "mean",
@@ -480,9 +495,21 @@ def write_species(
     celltype_names = list(bigwigs.keys())  # Preserves dict order (Python 3.7+)
     logger.debug(f"[{name}] Cell types (n={F}): {', '.join(celltype_names)}")
 
+    # Apply chromosome name mapping for stored IDs (e.g., NCBI accessions → UCSC names)
+    id_chroms = [translate_chromosome_name(c, chrom_mapping or {}) for c in chroms]
+    id_list = [f"{c}_{s}_{e}" for c, s, e in zip(id_chroms, starts, ends, strict=False)]
+    duplicates = sorted({i for i, count in collections.Counter(id_list).items() if count > 1})
+    if duplicates:
+        msg = (
+            f"[{name}] {len(duplicates)} window ID(s) occur more than once, e.g. {duplicates[:3]}; windows "
+            "(after length adjustment) must be unique. Deduplicate the input regions before building."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
     # zarr v3 arrays
-    g = root.require_group(name)
     stamp_schema_version(root)
+    g = root.require_group(name)
     comp = Blosc(cname="zstd", clevel=5, shuffle=2)
 
     seq_shape: tuple[int, ...] = (N, L_wide, 4) if store_seq_onehot else (N, L_wide)
@@ -499,9 +526,6 @@ def write_species(
     if "id" in g:
         del g["id"]
 
-    # Apply chromosome name mapping for stored IDs (e.g., NCBI accessions → UCSC names)
-    id_chroms = [translate_chromosome_name(c, chrom_mapping or {}) for c in chroms]
-    id_list = [f"{c}_{s}_{e}" for c, s, e in zip(id_chroms, starts, ends, strict=False)]
     max_len_id = 100
     # check if max_len_id is sufficient
     actual_max_len_id = max(len(id_str) for id_str in id_list)
@@ -515,14 +539,9 @@ def write_species(
         "target", shape=(N, T, F), chunks=(chunk_size, T, min(512, F)), dtype="float32", compressor=comp
     )
 
-    tgt_arr.attrs["celltype_names"] = celltype_names
-    tgt_arr.attrs["n_celltypes"] = F
     tgt_arr.attrs["target_mode"] = "bed_region" if bed_region_mode else "central_window"
     tgt_arr.attrs["target_length"] = target_length  # None in BED-region mode (per-region widths)
     tgt_arr.attrs["bin_size"] = bin_size  # None in BED-region mode (one bin per region)
-
-    g.attrs["celltype_names"] = celltype_names
-    g.attrs["n_celltypes"] = len(celltype_names)
 
     # Counts (N,) that accumulate as batches are processed. Stored in coords to
     # let the dataset reconstruct target_mask without reading back the full target array.
@@ -635,7 +654,7 @@ def write_species(
             bw_time = time.time() - bw_time_start
 
             # Compute per-window invalid bin counts from batch_mask.
-            # The parquet schema represents contiguous invalid edge runs, so fail
+            # The sequence annotation represents contiguous invalid edge runs, so fail
             # loudly if a returned mask ever violates that geometry.
             for k, window_mask in enumerate(batch_mask):
                 valid_bins = np.flatnonzero(window_mask)
@@ -669,12 +688,11 @@ def write_species(
     finally:
         fa.close()
 
-    # coords/ids parquet — includes target-invalidity counts so the dataset can
+    # Sequence coords — includes target-invalidity counts so the dataset can
     # reconstruct target_mask without re-reading the target array.
-    tables_dir.mkdir(parents=True, exist_ok=True)
     coords = pd.DataFrame(
         {
-            "chrom": id_chroms,
+            "chromosome": id_chroms,
             "start": starts,
             "end": ends,
             "id": id_list,
@@ -687,11 +705,9 @@ def write_species(
             "tgt_n_right_invalid": all_tgt_n_right_invalid,
         }
     )
-    output_coords = tables_dir / f"{name}_coords.parquet"
-    coords.to_parquet(output_coords, index=False)
-    logger.info(f"[{name}] wrote {output_coords}")
 
-    # Add ID array to zarr to match coords for data verification whenever subsetting & potentially plotting
+    # Add ID array to zarr to match coords for data verification whenever subsetting & potentially plotting.
+    # Written before the sequence annotation: it is validated against this array in full.
     id_arr = g.create_array(
         "id",
         shape=(N,),
@@ -700,8 +716,38 @@ def write_species(
         compressor=comp,
     )
     id_arr[:] = np.array(id_list, dtype=f"U{max_len_id}")
-    id_arr.attrs["description"] = "Window identifiers matching coords.parquet"
+    id_arr.attrs["description"] = "Window identifiers aligned row-for-row with the sequence annotation"
     logger.info(f"[{name}] Added id array: shape={id_arr.shape}")
+
+    store_path = store_path_of(root)
+    sequences_entry = publish_frame(
+        store_path,
+        name,
+        "sequences",
+        coords,
+        description=f"Windows from {bed_path} ({L} bp).",
+        variables=SEQUENCE_VARIABLE_DESCRIPTIONS,
+        produced_by="regrex.data.zarr_build.write_species",
+        provenance={
+            "fasta": str(fasta_path),
+            "bed": str(bed_path),
+            "sequence_length": L,
+            "bin_size": bin_size,
+            "target_length": target_length,
+            "aggregation_method": agg_name,
+        },
+    )
+    logger.info(f"[{name}] published sequence annotation: {sequences_entry.path}")
+
+    tracks_entry = publish_frame(
+        store_path,
+        name,
+        "tracks",
+        pd.DataFrame({"track_id": celltype_names}),
+        description=f"Tracks from {F} bigWig files.",
+        produced_by="regrex.data.zarr_build.write_species",
+    )
+    logger.info(f"[{name}] published tracks annotation: {tracks_entry.path}")
 
     if alignment_dir and other_species:
         logger.info(f"[{name}] Adding cross-species similarity...")
@@ -792,8 +838,6 @@ def build_from_cfg(cfg: dict):
     n_workers = int(cfg.get("n_workers", 1))
     shift_pad = int(cfg.get("shift_pad", 0))
 
-    tables_dir = out_root.parent / "tables"
-
     for sp, spec in cfg["species"].items():
         # Load species-specific chromosome mapping if provided
         chrom_mapping_file = spec.get("chrom_mapping")
@@ -814,7 +858,6 @@ def build_from_cfg(cfg: dict):
             target_length=target_length,
             B=B,
             chunk_size=chunk_size,
-            tables_dir=tables_dir,
             agg_name=agg_name,  # type: ignore
             store_seq_onehot=store_seq_onehot,
             n_workers=n_workers,

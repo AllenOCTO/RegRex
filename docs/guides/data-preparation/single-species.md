@@ -231,12 +231,16 @@ This will:
 
 ```console
 dataset.zarr/
-├── Homo_sapiens/
-│   ├── seq/          # Sequences (if store_seq_onehot=true)
-│   └── target/       # Signal values [n_windows, n_bins, n_celltypes]
-└── tables/
-    └── Homo_sapiens_coords.parquet  # Window coordinates
+└── Homo_sapiens/
+    ├── seq/                  # Sequences (if store_seq_onehot=true)
+    ├── target/               # Signal values [n_windows, n_bins, n_celltypes]
+    ├── id/                   # Window identifiers
+    └── annotations/
+        ├── sequences/        # Window coordinates (sequence annotation)
+        └── tracks/           # Track identity (tracks annotation)
 ```
+
+See [Datasets](../datasets.md#layout) for the annotation layout.
 
 ### 6. Verify the dataset
 
@@ -288,7 +292,7 @@ for batch in train_loader:
 
 - `batch['seq']`: Sequence `[batch_size, seq_length]` (A=0, C=1, G=2, T=3, N=4)
 - `batch['target']`: Target data `[batch_size, n_bins, n_celltypes]`
-- `batch['index']`: Index id that can be mapped back to genomic coordinates from the parquet table
+- `batch['index']`: Index id that can be mapped back to genomic coordinates from the `sequences` annotation
 
 Optionally, if similarity data is included:
 
@@ -339,8 +343,10 @@ Then check that the created dataset matches these summaries:
 import pandas as pd
 import zarr
 
-# Coordinates table from the built dataset
-df = pd.read_parquet("tests/fixtures/toy_dataset/tables/Homo_sapiens_coords.parquet")
+from regrex.data.dataset_store import resolve
+
+# Registered sequence annotation from the built dataset
+df = resolve("tests/fixtures/toy_dataset/dataset.zarr", "Homo_sapiens", "sequences").read()
 
 # Columns in bigWigAverageOverBed output: name size covered sum mean0 mean
 signal1_df = pd.read_csv(

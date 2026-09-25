@@ -10,7 +10,7 @@
         data.zarr_root=/path/to/data.zarr name=finetuned_borzoi
     # AlphaGenome
     uv run python regrex/train.py --config-name config_finetune_alphagenome \
-        data.zarr_root=/path/to/data.zarr data.split_config.tables_dir=/path/to/tables name=finetuned_alphagenome
+        data.zarr_root=/path/to/data.zarr name=finetuned_alphagenome
     ```
 
 ## How finetuning works
@@ -54,7 +54,6 @@ Key `finetuning` options in `conf/config_finetune.yaml`:
 ```bash
 uv run python regrex/train.py --config-name config_finetune_borzoi \
     data.zarr_root=/path/to/data.zarr \
-    data.split_config.tables_dir=/path/to/borzoi_tables \
     trainer.max_epochs=10 \
     name=finetuned_borzoi
 ```
@@ -71,7 +70,6 @@ AlphaGenome uses 1 Mbp input windows and is pretrained on multiple assay modalit
 ```bash
 uv run python regrex/train.py --config-name config_finetune_alphagenome \
     data.zarr_root=/path/to/alphagenome_data.zarr \
-    data.split_config.tables_dir=/path/to/alphagenome_tables \
     trainer.max_epochs=10 \
     name=finetuned_alphagenome
 ```
@@ -94,7 +92,6 @@ uv run python regrex/train.py --config-name config_finetune_alphagenome \
     finetuning.pretrained_model.primary_modality=rna_seq \
     finetuning.adapter.modality=rna_seq \
     data.zarr_root=/path/to/data.zarr \
-    data.split_config.tables_dir=/path/to/tables \
     name=finetuned_alphagenome_rnaseq
 ```
 
@@ -104,7 +101,6 @@ To partially unfreeze (embedders + head, transformer stays frozen):
 uv run python regrex/train.py --config-name config_finetune_alphagenome \
     'finetuning.freezing.unfreeze_groups=[embedders,head]' \
     data.zarr_root=/path/to/data.zarr \
-    data.split_config.tables_dir=/path/to/tables \
     name=finetuned_alphagenome_partial
 ```
 

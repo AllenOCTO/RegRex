@@ -3,8 +3,9 @@
 The canonical RegRex zarr layout is produced by
 :func:`regrex.data.zarr_build.write_species` (which bins bigWigs). This module writes the
 *same* on-disk contract -- ``seq`` / ``target`` / ``id`` arrays, group + array attrs, and the
-``tables/<species>_coords.parquet`` sidecar -- but sources sequences and targets from the
-published TFRecords instead of re-binning bigWigs. This reproduces the official
+``sequences``/``tracks`` annotations (see :mod:`regrex.data.annotations`) -- but sources
+sequences and targets from the published TFRecords instead of re-binning bigWigs. This
+reproduces the official
 train/valid/test (Enformer) or cross-validation fold (Borzoi) partitions exactly, so a model
 trained here matches what ``enformer-pytorch`` / ``borzoi-pytorch`` were trained on.
 
@@ -41,9 +42,10 @@ import zarr
 from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
-from regrex.data.dataset import stamp_schema_version
+from regrex.data.annotation_access import publish_frame, set_annotation_variables
+from regrex.data.annotations import ROLE_SPLIT, AnnotationVariable, VariableInfo, split_info
+from regrex.data.dataset_store import resolve, stamp_schema_version
 from regrex.utils.logger import setup_logger
-from regrex.utils.remote_paths import is_remote as _is_remote
 from regrex.utils.remote_paths import rglob as _glob
 from regrex.utils.remote_paths import rjoin as _join
 from regrex.utils.sequence_encoding import N_INDEX, NUM_BASES, seq_to_indices
@@ -56,6 +58,24 @@ TFRECORD_COMPRESSION = "ZLIB"
 SEQ_FEATURE = "sequence"
 TARGET_FEATURE = "target"
 MAX_ID_LEN = 100
+
+SEQUENCE_VARIABLES: dict[str, str | VariableInfo] = {
+    "left_pad": "Synthetic padding bases added on the left of the stored window (bp).",
+    "right_pad": "Synthetic padding bases added on the right of the stored window (bp).",
+    "tgt_n_left_invalid": "Number of target bins invalid on the left edge due to target-window padding.",
+    "tgt_n_right_invalid": "Number of target bins invalid on the right edge due to target-window padding.",
+    "fold": (
+        "Raw source split/fold label from sequences.bed (e.g. train/valid/test for Enformer, "
+        "or foldN for Borzoi's cross-validation folds); not itself a train/val/test split."
+    ),
+    "split": split_info("Normalized train/val/test split, derived from the source's split/fold label."),
+}
+"""Descriptions of the sequences columns :func:`convert_species` writes."""
+
+TRACK_VARIABLES: dict[str, str | VariableInfo] = {
+    "description": "Track description from the source dataset's targets.txt.",
+}
+"""Descriptions of the tracks columns :func:`convert_species` writes beyond ``track_id``."""
 
 
 @dataclass(frozen=True)
@@ -351,34 +371,57 @@ def _build_fold_split_map(labels: Sequence[str], val_folds: Sequence[int], test_
     }
 
 
-def assign_splits_from_folds(
-    coords_path: str | Path, val_folds: Sequence[int], test_folds: Sequence[int], out_path: str | Path | None = None
-) -> dict[str, int]:
-    """Rewrite the ``split`` column of a coords parquet from its ``fold`` column.
+def _with_fold_splits(
+    coords: pd.DataFrame, val_folds: Sequence[int], test_folds: Sequence[int], source: str
+) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Return ``coords`` with ``split`` regenerated from its ``fold`` column, plus split counts."""
+    if "fold" not in coords.columns:
+        msg = f"{source} has no 'fold' column; cannot reassign splits"
+        logger.error(msg)
+        raise ValueError(msg)
+    mapping = _build_fold_split_map(_ordered_split_labels(coords["fold"]), val_folds, test_folds)
+    coords = coords.assign(split=coords["fold"].map(mapping))
+    counts = coords["split"].value_counts().to_dict()
+    logger.info(f"assigned splits val={list(val_folds)} test={list(test_folds)}: {counts}")
+    return coords, counts
 
-    Borzoi's folds are a cross-validation partition; each published replicate holds out
-    different folds. This regenerates the train/val/test assignment for a chosen replicate
-    *without* re-reading the multi-TB zarr arrays -- only the tiny sidecar parquet is touched.
+
+def assign_dataset_splits_from_folds(
+    store_path: str | Path, species: str, val_folds: Sequence[int], test_folds: Sequence[int]
+) -> dict[str, int]:
+    """Regenerate a dataset's ``split`` variable from its ``fold`` variable, keeping it consistent.
+
+    Reads the species' registered ``sequences`` annotation, recomputes ``split`` from its ``fold``
+    variable, and replaces the ``split`` variable in place via
+    :func:`regrex.data.dataset_store.set_annotation_variables`. Only the ``split`` variable is touched, never
+    the sequence/target arrays or any other annotation variable.
 
     Args:
-        coords_path: Existing ``<species>_coords.parquet`` (must have a ``fold`` column).
+        store_path: The ``*.zarr`` store of the dataset.
+        species: Species group whose ``sequences`` annotation to update.
         val_folds: Fold indices assigned to ``val``.
         test_folds: Fold indices assigned to ``test``.
-        out_path: Where to write; defaults to overwriting ``coords_path``.
 
     Returns:
         Per-split window counts.
     """
-    coords = pd.read_parquet(coords_path)
-    if "fold" not in coords.columns:
-        msg = f"{coords_path} has no 'fold' column; cannot reassign splits"
-        logger.error(msg)
-        raise ValueError(msg)
-    mapping = _build_fold_split_map(_ordered_split_labels(coords["fold"]), val_folds, test_folds)
-    coords["split"] = coords["fold"].map(mapping)
-    coords.to_parquet(out_path or coords_path, index=False)
-    counts = coords["split"].value_counts().to_dict()
-    logger.info(f"assigned splits val={list(val_folds)} test={list(test_folds)}: {counts}")
+    frame = resolve(store_path, species, "sequences").read(["id", "fold"])
+    updated, counts = _with_fold_splits(frame, val_folds, test_folds, f"[{species}] sequence annotation")
+    set_annotation_variables(
+        store_path,
+        species,
+        "sequences",
+        {
+            "split": AnnotationVariable(
+                updated["split"].to_numpy(),
+                description="Split reassigned from the fold column for a chosen val/test fold replicate.",
+                role=ROLE_SPLIT,
+                attrs={"method": "fold_reassignment", "val_folds": list(val_folds), "test_folds": list(test_folds)},
+            )
+        },
+        produced_by="regrex.data.tfr_to_zarr.assign_dataset_splits_from_folds",
+        overwrite=True,
+    )
     return counts
 
 
@@ -396,7 +439,6 @@ def convert_species(
     split_map: dict[str, str] | None = None,
     val_folds: Sequence[int] | None = None,
     test_folds: Sequence[int] | None = None,
-    tables_dir: str | Path | None = None,
     shift_pad: int = 0,
     chunk_size: int = 4,
     chunk_tracks: int | None = None,
@@ -429,11 +471,9 @@ def convert_species(
             (minus ``test_folds``) become ``train``. Borzoi folds are a cross-validation
             partition, *not* a fixed split -- each published replicate holds out different
             folds. The ``fold`` column is stored as ground truth so the ``split`` column can be
-            regenerated for any replicate via :func:`assign_splits_from_folds` without
+            regenerated for any replicate via :func:`assign_dataset_splits_from_folds` without
             re-converting the arrays.
         test_folds: For fold-based sources, fold indices assigned to ``test``.
-        tables_dir: Where to write ``<species>_coords.parquet``; defaults to a ``tables/``
-            sibling of ``out_zarr``. Local path or fsspec URL.
         shift_pad: Flank (bp) stored on each side of ``input_length`` so the dataset-side
             stochastic-shift augmentation crops within real genomic sequence instead of padding.
             The stored ``seq`` is ``input_length + 2*shift_pad`` wide and its central
@@ -542,20 +582,15 @@ def convert_species(
         dtype=target_dtype,
         compressor=comp,
     )
-    tgt_arr.attrs["celltype_names"] = identifiers
-    tgt_arr.attrs["n_celltypes"] = num_targets
     tgt_arr.attrs["target_mode"] = "central_window"
     tgt_arr.attrs["target_length"] = target_bins * bin_size
     tgt_arr.attrs["bin_size"] = bin_size
-    tgt_arr.attrs["descriptions"] = descriptions
     tgt_arr.attrs["source"] = source
     # Per-track transform params (for the Borzoi soft-clip inverse); stored so the transform is
     # reproducible from the zarr alone. Values are already applied to the stored targets.
     for col in TRACK_PARAM_COLUMNS:
         if col in targets_df:
             tgt_arr.attrs[f"track_{col}"] = targets_df[col].tolist()
-    g.attrs["celltype_names"] = identifiers
-    g.attrs["n_celltypes"] = num_targets
 
     # Global index where each fold's records start (fold appearance order == zarr write order).
     offsets, _off = {}, 0
@@ -637,7 +672,7 @@ def convert_species(
                 tgt_buf.append(target.astype(target_dtype))
                 coords_rows.append(
                     {
-                        "chrom": chrom,
+                        "chromosome": chrom,
                         "start": start,
                         "end": end,
                         "id": f"{chrom}_{start}_{end}",
@@ -688,7 +723,7 @@ def convert_species(
     # Explicit columns (drops the parallel path's internal "gidx" sort key).
     coords = pd.DataFrame(coords_rows)[
         [
-            "chrom",
+            "chromosome",
             "start",
             "end",
             "id",
@@ -704,18 +739,38 @@ def convert_species(
     max_id = max(MAX_ID_LEN, max(len(s) for s in id_list))
     id_arr = g.create_array("id", shape=(running,), chunks=(chunk_size,), dtype=f"U{max_id}", compressor=comp)
     id_arr[:] = np.array(id_list, dtype=f"U{max_id}")
-    id_arr.attrs["description"] = "Window identifiers matching coords.parquet"
+    id_arr.attrs["description"] = "Window identifiers aligned row-for-row with the sequence annotation"
 
-    if tables_dir is None:
-        tables_dir = (
-            _join(str(out_zarr).rsplit("/", 1)[0], "tables")
-            if _is_remote(out_zarr)
-            else Path(out_zarr).parent / "tables"
-        )
-    if not _is_remote(tables_dir):
-        Path(tables_dir).mkdir(parents=True, exist_ok=True)
-    coords_path = _join(tables_dir, f"{species_name}_coords.parquet")
-    coords.to_parquet(coords_path, index=False)
+    provenance = {
+        "source": source,
+        "species_dir": str(species_dir),
+        "genome_index": genome_index,
+        "input_length": input_length,
+        "bin_size": bin_size,
+        "shift_pad": shift_pad,
+        "fasta": str(fasta_path) if fasta_path is not None else None,
+    }
+    sequences_entry = publish_frame(
+        out_zarr,
+        species_name,
+        "sequences",
+        coords,
+        description=f"Sequences converted from {source} TFRecords in {species_dir} ({input_length} bp).",
+        variables=SEQUENCE_VARIABLES,
+        produced_by="regrex.data.tfr_to_zarr.convert_species",
+        provenance=provenance,
+    )
+    tracks_frame = pd.DataFrame({"track_id": identifiers, "description": descriptions})
+    tracks_entry = publish_frame(
+        out_zarr,
+        species_name,
+        "tracks",
+        tracks_frame,
+        description=f"Tracks converted from {source} TFRecords in {species_dir} ({num_targets} tracks).",
+        variables=TRACK_VARIABLES,
+        produced_by="regrex.data.tfr_to_zarr.convert_species",
+        provenance=provenance,
+    )
 
     summary = {
         "species": species_name,
@@ -724,7 +779,8 @@ def convert_species(
         "target_shape": (running, target_bins, num_targets),
         "target_dtype": target_dtype,
         "per_split": coords["split"].value_counts().to_dict(),
-        "coords_path": str(coords_path),
+        "sequences_path": sequences_entry.path,
+        "tracks_path": tracks_entry.path,
         "verified_mismatches": mismatches,
     }
     logger.info(f"[{species_name}] done: {summary}")
@@ -804,7 +860,7 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
         rows.append(
             {
                 "gidx": gstart + n,
-                "chrom": chrom,
+                "chromosome": chrom,
                 "start": start,
                 "end": end,
                 "id": f"{chrom}_{start}_{end}",

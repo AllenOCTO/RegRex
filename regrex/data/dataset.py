@@ -1,97 +1,59 @@
 """Self-describing RegRex dataset format and one-call loader.
 
-A RegRex dataset follows an AnnData/h5ad-style convention: a single dataset directory
-holds a Zarr *store* plus a co-located ``tables/`` directory of tabular sidecars::
-
-    dataset_dir/
-      <store>.zarr/                    # per-species groups (seq, target, id, ...)
-      tables/
-        <species>_coords.parquet       # window coordinates + padding
-        <species>_specificity.parquet  # optional per-region specificity
-
-The store root carries a schema-version attr so a reader can tell how it was built.
-Stores written before the version existed report :data:`UNSPECIFIED_SCHEMA_VERSION`
-(``0``) and are read on a graceful legacy path rather than rejected.
-
-The in-flight target-processing work (#411) adds derived ``target__<pipeline_id>``
-arrays inside each species group and a top-level ``target_processing/`` group; neither
-exists on ``dev`` yet. Species discovery keys off ``seq``+``target`` so such non-species
-groups are ignored, and target-array discovery already lists any ``target__*`` arrays.
+Current datasets are one Zarr store at schema version :data:`DATASET_SCHEMA_VERSION` (see
+:mod:`regrex.data.dataset_store`). Each species group contains aligned ``seq``, ``target`` and
+``id`` arrays plus, optionally, registered ``sequences`` and ``tracks`` annotations (see
+:mod:`regrex.data.annotations`).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
 import zarr
 
+from regrex.data.annotations import ROLE_ATTR, ROLE_SPLIT, get_axis
+from regrex.data.dataset_store import (
+    DATASET_SCHEMA_VERSION,
+    AnnotationEntry,
+    AnnotationInventory,
+    AnnotationStatus,
+    check_entry,
+    open_store,
+    read_inventory,
+    require_present,
+    validate_species_arrays,
+    variable_names,
+)
 from regrex.utils.logger import setup_logger
-from regrex.utils.remote_paths import is_remote, rglob, rjoin, rparent
+from regrex.utils.remote_paths import path_exists, rglob, rjoin
 
 logger = setup_logger(__name__)
 
-REGREX_DATASET_SCHEMA_VERSION = 1
-"""Schema version stamped onto every store this codebase builds."""
 
-SCHEMA_VERSION_KEY = "regrex_dataset_schema_version"
-"""Root-group attr key holding the schema version."""
+def _split_variable_names(root: zarr.Group, entry: AnnotationEntry | None) -> tuple[str, ...]:
+    """Names of the registered sequence variables with role ``split``, from array attrs only.
 
-UNSPECIFIED_SCHEMA_VERSION = 0
-"""Reported for legacy stores that predate :data:`SCHEMA_VERSION_KEY`."""
-
-
-def _path_exists(path: str | Path) -> bool:
-    """Existence check that works for local paths and fsspec URLs (``gs://``)."""
-    if is_remote(path):
-        import fsspec
-
-        fs, _, _ = fsspec.get_fs_token_paths(str(path))
-        return fs.exists(str(path))
-    return Path(path).exists()
-
-
-def _default_tables_dir(zarr_root: str | Path, override: str | Path | None) -> str:
-    """Resolve the coords/tables directory: explicit override, else ``tables/`` beside the store."""
-    if override is not None:
-        return str(override)
-    return rjoin(rparent(zarr_root), "tables")
-
-
-def stamp_schema_version(root: zarr.Group) -> None:
-    """Write the current schema version onto the dataset store root.
-
-    Idempotent for an unstamped store or one already at the current version. Both builders
-    open stores in append mode, so a store carrying a *different* version is refused rather
-    than overwritten: silently restamping would mislabel the on-disk layout.
-
-    Raises:
-        ValueError: The root already carries a schema version other than the current one.
+    Reads each variable array's attrs directly off the Zarr group metadata -- the same cheap,
+    metadata-only survey :func:`~regrex.data.dataset_store.variable_names` does -- rather than
+    loading and validating the annotation's values.
     """
-    existing = root.attrs.get(SCHEMA_VERSION_KEY)
-    if existing is not None and (existing_version := int(cast(int, existing))) != REGREX_DATASET_SCHEMA_VERSION:
-        msg = (
-            f"Store already carries schema version {existing_version}, current is "
-            f"{REGREX_DATASET_SCHEMA_VERSION}; refusing to overwrite (would mislabel the layout)."
-        )
-        logger.error(msg)
-        raise ValueError(msg)
-    root.attrs[SCHEMA_VERSION_KEY] = REGREX_DATASET_SCHEMA_VERSION
-
-
-def read_schema_version(root: zarr.Group) -> int:
-    """Schema version stamped on the store root; :data:`UNSPECIFIED_SCHEMA_VERSION` for legacy stores."""
-    return int(cast(int, root.attrs.get(SCHEMA_VERSION_KEY, UNSPECIFIED_SCHEMA_VERSION)))
+    if entry is None:
+        return ()
+    group = require_present(root, entry)
+    dim = get_axis(entry.axis).dim
+    names = (name for name in group.array_keys() if name != dim)
+    return tuple(sorted(name for name in names if group[name].attrs.get(ROLE_ATTR) == ROLE_SPLIT))
 
 
 def resolve_store_path(path: str | Path) -> str:
     """Resolve a dataset path to its Zarr store root.
 
-    Accepts either the store itself (``.../foo.zarr``) or a dataset directory containing
-    exactly one ``*.zarr`` store alongside a ``tables/`` sibling. This keeps the loader
-    tolerant of both the formal dataset-directory layout and callers that already hold a
-    store path (the historical behaviour).
+    Accepts either the store itself (``.../foo.zarr``) or a directory containing exactly one
+    ``*.zarr`` store. This keeps the loader tolerant of both a bare dataset directory and callers
+    that already hold a store path directly.
 
     Args:
         path: A ``*.zarr`` store, or a directory containing exactly one.
@@ -104,11 +66,11 @@ def resolve_store_path(path: str | Path) -> str:
         ValueError: The directory contains more than one ``*.zarr`` store (ambiguous).
     """
     s = str(path)
-    # A store root carries v3 ``zarr.json`` (or v2 ``.zgroup``); a ``.zarr`` name is taken
-    # as a store even if broken, so ``zarr.open_group`` surfaces the real error.
-    if _path_exists(rjoin(s, "zarr.json")) or _path_exists(rjoin(s, ".zgroup")):
-        return s
+    # A ``.zarr`` name is taken as a store even if broken, so ``zarr.open_group`` surfaces
+    # the real error. Checking the name first also keeps remote store paths I/O-free.
     if s.rstrip("/").endswith(".zarr"):
+        return s
+    if path_exists(rjoin(s, "zarr.json")) or path_exists(rjoin(s, ".zgroup")):
         return s
     candidates = sorted(rglob(rjoin(s, "*.zarr")))
     if len(candidates) == 1:
@@ -135,8 +97,13 @@ class SpeciesInfo:
         output_bins: Target bins per window (``target`` axis 1).
         n_celltypes: Output tracks ``C`` (``target`` axis 2).
         target_arrays: Names of target arrays present (``target`` plus any ``target__*``).
-        has_coords: Whether ``<species>_coords.parquet`` exists in the tables dir.
-        has_specificity: Whether ``<species>_specificity.parquet`` exists in the tables dir.
+        sequence_variables: Variable names on the registered sequence annotation, or ``()`` when
+            none is registered.
+        n_tracks: Row count of the registered tracks annotation, or ``None`` when none is
+            registered.
+        split_variables: Names of the sequence variables with role ``split`` -- the values
+            ``split_config: {method: annotation, column: ...}`` can select -- or ``()`` when no
+            sequence annotation is registered.
     """
 
     name: str
@@ -144,8 +111,17 @@ class SpeciesInfo:
     output_bins: int
     n_celltypes: int
     target_arrays: tuple[str, ...]
-    has_coords: bool
-    has_specificity: bool
+    sequence_variables: tuple[str, ...] = ()
+    n_tracks: int | None = None
+    split_variables: tuple[str, ...] = ()
+
+    @property
+    def split_options(self) -> tuple[str, ...]:
+        """Ways this species can be split for training: ``"chromosome"`` when the sequence
+        annotation has coordinates (``split_config.method: chromosome``), then each split
+        variable (``method: annotation`` with ``column``). Empty means it cannot be trained yet."""
+        by_chromosome = ("chromosome",) if "chromosome" in self.sequence_variables else ()
+        return by_chromosome + self.split_variables
 
 
 @dataclass(frozen=True, repr=False)
@@ -158,15 +134,32 @@ class RegRexDataset:
 
     Attributes:
         store_path: Path to the resolved ``*.zarr`` store root.
-        tables_dir: Co-located ``tables/`` directory holding the parquet sidecars.
-        schema_version: Store schema version (:data:`UNSPECIFIED_SCHEMA_VERSION` for legacy).
+        schema_version: Store schema version.
         species: Per-species discovered metadata.
+        inventory: Registered annotation inventory.
     """
 
     store_path: str
-    tables_dir: str
     schema_version: int
     species: tuple[SpeciesInfo, ...]
+    inventory: AnnotationInventory = field(default_factory=AnnotationInventory)
+
+    @property
+    def annotations(self) -> tuple[AnnotationEntry, ...]:
+        """Annotations registered by this dataset."""
+        return self.inventory.entries
+
+    def verify_annotations(self) -> tuple[AnnotationStatus, ...]:
+        """Apply the full verification contract to every registered annotation.
+
+        Opens the store once and checks each entry through it, so callers decide when to pay
+        the cost (dataset open, preview, or a pre-flight check) rather than paying it per sample.
+
+        Returns:
+            One :class:`~regrex.data.dataset_store.AnnotationStatus` per registered entry.
+        """
+        root = open_store(self.store_path)
+        return tuple(check_entry(root, entry) for entry in self.inventory.entries)
 
     @property
     def species_names(self) -> list[str]:
@@ -175,17 +168,20 @@ class RegRexDataset:
 
     def describe(self) -> str:
         """Return a readable multi-line summary of the dataset layout."""
-        version = f"{self.schema_version}" if self.schema_version else f"{self.schema_version} (unspecified/legacy)"
         lines = [
-            f"RegRexDataset(schema_version={version})",
+            f"RegRexDataset(schema_version={self.schema_version})",
             f"  store:  {self.store_path}",
-            f"  tables: {self.tables_dir}",
+            f"  registered annotations: {len(self.inventory.entries)}",
             f"  species ({len(self.species)}):",
         ]
         lines += [
+            f"    [{e.axis}] {e.species}  rows={e.n_rows}  sha256={e.sha256[:12]}  {e.path}"
+            for e in self.inventory.entries
+        ]
+        lines += [
             f"    {s.name}  N={s.n_samples}  bins={s.output_bins}  C={s.n_celltypes}  "
-            f"targets={list(s.target_arrays)}  "
-            f"coords={'yes' if s.has_coords else 'no'}  specificity={'yes' if s.has_specificity else 'no'}"
+            f"targets={list(s.target_arrays)}  sequence_vars={list(s.sequence_variables)}  "
+            f"n_tracks={s.n_tracks}  split_options={list(s.split_options) or 'none (add a split to train)'}"
             for s in self.species
         ]
         return "\n".join(lines)
@@ -195,37 +191,42 @@ class RegRexDataset:
 
 
 def open_dataset(path: str | Path) -> RegRexDataset:
-    """Open a RegRex dataset and describe its layout without loading arrays.
+    """Open a RegRex dataset and describe its layout without loading sequence or target arrays.
 
     Args:
-        path: A ``*.zarr`` store, or a dataset directory containing exactly one.
+        path: A ``*.zarr`` store, or a directory containing exactly one.
 
     Returns:
-        A :class:`RegRexDataset` handle with discovered species, target arrays, sidecar
+        A :class:`RegRexDataset` handle with discovered species, target arrays, annotation
         availability, and schema version.
 
     Raises:
-        ValueError: The store contains no species group (no ``seq``+``target`` group), or a
-            ``target`` array is not the canonical rank-3 ``(N, output_bins, C)``.
+        UnsupportedDatasetError: The store does not use :data:`DATASET_SCHEMA_VERSION` or carries
+            the development ``annotations/regions`` layout (see :func:`open_store`).
+        ValueError: The store contains no species group or a species' core arrays violate the
+            canonical shape, dtype, or alignment contract.
     """
     store_path = resolve_store_path(path)
-    root = zarr.open_group(store_path, mode="r")
-    schema_version = read_schema_version(root)
-    tables_dir = _default_tables_dir(store_path, None)
+    root = open_store(store_path)
+    inventory = read_inventory(root)
 
     species: list[SpeciesInfo] = []
     for name in sorted(root.group_keys()):
         grp = cast(zarr.Group, root[name])
-        # A species group holds both sequence and target arrays. Other top-level groups
-        # (e.g. #411's 'target_processing/') lack these and are skipped.
-        if "seq" not in grp or "target" not in grp:
+        # A species group has at least one core-array name. Other top-level groups lack all
+        # three and are skipped; a partially present core layout is an explicit error.
+        if not any(core_name in grp for core_name in ("seq", "target", "id")):
             continue
-        tgt_shape = tuple(int(x) for x in cast(zarr.Array, grp["target"]).shape)
-        if len(tgt_shape) != 3:
-            msg = f"[{name}] 'target' must be rank-3 (N, output_bins, C); got shape {tgt_shape}"
-            logger.error(msg)
-            raise ValueError(msg)
-        n_samples, output_bins, n_celltypes = tgt_shape
+        n_samples, output_bins, n_celltypes = validate_species_arrays(grp, label=f"[{name}]")
+
+        sequences_entry = inventory.entry_for(name, "sequences")
+        sequence_variables = variable_names(root, sequences_entry) if sequences_entry is not None else ()
+        split_vars = _split_variable_names(root, sequences_entry)
+        tracks_entry = inventory.entry_for(name, "tracks")
+        if tracks_entry is not None:
+            require_present(root, tracks_entry)
+        n_tracks = tracks_entry.n_rows if tracks_entry is not None else None
+
         target_arrays = tuple(k for k in sorted(grp.array_keys()) if k == "target" or k.startswith("target__"))
         species.append(
             SpeciesInfo(
@@ -234,8 +235,9 @@ def open_dataset(path: str | Path) -> RegRexDataset:
                 output_bins=output_bins,
                 n_celltypes=n_celltypes,
                 target_arrays=target_arrays,
-                has_coords=_path_exists(rjoin(tables_dir, f"{name}_coords.parquet")),
-                has_specificity=_path_exists(rjoin(tables_dir, f"{name}_specificity.parquet")),
+                sequence_variables=sequence_variables,
+                n_tracks=n_tracks,
+                split_variables=split_vars,
             )
         )
 
@@ -246,14 +248,15 @@ def open_dataset(path: str | Path) -> RegRexDataset:
         raise ValueError(msg)
 
     logger.info(
-        "Opened RegRex dataset %s (schema_version=%d, species=%s)",
+        "Opened RegRex dataset %s (schema_version=%d, species=%s, registered_annotations=%d)",
         store_path,
-        schema_version,
+        DATASET_SCHEMA_VERSION,
         [s.name for s in species],
+        len(inventory.entries),
     )
     return RegRexDataset(
         store_path=str(store_path),
-        tables_dir=str(tables_dir),
-        schema_version=schema_version,
+        schema_version=DATASET_SCHEMA_VERSION,
         species=tuple(species),
+        inventory=inventory,
     )

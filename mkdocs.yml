@@ -130,6 +130,7 @@ nav:
       - Generation: guides/generation.md
       - HuggingFace Hub: guides/huggingface-hub.md
       - Sequence Containers: guides/sequence-containers.md
+      - Datasets: guides/datasets.md
       - Data Preparation:
           - Overview: guides/data-preparation/overview.md
           - Single-Species: guides/data-preparation/single-species.md

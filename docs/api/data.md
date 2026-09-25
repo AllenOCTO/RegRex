@@ -42,6 +42,27 @@ usage patterns.
       show_source: true
       members_order: source
 
+## Annotations
+
+::: regrex.data.annotations
+    options:
+      show_source: true
+      members_order: source
+
+## Dataset store
+
+::: regrex.data.dataset_store
+    options:
+      show_source: true
+      members_order: source
+
+## Annotation write operations
+
+::: regrex.data.annotation_access
+    options:
+      show_source: true
+      members_order: source
+
 ## Zarr dataset
 
 ::: regrex.data.zarr_dataset

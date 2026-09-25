@@ -138,8 +138,7 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
     Returns:
         Tuple of integer-encoded sequences (N, L) and metadata DataFrame.
     """
-    from pathlib import Path as _Path
-
+    from regrex.data.dataset_store import resolve as resolve_annotation
     from regrex.data.zarr_dataset import SingleSpecieDataset
 
     split = cfg_data.get("split", "test")
@@ -161,7 +160,6 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
         split=split,
         species=species,
         split_config=split_config,
-        verify_on_init=False,
     )
 
     rng = np.random.default_rng(cfg_data.get("seed", 42))
@@ -176,13 +174,9 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
         [dataset[i]["seq"] for i in tqdm(range(len(dataset)), desc="Loading sequences", unit="seq")]
     )
 
-    tables_dir = _Path(cfg_data.zarr_root).parent / "tables"
-    coords_path = tables_dir / f"{species}_coords.parquet"
-    if coords_path.exists():
-        coords_df = pd.read_parquet(coords_path)
-        meta = coords_df.iloc[dataset.indices].reset_index(drop=True)
-    else:
-        meta = pd.DataFrame({"zarr_index": dataset.indices})
+    # The dataset above already resolved its registered sequence annotation.
+    sequences_ref = resolve_annotation(dataset.zarr_root, species, "sequences", verify=False)
+    meta = sequences_ref.read().iloc[dataset.indices].reset_index(drop=True)
 
     return sequences, meta
 

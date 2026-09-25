@@ -15,7 +15,16 @@ from regrex.data.lightning_datamodule import EnformerDataModule, ZarrDataModule
 class MockSingleSpecieDataset:
     """Mock single-species dataset."""
 
-    def __init__(self, zarr_root, split, species, split_config, target_array="target", augmentations=None):
+    def __init__(
+        self,
+        zarr_root,
+        split,
+        species,
+        split_config,
+        target_array="target",
+        augmentations=None,
+        verify_annotations=True,
+    ):
         self.zarr_root = zarr_root
         self.split = split
         self.species = species
@@ -47,6 +56,7 @@ class MockMultiSpecieRandomDataset:
         samples_per_specie=None,
         seed=42,
         augmentations=None,
+        verify_annotations=True,
     ):
         self.zarr_root = zarr_root
         self.split = split

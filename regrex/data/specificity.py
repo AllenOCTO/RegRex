@@ -1,36 +1,30 @@
 """
-Per-region specificity scoring for peak-regression fine-tuning.
+Per-sequence specificity scoring for peak-regression fine-tuning.
 
-Produces a per-region scalar (Gini or proportion) across cell types and a
-boolean ``is_specific`` flag, stored as a sidecar parquet next to
-``<species>_coords.parquet``. Downstream, :class:`~regrex.data.zarr_dataset.SingleSpecieDataset`
-can filter its split indices to keep only rows flagged specific, enabling
-two-stage training (pretrain on all peaks, then fine-tune on specific peaks).
+Produces a per-sequence scalar (Gini or proportion) across cell types and a boolean
+``is_specific`` flag, meant to be published as variables on the species' ``sequences``
+annotation (see :mod:`regrex.data.annotations`). Downstream,
+:class:`~regrex.data.zarr_dataset.SingleSpecieDataset` filters its split indices to keep only
+rows flagged specific, enabling two-stage training (pretrain on all peaks, then fine-tune on
+specific peaks).
 
-Sidecar schema
---------------
-Path: ``<tables_dir>/<species>_specificity.parquet``
-
-Columns:
-    id           str    Must match ``<species>/id[i]`` in the zarr.
-    specificity  f32    Per-region scalar (e.g. max Gini across cell types).
+:func:`compute_specificity` returns a DataFrame with columns:
+    id           str    Must match ``<species>/id[i]`` (and the sequence annotation's ``id``).
+    specificity  f32    Per-sequence scalar (e.g. max Gini across cell types).
     method       str    Constant across the file: "gini" or "proportion".
     is_specific  bool   Result of applying the configured rule + threshold.
 
-Parquet key-value metadata carries provenance (method, rule, thresholds,
-aggregator, zarr_root, and the RegRex version).
+Provenance (method, rule, thresholds, aggregator, zarr_root, and the RegRex version) is returned
+alongside for the caller to attach to the published annotation.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Literal, cast
 
 import numpy as np
 import pandas as pd
-import pyarrow as pa
-import pyarrow.parquet as pq
 import zarr
 
 from regrex.utils.logger import setup_logger
@@ -43,8 +37,6 @@ __all__ = [
     "compute_proportion",
     "apply_std_rule",
     "compute_specificity",
-    "write_specificity_parquet",
-    "load_specificity_mask",
 ]
 
 
@@ -59,7 +51,7 @@ def aggregate_target(
 ) -> np.ndarray:
     """Collapse a target array of shape ``(N, output_bins, C)`` to ``(N, C)``.
 
-    Used before computing per-region specificity scores. When ``output_bins == 1`` this
+    Used before computing per-sequence specificity scores. When ``output_bins == 1`` this
     is a trivial squeeze regardless of the ``aggregator`` value.
 
     Args:
@@ -115,10 +107,10 @@ def compute_gini(matrix: np.ndarray) -> np.ndarray:
     """Per-row Gini across cell types.
 
     Args:
-        matrix: ``(N, C)`` per-region-per-celltype values (nonnegative expected).
+        matrix: ``(N, C)`` per-sequence-per-celltype values (nonnegative expected).
 
     Returns:
-        ``(N,)`` array of per-region Gini scores.
+        ``(N,)`` array of per-sequence Gini scores.
     """
     if matrix.ndim != 2:
         msg = f"compute_gini expects (N, C); got shape {matrix.shape}"
@@ -131,7 +123,7 @@ def compute_proportion(matrix: np.ndarray) -> np.ndarray:
     """Per-row proportion = max / sum across cell types.
 
     Args:
-        matrix: ``(N, C)`` per-region-per-celltype values (nonnegative expected).
+        matrix: ``(N, C)`` per-sequence-per-celltype values (nonnegative expected).
 
     Returns:
         ``(N,)`` proportion scores in ``[0, 1]``. Zero-sum rows map to 0.
@@ -156,10 +148,10 @@ def compute_proportion(matrix: np.ndarray) -> np.ndarray:
 def apply_std_rule(scores: np.ndarray, std_threshold: float) -> tuple[np.ndarray, dict]:
     """Flag rows whose score exceeds ``mean + std_threshold * std``.
 
-    Applies to any per-region score (Gini, proportion, etc.).
+    Applies to any per-sequence score (Gini, proportion, etc.).
 
     Args:
-        scores: ``(N,)`` per-region scores.
+        scores: ``(N,)`` per-sequence scores.
         std_threshold: Number of standard deviations above the mean.
 
     Returns:
@@ -185,7 +177,7 @@ def apply_std_rule(scores: np.ndarray, std_threshold: float) -> tuple[np.ndarray
 
 
 def _score_matrix(matrix: np.ndarray, method: Literal["gini", "proportion"]) -> np.ndarray:
-    """Dispatch a per-region score over an ``(N, C)`` matrix."""
+    """Dispatch a per-sequence score over an ``(N, C)`` matrix."""
     if method == "gini":
         return compute_gini(matrix)
     if method == "proportion":
@@ -204,16 +196,16 @@ def compute_specificity(
     aggregator: Literal["mean_all", "max"] = "mean_all",
     chunk_size: int = 8192,
 ) -> tuple[pd.DataFrame, dict]:
-    """Compute the specificity table for one species.
+    """Compute per-sequence specificity scores for one species.
 
-    Reads ``<zarr_root>/<species>/target`` and ``<zarr_root>/<species>/id`` and
-    returns the sidecar dataframe alongside a metadata dict recording the
-    exact parameters used (for provenance).
+    Reads ``<zarr_root>/<species>/target`` and ``<zarr_root>/<species>/id`` and returns a
+    dataframe with columns ``id``, ``specificity``, ``method`` and ``is_specific``, alongside a
+    metadata dict recording the exact parameters used (for provenance).
 
-    The target array is streamed over the region (``N``) axis in ``chunk_size``
+    The target array is streamed over the sequence (``N``) axis in ``chunk_size``
     blocks: only the aggregated ``(N, C)`` slice per chunk and the final
     ``(N,)`` scores are held in memory, never the full ``(N, output_bins, C)`` array. This
-    keeps peak-height zarrs with millions of regions within RAM.
+    keeps peak-height zarrs with millions of sequences within RAM.
 
     Args:
         zarr_root: Path to the zarr root.
@@ -223,10 +215,11 @@ def compute_specificity(
             (``mean + std_threshold * std``) is shipped in v1.
         std_threshold: Threshold in standard deviations above the mean.
         aggregator: Reduction across the ``output_bins`` axis when ``output_bins > 1``.
-        chunk_size: Number of regions read per streaming block.
+        chunk_size: Number of sequences read per streaming block.
 
     Returns:
-        Tuple of (dataframe with the sidecar schema, metadata dict).
+        Tuple of (dataframe with columns ``id``, ``specificity``, ``method``, ``is_specific``,
+        metadata dict).
 
     Raises:
         ValueError: If the zarr layout is not as expected, or the method/rule is
@@ -241,7 +234,7 @@ def compute_specificity(
         logger.error(msg)
         raise ValueError(msg)
 
-    zarr_root = Path(zarr_root)
+    # Do not wrap in Path: it mangles fsspec URLs ("gs://b/x" -> "gs:/b/x").
     grp = cast(zarr.Group, zarr.open_group(str(zarr_root), mode="r")[species])
 
     if "target" not in grp or "id" not in grp:
@@ -301,104 +294,3 @@ def compute_specificity(
         "score_threshold": stats["threshold"],
     }
     return df, meta
-
-
-def write_specificity_parquet(
-    df: pd.DataFrame,
-    metadata: dict,
-    out_path: Path | str,
-) -> Path:
-    """Write the specificity dataframe to parquet with metadata embedded.
-
-    Args:
-        df: Dataframe with columns id, specificity, method, is_specific.
-        metadata: Provenance dict serialized under the ``regrex_specificity``
-            parquet key.
-        out_path: Destination file path. Parent directories are created.
-
-    Returns:
-        The resolved output path.
-    """
-    out_path = Path(out_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-
-    import regrex
-
-    table = pa.Table.from_pandas(df, preserve_index=False)
-    md = dict(table.schema.metadata or {})
-
-    metadata_out = dict(metadata)
-    metadata_out.setdefault("regrex_version", regrex.__version__)
-    md[b"regrex_specificity"] = json.dumps(metadata_out).encode("utf-8")
-
-    table = table.replace_schema_metadata(md)
-    pq.write_table(table, out_path)
-    logger.info(f"Wrote specificity sidecar: {out_path}")
-    return out_path
-
-
-# ---------------------------------------------------------------------------
-# Loading + verification (used at training time)
-# ---------------------------------------------------------------------------
-
-
-def load_specificity_mask(
-    table_path: Path | str,
-    zarr_id_array: zarr.Array | np.ndarray,
-    species: str,
-    n_random_checks: int = 20,
-) -> np.ndarray:
-    """Load the boolean specificity mask and verify id alignment against zarr.
-
-    Args:
-        table_path: Path to ``<species>_specificity.parquet``.
-        zarr_id_array: The zarr ``id`` array (or an equivalent numpy array).
-        species: Species name (used only in log/error messages).
-        n_random_checks: Number of random positions to sample-verify.
-
-    Returns:
-        Boolean mask of shape ``(N,)`` aligned to the zarr rows.
-
-    Raises:
-        FileNotFoundError: If ``table_path`` does not exist.
-        ValueError: If lengths mismatch or verified ids do not match.
-    """
-    table_path = Path(table_path)
-    if not table_path.exists():
-        msg = f"[{species}] specificity sidecar not found: {table_path}"
-        logger.error(msg)
-        raise FileNotFoundError(msg)
-
-    df = pd.read_parquet(table_path, columns=["id", "is_specific"])
-
-    zarr_len = int(zarr_id_array.shape[0])
-    if len(df) != zarr_len:
-        msg = (
-            f"[{species}] specificity sidecar length {len(df)} does not match "
-            f"zarr length {zarr_len}. Rebuild the sidecar for this zarr."
-        )
-        logger.error(msg)
-        raise ValueError(msg)
-
-    # Sample-verify id alignment (mirrors coords verification in zarr_dataset).
-    check_positions = {0, zarr_len - 1}
-    if zarr_len > 2 and n_random_checks > 0:
-        n_random = min(n_random_checks, zarr_len - 2)
-        rng = np.random.default_rng(0)
-        check_positions.update(int(i) for i in rng.choice(zarr_len, size=n_random, replace=False))
-
-    ids_df = df["id"].to_numpy()
-    for pos in sorted(check_positions):
-        z_id = str(zarr_id_array[pos])
-        s_id = str(ids_df[pos])
-        if z_id != s_id:
-            msg = (
-                f"[{species}] id mismatch at position {pos}: "
-                f"zarr='{z_id}' sidecar='{s_id}'. Sidecar is out of sync with the zarr."
-            )
-            logger.error(msg)
-            raise ValueError(msg)
-
-    logger.debug(f"[{species}] specificity sidecar id alignment verified ({len(check_positions)} positions).")
-
-    return df["is_specific"].to_numpy(dtype=bool)

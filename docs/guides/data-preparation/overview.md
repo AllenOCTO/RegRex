@@ -103,60 +103,10 @@ tracks/
 
 ### Output Format
 
-A RegRex dataset is **self-describing and self-contained**, following the same mental
-model as AnnData/`.h5ad`: a single dataset directory holds a Zarr *store* plus a
-co-located `tables/` directory of tabular sidecars. Open it in one call with
-[`open_dataset`](../../api/data.md), inspect it with `.describe()`, and load a split with
-`SingleSpecieDataset.from_dataset_dir(...)`.
-
-```console
-dataset_dir/
-├── data.zarr/                         # Zarr store (the dataset root)
-│   ├── zarr.json                      # root attrs: regrex_dataset_schema_version
-│   ├── human/                         # one group per species
-│   │   ├── seq        (N, L)          # integer-encoded DNA windows
-│   │   ├── target     (N, output_bins, C)   # binned signal per cell type / track
-│   │   ├── id         (N,)            # window identifiers (match coords rows)
-│   │   └── attrs      celltype_names, bin_size, target_length, target_mode, ...
-│   └── mouse/ ...
-└── tables/
-    ├── human_coords.parquet           # per-window chrom/start/end + padding
-    └── human_specificity.parquet      # optional per-region specificity flag
-```
-
-```mermaid
-graph TD
-    DIR["dataset_dir/"] --> STORE["data.zarr/<br/>store root + schema_version"]
-    DIR --> TABLES["tables/"]
-    STORE --> SP["human/ &nbsp; mouse/ &nbsp; ...<br/>one group per species"]
-    SP --> SEQ["seq (N, L)"]
-    SP --> TGT["target (N, output_bins, C)"]
-    SP --> ID["id (N,)"]
-    SP --> ATTR["attrs: celltype_names, bin_size, ..."]
-    TABLES --> COORDS["&lt;species&gt;_coords.parquet"]
-    TABLES --> SPEC["&lt;species&gt;_specificity.parquet (optional)"]
-```
-
-Reading the layout in AnnData terms:
-
-| Component | Role | AnnData analogue |
-|-----------|------|------------------|
-| **store** (`data.zarr/`) | The dataset root; its attrs carry `regrex_dataset_schema_version`. | The `.h5ad` file |
-| **species group** (`human/`) | One self-contained dataset per species. | One `AnnData` object |
-| **`seq`** `(N, L)` | Integer-encoded DNA windows (see the [sequence encoding contract](../../index.md)). | `.obs`-indexed inputs |
-| **`target`** `(N, output_bins, C)` | Binned regulatory signal per cell type / track `C`. | `.X` |
-| **`attrs`** | `celltype_names`, `bin_size`, `target_length`, `target_mode`, and source-specific keys. | `.uns` |
-| **`tables/*.parquet`** | Per-window coordinates/padding and optional specificity, aligned row-for-row to the arrays via `id`. | `.obs` |
-
-The **schema version** on the store root lets a reader tell how a store was built. Stores
-written before it existed report version `0` ("unspecified") and are read on a graceful
-legacy path rather than rejected.
-
-!!! note "Target-processing additions (#411)"
-    The in-flight target-processing work adds derived `target__<pipeline_id>` arrays inside
-    each species group and a top-level `target_processing/` group describing how they were
-    produced. These are **not** present on `dev`; `open_dataset` lists any `target__*`
-    arrays it finds and ignores non-species groups.
+Builders write one self-contained Zarr store per dataset: per species `seq`, `target` and `id`
+arrays plus Xarray `sequences` and `tracks` annotations. See [Datasets](../datasets.md) for the
+layout, how to explore and change a dataset, and good practices. To convert a dataset with
+Parquet annotations, see the [conversion instructions](conversion.md).
 
 ## Quick Comparison
 
@@ -197,7 +147,7 @@ legacy path rather than rejected.
 
 Datasets are built through the Hydra-configured `zarr_build` entry point, not a direct
 function call: the build reads a `preprocess` config (genome, regions, bigWigs, window and
-bin sizes) from `conf/` and writes the store plus its `tables/` sidecars.
+bin sizes) from `conf/` and writes the store with its registered `sequences`/`tracks` annotations.
 
 ```bash
 uv run python -m regrex.data.zarr_build preprocess=single_species

@@ -127,3 +127,82 @@ def test_nested_multi_species_identity_recurses(tmp_path):
         identity["datasets"]["human"]["target_processing"]
         == TargetPipeline([BorzoiSquashedScale(make_params())]).fingerprint
     )
+
+
+class TestAnnotationIdentity:
+    """Annotation content, not location, enters the dataset cache identity."""
+
+    @staticmethod
+    def _store(path, species: str = "human"):
+        from tests.data.store_helpers import make_store
+
+        sequences = pd.DataFrame(
+            {
+                "id": [f"{species}_{i}" for i in range(4)],
+                "chromosome": ["chr1"] * 4,
+                "start": np.arange(4) * 100,
+                "end": np.arange(4) * 100 + 8,
+                "split": ["train", "train", "val", "test"],
+            }
+        )
+        return make_store(path, species=species, sequences=sequences)
+
+    @staticmethod
+    def _identity(store, species: str = "human", verify: bool = True):
+        from regrex.data.zarr_dataset import SingleSpecieDataset
+
+        dataset = SingleSpecieDataset(
+            zarr_root=store,
+            split="train",
+            species=species,
+            split_config={"method": "annotation"},
+            verify_annotations=verify,
+        )
+        return build_dataset_cache_identity(dataset)["annotations"]
+
+    def test_annotation_content_changes_identity(self, tmp_path):
+        from regrex.data.annotation_access import set_annotation_variables
+        from regrex.data.annotations import AnnotationVariable
+
+        store = self._store(tmp_path / "a.zarr")
+        before = self._identity(store)
+        set_annotation_variables(
+            store,
+            "human",
+            "sequences",
+            {"score": AnnotationVariable(np.arange(4, dtype=np.float64), description="Test score.")},
+            produced_by="tests",
+        )
+        assert self._identity(store)["sequences"] != before["sequences"]
+        assert self._identity(store)["tracks"] == before["tracks"]
+
+    def test_relocated_store_keeps_identity(self, tmp_path):
+        import shutil
+
+        store = self._store(tmp_path / "a.zarr")
+        moved = shutil.copytree(store, tmp_path / "elsewhere" / "b.zarr")
+        assert self._identity(store) == self._identity(str(moved))
+
+    def test_unverified_identity_is_distinguished(self, tmp_path):
+        store = self._store(tmp_path / "a.zarr")
+        verified, unverified = self._identity(store), self._identity(store, verify=False)
+        assert unverified != verified
+        assert unverified["sequences"]["verified"] is False
+        assert unverified["sequences"]["sha256"] == verified["sequences"]["sha256"]
+
+    def test_nested_multi_species_identity_carries_annotations(self, tmp_path):
+        from regrex.data.zarr_dataset import SingleSpecieDataset
+
+        store = self._store(tmp_path / "a.zarr")
+        human = SingleSpecieDataset(
+            zarr_root=store, split="train", species="human", split_config={"method": "annotation"}
+        )
+
+        class _Wrapper:
+            datasets = {"human": human}
+
+            def __len__(self) -> int:
+                return 1
+
+        nested = build_dataset_cache_identity(_Wrapper())["datasets"]["human"]["annotations"]
+        assert nested == self._identity(store)

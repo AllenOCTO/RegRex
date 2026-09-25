@@ -6,8 +6,7 @@ species:
   - Macaca_mulatta
   - Callithrix_jacchus
 split_config:
-  method: orthology
-  splits_dir: ??? # specify the splits directory path, e.g., /work/basal_ganglia_toy/tables/
+  method: annotation
 batch_size: 4
 num_workers: 16
 pin_memory: true
