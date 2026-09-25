@@ -27,6 +27,7 @@ the inventory update is a single atomic metadata-object replacement.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -77,6 +78,18 @@ ANNOTATION_CHUNK_ROWS = 65_536
 """Rows per stored chunk. Annotations are read whole, so larger chunks mean fewer objects per read
 (which dominates on cloud storage). Not tuned against measured workloads; chunking and sharding of
 annotations versus long profiles is follow-up work."""
+
+SEQUENCE_HASH_VARIABLE = "seq_sha256"
+"""Per-row SHA-256 of the canonical serialization of the stored ``seq`` row."""
+
+DUPLICATE_SEQUENCE_POLICY_ATTR = "duplicate_sequence_policy"
+"""Sequence-annotation attr controlling duplicate stored-sequence handling."""
+
+DuplicateSequencePolicy = Literal["auto", "allow", "reject"]
+_DUPLICATE_SEQUENCE_POLICIES = frozenset({"auto", "allow", "reject"})
+_SEQUENCE_HASH_TAG = b"regrex-sequence-sha256-v1\0"
+SEQUENCE_HASH_BATCH_BYTES = 64 * 1024 * 1024
+"""Maximum uncompressed sequence bytes read in one hash batch."""
 
 
 PRE_RELEASE_AXIS = "regions"
@@ -357,6 +370,143 @@ def check_store_alignment(ds: xr.Dataset, axis: AnnotationAxis, group: zarr.Grou
         _fail(InvalidAnnotationError, f"{label}: {ds.sizes[axis.dim]} tracks but 'target' has {n_tracks}.")
 
 
+def _stored_sequence_hashes(group: zarr.Group, *, label: str) -> np.ndarray:
+    """Return one deterministic SHA-256 digest per stored sequence row.
+
+    The serialization is a version tag, little-endian NumPy dtype string, row shape, and
+    C-contiguous little-endian row bytes. Reading is chunked by rows, avoiding a full ``seq``
+    array load for large stores. Batches retain storage-row locality where possible and are
+    capped at :data:`SEQUENCE_HASH_BATCH_BYTES` of uncompressed sequence data.
+    """
+    sequence = cast(zarr.Array, group["seq"])
+    n_rows = int(sequence.shape[0])
+    row_shape = tuple(int(size) for size in sequence.shape[1:])
+    dtype = np.dtype(sequence.dtype).newbyteorder("<")
+    header = _SEQUENCE_HASH_TAG + f"{dtype.str}\0{','.join(map(str, row_shape))}\0".encode()
+    row_bytes = max(1, int(np.prod(row_shape, dtype=np.int64)) * dtype.itemsize)
+    storage_chunk_rows = int(sequence.chunks[0])
+    batch_rows = max(1, min(storage_chunk_rows, SEQUENCE_HASH_BATCH_BYTES // row_bytes))
+    hashes = np.empty(n_rows, dtype="<U64")
+    for start in range(0, n_rows, batch_rows):
+        stop = min(start + batch_rows, n_rows)
+        values = np.asarray(sequence[start:stop], dtype=dtype)
+        for index, row in enumerate(values, start=start):
+            hasher = hashlib.sha256(header)
+            hasher.update(np.ascontiguousarray(row).tobytes())
+            hashes[index] = hasher.hexdigest()
+    if hashes.size != n_rows:
+        _fail(InvalidAnnotationError, f"{label}: could not hash every stored sequence row.")
+    return hashes
+
+
+def _duplicate_sequence_policy(ds: xr.Dataset, *, label: str, required: bool) -> DuplicateSequencePolicy:
+    """Read and validate a sequence annotation's persisted duplicate policy."""
+    policy = ds.attrs.get(DUPLICATE_SEQUENCE_POLICY_ATTR)
+    if policy is None and not required:
+        return "auto"
+    if not isinstance(policy, str) or policy not in _DUPLICATE_SEQUENCE_POLICIES:
+        suffix = (
+            " Republish the sequences annotation through publish_frame() to add hashes and a policy."
+            if required and policy is None
+            else ""
+        )
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: {DUPLICATE_SEQUENCE_POLICY_ATTR!r} must be one of "
+            f"{sorted(_DUPLICATE_SEQUENCE_POLICIES)}; got {policy!r}.{suffix}",
+        )
+    return cast(DuplicateSequencePolicy, policy)
+
+
+def _verify_sequence_integrity(ds: xr.Dataset, group: zarr.Group, *, label: str, required: bool) -> None:
+    """Verify generated hashes and apply the coordinate-aware duplicate policy."""
+    if SEQUENCE_HASH_VARIABLE not in ds.data_vars:
+        if required:
+            _fail(
+                InvalidAnnotationError,
+                f"{label}: missing required {SEQUENCE_HASH_VARIABLE!r}. Republish the sequences annotation "
+                "from its original source with publish_frame() so RegRex can derive hashes from stored seq.",
+            )
+        return
+    hashes = np.asarray(ds[SEQUENCE_HASH_VARIABLE].values, dtype=object)
+    expected = _stored_sequence_hashes(group, label=label)
+    mismatches = np.flatnonzero(hashes != expected)
+    if mismatches.size:
+        index = int(mismatches[0])
+        identifier = str(ds[ann.SEQUENCES.dim].values[index])
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: {SEQUENCE_HASH_VARIABLE!r} does not match stored seq at row {index} "
+            f"(id {identifier!r}; {mismatches.size} mismatch(es)). Republish the annotation after changing seq.",
+        )
+    policy = _duplicate_sequence_policy(ds, label=label, required=required)
+    if policy == "allow":
+        return
+    ids = np.asarray(ds[ann.SEQUENCES.dim].values, dtype=object)
+    seen: dict[str, list[str]] = {}
+    for identifier, digest in zip(ids, hashes, strict=True):
+        seen.setdefault(str(digest), []).append(str(identifier))
+    if policy == "reject":
+        conflicts = next((identifiers for identifiers in seen.values() if len(identifiers) > 1), None)
+        if conflicts is None:
+            return
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: duplicate stored sequence for IDs {conflicts!r} under policy='reject'. "
+            "Use duplicate_sequence_policy='auto' for distinct genomic loci, or 'allow' for intentional duplicates.",
+        )
+    coordinates = ann.SEQUENCES.coordinates
+    if not all(name in ds.data_vars for name in coordinates):
+        conflicts = next((identifiers for identifiers in seen.values() if len(identifiers) > 1), None)
+        if conflicts is None:
+            return
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: duplicate stored sequence for IDs {conflicts!r} under policy='auto' without complete "
+            "genomic coordinates. Use duplicate_sequence_policy='allow' for intentional non-genomic replicates.",
+        )
+    genomic_locations: dict[str, dict[tuple[str, int, int], list[str]]] = {}
+    for index, (identifier, digest) in enumerate(zip(ids, hashes, strict=True)):
+        location = (
+            str(ds["chromosome"].values[index]),
+            int(ds["start"].values[index]),
+            int(ds["end"].values[index]),
+        )
+        genomic_locations.setdefault(str(digest), {}).setdefault(location, []).append(str(identifier))
+    conflict = next(
+        (
+            (location, identifiers)
+            for locations in genomic_locations.values()
+            for location, identifiers in locations.items()
+            if len(identifiers) > 1
+        ),
+        None,
+    )
+    if conflict is not None:
+        location, conflict_ids = conflict
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: duplicate stored sequence for IDs {conflict_ids!r} at the same genomic coordinate "
+            f"{location!r} under policy='auto'. Use duplicate_sequence_policy='allow' only for intentional duplicates.",
+        )
+
+
+def _prepare_sequence_annotation(ds: xr.Dataset, group: zarr.Group, *, label: str) -> xr.Dataset:
+    """Generate sequence hashes and persist a validated default duplicate policy."""
+    attrs = dict(ds.attrs)
+    _duplicate_sequence_policy(ds, label=label, required=False)
+    attrs.setdefault(DUPLICATE_SEQUENCE_POLICY_ATTR, "auto")
+    return ds.assign(
+        {
+            SEQUENCE_HASH_VARIABLE: (
+                ann.SEQUENCES.dim,
+                _stored_sequence_hashes(group, label=label),
+                {ann.DESCRIPTION_ATTR: "SHA-256 of the canonical serialization of the stored sequence row."},
+            )
+        }
+    ).assign_attrs(attrs)
+
+
 def _load_checked(root: zarr.Group, entry: AnnotationEntry) -> xr.Dataset:
     """Load a registered generation and apply the full verification contract.
 
@@ -370,7 +520,10 @@ def _load_checked(root: zarr.Group, entry: AnnotationEntry) -> xr.Dataset:
     ds = _read_annotation(root.store, entry.path, axis, label=label)
     if int(ds.sizes[axis.dim]) != entry.n_rows:
         _fail(InvalidAnnotationError, f"{label}: {ds.sizes[axis.dim]} rows but {entry.n_rows} are registered.")
-    check_store_alignment(ds, axis, species_group(root, entry.species), label=label)
+    group = species_group(root, entry.species)
+    check_store_alignment(ds, axis, group, label=label)
+    if entry.axis == "sequences":
+        _verify_sequence_integrity(ds, group, label=label, required=True)
     digest = ann.annotation_digest(ds, axis)
     if digest.sha256 != entry.sha256:
         _fail(
@@ -538,6 +691,7 @@ def publish(
     produced_by: str,
     provenance: Mapping[str, Any] | None = None,
     relabel_tracks: bool = False,
+    duplicate_sequence_policy: DuplicateSequencePolicy | None = None,
 ) -> AnnotationEntry:
     """Write, verify and register a new generation of an annotation, replacing the previous one.
 
@@ -556,6 +710,9 @@ def publish(
             attr already on ``ds`` (if any) is kept.
         relabel_tracks: Allow replacing a registered tracks annotation with a different
             ``track_id`` order (see :func:`publish_many`).
+        duplicate_sequence_policy: Persisted duplicate handling for sequence rows. ``auto``
+            allows duplicates only at distinct complete genomic coordinates; ``allow`` and
+            ``reject`` override it. Valid only for the ``sequences`` axis.
 
     Returns:
         The registered entry.
@@ -565,6 +722,10 @@ def publish(
     ds = ann.validate(ds, schema, label=label)
     if provenance is not None:
         ds.attrs[PROVENANCE_ATTR] = dict(provenance)
+    if duplicate_sequence_policy is not None:
+        if axis != "sequences":
+            _fail(ValueError, "duplicate_sequence_policy is only valid for the sequences annotation.")
+        ds.attrs[DUPLICATE_SEQUENCE_POLICY_ATTR] = duplicate_sequence_policy
     return publish_many(store_path, {(species, axis): ds}, produced_by=produced_by, relabel_tracks=relabel_tracks)[
         (species, axis)
     ]
@@ -619,7 +780,6 @@ def publish_many(
         schema = ann.get_axis(axis)
         label = annotation_label(species, axis)
         validated = ann.validate(candidate, schema, label=label)
-        ann.check_metadata_serializable(validated, label=label)
         prepared[(species, axis)] = (validated, schema, label)
 
     root = open_store(store_path, mode="a")
@@ -629,6 +789,11 @@ def publish_many(
         species, axis = key
         group = species_group(root, species)
         check_store_alignment(candidate, schema, group, label=label)
+        if axis == "sequences":
+            candidate = _prepare_sequence_annotation(candidate, group, label=label)
+            candidate = ann.validate(candidate, schema, label=label)
+            prepared[key] = (candidate, schema, label)
+        ann.check_metadata_serializable(candidate, label=label)
         previous[key] = initial_inventory.entry_for(species, axis)
         if axis == "tracks" and previous[key] is not None and not relabel_tracks:
             registered = resolve(store_path, species, axis, root=root, inventory=initial_inventory).dataset()

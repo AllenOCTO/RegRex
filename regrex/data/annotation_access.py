@@ -30,7 +30,9 @@ from regrex.data.annotations import (
     VariableInfo,
 )
 from regrex.data.dataset_store import (
+    SEQUENCE_HASH_VARIABLE,
     AnnotationEntry,
+    DuplicateSequencePolicy,
     annotation_label,
     open_store,
     publish,
@@ -60,6 +62,7 @@ def publish_frame(
     produced_by: str,
     provenance: Mapping[str, Any] | None = None,
     relabel_tracks: bool = False,
+    duplicate_sequence_policy: DuplicateSequencePolicy | None = None,
 ) -> AnnotationEntry:
     """:func:`publish` a DataFrame holding the axis ID column (``id`` or ``track_id``).
 
@@ -76,6 +79,9 @@ def publish_frame(
         relabel_tracks: Allow replacing registered tracks with a different ``track_id`` order;
             only for a ``target`` rewritten to that order (see
             :func:`~regrex.data.dataset_store.publish_many`).
+        duplicate_sequence_policy: For sequences, persist ``auto`` (the default), ``allow``, or
+            ``reject`` duplicate handling. ``auto`` allows identical short sequences at genomic
+            loci with distinct coordinate tuples and rejects coordinate-free duplicates.
 
     Example:
         >>> publish_frame(store, "human", "sequences", frame, description="ATAC peaks, hg38",
@@ -83,11 +89,24 @@ def publish_frame(
         ...               produced_by="notebook")  # doctest: +SKIP
     """
     schema = ann.get_axis(axis)
+    if axis == "sequences" and SEQUENCE_HASH_VARIABLE in frame.columns:
+        _fail(
+            InvalidAnnotationError,
+            f"{annotation_label(species, axis)}: {SEQUENCE_HASH_VARIABLE!r} is derived from stored seq and cannot "
+            "be supplied. Remove it; publication generates the hashes centrally.",
+        )
     ds = ann.from_frame(
         frame, schema, label=annotation_label(species, axis), description=description, variables=variables
     )
     return publish(
-        store_path, species, axis, ds, produced_by=produced_by, provenance=provenance, relabel_tracks=relabel_tracks
+        store_path,
+        species,
+        axis,
+        ds,
+        produced_by=produced_by,
+        provenance=provenance,
+        relabel_tracks=relabel_tracks,
+        duplicate_sequence_policy=duplicate_sequence_policy,
     )
 
 
@@ -173,6 +192,11 @@ def _with_variables(
     schema = ann.get_axis(axis)
     label = annotation_label(species, axis)
     ds = _existing_or_new(store_path, species, schema, annotation_description, label=label)
+    if schema.name == "sequences" and SEQUENCE_HASH_VARIABLE in variables:
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: {SEQUENCE_HASH_VARIABLE!r} is derived from stored seq and cannot be added or overwritten.",
+        )
     ann.check_not_reserved(list(variables), schema, label=label)
     existing = sorted(set(variables) & {str(n) for n in ds.data_vars})
     if existing and not overwrite:
