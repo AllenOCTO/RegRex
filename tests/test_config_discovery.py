@@ -70,6 +70,43 @@ def test_source_discovery_is_cwd_independent(decoy_cwd: Path) -> None:
     assert "decoy" not in cfg
 
 
+@pytest.mark.integration
+def test_fresh_editable_install_discovers_source_configs(decoy_cwd: Path) -> None:
+    assert not decoy_cwd.is_relative_to(ROOT), "Run installation probes outside the source checkout"
+    target = decoy_cwd / "editable-site"
+    _run(["uv", "pip", "install", "--no-deps", "--target", str(target), "--editable", str(ROOT)], ROOT)
+    before = set(decoy_cwd.rglob("*"))
+    # Only the fresh installation's .pth may add the checkout to sys.path;
+    # do not activate editable installs from the dependency environment.
+    probe = """
+import runpy
+import site
+import sys
+from pathlib import Path
+
+target, dependencies, source = sys.argv[1:]
+source = Path(source)
+site.addsitedir(target)
+sys.path.append(dependencies)
+import regrex
+from regrex import _config, train
+
+assert Path(regrex.__file__).resolve() == source / "regrex" / "__init__.py"
+assert Path(train.__file__).resolve() == source / "regrex" / "train.py"
+assert _config._config_path() == str(source / "conf")
+sys.argv = ["regrex-train", "--cfg", "job"]
+runpy.run_path(str(Path(target) / "bin" / "regrex-train"), run_name="__main__")
+"""
+    output = _run(
+        [sys.executable, "-I", "-S", "-B", "-c", probe, str(target), sysconfig.get_path("purelib"), str(ROOT)],
+        decoy_cwd,
+    )
+    with initialize_config_dir(config_dir=str(ROOT / "conf"), version_base=None):
+        expected = compose(config_name="config_train")
+    assert yaml.safe_load(output) == OmegaConf.to_container(expected, resolve=False)
+    assert set(decoy_cwd.rglob("*")) == before, "Config-only CLI created run outputs"
+
+
 @pytest.mark.parametrize(("project_name", "has_configs"), [(None, True), ("unrelated", True), ("regrex-bio", False)])
 def test_unverified_or_missing_source_configs_fail(
     decoy_cwd: Path,
