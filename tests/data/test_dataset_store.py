@@ -14,7 +14,13 @@ import zarr.core.attributes as zattrs
 
 from regrex.data import annotations as ann
 from regrex.data import dataset_store
-from regrex.data.annotation_access import add_annotation_variable, add_split, publish_frame, set_annotation_variables
+from regrex.data.annotation_access import (
+    add_annotation_variable,
+    add_split,
+    publish_frame,
+    set_annotation_variables,
+    set_annotation_variables_many,
+)
 from regrex.data.annotations import PROVENANCE_ATTR, AnnotationVariable, InvalidAnnotationError, VariableInfo
 from regrex.data.dataset_store import (
     DATASET_SCHEMA_VERSION,
@@ -510,6 +516,40 @@ class TestReservedNames:
             publish_frame(
                 store, SPECIES, "tracks", frame, description="T.", variables={"track": "Shadow."}, produced_by="t"
             )
+
+
+class TestSetAnnotationVariablesMany:
+    """Several annotations gain variables in one publication, or none does."""
+
+    def test_invalid_update_leaves_every_annotation_unchanged(self, tmp_path: Path) -> None:
+        store = make_store(tmp_path / "ds", species="human", n_sequences=2)
+        make_store(store, species="mouse", n_sequences=2)
+        add_annotation_variable(store, "mouse", "sequences", "gc", [0.1, 0.2], description="GC.")
+        before = read_inventory(zarr.open_group(store, mode="r"))
+        with pytest.raises(InvalidAnnotationError, match="already has variable"):
+            set_annotation_variables_many(
+                store,
+                {
+                    ("human", "sequences"): {"gc": AnnotationVariable([0.3, 0.4], description="GC.")},
+                    ("mouse", "sequences"): {"gc": AnnotationVariable([0.3, 0.4], description="GC.")},
+                },
+                produced_by="t",
+            )
+        assert read_inventory(zarr.open_group(store, mode="r")) == before
+
+    def test_updates_every_annotation(self, tmp_path: Path) -> None:
+        store = make_store(tmp_path / "ds", species="human", n_sequences=2)
+        make_store(store, species="mouse", n_sequences=2)
+        set_annotation_variables_many(
+            store,
+            {
+                (name, "sequences"): {"gc": AnnotationVariable([0.3, 0.4], description="GC.")}
+                for name in ("human", "mouse")
+            },
+            produced_by="t",
+        )
+        for name in ("human", "mouse"):
+            assert resolve(store, name, "sequences").read()["gc"].tolist() == [0.3, 0.4]
 
 
 class TestStoredRoundTrip:

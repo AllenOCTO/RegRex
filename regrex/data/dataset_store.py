@@ -17,7 +17,8 @@ verification leaves the previous generation authoritative. The superseded genera
 after the switch.
 
 Public write operations (``add_split``, ``publish_frame``, ...) live in
-:mod:`regrex.data.annotation_access`; every one of them ends in :func:`publish`.
+:mod:`regrex.data.annotation_access`; every one of them ends in :func:`publish` or
+:func:`publish_many`.
 
 Replacing annotations is a preparation step run by one writer while no process reads the dataset.
 Concurrent writers, or reading while writing, are unsupported. On local disk and object stores
@@ -556,48 +557,89 @@ def publish(
     Returns:
         The registered entry.
     """
-    import regrex
-
     schema = ann.get_axis(axis)
     label = annotation_label(species, axis)
     ds = ann.validate(ds, schema, label=label)
     if provenance is not None:
         ds.attrs[PROVENANCE_ATTR] = dict(provenance)
-    ann.check_metadata_serializable(ds, label=label)
+    return publish_many(store_path, {(species, axis): ds}, produced_by=produced_by)[(species, axis)]
+
+
+def publish_many(
+    store_path: str | Path,
+    datasets: Mapping[tuple[str, AxisName], xr.Dataset],
+    *,
+    produced_by: str,
+) -> dict[tuple[str, AxisName], AnnotationEntry]:
+    """Atomically register several annotations after staging and verifying every generation.
+
+    The inventory is switched once, after every candidate passes the same validation and
+    read-back checks as :func:`publish`. If staging or verification fails, all prior inventory
+    entries and their generations remain authoritative; a retry removes unregistered staged
+    generations before writing fresh candidates.
+    """
+    import regrex
+
+    if not datasets:
+        return {}
+
+    prepared: dict[tuple[str, AxisName], tuple[xr.Dataset, AnnotationAxis, str]] = {}
+    for (species, axis), candidate in datasets.items():
+        schema = ann.get_axis(axis)
+        label = annotation_label(species, axis)
+        validated = ann.validate(candidate, schema, label=label)
+        ann.check_metadata_serializable(validated, label=label)
+        prepared[(species, axis)] = (validated, schema, label)
 
     root = open_store(store_path, mode="a")
-    group = species_group(root, species)
-    check_store_alignment(ds, schema, group, label=label)
-    previous = read_inventory(root).entry_for(species, axis)
+    initial_inventory = read_inventory(root)
+    previous: dict[tuple[str, AxisName], AnnotationEntry | None] = {}
+    for key, (candidate, schema, label) in prepared.items():
+        species, axis = key
+        group = species_group(root, species)
+        check_store_alignment(candidate, schema, group, label=label)
+        previous[key] = initial_inventory.entry_for(species, axis)
 
-    axis_group = group.require_group(ANNOTATIONS_GROUP).require_group(axis)
-    for name in list(axis_group.group_keys()):
-        stale = f"{species}/{ANNOTATIONS_GROUP}/{axis}/{name}"
-        if previous is None or stale != previous.path:
-            logger.info("%s: deleting unregistered generation %s.", label, stale)
-            del axis_group[name]
+        axis_group = group.require_group(ANNOTATIONS_GROUP).require_group(axis)
+        for name in list(axis_group.group_keys()):
+            stale = f"{species}/{ANNOTATIONS_GROUP}/{axis}/{name}"
+            if previous[key] is None or stale != previous[key].path:
+                logger.info("%s: deleting unregistered generation %s.", label, stale)
+                del axis_group[name]
 
-    path = f"{species}/{ANNOTATIONS_GROUP}/{axis}/{uuid4().hex}"
-    _write_annotation(ds, str(store_path), path, schema)
-    expected = ann.annotation_digest(ds, schema)
-    entry = AnnotationEntry(
-        species=species,
-        axis=axis,
-        path=path,
-        n_rows=expected.n_rows,
-        sha256=expected.sha256,
-        produced_by=produced_by,
-        regrex_version=regrex.__version__,
-    )
-    # A fresh handle: a long-lived root would write back stale cached attrs.
+    staged: dict[tuple[str, AxisName], AnnotationEntry] = {}
+    for key, (candidate, schema, _label) in prepared.items():
+        species, axis = key
+        path = f"{species}/{ANNOTATIONS_GROUP}/{axis}/{uuid4().hex}"
+        _write_annotation(candidate, str(store_path), path, schema)
+        expected = ann.annotation_digest(candidate, schema)
+        entry = AnnotationEntry(
+            species=species,
+            axis=axis,
+            path=path,
+            n_rows=expected.n_rows,
+            sha256=expected.sha256,
+            produced_by=produced_by,
+            regrex_version=regrex.__version__,
+        )
+        fresh = zarr.open_group(str(store_path), mode="a")
+        _load_checked(fresh, entry)
+        staged[key] = entry
+
+    # Build the complete replacement in memory and write the root attr exactly once.
     fresh = zarr.open_group(str(store_path), mode="a")
-    _load_checked(fresh, entry)
-    fresh.attrs[INVENTORY_ATTR] = read_inventory(fresh).with_entry(entry).to_dict()
-    logger.info("%s: registered %s (%d rows).", label, path, entry.n_rows)
+    updated_inventory = read_inventory(fresh)
+    for entry in staged.values():
+        updated_inventory = updated_inventory.with_entry(entry)
+    fresh.attrs[INVENTORY_ATTR] = updated_inventory.to_dict()
 
-    if previous is not None and previous.path != path and isinstance(fresh.get(previous.path), zarr.Group):
-        del fresh[previous.path]
-    return entry
+    for key, entry in staged.items():
+        label = prepared[key][2]
+        logger.info("%s: registered %s (%d rows).", label, entry.path, entry.n_rows)
+        old = previous[key]
+        if old is not None and old.path != entry.path and isinstance(fresh.get(old.path), zarr.Group):
+            del fresh[old.path]
+    return staged
 
 
 def _write_annotation(ds: xr.Dataset, store: Any, group: str, axis: AnnotationAxis) -> None:

@@ -274,6 +274,7 @@ several variables in one publication. Other variables, their attrs and the prove
 | `regrex.data.dataset_store.resolve(store, species, axis)` | Registered annotation; `.read()` → DataFrame, `.dataset()` → Xarray. |
 | `regrex.data.annotation_access.add_split(...)` / `add_annotation_variable(...)` | Add one described variable (creating sequences if needed). |
 | `regrex.data.annotation_access.set_annotation_variables(...)` | Add or replace several variables in one publication. |
+| `regrex.data.annotation_access.set_annotation_variables_many(...)` | The same for several species or axes, all or none. |
 | `regrex.data.annotation_access.publish_frame(...)` | Write a whole annotation (used by builders). |
 | `regrex.data.dataset_store.read_inventory(root)` | Registered generations, row counts and digests. |
 

@@ -1,7 +1,8 @@
 """Public operations that add or update annotations of a RegRex dataset.
 
 Each operation validates its input against the schema (:mod:`regrex.data.annotations`) and ends in
-the single publication path, :func:`regrex.data.dataset_store.publish`, which writes a new
+the publication path, :func:`regrex.data.dataset_store.publish` (or
+:func:`~regrex.data.dataset_store.publish_many` for several annotations at once), which writes a new
 generation, verifies it and switches the inventory to it. Read annotations with
 :func:`regrex.data.dataset_store.resolve`.
 """
@@ -33,6 +34,7 @@ from regrex.data.dataset_store import (
     annotation_label,
     open_store,
     publish,
+    publish_many,
     read_inventory,
     resolve,
     species_group,
@@ -106,6 +108,62 @@ def set_annotation_variables(
         MissingAnnotationError: The annotation does not exist and cannot be created (tracks, or
             no ``annotation_description``).
     """
+    updated = _with_variables(
+        store_path,
+        species,
+        axis,
+        variables,
+        produced_by=produced_by,
+        overwrite=overwrite,
+        annotation_description=annotation_description,
+    )
+    return publish(store_path, species, axis, updated, produced_by=produced_by)
+
+
+def set_annotation_variables_many(
+    store_path: str | Path,
+    updates: Mapping[tuple[str, AxisName], Mapping[str, AnnotationVariable]],
+    *,
+    produced_by: str,
+    overwrite: bool = False,
+    annotation_description: str | None = None,
+) -> dict[tuple[str, AxisName], AnnotationEntry]:
+    """Apply :func:`set_annotation_variables` to several annotations in one publication.
+
+    Every update is prepared and validated before anything is written, and the inventory is
+    switched once (:func:`~regrex.data.dataset_store.publish_many`): either every annotation gets
+    its new variables or none does.
+
+    Raises:
+        InvalidAnnotationError: As :func:`set_annotation_variables`, for any update.
+        MissingAnnotationError: As :func:`set_annotation_variables`, for any update.
+    """
+    candidates = {
+        (species, axis): _with_variables(
+            store_path,
+            species,
+            axis,
+            variables,
+            produced_by=produced_by,
+            overwrite=overwrite,
+            annotation_description=annotation_description,
+        )
+        for (species, axis), variables in updates.items()
+    }
+    return publish_many(store_path, candidates, produced_by=produced_by)
+
+
+def _with_variables(
+    store_path: str | Path,
+    species: str,
+    axis: AxisName,
+    variables: Mapping[str, AnnotationVariable],
+    *,
+    produced_by: str,
+    overwrite: bool,
+    annotation_description: str | None,
+) -> xr.Dataset:
+    """The annotation with ``variables`` added or replaced, not yet published."""
     schema = ann.get_axis(axis)
     label = annotation_label(species, axis)
     ds = _existing_or_new(store_path, species, schema, annotation_description, label=label)
@@ -128,8 +186,7 @@ def set_annotation_variables(
                 "produced_by": produced_by,
             },
         )
-    updated = ds.assign(normalized)
-    return publish(store_path, species, axis, updated, produced_by=produced_by)
+    return ds.assign(normalized)
 
 
 def _align_series(values: Any, ds: xr.Dataset, schema: AnnotationAxis, *, label: str) -> Any:

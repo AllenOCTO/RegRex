@@ -31,7 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
-from regrex.data.annotation_access import set_annotation_variables
+from regrex.data.annotation_access import set_annotation_variables_many
 from regrex.data.annotations import (
     ROLE_SPLIT,
     SPLIT_NAMES,
@@ -194,17 +194,24 @@ def assign_splits_to_sequences(
             raise InvalidAnnotationError(msg)
         planned[species] = _split_values(int(sequences.sizes["sequence"]), splits, species)
 
+    # One publication for all species: a failure leaves every species on its previous scheme.
+    set_annotation_variables_many(
+        store_path,
+        {
+            (species, "sequences"): {
+                column: AnnotationVariable(
+                    split, description=description, role=ROLE_SPLIT, attrs=dict(provenance or {})
+                )
+            }
+            for species, split in planned.items()
+        },
+        produced_by="scripts/assign_orthology_splits.py",
+        overwrite=overwrite,
+    )
+
     stats = {}
     for species, split in planned.items():
         n_rows = len(split)
-        set_annotation_variables(
-            store_path,
-            species,
-            "sequences",
-            {column: AnnotationVariable(split, description=description, role=ROLE_SPLIT, attrs=dict(provenance or {}))},
-            produced_by="scripts/assign_orthology_splits.py",
-            overwrite=overwrite,
-        )
         logger.info(f"[{species}] Updated the sequence annotation with split assignments ({column!r})")
 
         # Check for unassigned windows
