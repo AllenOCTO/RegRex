@@ -209,10 +209,10 @@ def test_shift_pad_central_window_matches_at_contig_start(tmp_path):
 
 
 def test_assign_dataset_splits_from_folds_rewrites_split_variable(tmp_path):
-    """Regenerating 'split' from 'fold' replaces only that variable of the regions annotation."""
+    """Regenerating 'split' from 'fold' replaces only that variable of the sequence annotation."""
     store = tmp_path / "d.zarr"
     n = 8
-    regions = pd.DataFrame(
+    sequences = pd.DataFrame(
         {
             "id": [f"w{i}" for i in range(n)],
             "chromosome": ["chr1"] * n,
@@ -221,18 +221,18 @@ def test_assign_dataset_splits_from_folds_rewrites_split_variable(tmp_path):
             "fold": [f"fold{i % 4}" for i in range(n)],
         }
     )
-    make_store(store, species="human", n_regions=n, regions=regions)
+    make_store(store, species="human", n_sequences=n, sequences=sequences)
 
     counts = assign_dataset_splits_from_folds(store, "human", val_folds=[1], test_folds=[2])
 
-    frame = resolve(store, "human", "regions").read()
+    frame = resolve(store, "human", "sequences").read()
     assert set(frame.loc[frame["fold"] == "fold1", "split"]) == {"val"}
     assert set(frame.loc[frame["fold"] == "fold2", "split"]) == {"test"}
     assert set(frame.loc[frame["fold"].isin(["fold0", "fold3"]), "split"]) == {"train"}
     assert counts == {"val": 2, "test": 2, "train": 4}
     # The rewritten variable carries role "split" and a description; "fold" (raw labels, not
     # necessarily train/val/test) is untouched and keeps its own, non-split, role.
-    ds = resolve(store, "human", "regions").dataset()
+    ds = resolve(store, "human", "sequences").dataset()
     assert ds["split"].attrs["role"] == "split"
     assert ds["split"].attrs["description"]
     assert ds["fold"].attrs.get("role") is None

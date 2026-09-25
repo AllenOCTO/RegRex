@@ -1,16 +1,16 @@
 """
-Per-region specificity scoring for peak-regression fine-tuning.
+Per-sequence specificity scoring for peak-regression fine-tuning.
 
-Produces a per-region scalar (Gini or proportion) across cell types and a boolean
-``is_specific`` flag, meant to be published as variables on the species' ``regions``
+Produces a per-sequence scalar (Gini or proportion) across cell types and a boolean
+``is_specific`` flag, meant to be published as variables on the species' ``sequences``
 annotation (see :mod:`regrex.data.annotations`). Downstream,
 :class:`~regrex.data.zarr_dataset.SingleSpecieDataset` filters its split indices to keep only
 rows flagged specific, enabling two-stage training (pretrain on all peaks, then fine-tune on
 specific peaks).
 
 :func:`compute_specificity` returns a DataFrame with columns:
-    id           str    Must match ``<species>/id[i]`` (and the regions annotation's ``id``).
-    specificity  f32    Per-region scalar (e.g. max Gini across cell types).
+    id           str    Must match ``<species>/id[i]`` (and the sequence annotation's ``id``).
+    specificity  f32    Per-sequence scalar (e.g. max Gini across cell types).
     method       str    Constant across the file: "gini" or "proportion".
     is_specific  bool   Result of applying the configured rule + threshold.
 
@@ -51,7 +51,7 @@ def aggregate_target(
 ) -> np.ndarray:
     """Collapse a target array of shape ``(N, output_bins, C)`` to ``(N, C)``.
 
-    Used before computing per-region specificity scores. When ``output_bins == 1`` this
+    Used before computing per-sequence specificity scores. When ``output_bins == 1`` this
     is a trivial squeeze regardless of the ``aggregator`` value.
 
     Args:
@@ -107,10 +107,10 @@ def compute_gini(matrix: np.ndarray) -> np.ndarray:
     """Per-row Gini across cell types.
 
     Args:
-        matrix: ``(N, C)`` per-region-per-celltype values (nonnegative expected).
+        matrix: ``(N, C)`` per-sequence-per-celltype values (nonnegative expected).
 
     Returns:
-        ``(N,)`` array of per-region Gini scores.
+        ``(N,)`` array of per-sequence Gini scores.
     """
     if matrix.ndim != 2:
         msg = f"compute_gini expects (N, C); got shape {matrix.shape}"
@@ -123,7 +123,7 @@ def compute_proportion(matrix: np.ndarray) -> np.ndarray:
     """Per-row proportion = max / sum across cell types.
 
     Args:
-        matrix: ``(N, C)`` per-region-per-celltype values (nonnegative expected).
+        matrix: ``(N, C)`` per-sequence-per-celltype values (nonnegative expected).
 
     Returns:
         ``(N,)`` proportion scores in ``[0, 1]``. Zero-sum rows map to 0.
@@ -148,10 +148,10 @@ def compute_proportion(matrix: np.ndarray) -> np.ndarray:
 def apply_std_rule(scores: np.ndarray, std_threshold: float) -> tuple[np.ndarray, dict]:
     """Flag rows whose score exceeds ``mean + std_threshold * std``.
 
-    Applies to any per-region score (Gini, proportion, etc.).
+    Applies to any per-sequence score (Gini, proportion, etc.).
 
     Args:
-        scores: ``(N,)`` per-region scores.
+        scores: ``(N,)`` per-sequence scores.
         std_threshold: Number of standard deviations above the mean.
 
     Returns:
@@ -177,7 +177,7 @@ def apply_std_rule(scores: np.ndarray, std_threshold: float) -> tuple[np.ndarray
 
 
 def _score_matrix(matrix: np.ndarray, method: Literal["gini", "proportion"]) -> np.ndarray:
-    """Dispatch a per-region score over an ``(N, C)`` matrix."""
+    """Dispatch a per-sequence score over an ``(N, C)`` matrix."""
     if method == "gini":
         return compute_gini(matrix)
     if method == "proportion":
@@ -196,16 +196,16 @@ def compute_specificity(
     aggregator: Literal["mean_all", "max"] = "mean_all",
     chunk_size: int = 8192,
 ) -> tuple[pd.DataFrame, dict]:
-    """Compute per-region specificity scores for one species.
+    """Compute per-sequence specificity scores for one species.
 
     Reads ``<zarr_root>/<species>/target`` and ``<zarr_root>/<species>/id`` and returns a
     dataframe with columns ``id``, ``specificity``, ``method`` and ``is_specific``, alongside a
     metadata dict recording the exact parameters used (for provenance).
 
-    The target array is streamed over the region (``N``) axis in ``chunk_size``
+    The target array is streamed over the sequence (``N``) axis in ``chunk_size``
     blocks: only the aggregated ``(N, C)`` slice per chunk and the final
     ``(N,)`` scores are held in memory, never the full ``(N, output_bins, C)`` array. This
-    keeps peak-height zarrs with millions of regions within RAM.
+    keeps peak-height zarrs with millions of sequences within RAM.
 
     Args:
         zarr_root: Path to the zarr root.
@@ -215,7 +215,7 @@ def compute_specificity(
             (``mean + std_threshold * std``) is shipped in v1.
         std_threshold: Threshold in standard deviations above the mean.
         aggregator: Reduction across the ``output_bins`` axis when ``output_bins > 1``.
-        chunk_size: Number of regions read per streaming block.
+        chunk_size: Number of sequences read per streaming block.
 
     Returns:
         Tuple of (dataframe with columns ``id``, ``specificity``, ``method``, ``is_specific``,

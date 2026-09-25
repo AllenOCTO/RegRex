@@ -12,7 +12,6 @@ from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
 from regrex.data.augmentations import Augmentation
-from regrex.data.dataset import resolve_store_path
 from regrex.data.zarr_dataset import (
     MultiSpecieEpochSampler,
     MultiSpecieRandomDataset,
@@ -20,7 +19,6 @@ from regrex.data.zarr_dataset import (
     collate_multispecies_random,
 )
 from regrex.utils.logger import setup_logger
-from regrex.utils.remote_paths import is_remote
 
 logger = setup_logger(__name__)
 
@@ -68,7 +66,7 @@ class ZarrDataModule(L.LightningDataModule):
                 (e.g. ``{"stochastic_shift": {"max_shift": 4, "p_no_shift": 0.25}}``).
                 See `regrex.data.augmentations` for the registry and
                 `SingleSpecieDataset` for how the list is applied.
-            verify_annotations: Verify the dataset's regions and tracks annotations once
+            verify_annotations: Verify the dataset's sequence and tracks annotations once
                 per dataset construction (see `SingleSpecieDataset`).
         """
         super().__init__()
@@ -85,7 +83,9 @@ class ZarrDataModule(L.LightningDataModule):
             if OmegaConf.is_config(_val):
                 self.hparams[_key] = OmegaConf.to_container(_val, resolve=True)
 
-        self.zarr_root = self._resolve_root(zarr_root)
+        # Kept as configured: the dataset constructors resolve it in setup(), so data may appear
+        # after construction (e.g. in prepare_data) and remote URLs are passed through untouched.
+        self.zarr_root = zarr_root
         self.mode = mode
         self.split_config = split_config
         self.target_array = target_array
@@ -107,25 +107,6 @@ class ZarrDataModule(L.LightningDataModule):
         self.train_dataset: SingleSpecieDataset | MultiSpecieRandomDataset | None = None
         self.val_dataset: SingleSpecieDataset | MultiSpecieRandomDataset | None = None
         self.test_dataset: SingleSpecieDataset | MultiSpecieRandomDataset | None = None
-
-    @staticmethod
-    def _resolve_root(zarr_root: str | Path) -> str | Path:
-        """Resolve a dataset directory to its Zarr store, tolerating data that is not there yet.
-
-        A LightningDataModule may legitimately be constructed before the dataset exists
-        (``prepare_data`` downloads it), so a missing store defers resolution to
-        :meth:`setup` rather than failing construction. An ambiguous dataset directory is
-        a configuration error and still raises immediately.
-        """
-        try:
-            store_path = resolve_store_path(zarr_root)
-        except FileNotFoundError:
-            logger.warning(
-                "No Zarr store found under %s yet; deferring store resolution to setup().",
-                zarr_root,
-            )
-            return zarr_root if is_remote(zarr_root) else Path(zarr_root)
-        return store_path if is_remote(store_path) else Path(store_path)
 
     def _make_dataset(self, split: SplitName) -> SingleSpecieDataset | MultiSpecieRandomDataset:
         """Construct the dataset for one split, sharing kwargs across single/multi-species modes.
@@ -166,7 +147,6 @@ class ZarrDataModule(L.LightningDataModule):
         Args:
             stage: ``"train"``, ``"test"``, or ``None`` (both).
         """
-        self.zarr_root = self._resolve_root(self.zarr_root)
         if stage == "train" or stage is None:
             self.train_dataset = self._make_dataset("train")
             self.val_dataset = self._make_dataset("val")

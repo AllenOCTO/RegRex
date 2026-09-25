@@ -4,13 +4,13 @@ Compute and save orthology-aware splits for multi-species datasets.
 
 This script:
 1. Loads orthology graph from enhancer-designer-data outputs
-2. Loads each species' registered ``regions`` annotation
+2. Loads each species' registered ``sequences`` annotation
 3. Computes component-based train/val/test splits using orthology
-4. Writes the split assignment into each species' ``regions`` annotation as a new variable
+4. Writes the split assignment into each species' ``sequences`` annotation as a new variable
    (``--column``, default ``split``), with the split parameters recorded as that variable's
    attrs. Windows outside the orthology graph are ``"unassigned"``.
 
-The dataset's ``regions`` annotation must already be published (run
+The dataset's ``sequences`` annotation must already be published (run
 scripts/convert_parquet_annotations.py first for a dataset with Parquet annotations). The
 updated split column can then be used directly by the datamodule for training.
 
@@ -31,8 +31,15 @@ from pathlib import Path
 
 import numpy as np
 
-from regrex.data.annotations import ROLE_SPLIT, SPLIT_NAMES, UNASSIGNED_SPLIT, InvalidAnnotationError
-from regrex.data.dataset_store import AnnotationVariable, resolve, set_annotation_variables
+from regrex.data.annotation_access import set_annotation_variables
+from regrex.data.annotations import (
+    ROLE_SPLIT,
+    SPLIT_NAMES,
+    UNASSIGNED_SPLIT,
+    AnnotationVariable,
+    InvalidAnnotationError,
+)
+from regrex.data.dataset_store import resolve
 from regrex.data.orthology import build_orthology_index, create_component_splits
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import path_exists
@@ -99,7 +106,7 @@ def parse_args():
     parser.add_argument(
         "--column",
         default="split",
-        help="Regions annotation variable to write the split assignment into (default: split). "
+        help="Sequence annotation variable to write the split assignment into (default: split). "
         "Use a different name to add a second split scheme alongside an existing one.",
     )
     parser.add_argument(
@@ -150,7 +157,7 @@ def default_description(args: argparse.Namespace) -> str:
     )
 
 
-def assign_splits_to_regions(
+def assign_splits_to_sequences(
     species_list: list[str],
     splits: dict,
     store_path: Path | str,
@@ -160,12 +167,12 @@ def assign_splits_to_regions(
     provenance: dict | None = None,
     description: str | None = None,
 ) -> dict:
-    """Write the split assignment into each species' registered ``regions`` annotation.
+    """Write the split assignment into each species' registered ``sequences`` annotation.
 
     Args:
         species_list: List of species names.
         splits: Output from create_component_splits.
-        store_path: Dataset store whose ``regions`` annotation to update.
+        store_path: Dataset store whose ``sequences`` annotation to update.
         column: AnnotationVariable name to write the split assignment into.
         overwrite: Replace an existing ``column`` variable.
         provenance: Small JSON descriptor recorded as ``column``'s variable attrs.
@@ -178,12 +185,14 @@ def assign_splits_to_regions(
     # Check every species before writing any, so a failure cannot leave species on different schemes.
     planned = {}
     for species in species_list:
-        regions = resolve(store_path, species, "regions").dataset()
-        if column in regions.data_vars and not overwrite:
-            msg = f"[{species}] regions annotation already has {column!r}; pass --overwrite or choose another --column."
+        sequences = resolve(store_path, species, "sequences").dataset()
+        if column in sequences.data_vars and not overwrite:
+            msg = (
+                f"[{species}] sequence annotation already has {column!r}; pass --overwrite or choose another --column."
+            )
             logger.error(msg)
             raise InvalidAnnotationError(msg)
-        planned[species] = _split_values(int(regions.sizes["region"]), splits, species)
+        planned[species] = _split_values(int(sequences.sizes["sequence"]), splits, species)
 
     stats = {}
     for species, split in planned.items():
@@ -191,12 +200,12 @@ def assign_splits_to_regions(
         set_annotation_variables(
             store_path,
             species,
-            "regions",
+            "sequences",
             {column: AnnotationVariable(split, description=description, role=ROLE_SPLIT, attrs=dict(provenance or {}))},
             produced_by="scripts/assign_orthology_splits.py",
             overwrite=overwrite,
         )
-        logger.info(f"[{species}] Updated the regions annotation with split assignments ({column!r})")
+        logger.info(f"[{species}] Updated the sequence annotation with split assignments ({column!r})")
 
         # Check for unassigned windows
         n_unassigned = int((split == UNASSIGNED_SPLIT).sum())
@@ -276,10 +285,10 @@ def main():
         min_component_size=args.min_component_size,
     )
 
-    # Update each species' regions annotation in place. The split parameters are recorded as the
+    # Update each species' sequence annotation in place. The split parameters are recorded as the
     # written variable's own attrs -- no separate metadata file.
-    logger.info(f"Adding split assignments to the regions annotation (column={args.column!r})...")
-    stats = assign_splits_to_regions(
+    logger.info(f"Adding split assignments to the sequence annotation (column={args.column!r})...")
+    stats = assign_splits_to_sequences(
         species_list=args.species,
         splits=splits,
         store_path=args.zarr_root,
@@ -293,9 +302,9 @@ def main():
     logger.info("=" * 80)
     logger.info("SUMMARY")
     logger.info("=" * 80)
-    logger.info("Updated regions annotations:")
+    logger.info("Updated sequence annotations:")
     for species in args.species:
-        logger.info(f"  {species}: regions annotation")
+        logger.info(f"  {species}: sequence annotation")
     logger.info("Total sequences:")
     for split_name in ["train", "val", "test"]:
         total = sum(stats[sp].get(split_name, 0) for sp in args.species)

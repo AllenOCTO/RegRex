@@ -10,9 +10,10 @@ import zarr
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
+from regrex.data.annotation_access import publish_frame
 from regrex.data.annotations import InvalidAnnotationError
 from regrex.data.augmentations import ReverseComplement, StochasticShift
-from regrex.data.dataset_store import publish_frame, read_inventory, stamp_schema_version
+from regrex.data.dataset_store import read_inventory, stamp_schema_version
 from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
 from regrex.data.target_storage import (
     TARGET_MATERIALIZATIONS_ATTR,
@@ -31,7 +32,7 @@ from tests.data.store_helpers import make_store, publish_annotations
 
 
 def _publish(zarr_root, species: str, coords_df: pd.DataFrame, track_ids) -> None:
-    """Publish regions + tracks annotations for a species already holding seq/target/id."""
+    """Publish sequences + tracks annotations for a species already holding seq/target/id."""
     publish_annotations(str(zarr_root), species, coords_df, track_ids)
 
 
@@ -1301,7 +1302,7 @@ def test_dataset_returns_target_mask(padded_zarr_data):
 
 
 def test_dataset_without_padding_columns_omits_target_mask(tmp_path):
-    """A regions annotation without padding variables cannot provide an explicit target mask."""
+    """A sequence annotation without padding variables cannot provide an explicit target mask."""
     zarr_root = tmp_path / "legacy.zarr"
 
     root = zarr.open_group(str(zarr_root), mode="w")
@@ -1367,9 +1368,9 @@ def test_legacy_target_invalidity_falls_back_to_content_mask(tmp_path, caplog):
     assert "target-invalidity variable(s)" in caplog.text
 
 
-def test_regions_row_count_must_match_zarr(tmp_path):
-    """Publishing a regions annotation with fewer rows than the zarr arrays must be rejected."""
-    zarr_root = tmp_path / "mismatched_regions.zarr"
+def test_sequences_row_count_must_match_zarr(tmp_path):
+    """Publishing a sequence annotation with fewer rows than the zarr arrays must be rejected."""
+    zarr_root = tmp_path / "mismatched_sequences.zarr"
     root = zarr.open_group(str(zarr_root), mode="w")
     stamp_schema_version(root)
     grp = root.create_group("human")
@@ -1387,13 +1388,13 @@ def test_regions_row_count_must_match_zarr(tmp_path):
         }
     )
 
-    with pytest.raises(InvalidAnnotationError, match="1 regions but 'seq' has 2 rows"):
+    with pytest.raises(InvalidAnnotationError, match="1 sequences but 'seq' has 2 rows"):
         publish_frame(
             str(zarr_root),
             "human",
-            "regions",
+            "sequences",
             coords_df,
-            description="Test regions annotation.",
+            description="Test sequence annotation.",
             variables={"left_pad": "Test variable left_pad.", "right_pad": "Test variable right_pad."},
             produced_by="test fixture",
         )
@@ -1467,13 +1468,13 @@ class TestTargetTransformParams:
 
 
 # ---------------------------------------------------------------------------
-# Split by regions-annotation column, tracks-annotation labels, and annotation verification
+# Split by sequence-annotation column, tracks-annotation labels, and annotation verification
 # ---------------------------------------------------------------------------
 
 
 def _annotation_store(tmp_path, name: str = "annot.zarr"):
-    """A tiny single-species store with two split schemes on the regions annotation."""
-    regions = pd.DataFrame(
+    """A tiny single-species store with two split schemes on the sequence annotation."""
+    sequences = pd.DataFrame(
         {
             "id": ["a", "b", "c", "d"],
             "chromosome": ["chr1"] * 4,
@@ -1486,7 +1487,7 @@ def _annotation_store(tmp_path, name: str = "annot.zarr"):
         }
     )
     store = tmp_path / name
-    make_store(store, species="human", n_regions=4, regions=regions)
+    make_store(store, species="human", n_sequences=4, sequences=sequences)
     return store
 
 
@@ -1500,7 +1501,7 @@ def test_split_by_annotation_uses_default_split_column(tmp_path):
 
 
 def test_split_by_annotation_selects_named_column(tmp_path):
-    """Naming a different regions-annotation variable selects that split scheme instead."""
+    """Naming a different sequence-annotation variable selects that split scheme instead."""
     store = _annotation_store(tmp_path)
     dataset = SingleSpecieDataset(
         zarr_root=store,
@@ -1512,7 +1513,7 @@ def test_split_by_annotation_selects_named_column(tmp_path):
 
 
 def test_split_by_annotation_unknown_column_raises(tmp_path):
-    """An unknown split column names the available split-role regions-annotation variables."""
+    """An unknown split column names the available split-role sequence-annotation variables."""
     store = _annotation_store(tmp_path)
     with pytest.raises(ValueError, match="no split variable 'nonexistent'"):
         SingleSpecieDataset(
@@ -1523,8 +1524,8 @@ def test_split_by_annotation_unknown_column_raises(tmp_path):
         )
 
 
-def test_split_by_annotation_excludes_unassigned_regions(tmp_path):
-    """Regions marked unassigned belong to no split."""
+def test_split_by_annotation_excludes_unassigned_sequences(tmp_path):
+    """Sequences marked unassigned belong to no split."""
     store = _annotation_store(tmp_path)
     config = {"method": "annotation", "column": "fold_1"}
     selected = [
@@ -1535,7 +1536,7 @@ def test_split_by_annotation_excludes_unassigned_regions(tmp_path):
 
 
 def test_split_by_annotation_column_without_split_role_raises(tmp_path):
-    """A column present on the regions annotation but not tagged role 'split' cannot be selected.
+    """A column present on the sequence annotation but not tagged role 'split' cannot be selected.
 
     Values under a split-role column are guaranteed valid by the annotation's own write-time
     validation (see `regrex.data.annotations`), so this is the only unknown-split-value defense
@@ -1551,7 +1552,7 @@ def test_split_by_annotation_column_without_split_role_raises(tmp_path):
 def test_celltype_names_come_from_tracks_annotation(tmp_path):
     """The dataset's celltype_names are the tracks annotation's track_id, in row order."""
     store = tmp_path / "tracks.zarr"
-    make_store(store, species="human", n_regions=4, track_ids=["tA", "tB", "tC"])
+    make_store(store, species="human", n_sequences=4, track_ids=["tA", "tB", "tC"])
     dataset = SingleSpecieDataset(
         zarr_root=store,
         split="train",
@@ -1562,26 +1563,26 @@ def test_celltype_names_come_from_tracks_annotation(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Annotations are optional: absent regions/tracks and split-only regions
+# Annotations are optional: absent sequences/tracks and split-only sequences
 # ---------------------------------------------------------------------------
 
 _CHROMOSOME_TRAIN_ONLY = {"method": "chromosome", "train_chroms": "auto", "val_chroms": [], "test_chroms": []}
 
 
 def test_method_chromosome_without_coordinates_raises(tmp_path):
-    """A regions annotation with only a split variable (no coordinates) cannot back method='chromosome'."""
+    """A sequence annotation with only a split variable (no coordinates) cannot back method='chromosome'."""
     store = tmp_path / "split_only.zarr"
-    regions = pd.DataFrame({"id": ["a", "b", "c", "d"], "split": ["train", "train", "val", "test"]})
-    make_store(store, species="human", n_regions=4, regions=regions)
-    with pytest.raises(ValueError, match="needs a regions annotation with coordinates"):
+    sequences = pd.DataFrame({"id": ["a", "b", "c", "d"], "split": ["train", "train", "val", "test"]})
+    make_store(store, species="human", n_sequences=4, sequences=sequences)
+    with pytest.raises(ValueError, match="needs a sequence annotation with coordinates"):
         SingleSpecieDataset(zarr_root=store, split="train", species="human", split_config=_CHROMOSOME_TRAIN_ONLY)
 
 
 def test_method_annotation_with_split_only_regions_works(tmp_path):
-    """A regions annotation carrying only a split variable (no coordinates) is enough for method='annotation'."""
+    """A sequence annotation carrying only a split variable (no coordinates) is enough for method='annotation'."""
     store = tmp_path / "split_only.zarr"
-    regions = pd.DataFrame({"id": ["a", "b", "c", "d"], "split": ["train", "train", "val", "test"]})
-    make_store(store, species="human", n_regions=4, regions=regions)
+    sequences = pd.DataFrame({"id": ["a", "b", "c", "d"], "split": ["train", "train", "val", "test"]})
+    make_store(store, species="human", n_sequences=4, sequences=sequences)
     dataset = SingleSpecieDataset(
         zarr_root=store, split="train", species="human", split_config={"method": "annotation"}
     )
@@ -1589,27 +1590,27 @@ def test_method_annotation_with_split_only_regions_works(tmp_path):
 
 
 def test_method_annotation_without_any_annotation_raises(tmp_path):
-    """A dataset with only seq/target/id (no regions annotation at all) cannot be split by annotation."""
+    """A dataset with only seq/target/id (no sequence annotation at all) cannot be split by annotation."""
     store = tmp_path / "no_annotations.zarr"
-    make_store(store, species="human", n_regions=4, annotations=False)
-    with pytest.raises(ValueError, match="needs a regions annotation"):
+    make_store(store, species="human", n_sequences=4, annotations=False)
+    with pytest.raises(ValueError, match="needs a sequence annotation"):
         SingleSpecieDataset(zarr_root=store, split="train", species="human", split_config={"method": "annotation"})
 
 
 def test_method_chromosome_without_any_annotation_raises(tmp_path):
-    """A dataset with only seq/target/id (no regions annotation at all) cannot be split by chromosome."""
+    """A dataset with only seq/target/id (no sequence annotation at all) cannot be split by chromosome."""
     store = tmp_path / "no_annotations.zarr"
-    make_store(store, species="human", n_regions=4, annotations=False)
-    with pytest.raises(ValueError, match="needs a regions annotation with coordinates"):
+    make_store(store, species="human", n_sequences=4, annotations=False)
+    with pytest.raises(ValueError, match="needs a sequence annotation with coordinates"):
         SingleSpecieDataset(zarr_root=store, split="train", species="human", split_config=_CHROMOSOME_TRAIN_ONLY)
 
 
-def _regions_only_store(tmp_path, name: str, n_tracks: int = 3):
-    """A store with a registered regions annotation (with coordinates) but no tracks annotation.
+def _sequences_only_store(tmp_path, name: str, n_tracks: int = 3):
+    """A store with a registered sequence annotation (with coordinates) but no tracks annotation.
 
-    Method 'chromosome' only needs regions coordinates, so this is the smallest fixture that
+    Method 'chromosome' only needs sequences coordinates, so this is the smallest fixture that
     exercises the tracks-absent default without also hitting the (separate) requirement that
-    every split method needs *some* regions annotation.
+    every split method needs *some* sequence annotation.
     """
     store = tmp_path / name
     root = zarr.open_group(str(store), mode="w")
@@ -1621,14 +1622,14 @@ def _regions_only_store(tmp_path, name: str, n_tracks: int = 3):
     grp.create_array("id", data=np.array(ids))
     coords_df = pd.DataFrame({"id": ids, "chromosome": ["chr1", "chr1"], "start": [0, 8], "end": [8, 16]})
     publish_frame(
-        str(store), "human", "regions", coords_df, description="Test regions annotation.", produced_by="test fixture"
+        str(store), "human", "sequences", coords_df, description="Test sequence annotation.", produced_by="test fixture"
     )
     return store
 
 
 def test_default_track_names_when_tracks_annotation_absent(tmp_path, caplog):
     """Without a tracks annotation, celltype_names default to track_0, track_1, ... with a warning."""
-    store = _regions_only_store(tmp_path, "no_tracks.zarr", n_tracks=3)
+    store = _sequences_only_store(tmp_path, "no_tracks.zarr", n_tracks=3)
     dataset = SingleSpecieDataset(
         zarr_root=store,
         split="train",
@@ -1641,7 +1642,7 @@ def test_default_track_names_when_tracks_annotation_absent(tmp_path, caplog):
 
 def test_annotation_identity_omits_axes_with_no_registered_annotation(tmp_path):
     """annotation_identity reports only axes that are actually registered and read."""
-    store = _regions_only_store(tmp_path, "no_tracks_identity.zarr")
+    store = _sequences_only_store(tmp_path, "no_tracks_identity.zarr")
     dataset = SingleSpecieDataset(
         zarr_root=store,
         split="train",
@@ -1649,17 +1650,17 @@ def test_annotation_identity_omits_axes_with_no_registered_annotation(tmp_path):
         split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []},
     )
     identity = dataset.annotation_identity
-    assert "regions" in identity
+    assert "sequences" in identity
     assert "tracks" not in identity
 
 
 def test_verify_annotations_true_catches_tampered_value(tmp_path):
     """verify_annotations=True re-checks the registered digest; False trusts the store as-is."""
     store = tmp_path / "tampered.zarr"
-    make_store(store, species="human", n_regions=4)
+    make_store(store, species="human", n_sequences=4)
 
     root = zarr.open_group(str(store), mode="r")
-    entry = read_inventory(root).entry_for("human", "regions")
+    entry = read_inventory(root).entry_for("human", "sequences")
     assert entry is not None
 
     # Tamper with the registered generation directly, bypassing publish()/set_annotation_variables().

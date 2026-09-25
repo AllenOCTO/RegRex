@@ -39,9 +39,9 @@ if "similarity" in human:
     logger.info("  similarity: %s", sim_arr.shape)
     logger.info("  targets: %s", human["similarity"].attrs.get("target_species"))
 
-# Load the regions annotation
-coords: pd.DataFrame = resolve(zarr_base_path, "Homo_sapiens", "regions").read()
-logger.info("\nRegions sample:\n%s", coords.head(3))
+# Load the sequence annotation
+coords: pd.DataFrame = resolve(zarr_base_path, "Homo_sapiens", "sequences").read()
+logger.info("\nSequences sample:\n%s", coords.head(3))
 
 # Check one sequence
 i = 2

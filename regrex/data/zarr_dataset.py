@@ -87,7 +87,7 @@ class SingleSpecieDataset(Dataset):
     Use for: Training single-species baselines or when you want similarity
     weights for cross-species prediction.
 
-    The regions and tracks annotations are both optional (a store with only ``seq``/``target``/
+    The sequence and tracks annotations are both optional (a store with only ``seq``/``target``/
     ``id`` is valid); each is resolved only if registered. Their absence is tolerated where the
     dataset can proceed without them (default track names, all-valid padding), and raised as a
     clear ``ValueError`` where a requested feature genuinely needs one (``split_config.method``,
@@ -122,7 +122,7 @@ class SingleSpecieDataset(Dataset):
                 such as `ReverseComplement` operate on.
             verify_on_init: If True and split_config method is 'annotation', verify index
                 correspondence on init.
-            verify_annotations: Verify the dataset's regions and tracks annotations (full
+            verify_annotations: Verify the dataset's sequence and tracks annotations (full
                 contract: presence, row count, digest, ID alignment) once during
                 initialization. With False, only presence is checked -- no separate or
                 sampled ID checks are performed on top of that.
@@ -136,7 +136,7 @@ class SingleSpecieDataset(Dataset):
         self.target_array = target_array
         self.verify_annotations = verify_annotations
 
-        # Open the store and its annotation inventory once; both the regions and tracks
+        # Open the store and its annotation inventory once; both the sequence and tracks
         # annotations below reuse this single root and inventory.
         self.zarr_group = open_store(str(self.zarr_root))
         self.specie_group = self.zarr_group[species]
@@ -157,20 +157,22 @@ class SingleSpecieDataset(Dataset):
 
         # Resolve each annotation only if it is registered; an unregistered axis is absent by
         # design (see the module docstring in `regrex.data.annotations`), not an error.
-        self._regions_ref: AnnotationRef | None = None
-        if self.inventory.entry_for(species, "regions") is not None:
-            self._regions_ref = resolve(
+        self._sequences_ref: AnnotationRef | None = None
+        if self.inventory.entry_for(species, "sequences") is not None:
+            self._sequences_ref = resolve(
                 store_path,
                 species,
-                "regions",
+                "sequences",
                 root=self.zarr_group,
                 inventory=self.inventory,
                 verify=verify_annotations,
             )
         # Read once (when present) and reuse for splitting, padding columns and the
         # specificity filter. Absent: an empty frame with no columns to look up.
-        self._regions: pd.DataFrame = (
-            self._regions_ref.read() if self._regions_ref is not None else pd.DataFrame(index=pd.RangeIndex(seq_len))
+        self._sequences: pd.DataFrame = (
+            self._sequences_ref.read()
+            if self._sequences_ref is not None
+            else pd.DataFrame(index=pd.RangeIndex(seq_len))
         )
 
         self._tracks_ref: AnnotationRef | None = None
@@ -189,7 +191,7 @@ class SingleSpecieDataset(Dataset):
         # Compute split indices based on configuration
         self.indices = self._compute_split_indices(split_config)
 
-        # Optional per-region specificity filter (applied on top of the base split).
+        # Optional per-sequence specificity filter (applied on top of the base split).
         self._apply_specificity_filter(split_config)
 
         # Get arrays. Track-order validation against the tracks annotation only applies when
@@ -206,39 +208,39 @@ class SingleSpecieDataset(Dataset):
         self.shift_pad = int(self.sequences.attrs.get("shift_pad", 0))
         self.input_length = self.sequences.shape[1] - 2 * self.shift_pad
 
-        # Load per-window padding from the (already loaded) regions annotation so
+        # Load per-window padding from the (already loaded) sequence annotation so
         # __getitem__ can produce a geometric content_mask (and target_mask) without
         # reading the full sequence array.
         self._padding: np.ndarray | None = None  # (N, 4) int32: [left_pad, right_pad, n_left_inv, n_right_inv]
         self._has_target_invalidity = False
-        regions = self._regions
-        if "left_pad" in regions.columns and "right_pad" in regions.columns:
-            lp = regions["left_pad"].values.astype(np.int32)
-            rp = regions["right_pad"].values.astype(np.int32)
+        sequences = self._sequences
+        if "left_pad" in sequences.columns and "right_pad" in sequences.columns:
+            lp = sequences["left_pad"].values.astype(np.int32)
+            rp = sequences["right_pad"].values.astype(np.int32)
             target_invalidity_columns = {"tgt_n_left_invalid", "tgt_n_right_invalid"}
-            missing_target_invalidity = target_invalidity_columns - set(regions.columns)
+            missing_target_invalidity = target_invalidity_columns - set(sequences.columns)
             self._has_target_invalidity = not missing_target_invalidity
             if missing_target_invalidity:
                 logger.warning(
-                    "[%s] regions annotation lacks target-invalidity variable(s) %s; "
+                    "[%s] sequence annotation lacks target-invalidity variable(s) %s; "
                     "'target_mask' will be omitted so training derives it from 'content_mask'.",
                     species,
                     sorted(missing_target_invalidity),
                 )
             nl = (
-                regions["tgt_n_left_invalid"].values.astype(np.int32)
-                if "tgt_n_left_invalid" in regions.columns
-                else np.zeros(len(regions), dtype=np.int32)
+                sequences["tgt_n_left_invalid"].values.astype(np.int32)
+                if "tgt_n_left_invalid" in sequences.columns
+                else np.zeros(len(sequences), dtype=np.int32)
             )
             nr = (
-                regions["tgt_n_right_invalid"].values.astype(np.int32)
-                if "tgt_n_right_invalid" in regions.columns
-                else np.zeros(len(regions), dtype=np.int32)
+                sequences["tgt_n_right_invalid"].values.astype(np.int32)
+                if "tgt_n_right_invalid" in sequences.columns
+                else np.zeros(len(sequences), dtype=np.int32)
             )
             self._padding = np.stack([lp, rp, nl, nr], axis=1)
         else:
             logger.warning(
-                "[%s] regions annotation lacks 'left_pad'/'right_pad' variables; "
+                "[%s] sequence annotation lacks 'left_pad'/'right_pad' variables; "
                 "content_mask will be all-valid and 'target_mask' will be omitted.",
                 species,
             )
@@ -296,7 +298,7 @@ class SingleSpecieDataset(Dataset):
             split_config: Dict with keys:
                 - method: 'chromosome' or 'annotation'
                 - For chromosome: train_chroms, val_chroms, test_chroms
-                - For annotation: column (default 'split'); the dataset's own regions
+                - For annotation: column (default 'split'); the dataset's own sequence
                   annotation must carry that variable
 
         Returns:
@@ -318,7 +320,7 @@ class SingleSpecieDataset(Dataset):
 
         Args:
             split_config: Must contain {split}_chroms for each split. Chromosomes always come
-                from the dataset's own regions annotation.
+                from the dataset's own sequence annotation.
 
                 Each ``{split}_chroms`` accepts these forms:
                 - an explicit list -> exactly those chromosomes;
@@ -334,14 +336,14 @@ class SingleSpecieDataset(Dataset):
         Returns:
             List of indices for windows on specified chromosomes
         """
-        if self._regions_ref is None or "chromosome" not in self._regions.columns:
+        if self._sequences_ref is None or "chromosome" not in self._sequences.columns:
             msg = (
-                f"[{self.species}] split_config.method 'chromosome' needs a regions annotation with "
+                f"[{self.species}] split_config.method 'chromosome' needs a sequence annotation with "
                 "coordinates; add one with publish_frame or use method: annotation."
             )
             logger.error(msg)
             raise ValueError(msg)
-        coords = self._regions
+        coords = self._sequences
 
         # Get chromosome list for this split
         chr_key = f"{self.split}_chroms"
@@ -438,10 +440,10 @@ class SingleSpecieDataset(Dataset):
         return indices
 
     def _split_by_annotation(self, split_config: dict) -> list[int]:
-        """Load precomputed splits from a variable on the dataset's own regions annotation.
+        """Load precomputed splits from a variable on the dataset's own sequence annotation.
 
         Args:
-            split_config: ``column`` (default ``"split"``) names the regions-annotation
+            split_config: ``column`` (default ``"split"``) names the sequence-annotation
                 variable holding train/val/test assignments. Naming the variable lets one
                 dataset hold several split schemes at once (e.g. ``split``, ``fold_0``, ...)
                 and a config select one. The named variable must carry role ``split``
@@ -452,37 +454,37 @@ class SingleSpecieDataset(Dataset):
             List of indices for this split
         """
         column = split_config.get("column", "split")
-        if self._regions_ref is None:
+        if self._sequences_ref is None:
             msg = (
-                f"[{self.species}] split_config.method 'annotation' needs a regions annotation; "
+                f"[{self.species}] split_config.method 'annotation' needs a sequence annotation; "
                 "add one with publish_frame, add_annotation_variable, or add_split."
             )
             logger.error(msg)
             raise ValueError(msg)
 
-        available = split_variables(self._regions_ref.dataset())
+        available = split_variables(self._sequences_ref.dataset())
         if column not in available:
             msg = (
-                f"[{self.species}] regions annotation has no split variable {column!r} "
+                f"[{self.species}] sequence annotation has no split variable {column!r} "
                 f"(needs {ROLE_SPLIT!r} role); available split variables: {available}."
             )
             logger.error(msg)
             raise ValueError(msg)
 
-        regions = self._regions
-        split_regions = regions[regions[column] == self.split]
+        sequences = self._sequences
+        split_sequences = sequences[sequences[column] == self.split]
 
-        if len(split_regions) == 0:
-            available_splits = regions[column].dropna().unique()
+        if len(split_sequences) == 0:
+            available_splits = sequences[column].dropna().unique()
             msg = (
-                f"[{self.species}] no windows found for split={self.split!r} in regions "
+                f"[{self.species}] no windows found for split={self.split!r} in the sequence "
                 f"annotation variable {column!r}. Available values: {sorted(available_splits)}."
             )
             logger.error(msg)
             raise ValueError(msg)
 
         # Use .index which corresponds to zarr indices
-        indices = split_regions.index.tolist()
+        indices = split_sequences.index.tolist()
 
         logger.debug(f"[{self.species}] {self.split}: {len(indices)} windows (annotation column={column!r})")
         return indices
@@ -492,7 +494,7 @@ class SingleSpecieDataset(Dataset):
 
         Reads ``split_config["specificity_filter"]`` and, when enabled and the current split is
         listed in ``apply_to``, intersects the base split indices with rows where the (already
-        loaded) regions annotation's ``is_specific`` variable is ``True``.
+        loaded) sequence annotation's ``is_specific`` variable is ``True``.
 
         Split-config schema::
 
@@ -512,15 +514,15 @@ class SingleSpecieDataset(Dataset):
             )
             return
 
-        if "is_specific" not in self._regions.columns:
+        if "is_specific" not in self._sequences.columns:
             msg = (
-                f"[{self.species}] specificity_filter is enabled but the regions annotation has "
+                f"[{self.species}] specificity_filter is enabled but the sequence annotation has "
                 "no 'is_specific' variable; run scripts/compute_specificity.py to compute it."
             )
             logger.error(msg)
             raise ValueError(msg)
 
-        mask = self._regions["is_specific"].to_numpy(dtype=bool)
+        mask = self._sequences["is_specific"].to_numpy(dtype=bool)
 
         before = len(self.indices)
         self.indices = [i for i in self.indices if mask[i]]
@@ -529,7 +531,7 @@ class SingleSpecieDataset(Dataset):
         if after == 0:
             msg = (
                 f"[{self.species}][{self.split}] specificity_filter removed all {before} "
-                "windows. Loosen the threshold or check that the regions annotation matches this split."
+                "windows. Loosen the threshold or check that the sequence annotation matches this split."
             )
             logger.error(msg)
             raise ValueError(msg)
@@ -541,7 +543,7 @@ class SingleSpecieDataset(Dataset):
 
     @property
     def annotation_identity(self) -> dict[str, object]:
-        """Content identity of the regions and tracks annotations this dataset read.
+        """Content identity of the sequence and tracks annotations this dataset read.
 
         A verified annotation reuses its registered digest; one read with
         ``verify_annotations=False`` is digested from disk instead and marked ``verified: False``,
@@ -553,8 +555,8 @@ class SingleSpecieDataset(Dataset):
         identity for content that was never read.
         """
         identity: dict[str, object] = {}
-        if self._regions_ref is not None:
-            identity["regions"] = self._regions_ref.identity()
+        if self._sequences_ref is not None:
+            identity["sequences"] = self._sequences_ref.identity()
         if self._tracks_ref is not None:
             identity["tracks"] = self._tracks_ref.identity()
         return identity
@@ -563,7 +565,7 @@ class SingleSpecieDataset(Dataset):
         self, column: str | None = None, n_random_checks: int = 20, check_boundaries: bool = True
     ):
         """
-        Verify that the regions annotation's rows correspond correctly to zarr array positions.
+        Verify that the sequence annotation's rows correspond correctly to zarr array positions.
 
         Args:
             column: Split-annotation variable being verified against, for log messages only.
@@ -572,24 +574,24 @@ class SingleSpecieDataset(Dataset):
         """
         logger.info("[%s][%s] Verifying index correspondence (split column=%r)...", self.species, self.split, column)
 
-        coords = self._regions
+        coords = self._sequences
 
         # Check 1: Index must be sequential 0-based (FAST - just metadata check)
         if not coords.index.equals(pd.RangeIndex(len(coords))):
             logger.error(
-                f"[{self.species}] regions annotation index is not sequential 0-based! "
+                f"[{self.species}] sequence annotation index is not sequential 0-based! "
                 f"Index: min={coords.index.min()}, max={coords.index.max()}, len={len(coords)}"
             )
             raise ValueError(
-                f"Regions annotation index must be sequential 0-based (0 to {len(coords) - 1}) for zarr correspondence."
+                f"Sequence annotation index must be sequential 0-based (0 to {len(coords) - 1}) for zarr correspondence."
             )
 
         # Check 2: Lengths must match
         zarr_len = self.sequences.shape[0]
         coords_len = len(coords)
         if zarr_len != coords_len:
-            logger.error(f"[{self.species}] Length mismatch! zarr: {zarr_len}, regions annotation: {coords_len}")
-            raise ValueError("Zarr and regions annotation lengths don't match!")
+            logger.error(f"[{self.species}] Length mismatch! zarr: {zarr_len}, sequence annotation: {coords_len}")
+            raise ValueError("Zarr and sequence annotation lengths don't match!")
 
         # Check 3: If 'id' exists in zarr, verify samples
         if "id" not in self.specie_group:
@@ -632,10 +634,10 @@ class SingleSpecieDataset(Dataset):
                 logger.error(
                     f"[{self.species}] ID mismatch at position {zarr_idx}:\n"
                     f"  zarr ID:            '{zarr_id}'\n"
-                    f"  regions annotation ID: '{coords_id}'"
+                    f"  sequence annotation ID: '{coords_id}'"
                 )
                 raise ValueError(
-                    "ID mismatch detected - zarr arrays and the regions annotation are not synchronized! "
+                    "ID mismatch detected - zarr arrays and the sequence annotation are not synchronized! "
                     "This likely means the dataset was created incorrectly."
                 )
 
@@ -672,7 +674,7 @@ class SingleSpecieDataset(Dataset):
         target = torch.from_numpy(self.targets[zarr_idx])
 
         # Compute geometric content_mask (L_wide,) and target_mask (T,) from
-        # per-window padding stored in the regions annotation.  The content_mask
+        # per-window padding stored in the sequence annotation.  The content_mask
         # marks synthetic fill (chromosome-end padding) as False; real genomic
         # bases — including ambiguous N — are True.  The same crop/shift/RC
         # applied to seq must be applied to content_mask.

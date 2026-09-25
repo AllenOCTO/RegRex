@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Convert a dataset's legacy Parquet coords/specificity sidecars into Xarray annotations.
 
-Before the ``regions``/``tracks`` annotations (see :mod:`regrex.data.annotations`) existed, a
+Before the ``sequences``/``tracks`` annotations (see :mod:`regrex.data.annotations`) existed, a
 RegRex dataset kept its per-window metadata as Parquet sidecars next to the Zarr store::
 
     <dataset_dir>/
@@ -18,14 +18,14 @@ For each requested species this script:
   by ``id``;
 * builds the ``tracks`` annotation from the ``celltype_names`` (+ ``descriptions``) attrs already
   on ``target``/the species group;
-* publishes both as the ``regions``/``tracks`` annotations with
+* publishes both as the ``sequences``/``tracks`` annotations with
   ``provenance={"converted_from": {"path": ..., "sha256": ...}}``;
 * sets the root schema version to 2 (this conversion is the one sanctioned upgrade path -- see
   :mod:`regrex.data.dataset_store`) and removes the superseded ``regrex_table_inventory`` root
   attr and the now-duplicated ``celltype_names``/``n_celltypes``/``descriptions`` attrs.
 
 The Parquet files, and the ``seq``/``target``/``id`` arrays, are never modified or deleted. A
-species already carrying registered ``regions``/``tracks`` annotations is verified (via
+species already carrying registered ``sequences``/``tracks`` annotations is verified (via
 ``check_entry``) and skipped, not silently re-converted; an invalid registration is a clear error,
 not a silent skip. Re-running after a failure partway through succeeds: writing an annotation
 generation and registering it is already retry-safe (see
@@ -52,8 +52,9 @@ import numpy as np
 import pandas as pd
 import zarr
 
+from regrex.data.annotation_access import publish_frame
 from regrex.data.annotations import (
-    REGIONS,
+    SEQUENCES,
     SPLIT_NAMES,
     TRACKS,
     UNASSIGNED_SPLIT,
@@ -66,7 +67,6 @@ from regrex.data.dataset_store import (
     DATASET_SCHEMA_VERSION,
     SCHEMA_VERSION_ATTR,
     check_entry,
-    publish_frame,
     read_inventory,
     read_schema_version,
 )
@@ -81,7 +81,7 @@ _PRODUCED_BY = "scripts/convert_parquet_annotations.py"
 _TABLE_INVENTORY_ATTR = "regrex_table_inventory"
 """Root attr of the legacy (pre-annotation) table inventory; removed once conversion succeeds."""
 
-KNOWN_REGION_DESCRIPTIONS: dict[str, str] = {
+KNOWN_SEQUENCE_DESCRIPTIONS: dict[str, str] = {
     "fold": "Source fold label of the window (e.g. fold3, valid); map it to a split scheme before training.",
     "left_pad": "Synthetic padding bases added on the left of the stored window (bp).",
     "right_pad": "Synthetic padding bases added on the right of the stored window (bp).",
@@ -89,7 +89,7 @@ KNOWN_REGION_DESCRIPTIONS: dict[str, str] = {
     "tgt_n_right_invalid": "Number of target bins invalid on the right edge due to target-window padding.",
     "specificity_score": "Specificity score converted from the legacy specificity Parquet sidecar.",
     "is_specific": (
-        "True where specificity_score marks the region as cell-type specific "
+        "True where specificity_score marks the sequence as cell-type specific "
         "(converted from the legacy specificity Parquet sidecar)."
     ),
 }
@@ -136,11 +136,11 @@ class _PreparedSpecies:
     """One species' converted annotations, ready to validate (dry run) or publish.
 
     Attributes:
-        coords: The ``regions`` frame.
+        coords: The ``sequences`` frame.
         tracks: The ``tracks`` frame.
         provenance: Shared provenance recorded on both annotations.
-        region_description: Description of the ``regions`` annotation.
-        region_variables: Per-column descriptions/roles of ``coords``.
+        sequence_description: Description of the ``sequences`` annotation.
+        sequence_variables: Per-column descriptions/roles of ``coords``.
         track_description: Description of the ``tracks`` annotation.
         track_variables: Per-column descriptions/roles of ``tracks``.
     """
@@ -148,8 +148,8 @@ class _PreparedSpecies:
     coords: pd.DataFrame
     tracks: pd.DataFrame
     provenance: dict
-    region_description: str
-    region_variables: dict[str, str | VariableInfo]
+    sequence_description: str
+    sequence_variables: dict[str, str | VariableInfo]
     track_description: str
     track_variables: dict[str, str | VariableInfo]
 
@@ -161,13 +161,13 @@ class AnnotationConversion:
     Attributes:
         species: Species group.
         status: ``"converted"``, ``"would-convert"`` (dry run) or ``"already-converted"``.
-        n_regions: Rows in the ``regions`` annotation.
+        n_sequences: Rows in the ``sequences`` annotation.
         n_tracks: Rows in the ``tracks`` annotation.
     """
 
     species: str
     status: ConversionStatus
-    n_regions: int = 0
+    n_sequences: int = 0
     n_tracks: int = 0
 
 
@@ -222,7 +222,7 @@ def _read_track_attrs(species_group: zarr.Group) -> tuple[list[str], list[str] |
 
 
 def _fill_missing_splits(frame: pd.DataFrame, *, label: str) -> pd.DataFrame:
-    """Mark regions without a ``split`` value as :data:`UNASSIGNED_SPLIT`.
+    """Mark sequences without a ``split`` value as :data:`UNASSIGNED_SPLIT`.
 
     Other columns with missing strings are rejected by annotation validation.
     """
@@ -231,14 +231,14 @@ def _fill_missing_splits(frame: pd.DataFrame, *, label: str) -> pd.DataFrame:
     n_missing = int(frame["split"].isna().sum())
     if not n_missing:
         return frame
-    logger.warning("%s: %d region(s) have no split; marking them %r.", label, n_missing, UNASSIGNED_SPLIT)
+    logger.warning("%s: %d sequence(s) have no split; marking them %r.", label, n_missing, UNASSIGNED_SPLIT)
     return frame.assign(split=frame["split"].fillna(UNASSIGNED_SPLIT))
 
 
 def _read_and_validate(
     store: str, dataset_dir: str, reader: zarr.Group, species: str, tables_dir: str | Path | None
 ) -> _PreparedSpecies:
-    """Read, merge and validate one species' legacy tables into ``(regions, tracks, provenance)``.
+    """Read, merge and validate one species' legacy tables into ``(sequences, tracks, provenance)``.
 
     Validates against the annotation schema (raises on failure) but writes nothing, so this is
     also everything a ``--dry-run`` needs to check.
@@ -296,13 +296,13 @@ def _read_and_validate(
     if descriptions is not None:
         tracks["description"] = descriptions
 
-    region_description = f"Regions converted from the legacy coords Parquet {coords_path}."
-    region_variables = _variable_infos(
+    sequence_description = f"Sequences converted from the legacy coords Parquet {coords_path}."
+    sequence_variables = _variable_infos(
         coords,
-        KNOWN_REGION_DESCRIPTIONS,
-        [*REGIONS.coordinates, REGIONS.id_name],
+        KNOWN_SEQUENCE_DESCRIPTIONS,
+        [*SEQUENCES.coordinates, SEQUENCES.id_name],
         source=coords_path,
-        label=f"[{species}] regions",
+        label=f"[{species}] sequences",
     )
     track_description = f"Tracks converted from the legacy 'celltype_names'/'descriptions' attrs of {species!r}."
     track_variables = _variable_infos(
@@ -315,15 +315,19 @@ def _read_and_validate(
 
     # Raises on schema violation; also everything a --dry-run needs to check.
     from_frame(
-        coords, REGIONS, label=f"[{species}] regions", description=region_description, variables=region_variables
+        coords,
+        SEQUENCES,
+        label=f"[{species}] sequences",
+        description=sequence_description,
+        variables=sequence_variables,
     )
     from_frame(tracks, TRACKS, label=f"[{species}] tracks", description=track_description, variables=track_variables)
     return _PreparedSpecies(
         coords=coords,
         tracks=tracks,
         provenance=provenance,
-        region_description=region_description,
-        region_variables=region_variables,
+        sequence_description=sequence_description,
+        sequence_variables=sequence_variables,
         track_description=track_description,
         track_variables=track_variables,
     )
@@ -337,20 +341,20 @@ def _check_already_converted(root: zarr.Group, species: str) -> AnnotationConver
             A species with only one registered axis (an interrupted conversion) is converted again.
     """
     inventory = read_inventory(root)
-    regions_entry = inventory.entry_for(species, "regions")
+    sequences_entry = inventory.entry_for(species, "sequences")
     tracks_entry = inventory.entry_for(species, "tracks")
-    if regions_entry is None or tracks_entry is None:
-        if regions_entry is not None or tracks_entry is not None:
+    if sequences_entry is None or tracks_entry is None:
+        if sequences_entry is not None or tracks_entry is not None:
             logger.info("[%s] resuming a partially converted species.", species)
         return None
-    for entry, axis in ((regions_entry, "regions"), (tracks_entry, "tracks")):
+    for entry, axis in ((sequences_entry, "sequences"), (tracks_entry, "tracks")):
         status = check_entry(root, entry)
         if status.state != "ok":
             _fail(
                 InvalidAnnotationError, f"[{species}] registered {axis} annotation is {status.state}: {status.detail}"
             )
     logger.info(f"[{species}] already converted (schema version {DATASET_SCHEMA_VERSION}); skipping.")
-    return AnnotationConversion(species, "already-converted", regions_entry.n_rows, tracks_entry.n_rows)
+    return AnnotationConversion(species, "already-converted", sequences_entry.n_rows, tracks_entry.n_rows)
 
 
 def _set_schema_version(store: str) -> None:
@@ -394,7 +398,7 @@ def convert_parquet_annotations(
     tables_dir: str | Path | None = None,
     dry_run: bool = False,
 ) -> tuple[AnnotationConversion, ...]:
-    """Convert one dataset's legacy Parquet sidecars to ``regions``/``tracks`` annotations.
+    """Convert one dataset's legacy Parquet sidecars to ``sequences``/``tracks`` annotations.
 
     Args:
         store_path: The ``*.zarr`` store (local path or fsspec URL).
@@ -450,10 +454,10 @@ def convert_parquet_annotations(
         publish_frame(
             store,
             name,
-            "regions",
+            "sequences",
             p.coords,
-            description=p.region_description,
-            variables=p.region_variables,
+            description=p.sequence_description,
+            variables=p.sequence_variables,
             produced_by=_PRODUCED_BY,
             provenance=p.provenance,
         )
@@ -469,7 +473,7 @@ def convert_parquet_annotations(
         )
         _clear_legacy_attrs(store, name)
         results.append(AnnotationConversion(name, "converted", len(p.coords), len(p.tracks)))
-        logger.info(f"[{name}] converted: {len(p.coords)} regions, {len(p.tracks)} tracks.")
+        logger.info(f"[{name}] converted: {len(p.coords)} sequences, {len(p.tracks)} tracks.")
 
     _remove_table_inventory_attr(store)
     return tuple(results)
@@ -479,7 +483,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """Parse command line arguments."""
     parser = argparse.ArgumentParser(
         description="Convert a dataset's legacy Parquet coords/specificity sidecars into "
-        "regions/tracks Xarray annotations",
+        "sequences/tracks Xarray annotations",
         epilog=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -505,7 +509,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         args.store, species=args.species, tables_dir=args.tables_dir, dry_run=args.dry_run
     )
     for result in results:
-        logger.info("[%s] %-18s regions=%d tracks=%d", result.species, result.status, result.n_regions, result.n_tracks)
+        logger.info(
+            "[%s] %-18s sequences=%d tracks=%d", result.species, result.status, result.n_sequences, result.n_tracks
+        )
     if args.dry_run:
         logger.info("Dry run: nothing was written.")
 

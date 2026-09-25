@@ -8,8 +8,9 @@ import numpy as np
 import pandas as pd
 import zarr
 
+from regrex.data.annotation_access import publish_frame
 from regrex.data.annotations import split_info
-from regrex.data.dataset_store import publish_frame, read_inventory, resolve, stamp_schema_version
+from regrex.data.dataset_store import read_inventory, resolve, stamp_schema_version
 from regrex.utils.sequence_encoding import NUM_BASES
 
 _SCRIPT = Path(__file__).parents[2] / "scripts" / "create_tiny_dataset.py"
@@ -50,13 +51,13 @@ def _coords_frame() -> pd.DataFrame:
 
 
 def _publish_source_annotations(store: Path) -> None:
-    """Publish the regions/tracks annotations a source dataset would already carry."""
+    """Publish the sequences/tracks annotations a source dataset would already carry."""
     publish_frame(
         store,
         SPECIES,
-        "regions",
+        "sequences",
         _coords_frame(),
-        description="Test regions.",
+        description="Test sequences.",
         variables={"split": split_info("Test split.")},
         produced_by="test",
     )
@@ -65,8 +66,8 @@ def _publish_source_annotations(store: Path) -> None:
     )
 
 
-def test_tiny_copy_publishes_regions_and_tracks(tmp_path):
-    """The tiny copy's regions/tracks annotations are registered and content-correct."""
+def test_tiny_copy_publishes_sequences_and_tracks(tmp_path):
+    """The tiny copy's sequences/tracks annotations are registered and content-correct."""
     _build_input(tmp_path / "in")
     store = tmp_path / "in" / "dataset.zarr"
     _publish_source_annotations(store)
@@ -78,14 +79,14 @@ def test_tiny_copy_publishes_regions_and_tracks(tmp_path):
 
     out_store = str(output_path / "dataset.zarr")
     inventory = read_inventory(zarr.open_group(out_store, mode="r"))
-    regions_entry = inventory.entry_for(SPECIES, "regions")
+    sequences_entry = inventory.entry_for(SPECIES, "sequences")
     tracks_entry = inventory.entry_for(SPECIES, "tracks")
-    assert regions_entry is not None and tracks_entry is not None
-    assert regions_entry.n_rows == 2  # n_samples=2 requested
+    assert sequences_entry is not None and tracks_entry is not None
+    assert sequences_entry.n_rows == 2  # n_samples=2 requested
     assert tracks_entry.n_rows == C  # tracks are copied in full, not subsetted
 
 
-def test_missing_regions_annotation_is_skipped(tmp_path):
+def test_missing_sequences_annotation_is_skipped(tmp_path):
     """Annotations are optional: a source without one is still copied, sampled uniformly."""
     _build_input(tmp_path / "in")
     output_path = tmp_path / "out"
@@ -98,7 +99,7 @@ def test_missing_regions_annotation_is_skipped(tmp_path):
     dest_group = zarr.open_group(out_store, mode="r")[SPECIES]
     assert dest_group["seq"].shape[0] == 2
     inventory = read_inventory(zarr.open_group(out_store, mode="r"))
-    assert inventory.entry_for(SPECIES, "regions") is None
+    assert inventory.entry_for(SPECIES, "sequences") is None
     assert inventory.entry_for(SPECIES, "tracks") is None
 
 
@@ -115,10 +116,10 @@ def test_descriptions_and_split_role_are_preserved(tmp_path):
     )
 
     out_store = str(output_path / "dataset.zarr")
-    regions_ds = resolve(out_store, SPECIES, "regions").dataset()
-    assert regions_ds.attrs["description"] == "Test regions."
-    assert regions_ds["split"].attrs["description"] == "Test split."
-    assert regions_ds["split"].attrs["role"] == "split"
+    sequences_ds = resolve(out_store, SPECIES, "sequences").dataset()
+    assert sequences_ds.attrs["description"] == "Test sequences."
+    assert sequences_ds["split"].attrs["description"] == "Test split."
+    assert sequences_ds["split"].attrs["role"] == "split"
     tracks_ds = resolve(out_store, SPECIES, "tracks").dataset()
     assert tracks_ds.attrs["description"] == "Test tracks."
 

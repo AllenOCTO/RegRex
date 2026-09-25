@@ -7,7 +7,9 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data.dataset_store import AnnotationVariable, publish_frame, set_annotation_variables, stamp_schema_version
+from regrex.data.annotation_access import publish_frame, set_annotation_variables
+from regrex.data.annotations import AnnotationVariable
+from regrex.data.dataset_store import stamp_schema_version
 from regrex.data.specificity import (
     _gini_1d,
     aggregate_target,
@@ -111,7 +113,7 @@ def test_apply_std_rule_matches_manual():
 
 @pytest.fixture
 def specific_zarr(tmp_path):
-    """Toy zarr with 40 regions, T=1, F=4, deliberately mixed specificity."""
+    """Toy zarr with 40 sequences, T=1, F=4, deliberately mixed specificity."""
     zarr_root = tmp_path / "test.zarr"
 
     species = "Homo_sapiens"
@@ -119,9 +121,9 @@ def specific_zarr(tmp_path):
 
     rng = np.random.default_rng(0)
 
-    # Half the regions are broad (uniform across cell types); half are
-    # cell-type-specific (one-hot with noise). Broad regions -> low Gini,
-    # specific regions -> high Gini.
+    # Half the sequences are broad (uniform across cell types); half are
+    # cell-type-specific (one-hot with noise). Broad sequences -> low Gini,
+    # specific sequences -> high Gini.
     broad = np.abs(rng.normal(loc=1.0, scale=0.05, size=(n // 2, f))).astype(np.float32)
     specific = np.zeros((n // 2, f), dtype=np.float32)
     for i in range(n // 2):
@@ -140,7 +142,7 @@ def specific_zarr(tmp_path):
     ids = np.array([f"chr1_{i}_{i + 1}" for i in range(n)], dtype="U40")
     grp.create_array("id", data=ids)
 
-    # regions annotation — all on chr1 so we can put everything into train.
+    # sequence annotation — all on chr1 so we can put everything into train.
     coords = pd.DataFrame(
         {
             "id": ids,
@@ -154,9 +156,9 @@ def specific_zarr(tmp_path):
     publish_frame(
         str(zarr_root),
         species,
-        "regions",
+        "sequences",
         coords,
-        description="Test regions annotation.",
+        description="Test sequence annotation.",
         variables={"left_pad": "Test variable left_pad.", "right_pad": "Test variable right_pad."},
         produced_by="test fixture",
     )
@@ -199,7 +201,7 @@ def test_compute_specificity_end_to_end(specific_zarr):
     assert len(df) == specific_zarr["n_broad"] + specific_zarr["n_specific"]
     assert (df["method"] == "gini").all()
 
-    # Specific regions (second half) should have much higher Gini than broad ones.
+    # Specific sequences (second half) should have much higher Gini than broad ones.
     broad_scores = df["specificity"].to_numpy()[: specific_zarr["n_broad"]]
     specific_scores = df["specificity"].to_numpy()[specific_zarr["n_broad"] :]
     assert specific_scores.mean() > broad_scores.mean() + 0.3
@@ -278,7 +280,7 @@ def _write_specificity_table(specific_zarr, std_threshold: float = 0.0):
     set_annotation_variables(
         specific_zarr["zarr_root"],
         specific_zarr["species"],
-        "regions",
+        "sequences",
         {
             "specificity_score": AnnotationVariable(
                 df["specificity"].to_numpy(), description="Test specificity score."
@@ -377,7 +379,7 @@ def test_dataset_filter_respects_apply_to(specific_zarr):
 
 
 def test_dataset_filter_missing_variable_raises(specific_zarr):
-    # is_specific was never published on the regions annotation.
+    # is_specific was never published on the sequence annotation.
     split_config = {
         "method": "chromosome",
         "train_chroms": ["chr1"],

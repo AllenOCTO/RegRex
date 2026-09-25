@@ -15,8 +15,9 @@ from omegaconf import DictConfig, OmegaConf
 from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
+from regrex.data.annotation_access import publish_frame
 from regrex.data.bigwig_signal import bigwig_bins_intervals
-from regrex.data.dataset_store import publish_frame, stamp_schema_version, store_path_of
+from regrex.data.dataset_store import stamp_schema_version, store_path_of
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
 from regrex.utils.sequence_utils import adjust_sequence_to_length
@@ -38,7 +39,7 @@ __all__ = [
     "build_from_cfg",
 ]
 
-REGION_VARIABLE_DESCRIPTIONS: dict[str, str] = {
+SEQUENCE_VARIABLE_DESCRIPTIONS: dict[str, str] = {
     "left_pad": "Synthetic padding bases added on the left of the stored window (bp).",
     "right_pad": "Synthetic padding bases added on the right of the stored window (bp).",
     "tgt_n_left_invalid": (
@@ -50,7 +51,7 @@ REGION_VARIABLE_DESCRIPTIONS: dict[str, str] = {
         "partly or fully outside the real genomic region (due to target-window padding)."
     ),
 }
-"""Descriptions of the non-coordinate ``regions`` columns :func:`write_species` writes."""
+"""Descriptions of the non-coordinate ``sequences`` columns :func:`write_species` writes."""
 
 
 def load_chromosome_mapping(mapping_file: str | None) -> dict:
@@ -653,7 +654,7 @@ def write_species(
             bw_time = time.time() - bw_time_start
 
             # Compute per-window invalid bin counts from batch_mask.
-            # The regions annotation represents contiguous invalid edge runs, so fail
+            # The sequence annotation represents contiguous invalid edge runs, so fail
             # loudly if a returned mask ever violates that geometry.
             for k, window_mask in enumerate(batch_mask):
                 valid_bins = np.flatnonzero(window_mask)
@@ -687,7 +688,7 @@ def write_species(
     finally:
         fa.close()
 
-    # Region coords — includes target-invalidity counts so the dataset can
+    # Sequence coords — includes target-invalidity counts so the dataset can
     # reconstruct target_mask without re-reading the target array.
     coords = pd.DataFrame(
         {
@@ -706,7 +707,7 @@ def write_species(
     )
 
     # Add ID array to zarr to match coords for data verification whenever subsetting & potentially plotting.
-    # Written before the regions annotation: it is validated against this array in full.
+    # Written before the sequence annotation: it is validated against this array in full.
     id_arr = g.create_array(
         "id",
         shape=(N,),
@@ -715,17 +716,17 @@ def write_species(
         compressor=comp,
     )
     id_arr[:] = np.array(id_list, dtype=f"U{max_len_id}")
-    id_arr.attrs["description"] = "Window identifiers aligned row-for-row with the regions annotation"
+    id_arr.attrs["description"] = "Window identifiers aligned row-for-row with the sequence annotation"
     logger.info(f"[{name}] Added id array: shape={id_arr.shape}")
 
     store_path = store_path_of(root)
-    regions_entry = publish_frame(
+    sequences_entry = publish_frame(
         store_path,
         name,
-        "regions",
+        "sequences",
         coords,
         description=f"Windows from {bed_path} ({L} bp).",
-        variables=REGION_VARIABLE_DESCRIPTIONS,
+        variables=SEQUENCE_VARIABLE_DESCRIPTIONS,
         produced_by="regrex.data.zarr_build.write_species",
         provenance={
             "fasta": str(fasta_path),
@@ -736,7 +737,7 @@ def write_species(
             "aggregation_method": agg_name,
         },
     )
-    logger.info(f"[{name}] published regions annotation: {regions_entry.path}")
+    logger.info(f"[{name}] published sequence annotation: {sequences_entry.path}")
 
     tracks_entry = publish_frame(
         store_path,

@@ -11,7 +11,8 @@ import zarr
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader, Dataset
 
-from regrex.data.dataset_store import publish_frame, stamp_schema_version
+from regrex.data.annotation_access import publish_frame
+from regrex.data.dataset_store import stamp_schema_version
 from regrex.data.target_transforms import BorzoiSquashedScale, SoftClipParams
 from regrex.data.zarr_dataset import MultiSpecieRandomDataset
 from regrex.evaluation.evaluator import run_evaluation
@@ -254,9 +255,9 @@ def multi_species_zarr(tmp_path):
         publish_frame(
             str(zarr_root),
             species,
-            "regions",
+            "sequences",
             coords,
-            description="Test regions annotation.",
+            description="Test sequence annotation.",
             variables={"left_pad": "Test variable left_pad.", "right_pad": "Test variable right_pad."},
             produced_by="test fixture",
         )

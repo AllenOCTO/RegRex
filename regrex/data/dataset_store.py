@@ -7,7 +7,7 @@ its annotations (see :mod:`regrex.data.annotations`)::
     └── <species>/
         ├── seq, target, id
         └── annotations/
-            ├── regions/<generation>
+            ├── sequences/<generation>
             └── tracks/<generation>
 
 The inventory (``regrex_annotations`` root attr) names the authoritative generation of every
@@ -15,6 +15,9 @@ annotation together with its row count and logical digest. Replacing an annotati
 generation, verifies it, and only then switches the inventory entry to it; a failed write or
 verification leaves the previous generation authoritative. The superseded generation is deleted
 after the switch.
+
+Public write operations (``add_split``, ``publish_frame``, ...) live in
+:mod:`regrex.data.annotation_access`; every one of them ends in :func:`publish`.
 
 Replacing annotations is a preparation step run by one writer while no process reads the dataset.
 Concurrent writers, or reading while writing, are unsupported. On local disk and object stores
@@ -25,7 +28,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, NoReturn, cast
 from uuid import uuid4
@@ -40,13 +43,10 @@ from zarr.storage import FsspecStore, LocalStore
 from regrex.data import annotations as ann
 from regrex.data.annotations import (
     PROVENANCE_ATTR,
-    ROLE_SPLIT,
     AnnotationAxis,
     AxisName,
     InvalidAnnotationError,
     MissingAnnotationError,
-    Role,
-    VariableInfo,
 )
 from regrex.utils.logger import setup_logger
 
@@ -66,6 +66,22 @@ ANNOTATIONS_GROUP = "annotations"
 CONVERSION_HINT = (
     "Convert datasets with Parquet annotations using `python scripts/convert_parquet_annotations.py "
     "--store <store>`, or rebuild the dataset."
+)
+
+
+ANNOTATION_CHUNK_ROWS = 65_536
+"""Rows per stored chunk. Annotations are read whole, so larger chunks mean fewer objects per read
+(which dominates on cloud storage). Not tuned against measured workloads; chunking and sharding of
+annotations versus long profiles is follow-up work."""
+
+
+PRE_RELEASE_AXIS = "regions"
+"""Axis name used by stores written during development of the annotation layout."""
+
+PRE_RELEASE_MESSAGE = (
+    "[{species}] this store has 'annotations/regions', a development layout that is not supported; "
+    "rebuild the dataset, or re-run scripts/convert_parquet_annotations.py on its Parquet sources, "
+    "to get 'annotations/sequences'."
 )
 
 
@@ -139,7 +155,7 @@ class AnnotationEntry:
 
     Attributes:
         species: Species group.
-        axis: ``"regions"`` or ``"tracks"``.
+        axis: ``"sequences"`` or ``"tracks"``.
         path: Store-relative path of the generation group.
         n_rows: Rows along the axis at registration.
         sha256: Logical digest at registration.
@@ -169,7 +185,14 @@ class AnnotationEntry:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> AnnotationEntry:
-        """Rebuild an entry; malformed records raise :class:`InvalidAnnotationError`."""
+        """Rebuild an entry; malformed records raise :class:`InvalidAnnotationError`.
+
+        Raises:
+            UnsupportedDatasetError: The entry uses the ``regions`` axis of stores written before
+                the axis was named ``sequences``.
+        """
+        if isinstance(data, Mapping) and data.get("axis") == PRE_RELEASE_AXIS:
+            _fail(UnsupportedDatasetError, PRE_RELEASE_MESSAGE.format(species=data.get("species")))
         try:
             axis = ann.get_axis(str(data["axis"])).name
             return cls(
@@ -246,29 +269,31 @@ class AnnotationStatus:
     detail: str = ""
 
 
-def _label(species: str, axis: AxisName) -> str:
+def annotation_label(species: str, axis: AxisName) -> str:
+    """Prefix used in log and error messages about one annotation."""
     return f"[{species}] {axis} annotation"
 
 
-def _species_group(root: zarr.Group, species: str) -> zarr.Group:
+def species_group(root: zarr.Group, species: str) -> zarr.Group:
+    """The species group of an open store root."""
     node = root.get(species)
     if not isinstance(node, zarr.Group):
         return _fail(KeyError, f"Store has no species group {species!r}.")
     return node
 
 
-def _check_aligned(ds: xr.Dataset, axis: AnnotationAxis, species_group: zarr.Group, *, label: str) -> None:
+def _check_aligned(ds: xr.Dataset, axis: AnnotationAxis, group: zarr.Group, *, label: str) -> None:
     """Regions must match ``<species>/id`` row for row (and ``seq``/``target`` row counts); tracks
     must match ``target``'s track axis."""
-    if axis.name == "regions":
+    if axis.name == "sequences":
         n_rows = int(ds.sizes[axis.dim])
         for name in ("seq", "target"):
-            n_array = int(cast(zarr.Array, species_group[name]).shape[0])
+            n_array = int(cast(zarr.Array, group[name]).shape[0])
             if n_array != n_rows:
-                _fail(InvalidAnnotationError, f"{label}: {n_rows} regions but {name!r} has {n_array} rows.")
-        ann.check_alignment(ds, axis, np.asarray(cast(zarr.Array, species_group["id"])[:]), label=label)
+                _fail(InvalidAnnotationError, f"{label}: {n_rows} sequences but {name!r} has {n_array} rows.")
+        ann.check_alignment(ds, axis, np.asarray(cast(zarr.Array, group["id"])[:]), label=label)
         return
-    n_tracks = int(cast(zarr.Array, species_group["target"]).shape[-1])
+    n_tracks = int(cast(zarr.Array, group["target"]).shape[-1])
     if int(ds.sizes[axis.dim]) != n_tracks:
         _fail(InvalidAnnotationError, f"{label}: {ds.sizes[axis.dim]} tracks but 'target' has {n_tracks}.")
 
@@ -280,13 +305,13 @@ def _load_checked(root: zarr.Group, entry: AnnotationEntry) -> xr.Dataset:
         MissingAnnotationError: The registered group is absent.
         InvalidAnnotationError: Malformed, wrong row count, misaligned, or digest mismatch.
     """
-    label = _label(entry.species, entry.axis)
+    label = annotation_label(entry.species, entry.axis)
     require_present(root, entry)
     axis = ann.get_axis(entry.axis)
-    ds = ann.read(root.store, entry.path, axis, label=label)
+    ds = _read_annotation(root.store, entry.path, axis, label=label)
     if int(ds.sizes[axis.dim]) != entry.n_rows:
         _fail(InvalidAnnotationError, f"{label}: {ds.sizes[axis.dim]} rows but {entry.n_rows} are registered.")
-    _check_aligned(ds, axis, _species_group(root, entry.species), label=label)
+    _check_aligned(ds, axis, species_group(root, entry.species), label=label)
     digest = ann.annotation_digest(ds, axis)
     if digest.sha256 != entry.sha256:
         _fail(
@@ -329,7 +354,9 @@ class AnnotationRef:
     def dataset(self) -> xr.Dataset:
         """The annotation as an in-memory :class:`xarray.Dataset`."""
         if self._ds is None:
-            self._ds = ann.read(self.root.store, self.entry.path, self.axis, label=_label(self.species, self.axis.name))
+            self._ds = _read_annotation(
+                self.root.store, self.entry.path, self.axis, label=annotation_label(self.species, self.axis.name)
+            )
         return self._ds
 
     def read(self, columns: Sequence[str] | None = None) -> pd.DataFrame:
@@ -358,7 +385,7 @@ def require_present(root: zarr.Group, entry: AnnotationEntry) -> zarr.Group:
     if not isinstance(group, zarr.Group):
         _fail(
             MissingAnnotationError,
-            f"{_label(entry.species, entry.axis)}: registered generation {entry.path!r} is missing from the store.",
+            f"{annotation_label(entry.species, entry.axis)}: registered generation {entry.path!r} is missing from the store.",
         )
     return group
 
@@ -407,7 +434,7 @@ def resolve(
     root = root if root is not None else open_store(store_path)
     inventory = inventory if inventory is not None else read_inventory(root)
     entry = inventory.entry_for(species, axis)
-    label = _label(species, axis)
+    label = annotation_label(species, axis)
     if entry is None:
         _fail(MissingAnnotationError, f"{label} is not registered in {store_path}; rebuild the dataset.")
     if verify:
@@ -447,7 +474,7 @@ def publish(
     import regrex
 
     schema = ann.get_axis(axis)
-    label = _label(species, axis)
+    label = annotation_label(species, axis)
     ds = ann.validate(ds, schema, label=label)
     if provenance is not None:
         ds.attrs[PROVENANCE_ATTR] = dict(provenance)
@@ -458,11 +485,11 @@ def publish(
         _fail(InvalidAnnotationError, f"{label}: attrs must be JSON-serializable: {exc}")
 
     root = open_store(store_path, mode="a")
-    species_group = _species_group(root, species)
-    _check_aligned(ds, schema, species_group, label=label)
+    group = species_group(root, species)
+    _check_aligned(ds, schema, group, label=label)
     previous = read_inventory(root).entry_for(species, axis)
 
-    axis_group = species_group.require_group(ANNOTATIONS_GROUP).require_group(axis)
+    axis_group = group.require_group(ANNOTATIONS_GROUP).require_group(axis)
     for name in list(axis_group.group_keys()):
         stale = f"{species}/{ANNOTATIONS_GROUP}/{axis}/{name}"
         if previous is None or stale != previous.path:
@@ -470,7 +497,7 @@ def publish(
             del axis_group[name]
 
     path = f"{species}/{ANNOTATIONS_GROUP}/{axis}/{uuid4().hex}"
-    ann.write(ds, str(store_path), path, schema)
+    _write_annotation(ds, str(store_path), path, schema)
     expected = ann.annotation_digest(ds, schema)
     entry = AnnotationEntry(
         species=species,
@@ -492,192 +519,27 @@ def publish(
     return entry
 
 
-def publish_frame(
-    store_path: str | Path,
-    species: str,
-    axis: AxisName,
-    frame: pd.DataFrame,
-    *,
-    description: str,
-    variables: Mapping[str, str | VariableInfo] | None = None,
-    produced_by: str,
-    provenance: Mapping[str, Any] | None = None,
-) -> AnnotationEntry:
-    """:func:`publish` a DataFrame holding the axis ID column (``id`` or ``track_id``).
-
-    Args:
-        store_path: Dataset store.
-        species: Species group.
-        axis: Annotation axis.
-        frame: One row per axis entry.
-        description: One line describing the annotation.
-        variables: Per column, its description or a :class:`VariableInfo` (for a role or attrs).
-            Coordinates may be omitted; they get canonical descriptions.
-        produced_by: Component writing it.
-        provenance: JSON mapping describing how it was produced.
-
-    Example:
-        >>> publish_frame(store, "human", "regions", frame, description="ATAC peaks, hg38",
-        ...               variables={"split": split_info("Chromosome holdout"), "gc": "GC fraction"},
-        ...               produced_by="notebook")  # doctest: +SKIP
-    """
-    schema = ann.get_axis(axis)
-    ds = ann.from_frame(frame, schema, label=_label(species, axis), description=description, variables=variables)
-    return publish(store_path, species, axis, ds, produced_by=produced_by, provenance=provenance)
+def _write_annotation(ds: xr.Dataset, store: Any, group: str, axis: AnnotationAxis) -> None:
+    """Write a validated annotation as a new Zarr group; refuses to overwrite an existing one."""
+    n_rows = int(ds.sizes[axis.dim])
+    chunks = (max(1, min(n_rows, ANNOTATION_CHUNK_ROWS)),)
+    encoding = {str(name): {"chunks": chunks} for name in ds.variables}
+    ds.to_zarr(store, group=group, mode="w-", consolidated=False, zarr_format=3, encoding=encoding)
 
 
-@dataclass(frozen=True)
-class AnnotationVariable:
-    """Values of one annotation variable together with its metadata.
-
-    Attributes:
-        values: 1-D values, one per axis entry.
-        description: One line saying what the values mean.
-        role: Optional role (``"coordinate"`` or ``"split"``).
-        attrs: Further JSON-serializable attrs, e.g. method parameters.
-    """
-
-    values: Any
-    description: str
-    role: Role | None = None
-    attrs: Mapping[str, Any] = field(default_factory=dict)
-
-
-def set_annotation_variables(
-    store_path: str | Path,
-    species: str,
-    axis: AxisName,
-    variables: Mapping[str, AnnotationVariable],
-    *,
-    produced_by: str,
-    overwrite: bool = False,
-    annotation_description: str | None = None,
-) -> AnnotationEntry:
-    """Add (or, with ``overwrite``, replace) variables of an annotation in one publication.
-
-    All other variables, their attrs and the annotation's provenance are kept. A replaced
-    variable's attrs are replaced too, so metadata describing the old values does not survive.
-    ``produced_by`` is recorded on every written variable. A species without a regions annotation
-    gets one, indexed by ``<species>/id`` and described by ``annotation_description``.
+def _read_annotation(store: Any, group: str, axis: AnnotationAxis, *, label: str) -> xr.Dataset:
+    """Load an annotation group into memory and validate it against its axis schema.
 
     Raises:
-        InvalidAnnotationError: A variable already exists and ``overwrite`` is False, or values
-            or metadata violate the schema.
-        MissingAnnotationError: The annotation does not exist and cannot be created (tracks, or
-            no ``annotation_description``).
+        InvalidAnnotationError: The stored group is not a valid annotation of this axis.
     """
-    schema = ann.get_axis(axis)
-    label = _label(species, axis)
-    ds = _existing_or_new(store_path, species, schema, annotation_description, label=label)
-    ann.check_not_reserved(list(variables), schema, label=label)
-    existing = sorted(set(variables) & {str(n) for n in ds.data_vars})
-    if existing and not overwrite:
-        _fail(
-            InvalidAnnotationError,
-            f"{label} already has variable(s) {existing}; pass overwrite=True to replace them, or use new names.",
-        )
-    updated = ds.assign(
-        {
-            name: (
-                schema.dim,
-                ann.normalize_values(f"{label} {name!r}", var.values, kind=schema.coordinates.get(name)),
-                {
-                    **VariableInfo(var.description, role=var.role, attrs=var.attrs).to_attrs(),
-                    "produced_by": produced_by,
-                },
-            )
-            for name, var in variables.items()
-        }
-    )
-    return publish(store_path, species, axis, updated, produced_by=produced_by)
-
-
-def _existing_or_new(
-    store_path: str | Path, species: str, schema: AnnotationAxis, description: str | None, *, label: str
-) -> xr.Dataset:
-    """The registered annotation, or a new, empty regions annotation indexed by ``<species>/id``."""
-    root = open_store(store_path)
-    entry = read_inventory(root).entry_for(species, schema.name)
-    if entry is not None:
-        return resolve(store_path, species, schema.name, root=root).dataset()
-    if schema.name != "regions":
-        _fail(MissingAnnotationError, f"{label} is not registered; publish it with publish_frame (it needs track_id).")
-    if description is None:
-        _fail(
-            MissingAnnotationError,
-            f"{label} does not exist yet; pass annotation_description=... to create it from '{species}/id'.",
-        )
-    ids = np.asarray(cast(zarr.Array, _species_group(root, species)["id"])[:], dtype=object)
-    return xr.Dataset(coords={schema.dim: ids}, attrs={ann.DESCRIPTION_ATTR: description})
-
-
-INTERACTIVE_PRODUCER = "interactive"
-"""Default ``produced_by`` for single-variable writes from notebooks and scripts."""
-
-
-def add_annotation_variable(
-    store_path: str | Path,
-    species: str,
-    axis: AxisName,
-    name: str,
-    values: Any,
-    *,
-    description: str,
-    role: Role | None = None,
-    overwrite: bool = False,
-    produced_by: str = INTERACTIVE_PRODUCER,
-    annotation_description: str | None = None,
-    **attrs: Any,
-) -> AnnotationEntry:
-    """Add one variable to an annotation (see :func:`set_annotation_variables`).
-
-    Extra keyword arguments are stored as the variable's attrs.
-
-    Example:
-        >>> add_annotation_variable(store, "human", "regions", "gc", gc, description="GC fraction")  # doctest: +SKIP
-    """
-    variable = AnnotationVariable(values, description, role=role, attrs=attrs)
-    return set_annotation_variables(
-        store_path,
-        species,
-        axis,
-        {name: variable},
-        produced_by=produced_by,
-        overwrite=overwrite,
-        annotation_description=annotation_description,
-    )
-
-
-def add_split(
-    store_path: str | Path,
-    species: str,
-    name: str,
-    values: Any,
-    *,
-    description: str,
-    overwrite: bool = False,
-    produced_by: str = INTERACTIVE_PRODUCER,
-    annotation_description: str | None = None,
-    **attrs: Any,
-) -> AnnotationEntry:
-    """Add a split scheme (role ``split``) to a species' regions annotation.
-
-    Values must be ``train``, ``val``, ``test`` or ``unassigned``. Select the scheme for training
-    with ``split_config: {method: annotation, column: <name>}``.
-
-    Example:
-        >>> add_split(store, "human", "fold_0", folds, description="Orthology split, seed 0")  # doctest: +SKIP
-    """
-    return add_annotation_variable(
-        store_path,
-        species,
-        "regions",
-        name,
-        values,
-        description=description,
-        role=ROLE_SPLIT,
-        overwrite=overwrite,
-        produced_by=produced_by,
-        annotation_description=annotation_description,
-        **attrs,
-    )
+    try:
+        ds = xr.open_zarr(
+            store, group=group, consolidated=False, chunks=None, mask_and_scale=False, decode_times=False
+        ).load()
+    except (KeyError, TypeError, ValueError) as exc:
+        return _fail(InvalidAnnotationError, f"{label}: {group!r} is not a readable annotation: {exc}")
+    for variable in ds.variables.values():
+        # Decoding exposes the storage fill value as an attr; it is not annotation metadata.
+        variable.attrs.pop("_FillValue", None)
+    return ann.validate(ds, axis, label=label)

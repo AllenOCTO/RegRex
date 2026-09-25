@@ -175,9 +175,9 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
         [dataset[i]["seq"] for i in tqdm(range(len(dataset)), desc="Loading sequences", unit="seq")]
     )
 
-    # The dataset above already resolved its registered regions annotation.
-    regions_ref = resolve_annotation(dataset.zarr_root, species, "regions", verify=False)
-    meta = regions_ref.read().iloc[dataset.indices].reset_index(drop=True)
+    # The dataset above already resolved its registered sequence annotation.
+    sequences_ref = resolve_annotation(dataset.zarr_root, species, "sequences", verify=False)
+    meta = sequences_ref.read().iloc[dataset.indices].reset_index(drop=True)
 
     return sequences, meta
 

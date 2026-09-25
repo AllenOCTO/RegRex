@@ -348,8 +348,8 @@ class TestWriteSpeciesIntegration:
         tracks = resolve(str(zarr_path), "test", "tracks").read()
         assert tracks["track_id"].tolist() == ["Astrocyte"]
 
-        # Verify regions annotation
-        coords = resolve(str(zarr_path), "test", "regions").read()
+        # Verify sequence annotation
+        coords = resolve(str(zarr_path), "test", "sequences").read()
         assert len(coords) == 2
         assert all(col in coords.columns for col in ["chromosome", "start", "end", "left_pad", "right_pad"])
 
@@ -538,8 +538,8 @@ class TestWriteSpeciesIntegration:
         np.testing.assert_array_equal(target[1, :, 0], np.full(10, 2.0, dtype=np.float32))
 
     def test_written_coords_are_registered(self, temp_dir, test_files):
-        """The builder publishes the regions/tracks annotations to the annotation inventory."""
-        from regrex.data.annotations import REGIONS, annotation_digest
+        """The builder publishes the sequences/tracks annotations to the annotation inventory."""
+        from regrex.data.annotations import SEQUENCES, annotation_digest
         from regrex.data.dataset_store import read_inventory
 
         fasta_path, bed_path, bw_path = test_files
@@ -557,14 +557,14 @@ class TestWriteSpeciesIntegration:
             B=2,
         )
 
-        entry = read_inventory(zarr.open_group(str(zarr_path), mode="r")).entry_for("test", "regions")
+        entry = read_inventory(zarr.open_group(str(zarr_path), mode="r")).entry_for("test", "sequences")
         assert entry is not None
         assert entry.produced_by == "regrex.data.zarr_build.write_species"
-        ref = resolve(str(zarr_path), "test", "regions")
-        digest = annotation_digest(ref.dataset(), REGIONS)
+        ref = resolve(str(zarr_path), "test", "sequences")
+        digest = annotation_digest(ref.dataset(), SEQUENCES)
         assert (entry.sha256, entry.n_rows) == (digest.sha256, digest.n_rows)
 
-    def test_regions_and_tracks_have_descriptions(self, temp_dir, test_files):
+    def test_sequences_and_tracks_have_descriptions(self, temp_dir, test_files):
         """Annotation and column descriptions are built from the build's own inputs."""
         fasta_path, bed_path, bw_path = test_files
         zarr_path = temp_dir / "test.zarr"
@@ -581,10 +581,10 @@ class TestWriteSpeciesIntegration:
             B=2,
         )
 
-        regions_ds = resolve(str(zarr_path), "test", "regions").dataset()
-        assert str(bed_path) in regions_ds.attrs["description"]
+        sequences_ds = resolve(str(zarr_path), "test", "sequences").dataset()
+        assert str(bed_path) in sequences_ds.attrs["description"]
         for name in ("left_pad", "right_pad", "tgt_n_left_invalid", "tgt_n_right_invalid"):
-            assert regions_ds[name].attrs["description"]
+            assert sequences_ds[name].attrs["description"]
         tracks_ds = resolve(str(zarr_path), "test", "tracks").dataset()
         assert "1 bigWig" in tracks_ds.attrs["description"]
 
@@ -768,7 +768,7 @@ class TestChromosomeMappingInZarr:
             chrom_mapping=chrom_mapping,
         )
 
-        coords = resolve(str(zarr_path), "test", "regions").read()
+        coords = resolve(str(zarr_path), "test", "sequences").read()
         assert all(coords["chromosome"] == "chr1")
 
     def test_data_correct_with_mapping(self, temp_dir, test_files_with_mapping):
@@ -1082,7 +1082,7 @@ class TestShiftPad:
     def test_coords_describe_central_window_not_widened_extent(self, temp_dir, shift_pad_files):
         """Coords keep meaning the central-L window, not the widened storage extent."""
         _, zarr_path = self._build(temp_dir, shift_pad_files, shift_pad=10, tag="coords")
-        coords = resolve(str(zarr_path), "test", "regions").read()
+        coords = resolve(str(zarr_path), "test", "sequences").read()
         assert coords.loc[0, "start"] == 100000
         assert coords.loc[0, "end"] == 101000
 
@@ -1357,8 +1357,8 @@ class TestDP05CoordinateCorrection:
                         agg_name="mean",
                     )
 
-    def test_target_invalidity_in_regions_annotation(self, temp_dir):
-        """write_species stores tgt_n_left_invalid / tgt_n_right_invalid in the regions annotation."""
+    def test_target_invalidity_in_sequence_annotation(self, temp_dir):
+        """write_species stores tgt_n_left_invalid / tgt_n_right_invalid in the sequence annotation."""
         from pyfaidx import Fasta
 
         fasta_path = temp_dir / "dp05.fa"
@@ -1392,7 +1392,7 @@ class TestDP05CoordinateCorrection:
             B=1,
         )
 
-        coords = resolve(str(zarr_path), "test", "regions").read()
+        coords = resolve(str(zarr_path), "test", "sequences").read()
         assert "tgt_n_left_invalid" in coords.columns
         assert "tgt_n_right_invalid" in coords.columns
         # right_pad=200 → 0 left-invalid, 2 right-invalid bins (each 100 bp)
@@ -1441,10 +1441,10 @@ class TestBuildFromCfgMultiSpeciesInventory:
         from regrex.data.dataset_store import read_inventory
 
         inventory = read_inventory(zarr.open_group(str(zarr_path), mode="r"))
-        registered_regions = {e.species for e in inventory.entries if e.axis == "regions"}
+        registered_sequences = {e.species for e in inventory.entries if e.axis == "sequences"}
         registered_tracks = {e.species for e in inventory.entries if e.axis == "tracks"}
-        assert registered_regions == set(species), (
-            f"expected all 3 species' regions registered, got {sorted(registered_regions)} "
+        assert registered_sequences == set(species), (
+            f"expected all 3 species' sequences registered, got {sorted(registered_sequences)} "
             "(a stale root handle re-stamping schema_version wiped earlier registrations)"
         )
         assert registered_tracks == set(species)

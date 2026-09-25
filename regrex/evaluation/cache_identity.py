@@ -22,7 +22,7 @@ from regrex.utils.versioning import get_git_info
 
 PREDICTION_CACHE_SCHEMA_VERSION = 5
 """Schema version of the prediction cache identity payload. Dataset identity reports a
-dataset's annotation (regions/tracks) content under an "annotations" key; this version is part
+dataset's annotation (sequences/tracks) content under an "annotations" key; this version is part
 of the identity, so changing it invalidates existing caches."""
 _HASH_CHUNK_SIZE_BYTES = 1024 * 1024
 _PATH_KEY_SUFFIXES = ("_path", "_root", "_dir")
@@ -288,9 +288,9 @@ def _target_view_identity(dataset: object) -> dict[str, object]:
 
 
 def _annotation_identity(dataset: object) -> dict[str, object]:
-    """Content identity of the regions/tracks annotations the dataset actually read.
+    """Content identity of the sequence/tracks annotations the dataset actually read.
 
-    The regions annotation determines split membership and the padding-derived masks; its
+    The sequence annotation determines split membership and the padding-derived masks; its
     ``is_specific`` variable, when the filter is enabled, determines which rows are selected.
     Both therefore change what a cache holds and must be part of its identity. A verified
     annotation contributes its registered logical digest. With verification disabled, it is

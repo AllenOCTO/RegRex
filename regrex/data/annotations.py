@@ -1,10 +1,11 @@
-"""Region and track annotations of a RegRex dataset, stored with Xarray inside the Zarr store.
+"""Sequence and track annotations of a RegRex dataset, stored with Xarray inside the Zarr store.
 
 Each species group carries two annotation axes next to its ``seq``, ``target`` and ``id`` arrays:
 
-* ``regions`` -- one row per window, dimension ``region``, indexed by ``id``. Row ``i`` describes
-  ``<species>/seq[i]``, ``target[i]`` and ``id[i]``. Genome coordinates (``chromosome``,
-  ``start``, ``end``) are optional but all-or-none; other variables include split schemes
+* ``sequences`` -- one row per sequence (a genomic window or a synthetic construct), dimension
+  ``sequence``, indexed by ``id``. Row ``i`` describes ``<species>/seq[i]``, ``target[i]`` and
+  ``id[i]``. Genome coordinates (``chromosome``, ``start``, ``end``) are optional but
+  all-or-none; other variables include split schemes
   (``split``, ``fold_0``, ...) and specificity (``specificity_score``, ``is_specific``).
 * ``tracks`` -- one row per output track, dimension ``track``, indexed by ``track_id``. Row ``j``
   describes ``target[:, :, j]``.
@@ -26,8 +27,8 @@ Integrity
 -- so rechunking or moving the store leaves it unchanged, while any change to a value, dtype,
 variable or row order changes it. Attrs (provenance) are excluded.
 
-Where annotations live in the store and which stored copy is authoritative is decided by
-:mod:`regrex.data.dataset_store`.
+This module holds the schema only; storage lives in :mod:`regrex.data.dataset_store` and the
+public write operations in :mod:`regrex.data.annotation_access`.
 """
 
 from __future__ import annotations
@@ -45,19 +46,14 @@ from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
-AxisName = Literal["regions", "tracks"]
+AxisName = Literal["sequences", "tracks"]
 VariableKind = Literal["int", "float", "bool", "str"]
 
-ANNOTATION_CHUNK_ROWS = 65_536
-"""Rows per stored chunk. Annotations are read whole, so larger chunks mean fewer objects per read
-(which dominates on cloud storage). Not tuned against measured workloads; chunking and sharding of
-annotations versus long profiles is follow-up work."""
-
 SPLIT_NAMES = ("train", "val", "test")
-"""Values a split variable assigns to regions used for training, validation and testing."""
+"""Values a split variable assigns to sequences used for training, validation and testing."""
 
 UNASSIGNED_SPLIT = "unassigned"
-"""Split value of regions excluded from every split (string variables cannot be missing)."""
+"""Split value of sequences excluded from every split (string variables cannot be missing)."""
 
 DESCRIPTION_ATTR = "description"
 """Attr holding the required one-line description of an annotation or variable."""
@@ -116,11 +112,11 @@ class AnnotationAxis:
         return [n for n in self.coordinates if n in names] + rest
 
 
-REGIONS = AnnotationAxis("regions", "region", "id", {"chromosome": "str", "start": "int", "end": "int"})
+SEQUENCES = AnnotationAxis("sequences", "sequence", "id", {"chromosome": "str", "start": "int", "end": "int"})
 TRACKS = AnnotationAxis("tracks", "track", "track_id", {})
 
 COORDINATE_DESCRIPTIONS = {
-    "chromosome": "Chromosome of the window.",
+    "chromosome": "Chromosome of the genomic window.",
     "start": "Window start, 0-based inclusive (bp).",
     "end": "Window end, 0-based exclusive (bp).",
 }
@@ -154,7 +150,7 @@ def split_info(description: str, **attrs: Any) -> VariableInfo:
     return VariableInfo(description, role=ROLE_SPLIT, attrs=attrs)
 
 
-AXES: dict[str, AnnotationAxis] = {axis.name: axis for axis in (REGIONS, TRACKS)}
+AXES: dict[str, AnnotationAxis] = {axis.name: axis for axis in (SEQUENCES, TRACKS)}
 
 
 def get_axis(name: str) -> AnnotationAxis:
@@ -442,27 +438,22 @@ def check_alignment(ds: xr.Dataset, axis: AnnotationAxis, expected_ids: np.ndarr
         )
 
 
-def write(ds: xr.Dataset, store: Any, group: str, axis: AnnotationAxis) -> None:
-    """Write a validated annotation as a new Zarr group; refuses to overwrite an existing one."""
-    n_rows = int(ds.sizes[axis.dim])
-    chunks = (max(1, min(n_rows, ANNOTATION_CHUNK_ROWS)),)
-    encoding = {str(name): {"chunks": chunks} for name in ds.variables}
-    ds.to_zarr(store, group=group, mode="w-", consolidated=False, zarr_format=3, encoding=encoding)
+@dataclass(frozen=True)
+class AnnotationVariable:
+    """Values of one annotation variable together with its metadata.
 
-
-def read(store: Any, group: str, axis: AnnotationAxis, *, label: str) -> xr.Dataset:
-    """Load an annotation group into memory and validate it against its axis schema.
-
-    Raises:
-        InvalidAnnotationError: The stored group is not a valid annotation of this axis.
+    Attributes:
+        values: 1-D values, one per axis entry.
+        description: One line saying what the values mean.
+        role: Optional role (``"coordinate"`` or ``"split"``).
+        attrs: Further JSON-serializable attrs, e.g. method parameters.
     """
-    try:
-        ds = xr.open_zarr(
-            store, group=group, consolidated=False, chunks=None, mask_and_scale=False, decode_times=False
-        ).load()
-    except (KeyError, TypeError, ValueError) as exc:
-        return _fail(InvalidAnnotationError, f"{label}: {group!r} is not a readable annotation: {exc}")
-    for variable in ds.variables.values():
-        # Decoding exposes the storage fill value as an attr; it is not annotation metadata.
-        variable.attrs.pop("_FillValue", None)
-    return validate(ds, axis, label=label)
+
+    values: Any
+    description: str
+    role: Role | None = None
+    attrs: Mapping[str, Any] = field(default_factory=dict)
+
+    def info(self) -> VariableInfo:
+        """The metadata part, validated and serialized like any other variable's."""
+        return VariableInfo(self.description, role=self.role, attrs=self.attrs)

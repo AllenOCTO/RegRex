@@ -6,14 +6,13 @@ import pytest
 import torch
 import zarr
 
+from regrex.data.annotation_access import add_split, set_annotation_variables
+from regrex.data.annotations import AnnotationVariable
 from regrex.data.dataset import open_dataset, resolve_store_path
 from regrex.data.dataset_store import (
     DATASET_SCHEMA_VERSION,
     SCHEMA_VERSION_ATTR,
-    AnnotationVariable,
     UnsupportedDatasetError,
-    add_split,
-    set_annotation_variables,
     stamp_schema_version,
 )
 from regrex.data.zarr_dataset import SingleSpecieDataset
@@ -25,7 +24,7 @@ SPLIT_CONFIG = {"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": 
 TRACK_IDS = [f"ct_{i}" for i in range(C)]
 
 
-def _regions(n: int) -> pd.DataFrame:
+def _sequences(n: int) -> pd.DataFrame:
     chroms = ["chr1"] * (n // 2) + ["chr2"] * (n - n // 2)
     ids = [f"{chroms[i]}_{i}" for i in range(n)]
     return pd.DataFrame(
@@ -42,17 +41,17 @@ def _regions(n: int) -> pd.DataFrame:
 
 @pytest.fixture
 def tiny_dataset(tmp_path):
-    """Build a tiny canonical dataset with registered regions/tracks annotations for two species."""
+    """Build a tiny canonical dataset with registered sequences/tracks annotations for two species."""
     store = tmp_path / "data.zarr"
     for sp, n in N_SAMPLES.items():
         make_store(
             store,
             species=sp,
-            n_regions=n,
+            n_sequences=n,
             input_length=L,
             output_bins=OUTPUT_BINS,
             track_ids=TRACK_IDS,
-            regions=_regions(n),
+            sequences=_sequences(n),
         )
 
     root = zarr.open_group(str(store), mode="a")
@@ -64,7 +63,7 @@ def tiny_dataset(tmp_path):
     set_annotation_variables(
         store,
         "human",
-        "regions",
+        "sequences",
         {
             "is_specific": AnnotationVariable(
                 np.zeros(N_SAMPLES["human"], dtype=bool), description="Test specificity flag."
@@ -117,6 +116,16 @@ def test_open_dataset_rejects_unsupported_schema_version(tmp_path):
         open_dataset(store)
 
 
+def test_open_dataset_rejects_stray_regions_group(tmp_path):
+    """A species carrying an unregistered 'annotations/regions' group is the pre-release layout."""
+    store = tmp_path / "stray.zarr"
+    make_store(store, species="human", n_sequences=4, annotations=False)
+    root = zarr.open_group(str(store), mode="a")
+    root["human"].require_group("annotations").require_group("regions")
+    with pytest.raises(UnsupportedDatasetError, match="annotations/regions"):
+        open_dataset(store)
+
+
 def test_open_dataset_discovers_species_annotations_and_describe(tiny_dataset):
     ds = open_dataset(tiny_dataset["dataset_dir"])
 
@@ -129,12 +138,12 @@ def test_open_dataset_discovers_species_annotations_and_describe(tiny_dataset):
     assert human.n_celltypes == C
     assert human.target_arrays == ("target", "target__cpm")
     assert human.n_tracks == C
-    assert {"chromosome", "start", "end", "left_pad", "right_pad", "is_specific"} <= set(human.region_variables)
+    assert {"chromosome", "start", "end", "left_pad", "right_pad", "is_specific"} <= set(human.sequence_variables)
 
     mouse = next(s for s in ds.species if s.name == "mouse")
     assert mouse.target_arrays == ("target",)
     assert mouse.n_tracks == C
-    assert "is_specific" not in mouse.region_variables
+    assert "is_specific" not in mouse.sequence_variables
 
     text = ds.describe()
     for token in ("schema_version=2", "human", "mouse", "target__cpm", "n_tracks=3"):
@@ -175,11 +184,11 @@ def test_from_dataset_dir_matches_direct(tmp_path):
     make_store(
         store,
         species="human",
-        n_regions=n,
+        n_sequences=n,
         input_length=L,
         output_bins=OUTPUT_BINS,
         track_ids=TRACK_IDS,
-        regions=_regions(n),
+        sequences=_sequences(n),
     )
 
     via_dir = SingleSpecieDataset.from_dataset_dir(tmp_path, species="human", split="train", split_config=SPLIT_CONFIG)
@@ -193,7 +202,7 @@ def test_from_dataset_dir_matches_direct(tmp_path):
 
 
 def test_open_dataset_lists_split_variables(tiny_dataset):
-    """SpeciesInfo.split_variables names role-'split' regions variables, and describe() shows them."""
+    """SpeciesInfo.split_variables names role-'split' sequence variables, and describe() shows them."""
     add_split(tiny_dataset["store"], "human", "split", ["train"] * N_SAMPLES["human"], description="Test split.")
 
     ds = open_dataset(tiny_dataset["dataset_dir"])
@@ -208,19 +217,19 @@ def test_open_dataset_lists_split_variables(tiny_dataset):
 
 def test_open_dataset_reads_no_annotation_values(tiny_dataset, monkeypatch):
     """Surveying a dataset uses annotation metadata only."""
-    import regrex.data.annotations as ann
+    import regrex.data.dataset_store as dataset_store
 
     def fail(*args, **kwargs):
         raise AssertionError("open_dataset loaded annotation values")
 
-    monkeypatch.setattr(ann, "read", fail)
+    monkeypatch.setattr(dataset_store, "_read_annotation", fail)
     assert open_dataset(tiny_dataset["store"]).species
 
 
 def test_split_options_list_chromosome_and_split_variables(tmp_path):
     from regrex.data.annotations import split_info
 
-    regions = pd.DataFrame(
+    sequences = pd.DataFrame(
         {
             "id": ["a", "b"],
             "chromosome": ["chr1", "chr2"],
@@ -229,8 +238,10 @@ def test_split_options_list_chromosome_and_split_variables(tmp_path):
             "fold_0": ["train", "test"],
         }
     )
-    with_coords = make_store(tmp_path / "c.zarr", n_regions=2, regions=regions, variables={"fold_0": split_info("F0.")})
-    bare = make_store(tmp_path / "b.zarr", n_regions=2, annotations=False)
+    with_coords = make_store(
+        tmp_path / "c.zarr", n_sequences=2, sequences=sequences, variables={"fold_0": split_info("F0.")}
+    )
+    bare = make_store(tmp_path / "b.zarr", n_sequences=2, annotations=False)
 
     assert open_dataset(with_coords).species[0].split_options == ("chromosome", "fold_0")
     assert open_dataset(bare).species[0].split_options == ()

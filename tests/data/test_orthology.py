@@ -8,8 +8,9 @@ import pandas as pd
 import pytest
 import zarr
 
+from regrex.data.annotation_access import publish_frame
 from regrex.data.annotations import MissingAnnotationError
-from regrex.data.dataset_store import publish_frame, stamp_schema_version
+from regrex.data.dataset_store import stamp_schema_version
 from regrex.data.orthology import (
     build_orthology_index,
     create_component_splits,
@@ -97,7 +98,7 @@ def sample_coords_data():
 
 @pytest.fixture
 def temp_zarr_structure(tmp_path, sample_coords_data):
-    """Create a zarr store with a registered regions annotation per species."""
+    """Create a zarr store with a registered sequence annotation per species."""
     zarr_root = tmp_path / "test_dataset.zarr"
     root = zarr.open_group(str(zarr_root), mode="w")
     stamp_schema_version(root)
@@ -108,7 +109,7 @@ def temp_zarr_structure(tmp_path, sample_coords_data):
         grp.create_array("seq", data=np.zeros((len(coords_df), 1), dtype=np.int8))
         grp.create_array("target", data=np.zeros((len(coords_df), 1, 1), dtype=np.float32))
         publish_frame(
-            str(zarr_root), species, "regions", coords_df, description="Test regions annotation.", produced_by="test"
+            str(zarr_root), species, "sequences", coords_df, description="Test sequence annotation.", produced_by="test"
         )
 
     return zarr_root
@@ -188,7 +189,7 @@ class TestBuildOrthologyIndex:
             assert "__" in key if len(key.split("__")) > 1 else True
 
     def test_missing_coords_file(self, tmp_path, sample_orthology_graph):
-        """Test that a species with no registered regions annotation raises an error."""
+        """Test that a species with no registered sequence annotation raises an error."""
         zarr_root = tmp_path / "test_dataset.zarr"
         root = zarr.open_group(str(zarr_root), mode="w")
         stamp_schema_version(root)

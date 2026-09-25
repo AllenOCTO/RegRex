@@ -1,4 +1,4 @@
-"""Compute per-species specificity and write it into the ``regions`` annotation.
+"""Compute per-species specificity and write it into the ``sequences`` annotation.
 
 Usage:
     uv run python scripts/compute_specificity.py \
@@ -11,7 +11,7 @@ Usage:
 
 ``preprocess.zarr_root`` accepts either the dataset directory or the ``*.zarr`` store inside it.
 Each species' scores are written as the ``specificity_score`` and ``is_specific`` variables of its
-``regions`` annotation (see :mod:`regrex.data.annotations`); pass ``preprocess.overwrite=true`` to
+``sequences`` annotation (see :mod:`regrex.data.annotations`); pass ``preprocess.overwrite=true`` to
 replace them.
 """
 
@@ -20,8 +20,10 @@ from __future__ import annotations
 import hydra
 from omegaconf import DictConfig, OmegaConf
 
+from regrex.data.annotation_access import set_annotation_variables
+from regrex.data.annotations import AnnotationVariable
 from regrex.data.dataset import resolve_store_path
-from regrex.data.dataset_store import AnnotationVariable, resolve, set_annotation_variables
+from regrex.data.dataset_store import resolve
 from regrex.data.specificity import compute_specificity
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import path_exists
@@ -42,8 +44,8 @@ def _resolve_species(cfg: dict) -> tuple[str, list[str]]:
 
 
 def _already_has_specificity(store_path: str, species: str) -> bool:
-    """True when this species' ``regions`` annotation already carries specificity scores."""
-    ref = resolve(store_path, species, "regions", verify=False)
+    """True when this species' ``sequences`` annotation already carries specificity scores."""
+    ref = resolve(store_path, species, "sequences", verify=False)
     return "specificity_score" in ref.dataset().data_vars
 
 
@@ -65,7 +67,7 @@ def run(cfg: dict) -> None:
     for species in species_list:
         if _already_has_specificity(store_path, species) and not overwrite:
             msg = (
-                f"[{species}] specificity_score is already registered in the regions annotation. "
+                f"[{species}] specificity_score is already registered in the sequence annotation. "
                 "Pass preprocess.overwrite=true to replace it."
             )
             logger.error(msg)
@@ -81,10 +83,10 @@ def run(cfg: dict) -> None:
             chunk_size=chunk_size,
         )
 
-        ref = resolve(store_path, species, "regions", verify=False)
+        ref = resolve(store_path, species, "sequences", verify=False)
         n_rows = int(ref.dataset().sizes[ref.axis.dim])
         if len(df) != n_rows:
-            msg = f"[{species}] specificity scores cover {len(df)} rows but the regions annotation has {n_rows}."
+            msg = f"[{species}] specificity scores cover {len(df)} rows but the sequence annotation has {n_rows}."
             logger.error(msg)
             raise ValueError(msg)
 
@@ -122,13 +124,13 @@ def run(cfg: dict) -> None:
         set_annotation_variables(
             store_path,
             species,
-            "regions",
+            "sequences",
             variables,
             produced_by="scripts/compute_specificity.py",
             overwrite=overwrite,
         )
         logger.info(
-            f"[{species}] wrote specificity_score/is_specific to the regions annotation "
+            f"[{species}] wrote specificity_score/is_specific to the sequence annotation "
             f"({meta['n_specific']}/{meta['n_total']} specific)."
         )
 

@@ -32,7 +32,7 @@ def compute_within_species_overlaps(
     threshold_percent: float = 30.0,
 ) -> list[tuple[str, str, float]]:
     """
-    Compute overlapping windows within a species from a regions annotation frame.
+    Compute overlapping windows within a species from a sequence annotation frame.
 
     Only checks consecutive windows on each chromosome (assumes sorted order
     from bedtools makewindows). In this case overlaps can only occur between
@@ -110,11 +110,11 @@ def build_orthology_index(
     """
     logger.info(f"Building orthology index for {len(species_list)} species")
 
-    # Load the regions annotation for each species -- resolve() raises if a species has no
-    # registered regions annotation.
+    # Load the sequence annotation for each species -- resolve() raises if a species has no
+    # registered sequence annotation.
     species_coords = {}
     for species in species_list:
-        species_coords[species] = resolve_annotation(zarr_root, species, "regions").read()
+        species_coords[species] = resolve_annotation(zarr_root, species, "sequences").read()
         logger.info(f"  {species}: {len(species_coords[species])} windows")
 
     # Add within-species overlap edges

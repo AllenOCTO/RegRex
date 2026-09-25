@@ -104,7 +104,7 @@ tracks/
 ### Output Format
 
 Builders write one self-contained Zarr store per dataset: per species `seq`, `target` and `id`
-arrays plus Xarray `regions` and `tracks` annotations. See [Datasets](../datasets.md) for the
+arrays plus Xarray `sequences` and `tracks` annotations. See [Datasets](../datasets.md) for the
 layout, how to explore and change a dataset, and good practices. To convert a dataset with
 Parquet annotations, see the [conversion instructions](conversion.md).
 
@@ -147,7 +147,7 @@ Parquet annotations, see the [conversion instructions](conversion.md).
 
 Datasets are built through the Hydra-configured `zarr_build` entry point, not a direct
 function call: the build reads a `preprocess` config (genome, regions, bigWigs, window and
-bin sizes) from `conf/` and writes the store with its registered `regions`/`tracks` annotations.
+bin sizes) from `conf/` and writes the store with its registered `sequences`/`tracks` annotations.
 
 ```bash
 uv run python -m regrex.data.zarr_build preprocess=single_species

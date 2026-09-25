@@ -3,7 +3,7 @@
 The canonical RegRex zarr layout is produced by
 :func:`regrex.data.zarr_build.write_species` (which bins bigWigs). This module writes the
 *same* on-disk contract -- ``seq`` / ``target`` / ``id`` arrays, group + array attrs, and the
-``regions``/``tracks`` annotations (see :mod:`regrex.data.annotations`) -- but sources
+``sequences``/``tracks`` annotations (see :mod:`regrex.data.annotations`) -- but sources
 sequences and targets from the published TFRecords instead of re-binning bigWigs. This
 reproduces the official
 train/valid/test (Enformer) or cross-validation fold (Borzoi) partitions exactly, so a model
@@ -42,14 +42,9 @@ import zarr
 from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
-from regrex.data.annotations import ROLE_SPLIT, VariableInfo, split_info
-from regrex.data.dataset_store import (
-    AnnotationVariable,
-    publish_frame,
-    resolve,
-    set_annotation_variables,
-    stamp_schema_version,
-)
+from regrex.data.annotation_access import publish_frame, set_annotation_variables
+from regrex.data.annotations import ROLE_SPLIT, AnnotationVariable, VariableInfo, split_info
+from regrex.data.dataset_store import resolve, stamp_schema_version
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import rglob as _glob
 from regrex.utils.remote_paths import rjoin as _join
@@ -64,7 +59,7 @@ SEQ_FEATURE = "sequence"
 TARGET_FEATURE = "target"
 MAX_ID_LEN = 100
 
-REGION_VARIABLES: dict[str, str | VariableInfo] = {
+SEQUENCE_VARIABLES: dict[str, str | VariableInfo] = {
     "left_pad": "Synthetic padding bases added on the left of the stored window (bp).",
     "right_pad": "Synthetic padding bases added on the right of the stored window (bp).",
     "tgt_n_left_invalid": "Number of target bins invalid on the left edge due to target-window padding.",
@@ -75,7 +70,7 @@ REGION_VARIABLES: dict[str, str | VariableInfo] = {
     ),
     "split": split_info("Normalized train/val/test split, derived from the source's split/fold label."),
 }
-"""Descriptions of the regions columns :func:`convert_species` writes."""
+"""Descriptions of the sequences columns :func:`convert_species` writes."""
 
 TRACK_VARIABLES: dict[str, str | VariableInfo] = {
     "description": "Track description from the source dataset's targets.txt.",
@@ -396,26 +391,26 @@ def assign_dataset_splits_from_folds(
 ) -> dict[str, int]:
     """Regenerate a dataset's ``split`` variable from its ``fold`` variable, keeping it consistent.
 
-    Reads the species' registered ``regions`` annotation, recomputes ``split`` from its ``fold``
+    Reads the species' registered ``sequences`` annotation, recomputes ``split`` from its ``fold``
     variable, and replaces the ``split`` variable in place via
     :func:`regrex.data.dataset_store.set_annotation_variables`. Only the ``split`` variable is touched, never
     the sequence/target arrays or any other annotation variable.
 
     Args:
         store_path: The ``*.zarr`` store of the dataset.
-        species: Species group whose ``regions`` annotation to update.
+        species: Species group whose ``sequences`` annotation to update.
         val_folds: Fold indices assigned to ``val``.
         test_folds: Fold indices assigned to ``test``.
 
     Returns:
         Per-split window counts.
     """
-    frame = resolve(store_path, species, "regions").read(["id", "fold"])
-    updated, counts = _with_fold_splits(frame, val_folds, test_folds, f"[{species}] regions annotation")
+    frame = resolve(store_path, species, "sequences").read(["id", "fold"])
+    updated, counts = _with_fold_splits(frame, val_folds, test_folds, f"[{species}] sequence annotation")
     set_annotation_variables(
         store_path,
         species,
-        "regions",
+        "sequences",
         {
             "split": AnnotationVariable(
                 updated["split"].to_numpy(),
@@ -744,7 +739,7 @@ def convert_species(
     max_id = max(MAX_ID_LEN, max(len(s) for s in id_list))
     id_arr = g.create_array("id", shape=(running,), chunks=(chunk_size,), dtype=f"U{max_id}", compressor=comp)
     id_arr[:] = np.array(id_list, dtype=f"U{max_id}")
-    id_arr.attrs["description"] = "Window identifiers aligned row-for-row with the regions annotation"
+    id_arr.attrs["description"] = "Window identifiers aligned row-for-row with the sequence annotation"
 
     provenance = {
         "source": source,
@@ -755,13 +750,13 @@ def convert_species(
         "shift_pad": shift_pad,
         "fasta": str(fasta_path) if fasta_path is not None else None,
     }
-    regions_entry = publish_frame(
+    sequences_entry = publish_frame(
         out_zarr,
         species_name,
-        "regions",
+        "sequences",
         coords,
-        description=f"Regions converted from {source} TFRecords in {species_dir} ({input_length} bp).",
-        variables=REGION_VARIABLES,
+        description=f"Sequences converted from {source} TFRecords in {species_dir} ({input_length} bp).",
+        variables=SEQUENCE_VARIABLES,
         produced_by="regrex.data.tfr_to_zarr.convert_species",
         provenance=provenance,
     )
@@ -784,7 +779,7 @@ def convert_species(
         "target_shape": (running, target_bins, num_targets),
         "target_dtype": target_dtype,
         "per_split": coords["split"].value_counts().to_dict(),
-        "regions_path": regions_entry.path,
+        "sequences_path": sequences_entry.path,
         "tracks_path": tracks_entry.path,
         "verified_mismatches": mismatches,
     }

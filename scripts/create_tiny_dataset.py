@@ -36,7 +36,7 @@ logger = setup_logger(__name__, level="DEBUG")
 
 def verify_dataset_integrity(zarr_path: Path, species: str) -> bool:
     """
-    Verify dataset integrity between zarr and its regions annotation.
+    Verify dataset integrity between zarr and its sequence annotation.
 
     Args:
         zarr_path: Path to zarr store
@@ -54,12 +54,12 @@ def verify_dataset_integrity(zarr_path: Path, species: str) -> bool:
 
     specie_group = zarr_group[species]
 
-    # Annotations are optional: a tiny copy of a source without a regions annotation has none
+    # Annotations are optional: a tiny copy of a source without a sequence annotation has none
     # either, so there is nothing to check against.
     try:
-        coords = resolve(zarr_path, species, "regions").read()
+        coords = resolve(zarr_path, species, "sequences").read()
     except MissingAnnotationError:
-        logger.warning(f"[{species}] No regions annotation in the tiny dataset; skipping annotation checks.")
+        logger.warning(f"[{species}] No sequence annotation in the tiny dataset; skipping annotation checks.")
         return True
 
     # Check if lengths match
@@ -67,7 +67,7 @@ def verify_dataset_integrity(zarr_path: Path, species: str) -> bool:
     coords_len = len(coords)
 
     if zarr_len != coords_len:
-        logger.error(f"[{species}] Length mismatch! zarr: {zarr_len}, regions annotation: {coords_len}")
+        logger.error(f"[{species}] Length mismatch! zarr: {zarr_len}, sequence annotation: {coords_len}")
         return False
 
     logger.info(f"[{species}] ✓ Lengths match: {zarr_len} samples")
@@ -75,14 +75,14 @@ def verify_dataset_integrity(zarr_path: Path, species: str) -> bool:
     # Check if index is sequential 0-based
     if not coords.index.equals(pd.RangeIndex(len(coords))):
         logger.error(
-            f"[{species}] regions annotation index is not sequential 0-based! "
+            f"[{species}] sequence annotation index is not sequential 0-based! "
             f"Index: min={coords.index.min()}, max={coords.index.max()}, len={len(coords)}"
         )
         return False
 
     logger.info(f"[{species}] ✓ Index is sequential 0-based")
 
-    # Check if id in the regions annotation matches id in zarr
+    # Check if id in the sequence annotation matches id in zarr
     if "id" not in specie_group:
         logger.warning(f"[{species}] No 'id' array in zarr, skipping ID verification")
         logger.info(f"[{species}] ✓ Basic integrity verified")
@@ -106,7 +106,7 @@ def verify_dataset_integrity(zarr_path: Path, species: str) -> bool:
     if mismatches:
         logger.error(f"[{species}] Found ID mismatches (showing first {len(mismatches)}):")
         for idx, zarr_id, coords_id in mismatches:
-            logger.error(f"  Position {idx}: zarr='{zarr_id}', regions annotation='{coords_id}'")
+            logger.error(f"  Position {idx}: zarr='{zarr_id}', sequence annotation='{coords_id}'")
 
         # Count total mismatches if we stopped early
         if len(mismatches) >= 10:
@@ -202,20 +202,20 @@ def create_tiny_multispecie_zarr(
             specie_group = input_root[specie]
             n_rows = int(specie_group["seq"].shape[0])
 
-            # The regions annotation is optional; sample uniformly (one group) without it.
+            # The sequence annotation is optional; sample uniformly (one group) without it.
             try:
-                regions_ref = resolve(input_zarr, specie, "regions")
-                regions_ds = regions_ref.dataset()
+                sequences_ref = resolve(input_zarr, specie, "sequences")
+                sequences_ds = sequences_ref.dataset()
             except MissingAnnotationError:
-                logger.warning(f"[{specie}] No regions annotation in the source; sampling uniformly.")
-                regions_ds = None
+                logger.warning(f"[{specie}] No sequence annotation in the source; sampling uniformly.")
+                sequences_ds = None
 
             split = None
-            if regions_ds is not None:
-                if "split" in regions_ds.data_vars:
-                    split = pd.Series(np.asarray(regions_ds["split"].values))
+            if sequences_ds is not None:
+                if "split" in sequences_ds.data_vars:
+                    split = pd.Series(np.asarray(sequences_ds["split"].values))
                 else:
-                    logger.warning(f"[{specie}] regions annotation has no 'split' column; sampling uniformly.")
+                    logger.warning(f"[{specie}] sequence annotation has no 'split' column; sampling uniformly.")
 
             new_indices = _sample_positions(n_rows, split, fraction=fraction, n_samples=n_samples, seed=seed)
 
@@ -237,20 +237,20 @@ def create_tiny_multispecie_zarr(
                 "n_sampled_rows": len(new_indices),
             }
 
-            # Publish the subsetted SOURCE regions annotation directly (isel + publish), so every
+            # Publish the subsetted SOURCE sequence annotation directly (isel + publish), so every
             # column's description/role/attrs survives -- never rebuilt from a bare DataFrame.
-            if regions_ds is not None:
-                subset_regions_ds = regions_ds.isel({regions_ref.axis.dim: new_indices})
+            if sequences_ds is not None:
+                subset_sequences_ds = sequences_ds.isel({sequences_ref.axis.dim: new_indices})
                 publish(
                     output_zarr,
                     specie,
-                    "regions",
-                    subset_regions_ds,
+                    "sequences",
+                    subset_sequences_ds,
                     produced_by="scripts/create_tiny_dataset.py",
                     provenance=provenance,
                 )
             else:
-                logger.info(f"[{specie}] No regions annotation to copy.")
+                logger.info(f"[{specie}] No sequence annotation to copy.")
 
             # Tracks are copied whole (never subsetted); skip if the source has none.
             try:

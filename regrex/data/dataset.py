@@ -2,7 +2,7 @@
 
 Current datasets are one Zarr store at schema version :data:`DATASET_SCHEMA_VERSION` (see
 :mod:`regrex.data.dataset_store`). Each species group contains aligned ``seq``, ``target`` and
-``id`` arrays plus, optionally, registered ``regions`` and ``tracks`` annotations (see
+``id`` arrays plus, optionally, registered ``sequences`` and ``tracks`` annotations (see
 :mod:`regrex.data.annotations`).
 """
 
@@ -16,10 +16,14 @@ import zarr
 
 from regrex.data.annotations import ROLE_ATTR, ROLE_SPLIT, get_axis
 from regrex.data.dataset_store import (
+    ANNOTATIONS_GROUP,
     DATASET_SCHEMA_VERSION,
+    PRE_RELEASE_AXIS,
+    PRE_RELEASE_MESSAGE,
     AnnotationEntry,
     AnnotationInventory,
     AnnotationStatus,
+    UnsupportedDatasetError,
     check_entry,
     open_store,
     read_inventory,
@@ -33,7 +37,7 @@ logger = setup_logger(__name__)
 
 
 def _split_variable_names(root: zarr.Group, entry: AnnotationEntry | None) -> tuple[str, ...]:
-    """Names of the registered regions variables with role ``split``, from array attrs only.
+    """Names of the registered sequence variables with role ``split``, from array attrs only.
 
     Reads each variable array's attrs directly off the Zarr group metadata -- the same cheap,
     metadata-only survey :func:`~regrex.data.dataset_store.variable_names` does -- rather than
@@ -97,13 +101,13 @@ class SpeciesInfo:
         output_bins: Target bins per window (``target`` axis 1).
         n_celltypes: Output tracks ``C`` (``target`` axis 2).
         target_arrays: Names of target arrays present (``target`` plus any ``target__*``).
-        region_variables: Variable names on the registered regions annotation, or ``()`` when
+        sequence_variables: Variable names on the registered sequence annotation, or ``()`` when
             none is registered.
         n_tracks: Row count of the registered tracks annotation, or ``None`` when none is
             registered.
-        split_variables: Names of the regions variables with role ``split`` -- the values
+        split_variables: Names of the sequence variables with role ``split`` -- the values
             ``split_config: {method: annotation, column: ...}`` can select -- or ``()`` when no
-            regions annotation is registered.
+            sequence annotation is registered.
     """
 
     name: str
@@ -111,16 +115,16 @@ class SpeciesInfo:
     output_bins: int
     n_celltypes: int
     target_arrays: tuple[str, ...]
-    region_variables: tuple[str, ...] = ()
+    sequence_variables: tuple[str, ...] = ()
     n_tracks: int | None = None
     split_variables: tuple[str, ...] = ()
 
     @property
     def split_options(self) -> tuple[str, ...]:
-        """Ways this species can be split for training: ``"chromosome"`` when the regions
+        """Ways this species can be split for training: ``"chromosome"`` when the sequence
         annotation has coordinates (``split_config.method: chromosome``), then each split
         variable (``method: annotation`` with ``column``). Empty means it cannot be trained yet."""
-        by_chromosome = ("chromosome",) if "chromosome" in self.region_variables else ()
+        by_chromosome = ("chromosome",) if "chromosome" in self.sequence_variables else ()
         return by_chromosome + self.split_variables
 
 
@@ -180,7 +184,7 @@ class RegRexDataset:
         ]
         lines += [
             f"    {s.name}  N={s.n_samples}  bins={s.output_bins}  C={s.n_celltypes}  "
-            f"targets={list(s.target_arrays)}  region_vars={list(s.region_variables)}  "
+            f"targets={list(s.target_arrays)}  sequence_vars={list(s.sequence_variables)}  "
             f"n_tracks={s.n_tracks}  split_options={list(s.split_options) or 'none (add a split to train)'}"
             for s in self.species
         ]
@@ -201,7 +205,9 @@ def open_dataset(path: str | Path) -> RegRexDataset:
         availability, and schema version.
 
     Raises:
-        UnsupportedDatasetError: The store does not use :data:`DATASET_SCHEMA_VERSION`.
+        UnsupportedDatasetError: The store does not use :data:`DATASET_SCHEMA_VERSION`, or a
+            species group carries a stray ``annotations/regions`` group from the pre-release
+            development layout.
         ValueError: The store contains no species group (no ``seq``+``target`` group), or a
             ``target`` array is not the canonical rank-3 ``(N, output_bins, C)``.
     """
@@ -216,6 +222,13 @@ def open_dataset(path: str | Path) -> RegRexDataset:
         # lack these and are skipped.
         if "seq" not in grp or "target" not in grp:
             continue
+        # A stray, unregistered 'annotations/regions' group means this species was written
+        # (or partially rebuilt) under the pre-release development layout; metadata-only check.
+        annotations_grp = grp.get(ANNOTATIONS_GROUP)
+        if isinstance(annotations_grp, zarr.Group) and PRE_RELEASE_AXIS in annotations_grp:
+            msg = PRE_RELEASE_MESSAGE.format(species=name)
+            logger.error(msg)
+            raise UnsupportedDatasetError(msg)
         tgt_shape = tuple(int(x) for x in cast(zarr.Array, grp["target"]).shape)
         if len(tgt_shape) != 3:
             msg = f"[{name}] 'target' must be rank-3 (N, output_bins, C); got shape {tgt_shape}"
@@ -223,9 +236,9 @@ def open_dataset(path: str | Path) -> RegRexDataset:
             raise ValueError(msg)
         n_samples, output_bins, n_celltypes = tgt_shape
 
-        regions_entry = inventory.entry_for(name, "regions")
-        region_variables = variable_names(root, regions_entry) if regions_entry is not None else ()
-        split_vars = _split_variable_names(root, regions_entry)
+        sequences_entry = inventory.entry_for(name, "sequences")
+        sequence_variables = variable_names(root, sequences_entry) if sequences_entry is not None else ()
+        split_vars = _split_variable_names(root, sequences_entry)
         tracks_entry = inventory.entry_for(name, "tracks")
         if tracks_entry is not None:
             require_present(root, tracks_entry)
@@ -239,7 +252,7 @@ def open_dataset(path: str | Path) -> RegRexDataset:
                 output_bins=output_bins,
                 n_celltypes=n_celltypes,
                 target_arrays=target_arrays,
-                region_variables=region_variables,
+                sequence_variables=sequence_variables,
                 n_tracks=n_tracks,
                 split_variables=split_vars,
             )

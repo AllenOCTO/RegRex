@@ -136,7 +136,7 @@ class TestAnnotationIdentity:
     def _store(path, species: str = "human"):
         from tests.data.store_helpers import make_store
 
-        regions = pd.DataFrame(
+        sequences = pd.DataFrame(
             {
                 "id": [f"{species}_{i}" for i in range(4)],
                 "chromosome": ["chr1"] * 4,
@@ -145,7 +145,7 @@ class TestAnnotationIdentity:
                 "split": ["train", "train", "val", "test"],
             }
         )
-        return make_store(path, species=species, regions=regions)
+        return make_store(path, species=species, sequences=sequences)
 
     @staticmethod
     def _identity(store, species: str = "human", verify: bool = True):
@@ -161,18 +161,19 @@ class TestAnnotationIdentity:
         return build_dataset_cache_identity(dataset)["annotations"]
 
     def test_annotation_content_changes_identity(self, tmp_path):
-        from regrex.data.dataset_store import AnnotationVariable, set_annotation_variables
+        from regrex.data.annotation_access import set_annotation_variables
+        from regrex.data.annotations import AnnotationVariable
 
         store = self._store(tmp_path / "a.zarr")
         before = self._identity(store)
         set_annotation_variables(
             store,
             "human",
-            "regions",
+            "sequences",
             {"score": AnnotationVariable(np.arange(4, dtype=np.float64), description="Test score.")},
             produced_by="tests",
         )
-        assert self._identity(store)["regions"] != before["regions"]
+        assert self._identity(store)["sequences"] != before["sequences"]
         assert self._identity(store)["tracks"] == before["tracks"]
 
     def test_relocated_store_keeps_identity(self, tmp_path):
@@ -186,8 +187,8 @@ class TestAnnotationIdentity:
         store = self._store(tmp_path / "a.zarr")
         verified, unverified = self._identity(store), self._identity(store, verify=False)
         assert unverified != verified
-        assert unverified["regions"]["verified"] is False
-        assert unverified["regions"]["sha256"] == verified["regions"]["sha256"]
+        assert unverified["sequences"]["verified"] is False
+        assert unverified["sequences"]["sha256"] == verified["sequences"]["sha256"]
 
     def test_nested_multi_species_identity_carries_annotations(self, tmp_path):
         from regrex.data.zarr_dataset import SingleSpecieDataset

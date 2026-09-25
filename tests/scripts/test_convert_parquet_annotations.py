@@ -1,7 +1,7 @@
 """Tests for scripts/convert_parquet_annotations.py.
 
 This is the only place Parquet sidecars are read: the package's runtime code (regrex.data)
-requires a dataset's regions/tracks metadata to already be published Xarray annotations. These
+requires a dataset's sequences/tracks metadata to already be published Xarray annotations. These
 tests build legacy (pre-annotation, Parquet-sidecar) datasets directly and drive the conversion
 through it.
 """
@@ -64,7 +64,7 @@ def _specificity(n: int = N) -> pd.DataFrame:
 
 
 def _build_legacy(dataset_dir: Path, *, specificity: bool = False, split_with_nulls: bool = False) -> Path:
-    """Dataset directory whose regions/tracks metadata is still Parquet sidecars (pre-annotations)."""
+    """Dataset directory whose sequences/tracks metadata is still Parquet sidecars (pre-annotations)."""
     dataset_dir.mkdir(parents=True, exist_ok=True)
     store = dataset_dir / "data.zarr"
     root = zarr.open_group(str(store), mode="w")  # no schema version stamped -- the oldest layout
@@ -122,7 +122,7 @@ def test_converts_publishes_annotations_and_leaves_originals_untouched(tmp_path,
 
     results = convert.convert_parquet_annotations(store)
 
-    assert [(r.species, r.status, r.n_regions, r.n_tracks) for r in results] == [(SPECIES, "converted", N, C)]
+    assert [(r.species, r.status, r.n_sequences, r.n_tracks) for r in results] == [(SPECIES, "converted", N, C)]
     assert {p.name: _sha256(p) for p in sidecars} == hashes  # originals byte-identical
     for name, before_array in arrays_before.items():  # arrays untouched
         np.testing.assert_array_equal(_species_group(store, mode="r")[name][:], before_array)
@@ -135,10 +135,10 @@ def test_converts_publishes_annotations_and_leaves_originals_untouched(tmp_path,
     assert "celltype_names" not in species_group["target"].attrs  # type: ignore[index]
     assert "descriptions" not in species_group["target"].attrs  # type: ignore[index]
 
-    regions = resolve(store, SPECIES, "regions").read()
-    assert list(regions["id"]) == _ids()
-    assert "chromosome" in regions.columns and "chrom" not in regions.columns
-    assert regions["specificity_score"].tolist() == pytest.approx(np.linspace(0, 1, N).tolist())
+    sequences = resolve(store, SPECIES, "sequences").read()
+    assert list(sequences["id"]) == _ids()
+    assert "chromosome" in sequences.columns and "chrom" not in sequences.columns
+    assert sequences["specificity_score"].tolist() == pytest.approx(np.linspace(0, 1, N).tolist())
     tracks = resolve(store, SPECIES, "tracks").read()
     assert tracks["track_id"].tolist() == [f"ct_{i}" for i in range(C)]
     assert tracks["description"].tolist() == [f"cell type {i}" for i in range(C)]
@@ -147,15 +147,15 @@ def test_converts_publishes_annotations_and_leaves_originals_untouched(tmp_path,
 def test_null_split_values_get_the_unassigned_sentinel(tmp_path, convert):
     store = _build_legacy(tmp_path / "ds", split_with_nulls=True)
     convert.convert_parquet_annotations(store)
-    regions = resolve(store, SPECIES, "regions").read()
-    assert "unassigned" in regions["split"].tolist()
-    assert not regions["split"].isna().any()
+    sequences = resolve(store, SPECIES, "sequences").read()
+    assert "unassigned" in sequences["split"].tolist()
+    assert not sequences["split"].isna().any()
 
 
 def test_split_column_gets_role_split_and_descriptions_mention_the_source(tmp_path, convert):
     store = _build_legacy(tmp_path / "ds", specificity=True)
     convert.convert_parquet_annotations(store)
-    ds = resolve(store, SPECIES, "regions").dataset()
+    ds = resolve(store, SPECIES, "sequences").dataset()
     assert ds["split"].attrs["role"] == "split"
     assert ds["split"].attrs["description"]
     assert "coords.parquet" in ds.attrs["description"]
@@ -175,7 +175,7 @@ def test_unknown_column_gets_generic_description_and_warns(tmp_path, convert, ca
     with caplog.at_level("WARNING"):
         convert.convert_parquet_annotations(store)
 
-    ds = resolve(store, SPECIES, "regions").dataset()
+    ds = resolve(store, SPECIES, "sequences").dataset()
     assert "mystery" in ds["mystery"].attrs["description"]
     assert "mystery" in caplog.text
 
@@ -185,7 +185,7 @@ def test_dry_run_validates_and_writes_nothing(tmp_path, convert):
 
     results = convert.convert_parquet_annotations(store, dry_run=True)
 
-    assert [(r.species, r.status, r.n_regions, r.n_tracks) for r in results] == [(SPECIES, "would-convert", N, C)]
+    assert [(r.species, r.status, r.n_sequences, r.n_tracks) for r in results] == [(SPECIES, "would-convert", N, C)]
     root = zarr.open_group(str(store), mode="r")
     assert read_schema_version(root) is None
     assert _TABLE_INVENTORY_ATTR in root.attrs
@@ -194,7 +194,7 @@ def test_dry_run_validates_and_writes_nothing(tmp_path, convert):
 
 def test_already_converted_store_is_skipped_after_verification(tmp_path, convert):
     store = tmp_path / "already.zarr"
-    make_store(store, species=SPECIES, n_regions=N, track_ids=[f"ct_{i}" for i in range(C)])
+    make_store(store, species=SPECIES, n_sequences=N, track_ids=[f"ct_{i}" for i in range(C)])
 
     results = convert.convert_parquet_annotations(store)
 
@@ -203,7 +203,7 @@ def test_already_converted_store_is_skipped_after_verification(tmp_path, convert
 
 def test_already_converted_but_invalid_annotation_raises(tmp_path, convert):
     store = tmp_path / "broken.zarr"
-    make_store(store, species=SPECIES, n_regions=N, track_ids=[f"ct_{i}" for i in range(C)])
+    make_store(store, species=SPECIES, n_sequences=N, track_ids=[f"ct_{i}" for i in range(C)])
     root = zarr.open_group(str(store), mode="a")
     entry = root.attrs[INVENTORY_ATTR]["entries"][0]
     del root[entry["path"]]  # remove the registered generation without updating the inventory
@@ -234,7 +234,7 @@ def test_retry_after_registration_failure_succeeds(tmp_path, convert, monkeypatc
     assert results[0].species == SPECIES and results[0].status == "converted"
 
 
-def test_retry_after_failure_between_regions_and_tracks_succeeds(tmp_path, convert, monkeypatch):
+def test_retry_after_failure_between_sequences_and_tracks_succeeds(tmp_path, convert, monkeypatch):
     store = _build_legacy(tmp_path / "ds")
     original = convert.publish_frame
 
@@ -295,8 +295,8 @@ def test_cli_wrapper_runs_dry_run_and_conversion(tmp_path, convert):
     assert "annotations" not in _species_group(store, mode="r")
 
     convert.main(["--store", str(store)])
-    regions = resolve(store, SPECIES, "regions").read()
-    assert len(regions) == N
+    sequences = resolve(store, SPECIES, "sequences").read()
+    assert len(sequences) == N
 
 
 def test_raw_fold_labels_are_not_marked_as_split(tmp_path, convert):
@@ -307,8 +307,8 @@ def test_raw_fold_labels_are_not_marked_as_split(tmp_path, convert):
     frame.to_parquet(path, index=False)
 
     convert.convert_parquet_annotations(store)
-    regions = resolve(store, SPECIES, "regions").dataset()
-    assert "role" not in regions["fold"].attrs
+    sequences = resolve(store, SPECIES, "sequences").dataset()
+    assert "role" not in sequences["fold"].attrs
 
 
 @pytest.mark.parametrize("dtype", ["string", "string[pyarrow]", object])
@@ -320,5 +320,5 @@ def test_split_columns_keep_their_role_for_any_string_dtype(tmp_path, convert, d
     frame.to_parquet(path, index=False)
 
     convert.convert_parquet_annotations(store)
-    regions = resolve(store, SPECIES, "regions").dataset()
-    assert regions["fold_0"].attrs["role"] == "split"
+    sequences = resolve(store, SPECIES, "sequences").dataset()
+    assert sequences["fold_0"].attrs["role"] == "split"

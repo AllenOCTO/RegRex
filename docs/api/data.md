@@ -56,6 +56,13 @@ usage patterns.
       show_source: true
       members_order: source
 
+## Annotation write operations
+
+::: regrex.data.annotation_access
+    options:
+      show_source: true
+      members_order: source
+
 ## Zarr dataset
 
 ::: regrex.data.zarr_dataset

@@ -89,7 +89,7 @@ def validate(
         logger.error(msg)
         raise ValueError(msg)
 
-    coords = resolve(zarr_root, species, "regions").read()
+    coords = resolve(zarr_root, species, "sequences").read()
     track_ids = resolve(zarr_root, species, "tracks").read()["track_id"].tolist()
     base = _split_base_offsets(coords)
     tfr_dir = rjoin(species_dir, "tfrecords")

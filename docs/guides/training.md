@@ -83,7 +83,7 @@ uv run python regrex/train.py \
     name=alphagenome_test
 ```
 
-The dataset's `regions` annotation must be registered in the Zarr store's annotation inventory.
+The dataset's `sequences` annotation must be registered in the Zarr store's annotation inventory.
 
 AlphaGenome exposes one prediction-space setting for both integer and one-hot
 inputs:
