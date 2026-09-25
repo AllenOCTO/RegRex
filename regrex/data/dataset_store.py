@@ -26,7 +26,6 @@ the inventory update is a single atomic metadata-object replacement.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -285,9 +284,15 @@ def species_group(root: zarr.Group, species: str) -> zarr.Group:
     return node
 
 
-def _check_aligned(ds: xr.Dataset, axis: AnnotationAxis, group: zarr.Group, *, label: str) -> None:
-    """Regions must match ``<species>/id`` row for row (and ``seq``/``target`` row counts); tracks
-    must match ``target``'s track axis."""
+def check_store_alignment(ds: xr.Dataset, axis: AnnotationAxis, group: zarr.Group, *, label: str) -> None:
+    """Check a validated annotation against a species' signal arrays without writing.
+
+    Sequence rows match ``id (N,)``, ``seq (N, L)`` and ``target (N, output_bins, C)``;
+    track rows match ``C``. Reads IDs but only inspects the signal arrays' shapes.
+
+    Raises:
+        InvalidAnnotationError: Annotation IDs or row counts do not match the stored arrays.
+    """
     if axis.name == "sequences":
         n_rows = int(ds.sizes[axis.dim])
         for name in ("seq", "target"):
@@ -314,7 +319,7 @@ def _load_checked(root: zarr.Group, entry: AnnotationEntry) -> xr.Dataset:
     ds = _read_annotation(root.store, entry.path, axis, label=label)
     if int(ds.sizes[axis.dim]) != entry.n_rows:
         _fail(InvalidAnnotationError, f"{label}: {ds.sizes[axis.dim]} rows but {entry.n_rows} are registered.")
-    _check_aligned(ds, axis, species_group(root, entry.species), label=label)
+    check_store_alignment(ds, axis, species_group(root, entry.species), label=label)
     digest = ann.annotation_digest(ds, axis)
     if digest.sha256 != entry.sha256:
         _fail(
@@ -508,15 +513,11 @@ def publish(
     ds = ann.validate(ds, schema, label=label)
     if provenance is not None:
         ds.attrs[PROVENANCE_ATTR] = dict(provenance)
-    try:
-        json.dumps(ds.attrs)
-        json.dumps({str(n): ds[n].attrs for n in ds.variables})
-    except TypeError as exc:
-        _fail(InvalidAnnotationError, f"{label}: attrs must be JSON-serializable: {exc}")
+    ann.check_metadata_serializable(ds, label=label)
 
     root = open_store(store_path, mode="a")
     group = species_group(root, species)
-    _check_aligned(ds, schema, group, label=label)
+    check_store_alignment(ds, schema, group, label=label)
     previous = read_inventory(root).entry_for(species, axis)
 
     axis_group = group.require_group(ANNOTATIONS_GROUP).require_group(axis)

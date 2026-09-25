@@ -9,13 +9,22 @@ from tests.data.store_helpers import make_store
 
 @pytest.mark.parametrize("mode", ["single-species", "multi-species"])
 @pytest.mark.parametrize("assignments", [["train"] * 4, ["train", "train", "val", "val"], ["train", "test"] * 2])
-def test_absent_evaluation_splits_are_skipped(tmp_path, mode, assignments):
+@pytest.mark.parametrize("specificity_filter", [False, True])
+def test_absent_evaluation_splits_are_skipped(tmp_path, mode, assignments, specificity_filter):
     store = tmp_path / "ds.zarr"
     species = ["human"] if mode == "single-species" else ["human", "mouse"]
     for name in species:
-        make_store(store, species=name, sequences=pd.DataFrame({"id": ["a", "b", "c", "d"], "split": assignments}))
+        make_store(
+            store,
+            species=name,
+            sequences=pd.DataFrame({"id": ["a", "b", "c", "d"], "split": assignments, "is_specific": [True] * 4}),
+        )
     dm = ZarrDataModule(
-        zarr_root=store, mode=mode, species=species, split_config={"method": "annotation"}, num_workers=0
+        zarr_root=store,
+        mode=mode,
+        species=species,
+        split_config={"method": "annotation", "specificity_filter": {"enabled": specificity_filter}},
+        num_workers=0,
     )
     dm.setup()
     assert len(dm.train_dataset) == assignments.count("train")
@@ -24,6 +33,23 @@ def test_absent_evaluation_splits_are_skipped(tmp_path, mode, assignments):
             assert dataset is None
         else:
             assert len(dataset) == assignments.count(split)
+
+
+@pytest.mark.parametrize("split", ["train", "val", "test"])
+def test_specificity_filter_still_rejects_removing_all_assigned_rows(tmp_path, split):
+    from regrex.data.zarr_dataset import SingleSpecieDataset
+
+    store = make_store(
+        tmp_path / "ds.zarr",
+        sequences=pd.DataFrame({"id": ["a", "b", "c", "d"], "split": [split] * 4, "is_specific": [False] * 4}),
+    )
+    with pytest.raises(ValueError, match="specificity_filter removed all 4"):
+        SingleSpecieDataset(
+            zarr_root=store,
+            species="human",
+            split=split,
+            split_config={"method": "annotation", "specificity_filter": {"enabled": True}},
+        )
 
 
 def test_missing_train_split_still_fails(tmp_path):

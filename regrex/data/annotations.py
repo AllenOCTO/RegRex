@@ -34,6 +34,7 @@ public write operations in :mod:`regrex.data.annotation_access`.
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, NoReturn
@@ -295,6 +296,19 @@ def validate(ds: xr.Dataset, axis: AnnotationAxis, *, label: str) -> xr.Dataset:
         _check_variable_metadata(label, key, values, ds[name].attrs, axis)
         variables[key] = (axis.dim, values, dict(ds[name].attrs))
     return xr.Dataset(variables, coords={axis.dim: ids}, attrs=dict(ds.attrs))
+
+
+def check_metadata_serializable(ds: xr.Dataset, *, label: str) -> None:
+    """Require annotation and variable attrs to be JSON-serializable before publication.
+
+    Raises:
+        InvalidAnnotationError: Metadata cannot be represented in the store.
+    """
+    try:
+        json.dumps(ds.attrs)
+        json.dumps({str(name): ds[name].attrs for name in ds.variables})
+    except (TypeError, ValueError) as exc:
+        _fail(InvalidAnnotationError, f"{label}: attrs must be JSON-serializable: {exc}")
 
 
 def from_frame(

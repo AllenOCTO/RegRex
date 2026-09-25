@@ -48,18 +48,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, NoReturn
 
-import numpy as np
 import pandas as pd
 import zarr
 
 from regrex.data.annotation_access import publish_frame
 from regrex.data.annotations import (
+    PROVENANCE_ATTR,
     SEQUENCES,
     SPLIT_NAMES,
     TRACKS,
     UNASSIGNED_SPLIT,
     InvalidAnnotationError,
     VariableInfo,
+    check_metadata_serializable,
     from_frame,
     split_info,
 )
@@ -67,6 +68,7 @@ from regrex.data.dataset_store import (
     DATASET_SCHEMA_VERSION,
     SCHEMA_VERSION_ATTR,
     check_entry,
+    check_store_alignment,
     read_inventory,
     read_schema_version,
     require_supported_layout,
@@ -241,8 +243,7 @@ def _read_and_validate(
 ) -> _PreparedSpecies:
     """Read, merge and validate one species' legacy tables into ``(sequences, tracks, provenance)``.
 
-    Validates against the annotation schema (raises on failure) but writes nothing, so this is
-    also everything a ``--dry-run`` needs to check.
+    Uses the publication schema and store-alignment checks without writing.
     """
     species_group = reader[species]
     if not isinstance(species_group, zarr.Group):
@@ -255,15 +256,6 @@ def _read_and_validate(
         if "chrom" not in coords.columns:
             _fail(InvalidAnnotationError, f"[{species}] coords Parquet has neither 'chromosome' nor 'chrom'.")
         coords = coords.rename(columns={"chrom": "chromosome"})
-
-    expected_ids = np.asarray(species_group["id"][:], dtype=object)  # type: ignore[index]
-    coord_ids = np.asarray(coords["id"], dtype=object)
-    if coord_ids.shape != expected_ids.shape or not np.array_equal(coord_ids, expected_ids):
-        _fail(
-            InvalidAnnotationError,
-            f"[{species}] coords Parquet has {coord_ids.shape[0]} ids, {species}/id has {expected_ids.shape[0]}, "
-            "or they differ in order/content.",
-        )
 
     provenance: dict = {
         "converted_from": {"path": rrelative(dataset_dir, coords_path) or coords_path, "sha256": _sha256(coords_path)}
@@ -314,15 +306,26 @@ def _read_and_validate(
         label=f"[{species}] tracks",
     )
 
-    # Raises on schema violation; also everything a --dry-run needs to check.
-    from_frame(
+    sequences_ds = from_frame(
         coords,
         SEQUENCES,
         label=f"[{species}] sequences",
         description=sequence_description,
         variables=sequence_variables,
+        attrs={PROVENANCE_ATTR: provenance},
     )
-    from_frame(tracks, TRACKS, label=f"[{species}] tracks", description=track_description, variables=track_variables)
+    tracks_ds = from_frame(
+        tracks,
+        TRACKS,
+        label=f"[{species}] tracks",
+        description=track_description,
+        variables=track_variables,
+        attrs={PROVENANCE_ATTR: provenance},
+    )
+    check_metadata_serializable(sequences_ds, label=f"[{species}] sequences")
+    check_metadata_serializable(tracks_ds, label=f"[{species}] tracks")
+    check_store_alignment(sequences_ds, SEQUENCES, species_group, label=f"[{species}] sequences")
+    check_store_alignment(tracks_ds, TRACKS, species_group, label=f"[{species}] tracks")
     return _PreparedSpecies(
         coords=coords,
         tracks=tracks,
@@ -422,6 +425,8 @@ def convert_parquet_annotations(
     reader = zarr.open_group(store, mode="r")
     require_supported_layout(reader)
     version = read_schema_version(reader)
+    if version not in (None, 1, DATASET_SCHEMA_VERSION):
+        _fail(ValueError, f"unexpected schema version {version}; expected unset, 1, or {DATASET_SCHEMA_VERSION}.")
     names = _species_names(reader, species)
 
     results: list[AnnotationConversion] = []
@@ -429,18 +434,9 @@ def convert_parquet_annotations(
     for name in names:
         status = _check_already_converted(reader, name) if version == DATASET_SCHEMA_VERSION else None
         if status is not None:
-            if not dry_run:
-                _clear_legacy_attrs(store, name)
             results.append(status)
             continue
         to_convert.append(name)
-
-    if not to_convert:
-        if not dry_run:
-            _remove_table_inventory_attr(store)
-        return tuple(results)
-    if version not in (None, 1, DATASET_SCHEMA_VERSION):
-        _fail(ValueError, f"unexpected schema version {version}; expected unset, 1, or {DATASET_SCHEMA_VERSION}.")
 
     prepared = {name: _read_and_validate(store, dataset_dir, reader, name, tables_dir) for name in to_convert}
 
@@ -450,7 +446,8 @@ def convert_parquet_annotations(
             results.append(AnnotationConversion(name, "would-convert", len(p.coords), len(p.tracks)))
         return tuple(results)
 
-    _set_schema_version(store)
+    if to_convert:
+        _set_schema_version(store)
     for name in to_convert:
         p = prepared[name]
         publish_frame(
@@ -473,10 +470,11 @@ def convert_parquet_annotations(
             produced_by=_PRODUCED_BY,
             provenance=p.provenance,
         )
-        _clear_legacy_attrs(store, name)
         results.append(AnnotationConversion(name, "converted", len(p.coords), len(p.tracks)))
         logger.info(f"[{name}] converted: {len(p.coords)} sequences, {len(p.tracks)} tracks.")
 
+    for name in names:
+        _clear_legacy_attrs(store, name)
     _remove_table_inventory_attr(store)
     return tuple(results)
 

@@ -66,13 +66,18 @@ def _specificity(n: int = N) -> pd.DataFrame:
 
 
 def _build_legacy(
-    dataset_dir: Path, *, specificity: bool = False, split_with_nulls: bool = False, zarr_format: Literal[2, 3] = 3
+    dataset_dir: Path,
+    *,
+    specificity: bool = False,
+    split_with_nulls: bool = False,
+    zarr_format: Literal[2, 3] = 3,
+    species: str = SPECIES,
 ) -> Path:
     """Dataset directory whose sequences/tracks metadata is still Parquet sidecars (pre-annotations)."""
     dataset_dir.mkdir(parents=True, exist_ok=True)
     store = dataset_dir / "data.zarr"
-    root = zarr.open_group(str(store), mode="w", zarr_format=zarr_format)  # no schema version stamped
-    group = root.create_group(SPECIES)
+    root = zarr.open_group(str(store), mode="a", zarr_format=zarr_format)  # no schema version stamped
+    group = root.create_group(species)
     rng = np.random.default_rng(0)
     group.create_array("seq", data=rng.integers(0, NUM_BASES, size=(N, L), dtype=np.uint8))
     group.create_array("target", data=rng.random((N, OUTPUT_BINS, C)).astype(np.float32))
@@ -84,10 +89,10 @@ def _build_legacy(
     root.attrs[_TABLE_INVENTORY_ATTR] = {"version": 1, "tables": []}
 
     tables = dataset_dir / "tables"
-    tables.mkdir()
-    _coords(split_with_nulls=split_with_nulls).to_parquet(tables / f"{SPECIES}_coords.parquet", index=False)
+    tables.mkdir(exist_ok=True)
+    _coords(split_with_nulls=split_with_nulls).to_parquet(tables / f"{species}_coords.parquet", index=False)
     if specificity:
-        _specificity().to_parquet(tables / f"{SPECIES}_specificity.parquet", index=False)
+        _specificity().to_parquet(tables / f"{species}_specificity.parquet", index=False)
     return store
 
 
@@ -182,6 +187,76 @@ def test_unknown_column_gets_generic_description_and_warns(tmp_path, convert, ca
     ds = resolve(store, SPECIES, "sequences").dataset()
     assert "mystery" in ds["mystery"].attrs["description"]
     assert "mystery" in caplog.text
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("already_converted", [False, True])
+@pytest.mark.parametrize("mismatch", ["seq_rows", "target_rows", "target_tracks", "coords_ids", "provenance"])
+def test_all_species_are_preflighted_before_any_mutation(tmp_path, convert, dry_run, already_converted, mismatch):
+    directory = tmp_path / "ds"
+    store = _build_legacy(directory)
+    if already_converted:
+        convert.convert_parquet_annotations(store)
+        zarr.open_group(store, mode="a")[SPECIES].attrs["celltype_names"] = ["pending-cleanup"]
+    _build_legacy(directory, species="mouse", specificity=mismatch == "provenance")
+    group = zarr.open_group(store, mode="a")["mouse"]
+    if mismatch == "seq_rows":
+        group["seq"].resize((N - 1, L))
+    elif mismatch == "target_rows":
+        group["target"].resize((N - 1, OUTPUT_BINS, C))
+    elif mismatch == "target_tracks":
+        group["target"].resize((N, OUTPUT_BINS, C + 1))
+    elif mismatch == "coords_ids":
+        group["id"][0] = "wrong-id"
+    else:
+        path = directory / "tables" / "mouse_specificity.parquet"
+        frame = pd.read_parquet(path)
+        frame["method"] = 1
+        frame.to_parquet(path, index=False)
+    before = {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+    with pytest.raises(InvalidAnnotationError):
+        convert.convert_parquet_annotations(store, species=[SPECIES, "mouse"], dry_run=dry_run)
+    assert {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()} == before
+
+
+def test_multi_species_conversion_keeps_all_inventory_entries(tmp_path, convert):
+    directory = tmp_path / "ds"
+    store = _build_legacy(directory)
+    _build_legacy(directory, species="mouse")
+    results = convert.convert_parquet_annotations(store, species=[SPECIES, "mouse"])
+    assert [(r.species, r.status) for r in results] == [(SPECIES, "converted"), ("mouse", "converted")]
+    for species in [SPECIES, "mouse"]:
+        assert resolve(store, species, "sequences").verified
+        assert resolve(store, species, "tracks").verified
+
+
+def test_multi_species_retry_preserves_completed_generations(tmp_path, convert, monkeypatch):
+    directory = tmp_path / "ds"
+    store = _build_legacy(directory)
+    _build_legacy(directory, species="mouse")
+    publish = convert.publish_frame
+
+    def fail_later_species(store_path, species, axis, *args, **kwargs):
+        if species == "mouse" and axis == "tracks":
+            raise OSError("simulated later publication failure")
+        return publish(store_path, species, axis, *args, **kwargs)
+
+    monkeypatch.setattr(convert, "publish_frame", fail_later_species)
+    with pytest.raises(OSError, match="later publication failure"):
+        convert.convert_parquet_annotations(store, species=[SPECIES, "mouse"])
+    completed = resolve(store, SPECIES, "sequences").entry.path
+    root = zarr.open_group(store, mode="r")
+    assert "celltype_names" in root[SPECIES].attrs
+    assert "celltype_names" in root["mouse"].attrs
+
+    monkeypatch.setattr(convert, "publish_frame", publish)
+    results = convert.convert_parquet_annotations(store, species=[SPECIES, "mouse"])
+    assert [r.status for r in results] == ["already-converted", "converted"]
+    assert resolve(store, SPECIES, "sequences").entry.path == completed
+    root = zarr.open_group(store, mode="r")
+    for species in [SPECIES, "mouse"]:
+        assert resolve(store, species, "tracks").verified
+        assert "celltype_names" not in root[species].attrs
 
 
 def test_dry_run_validates_and_writes_nothing(tmp_path, convert):
@@ -287,7 +362,7 @@ def test_misaligned_coords_parquet_is_rejected(tmp_path, convert):
     path = tmp_path / "ds" / "tables" / f"{SPECIES}_coords.parquet"
     _coords().iloc[::-1].reset_index(drop=True).to_parquet(path, index=False)
 
-    with pytest.raises(InvalidAnnotationError, match="ids"):
+    with pytest.raises(InvalidAnnotationError, match="id differs"):
         convert.convert_parquet_annotations(store)
     assert "annotations" not in _species_group(store, mode="r")
 

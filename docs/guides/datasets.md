@@ -186,7 +186,8 @@ split_config:
 ```
 
 Absent val/test assignments produce empty datasets, which the DataModule skips. Missing training
-rows still fail explicitly. Multi-species datasets use balanced bundles: an evaluation split may
+rows still fail explicitly. Specificity filtering preserves an already-empty split, but fails if
+it removes every row from a nonempty split. Multi-species datasets use balanced bundles: an evaluation split may
 be empty for every species, but mixing empty and nonempty species fails explicitly rather than
 silently dropping the nonempty species' rows.
 

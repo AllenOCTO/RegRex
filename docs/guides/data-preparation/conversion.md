@@ -64,6 +64,13 @@ The Parquet files, and the `seq`/`target`/`id` arrays, are never modified or del
 that already carries registered `sequences`/`tracks` annotations is verified and skipped, not
 silently re-converted. Re-running after a failure partway through is safe.
 
+All requested species pass schema, metadata-serialization and store-alignment checks before any mutation, including
+cleanup of already-converted species. Preflight uses the same alignment checks as publication:
+sequence annotations match `id` and the row counts of `seq`/`target`; track counts match `target`.
+Both dry runs and real conversion reject a later species' mismatch without changing earlier ones.
+Publication still rechecks alignment; an I/O failure during publication can leave a partial
+conversion that the next run resumes.
+
 ## After conversion
 
 Runtime readers (`SingleSpecieDataset`, `ZarrDataModule`, orthology indexing, specificity

@@ -534,7 +534,7 @@ class SingleSpecieDataset(Dataset):
         self.indices = [i for i in self.indices if mask[i]]
         after = len(self.indices)
 
-        if after == 0:
+        if before > 0 and after == 0:
             msg = (
                 f"[{self.species}][{self.split}] specificity_filter removed all {before} "
                 "windows. Loosen the threshold or check that the sequence annotation matches this split."

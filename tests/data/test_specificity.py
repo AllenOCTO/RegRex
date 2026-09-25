@@ -378,6 +378,24 @@ def test_dataset_filter_respects_apply_to(specific_zarr):
     assert len(val_ds) == n_total
 
 
+@pytest.mark.parametrize("split", ["train", "val", "test"])
+def test_filter_preserves_explicitly_empty_chromosome_split(specific_zarr, split):
+    _write_specificity_table(specific_zarr)
+    dataset = SingleSpecieDataset(
+        zarr_root=specific_zarr["zarr_root"],
+        species=specific_zarr["species"],
+        split=split,
+        split_config={
+            "method": "chromosome",
+            "train_chroms": [],
+            "val_chroms": [],
+            "test_chroms": [],
+            "specificity_filter": {"enabled": True},
+        },
+    )
+    assert len(dataset) == 0
+
+
 def test_dataset_filter_missing_variable_raises(specific_zarr):
     # is_specific was never published on the sequence annotation.
     split_config = {
