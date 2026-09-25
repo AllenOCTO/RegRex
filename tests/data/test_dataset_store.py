@@ -108,6 +108,21 @@ class TestResolve:
 
 
 class TestCheckEntry:
+    @pytest.mark.parametrize("initial_role", [None, "split"])
+    def test_tampered_role_is_invalid(self, tmp_path: Path, initial_role: str | None) -> None:
+        frame = pd.DataFrame({"id": ["a", "b", "c"], "candidate": ["train", "val", "test"]})
+        info = ann.split_info("Candidate assignment.") if initial_role else "Candidate assignment."
+        store = make_store(tmp_path / "ds", n_sequences=3, sequences=frame, variables={"candidate": info})
+        entry = resolve(store, "human", "sequences").entry
+        root = zarr.open_group(store, mode="a")
+        attrs = root[entry.path]["candidate"].attrs
+        if initial_role:
+            del attrs["role"]
+        else:
+            attrs["role"] = "split"
+        with pytest.raises(InvalidAnnotationError, match="content changed"):
+            resolve(store, "human", "sequences")
+
     def test_ok(self, tmp_path: Path) -> None:
         store = make_store(tmp_path / "ds", species=SPECIES, n_sequences=3)
         root = zarr.open_group(str(store), mode="r")

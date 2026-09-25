@@ -25,10 +25,30 @@ from regrex.data.zarr_dataset import (
     MultiSpecieEpochSampler,
     MultiSpecieRandomDataset,
     SingleSpecieDataset,
+    build_celltype_union_mapping,
     collate_multispecies_random,
 )
 from regrex.utils.sequence_encoding import NUM_BASES
 from tests.data.store_helpers import make_store, publish_annotations
+
+
+def test_track_union_rejects_tampered_ids(tmp_path):
+    store = make_store(tmp_path / "ds.zarr")
+    root = zarr.open_group(store, mode="a")
+    entry = read_inventory(root).entry_for("human", "tracks")
+    root[entry.path]["track"][0] = "x0"
+    with pytest.raises(InvalidAnnotationError, match="content changed"):
+        build_celltype_union_mapping(store, ["human"])
+
+
+def test_track_union_preserves_order_and_species_masks(tmp_path):
+    store = make_store(tmp_path / "ds.zarr", track_ids=["shared", "human-only"])
+    make_store(store, species="mouse", track_ids=["mouse-only", "shared"])
+    mapping = build_celltype_union_mapping(store, ["human", "mouse"])
+    assert mapping["celltype_list"] == ["human-only", "mouse-only", "shared"]
+    assert mapping["specie_celltypes"]["mouse"] == ["mouse-only", "shared"]
+    np.testing.assert_array_equal(mapping["specie_masks"]["human"], [1, 0, 1])
+    np.testing.assert_array_equal(mapping["specie_masks"]["mouse"], [0, 1, 1])
 
 
 def _publish(zarr_root, species: str, coords_df: pd.DataFrame, track_ids) -> None:

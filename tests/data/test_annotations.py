@@ -137,6 +137,19 @@ class TestToFrame:
 class TestAnnotationDigest:
     """``annotation_digest`` hashes logical content, ignoring storage details."""
 
+    def test_changed_by_split_role(self) -> None:
+        frame = _sequences_frame(candidate=["train", "val", "test"])
+        ordinary = _from(frame, candidate="Candidate assignment.")
+        split = _from(frame, candidate=ann.split_info("Candidate assignment."))
+        assert ann.annotation_digest(ordinary, SEQUENCES) != ann.annotation_digest(split, SEQUENCES)
+
+    def test_unchanged_by_descriptions_and_provenance(self) -> None:
+        original = _from(_sequences_frame())
+        edited = original.copy(deep=True)
+        edited.attrs.update(description="Reworded.", regrex_provenance={"source": "moved"})
+        edited["start"].attrs["description"] = "Reworded start."
+        assert ann.annotation_digest(original, SEQUENCES) == ann.annotation_digest(edited, SEQUENCES)
+
     def test_unchanged_by_variable_insertion_order(self) -> None:
         frame = _sequences_frame(alpha=[1, 2, 3], zeta=[4, 5, 6])
         ds1 = _from(frame)

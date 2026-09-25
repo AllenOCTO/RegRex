@@ -44,7 +44,7 @@ def build_celltype_union_mapping(zarr_root: str | Path, species_list: list[str])
 
     for species in species_list:
         if inventory.entry_for(species, "tracks") is not None:
-            tracks_ref = resolve(store_path, species, "tracks", root=root, inventory=inventory, verify=False)
+            tracks_ref = resolve(store_path, species, "tracks", root=root, inventory=inventory)
             celltypes = list(tracks_ref.read()["track_id"])
         else:
             n_tracks = int(root[species]["target"].shape[-1])  # type: ignore[index]
@@ -451,7 +451,10 @@ class SingleSpecieDataset(Dataset):
                 annotation's own write-time validation, so they are not re-checked here.
 
         Returns:
-            List of indices for this split
+            List of indices for this split, empty when no val/test rows were assigned.
+
+        Raises:
+            ValueError: Missing annotation/split role, or no training rows.
         """
         column = split_config.get("column", "split")
         if self._sequences_ref is None:
@@ -475,6 +478,9 @@ class SingleSpecieDataset(Dataset):
         split_sequences = sequences[sequences[column] == self.split]
 
         if len(split_sequences) == 0:
+            if self.split in ("val", "test"):
+                logger.info("[%s] %s: no rows assigned in annotation column %r.", self.species, self.split, column)
+                return []
             available_splits = sequences[column].dropna().unique()
             msg = (
                 f"[{self.species}] no windows found for split={self.split!r} in the sequence "
@@ -805,8 +811,21 @@ class MultiSpecieRandomDataset(Dataset):
             self.dataset_sizes[species] = len(dataset)
             self.celltype_names[species] = dataset.celltype_names
 
-        # Determine epoch length
-        if samples_per_specie is None:
+        empty_species = [name for name, size in self.dataset_sizes.items() if size == 0]
+        if split in ("val", "test") and empty_species and len(empty_species) != len(species_list):
+            nonempty_species = [name for name, size in self.dataset_sizes.items() if size > 0]
+            msg = (
+                f"[{split}] cannot bundle empty species {empty_species} with nonempty species {nonempty_species}. "
+                "Select species with rows for this split, or provide rows for every bundled species."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+        # Bundles require one row per species; an entirely absent evaluation split has no bundles.
+        if split in ("val", "test") and len(empty_species) == len(species_list):
+            self.samples_per_specie = 0
+            logger.info("[%s] All species have empty splits; no evaluation samples.", split)
+        elif samples_per_specie is None:
             # Use smallest dataset to avoid over-sampling any species
             self.samples_per_specie = min(self.dataset_sizes.values())
             logger.info(f"[{split}] Using smallest dataset size: {self.samples_per_specie}")

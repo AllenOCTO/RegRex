@@ -68,7 +68,13 @@ authoritative generation, its row count and its content digest.
 - **Failure-safe replacement.** A change writes a new generation, verifies it, then switches the
   inventory to it and deletes the superseded one. A failure leaves the previous annotation in use.
 - **Content identity, not location.** Caches key on annotation digests, never paths, so a moved or
-  copied dataset keeps its identity.
+  copied dataset keeps its identity. Digests include variable roles because they affect splitting;
+  descriptions and provenance do not affect identity.
+
+The role-aware annotation digest uses algorithm version 2. Annotations written by earlier
+development revisions of this PR must be republished from their original annotation sources
+(or the dataset rebuilt) before verified access; old digests are rejected rather than trusted.
+This does not change the physical Zarr format 3 or RegRex dataset schema 2.
 
 ## Explore a dataset
 
@@ -178,6 +184,11 @@ split_config:
     enabled: true          # keep only rows with is_specific == True
     apply_to: [train]
 ```
+
+Absent val/test assignments produce empty datasets, which the DataModule skips. Missing training
+rows still fail explicitly. Multi-species datasets use balanced bundles: an evaluation split may
+be empty for every species, but mixing empty and nonempty species fails explicitly rather than
+silently dropping the nonempty species' rows.
 
 `column` must name a variable with role `split`. `method: chromosome` needs the coordinate
 variables. Without a usable split, the dataset fails at construction with a message saying what to

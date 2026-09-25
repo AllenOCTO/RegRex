@@ -1,8 +1,47 @@
 """ZarrDataModule against real stores: path handling is left to the dataset layer."""
 
+import pandas as pd
 import pytest
 
 from regrex.data.lightning_datamodule import ZarrDataModule
+from tests.data.store_helpers import make_store
+
+
+@pytest.mark.parametrize("mode", ["single-species", "multi-species"])
+@pytest.mark.parametrize("assignments", [["train"] * 4, ["train", "train", "val", "val"], ["train", "test"] * 2])
+def test_absent_evaluation_splits_are_skipped(tmp_path, mode, assignments):
+    store = tmp_path / "ds.zarr"
+    species = ["human"] if mode == "single-species" else ["human", "mouse"]
+    for name in species:
+        make_store(store, species=name, sequences=pd.DataFrame({"id": ["a", "b", "c", "d"], "split": assignments}))
+    dm = ZarrDataModule(
+        zarr_root=store, mode=mode, species=species, split_config={"method": "annotation"}, num_workers=0
+    )
+    dm.setup()
+    assert len(dm.train_dataset) == assignments.count("train")
+    for split, dataset in [("val", dm.val_dataset), ("test", dm.test_dataset)]:
+        if split not in assignments:
+            assert dataset is None
+        else:
+            assert len(dataset) == assignments.count(split)
+
+
+def test_missing_train_split_still_fails(tmp_path):
+    store = make_store(tmp_path / "ds.zarr", sequences=pd.DataFrame({"id": ["a", "b", "c", "d"], "split": ["val"] * 4}))
+    dm = ZarrDataModule(zarr_root=store, mode="single-species", species="human", split_config={"method": "annotation"})
+    with pytest.raises(ValueError, match="no windows found for split='train'"):
+        dm.setup("train")
+
+
+def test_partial_empty_multispecies_split_fails_instead_of_dropping_rows(tmp_path):
+    store = tmp_path / "ds.zarr"
+    for name, assignments in [("human", ["train"] * 4), ("mouse", ["train", "val"] * 2)]:
+        make_store(store, species=name, sequences=pd.DataFrame({"id": ["a", "b", "c", "d"], "split": assignments}))
+    dm = ZarrDataModule(
+        zarr_root=store, mode="multi-species", species=["human", "mouse"], split_config={"method": "annotation"}
+    )
+    with pytest.raises(ValueError, match="cannot bundle.*human.*mouse"):
+        dm.setup("train")
 
 
 def _split_sequences(n: int = 6):

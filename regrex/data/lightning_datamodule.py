@@ -112,7 +112,7 @@ class ZarrDataModule(L.LightningDataModule):
         """Construct the dataset for one split, sharing kwargs across single/multi-species modes.
 
         Augmentations and (for multi-species) ``samples_per_specie`` apply only to the
-        ``"train"`` split; val/test are never augmented and always draw every sample.
+        ``"train"`` split; val/test are never augmented and use the dataset's default epoch length.
 
         Raises:
             ValueError: ``self.mode`` is neither ``"single-species"`` nor ``"multi-species"``.

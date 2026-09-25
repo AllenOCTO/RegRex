@@ -23,9 +23,9 @@ carry a value. Values violating these rules are rejected before anything is writ
 
 Integrity
 ---------
-:func:`annotation_digest` hashes the logical content -- variable names, logical dtypes and values
+:func:`annotation_digest` hashes the logical content -- variable names, logical dtypes, roles and values
 -- so rechunking or moving the store leaves it unchanged, while any change to a value, dtype,
-variable or row order changes it. Attrs (provenance) are excluded.
+variable, role or row order changes it. Descriptions and provenance are excluded.
 
 This module holds the schema only; storage lives in :mod:`regrex.data.dataset_store` and the
 public write operations in :mod:`regrex.data.annotation_access`.
@@ -69,7 +69,7 @@ ROLES: tuple[Role, ...] = (ROLE_COORDINATE, ROLE_SPLIT)
 PROVENANCE_ATTR = "regrex_provenance"
 """Dataset-level attr holding a JSON mapping describing how the annotation was produced."""
 
-_DIGEST_TAG = b"regrex-annotation-v1"
+_DIGEST_TAG = b"regrex-annotation-v2"
 
 
 class MissingAnnotationError(FileNotFoundError):
@@ -409,11 +409,13 @@ def annotation_digest(ds: xr.Dataset, axis: AnnotationAxis) -> AnnotationDigest:
     hasher = hashlib.sha256(_DIGEST_TAG)
     n_rows = int(ds.sizes[axis.dim])
     hasher.update(f"{axis.name}\0{n_rows}\0".encode())
-    items = [(axis.id_name, np.asarray(ds[axis.dim].values, dtype=object))]
-    items += [(str(name), ds[name].values) for name in sorted(ds.data_vars, key=str)]
-    for name, values in items:
+    items = [(axis.id_name, np.asarray(ds[axis.dim].values, dtype=object), "")]
+    items += [
+        (str(name), ds[name].values, ds[name].attrs.get(ROLE_ATTR) or "") for name in sorted(ds.data_vars, key=str)
+    ]
+    for name, values, role in items:
         dtype = "str" if _kind(values) == "str" else values.dtype.newbyteorder("<").str
-        hasher.update(f"{name}\0{dtype}\0".encode())
+        hasher.update(f"{name}\0{dtype}\0{role}\0".encode())
         _hash_values(hasher, values)
     return AnnotationDigest(n_rows=n_rows, sha256=hasher.hexdigest())
 
