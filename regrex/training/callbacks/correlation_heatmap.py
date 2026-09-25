@@ -33,18 +33,18 @@ class CorrelationHeatmapCallback(L.Callback):
         # Extract correlation metrics from logged metrics
         correlations = {}
         species = getattr(pl_module, "species", [])
+        mode = getattr(pl_module, "mode", None)
         for key, value in trainer.callback_metrics.items():
             if key.startswith("val__corr__") and key != "val__corr":
-                celltype = key.replace("val__corr__", "")
+                celltype = key.removeprefix("val__corr__")
                 # Skip species-level aggregates if in multi-species mode
-                if celltype not in species:
+                if mode != "multi-species" or celltype not in species:
                     correlations[celltype] = value.item()
 
         if not correlations:
             return
 
         # Create visualization based on mode
-        mode = getattr(pl_module, "mode", None)
         if mode == "single-species":
             fig = self._create_single_species_heatmap(correlations, trainer.current_epoch)
         elif mode == "multi-species":
@@ -97,20 +97,21 @@ class CorrelationHeatmapCallback(L.Callback):
         Returns:
             Matplotlib figure.
         """
-        # Organize by species
-        from collections import defaultdict
-
-        species_correlations: dict[str, dict[str, float]] = defaultdict(dict)
+        # Organize by species.  Multi-species metric keys use the canonical
+        # ``{species}__{track}`` suffix after ``val__corr__``.
+        species_correlations: dict[str, dict[str, float]] = {species: {} for species in species_list}
 
         for key, value in correlations.items():
-            # Parse "species/celltype" format
-            parts = key.split("/", 1)
-            if len(parts) == 2:
-                species, celltype = parts
-                species_correlations[species][celltype] = value
-            else:
-                # Single species format - assign to first species
-                species_correlations[species_list[0]][key] = value
+            parts = key.split("__")
+            if len(parts) != 2 or not all(parts):
+                raise ValueError(f"Malformed multi-species correlation key {key!r}; expected '<species>__<track>'.")
+
+            species, celltype = parts
+            if species not in species_correlations:
+                raise ValueError(f"Unknown species {species!r} in multi-species correlation key {key!r}.")
+            species_correlations[species][celltype] = value
+
+        species_correlations = {species: corr for species, corr in species_correlations.items() if corr}
 
         # Create subplots
         n_species = len(species_correlations)
