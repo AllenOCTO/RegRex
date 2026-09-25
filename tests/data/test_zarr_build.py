@@ -314,6 +314,28 @@ class TestWriteSpeciesIntegration:
 
         return fasta_path, bed_path, bw_path
 
+    def test_format2_rejected_before_creating_species(self, temp_dir, test_files):
+        from regrex.data.dataset_store import UnsupportedDatasetError
+
+        fasta_path, bed_path, bw_path = test_files
+        path = temp_dir / "format2.zarr"
+        root = zarr.open_group(str(path), mode="w", zarr_format=2)
+        before = {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()}
+        with pytest.raises(UnsupportedDatasetError, match="Zarr format 3; found format 2"):
+            write_species(
+                root=root,
+                name="test",
+                fasta_path=str(fasta_path),
+                bed_path=str(bed_path),
+                bigwigs={"test": str(bw_path)},
+                L=1000,
+                bin_size=100,
+                B=2,
+                agg_name="mean",
+                store_seq_onehot=False,
+            )
+        assert {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()} == before
+
     def test_full_pipeline(self, temp_dir, test_files):
         """Test complete zarr building pipeline"""
         fasta_path, bed_path, bw_path = test_files

@@ -17,6 +17,7 @@ from regrex.data import dataset_store
 from regrex.data.annotation_access import add_annotation_variable, add_split, publish_frame, set_annotation_variables
 from regrex.data.annotations import PROVENANCE_ATTR, AnnotationVariable, InvalidAnnotationError, VariableInfo
 from regrex.data.dataset_store import (
+    DATASET_SCHEMA_VERSION,
     INVENTORY_ATTR,
     SCHEMA_VERSION_ATTR,
     MissingAnnotationError,
@@ -533,3 +534,29 @@ class TestDevelopmentLayoutRejection:
         with pytest.raises(UnsupportedDatasetError) as excinfo:
             resolve(self._store(tmp_path), SPECIES, "sequences")
         assert "convert" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize("entry_point", ["survey", "read", "write", "publish", "stamp", "training"])
+def test_zarr_v2_rejected_without_modification(tmp_path: Path, entry_point: str) -> None:
+    from regrex.data.dataset import open_dataset
+    from regrex.data.zarr_dataset import SingleSpecieDataset
+
+    store = tmp_path / "format2"
+    root = zarr.open_group(str(store), mode="w", zarr_format=2)
+    root.attrs[SCHEMA_VERSION_ATTR] = DATASET_SCHEMA_VERSION
+    before = {p.relative_to(store): p.read_bytes() for p in store.rglob("*") if p.is_file()}
+    calls = {
+        "survey": lambda: open_dataset(store),
+        "read": lambda: resolve(store, SPECIES, "sequences"),
+        "write": lambda: add_split(store, SPECIES, "split", ["train"], description="Split."),
+        "publish": lambda: publish_frame(
+            store, SPECIES, "sequences", pd.DataFrame({"id": ["a"]}), description="Sequences.", produced_by="test"
+        ),
+        "stamp": lambda: stamp_schema_version(root),
+        "training": lambda: SingleSpecieDataset(
+            zarr_root=store, split="train", species=SPECIES, split_config={"method": "annotation"}
+        ),
+    }
+    with pytest.raises(UnsupportedDatasetError, match="Zarr format 3; found format 2"):
+        calls[entry_point]()
+    assert {p.relative_to(store): p.read_bytes() for p in store.rglob("*") if p.is_file()} == before

@@ -6,11 +6,12 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 import zarr
 
 from regrex.data.annotation_access import publish_frame
 from regrex.data.annotations import split_info
-from regrex.data.dataset_store import read_inventory, resolve, stamp_schema_version
+from regrex.data.dataset_store import UnsupportedDatasetError, read_inventory, resolve, stamp_schema_version
 from regrex.utils.sequence_encoding import NUM_BASES
 
 _SCRIPT = Path(__file__).parents[2] / "scripts" / "create_tiny_dataset.py"
@@ -48,6 +49,19 @@ def _coords_frame() -> pd.DataFrame:
             "split": ["train"] * N,
         }
     )
+
+
+def test_unsupported_source_leaves_existing_destination_untouched(tmp_path):
+    source = tmp_path / "in"
+    zarr.open_group(str(source / "dataset.zarr"), mode="w", zarr_format=2)
+    output = tmp_path / "out"
+    _build_input(output)
+    before = {p.relative_to(output): p.read_bytes() for p in output.rglob("*") if p.is_file()}
+    with pytest.raises(UnsupportedDatasetError, match="Zarr format 3; found format 2"):
+        create_tiny_dataset.create_tiny_multispecie_zarr(
+            input_path=source, output_path=output, species_list=[SPECIES], n_samples=2
+        )
+    assert {p.relative_to(output): p.read_bytes() for p in output.rglob("*") if p.is_file()} == before
 
 
 def _publish_source_annotations(store: Path) -> None:

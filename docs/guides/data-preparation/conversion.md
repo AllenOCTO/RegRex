@@ -25,6 +25,10 @@ This script converts **Parquet sources only**. Stores with the development `anno
 layout are not supported, by RegRex or by this script: opening one raises
 `UnsupportedDatasetError`. Rebuild such a dataset into a fresh store from its original inputs.
 
+The existing arrays must already live in a **Zarr format-3** store. This converter upgrades
+RegRex metadata to **dataset schema 2**, not Zarr format 2 to 3. Format-2 stores are rejected
+without modification, including in `--dry-run` mode; rebuild them into fresh format-3 stores.
+
 ## Converting a dataset
 
 ```bash

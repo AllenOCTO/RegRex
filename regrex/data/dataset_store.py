@@ -55,6 +55,9 @@ logger = setup_logger(__name__)
 DATASET_SCHEMA_VERSION = 2
 """Schema version of the store layout this codebase reads and writes."""
 
+DATASET_ZARR_FORMAT: Literal[3] = 3
+"""Physical Zarr format, independent of the RegRex dataset schema version."""
+
 SCHEMA_VERSION_ATTR = "regrex_dataset_schema_version"
 """Root attr holding the store's schema version."""
 
@@ -85,7 +88,7 @@ PRE_RELEASE_MESSAGE = (
 
 
 class UnsupportedDatasetError(ValueError):
-    """The store does not use the dataset schema version this codebase supports."""
+    """The store uses an unsupported Zarr format, dataset schema or annotation layout."""
 
 
 def _fail(exc_type: type[Exception], message: str) -> NoReturn:
@@ -122,8 +125,9 @@ def stamp_schema_version(root: zarr.Group) -> None:
     through another handle.
 
     Raises:
-        UnsupportedDatasetError: The store carries a different schema version.
+        UnsupportedDatasetError: The store uses an unsupported format, schema or layout.
     """
+    require_supported_layout(root)
     version = read_schema_version(root)
     if version is None:
         root.attrs[SCHEMA_VERSION_ATTR] = DATASET_SCHEMA_VERSION
@@ -397,23 +401,34 @@ def variable_names(root: zarr.Group, entry: AnnotationEntry) -> tuple[str, ...]:
 
 
 def open_store(store_path: str | Path, mode: Literal["r", "a"] = "r") -> zarr.Group:
-    """Open a dataset store root, requiring the supported schema version and annotation layout.
+    """Open a dataset store root, requiring Zarr format 3 and the supported schema and layout.
 
-    Every read, write and survey opens the store here, so an unsupported store is rejected
-    before anything is read or written.
+    Runtime readers and annotation writers share this boundary. Builders and conversion use
+    :func:`require_supported_layout` before stamping or upgrading the dataset schema.
 
     Raises:
-        UnsupportedDatasetError: Another schema version, or a species carrying the development
-            ``annotations/regions`` layout (registered or not).
+        UnsupportedDatasetError: Another physical format or schema version, or a species
+            carrying the development ``annotations/regions`` layout (registered or not).
     """
     root = zarr.open_group(str(store_path), mode=mode)
+    require_supported_layout(root)
     require_supported_schema(root, str(store_path))
-    _require_current_layout(root)
     return root
 
 
-def _require_current_layout(root: zarr.Group) -> None:
-    """Reject species groups holding the development ``annotations/regions`` layout (metadata only)."""
+def require_supported_layout(root: zarr.Group) -> None:
+    """Reject unsupported physical formats and annotation layouts without changing the store.
+
+    Does not require a RegRex schema attribute, so builders and the Parquet converter can
+    validate the physical store before writing or upgrading that attribute.
+    """
+    if root.metadata.zarr_format != DATASET_ZARR_FORMAT:
+        _fail(
+            UnsupportedDatasetError,
+            f"RegRex requires Zarr format {DATASET_ZARR_FORMAT}; found format {root.metadata.zarr_format}. "
+            "Rebuild into a fresh Zarr format 3 store from the original inputs. "
+            "Parquet annotation conversion does not migrate the physical Zarr format.",
+        )
     for name in root.group_keys():
         if isinstance(root.get(f"{name}/{ANNOTATIONS_GROUP}/{PRE_RELEASE_AXIS}"), zarr.Group):
             _fail(UnsupportedDatasetError, PRE_RELEASE_MESSAGE.format(species=name))
@@ -437,12 +452,12 @@ def resolve(
         store_path: Dataset store.
         species: Species group.
         axis: Annotation axis.
-        root: Already-open store root to reuse.
+        root: Root returned by :func:`open_store`, reused without revalidating the store layout.
         inventory: Already-read inventory to reuse.
         verify: Apply the full verification contract.
 
     Raises:
-        UnsupportedDatasetError: The store uses another schema version.
+        UnsupportedDatasetError: Opening the store finds an unsupported format, schema or layout.
         MissingAnnotationError: Not registered, or the registered group is absent.
         InvalidAnnotationError: Verification failed.
     """
@@ -539,7 +554,7 @@ def _write_annotation(ds: xr.Dataset, store: Any, group: str, axis: AnnotationAx
     n_rows = int(ds.sizes[axis.dim])
     chunks = (max(1, min(n_rows, ANNOTATION_CHUNK_ROWS)),)
     encoding = {str(name): {"chunks": chunks} for name in ds.variables}
-    ds.to_zarr(store, group=group, mode="w-", consolidated=False, zarr_format=3, encoding=encoding)
+    ds.to_zarr(store, group=group, mode="w-", consolidated=False, zarr_format=DATASET_ZARR_FORMAT, encoding=encoding)
 
 
 def _read_annotation(store: Any, group: str, axis: AnnotationAxis, *, label: str) -> xr.Dataset:

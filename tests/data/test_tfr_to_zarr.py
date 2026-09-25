@@ -1,16 +1,20 @@
 """Unit tests for the TFRecord -> zarr converter (regrex.data.tfr_to_zarr)."""
 
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
+import zarr
 from pyfaidx import Fasta
 
-from regrex.data.dataset_store import resolve
+from regrex.data.dataset_store import UnsupportedDatasetError, resolve
 from regrex.data.tfr_to_zarr import (
     _build_fold_split_map,
     _join,
     _target_invalid_counts,
     assign_dataset_splits_from_folds,
+    convert_species,
     decode_sequence,
     decode_target,
     extract_padded_indices,
@@ -18,6 +22,33 @@ from regrex.data.tfr_to_zarr import (
 from regrex.utils.remote_paths import is_remote
 from regrex.utils.sequence_encoding import N_INDEX, seq_to_indices
 from tests.data.store_helpers import make_store
+
+
+def test_format2_rejected_before_replacing_arrays(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "statistics.json").write_text(
+        json.dumps({"seq_length": 8, "num_targets": 1, "target_length": 2, "pool_width": 4})
+    )
+    (source / "targets.txt").write_text("identifier\ntrack-a\n")
+    (source / "sequences.bed").write_text("chr1\t0\t8\tfold0\n")
+    store = tmp_path / "format2.zarr"
+    root = zarr.open_group(str(store), mode="w", zarr_format=2)
+    root.create_group("human").create_array("seq", data=seq_to_indices("ACGTACGT")[None, :])
+    before = {p.relative_to(store): p.read_bytes() for p in store.rglob("*") if p.is_file()}
+    with pytest.raises(UnsupportedDatasetError, match="Zarr format 3; found format 2"):
+        convert_species(
+            source,
+            "human",
+            None,
+            store,
+            source="borzoi",
+            input_length=8,
+            bin_size=4,
+            split_map={"fold0": "train"},
+            verify_every=0,
+        )
+    assert {p.relative_to(store): p.read_bytes() for p in store.rglob("*") if p.is_file()} == before
 
 
 def _onehot_bytes(indices: np.ndarray) -> bytes:

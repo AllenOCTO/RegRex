@@ -69,6 +69,7 @@ from regrex.data.dataset_store import (
     check_entry,
     read_inventory,
     read_schema_version,
+    require_supported_layout,
 )
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import open_binary, path_exists, rjoin, rparent, rrelative
@@ -419,6 +420,7 @@ def convert_parquet_annotations(
     store = str(store_path)
     dataset_dir = rparent(store)
     reader = zarr.open_group(store, mode="r")
+    require_supported_layout(reader)
     version = read_schema_version(reader)
     names = _species_names(reader, species)
 

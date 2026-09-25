@@ -508,8 +508,8 @@ def write_species(
         raise ValueError(msg)
 
     # zarr v3 arrays
-    g = root.require_group(name)
     stamp_schema_version(root)
+    g = root.require_group(name)
     comp = Blosc(cname="zstd", clevel=5, shuffle=2)
 
     seq_shape: tuple[int, ...] = (N, L_wide, 4) if store_seq_onehot else (N, L_wide)

@@ -9,6 +9,12 @@
 
 ## Layout
 
+Native RegRex datasets use **Zarr format 3** and **RegRex dataset schema 2**.
+These are separate version numbers; schema 2 does not mean Zarr format 2.
+Format-2 stores are rejected before dataset access or annotation writes. Rebuild them
+into fresh format-3 stores from the original inputs; annotation conversion does not
+upgrade the physical Zarr format.
+
 ```console
 data.zarr/                            root attrs: regrex_dataset_schema_version, regrex_annotations
 └── human/                            one group per species

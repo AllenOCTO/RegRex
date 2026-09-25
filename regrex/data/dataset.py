@@ -69,7 +69,7 @@ def resolve_store_path(path: str | Path) -> str:
     # the real error. Checking the name first also keeps remote store paths I/O-free.
     if s.rstrip("/").endswith(".zarr"):
         return s
-    # Otherwise a store root is recognised by its v3 ``zarr.json`` (or v2 ``.zgroup``).
+    # Recognize v2 roots too so open_store can reject them with an actionable format error.
     if path_exists(rjoin(s, "zarr.json")) or path_exists(rjoin(s, ".zgroup")):
         return s
     candidates = sorted(rglob(rjoin(s, "*.zarr")))

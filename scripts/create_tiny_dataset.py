@@ -24,7 +24,7 @@ import pandas as pd
 import zarr
 
 from regrex.data.annotations import MissingAnnotationError
-from regrex.data.dataset_store import publish, resolve, stamp_schema_version
+from regrex.data.dataset_store import DATASET_ZARR_FORMAT, open_store, publish, resolve, stamp_schema_version
 from regrex.utils.logger import setup_logger
 
 _TRACK_NAME_ATTRS = ("celltype_names", "n_celltypes", "descriptions")
@@ -173,6 +173,8 @@ def create_tiny_multispecie_zarr(
         logger.error(msg)
         raise FileNotFoundError(msg)
 
+    input_root = open_store(input_zarr)
+
     # Create output directories
     output_zarr = output_path / "dataset.zarr"
     output_path.mkdir(parents=True, exist_ok=True)
@@ -182,8 +184,7 @@ def create_tiny_multispecie_zarr(
         shutil.rmtree(output_zarr)
 
     # Open zarr stores (no context manager needed)
-    input_root = zarr.open(str(input_zarr), mode="r")
-    destination_root = zarr.open(str(output_zarr), mode="w")
+    destination_root = zarr.open(str(output_zarr), mode="w", zarr_format=DATASET_ZARR_FORMAT)
     if not isinstance(destination_root, zarr.Group):
         msg = f"Expected a Zarr group at {output_zarr}, got {type(destination_root).__name__}."
         logger.error(msg)

@@ -10,6 +10,7 @@ import hashlib
 import importlib.util
 import sys
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -20,6 +21,7 @@ from regrex.data.annotations import InvalidAnnotationError
 from regrex.data.dataset_store import (
     DATASET_SCHEMA_VERSION,
     INVENTORY_ATTR,
+    UnsupportedDatasetError,
     read_inventory,
     read_schema_version,
     resolve,
@@ -63,11 +65,13 @@ def _specificity(n: int = N) -> pd.DataFrame:
     )
 
 
-def _build_legacy(dataset_dir: Path, *, specificity: bool = False, split_with_nulls: bool = False) -> Path:
+def _build_legacy(
+    dataset_dir: Path, *, specificity: bool = False, split_with_nulls: bool = False, zarr_format: Literal[2, 3] = 3
+) -> Path:
     """Dataset directory whose sequences/tracks metadata is still Parquet sidecars (pre-annotations)."""
     dataset_dir.mkdir(parents=True, exist_ok=True)
     store = dataset_dir / "data.zarr"
-    root = zarr.open_group(str(store), mode="w")  # no schema version stamped -- the oldest layout
+    root = zarr.open_group(str(store), mode="w", zarr_format=zarr_format)  # no schema version stamped
     group = root.create_group(SPECIES)
     rng = np.random.default_rng(0)
     group.create_array("seq", data=rng.integers(0, NUM_BASES, size=(N, L), dtype=np.uint8))
@@ -322,3 +326,21 @@ def test_split_columns_keep_their_role_for_any_string_dtype(tmp_path, convert, d
     convert.convert_parquet_annotations(store)
     sequences = resolve(store, SPECIES, "sequences").dataset()
     assert sequences["fold_0"].attrs["role"] == "split"
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_format2_conversion_rejected_without_modification(tmp_path, convert, dry_run):
+    store = _build_legacy(tmp_path / "ds", zarr_format=2)
+    before = {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    with pytest.raises(UnsupportedDatasetError, match="Zarr format 3; found format 2"):
+        convert.convert_parquet_annotations(store, dry_run=dry_run)
+    assert {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+
+
+def test_development_layout_conversion_rejected_before_schema_upgrade(tmp_path, convert):
+    store = _build_legacy(tmp_path / "ds")
+    zarr.open_group(str(store), mode="a")[SPECIES].require_group("annotations").require_group("regions")
+    before = {p.relative_to(store): p.read_bytes() for p in store.rglob("*") if p.is_file()}
+    with pytest.raises(UnsupportedDatasetError, match="rebuild the dataset"):
+        convert.convert_parquet_annotations(store)
+    assert {p.relative_to(store): p.read_bytes() for p in store.rglob("*") if p.is_file()} == before
