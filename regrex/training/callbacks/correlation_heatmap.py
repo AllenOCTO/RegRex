@@ -25,8 +25,12 @@ class CorrelationHeatmapCallback(L.Callback):
         super().__init__()
         self.log_every_n_epochs = log_every_n_epochs
 
-    def on_validation_epoch_end(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
-        """Collect correlation metrics and log a heatmap image."""
+    def on_validation_end(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
+        """Collect logged correlation metrics and log a heatmap image.
+
+        This runs after the module's ``on_validation_epoch_end`` hook, which is
+        where the validation metrics are computed and logged.
+        """
         if trainer.current_epoch % self.log_every_n_epochs != 0:
             return
 
@@ -102,13 +106,19 @@ class CorrelationHeatmapCallback(L.Callback):
         species_correlations: dict[str, dict[str, float]] = {species: {} for species in species_list}
 
         for key, value in correlations.items():
-            parts = key.split("__")
-            if len(parts) != 2 or not all(parts):
+            if "__" not in key:
                 raise ValueError(f"Malformed multi-species correlation key {key!r}; expected '<species>__<track>'.")
 
-            species, celltype = parts
-            if species not in species_correlations:
-                raise ValueError(f"Unknown species {species!r} in multi-species correlation key {key!r}.")
+            matches = [species for species in species_list if key.startswith(f"{species}__")]
+            if not matches:
+                raise ValueError(f"Unknown species in multi-species correlation key {key!r}.")
+            if len(matches) > 1:
+                raise ValueError(f"Ambiguous species in multi-species correlation key {key!r}: {matches!r}.")
+
+            species = matches[0]
+            celltype = key[len(species) + 2 :]
+            if not celltype:
+                raise ValueError(f"Malformed multi-species correlation key {key!r}; track name is empty.")
             species_correlations[species][celltype] = value
 
         species_correlations = {species: corr for species, corr in species_correlations.items() if corr}

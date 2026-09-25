@@ -3,8 +3,11 @@
 from collections import OrderedDict
 from types import SimpleNamespace
 
+import lightning as L
 import pytest
 import torch
+from lightning.pytorch.loggers import Logger
+from torch.utils.data import DataLoader, TensorDataset
 
 from regrex.training.callbacks.correlation_heatmap import CorrelationHeatmapCallback
 
@@ -13,7 +16,7 @@ def _run_callback(callback_metrics, *, mode, species, callback=None):
     callback = callback or CorrelationHeatmapCallback()
     trainer = SimpleNamespace(current_epoch=0, callback_metrics=callback_metrics, logger=None)
     module = SimpleNamespace(mode=mode, species=species)
-    callback.on_validation_epoch_end(trainer, module)
+    callback.on_validation_end(trainer, module)
 
 
 def test_multi_species_heatmap_separates_panels_and_preserves_order(monkeypatch):
@@ -35,7 +38,7 @@ def test_multi_species_heatmap_separates_panels_and_preserves_order(monkeypatch)
                 ("val__corr__human__h_second", torch.tensor(0.8)),
                 ("val__corr__mouse", torch.tensor(0.4)),
                 ("val__corr__mouse__m_first", torch.tensor(0.7)),
-                ("val__corr__human__h_first", torch.tensor(0.9)),
+                ("val__corr__human__h_first__extra", torch.tensor(0.9)),
                 ("val__corr__mouse__m_second", torch.tensor(0.6)),
             ]
         ),
@@ -43,14 +46,14 @@ def test_multi_species_heatmap_separates_panels_and_preserves_order(monkeypatch)
     )
     module = SimpleNamespace(mode="multi-species", species=["human", "mouse"])
 
-    callback.on_validation_epoch_end(trainer, module)
+    callback.on_validation_end(trainer, module)
 
     assert len(captured_figures) == 1
     figure = captured_figures[0]
     panel_axes = [axis for axis in figure.axes if axis.get_title()]
     assert [axis.get_title() for axis in panel_axes] == ["human - Epoch 0", "mouse - Epoch 0"]
     assert [[label.get_text() for label in axis.get_yticklabels()] for axis in panel_axes] == [
-        ["h_second", "h_first"],
+        ["h_second", "h_first__extra"],
         ["m_first", "m_second"],
     ]
 
@@ -58,9 +61,10 @@ def test_multi_species_heatmap_separates_panels_and_preserves_order(monkeypatch)
 @pytest.mark.parametrize(
     "metric_key, message",
     [
-        ("val__corr__human__track__extra", "Malformed"),
         ("val__corr__unknown__track", "Unknown species"),
         ("val__corr__track", "Malformed"),
+        ("val__corr__human__", "Malformed"),
+        ("val__corr__human__mouse__track", "Ambiguous species"),
     ],
 )
 def test_multi_species_heatmap_rejects_invalid_track_keys(metric_key, message):
@@ -68,7 +72,9 @@ def test_multi_species_heatmap_rejects_invalid_track_keys(metric_key, message):
         _run_callback(
             OrderedDict([(metric_key, torch.tensor(0.5))]),
             mode="multi-species",
-            species=["human", "mouse"],
+            species=(
+                ["human", "mouse"] if metric_key != "val__corr__human__mouse__track" else ["human", "human__mouse"]
+            ),
         )
 
 
@@ -101,3 +107,83 @@ def test_single_species_heatmap_keeps_logged_track_order(monkeypatch):
         "track_b",
         "track_a",
     ]
+
+
+def test_multi_species_aggregates_only_skip_empty_panels(monkeypatch):
+    callback = CorrelationHeatmapCallback()
+    monkeypatch.setattr(
+        callback,
+        "_create_multi_species_heatmap",
+        lambda *args: pytest.fail("species aggregates must not create an empty heatmap"),
+    )
+
+    _run_callback(
+        OrderedDict(
+            [
+                ("val__corr__human", torch.tensor(0.8)),
+                ("val__corr__mouse", torch.tensor(0.7)),
+            ]
+        ),
+        mode="multi-species",
+        species=["human", "mouse"],
+        callback=callback,
+    )
+
+
+class _ExperimentSpy:
+    def __init__(self) -> None:
+        self.logged: list[dict] = []
+
+    def log(self, payload: dict) -> None:
+        self.logged.append(payload)
+
+
+class _LoggerSpy(Logger):
+    def __init__(self) -> None:
+        super().__init__()
+        self._experiment = _ExperimentSpy()
+
+    @property
+    def experiment(self) -> _ExperimentSpy:
+        return self._experiment
+
+    @property
+    def name(self) -> str:
+        return "test"
+
+    @property
+    def version(self) -> str:
+        return "0"
+
+    def log_hyperparams(self, params, *args, **kwargs) -> None:
+        pass
+
+    def log_metrics(self, metrics, step=None) -> None:
+        pass
+
+
+class _ValidationModule(L.LightningModule):
+    mode = "single-species"
+    species = ["human"]
+
+    def validation_step(self, batch, batch_idx):  # noqa: ARG002
+        self.log("val__corr__track", torch.tensor(0.75), on_step=False, on_epoch=True)
+
+
+def test_real_validation_emits_heatmap_after_module_metrics():
+    logger = _LoggerSpy()
+    trainer = L.Trainer(
+        accelerator="cpu",
+        devices=1,
+        logger=logger,
+        callbacks=[CorrelationHeatmapCallback()],
+        enable_checkpointing=False,
+        enable_model_summary=False,
+        enable_progress_bar=False,
+        num_sanity_val_steps=0,
+    )
+    loader = DataLoader(TensorDataset(torch.zeros(1, 1)), batch_size=1)
+
+    trainer.validate(_ValidationModule(), dataloaders=loader)
+
+    assert any("val__correlation_heatmap" in payload for payload in logger.experiment.logged)
