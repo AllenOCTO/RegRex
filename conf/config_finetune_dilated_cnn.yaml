@@ -1,5 +1,6 @@
 defaults:
-  - data: single_species_scalar  # Scalar (GAP) output — matches DilatedCNN's output_length=1
+  - data: single_species
+  - datamodule: scalar  # Scalar (GAP) output matches DilatedCNN's output_length=1.
   - logger: wandb
   - training: finetune
   - task: peak_regression_poisson

@@ -1,0 +1,14 @@
+# @package data
+_target_: regrex.data.lightning_datamodule.ZarrDataModule
+split_config:
+  method: chromosome
+  train_chroms: [chr20]
+  val_chroms: [chr21]
+  test_chroms: [chr22]
+batch_size: 12
+num_workers: 16
+drop_last: true
+pin_memory: false
+seed: ${seed}
+augmentations:
+  - reverse_complement

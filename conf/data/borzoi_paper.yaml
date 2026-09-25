@@ -4,25 +4,8 @@
 # (test=fold3, val=fold4); regenerate other replicates with
 # regrex.data.tfr_to_zarr.assign_dataset_splits_from_folds (rewrites the sequence annotation's
 # `split` variable only).
-_target_: regrex.data.lightning_datamodule.ZarrDataModule
 zarr_root: ???
 mode: multi-species
 species:
   - human
   - mouse
-split_config:
-  method: annotation
-batch_size: 1
-num_workers: 8
-pin_memory: true
-drop_last: true
-samples_per_specie: null
-seed: ${seed}
-augmentations:
-  # Basenji2/Enformer/Borzoi: shift the input by up to 3 bp and reverse-complement (reversing
-  # targets).  p_no_shift=0.142857 (=1/7) makes the draw uniform over {-3..+3}, matching
-  # Basenji's augment_shift=3.  Requires the stored shift flank (shift_pad>=3).
-  - stochastic_shift:
-      max_shift: 3
-      p_no_shift: 0.142857
-  - reverse_complement

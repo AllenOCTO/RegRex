@@ -47,6 +47,7 @@ manifest:
     - name: my_model                    # optional label (defaults to `model`)
       model: /path/to/checkpoint.ckpt
       dataset: single_species           # references conf/data/single_species.yaml
+      datamodule: profile               # references conf/datamodule/profile.yaml
       splits: [test]
       metrics:
         - pearson_per_target
@@ -59,15 +60,37 @@ manifest:
 
 **Required fields:** `model`, `dataset`. (`name` is optional, defaulting to `model`.)
 
+Dataset-only Zarr configs also require an explicit `datamodule` selector.
+Dataset identity and loading settings compose into one resolved data config;
+the full config, including seed, splits and augmentation, contributes to cache
+identity. Composition is isolated from an enclosing Hydra application's state.
+Complete table-data configs (`lentimpra`, `sequence_classification`) need no
+loading selector.
+
 **Optional fields:**
 
 | Field | Default | Description |
 |-------|---------|-------------|
+| `datamodule` | `null` | Loading preset; required for dataset-only configs, omitted for complete data configs |
 | `splits` | `[test]` | Which data splits to evaluate |
 | `metrics` | `[pearson_per_target, mae, mse, cosine]` | Metrics to compute |
 | `eval_species` | `null` | Dataset species to evaluate; matching model heads are selected |
 | `model_species` | `null` | Reserved for future cross-species routing; currently unused |
 | `inverse_transform` | `null` | Report metrics in raw coverage space (see below) |
+
+`datamodule` can be a shared `manifest` field or an entry-specific selection.
+An entry with `datamodule: null` opts out of a shared selector, for example for
+a complete table-data config. The preparation helper exposes the same selector:
+
+```python
+from regrex.evaluation.prepare_manifest import build_stage1_entry
+
+entry = build_stage1_entry(
+    dataset="single_species_toy",
+    datamodule="toy",
+    model="/path/to/checkpoint.ckpt",
+)
+```
 
 ### Multi-species entries
 
@@ -85,6 +108,7 @@ predict in that compressed space, so metrics computed on them describe compresse
 ```yaml
 - model: /path/to/borzoi.ckpt
   dataset: borzoi_paper
+  datamodule: published
   eval_species: [human]
   inverse_transform: auto          # invert using the params recorded on the dataset
 ```
@@ -221,12 +245,14 @@ manifest:
     - name: enformer_human
       model: checkpoints/enformer_human.ckpt
       dataset: single_species
+      datamodule: profile
       splits: [test, val]
       metrics: [pearson_per_target, spearman_per_target, mae, r2]
 
     - name: dcnn_human
       model: checkpoints/dcnn_human.ckpt
-      dataset: single_species_scalar
+      dataset: single_species
+      datamodule: scalar
       splits: [test]
       metrics: [pearson_across_batch, ccc, zero_penalty]
 ```

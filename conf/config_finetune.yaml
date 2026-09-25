@@ -1,5 +1,6 @@
 defaults:
   - data: single_species
+  - datamodule: profile
   - logger: wandb
   - training: finetune
   - task: profile_regression
