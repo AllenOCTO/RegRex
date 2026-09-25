@@ -11,7 +11,7 @@ import pandas as pd
 import torch
 from torch.utils.data import Dataset, Sampler
 
-from regrex.data.annotations import ROLE_SPLIT, InvalidAnnotationError, split_variables
+from regrex.data.annotations import ROLE_SPLIT, InvalidAnnotationError, MissingAnnotationError, split_variables
 from regrex.data.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
 from regrex.data.dataset import resolve_store_path
 from regrex.data.dataset_store import (
@@ -50,13 +50,15 @@ def build_celltype_union_mapping(zarr_root: str | Path, species_list: list[str])
     all_celltypes = set()
 
     for species in species_list:
-        if inventory.entry_for(species, "tracks") is not None:
-            tracks_ref = resolve(store_path, species, "tracks", root=root, inventory=inventory)
-            celltypes = list(tracks_ref.read()["track_id"])
-        else:
-            n_tracks = int(root[species]["target"].shape[-1])  # type: ignore[index]
-            celltypes = _default_track_names(n_tracks)
-            logger.warning("[%s] no tracks annotation registered; using default track names %s.", species, celltypes)
+        if inventory.entry_for(species, "tracks") is None:
+            msg = (
+                f"[{species}] cannot build a cross-species track union without a registered, "
+                "verified tracks annotation."
+            )
+            logger.error(msg)
+            raise MissingAnnotationError(msg)
+        tracks_ref = resolve(store_path, species, "tracks", root=root, inventory=inventory)
+        celltypes = list(tracks_ref.read()["track_id"])
         specie_celltypes[species] = celltypes
         all_celltypes.update(celltypes)
 

@@ -11,7 +11,7 @@ from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
 from regrex.data.annotation_access import publish_frame
-from regrex.data.annotations import InvalidAnnotationError
+from regrex.data.annotations import InvalidAnnotationError, MissingAnnotationError
 from regrex.data.augmentations import ReverseComplement, StochasticShift
 from regrex.data.dataset_store import read_inventory, stamp_schema_version
 from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
@@ -49,6 +49,14 @@ def test_track_union_preserves_order_and_species_masks(tmp_path):
     assert mapping["specie_celltypes"]["mouse"] == ["mouse-only", "shared"]
     np.testing.assert_array_equal(mapping["specie_masks"]["human"], [1, 0, 1])
     np.testing.assert_array_equal(mapping["specie_masks"]["mouse"], [0, 1, 1])
+
+
+def test_track_union_rejects_species_without_tracks_annotation(tmp_path):
+    store = make_store(tmp_path / "ds.zarr", annotations=False)
+    make_store(store, species="mouse", annotations=False)
+
+    with pytest.raises(MissingAnnotationError, match="verified tracks annotation"):
+        build_celltype_union_mapping(store, ["human", "mouse"])
 
 
 def _publish(zarr_root, species: str, coords_df: pd.DataFrame, track_ids) -> None:
