@@ -130,6 +130,15 @@ def test_multi_species_aggregates_only_skip_empty_panels(monkeypatch):
     )
 
 
+def test_ambiguous_species_vocab_is_rejected_before_aggregate_filtering():
+    with pytest.raises(ValueError, match="Ambiguous species vocabulary"):
+        _run_callback(
+            OrderedDict([("val__corr__human__mouse", torch.tensor(0.8))]),
+            mode="multi-species",
+            species=["human", "human__mouse"],
+        )
+
+
 class _ExperimentSpy:
     def __init__(self) -> None:
         self.logged: list[dict] = []
@@ -166,24 +175,37 @@ class _ValidationModule(L.LightningModule):
     mode = "single-species"
     species = ["human"]
 
+    def __init__(self) -> None:
+        super().__init__()
+        self.weight = torch.nn.Parameter(torch.tensor(1.0))
+
+    def configure_optimizers(self):
+        return torch.optim.SGD(self.parameters(), lr=0.1)
+
+    def training_step(self, batch, batch_idx):  # noqa: ARG002
+        return self.weight.square()
+
     def validation_step(self, batch, batch_idx):  # noqa: ARG002
         self.log("val__corr__track", torch.tensor(0.75), on_step=False, on_epoch=True)
 
 
-def test_real_validation_emits_heatmap_after_module_metrics():
+def test_real_fit_skips_sanity_heatmap_and_logs_one_epoch_artifact():
     logger = _LoggerSpy()
     trainer = L.Trainer(
         accelerator="cpu",
         devices=1,
         logger=logger,
         callbacks=[CorrelationHeatmapCallback()],
+        max_epochs=1,
         enable_checkpointing=False,
         enable_model_summary=False,
         enable_progress_bar=False,
-        num_sanity_val_steps=0,
+        num_sanity_val_steps=1,
     )
     loader = DataLoader(TensorDataset(torch.zeros(1, 1)), batch_size=1)
 
-    trainer.validate(_ValidationModule(), dataloaders=loader)
+    trainer.fit(_ValidationModule(), train_dataloaders=loader, val_dataloaders=loader)
 
-    assert any("val__correlation_heatmap" in payload for payload in logger.experiment.logged)
+    heatmaps = [payload for payload in logger.experiment.logged if "val__correlation_heatmap" in payload]
+    assert len(heatmaps) == 1
+    assert heatmaps[0]["epoch"] == 0

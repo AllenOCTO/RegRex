@@ -31,6 +31,8 @@ class CorrelationHeatmapCallback(L.Callback):
         This runs after the module's ``on_validation_epoch_end`` hook, which is
         where the validation metrics are computed and logged.
         """
+        if getattr(trainer, "sanity_checking", False):
+            return
         if trainer.current_epoch % self.log_every_n_epochs != 0:
             return
 
@@ -38,6 +40,8 @@ class CorrelationHeatmapCallback(L.Callback):
         correlations = {}
         species = getattr(pl_module, "species", [])
         mode = getattr(pl_module, "mode", None)
+        if mode == "multi-species":
+            self._validate_species_vocab(species)
         for key, value in trainer.callback_metrics.items():
             if key.startswith("val__corr__") and key != "val__corr":
                 celltype = key.removeprefix("val__corr__")
@@ -63,6 +67,22 @@ class CorrelationHeatmapCallback(L.Callback):
             )
 
         plt.close(fig)
+
+    @staticmethod
+    def _validate_species_vocab(species_list: list[str]) -> None:
+        """Reject species names that make delimiter-based metric keys ambiguous."""
+        if len(set(species_list)) != len(species_list):
+            raise ValueError(f"Duplicate species names are not allowed: {species_list!r}.")
+        if any(not species for species in species_list):
+            raise ValueError("Species names must be non-empty.")
+
+        for index, species in enumerate(species_list):
+            for other_species in species_list[index + 1 :]:
+                if other_species.startswith(f"{species}__") or species.startswith(f"{other_species}__"):
+                    raise ValueError(
+                        "Ambiguous species vocabulary: delimiter-prefix overlap between "
+                        f"{species!r} and {other_species!r}."
+                    )
 
     def _create_single_species_heatmap(self, correlations: dict[str, float], epoch: int) -> plt.Figure:
         """Build a heatmap figure for single-species correlations.
