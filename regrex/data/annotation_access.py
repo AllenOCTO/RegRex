@@ -116,20 +116,48 @@ def set_annotation_variables(
             InvalidAnnotationError,
             f"{label} already has variable(s) {existing}; pass overwrite=True to replace them, or use new names.",
         )
-    updated = ds.assign(
-        {
-            name: (
-                schema.dim,
-                ann.normalize_values(f"{label} {name!r}", var.values, kind=schema.coordinates.get(name)),
-                {
-                    **var.info().to_attrs(),
-                    "produced_by": produced_by,
-                },
-            )
-            for name, var in variables.items()
-        }
-    )
+    normalized = {}
+    for name, var in variables.items():
+        variable_label = f"{label} {name!r}"
+        values = _align_series(var.values, ds, schema, label=variable_label)
+        normalized[name] = (
+            schema.dim,
+            ann.normalize_values(variable_label, values, kind=schema.coordinates.get(name)),
+            {
+                **var.info().to_attrs(),
+                "produced_by": produced_by,
+            },
+        )
+    updated = ds.assign(normalized)
     return publish(store_path, species, axis, updated, produced_by=produced_by)
+
+
+def _align_series(values: Any, ds: xr.Dataset, schema: AnnotationAxis, *, label: str) -> Any:
+    """Align an explicitly indexed Series to the annotation IDs.
+
+    A default ``RangeIndex`` retains the documented positional behavior. Any other index is
+    treated as an ID-bearing contract so reordered values cannot silently attach to wrong rows.
+    """
+    if not isinstance(values, pd.Series):
+        return values
+    index = values.index
+    positional = isinstance(index, pd.RangeIndex) and index.equals(pd.RangeIndex(len(values)))
+    if positional:
+        return values
+    if not index.is_unique:
+        duplicates = index[index.duplicated()].unique().tolist()
+        _fail(InvalidAnnotationError, f"{label}: Series index has duplicate ID label(s) {duplicates[:5]}.")
+
+    expected = pd.Index(np.asarray(ds[schema.dim].values, dtype=object), name=index.name)
+    missing = expected.difference(index, sort=False).tolist()
+    extra = index.difference(expected, sort=False).tolist()
+    if missing or extra:
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: Series index must exactly match the {schema.id_name!r} values; "
+            f"missing label(s) {missing[:5]}, extra label(s) {extra[:5]}.",
+        )
+    return values.reindex(expected)
 
 
 def _existing_or_new(

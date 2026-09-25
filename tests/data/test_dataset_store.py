@@ -382,6 +382,43 @@ class TestSetVariables:
             add_split(store, SPECIES, "fold_0", ["train", "valid", "test", "train"], description="Fold 0.")
         assert read_inventory(zarr.open_group(store, mode="r")) == before
 
+    def test_indexed_series_is_aligned_to_sequence_ids(self, tmp_path: Path) -> None:
+        store = make_store(tmp_path / "ds", species=SPECIES, n_sequences=4)
+        values = pd.Series(
+            ["test", "val", "train", "train"],
+            index=["human_3", "human_2", "human_1", "human_0"],
+        )
+
+        add_split(store, SPECIES, "fold_0", values, description="ID-indexed holdout.")
+
+        stored = resolve(store, SPECIES, "sequences").read()
+        assert stored["fold_0"].tolist() == ["train", "train", "val", "test"]
+
+    @pytest.mark.parametrize(
+        ("index", "message"),
+        [
+            (["human_0", "human_0", "human_2", "human_3"], "duplicate ID label"),
+            (["human_0", "human_1", "human_2", "other"], "missing label.*extra label"),
+        ],
+    )
+    def test_indexed_series_requires_exact_unique_ids(self, tmp_path: Path, index: list[str], message: str) -> None:
+        store = make_store(tmp_path / "ds", species=SPECIES, n_sequences=4)
+        values = pd.Series(["train", "train", "val", "test"], index=index)
+
+        with pytest.raises(InvalidAnnotationError, match=message):
+            add_split(store, SPECIES, "fold_0", values, description="ID-indexed holdout.")
+
+    def test_default_range_index_remains_positional(self, tmp_path: Path) -> None:
+        store = make_store(tmp_path / "ds", species=SPECIES, n_sequences=4)
+        add_split(
+            store,
+            SPECIES,
+            "fold_0",
+            pd.Series(["train", "val", "test", "train"]),
+            description="Positional holdout.",
+        )
+        assert resolve(store, SPECIES, "sequences").read()["fold_0"].tolist() == ["train", "val", "test", "train"]
+
     def test_add_variable_requires_description(self, tmp_path: Path) -> None:
         store = make_store(tmp_path / "ds", species=SPECIES, n_sequences=4)
         with pytest.raises(InvalidAnnotationError, match="every variable needs"):
