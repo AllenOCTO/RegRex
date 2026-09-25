@@ -271,6 +271,53 @@ def test_dry_run_validates_and_writes_nothing(tmp_path, convert):
     assert "annotations" not in root[SPECIES]
 
 
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("problem", ["conflict", "non_string"])
+def test_invalid_legacy_track_names_are_rejected_without_modification(tmp_path, convert, dry_run, problem):
+    directory = tmp_path / "ds"
+    store = _build_legacy(directory)
+    group = _species_group(store)
+    if problem == "conflict":
+        group["target"].attrs["celltype_names"] = [f"ct_{i}" for i in reversed(range(C))]
+        match = "conflicting ordered"
+    else:
+        group["target"].attrs["celltype_names"] = list(range(C))
+        match = "must contain only strings"
+    before = {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+
+    with pytest.raises(InvalidAnnotationError, match=match):
+        convert.convert_parquet_annotations(store, dry_run=dry_run)
+
+    assert {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_partial_first_schema_upgrade_is_rejected_without_modification(tmp_path, convert, dry_run):
+    directory = tmp_path / "ds"
+    store = _build_legacy(directory)
+    _build_legacy(directory, species="mouse")
+    before = {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+
+    with pytest.raises(ValueError, match="must convert every species"):
+        convert.convert_parquet_annotations(store, species=[SPECIES], dry_run=dry_run)
+
+    assert {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("authority", ["target", "species_group"])
+def test_single_legacy_track_name_authority_is_preserved(tmp_path, convert, authority):
+    store = _build_legacy(tmp_path / "ds")
+    group = _species_group(store)
+    if authority == "target":
+        group.attrs.pop("celltype_names")
+    else:
+        group["target"].attrs.pop("celltype_names")
+
+    convert.convert_parquet_annotations(store)
+
+    assert resolve(store, SPECIES, "tracks").read()["track_id"].tolist() == [f"ct_{i}" for i in range(C)]
+
+
 def test_already_converted_store_is_skipped_after_verification(tmp_path, convert):
     store = tmp_path / "already.zarr"
     make_store(store, species=SPECIES, n_sequences=N, track_ids=[f"ct_{i}" for i in range(C)])

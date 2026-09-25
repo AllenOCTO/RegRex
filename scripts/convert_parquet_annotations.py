@@ -31,6 +31,9 @@ not a silent skip. Re-running after a failure partway through succeeds: writing 
 generation and registering it is already retry-safe (see
 :func:`regrex.data.dataset_store.publish`).
 
+The first upgrade from an unset/schema-1 store converts every species with ``seq``+``target``
+together. ``--species`` can select a subset only when resuming an already schema-2 store.
+
 Usage:
     python scripts/convert_parquet_annotations.py --store /path/to/data.zarr --dry-run
     python scripts/convert_parquet_annotations.py --store /path/to/data.zarr
@@ -200,28 +203,43 @@ def _species_names(reader: zarr.Group, requested: Sequence[str] | None) -> list[
 
 
 def _as_str_list(value: object, *, label: str) -> list[str]:
-    """A JSON attr value as a list of str, or a clear error if it is not list-shaped."""
+    """A JSON attr value as a list of str, or a clear error if it is not string-valued."""
     if not isinstance(value, Sequence) or isinstance(value, str | bytes):
         _fail(InvalidAnnotationError, f"{label} is not a list, got {type(value).__name__}.")
-    return [str(v) for v in value]
+    invalid = [type(item).__name__ for item in value if not isinstance(item, str)]
+    if invalid:
+        _fail(InvalidAnnotationError, f"{label} must contain only strings; found element type(s) {invalid}.")
+    return list(value)
 
 
 def _read_track_attrs(species_group: zarr.Group) -> tuple[list[str], list[str] | None]:
     """Track identifiers (+ optional descriptions) from the legacy ``celltype_names`` attrs."""
     target_arr = species_group["target"]
-    names = target_arr.attrs.get("celltype_names")
-    if names is None:
-        names = species_group.attrs.get("celltype_names")
-    if names is None:
+    label = f"[{species_group.basename}]"
+    target_names_raw = target_arr.attrs.get("celltype_names")
+    group_names_raw = species_group.attrs.get("celltype_names")
+    if target_names_raw is None and group_names_raw is None:
         _fail(
             InvalidAnnotationError,
             f"[{species_group.basename}] no 'celltype_names' attr on 'target' or the species group; cannot build tracks.",
         )
-    descriptions = target_arr.attrs.get("descriptions")
-    label = f"[{species_group.basename}]"
-    return _as_str_list(names, label=f"{label} celltype_names"), (
-        _as_str_list(descriptions, label=f"{label} descriptions") if descriptions is not None else None
+    target_names = (
+        _as_str_list(target_names_raw, label=f"{label} target celltype_names") if target_names_raw is not None else None
     )
+    group_names = (
+        _as_str_list(group_names_raw, label=f"{label} species-group celltype_names")
+        if group_names_raw is not None
+        else None
+    )
+    if target_names is not None and group_names is not None and target_names != group_names:
+        _fail(
+            InvalidAnnotationError,
+            f"{label} conflicting ordered 'celltype_names' attrs on 'target' and the species group.",
+        )
+    names = target_names if target_names is not None else group_names
+    assert names is not None
+    descriptions = target_arr.attrs.get("descriptions")
+    return names, (_as_str_list(descriptions, label=f"{label} descriptions") if descriptions is not None else None)
 
 
 def _fill_missing_splits(frame: pd.DataFrame, *, label: str) -> pd.DataFrame:
@@ -406,7 +424,9 @@ def convert_parquet_annotations(
 
     Args:
         store_path: The ``*.zarr`` store (local path or fsspec URL).
-        species: Species to convert; default all species groups with ``seq``+``target``.
+        species: Species to convert; default all species groups with ``seq``+``target``. The first
+            schema-2 upgrade must include every eligible species; a subset can resume a schema-2
+            partial conversion.
         tables_dir: Directory holding the Parquet sidecars (default: ``<dataset_dir>/tables``).
         dry_run: Read and fully validate every source table, but write and register nothing.
 
@@ -428,6 +448,15 @@ def convert_parquet_annotations(
     if version not in (None, 1, DATASET_SCHEMA_VERSION):
         _fail(ValueError, f"unexpected schema version {version}; expected unset, 1, or {DATASET_SCHEMA_VERSION}.")
     names = _species_names(reader, species)
+    if version in (None, 1):
+        all_species = _species_names(reader, None)
+        if set(names) != set(all_species) or len(names) != len(all_species):
+            _fail(
+                ValueError,
+                "The initial schema-2 upgrade must convert every species with seq+target together; "
+                f"selected {names}, available {all_species}. Rerun without --species (or select every species). "
+                "The --species option may be used to resume an already-partially-converted schema-2 store.",
+            )
 
     results: list[AnnotationConversion] = []
     to_convert: list[str] = []
@@ -493,7 +522,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         required=True,
         help="The *.zarr store to convert (local path or fsspec URL)",
     )
-    parser.add_argument("--species", nargs="+", help="Species to convert (default: all with seq+target)")
+    parser.add_argument(
+        "--species",
+        nargs="+",
+        help="Species to convert (first schema-2 upgrade requires all; default: all with seq+target)",
+    )
     parser.add_argument(
         "--tables-dir",
         help="Directory holding the legacy Parquet sidecars (default: <dataset_dir>/tables)",

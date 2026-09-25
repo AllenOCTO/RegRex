@@ -38,10 +38,17 @@ uv run python scripts/convert_parquet_annotations.py --store /path/to/data.zarr 
 # Convert all species with seq+target
 uv run python scripts/convert_parquet_annotations.py --store /path/to/data.zarr
 
-# Convert selected species, or Parquet sidecars outside <dataset_dir>/tables
+# Resume selected species in an already-partially-converted schema-2 store,
+# or use Parquet sidecars outside <dataset_dir>/tables
 uv run python scripts/convert_parquet_annotations.py --store gs://bucket/ds/data.zarr \
     --species human --tables-dir /path/to/tables
 ```
+
+The first upgrade from an unset/schema-1 store must convert every species containing `seq` and
+`target` together. On that first run, omit `--species` (or explicitly name every eligible
+species); selecting only a subset fails before any mutation. This prevents the root schema from
+claiming schema 2 while an unselected species still depends on legacy metadata. Once a failed
+publication has stamped schema 2, `--species` remains available to resume selected species.
 
 For each requested species the script:
 
@@ -50,7 +57,8 @@ For each requested species the script:
 - merges `<species>_specificity.parquet` (if present) into `specificity_score`/`is_specific` by
   `id`;
 - builds the `tracks` annotation from the `celltype_names` (+ `descriptions`) attrs already on
-  `target`/the species group;
+  `target`/the species group; when both locations contain track names, their ordered string values
+  must agree exactly;
 - describes every column: known columns get standard descriptions; `split`/`fold*` columns whose
   values are split names get role `split`; raw fold labels (e.g. `fold3`, `valid`) are kept with a
   plain description; any other column gets a generic description and a logged warning, so review
