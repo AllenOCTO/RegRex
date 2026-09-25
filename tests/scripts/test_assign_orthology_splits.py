@@ -121,22 +121,29 @@ def test_multi_species_publication_is_atomic_and_retryable(tmp_path, monkeypatch
         assert zarr.open_group(store, mode="r").get(old.path) is None
 
 
-def test_split_provenance_records_source_annotation_identity(tmp_path):
-    store = make_store(tmp_path / "s.zarr", n_sequences=4)
-    source = resolve(store, "human", "sequences")
+def test_split_provenance_records_all_source_annotation_identities(tmp_path):
+    store = make_store(tmp_path / "s.zarr", species="human", n_sequences=4)
+    make_store(store, species="mouse", n_sequences=4)
+    species_list = ["human", "mouse"]
+    sources = {
+        species: {"species": species, **resolve(store, species, "sequences").identity()} for species in species_list
+    }
     provenance = {
         "orthology_graph_sha256": "abc123",
         "skip_within_species_edges": True,
         "overlap_threshold_percent": 25.0,
     }
+    splits = {
+        name: dict.fromkeys(species_list, indices) for name, indices in (("train", [0, 1]), ("val", [2]), ("test", [3]))
+    }
 
-    assign_orthology_splits.assign_splits_to_sequences(
-        ["human"], _splits([0, 1], [2], [3]), store, provenance=provenance
-    )
+    assign_orthology_splits.assign_splits_to_sequences(species_list, splits, store, provenance=provenance)
 
-    attrs = resolve(store, "human", "sequences").dataset()["split"].attrs
-    assert {key: attrs[key] for key in provenance} == provenance
-    assert attrs["source_annotation"] == {"species": "human", **source.identity()}
+    for species in species_list:
+        attrs = resolve(store, species, "sequences").dataset()["split"].attrs
+        assert {key: attrs[key] for key in provenance} == provenance
+        assert attrs["source_annotation"] == sources[species]
+        assert attrs["source_annotations"] == sources
 
 
 def test_split_params_include_all_graph_construction_inputs(tmp_path):

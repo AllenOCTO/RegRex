@@ -227,7 +227,13 @@ def assign_splits_to_sequences(
                     split,
                     description=description,
                     role=ROLE_SPLIT,
-                    attrs={**dict(provenance or {}), "source_annotation": sources[species]},
+                    attrs={
+                        **dict(provenance or {}),
+                        "source_annotation": sources[species],
+                        # A split is derived from the coordinates of every participating
+                        # species, so each output must retain the complete input identity set.
+                        "source_annotations": sources,
+                    },
                 )
             }
             for species, split in planned.items()
