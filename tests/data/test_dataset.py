@@ -16,6 +16,7 @@ from regrex.data.dataset_store import (
     stamp_schema_version,
 )
 from regrex.data.zarr_dataset import SingleSpecieDataset
+from regrex.utils.sequence_encoding import NUM_BASES
 from tests.data.store_helpers import make_store
 
 L, OUTPUT_BINS, C = 40, 4, 3
@@ -165,6 +166,46 @@ def test_open_dataset_no_species_raises(tmp_path):
     stamp_schema_version(root)
     root.require_group("target_processing")
     with pytest.raises(ValueError, match="No species groups"):
+        open_dataset(store)
+
+
+def test_open_dataset_accepts_channels_last_onehot_sequences(tmp_path):
+    store = make_store(tmp_path / "onehot.zarr", annotations=False)
+    group = zarr.open_group(store, mode="a")["human"]
+    n_rows, input_length = group["seq"].shape
+    group.create_array(
+        "seq",
+        data=np.zeros((n_rows, input_length, NUM_BASES), dtype=np.float32),
+        overwrite=True,
+    )
+
+    assert open_dataset(store).species[0].n_samples == n_rows
+
+
+@pytest.mark.parametrize("problem", ["missing_id", "target_rank", "id_rank", "seq_dtype", "onehot_dtype", "row_count"])
+def test_open_dataset_rejects_invalid_core_arrays(tmp_path, problem):
+    store = make_store(tmp_path / "invalid.zarr", annotations=False)
+    group = zarr.open_group(store, mode="a")["human"]
+    if problem == "missing_id":
+        del group["id"]
+        match = "'id' must be a Zarr array"
+    elif problem == "target_rank":
+        group.create_array("target", data=np.zeros((4, C), dtype=np.float32), overwrite=True)
+        match = "'target' must have shape"
+    elif problem == "id_rank":
+        group.create_array("id", data=np.zeros((4, 1), dtype=np.int8), overwrite=True)
+        match = "'id' must have shape"
+    elif problem == "seq_dtype":
+        group.create_array("seq", data=np.zeros((4, L), dtype=np.float32), overwrite=True)
+        match = "'seq' must be integer"
+    elif problem == "onehot_dtype":
+        group.create_array("seq", data=np.zeros((4, L, NUM_BASES), dtype=np.uint8), overwrite=True)
+        match = "floating-point one-hot"
+    else:
+        group["target"].resize((3, OUTPUT_BINS, C))
+        match = "core arrays disagree on N"
+
+    with pytest.raises(ValueError, match=match):
         open_dataset(store)
 
 

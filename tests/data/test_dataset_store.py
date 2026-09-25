@@ -503,16 +503,25 @@ class TestStoredRoundTrip:
         frame = pd.DataFrame(
             {
                 "id": [f"{SPECIES}_{i}" for i in range(3)],
-                "chromosome": ["", "chr2", ""],
+                "chromosome": ["chr1", "chr2", "chr3"],
                 "start": [0, 0, 0],
                 "end": [1, 1, 1],
+                "note": ["", "present", ""],
                 "score": [1.0, np.nan, 3.0],
             }
         )
-        publish_frame(store, SPECIES, "sequences", frame, description="T.", variables={"score": "S."}, produced_by="t")
+        publish_frame(
+            store,
+            SPECIES,
+            "sequences",
+            frame,
+            description="T.",
+            variables={"note": "Optional note.", "score": "S."},
+            produced_by="t",
+        )
         stored = resolve(store, SPECIES, "sequences").read()
         assert stored["start"].tolist() == [0, 0, 0]
-        assert stored["chromosome"].tolist() == ["", "chr2", ""]
+        assert stored["note"].tolist() == ["", "present", ""]
         assert np.isnan(stored["score"][1]) and stored["score"][[0, 2]].tolist() == [1.0, 3.0]
 
 

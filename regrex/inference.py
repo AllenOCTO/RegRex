@@ -160,7 +160,6 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
         split=split,
         species=species,
         split_config=split_config,
-        verify_on_init=False,
     )
 
     rng = np.random.default_rng(cfg_data.get("seed", 42))

@@ -24,6 +24,7 @@ from regrex.data.dataset_store import (
     open_store,
     read_inventory,
     require_present,
+    validate_species_arrays,
     variable_names,
 )
 from regrex.utils.logger import setup_logger
@@ -202,8 +203,8 @@ def open_dataset(path: str | Path) -> RegRexDataset:
     Raises:
         UnsupportedDatasetError: The store does not use :data:`DATASET_SCHEMA_VERSION` or carries
             the development ``annotations/regions`` layout (see :func:`open_store`).
-        ValueError: The store contains no species group (no ``seq``+``target`` group), or a
-            ``target`` array is not the canonical rank-3 ``(N, output_bins, C)``.
+        ValueError: The store contains no species group or a species' core arrays violate the
+            canonical shape, dtype, or alignment contract.
     """
     store_path = resolve_store_path(path)
     root = open_store(store_path)
@@ -212,16 +213,11 @@ def open_dataset(path: str | Path) -> RegRexDataset:
     species: list[SpeciesInfo] = []
     for name in sorted(root.group_keys()):
         grp = cast(zarr.Group, root[name])
-        # A species group holds both sequence and target arrays. Other top-level groups
-        # lack these and are skipped.
-        if "seq" not in grp or "target" not in grp:
+        # A species group has at least one core-array name. Other top-level groups lack all
+        # three and are skipped; a partially present core layout is an explicit error.
+        if not any(core_name in grp for core_name in ("seq", "target", "id")):
             continue
-        tgt_shape = tuple(int(x) for x in cast(zarr.Array, grp["target"]).shape)
-        if len(tgt_shape) != 3:
-            msg = f"[{name}] 'target' must be rank-3 (N, output_bins, C); got shape {tgt_shape}"
-            logger.error(msg)
-            raise ValueError(msg)
-        n_samples, output_bins, n_celltypes = tgt_shape
+        n_samples, output_bins, n_celltypes = validate_species_arrays(grp, label=f"[{name}]")
 
         sequences_entry = inventory.entry_for(name, "sequences")
         sequence_variables = variable_names(root, sequences_entry) if sequences_entry is not None else ()

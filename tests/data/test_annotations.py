@@ -70,6 +70,22 @@ class TestFromFrameRejections:
         with pytest.raises(InvalidAnnotationError, match="all-or-none"):
             _from(frame)
 
+    @pytest.mark.parametrize(
+        ("column", "values", "message"),
+        [
+            ("chromosome", ["chr1", "", "chr3"], "chromosome must be non-empty"),
+            ("start", [0, -1, 200], "start must be nonnegative"),
+            ("end", [10, 100, 200], "end > start"),
+        ],
+    )
+    def test_rejects_invalid_half_open_coordinates(
+        self, column: str, values: list[str] | list[int], message: str
+    ) -> None:
+        frame = _sequences_frame()
+        frame[column] = values
+        with pytest.raises(InvalidAnnotationError, match=message):
+            _from(frame)
+
     def test_rejects_coordinate_wrong_kind(self) -> None:
         frame = _sequences_frame()
         frame["start"] = frame["start"].astype(float)
@@ -161,7 +177,7 @@ class TestAnnotationDigest:
         frame = _sequences_frame()
         ds1 = _from(frame)
         changed = frame.copy()
-        changed.loc[0, "start"] = 9999
+        changed.loc[0, "start"] = 1
         ds2 = _from(changed)
         assert ann.annotation_digest(ds1, SEQUENCES).sha256 != ann.annotation_digest(ds2, SEQUENCES).sha256
 

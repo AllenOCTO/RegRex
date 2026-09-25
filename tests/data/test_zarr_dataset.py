@@ -1388,6 +1388,81 @@ def test_legacy_target_invalidity_falls_back_to_content_mask(tmp_path, caplog):
     assert "target-invalidity variable(s)" in caplog.text
 
 
+def _runtime_metadata_store(tmp_path, **metadata):
+    sequences = pd.DataFrame(
+        {
+            "id": ["a", "b"],
+            "chromosome": ["chr1", "chr1"],
+            "start": [0, 8],
+            "end": [8, 16],
+            **metadata,
+        }
+    )
+    store = tmp_path / "runtime_metadata.zarr"
+    make_store(store, sequences=sequences, input_length=8, output_bins=2)
+    return store
+
+
+def _open_runtime_metadata_store(store, *, specificity_filter: bool = False):
+    config = {
+        "method": "chromosome",
+        "train_chroms": ["chr1"],
+        "val_chroms": [],
+        "test_chroms": [],
+    }
+    if specificity_filter:
+        config["specificity_filter"] = {"enabled": True}
+    return SingleSpecieDataset(zarr_root=store, split="train", species="human", split_config=config)
+
+
+def test_specificity_filter_rejects_string_booleans(tmp_path):
+    store = _runtime_metadata_store(tmp_path, is_specific=["False", "False"])
+    with pytest.raises(InvalidAnnotationError, match="must contain boolean values"):
+        _open_runtime_metadata_store(store, specificity_filter=True)
+
+
+@pytest.mark.parametrize(
+    ("metadata", "message"),
+    [
+        ({"left_pad": [0, 0]}, "incomplete padding metadata"),
+        ({"left_pad": [0.5, 0.0], "right_pad": [0.0, 0.0]}, "must contain integers"),
+        ({"left_pad": [True, False], "right_pad": [False, False]}, "must contain integers"),
+        ({"left_pad": [-1, 0], "right_pad": [0, 0]}, "must be nonnegative"),
+        ({"left_pad": [5, 0], "right_pad": [4, 0]}, "exceeds input_length"),
+        (
+            {"left_pad": [0, 0], "right_pad": [0, 0], "tgt_n_left_invalid": [1, 0]},
+            "incomplete target-invalidity metadata",
+        ),
+        (
+            {"tgt_n_left_invalid": [1, 0], "tgt_n_right_invalid": [0, 0]},
+            "requires both 'left_pad' and 'right_pad'",
+        ),
+        (
+            {
+                "left_pad": [0, 0],
+                "right_pad": [0, 0],
+                "tgt_n_left_invalid": [1.5, 0.0],
+                "tgt_n_right_invalid": [0.0, 0.0],
+            },
+            "must contain integers",
+        ),
+        (
+            {
+                "left_pad": [0, 0],
+                "right_pad": [0, 0],
+                "tgt_n_left_invalid": [2, 0],
+                "tgt_n_right_invalid": [1, 0],
+            },
+            "exceeds target bins",
+        ),
+    ],
+)
+def test_runtime_count_metadata_fails_closed(tmp_path, metadata, message):
+    store = _runtime_metadata_store(tmp_path, **metadata)
+    with pytest.raises(InvalidAnnotationError, match=message):
+        _open_runtime_metadata_store(store)
+
+
 def test_sequences_row_count_must_match_zarr(tmp_path):
     """Publishing a sequence annotation with fewer rows than the zarr arrays must be rejected."""
     zarr_root = tmp_path / "mismatched_sequences.zarr"
@@ -1408,7 +1483,7 @@ def test_sequences_row_count_must_match_zarr(tmp_path):
         }
     )
 
-    with pytest.raises(InvalidAnnotationError, match="1 sequences but 'seq' has 2 rows"):
+    with pytest.raises(InvalidAnnotationError, match="1 sequences but core arrays have 2 rows"):
         publish_frame(
             str(zarr_root),
             "human",
@@ -1518,6 +1593,19 @@ def test_split_by_annotation_uses_default_split_column(tmp_path):
         zarr_root=store, split="train", species="human", split_config={"method": "annotation"}
     )
     assert set(dataset.indices) == {0, 1}
+
+
+def test_annotation_verification_does_not_mutate_global_numpy_rng(tmp_path):
+    store = _annotation_store(tmp_path)
+    np.random.seed(1234)
+    before = np.random.get_state()
+
+    SingleSpecieDataset(zarr_root=store, split="train", species="human", split_config={"method": "annotation"})
+
+    after = np.random.get_state()
+    assert before[0] == after[0]
+    np.testing.assert_array_equal(before[1], after[1])
+    assert before[2:] == after[2:]
 
 
 def test_split_by_annotation_selects_named_column(tmp_path):
@@ -1685,7 +1773,7 @@ def test_verify_annotations_true_catches_tampered_value(tmp_path):
 
     # Tamper with the registered generation directly, bypassing publish()/set_annotation_variables().
     group = zarr.open_group(str(store), mode="a")
-    group[entry.path]["start"][0] += 12345
+    group[entry.path]["chromosome"][0] = "chrTampered"
 
     split_config = {"method": "chromosome", "train_chroms": "auto", "val_chroms": [], "test_chroms": []}
     with pytest.raises(InvalidAnnotationError, match="content changed"):
@@ -1698,3 +1786,20 @@ def test_verify_annotations_true_catches_tampered_value(tmp_path):
         zarr_root=store, split="train", species="human", split_config=split_config, verify_annotations=False
     )
     assert len(dataset) == 4
+
+
+def test_verify_annotations_false_still_validates_core_arrays(tmp_path):
+    store = tmp_path / "invalid_core.zarr"
+    make_store(store, species="human", n_sequences=4)
+    group = zarr.open_group(str(store), mode="a")["human"]
+    group.create_array("seq", data=np.zeros((4, 16), dtype=np.float32), overwrite=True)
+
+    split_config = {"method": "chromosome", "train_chroms": "auto", "val_chroms": [], "test_chroms": []}
+    with pytest.raises(InvalidAnnotationError, match="'seq' must be integer"):
+        SingleSpecieDataset(
+            zarr_root=store,
+            split="train",
+            species="human",
+            split_config=split_config,
+            verify_annotations=False,
+        )

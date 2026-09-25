@@ -11,10 +11,17 @@ import pandas as pd
 import torch
 from torch.utils.data import Dataset, Sampler
 
-from regrex.data.annotations import ROLE_SPLIT, split_variables
+from regrex.data.annotations import ROLE_SPLIT, InvalidAnnotationError, split_variables
 from regrex.data.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
 from regrex.data.dataset import resolve_store_path
-from regrex.data.dataset_store import AnnotationInventory, AnnotationRef, open_store, read_inventory, resolve
+from regrex.data.dataset_store import (
+    AnnotationInventory,
+    AnnotationRef,
+    open_store,
+    read_inventory,
+    resolve,
+    validate_species_arrays,
+)
 from regrex.data.target_storage import resolve_target_array
 from regrex.data.target_transforms import ZARR_ATTR_PREFIX, SoftClipParams
 from regrex.utils.logger import setup_logger
@@ -101,7 +108,6 @@ class SingleSpecieDataset(Dataset):
         species: str,
         split_config: dict,
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
-        verify_on_init: bool = True,
         target_array: str = "target",
         verify_annotations: bool = True,
     ):
@@ -120,8 +126,6 @@ class SingleSpecieDataset(Dataset):
                 its position in this list — it determines the crop window (falling back
                 to a deterministic center crop when absent) that later augmentations
                 such as `ReverseComplement` operate on.
-            verify_on_init: If True and split_config method is 'annotation', verify index
-                correspondence on init.
             verify_annotations: Verify the dataset's sequence and tracks annotations (full
                 contract: presence, row count, digest, ID alignment) once during
                 initialization. With False, only presence is checked -- no separate or
@@ -142,18 +146,9 @@ class SingleSpecieDataset(Dataset):
         self.specie_group = self.zarr_group[species]
         self.inventory: AnnotationInventory = read_inventory(self.zarr_group)
 
-        # Annotations are optional: seq/target/id alone is a valid dataset. Row-count agreement
-        # among the three is cheap (metadata only) and checked regardless of annotations.
-        seq_len = int(self.specie_group["seq"].shape[0])
-        target_len = int(self.specie_group["target"].shape[0])
-        id_len = int(self.specie_group["id"].shape[0])
-        if not seq_len == target_len == id_len:
-            msg = (
-                f"[{species}] 'seq', 'target' and 'id' row counts disagree "
-                f"(seq={seq_len}, target={target_len}, id={id_len})."
-            )
-            logger.error(msg)
-            raise ValueError(msg)
+        # Annotations are optional, but the core arrays always obey the same metadata-only
+        # contract. ``verify_annotations=False`` skips annotation digest/alignment work only.
+        seq_len, _output_bins, _n_tracks = validate_species_arrays(self.specie_group, label=f"[{species}]")
 
         # Resolve each annotation only if it is registered; an unregistered axis is absent by
         # design (see the module docstring in `regrex.data.annotations`), not an error.
@@ -214,28 +209,65 @@ class SingleSpecieDataset(Dataset):
         self._padding: np.ndarray | None = None  # (N, 4) int32: [left_pad, right_pad, n_left_inv, n_right_inv]
         self._has_target_invalidity = False
         sequences = self._sequences
-        if "left_pad" in sequences.columns and "right_pad" in sequences.columns:
-            lp = sequences["left_pad"].values.astype(np.int32)
-            rp = sequences["right_pad"].values.astype(np.int32)
-            target_invalidity_columns = {"tgt_n_left_invalid", "tgt_n_right_invalid"}
-            missing_target_invalidity = target_invalidity_columns - set(sequences.columns)
-            self._has_target_invalidity = not missing_target_invalidity
-            if missing_target_invalidity:
+        padding_columns = {"left_pad", "right_pad"}
+        present_padding = padding_columns & set(sequences.columns)
+        if present_padding and present_padding != padding_columns:
+            missing = sorted(padding_columns - present_padding)
+            msg = f"[{species}] sequence annotation has incomplete padding metadata; missing {missing}."
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        target_invalidity_columns = {"tgt_n_left_invalid", "tgt_n_right_invalid"}
+        present_target_invalidity = target_invalidity_columns & set(sequences.columns)
+        if present_target_invalidity and present_target_invalidity != target_invalidity_columns:
+            missing = sorted(target_invalidity_columns - present_target_invalidity)
+            msg = f"[{species}] sequence annotation has incomplete target-invalidity metadata; missing {missing}."
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        validated_target_invalidity: tuple[np.ndarray, np.ndarray] | None = None
+        if target_invalidity_columns <= set(sequences.columns):
+            target_bins = int(self.targets.shape[1])
+            nl = self._validated_counts(sequences, "tgt_n_left_invalid", target_bins)
+            nr = self._validated_counts(sequences, "tgt_n_right_invalid", target_bins)
+            invalid_target = np.flatnonzero(nl.astype(np.int64) + nr.astype(np.int64) > target_bins)
+            if invalid_target.size:
+                i = int(invalid_target[0])
+                msg = (
+                    f"[{species}] tgt_n_left_invalid + tgt_n_right_invalid exceeds target bins={target_bins} "
+                    f"at row {i} ({nl[i]} + {nr[i]})."
+                )
+                logger.error(msg)
+                raise InvalidAnnotationError(msg)
+            validated_target_invalidity = (nl, nr)
+        if validated_target_invalidity is not None and not padding_columns <= set(sequences.columns):
+            msg = (
+                f"[{species}] target-invalidity metadata requires both 'left_pad' and 'right_pad' "
+                "so target and content masks remain consistent."
+            )
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        if padding_columns <= set(sequences.columns):
+            lp = self._validated_counts(sequences, "left_pad", self.input_length)
+            rp = self._validated_counts(sequences, "right_pad", self.input_length)
+            invalid_padding = np.flatnonzero(lp.astype(np.int64) + rp.astype(np.int64) > self.input_length)
+            if invalid_padding.size:
+                i = int(invalid_padding[0])
+                msg = (
+                    f"[{species}] left_pad + right_pad exceeds input_length={self.input_length} "
+                    f"at row {i} ({lp[i]} + {rp[i]})."
+                )
+                logger.error(msg)
+                raise InvalidAnnotationError(msg)
+            self._has_target_invalidity = validated_target_invalidity is not None
+            if validated_target_invalidity is None:
                 logger.warning(
-                    "[%s] sequence annotation lacks target-invalidity variable(s) %s; "
+                    "[%s] sequence annotation lacks target-invalidity variable(s); "
                     "'target_mask' will be omitted so training derives it from 'content_mask'.",
                     species,
-                    sorted(missing_target_invalidity),
                 )
-            nl = (
-                sequences["tgt_n_left_invalid"].values.astype(np.int32)
-                if "tgt_n_left_invalid" in sequences.columns
-                else np.zeros(len(sequences), dtype=np.int32)
-            )
-            nr = (
-                sequences["tgt_n_right_invalid"].values.astype(np.int32)
-                if "tgt_n_right_invalid" in sequences.columns
-                else np.zeros(len(sequences), dtype=np.int32)
+            nl, nr = (
+                validated_target_invalidity
+                if validated_target_invalidity is not None
+                else (np.zeros(len(sequences), dtype=np.int32), np.zeros(len(sequences), dtype=np.int32))
             )
             self._padding = np.stack([lp, rp, nl, nr], axis=1)
         else:
@@ -266,9 +298,6 @@ class SingleSpecieDataset(Dataset):
         logger.info(f"  similarity: {self.has_similarity}")
         if self.has_similarity:
             logger.info(f"  similarity_species: {self.similarity_species}")
-
-        if verify_on_init and split_config.get("method") == "annotation":
-            self._verify_index_correspondence(column=split_config.get("column", "split"))
 
     @classmethod
     def from_dataset_dir(cls, path: str | Path, species: str, split: str, **kwargs: Any) -> "SingleSpecieDataset":
@@ -528,7 +557,12 @@ class SingleSpecieDataset(Dataset):
             logger.error(msg)
             raise ValueError(msg)
 
-        mask = self._sequences["is_specific"].to_numpy(dtype=bool)
+        values = self._sequences["is_specific"].to_numpy()
+        if values.dtype.kind != "b":
+            msg = f"[{self.species}] 'is_specific' must contain boolean values, got dtype {values.dtype}."
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        mask = values
 
         before = len(self.indices)
         self.indices = [i for i in self.indices if mask[i]]
@@ -567,89 +601,26 @@ class SingleSpecieDataset(Dataset):
             identity["tracks"] = self._tracks_ref.identity()
         return identity
 
-    def _verify_index_correspondence(
-        self, column: str | None = None, n_random_checks: int = 20, check_boundaries: bool = True
-    ):
-        """
-        Verify that the sequence annotation's rows correspond correctly to zarr array positions.
-
-        Args:
-            column: Split-annotation variable being verified against, for log messages only.
-            n_random_checks: Number of random samples to verify
-            check_boundaries: If True, always check first and last indices
-        """
-        logger.info("[%s][%s] Verifying index correspondence (split column=%r)...", self.species, self.split, column)
-
-        coords = self._sequences
-
-        # Check 1: Index must be sequential 0-based (FAST - just metadata check)
-        if not coords.index.equals(pd.RangeIndex(len(coords))):
-            logger.error(
-                f"[{self.species}] sequence annotation index is not sequential 0-based! "
-                f"Index: min={coords.index.min()}, max={coords.index.max()}, len={len(coords)}"
-            )
-            raise ValueError(
-                f"Sequence annotation index must be sequential 0-based (0 to {len(coords) - 1}) for zarr correspondence."
-            )
-
-        # Check 2: Lengths must match
-        zarr_len = self.sequences.shape[0]
-        coords_len = len(coords)
-        if zarr_len != coords_len:
-            logger.error(f"[{self.species}] Length mismatch! zarr: {zarr_len}, sequence annotation: {coords_len}")
-            raise ValueError("Zarr and sequence annotation lengths don't match!")
-
-        # Check 3: If 'id' exists in zarr, verify samples
-        if "id" not in self.specie_group:
-            logger.warning(
-                f"[{self.species}] No 'id' array in zarr, skipping detailed verification. "
-                f"Only verified that indices are sequential and lengths match."
-            )
-            return
-
-        # Determine which indices to check
-        check_indices = set()
-
-        # Always check boundaries if requested
-        if check_boundaries and len(self.indices) > 0:
-            check_indices.add(self.indices[0])  # First
-            check_indices.add(self.indices[-1])  # Last
-
-        # Add random samples
-        if len(self.indices) > 2:
-            n_random = min(n_random_checks, len(self.indices) - 2)  # -2 for boundaries
-            random_dataset_indices = np.random.choice(len(self.indices), size=n_random, replace=False)
-            for dataset_idx in random_dataset_indices:
-                check_indices.add(self.indices[dataset_idx])
-
-        # Verify each selected index
-        for zarr_idx in sorted(check_indices):
-            # Bounds check
-            if zarr_idx >= len(coords) or zarr_idx >= self.sequences.shape[0]:
-                logger.error(
-                    f"[{self.species}] Index out of bounds! "
-                    f"zarr_idx={zarr_idx}, coords_len={len(coords)}, zarr_len={self.sequences.shape[0]}"
-                )
-                raise ValueError(f"Index {zarr_idx} out of bounds")
-
-            # ID correspondence check
-            zarr_id = self.specie_group["id"][zarr_idx]
-            coords_id = coords.iloc[zarr_idx]["id"]
-
-            if zarr_id != coords_id:
-                logger.error(
-                    f"[{self.species}] ID mismatch at position {zarr_idx}:\n"
-                    f"  zarr ID:            '{zarr_id}'\n"
-                    f"  sequence annotation ID: '{coords_id}'"
-                )
-                raise ValueError(
-                    "ID mismatch detected - zarr arrays and the sequence annotation are not synchronized! "
-                    "This likely means the dataset was created incorrectly."
-                )
-
-        logger.debug(
-            f"[{self.species}][{self.split}] ✓ Index correspondence verified ({len(check_indices)} positions checked)"
-        )
+    def _validated_counts(self, sequences: pd.DataFrame, name: str, upper_bound: int) -> np.ndarray:
+        """Return one runtime count column after strict integer and range validation."""
+        values = sequences[name].to_numpy()
+        if values.dtype.kind not in "iu":
+            msg = f"[{self.species}] {name!r} must contain integers, got dtype {values.dtype}."
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        negative = np.flatnonzero(values < 0)
+        if negative.size:
+            i = int(negative[0])
+            msg = f"[{self.species}] {name!r} must be nonnegative; row {i} holds {values[i]}."
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        too_large = np.flatnonzero(values > upper_bound)
+        if too_large.size:
+            i = int(too_large[0])
+            msg = f"[{self.species}] {name!r} exceeds its bound {upper_bound}; row {i} holds {values[i]}."
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        return values.astype(np.int32)
 
     def target_transform_params(self) -> SoftClipParams | None:
         """Per-track soft-clip params describing the stored target space, if recorded.

@@ -48,6 +48,7 @@ from regrex.data.annotations import (
     MissingAnnotationError,
 )
 from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import NUM_BASES
 
 logger = setup_logger(__name__)
 
@@ -284,6 +285,57 @@ def species_group(root: zarr.Group, species: str) -> zarr.Group:
     return node
 
 
+def validate_species_arrays(group: zarr.Group, *, label: str) -> tuple[int, int, int]:
+    """Validate one species' core arrays using metadata only.
+
+    The accepted sequence representations are integer indices ``(N, L)`` and channels-last
+    one-hot values ``(N, L, 4)``. Targets use ``(N, output_bins, C)`` and IDs use ``(N,)``.
+
+    Returns:
+        ``(N, output_bins, C)`` from the validated target shape.
+
+    Raises:
+        InvalidAnnotationError: A core node is missing, is not an array, has an invalid shape or
+            dtype, or the arrays disagree on ``N``.
+    """
+    arrays: dict[str, zarr.Array] = {}
+    for name in ("seq", "target", "id"):
+        node = group.get(name)
+        if not isinstance(node, zarr.Array):
+            found = "missing" if node is None else type(node).__name__
+            _fail(InvalidAnnotationError, f"{label} {name!r} must be a Zarr array; found {found}.")
+        arrays[name] = node
+
+    seq, target, ids = (arrays[name] for name in ("seq", "target", "id"))
+    seq_shape = tuple(int(value) for value in seq.shape)
+    target_shape = tuple(int(value) for value in target.shape)
+    id_shape = tuple(int(value) for value in ids.shape)
+
+    if len(id_shape) != 1:
+        _fail(InvalidAnnotationError, f"{label} 'id' must have shape (N,); got {id_shape}.")
+    if len(target_shape) != 3:
+        _fail(
+            InvalidAnnotationError,
+            f"{label} 'target' must have shape (N, output_bins, C); got {target_shape}.",
+        )
+    seq_dtype = np.dtype(seq.dtype)
+    integer_indices = len(seq_shape) == 2 and np.issubdtype(seq_dtype, np.integer)
+    onehot_dtype = np.issubdtype(seq_dtype, np.floating)
+    channels_last_onehot = len(seq_shape) == 3 and seq_shape[-1] == NUM_BASES and onehot_dtype
+    if not (integer_indices or channels_last_onehot):
+        _fail(
+            InvalidAnnotationError,
+            f"{label} 'seq' must be integer (N, L) or floating-point one-hot (N, L, {NUM_BASES}); "
+            f"got shape {seq_shape} and dtype {seq.dtype}.",
+        )
+
+    n_rows = {"seq": seq_shape[0], "target": target_shape[0], "id": id_shape[0]}
+    if len(set(n_rows.values())) != 1:
+        detail = ", ".join(f"{name!r} has {count} rows" for name, count in n_rows.items())
+        _fail(InvalidAnnotationError, f"{label} core arrays disagree on N: {detail}.")
+    return target_shape
+
+
 def check_store_alignment(ds: xr.Dataset, axis: AnnotationAxis, group: zarr.Group, *, label: str) -> None:
     """Check a validated annotation against a species' signal arrays without writing.
 
@@ -293,15 +345,13 @@ def check_store_alignment(ds: xr.Dataset, axis: AnnotationAxis, group: zarr.Grou
     Raises:
         InvalidAnnotationError: Annotation IDs or row counts do not match the stored arrays.
     """
+    n_samples, _output_bins, n_tracks = validate_species_arrays(group, label=label)
     if axis.name == "sequences":
         n_rows = int(ds.sizes[axis.dim])
-        for name in ("seq", "target"):
-            n_array = int(cast(zarr.Array, group[name]).shape[0])
-            if n_array != n_rows:
-                _fail(InvalidAnnotationError, f"{label}: {n_rows} sequences but {name!r} has {n_array} rows.")
+        if n_samples != n_rows:
+            _fail(InvalidAnnotationError, f"{label}: {n_rows} sequences but core arrays have {n_samples} rows.")
         ann.check_alignment(ds, axis, np.asarray(cast(zarr.Array, group["id"])[:]), label=label)
         return
-    n_tracks = int(cast(zarr.Array, group["target"]).shape[-1])
     if int(ds.sizes[axis.dim]) != n_tracks:
         _fail(InvalidAnnotationError, f"{label}: {ds.sizes[axis.dim]} tracks but 'target' has {n_tracks}.")
 

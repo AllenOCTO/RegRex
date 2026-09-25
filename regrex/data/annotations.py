@@ -295,6 +295,25 @@ def validate(ds: xr.Dataset, axis: AnnotationAxis, *, label: str) -> xr.Dataset:
         values = normalize_values(f"{label} {key!r}", ds[name].values, kind=axis.coordinates.get(key))
         _check_variable_metadata(label, key, values, ds[name].attrs, axis)
         variables[key] = (axis.dim, values, dict(ds[name].attrs))
+    if axis.name == SEQUENCES.name and all(name in variables for name in axis.coordinates):
+        chromosome = variables["chromosome"][1]
+        start = variables["start"][1]
+        end = variables["end"][1]
+        empty_chromosome = np.flatnonzero([not value.strip() for value in chromosome])
+        if empty_chromosome.size:
+            i = int(empty_chromosome[0])
+            _fail(InvalidAnnotationError, f"{label}: chromosome must be non-empty; row {i} is empty.")
+        negative_start = np.flatnonzero(start < 0)
+        if negative_start.size:
+            i = int(negative_start[0])
+            _fail(InvalidAnnotationError, f"{label}: start must be nonnegative; row {i} holds {start[i]}.")
+        invalid_interval = np.flatnonzero(end <= start)
+        if invalid_interval.size:
+            i = int(invalid_interval[0])
+            _fail(
+                InvalidAnnotationError,
+                f"{label}: BED coordinates require end > start; row {i} holds start={start[i]}, end={end[i]}.",
+            )
     return xr.Dataset(variables, coords={axis.dim: ids}, attrs=dict(ds.attrs))
 
 
