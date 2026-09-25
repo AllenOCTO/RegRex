@@ -170,6 +170,16 @@ def test_legacy_selectors_are_not_inferred_or_ignored(entrypoint: str, legacy_ke
         module.main.__wrapped__(cfg)
 
 
+@pytest.mark.parametrize("wrapper", ["embeddings", "contributions"])
+def test_nested_method_payloads_are_rejected(wrapper: str) -> None:
+    module = import_module("regrex.inference_tasks._common")
+    with initialize_config_dir(config_dir=str(CONF_DIR), version_base=None):
+        cfg = compose(config_name="config_inference", overrides=[f"+method.{wrapper}.batch_size=8"])
+
+    with pytest.raises(ValueError, match=r"Nested method configuration keys:.*method\.<parameter>"):
+        module._get_method_name(cfg, ("embeddings",))
+
+
 @pytest.mark.parametrize("entrypoint", ["inference"])
 def test_ambiguous_legacy_payloads_are_rejected(entrypoint: str) -> None:
     module = import_module(f"regrex.{entrypoint}")

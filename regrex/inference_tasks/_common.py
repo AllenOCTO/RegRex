@@ -9,18 +9,15 @@ logger = setup_logger(__name__)
 
 def _get_method_name(cfg: DictConfig, supported_methods: tuple[str, ...]) -> str:
     """Validate the flat method configuration before loading models or data."""
-    legacy_keys = sorted(
-        {
-            "task",
-            "contributions",
-            "embeddings",
-            "genomic_region",
-            "marginalization",
-            "saturation_mutagenesis",
-            "seqlets",
-        }
-        & set(cfg)
-    )
+    method_names = {
+        "contributions",
+        "embeddings",
+        "genomic_region",
+        "marginalization",
+        "saturation_mutagenesis",
+        "seqlets",
+    }
+    legacy_keys = sorted({"task", *method_names} & set(cfg))
     if legacy_keys:
         msg = (
             f"Retired method configuration keys: {', '.join(legacy_keys)}. "
@@ -31,6 +28,14 @@ def _get_method_name(cfg: DictConfig, supported_methods: tuple[str, ...]) -> str
         raise ValueError(msg)
 
     method_cfg = cfg.get("method")
+    nested_keys = sorted(method_names & set(method_cfg)) if isinstance(method_cfg, DictConfig) else []
+    if nested_keys:
+        msg = (
+            f"Nested method configuration keys: {', '.join(nested_keys)}. "
+            "Move parameters directly to method.<parameter>, not method.<preset>.<parameter>."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
     name = method_cfg.get("name") if isinstance(method_cfg, DictConfig) else None
     if not isinstance(name, str) or not name:
         msg = f"Missing method.name. Select method=<preset>; supported methods: {', '.join(supported_methods)}."
