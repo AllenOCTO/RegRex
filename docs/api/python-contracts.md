@@ -19,7 +19,8 @@ still propagates missing-dependency errors.
 ```text
 Data(path=None, *, config=None, **config_params)
 Data.from_arrays(
-    seq, targets, *, tracks, sequences, species, target_metadata
+    seq, targets, *, tracks, sequences, species, target_metadata,
+    duplicate_sequence_policy="auto"
 ) -> Data
 Model(config, *, data=None, checkpoint=None, head=None, **config_params)
 Model.from_checkpoint(path) -> Model
@@ -37,13 +38,22 @@ Unknown parameters must eventually fail with actionable suggestions.
 Data opens metadata only. `from_arrays` accepts NumPy arrays or tensors: integer
 DNA `(N, L)` and targets `(N, output_bins, C)`, optionally a mapping of named target
 arrays. Each call supplies one `species` group. `tracks` and `sequences` are pandas
-annotation tables with IDs. Sequences need split/fold columns or real coordinates;
-no fake coordinates are generated. Row IDs and DNA must each be unique within a
-species. `target_metadata` is keyed by target array name (`"target"` for an
-unnamed array) and requires `kind` as one of `counts`, `continuous`, `binary` or
-`categorical`; categorical targets also require `class_order`. Scientific kind,
-class order and species are declared inputs, never inferred from values. Stored
-Data may still contain multiple species.
+annotation tables. `tracks` must provide `track_id` values; persisted Data stores
+also require a registered tracks annotation. Sequence row IDs are
+always unique within a species. Sequences need split/fold columns or real
+coordinates; no fake coordinates are generated. `duplicate_sequence_policy` is
+`"auto"`, `"allow"`, or `"reject"` (default: `"auto"`). In auto mode, equal DNA is
+allowed only when every duplicate row has a complete real and distinct
+`chromosome`/`start`/`end` coordinate tuple; coordinate-free and same-locus
+duplicates are rejected. Short DNA sequences at distinct genomic loci can
+legitimately match, which is why auto mode does not enforce blanket DNA
+uniqueness. `"allow"` and `"reject"` explicitly override this rule. A persisted
+store will record and verify the selected policy.
+`target_metadata` is keyed by target array name (`"target"` for an unnamed array)
+and requires `kind` as one of `counts`, `continuous`, `binary` or `categorical`;
+categorical targets also require `class_order`. Scientific kind, class order and
+species are declared inputs, never inferred from values. Stored Data may still
+contain multiple species.
 
 | Data surface | Target contract |
 | --- | --- |

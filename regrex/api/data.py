@@ -52,6 +52,7 @@ class Data:
         sequences: pd.DataFrame,
         species: str,
         target_metadata: Mapping[str, TargetMetadata],
+        duplicate_sequence_policy: Literal["auto", "allow", "reject"] = "auto",
     ) -> Data:
         """Declare one species group of in-memory data without inventing metadata.
 
@@ -59,16 +60,23 @@ class Data:
             seq: Canonically encoded integer DNA, shape ``(N, L)``.
             targets: Numeric targets, shape ``(N, output_bins, C)``, or named
                 arrays of that shape. Target kind must be declared, not inferred.
-            tracks: Track annotations with IDs for the C tracks.
-            sequences: Annotations for N unique rows and unique DNA sequences,
-                with split/fold columns or real chromosome/start/end coordinates.
+            tracks: Track annotations with explicit ``track_id`` values for the C tracks.
+            sequences: Annotations for N rows with unique row IDs, split/fold
+                columns or real chromosome/start/end coordinates.
             species: Species label for this group of arrays and annotations.
             target_metadata: Metadata keyed by target array name. An unnamed target
                 array uses ``"target"``; categorical targets require ``class_order``.
+            duplicate_sequence_policy: DNA duplicate policy. ``"auto"`` permits
+                equal DNA only when every duplicate row has a complete real and
+                distinct chromosome/start/end coordinate tuple, since short
+                sequences at distinct genomic loci can match; it rejects
+                coordinate-free and same-locus duplicates. ``"allow"`` and
+                ``"reject"`` explicitly override that policy.
 
         Scientific metadata validation and storage remain unsupported in this
-        contract-only scaffold. Values are never used to infer kind, class order
-        or species.
+        contract-only scaffold. A future persisted store records and verifies the
+        selected duplicate policy. Values are never used to infer kind, class
+        order or species.
         """
         _unsupported("Data.from_arrays")
 

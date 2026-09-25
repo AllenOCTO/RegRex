@@ -233,14 +233,25 @@ def test_training_signature_requires_task_and_preserves_omission() -> None:
 
 def test_data_method_signatures() -> None:
     arrays = inspect.signature(Data.from_arrays).parameters
-    assert tuple(arrays) == ("seq", "targets", "tracks", "sequences", "species", "target_metadata")
-    assert all(p.default is inspect.Parameter.empty for p in arrays.values())
+    assert tuple(arrays) == (
+        "seq",
+        "targets",
+        "tracks",
+        "sequences",
+        "species",
+        "target_metadata",
+        "duplicate_sequence_policy",
+    )
+    assert all(p.default is inspect.Parameter.empty for p in tuple(arrays.values())[:-1])
     assert arrays["seq"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
     assert arrays["targets"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
     assert arrays["tracks"].kind is inspect.Parameter.KEYWORD_ONLY
     assert arrays["sequences"].kind is inspect.Parameter.KEYWORD_ONLY
     assert arrays["species"].kind is inspect.Parameter.KEYWORD_ONLY
     assert arrays["target_metadata"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert arrays["duplicate_sequence_policy"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert arrays["duplicate_sequence_policy"].annotation == "Literal['auto', 'allow', 'reject']"
+    assert arrays["duplicate_sequence_policy"].default == "auto"
     selection = inspect.signature(Data.select).parameters
     assert tuple(selection) == ("self", "species", "tracks", "sequences")
     assert all(p.kind is inspect.Parameter.KEYWORD_ONLY and p.default is None for p in tuple(selection.values())[1:])
@@ -297,7 +308,15 @@ def test_load_model_signatures_preserve_default_selection() -> None:
     [
         (
             Data.from_arrays,
-            ("seq", "targets", "tracks", "sequences", "species", "target_metadata"),
+            (
+                "seq",
+                "targets",
+                "tracks",
+                "sequences",
+                "species",
+                "target_metadata",
+                "duplicate_sequence_policy",
+            ),
             "Data",
         ),
         (Data.select, ("self", "species", "tracks", "sequences"), "Data"),
