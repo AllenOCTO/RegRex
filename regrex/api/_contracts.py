@@ -1,5 +1,6 @@
 """Private helpers for the contract-only Python API."""
 
+import logging
 from typing import NoReturn
 
 
@@ -14,9 +15,7 @@ _OMITTED = _Omitted()
 
 
 def _unsupported(operation: str) -> NoReturn:
-    # Importing the public contracts must not load the runtime dependencies.
-    from regrex.utils.logger import setup_logger
-
-    message = f"{operation} is not implemented: the Python API is contract-only scaffolding (P01)."
-    setup_logger(__name__).error(message)
+    message = f"{operation} is not implemented: the Python API is contract-only scaffolding."
+    # setup_logger imports runtime dependencies, so use stdlib logging on this path.
+    logging.getLogger(__name__).error(message)
     raise NotImplementedError(message)

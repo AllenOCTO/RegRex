@@ -1,8 +1,17 @@
-"""Public Python API contracts; only result value records are implemented in P01."""
+"""Public Python API contracts; only value records and metadata schemas are implemented."""
 
-from .data import Data
+from .data import Data, TargetMetadata
 from .model import Model
 from .task import Task
-from .training import StageResult, TrainingExperiment, TrainingResult
+from .training import CheckpointInfo, StageResult, TrainingExperiment, TrainingResult
 
-__all__ = ["Data", "Model", "Task", "TrainingExperiment", "TrainingResult", "StageResult"]
+__all__ = [
+    "Data",
+    "TargetMetadata",
+    "Model",
+    "Task",
+    "TrainingExperiment",
+    "TrainingResult",
+    "StageResult",
+    "CheckpointInfo",
+]

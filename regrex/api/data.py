@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, TypedDict
 
 from ._contracts import _unsupported
 
@@ -17,6 +17,16 @@ if TYPE_CHECKING:
 
 type _Array = npt.NDArray[np.generic] | torch.Tensor
 type _Selection = str | Sequence[str] | pd.Series
+
+
+class _RequiredTargetMetadata(TypedDict):
+    kind: Literal["counts", "continuous", "binary", "categorical"]
+
+
+class TargetMetadata(_RequiredTargetMetadata, total=False):
+    """Required scientific kind and optional categorical class order for a target array."""
+
+    class_order: Sequence[str]
 
 
 class Data:
@@ -40,8 +50,10 @@ class Data:
         *,
         tracks: pd.DataFrame,
         sequences: pd.DataFrame,
+        species: str,
+        target_metadata: Mapping[str, TargetMetadata],
     ) -> Data:
-        """Declare in-memory data without inventing genomic coordinates.
+        """Declare one species group of in-memory data without inventing metadata.
 
         Args:
             seq: Canonically encoded integer DNA, shape ``(N, L)``.
@@ -50,6 +62,13 @@ class Data:
             tracks: Track annotations with IDs for the C tracks.
             sequences: Annotations for N unique rows and unique DNA sequences,
                 with split/fold columns or real chromosome/start/end coordinates.
+            species: Species label for this group of arrays and annotations.
+            target_metadata: Metadata keyed by target array name. An unnamed target
+                array uses ``"target"``; categorical targets require ``class_order``.
+
+        Scientific metadata validation and storage remain unsupported in this
+        contract-only scaffold. Values are never used to infer kind, class order
+        or species.
         """
         _unsupported("Data.from_arrays")
 
@@ -121,8 +140,9 @@ class Data:
         """Describe each target array for the selected species.
 
         Entries declare ``kind`` (counts, continuous, binary or categorical),
-        ``output_bins``, ``num_tracks`` (C), ``processing`` and, for categorical
-        targets, ``class_order``. No normalization or scientific kind is inferred.
+        derived ``output_bins`` and ``num_tracks`` (C), recorded ``processing``,
+        and, for categorical targets, ``class_order``. No normalization strategy
+        or scientific kind is inferred.
         """
         _unsupported("Data.targets")
 

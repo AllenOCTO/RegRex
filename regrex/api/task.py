@@ -21,7 +21,7 @@ class Task:
 
     The ``task/`` config group, including external Hydra search paths, is the
     only registry. Config-only inline tasks are exportable; live loss/metric
-    components are executable only in later milestones and are non-exportable.
+    components are executable only in future runtime work and are non-exportable.
     All operations currently raise NotImplementedError.
     """
 

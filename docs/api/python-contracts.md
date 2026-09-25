@@ -1,12 +1,13 @@
-# Python API contracts (P01 scaffold)
+# Python API contracts (contract-only scaffold)
 
 **Status: contracts only, not an executable workflow.** `Data`, `Model`, `Task`,
-`TrainingExperiment`, `TrainingResult` and `StageResult` are importable from
-`regrex`. Every constructor, factory, operation and property on the first four
-types currently logs and raises `NotImplementedError`. They do not compose
+`TrainingExperiment`, `TrainingResult`, `StageResult`, `TargetMetadata` and
+`CheckpointInfo` are importable from `regrex`. Every constructor, factory,
+operation and property on the first four types currently logs and raises
+`NotImplementedError`. They do not compose
 Hydra, read data/checkpoints, build models, train, export YAML or create directories.
-Only the two result value records are implemented. The existing CLI/runtime is
-unchanged; this page describes the approved target behavior for later milestones.
+Only the value records are implemented. The existing CLI/runtime is unchanged;
+this page describes the approved target behavior for future runtime work.
 
 Existing root module exports (`evaluation`, `generating`, `hub`, `models`,
 `training`, `utils`) remain available, but now import on access. Importing the
@@ -17,7 +18,9 @@ still propagates missing-dependency errors.
 
 ```text
 Data(path=None, *, config=None, **config_params)
-Data.from_arrays(seq, targets, *, tracks, sequences) -> Data
+Data.from_arrays(
+    seq, targets, *, tracks, sequences, species, target_metadata
+) -> Data
 Model(config, *, data=None, checkpoint=None, head=None, **config_params)
 Model.from_checkpoint(path) -> Model
 Model.from_module(module: BaseModel) -> Model
@@ -33,10 +36,14 @@ Unknown parameters must eventually fail with actionable suggestions.
 
 Data opens metadata only. `from_arrays` accepts NumPy arrays or tensors: integer
 DNA `(N, L)` and targets `(N, output_bins, C)`, optionally a mapping of named target
-arrays. `tracks` and `sequences` are pandas annotation tables with IDs. Sequences
-need split/fold columns or real coordinates; no fake coordinates are generated.
-Row IDs and DNA must each be unique within a species. Scientific target kind and
-categorical class order must be declared, never guessed or normalized implicitly.
+arrays. Each call supplies one `species` group. `tracks` and `sequences` are pandas
+annotation tables with IDs. Sequences need split/fold columns or real coordinates;
+no fake coordinates are generated. Row IDs and DNA must each be unique within a
+species. `target_metadata` is keyed by target array name (`"target"` for an
+unnamed array) and requires `kind` as one of `counts`, `continuous`, `binary` or
+`categorical`; categorical targets also require `class_order`. Scientific kind,
+class order and species are declared inputs, never inferred from values. Stored
+Data may still contain multiple species.
 
 | Data surface | Target contract |
 | --- | --- |
@@ -52,7 +59,8 @@ categorical class order must be declared, never guessed or normalized implicitly
 Properties: `config`, `species`, `tracks`, `sequences`, `targets`, `split_options`,
 `input_length`, `stranded`, `has_target_mask`. Per-species access requires an
 explicit species selection on multi-species data. `targets` maps array names to
-`kind`, `output_bins`, `num_tracks`, `processing`, and categorical `class_order`.
+`kind`, derived `output_bins`, `num_tracks`, recorded `processing`, and categorical
+`class_order`. Exposing recorded processing does not introduce a normalization strategy.
 Species and split options are tuples; tracks/sequences are pandas tables.
 Selections/loading/persistence do not mutate the source. Non-configurable
 selections are non-exportable. Training streams data without requiring `load()`;
@@ -65,11 +73,17 @@ fixed architecture/checkpoint dimensions must be checked, not overwritten.
 `input_length` is the configured length even for a variable-length architecture.
 Track names retain BaseModel's list or species-to-list representation.
 
-Config-backed Model stays declarative until seeded execution; pre-execution
-`.module` fails explicitly. A live `BaseModel` is **borrowed**: construction and
-preview do not mutate, move, copy or adapt it. A run may train/mutate that same
-instance. The experiment seed does not retroactively seed a caller's initialization.
-There is no Model `build`, `fit`, `train` or generic attribute forwarding.
+Ordinary `Model(config, ...)` declarations remain unbuilt until seeded execution;
+their pre-execution `.module` access fails explicitly.
+`Model.from_checkpoint(path)` explicitly materializes
+a usable model without another training run, preserving architecture/config
+provenance and exportability when unchanged. Changed live weights must be persisted
+before those changes can be exported. A live `BaseModel` is **borrowed**:
+construction and preview do not mutate, move, copy or adapt it. A run may
+train/mutate that same instance, but a live `from_module` wrapper remains
+non-exportable. The experiment seed does not retroactively seed a caller's
+initialization. There is no Model `build`, `fit`, `train` or generic attribute
+forwarding.
 
 Task exposes `loss`, `metrics`, `target_array`, `requires`, `preview()` and
 `to_yaml(path) -> Path`. `preview()` describes `config`, `requires`, `exportable`.
@@ -97,7 +111,7 @@ value. Omitted config effectively means `"default"`, **except** that a Model
 supplying a checkpoint requires an explicit training setup. Omission preserves
 config defaults; explicit `None` is a supplied null, never omission or the string
 `"None"`. Whether null is valid depends on the composed field and must be checked
-in the composition milestone. An omitted split resolves automatically only when
+in future composition. An omitted split resolves automatically only when
 data exposes exactly one option; otherwise an actionable error lists the options.
 `augment` follows the existing ordered sequence of names, mappings or live
 `Augmentation` objects; `None` is explicit null. `overrides` is a sequence of Hydra
@@ -147,27 +161,46 @@ and resumes the current one. Change data/task/head by chaining experiments.
 
 `TrainingResult` and `StageResult` are frozen, keyword-only records. Both require
 `metrics`, `config`, `provenance`, `artifacts`; nullable `best_checkpoint` and
-`last_checkpoint` default to `None`. TrainingResult additionally requires `model`
-and `stages` (stage-name to StageResult mapping).
+`last_checkpoint` default to `None`, and `checkpoints` defaults to an empty tuple.
+`TrainingResult` additionally requires `model` and `stages` (stage-name to
+`StageResult` mapping).
 
-`result.model` is a `Model` wrapping the **actual final live BaseModel** at
-`.module`, not implicitly best-reloaded. Metrics are final captured trainer values
-(`float` or tensor), not best-model re-evaluation or implicit test results.
+`CheckpointInfo` is a frozen, slotted value record containing a checkpoint
+`path`, `stage`, and optional `epoch`, `global_step`, `monitor` and `score`.
+`checkpoints` is the retained inventory: it may include eligible earlier saves
+from a resumed run, while `artifacts` records only paths written by this
+execution. Deleted files are not loadable inventory entries, and retention is
+configured rather than silently changed to save every epoch.
+
+`result.model` is the usable best `Model` selected from the **final stage**.
+Run finalization captures terminal training state before restoring that selected
+checkpoint. If no best checkpoint exists, selection fails clearly rather than
+silently substituting final weights. Metrics are captured trainer values
+(`float` or tensor), not implicit best-model re-evaluation or test results.
 Config/provenance are plain mappings: config is complete/resolved; provenance
-records actual execution, including versions, devices, data digests and live
-object identity. Artifacts map names to **actually written** Paths, never configured
-destinations or stale discovered files. Record construction performs no I/O and
-does not validate that an execution or artifact exists.
+records actual execution, including versions, devices, data digests, live-object
+identity and the checkpoint selected for the returned model. Artifacts map names
+to actually written paths, not merely configured destinations or stale files.
+Record construction performs no I/O and does not itself claim that an execution
+occurred.
 
 Records take shallow read-only copies of mappings, not deep immutable snapshots:
-nested config values, metric tensors and the live model remain mutable.
-The future runner owns capture of actual metrics/provenance/artifacts.
+nested config values, metric tensors and models remain mutable.
+`load_model(checkpoint="best") -> Model` on either result explicitly selects
+`"best"`, `"last"` or a path in that result's
+inventory; overall results resolve `"best"` within the final stage, while a
+stage result resolves it within its own stage. Loading materializes a model
+without resuming optimizer/trainer state or mutating `result.model` or prior
+loaded candidates. These methods are logged unsupported scaffolds here; future
+runtime loading delegates to the same checkpoint construction machinery as
+`Model.from_checkpoint`.
+
 Live result chaining is non-exportable. Config/checkpoint/store-backed components
 are exportable; unsaved array data and live components are not, and YAML export
 must name the blocking component. Provenance is not a promise of replayability.
-Use a saved checkpoint explicitly for exportable chaining.
+Full-state training resume is separate from explicit model loading.
 
-## Approved target usage (not executable in P01)
+## Approved target usage (not executable)
 
 These examples describe the approved interface; they currently raise
 `NotImplementedError` and do not demonstrate completed training.
@@ -186,6 +219,9 @@ experiment = TrainingExperiment(
 description = experiment.preview()
 yaml_path = experiment.to_yaml("configs/crested_example.yaml")
 result = experiment.run()
+best = result.model
+last_saved = result.load_model("last")
+candidate = result.load_model(result.checkpoints[0].path)
 next_run = TrainingExperiment(model=result.model, data=data, task=task)
 if result.best_checkpoint is not None:
     saved_model = Model.from_checkpoint(result.best_checkpoint)
@@ -194,8 +230,13 @@ if result.best_checkpoint is not None:
     )
 ```
 
+For staged runs, `result.stages["probe"].load_model()` selects that stage's best
+checkpoint rather than the final stage's best.
+
 For small MPRA/classification inputs, the approved target is
-`Data.from_arrays(seq, targets, tracks=track_table, sequences=sequence_table)`.
+`Data.from_arrays(seq, targets, tracks=track_table, sequences=sequence_table,
+species="human", target_metadata={"target": {"kind": "continuous"}})`.
 Keep the new object returned by `.to_zarr(path)` for exportable use; the original
 in-memory Data is unchanged. Tutorial migration, config/runtime implementation,
-and the separate interpretation prerequisite are outside P01.
+and the separate interpretation prerequisite are outside this contract-only
+surface.

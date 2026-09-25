@@ -21,12 +21,28 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class CheckpointInfo:
+    """Value record describing a retained checkpoint from a training stage."""
+
+    path: Path
+    stage: str
+    epoch: int | None = None
+    global_step: int | None = None
+    monitor: str | None = None
+    score: float | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class StageResult:
-    """Record actual stage outputs, not configured or discovered stale paths.
+    """Record actual stage outputs and its retained checkpoint inventory.
 
     Metrics are final captured trainer metrics, not best-checkpoint re-evaluation
     or implicit test metrics. Config is complete and resolved, not identity-filtered;
     provenance records actual execution. Artifact names map only to written paths.
+    ``best_checkpoint`` and ``last_checkpoint`` identify the stage's selected
+    best and latest saved checkpoint paths;
+    ``checkpoints`` may include earlier retained saves from a resumed run, while
+    artifacts contain only paths written by this execution.
     Mappings are shallow, read-only copies; nested objects/tensors are not frozen.
     """
 
@@ -36,21 +52,36 @@ class StageResult:
     artifacts: Mapping[str, Path]
     best_checkpoint: Path | None = None
     last_checkpoint: Path | None = None
+    checkpoints: tuple[CheckpointInfo, ...] = ()
 
     def __post_init__(self) -> None:
         for name in ("metrics", "config", "provenance", "artifacts"):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
 
+    def load_model(self, checkpoint: Literal["best", "last"] | str | Path = "best") -> Model:
+        """Load stage best/last or an inventory path without resuming optimizer state.
+
+        Loading delegates to the shared Model checkpoint loader and does not
+        mutate previously loaded candidates. Runtime loading is unsupported here.
+        """
+        _unsupported("StageResult.load_model")
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TrainingResult:
-    """Record final live state and actual run outputs, without reloading best weights.
+    """Record the selected best model and actual run outputs.
 
-    ``model`` wraps the actual final BaseModel at ``model.module`` and supports
-    live experiment chaining. It is borrowed and non-exportable; exportable
-    chaining requires explicit ``Model.from_checkpoint`` on a saved checkpoint.
+    ``model`` is the usable best model selected from the final stage, after
+    terminal training state is captured and the selected checkpoint is restored.
+    Its live wrapper supports experiment chaining but is non-exportable;
+    exportable chaining requires explicit ``Model.from_checkpoint`` on a saved
+    checkpoint. If no best checkpoint exists, selection must fail clearly rather
+    than silently substituting final weights.
     Metrics/config/provenance/artifacts follow StageResult semantics. Mappings
-    are shallow, read-only copies; the live model and nested values remain mutable.
+    are shallow, read-only copies; nested values remain mutable.
+    ``best_checkpoint`` and ``last_checkpoint`` preserve final-stage paths;
+    ``checkpoints`` is the retained inventory, including eligible earlier saves
+    from a resumed run, while artifacts contain only paths written by this execution.
     Creating a record neither checks paths nor claims an execution occurred.
     """
 
@@ -62,10 +93,19 @@ class TrainingResult:
     artifacts: Mapping[str, Path]
     best_checkpoint: Path | None = None
     last_checkpoint: Path | None = None
+    checkpoints: tuple[CheckpointInfo, ...] = ()
 
     def __post_init__(self) -> None:
         for name in ("metrics", "stages", "config", "provenance", "artifacts"):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
+
+    def load_model(self, checkpoint: Literal["best", "last"] | str | Path = "best") -> Model:
+        """Load final-stage best/last or an inventory path without resuming trainer state.
+
+        Loading delegates to the shared Model checkpoint loader without mutating
+        ``model`` or earlier candidates. Runtime loading is unsupported here.
+        """
+        _unsupported("TrainingResult.load_model")
 
 
 class TrainingExperiment:
@@ -127,12 +167,15 @@ class TrainingExperiment:
         _unsupported("TrainingExperiment.to_yaml")
 
     def run(self) -> TrainingResult:
-        """Seed before construction, run shared training and return actual final state.
+        """Seed before construction, run shared training and return the selected best model.
 
         Auto resume requires matching result-affecting config/input identity;
         False rejects an existing run. Explicit paths resume training state
         from exactly that checkpoint, preserving same-root W&B identity or
         recording parent lineage with a new identity in a new root.
+        Finalization captures terminal training state before restoring the final
+        stage's best weights, records the selected checkpoint, and fails clearly
+        if no best checkpoint exists. Property access does not load checkpoints.
         """
         _unsupported("TrainingExperiment.run")
 

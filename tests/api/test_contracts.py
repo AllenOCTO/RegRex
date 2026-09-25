@@ -14,9 +14,27 @@ from types import ModuleType
 import pytest
 
 import regrex
-from regrex import Data, Model, StageResult, Task, TrainingExperiment, TrainingResult
+from regrex import (
+    CheckpointInfo,
+    Data,
+    Model,
+    StageResult,
+    TargetMetadata,
+    Task,
+    TrainingExperiment,
+    TrainingResult,
+)
 
-PUBLIC_TYPES = ("Data", "Model", "Task", "TrainingExperiment", "TrainingResult", "StageResult")
+PUBLIC_TYPES = (
+    "Data",
+    "TargetMetadata",
+    "Model",
+    "Task",
+    "TrainingExperiment",
+    "TrainingResult",
+    "StageResult",
+    "CheckpointInfo",
+)
 LEGACY_MODULES = ("evaluation", "generating", "hub", "models", "training", "utils")
 
 
@@ -37,7 +55,16 @@ class BlockRuntime(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, BlockRuntime())
 import regrex
 import regrex.api
-names = ("Data", "Model", "Task", "TrainingExperiment", "TrainingResult", "StageResult")
+names = (
+    "Data",
+    "TargetMetadata",
+    "Model",
+    "Task",
+    "TrainingExperiment",
+    "TrainingResult",
+    "StageResult",
+    "CheckpointInfo",
+)
 assert set(regrex.api.__all__) == set(names)
 for name in names:
     assert getattr(regrex, name) is getattr(regrex.api, name)
@@ -49,6 +76,58 @@ for name in ("evaluation", "generating", "hub", "models", "training", "utils"):
     assert completed.returncode == 0, completed.stderr
     assert set(regrex.__all__) == set(PUBLIC_TYPES + LEGACY_MODULES)
     assert "UNSET" not in dir(regrex)
+
+
+def test_unsupported_operations_are_dependency_safe_in_a_minimal_process() -> None:
+    script = """
+import importlib.abc
+import logging
+import sys
+
+class BlockRuntime(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split(".")[0] in {
+            "torch", "numpy", "pandas", "xarray", "hydra", "omegaconf",
+            "lightning", "pytorch_lightning", "torchmetrics", "wandb",
+            "coloredlogs", "enformer_pytorch", "borzoi_pytorch",
+            "alphagenome_pytorch",
+        }:
+            raise AssertionError(f"Runtime dependency imported: {fullname}")
+
+sys.meta_path.insert(0, BlockRuntime())
+
+messages = []
+
+class Capture(logging.Handler):
+    def emit(self, record):
+        messages.append(record.getMessage())
+
+logger = logging.getLogger("regrex.api._contracts")
+logger.addHandler(Capture())
+logger.setLevel(logging.ERROR)
+
+from regrex import Data, Model, TrainingResult
+
+operations = (
+    lambda: Data(),
+    lambda: Model.from_checkpoint("missing.ckpt"),
+    lambda: TrainingResult.load_model(object.__new__(TrainingResult)),
+)
+for operation in operations:
+    try:
+        operation()
+    except NotImplementedError as error:
+        assert "contract-only scaffolding" in str(error)
+    except Exception as error:
+        raise AssertionError(f"unexpected failure: {type(error).__name__}: {error}") from error
+    else:
+        raise AssertionError("unsupported operation unexpectedly succeeded")
+
+assert len(messages) == len(operations)
+assert all("contract-only scaffolding" in message for message in messages)
+"""
+    completed = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30, check=False)
+    assert completed.returncode == 0, completed.stderr
 
 
 @pytest.mark.parametrize("name", LEGACY_MODULES)
@@ -154,12 +233,14 @@ def test_training_signature_requires_task_and_preserves_omission() -> None:
 
 def test_data_method_signatures() -> None:
     arrays = inspect.signature(Data.from_arrays).parameters
-    assert tuple(arrays) == ("seq", "targets", "tracks", "sequences")
+    assert tuple(arrays) == ("seq", "targets", "tracks", "sequences", "species", "target_metadata")
     assert all(p.default is inspect.Parameter.empty for p in arrays.values())
     assert arrays["seq"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
     assert arrays["targets"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
     assert arrays["tracks"].kind is inspect.Parameter.KEYWORD_ONLY
     assert arrays["sequences"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert arrays["species"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert arrays["target_metadata"].kind is inspect.Parameter.KEYWORD_ONLY
     selection = inspect.signature(Data.select).parameters
     assert tuple(selection) == ("self", "species", "tracks", "sequences")
     assert all(p.kind is inspect.Parameter.KEYWORD_ONLY and p.default is None for p in tuple(selection.values())[1:])
@@ -177,10 +258,48 @@ def test_data_method_signatures() -> None:
     assert summary["num_workers"].default == 0
 
 
+def test_target_metadata_requires_kind_and_allows_categorical_class_order() -> None:
+    assert TargetMetadata.__required_keys__ == frozenset({"kind"})
+    assert TargetMetadata.__optional_keys__ == frozenset({"class_order"})
+
+
+def test_checkpoint_info_is_a_frozen_keyword_only_value_record(tmp_path: Path) -> None:
+    signature = inspect.signature(CheckpointInfo)
+    assert tuple(signature.parameters) == ("path", "stage", "epoch", "global_step", "monitor", "score")
+    assert all(parameter.kind is inspect.Parameter.KEYWORD_ONLY for parameter in signature.parameters.values())
+    assert signature.parameters["path"].default is inspect.Parameter.empty
+    assert signature.parameters["stage"].default is inspect.Parameter.empty
+    for name in ("epoch", "global_step", "monitor", "score"):
+        assert signature.parameters[name].default is None
+
+    info = CheckpointInfo(path=tmp_path / "model.ckpt", stage="final")
+    assert info.path == tmp_path / "model.ckpt"
+    assert info.stage == "final"
+    assert info.epoch is None
+    assert info.global_step is None
+    assert info.monitor is None
+    assert info.score is None
+    assert not hasattr(info, "__dict__")
+    with pytest.raises(FrozenInstanceError):
+        info.stage = "other"
+
+
+def test_load_model_signatures_preserve_default_selection() -> None:
+    for result_type in (StageResult, TrainingResult):
+        signature = inspect.signature(result_type.load_model)
+        assert tuple(signature.parameters) == ("self", "checkpoint")
+        assert signature.parameters["checkpoint"].default == "best"
+        assert signature.parameters["checkpoint"].annotation == "Literal['best', 'last'] | str | Path"
+
+
 @pytest.mark.parametrize(
     ("method", "names", "returns"),
     [
-        (Data.from_arrays, ("seq", "targets", "tracks", "sequences"), "Data"),
+        (
+            Data.from_arrays,
+            ("seq", "targets", "tracks", "sequences", "species", "target_metadata"),
+            "Data",
+        ),
         (Data.select, ("self", "species", "tracks", "sequences"), "Data"),
         (Data.load, ("self",), "Data"),
         (Data.to_zarr, ("self", "path"), "Data"),
@@ -193,6 +312,8 @@ def test_data_method_signatures() -> None:
         (TrainingExperiment.preview, ("self",), "Mapping[str, object]"),
         (TrainingExperiment.to_yaml, ("self", "path"), "Path"),
         (TrainingExperiment.run, ("self",), "TrainingResult"),
+        (StageResult.load_model, ("self", "checkpoint"), "Model"),
+        (TrainingResult.load_model, ("self", "checkpoint"), "Model"),
     ],
 )
 def test_method_names_and_return_contracts(method: Callable[..., object], names: tuple[str, ...], returns: str) -> None:
@@ -224,6 +345,15 @@ def test_unsupported_operations_are_logged_and_do_not_write(
     model = object.__new__(Model)
     task = object.__new__(Task)
     experiment = object.__new__(TrainingExperiment)
+    stage = StageResult(metrics={}, config={}, provenance={}, artifacts={})
+    result = TrainingResult(
+        model=model,
+        metrics={},
+        stages={},
+        config={},
+        provenance={},
+        artifacts={},
+    )
     operations = (
         lambda: Data(path),
         lambda: Model("missing-config"),
@@ -242,6 +372,8 @@ def test_unsupported_operations_are_logged_and_do_not_write(
         lambda: experiment.to_yaml(path),
         lambda: experiment.output_dir,
         lambda: experiment.run(),
+        lambda: stage.load_model(),
+        lambda: result.load_model(),
     )
     for operation in operations:
         caplog.clear()
@@ -262,6 +394,14 @@ def test_result_records_preserve_supplied_state_and_shallow_snapshots(tmp_path: 
     artifacts = {"config": tmp_path / "resolved.yaml"}
     best = tmp_path / "best.ckpt"
     last = tmp_path / "last.ckpt"
+    checkpoint = CheckpointInfo(
+        path=best,
+        stage="probe",
+        epoch=2,
+        global_step=20,
+        monitor="val__loss",
+        score=0.25,
+    )
     stage = StageResult(
         metrics=metrics,
         config=config,
@@ -269,6 +409,7 @@ def test_result_records_preserve_supplied_state_and_shallow_snapshots(tmp_path: 
         artifacts=artifacts,
         best_checkpoint=best,
         last_checkpoint=last,
+        checkpoints=(checkpoint,),
     )
     stages = {"probe": stage}
     result = TrainingResult(
@@ -280,12 +421,14 @@ def test_result_records_preserve_supplied_state_and_shallow_snapshots(tmp_path: 
         artifacts=artifacts,
         best_checkpoint=best,
         last_checkpoint=last,
+        checkpoints=(checkpoint,),
     )
     assert result.model is model
     assert result.stages["probe"] is stage
     assert result.best_checkpoint == stage.best_checkpoint == best
     assert result.last_checkpoint == stage.last_checkpoint == last
     assert result.best_checkpoint != result.last_checkpoint
+    assert stage.checkpoints == result.checkpoints == (checkpoint,)
     assert result.config == config
     assert result.provenance == provenance
     assert result.artifacts == artifacts
@@ -316,4 +459,5 @@ def test_result_checkpoints_can_be_absent() -> None:
     for record in (stage, result):
         assert record.best_checkpoint is None
         assert record.last_checkpoint is None
+        assert record.checkpoints == ()
         assert record.artifacts == {}

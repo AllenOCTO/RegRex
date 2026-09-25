@@ -11,7 +11,7 @@ from importlib import import_module
 from types import ModuleType
 from typing import TYPE_CHECKING
 
-from .api import Data, Model, StageResult, Task, TrainingExperiment, TrainingResult
+from .api import CheckpointInfo, Data, Model, StageResult, TargetMetadata, Task, TrainingExperiment, TrainingResult
 
 if TYPE_CHECKING:
     from . import evaluation, generating, hub, models, training, utils
@@ -28,11 +28,13 @@ __all__ = [
     "training",
     "utils",
     "Data",
+    "TargetMetadata",
     "Model",
     "Task",
     "TrainingExperiment",
     "TrainingResult",
     "StageResult",
+    "CheckpointInfo",
 ]
 
 
