@@ -21,9 +21,9 @@ as Parquet sidecars next to the Zarr store:
 New datasets built by `zarr_build.py`, `tfr_to_zarr.py` or `convert_published_tfrecords.py`
 already publish `sequences`/`tracks` annotations directly and never need this script.
 
-This script converts **Parquet sources only**. It does not migrate stores with the development
-`annotations/regions` layout; opening such a store raises `UnsupportedDatasetError`. Rebuild the dataset from its original inputs, or, if Parquet sidecars
-are still available next to it, re-run this script against them to get `annotations/sequences`.
+This script converts **Parquet sources only**. Stores with the development `annotations/regions`
+layout are not supported, by RegRex or by this script: opening one raises
+`UnsupportedDatasetError`. Rebuild such a dataset into a fresh store from its original inputs.
 
 ## Converting a dataset
 

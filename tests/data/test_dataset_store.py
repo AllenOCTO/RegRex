@@ -498,3 +498,38 @@ class TestStoredRoundTrip:
         assert stored["start"].tolist() == [0, 0, 0]
         assert stored["chromosome"].tolist() == ["", "chr2", ""]
         assert np.isnan(stored["score"][1]) and stored["score"][[0, 2]].tolist() == [1.0, 3.0]
+
+
+class TestDevelopmentLayoutRejection:
+    """A leftover 'annotations/regions' group is rejected the same way by every entry point."""
+
+    @staticmethod
+    def _store(tmp_path: Path) -> str:
+        store = make_store(tmp_path / "ds", species=SPECIES, n_sequences=4)
+        zarr.open_group(store, mode="a")[SPECIES].require_group("annotations").require_group("regions")
+        return store
+
+    def test_survey_read_write_and_training_all_reject(self, tmp_path: Path) -> None:
+        from regrex.data.annotation_access import add_split
+        from regrex.data.dataset import open_dataset
+        from regrex.data.zarr_dataset import SingleSpecieDataset
+
+        store = self._store(tmp_path)
+        before = zarr.open_group(store, mode="r").attrs.asdict()
+        entry_points = {
+            "survey": lambda: open_dataset(store),
+            "read": lambda: resolve(store, SPECIES, "sequences"),
+            "write": lambda: add_split(store, SPECIES, "fold_0", ["train", "val", "test", "train"], description="F."),
+            "training": lambda: SingleSpecieDataset(
+                zarr_root=store, split="train", species=SPECIES, split_config={"method": "chromosome"}
+            ),
+        }
+        for call in entry_points.values():
+            with pytest.raises(UnsupportedDatasetError, match="rebuild the dataset"):
+                call()
+        assert zarr.open_group(store, mode="r").attrs.asdict() == before  # nothing was written
+
+    def test_message_does_not_recommend_the_converter(self, tmp_path: Path) -> None:
+        with pytest.raises(UnsupportedDatasetError) as excinfo:
+            resolve(self._store(tmp_path), SPECIES, "sequences")
+        assert "convert" not in str(excinfo.value)

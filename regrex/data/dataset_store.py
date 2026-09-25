@@ -80,8 +80,7 @@ PRE_RELEASE_AXIS = "regions"
 
 PRE_RELEASE_MESSAGE = (
     "[{species}] this store has 'annotations/regions', a development layout that is not supported; "
-    "rebuild the dataset, or re-run scripts/convert_parquet_annotations.py on its Parquet sources, "
-    "to get 'annotations/sequences'."
+    "rebuild the dataset from its original inputs to get 'annotations/sequences'."
 )
 
 
@@ -398,10 +397,26 @@ def variable_names(root: zarr.Group, entry: AnnotationEntry) -> tuple[str, ...]:
 
 
 def open_store(store_path: str | Path, mode: Literal["r", "a"] = "r") -> zarr.Group:
-    """Open a dataset store root and require the supported schema version."""
+    """Open a dataset store root, requiring the supported schema version and annotation layout.
+
+    Every read, write and survey opens the store here, so an unsupported store is rejected
+    before anything is read or written.
+
+    Raises:
+        UnsupportedDatasetError: Another schema version, or a species carrying the development
+            ``annotations/regions`` layout (registered or not).
+    """
     root = zarr.open_group(str(store_path), mode=mode)
     require_supported_schema(root, str(store_path))
+    _require_current_layout(root)
     return root
+
+
+def _require_current_layout(root: zarr.Group) -> None:
+    """Reject species groups holding the development ``annotations/regions`` layout (metadata only)."""
+    for name in root.group_keys():
+        if isinstance(root.get(f"{name}/{ANNOTATIONS_GROUP}/{PRE_RELEASE_AXIS}"), zarr.Group):
+            _fail(UnsupportedDatasetError, PRE_RELEASE_MESSAGE.format(species=name))
 
 
 def resolve(

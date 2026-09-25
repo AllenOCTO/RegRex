@@ -16,14 +16,10 @@ import zarr
 
 from regrex.data.annotations import ROLE_ATTR, ROLE_SPLIT, get_axis
 from regrex.data.dataset_store import (
-    ANNOTATIONS_GROUP,
     DATASET_SCHEMA_VERSION,
-    PRE_RELEASE_AXIS,
-    PRE_RELEASE_MESSAGE,
     AnnotationEntry,
     AnnotationInventory,
     AnnotationStatus,
-    UnsupportedDatasetError,
     check_entry,
     open_store,
     read_inventory,
@@ -205,9 +201,8 @@ def open_dataset(path: str | Path) -> RegRexDataset:
         availability, and schema version.
 
     Raises:
-        UnsupportedDatasetError: The store does not use :data:`DATASET_SCHEMA_VERSION`, or a
-            species group carries a stray ``annotations/regions`` group from the pre-release
-            development layout.
+        UnsupportedDatasetError: The store does not use :data:`DATASET_SCHEMA_VERSION` or carries
+            the development ``annotations/regions`` layout (see :func:`open_store`).
         ValueError: The store contains no species group (no ``seq``+``target`` group), or a
             ``target`` array is not the canonical rank-3 ``(N, output_bins, C)``.
     """
@@ -222,13 +217,6 @@ def open_dataset(path: str | Path) -> RegRexDataset:
         # lack these and are skipped.
         if "seq" not in grp or "target" not in grp:
             continue
-        # A stray, unregistered 'annotations/regions' group means this species was written
-        # (or partially rebuilt) under the pre-release development layout; metadata-only check.
-        annotations_grp = grp.get(ANNOTATIONS_GROUP)
-        if isinstance(annotations_grp, zarr.Group) and PRE_RELEASE_AXIS in annotations_grp:
-            msg = PRE_RELEASE_MESSAGE.format(species=name)
-            logger.error(msg)
-            raise UnsupportedDatasetError(msg)
         tgt_shape = tuple(int(x) for x in cast(zarr.Array, grp["target"]).shape)
         if len(tgt_shape) != 3:
             msg = f"[{name}] 'target' must be rank-3 (N, output_bins, C); got shape {tgt_shape}"
