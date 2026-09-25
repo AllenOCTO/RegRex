@@ -536,13 +536,7 @@ def plot_genomic_region(
         ...     genes, phylop, cfg, output_dir
         ... )
     """
-    # Support both config hierarchies:
-    # - scripts/interpret_model.py: cfg.analysis.visualization
-    # - inference.py: cfg.genomic_region.visualization
-    if hasattr(cfg, "analysis") and hasattr(cfg.analysis, "visualization"):
-        viz_cfg = cfg.analysis.visualization
-    else:
-        viz_cfg = cfg.genomic_region.visualization
+    viz_cfg = cfg.genomic_region.visualization
 
     tracks_to_show = _determine_tracks(viz_cfg, attributions, ccre_tracks, genes, enhancers, phylop_scores)
     n_tracks = len(tracks_to_show)
