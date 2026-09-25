@@ -60,9 +60,14 @@ def get_targets(
         # Open BigWig and extract binned values
         bw = pyBigWig.open(str(bw_path))
         try:
-            binned_values = bigwig_bins_intervals(
-                bw=bw, chrom=chrom, start=start, end=end, T=n_bins, agg_name="mean", require_chrom=False
-            )
+            try:
+                binned_values = bigwig_bins_intervals(
+                    bw=bw, chrom=chrom, start=start, end=end, T=n_bins, agg_name="mean", require_chrom=True
+                )
+            except ValueError as exc:
+                message = f"Failed to extract BigWig track '{cell_type}' from {bw_path} for chromosome '{chrom}': {exc}"
+                logger.error(message)
+                raise ValueError(message) from exc
             targets[:, i] = binned_values
         finally:
             bw.close()

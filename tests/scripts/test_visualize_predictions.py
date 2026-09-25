@@ -100,3 +100,25 @@ class TestGetTargets:
 
         np.testing.assert_array_equal(targets, np.zeros((2, 2), dtype=np.float32))
         assert opened_paths == [str(path) for path in paths]
+
+    def test_missing_chromosome_fails_with_track_context(self, tmp_path, monkeypatch):
+        """A present track without the requested chromosome must not become zeros."""
+        path = tmp_path / "B__cell__All_Coverage.bw"
+        path.touch()
+
+        class FakeBigWig:
+            def chroms(self):
+                return {"chr2": 4}
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(visualize_predictions.pyBigWig, "open", lambda _: FakeBigWig())
+
+        with pytest.raises(ValueError) as exc_info:
+            visualize_predictions.get_targets(str(tmp_path), ["B_cell"], "chr1", 0, 4, 2)
+
+        message = str(exc_info.value)
+        assert "B_cell" in message
+        assert str(path) in message
+        assert "chr1" in message
