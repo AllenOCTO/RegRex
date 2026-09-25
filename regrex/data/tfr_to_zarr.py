@@ -43,7 +43,13 @@ from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
 from regrex.data.annotations import ROLE_SPLIT, VariableInfo, split_info
-from regrex.data.dataset_store import Variable, publish_frame, resolve, set_variables, stamp_schema_version
+from regrex.data.dataset_store import (
+    AnnotationVariable,
+    publish_frame,
+    resolve,
+    set_annotation_variables,
+    stamp_schema_version,
+)
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import rglob as _glob
 from regrex.utils.remote_paths import rjoin as _join
@@ -392,7 +398,7 @@ def assign_dataset_splits_from_folds(
 
     Reads the species' registered ``regions`` annotation, recomputes ``split`` from its ``fold``
     variable, and replaces the ``split`` variable in place via
-    :func:`regrex.data.dataset_store.set_variables`. Only the ``split`` variable is touched, never
+    :func:`regrex.data.dataset_store.set_annotation_variables`. Only the ``split`` variable is touched, never
     the sequence/target arrays or any other annotation variable.
 
     Args:
@@ -406,12 +412,12 @@ def assign_dataset_splits_from_folds(
     """
     frame = resolve(store_path, species, "regions").read(["id", "fold"])
     updated, counts = _with_fold_splits(frame, val_folds, test_folds, f"[{species}] regions annotation")
-    set_variables(
+    set_annotation_variables(
         store_path,
         species,
         "regions",
         {
-            "split": Variable(
+            "split": AnnotationVariable(
                 updated["split"].to_numpy(),
                 description="Split reassigned from the fold column for a chosen val/test fold replicate.",
                 role=ROLE_SPLIT,

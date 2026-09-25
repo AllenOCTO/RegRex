@@ -455,7 +455,7 @@ class SingleSpecieDataset(Dataset):
         if self._regions_ref is None:
             msg = (
                 f"[{self.species}] split_config.method 'annotation' needs a regions annotation; "
-                "add one with publish_frame, add_variable, or add_split."
+                "add one with publish_frame, add_annotation_variable, or add_split."
             )
             logger.error(msg)
             raise ValueError(msg)

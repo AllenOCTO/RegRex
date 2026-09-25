@@ -17,16 +17,16 @@ from regrex.data.annotations import PROVENANCE_ATTR, InvalidAnnotationError, Var
 from regrex.data.dataset_store import (
     INVENTORY_ATTR,
     SCHEMA_VERSION_ATTR,
+    AnnotationVariable,
     MissingAnnotationError,
     UnsupportedDatasetError,
-    Variable,
+    add_annotation_variable,
     add_split,
-    add_variable,
     check_entry,
     publish_frame,
     read_inventory,
     resolve,
-    set_variables,
+    set_annotation_variables,
     stamp_schema_version,
 )
 from tests.data.store_helpers import make_store
@@ -314,7 +314,7 @@ class TestSetVariables:
     def test_existing_name_without_overwrite_raises_invalid(self, tmp_path: Path) -> None:
         store = make_store(tmp_path / "ds", species=SPECIES, n_regions=4)
         with pytest.raises(InvalidAnnotationError, match="overwrite=True"):
-            add_variable(
+            add_annotation_variable(
                 store, SPECIES, "regions", "chromosome", ["chrX"] * 4, description="Chromosome.", role="coordinate"
             )
 
@@ -322,11 +322,11 @@ class TestSetVariables:
         store = make_store(tmp_path / "ds", species=SPECIES, n_regions=3)
         self._publish_base(store)
 
-        set_variables(
+        set_annotation_variables(
             store,
             SPECIES,
             "regions",
-            {"score": Variable([9.0, 9.0, 9.0], "Rescaled score.", attrs={"unit": "normalized"})},
+            {"score": AnnotationVariable([9.0, 9.0, 9.0], "Rescaled score.", attrs={"unit": "normalized"})},
             produced_by="rescaler",
             overwrite=True,
         )
@@ -358,7 +358,7 @@ class TestSetVariables:
     def test_add_variable_requires_description(self, tmp_path: Path) -> None:
         store = make_store(tmp_path / "ds", species=SPECIES, n_regions=4)
         with pytest.raises(InvalidAnnotationError, match="every variable needs"):
-            add_variable(store, SPECIES, "regions", "gc", [0.1, 0.2, 0.3, 0.4], description=" ")
+            add_annotation_variable(store, SPECIES, "regions", "gc", [0.1, 0.2, 0.3, 0.4], description=" ")
 
 
 class TestMemoryBackend:
@@ -434,7 +434,9 @@ class TestReservedNames:
         before = resolve(store, SPECIES, "tracks").read()["track_id"].tolist()
         n = 4 if axis == "regions" else 2
         with pytest.raises(InvalidAnnotationError, match="identify the"):
-            add_variable(store, SPECIES, axis, name, [f"x{i}" for i in range(n)], description="Shadow.", overwrite=True)
+            add_annotation_variable(
+                store, SPECIES, axis, name, [f"x{i}" for i in range(n)], description="Shadow.", overwrite=True
+            )
         assert resolve(store, SPECIES, "tracks").read()["track_id"].tolist() == before
 
     def test_frame_column_named_like_the_dimension_is_rejected(self, tmp_path: Path) -> None:

@@ -10,10 +10,10 @@ from regrex.data.dataset import open_dataset, resolve_store_path
 from regrex.data.dataset_store import (
     DATASET_SCHEMA_VERSION,
     SCHEMA_VERSION_ATTR,
+    AnnotationVariable,
     UnsupportedDatasetError,
-    Variable,
     add_split,
-    set_variables,
+    set_annotation_variables,
     stamp_schema_version,
 )
 from regrex.data.zarr_dataset import SingleSpecieDataset
@@ -61,11 +61,15 @@ def tiny_dataset(tmp_path):
         data=np.abs(np.random.default_rng(0).standard_normal((N_SAMPLES["human"], OUTPUT_BINS, C))).astype(np.float32),
     )
     root.require_group("target_processing")
-    set_variables(
+    set_annotation_variables(
         store,
         "human",
         "regions",
-        {"is_specific": Variable(np.zeros(N_SAMPLES["human"], dtype=bool), description="Test specificity flag.")},
+        {
+            "is_specific": AnnotationVariable(
+                np.zeros(N_SAMPLES["human"], dtype=bool), description="Test specificity flag."
+            )
+        },
         produced_by="test",
     )
     return {"dataset_dir": tmp_path, "store": store}

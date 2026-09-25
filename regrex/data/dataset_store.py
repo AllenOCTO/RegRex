@@ -527,7 +527,7 @@ def publish_frame(
 
 
 @dataclass(frozen=True)
-class Variable:
+class AnnotationVariable:
     """Values of one annotation variable together with its metadata.
 
     Attributes:
@@ -543,11 +543,11 @@ class Variable:
     attrs: Mapping[str, Any] = field(default_factory=dict)
 
 
-def set_variables(
+def set_annotation_variables(
     store_path: str | Path,
     species: str,
     axis: AxisName,
-    variables: Mapping[str, Variable],
+    variables: Mapping[str, AnnotationVariable],
     *,
     produced_by: str,
     overwrite: bool = False,
@@ -615,7 +615,7 @@ INTERACTIVE_PRODUCER = "interactive"
 """Default ``produced_by`` for single-variable writes from notebooks and scripts."""
 
 
-def add_variable(
+def add_annotation_variable(
     store_path: str | Path,
     species: str,
     axis: AxisName,
@@ -629,15 +629,15 @@ def add_variable(
     annotation_description: str | None = None,
     **attrs: Any,
 ) -> AnnotationEntry:
-    """Add one variable to an annotation (see :func:`set_variables`).
+    """Add one variable to an annotation (see :func:`set_annotation_variables`).
 
     Extra keyword arguments are stored as the variable's attrs.
 
     Example:
-        >>> add_variable(store, "human", "regions", "gc", gc, description="GC fraction")  # doctest: +SKIP
+        >>> add_annotation_variable(store, "human", "regions", "gc", gc, description="GC fraction")  # doctest: +SKIP
     """
-    variable = Variable(values, description, role=role, attrs=attrs)
-    return set_variables(
+    variable = AnnotationVariable(values, description, role=role, attrs=attrs)
+    return set_annotation_variables(
         store_path,
         species,
         axis,
@@ -668,7 +668,7 @@ def add_split(
     Example:
         >>> add_split(store, "human", "fold_0", folds, description="Orthology split, seed 0")  # doctest: +SKIP
     """
-    return add_variable(
+    return add_annotation_variable(
         store_path,
         species,
         "regions",

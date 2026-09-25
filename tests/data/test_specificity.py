@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data.dataset_store import Variable, publish_frame, set_variables, stamp_schema_version
+from regrex.data.dataset_store import AnnotationVariable, publish_frame, set_annotation_variables, stamp_schema_version
 from regrex.data.specificity import (
     _gini_1d,
     aggregate_target,
@@ -275,13 +275,15 @@ def _write_specificity_table(specific_zarr, std_threshold: float = 0.0):
         rule="std",
         std_threshold=std_threshold,
     )
-    set_variables(
+    set_annotation_variables(
         specific_zarr["zarr_root"],
         specific_zarr["species"],
         "regions",
         {
-            "specificity_score": Variable(df["specificity"].to_numpy(), description="Test specificity score."),
-            "is_specific": Variable(df["is_specific"].to_numpy(), description="Test specificity flag."),
+            "specificity_score": AnnotationVariable(
+                df["specificity"].to_numpy(), description="Test specificity score."
+            ),
+            "is_specific": AnnotationVariable(df["is_specific"].to_numpy(), description="Test specificity flag."),
         },
         produced_by="test fixture",
     )

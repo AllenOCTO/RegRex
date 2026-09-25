@@ -1662,7 +1662,7 @@ def test_verify_annotations_true_catches_tampered_value(tmp_path):
     entry = read_inventory(root).entry_for("human", "regions")
     assert entry is not None
 
-    # Tamper with the registered generation directly, bypassing publish()/set_variables().
+    # Tamper with the registered generation directly, bypassing publish()/set_annotation_variables().
     group = zarr.open_group(str(store), mode="a")
     group[entry.path]["start"][0] += 12345
 

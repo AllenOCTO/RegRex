@@ -32,7 +32,7 @@ from pathlib import Path
 import numpy as np
 
 from regrex.data.annotations import ROLE_SPLIT, SPLIT_NAMES, UNASSIGNED_SPLIT, InvalidAnnotationError
-from regrex.data.dataset_store import Variable, resolve, set_variables
+from regrex.data.dataset_store import AnnotationVariable, resolve, set_annotation_variables
 from regrex.data.orthology import build_orthology_index, create_component_splits
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import path_exists
@@ -166,7 +166,7 @@ def assign_splits_to_regions(
         species_list: List of species names.
         splits: Output from create_component_splits.
         store_path: Dataset store whose ``regions`` annotation to update.
-        column: Variable name to write the split assignment into.
+        column: AnnotationVariable name to write the split assignment into.
         overwrite: Replace an existing ``column`` variable.
         provenance: Small JSON descriptor recorded as ``column``'s variable attrs.
         description: One line describing the split method; default :data:`DEFAULT_SPLIT_DESCRIPTION`.
@@ -188,11 +188,11 @@ def assign_splits_to_regions(
     stats = {}
     for species, split in planned.items():
         n_rows = len(split)
-        set_variables(
+        set_annotation_variables(
             store_path,
             species,
             "regions",
-            {column: Variable(split, description=description, role=ROLE_SPLIT, attrs=dict(provenance or {}))},
+            {column: AnnotationVariable(split, description=description, role=ROLE_SPLIT, attrs=dict(provenance or {}))},
             produced_by="scripts/assign_orthology_splits.py",
             overwrite=overwrite,
         )

@@ -4,7 +4,7 @@
     A RegRex dataset is **one Zarr store**. Per species it holds `seq`, `target` and `id` arrays and,
     optionally, two described **annotations** stored with Xarray: `regions` (one row per window) and
     `tracks` (one row per output track). Open it with `open_dataset()`, read annotations with
-    `resolve(...).read()`, and change them with `add_split()`/`add_variable()` or the preparation
+    `resolve(...).read()`, and change them with `add_split()`/`add_annotation_variable()` or the preparation
     scripts, never by hand.
 
 ## Layout
@@ -190,10 +190,10 @@ Use the preparation scripts for standard steps. Each writes through the same fai
 For your own variables, use the one-call helpers. Extra keyword arguments are stored as attrs:
 
 ```python
-from regrex.data.dataset_store import add_split, add_variable
+from regrex.data.dataset_store import add_split, add_annotation_variable
 
 add_split(store, "human", "fold_0", folds, description="Random split, seed 0.", seed=0)
-add_variable(store, "human", "regions", "gc", gc, description="GC fraction of the sequence.")
+add_annotation_variable(store, "human", "regions", "gc", gc, description="GC fraction of the sequence.")
 ```
 
 On a dataset with only `seq`, `target` and `id`, the first call also creates the regions
@@ -217,7 +217,7 @@ publish_frame(
 )
 ```
 
-`set_variables(store, species, axis, {name: Variable(values, description, role=...)})` writes
+`set_annotation_variables(store, species, axis, {name: AnnotationVariable(values, description, role=...)})` writes
 several variables in one publication. Other variables, their attrs and the provenance are kept;
 `overwrite=True` replaces an existing variable together with its metadata.
 
@@ -254,8 +254,8 @@ several variables in one publication. Other variables, their attrs and the prove
 | `regrex.data.open_dataset(path)` | Metadata-only survey: species, shapes, annotation variables. |
 | `RegRexDataset.describe()` / `.verify_annotations()` | Summary / full integrity check of every annotation. |
 | `regrex.data.dataset_store.resolve(store, species, axis)` | Registered annotation; `.read()` → DataFrame, `.dataset()` → Xarray. |
-| `regrex.data.dataset_store.add_split(...)` / `add_variable(...)` | Add one described variable (creating regions if needed). |
-| `regrex.data.dataset_store.set_variables(...)` | Add or replace several variables in one publication. |
+| `regrex.data.dataset_store.add_split(...)` / `add_annotation_variable(...)` | Add one described variable (creating regions if needed). |
+| `regrex.data.dataset_store.set_annotation_variables(...)` | Add or replace several variables in one publication. |
 | `regrex.data.dataset_store.publish_frame(...)` | Write a whole annotation (used by builders). |
 | `regrex.data.dataset_store.read_inventory(root)` | Registered generations, row counts and digests. |
 

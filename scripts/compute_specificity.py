@@ -21,7 +21,7 @@ import hydra
 from omegaconf import DictConfig, OmegaConf
 
 from regrex.data.dataset import resolve_store_path
-from regrex.data.dataset_store import Variable, resolve, set_variables
+from regrex.data.dataset_store import AnnotationVariable, resolve, set_annotation_variables
 from regrex.data.specificity import compute_specificity
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import path_exists
@@ -89,7 +89,7 @@ def run(cfg: dict) -> None:
             raise ValueError(msg)
 
         variables = {
-            "specificity_score": Variable(
+            "specificity_score": AnnotationVariable(
                 df["specificity"].to_numpy(),
                 description=(
                     f"Specificity score computed via the {method!r} method over targets "
@@ -105,7 +105,7 @@ def run(cfg: dict) -> None:
                     "source": "target",
                 },
             ),
-            "is_specific": Variable(
+            "is_specific": AnnotationVariable(
                 df["is_specific"].to_numpy(),
                 description=(
                     f"True where specificity_score exceeds the {rule!r} threshold ({meta['score_threshold']:.6g})."
@@ -119,7 +119,7 @@ def run(cfg: dict) -> None:
                 },
             ),
         }
-        set_variables(
+        set_annotation_variables(
             store_path,
             species,
             "regions",
