@@ -146,6 +146,7 @@ nav:
       - Editing Docs: contributing/editing-docs.md
   - API Reference:
       - api/index.md
+      - Python API Contracts (Scaffold): api/python-contracts.md
       - Data: api/data.md
       - Models: api/models.md
       - Training: api/training.md

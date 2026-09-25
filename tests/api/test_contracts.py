@@ -1,0 +1,319 @@
+"""Public contracts, not tests of a working data/composition/training runtime."""
+
+from __future__ import annotations
+
+import inspect
+import logging
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import FrozenInstanceError, fields
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+import regrex
+from regrex import Data, Model, StageResult, Task, TrainingExperiment, TrainingResult
+
+PUBLIC_TYPES = ("Data", "Model", "Task", "TrainingExperiment", "TrainingResult", "StageResult")
+LEGACY_MODULES = ("evaluation", "generating", "hub", "models", "training", "utils")
+
+
+def test_public_exports_are_lightweight() -> None:
+    script = """
+import importlib.abc
+import sys
+
+class BlockRuntime(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split(".")[0] in {
+            "torch", "numpy", "pandas", "xarray", "hydra", "omegaconf",
+            "lightning", "pytorch_lightning", "torchmetrics", "wandb",
+            "enformer_pytorch", "borzoi_pytorch", "alphagenome_pytorch",
+        }:
+            raise AssertionError(f"Runtime dependency imported: {fullname}")
+
+sys.meta_path.insert(0, BlockRuntime())
+import regrex
+import regrex.api
+names = ("Data", "Model", "Task", "TrainingExperiment", "TrainingResult", "StageResult")
+assert set(regrex.api.__all__) == set(names)
+for name in names:
+    assert getattr(regrex, name) is getattr(regrex.api, name)
+for name in ("evaluation", "generating", "hub", "models", "training", "utils"):
+    assert "regrex." + name not in sys.modules
+    assert name in dir(regrex)
+"""
+    completed = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30, check=False)
+    assert completed.returncode == 0, completed.stderr
+    assert set(regrex.__all__) == set(PUBLIC_TYPES + LEGACY_MODULES)
+    assert "UNSET" not in dir(regrex)
+
+
+@pytest.mark.parametrize("name", LEGACY_MODULES)
+def test_legacy_module_exports_resolve_and_cache(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    module = ModuleType(f"regrex.{name}")
+    calls = []
+
+    def import_module(relative_name: str, package: str) -> ModuleType:
+        calls.append((relative_name, package))
+        return module
+
+    monkeypatch.setitem(regrex.__dict__, name, None)
+    monkeypatch.delitem(regrex.__dict__, name)
+    monkeypatch.setattr(regrex, "import_module", import_module)
+    assert getattr(regrex, name) is module
+    assert getattr(regrex, name) is module
+    assert calls == [(f".{name}", "regrex")]
+
+
+def test_lazy_exports_do_not_hide_missing_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing_dependency(relative_name: str, package: str) -> ModuleType:
+        raise ModuleNotFoundError("required_dependency", name="required_dependency")
+
+    monkeypatch.setattr(regrex, "import_module", missing_dependency)
+    with pytest.raises(ModuleNotFoundError, match="required_dependency"):
+        regrex.__getattr__("models")
+    with pytest.raises(AttributeError, match="unknown_export"):
+        regrex.__getattr__("unknown_export")
+
+
+@pytest.mark.parametrize(
+    ("constructor", "names", "positional"),
+    [
+        (Data, ("path", "config", "config_params"), ("path",)),
+        (Model, ("config", "data", "checkpoint", "head", "config_params"), ("config",)),
+        (Task, ("config", "config_params"), ("config",)),
+    ],
+)
+def test_component_constructor_signatures(
+    constructor: type, names: tuple[str, ...], positional: tuple[str, ...]
+) -> None:
+    parameters = inspect.signature(constructor).parameters
+    assert tuple(parameters) == names
+    for name, parameter in parameters.items():
+        expected = inspect.Parameter.KEYWORD_ONLY
+        if name in positional:
+            expected = inspect.Parameter.POSITIONAL_OR_KEYWORD
+        elif name == "config_params":
+            expected = inspect.Parameter.VAR_KEYWORD
+        assert parameter.kind is expected
+        assert parameter.annotation is not inspect.Parameter.empty
+        if name != "config_params":
+            assert parameter.default is (inspect.Parameter.empty if constructor is Model and name == "config" else None)
+
+
+def test_training_signature_requires_task_and_preserves_omission() -> None:
+    signature = inspect.signature(TrainingExperiment)
+    parameters = signature.parameters
+    assert tuple(parameters) == (
+        "model",
+        "data",
+        "task",
+        "config",
+        "split",
+        "max_epochs",
+        "batch_size",
+        "learning_rate",
+        "num_workers",
+        "augment",
+        "seed",
+        "name",
+        "output_dir",
+        "resume",
+        "overrides",
+    )
+    assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in parameters.values())
+    assert all(p.annotation is not inspect.Parameter.empty for p in parameters.values())
+    for name in ("model", "data", "task"):
+        assert parameters[name].default is inspect.Parameter.empty
+    assert parameters["model"].annotation == "Model"
+    assert parameters["data"].annotation == "Data"
+    assert parameters["task"].annotation == "Task | str"
+    assert parameters["resume"].annotation == "Literal['auto'] | Literal[False] | str | Path"
+    assert parameters["resume"].default == "auto"
+    assert parameters["overrides"].default == ()
+    omitted = parameters["config"].default
+    assert omitted is not None
+    assert repr(omitted) == "<omitted>"
+    for name in tuple(parameters)[3:-2]:
+        assert parameters[name].default is omitted
+
+    omitted_binding = signature.bind(model=object(), data=object(), task="example")
+    null_binding = signature.bind(model=object(), data=object(), task="example", split=None, seed=None)
+    omitted_binding.apply_defaults()
+    null_binding.apply_defaults()
+    assert omitted_binding.arguments["split"] is omitted
+    assert omitted_binding.arguments["seed"] is omitted
+    assert null_binding.arguments["split"] is None
+    assert null_binding.arguments["seed"] is None
+    with pytest.raises(TypeError, match="task"):
+        TrainingExperiment(model=object.__new__(Model), data=object.__new__(Data))
+
+
+def test_data_method_signatures() -> None:
+    arrays = inspect.signature(Data.from_arrays).parameters
+    assert tuple(arrays) == ("seq", "targets", "tracks", "sequences")
+    assert all(p.default is inspect.Parameter.empty for p in arrays.values())
+    assert arrays["seq"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
+    assert arrays["targets"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
+    assert arrays["tracks"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert arrays["sequences"].kind is inspect.Parameter.KEYWORD_ONLY
+    selection = inspect.signature(Data.select).parameters
+    assert tuple(selection) == ("self", "species", "tracks", "sequences")
+    assert all(p.kind is inspect.Parameter.KEYWORD_ONLY and p.default is None for p in tuple(selection.values())[1:])
+    seq = inspect.signature(Data.seq).parameters
+    assert tuple(seq) == ("self", "ids", "as_str")
+    assert seq["ids"].default is None
+    assert seq["as_str"].default is False
+    target = inspect.signature(Data.target).parameters
+    assert tuple(target) == ("self", "tracks", "sequences", "array")
+    assert target["tracks"].default is target["sequences"].default is None
+    assert target["array"].default == "target"
+    summary = inspect.signature(Data.summary).parameters
+    assert tuple(summary) == ("self", "num_workers")
+    assert summary["num_workers"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert summary["num_workers"].default == 0
+
+
+@pytest.mark.parametrize(
+    ("method", "names", "returns"),
+    [
+        (Data.from_arrays, ("seq", "targets", "tracks", "sequences"), "Data"),
+        (Data.select, ("self", "species", "tracks", "sequences"), "Data"),
+        (Data.load, ("self",), "Data"),
+        (Data.to_zarr, ("self", "path"), "Data"),
+        (Model.from_checkpoint, ("path",), "Model"),
+        (Model.from_module, ("module",), "Model"),
+        (Task.list, ("model", "data"), "list[Task]"),
+        (Task.preview, ("self",), "Mapping[str, object]"),
+        (Task.to_yaml, ("self", "path"), "Path"),
+        (TrainingExperiment.from_yaml, ("path",), "TrainingExperiment"),
+        (TrainingExperiment.preview, ("self",), "Mapping[str, object]"),
+        (TrainingExperiment.to_yaml, ("self", "path"), "Path"),
+        (TrainingExperiment.run, ("self",), "TrainingResult"),
+    ],
+)
+def test_method_names_and_return_contracts(method: Callable[..., object], names: tuple[str, ...], returns: str) -> None:
+    signature = inspect.signature(method)
+    assert tuple(signature.parameters) == names
+    assert signature.return_annotation == returns
+    assert all(
+        p.annotation is not inspect.Parameter.empty for name, p in signature.parameters.items() if name != "self"
+    )
+
+
+def test_task_discovery_and_forbidden_surfaces() -> None:
+    parameters = inspect.signature(Task.list).parameters
+    assert all(p.kind is inspect.Parameter.KEYWORD_ONLY and p.default is None for p in parameters.values())
+    for name in ("compatible", "describe", "registry", "register"):
+        assert not hasattr(Task, name)
+    for name in ("build", "fit", "train", "__getattr__"):
+        assert not hasattr(Model, name)
+    assert inspect.signature(Model.from_module).parameters["module"].annotation == "BaseModel"
+
+
+def test_unsupported_operations_are_logged_and_do_not_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "never-created" / "output.yaml"
+    # Bypass failing constructors solely to check the unsupported method contracts.
+    data = object.__new__(Data)
+    model = object.__new__(Model)
+    task = object.__new__(Task)
+    experiment = object.__new__(TrainingExperiment)
+    operations = (
+        lambda: Data(path),
+        lambda: Model("missing-config"),
+        lambda: Task(loss="mse"),
+        lambda: TrainingExperiment(model=model, data=data, task="example"),
+        lambda: Model.from_checkpoint(path),
+        lambda: Task.list(),
+        lambda: TrainingExperiment.from_yaml(path),
+        lambda: data.load(),
+        lambda: data.to_zarr(path),
+        lambda: data.seq(),
+        lambda: model.module,
+        lambda: task.preview(),
+        lambda: task.to_yaml(path),
+        lambda: experiment.preview(),
+        lambda: experiment.to_yaml(path),
+        lambda: experiment.output_dir,
+        lambda: experiment.run(),
+    )
+    for operation in operations:
+        caplog.clear()
+        with (
+            caplog.at_level(logging.ERROR),
+            pytest.raises(NotImplementedError, match="contract-only scaffolding") as error,
+        ):
+            operation()
+        assert str(error.value) in caplog.messages
+    assert not list(tmp_path.iterdir())
+
+
+def test_result_records_preserve_supplied_state_and_shallow_snapshots(tmp_path: Path) -> None:
+    model = object.__new__(Model)
+    metrics = {"val__loss": 0.25}
+    config = {"trainer": {"max_epochs": 2}, "data": {"num_workers": 0}, "seed": 7}
+    provenance = {"state": "final", "device": "cpu"}
+    artifacts = {"config": tmp_path / "resolved.yaml"}
+    best = tmp_path / "best.ckpt"
+    last = tmp_path / "last.ckpt"
+    stage = StageResult(
+        metrics=metrics,
+        config=config,
+        provenance=provenance,
+        artifacts=artifacts,
+        best_checkpoint=best,
+        last_checkpoint=last,
+    )
+    stages = {"probe": stage}
+    result = TrainingResult(
+        model=model,
+        metrics=metrics,
+        stages=stages,
+        config=config,
+        provenance=provenance,
+        artifacts=artifacts,
+        best_checkpoint=best,
+        last_checkpoint=last,
+    )
+    assert result.model is model
+    assert result.stages["probe"] is stage
+    assert result.best_checkpoint == stage.best_checkpoint == best
+    assert result.last_checkpoint == stage.last_checkpoint == last
+    assert result.best_checkpoint != result.last_checkpoint
+    assert result.config == config
+    assert result.provenance == provenance
+    assert result.artifacts == artifacts
+    assert next(field for field in fields(TrainingResult) if field.name == "model").type == "Model"
+
+    metrics["val__loss"] = 100.0
+    config["seed"] = 99
+    provenance["device"] = "changed"
+    artifacts.clear()
+    stages.clear()
+    for record in (stage, result):
+        assert record.metrics["val__loss"] == 0.25
+        assert record.config["seed"] == 7
+        assert record.provenance["device"] == "cpu"
+        assert record.artifacts == {"config": tmp_path / "resolved.yaml"}
+        assert record.config["trainer"] is config["trainer"]
+        with pytest.raises(FrozenInstanceError):
+            record.best_checkpoint = last
+        with pytest.raises(TypeError):
+            record.metrics["val__loss"] = 1.0
+    assert result.stages == {"probe": stage}
+    assert not list(tmp_path.iterdir())
+
+
+def test_result_checkpoints_can_be_absent() -> None:
+    stage = StageResult(metrics={}, config={}, provenance={}, artifacts={})
+    result = TrainingResult(model=object.__new__(Model), metrics={}, stages={}, config={}, provenance={}, artifacts={})
+    for record in (stage, result):
+        assert record.best_checkpoint is None
+        assert record.last_checkpoint is None
+        assert record.artifacts == {}
