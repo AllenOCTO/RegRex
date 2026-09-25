@@ -563,7 +563,7 @@ Here are examples of seqlet visualizations showing the top 5 most important sequ
 
 *Each seqlet visualization shows the attribution pattern as a sequence logo within the identified important region.*
 
-## Configuring Interpretation Tasks
+## Configuring Interpretation Methods
 
 `conf/config_interpret.yaml` selects one method per invocation, defaulting to `contributions`.
 The available presets are `contributions`, `seqlets`, `saturation_mutagenesis`,

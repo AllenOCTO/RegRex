@@ -26,7 +26,7 @@ def run_contributions(
 
     Supports both gradient-based methods (model-agnostic) and tangermeme-based
     methods (optimized for Enformer). The backend is selected via
-    ``contributions.backend`` config.
+    ``method.backend`` config.
 
     Args:
         model: Model implementing BaseModel.
