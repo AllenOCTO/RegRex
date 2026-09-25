@@ -10,7 +10,7 @@
 
     # Interpretation: attribution scores, seqlets, ISM, etc.
     uv run python regrex/interpret.py \
-        data.file_path=sequences.tsv task=contributions
+        data.file_path=sequences.tsv method=contributions
 
     # Variant effect prediction: GWAS/VCF + reference FASTA
     uv run python regrex/variant_effects.py \
@@ -54,8 +54,8 @@ multi-genome / metadata patterns.
 
 ### Method configuration
 
-`inference.py` selects `method=embeddings` from `conf/method/embeddings.yaml`.
-Its payload is flat: `cfg.method.name` identifies the algorithm and
+Inference and interpretation select presets with `method=<preset>` from
+`conf/method/`. The payload is flat: `cfg.method.name` identifies the algorithm and
 `cfg.method.<parameter>` contains its settings. For example:
 
 ```yaml
@@ -70,8 +70,8 @@ method:
 
 Use `method=embeddings method.pca.enabled=true` to select a preset and enable PCA.
 Method parameters belong directly under `method`, without a preset-name wrapper.
-The preset supplies
-`method.name: embeddings`; standalone configs must supply the name explicitly.
+The preset supplies `method.name: embeddings`; standalone configs must supply
+the name explicitly.
 Changing only `method.name` does not load a preset's parameters.
 Top-level method keys are validated against the canonical bundled
 `conf/method/embeddings.yaml`, independent of external config search paths.
@@ -79,8 +79,12 @@ Custom preset filenames may reuse `name: embeddings` with those keys.
 Data, model, seed, device, species, plot and output settings are shared
 top-level configuration fields.
 
-`interpret.py` selects `task=<preset>` from `conf/task/`, with parameters
-under the named root payload, such as `contributions.n_shuffles`.
+For interpretation, use `method=contributions method.n_shuffles=20`.
+Contributions and seqlets select their inner algorithm with `method.method`,
+such as `method.method=saliency_map`.
+Genomic visualization settings live under `method.visualization`.
+Run the five interpretation methods with `interpret.py`, and embeddings with
+`inference.py`. Dataset splitting has its own `data.split_config.method` setting.
 
 ### Inference: Embeddings
 
@@ -105,9 +109,9 @@ uv run python regrex/inference.py \
 uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    task=contributions \
-    contributions.method=saliency_map \
-    contributions.n_sequences=10
+    method=contributions \
+    method.method=saliency_map \
+    method.n_sequences=10
 ```
 
 ### Interpretation: Seqlet discovery (motif patterns)
@@ -116,8 +120,8 @@ uv run python regrex/interpret.py \
 uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    task=seqlets \
-    seqlets.n_sequences=5
+    method=seqlets \
+    method.n_sequences=5
 ```
 
 ### Interpretation: Saturation mutagenesis (ISM)
@@ -129,23 +133,23 @@ By default runs on a 10 bp centred window. Use `start`/`end` to target a specifi
 uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    task=saturation_mutagenesis
+    method=saturation_mutagenesis
 
 # Specific 200 bp region of interest
 uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    task=saturation_mutagenesis \
-    saturation_mutagenesis.start=98304 \
-    saturation_mutagenesis.end=98504 \
-    saturation_mutagenesis.batch_size=64
+    method=saturation_mutagenesis \
+    method.start=98304 \
+    method.end=98504 \
+    method.batch_size=64
 ```
 
 Outputs per sequence: `saturation_mutagenesis_{i}.npy` (shape `(L_window, 4)`) and
 `saturation_mutagenesis_{i}.png` (sequence logo).
 
 Multi-GPU parallelism is automatic when multiple CUDA devices are visible.
-Pin specific devices with `saturation_mutagenesis.devices=[cuda:0,cuda:1]`.
+Pin specific devices with `method.devices=[cuda:0,cuda:1]`.
 
 ### Variant effect prediction (SAD)
 
@@ -169,7 +173,7 @@ uv run python regrex/variant_effects.py \
 uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/regions.tsv \
-    task=genomic_region
+    method=genomic_region
 ```
 
 ### Interpretation: Motif marginalization
@@ -178,7 +182,7 @@ uv run python regrex/interpret.py \
 uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    task=marginalization
+    method=marginalization
 ```
 
 ## Python API workflow

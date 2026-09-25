@@ -29,7 +29,7 @@ def run_seqlets(
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying encoded sequences and optional metadata.
-        cfg: Full inference config.
+        cfg: Full config with seqlet parameters in ``method``.
         output_dir: Directory for saved outputs.
     """
     from tangermeme.plot import plot_logo
@@ -42,7 +42,7 @@ def run_seqlets(
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
 
-    seqlets_cfg = cfg.seqlets
+    seqlets_cfg = cfg.method
     n = min(seqlets_cfg.get("n_sequences", len(sequences)), len(sequences))
 
     target_idx = seqlets_cfg.get("target_idx", 0)

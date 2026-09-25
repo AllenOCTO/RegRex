@@ -29,7 +29,7 @@ def run_genomic_region(
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying encoded sequences and optional metadata.
-        cfg: Full inference config.
+        cfg: Full config with genomic region parameters in ``method``.
         output_dir: Directory for saved outputs.
     """
 
@@ -47,7 +47,7 @@ def run_genomic_region(
     meta = seq_data.metadata_df if seq_data.metadata_df is not None else pd.DataFrame()
     device = str(next(model.parameters()).device)
 
-    region_cfg = cfg.genomic_region
+    region_cfg = cfg.method
     fasta_only = region_cfg.get("fasta_file") is not None and len(sequences) == 0
 
     # Load coordinates from TSV when running in fasta-only mode
@@ -200,7 +200,7 @@ def _load_target_data(region_cfg, chrom, start, end, n_input_bins, model_bin_siz
         from omegaconf import OmegaConf
 
         viz_override = OmegaConf.create({"visualization": {"show_target": False}})
-        cfg = OmegaConf.merge(cfg, {"genomic_region": viz_override})
+        cfg = OmegaConf.merge(cfg, {"method": viz_override})
 
     return targets_full, cell_type, cfg
 

@@ -279,7 +279,12 @@ def main(cfg: DictConfig) -> None:
 
 def _load_seq_data(cfg: DictConfig, model) -> SequenceData:
     """Load sequences into a SequenceData container based on config."""
-    _genomic_region_fasta = "genomic_region" in cfg and cfg.genomic_region.get("fasta_file") is not None
+    method_cfg = cfg.get("method")
+    _genomic_region_fasta = (
+        isinstance(method_cfg, DictConfig)
+        and method_cfg.get("name") == "genomic_region"
+        and method_cfg.get("fasta_file") is not None
+    )
 
     if _genomic_region_fasta:
         logger.info("Skipping sequence encoding: genomic_region will fetch sequences from FASTA")

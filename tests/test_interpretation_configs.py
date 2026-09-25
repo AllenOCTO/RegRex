@@ -13,31 +13,24 @@ from omegaconf import OmegaConf
 from regrex.inference_tasks._common import _get_method_name
 
 CONF_DIR = Path(__file__).resolve().parents[1] / "conf"
-INTERPRETATION_TASKS = (
+INTERPRETATION_METHODS = (
     "contributions",
     "seqlets",
     "saturation_mutagenesis",
     "marginalization",
     "genomic_region",
 )
-METHOD_CASES = [("inference", "embeddings")]
-
-
-@pytest.mark.parametrize("task", INTERPRETATION_TASKS)
-def test_interpretation_task_presets(task: str) -> None:
-    with initialize_config_dir(config_dir=str(CONF_DIR), version_base=None):
-        cfg = compose(config_name="config_interpret", overrides=[f"task={task}"])
-
-    expected = OmegaConf.load(CONF_DIR / "task" / f"{task}.yaml")
-    assert OmegaConf.to_container(cfg[task], resolve=True) == OmegaConf.to_container(expected[task], resolve=True)
-    assert set(cfg) & set(INTERPRETATION_TASKS) == {task}
+METHOD_CASES = [("inference", "embeddings")] + [("interpret", method) for method in INTERPRETATION_METHODS]
 
 
 def test_interpretation_defaults_to_contributions() -> None:
     with initialize_config_dir(config_dir=str(CONF_DIR), version_base=None):
         cfg = compose(config_name="config_interpret")
 
-    assert set(cfg) & set(INTERPRETATION_TASKS) == {"contributions"}
+    assert cfg.method.name == "contributions"
+    assert cfg.method.backend == "gradient"
+    assert cfg.method.method == "saliency_map"
+    assert cfg.method.n_shuffles == 10
 
 
 @pytest.mark.parametrize("overrides", [[], ["method=embeddings"]], ids=["default", "explicit-method"])
@@ -56,21 +49,24 @@ def test_inference_uses_complete_embeddings_preset(overrides: list[str]) -> None
     assert cfg.save_embeddings is True
 
 
-@pytest.mark.parametrize("overrides", [[], ["task=marginalization"]], ids=["default", "explicit-task"])
-def test_marginalization_example_selects_one_task(overrides: list[str]) -> None:
+@pytest.mark.parametrize("overrides", [[], ["method=marginalization"]], ids=["default", "explicit-method"])
+def test_marginalization_example_selects_one_method(overrides: list[str]) -> None:
     with initialize_config_dir(config_dir=str(CONF_DIR), version_base=None):
         cfg = compose(config_name="example_marginalization", overrides=overrides)
-        base = compose(config_name="config_interpret", overrides=["task=marginalization"])
+        base = compose(config_name="config_interpret", overrides=["method=marginalization"])
 
-    assert set(cfg) & set(INTERPRETATION_TASKS) == {"marginalization"}
+    assert cfg.method.name == "marginalization"
     assert cfg.seed == base.seed
     assert cfg.device == base.device
     assert cfg.species == base.species
-    assert cfg.marginalization.motifs == ["GATAA", "CACGTG", "CANNTG", "TATAAA", "CAAT"]
-    assert cfg.marginalization.batch_size == 16
-    assert cfg.marginalization.position_testing.enabled is True
-    assert cfg.marginalization.position_testing.motif_index == base.marginalization.position_testing.motif_index
-    assert [position.fraction for position in cfg.marginalization.position_testing.positions] == [0.4, 0.5, 0.6]
+    assert cfg.method.motifs == ["GATAA", "CACGTG", "CANNTG", "TATAAA", "CAAT"]
+    assert cfg.method.batch_size == 16
+    assert cfg.method.position_testing.enabled is True
+    assert cfg.method.position_testing.motif_index == base.method.position_testing.motif_index
+    assert [position.fraction for position in cfg.method.position_testing.positions] == [0.4, 0.5, 0.6]
+    assert cfg.data.source == "synthetic"
+    assert cfg.data.n_sequences == 5
+    assert cfg.data.motifs.GATAA == [50000, 98000, 146000]
 
 
 @pytest.mark.parametrize(("entrypoint", "method"), METHOD_CASES)
@@ -89,6 +85,12 @@ def test_method_presets_are_flat(entrypoint: str, method: str) -> None:
     [
         ("inference", "embeddings", "pca.enabled", "true", True),
         ("inference", "embeddings", "batch_size", "8", 8),
+        ("interpret", "contributions", "backend", "tangermeme", "tangermeme"),
+        ("interpret", "contributions", "n_shuffles", "20", 20),
+        ("interpret", "seqlets", "method", "tfmodisco", "tfmodisco"),
+        ("interpret", "saturation_mutagenesis", "start", "12", 12),
+        ("interpret", "marginalization", "motifs", "[GATAA,TACAGT]", ["GATAA", "TACAGT"]),
+        ("interpret", "genomic_region", "visualization.show_target", "false", False),
     ],
 )
 def test_method_parameter_overrides(entrypoint: str, method: str, parameter: str, value: str, expected: object) -> None:
@@ -126,16 +128,23 @@ def test_entrypoint_dispatches_explicit_method(
     cfg.hydra.runtime.output_dir = str(tmp_path)
     monkeypatch.setattr(HydraConfig.instance(), "cfg", None)
     HydraConfig.instance().set_config(cfg)
-    runner = Mock()
-    monkeypatch.setattr(module, f"run_{method}", runner)
+    runners = {}
+    for name in INTERPRETATION_METHODS if entrypoint == "interpret" else ("embeddings",):
+        runners[name] = Mock()
+        monkeypatch.setattr(module, f"run_{name}", runners[name])
 
     module.main.__wrapped__(cfg)
 
-    runner.assert_called_once()
-    args = runner.call_args.args
+    runners[method].assert_called_once()
+    for name, runner in runners.items():
+        if name != method:
+            runner.assert_not_called()
+    args = runners[method].call_args.args
     assert args[1].integer_encoded.shape == (2, 64)
     assert args[2] is cfg
     assert args[-1] == tmp_path
+    if method == "marginalization":
+        assert args[3] == "cpu"
 
 
 @pytest.mark.parametrize("entrypoint", ["inference"])
@@ -147,7 +156,9 @@ def test_missing_method_name_fails_before_model_loading(entrypoint: str, method_
         module.main.__wrapped__(cfg)
 
 
-@pytest.mark.parametrize(("entrypoint", "method"), [("inference", name) for name in (*INTERPRETATION_TASKS, "unknown")])
+@pytest.mark.parametrize(
+    ("entrypoint", "method"), [("inference", name) for name in (*INTERPRETATION_METHODS, "unknown")]
+)
 def test_unsupported_method_fails_before_model_loading(entrypoint: str, method: str) -> None:
     module = import_module(f"regrex.{entrypoint}")
     with pytest.raises(ValueError, match=r"Unsupported method\.name.*supported methods:"):
@@ -202,3 +213,16 @@ def test_external_preset_uses_canonical_runner_keys(
 def test_prediction_task_root_is_independent_of_method() -> None:
     cfg = OmegaConf.create({"task": {"name": "regression"}, "method": {"name": "embeddings", "batch_size": 8}})
     assert _get_method_name(cfg, ("embeddings",)) == "embeddings"
+
+
+@pytest.mark.parametrize(
+    ("payload", "error"),
+    [
+        ({}, r"Missing method\.name"),
+        ({"method": {"name": "embeddings"}}, r"Unsupported method\.name"),
+    ],
+)
+def test_interpretation_validates_method_before_model_loading(payload: dict[str, object], error: str) -> None:
+    module = import_module("regrex.interpret")
+    with pytest.raises(ValueError, match=error):
+        module.main.__wrapped__(OmegaConf.create(payload))

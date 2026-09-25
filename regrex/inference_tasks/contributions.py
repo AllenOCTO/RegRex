@@ -31,13 +31,13 @@ def run_contributions(
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying encoded sequences and optional metadata.
-        cfg: Full inference config.
+        cfg: Full config with contribution parameters in ``method``.
         output_dir: Directory for saved outputs.
     """
     from regrex.utils.sequence_encoding import indices_to_onehot
     from regrex.utils.visualize_contributions import plot_contribution_scores
 
-    cont_cfg = cfg.contributions
+    cont_cfg = cfg.method
     backend = cont_cfg.get("backend", "gradient")
     n = min(cont_cfg.n_sequences, len(seq_data))
     species_col = cfg.data.get("species_column")

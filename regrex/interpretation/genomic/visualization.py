@@ -522,7 +522,7 @@ def plot_genomic_region(
         attributions: Attribution scores, shape (seq_length,) - aggregated across nucleotides
         genes: List of gene dictionaries with keys: gene_name, start, end, strand, exons
         phylop_scores: Conservation scores over full region, shape (n_input_bins,)
-        cfg: Configuration object
+        cfg: Full configuration with plotting settings in ``method.visualization``.
         output_dir: Output directory for saving plots
         cell_type: Cell type name to display (optional)
         enhancers: List of enhancer dictionaries with keys: start, end, gene, celltypes (optional)
@@ -536,7 +536,7 @@ def plot_genomic_region(
         ...     genes, phylop, cfg, output_dir
         ... )
     """
-    viz_cfg = cfg.genomic_region.visualization
+    viz_cfg = cfg.method.visualization
 
     tracks_to_show = _determine_tracks(viz_cfg, attributions, ccre_tracks, genes, enhancers, phylop_scores)
     n_tracks = len(tracks_to_show)

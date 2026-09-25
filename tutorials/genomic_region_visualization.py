@@ -254,7 +254,8 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 viz_cfg = OmegaConf.create(
     {
         "model": {"bin_size": BIN_SIZE},
-        "genomic_region": {
+        "method": {
+            "name": "genomic_region",
             "visualization": {
                 "output_file": "genomic_region_simulated.png",
                 "dpi": 150,
@@ -278,7 +279,7 @@ viz_cfg = OmegaConf.create(
                     "plot_type": "line",
                     "color": "purple",
                 },
-            }
+            },
         },
     }
 )
