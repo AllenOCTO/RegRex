@@ -1,8 +1,46 @@
 """Shared utilities for inference tasks."""
 
+from omegaconf import DictConfig
+
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+
+def _get_method_name(cfg: DictConfig, supported_methods: tuple[str, ...]) -> str:
+    """Validate the flat method configuration before loading models or data."""
+    legacy_keys = sorted(
+        {
+            "task",
+            "contributions",
+            "embeddings",
+            "genomic_region",
+            "marginalization",
+            "saturation_mutagenesis",
+            "seqlets",
+        }
+        & set(cfg)
+    )
+    if legacy_keys:
+        msg = (
+            f"Retired method configuration keys: {', '.join(legacy_keys)}. "
+            "Select method=<preset> and move method parameters to method.<parameter> "
+            "with an explicit method.name."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+    method_cfg = cfg.get("method")
+    name = method_cfg.get("name") if isinstance(method_cfg, DictConfig) else None
+    if not isinstance(name, str) or not name:
+        msg = f"Missing method.name. Select method=<preset>; supported methods: {', '.join(supported_methods)}."
+        logger.error(msg)
+        raise ValueError(msg)
+    if name not in supported_methods:
+        msg = f"Unsupported method.name: {name!r}. Select method=<preset>; supported methods: {', '.join(supported_methods)}."
+        logger.error(msg)
+        raise ValueError(msg)
+    return name
 
 
 def sanitize_track_name(track_name: str, max_length: int = 100) -> str:

@@ -12,7 +12,14 @@ The interpretability module supports three main types of analysis:
 
 ## Choosing the Right Tool
 
-Interpretation and embedding extraction use separate entrypoints, with task presets in `conf/task/`.
+Interpretation and embedding extraction use separate entrypoints. Interpretation
+presets live in `conf/task/`; embedding presets live in `conf/method/`.
+
+**Breaking embedding configuration change:** inference now uses
+`method=embeddings` and flat `method.<parameter>` settings, identified by
+`cfg.method.name`. Old inference selectors and root embedding payloads are
+rejected. Interpretation retains its `task=<preset>` and named root settings.
+See the [CLI migration guide](../../docs/guides/inference.md#method-configuration-migration-breaking-change).
 
 ### 1. `interpret.py` - Interpretation tasks
 
@@ -59,14 +66,14 @@ uv run python regrex/interpret.py \
 
 ### 2. `inference.py` - Embedding extraction
 
-`conf/config_inference.yaml` selects `task: embeddings` from `conf/task/embeddings.yaml`.
+`conf/config_inference.yaml` selects `method: embeddings` from `conf/method/embeddings.yaml`.
 UMAP is enabled by default; t-SNE and PCA can be enabled independently.
 
 ```bash
 uv run python regrex/inference.py \
   data.file_path=sequences.tsv \
-  task=embeddings \
-  embeddings.pca.enabled=true
+  method=embeddings \
+  method.pca.enabled=true
 ```
 
 ### Attribution method comparison
@@ -141,7 +148,7 @@ Sequences → DeepLiftShap → Attributions → Seqlet discovery → JASPAR matc
 # Run tasks in separate invocations — one task per run
 uv run python regrex/inference.py \
   data.file_path=sequences.tsv \
-  task=embeddings
+  method=embeddings
 
 uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
@@ -162,13 +169,13 @@ uv run python regrex/inference.py \
   data=inference/zarr \
   data.zarr_root=/path/to/dataset.zarr \
   data.test_chroms=[chr1,chr3] \
-  task=embeddings
+  method=embeddings
 
 # Load from a FASTA file
 uv run python regrex/inference.py \
   data=inference/fasta \
   data.file_path=sequences.fa \
-  task=embeddings
+  method=embeddings
 ```
 
 ### Output Structure
@@ -816,7 +823,7 @@ uv run python regrex/interpret.py \
 ### Configuration files
 
 All parameters can be set in YAML config files. See `conf/config_interpret.yaml` and `conf/task/` for interpretation options,
-or `conf/config_inference.yaml` and `conf/task/embeddings.yaml` for embeddings.
+or `conf/config_inference.yaml` and `conf/method/embeddings.yaml` for embeddings.
 
 **Key differences from programmatic API:**
 
@@ -828,7 +835,7 @@ or `conf/config_inference.yaml` and `conf/task/embeddings.yaml` for embeddings.
 ## Additional Resources
 
 - Entrypoints: `regrex/interpret.py`, `regrex/inference.py`
-- Configuration: `conf/config_interpret.yaml`, `conf/config_inference.yaml`, `conf/task/`
+- Configuration: `conf/config_interpret.yaml`, `conf/config_inference.yaml`, `conf/task/`, `conf/method/embeddings.yaml`
 - Model wrappers: `regrex/interpretation/tangermeme/wrappers.py`
 - Attribution implementation: `regrex/interpretation/tangermeme/attribution.py`
 - Marginalization implementation: `regrex/interpretation/tangermeme/marginalization.py`

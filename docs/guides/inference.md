@@ -6,7 +6,7 @@
     ```bash
     # Inference: embeddings
     uv run python regrex/inference.py \
-        data.file_path=sequences.tsv task=embeddings
+        data.file_path=sequences.tsv method=embeddings
 
     # Interpretation: attribution scores, seqlets, ISM, etc.
     uv run python regrex/interpret.py \
@@ -52,6 +52,34 @@ multi-genome / metadata patterns.
 
 ## CLI workflow (recommended)
 
+### Method configuration migration (breaking change)
+
+`inference.py` selects `method=embeddings` from `conf/method/embeddings.yaml`.
+Its payload is flat: `cfg.method.name` identifies the algorithm and
+`cfg.method.<parameter>` contains its settings. For example:
+
+```yaml
+defaults:
+  - method: embeddings
+  - _self_
+
+method:
+  pca:
+    enabled: true
+```
+
+Use `method=embeddings method.pca.enabled=true` instead of the retired inference
+paths `task=embeddings embeddings.pca.enabled=true`. Old root `embeddings:`
+payloads and `task` selectors are rejected by inference, not inferred or merged.
+Do not nest parameters under `method.embeddings`. The preset supplies
+`method.name: embeddings`; standalone configs must supply the name explicitly.
+Changing only `method.name` does not load a preset's parameters.
+Embedding defaults and shared data/model/seed/device/species/plot/output settings
+are unchanged.
+
+`interpret.py` still selects `task=<preset>` from `conf/task/`, with parameters
+under the named root payload, such as `contributions.n_shuffles`.
+
 ### Inference: Embeddings
 
 ```bash
@@ -59,14 +87,14 @@ multi-genome / metadata patterns.
 uv run python regrex/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    task=embeddings
+    method=embeddings
 
 # From a FASTA file
 uv run python regrex/inference.py \
     model=enformer_pretrained \
     data=inference/fasta \
     data.file_path=/path/to/sequences.fa \
-    task=embeddings
+    method=embeddings
 ```
 
 ### Interpretation: Contribution scores

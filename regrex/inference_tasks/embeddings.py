@@ -31,7 +31,7 @@ def run_embeddings(
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying encoded sequences and optional metadata.
-        cfg: Full inference config.
+        cfg: Full config with embedding parameters in ``method``.
         output_dir: Directory for saved outputs.
 
     Returns:
@@ -39,7 +39,7 @@ def run_embeddings(
     """
     from regrex.interpretation import extract_layer_embeddings
 
-    emb_cfg = cfg.embeddings
+    emb_cfg = cfg.method
     species_col = cfg.data.get("species_column")
     default_species = cfg.get("species")
     meta = seq_data.metadata_df if seq_data.metadata_df is not None else pd.DataFrame(index=range(len(seq_data)))
