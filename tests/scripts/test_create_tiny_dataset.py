@@ -10,7 +10,7 @@ import pytest
 import zarr
 
 from regrex.data.annotation_access import publish_frame
-from regrex.data.annotations import split_info
+from regrex.data.annotations import InvalidAnnotationError, split_info
 from regrex.data.dataset_store import UnsupportedDatasetError, read_inventory, resolve, stamp_schema_version
 from regrex.utils.sequence_encoding import NUM_BASES
 
@@ -23,6 +23,14 @@ _spec.loader.exec_module(create_tiny_dataset)
 SPECIES = "human"
 N, L, OUTPUT_BINS, C = 6, 16, 2, 3
 TRACK_IDS = [f"ct_{i}" for i in range(C)]
+
+
+def _snapshot(path: Path) -> dict[Path, bytes]:
+    return {item.relative_to(path): item.read_bytes() for item in path.rglob("*") if item.is_file()}
+
+
+def _assert_no_staging_store(output_path: Path) -> None:
+    assert not list(output_path.glob(".dataset.zarr.*.tmp"))
 
 
 def _build_input(input_path: Path) -> zarr.Group:
@@ -62,6 +70,80 @@ def test_unsupported_source_leaves_existing_destination_untouched(tmp_path):
             input_path=source, output_path=output, species_list=[SPECIES], n_samples=2
         )
     assert {p.relative_to(output): p.read_bytes() for p in output.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("problem", ["missing_id", "target_rank", "row_count"])
+def test_invalid_core_source_leaves_existing_destination_untouched(tmp_path, problem):
+    source = tmp_path / "in"
+    group = _build_input(source)
+    if problem == "missing_id":
+        del group["id"]
+    elif problem == "target_rank":
+        group.create_array("target", data=np.zeros((N, C), dtype=np.float32), overwrite=True)
+    else:
+        group["target"].resize((N - 1, OUTPUT_BINS, C))
+    output = tmp_path / "out"
+    _build_input(output)
+    before = _snapshot(output)
+
+    with pytest.raises(InvalidAnnotationError):
+        create_tiny_dataset.create_tiny_multispecie_zarr(source, output, [SPECIES], n_samples=2)
+
+    assert _snapshot(output) == before
+    _assert_no_staging_store(output)
+
+
+def test_corrupt_source_annotation_leaves_existing_destination_untouched(tmp_path):
+    source = tmp_path / "in"
+    _build_input(source)
+    source_store = source / "dataset.zarr"
+    _publish_source_annotations(source_store)
+    root = zarr.open_group(source_store, mode="a")
+    entry = read_inventory(root).entry_for(SPECIES, "sequences")
+    assert entry is not None
+    root[entry.path]["split"][0] = "test"
+    output = tmp_path / "out"
+    _build_input(output)
+    before = _snapshot(output)
+
+    with pytest.raises(InvalidAnnotationError, match="content changed"):
+        create_tiny_dataset.create_tiny_multispecie_zarr(source, output, [SPECIES], n_samples=2)
+
+    assert _snapshot(output) == before
+    _assert_no_staging_store(output)
+
+
+def test_unknown_species_leaves_existing_destination_untouched(tmp_path):
+    source = tmp_path / "in"
+    _build_input(source)
+    output = tmp_path / "out"
+    _build_input(output)
+    before = _snapshot(output)
+
+    with pytest.raises(ValueError, match="not found in the source store"):
+        create_tiny_dataset.create_tiny_multispecie_zarr(source, output, ["mouse"], n_samples=2)
+
+    assert _snapshot(output) == before
+    _assert_no_staging_store(output)
+
+
+def test_mid_copy_failure_leaves_existing_destination_untouched(tmp_path, monkeypatch):
+    source = tmp_path / "in"
+    _build_input(source)
+    _publish_source_annotations(source / "dataset.zarr")
+    output = tmp_path / "out"
+    _build_input(output)
+    before = _snapshot(output)
+
+    def fail_publish(*args, **kwargs):
+        raise OSError("simulated annotation publication failure")
+
+    monkeypatch.setattr(create_tiny_dataset, "publish", fail_publish)
+    with pytest.raises(OSError, match="simulated annotation publication failure"):
+        create_tiny_dataset.create_tiny_multispecie_zarr(source, output, [SPECIES], n_samples=2)
+
+    assert _snapshot(output) == before
+    _assert_no_staging_store(output)
 
 
 def _publish_source_annotations(store: Path) -> None:
