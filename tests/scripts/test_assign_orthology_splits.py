@@ -1,6 +1,9 @@
 """Tests for scripts/assign_orthology_splits.py."""
 
+import argparse
+import hashlib
 import importlib.util
+import pickle
 import sys
 from pathlib import Path
 
@@ -116,3 +119,69 @@ def test_multi_species_publication_is_atomic_and_retryable(tmp_path, monkeypatch
         assert resolve(store, species, "sequences").read()["split"].tolist() == ["test", "test", "val", "train"]
         assert old is not None
         assert zarr.open_group(store, mode="r").get(old.path) is None
+
+
+def test_split_provenance_records_all_source_annotation_identities(tmp_path):
+    store = make_store(tmp_path / "s.zarr", species="human", n_sequences=4)
+    make_store(store, species="mouse", n_sequences=4)
+    species_list = ["human", "mouse"]
+    sources = {
+        species: {"species": species, **resolve(store, species, "sequences").identity()} for species in species_list
+    }
+    provenance = {
+        "orthology_graph_sha256": "abc123",
+        "skip_within_species_edges": True,
+        "overlap_threshold_percent": 25.0,
+    }
+    splits = {
+        name: dict.fromkeys(species_list, indices) for name, indices in (("train", [0, 1]), ("val", [2]), ("test", [3]))
+    }
+
+    assign_orthology_splits.assign_splits_to_sequences(species_list, splits, store, provenance=provenance)
+
+    for species in species_list:
+        attrs = resolve(store, species, "sequences").dataset()["split"].attrs
+        assert {key: attrs[key] for key in provenance} == provenance
+        assert attrs["source_annotation"] == sources[species]
+        assert attrs["source_annotations"] == sources
+
+
+def test_split_params_include_all_graph_construction_inputs(tmp_path):
+    graph_path = tmp_path / "graph.pkl"
+    graph_path.write_bytes(b"exact graph bytes")
+    args = argparse.Namespace(
+        orthology_graph=graph_path,
+        zarr_root=tmp_path / "s.zarr",
+        species=["human", "mouse"],
+        ratios=[0.8, 0.1, 0.1],
+        seed=42,
+        min_component_size=2,
+        skip_within_species_edges=True,
+        overlap_threshold_percent=25.0,
+    )
+
+    params = assign_orthology_splits.split_params(args)
+
+    assert params["skip_within_species_edges"] is True
+    assert params["overlap_threshold_percent"] == 25.0
+    assert params["orthology_graph_sha256"] == hashlib.sha256(b"exact graph bytes").hexdigest()
+
+
+def test_graph_load_and_digest_use_one_byte_snapshot(tmp_path, monkeypatch):
+    graph_path = tmp_path / "graph.pkl"
+    payload = pickle.dumps({"graph": {"node": "value"}})
+    calls = 0
+
+    def read_once(_path):
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise AssertionError("graph file was read more than once")
+        return payload
+
+    monkeypatch.setattr(Path, "read_bytes", read_once)
+    graph, digest = assign_orthology_splits.load_orthology_graph_with_sha256(graph_path)
+
+    assert graph == {"node": "value"}
+    assert digest == hashlib.sha256(payload).hexdigest()
+    assert calls == 1

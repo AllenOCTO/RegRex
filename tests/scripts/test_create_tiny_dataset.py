@@ -1,6 +1,8 @@
 """Tests for scripts/create_tiny_dataset.py."""
 
+import hashlib
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -10,7 +12,7 @@ import pytest
 import zarr
 
 from regrex.data.annotation_access import publish_frame
-from regrex.data.annotations import InvalidAnnotationError, split_info
+from regrex.data.annotations import PROVENANCE_ATTR, InvalidAnnotationError, split_info
 from regrex.data.dataset_store import UnsupportedDatasetError, read_inventory, resolve, stamp_schema_version
 from regrex.utils.sequence_encoding import NUM_BASES
 
@@ -156,9 +158,16 @@ def _publish_source_annotations(store: Path) -> None:
         description="Test sequences.",
         variables={"split": split_info("Test split.")},
         produced_by="test",
+        provenance={"fixture": {"source": "sequences"}},
     )
     publish_frame(
-        store, SPECIES, "tracks", pd.DataFrame({"track_id": TRACK_IDS}), description="Test tracks.", produced_by="test"
+        store,
+        SPECIES,
+        "tracks",
+        pd.DataFrame({"track_id": TRACK_IDS}),
+        description="Test tracks.",
+        produced_by="test",
+        provenance={"fixture": {"source": "tracks"}},
     )
 
 
@@ -167,6 +176,8 @@ def test_tiny_copy_publishes_sequences_and_tracks(tmp_path):
     _build_input(tmp_path / "in")
     store = tmp_path / "in" / "dataset.zarr"
     _publish_source_annotations(store)
+    source_sequences = resolve(store, SPECIES, "sequences")
+    source_tracks = resolve(store, SPECIES, "tracks")
     output_path = tmp_path / "out"
 
     create_tiny_dataset.create_tiny_multispecie_zarr(
@@ -180,6 +191,26 @@ def test_tiny_copy_publishes_sequences_and_tracks(tmp_path):
     assert sequences_entry is not None and tracks_entry is not None
     assert sequences_entry.n_rows == 2  # n_samples=2 requested
     assert tracks_entry.n_rows == C  # tracks are copied in full, not subsetted
+
+    sequences = resolve(out_store, SPECIES, "sequences").dataset()
+    tracks = resolve(out_store, SPECIES, "tracks").dataset()
+    sequence_provenance = sequences.attrs[PROVENANCE_ATTR]
+    track_provenance = tracks.attrs[PROVENANCE_ATTR]
+    assert sequence_provenance["subsetted_from"]["annotation"] == {
+        "identity": source_sequences.identity(),
+        "provenance": {"fixture": {"source": "sequences"}},
+    }
+    assert track_provenance["subsetted_from"]["annotation"] == {
+        "identity": source_tracks.identity(),
+        "provenance": {"fixture": {"source": "tracks"}},
+    }
+    selected_ids = resolve(out_store, SPECIES, "sequences").read()["id"].tolist()
+    selected = [{"position": int(value[1:]), "id": value} for value in selected_ids]
+    payload = json.dumps(selected, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    expected_digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    expected_sampling = {"seed": 0, "n_samples": 2, "selected_rows_sha256": expected_digest}
+    assert sequence_provenance["sampling"] == expected_sampling
+    assert track_provenance["sampling"] == expected_sampling
 
 
 def test_missing_sequences_annotation_is_skipped(tmp_path):
@@ -197,6 +228,22 @@ def test_missing_sequences_annotation_is_skipped(tmp_path):
     inventory = read_inventory(zarr.open_group(out_store, mode="r"))
     assert inventory.entry_for(SPECIES, "sequences") is None
     assert inventory.entry_for(SPECIES, "tracks") is None
+
+
+def test_fraction_sampling_control_is_recorded(tmp_path):
+    _build_input(tmp_path / "in")
+    store = tmp_path / "in" / "dataset.zarr"
+    _publish_source_annotations(store)
+    output_path = tmp_path / "out"
+
+    create_tiny_dataset.create_tiny_multispecie_zarr(
+        input_path=tmp_path / "in", output_path=output_path, species_list=[SPECIES], fraction=0.5, seed=7
+    )
+
+    provenance = resolve(output_path / "dataset.zarr", SPECIES, "sequences").dataset().attrs[PROVENANCE_ATTR]
+    assert provenance["sampling"]["fraction"] == 0.5
+    assert provenance["sampling"]["seed"] == 7
+    assert "n_samples" not in provenance["sampling"]
 
 
 def test_descriptions_and_split_role_are_preserved(tmp_path):

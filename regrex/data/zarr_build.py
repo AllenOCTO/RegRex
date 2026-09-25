@@ -746,6 +746,11 @@ def write_species(
         pd.DataFrame({"track_id": celltype_names}),
         description=f"Tracks from {F} bigWig files.",
         produced_by="regrex.data.zarr_build.write_species",
+        provenance={
+            "track_sources": [
+                {"track_id": str(track_id), "bigwig": str(bigwig_path)} for track_id, bigwig_path in bigwigs.items()
+            ]
+        },
     )
     logger.info(f"[{name}] published tracks annotation: {tracks_entry.path}")
 

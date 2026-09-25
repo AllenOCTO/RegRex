@@ -16,6 +16,8 @@ python scripts/create_tiny_dataset.py \
 """
 
 import argparse
+import hashlib
+import json
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,7 +29,7 @@ import pandas as pd
 import xarray as xr
 import zarr
 
-from regrex.data.annotations import AxisName, MissingAnnotationError
+from regrex.data.annotations import PROVENANCE_ATTR, AxisName, MissingAnnotationError
 from regrex.data.dataset_store import (
     DATASET_ZARR_FORMAT,
     AnnotationInventory,
@@ -57,7 +59,10 @@ class _PreparedSpecies:
     sequences: xr.Dataset | None
     sequence_dim: str | None
     tracks: xr.Dataset | None
+    sequence_source: dict[str, object] | None
+    track_source: dict[str, object] | None
     split: pd.Series | None
+    sampling: dict[str, object]
 
 
 def verify_dataset_integrity(zarr_path: Path, species: str) -> bool:
@@ -118,6 +123,22 @@ def _sample_positions(
     return sorted(sampled.index.tolist())
 
 
+def _selection_digest(group: zarr.Group, indices: list[int]) -> str:
+    """Stable SHA-256 over the exact ordered source positions and IDs selected."""
+    source_ids = np.asarray(cast(zarr.Array, group["id"]).oindex[np.asarray(indices, dtype=np.int64)])
+    selected = [
+        {"position": int(position), "id": str(source_id)}
+        for position, source_id in zip(indices, source_ids.tolist(), strict=True)
+    ]
+    payload = json.dumps(selected, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _source_annotation(identity: dict[str, object], dataset: xr.Dataset) -> dict[str, object]:
+    """JSON-serializable identity and prior provenance of a source annotation."""
+    return {"identity": identity, "provenance": dataset.attrs.get(PROVENANCE_ATTR)}
+
+
 def _preflight_source(
     input_zarr: Path,
     input_root: zarr.Group,
@@ -146,17 +167,21 @@ def _preflight_source(
             logger.warning(f"[{name}] No sequence annotation in the source; sampling uniformly.")
             sequences_ds = None
             sequence_dim = None
+            sequence_source = None
         else:
             sequences_ref = resolve(input_zarr, name, "sequences", root=input_root, inventory=inventory)
             sequences_ds = sequences_ref.dataset()
             sequence_dim = sequences_ref.axis.dim
+            sequence_source = _source_annotation(sequences_ref.identity(), sequences_ds)
 
         tracks_entry = inventory.entry_for(name, "tracks")
         if tracks_entry is None:
             tracks_ds = None
+            track_source = None
         else:
             tracks_ref = resolve(input_zarr, name, "tracks", root=input_root, inventory=inventory)
             tracks_ds = tracks_ref.dataset()
+            track_source = _source_annotation(tracks_ref.identity(), tracks_ds)
 
         split = None
         if sequences_ds is not None:
@@ -165,6 +190,14 @@ def _preflight_source(
             else:
                 logger.warning(f"[{name}] sequence annotation has no 'split' column; sampling uniformly.")
         indices = _sample_positions(n_rows, split, fraction=fraction, n_samples=n_samples, seed=seed)
+        sampling: dict[str, object] = {
+            "seed": int(seed),
+            "selected_rows_sha256": _selection_digest(group, indices),
+        }
+        if n_samples is None:
+            sampling["fraction"] = float(fraction)
+        else:
+            sampling["n_samples"] = int(n_samples)
         prepared.append(
             _PreparedSpecies(
                 name,
@@ -172,7 +205,10 @@ def _preflight_source(
                 sequences_ds,
                 sequence_dim,
                 tracks_ds,
+                sequence_source,
+                track_source,
                 split,
+                sampling,
             )
         )
     return prepared
@@ -211,30 +247,39 @@ def _write_staged_store(
                     {key: value for key, value in source_array.attrs.items() if key not in _TRACK_NAME_ATTRS}
                 )
 
-            provenance = {
-                "subsetted_from": {"store": str(input_zarr), "species": item.name},
+            source = {"store": str(input_zarr), "species": item.name}
+            provenance: dict[str, object] = {
                 "n_sampled_rows": len(item.indices),
+                "sampling": item.sampling,
             }
             if item.sequences is not None:
                 assert item.sequence_dim is not None
+                assert item.sequence_source is not None
                 publish(
                     staged_zarr,
                     item.name,
                     "sequences",
                     item.sequences.isel({item.sequence_dim: item.indices}),
                     produced_by="scripts/create_tiny_dataset.py",
-                    provenance=provenance,
+                    provenance={
+                        **provenance,
+                        "subsetted_from": {**source, "annotation": item.sequence_source},
+                    },
                 )
             else:
                 logger.info(f"[{item.name}] No sequence annotation to copy.")
             if item.tracks is not None:
+                assert item.track_source is not None
                 publish(
                     staged_zarr,
                     item.name,
                     "tracks",
                     item.tracks,
                     produced_by="scripts/create_tiny_dataset.py",
-                    provenance=provenance,
+                    provenance={
+                        **provenance,
+                        "subsetted_from": {**source, "annotation": item.track_source},
+                    },
                 )
             else:
                 logger.info(f"[{item.name}] No tracks annotation to copy.")
