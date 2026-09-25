@@ -14,6 +14,7 @@ import zarr
 from pyfaidx import Fasta
 
 from regrex.data import zarr_build as zarr_build_module
+from regrex.data.annotations import PROVENANCE_ATTR
 from regrex.data.dataset_store import DATASET_SCHEMA_VERSION, SCHEMA_VERSION_ATTR, resolve
 from regrex.data.zarr_build import (
     bigwig_bins_strict,
@@ -406,6 +407,11 @@ class TestWriteSpeciesIntegration:
         assert test_group["target"].shape == (2, 10, 2)  # 2 cell types
         tracks = resolve(str(zarr_path), "test", "tracks").read()
         assert tracks["track_id"].tolist() == ["Astrocyte", "L5_ET"]
+        tracks_ds = resolve(str(zarr_path), "test", "tracks").dataset()
+        assert tracks_ds.attrs[PROVENANCE_ATTR]["track_sources"] == [
+            {"track_id": "Astrocyte", "bigwig": str(bw_path)},
+            {"track_id": "L5_ET", "bigwig": str(bw_path2)},
+        ]
 
     def test_window_filtering(self, temp_dir, test_files):
         """Test that invalid windows are filtered"""

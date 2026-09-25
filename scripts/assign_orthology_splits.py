@@ -25,6 +25,7 @@ Usage:
 
 import argparse
 import collections
+import hashlib
 import pickle
 from datetime import datetime
 from pathlib import Path
@@ -123,19 +124,38 @@ def parse_args():
     return parser.parse_args()
 
 
-def load_orthology_graph(path: Path):
-    """Load orthology graph from pickle file.
+def _decode_orthology_graph(payload: bytes):
+    """Decode an orthology graph from exact pickle bytes.
 
     Handles both formats:
     - Dict with 'graph' key: {'graph': G, ...}
     - Direct NetworkX graph: G
     """
-    with open(path, "rb") as f:
-        graph_data = pickle.load(f)
+    graph_data = pickle.loads(payload)
 
     if isinstance(graph_data, dict) and "graph" in graph_data:
         return graph_data["graph"]
     return graph_data
+
+
+def load_orthology_graph(path: Path):
+    """Load an orthology graph from a pickle file."""
+    return _decode_orthology_graph(path.read_bytes())
+
+
+def load_orthology_graph_with_sha256(path: Path):
+    """Load and hash the same immutable byte snapshot of an orthology graph file."""
+    payload = path.read_bytes()
+    return _decode_orthology_graph(payload), hashlib.sha256(payload).hexdigest()
+
+
+def file_sha256(path: Path) -> str:
+    """SHA-256 of the exact graph input bytes used for this split."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _split_values(n_rows: int, splits: dict, species: str) -> np.ndarray:
@@ -184,8 +204,10 @@ def assign_splits_to_sequences(
     description = description or DEFAULT_SPLIT_DESCRIPTION
     # Check every species before writing any, so a failure cannot leave species on different schemes.
     planned = {}
+    sources = {}
     for species in species_list:
-        sequences = resolve(store_path, species, "sequences").dataset()
+        source = resolve(store_path, species, "sequences")
+        sequences = source.dataset()
         if column in sequences.data_vars and not overwrite:
             msg = (
                 f"[{species}] sequence annotation already has {column!r}; pass --overwrite or choose another --column."
@@ -193,6 +215,8 @@ def assign_splits_to_sequences(
             logger.error(msg)
             raise InvalidAnnotationError(msg)
         planned[species] = _split_values(int(sequences.sizes["sequence"]), splits, species)
+        # Path-free content identity: the source generation is deleted once the new one is registered.
+        sources[species] = {"species": species, **source.identity()}
 
     # One publication for all species: a failure leaves every species on its previous scheme.
     set_annotation_variables_many(
@@ -200,7 +224,10 @@ def assign_splits_to_sequences(
         {
             (species, "sequences"): {
                 column: AnnotationVariable(
-                    split, description=description, role=ROLE_SPLIT, attrs=dict(provenance or {})
+                    split,
+                    description=description,
+                    role=ROLE_SPLIT,
+                    attrs={**dict(provenance or {}), "source_annotation": sources[species]},
                 )
             }
             for species, split in planned.items()
@@ -230,7 +257,7 @@ def assign_splits_to_sequences(
     return stats
 
 
-def split_params(args: argparse.Namespace) -> dict:
+def split_params(args: argparse.Namespace, *, graph_sha256: str | None = None) -> dict:
     """Parameters that determine the split, for reproducibility."""
     return {
         "method": "orthology_component_split",
@@ -240,6 +267,9 @@ def split_params(args: argparse.Namespace) -> dict:
         "split_ratios": args.ratios,
         "seed": args.seed,
         "min_component_size": args.min_component_size,
+        "skip_within_species_edges": args.skip_within_species_edges,
+        "overlap_threshold_percent": args.overlap_threshold_percent,
+        "orthology_graph_sha256": graph_sha256 or file_sha256(args.orthology_graph),
         "created_at": datetime.now().isoformat(),
     }
 
@@ -270,7 +300,7 @@ def main():
 
     # Load orthology graph
     logger.info("Loading orthology graph...")
-    graph = load_orthology_graph(args.orthology_graph)
+    graph, graph_sha256 = load_orthology_graph_with_sha256(args.orthology_graph)
     logger.info(f"Loaded graph: {len(graph.nodes):,} nodes, {len(graph.edges):,} edges")
 
     # Build orthology index
@@ -301,7 +331,7 @@ def main():
         store_path=args.zarr_root,
         column=args.column,
         overwrite=args.overwrite,
-        provenance=split_params(args),
+        provenance=split_params(args, graph_sha256=graph_sha256),
         description=args.description or default_description(args),
     )
 
