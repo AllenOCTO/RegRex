@@ -421,3 +421,26 @@ class TestCreateRegions:
         assert ds.attrs["description"] == "Synthetic MPRA sequences."
         assert ann.split_variables(ds) == ["split"]
         assert "chromosome" not in ds
+
+
+class TestReservedNames:
+    """Variables can never shadow the axis identifiers."""
+
+    @pytest.mark.parametrize(
+        ("axis", "name"), [("tracks", "track"), ("tracks", "track_id"), ("regions", "region"), ("regions", "id")]
+    )
+    def test_axis_identifiers_are_rejected(self, tmp_path: Path, axis: str, name: str) -> None:
+        store = make_store(tmp_path / "ds", species=SPECIES, n_regions=4, track_ids=("a", "b"))
+        before = resolve(store, SPECIES, "tracks").read()["track_id"].tolist()
+        n = 4 if axis == "regions" else 2
+        with pytest.raises(InvalidAnnotationError, match="identify the"):
+            add_variable(store, SPECIES, axis, name, [f"x{i}" for i in range(n)], description="Shadow.", overwrite=True)
+        assert resolve(store, SPECIES, "tracks").read()["track_id"].tolist() == before
+
+    def test_frame_column_named_like_the_dimension_is_rejected(self, tmp_path: Path) -> None:
+        store = make_store(tmp_path / "ds", species=SPECIES, n_regions=2, track_ids=("a", "b"))
+        frame = pd.DataFrame({"track_id": ["a", "b"], "track": ["b", "a"]})
+        with pytest.raises(InvalidAnnotationError, match="identify the"):
+            publish_frame(
+                store, SPECIES, "tracks", frame, description="T.", variables={"track": "Shadow."}, produced_by="t"
+            )

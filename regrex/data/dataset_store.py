@@ -569,6 +569,7 @@ def set_variables(
     schema = ann.get_axis(axis)
     label = _label(species, axis)
     ds = _existing_or_new(store_path, species, schema, annotation_description, label=label)
+    ann.check_not_reserved(list(variables), schema, label=label)
     existing = sorted(set(variables) & {str(n) for n in ds.data_vars})
     if existing and not overwrite:
         _fail(

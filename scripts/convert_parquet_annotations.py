@@ -102,7 +102,11 @@ KNOWN_TRACK_DESCRIPTIONS: dict[str, str] = {
 
 
 def _is_split_scheme(values: pd.Series) -> bool:
-    return values.dtype == object and set(values.dropna()) <= {*SPLIT_NAMES, UNASSIGNED_SPLIT}
+    """True when every non-missing value is a split name, whatever the string representation."""
+    present = values.dropna()
+    if not (pd.api.types.is_string_dtype(values) or pd.api.types.is_object_dtype(values)) or present.empty:
+        return False
+    return all(isinstance(v, str) for v in present) and set(present) <= {*SPLIT_NAMES, UNASSIGNED_SPLIT}
 
 
 def _variable_infos(

@@ -105,6 +105,11 @@ class AnnotationAxis:
     id_name: str
     coordinates: Mapping[str, VariableKind]
 
+    @property
+    def reserved(self) -> tuple[str, str]:
+        """Names identifying the axis (dimension and ID column); never usable as variables."""
+        return (self.dim, self.id_name)
+
     def column_order(self, names: Sequence[str]) -> list[str]:
         """Deterministic column order: coordinates first, then the rest sorted."""
         rest = sorted(n for n in names if n not in self.coordinates)
@@ -286,6 +291,7 @@ def validate(ds: xr.Dataset, axis: AnnotationAxis, *, label: str) -> xr.Dataset:
     extra_coords = [name for name in ds.coords if name != axis.dim]
     if extra_coords:
         _fail(InvalidAnnotationError, f"{label}: unexpected coordinate(s) {extra_coords}; store them as variables.")
+    check_not_reserved([str(name) for name in ds.data_vars], axis, label=label)
     variables = {}
     for name in ds.data_vars:
         key = str(name)
@@ -329,6 +335,7 @@ def from_frame(
     for name in axis.coordinates:
         infos.setdefault(name, VariableInfo(COORDINATE_DESCRIPTIONS[name], role=ROLE_COORDINATE))
     value_columns = [name for name in columns if name != axis.id_name]
+    check_not_reserved(value_columns, axis, label=label)
     undescribed = [name for name in value_columns if name not in infos]
     if undescribed:
         _fail(InvalidAnnotationError, f"{label}: no description given for column(s) {undescribed}.")
@@ -345,6 +352,20 @@ def from_frame(
     }
     ds = xr.Dataset(data, coords={axis.dim: ids_arr}, attrs={**dict(attrs or {}), DESCRIPTION_ATTR: description})
     return validate(ds, axis, label=label)
+
+
+def check_not_reserved(names: Sequence[str], axis: AnnotationAxis, *, label: str) -> None:
+    """Reject variable names that would shadow the axis identifiers (see :attr:`AnnotationAxis.reserved`).
+
+    Raises:
+        InvalidAnnotationError: A name equals the axis dimension or ID column.
+    """
+    clashes = sorted(set(names) & set(axis.reserved))
+    if clashes:
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: {clashes} identify the {axis.name} axis and cannot be used as variable names.",
+        )
 
 
 def info_of(info: str | VariableInfo) -> VariableInfo:

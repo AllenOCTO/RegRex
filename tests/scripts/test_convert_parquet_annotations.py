@@ -309,3 +309,16 @@ def test_raw_fold_labels_are_not_marked_as_split(tmp_path, convert):
     convert.convert_parquet_annotations(store)
     regions = resolve(store, SPECIES, "regions").dataset()
     assert "role" not in regions["fold"].attrs
+
+
+@pytest.mark.parametrize("dtype", ["string", "string[pyarrow]", object])
+def test_split_columns_keep_their_role_for_any_string_dtype(tmp_path, convert, dtype):
+    store = _build_legacy(tmp_path / "ds")
+    path = Path(store).parent / "tables" / f"{SPECIES}_coords.parquet"
+    frame = pd.read_parquet(path)
+    frame["fold_0"] = pd.Series((["train", "val", "test"] * N)[: len(frame)], dtype=dtype)
+    frame.to_parquet(path, index=False)
+
+    convert.convert_parquet_annotations(store)
+    regions = resolve(store, SPECIES, "regions").dataset()
+    assert regions["fold_0"].attrs["role"] == "split"
