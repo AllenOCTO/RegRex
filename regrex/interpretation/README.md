@@ -15,11 +15,10 @@ The interpretability module supports three main types of analysis:
 Interpretation and embedding extraction use separate entrypoints. Interpretation
 presets live in `conf/task/`; embedding presets live in `conf/method/`.
 
-**Breaking embedding configuration change:** inference now uses
-`method=embeddings` and flat `method.<parameter>` settings, identified by
-`cfg.method.name`. Old inference selectors and root embedding payloads are
-rejected. Interpretation retains its `task=<preset>` and named root settings.
-See the [CLI migration guide](../../docs/guides/inference.md#method-configuration-migration-breaking-change).
+Inference uses `method=embeddings` and flat `method.<parameter>` settings,
+identified by `cfg.method.name`. Interpretation uses `task=<preset>` and
+named root settings. See the
+[configuration guide](../../docs/guides/inference.md#method-configuration).
 
 ### 1. `interpret.py` - Interpretation tasks
 

@@ -108,7 +108,7 @@ def test_method_parameter_overrides(entrypoint: str, method: str, parameter: str
     "override",
     ["task=embeddings", "embeddings.batch_size=8", "method.embeddings.batch_size=8", "method=unknown"],
 )
-def test_retired_or_unknown_cli_paths_fail_composition(config_name: str, override: str) -> None:
+def test_invalid_cli_paths_fail_composition(config_name: str, override: str) -> None:
     with initialize_config_dir(config_dir=str(CONF_DIR), version_base=None):
         with pytest.raises(ConfigCompositionException):
             compose(config_name=config_name, overrides=[override])
@@ -159,14 +159,14 @@ def test_unsupported_method_fails_before_model_loading(entrypoint: str, method: 
 
 
 @pytest.mark.parametrize("entrypoint", ["inference"])
-@pytest.mark.parametrize("legacy_key", ["task", *METHOD_NAMES])
+@pytest.mark.parametrize("root_key", ["task", *METHOD_NAMES])
 @pytest.mark.parametrize("include_method", [False, True])
-def test_legacy_selectors_are_not_inferred_or_ignored(entrypoint: str, legacy_key: str, include_method: bool) -> None:
+def test_root_method_settings_are_rejected(entrypoint: str, root_key: str, include_method: bool) -> None:
     module = import_module(f"regrex.{entrypoint}")
-    cfg = OmegaConf.create({legacy_key: "embeddings" if legacy_key == "task" else {}})
+    cfg = OmegaConf.create({root_key: "embeddings" if root_key == "task" else {}})
     if include_method:
         cfg.method = {"name": "embeddings"}
-    with pytest.raises(ValueError, match=r"Retired method configuration keys:.*method=<preset>"):
+    with pytest.raises(ValueError, match=r"Unsupported root configuration keys:.*method=<preset>"):
         module.main.__wrapped__(cfg)
 
 
@@ -181,8 +181,8 @@ def test_nested_method_payloads_are_rejected(wrapper: str) -> None:
 
 
 @pytest.mark.parametrize("entrypoint", ["inference"])
-def test_ambiguous_legacy_payloads_are_rejected(entrypoint: str) -> None:
+def test_multiple_root_method_payloads_are_rejected(entrypoint: str) -> None:
     module = import_module(f"regrex.{entrypoint}")
     cfg = OmegaConf.create({"contributions": {}, "embeddings": {}, "seqlets": {}})
-    with pytest.raises(ValueError, match=r"Retired method configuration keys: contributions, embeddings, seqlets"):
+    with pytest.raises(ValueError, match=r"Unsupported root configuration keys: contributions, embeddings, seqlets"):
         module.main.__wrapped__(cfg)

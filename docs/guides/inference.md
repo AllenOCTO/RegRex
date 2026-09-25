@@ -52,7 +52,7 @@ multi-genome / metadata patterns.
 
 ## CLI workflow (recommended)
 
-### Method configuration migration (breaking change)
+### Method configuration
 
 `inference.py` selects `method=embeddings` from `conf/method/embeddings.yaml`.
 Its payload is flat: `cfg.method.name` identifies the algorithm and
@@ -68,16 +68,15 @@ method:
     enabled: true
 ```
 
-Use `method=embeddings method.pca.enabled=true` instead of the retired inference
-paths `task=embeddings embeddings.pca.enabled=true`. Old root `embeddings:`
-payloads and `task` selectors are rejected by inference, not inferred or merged.
-Do not nest parameters under `method.embeddings`. The preset supplies
+Use `method=embeddings method.pca.enabled=true` to select a preset and enable PCA.
+Method parameters belong directly under `method`, without a preset-name wrapper.
+The preset supplies
 `method.name: embeddings`; standalone configs must supply the name explicitly.
 Changing only `method.name` does not load a preset's parameters.
-Embedding defaults and shared data/model/seed/device/species/plot/output settings
-are unchanged.
+Data, model, seed, device, species, plot and output settings are shared
+top-level configuration fields.
 
-`interpret.py` still selects `task=<preset>` from `conf/task/`, with parameters
+`interpret.py` selects `task=<preset>` from `conf/task/`, with parameters
 under the named root payload, such as `contributions.n_shuffles`.
 
 ### Inference: Embeddings

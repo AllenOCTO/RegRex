@@ -17,11 +17,11 @@ def _get_method_name(cfg: DictConfig, supported_methods: tuple[str, ...]) -> str
         "saturation_mutagenesis",
         "seqlets",
     }
-    legacy_keys = sorted({"task", *method_names} & set(cfg))
-    if legacy_keys:
+    invalid_root_keys = sorted({"task", *method_names} & set(cfg))
+    if invalid_root_keys:
         msg = (
-            f"Retired method configuration keys: {', '.join(legacy_keys)}. "
-            "Select method=<preset> and move method parameters to method.<parameter> "
+            f"Unsupported root configuration keys: {', '.join(invalid_root_keys)}. "
+            "Select method=<preset> and put parameters in method.<parameter> "
             "with an explicit method.name."
         )
         logger.error(msg)
