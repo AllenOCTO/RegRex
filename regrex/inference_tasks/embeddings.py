@@ -25,8 +25,8 @@ def run_embeddings(
 
     Output filenames default to ``embeddings.pt``, ``metadata_with_embeddings.tsv``,
     and ``{umap,tsne,pca}.png`` but can be overridden via the config:
-    ``embeddings.embeddings_filename``, ``embeddings.metadata_filename``, and
-    ``embeddings.{umap,tsne,pca}.filename``.
+    ``method.embeddings_filename``, ``method.metadata_filename``, and
+    ``method.{umap,tsne,pca}.filename``.
 
     Args:
         model: Model implementing BaseModel.
