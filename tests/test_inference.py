@@ -936,8 +936,6 @@ class TestRunGenomicRegion:
                     "gtf_file": None,
                     "enhancer_file": None,
                     "phylop_file": None,
-                },
-                "analysis": {
                     "visualization": {
                         "output_file": "genomic_region_plot.png",
                         "dpi": 100,
@@ -958,7 +956,7 @@ class TestRunGenomicRegion:
                             "plot_type": "line",
                             "color": "purple",
                         },
-                    }
+                    },
                 },
             }
         )
@@ -1007,8 +1005,6 @@ class TestRunGenomicRegion:
                     "gtf_file": None,
                     "enhancer_file": None,
                     "phylop_file": None,
-                },
-                "analysis": {
                     "visualization": {
                         "output_file": "genomic_region_plot.png",
                         "dpi": 100,
@@ -1029,7 +1025,7 @@ class TestRunGenomicRegion:
                             "plot_type": "line",
                             "color": "purple",
                         },
-                    }
+                    },
                 },
             }
         )
@@ -1079,8 +1075,6 @@ class TestRunGenomicRegion:
                     "gtf_file": None,
                     "enhancer_file": None,
                     "phylop_file": None,
-                },
-                "analysis": {
                     "visualization": {
                         "output_file": "genomic_region_plot.png",
                         "dpi": 100,
@@ -1094,7 +1088,7 @@ class TestRunGenomicRegion:
                         "show_enhancers": False,
                         "gene_track": {"show_gene_names": True, "font_size": 8, "max_gene_name_length": 20},
                         "attribution_track": {"plot_type": "line", "color": "purple"},
-                    }
+                    },
                 },
             }
         )
@@ -1150,8 +1144,6 @@ class TestRunGenomicRegion:
                     "gtf_file": None,
                     "enhancer_file": None,
                     "phylop_file": None,
-                },
-                "analysis": {
                     "visualization": {
                         "output_file": "genomic_region_plot.png",
                         "dpi": 100,
@@ -1165,7 +1157,7 @@ class TestRunGenomicRegion:
                         "show_enhancers": False,
                         "gene_track": {"show_gene_names": True, "font_size": 8, "max_gene_name_length": 20},
                         "attribution_track": {"plot_type": "line", "color": "purple"},
-                    }
+                    },
                 },
             }
         )
@@ -1206,8 +1198,6 @@ class TestRunGenomicRegion:
                     "gtf_file": None,
                     "enhancer_file": None,
                     "phylop_file": None,
-                },
-                "analysis": {
                     "visualization": {
                         "output_file": "genomic_region_plot.png",
                         "dpi": 100,
@@ -1221,7 +1211,7 @@ class TestRunGenomicRegion:
                         "show_enhancers": False,
                         "gene_track": {"show_gene_names": True, "font_size": 8, "max_gene_name_length": 20},
                         "attribution_track": {"plot_type": "line", "color": "purple"},
-                    }
+                    },
                 },
             }
         )
