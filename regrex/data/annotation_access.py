@@ -59,6 +59,7 @@ def publish_frame(
     variables: Mapping[str, str | VariableInfo] | None = None,
     produced_by: str,
     provenance: Mapping[str, Any] | None = None,
+    relabel_tracks: bool = False,
 ) -> AnnotationEntry:
     """:func:`publish` a DataFrame holding the axis ID column (``id`` or ``track_id``).
 
@@ -72,6 +73,9 @@ def publish_frame(
             Coordinates may be omitted; they get canonical descriptions.
         produced_by: Component writing it.
         provenance: JSON mapping describing how it was produced.
+        relabel_tracks: Allow replacing registered tracks with a different ``track_id`` order;
+            only for a ``target`` rewritten to that order (see
+            :func:`~regrex.data.dataset_store.publish_many`).
 
     Example:
         >>> publish_frame(store, "human", "sequences", frame, description="ATAC peaks, hg38",
@@ -82,7 +86,9 @@ def publish_frame(
     ds = ann.from_frame(
         frame, schema, label=annotation_label(species, axis), description=description, variables=variables
     )
-    return publish(store_path, species, axis, ds, produced_by=produced_by, provenance=provenance)
+    return publish(
+        store_path, species, axis, ds, produced_by=produced_by, provenance=provenance, relabel_tracks=relabel_tracks
+    )
 
 
 def set_annotation_variables(

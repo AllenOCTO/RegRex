@@ -518,6 +518,39 @@ class TestReservedNames:
             )
 
 
+class TestTrackOrder:
+    """Replacing tracks cannot silently move labels relative to the ``target`` channels."""
+
+    def test_reordered_track_ids_are_rejected(self, tmp_path: Path) -> None:
+        store = make_store(tmp_path / "ds", species=SPECIES, n_sequences=2, track_ids=("a", "b"))
+        before = read_inventory(zarr.open_group(store, mode="r")).entry_for(SPECIES, "tracks")
+        with pytest.raises(InvalidAnnotationError, match="track_id order at position 0"):
+            publish_frame(
+                store, SPECIES, "tracks", pd.DataFrame({"track_id": ["b", "a"]}), description="T.", produced_by="t"
+            )
+        assert read_inventory(zarr.open_group(store, mode="r")).entry_for(SPECIES, "tracks") == before
+        assert resolve(store, SPECIES, "tracks").read()["track_id"].tolist() == ["a", "b"]
+
+    def test_same_order_replacement_is_allowed(self, tmp_path: Path) -> None:
+        store = make_store(tmp_path / "ds", species=SPECIES, n_sequences=2, track_ids=("a", "b"))
+        frame = pd.DataFrame({"track_id": ["a", "b"], "assay": ["ATAC", "RNA"]})
+        publish_frame(store, SPECIES, "tracks", frame, description="T.", variables={"assay": "Assay."}, produced_by="t")
+        assert resolve(store, SPECIES, "tracks").read()["assay"].tolist() == ["ATAC", "RNA"]
+
+    def test_relabel_tracks_allows_a_new_order(self, tmp_path: Path) -> None:
+        store = make_store(tmp_path / "ds", species=SPECIES, n_sequences=2, track_ids=("a", "b"))
+        publish_frame(
+            store,
+            SPECIES,
+            "tracks",
+            pd.DataFrame({"track_id": ["b", "a"]}),
+            description="T.",
+            produced_by="t",
+            relabel_tracks=True,
+        )
+        assert resolve(store, SPECIES, "tracks").read()["track_id"].tolist() == ["b", "a"]
+
+
 class TestSetAnnotationVariablesMany:
     """Several annotations gain variables in one publication, or none does."""
 

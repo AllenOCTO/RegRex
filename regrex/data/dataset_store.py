@@ -537,6 +537,7 @@ def publish(
     *,
     produced_by: str,
     provenance: Mapping[str, Any] | None = None,
+    relabel_tracks: bool = False,
 ) -> AnnotationEntry:
     """Write, verify and register a new generation of an annotation, replacing the previous one.
 
@@ -553,6 +554,8 @@ def publish(
         produced_by: Component writing it (recorded in the inventory).
         provenance: JSON mapping stored as the dataset-level provenance attr; when omitted the
             attr already on ``ds`` (if any) is kept.
+        relabel_tracks: Allow replacing a registered tracks annotation with a different
+            ``track_id`` order (see :func:`publish_many`).
 
     Returns:
         The registered entry.
@@ -562,7 +565,26 @@ def publish(
     ds = ann.validate(ds, schema, label=label)
     if provenance is not None:
         ds.attrs[PROVENANCE_ATTR] = dict(provenance)
-    return publish_many(store_path, {(species, axis): ds}, produced_by=produced_by)[(species, axis)]
+    return publish_many(store_path, {(species, axis): ds}, produced_by=produced_by, relabel_tracks=relabel_tracks)[
+        (species, axis)
+    ]
+
+
+def _check_track_order_kept(
+    registered: xr.Dataset, candidate: xr.Dataset, schema: AnnotationAxis, *, label: str
+) -> None:
+    """Reject a tracks replacement whose ``track_id`` order differs from the registered one."""
+    old = [str(value) for value in registered[schema.dim].values]
+    new = [str(value) for value in candidate[schema.dim].values]
+    if old != new:
+        i = next((i for i, (a, b) in enumerate(zip(old, new, strict=False)) if a != b), min(len(old), len(new)))
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: replacing the registered tracks would change the track_id order at position {i} "
+            f"({old[i] if i < len(old) else None!r} -> {new[i] if i < len(new) else None!r}) while the "
+            "'target' channels stay in place. Keep the registered order, or pass relabel_tracks=True "
+            "after rewriting 'target' to the new order.",
+        )
 
 
 def publish_many(
@@ -570,6 +592,7 @@ def publish_many(
     datasets: Mapping[tuple[str, AxisName], xr.Dataset],
     *,
     produced_by: str,
+    relabel_tracks: bool = False,
 ) -> dict[tuple[str, AxisName], AnnotationEntry]:
     """Atomically register several annotations after staging and verifying every generation.
 
@@ -577,6 +600,14 @@ def publish_many(
     read-back checks as :func:`publish`. If staging or verification fails, all prior inventory
     entries and their generations remain authoritative; a retry removes unregistered staged
     generations before writing fresh candidates.
+
+    Replacing a registered tracks annotation must keep its ``track_id`` order: the labels would
+    otherwise move while the ``target`` channels stay put. ``relabel_tracks=True`` allows a new
+    order, for a ``target`` that was rewritten to match it.
+
+    Raises:
+        InvalidAnnotationError: A candidate fails validation or alignment, or would reorder a
+            registered tracks annotation without ``relabel_tracks``.
     """
     import regrex
 
@@ -599,6 +630,9 @@ def publish_many(
         group = species_group(root, species)
         check_store_alignment(candidate, schema, group, label=label)
         previous[key] = initial_inventory.entry_for(species, axis)
+        if axis == "tracks" and previous[key] is not None and not relabel_tracks:
+            registered = resolve(store_path, species, axis, root=root, inventory=initial_inventory).dataset()
+            _check_track_order_kept(registered, candidate, schema, label=label)
 
         axis_group = group.require_group(ANNOTATIONS_GROUP).require_group(axis)
         for name in list(axis_group.group_keys()):

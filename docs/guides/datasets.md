@@ -64,7 +64,9 @@ authoritative generation, its row count and its content digest.
 - **Verified, not trusted.** Opening a dataset for training checks presence, row count, content
   digest and alignment once, not per sample. Content changed outside RegRex fails that check.
 - **Additive by default.** New information is added as new variables; existing variables are
-  replaced only on request (`overwrite=True` / `--overwrite`).
+  replaced only on request (`overwrite=True` / `--overwrite`). Replacing the tracks annotation
+  keeps its `track_id` order, because `target` channels do not move with the labels;
+  `relabel_tracks=True` is only for a `target` rewritten to the new order.
 - **Failure-safe replacement.** A change writes a new generation, verifies it, then switches the
   inventory to it and deletes the superseded one. A failure leaves the previous annotation in use.
 - **Content identity, not location.** Caches key on annotation digests, never paths, so a moved or
