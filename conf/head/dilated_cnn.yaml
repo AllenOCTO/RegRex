@@ -1,0 +1,2 @@
+# DilatedCNNAdapter (replaces output_linear); num_tracks is inferred from the data.
+model_type: dilated_cnn

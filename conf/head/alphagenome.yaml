@@ -1,0 +1,4 @@
+# Replace the AlphaGenome modality head with a new randomly-initialized head.
+model_type: alphagenome
+modality: atac               # must match the checkpoint's primary_modality
+primary_resolution: 128      # must match the checkpoint's primary_resolution

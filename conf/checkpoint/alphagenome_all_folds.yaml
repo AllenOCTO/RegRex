@@ -1,0 +1,12 @@
+# AlphaGenome trunk trained on all folds, from HuggingFace Hub.
+# Set model_name to a local .safetensors path to skip the download.
+_target_: regrex.models.checkpoint_utils.load_model_from_pretrained
+model_name: gtca/alphagenome_pytorch
+source: alphagenome
+# HF Hub kwargs (used when model_name is a repo ID, not a local path):
+filename: model_all_folds.safetensors   # or model_fold_{0..3}.safetensors
+# hf_cache_dir: null                    # optional: local cache directory
+# Wrapper kwargs forwarded to AlphaGenomeWrapper.from_pretrained:
+primary_modality: atac                  # atac | dnase | rna_seq | procap | cage | chip_tf | chip_histone
+primary_resolution: 128                 # 1 or 128 bp
+prediction_space: experimental          # raw BigWig target / inference space

@@ -27,6 +27,13 @@ Each fine-tuning configuration selects a [prediction task](training.md#predictio
 for its loss, metrics and diagnostic callbacks. The `task` selector is independent
 of the `finetuning` and `two_stage` settings.
 
+Named pretrained weights live in `conf/checkpoint/` and output heads in `conf/head/`.
+Each configuration places its selections at `finetuning.pretrained_model` and
+`finetuning.adapter`. Individual keys under those nodes can still be overridden. To
+swap a whole block, override its selection, for example
+`checkpoint@finetuning.pretrained_model=<name>` or `head@finetuning.adapter=<name>`.
+The weights and head you choose must match the data's input length.
+
 ## Supported models
 
 | Model | Config | Pretrained source | Input length |

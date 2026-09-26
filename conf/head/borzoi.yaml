@@ -1,0 +1,3 @@
+# BorzoiAdapter; num_tracks is inferred from the data.
+model_type: borzoi
+# species: human  # Optional: defaults to "human" if available

@@ -20,6 +20,8 @@ defaults:
   - callbacks@callbacks.model_checkpoint: model_checkpoint
   - callbacks@callbacks.early_stopping: early_stopping
   - task: mpra_regression
+  - checkpoint@finetuning.pretrained_model: alphagenome_all_folds
+  - head@finetuning.adapter: mpra  # scalar readout -> (B, 1, 1)
   - override hydra/job_logging: custom
   - _self_
 
@@ -53,21 +55,6 @@ callbacks:
     patience: 5                      # ~5 epochs without val__loss improvement (reference behaviour)
 
 finetuning:
-  pretrained_model:
-    _target_: regrex.models.checkpoint_utils.load_model_from_pretrained
-    model_name: gtca/alphagenome_pytorch
-    source: alphagenome
-    filename: model_all_folds.safetensors
-    primary_modality: atac
-    primary_resolution: 128
-  adapter:
-    model_type: alphagenome_mpra     # AlphaGenomeAdapter scalar readout -> (B, 1, 1)
-    pooling:                         # concat all encoder bins; needs the exact bin count
-      _target_: regrex.models.pooling.FlattenPool
-      n_bins: 3                      # 281 bp -> 3 encoder bins at 128 bp resolution
-    hidden_sizes: [1024]
-    dropout: 0.1
-    input_length: ${data.input_length}
   freezing:
     unfreeze_groups: [head]          # Stage 1: probe the frozen encoder
 
