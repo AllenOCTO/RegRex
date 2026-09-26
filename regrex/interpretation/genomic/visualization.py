@@ -505,12 +505,14 @@ def plot_genomic_region(
     attributions: np.ndarray,
     genes: list,
     phylop_scores: np.ndarray,
-    cfg: DictConfig,
+    viz_cfg: DictConfig,
     output_dir: Path,
     cell_type: str = None,
     enhancers: list = None,
     ccre_tracks: list = None,
-):
+    *,
+    bin_size: int = 128,
+) -> None:
     """Create a comprehensive multi-panel plot of a genomic region.
 
     Args:
@@ -522,22 +524,21 @@ def plot_genomic_region(
         attributions: Attribution scores, shape (seq_length,) - aggregated across nucleotides
         genes: List of gene dictionaries with keys: gene_name, start, end, strand, exons
         phylop_scores: Conservation scores over full region, shape (n_input_bins,)
-        cfg: Full configuration with plotting settings in ``method.visualization``.
+        viz_cfg: Visualization settings, such as output_file, dpi and track visibility.
         output_dir: Output directory for saving plots
         cell_type: Cell type name to display (optional)
         enhancers: List of enhancer dictionaries with keys: start, end, gene, celltypes (optional)
         ccre_tracks: List of (label, elements) tuples where elements is a list of cCRE dicts.
             Each entry renders as a separate track row. Example:
             [("All cCREs", all_ccres), ("Immune B/T", immune_ccres)]
+        bin_size: Base pairs per prediction/target bin (default: 128).
 
     Examples:
         >>> plot_genomic_region(
         ...     "chr1", 1000000, 1196608, predictions, targets, attributions,
-        ...     genes, phylop, cfg, output_dir
+        ...     genes, phylop, viz_cfg, output_dir, bin_size=128
         ... )
     """
-    viz_cfg = cfg.method.visualization
-
     tracks_to_show = _determine_tracks(viz_cfg, attributions, ccre_tracks, genes, enhancers, phylop_scores)
     n_tracks = len(tracks_to_show)
     if n_tracks == 0:
@@ -550,8 +551,7 @@ def plot_genomic_region(
     if n_tracks == 1:
         axes = [axes]
 
-    model_bin_size = cfg.model.get("bin_size", 128)
-    coords = _compute_coordinates(start, end, model_bin_size, predictions, attributions)
+    coords = _compute_coordinates(start, end, bin_size, predictions, attributions)
 
     logger.info("Data shapes:")
     logger.info(f"  targets_full: {targets_full.shape}")

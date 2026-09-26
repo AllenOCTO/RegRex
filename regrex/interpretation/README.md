@@ -15,9 +15,25 @@ The interpretability module supports three main types of analysis:
 Interpretation and embedding extraction use separate entrypoints, with method presets in `conf/method/`.
 
 Both entrypoints select `method=<preset>` with flat `method.<parameter>`
-settings, identified by `cfg.method.name`. Standalone YAML configs use a
-`method:` mapping with an explicit `name:` and parameters directly alongside it,
-without a preset-name wrapper. See the
+settings. `cfg.method.name` identifies the runner kind, not the preset filename;
+custom presets can reuse a known runner. Contributions and seqlets use
+`method.algorithm` to select their inner algorithm.
+
+When extending `config_interpret`, select the method through `defaults`, not by
+setting only `method.name`:
+
+```yaml
+defaults:
+  - config_interpret
+  - override method: seqlets
+  - _self_
+
+method:
+  n_shuffles: 20
+```
+
+Standalone configs use a flat `method:` mapping with an explicit `name:` and
+parameters supported by that runner. See the
 [configuration guide](../../docs/guides/inference.md#method-configuration).
 
 ### 1. `interpret.py` - Interpretation methods
@@ -40,7 +56,7 @@ uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=contributions \
   method.backend=gradient \
-  method.method=saliency_map
+  method.algorithm=saliency_map
 
 # Or use tangermeme backend (more robust for Enformer, requires more compute)
 uv run python regrex/interpret.py \
@@ -639,8 +655,12 @@ python scripts/list_targets.py --query "K562" --export k562_tracks.tsv
 When analyzing multiple targets, control output behavior:
 
 ```yaml
+defaults:
+  - config_interpret
+  - override method: contributions
+  - _self_
+
 method:
-  name: contributions
   targets: [0, 5, 10]
   multi_target:
     save_individual: true        # Save each target separately
@@ -779,7 +799,7 @@ uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=contributions \
   method.backend=gradient \
-  method.method=saliency_map \
+  method.algorithm=saliency_map \
   method.target_idx=0 \
   method.n_sequences=10
 

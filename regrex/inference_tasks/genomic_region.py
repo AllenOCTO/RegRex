@@ -82,8 +82,8 @@ def run_genomic_region(
         n_input_bins = (end - start) // model_bin_size
 
         # Target data from BigWig
-        targets_full, cell_type, cfg = _load_target_data(
-            region_cfg, chrom, start, end, n_input_bins, model_bin_size, cfg
+        targets_full, cell_type, viz_cfg = _load_target_data(
+            region_cfg, chrom, start, end, n_input_bins, model_bin_size, region_cfg.visualization
         )
 
         # Attributions
@@ -116,11 +116,12 @@ def run_genomic_region(
             attributions=attributions,
             genes=genes,
             phylop_scores=phylop_scores,
-            cfg=cfg,
+            viz_cfg=viz_cfg,
             output_dir=output_dir,
             cell_type=cell_type,
             enhancers=enhancers,
             ccre_tracks=ccre_tracks,
+            bin_size=cfg.model.get("bin_size", 128),
         )
 
     logger.info("Completed genomic region visualization")
@@ -185,7 +186,7 @@ def _load_sequence(region_cfg, chrom, start, end, model, sequences, i, device) -
     return sequences[i : i + 1].to(device), start, end
 
 
-def _load_target_data(region_cfg, chrom, start, end, n_input_bins, model_bin_size, cfg):
+def _load_target_data(region_cfg, chrom, start, end, n_input_bins, model_bin_size, viz_cfg):
     """Load target BigWig data or return zeros."""
     from regrex.interpretation import extract_bigwig_values, extract_cell_type_from_bigwig
 
@@ -199,10 +200,9 @@ def _load_target_data(region_cfg, chrom, start, end, n_input_bins, model_bin_siz
         cell_type = region_cfg.get("cell_type_name") or None
         from omegaconf import OmegaConf
 
-        viz_override = OmegaConf.create({"visualization": {"show_target": False}})
-        cfg = OmegaConf.merge(cfg, {"method": viz_override})
+        viz_cfg = OmegaConf.merge(viz_cfg, {"show_target": False})
 
-    return targets_full, cell_type, cfg
+    return targets_full, cell_type, viz_cfg
 
 
 def _compute_attributions(

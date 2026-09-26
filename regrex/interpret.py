@@ -61,20 +61,22 @@ matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
 
 logger = setup_logger(__name__)
 
-VALID_METHODS = (
-    "contributions",
-    "seqlets",
-    "saturation_mutagenesis",
-    "marginalization",
-    "genomic_region",
-)
-
 
 @hydra.main(version_base=None, config_path=_config_path(), config_name="config_interpret")
 def main(cfg: DictConfig) -> None:
     """Run the interpretability analysis selected by ``method.name``."""
     load_dotenv()
-    method = _get_method_name(cfg, VALID_METHODS)
+    device: str  # Resolved after validation; the marginalization runner reads it at dispatch.
+    runners = {
+        "contributions": run_contributions,
+        "seqlets": run_seqlets,
+        "saturation_mutagenesis": run_saturation_mutagenesis,
+        "marginalization": lambda model, seq_data, cfg, output_dir: run_marginalization(
+            model, seq_data, cfg, device, output_dir
+        ),
+        "genomic_region": run_genomic_region,
+    }
+    method = _get_method_name(cfg, runners)
 
     logger.info("Configuration:\n%s", OmegaConf.to_yaml(cfg))
 
@@ -112,16 +114,7 @@ def main(cfg: DictConfig) -> None:
 
     logger.info(f"Running method: {method}")
 
-    if method == "contributions":
-        run_contributions(model, seq_data, cfg, output_dir)
-    elif method == "seqlets":
-        run_seqlets(model, seq_data, cfg, output_dir)
-    elif method == "saturation_mutagenesis":
-        run_saturation_mutagenesis(model, seq_data, cfg, output_dir)
-    elif method == "marginalization":
-        run_marginalization(model, seq_data, cfg, device, output_dir)
-    elif method == "genomic_region":
-        run_genomic_region(model, seq_data, cfg, output_dir)
+    runners[method](model, seq_data, cfg, output_dir)
 
     logger.info("Interpretation complete.")
 

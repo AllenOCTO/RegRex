@@ -23,13 +23,31 @@ INTERPRETATION_METHODS = (
 METHOD_CASES = [("inference", "embeddings")] + [("interpret", method) for method in INTERPRETATION_METHODS]
 
 
+def test_canonical_presets_match_dispatch_inventory(monkeypatch: pytest.MonkeyPatch) -> None:
+    dispatched = set()
+    for entrypoint in ("inference", "interpret"):
+        module = import_module(f"regrex.{entrypoint}")
+        validator = Mock(wraps=_get_method_name)
+        monkeypatch.setattr(module, "_get_method_name", validator)
+        with pytest.raises(ValueError, match=r"Missing method\.name"):
+            module.main.__wrapped__(OmegaConf.create({}))
+        runners = validator.call_args.args[1]
+        assert isinstance(runners, dict)
+        assert all(callable(runner) for runner in runners.values())
+        dispatched.update((entrypoint, name) for name in runners)
+
+    assert dispatched == set(METHOD_CASES)
+    assert len(dispatched) == len({name for _, name in dispatched})
+    assert {name for _, name in dispatched} == {path.stem for path in (CONF_DIR / "method").glob("*.yaml")}
+
+
 def test_interpretation_defaults_to_contributions() -> None:
     with initialize_config_dir(config_dir=str(CONF_DIR), version_base=None):
         cfg = compose(config_name="config_interpret")
 
     assert cfg.method.name == "contributions"
     assert cfg.method.backend == "gradient"
-    assert cfg.method.method == "saliency_map"
+    assert cfg.method.algorithm == "saliency_map"
     assert cfg.method.n_shuffles == 10
 
 
@@ -87,7 +105,7 @@ def test_method_presets_are_flat(entrypoint: str, method: str) -> None:
         ("inference", "embeddings", "batch_size", "8", 8),
         ("interpret", "contributions", "backend", "tangermeme", "tangermeme"),
         ("interpret", "contributions", "n_shuffles", "20", 20),
-        ("interpret", "seqlets", "method", "tfmodisco", "tfmodisco"),
+        ("interpret", "seqlets", "algorithm", "tfmodisco", "tfmodisco"),
         ("interpret", "saturation_mutagenesis", "start", "12", 12),
         ("interpret", "marginalization", "motifs", "[GATAA,TACAGT]", ["GATAA", "TACAGT"]),
         ("interpret", "genomic_region", "visualization.show_target", "false", False),
@@ -183,15 +201,19 @@ def test_unknown_method_parameters_name_unknown_and_valid_keys(caplog: pytest.Lo
 
 
 @pytest.mark.parametrize(
-    ("preset_name", "extra_parameters"),
-    [("fast_embeddings", {}), ("embeddings", {"n_shufles": 20})],
+    ("preset_name", "runner_name", "extra_parameters"),
+    [
+        ("fast_embeddings", "embeddings", {}),
+        ("embeddings", "embeddings", {"n_shufles": 20}),
+        ("fast_contributions", "contributions", {}),
+    ],
 )
 def test_external_preset_uses_canonical_runner_keys(
-    tmp_path: Path, preset_name: str, extra_parameters: dict[str, int]
+    tmp_path: Path, preset_name: str, runner_name: str, extra_parameters: dict[str, int]
 ) -> None:
     method_dir = tmp_path / "method"
     method_dir.mkdir()
-    preset = OmegaConf.load(CONF_DIR / "method" / "embeddings.yaml")
+    preset = OmegaConf.load(CONF_DIR / "method" / f"{runner_name}.yaml")
     preset.batch_size = 8
     OmegaConf.save(OmegaConf.merge(preset, extra_parameters), method_dir / f"{preset_name}.yaml")
     OmegaConf.save(
@@ -201,13 +223,13 @@ def test_external_preset_uses_canonical_runner_keys(
     with initialize_config_dir(config_dir=str(tmp_path), version_base=None):
         cfg = compose(config_name="config")
 
-    assert cfg.method.name == "embeddings"
+    assert cfg.method.name == runner_name
     assert cfg.method.batch_size == 8
     if extra_parameters:
-        with pytest.raises(ValueError, match="Unknown parameters for method 'embeddings': n_shufles"):
-            _get_method_name(cfg, ("embeddings",))
+        with pytest.raises(ValueError, match=f"Unknown parameters for method {runner_name!r}: n_shufles"):
+            _get_method_name(cfg, (runner_name,))
     else:
-        assert _get_method_name(cfg, ("embeddings",)) == "embeddings"
+        assert _get_method_name(cfg, (runner_name,)) == runner_name
 
 
 def test_prediction_task_root_is_independent_of_method() -> None:
@@ -226,3 +248,42 @@ def test_interpretation_validates_method_before_model_loading(payload: dict[str,
     module = import_module("regrex.interpret")
     with pytest.raises(ValueError, match=error):
         module.main.__wrapped__(OmegaConf.create(payload))
+
+
+def test_cli_name_override_rejects_contributions_parameters_in_seqlets() -> None:
+    module = import_module("regrex.interpret")
+    with initialize_config_dir(config_dir=str(CONF_DIR), version_base=None):
+        cfg = compose(config_name="config_interpret", overrides=["method=contributions", "method.name=seqlets"])
+    with pytest.raises(ValueError, match="Unknown parameters for method 'seqlets':.*backend"):
+        module.main.__wrapped__(cfg)
+
+
+@pytest.mark.parametrize("override_preset", [False, True], ids=["name-overlay", "defaults-override"])
+def test_yaml_method_selection_requires_defaults_override(tmp_path: Path, override_preset: bool) -> None:
+    defaults = (
+        ["config_interpret", {"override method": "seqlets"}, "_self_"]
+        if override_preset
+        else ["config_interpret", "_self_"]
+    )
+    OmegaConf.save(
+        OmegaConf.create(
+            {
+                "defaults": defaults,
+                "hydra": {"searchpath": [f"file://{CONF_DIR}"]},
+                "method": {"n_shuffles": 20} if override_preset else {"name": "seqlets"},
+            }
+        ),
+        tmp_path / "custom.yaml",
+    )
+    with initialize_config_dir(config_dir=str(tmp_path), version_base=None):
+        cfg = compose(config_name="custom")
+
+    if override_preset:
+        assert _get_method_name(cfg, INTERPRETATION_METHODS) == "seqlets"
+        assert cfg.method.algorithm == "recursive"
+        assert cfg.method.n_shuffles == 20
+        assert "backend" not in cfg.method
+    else:
+        module = import_module("regrex.interpret")
+        with pytest.raises(ValueError, match="Unknown parameters for method 'seqlets':.*backend"):
+            module.main.__wrapped__(cfg)

@@ -563,7 +563,7 @@ class TestRunContributions:
                 },
                 "method": {
                     "name": "contributions",
-                    "method": "saliency_map",
+                    "algorithm": "saliency_map",
                     "target_idx": None,
                     "style": "bar",
                     "n_sequences": 2,
@@ -597,7 +597,7 @@ class TestRunContributions:
                 },
                 "method": {
                     "name": "contributions",
-                    "method": "saliency_map",
+                    "algorithm": "saliency_map",
                     "target_idx": None,
                     "style": "bar",
                     "n_sequences": 100,
@@ -664,7 +664,7 @@ class TestRunContributions:
                 "method": {
                     "name": "contributions",
                     "backend": "gradient",
-                    "method": "integrated_grad",
+                    "algorithm": "integrated_grad",
                     "target_idx": 0,
                     "style": "bar",
                     "n_sequences": 1,
@@ -829,8 +829,9 @@ class TestRunSeqlets:
         for png in pngs:
             assert "track_2" in png.name, f"Expected 'track_2' in filename: {png.name}"
 
-    def test_seqlets_respects_cfg_device(self, conv_model, tmp_path: Path):
-        """cfg.device='cpu' must be used instead of seq_data.device (regression for #274)."""
+    @pytest.mark.parametrize("algorithm", ["recursive", "tfmodisco"])
+    def test_seqlets_respects_cfg_device(self, conv_model, tmp_path: Path, algorithm: str):
+        """Configured device and algorithm must reach attribution and seqlet calling."""
         from unittest.mock import patch
 
         from omegaconf import OmegaConf
@@ -863,11 +864,16 @@ class TestRunSeqlets:
             }
         )
 
-        with patch("regrex.interpretation.deep_lift_shap") as mock_dls:
+        cfg.method.algorithm = algorithm
+        with (
+            patch("regrex.interpretation.deep_lift_shap") as mock_dls,
+            patch("regrex.interpretation.analyze_seqlets", return_value=(pd.DataFrame(), None, None)) as mock_seqlets,
+        ):
             mock_dls.return_value = torch.zeros(1, 4, SEQ_LEN)
             run_seqlets(conv_model, seq_data, cfg, tmp_path)
             mock_dls.assert_called()
             assert mock_dls.call_args.kwargs["device"] == "cpu"
+            assert mock_seqlets.call_args.kwargs["method"] == algorithm
 
     def test_seqlets_auto_device_resolves(self, conv_model, tmp_path: Path):
         """cfg.device='auto' must resolve to 'cuda' or 'cpu' (never stay as 'auto')."""
@@ -943,15 +949,11 @@ class TestRunGenomicRegion:
 
         from regrex.inference_tasks.genomic_region import _load_target_data
 
-        cfg = OmegaConf.create(
-            {"method": {"name": "genomic_region", "visualization": {"show_target": True, "show_prediction": True}}}
-        )
-        _, _, plot_cfg = _load_target_data(cfg.method, "chr1", 0, SEQ_LEN, SEQ_LEN, 1, cfg)
-        assert plot_cfg.method.visualization.show_target is False
-        assert plot_cfg.method.visualization.show_prediction is True
-        assert plot_cfg.method.name == "genomic_region"
-        assert "genomic_region" not in plot_cfg
-        assert cfg.method.visualization.show_target is True
+        viz_cfg = OmegaConf.create({"show_target": True, "show_prediction": True})
+        _, _, plot_cfg = _load_target_data(OmegaConf.create({}), "chr1", 0, SEQ_LEN, SEQ_LEN, 1, viz_cfg)
+        assert plot_cfg.show_target is False
+        assert plot_cfg.show_prediction is True
+        assert viz_cfg.show_target is True
 
     def test_genomic_region_minimal(self, conv_model, tmp_path: Path):
         """Test genomic region visualization with minimal config (no annotation files)."""

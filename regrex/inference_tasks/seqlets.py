@@ -75,13 +75,13 @@ def run_seqlets(
     X_attr = attributions.permute(0, 2, 1)  # (n, length, 4)
 
     motifs_file = seqlets_cfg.get("motifs_file")
-    method = seqlets_cfg.get("method", "recursive")
-    logger.info(f"Using seqlet calling method: {method}")
+    algorithm = seqlets_cfg.get("algorithm", "recursive")
+    logger.info(f"Using seqlet calling algorithm: {algorithm}")
     seqlets_df, motif_idxs, motif_pvalues = analyze_seqlets(
         X_seq.cpu(),
         X_attr.cpu(),
         motifs_file,
-        method=method,
+        method=algorithm,
         additional_flanks=seqlets_cfg.get("additional_flanks", 0),
         threshold=seqlets_cfg.get("threshold", 0.01),
         min_seqlet_len=seqlets_cfg.get("min_seqlet_len", 4),

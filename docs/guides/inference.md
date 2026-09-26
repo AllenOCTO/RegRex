@@ -55,7 +55,7 @@ multi-genome / metadata patterns.
 ### Method configuration
 
 Inference and interpretation select presets with `method=<preset>` from
-`conf/method/`. The payload is flat: `cfg.method.name` identifies the algorithm and
+`conf/method/`. The payload is flat: `cfg.method.name` identifies the runner kind and
 `cfg.method.<parameter>` contains its settings. For example:
 
 ```yaml
@@ -70,18 +70,32 @@ method:
 
 Use `method=embeddings method.pca.enabled=true` to select a preset and enable PCA.
 Method parameters belong directly under `method`, without a preset-name wrapper.
-The preset supplies `method.name: embeddings`; standalone configs must supply
-the name explicitly.
-Changing only `method.name` does not load a preset's parameters.
+The preset supplies `method.name: embeddings`; this is the runner kind, not the
+preset filename. Standalone configs must supply the name explicitly.
 Top-level method keys are validated against the canonical bundled
-`conf/method/embeddings.yaml`, independent of external config search paths.
-Custom preset filenames may reuse `name: embeddings` with those keys.
+`conf/method/<runner>.yaml`, independent of external config search paths.
+Custom preset filenames may reuse a known runner name with that runner's keys.
 Data, model, seed, device, species, plot and output settings are shared
 top-level configuration fields.
 
+When extending `config_interpret`, select a different preset in `defaults`:
+
+```yaml
+defaults:
+  - config_interpret
+  - override method: seqlets
+  - _self_
+
+method:
+  n_shuffles: 20
+```
+
+Changing only `method.name` retains the previous preset's parameters rather than
+loading the selected runner's preset.
+
 For interpretation, use `method=contributions method.n_shuffles=20`.
-Contributions and seqlets select their inner algorithm with `method.method`,
-such as `method.method=saliency_map`.
+Contributions and seqlets select their inner algorithm with `method.algorithm`,
+such as `method.algorithm=saliency_map`.
 Genomic visualization settings live under `method.visualization`.
 Run the five interpretation methods with `interpret.py`, and embeddings with
 `inference.py`. Dataset splitting has its own `data.split_config.method` setting.
@@ -110,7 +124,7 @@ uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     method=contributions \
-    method.method=saliency_map \
+    method.algorithm=saliency_map \
     method.n_sequences=10
 ```
 

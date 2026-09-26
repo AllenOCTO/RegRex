@@ -189,7 +189,7 @@ def _compute_gradient(model, seq_data, idx, target_idx, cont_cfg, species):
     from regrex.interpretation import contribution_scores
 
     kwargs = {"batch_size": cont_cfg.get("batch_size", 1)}
-    if cont_cfg.method in ("integrated_grad", "expected_integrated_grad"):
+    if cont_cfg.algorithm in ("integrated_grad", "expected_integrated_grad"):
         kwargs["num_steps"] = cont_cfg.get("num_steps", 25)
         kwargs["num_baselines"] = cont_cfg.get("num_baselines", 25)
 
@@ -197,7 +197,7 @@ def _compute_gradient(model, seq_data, idx, target_idx, cont_cfg, species):
         model,
         seq_data[idx : idx + 1],
         target_idx=target_idx,
-        method=cont_cfg.method,
+        method=cont_cfg.algorithm,
         species=species,
         **kwargs,
     )

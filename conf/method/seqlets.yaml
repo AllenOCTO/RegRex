@@ -8,7 +8,7 @@ random_state: 42
 motifs_file: null          # path to MEME file for motif annotation (optional)
 visualize: true
 plot_top_n: 10
-method: recursive          # recursive | tfmodisco
+algorithm: recursive       # recursive | tfmodisco
 # recursive-specific
 additional_flanks: 0
 threshold: 0.01
