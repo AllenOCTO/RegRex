@@ -14,11 +14,7 @@
 # Held-out test (fold 10) pooled Pearson reproduces ~0.86 (probe) / ~0.89 (fine-tuned).
 defaults:
   - data: lentimpra                 # SequenceRegressionDataModule, 281 bp construct
-  - trainer: default
-  - optimizer: adam
-  - scheduler: constant_lr          # flat LR, matching the reference
-  - callbacks@callbacks.model_checkpoint: model_checkpoint
-  - callbacks@callbacks.early_stopping: early_stopping
+  - training: mpra_probe_then_unfreeze  # frozen-encoder probe, then encoder unfreeze
   - task: mpra_regression
   - checkpoint@finetuning.pretrained_model: alphagenome_all_folds
   - head@finetuning.adapter: mpra  # scalar readout -> (B, 1, 1)
@@ -26,43 +22,13 @@ defaults:
   - _self_
 
 seed: 2301
-learning_rate: 3e-4                  # constant, both stages
 
 mode: ${data.mode}
 name: finetune_alphagenome_mpra_${mode}
 
-matmul_precision:
-  _target_: torch.set_float32_matmul_precision
-  precision: medium
-
 data:
   input_length: 281
-  batch_size: 256                    # x accumulate_grad_batches below = 1024 effective
-
-optimizer:
-  weight_decay: 1e-6
-
-trainer:
-  # Effective batch 1024 without the memory cost. Lower batch_size / raise this to fit
-  # smaller GPUs (keep the product at 1024 to match the reference).
-  accumulate_grad_batches: 4
-
-callbacks:
-  model_checkpoint:
-    save_top_k: 1                    # keep only the best-by-val checkpoint (per stage)
-    save_last: false
-  early_stopping:
-    patience: 5                      # ~5 epochs without val__loss improvement (reference behaviour)
-
-finetuning:
-  freezing:
-    unfreeze_groups: [head]          # Stage 1: probe the frozen encoder
-
-two_stage:
-  enabled: true
-  second_stage_lr: 3e-4              # same flat LR as Stage 1
-  second_stage_epochs: 50
-  unfreeze_groups: [encoder]         # Stage 2: reload best probe, unfreeze the encoder
+  batch_size: 256                    # x trainer.accumulate_grad_batches 4 = 1024 effective
 
 hydra:
   job:
