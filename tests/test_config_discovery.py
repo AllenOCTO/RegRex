@@ -3,12 +3,16 @@
 import subprocess
 import sys
 import sysconfig
+from contextlib import nullcontext
 from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
 import yaml
 from hydra import compose, initialize_config_dir
+from hydra.core.global_hydra import GlobalHydra
+from hydra.core.hydra_config import HydraConfig
+from hydra.errors import MissingConfigException
 from omegaconf import OmegaConf
 
 from regrex import _config
@@ -68,6 +72,72 @@ def test_source_discovery_is_cwd_independent(decoy_cwd: Path) -> None:
         cfg = compose(config_name="config_train", overrides=["data=single_species_toy"])
     assert cfg.seed == 2137
     assert "decoy" not in cfg
+
+
+@pytest.fixture
+def extra_configs(decoy_cwd: Path) -> Path:
+    directory = decoy_cwd / "lab_conf"
+    (directory / "method").mkdir(parents=True)
+    (directory / "lab_train.yaml").write_text("defaults: [config_train, _self_]\nname: lab_run\nseed: 37\n")
+    (directory / "method" / "runner.yaml").write_text(
+        "# @package method\nname: runner\numap:\n  color_by: ${data.metadata_columns}\n"
+    )
+    return directory
+
+
+@pytest.mark.parametrize("active_app", [False, True], ids=["ordinary-python", "active-hydra"])
+def test_python_composition_preserves_hydra_state(
+    active_app: bool, extra_configs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    overrides = ["seed=37", "data=single_species_toy"]
+    with initialize_config_dir(config_dir=str(ROOT / "conf"), version_base=None):
+        expected = compose(config_name="config_train", overrides=overrides)
+    previous_runtime = HydraConfig.instance().cfg
+    try:
+        context = (
+            initialize_config_dir(config_dir=str(ROOT / "conf"), version_base=None) if active_app else nullcontext()
+        )
+        with context:
+            if active_app:
+                app = compose(config_name="config_train", overrides=["seed=81"], return_hydra_config=True)
+                HydraConfig.instance().set_config(app)
+            global_app = GlobalHydra.instance().hydra
+            runtime = HydraConfig.instance().cfg
+            snapshot = OmegaConf.to_container(runtime, resolve=False) if runtime is not None else None
+
+            def reject_state_change(*_args: object, **_kwargs: object) -> None:
+                pytest.fail("Composition must not change Hydra global or runtime state")
+
+            with monkeypatch.context() as guard:
+                guard.setattr(GlobalHydra, "initialize", reject_state_change)
+                guard.setattr(GlobalHydra, "clear", reject_state_change)
+                guard.setattr(HydraConfig, "set_config", reject_state_change)
+                cfg = _config._compose_config("config_train", overrides=overrides)
+                assert OmegaConf.to_container(cfg, resolve=False) == OmegaConf.to_container(expected, resolve=False)
+                assert cfg.data.seed == 37
+                assert overrides == ["seed=37", "data=single_species_toy"]
+                cfg.seed = 99
+                assert _config._compose_config("config_train").seed == 2137
+                assert _config._compose_config() == {}
+                searchpath = (f"hydra.searchpath=[{extra_configs.as_uri()}]",)
+                selected = _config._compose_config(overrides=(*searchpath, "+method=runner"))
+                with monkeypatch.context() as primary_root:
+                    primary_root.setattr(_config, "_config_path", lambda: str(extra_configs))
+                    method = _config._compose_config(config_name="method/runner")
+                assert set(method) == {"method"}
+                assert method.method.name == "runner"
+                assert (
+                    OmegaConf.to_container(method, resolve=False)["method"]["umap"]["color_by"]
+                    == "${data.metadata_columns}"
+                )
+                assert OmegaConf.to_container(selected, resolve=False) == OmegaConf.to_container(method, resolve=False)
+                with pytest.raises(MissingConfigException):
+                    _config._compose_config("missing_primary_config")
+            assert GlobalHydra.instance().hydra is global_app
+            assert HydraConfig.instance().cfg is runtime
+            assert (OmegaConf.to_container(runtime, resolve=False) if runtime is not None else None) == snapshot
+    finally:
+        HydraConfig.instance().cfg = previous_runtime
 
 
 @pytest.mark.integration
@@ -195,6 +265,91 @@ def test_wheel_cli_matches_source_composition(
     config_args = ["--config-name", config_name] if config_name == "config_finetune" else []
     actual = _wheel_cli(installed_wheel, decoy_cwd, entrypoint, "--cfg", "job", *config_args, *overrides)
     assert actual == OmegaConf.to_container(expected, resolve=False)
+
+
+@pytest.mark.integration
+def test_wheel_config_dir_extends_packaged_defaults(
+    installed_wheel: Path, extra_configs: Path, decoy_cwd: Path
+) -> None:
+    actual = _wheel_cli(
+        installed_wheel,
+        decoy_cwd,
+        "regrex-train",
+        "--cfg",
+        "job",
+        "--config-dir",
+        str(extra_configs),
+        "--config-name",
+        "lab_train",
+    )
+    with initialize_config_dir(config_dir=str(ROOT / "conf"), version_base=None):
+        expected = compose(config_name="config_train", overrides=["name=lab_run", "seed=37"])
+    assert actual == OmegaConf.to_container(expected, resolve=False)
+
+
+@pytest.mark.integration
+def test_wheel_python_composition(installed_wheel: Path, extra_configs: Path, decoy_cwd: Path) -> None:
+    probe = """
+import sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path[:0] = sys.argv[1:3]
+from hydra import compose, initialize_config_module
+from hydra.core.global_hydra import GlobalHydra
+from hydra.core.hydra_config import HydraConfig
+from hydra.errors import MissingConfigException
+from omegaconf import OmegaConf
+from regrex import _config
+assert Path(_config.__file__).is_relative_to(Path(sys.argv[1]))
+assert _config._config_path() == "pkg://regrex.conf"
+
+def verify():
+    app = GlobalHydra.instance().hydra
+    runtime = HydraConfig.instance().cfg
+    snapshot = OmegaConf.to_container(runtime, resolve=False) if runtime is not None else None
+    cfg = _config._compose_config("config_train", overrides=("seed=37",))
+    assert cfg.seed == cfg.data.seed == 37
+    method = _config._compose_config(overrides=(f"hydra.searchpath=[{Path(sys.argv[3]).as_uri()}]", "+method=runner"))
+    with patch.object(_config, "_config_path", return_value=sys.argv[3]):
+        primary = _config._compose_config("method/runner")
+    assert OmegaConf.to_container(primary, resolve=False) == OmegaConf.to_container(method, resolve=False)
+    assert set(method) == {"method"} and method.method.name == "runner"
+    assert OmegaConf.to_container(method, resolve=False)["method"]["umap"]["color_by"] == "${data.metadata_columns}"
+    try:
+        _config._compose_config("missing_primary_config")
+    except MissingConfigException:
+        pass
+    else:
+        raise AssertionError("Missing configs must fail")
+    assert GlobalHydra.instance().hydra is app
+    assert HydraConfig.instance().cfg is runtime
+    assert (OmegaConf.to_container(runtime, resolve=False) if runtime is not None else None) == snapshot
+    return cfg
+
+cfg = verify()
+with initialize_config_module(config_module="regrex.conf", version_base=None):
+    app = compose(config_name="config_train", overrides=["seed=81"], return_hydra_config=True)
+    HydraConfig.instance().set_config(app)
+    assert OmegaConf.to_container(verify(), resolve=False) == OmegaConf.to_container(cfg, resolve=False)
+sys.stdout.write(OmegaConf.to_yaml(cfg))
+"""
+    output = _run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            "-B",
+            "-c",
+            probe,
+            str(installed_wheel),
+            sysconfig.get_path("purelib"),
+            str(extra_configs),
+        ],
+        decoy_cwd,
+    )
+    with initialize_config_dir(config_dir=str(ROOT / "conf"), version_base=None):
+        expected = compose(config_name="config_train", overrides=["seed=37"])
+    assert yaml.safe_load(output) == OmegaConf.to_container(expected, resolve=False)
 
 
 @pytest.mark.integration

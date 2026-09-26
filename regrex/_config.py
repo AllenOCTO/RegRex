@@ -1,8 +1,15 @@
-"""Locate the existing Hydra config tree in wheels and source checkouts."""
+"""Internal Hydra config discovery and isolated composition."""
 
 import tomllib
+from collections.abc import Sequence
 from importlib.resources import files
 from pathlib import Path
+
+from hydra._internal.config_loader_impl import ConfigLoaderImpl
+from hydra._internal.utils import create_config_search_path
+from hydra.errors import HydraException
+from hydra.types import RunMode
+from omegaconf import DictConfig, open_dict
 
 from regrex.utils.logger import setup_logger
 
@@ -29,3 +36,22 @@ def _config_path() -> str:
     )
     logger.error(message)
     raise FileNotFoundError(message)
+
+
+def _compose_config(config_name: str | None = None, overrides: Sequence[str] = ()) -> DictConfig:
+    """Compose a job config with lazy interpolations, without changing Hydra application state."""
+    # Public hydra.compose uses GlobalHydra; this loader belongs only to this call.
+    loader = ConfigLoaderImpl(config_search_path=create_config_search_path(_config_path()))
+    try:
+        cfg = loader.load_configuration(
+            config_name=config_name,
+            overrides=list(overrides),
+            run_mode=RunMode.RUN,
+            from_shell=False,
+        )
+    except HydraException as exc:
+        logger.error("Cannot compose Hydra config %r: %s", config_name, exc)
+        raise
+    with open_dict(cfg):
+        del cfg["hydra"]
+    return cfg
