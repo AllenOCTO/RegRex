@@ -22,7 +22,7 @@
 
 - [ ] Scope is right-sized — unrelated concerns (data / loss / model) are split into separate PRs, or deferred work is noted above
 - [ ] Reuse — searched for existing components and extended/parameterized rather than duplicating (a config-only variant is a preset, not a new class)
-- [ ] New code is wired into existing structure (`BaseModel`, `model_zoo.yaml`, Hydra config, project logger), not bolted on
+- [ ] New code is wired into existing structure (`BaseModel`, `conf/checkpoint/`, Hydra config, project logger), not bolted on
 - [ ] Self-reviewed my own diff
 - [ ] Requested a GitHub Copilot review
 - [ ] Tests added/updated for new or changed functionality

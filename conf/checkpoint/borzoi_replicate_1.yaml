@@ -1,0 +1,5 @@
+# Borzoi replicate 1 weights from HuggingFace.
+_target_: regrex.models.checkpoint_utils.load_model_from_pretrained
+model_name: johahi/borzoi-replicate-1
+source: huggingface
+model_type: borzoi

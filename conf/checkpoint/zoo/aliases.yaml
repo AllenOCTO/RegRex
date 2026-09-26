@@ -1,0 +1,56 @@
+# Model-zoo names for regrex.models.load_model() and list_models().
+#
+# Each top-level key is a zoo name. Its entry selects the loader descriptor
+# conf/checkpoint/<checkpoint>.yaml, which is instantiated unchanged; the
+# metadata below is never passed to the loader.
+#
+# Fields:
+#   checkpoint   - descriptor name in conf/checkpoint/ (required)
+#   description  - short summary shown by list_models() (required)
+#   private      - true if the weights require HuggingFace authentication
+#                  (optional, informational; tokens resolve from hf_token/HF_TOKEN)
+
+enformer-pretrained:
+  checkpoint: enformer_official
+  description: "Pretrained Enformer from DeepMind (https://doi.org/10.1038/s41592-021-01252-x), ported to Pytorch https://huggingface.co/EleutherAI/enformer-official-rough"
+
+borzoi-pretrained:
+  checkpoint: borzoi_replicate_0
+  description: "Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6), ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models. This is replicate 0, Calico has released 4 replicates trained with the same splits."
+
+BG-human-enformer:
+  checkpoint: bg_human_enformer
+  description: "Enformer retrained on human Basal Ganglia data."
+  private: true
+
+BG-human-dilatedCNN:
+  checkpoint: bg_human_dilated_cnn
+  description: "Dilated CNN trained on human Basal Ganglia data. Published in https://doi.org/10.64898/2025.12.15.694496"
+  private: true
+
+BG-macaque-dilatedCNN:
+  checkpoint: bg_macaque_dilated_cnn
+  description: "Dilated CNN trained on macaque Basal Ganglia data. Published in https://doi.org/10.64898/2025.12.15.694496"
+  private: true
+
+DeepBICCN:
+  checkpoint: deep_biccn
+  description: "CREsted DeepBICCN (dilated_cnn, linear head) ported to PyTorch. Mouse BICCN cortex, 19 cell-type tracks, 2114bp scalar peak regression. Ported from crested.get_model('DeepBICCN')."
+  private: true
+
+DeepBICCN2:
+  checkpoint: deep_biccn2
+  description: "CREsted DeepBICCN2 (dilated_cnn, softplus head) ported to PyTorch. Mouse BICCN cortex, 19 cell-type tracks, 2114bp scalar peak regression. Ported from crested.get_model('DeepBICCN2')."
+  private: true
+
+borzoi-pretrained-1:
+  checkpoint: borzoi_replicate_1
+  description: "Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6), ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models"
+
+borzoi-pretrained-2:
+  checkpoint: borzoi_replicate_2
+  description: "Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6), ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models"
+
+borzoi-pretrained-3:
+  checkpoint: borzoi_replicate_3
+  description: "Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6), ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models"

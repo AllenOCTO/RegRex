@@ -63,7 +63,7 @@ Choose your workflow:
 
 Use the [Adding a new model guide](contributing/development.md#adding-a-new-model), then wire it into Hydra config in `conf/model/` and add regression tests in `tests/models/`.
 
-For registry-based loading, update `conf/model_zoo.yaml` so `load_model()` and `list_models()` discover it.
+For registry-based loading, add a checkpoint descriptor and zoo name under `conf/checkpoint/` so `load_model()` and `list_models()` discover it.
 
 ## Documentation map
 
