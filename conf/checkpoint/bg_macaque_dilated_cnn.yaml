@@ -1,0 +1,4 @@
+# Dilated CNN trained on macaque basal ganglia data.
+# Lightning checkpoint in a HuggingFace repo; its architecture is auto-detected.
+_target_: regrex.models.model_zoo.load_model
+name: AllenInstitute/BG-macaque-dilatedCNN

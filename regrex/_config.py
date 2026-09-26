@@ -3,6 +3,7 @@
 import tomllib
 from collections.abc import Sequence
 from importlib.resources import files
+from importlib.resources.abc import Traversable
 from pathlib import Path
 
 from hydra._internal.config_loader_impl import ConfigLoaderImpl
@@ -36,6 +37,12 @@ def _config_path() -> str:
     )
     logger.error(message)
     raise FileNotFoundError(message)
+
+
+def _config_root() -> Traversable:
+    """Return the bundled config root located by :func:`_config_path`, for reading raw files."""
+    config_path = _config_path()
+    return files(config_path.removeprefix("pkg://")) if config_path.startswith("pkg://") else Path(config_path)
 
 
 def _compose_config(config_name: str | None = None, overrides: Sequence[str] = ()) -> DictConfig:

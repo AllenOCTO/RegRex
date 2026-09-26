@@ -34,9 +34,18 @@ def _plain(node) -> dict:
 def test_descriptor_groups_are_discoverable() -> None:
     with initialize_config_dir(config_dir=str(CONF), version_base=None):
         loader = GlobalHydra.instance().config_loader()
+        # Zoo names live in the checkpoint/zoo subgroup, not among the descriptors.
         assert loader.get_group_options("checkpoint") == [
             "alphagenome_all_folds",
+            "bg_human_dilated_cnn",
+            "bg_human_enformer",
+            "bg_macaque_dilated_cnn",
             "borzoi_replicate_0",
+            "borzoi_replicate_1",
+            "borzoi_replicate_2",
+            "borzoi_replicate_3",
+            "deep_biccn",
+            "deep_biccn2",
             "enformer_official",
         ]
         assert loader.get_group_options("head") == [

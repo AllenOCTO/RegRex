@@ -40,7 +40,7 @@ name: finetune_${finetuning.pretrained_model.name}_${data.label_column}_fold${da
 finetuning:
   pretrained_model:
     _target_: regrex.models.model_zoo.load_model
-    name: BG-human-dilatedCNN  # resolved from model_zoo.yaml registry
+    name: BG-human-dilatedCNN  # zoo name, see conf/checkpoint/zoo/aliases.yaml
     mode: train
 
   freezing:
