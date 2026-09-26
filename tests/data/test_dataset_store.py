@@ -197,6 +197,159 @@ class TestCheckEntry:
             check_entry(root, entry)
 
 
+class TestSequenceDuplicateContract:
+    """Generated hashes make duplicate handling independent of callers and builders."""
+
+    @staticmethod
+    def _duplicate_store(tmp_path: Path) -> tuple[str, list[str]]:
+        store = make_store(tmp_path / "ds", species=SPECIES, n_sequences=3)
+        root = zarr.open_group(store, mode="a")
+        seq = root[SPECIES]["seq"]
+        seq[1] = seq[0]
+        ids = [f"{SPECIES}_{i}" for i in range(3)]
+        return store, ids
+
+    @staticmethod
+    def _frame(ids: list[str], *, same_coordinate: bool = False) -> pd.DataFrame:
+        starts = [0, 0 if same_coordinate else 100, 200]
+        return pd.DataFrame(
+            {"id": ids, "chromosome": ["chr1"] * 3, "start": starts, "end": [start + 8 for start in starts]}
+        )
+
+    def test_auto_allows_identical_short_dna_at_distinct_genomic_loci(self, tmp_path: Path) -> None:
+        store, ids = self._duplicate_store(tmp_path)
+        publish_frame(store, SPECIES, "sequences", self._frame(ids), description="Genomic windows.", produced_by="test")
+        ds = resolve(store, SPECIES, "sequences").dataset()
+        assert ds.attrs[dataset_store.DUPLICATE_SEQUENCE_POLICY_ATTR] == "auto"
+        assert ds[dataset_store.SEQUENCE_HASH_VARIABLE].values[0] == ds[dataset_store.SEQUENCE_HASH_VARIABLE].values[1]
+
+    def test_auto_rejects_coordinate_free_duplicate_with_conflicting_ids(self, tmp_path: Path) -> None:
+        store, ids = self._duplicate_store(tmp_path)
+        with pytest.raises(InvalidAnnotationError, match=rf"{ids[0]!r}.*{ids[1]!r}"):
+            publish_frame(
+                store,
+                SPECIES,
+                "sequences",
+                pd.DataFrame({"id": ids}),
+                description="Synthetic constructs.",
+                produced_by="test",
+            )
+
+    def test_auto_rejects_duplicate_at_the_same_genomic_coordinate(self, tmp_path: Path) -> None:
+        store, ids = self._duplicate_store(tmp_path)
+        with pytest.raises(InvalidAnnotationError, match=rf"{ids[0]!r}.*{ids[1]!r}.*same genomic coordinate"):
+            publish_frame(
+                store,
+                SPECIES,
+                "sequences",
+                self._frame(ids, same_coordinate=True),
+                description="Windows.",
+                produced_by="test",
+            )
+
+    def test_allow_and_reject_override_auto(self, tmp_path: Path) -> None:
+        store, ids = self._duplicate_store(tmp_path)
+        frame = pd.DataFrame({"id": ids})
+        publish_frame(
+            store,
+            SPECIES,
+            "sequences",
+            frame,
+            description="Replicated MPRA constructs.",
+            produced_by="test",
+            duplicate_sequence_policy="allow",
+        )
+        assert (
+            resolve(store, SPECIES, "sequences").dataset().attrs[dataset_store.DUPLICATE_SEQUENCE_POLICY_ATTR]
+            == "allow"
+        )
+        with pytest.raises(InvalidAnnotationError, match="policy='reject'"):
+            publish_frame(
+                store,
+                SPECIES,
+                "sequences",
+                self._frame(ids),
+                description="Genomic windows.",
+                produced_by="test",
+                duplicate_sequence_policy="reject",
+            )
+
+    def test_full_verification_recomputes_hashes_and_requires_migration_for_missing_hashes(
+        self, tmp_path: Path
+    ) -> None:
+        store = make_store(tmp_path / "ds", species=SPECIES, n_sequences=3)
+        root = zarr.open_group(store, mode="a")
+        entry = read_inventory(root).entry_for(SPECIES, "sequences")
+        assert entry is not None
+        hashes = root[entry.path][dataset_store.SEQUENCE_HASH_VARIABLE]
+        hashes[0] = "0" * 64
+        with pytest.raises(InvalidAnnotationError, match="does not match stored seq"):
+            resolve(store, SPECIES, "sequences")
+
+        del root[entry.path][dataset_store.SEQUENCE_HASH_VARIABLE]
+        with pytest.raises(InvalidAnnotationError, match="Republish the sequences annotation"):
+            resolve(store, SPECIES, "sequences")
+
+    def test_full_verification_rejects_external_policy_weakening(self, tmp_path: Path) -> None:
+        store, ids = self._duplicate_store(tmp_path)
+        publish_frame(
+            store,
+            SPECIES,
+            "sequences",
+            self._frame(ids),
+            description="Genomic windows.",
+            produced_by="test",
+        )
+        root = zarr.open_group(store, mode="a")
+        entry = read_inventory(root).entry_for(SPECIES, "sequences")
+        assert entry is not None
+        root[entry.path].attrs[dataset_store.DUPLICATE_SEQUENCE_POLICY_ATTR] = "allow"
+        with pytest.raises(InvalidAnnotationError, match="content changed since registration"):
+            resolve(store, SPECIES, "sequences")
+
+    def test_annotation_updates_keep_generated_hashes_and_policy(self, tmp_path: Path) -> None:
+        store = make_store(tmp_path / "ds", species=SPECIES, n_sequences=3)
+        before = resolve(store, SPECIES, "sequences").dataset()
+        before_hashes = before[dataset_store.SEQUENCE_HASH_VARIABLE].values.copy()
+        add_split(store, SPECIES, "split", ["train", "val", "test"], description="Test split.")
+        after = resolve(store, SPECIES, "sequences").dataset()
+        np.testing.assert_array_equal(after[dataset_store.SEQUENCE_HASH_VARIABLE].values, before_hashes)
+        assert after.attrs[dataset_store.DUPLICATE_SEQUENCE_POLICY_ATTR] == "auto"
+
+    def test_public_writers_reject_caller_supplied_sequence_hashes(self, tmp_path: Path) -> None:
+        store = make_store(tmp_path / "ds", species=SPECIES, n_sequences=3)
+        ids = [f"{SPECIES}_{i}" for i in range(3)]
+        with pytest.raises(InvalidAnnotationError, match="derived from stored seq"):
+            publish_frame(
+                store,
+                SPECIES,
+                "sequences",
+                pd.DataFrame({"id": ids, dataset_store.SEQUENCE_HASH_VARIABLE: ["0" * 64] * 3}),
+                description="Invalid hashes.",
+                variables={dataset_store.SEQUENCE_HASH_VARIABLE: "Caller hash."},
+                produced_by="test",
+            )
+        with pytest.raises(InvalidAnnotationError, match="derived from stored seq"):
+            add_annotation_variable(
+                store,
+                SPECIES,
+                "sequences",
+                dataset_store.SEQUENCE_HASH_VARIABLE,
+                ["0" * 64] * 3,
+                description="Caller hash.",
+                overwrite=True,
+            )
+
+    def test_invalid_external_policy_metadata_raises_annotation_error(self, tmp_path: Path) -> None:
+        store = make_store(tmp_path / "ds", species=SPECIES, n_sequences=3)
+        root = zarr.open_group(store, mode="a")
+        entry = read_inventory(root).entry_for(SPECIES, "sequences")
+        assert entry is not None
+        root[entry.path].attrs[dataset_store.DUPLICATE_SEQUENCE_POLICY_ATTR] = ["auto"]
+        with pytest.raises(InvalidAnnotationError, match="must be one of"):
+            resolve(store, SPECIES, "sequences")
+
+
 class TestReadInventory:
     def test_duplicate_species_axis_entries_raises_invalid(self, tmp_path: Path) -> None:
         store = make_store(tmp_path / "ds", species=SPECIES, n_sequences=3)

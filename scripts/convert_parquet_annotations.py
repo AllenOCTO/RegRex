@@ -71,6 +71,7 @@ from regrex.data.dataset_store import (
     DATASET_SCHEMA_VERSION,
     SCHEMA_VERSION_ATTR,
     check_entry,
+    check_sequence_integrity,
     check_store_alignment,
     read_inventory,
     read_schema_version,
@@ -344,6 +345,7 @@ def _read_and_validate(
     check_metadata_serializable(tracks_ds, label=f"[{species}] tracks")
     check_store_alignment(sequences_ds, SEQUENCES, species_group, label=f"[{species}] sequences")
     check_store_alignment(tracks_ds, TRACKS, species_group, label=f"[{species}] tracks")
+    check_sequence_integrity(sequences_ds, species_group, label=f"[{species}] sequences")
     return _PreparedSpecies(
         coords=coords,
         tracks=tracks,

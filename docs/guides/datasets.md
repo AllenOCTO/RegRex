@@ -64,7 +64,15 @@ authoritative generation, its row count and its content digest.
   variables may be missing (`NaN`). Integers, booleans and strings always carry a value, so
   absence is stated explicitly (for example the split value `unassigned`).
 - **Verified, not trusted.** Opening a dataset for training checks presence, row count, content
-  digest and alignment once, not per sample. Content changed outside RegRex fails that check.
+  digest and alignment once, not per sample. Sequence annotations also carry a generated
+  `seq_sha256` for every stored row; verification recomputes it from `seq`. Content changed
+  outside RegRex fails that check.
+- **Coordinate-aware sequence duplicates.** Row IDs are always unique. Stored DNA defaults to
+  `duplicate_sequence_policy: auto`: identical rows are allowed only at distinct
+  `(chromosome, start, end)` tuples, because short windows at different genomic loci can
+  legitimately have the same sequence. Coordinate-free (for example MPRA) duplicates and
+  duplicate rows at the same locus fail by default. Set the persisted policy to `allow` for
+  intentional duplicates or `reject` for strict uniqueness, including genomic datasets.
 - **Additive by default.** New information is added as new variables; existing variables are
   replaced only on request (`overwrite=True` / `--overwrite`). Replacing the tracks annotation
   keeps its `track_id` order, because `target` channels do not move with the labels;
@@ -74,11 +82,6 @@ authoritative generation, its row count and its content digest.
 - **Content identity, not location.** Caches key on annotation digests, never paths, so a moved or
   copied dataset keeps its identity. Digests include variable roles because they affect splitting;
   descriptions and provenance do not affect identity.
-
-The role-aware annotation digest uses algorithm version 2. Annotations written by earlier
-development revisions of this PR must be republished from their original annotation sources
-(or the dataset rebuilt) before verified access; old digests are rejected rather than trusted.
-This does not change the physical Zarr format 3 or RegRex dataset schema 2.
 
 ## Explore a dataset
 
@@ -236,6 +239,7 @@ publish_frame(
     description="Basal ganglia ATAC peaks, hg38, 131 kb windows.",
     variables={"split": split_info("Chromosome holdout: chr8/chr10 val, chr9/chr18 test."), "gc": "GC fraction."},
     produced_by="notebook: peak selection",
+    duplicate_sequence_policy="auto",  # default; see coordinate-aware duplicate handling above
 )
 ```
 
