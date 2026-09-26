@@ -25,11 +25,16 @@ skip the probe.
 
 Once a source is selected, its composition, download and load errors
 propagate; no other source is tried.
+
+An optional :class:`~regrex._config._ConfigContext` adds captured external
+config directories to the config lookup. A config reference keeps the context
+it was found with, so loading composes from the same directories. The zoo index
+stays bundled-only; without a context, lookup uses packaged configs as before.
 """
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from regrex.models.base import BaseModel
 from regrex.models.model_zoo import (
@@ -42,6 +47,9 @@ from regrex.models.model_zoo import (
 )
 from regrex.utils.logger import setup_logger
 
+if TYPE_CHECKING:
+    from regrex._config import _ConfigContext
+
 logger = setup_logger(__name__)
 
 _SourceKind = Literal["zoo", "config", "s3", "huggingface", "local"]
@@ -53,18 +61,23 @@ class _CheckpointReference:
 
     ``location`` is the zoo name, ``checkpoint/`` config option, S3 URI,
     Hugging Face repo ID, or absolute local path, according to ``kind``.
+    ``config_context`` is the explicit context a ``config`` reference was found
+    with; loading reuses it. It is ``None`` for other kinds and no-context lookups.
     """
 
     kind: _SourceKind
     location: str
+    config_context: "_ConfigContext | None" = None
 
 
-def _resolve_checkpoint_reference(reference: str) -> _CheckpointReference:
+def _resolve_checkpoint_reference(
+    reference: str, config_context: "_ConfigContext | None" = None
+) -> _CheckpointReference:
     """Select the source for *reference* without loading, instantiating or downloading.
 
     See the module docstring for the source order and the Hugging Face ambiguity
     rule. The optional Hugging Face metadata probe is this function's only
-    network call.
+    network call. *config_context* only changes the ``checkpoint/`` config lookup.
 
     Raises
     ------
@@ -80,8 +93,8 @@ def _resolve_checkpoint_reference(reference: str) -> _CheckpointReference:
 
     if reference in _load_bundled_registry():
         return _CheckpointReference("zoo", reference)
-    if reference in _group_options(_CHECKPOINT_GROUP):
-        return _CheckpointReference("config", reference)
+    if reference in _group_options(_CHECKPOINT_GROUP, config_context):
+        return _CheckpointReference("config", reference, config_context)
     if reference.startswith("s3://"):
         return _CheckpointReference("s3", reference)
 
@@ -148,7 +161,9 @@ def _load_checkpoint_reference(reference: _CheckpointReference) -> BaseModel:
 
         from regrex._config import _compose_config
 
-        cfg = _compose_config(overrides=[f"+{_CHECKPOINT_GROUP}={reference.location}"])
+        cfg = _compose_config(
+            overrides=[f"+{_CHECKPOINT_GROUP}={reference.location}"], context=reference.config_context
+        )
         return cast(BaseModel, hydra.utils.instantiate(cfg[_CHECKPOINT_GROUP], _convert_="all"))
     if reference.kind in ("s3", "huggingface"):
         return _load_checkpoint_source(reference.location)

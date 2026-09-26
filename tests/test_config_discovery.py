@@ -3,7 +3,8 @@
 import subprocess
 import sys
 import sysconfig
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -85,13 +86,9 @@ def extra_configs(decoy_cwd: Path) -> Path:
     return directory
 
 
-@pytest.mark.parametrize("active_app", [False, True], ids=["ordinary-python", "active-hydra"])
-def test_python_composition_preserves_hydra_state(
-    active_app: bool, extra_configs: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    overrides = ["seed=37", "data=single_species_toy"]
-    with initialize_config_dir(config_dir=str(ROOT / "conf"), version_base=None):
-        expected = compose(config_name="config_train", overrides=overrides)
+@contextmanager
+def _unchanged_hydra_state(active_app: bool, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Run the body with or without an active Hydra app; fail if it changes Hydra state."""
     previous_runtime = HydraConfig.instance().cfg
     try:
         context = (
@@ -112,32 +109,60 @@ def test_python_composition_preserves_hydra_state(
                 guard.setattr(GlobalHydra, "initialize", reject_state_change)
                 guard.setattr(GlobalHydra, "clear", reject_state_change)
                 guard.setattr(HydraConfig, "set_config", reject_state_change)
-                cfg = _config._compose_config("config_train", overrides=overrides)
-                assert OmegaConf.to_container(cfg, resolve=False) == OmegaConf.to_container(expected, resolve=False)
-                assert cfg.data.seed == 37
-                assert overrides == ["seed=37", "data=single_species_toy"]
-                cfg.seed = 99
-                assert _config._compose_config("config_train").seed == 2137
-                assert _config._compose_config() == {}
-                searchpath = (f"hydra.searchpath=[{extra_configs.as_uri()}]",)
-                selected = _config._compose_config(overrides=(*searchpath, "+method=runner"))
-                with monkeypatch.context() as primary_root:
-                    primary_root.setattr(_config, "_config_path", lambda: str(extra_configs))
-                    method = _config._compose_config(config_name="method/runner")
-                assert set(method) == {"method"}
-                assert method.method.name == "runner"
-                assert (
-                    OmegaConf.to_container(method, resolve=False)["method"]["umap"]["color_by"]
-                    == "${data.metadata_columns}"
-                )
-                assert OmegaConf.to_container(selected, resolve=False) == OmegaConf.to_container(method, resolve=False)
-                with pytest.raises(MissingConfigException):
-                    _config._compose_config("missing_primary_config")
+                yield
             assert GlobalHydra.instance().hydra is global_app
             assert HydraConfig.instance().cfg is runtime
             assert (OmegaConf.to_container(runtime, resolve=False) if runtime is not None else None) == snapshot
     finally:
         HydraConfig.instance().cfg = previous_runtime
+
+
+@pytest.mark.parametrize("active_app", [False, True], ids=["ordinary-python", "active-hydra"])
+def test_python_composition_preserves_hydra_state(
+    active_app: bool, extra_configs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    overrides = ["seed=37", "data=single_species_toy"]
+    with initialize_config_dir(config_dir=str(ROOT / "conf"), version_base=None):
+        expected = compose(config_name="config_train", overrides=overrides)
+    with _unchanged_hydra_state(active_app, monkeypatch):
+        cfg = _config._compose_config("config_train", overrides=overrides)
+        assert OmegaConf.to_container(cfg, resolve=False) == OmegaConf.to_container(expected, resolve=False)
+        assert cfg.data.seed == 37
+        assert overrides == ["seed=37", "data=single_species_toy"]
+        cfg.seed = 99
+        assert _config._compose_config("config_train").seed == 2137
+        assert _config._compose_config() == {}
+        searchpath = (f"hydra.searchpath=[{extra_configs.as_uri()}]",)
+        selected = _config._compose_config(overrides=(*searchpath, "+method=runner"))
+        with monkeypatch.context() as primary_root:
+            primary_root.setattr(_config, "_config_path", lambda: str(extra_configs))
+            method = _config._compose_config(config_name="method/runner")
+        assert set(method) == {"method"}
+        assert method.method.name == "runner"
+        assert OmegaConf.to_container(method, resolve=False)["method"]["umap"]["color_by"] == "${data.metadata_columns}"
+        assert OmegaConf.to_container(selected, resolve=False) == OmegaConf.to_container(method, resolve=False)
+        with pytest.raises(MissingConfigException):
+            _config._compose_config("missing_primary_config")
+
+
+@pytest.mark.parametrize("active_app", [False, True], ids=["ordinary-python", "active-hydra"])
+def test_captured_context_matches_native_searchpath_and_preserves_hydra_state(
+    active_app: bool, extra_configs: Path, decoy_cwd: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    context = _config._ConfigContext((str(extra_configs),))
+    native = f"hydra.searchpath=[{extra_configs.as_uri()}]"
+    expected = _config._compose_config(overrides=(native, "+method=runner"))
+    files_before = sorted(decoy_cwd.rglob("*"))
+    with _unchanged_hydra_state(active_app, monkeypatch):
+        assert "runner" in _config._group_options("method", context)
+        assert _config._compose_config(overrides=("+method=runner",), context=context) == expected
+        assert _config._compose_config("lab_train", context=context).seed == 37
+        with pytest.raises(MissingConfigException):
+            _config._compose_config("missing_primary_config", context=context)
+        with pytest.raises(ValueError, match="conflicts"):
+            _config._compose_config(overrides=(native,), context=context)
+    assert Path.cwd() == decoy_cwd
+    assert sorted(decoy_cwd.rglob("*")) == files_before
 
 
 @pytest.mark.integration
@@ -404,6 +429,10 @@ def verify():
     assert OmegaConf.to_container(primary, resolve=False) == OmegaConf.to_container(method, resolve=False)
     assert set(method) == {"method"} and method.method.name == "runner"
     assert OmegaConf.to_container(method, resolve=False)["method"]["umap"]["color_by"] == "${data.metadata_columns}"
+    context = _config._ConfigContext.from_searchpath([f"file://{sys.argv[3]}"])
+    assert {"runner", "seqlets"} <= set(_config._group_options("method", context))
+    captured = _config._compose_config(overrides=("+method=runner",), context=context)
+    assert OmegaConf.to_container(captured, resolve=False) == OmegaConf.to_container(method, resolve=False)
     try:
         _config._compose_config("missing_primary_config")
     except MissingConfigException:

@@ -1,11 +1,11 @@
-"""Public Python API contracts; only value records and metadata schemas are implemented."""
+"""Public Python API contracts; value records, metadata schemas and config-directory defaults are implemented."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
 
-from ._contracts import _unsupported
+from ._config_context import _set_default_config_dirs
 from .data import Data, TargetMetadata
 from .model import Model
 from .task import Task
@@ -24,12 +24,21 @@ __all__ = [
 
 
 def set_config_dirs(config_dirs: Sequence[str | Path]) -> None:
-    """Declare global default directories for future named-config lookup calls.
+    """Replace the global default directories for future named-config lookup calls.
 
-    Omitting a per-call ``config_dirs`` snapshots these defaults; an explicit
-    sequence replaces them, with [] selecting packaged configs only. Changing
-    defaults does not alter existing declarations. Preserve directory order
-    under Hydra's search semantics and export captured dirs as ``hydra.searchpath``.
-    This contract-only operation does not yet store global state.
+    Each entry must be an existing local directory; relative paths resolve against
+    the current working directory now. Directories are searched in order after the
+    packaged configs, as Hydra searches ``hydra.searchpath``, so packaged configs win
+    same-named collisions. Omitting a per-call ``config_dirs`` snapshots these
+    defaults; an explicit sequence replaces them, with ``[]`` selecting packaged
+    configs only. Changing defaults does not alter existing captures.
+
+    Raises
+    ------
+    TypeError
+        If *config_dirs* is ``None``, a single path rather than a sequence, or
+        contains a non-path entry.
+    ValueError, NotADirectoryError
+        If an entry is empty, a URI, or not an existing directory.
     """
-    _unsupported("set_config_dirs")
+    _set_default_config_dirs(config_dirs)
