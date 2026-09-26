@@ -1,0 +1,155 @@
+"""Private checkpoint-string resolution and fresh model loading.
+
+:func:`_resolve_checkpoint_reference` maps a checkpoint string to one source
+without building anything; :func:`_load_checkpoint_reference` builds a new
+:class:`~regrex.models.base.BaseModel` from that source with the existing
+model-zoo leaf loaders. Sources are tried in this order, and the first match
+is final:
+
+1. **zoo** — a name in ``conf/checkpoint/zoo/aliases.yaml``;
+2. **config** — a ``checkpoint/`` config option, e.g. ``enformer_official``;
+3. **s3** — an ``s3://`` URI, selected by its scheme alone;
+4. **huggingface** — a syntactically valid repo ID whose metadata probe succeeds;
+5. **local** — an existing file after ``~`` expansion.
+
+A zoo or config name therefore wins over a same-named file in the working
+directory. Any error from the Hugging Face probe propagates, including
+``RepositoryNotFoundError`` (a missing repo and a private repo without access
+look the same), ``GatedRepoError``, authentication, 5xx, connection and offline
+errors; resolution never falls through to a same-named local file on an
+ambiguous answer. Bare and single-slash local spellings such as ``best.ckpt``
+or ``checkpoints/best.ckpt`` are valid repo IDs and are probed first, so an
+offline caller gets a network error for them. Spell local files as
+``./best.ckpt`` or with an absolute path: these are not valid repo IDs and
+skip the probe.
+
+Once a source is selected, its composition, download and load errors
+propagate; no other source is tried.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal, cast
+
+from regrex.models.base import BaseModel
+from regrex.models.model_zoo import (
+    _CHECKPOINT_GROUP,
+    DEFAULT_CACHE_DIR,
+    _load_bundled_registry,
+    _load_checkpoint_alias,
+    _load_checkpoint_source,
+    _load_local_checkpoint,
+)
+from regrex.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+_SourceKind = Literal["zoo", "config", "s3", "huggingface", "local"]
+
+
+@dataclass(frozen=True)
+class _CheckpointReference:
+    """A resolved checkpoint source.
+
+    ``location`` is the zoo name, ``checkpoint/`` config option, S3 URI,
+    Hugging Face repo ID, or absolute local path, according to ``kind``.
+    """
+
+    kind: _SourceKind
+    location: str
+
+
+def _resolve_checkpoint_reference(reference: str) -> _CheckpointReference:
+    """Select the source for *reference* without loading, instantiating or downloading.
+
+    See the module docstring for the source order and the Hugging Face ambiguity
+    rule. The optional Hugging Face metadata probe is this function's only
+    network call.
+
+    Raises
+    ------
+    FileNotFoundError
+        If no source matches; the message lists each source and why it missed.
+    ValueError, FileNotFoundError
+        If the bundled zoo index or a descriptor it selects is malformed or missing,
+        whatever *reference* is.
+    huggingface_hub.errors.HfHubHTTPError, OSError
+        Any Hugging Face probe failure, unchanged (see the module docstring).
+    """
+    from regrex._config import _group_options
+
+    if reference in _load_bundled_registry():
+        return _CheckpointReference("zoo", reference)
+    if reference in _group_options(_CHECKPOINT_GROUP):
+        return _CheckpointReference("config", reference)
+    if reference.startswith("s3://"):
+        return _CheckpointReference("s3", reference)
+
+    from huggingface_hub.errors import HFValidationError
+    from huggingface_hub.utils import validate_repo_id
+
+    try:
+        validate_repo_id(reference)
+    except HFValidationError as exc:
+        hf_reason = f"skipped, not a valid repo ID: {exc}"
+    else:
+        _probe_hf_repo(reference)
+        return _CheckpointReference("huggingface", reference)
+
+    local_path = Path(reference).expanduser().absolute()
+    if local_path.is_file():
+        return _CheckpointReference("local", str(local_path))
+
+    msg = (
+        f"No checkpoint source matches {reference!r}:\n"
+        f"  - model zoo: not a zoo name\n"
+        f"  - checkpoint config: not a {_CHECKPOINT_GROUP}/ config option\n"
+        f"  - S3: no s3:// scheme\n"
+        f"  - Hugging Face: {hf_reason}\n"
+        f"  - local path: no file at {local_path}"
+    )
+    logger.error(msg)
+    raise FileNotFoundError(msg)
+
+
+def _probe_hf_repo(repo_id: str) -> None:
+    """Confirm that *repo_id* is a Hugging Face model repo; every failure propagates."""
+    from huggingface_hub import model_info
+
+    from regrex.hub.auth import get_hf_token
+
+    try:
+        model_info(repo_id, token=get_hf_token())
+    except Exception as exc:
+        logger.error(
+            "Hugging Face probe for checkpoint %r failed (%s: %s); no other source is tried. "
+            "For a local file, spell it './%s' or give an absolute path.",
+            repo_id,
+            type(exc).__name__,
+            exc,
+            repo_id,
+        )
+        raise
+
+
+def _load_checkpoint_reference(reference: _CheckpointReference) -> BaseModel:
+    """Build a new model from *reference* with the existing leaf loaders.
+
+    Every call constructs a fresh module; no model is cached. Mode and device
+    are left to the caller. Loader errors propagate.
+    """
+    if reference.kind == "zoo":
+        alias = _load_bundled_registry()[reference.location]
+        return _load_checkpoint_alias(
+            alias, reference.location, cache=DEFAULT_CACHE_DIR, device=None, s3_kwargs=None, hf_token=None
+        )
+    if reference.kind == "config":
+        import hydra.utils
+
+        from regrex._config import _compose_config
+
+        cfg = _compose_config(overrides=[f"+{_CHECKPOINT_GROUP}={reference.location}"])
+        return cast(BaseModel, hydra.utils.instantiate(cfg[_CHECKPOINT_GROUP], _convert_="all"))
+    if reference.kind in ("s3", "huggingface"):
+        return _load_checkpoint_source(reference.location)
+    return _load_local_checkpoint(Path(reference.location))
