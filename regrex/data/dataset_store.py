@@ -418,7 +418,14 @@ def _duplicate_sequence_policy(ds: xr.Dataset, *, label: str, required: bool) ->
     return cast(DuplicateSequencePolicy, policy)
 
 
-def _verify_sequence_integrity(ds: xr.Dataset, group: zarr.Group, *, label: str, required: bool) -> None:
+def _verify_sequence_integrity(
+    ds: xr.Dataset,
+    group: zarr.Group,
+    *,
+    label: str,
+    required: bool,
+    expected_hashes: np.ndarray | None = None,
+) -> None:
     """Verify generated hashes and apply the coordinate-aware duplicate policy."""
     if SEQUENCE_HASH_VARIABLE not in ds.data_vars:
         if required:
@@ -429,7 +436,7 @@ def _verify_sequence_integrity(ds: xr.Dataset, group: zarr.Group, *, label: str,
             )
         return
     hashes = np.asarray(ds[SEQUENCE_HASH_VARIABLE].values, dtype=object)
-    expected = _stored_sequence_hashes(group, label=label)
+    expected = _stored_sequence_hashes(group, label=label) if expected_hashes is None else expected_hashes
     mismatches = np.flatnonzero(hashes != expected)
     if mismatches.size:
         index = int(mismatches[0])
@@ -491,20 +498,29 @@ def _verify_sequence_integrity(ds: xr.Dataset, group: zarr.Group, *, label: str,
         )
 
 
-def _prepare_sequence_annotation(ds: xr.Dataset, group: zarr.Group, *, label: str) -> xr.Dataset:
-    """Generate sequence hashes and persist a validated default duplicate policy."""
+def check_sequence_integrity(ds: xr.Dataset, group: zarr.Group, *, label: str) -> xr.Dataset:
+    """Return a validated sequence annotation after a read-only integrity check.
+
+    Hashes are derived from the stored ``seq`` array, the default duplicate policy is persisted in
+    memory, and the same duplicate rules used during registered reads are applied. The store is not
+    modified.
+    """
     attrs = dict(ds.attrs)
     _duplicate_sequence_policy(ds, label=label, required=False)
     attrs.setdefault(DUPLICATE_SEQUENCE_POLICY_ATTR, "auto")
-    return ds.assign(
+    hashes = _stored_sequence_hashes(group, label=label)
+    prepared = ds.assign(
         {
             SEQUENCE_HASH_VARIABLE: (
                 ann.SEQUENCES.dim,
-                _stored_sequence_hashes(group, label=label),
+                hashes,
                 {ann.DESCRIPTION_ATTR: "SHA-256 of the canonical serialization of the stored sequence row."},
             )
         }
     ).assign_attrs(attrs)
+    prepared = ann.validate(prepared, ann.SEQUENCES, label=label)
+    _verify_sequence_integrity(prepared, group, label=label, required=True, expected_hashes=hashes)
+    return prepared
 
 
 def _load_checked(root: zarr.Group, entry: AnnotationEntry) -> xr.Dataset:
@@ -790,8 +806,7 @@ def publish_many(
         group = species_group(root, species)
         check_store_alignment(candidate, schema, group, label=label)
         if axis == "sequences":
-            candidate = _prepare_sequence_annotation(candidate, group, label=label)
-            candidate = ann.validate(candidate, schema, label=label)
+            candidate = check_sequence_integrity(candidate, group, label=label)
             prepared[key] = (candidate, schema, label)
         ann.check_metadata_serializable(candidate, label=label)
         previous[key] = initial_inventory.entry_for(species, axis)

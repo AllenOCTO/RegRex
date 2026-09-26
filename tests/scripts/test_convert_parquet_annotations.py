@@ -272,6 +272,24 @@ def test_dry_run_validates_and_writes_nothing(tmp_path, convert):
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
+def test_duplicate_sequence_at_same_locus_is_rejected_without_modification(tmp_path, convert, dry_run):
+    directory = tmp_path / "ds"
+    store = _build_legacy(directory)
+    group = _species_group(store)
+    group["seq"][1] = group["seq"][0]
+    coords_path = directory / "tables" / f"{SPECIES}_coords.parquet"
+    coords = pd.read_parquet(coords_path)
+    coords.loc[1, ["chrom", "start", "end"]] = coords.loc[0, ["chrom", "start", "end"]].to_numpy()
+    coords.to_parquet(coords_path, index=False)
+    before = {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+
+    with pytest.raises(InvalidAnnotationError, match="same genomic coordinate"):
+        convert.convert_parquet_annotations(store, dry_run=dry_run)
+
+    assert {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
 @pytest.mark.parametrize("problem", ["conflict", "non_string"])
 def test_invalid_legacy_track_names_are_rejected_without_modification(tmp_path, convert, dry_run, problem):
     directory = tmp_path / "ds"
