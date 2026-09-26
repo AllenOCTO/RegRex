@@ -16,14 +16,12 @@ __version__ = "0.4.2"  # x-release-please-version
 if TYPE_CHECKING:
     from . import evaluation, generating, hub, models, training, utils
 
-_MODULE_EXPORTS = ("evaluation", "generating", "hub", "models", "training", "utils")
-
 __all__ = ["evaluation", "generating", "hub", "models", "training", "utils"]
 
 
 def __getattr__(name: str) -> ModuleType:
     """Load an exported module on access without hiding dependency errors."""
-    if name in _MODULE_EXPORTS:
+    if name in __all__:
         module = import_module(f".{name}", __name__)
         globals()[name] = module
         return module

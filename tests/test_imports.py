@@ -49,6 +49,8 @@ from regrex.utils.sequence_encoding import seq_to_indices as direct_seq_to_indic
 assert regrex.__all__ == ["evaluation", "generating", "hub", "models", "training", "utils"]
 assert utils is regrex.utils
 assert set(utils.__all__) <= set(dir(utils))
+for name in utils.__all__:
+    getattr(utils, name)
 assert parse_design_header is direct_parse_design_header
 assert seq_to_indices is direct_seq_to_indices
 assert seq_to_indices("ACGT").tolist() == [0, 1, 2, 3]
