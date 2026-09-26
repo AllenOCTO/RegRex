@@ -143,8 +143,8 @@ class SingleSpecieDataset(Dataset):
         # ``verify_annotations=False`` skips annotation digest/alignment work only.
         seq_len, _output_bins, _n_tracks = validate_species_arrays(self.specie_group, label=f"[{species}]")
 
-        # Resolve each annotation only if it is registered; an unregistered axis is absent by
-        # design (see the module docstring in `regrex.data.annotations`), not an error.
+        # Resolve the optional sequences annotation only when it is registered; its absence is
+        # valid by design (see the module docstring in `regrex.data.annotations`).
         self._sequences_ref: AnnotationRef | None = None
         if self.inventory.entry_for(species, "sequences") is not None:
             self._sequences_ref = resolve(
@@ -580,8 +580,8 @@ class SingleSpecieDataset(Dataset):
         so an evaluation cache is never reused when the masks or row selection it was built from
         changed without a corresponding registration.
 
-        Paths never enter the identity, so relocating a dataset does not invalidate caches. An
-        The optional sequences axis is omitted when it was not registered. Tracks are always
+        Paths never enter the identity, so relocating a dataset does not invalidate caches. The
+        optional sequences axis is omitted when it was not registered. Tracks are always
         present because they are required to construct this dataset.
         """
         identity: dict[str, object] = {}
