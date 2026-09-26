@@ -4,8 +4,8 @@ Auto-generated from source docstrings.
 
 The [Python API contracts](python-contracts.md) document the approved
 `Data -> Model -> Task -> TrainingExperiment -> TrainingResult` interface.
-They are currently contract-only scaffolding, not an executable replacement for
-the CLI.
+They are mostly contract-only scaffolding, not an executable replacement for
+the CLI; stored `Data(path)` metadata access is the implemented part.
 
 ## Modules
 
