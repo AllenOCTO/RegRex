@@ -27,8 +27,10 @@ def test_logger_import_does_not_load_heavy_dependencies() -> None:
 import sys
 
 from regrex.utils.logger import setup_logger
+from regrex.utils import setup_logger as public_setup_logger
 
 assert callable(setup_logger)
+assert public_setup_logger is setup_logger
 assert not {"pandas", "numpy", "torch"} & {name.split(".", 1)[0] for name in sys.modules}
 """
     )
