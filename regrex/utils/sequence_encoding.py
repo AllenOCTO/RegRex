@@ -235,20 +235,31 @@ def one_hot_to_indices(one_hot: np.ndarray | torch.Tensor) -> np.ndarray:
     """
     Convert one-hot encoding back to indices.
 
+    Canonical :data:`ONEHOT_N` rows become :data:`N_INDEX` and canonical :data:`ONEHOT_PAD`
+    rows become :data:`PADDING_INDEX`; every other row maps to its argmax base.
+
     Args:
         one_hot: One-hot encoded array of shape (..., 4)
 
     Returns:
-        np.ndarray: Integer array of indices
+        np.ndarray: Integer array of indices with shape (...)
 
     Examples:
-        >>> oh = np.array([[1., 0., 0., 0.], [0., 1., 0., 0.]])
+        >>> oh = np.array([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 0., 0.], [.25, .25, .25, .25]])
         >>> one_hot_to_indices(oh)
-        array([0, 1])
+        array([ 0,  1,  4, -1])
     """
+    # Constants keep their float dtype so comparisons promote instead of truncating 0.25.
     if isinstance(one_hot, torch.Tensor):
-        return one_hot.argmax(dim=-1).cpu().numpy()
-    return one_hot.argmax(axis=-1)
+        values = one_hot.detach()
+        is_n = (values == torch.tensor(ONEHOT_N, device=values.device)).all(dim=-1).cpu().numpy()
+        is_pad = (values == torch.tensor(ONEHOT_PAD, device=values.device)).all(dim=-1).cpu().numpy()
+        indices = values.argmax(dim=-1).cpu().numpy()
+    else:
+        is_n = (one_hot == np.asarray(ONEHOT_N)).all(axis=-1)
+        is_pad = (one_hot == np.asarray(ONEHOT_PAD)).all(axis=-1)
+        indices = one_hot.argmax(axis=-1)
+    return np.where(is_pad, PADDING_INDEX, np.where(is_n, N_INDEX, indices))
 
 
 def seq_to_one_hot_numpy(seq: str) -> np.ndarray:
