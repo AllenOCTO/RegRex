@@ -1,4 +1,5 @@
 # CREsted DeepBICCN2 (dilated CNN, softplus head) ported to PyTorch.
-# Lightning checkpoint in a HuggingFace repo; its architecture is auto-detected.
-_target_: regrex.models.model_zoo.load_model
-name: AllenInstitute/DeepBICCN2
+# Lightning checkpoint in this HuggingFace repo (never a local path); its
+# architecture is auto-detected.
+_target_: regrex.models.model_zoo._load_checkpoint_source
+path: AllenInstitute/DeepBICCN2
