@@ -191,6 +191,17 @@ Edit percent-format tutorial Python sources, never generated `.ipynb` files. Ext
 
 Conventional Commit prefixes include `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, and `chore:`.
 
+## Communication and agent guidance
+
+* Lead with the result or decision. Show a minimal example, table, or useful figure early when it clarifies the answer.
+* Explain one idea at a time. Link or collapse supporting detail; avoid jargon, repeated summaries, and walls of text.
+* Errors should name the problem and the next action. Use consistent terms across the API, help, and documentation.
+* For documentation and tutorials, follow [the writing and execution guidance](docs/contributing/editing-docs.md).
+* When editing prompts or skills, keep one clear purpose, remove repetition, and preserve contracts and exceptions.
+  Check a realistic triggering request, a non-triggering request, and an edge case; distinguish static checks from model evaluations.
+* Keep shared guidance model-independent. Load task-specific detail through skills; verify discovery in the clients actually used.
+* Humans merge PRs and decide review disagreements. Follow the thread-resolution rules in `CONTRIBUTING.md`.
+
 ## Instruction and execution boundaries
 
 * Avoid `.venv/`, `data/`, checkpoints, run outputs, generated docs, and experiment directories unless explicitly required.
