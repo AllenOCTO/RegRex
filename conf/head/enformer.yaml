@@ -1,0 +1,3 @@
+# EnformerAdapter (wraps HeadAdapterWrapper); num_tracks is inferred from the data.
+model_type: enformer
+post_transformer_embed: false  # Use embeddings after final pointwise block

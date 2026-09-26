@@ -1,0 +1,3 @@
+# DilatedCNNAdapter emitting raw logits (no output activation) for CrossEntropyLoss.
+model_type: dilated_cnn
+disable_output_activation: true

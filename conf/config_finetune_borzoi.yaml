@@ -9,6 +9,8 @@ defaults:
   - callbacks@callbacks.early_stopping: early_stopping
   # Borzoi's published objective (total_weight=0.2); override with loss=poisson
   - task: profile_regression_multinomial
+  - checkpoint@finetuning.pretrained_model: borzoi_replicate_0
+  - head@finetuning.adapter: borzoi
   - override hydra/job_logging: custom
   - _self_
 
@@ -26,23 +28,10 @@ name: finetune_borzoi_${mode}
 
 # Finetuning configuration for Borzoi
 # This section configures the three-step finetuning process:
-# 1. Load pretrained Borzoi model from HuggingFace
-# 2. Apply BorzoiAdapter (replaces the human output head)
+# 1. Load pretrained Borzoi model from HuggingFace (conf/checkpoint, selected in defaults)
+# 2. Apply BorzoiAdapter, replacing the human output head (conf/head, selected in defaults)
 # 3. Apply freezing (freeze backbone, keep head trainable)
 finetuning:
-  # 1. Pretrained model loading
-  pretrained_model:
-    _target_: regrex.models.checkpoint_utils.load_model_from_pretrained
-    model_name: johahi/borzoi-replicate-0
-    source: huggingface
-    model_type: borzoi
-
-  # 2. Adapter configuration
-  adapter:
-    model_type: borzoi  # Use BorzoiAdapter
-    # species: human  # Optional: defaults to "human" if available
-    # num_tracks is inferred from data.target_names
-
   # 3. Freezing configuration
   freezing:
     unfreeze_groups: [head]  # Keep only the new head trainable, freeze everything else

@@ -8,6 +8,7 @@ defaults:
   - callbacks@callbacks.model_checkpoint: model_checkpoint
   - callbacks@callbacks.early_stopping: early_stopping
   - task: peak_regression_poisson
+  - head@finetuning.adapter: dilated_cnn
   - override hydra/job_logging: custom
   - _self_
 
@@ -37,10 +38,7 @@ finetuning:
     filename: model.ckpt
     architecture: dilated_cnn
 
-  # 2. Adapter configuration
-  adapter:
-    model_type: dilated_cnn  # Use DilatedCNNAdapter (replaces output_linear)
-    # num_tracks is inferred from data target_names
+  # 2. Adapter: conf/head/dilated_cnn.yaml, selected in defaults
 
   # 3. Freezing configuration
   freezing:

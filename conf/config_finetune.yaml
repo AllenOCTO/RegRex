@@ -8,6 +8,8 @@ defaults:
   - callbacks@callbacks.model_checkpoint: model_checkpoint
   - callbacks@callbacks.early_stopping: early_stopping
   - task: profile_regression
+  - checkpoint@finetuning.pretrained_model: enformer_official
+  - head@finetuning.adapter: enformer
   - override hydra/job_logging: custom
   - _self_
 
@@ -25,25 +27,10 @@ name: ???
 
 # Finetuning configuration
 # This section configures the three-step finetuning process:
-# 1. Load pretrained model
-# 2. Apply adapter (replace output head)
+# 1. Load pretrained model (conf/checkpoint, selected in defaults)
+# 2. Apply adapter (replace output head; conf/head, selected in defaults)
 # 3. Apply freezing (selective parameter freezing)
 finetuning:
-  # 1. Pretrained model loading
-  pretrained_model:
-    _target_: regrex.models.checkpoint_utils.load_model_from_pretrained
-    model_name: EleutherAI/enformer-official-rough
-    source: huggingface
-    model_type: enformer
-    use_tf_gamma: true
-
-  # 2. Adapter configuration
-  adapter:
-    model_type: enformer  # Use EnformerAdapter (wraps HeadAdapterWrapper)
-    post_transformer_embed: false  # Use embeddings after final pointwise block
-    # For Borzoi: species is auto-selected (prefers "human", then first available)
-    # num_tracks is inferred from data.target_names
-
   # 3. Freezing configuration
   freezing:
     unfreeze_groups: [head]  # Keep only the new head trainable, freeze everything else
