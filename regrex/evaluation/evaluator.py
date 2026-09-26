@@ -11,14 +11,11 @@ from typing import cast
 import numpy as np
 import pandas as pd
 import torch
-from hydra._internal.config_loader_impl import ConfigLoaderImpl
-from hydra._internal.utils import create_config_search_path
 from hydra.errors import HydraException
-from hydra.types import RunMode
 from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
 
-from regrex._config import _config_path
+from regrex._config import _compose_config
 from regrex.evaluation.manifest import (
     EvalEntry,
     EvaluationManifest,
@@ -81,22 +78,15 @@ def _resolve_data_config(dataset_name: str, seed: int, datamodule: str | None = 
     Raises:
         ValueError: If a selection cannot be composed or the loading selector is inappropriate.
     """
-    # Public hydra.compose uses GlobalHydra; an instance-local loader leaves the caller's app intact.
-    loader = ConfigLoaderImpl(config_search_path=create_config_search_path(_config_path()))
     overrides = [f"+data={dataset_name}", f"+seed={seed}"]
     try:
-        cfg = loader.load_configuration(config_name=None, overrides=overrides, run_mode=RunMode.RUN, from_shell=False)
+        cfg = _compose_config(overrides=overrides)
         if datamodule is not None:
             if "_target_" in cfg.data:
                 msg = f"data={dataset_name} already defines a datamodule; omit the datamodule selector."
                 logger.error(msg)
                 raise ValueError(msg)
-            cfg = loader.load_configuration(
-                config_name=None,
-                overrides=[*overrides, f"+datamodule={datamodule}"],
-                run_mode=RunMode.RUN,
-                from_shell=False,
-            )
+            cfg = _compose_config(overrides=[*overrides, f"+datamodule={datamodule}"])
     except HydraException as exc:
         msg = f"Cannot compose evaluation data={dataset_name}, datamodule={datamodule}: {exc}"
         logger.error(msg)
