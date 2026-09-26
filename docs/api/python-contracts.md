@@ -2,14 +2,14 @@
 
 **Status: contracts only, not an executable workflow.** `Data`, `Model`, `Task`,
 `TrainingExperiment`, `TrainingResult`, `StageResult` and `TargetMetadata`
-are importable from `regrex`. Every constructor, factory,
+are importable from `regrex`, alongside `set_config_dirs`. Every constructor, factory,
 operation and property on the first four types currently logs and raises
-`NotImplementedError`. They do not compose
+`NotImplementedError`, as does `set_config_dirs`. They do not compose
 Hydra, read data/checkpoints, build models, train, export YAML or create directories.
 Only the value records are implemented. The existing CLI/runtime is unchanged;
 this page describes the approved target behavior for future runtime work.
 
-Root API types and module exports (`evaluation`, `generating`, `hub`, `models`,
+Root API declarations and module exports (`evaluation`, `generating`, `hub`, `models`,
 `training`, `utils`) import on access. Plain `import regrex` does not load the API
 or model/data dependencies; accessing an API type or importing `regrex.api` may
 load its dependencies. Import errors propagate rather than being hidden.
@@ -18,16 +18,19 @@ load its dependencies. Import errors propagate rather than being hidden.
 ## Data, model and task
 
 ```text
-Data(path=None, *, config=None, **config_params)
+set_config_dirs(config_dirs: Sequence[str | Path]) -> None
+Data(path=None, *, config=None, config_dirs=<omitted>, **config_params)
 Data.from_arrays(
     seq, targets, *, tracks, sequences, species, target_metadata,
     duplicate_sequence_policy="auto"
 ) -> Data
-Model(config, *, data=None, checkpoint=None, head=None, **config_params)
+Model(config, *, data=None, checkpoint=None, head=None, config_dirs=<omitted>, **config_params)
 Model.from_checkpoint(path) -> Model
 Model.from_module(module: BaseModel) -> Model
-Task(config=None, **config_params)
-Task.list(*, model=None, data=None) -> list[Task]
+Task(config=None, *, config_dirs=<omitted>, **config_params)
+Task.list(*, model=None, data=None, config_dirs=<omitted>) -> list[Task]
+Task.from_yaml(path) -> Task
+Task.to_yaml(path) -> Path
 ```
 
 Paths accept `str` or `Path`; config arguments name Hydra groups. Data paths and
@@ -35,6 +38,20 @@ config names are alternatives. Discovery includes packaged groups and external
 Hydra search paths. Model config names are **never checkpoint paths**. Config
 parameters select/override existing pieces, not a parallel Python registry.
 Unknown parameters must eventually fail with actionable suggestions.
+
+`set_config_dirs` declares ordered global defaults for external configuration
+directories. The `Data`, `Model`, `Task` and `TrainingExperiment` constructors,
+and `Task.list`, accept keyword-only
+`config_dirs: Sequence[str | Path] | _Omitted = <omitted>`.
+Omitting it snapshots the current global defaults for that declaration or
+discovery call. An explicit sequence replaces those defaults, never appends to
+them; `[]` selects packaged configs only. `None` is invalid, not another spelling
+of omission. Later global changes do not alter existing declarations.
+Captured directories preserve Hydra's search order and are exported as
+`hydra.searchpath`. The path-based YAML factories restore recorded configuration
+and search directories, rather than reinterpreting an export using new global
+defaults. These are contracts only: no global setting or search-path composition
+is implemented here.
 
 For `Model(checkpoint=...)`, a string resolves first as a named `checkpoint/`
 config, then on Hugging Face, and finally as a local path. Only a confirmed
@@ -71,8 +88,8 @@ contain multiple species.
 | `seq(ids=None, as_str=False)` | Integer array/tensor `(B, L)`, or `list[str]` |
 | `target(tracks=None, sequences=None, array="target")` | Array/tensor `(B, output_bins, C)` |
 | `to_xarray()` | Lazy `xarray.Dataset`, signal dimensions `sequence`, `bin`, `track` |
-| `describe()` | Metadata/capability/exportability mapping, without reading values |
-| `summary(*, num_workers=0)` | Chunked per-track statistics as a pandas table; zero means no worker processes |
+| `preview()` | Metadata/capability/exportability mapping, without reading values or building objects |
+| `describe(*, num_workers=0)` | Reads all selected values in chunks for per-track statistics as a pandas table; zero means no worker processes |
 
 Properties: `config`, `species`, `tracks`, `sequences`, `targets`, `split_options`,
 `input_length`, `stranded`, `has_target_mask`. Per-species access requires an
@@ -84,7 +101,7 @@ Selections/loading/persistence do not mutate the source. Non-configurable
 selections are non-exportable. Training streams data without requiring `load()`;
 loading never generates new splits. Target masking and normalization are deferred.
 
-Model exposes `config`, `module`, `target_names`, `input_length`,
+Model exposes `config`, `training_config`, `provenance`, `module`, `target_names`, `input_length`,
 `input_length_fixed`, `bin_size`, `output_bins`, `output_geometry` (`scalar` or
 `profile`) and `supported_heads`. Variable geometry may be filled from data;
 fixed architecture/checkpoint dimensions must be checked, not overwritten.
@@ -106,11 +123,17 @@ may train that same instance. This live wrapper is non-exportable. The experimen
 seed does not retroactively seed a caller's initialization. There is no Model
 `build`, `fit`, `train` or generic attribute forwarding.
 
-Task exposes `loss`, `metrics`, `target_array`, `requires`, `preview()` and
-`to_yaml(path) -> Path`. `preview()` describes `config`, `requires`, `exportable`.
+Task exposes `loss`, `metrics`, `target_array`, `requires`, `preview()`,
+`from_yaml(path) -> Task` and `to_yaml(path) -> Path`.
+`preview()` describes `config`, `requires`, `exportable`.
 Named tasks and inline pieces such as `Task(loss="mse", metrics="scalar_regression")`
 share Hydra configuration; config-only inline tasks export inline or as reusable
-task YAML. Live loss/metric components are non-exportable. `Task.list` is the sole
+task YAML, paired with `Task.from_yaml`. Live loss components are non-exportable.
+Metrics accept only a config name or recipe mapping, not live metric objects or
+collections. Every run builds fresh metrics for each phase and species so running
+totals cannot leak across train/validation phases, species or experiments.
+Custom metric classes remain configurable through recipes.
+`Task.list` is the sole
 discovery/filter interface: no `compatible`, `describe`, `registry` or `register`.
 
 ## Training declaration and preview
@@ -120,7 +143,7 @@ All constructor arguments are keyword-only; `task` is required:
 ```text
 TrainingExperiment(
     *, model: Model, data: Data, task: Task | str,
-    config=<omitted>, split=<omitted>, max_epochs=<omitted>,
+    config=<omitted>, config_dirs=<omitted>, split=<omitted>, max_epochs=<omitted>,
     batch_size=<omitted>, learning_rate=<omitted>, num_workers=<omitted>,
     augment=<omitted>, seed=<omitted>, name=<omitted>, output_dir=<omitted>,
     resume="auto", overrides=(),
@@ -246,8 +269,11 @@ Every checkpoint written by the runner, including per-stage checkpoints, must
 embed the **complete resolved run config** (the same full configuration as
 `result.config`) and a small provenance block including the data digest and
 versions. `Model.from_checkpoint` and `result.model` must make that saved metadata
-available without changing `Model.config` from a model declaration into a run
-configuration; metadata accessor signatures are not yet part of this scaffold.
+available through read-only properties:
+`Model.training_config -> Mapping[str, object] | None` and
+`Model.provenance -> Mapping[str, object] | None`.
+`Model.config` remains the model declaration, not the saved run configuration.
+Each metadata property is `None` when that saved metadata is unavailable.
 Older checkpoints remain loadable, but experiments must receive any missing
 configuration or provenance inputs explicitly.
 

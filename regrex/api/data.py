@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, TypedDict
 
-from ._contracts import _unsupported
+from ._contracts import _OMITTED, _Omitted, _unsupported
 
 if TYPE_CHECKING:
     import numpy as np
@@ -34,11 +34,20 @@ class Data:
 
     Target behavior: ``path`` and ``config`` are alternatives. Named configs are
     discovered in Hydra's ``data/`` group, including external search paths.
+    ``config_dirs`` captures search directories using ``set_config_dirs``
+    semantics; later global changes do not affect this declaration.
     Opening reads metadata only; selections and loading return new views.
     All construction, access and operations currently raise NotImplementedError.
     """
 
-    def __init__(self, path: str | Path | None = None, *, config: str | None = None, **config_params: object) -> None:
+    def __init__(
+        self,
+        path: str | Path | None = None,
+        *,
+        config: str | None = None,
+        config_dirs: Sequence[str | Path] | _Omitted = _OMITTED,
+        **config_params: object,
+    ) -> None:
         """Declare a store path or named data config with explicit config parameters."""
         _unsupported("Data")
 
@@ -115,13 +124,13 @@ class Data:
         """Return a lazy signal dataset with sequence, bin and track dimensions."""
         _unsupported("Data.to_xarray")
 
-    def describe(self) -> Mapping[str, object]:
+    def preview(self) -> Mapping[str, object]:
         """Describe metadata, geometry, target capabilities and exportability without reading values."""
-        _unsupported("Data.describe")
+        _unsupported("Data.preview")
 
-    def summary(self, *, num_workers: int = 0) -> pd.DataFrame:
-        """Compute per-track statistics in chunks, using no worker processes by default."""
-        _unsupported("Data.summary")
+    def describe(self, *, num_workers: int = 0) -> pd.DataFrame:
+        """Read all selected values in chunks for per-track statistics; default to no worker processes."""
+        _unsupported("Data.describe")
 
     @property
     def config(self) -> Mapping[str, object]:

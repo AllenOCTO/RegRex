@@ -28,7 +28,7 @@ from regrex import (
     TrainingResult,
 )
 
-PUBLIC_TYPES = (
+PUBLIC_EXPORTS = (
     "Data",
     "TargetMetadata",
     "Model",
@@ -36,6 +36,7 @@ PUBLIC_TYPES = (
     "TrainingExperiment",
     "TrainingResult",
     "StageResult",
+    "set_config_dirs",
 )
 LEGACY_MODULES = ("evaluation", "generating", "hub", "models", "training", "utils")
 
@@ -69,10 +70,10 @@ for name in ("evaluation", "generating", "hub", "models", "training", "utils"):
 def test_public_exports_and_dir() -> None:
     import regrex.api
 
-    assert set(regrex.__all__) == set(PUBLIC_TYPES + LEGACY_MODULES)
-    assert set(regrex.api.__all__) == set(PUBLIC_TYPES)
+    assert set(regrex.__all__) == set(PUBLIC_EXPORTS + LEGACY_MODULES)
+    assert set(regrex.api.__all__) == set(PUBLIC_EXPORTS)
     assert dir(regrex) == sorted(regrex.__all__)
-    for name in PUBLIC_TYPES:
+    for name in PUBLIC_EXPORTS:
         assert getattr(regrex, name) is getattr(regrex.api, name)
 
 
@@ -93,7 +94,7 @@ def test_legacy_module_exports_resolve_and_cache(name: str, monkeypatch: pytest.
     assert calls == [(f".{name}", "regrex")]
 
 
-@pytest.mark.parametrize("name", PUBLIC_TYPES)
+@pytest.mark.parametrize("name", PUBLIC_EXPORTS)
 def test_api_exports_resolve_lazily_and_cache(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     api = ModuleType("regrex.api")
     exported = type(name, (), {})
@@ -104,7 +105,7 @@ def test_api_exports_resolve_lazily_and_cache(name: str, monkeypatch: pytest.Mon
         calls.append((relative_name, package))
         return api
 
-    monkeypatch.delitem(regrex.__dict__, name)
+    monkeypatch.delitem(regrex.__dict__, name, raising=False)
     monkeypatch.setattr(regrex, "import_module", import_module)
     assert getattr(regrex, name) is exported
     assert getattr(regrex, name) is exported
@@ -126,9 +127,9 @@ def test_lazy_exports_do_not_hide_missing_dependencies(name: str, monkeypatch: p
 @pytest.mark.parametrize(
     ("constructor", "names", "positional"),
     [
-        (Data, ("path", "config", "config_params"), ("path",)),
-        (Model, ("config", "data", "checkpoint", "head", "config_params"), ("config",)),
-        (Task, ("config", "config_params"), ("config",)),
+        (Data, ("path", "config", "config_dirs", "config_params"), ("path",)),
+        (Model, ("config", "data", "checkpoint", "head", "config_dirs", "config_params"), ("config",)),
+        (Task, ("config", "config_dirs", "config_params"), ("config",)),
     ],
 )
 def test_component_constructor_signatures(
@@ -144,7 +145,9 @@ def test_component_constructor_signatures(
             expected = inspect.Parameter.VAR_KEYWORD
         assert parameter.kind is expected
         assert parameter.annotation is not inspect.Parameter.empty
-        if name != "config_params":
+        if name == "config_dirs":
+            assert parameter.default is inspect.signature(TrainingExperiment).parameters["config"].default
+        elif name != "config_params":
             assert parameter.default is (inspect.Parameter.empty if constructor is Model and name == "config" else None)
 
 
@@ -156,6 +159,7 @@ def test_training_signature_requires_task_and_preserves_omission() -> None:
         "data",
         "task",
         "config",
+        "config_dirs",
         "split",
         "max_epochs",
         "batch_size",
@@ -209,6 +213,63 @@ def test_omission_is_falsey_but_distinct_from_none() -> None:
     assert omitted is not None
 
 
+def test_config_directory_setter_signature() -> None:
+    signature = inspect.signature(regrex.set_config_dirs)
+    assert tuple(signature.parameters) == ("config_dirs",)
+    parameter = signature.parameters["config_dirs"]
+    assert parameter.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
+    assert parameter.default is inspect.Parameter.empty
+    assert parameter.annotation == "Sequence[str | Path]"
+    assert signature.return_annotation == "None"
+
+
+@pytest.mark.parametrize(
+    ("owner", "method"),
+    [
+        (Data, None),
+        (Model, None),
+        (Task, None),
+        (TrainingExperiment, None),
+        (Task, "list"),
+    ],
+)
+def test_config_directory_overrides_preserve_omission_and_explicit_order(owner: type, method: str | None) -> None:
+    signature = inspect.signature(owner if method is None else getattr(owner, method))
+    parameter = signature.parameters["config_dirs"]
+    omitted = inspect.signature(TrainingExperiment).parameters["config"].default
+    assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
+    assert parameter.default is omitted
+    assert parameter.annotation == "Sequence[str | Path] | _Omitted"
+    binding = signature.bind_partial()
+    binding.apply_defaults()
+    assert binding.arguments["config_dirs"] is omitted
+    for directories in ([], ["lab/z", Path("lab/a")]):
+        binding = signature.bind_partial(config_dirs=directories)
+        binding.apply_defaults()
+        assert binding.arguments["config_dirs"] is directories
+
+
+def test_task_yaml_factory_signature() -> None:
+    signature = inspect.signature(Task.from_yaml)
+    assert tuple(signature.parameters) == ("path",)
+    assert signature.parameters["path"].annotation == "str | Path"
+    assert signature.parameters["path"].default is inspect.Parameter.empty
+    assert signature.return_annotation == "Task"
+
+
+def test_task_metrics_are_declared_as_configs_only() -> None:
+    assert inspect.signature(Task.metrics.fget).return_annotation == "str | Mapping[str, object]"
+
+
+@pytest.mark.parametrize("name", ("training_config", "provenance"))
+def test_model_checkpoint_metadata_properties_are_nullable(name: str) -> None:
+    attribute = getattr(Model, name)
+    assert isinstance(attribute, property)
+    assert attribute.fset is None
+    assert inspect.signature(attribute.fget).return_annotation == "Mapping[str, object] | None"
+    assert inspect.signature(Model.config.fget).return_annotation == "Mapping[str, object]"
+
+
 def test_data_method_signatures() -> None:
     arrays = inspect.signature(Data.from_arrays).parameters
     assert tuple(arrays) == (
@@ -241,10 +302,14 @@ def test_data_method_signatures() -> None:
     assert tuple(target) == ("self", "tracks", "sequences", "array")
     assert target["tracks"].default is target["sequences"].default is None
     assert target["array"].default == "target"
-    summary = inspect.signature(Data.summary).parameters
-    assert tuple(summary) == ("self", "num_workers")
-    assert summary["num_workers"].kind is inspect.Parameter.KEYWORD_ONLY
-    assert summary["num_workers"].default == 0
+    preview = inspect.signature(Data.preview)
+    assert tuple(preview.parameters) == ("self",)
+    assert preview.return_annotation == "Mapping[str, object]"
+    description = inspect.signature(Data.describe)
+    assert tuple(description.parameters) == ("self", "num_workers")
+    assert description.parameters["num_workers"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert description.parameters["num_workers"].default == 0
+    assert description.return_annotation == "pd.DataFrame"
 
 
 def test_target_metadata_requires_kind_and_allows_categorical_class_order() -> None:
@@ -281,7 +346,7 @@ def test_load_model_signatures_preserve_default_selection() -> None:
         (Data.to_zarr, ("self", "path"), "Data"),
         (Model.from_checkpoint, ("path",), "Model"),
         (Model.from_module, ("module",), "Model"),
-        (Task.list, ("model", "data"), "list[Task]"),
+        (Task.list, ("model", "data", "config_dirs"), "list[Task]"),
         (Task.preview, ("self",), "Mapping[str, object]"),
         (Task.to_yaml, ("self", "path"), "Path"),
         (TrainingExperiment.from_yaml, ("path",), "TrainingExperiment"),
@@ -303,7 +368,8 @@ def test_method_names_and_return_contracts(method: Callable[..., object], names:
 
 def test_task_discovery_and_forbidden_surfaces() -> None:
     parameters = inspect.signature(Task.list).parameters
-    assert all(p.kind is inspect.Parameter.KEYWORD_ONLY and p.default is None for p in parameters.values())
+    assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in parameters.values())
+    assert parameters["model"].default is parameters["data"].default is None
     for name in ("compatible", "describe", "registry", "register"):
         assert not hasattr(Task, name)
     for name in ("build", "fit", "train", "__getattr__"):
@@ -337,12 +403,19 @@ def test_unsupported_operations_are_logged_and_do_not_write(
         lambda: Task(loss="mse"),
         lambda: TrainingExperiment(model=model, data=data, task="example"),
         lambda: Model.from_checkpoint(path),
+        lambda: regrex.set_config_dirs([path]),
         lambda: Task.list(),
+        lambda: Task.from_yaml(path),
         lambda: TrainingExperiment.from_yaml(path),
         lambda: data.load(),
         lambda: data.to_zarr(path),
         lambda: data.seq(),
+        lambda: data.preview(),
+        lambda: data.describe(),
         lambda: model.module,
+        lambda: model.training_config,
+        lambda: model.provenance,
+        lambda: task.metrics,
         lambda: task.preview(),
         lambda: task.to_yaml(path),
         lambda: experiment.preview(),

@@ -177,6 +177,8 @@ class TrainingExperiment:
     a 1000-epoch limit, or no epoch limit when max_steps or a Timer limits the run.
     Wrappers should forward only supplied keys via ``**kwargs``, not fill absent
     keys with None. The falsey private sentinel survives copy/deepcopy/pickle.
+    ``config_dirs`` captures search directories using ``set_config_dirs``
+    semantics; replay records them in ``hydra.searchpath``.
     All operations currently raise NotImplementedError.
     """
 
@@ -187,6 +189,7 @@ class TrainingExperiment:
         data: Data,
         task: Task | str,
         config: str | _Omitted = _OMITTED,
+        config_dirs: Sequence[str | Path] | _Omitted = _OMITTED,
         split: str | None | _Omitted = _OMITTED,
         max_epochs: int | None | _Omitted = _OMITTED,
         batch_size: int | None | _Omitted = _OMITTED,
@@ -210,7 +213,7 @@ class TrainingExperiment:
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> TrainingExperiment:
-        """Declare an experiment from an exported complete configuration."""
+        """Declare an experiment from complete exported config, including its captured search directories."""
         _unsupported("TrainingExperiment.from_yaml")
 
     def preview(self) -> Mapping[str, object]:
@@ -225,7 +228,7 @@ class TrainingExperiment:
         _unsupported("TrainingExperiment.preview")
 
     def to_yaml(self, path: str | Path) -> Path:
-        """Write complete replayable YAML and return its path, rejecting live components."""
+        """Write complete replayable YAML with captured search directories, rejecting live components."""
         _unsupported("TrainingExperiment.to_yaml")
 
     def run(self) -> TrainingResult:

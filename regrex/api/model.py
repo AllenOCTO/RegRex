@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from ._contracts import _unsupported
+from ._contracts import _OMITTED, _Omitted, _unsupported
 
 if TYPE_CHECKING:
     from regrex.models.base import BaseModel
@@ -24,6 +24,7 @@ class Model:
     and preview never copy, move or adapt it. Checkpoint-backed models rebuild
     from their saved checkpoint for each run, leaving earlier results and folds
     unchanged, including when chaining with ``result.model``.
+    Named declarations capture ``config_dirs`` using ``set_config_dirs`` semantics.
     All operations currently raise NotImplementedError.
     """
 
@@ -34,6 +35,7 @@ class Model:
         data: Data | None = None,
         checkpoint: str | Path | Mapping[str, object] | None = None,
         head: str | Mapping[str, object] | None = None,
+        config_dirs: Sequence[str | Path] | _Omitted = _OMITTED,
         **config_params: object,
     ) -> None:
         """Declare a model config name, never interpret it as a checkpoint path.
@@ -56,10 +58,10 @@ class Model:
         requires persistence before those changes can be exported. Each run
         rebuilds from the saved checkpoint instead of training this instance.
         Runner-written checkpoints carry the full resolved run config and small
-        provenance block, both available from checkpoint-backed models without
-        repurposing ``Model.config``. Older checkpoints may omit this metadata;
-        experiments must receive missing information explicitly. Runtime loading
-        and metadata accessor signatures are deferred.
+        provenance block, exposed as ``training_config`` and ``provenance``
+        without repurposing ``Model.config``. Older checkpoints may omit this
+        metadata; experiments must receive missing information explicitly.
+        Runtime loading is deferred.
         """
         _unsupported("Model.from_checkpoint")
 
@@ -77,6 +79,16 @@ class Model:
     def config(self) -> Mapping[str, object]:
         """Return the model declaration with permitted data-derived geometry recorded."""
         _unsupported("Model.config")
+
+    @property
+    def training_config(self) -> Mapping[str, object] | None:
+        """Return the saved complete run config, or None if checkpoint metadata is absent."""
+        _unsupported("Model.training_config")
+
+    @property
+    def provenance(self) -> Mapping[str, object] | None:
+        """Return saved checkpoint provenance, or None if that metadata is absent."""
+        _unsupported("Model.provenance")
 
     @property
     def target_names(self) -> list[str] | dict[str, list[str]]:

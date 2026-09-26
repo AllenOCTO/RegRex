@@ -12,12 +12,21 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from . import evaluation, generating, hub, models, training, utils
-    from .api import Data, Model, StageResult, TargetMetadata, Task, TrainingExperiment, TrainingResult
+    from .api import Data, Model, StageResult, TargetMetadata, Task, TrainingExperiment, TrainingResult, set_config_dirs
 
 __version__ = "0.4.2"  # x-release-please-version
 
 _MODULE_EXPORTS = ("evaluation", "generating", "hub", "models", "training", "utils")
-_API_EXPORTS = ("Data", "TargetMetadata", "Model", "Task", "TrainingExperiment", "TrainingResult", "StageResult")
+_API_EXPORTS = (
+    "Data",
+    "TargetMetadata",
+    "Model",
+    "Task",
+    "TrainingExperiment",
+    "TrainingResult",
+    "StageResult",
+    "set_config_dirs",
+)
 
 __all__ = [
     "evaluation",
@@ -33,11 +42,12 @@ __all__ = [
     "TrainingExperiment",
     "TrainingResult",
     "StageResult",
+    "set_config_dirs",
 ]
 
 
 def __getattr__(name: str) -> object:
-    """Load public modules and API types on access, without hiding dependency errors."""
+    """Load public modules and API declarations on access, without hiding dependency errors."""
     if name in _MODULE_EXPORTS:
         module = import_module(f".{name}", __name__)
         globals()[name] = module
