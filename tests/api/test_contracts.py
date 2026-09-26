@@ -645,6 +645,29 @@ def test_training_result_nan_metric_consistency(
 
 
 @pytest.mark.parametrize("record_type", (StageResult, TrainingResult))
+def test_result_records_use_identity_equality_with_tensor_metrics(
+    record_type: type[StageResult] | type[TrainingResult], training_result: TrainingResult
+) -> None:
+    metrics = torch.tensor([0.25, 0.5])
+    stage = replace(training_result.stages["a_final"], metrics={"val__loss": metrics})
+    result = replace(training_result, stages={"a_final": stage}, metrics=stage.metrics)
+    record = result if record_type is TrainingResult else stage
+    cloned = replace(record, metrics={"val__loss": metrics.clone()})
+    copied = deepcopy(record)
+    if isinstance(record, TrainingResult):
+        # Keep model identity equal so it cannot hide comparisons of tensor metrics.
+        copied = replace(copied, model=record.model)
+
+    assert record == record
+    assert not (record != record)
+    for other in (cloned, copied):
+        torch.testing.assert_close(other.metrics["val__loss"], metrics)
+        assert other.metrics["val__loss"] is not metrics
+        assert not (record == other)
+        assert record != other
+
+
+@pytest.mark.parametrize("record_type", (StageResult, TrainingResult))
 def test_result_records_are_explicitly_unhashable(
     record_type: type[StageResult] | type[TrainingResult], training_result: TrainingResult
 ) -> None:
@@ -666,7 +689,15 @@ def test_result_records_round_trip_with_read_only_mappings(
             value = getattr(record, field.name)
             restored_value = getattr(restored, field.name)
             if isinstance(value, Mapping):
-                assert restored_value == value
+                if field.name == "stages":
+                    assert tuple(restored_value) == tuple(value)
+                    for name, stage in value.items():
+                        restored_stage = restored_value[name]
+                        assert restored_stage is not stage
+                        for stage_field in fields(stage):
+                            assert getattr(restored_stage, stage_field.name) == getattr(stage, stage_field.name)
+                else:
+                    assert restored_value == value
                 assert restored_value is not value
                 with pytest.raises(TypeError):
                     restored_value["new"] = object()

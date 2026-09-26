@@ -244,6 +244,9 @@ occurred.
 
 Records take shallow read-only copies of mappings, not deep immutable snapshots:
 nested config values, metric tensors and models remain mutable.
+Records compare by identity, not contents: a record equals itself, but a separate
+record or deep copy compares unequal even when its contents match. This does not
+change validation that overall metrics and checkpoint paths match the final stage.
 Records are explicitly unhashable. Pickle, deepcopy and `dataclasses.asdict`
 are supported for otherwise serializable payloads; the latter follows standard
 dataclass behavior, deep-copying non-dict mapping objects rather than converting

@@ -62,7 +62,7 @@ def _same_metric(actual: float | torch.Tensor, expected: float | torch.Tensor) -
     return actual == expected or (math.isnan(actual) and math.isnan(expected))
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
+@dataclass(frozen=True, slots=True, kw_only=True, eq=False)
 class StageResult:
     """Record actual stage outputs and selected checkpoint paths.
 
@@ -73,7 +73,8 @@ class StageResult:
     best and latest saved checkpoint paths, or None when unavailable.
     Artifacts contain only paths written by this execution.
     Mappings are shallow, read-only copies; nested objects/tensors are not frozen.
-    Records are unhashable and support pickle, deepcopy and dataclasses.asdict
+    Records compare by identity, not contents, and are unhashable.
+    They support pickle, deepcopy and dataclasses.asdict
     when their payloads do.
     """
 
@@ -101,7 +102,7 @@ class StageResult:
         _unsupported("StageResult.load_model")
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
+@dataclass(frozen=True, slots=True, kw_only=True, eq=False)
 class TrainingResult:
     """Record the selected best model and actual run outputs.
 
@@ -114,7 +115,8 @@ class TrainingResult:
     paths must match its final named stage. Config/provenance/artifacts describe
     the whole execution, not just that stage, and retain their supplied values.
     Mappings are shallow, read-only copies; nested values remain mutable.
-    Records are unhashable and support pickle, deepcopy and dataclasses.asdict
+    Records compare by identity, not contents, and are unhashable.
+    They support pickle, deepcopy and dataclasses.asdict
     when their payloads do.
     Creating a record neither checks paths nor claims an execution occurred.
     """
