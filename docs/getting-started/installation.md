@@ -47,11 +47,44 @@ regrex-train --config-name config_finetune --cfg job
 ```
 
 Omit `--cfg job` to train after supplying the required data/model settings.
-In a checkout, use `uv run regrex-train` or the existing
-`uv run python regrex/train.py` command. Config names, group overrides such as
-`data=single_species_toy`, and Hydra's explicit
-`--config-path /absolute/path/to/conf --config-name my_config` remain supported.
+In a checkout, use `uv run regrex-train` or `uv run python regrex/train.py`.
+Select groups with overrides such as `data=single_species_toy`.
 A `conf/` directory in the working directory is never selected implicitly.
+
+### Extending the presets
+
+Use `--config-dir` to add your configuration directory while keeping the packaged
+presets available. Give top-level configs **unique filenames**, such as
+`lab_train.yaml`, not `config_train.yaml`: packaged names take precedence on
+the extended search path.
+
+For example, `/absolute/path/to/lab_conf/lab_train.yaml` can contain:
+
+```yaml
+defaults:
+  - config_train
+  - _self_
+
+name: lab_run
+seed: 37
+```
+
+Compose it without starting training:
+
+```bash
+regrex-train --config-dir /absolute/path/to/lab_conf --config-name lab_train --cfg job
+```
+
+Hydra's `hydra.searchpath` override adds config groups, for example an
+`optimizer/lab_adam.yaml` file in your directory:
+
+```bash
+regrex-train --cfg job 'hydra.searchpath=[file:///absolute/path/to/lab_conf]' optimizer=lab_adam
+```
+
+Use `--config-path /absolute/path/to/complete_conf` only to **replace** the main
+configuration root with a complete configuration tree. It does not keep packaged
+defaults available automatically.
 
 ## Dependency groups
 
