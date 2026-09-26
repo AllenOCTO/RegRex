@@ -1,48 +1,40 @@
 """Shared utilities for inference tasks."""
 
-from omegaconf import DictConfig
+from collections.abc import Collection
+from importlib.resources import files
+from pathlib import Path
 
+from omegaconf import DictConfig, OmegaConf
+
+from regrex._config import _config_path
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
 
-def _get_method_name(cfg: DictConfig, supported_methods: tuple[str, ...]) -> str:
-    """Validate the flat method configuration before loading models or data."""
-    method_names = {
-        "contributions",
-        "embeddings",
-        "genomic_region",
-        "marginalization",
-        "saturation_mutagenesis",
-        "seqlets",
-    }
-    invalid_root_keys = sorted({"task", *method_names} & set(cfg))
-    if invalid_root_keys:
-        msg = (
-            f"Unsupported root configuration keys: {', '.join(invalid_root_keys)}. "
-            "Select method=<preset> and put parameters in method.<parameter> "
-            "with an explicit method.name."
-        )
-        logger.error(msg)
-        raise ValueError(msg)
-
+def _get_method_name(cfg: DictConfig, supported_methods: Collection[str]) -> str:
+    """Validate the runner name and canonical top-level parameters before loading."""
     method_cfg = cfg.get("method")
-    nested_keys = sorted(method_names & set(method_cfg)) if isinstance(method_cfg, DictConfig) else []
-    if nested_keys:
-        msg = (
-            f"Nested method configuration keys: {', '.join(nested_keys)}. "
-            "Move parameters directly to method.<parameter>, not method.<preset>.<parameter>."
-        )
-        logger.error(msg)
-        raise ValueError(msg)
     name = method_cfg.get("name") if isinstance(method_cfg, DictConfig) else None
-    if not isinstance(name, str) or not name:
+    if not isinstance(method_cfg, DictConfig) or not isinstance(name, str) or not name:
         msg = f"Missing method.name. Select method=<preset>; supported methods: {', '.join(supported_methods)}."
         logger.error(msg)
         raise ValueError(msg)
     if name not in supported_methods:
         msg = f"Unsupported method.name: {name!r}. Select method=<preset>; supported methods: {', '.join(supported_methods)}."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    config_path = _config_path()
+    config_root = files(config_path.removeprefix("pkg://")) if config_path.startswith("pkg://") else Path(config_path)
+    canonical = OmegaConf.create(config_root.joinpath("method", f"{name}.yaml").read_text(encoding="utf-8"))
+    valid_keys = set(canonical)
+    unknown_keys = sorted(str(key) for key in method_cfg if key not in valid_keys)
+    if unknown_keys:
+        msg = (
+            f"Unknown parameters for method {name!r}: {', '.join(unknown_keys)}. "
+            f"Valid keys: {', '.join(sorted(valid_keys))}."
+        )
         logger.error(msg)
         raise ValueError(msg)
     return name

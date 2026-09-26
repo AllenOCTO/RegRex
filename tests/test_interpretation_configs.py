@@ -10,6 +10,8 @@ from hydra.core.hydra_config import HydraConfig
 from hydra.errors import ConfigCompositionException
 from omegaconf import OmegaConf
 
+from regrex.inference_tasks._common import _get_method_name
+
 CONF_DIR = Path(__file__).resolve().parents[1] / "conf"
 INTERPRETATION_TASKS = (
     "contributions",
@@ -19,7 +21,6 @@ INTERPRETATION_TASKS = (
     "genomic_region",
 )
 METHOD_CASES = [("inference", "embeddings")]
-METHOD_NAMES = (*INTERPRETATION_TASKS, "embeddings")
 
 
 @pytest.mark.parametrize("task", INTERPRETATION_TASKS)
@@ -80,8 +81,7 @@ def test_method_presets_are_flat(entrypoint: str, method: str) -> None:
     expected = OmegaConf.create({"data": cfg.data, "method": OmegaConf.load(CONF_DIR / "method" / f"{method}.yaml")})
     assert cfg.method.name == method
     assert OmegaConf.to_container(cfg.method, resolve=True) == OmegaConf.to_container(expected.method, resolve=True)
-    assert not set(cfg) & {"task", *METHOD_NAMES}
-    assert not set(cfg.method) & set(METHOD_NAMES)
+    assert _get_method_name(cfg, (method,)) == method
 
 
 @pytest.mark.parametrize(
@@ -101,17 +101,13 @@ def test_method_parameter_overrides(entrypoint: str, method: str, parameter: str
     assert cfg.method.name == method
     assert OmegaConf.select(cfg.method, parameter) == expected
     assert cfg.name == entrypoint
+    assert _get_method_name(cfg, (method,)) == method
 
 
-@pytest.mark.parametrize("config_name", ["config_inference"])
-@pytest.mark.parametrize(
-    "override",
-    ["task=embeddings", "embeddings.batch_size=8", "method.embeddings.batch_size=8", "method=unknown"],
-)
-def test_invalid_cli_paths_fail_composition(config_name: str, override: str) -> None:
+def test_unknown_method_preset_fails_composition() -> None:
     with initialize_config_dir(config_dir=str(CONF_DIR), version_base=None):
         with pytest.raises(ConfigCompositionException):
-            compose(config_name=config_name, overrides=[override])
+            compose(config_name="config_inference", overrides=["method=unknown"])
 
 
 @pytest.mark.parametrize(("entrypoint", "method"), METHOD_CASES)
@@ -158,31 +154,51 @@ def test_unsupported_method_fails_before_model_loading(entrypoint: str, method: 
         module.main.__wrapped__(OmegaConf.create({"method": {"name": method}}))
 
 
-@pytest.mark.parametrize("entrypoint", ["inference"])
-@pytest.mark.parametrize("root_key", ["task", *METHOD_NAMES])
-@pytest.mark.parametrize("include_method", [False, True])
-def test_root_method_settings_are_rejected(entrypoint: str, root_key: str, include_method: bool) -> None:
-    module = import_module(f"regrex.{entrypoint}")
-    cfg = OmegaConf.create({root_key: "embeddings" if root_key == "task" else {}})
-    if include_method:
-        cfg.method = {"name": "embeddings"}
-    with pytest.raises(ValueError, match=r"Unsupported root configuration keys:.*method=<preset>"):
-        module.main.__wrapped__(cfg)
-
-
-@pytest.mark.parametrize("wrapper", ["embeddings", "contributions"])
-def test_nested_method_payloads_are_rejected(wrapper: str) -> None:
-    module = import_module("regrex.inference_tasks._common")
+def test_unknown_method_parameters_name_unknown_and_valid_keys(caplog: pytest.LogCaptureFixture) -> None:
     with initialize_config_dir(config_dir=str(CONF_DIR), version_base=None):
-        cfg = compose(config_name="config_inference", overrides=[f"+method.{wrapper}.batch_size=8"])
+        cfg = compose(
+            config_name="config_inference",
+            overrides=["+method.n_shufles=20", "+method.batch_sze=2"],
+        )
+    valid_keys = sorted(OmegaConf.load(CONF_DIR / "method" / "embeddings.yaml"))
 
-    with pytest.raises(ValueError, match=r"Nested method configuration keys:.*method\.<parameter>"):
-        module._get_method_name(cfg, ("embeddings",))
+    with pytest.raises(ValueError) as error:
+        _get_method_name(cfg, ("embeddings",))
+
+    assert str(error.value) == (
+        f"Unknown parameters for method 'embeddings': batch_sze, n_shufles. Valid keys: {', '.join(valid_keys)}."
+    )
+    assert str(error.value) in caplog.text
 
 
-@pytest.mark.parametrize("entrypoint", ["inference"])
-def test_multiple_root_method_payloads_are_rejected(entrypoint: str) -> None:
-    module = import_module(f"regrex.{entrypoint}")
-    cfg = OmegaConf.create({"contributions": {}, "embeddings": {}, "seqlets": {}})
-    with pytest.raises(ValueError, match=r"Unsupported root configuration keys: contributions, embeddings, seqlets"):
-        module.main.__wrapped__(cfg)
+@pytest.mark.parametrize(
+    ("preset_name", "extra_parameters"),
+    [("fast_embeddings", {}), ("embeddings", {"n_shufles": 20})],
+)
+def test_external_preset_uses_canonical_runner_keys(
+    tmp_path: Path, preset_name: str, extra_parameters: dict[str, int]
+) -> None:
+    method_dir = tmp_path / "method"
+    method_dir.mkdir()
+    preset = OmegaConf.load(CONF_DIR / "method" / "embeddings.yaml")
+    preset.batch_size = 8
+    OmegaConf.save(OmegaConf.merge(preset, extra_parameters), method_dir / f"{preset_name}.yaml")
+    OmegaConf.save(
+        OmegaConf.create({"defaults": [{"method": preset_name}, "_self_"], "data": {"metadata_columns": []}}),
+        tmp_path / "config.yaml",
+    )
+    with initialize_config_dir(config_dir=str(tmp_path), version_base=None):
+        cfg = compose(config_name="config")
+
+    assert cfg.method.name == "embeddings"
+    assert cfg.method.batch_size == 8
+    if extra_parameters:
+        with pytest.raises(ValueError, match="Unknown parameters for method 'embeddings': n_shufles"):
+            _get_method_name(cfg, ("embeddings",))
+    else:
+        assert _get_method_name(cfg, ("embeddings",)) == "embeddings"
+
+
+def test_prediction_task_root_is_independent_of_method() -> None:
+    cfg = OmegaConf.create({"task": {"name": "regression"}, "method": {"name": "embeddings", "batch_size": 8}})
+    assert _get_method_name(cfg, ("embeddings",)) == "embeddings"

@@ -245,6 +245,41 @@ def _wheel_cli(site: Path, cwd: Path, entrypoint: str, *args: str) -> object:
 
 
 @pytest.mark.integration
+def test_wheel_method_validation_uses_bundled_keys(installed_wheel: Path, decoy_cwd: Path) -> None:
+    method_dir = decoy_cwd / "conf" / "method"
+    method_dir.mkdir()
+    (method_dir / "embeddings.yaml").write_text("name: embeddings\nn_shufles: 20\n")
+    probe = """
+import sys
+from pathlib import Path
+
+site = Path(sys.argv[1])
+sys.path[:0] = sys.argv[1:3]
+import regrex
+from omegaconf import OmegaConf
+from regrex._config import _config_path
+from regrex.inference_tasks._common import _get_method_name
+
+assert Path(regrex.__file__).is_relative_to(site), regrex.__file__
+assert _config_path() == "pkg://regrex.conf"
+cfg = OmegaConf.create({"task": {"name": "regression"}, "method": {"name": "embeddings", "batch_size": 8}})
+assert _get_method_name(cfg, ("embeddings",)) == "embeddings"
+cfg.method.n_shufles = 20
+try:
+    _get_method_name(cfg, ("embeddings",))
+except ValueError as exc:
+    assert "Unknown parameters for method 'embeddings': n_shufles." in str(exc)
+    assert "Valid keys:" in str(exc) and "batch_size" in str(exc)
+else:
+    raise AssertionError("Method validation accepted a key from the unrelated cwd config")
+"""
+    _run(
+        [sys.executable, "-I", "-S", "-B", "-c", probe, str(installed_wheel), sysconfig.get_path("purelib")],
+        decoy_cwd,
+    )
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("entrypoint", "config_name", "overrides"),
     [

@@ -73,6 +73,9 @@ Method parameters belong directly under `method`, without a preset-name wrapper.
 The preset supplies
 `method.name: embeddings`; standalone configs must supply the name explicitly.
 Changing only `method.name` does not load a preset's parameters.
+Top-level method keys are validated against the canonical bundled
+`conf/method/embeddings.yaml`, independent of external config search paths.
+Custom preset filenames may reuse `name: embeddings` with those keys.
 Data, model, seed, device, species, plot and output settings are shared
 top-level configuration fields.
 

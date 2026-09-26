@@ -234,7 +234,8 @@ def load_sequences_from_synthetic(cfg_data: DictConfig, target_length: int) -> t
 def main(cfg: DictConfig) -> None:
     """Run embedding inference selected by ``method.name``."""
     load_dotenv()
-    method = _get_method_name(cfg, ("embeddings",))
+    runners = {"embeddings": run_embeddings}
+    method = _get_method_name(cfg, runners)
 
     logger.info("Configuration:\n%s", OmegaConf.to_yaml(cfg))
 
@@ -271,7 +272,7 @@ def main(cfg: DictConfig) -> None:
     seq_data = _load_seq_data(cfg, model)
 
     logger.info(f"Running method: {method}")
-    run_embeddings(model, seq_data, cfg, output_dir)
+    runners[method](model, seq_data, cfg, output_dir)
 
     logger.info("Inference complete.")
 
