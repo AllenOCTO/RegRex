@@ -164,7 +164,7 @@ def test_prepared_manifest_loading_selectors(tmp_path: Path) -> None:
     entries = [
         build_stage1_entry("single_species_toy"),
         build_stage1_entry("single_species", datamodule="scalar"),
-        {**build_stage1_entry("lentimpra"), "datamodule": None},
+        build_stage1_entry("lentimpra", datamodule=None),
     ]
     output = tmp_path / "manifest.yaml"
     prepare_evaluation_manifest(entries, output, shared={"model": "model.ckpt", "datamodule": "toy"})

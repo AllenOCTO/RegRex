@@ -81,6 +81,8 @@ loading selector.
 `datamodule` can be a shared `manifest` field or an entry-specific selection.
 An entry with `datamodule: null` opts out of a shared selector, for example for
 a complete table-data config. The preparation helper exposes the same selector:
+omit its `datamodule` argument to inherit the shared value, or pass
+`datamodule=None` to disable that selection.
 
 ```python
 from regrex.evaluation.prepare_manifest import build_stage1_entry
