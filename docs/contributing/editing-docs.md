@@ -53,6 +53,14 @@ docs/
 - **TLDR first.** Every page should start with a `!!! tip "TL;DR"` admonition showing the most common command or pattern.
 - **Short and correct.** No filler. Say it once, say it right.
 - **Code over prose.** Runnable examples are better than paragraphs of explanation.
+- **Show the result early.** Start from a biological or modeling question, a minimal example,
+  and a visible result. Keep setup short; collapse or link advanced detail.
+- **Make exploration useful.** Let readers change a parameter or selection and compare the
+  outcome when that teaches the concept. Explain the difference; avoid decorative widgets.
+  Keep a useful static rendering, readable labels, and a short interpretation of each figure.
+- **Separate exploration from expensive execution.** State when a step launches training or
+  requires downloads or a GPU. Build on the existing notebook/MkDocs workflow; a new UI
+  framework is a separate design choice.
 - **Tables for options.** Use tables for parameter lists, not bullet lists.
 - **Link to docstrings.** API docs are auto-generated from docstrings via `mkdocstrings`. Keep docstrings as the source of truth.
 

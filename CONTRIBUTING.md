@@ -146,7 +146,12 @@ Also:
 - Search for existing implementations before adding a new model, loss, metric, data utility, or helper.
 - Integrate through existing interfaces and configuration rather than adding disconnected one-off paths.
 - Request a GitHub Copilot review as an initial automated pass, then obtain human review.
-- Resolve or explicitly discuss review threads; do not mark unresolved feedback as complete merely because CI passes.
+- After pushing a fix or requested addition that fully addresses a review comment, reply `Applied in <sha>`
+  (or `Fixed`/`Added in <sha>`) and resolve the thread.
+- If an agent pushes back, applies only part of a request, asks a question, or offers clarification, it must leave
+  the thread open for a human decision. Agents never resolve disagreements or merge PRs. Passing CI is not a resolution.
+- Agent-authored GitHub posts start with one accurate model-and-agent attribution line, for example
+  `🤖 **Opus 5.5 (Claude Code):**`. Use it once per post, with no footer; omit it from local files and commit messages.
 - Disclose AI or coding-agent assistance and what it was used for.
 - Flag backwards-compatibility and checkpoint implications explicitly.
 

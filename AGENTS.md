@@ -11,7 +11,8 @@ Scientific goals include:
 * Documenting cis-regulatory elements specific to cell types and conditions.
 * Designing synthetic enhancers with cell-type-specific activity.
 * Interpreting sequence-to-function models and the sequence features driving their predictions.
-* Supporting multiple model families, including DilatedCNN, Enformer, Borzoi, AlphaGenome, Ledidi, and diffusion-based models.
+* Supporting DilatedCNN, Enformer, Borzoi, and AlphaGenome prediction models and Ledidi-based sequence optimization.
+  Diffusion-based modeling remains a research goal.
 
 Technical priorities:
 
@@ -33,7 +34,7 @@ Technical priorities:
 * MkDocs Material for documentation
 * pre-commit for CI hooks
 
-Versions are pinned in `pyproject.toml`.
+Dependency constraints and source overrides live in `pyproject.toml`; `uv.lock` records exact resolved versions.
 
 Key ML dependencies include:
 
@@ -102,6 +103,10 @@ Canonical shapes:
 
 For other axes, use descriptive names such as `embedding_dim` or define the symbol in the docstring. Do not silently reshape, transpose, or broadcast tensors. Assert non-trivial shape invariants.
 
+A boolean `content_mask` of shape `(B, L)` marks biological content with `True` and fill with `False`,
+independently of nucleotide values. Use the shared mask constants and
+`regrex.utils.sequence_utils.content_mask_for_length()` for padding/cropping geometry; never infer the mask from nucleotide values.
+
 ### Model interface
 
 All models implement `regrex.models.base.BaseModel`.
@@ -114,6 +119,7 @@ Required forward paths:
 `forward_onehot()` must preserve gradients. Never detach tensors or use non-differentiable operations in this path.
 
 Model output must always use `(B, output_bins, C)`. Required properties are `target_names`, `input_length`, `bin_size`, and `output_bins`.
+For multi-species models, `target_names` and `num_tracks` are species-keyed mappings; resolve the relevant species before using track names or counts.
 
 ### Configuration and reproducibility
 
@@ -146,8 +152,12 @@ Additional safety contracts:
 * Version checkpoints and include model architecture metadata.
 * Document breaking checkpoint changes and provide migration guidance.
 * Correct broken behavior rather than preserving it solely for backwards compatibility.
+* Do not add code, checks, or tests that name retired config keys, APIs, or layouts. Validate against the current
+  contract with general rules (for example, "keys under `method` must be parameters of the selected preset"), and
+  put old-to-new mappings in the release notes.
 * Flag backwards-compatibility implications explicitly in PRs.
-* Zarr datasets use asynchronous I/O; consider thread safety in loaders and writers.
+* Dataset schema and annotation publication contracts live in `regrex.data.dataset_store`. Reuse the public
+  helpers in `regrex.data.annotation_access`; annotation updates require one writer with no concurrent readers.
 * Avoid loading complete datasets, checkpoints, or generated experiment outputs unless the task requires them.
 
 ## Implementation expectations
@@ -187,6 +197,17 @@ Apply Python-scoped instructions when the client supplies them; do not reopen th
 Edit percent-format tutorial Python sources, never generated `.ipynb` files. Extend an appropriate existing documentation page instead of creating a new Markdown file when possible.
 
 Conventional Commit prefixes include `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, and `chore:`.
+
+## Communication and agent guidance
+
+* Lead with the result or decision. Show a minimal example, table, or useful figure early when it clarifies the answer.
+* Explain one idea at a time. Link or collapse supporting detail; avoid jargon, repeated summaries, and walls of text.
+* Errors should name the problem and the next action. Use consistent terms across the API, help, and documentation.
+* For documentation and tutorials, follow [the writing and execution guidance](docs/contributing/editing-docs.md).
+* When editing prompts or skills, keep one clear purpose, remove repetition, and preserve contracts and exceptions.
+  Check a realistic triggering request, a non-triggering request, and an edge case; distinguish static checks from model evaluations.
+* Keep shared guidance model-independent. Load task-specific detail through skills; verify discovery in the clients actually used.
+* Humans merge PRs and decide review disagreements. Follow the thread-resolution rules in `CONTRIBUTING.md`.
 
 ## Instruction and execution boundaries
 
