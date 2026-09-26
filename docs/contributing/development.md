@@ -210,13 +210,14 @@ uv run python regrex/train.py model=my_model data=your_data name=test
 If you want your model to be loadable via `load_model("...")`, add a loader
 descriptor to `conf/checkpoint/` and a zoo name for it to
 `conf/checkpoint/zoo/aliases.yaml`. A Lightning `.ckpt` (as produced by
-`push_to_hub`) uses `load_model` with a HuggingFace repo ID or `s3://` URI; its
-architecture is auto-detected from the checkpoint:
+`push_to_hub`) uses `_load_checkpoint_source` with a HuggingFace repo ID or
+`s3://` URI, which is never resolved as a local path; its architecture is
+auto-detected from the checkpoint:
 
 ```yaml
 # conf/checkpoint/my_model.yaml
-_target_: regrex.models.model_zoo.load_model
-name: "s3://your-bucket/path/to/checkpoint.ckpt"
+_target_: regrex.models.model_zoo._load_checkpoint_source
+path: "s3://your-bucket/path/to/checkpoint.ckpt"
 ```
 
 ```yaml

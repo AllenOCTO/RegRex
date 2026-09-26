@@ -56,10 +56,10 @@ _ALIAS_OPTIONAL_FIELDS = {"private"}
 # Loader targets a zoo name may select, with the keyword arguments load_model()
 # controls for each at call time. A descriptor must not set them.
 _PRETRAINED_TARGET = "regrex.models.checkpoint_utils.load_model_from_pretrained"
-_ZOO_TARGET = "regrex.models.model_zoo.load_model"
+_CHECKPOINT_TARGET = "regrex.models.model_zoo._load_checkpoint_source"
 _CALL_TIME_KWARGS = {
     _PRETRAINED_TARGET: frozenset({"token"}),
-    _ZOO_TARGET: frozenset({"device", "mode", "cache_dir", "s3_kwargs", "hf_token", "registry_path"}),
+    _CHECKPOINT_TARGET: frozenset({"device", "cache_dir", "s3_kwargs", "hf_token"}),
 }
 
 
@@ -122,14 +122,14 @@ def _load_bundled_registry() -> dict[str, _CheckpointAlias]:
             logger.error(msg)
             raise FileNotFoundError(msg)
         descriptor = OmegaConf.create(descriptor_file.read_text(encoding="utf-8"))
-        _validate_alias_descriptor(name, checkpoint, descriptor, raw_aliases)
+        _validate_alias_descriptor(name, checkpoint, descriptor)
         registry[name] = _CheckpointAlias(
             checkpoint=checkpoint, description=entry["description"], descriptor=cast(DictConfig, descriptor)
         )
     return registry
 
 
-def _validate_alias_descriptor(name: str, checkpoint: str, descriptor: object, aliases: dict) -> None:
+def _validate_alias_descriptor(name: str, checkpoint: str, descriptor: object) -> None:
     """Check that a zoo name can load *descriptor* with its call-time arguments."""
     label = f"Descriptor {_CHECKPOINT_GROUP}/{checkpoint}.yaml (model '{name}')"
     if not isinstance(descriptor, DictConfig) or "_target_" not in descriptor:
@@ -148,10 +148,6 @@ def _validate_alias_descriptor(name: str, checkpoint: str, descriptor: object, a
         raise ValueError(msg)
     if target == _PRETRAINED_TARGET and descriptor.get("source", "huggingface") != "huggingface":
         msg = f"{label} uses source {descriptor['source']!r}; zoo names support only source 'huggingface'."
-        logger.error(msg)
-        raise ValueError(msg)
-    if target == _ZOO_TARGET and descriptor.get("name") in aliases:
-        msg = f"{label} loads zoo name {descriptor['name']!r}, which would recurse; use a repo ID, S3 URI or path."
         logger.error(msg)
         raise ValueError(msg)
 
@@ -276,7 +272,7 @@ def load_model(
         entry = registry[name]
         if isinstance(entry, _CheckpointAlias):
             model = _load_checkpoint_alias(
-                entry, name, cache=cache, device=device, mode=mode, s3_kwargs=s3_kwargs, hf_token=hf_token
+                entry, name, cache=cache, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
             )
         else:
             model = _load_registered(entry, name, cache=cache, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token)
@@ -315,7 +311,6 @@ def _load_checkpoint_alias(
     *,
     cache: Path,
     device: str | None,
-    mode: Literal["eval", "train"],
     s3_kwargs: dict | None,
     hf_token: str | None,
 ) -> BaseModel:
@@ -326,9 +321,9 @@ def _load_checkpoint_alias(
 
     - ``load_model_from_pretrained`` (native foundation weights) receives the
       resolved HuggingFace ``token``;
-    - ``load_model`` (a Lightning ``.ckpt`` in a HuggingFace repo or S3)
-      receives ``device``, ``mode``, ``cache_dir``, ``s3_kwargs`` and
-      ``hf_token``, and resolves its repo ID or URI directly.
+    - :func:`_load_checkpoint_source` (a Lightning ``.ckpt`` in a HuggingFace
+      repo or S3) receives ``device``, ``cache_dir``, ``s3_kwargs`` and
+      ``hf_token``.
 
     Call-time arguments bypass OmegaConf, so objects such as a botocore
     ``Config`` in *s3_kwargs* reach the loader unchanged. Loader errors
@@ -342,7 +337,7 @@ def _load_checkpoint_alias(
 
         call_kwargs: dict[str, object] = {"token": get_hf_token(hf_token)}
     else:
-        call_kwargs = {"device": device, "mode": mode, "cache_dir": cache, "s3_kwargs": s3_kwargs, "hf_token": hf_token}
+        call_kwargs = {"device": device, "cache_dir": cache, "s3_kwargs": s3_kwargs, "hf_token": hf_token}
 
     logger.info(f"Loading model '{name}' from checkpoint descriptor '{alias.checkpoint}'")
     loader = hydra.utils.instantiate(alias.descriptor, _partial_=True, _convert_="all")
@@ -376,13 +371,33 @@ def _load_registered(
     if source == "pretrained":
         return _load_pretrained_weights(architecture, path, hf_token=hf_token)
     if source == "checkpoint":
-        if path.startswith("s3://"):
-            return _load_local_checkpoint(_download_from_s3(path, cache_dir=cache, s3_kwargs=s3_kwargs), device=device)
-        return _load_from_hf_repo(path, hf_token=hf_token, cache_dir=cache, device=device)
+        return _load_checkpoint_source(path, device=device, cache_dir=cache, s3_kwargs=s3_kwargs, hf_token=hf_token)
 
     msg = f"Unsupported source '{source}' for model '{name}' in registry. Expected 'pretrained' or 'checkpoint'."
     logger.error(msg)
     raise ValueError(msg)
+
+
+def _load_checkpoint_source(
+    path: str,
+    *,
+    device: str | None = None,
+    cache_dir: str | Path | None = None,
+    s3_kwargs: dict | None = None,
+    hf_token: str | None = None,
+) -> BaseModel:
+    """Load a registered Lightning ``.ckpt`` from its fixed remote source.
+
+    An ``s3://`` URI is downloaded from S3; anything else is a HuggingFace repo
+    ID. Unlike :func:`load_model`, *path* is never looked up as a registered
+    name or a local file, so a registered source cannot be replaced by a file
+    in the working directory. Checkpoint descriptors in ``conf/checkpoint/``
+    target this loader; the architecture is auto-detected from the checkpoint.
+    """
+    cache = Path(cache_dir) if cache_dir else DEFAULT_CACHE_DIR
+    if path.startswith("s3://"):
+        return _load_local_checkpoint(_download_from_s3(path, cache_dir=cache, s3_kwargs=s3_kwargs), device=device)
+    return _load_from_hf_repo(path, hf_token=hf_token, cache_dir=cache, device=device)
 
 
 def _load_pretrained_weights(

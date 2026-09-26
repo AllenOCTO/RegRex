@@ -450,6 +450,21 @@ class TestBundledRegistry:
         pretrained.assert_not_called()
         assert result is model and model.training
 
+    @pytest.mark.parametrize("name", list(CHECKPOINT_NAMES))
+    def test_checkpoint_names_ignore_same_named_local_file(self, name, tmp_path, monkeypatch):
+        """A cwd file named like the registered repo ID must not replace the registered source."""
+        _, repo = CHECKPOINT_NAMES[name]
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / repo).parent.mkdir(parents=True)
+        (tmp_path / repo).write_text("not the registered checkpoint")
+        with (
+            patch("regrex.models.model_zoo._load_from_hf_repo", return_value=nn.Linear(1, 1)) as hf_repo,
+            patch("regrex.models.model_zoo._load_local_checkpoint") as local,
+        ):
+            load_model(name)
+        hf_repo.assert_called_once_with(repo, hf_token=None, cache_dir=DEFAULT_CACHE_DIR, device=None)
+        local.assert_not_called()
+
     def test_checkpoint_names_default_cache_and_eval_mode(self):
         model = nn.Linear(1, 1).train()
         with patch("regrex.models.model_zoo._load_from_hf_repo", return_value=model) as hf_repo:
@@ -499,7 +514,7 @@ class TestBundledRegistry:
         from_pretrained.assert_called_once_with("EleutherAI/enformer-official-rough", use_tf_gamma=True)
 
         with patch("regrex.models.model_zoo._load_from_hf_repo", return_value=nn.Linear(1, 1)) as hf_repo:
-            hydra.utils.instantiate(OmegaConf.load(CONF / "checkpoint" / "bg_human_dilated_cnn.yaml"), mode="train")
+            hydra.utils.instantiate(OmegaConf.load(CONF / "checkpoint" / "bg_human_dilated_cnn.yaml"))
         hf_repo.assert_called_once_with(
             "AllenInstitute/BG-human-dilatedCNN", hf_token=None, cache_dir=DEFAULT_CACHE_DIR, device=None
         )
@@ -536,7 +551,7 @@ class TestBundledRegistryValidation:
     def test_s3_descriptor_receives_call_time_arguments_unchanged(self, config_root, tmp_path):
         config_root(
             {"s3-model": {"checkpoint": "s3_model", "description": "S3 checkpoint"}},
-            s3_model={"_target_": "regrex.models.model_zoo.load_model", "name": "s3://bucket/model.ckpt"},
+            s3_model={"_target_": "regrex.models.model_zoo._load_checkpoint_source", "path": "s3://bucket/model.ckpt"},
         )
         s3_config = object()  # e.g. a botocore Config, which OmegaConf cannot hold
         with (
@@ -569,7 +584,13 @@ class TestBundledRegistryValidation:
             ),
             (
                 {"m": {"checkpoint": "c", "description": "d"}},
-                {"c": {"_target_": "regrex.models.model_zoo.load_model", "name": "org/x", "hf_token": "secret"}},
+                {
+                    "c": {
+                        "_target_": "regrex.models.model_zoo._load_checkpoint_source",
+                        "path": "org/x",
+                        "hf_token": "secret",
+                    }
+                },
                 ValueError,
                 "call-time arguments",
             ),
@@ -586,9 +607,9 @@ class TestBundledRegistryValidation:
             ),
             (
                 {"m": {"checkpoint": "c", "description": "d"}},
-                {"c": {"_target_": "regrex.models.model_zoo.load_model", "name": "m"}},
+                {"c": {"_target_": "regrex.models.model_zoo.load_model", "name": "org/x"}},
                 ValueError,
-                "recurse",
+                "zoo names support",
             ),
         ],
     )
