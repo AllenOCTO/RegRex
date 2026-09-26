@@ -11,7 +11,8 @@ Scientific goals include:
 * Documenting cis-regulatory elements specific to cell types and conditions.
 * Designing synthetic enhancers with cell-type-specific activity.
 * Interpreting sequence-to-function models and the sequence features driving their predictions.
-* Supporting multiple model families, including DilatedCNN, Enformer, Borzoi, AlphaGenome, Ledidi, and diffusion-based models.
+* Supporting DilatedCNN, Enformer, Borzoi, and AlphaGenome prediction models and Ledidi-based sequence optimization.
+  Diffusion-based modeling remains a research goal.
 
 Technical priorities:
 
@@ -33,7 +34,7 @@ Technical priorities:
 * MkDocs Material for documentation
 * pre-commit for CI hooks
 
-Versions are pinned in `pyproject.toml`.
+Dependency constraints and source overrides live in `pyproject.toml`; `uv.lock` records exact resolved versions.
 
 Key ML dependencies include:
 
@@ -102,6 +103,10 @@ Canonical shapes:
 
 For other axes, use descriptive names such as `embedding_dim` or define the symbol in the docstring. Do not silently reshape, transpose, or broadcast tensors. Assert non-trivial shape invariants.
 
+A boolean `content_mask` of shape `(B, L)` marks biological content with `True` and fill with `False`,
+independently of nucleotide values. Use the shared mask constants and
+`regrex.utils.sequence_utils.content_mask_for_length()` for padding/cropping geometry; never infer the mask from nucleotide values.
+
 ### Model interface
 
 All models implement `regrex.models.base.BaseModel`.
@@ -114,6 +119,7 @@ Required forward paths:
 `forward_onehot()` must preserve gradients. Never detach tensors or use non-differentiable operations in this path.
 
 Model output must always use `(B, output_bins, C)`. Required properties are `target_names`, `input_length`, `bin_size`, and `output_bins`.
+For multi-species models, `target_names` and `num_tracks` are species-keyed mappings; resolve the relevant species before using track names or counts.
 
 ### Configuration and reproducibility
 
@@ -150,7 +156,8 @@ Additional safety contracts:
   contract with general rules (for example, "keys under `method` must be parameters of the selected preset"), and
   put old-to-new mappings in the release notes.
 * Flag backwards-compatibility implications explicitly in PRs.
-* Zarr datasets use asynchronous I/O; consider thread safety in loaders and writers.
+* Dataset schema and annotation publication contracts live in `regrex.data.dataset_store`. Reuse the public
+  helpers in `regrex.data.annotation_access`; annotation updates require one writer with no concurrent readers.
 * Avoid loading complete datasets, checkpoints, or generated experiment outputs unless the task requires them.
 
 ## Implementation expectations
