@@ -29,14 +29,6 @@ from regrex.utils.remote_paths import is_remote, rparent
 
 logger = setup_logger(__name__)
 
-DEFAULT_TRACK_NAME_PREFIX = "track_"
-"""Prefix for synthesized per-track names when a species has no registered tracks annotation."""
-
-
-def _default_track_names(n_tracks: int) -> list[str]:
-    """Synthesized track names ``track_0, track_1, ...`` for a species with no tracks annotation."""
-    return [f"{DEFAULT_TRACK_NAME_PREFIX}{j}" for j in range(n_tracks)]
-
 
 def build_celltype_union_mapping(zarr_root: str | Path, species_list: list[str]) -> dict:
     """Build a union mapping of track (cell type) names across species, from each species'
@@ -96,11 +88,10 @@ class SingleSpecieDataset(Dataset):
     Use for: Training single-species baselines or when you want similarity
     weights for cross-species prediction.
 
-    The sequence and tracks annotations are both optional (a store with only ``seq``/``target``/
-    ``id`` is valid); each is resolved only if registered. Their absence is tolerated where the
-    dataset can proceed without them (default track names, all-valid padding), and raised as a
-    clear ``ValueError`` where a requested feature genuinely needs one (``split_config.method``,
-    the specificity filter).
+    A registered tracks annotation is required because it is the authoritative source of target
+    labels and target-axis order. The sequence annotation is optional; features that depend on
+    per-window metadata (such as annotation- or chromosome-based splits and specificity
+    filtering) raise a clear ``ValueError`` when it is absent.
     """
 
     def __init__(
@@ -128,10 +119,10 @@ class SingleSpecieDataset(Dataset):
                 its position in this list — it determines the crop window (falling back
                 to a deterministic center crop when absent) that later augmentations
                 such as `ReverseComplement` operate on.
-            verify_annotations: Verify the dataset's sequence and tracks annotations (full
-                contract: presence, row count, digest, ID alignment) once during
-                initialization. With False, only presence is checked -- no separate or
-                sampled ID checks are performed on top of that.
+            verify_annotations: Verify registered annotations (full contract: row count,
+                digest, ID alignment) once during initialization. The tracks annotation is
+                required regardless. With False, registered generations are only checked for
+                presence -- no separate or sampled ID checks are performed on top of that.
         """
         # Accept the dataset directory as well as the *.zarr store path directly.
         store_path = resolve_store_path(zarr_root)
@@ -142,18 +133,18 @@ class SingleSpecieDataset(Dataset):
         self.target_array = target_array
         self.verify_annotations = verify_annotations
 
-        # Open the store and its annotation inventory once; both the sequence and tracks
-        # annotations below reuse this single root and inventory.
+        # Open the store and its annotation inventory once; both annotations below reuse this
+        # single root and inventory.
         self.zarr_group = open_store(str(self.zarr_root))
         self.specie_group = self.zarr_group[species]
         self.inventory: AnnotationInventory = read_inventory(self.zarr_group)
 
-        # Annotations are optional, but the core arrays always obey the same metadata-only
-        # contract. ``verify_annotations=False`` skips annotation digest/alignment work only.
+        # The core arrays always obey the same metadata-only contract.
+        # ``verify_annotations=False`` skips annotation digest/alignment work only.
         seq_len, _output_bins, _n_tracks = validate_species_arrays(self.specie_group, label=f"[{species}]")
 
-        # Resolve each annotation only if it is registered; an unregistered axis is absent by
-        # design (see the module docstring in `regrex.data.annotations`), not an error.
+        # Resolve the optional sequences annotation only when it is registered; its absence is
+        # valid by design (see the module docstring in `regrex.data.annotations`).
         self._sequences_ref: AnnotationRef | None = None
         if self.inventory.entry_for(species, "sequences") is not None:
             self._sequences_ref = resolve(
@@ -172,18 +163,18 @@ class SingleSpecieDataset(Dataset):
             else pd.DataFrame(index=pd.RangeIndex(seq_len))
         )
 
-        self._tracks_ref: AnnotationRef | None = None
-        if self.inventory.entry_for(species, "tracks") is not None:
-            self._tracks_ref = resolve(
-                store_path, species, "tracks", root=self.zarr_group, inventory=self.inventory, verify=verify_annotations
+        if self.inventory.entry_for(species, "tracks") is None:
+            msg = (
+                f"[{species}] requires a registered tracks annotation to label the target axis. "
+                "Publish it with publish_frame(..., axis='tracks', "
+                "frame=pd.DataFrame({'track_id': [...] }), ...) before loading the dataset."
             )
-            self.celltype_names = list(self._tracks_ref.read()["track_id"])
-        else:
-            n_tracks = int(self.specie_group["target"].shape[-1])
-            self.celltype_names = _default_track_names(n_tracks)
-            logger.warning(
-                "[%s] no tracks annotation registered; using default track names %s.", species, self.celltype_names
-            )
+            logger.error(msg)
+            raise MissingAnnotationError(msg)
+        self._tracks_ref: AnnotationRef = resolve(
+            store_path, species, "tracks", root=self.zarr_group, inventory=self.inventory, verify=verify_annotations
+        )
+        self.celltype_names = list(self._tracks_ref.read()["track_id"])
 
         # Compute split indices based on configuration
         self.indices = self._compute_split_indices(split_config)
@@ -191,12 +182,9 @@ class SingleSpecieDataset(Dataset):
         # Optional per-sequence specificity filter (applied on top of the base split).
         self._apply_specificity_filter(split_config)
 
-        # Get arrays. Track-order validation against the tracks annotation only applies when
-        # one is registered; synthesized default names are not an authoritative label source.
+        # Get arrays. The required tracks annotation is the authoritative target-label source.
         self.sequences = self.specie_group["seq"]
-        self.targets = resolve_target_array(
-            self.specie_group, target_array, track_names=self.celltype_names if self._tracks_ref is not None else None
-        )
+        self.targets = resolve_target_array(self.specie_group, target_array, track_names=self.celltype_names)
 
         # shift_pad is the flank (bases) stored on each side of the model-input
         # window at build time. Zarr datasets built before stochastic shift was
@@ -592,15 +580,14 @@ class SingleSpecieDataset(Dataset):
         so an evaluation cache is never reused when the masks or row selection it was built from
         changed without a corresponding registration.
 
-        Paths never enter the identity, so relocating a dataset does not invalidate caches. An
-        axis with no registered annotation is omitted entirely, rather than contributing an
-        identity for content that was never read.
+        Paths never enter the identity, so relocating a dataset does not invalidate caches. The
+        optional sequences axis is omitted when it was not registered. Tracks are always
+        present because they are required to construct this dataset.
         """
         identity: dict[str, object] = {}
         if self._sequences_ref is not None:
             identity["sequences"] = self._sequences_ref.identity()
-        if self._tracks_ref is not None:
-            identity["tracks"] = self._tracks_ref.identity()
+        identity["tracks"] = self._tracks_ref.identity()
         return identity
 
     def _validated_counts(self, sequences: pd.DataFrame, name: str, upper_bound: int) -> np.ndarray:

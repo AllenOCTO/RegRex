@@ -32,7 +32,7 @@ data.zarr/                            root attrs: regrex_dataset_schema_version,
 | `target` | Binned signal, `(N, output_bins, C)`. Derived views may sit next to it as `target__<name>`. | row *i*, track *j* |
 | `id` | Stable window identifiers. | row *i* |
 | `sequences` (optional) | Coordinates (`chromosome`, `start`, `end`; all or none), split schemes (`split`, `fold_0`, ...), specificity (`specificity_score`, `is_specific`) and any other per-window facts. | `id`, row for row |
-| `tracks` (optional) | `track_id` (the ordered track names used as `celltype_names`) and per-track metadata such as `description`. Without it, tracks are named `track_0`, `track_1`, .... | `target`'s last axis |
+| `tracks` (required for loading) | `track_id` (the ordered track names used as `celltype_names`) and per-track metadata such as `description`. | `target`'s last axis |
 
 ### Descriptions and roles
 
@@ -51,9 +51,11 @@ authoritative generation, its row count and its content digest.
 
 - **One store, everything aligned.** Row *i* of `seq`, `target`, `id` and `sequences` describes the
   same window; row *j* of `tracks` describes `target[:, :, j]`. Nothing lives in side files.
-- **Arrays are the minimum; annotations add meaning.** `seq`, `target` and `id` alone make a valid
-  dataset. Features that need an annotation (a split, specificity filtering, orthology) say so
-  when used.
+- **Tracks label every target axis.** A loader requires the registered `tracks` annotation; it
+  never invents names such as `track_0`. Publish it with
+  `publish_frame(..., axis="tracks", frame=pd.DataFrame({"track_id": [...] }), ...)` before
+  loading. The `sequences` annotation is optional; features that need per-window metadata (a
+  split, specificity filtering, orthology) say so when used.
 - **Self-describing.** Every annotation and variable says what it holds; roles tell RegRex which
   variables are coordinates or split schemes.
 - **Annotations describe; arrays hold signal.** Facts about windows or tracks are annotation

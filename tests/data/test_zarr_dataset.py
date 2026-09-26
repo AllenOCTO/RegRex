@@ -1679,7 +1679,7 @@ def test_celltype_names_come_from_tracks_annotation(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Annotations are optional: absent sequences/tracks and split-only sequences
+# Sequences are optional; tracks are required
 # ---------------------------------------------------------------------------
 
 _CHROMOSOME_TRAIN_ONLY = {"method": "chromosome", "train_chroms": "auto", "val_chroms": [], "test_chroms": []}
@@ -1694,7 +1694,7 @@ def test_method_chromosome_without_coordinates_raises(tmp_path):
         SingleSpecieDataset(zarr_root=store, split="train", species="human", split_config=_CHROMOSOME_TRAIN_ONLY)
 
 
-def test_method_annotation_with_split_only_regions_works(tmp_path):
+def test_method_annotation_with_split_only_sequences_works(tmp_path):
     """A sequence annotation carrying only a split variable (no coordinates) is enough for method='annotation'."""
     store = tmp_path / "split_only.zarr"
     sequences = pd.DataFrame({"id": ["a", "b", "c", "d"], "split": ["train", "train", "val", "test"]})
@@ -1709,6 +1709,14 @@ def test_method_annotation_without_any_annotation_raises(tmp_path):
     """A dataset with only seq/target/id (no sequence annotation at all) cannot be split by annotation."""
     store = tmp_path / "no_annotations.zarr"
     make_store(store, species="human", n_sequences=4, annotations=False)
+    publish_frame(
+        str(store),
+        "human",
+        "tracks",
+        pd.DataFrame({"track_id": ["t0", "t1"]}),
+        description="Test tracks annotation.",
+        produced_by="test fixture",
+    )
     with pytest.raises(ValueError, match="needs a sequence annotation"):
         SingleSpecieDataset(zarr_root=store, split="train", species="human", split_config={"method": "annotation"})
 
@@ -1717,16 +1725,23 @@ def test_method_chromosome_without_any_annotation_raises(tmp_path):
     """A dataset with only seq/target/id (no sequence annotation at all) cannot be split by chromosome."""
     store = tmp_path / "no_annotations.zarr"
     make_store(store, species="human", n_sequences=4, annotations=False)
+    publish_frame(
+        str(store),
+        "human",
+        "tracks",
+        pd.DataFrame({"track_id": ["t0", "t1"]}),
+        description="Test tracks annotation.",
+        produced_by="test fixture",
+    )
     with pytest.raises(ValueError, match="needs a sequence annotation with coordinates"):
         SingleSpecieDataset(zarr_root=store, split="train", species="human", split_config=_CHROMOSOME_TRAIN_ONLY)
 
 
-def _sequences_only_store(tmp_path, name: str, n_tracks: int = 3):
+def _store_without_tracks(tmp_path, name: str, n_tracks: int = 3):
     """A store with a registered sequence annotation (with coordinates) but no tracks annotation.
 
-    Method 'chromosome' only needs sequences coordinates, so this is the smallest fixture that
-    exercises the tracks-absent default without also hitting the (separate) requirement that
-    every split method needs *some* sequence annotation.
+    This fixture covers the loader's required-tracks contract without conflating it with the
+    independent sequence-annotation requirements of individual split methods.
     """
     store = tmp_path / name
     root = zarr.open_group(str(store), mode="w")
@@ -1743,22 +1758,22 @@ def _sequences_only_store(tmp_path, name: str, n_tracks: int = 3):
     return store
 
 
-def test_default_track_names_when_tracks_annotation_absent(tmp_path, caplog):
-    """Without a tracks annotation, celltype_names default to track_0, track_1, ... with a warning."""
-    store = _sequences_only_store(tmp_path, "no_tracks.zarr", n_tracks=3)
-    dataset = SingleSpecieDataset(
-        zarr_root=store,
-        split="train",
-        species="human",
-        split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []},
-    )
-    assert dataset.celltype_names == ["track_0", "track_1", "track_2"]
-    assert "no tracks annotation registered" in caplog.text
+def test_tracks_annotation_is_required_even_without_verification(tmp_path):
+    """A loader never substitutes track names when the registered annotation is absent."""
+    store = _store_without_tracks(tmp_path, "no_tracks.zarr", n_tracks=3)
+    with pytest.raises(MissingAnnotationError, match=r"\[human\].*axis='tracks'.*track_id"):
+        SingleSpecieDataset(
+            zarr_root=store,
+            split="train",
+            species="human",
+            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []},
+            verify_annotations=False,
+        )
 
 
-def test_annotation_identity_omits_axes_with_no_registered_annotation(tmp_path):
-    """annotation_identity reports only axes that are actually registered and read."""
-    store = _sequences_only_store(tmp_path, "no_tracks_identity.zarr")
+def test_annotation_identity_always_includes_required_tracks(tmp_path):
+    """annotation_identity includes the required tracks annotation and registered sequences."""
+    store = make_store(tmp_path / "tracks_identity.zarr")
     dataset = SingleSpecieDataset(
         zarr_root=store,
         split="train",
@@ -1767,7 +1782,7 @@ def test_annotation_identity_omits_axes_with_no_registered_annotation(tmp_path):
     )
     identity = dataset.annotation_identity
     assert "sequences" in identity
-    assert "tracks" not in identity
+    assert "tracks" in identity
 
 
 def test_verify_annotations_true_catches_tampered_value(tmp_path):

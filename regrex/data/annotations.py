@@ -10,8 +10,11 @@ Each species group carries two annotation axes next to its ``seq``, ``target`` a
 * ``tracks`` -- one row per output track, dimension ``track``, indexed by ``track_id``. Row ``j``
   describes ``target[:, :, j]``.
 
-Both annotations are optional. An annotation is an :class:`xarray.Dataset` of 1-D variables
-along the axis dimension, described by a required ``description`` attr, as is every variable.
+The sequences annotation is optional. A tracks annotation is required by
+:class:`regrex.data.zarr_dataset.SingleSpecieDataset`, because it supplies the authoritative
+target-axis labels; builders may create the arrays before publishing it. An annotation is an
+:class:`xarray.Dataset` of 1-D variables along the axis dimension, described by a required
+``description`` attr, as is every variable.
 A variable may declare a ``role`` that RegRex checks and uses:
 
 * ``coordinate`` -- ``chromosome`` (str), ``start`` and ``end`` (int, BED convention).
