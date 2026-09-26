@@ -14,7 +14,7 @@ from typing import cast
 
 import zarr
 
-from regrex.data.annotations import ROLE_ATTR, ROLE_SPLIT, get_axis
+from regrex.data.annotations import ROLE_ATTR, ROLE_SPLIT, InvalidAnnotationError, get_axis
 from regrex.data.dataset_store import (
     DATASET_SCHEMA_VERSION,
     AnnotationEntry,
@@ -46,6 +46,24 @@ def _split_variable_names(root: zarr.Group, entry: AnnotationEntry | None) -> tu
     dim = get_axis(entry.axis).dim
     names = (name for name in group.array_keys() if name != dim)
     return tuple(sorted(name for name in names if group[name].attrs.get(ROLE_ATTR) == ROLE_SPLIT))
+
+
+def _model_input_length(seq: zarr.Array, *, label: str) -> int:
+    """Model-input length ``L``: stored ``seq`` width minus the ``shift_pad`` flank on each side.
+
+    Raises:
+        InvalidAnnotationError: ``shift_pad`` is not a non-negative integer leaving a positive length.
+    """
+    width = int(seq.shape[1])
+    shift_pad = seq.attrs.get("shift_pad", 0)
+    if isinstance(shift_pad, bool) or not isinstance(shift_pad, int) or shift_pad < 0 or width - 2 * shift_pad < 1:
+        msg = (
+            f"{label} 'seq' attr shift_pad={shift_pad!r} must be a non-negative integer leaving a positive "
+            f"input length for stored width {width}; rebuild the dataset."
+        )
+        logger.error(msg)
+        raise InvalidAnnotationError(msg)
+    return width - 2 * shift_pad
 
 
 def resolve_store_path(path: str | Path) -> str:
@@ -94,6 +112,8 @@ class SpeciesInfo:
     Attributes:
         name: Species group name.
         n_samples: Number of windows ``N`` (``target`` axis 0).
+        input_length: Model-input sequence length ``L``: the stored ``seq`` width minus the
+            ``shift_pad`` flank recorded on each side (``0`` when the attr is absent).
         output_bins: Target bins per window (``target`` axis 1).
         n_celltypes: Output tracks ``C`` (``target`` axis 2).
         target_arrays: Names of target arrays present (``target`` plus any ``target__*``).
@@ -108,6 +128,7 @@ class SpeciesInfo:
 
     name: str
     n_samples: int
+    input_length: int
     output_bins: int
     n_celltypes: int
     target_arrays: tuple[str, ...]
@@ -218,6 +239,7 @@ def open_dataset(path: str | Path) -> RegRexDataset:
         if not any(core_name in grp for core_name in ("seq", "target", "id")):
             continue
         n_samples, output_bins, n_celltypes = validate_species_arrays(grp, label=f"[{name}]")
+        input_length = _model_input_length(cast(zarr.Array, grp["seq"]), label=f"[{name}]")
 
         sequences_entry = inventory.entry_for(name, "sequences")
         sequence_variables = variable_names(root, sequences_entry) if sequences_entry is not None else ()
@@ -232,6 +254,7 @@ def open_dataset(path: str | Path) -> RegRexDataset:
             SpeciesInfo(
                 name=name,
                 n_samples=n_samples,
+                input_length=input_length,
                 output_bins=output_bins,
                 n_celltypes=n_celltypes,
                 target_arrays=target_arrays,
