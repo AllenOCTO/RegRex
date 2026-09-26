@@ -3,7 +3,7 @@
 from .data import Data, TargetMetadata
 from .model import Model
 from .task import Task
-from .training import CheckpointInfo, StageResult, TrainingExperiment, TrainingResult
+from .training import StageResult, TrainingExperiment, TrainingResult
 
 __all__ = [
     "Data",
@@ -13,5 +13,4 @@ __all__ = [
     "TrainingExperiment",
     "TrainingResult",
     "StageResult",
-    "CheckpointInfo",
 ]

@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import inspect
 import logging
+import math
+import pickle
 import subprocess
 import sys
-from collections.abc import Callable
-from dataclasses import FrozenInstanceError, fields
+from collections.abc import Callable, Mapping
+from copy import copy, deepcopy
+from dataclasses import FrozenInstanceError, asdict, fields, replace
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+import torch
 
 import regrex
 from regrex import (
-    CheckpointInfo,
     Data,
     Model,
     StageResult,
@@ -33,12 +36,11 @@ PUBLIC_TYPES = (
     "TrainingExperiment",
     "TrainingResult",
     "StageResult",
-    "CheckpointInfo",
 )
 LEGACY_MODULES = ("evaluation", "generating", "hub", "models", "training", "utils")
 
 
-def test_public_exports_are_lightweight() -> None:
+def test_plain_root_import_is_dependency_light() -> None:
     script = """
 import importlib.abc
 import sys
@@ -54,80 +56,24 @@ class BlockRuntime(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, BlockRuntime())
 import regrex
-import regrex.api
-names = (
-    "Data",
-    "TargetMetadata",
-    "Model",
-    "Task",
-    "TrainingExperiment",
-    "TrainingResult",
-    "StageResult",
-    "CheckpointInfo",
-)
-assert set(regrex.api.__all__) == set(names)
-for name in names:
-    assert getattr(regrex, name) is getattr(regrex.api, name)
+assert "regrex.api" not in sys.modules
+assert not any(name.startswith("regrex.api.") for name in sys.modules)
 for name in ("evaluation", "generating", "hub", "models", "training", "utils"):
     assert "regrex." + name not in sys.modules
     assert name in dir(regrex)
 """
     completed = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30, check=False)
     assert completed.returncode == 0, completed.stderr
+
+
+def test_public_exports_and_dir() -> None:
+    import regrex.api
+
     assert set(regrex.__all__) == set(PUBLIC_TYPES + LEGACY_MODULES)
-    assert "UNSET" not in dir(regrex)
-
-
-def test_unsupported_operations_are_dependency_safe_in_a_minimal_process() -> None:
-    script = """
-import importlib.abc
-import logging
-import sys
-
-class BlockRuntime(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path=None, target=None):
-        if fullname.split(".")[0] in {
-            "torch", "numpy", "pandas", "xarray", "hydra", "omegaconf",
-            "lightning", "pytorch_lightning", "torchmetrics", "wandb",
-            "coloredlogs", "enformer_pytorch", "borzoi_pytorch",
-            "alphagenome_pytorch",
-        }:
-            raise AssertionError(f"Runtime dependency imported: {fullname}")
-
-sys.meta_path.insert(0, BlockRuntime())
-
-messages = []
-
-class Capture(logging.Handler):
-    def emit(self, record):
-        messages.append(record.getMessage())
-
-logger = logging.getLogger("regrex.api._contracts")
-logger.addHandler(Capture())
-logger.setLevel(logging.ERROR)
-
-from regrex import Data, Model, TrainingResult
-
-operations = (
-    lambda: Data(),
-    lambda: Model.from_checkpoint("missing.ckpt"),
-    lambda: TrainingResult.load_model(object.__new__(TrainingResult)),
-)
-for operation in operations:
-    try:
-        operation()
-    except NotImplementedError as error:
-        assert "contract-only scaffolding" in str(error)
-    except Exception as error:
-        raise AssertionError(f"unexpected failure: {type(error).__name__}: {error}") from error
-    else:
-        raise AssertionError("unsupported operation unexpectedly succeeded")
-
-assert len(messages) == len(operations)
-assert all("contract-only scaffolding" in message for message in messages)
-"""
-    completed = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30, check=False)
-    assert completed.returncode == 0, completed.stderr
+    assert set(regrex.api.__all__) == set(PUBLIC_TYPES)
+    assert dir(regrex) == sorted(regrex.__all__)
+    for name in PUBLIC_TYPES:
+        assert getattr(regrex, name) is getattr(regrex.api, name)
 
 
 @pytest.mark.parametrize("name", LEGACY_MODULES)
@@ -147,13 +93,32 @@ def test_legacy_module_exports_resolve_and_cache(name: str, monkeypatch: pytest.
     assert calls == [(f".{name}", "regrex")]
 
 
-def test_lazy_exports_do_not_hide_missing_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("name", PUBLIC_TYPES)
+def test_api_exports_resolve_lazily_and_cache(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    api = ModuleType("regrex.api")
+    exported = type(name, (), {})
+    setattr(api, name, exported)
+    calls = []
+
+    def import_module(relative_name: str, package: str) -> ModuleType:
+        calls.append((relative_name, package))
+        return api
+
+    monkeypatch.delitem(regrex.__dict__, name)
+    monkeypatch.setattr(regrex, "import_module", import_module)
+    assert getattr(regrex, name) is exported
+    assert getattr(regrex, name) is exported
+    assert calls == [(".api", "regrex")]
+
+
+@pytest.mark.parametrize("name", ("models", "Data"))
+def test_lazy_exports_do_not_hide_missing_dependencies(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     def missing_dependency(relative_name: str, package: str) -> ModuleType:
         raise ModuleNotFoundError("required_dependency", name="required_dependency")
 
     monkeypatch.setattr(regrex, "import_module", missing_dependency)
     with pytest.raises(ModuleNotFoundError, match="required_dependency"):
-        regrex.__getattr__("models")
+        regrex.__getattr__(name)
     with pytest.raises(AttributeError, match="unknown_export"):
         regrex.__getattr__("unknown_export")
 
@@ -231,6 +196,19 @@ def test_training_signature_requires_task_and_preserves_omission() -> None:
         TrainingExperiment(model=object.__new__(Model), data=object.__new__(Data))
 
 
+@pytest.mark.parametrize("transform", (copy, deepcopy, lambda value: pickle.loads(pickle.dumps(value))))
+def test_omission_survives_copy_and_pickle(transform: Callable[[object], object]) -> None:
+    omitted = inspect.signature(TrainingExperiment).parameters["max_epochs"].default
+    assert transform(omitted) is omitted
+    assert transform({"max_epochs": omitted, "seed": None}) == {"max_epochs": omitted, "seed": None}
+
+
+def test_omission_is_falsey_but_distinct_from_none() -> None:
+    omitted = inspect.signature(TrainingExperiment).parameters["max_epochs"].default
+    assert not omitted
+    assert omitted is not None
+
+
 def test_data_method_signatures() -> None:
     arrays = inspect.signature(Data.from_arrays).parameters
     assert tuple(arrays) == (
@@ -272,27 +250,6 @@ def test_data_method_signatures() -> None:
 def test_target_metadata_requires_kind_and_allows_categorical_class_order() -> None:
     assert TargetMetadata.__required_keys__ == frozenset({"kind"})
     assert TargetMetadata.__optional_keys__ == frozenset({"class_order"})
-
-
-def test_checkpoint_info_is_a_frozen_keyword_only_value_record(tmp_path: Path) -> None:
-    signature = inspect.signature(CheckpointInfo)
-    assert tuple(signature.parameters) == ("path", "stage", "epoch", "global_step", "monitor", "score")
-    assert all(parameter.kind is inspect.Parameter.KEYWORD_ONLY for parameter in signature.parameters.values())
-    assert signature.parameters["path"].default is inspect.Parameter.empty
-    assert signature.parameters["stage"].default is inspect.Parameter.empty
-    for name in ("epoch", "global_step", "monitor", "score"):
-        assert signature.parameters[name].default is None
-
-    info = CheckpointInfo(path=tmp_path / "model.ckpt", stage="final")
-    assert info.path == tmp_path / "model.ckpt"
-    assert info.stage == "final"
-    assert info.epoch is None
-    assert info.global_step is None
-    assert info.monitor is None
-    assert info.score is None
-    assert not hasattr(info, "__dict__")
-    with pytest.raises(FrozenInstanceError):
-        info.stage = "other"
 
 
 def test_load_model_signatures_preserve_default_selection() -> None:
@@ -364,14 +321,15 @@ def test_unsupported_operations_are_logged_and_do_not_write(
     model = object.__new__(Model)
     task = object.__new__(Task)
     experiment = object.__new__(TrainingExperiment)
-    stage = StageResult(metrics={}, config={}, provenance={}, artifacts={})
+    stage = StageResult(metrics={}, config={}, provenance={}, artifacts={}, best_checkpoint=path)
     result = TrainingResult(
         model=model,
         metrics={},
-        stages={},
+        stages={"final": stage},
         config={},
         provenance={},
         artifacts={},
+        best_checkpoint=path,
     )
     operations = (
         lambda: Data(path),
@@ -413,14 +371,6 @@ def test_result_records_preserve_supplied_state_and_shallow_snapshots(tmp_path: 
     artifacts = {"config": tmp_path / "resolved.yaml"}
     best = tmp_path / "best.ckpt"
     last = tmp_path / "last.ckpt"
-    checkpoint = CheckpointInfo(
-        path=best,
-        stage="probe",
-        epoch=2,
-        global_step=20,
-        monitor="val__loss",
-        score=0.25,
-    )
     stage = StageResult(
         metrics=metrics,
         config=config,
@@ -428,7 +378,6 @@ def test_result_records_preserve_supplied_state_and_shallow_snapshots(tmp_path: 
         artifacts=artifacts,
         best_checkpoint=best,
         last_checkpoint=last,
-        checkpoints=(checkpoint,),
     )
     stages = {"probe": stage}
     result = TrainingResult(
@@ -440,14 +389,12 @@ def test_result_records_preserve_supplied_state_and_shallow_snapshots(tmp_path: 
         artifacts=artifacts,
         best_checkpoint=best,
         last_checkpoint=last,
-        checkpoints=(checkpoint,),
     )
     assert result.model is model
     assert result.stages["probe"] is stage
     assert result.best_checkpoint == stage.best_checkpoint == best
     assert result.last_checkpoint == stage.last_checkpoint == last
     assert result.best_checkpoint != result.last_checkpoint
-    assert stage.checkpoints == result.checkpoints == (checkpoint,)
     assert result.config == config
     assert result.provenance == provenance
     assert result.artifacts == artifacts
@@ -472,11 +419,202 @@ def test_result_records_preserve_supplied_state_and_shallow_snapshots(tmp_path: 
     assert not list(tmp_path.iterdir())
 
 
-def test_result_checkpoints_can_be_absent() -> None:
+def test_stage_checkpoints_can_be_absent() -> None:
     stage = StageResult(metrics={}, config={}, provenance={}, artifacts={})
-    result = TrainingResult(model=object.__new__(Model), metrics={}, stages={}, config={}, provenance={}, artifacts={})
-    for record in (stage, result):
-        assert record.best_checkpoint is None
-        assert record.last_checkpoint is None
-        assert record.checkpoints == ()
-        assert record.artifacts == {}
+    assert stage.best_checkpoint is None
+    assert stage.last_checkpoint is None
+    assert stage.artifacts == {}
+
+
+@pytest.fixture
+def training_result(tmp_path: Path) -> TrainingResult:
+    probe = StageResult(
+        metrics={"val__loss": 0.5},
+        config={"stage": "probe"},
+        provenance={"stage": "probe"},
+        artifacts={"checkpoint": tmp_path / "probe.ckpt"},
+        best_checkpoint=tmp_path / "probe.ckpt",
+    )
+    final = StageResult(
+        metrics={"val__loss": 0.25},
+        config={"stage": "final"},
+        provenance={"stage": "final"},
+        artifacts={"checkpoint": tmp_path / "final.ckpt"},
+        best_checkpoint=tmp_path / "final.ckpt",
+        last_checkpoint=tmp_path / "last.ckpt",
+    )
+    return TrainingResult(
+        model=object.__new__(Model),
+        metrics=final.metrics,
+        stages={"z_probe": probe, "a_final": final},
+        config={"stages": ["probe", "final"], "seed": 7},
+        provenance={"completed_stages": ["probe", "final"]},
+        artifacts={"probe": probe.best_checkpoint, "final": final.best_checkpoint},
+        best_checkpoint=final.best_checkpoint,
+        last_checkpoint=final.last_checkpoint,
+    )
+
+
+def test_training_result_preserves_named_stage_order_and_whole_execution(training_result: TrainingResult) -> None:
+    result = training_result
+    assert tuple(result.stages) == ("z_probe", "a_final")
+    final = result.stages["a_final"]
+    assert result.metrics == final.metrics
+    assert result.best_checkpoint == final.best_checkpoint
+    assert result.last_checkpoint == final.last_checkpoint
+    assert result.config == {"stages": ["probe", "final"], "seed": 7}
+    assert result.provenance == {"completed_stages": ["probe", "final"]}
+    assert result.artifacts == {
+        "probe": result.stages["z_probe"].best_checkpoint,
+        "final": final.best_checkpoint,
+    }
+
+
+def test_training_result_requires_best_checkpoint(training_result: TrainingResult) -> None:
+    parameters = inspect.signature(TrainingResult).parameters
+    assert parameters["best_checkpoint"].default is inspect.Parameter.empty
+    assert parameters["best_checkpoint"].annotation == "Path"
+    assert all(parameter.kind is inspect.Parameter.KEYWORD_ONLY for parameter in parameters.values())
+    with pytest.raises(TypeError, match="best_checkpoint"):
+        TrainingResult(
+            model=training_result.model,
+            metrics=training_result.metrics,
+            stages=training_result.stages,
+            config={},
+            provenance={},
+            artifacts={},
+        )
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"stages": {}}, "at least one"),
+        ({"best_checkpoint": None}, "best_checkpoint"),
+        ({"best_checkpoint": Path("other.ckpt")}, "best_checkpoint"),
+        ({"last_checkpoint": None}, "last_checkpoint"),
+        ({"last_checkpoint": Path("other.ckpt")}, "last_checkpoint"),
+        ({"metrics": {}}, "metrics"),
+        ({"metrics": {"val__loss": 1.0}}, "metrics"),
+    ],
+)
+def test_training_result_rejects_inconsistent_outputs(
+    training_result: TrainingResult,
+    changes: dict[str, object],
+    message: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.ERROR), pytest.raises(ValueError, match=message) as error:
+        replace(training_result, **changes)
+    assert str(error.value) in caplog.messages
+
+
+def test_training_result_rejects_final_stage_without_best(training_result: TrainingResult) -> None:
+    final = replace(training_result.stages["a_final"], best_checkpoint=None)
+    with pytest.raises(ValueError, match="best_checkpoint"):
+        replace(training_result, stages={"a_final": final})
+
+
+def test_training_result_accepts_absent_final_last_checkpoint(training_result: TrainingResult) -> None:
+    final = replace(training_result.stages["a_final"], last_checkpoint=None)
+    result = replace(training_result, stages={"a_final": final}, last_checkpoint=None)
+    assert result.last_checkpoint is None
+
+
+def test_training_result_compares_tensor_metrics_without_ambiguous_truth(training_result: TrainingResult) -> None:
+    metrics = torch.tensor([0.25, 0.5])
+    final = replace(training_result.stages["a_final"], metrics={"val__loss": metrics})
+    result = replace(training_result, stages={"a_final": final}, metrics={"val__loss": metrics.clone()})
+    torch.testing.assert_close(result.metrics["val__loss"], metrics)
+    for different in (torch.tensor([0.25, 1.0]), torch.tensor([0.25]), 0.25):
+        with pytest.raises(ValueError, match="metrics"):
+            replace(result, metrics={"val__loss": different})
+
+
+@pytest.mark.parametrize(
+    ("final_metric", "overall_metric", "matches"),
+    [
+        (float("nan"), float("nan"), True),
+        (float("nan"), 0.5, False),
+        (0.5, float("nan"), False),
+        (0.5, math.nextafter(0.5, math.inf), False),
+        (torch.tensor(float("nan")), torch.tensor(float("nan")), True),
+        (
+            torch.tensor([float("nan"), 0.5, math.inf, -math.inf]),
+            torch.tensor([float("nan"), 0.5, math.inf, -math.inf]),
+            True,
+        ),
+        (torch.tensor([float("nan"), 0.5]), torch.tensor([0.5, float("nan")]), False),
+        (
+            torch.tensor([float("nan"), 0.5], dtype=torch.float64),
+            torch.tensor([float("nan"), math.nextafter(0.5, math.inf)], dtype=torch.float64),
+            False,
+        ),
+        (torch.tensor([float("nan")]), torch.tensor([[float("nan")]]), False),
+        (torch.tensor([float("nan"), math.inf]), torch.tensor([float("nan"), -math.inf]), False),
+        (torch.tensor([float("nan"), 0.5]), torch.tensor([0.5, 0.5]), False),
+        (float("nan"), torch.tensor(float("nan")), False),
+    ],
+)
+def test_training_result_nan_metric_consistency(
+    training_result: TrainingResult,
+    final_metric: float | torch.Tensor,
+    overall_metric: float | torch.Tensor,
+    matches: bool,
+) -> None:
+    final = replace(training_result.stages["a_final"], metrics={"val__corr": final_metric})
+    if matches:
+        result = replace(training_result, stages={"a_final": final}, metrics={"val__corr": overall_metric})
+        assert result.metrics["val__corr"] is overall_metric
+    else:
+        with pytest.raises(ValueError, match="metrics"):
+            replace(training_result, stages={"a_final": final}, metrics={"val__corr": overall_metric})
+
+
+@pytest.mark.parametrize("record_type", (StageResult, TrainingResult))
+def test_result_records_are_explicitly_unhashable(
+    record_type: type[StageResult] | type[TrainingResult], training_result: TrainingResult
+) -> None:
+    record = training_result if record_type is TrainingResult else training_result.stages["a_final"]
+    assert record_type.__hash__ is None
+    with pytest.raises(TypeError, match="unhashable"):
+        hash(record)
+
+
+@pytest.mark.parametrize("transform", (deepcopy, lambda value: pickle.loads(pickle.dumps(value))))
+def test_result_records_round_trip_with_read_only_mappings(
+    training_result: TrainingResult, transform: Callable[[object], object]
+) -> None:
+    for record in (training_result, training_result.stages["a_final"]):
+        restored = transform(record)
+        assert restored is not record
+        assert type(restored) is type(record)
+        for field in fields(record):
+            value = getattr(record, field.name)
+            restored_value = getattr(restored, field.name)
+            if isinstance(value, Mapping):
+                assert restored_value == value
+                assert restored_value is not value
+                with pytest.raises(TypeError):
+                    restored_value["new"] = object()
+        assert restored.best_checkpoint == record.best_checkpoint
+        with pytest.raises(FrozenInstanceError):
+            restored.best_checkpoint = Path("other.ckpt")
+    restored = transform(training_result)
+    restored.config["stages"].append("extra")
+    assert training_result.config["stages"] == ["probe", "final"]
+    assert restored.stages["a_final"].metrics == training_result.metrics
+
+
+def test_result_records_support_asdict(training_result: TrainingResult) -> None:
+    for record in (training_result, training_result.stages["a_final"]):
+        converted = asdict(record)
+        assert isinstance(converted, dict)
+        assert set(converted) == {field.name for field in fields(record)}
+        assert converted["metrics"] == record.metrics
+        assert converted["config"] == record.config
+        assert converted["best_checkpoint"] == record.best_checkpoint
+    converted = asdict(training_result)
+    converted["config"]["stages"].append("extra")
+    assert training_result.config["stages"] == ["probe", "final"]
+    assert tuple(converted["stages"]) == ("z_probe", "a_final")

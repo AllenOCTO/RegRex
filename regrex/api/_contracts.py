@@ -1,7 +1,10 @@
 """Private helpers for the contract-only Python API."""
 
-import logging
 from typing import NoReturn
+
+from regrex.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
 
 
 class _Omitted:
@@ -10,12 +13,17 @@ class _Omitted:
     def __repr__(self) -> str:
         return "<omitted>"
 
+    def __bool__(self) -> bool:
+        return False
+
+    def __reduce__(self) -> str:
+        return "_OMITTED"
+
 
 _OMITTED = _Omitted()
 
 
 def _unsupported(operation: str) -> NoReturn:
     message = f"{operation} is not implemented: the Python API is contract-only scaffolding."
-    # setup_logger imports runtime dependencies, so use stdlib logging on this path.
-    logging.getLogger(__name__).error(message)
+    logger.error(message)
     raise NotImplementedError(message)

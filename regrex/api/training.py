@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import math
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
+import torch
+
+from regrex.utils.logger import setup_logger
+
 from ._contracts import _OMITTED, _Omitted, _unsupported
 
 if TYPE_CHECKING:
-    import torch
-
     from regrex.data.augmentations import Augmentation
 
     from .data import Data
@@ -20,31 +23,61 @@ if TYPE_CHECKING:
     from .task import Task
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class CheckpointInfo:
-    """Value record describing a retained checkpoint from a training stage."""
+logger = setup_logger(__name__)
 
-    path: Path
-    stage: str
-    epoch: int | None = None
-    global_step: int | None = None
-    monitor: str | None = None
-    score: float | None = None
+
+class _ReadOnlyMapping[K, V](Mapping[K, V]):
+    """Shallow snapshot with standard pickle/deepcopy support, including asdict."""
+
+    __slots__ = ("_data",)
+
+    def __init__(self, values: Mapping[K, V]) -> None:
+        self._data = MappingProxyType(dict(values))
+
+    def __getitem__(self, key: K) -> V:
+        return self._data[key]
+
+    def __iter__(self) -> Iterator[K]:
+        return iter(self._data)
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+    def __reduce__(self) -> tuple[type[_ReadOnlyMapping[K, V]], tuple[dict[K, V]]]:
+        return type(self), (dict(self._data),)
+
+
+def _same_metric(actual: float | torch.Tensor, expected: float | torch.Tensor) -> bool:
+    """Compare exact values and shapes, treating matching NaN positions as equal."""
+    if actual is expected:
+        return True
+    if isinstance(actual, torch.Tensor) or isinstance(expected, torch.Tensor):
+        if (
+            not isinstance(actual, torch.Tensor)
+            or not isinstance(expected, torch.Tensor)
+            or actual.shape != expected.shape
+        ):
+            return False
+        return bool(((actual == expected) | (torch.isnan(actual) & torch.isnan(expected))).all())
+    return actual == expected or (math.isnan(actual) and math.isnan(expected))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class StageResult:
-    """Record actual stage outputs and its retained checkpoint inventory.
+    """Record actual stage outputs and selected checkpoint paths.
 
     Metrics are final captured trainer metrics, not best-checkpoint re-evaluation
     or implicit test metrics. Config is complete and resolved, not identity-filtered;
     provenance records actual execution. Artifact names map only to written paths.
     ``best_checkpoint`` and ``last_checkpoint`` identify the stage's selected
-    best and latest saved checkpoint paths;
-    ``checkpoints`` may include earlier retained saves from a resumed run, while
-    artifacts contain only paths written by this execution.
+    best and latest saved checkpoint paths, or None when unavailable.
+    Artifacts contain only paths written by this execution.
     Mappings are shallow, read-only copies; nested objects/tensors are not frozen.
+    Records are unhashable and support pickle, deepcopy and dataclasses.asdict
+    when their payloads do.
     """
+
+    __hash__ = None
 
     metrics: Mapping[str, float | torch.Tensor]
     config: Mapping[str, object]
@@ -52,17 +85,18 @@ class StageResult:
     artifacts: Mapping[str, Path]
     best_checkpoint: Path | None = None
     last_checkpoint: Path | None = None
-    checkpoints: tuple[CheckpointInfo, ...] = ()
 
     def __post_init__(self) -> None:
         for name in ("metrics", "config", "provenance", "artifacts"):
-            object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
+            object.__setattr__(self, name, _ReadOnlyMapping(getattr(self, name)))
 
     def load_model(self, checkpoint: Literal["best", "last"] | str | Path = "best") -> Model:
-        """Load stage best/last or an inventory path without resuming optimizer state.
+        """Load stage best/last by selector or recorded path, without optimizer state.
 
         Loading delegates to the shared Model checkpoint loader and does not
-        mutate previously loaded candidates. Runtime loading is unsupported here.
+        mutate previously loaded candidates. An unavailable selection must fail
+        clearly. Eligibility of other explicit paths is not specified by this
+        contract. Runtime loading is unsupported here.
         """
         _unsupported("StageResult.load_model")
 
@@ -73,17 +107,19 @@ class TrainingResult:
 
     ``model`` is the usable best model selected from the final stage, after
     terminal training state is captured and the selected checkpoint is restored.
-    Its live wrapper supports experiment chaining but is non-exportable;
-    exportable chaining requires explicit ``Model.from_checkpoint`` on a saved
-    checkpoint. If no best checkpoint exists, selection must fail clearly rather
-    than silently substituting final weights.
-    Metrics/config/provenance/artifacts follow StageResult semantics. Mappings
-    are shallow, read-only copies; nested values remain mutable.
-    ``best_checkpoint`` and ``last_checkpoint`` preserve final-stage paths;
-    ``checkpoints`` is the retained inventory, including eligible earlier saves
-    from a resumed run, while artifacts contain only paths written by this execution.
+    The checkpoint-backed wrapper is exportable when unchanged; each subsequent
+    run rebuilds it without mutating this result. Selection must fail clearly if
+    no best checkpoint exists, rather than silently substituting final weights.
+    ``stages`` is a nonempty mapping in execution order. Metrics and checkpoint
+    paths must match its final named stage. Config/provenance/artifacts describe
+    the whole execution, not just that stage, and retain their supplied values.
+    Mappings are shallow, read-only copies; nested values remain mutable.
+    Records are unhashable and support pickle, deepcopy and dataclasses.asdict
+    when their payloads do.
     Creating a record neither checks paths nor claims an execution occurred.
     """
+
+    __hash__ = None
 
     model: Model
     metrics: Mapping[str, float | torch.Tensor]
@@ -91,19 +127,41 @@ class TrainingResult:
     config: Mapping[str, object]
     provenance: Mapping[str, object]
     artifacts: Mapping[str, Path]
-    best_checkpoint: Path | None = None
+    best_checkpoint: Path
     last_checkpoint: Path | None = None
-    checkpoints: tuple[CheckpointInfo, ...] = ()
 
     def __post_init__(self) -> None:
+        stages = dict(self.stages)
+        if not stages:
+            message = "TrainingResult requires at least one named stage."
+            logger.error(message)
+            raise ValueError(message)
+        if self.best_checkpoint is None:
+            message = "TrainingResult requires best_checkpoint."
+            logger.error(message)
+            raise ValueError(message)
+        final = next(reversed(stages.values()))
+        for name in ("best_checkpoint", "last_checkpoint"):
+            if getattr(self, name) != getattr(final, name):
+                message = f"TrainingResult.{name} must match the final named stage."
+                logger.error(message)
+                raise ValueError(message)
+        if self.metrics.keys() != final.metrics.keys() or any(
+            not _same_metric(value, final.metrics[name]) for name, value in self.metrics.items()
+        ):
+            message = "TrainingResult.metrics must match the final named stage."
+            logger.error(message)
+            raise ValueError(message)
         for name in ("metrics", "stages", "config", "provenance", "artifacts"):
-            object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
+            object.__setattr__(self, name, _ReadOnlyMapping(stages if name == "stages" else getattr(self, name)))
 
     def load_model(self, checkpoint: Literal["best", "last"] | str | Path = "best") -> Model:
-        """Load final-stage best/last or an inventory path without resuming trainer state.
+        """Load final-stage best/last by selector or recorded path, without trainer state.
 
         Loading delegates to the shared Model checkpoint loader without mutating
-        ``model`` or earlier candidates. Runtime loading is unsupported here.
+        ``model`` or earlier candidates. An unavailable selection must fail
+        clearly. Eligibility of other explicit paths is not specified by this
+        contract. Runtime loading is unsupported here.
         """
         _unsupported("TrainingResult.load_model")
 
@@ -115,7 +173,11 @@ class TrainingExperiment:
     which requires an explicit training setup. A private ``<omitted>`` default
     preserves omission versus explicit null for named overrides. Null is never
     silently treated as omission or stringified; invalid nulls must fail during
-    future composition. All operations currently raise NotImplementedError.
+    future composition. ``max_epochs=None`` passes null to Lightning: normally
+    a 1000-epoch limit, or no epoch limit when max_steps or a Timer limits the run.
+    Wrappers should forward only supplied keys via ``**kwargs``, not fill absent
+    keys with None. The falsey private sentinel survives copy/deepcopy/pickle.
+    All operations currently raise NotImplementedError.
     """
 
     def __init__(
@@ -176,6 +238,11 @@ class TrainingExperiment:
         Finalization captures terminal training state before restoring the final
         stage's best weights, records the selected checkpoint, and fails clearly
         if no best checkpoint exists. Property access does not load checkpoints.
+        Only from_module inputs train in place; checkpoint-backed inputs rebuild
+        per run. The returned best model is checkpoint-backed and exportable when
+        unchanged. Every runner-written checkpoint, including stage checkpoints,
+        embeds the complete resolved run config and small provenance block
+        (including data digest and versions), not just a stage-local config.
         """
         _unsupported("TrainingExperiment.run")
 

@@ -20,8 +20,10 @@ class Model:
     Ordinary ``Model(config, ...)`` declarations remain unbuilt until seeded
     execution; their ``module`` access must fail rather than construct a model.
     Explicit ``from_checkpoint`` loading may materialize a model before a run.
-    Live modules are borrowed, never implicitly copied, moved or adapted during
-    construction or preview. Execution may train/mutate that same instance.
+    Only ``from_module`` borrows a live module for in-place training; construction
+    and preview never copy, move or adapt it. Checkpoint-backed models rebuild
+    from their saved checkpoint for each run, leaving earlier results and folds
+    unchanged, including when chaining with ``result.model``.
     All operations currently raise NotImplementedError.
     """
 
@@ -39,6 +41,9 @@ class Model:
         Data supplies geometry only where the architecture permits variation;
         fixed architecture/checkpoint dimensions must instead be validated.
         Checkpoint weights initialize the model; this is not training-state resume.
+        A checkpoint string resolves through ``checkpoint/`` configs, then
+        Hugging Face, then local paths. Only a confirmed no-match advances to the
+        next source; config, download and loading failures propagate.
         """
         _unsupported("Model")
 
@@ -48,8 +53,13 @@ class Model:
 
         Architecture and configuration provenance are preserved. An unmodified
         checkpoint-backed model remains exportable; changing its live weights
-        requires persistence before those changes can be exported. Runtime
-        loading is deferred in this contract-only scaffold.
+        requires persistence before those changes can be exported. Each run
+        rebuilds from the saved checkpoint instead of training this instance.
+        Runner-written checkpoints carry the full resolved run config and small
+        provenance block, both available from checkpoint-backed models without
+        repurposing ``Model.config``. Older checkpoints may omit this metadata;
+        experiments must receive missing information explicitly. Runtime loading
+        and metadata accessor signatures are deferred.
         """
         _unsupported("Model.from_checkpoint")
 
