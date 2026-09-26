@@ -26,17 +26,14 @@
 
 defaults:
   - data: single_species_specific  # scalar (GAP) output — matches DilatedCNN output_length=1
-  - metrics: dilated_cnn           # per-target scalar Pearson / cosine metrics
   - logger: wandb
   - trainer: default
-  - loss: cosinemselogloss         # DeepBICCN2 / CREsted peak-regression loss
   - optimizer: adam
   - scheduler: warmup
   - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
   - callbacks@callbacks.model_checkpoint: model_checkpoint
   - callbacks@callbacks.early_stopping: early_stopping
-  - callbacks@callbacks.correlation_heatmap: correlation_heatmap
-  - callbacks@callbacks.visualize_tracks: visualize_tracks
+  - task: peak_regression
   - override hydra/job_logging: custom
   - _self_
 

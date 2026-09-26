@@ -14,13 +14,12 @@
 # Held-out test (fold 10) pooled Pearson reproduces ~0.86 (probe) / ~0.89 (fine-tuned).
 defaults:
   - data: lentimpra                 # SequenceRegressionDataModule, 281 bp construct
-  - metrics: dilated_cnn            # pooled Pearson (PearsonCorrAcrossBatchPerTarget) + MAE/MSE
-  - loss: mse
   - trainer: default
   - optimizer: adam
   - scheduler: constant_lr          # flat LR, matching the reference
   - callbacks@callbacks.model_checkpoint: model_checkpoint
   - callbacks@callbacks.early_stopping: early_stopping
+  - task: mpra_regression
   - override hydra/job_logging: custom
   - _self_
 

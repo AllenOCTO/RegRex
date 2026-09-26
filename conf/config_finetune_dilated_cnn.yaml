@@ -1,16 +1,13 @@
 defaults:
   - data: single_species_scalar  # Scalar (GAP) output — matches DilatedCNN's output_length=1
-  - metrics: dilated_cnn       # Per-target scalar Pearson metrics
   - logger: wandb
   - trainer: default
-  - loss: poisson
   - optimizer: adam
   - scheduler: warmup
   - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
   - callbacks@callbacks.model_checkpoint: model_checkpoint
   - callbacks@callbacks.early_stopping: early_stopping
-  - callbacks@callbacks.correlation_heatmap: correlation_heatmap
-  - callbacks@callbacks.visualize_tracks: visualize_tracks
+  - task: peak_regression_poisson
   - override hydra/job_logging: custom
   - _self_
 

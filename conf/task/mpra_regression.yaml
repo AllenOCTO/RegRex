@@ -1,0 +1,9 @@
+# @package _global_
+defaults:
+  - /loss: mse
+  - /metrics: scalar_regression
+  - _self_
+
+task:
+  name: mpra_regression
+  target_array: target

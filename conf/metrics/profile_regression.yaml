@@ -1,5 +1,5 @@
-# Metrics for multi-bin models (Enformer).
-# train_metrics: per-target Pearson r per step — correlates over the bin/sequence (L) dimension,
+# Metrics for multi-bin model outputs.
+# train_metrics: per-target Pearson r per step — correlates over the output_bins dimension,
 #   averages over samples in the batch, reports [C] per-target values.
 # val_metrics: full epoch-level metrics.
 

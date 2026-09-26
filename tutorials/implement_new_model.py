@@ -381,8 +381,8 @@ print("Both paths agree: OK")
 # ```
 #
 # **`conf/metrics/my_model.yaml`** — pick the metric set that matches your
-# output type.  For a scalar/GAP model copy `conf/metrics/dilated_cnn.yaml`;
-# for a binned model copy `conf/metrics/enformer.yaml`.
+# output type.  For a scalar/GAP model copy `conf/metrics/scalar_regression.yaml`;
+# for a binned model copy `conf/metrics/profile_regression.yaml`.
 #
 # ### Training
 #

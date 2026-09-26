@@ -23,6 +23,10 @@ The three-step process configured in each `config_finetune_*.yaml`:
 2. **Adapt** — replace the output head with a new randomly-initialized one
 3. **Freeze** — freeze all parameters except the new head (or a configurable subset)
 
+Each fine-tuning configuration selects a [prediction task](training.md#prediction-task)
+for its loss, metrics and diagnostic callbacks. The `task` selector is independent
+of the `finetuning` and `two_stage` settings.
+
 ## Supported models
 
 | Model | Config | Pretrained source | Input length |
@@ -58,7 +62,8 @@ uv run python regrex/train.py --config-name config_finetune_borzoi \
     name=finetuned_borzoi
 ```
 
-This config defaults to `loss=poisson_multinomial` (`total_weight=0.2`) to match
+This config selects `task=profile_regression_multinomial`, with
+`loss=poisson_multinomial` (`total_weight=0.2`), to match
 Borzoi's published training objective — a Poisson term on the per-track total plus a
 multinomial term on the per-bin profile shape (see the [Loss](training.md#loss) section
 in the training guide). Override with `loss=poisson` for a per-element Poisson NLL.
