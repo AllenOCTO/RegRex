@@ -1,0 +1,11 @@
+# @package _global_
+defaults:
+  - /loss: poisson
+  - /metrics: profile_regression
+  - /callbacks@callbacks.correlation_heatmap: correlation_heatmap
+  - /callbacks@callbacks.visualize_tracks: visualize_tracks
+  - _self_
+
+task:
+  name: profile_regression
+  target_array: target

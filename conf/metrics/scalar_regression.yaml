@@ -1,4 +1,4 @@
-# Metrics for scalar-output models (DilatedCNN with GAP pooling).
+# Metrics for scalar-output models.
 # Pearson r and CCC are computed across the batch dimension (samples) per target,
 # since each sample produces exactly one scalar output per target.
 # train_metrics: fast scalar per step.

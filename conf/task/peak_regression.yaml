@@ -1,0 +1,20 @@
+# @package _global_
+defaults:
+  - /loss: cosinemselogloss
+  - /metrics: scalar_regression
+  - /callbacks@callbacks.correlation_heatmap: correlation_heatmap
+  - /callbacks@callbacks.visualize_tracks: visualize_tracks
+  - _self_
+
+task:
+  name: peak_regression
+  target_array: target
+  requires:
+    data:
+      target_kind: [continuous, counts]
+      output_bins: 1
+    model:
+      output: scalar
+    augment:
+      reverse_complement:
+        stranded: false

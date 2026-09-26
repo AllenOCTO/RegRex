@@ -32,6 +32,7 @@ uv run python regrex/train.py \
 ```bash
 uv run python regrex/train.py \
     model=dilated_cnn \
+    task=peak_regression_poisson \
     data=single_species_toy \
     trainer.max_epochs=5 \
     scheduler=linear_warmup_linear_decay \
@@ -46,6 +47,7 @@ regularization is not duplicated by optimizer weight decay:
 ```bash
 uv run python regrex/train.py \
         model=crested \
+        task=peak_regression_poisson \
         optimizer=adam \
         data=single_species_toy \
         trainer.max_epochs=5 \
@@ -58,6 +60,7 @@ For a reusable training config, compose the same options from `config_train`:
 defaults:
     - config_train
     - override model: crested
+    - override task: peak_regression_poisson
     - override optimizer: adam
     - _self_
 ```
@@ -150,6 +153,30 @@ same space.
 | `scheduler=warmup` | Linear warmup + constant (default) |
 | `scheduler=linear_warmup_linear_decay` | Linear warmup + linear decay |
 | `scheduler=linear_warmup_cosine_annealing` | Linear warmup + cosine decay |
+
+### Prediction task
+
+The `task` group selects a loss, an ordered metric set and diagnostic callbacks.
+These compose into the top-level `loss`, `metrics` and `callbacks` nodes;
+`task.name` and `task.target_array` describe the prediction task.
+
+| Task | Loss | Metrics |
+|------|------|---------|
+| `profile_regression` | `poisson` | `profile_regression` |
+| `profile_regression_multinomial` | `poisson_multinomial` | `profile_regression` |
+| `peak_regression` | `cosinemselogloss` | `scalar_regression` |
+| `peak_regression_poisson` | `poisson` | `scalar_regression` |
+| `mpra_regression` | `mse` | `scalar_regression` |
+| `sequence_classification` | `cross_entropy` | `classification_multiclass` |
+
+Select a recipe with `task=peak_regression_poisson`, for example for scalar
+DilatedCNN output. Building-block overrides such as `loss=mse`,
+`loss.reduction=sum` and `metrics=scalar_regression` apply independently.
+Profile and peak tasks select `callbacks.correlation_heatmap` and
+`callbacks.visualize_tracks`; MPRA and classification tasks select neither.
+Callback key overrides such as `callbacks.visualize_tracks=null` disable a
+callback. Checkpointing, early stopping and learning-rate monitoring are
+configured by the top-level training/fine-tuning configuration.
 
 ### Loss
 

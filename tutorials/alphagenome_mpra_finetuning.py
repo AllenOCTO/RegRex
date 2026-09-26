@@ -29,7 +29,7 @@
 #   `SequenceRegressionDataModule`
 # * head — the `alphagenome_mpra` adapter (`AlphaGenomeAdapter` scalar readout: encoder →
 #   `ScalarReadoutHead` → one value per sequence)
-# * loss / metrics — `conf/loss/mse.yaml`, pooled Pearson from `conf/metrics/dilated_cnn.yaml`
+# * loss / metrics — `conf/loss/mse.yaml`, pooled Pearson from `conf/metrics/scalar_regression.yaml`
 # * schedule — the two-stage trainer in `regrex/train.py` (probe the frozen encoder, reload
 #   the best probe, then unfreeze the encoder), all wired by
 #   `conf/config_finetune_alphagenome_mpra.yaml`

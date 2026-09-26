@@ -1,18 +1,15 @@
 defaults:
   - data: single_species
   - model: enformer
-  - metrics: enformer  # switch to dilated_cnn for DilatedCNN models
   - logger: wandb
   - trainer: default
-  - loss: poisson
   - optimizer: adamw
   - scheduler: warmup
   # - callbacks@callbacks.learning_rate_finder: learning_rate_finder
   - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
   - callbacks@callbacks.model_checkpoint: model_checkpoint
   - callbacks@callbacks.early_stopping: early_stopping
-  - callbacks@callbacks.correlation_heatmap: correlation_heatmap
-  - callbacks@callbacks.visualize_tracks: visualize_tracks
+  - task: profile_regression
   - override hydra/job_logging: custom
   - _self_
 
