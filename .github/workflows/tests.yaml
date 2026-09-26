@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, dev ]
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -36,12 +36,17 @@ jobs:
 
     - name: Run tests
       run: |
-        # Quick suite on every PR/branch; full suite (slow + integration) only
-        # when landing on main (PR targeting main, or push to main itself).
+        # Quick suite on every PR/branch except dev, which includes integration
+        # tests without slow tests; full suite only when landing on main.
         PYTEST_ARGS=(tests/)
 
         if [[ "${{ github.ref }}" == "refs/heads/main" || "${{ github.base_ref }}" == "main" ]]; then
           echo "Landing on main: running full suite including slow and integration tests."
+        elif [[ "${{ github.ref }}" == "refs/heads/dev" || "${{ github.base_ref }}" == "dev" ]]; then
+          # Dev runs integration tests without the slow suite, so don't enforce
+          # the global coverage floor for this partial suite.
+          echo "Landing on dev: running non-slow suite including integration tests."
+          PYTEST_ARGS+=(-m "not slow" --cov-fail-under=0)
         else
           # Quick suite is a subset, so don't enforce the global coverage floor here.
           echo "Running quick suite (excluding slow and integration tests)."
