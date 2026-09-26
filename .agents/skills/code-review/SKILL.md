@@ -30,6 +30,9 @@ Do not launch specialist agents or perform repository-wide exploration in focuse
 2. Establish the base, head, ancestry, changed paths, and diff size. Start with `git status`, `git diff --stat` or `--name-only`, and relevant history; then cover the complete diff in bounded, targeted hunks.
 3. For a GitHub PR, inspect its purpose, checks, prior reviews, and inline threads with `gh` when available.
 4. During a re-review, verify previous findings against the current head. Do not repeat resolved or outdated findings.
+   Flag threads that were resolved without an applied change or a cited commit.
+5. For changes to the public Python API, CLI, or configuration, trace the workflows of the user profiles in
+   [personas.md](personas.md). Report conflicts where a convenience for one profile hides control from another.
 
 ## Build repository evidence
 

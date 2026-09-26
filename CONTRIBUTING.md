@@ -146,7 +146,9 @@ Also:
 - Search for existing implementations before adding a new model, loss, metric, data utility, or helper.
 - Integrate through existing interfaces and configuration rather than adding disconnected one-off paths.
 - Request a GitHub Copilot review as an initial automated pass, then obtain human review.
-- Resolve or explicitly discuss review threads; do not mark unresolved feedback as complete merely because CI passes.
+- When you apply a review comment, from anyone, reply `Applied in <sha>` (or `Fixed`/`Added in <sha>`) once the
+  commit is pushed, then resolve the thread. If you push back or apply only part of it, reply with the reason and
+  leave the thread open for the reviewer. Do not mark feedback as complete merely because CI passes.
 - Disclose AI or coding-agent assistance and what it was used for.
 - Flag backwards-compatibility and checkpoint implications explicitly.
 

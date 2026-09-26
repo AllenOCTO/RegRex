@@ -146,6 +146,9 @@ Additional safety contracts:
 * Version checkpoints and include model architecture metadata.
 * Document breaking checkpoint changes and provide migration guidance.
 * Correct broken behavior rather than preserving it solely for backwards compatibility.
+* Do not add code, checks, or tests that name retired config keys, APIs, or layouts. Validate against the current
+  contract with general rules (for example, "keys under `method` must be parameters of the selected preset"), and
+  put old-to-new mappings in the release notes.
 * Flag backwards-compatibility implications explicitly in PRs.
 * Zarr datasets use asynchronous I/O; consider thread safety in loaders and writers.
 * Avoid loading complete datasets, checkpoints, or generated experiment outputs unless the task requires them.
