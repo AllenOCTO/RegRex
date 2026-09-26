@@ -128,9 +128,9 @@ The interpretation and inference entrypoints share data loading and method runne
         └──────────┘    └──────────┘    └─────────┘   └─────────┘
 ```
 
-**Task-specific workflows:**
+**Method-specific workflows:**
 
-**Contributions Task:**
+**Contributions method:**
 
 ```text
 Sequences → One-hot encode → Attribution backend → Attributions (N, L, 4)
@@ -142,7 +142,7 @@ Sequences → One-hot encode → Attribution backend → Attributions (N, L, 4)
                integrated_grad)              shuffled references)
 ```
 
-**Seqlets Task:**
+**Seqlets method:**
 
 ```text
 Sequences → DeepLiftShap → Attributions → Seqlet discovery → JASPAR matching
