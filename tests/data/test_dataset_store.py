@@ -290,22 +290,21 @@ class TestSequenceDuplicateContract:
         with pytest.raises(InvalidAnnotationError, match="Republish the sequences annotation"):
             resolve(store, SPECIES, "sequences")
 
-    def test_full_verification_enforces_auto_policy_after_external_metadata_edit(self, tmp_path: Path) -> None:
+    def test_full_verification_rejects_external_policy_weakening(self, tmp_path: Path) -> None:
         store, ids = self._duplicate_store(tmp_path)
         publish_frame(
             store,
             SPECIES,
             "sequences",
-            self._frame(ids, same_coordinate=True),
-            description="Intentional duplicate rows.",
+            self._frame(ids),
+            description="Genomic windows.",
             produced_by="test",
-            duplicate_sequence_policy="allow",
         )
         root = zarr.open_group(store, mode="a")
         entry = read_inventory(root).entry_for(SPECIES, "sequences")
         assert entry is not None
-        root[entry.path].attrs[dataset_store.DUPLICATE_SEQUENCE_POLICY_ATTR] = "auto"
-        with pytest.raises(InvalidAnnotationError, match=rf"{ids[0]!r}.*{ids[1]!r}.*same genomic coordinate"):
+        root[entry.path].attrs[dataset_store.DUPLICATE_SEQUENCE_POLICY_ATTR] = "allow"
+        with pytest.raises(InvalidAnnotationError, match="content changed since registration"):
             resolve(store, SPECIES, "sequences")
 
     def test_annotation_updates_keep_generated_hashes_and_policy(self, tmp_path: Path) -> None:

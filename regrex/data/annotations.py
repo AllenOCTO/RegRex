@@ -23,9 +23,9 @@ carry a value. Values violating these rules are rejected before anything is writ
 
 Integrity
 ---------
-:func:`annotation_digest` hashes the logical content -- variable names, logical dtypes, roles and values
--- so rechunking or moving the store leaves it unchanged, while any change to a value, dtype,
-variable, role or row order changes it. Descriptions and provenance are excluded.
+:func:`annotation_digest` hashes the logical content -- variable names, logical dtypes, roles and
+values, plus the sequence duplicate policy -- so rechunking or moving the store leaves it
+unchanged, while any semantic change invalidates it. Descriptions and provenance are excluded.
 
 This module holds the schema only; storage lives in :mod:`regrex.data.dataset_store` and the
 public write operations in :mod:`regrex.data.annotation_access`.
@@ -69,6 +69,9 @@ ROLES: tuple[Role, ...] = (ROLE_COORDINATE, ROLE_SPLIT)
 
 PROVENANCE_ATTR = "regrex_provenance"
 """Dataset-level attr holding a JSON mapping describing how the annotation was produced."""
+
+DUPLICATE_SEQUENCE_POLICY_ATTR = "duplicate_sequence_policy"
+"""Sequence-annotation attr controlling duplicate stored-sequence handling."""
 
 _DIGEST_TAG = b"regrex-annotation-v2"
 
@@ -442,6 +445,9 @@ def annotation_digest(ds: xr.Dataset, axis: AnnotationAxis) -> AnnotationDigest:
     hasher = hashlib.sha256(_DIGEST_TAG)
     n_rows = int(ds.sizes[axis.dim])
     hasher.update(f"{axis.name}\0{n_rows}\0".encode())
+    if axis.name == "sequences":
+        policy = ds.attrs.get(DUPLICATE_SEQUENCE_POLICY_ATTR)
+        hasher.update(f"{DUPLICATE_SEQUENCE_POLICY_ATTR}\0{policy}\0".encode())
     items = [(axis.id_name, np.asarray(ds[axis.dim].values, dtype=object), "")]
     items += [
         (str(name), ds[name].values, ds[name].attrs.get(ROLE_ATTR) or "") for name in sorted(ds.data_vars, key=str)

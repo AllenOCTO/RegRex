@@ -82,7 +82,7 @@ annotations versus long profiles is follow-up work."""
 SEQUENCE_HASH_VARIABLE = "seq_sha256"
 """Per-row SHA-256 of the canonical serialization of the stored ``seq`` row."""
 
-DUPLICATE_SEQUENCE_POLICY_ATTR = "duplicate_sequence_policy"
+DUPLICATE_SEQUENCE_POLICY_ATTR = ann.DUPLICATE_SEQUENCE_POLICY_ATTR
 """Sequence-annotation attr controlling duplicate stored-sequence handling."""
 
 DuplicateSequencePolicy = Literal["auto", "allow", "reject"]
