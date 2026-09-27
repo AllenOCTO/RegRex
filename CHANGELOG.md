@@ -20,32 +20,48 @@
   DilatedCNN Lightning checkpoints saved before this change cannot be loaded; they fail with
   `DilatedCNN.__init__() got an unexpected keyword argument 'seq_len'`. Convert
   each one once with the script below. It renames the keys in every DilatedCNN
-  `model_config` in the checkpoint's `hyper_parameters`, leaves weights untouched and
-  writes a new file; the original is never modified.
+  `model_config` (plain or OmegaConf) in the checkpoint's `hyper_parameters`, leaves
+  weights and config types untouched and writes a new file; the original is never modified.
 
   ```python
   import sys
   from pathlib import Path
 
   import torch
+  from omegaconf import DictConfig, ListConfig, OmegaConf
 
   RENAMES = {"seq_len": "input_length", "output_length": "output_bins"}
   TARGETS = {"regrex.models.dilated_cnn.create_dilated_cnn", "regrex.models.dilated_cnn.DilatedCNN"}
 
 
+  def rename(node, old, new):
+      """Rename ``old`` to ``new`` in ``node``, keeping an OmegaConf node's own flags."""
+      if not isinstance(node, DictConfig):
+          node[new] = node.pop(old)
+          return
+      flags = {flag: node._get_node_flag(flag) for flag in ("struct", "readonly")}
+      OmegaConf.set_struct(node, False)
+      OmegaConf.set_readonly(node, False)
+      try:
+          node[new] = node.pop(old)
+      finally:
+          OmegaConf.set_struct(node, flags["struct"])
+          OmegaConf.set_readonly(node, flags["readonly"])
+
+
   def convert(node):
       """Return the number of DilatedCNN configs renamed in ``node`` (modified in place)."""
       count = 0
-      if isinstance(node, dict):
+      if isinstance(node, (dict, DictConfig)):
           if node.get("_target_") in TARGETS:
               renamed = [old for old in RENAMES if old in node]
               for old in renamed:
                   if RENAMES[old] in node:
                       raise ValueError(f"config has both {old!r} and {RENAMES[old]!r}: {node}")
-                  node[RENAMES[old]] = node.pop(old)
+                  rename(node, old, RENAMES[old])
               count += bool(renamed)
-          count += sum(convert(value) for value in node.values())
-      elif isinstance(node, list):
+          count += sum(convert(node[key]) for key in list(node.keys()))
+      elif isinstance(node, (list, ListConfig)):
           count += sum(convert(value) for value in node)
       return count
 
