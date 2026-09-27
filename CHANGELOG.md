@@ -183,7 +183,8 @@
       hyper_parameters["input_length"] = saved_length if saved_length is not None else data_length
       for key in ("readout", "in_channels", "modality", "primary_resolution"):
           head.pop(key, None)
-      head.setdefault("pooling", {"_target_": "regrex.models.pooling.MeanPool"})
+      if head.get("pooling") is None:  # the scalar adapter read a missing or null pooling as MeanPool
+          head["pooling"] = {"_target_": "regrex.models.pooling.MeanPool"}
       head = {"_target_": "regrex.models.readout_head.ScalarReadoutHead", "attach": "encoder", **head}
   else:
       head.pop("readout", None)

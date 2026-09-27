@@ -166,6 +166,11 @@ class CutPoint:
     constraints: ModelConstraints | None = None
     freezing: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        # Store a read-only copy so later edits to the caller's mapping cannot change it.
+        frozen = MappingProxyType({group: tuple(paths) for group, paths in self.freezing.items()})
+        object.__setattr__(self, "freezing", frozen)
+
     def input_bins(self, input_length: int) -> int:
         """Number of bins the cut point produces for ``input_length`` bp (ceil)."""
         return -(-input_length // self.bin_size)

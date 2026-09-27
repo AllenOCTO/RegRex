@@ -7,7 +7,7 @@ Uses a minimal concrete subclass to test the abstract interface.
 import pytest
 import torch
 
-from regrex.models.base import BaseModel
+from regrex.models.base import BaseModel, CutPoint
 from regrex.utils.sequence_encoding import NUM_BASES
 
 
@@ -462,3 +462,23 @@ class TestPredictOnDesignFill:
         model.eval()
         with pytest.raises(ValueError, match="requires the model output to span the full input"):
             model.predict_on_design(_design(1, 256), fill=FillConfig(placement="left"))
+
+
+class TestCutPoint:
+    def test_freezing_is_an_immutable_copy(self):
+        paths = ["model.encoder"]
+        groups = {"encoder": paths}
+        cut = CutPoint(bin_size=128, channels=8, freezing=groups)
+
+        paths.append("model.tower")
+        groups["backbone"] = ("model",)
+
+        assert dict(cut.freezing) == {"encoder": ("model.encoder",)}
+        with pytest.raises(TypeError):
+            cut.freezing["encoder"] = ("model",)  # type: ignore[index]
+
+    def test_declared_cut_points_are_read_only(self):
+        from regrex.models.alphagenome import AlphaGenomeWrapper
+
+        with pytest.raises(TypeError):
+            AlphaGenomeWrapper.cut_points["decoder"] = CutPoint(bin_size=1, channels=1)  # type: ignore[index]

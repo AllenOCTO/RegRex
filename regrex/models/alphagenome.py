@@ -1,6 +1,7 @@
 """AlphaGenome wrapper for single-organism pretraining and finetuning."""
 
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Literal
 
 import torch
@@ -108,14 +109,16 @@ class AlphaGenomeWrapper(BaseModel):
     """
 
     constraints = ModelConstraints("profile", min_input_length=ALPHAGENOME_MIN_INPUT_LENGTH)
-    cut_points = {
-        "encoder": CutPoint(
-            bin_size=ALPHAGENOME_ENCODER_BIN_SIZE,
-            channels=ALPHAGENOME_ENCODER_CHANNELS,
-            constraints=ModelConstraints("profile"),
-            freezing={"backbone": ("model.encoder",), "encoder": ("model.encoder",)},
-        )
-    }
+    cut_points = MappingProxyType(
+        {
+            "encoder": CutPoint(
+                bin_size=ALPHAGENOME_ENCODER_BIN_SIZE,
+                channels=ALPHAGENOME_ENCODER_CHANNELS,
+                constraints=ModelConstraints("profile"),
+                freezing={"backbone": ("model.encoder",), "encoder": ("model.encoder",)},
+            )
+        }
+    )
 
     def __init__(
         self,
