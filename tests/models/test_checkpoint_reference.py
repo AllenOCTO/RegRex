@@ -246,8 +246,8 @@ def tiny_checkpoint(tmp_path: Path) -> Path:
         target_names=["track_0", "track_1"],
         model_config={
             "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
-            "seq_len": SEQ_LEN,
-            "output_length": 1,
+            "input_length": SEQ_LEN,
+            "output_bins": 1,
             "first_conv_filters": 4,
             "first_conv_filter_size": 3,
             "first_conv_activation": {"_target_": "torch.nn.GELU"},

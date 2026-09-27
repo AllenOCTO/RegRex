@@ -40,13 +40,13 @@ class DilatedCNN(BaseModel):
 
     Parameters
     ----------
-    seq_len
+    input_length
         Input sequence length in base pairs.
     num_classes
         Number of output tracks.
     target_names
         Names of the output tracks.
-    output_length
+    output_bins
         Number of output bins. 1 for scalar (GAP) prediction.
     first_conv_filters
         Number of filters in the first convolutional layer.
@@ -95,10 +95,10 @@ class DilatedCNN(BaseModel):
     def __init__(
         self,
         *,
-        seq_len: int,
+        input_length: int,
         num_classes: int,
         target_names: list[str],
-        output_length: int,
+        output_bins: int,
         first_conv_filters: int,
         first_conv_filter_size: int,
         first_conv_pool: dict | DictConfig | None,
@@ -123,19 +123,19 @@ class DilatedCNN(BaseModel):
             logger.error(msg)
             raise ValueError(msg)
 
-        self._seq_len = seq_len
+        self._input_length = input_length
         self._num_classes = num_classes
         self._target_names = list(target_names) if not isinstance(target_names, list) else target_names
-        self._output_length = output_length
+        self._output_bins = output_bins
         self.kernel_l2 = kernel_l2
 
-        if self._output_length != 1:
+        if self._output_bins != 1:
             msg = (
-                "DilatedCNN currently supports only output_length == 1, "
-                f"but got output_length={self._output_length}. "
+                "DilatedCNN currently supports only output_bins == 1, "
+                f"but got output_bins={self._output_bins}. "
                 "This model applies global average pooling over the sequence "
                 "dimension, resulting in a single output bin. "
-                "Either set output_length=1 for this architecture or use "
+                "Either set output_bins=1 for this architecture or use "
                 "a model that implements multi-bin outputs."
             )
             logger.error(msg)
@@ -236,7 +236,7 @@ class DilatedCNN(BaseModel):
 
     @property
     def input_length(self) -> int:
-        return self._seq_len
+        return self._input_length
 
     @property
     def bin_size(self) -> int:
@@ -245,7 +245,7 @@ class DilatedCNN(BaseModel):
 
     @property
     def output_bins(self) -> int:
-        return self._output_length
+        return self._output_bins
 
     @property
     def consumes_content_mask(self) -> bool:
@@ -376,7 +376,9 @@ class DilatedCNN(BaseModel):
         # One-hot encode using the project's canonical encoding function
         x = indices_to_onehot(x)  # (B, L) -> (B, L, 4)
 
-        assert x.dim() == 3 and x.size(1) == self._seq_len, f"Expected shape (B, {self._seq_len}, 4), got {x.shape}"
+        assert x.dim() == 3 and x.size(1) == self._input_length, (
+            f"Expected shape (B, {self._input_length}, 4), got {x.shape}"
+        )
 
         # (B, L, 4) -> (B, 4, L) for Conv1d
         x = x.transpose(1, 2)

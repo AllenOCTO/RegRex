@@ -367,10 +367,10 @@ PRETRAINED_NAMES = {
 # zoo name -> (checkpoint descriptor, HuggingFace repo holding a Lightning .ckpt)
 CHECKPOINT_NAMES = {
     "BG-human-enformer": ("bg_human_enformer", "AllenInstitute/BG-human-enformer"),
-    "BG-human-dilatedCNN": ("bg_human_dilated_cnn", "AllenInstitute/BG-human-dilatedCNN"),
-    "BG-macaque-dilatedCNN": ("bg_macaque_dilated_cnn", "AllenInstitute/BG-macaque-dilatedCNN"),
-    "DeepBICCN": ("deep_biccn", "AllenInstitute/DeepBICCN"),
-    "DeepBICCN2": ("deep_biccn2", "AllenInstitute/DeepBICCN2"),
+    "BG-human-dilatedCNN": ("bg_human_dilated_cnn", "AllenInstitute/BG-human-dilatedCNN-v2"),
+    "BG-macaque-dilatedCNN": ("bg_macaque_dilated_cnn", "AllenInstitute/BG-macaque-dilatedCNN-v2"),
+    "DeepBICCN": ("deep_biccn", "AllenInstitute/DeepBICCN-v2"),
+    "DeepBICCN2": ("deep_biccn2", "AllenInstitute/DeepBICCN2-v2"),
 }
 
 
@@ -470,7 +470,7 @@ class TestBundledRegistry:
         with patch("regrex.models.model_zoo._load_from_hf_repo", return_value=model) as hf_repo:
             load_model("DeepBICCN")
         hf_repo.assert_called_once_with(
-            "AllenInstitute/DeepBICCN", hf_token=None, cache_dir=DEFAULT_CACHE_DIR, device=None
+            "AllenInstitute/DeepBICCN-v2", hf_token=None, cache_dir=DEFAULT_CACHE_DIR, device=None
         )
         assert not model.training
 
@@ -503,7 +503,7 @@ class TestBundledRegistry:
         with patch("regrex.models.model_zoo._load_from_hf_repo", return_value=model) as hf_repo:
             result = hydra.utils.instantiate(saved, _convert_="all")
         hf_repo.assert_called_once_with(
-            "AllenInstitute/BG-human-dilatedCNN", hf_token=None, cache_dir=DEFAULT_CACHE_DIR, device=None
+            "AllenInstitute/BG-human-dilatedCNN-v2", hf_token=None, cache_dir=DEFAULT_CACHE_DIR, device=None
         )
         assert result is model and model.training
 
@@ -516,7 +516,7 @@ class TestBundledRegistry:
         with patch("regrex.models.model_zoo._load_from_hf_repo", return_value=nn.Linear(1, 1)) as hf_repo:
             hydra.utils.instantiate(OmegaConf.load(CONF / "checkpoint" / "bg_human_dilated_cnn.yaml"))
         hf_repo.assert_called_once_with(
-            "AllenInstitute/BG-human-dilatedCNN", hf_token=None, cache_dir=DEFAULT_CACHE_DIR, device=None
+            "AllenInstitute/BG-human-dilatedCNN-v2", hf_token=None, cache_dir=DEFAULT_CACHE_DIR, device=None
         )
 
     def test_custom_registry_replaces_bundled_names(self, sample_registry):

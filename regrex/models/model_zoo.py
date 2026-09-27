@@ -233,7 +233,7 @@ def load_model(
     ----------
     name
         Registered model name, ``s3://`` URI, local ``.ckpt`` path, or
-        HuggingFace repo ID (e.g. ``"AllenInstitute/BG-human-dilatedCNN"``).
+        HuggingFace repo ID (e.g. ``"AllenInstitute/BG-human-dilatedCNN-v2"``).
     device
         Map checkpoint weights to this device (e.g. ``"cpu"``, ``"cuda:0"``).
     mode

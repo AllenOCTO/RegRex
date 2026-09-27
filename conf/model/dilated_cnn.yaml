@@ -5,8 +5,8 @@ _target_: regrex.models.dilated_cnn.create_dilated_cnn
 # For pretrained/inference configs, set explicitly.
 target_names: null
 
-seq_len: 2114
-output_length: 1  # scalar (GAP) prediction
+input_length: 2114
+output_bins: 1  # scalar (GAP) prediction
 
 # --- first conv block ---
 first_conv_filters: 512

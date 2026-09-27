@@ -1,5 +1,5 @@
 defaults:
-  - data: single_species_scalar  # Scalar (GAP) output — matches DilatedCNN's output_length=1
+  - data: single_species_scalar  # Scalar (GAP) output — matches DilatedCNN's output_bins=1
   - logger: wandb
   - trainer: default
   - optimizer: adam

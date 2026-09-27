@@ -78,8 +78,8 @@ SOURCE_TRACKS = [f"source_track_{i}" for i in range(6)]
 
 pretrained = create_dilated_cnn(
     target_names=SOURCE_TRACKS,
-    seq_len=SEQ_LEN,
-    output_length=1,  # scalar (global-average-pooled) output
+    input_length=SEQ_LEN,
+    output_bins=1,  # scalar (global-average-pooled) output
     first_conv_filters=32,
     first_conv_filter_size=15,
     first_conv_pool=None,

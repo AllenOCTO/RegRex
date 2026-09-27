@@ -1,5 +1,95 @@
 # Changelog
 
+## Unreleased
+
+### ⚠ BREAKING CHANGES
+
+* **models:** DilatedCNN geometry now uses the same names as every other model:
+  `input_length` and `output_bins`. The `create_dilated_cnn` factory, the `DilatedCNN`
+  constructor and `conf/model/{dilated_cnn,crested}.yaml` use these names.
+
+  | Before          | After          |
+  | --------------- | -------------- |
+  | `seq_len`       | `input_length` |
+  | `output_length` | `output_bins`  |
+
+  Outputs, shapes and architecture are unchanged for equivalent values. Update custom
+  YAML files and command-line overrides (for example `model.seq_len=500` becomes
+  `model.input_length=500`).
+
+  DilatedCNN Lightning checkpoints saved before this change cannot be loaded; they fail with
+  `DilatedCNN.__init__() got an unexpected keyword argument 'seq_len'`. Convert
+  each one once with the script below. It renames the keys in every DilatedCNN
+  `model_config` in the checkpoint's `hyper_parameters`, leaves weights untouched and
+  writes a new file; the original is never modified.
+
+  ```python
+  import sys
+  from pathlib import Path
+
+  import torch
+
+  RENAMES = {"seq_len": "input_length", "output_length": "output_bins"}
+  TARGETS = {"regrex.models.dilated_cnn.create_dilated_cnn", "regrex.models.dilated_cnn.DilatedCNN"}
+
+
+  def convert(node):
+      """Return the number of DilatedCNN configs renamed in ``node`` (modified in place)."""
+      count = 0
+      if isinstance(node, dict):
+          if node.get("_target_") in TARGETS:
+              renamed = [old for old in RENAMES if old in node]
+              for old in renamed:
+                  if RENAMES[old] in node:
+                      raise ValueError(f"config has both {old!r} and {RENAMES[old]!r}: {node}")
+                  node[RENAMES[old]] = node.pop(old)
+              count += bool(renamed)
+          count += sum(convert(value) for value in node.values())
+      elif isinstance(node, list):
+          count += sum(convert(value) for value in node)
+      return count
+
+
+  src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+  if dst.exists() or dst.resolve() == src.resolve():
+      raise SystemExit(f"refusing to overwrite {dst}; choose a new output path")
+  checkpoint = torch.load(src, map_location="cpu", weights_only=False)
+  if convert(checkpoint.get("hyper_parameters", {})) == 0:
+      raise SystemExit(f"{src} has no DilatedCNN config with old geometry keys; nothing to convert")
+  torch.save(checkpoint, dst)
+  ```
+
+  Run it as `python convert_dilated_cnn.py old.ckpt new.ckpt`, then check that
+  `regrex.models.model_zoo.load_model("new.ckpt")` loads and gives the same predictions as
+  before. A finetuned checkpoint rebuilds its backbone from
+  `finetuning_config.pretrained_model`: a zoo name loads the converted zoo weights, but a
+  local path or Hugging Face repository ID must point at a converted backbone.
+
+* **models:** the four DilatedCNN zoo models load converted checkpoints from private
+  `-v2` Hugging Face repositories. Zoo names and `conf/checkpoint/` names are unchanged.
+
+  | Zoo name                | Repository                                  |
+  | ----------------------- | ------------------------------------------- |
+  | `BG-human-dilatedCNN`   | `AllenInstitute/BG-human-dilatedCNN-v2`     |
+  | `BG-macaque-dilatedCNN` | `AllenInstitute/BG-macaque-dilatedCNN-v2`   |
+  | `DeepBICCN`             | `AllenInstitute/DeepBICCN-v2`               |
+  | `DeepBICCN2`            | `AllenInstitute/DeepBICCN2-v2`              |
+
+  The original repositories are unchanged, so earlier releases keep loading the original
+  checkpoints. Rollout, for each repository:
+
+  1. Download the original `.ckpt`, keep a backup and record its SHA-256.
+  2. Convert it with the script above and record the output SHA-256.
+  3. Check that the converted file loads with this release and matches the original's
+     predictions on the same inputs.
+  4. Create the private `-v2` repository with the same access as the original. Upload the
+     converted file as the repository's only `.ckpt`, with the other files unchanged.
+  5. Check that `load_model("<zoo name>")` loads from the `-v2` repository.
+
+  Rollback: revert the `conf/checkpoint/` repository references; the originals are
+  untouched. A later release moves the converted checkpoints back to the original
+  repository names.
+
 ## [0.4.2](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.4.1...regrex-bio-v0.4.2) (2026-08-15)
 
 
