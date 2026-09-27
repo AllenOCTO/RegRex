@@ -7,7 +7,7 @@ import torch
 import torch.nn as nn
 from borzoi_pytorch import Borzoi
 
-from regrex.models.base import BaseModel
+from regrex.models.base import BaseModel, ModelConstraints
 from regrex.models.enformer import load_pretrained_target_names
 from regrex.utils.logger import setup_logger
 
@@ -30,6 +30,9 @@ class BorzoiWrapper(BaseModel):
 
     Inherits from :class:`BaseModel` to satisfy the common model API.
     """
+
+    # Crop rule: output_bins <= input_length // bin_size.
+    constraints = ModelConstraints("profile")
 
     def __init__(
         self,

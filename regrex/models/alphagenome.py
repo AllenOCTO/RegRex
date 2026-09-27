@@ -7,7 +7,7 @@ import torch
 import torch.nn as nn
 from alphagenome_pytorch import AlphaGenome
 
-from regrex.models.base import BaseModel
+from regrex.models.base import BaseModel, CutPoint, ModelConstraints
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -32,6 +32,13 @@ ALPHAGENOME_VARIANT_SCORING_INPUT_LENGTH: int = 131_072  # 2^17
 # sequence by 2048 bp (alphagenome_pytorch: pair embeddings are (B, S//2048, S//2048, C)),
 # so a window below 2048 bp / 16 bins of 128 bp collapses the pair-bias grid.
 ALPHAGENOME_MIN_INPUT_LENGTH: int = 2_048
+
+# SequenceEncoder output: seven kernel-2 SAME pools give ceil(L / 128) bins of 1536
+# channels at any input length (verified against the real module in
+# tests/models/test_alphagenome_encoder_geometry.py). The 2048 bp minimum above belongs to
+# the transformer, so it does not apply to a head attached at the encoder.
+ALPHAGENOME_ENCODER_BIN_SIZE: int = 128
+ALPHAGENOME_ENCODER_CHANNELS: int = 1536
 
 # Published pretrained weights on HuggingFace Hub.
 ALPHAGENOME_HF_REPO: str = "gtca/alphagenome_pytorch"
@@ -92,7 +99,23 @@ class AlphaGenomeWrapper(BaseModel):
         Prediction space returned by both forward paths. ``"experimental"``
         matches RegRex's raw BigWig target and inference contract; ``"model"``
         is for losses that also scale targets into AlphaGenome model space.
+
+    Cut points
+    ----------
+    ``encoder``: the CNN sequence encoder trunk, ``(B, ceil(L / 128), 1536)`` from
+    :meth:`embed`. A head attached here takes any input length; the full-model
+    ``min_input_length`` does not apply.
     """
+
+    constraints = ModelConstraints("profile", min_input_length=ALPHAGENOME_MIN_INPUT_LENGTH)
+    cut_points = {
+        "encoder": CutPoint(
+            bin_size=ALPHAGENOME_ENCODER_BIN_SIZE,
+            channels=ALPHAGENOME_ENCODER_CHANNELS,
+            constraints=ModelConstraints("profile"),
+            freezing={"backbone": ("model.encoder",), "encoder": ("model.encoder",)},
+        )
+    }
 
     def __init__(
         self,
@@ -282,10 +305,15 @@ class AlphaGenomeWrapper(BaseModel):
             "heads": ["model.heads"],
         }
 
-    @property
-    def min_input_length(self) -> int:
-        """Architectural minimum context (2048 bp) set by the transformer pair-bias grid."""
-        return ALPHAGENOME_MIN_INPUT_LENGTH
+    def embed(self, x: torch.Tensor, at: str) -> torch.Tensor:
+        """Return the encoder trunk for one-hot ``x`` ``(B, L, 4)`` as ``(B, ceil(L / 128), 1536)``.
+
+        Differentiable with respect to ``x``. ``at`` must be ``"encoder"``.
+        """
+        if at != "encoder":
+            return super().embed(x, at)
+        trunk, _ = self.model.encoder(x)  # (B, channels, input_bins), channels-first
+        return trunk.transpose(1, 2)
 
     @property
     def receptive_field(self) -> int:

@@ -6,8 +6,10 @@ compatibility with training, inference, generation, and finetuning pipelines.
 """
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import TYPE_CHECKING, ClassVar, Literal
 
 import torch
 import torch.nn as nn
@@ -34,6 +36,139 @@ class ModelSpec:
 
     input_length: int
     bin_size: int
+
+
+OutputGeometry = Literal["scalar", "profile"]
+_OUTPUT_GEOMETRIES: tuple[OutputGeometry, ...] = ("scalar", "profile")
+
+
+def raise_constraint_violations(subject: str, problems: list[str]) -> None:
+    """Raise one ``ValueError`` listing every geometry problem found for ``subject``.
+
+    Args:
+        subject: What was checked, e.g. ``"AlphaGenomeWrapper at 'encoder'"``.
+        problems: Violation messages, each naming the rule and its fix. Empty = valid.
+
+    Raises:
+        ValueError: If ``problems`` is non-empty.
+    """
+    if not problems:
+        return
+    msg = f"Invalid geometry for {subject}:\n" + "\n".join(f"  - {problem}" for problem in problems)
+    logger.error(msg)
+    raise ValueError(msg)
+
+
+@dataclass(frozen=True)
+class ModelConstraints:
+    """Geometry rules an architecture (or a cut point, or a head) imposes.
+
+    Only rules verified against the architecture are declared; an undeclared rule is not
+    checked. Subclass and extend :meth:`violations` for unusual rules.
+
+    Parameters
+    ----------
+    output_geometry
+        ``"scalar"`` (one output bin) or ``"profile"`` (binned output whose bins must fit
+        in the input: ``output_bins <= input_length // bin_size``).
+    bin_size
+        Bin size fixed by the architecture, or ``None`` when it is configurable.
+    min_input_length
+        Smallest input length in bp the architecture can process, or ``None``.
+    input_length_multiple
+        Required divisor of the input length in bp, or ``None``.
+    """
+
+    output_geometry: OutputGeometry
+    bin_size: int | None = None
+    min_input_length: int | None = None
+    input_length_multiple: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.output_geometry not in _OUTPUT_GEOMETRIES:
+            msg = f"output_geometry must be one of {_OUTPUT_GEOMETRIES}, got {self.output_geometry!r}."
+            logger.error(msg)
+            raise ValueError(msg)
+        for name in ("bin_size", "min_input_length", "input_length_multiple"):
+            value = getattr(self, name)
+            if value is not None and value < 1:
+                msg = f"ModelConstraints.{name} must be a positive integer or None, got {value}."
+                logger.error(msg)
+                raise ValueError(msg)
+
+    def violations(self, *, input_length: int, bin_size: int, output_bins: int | None) -> list[str]:
+        """Return every violated rule for this geometry, each with its fix.
+
+        Args:
+            input_length: Input length in bp.
+            bin_size: Base pairs per output bin.
+            output_bins: Number of output bins, or ``None`` when the bin count is derived
+                from ``input_length`` (a cut point) and so needs no output-bin rules.
+
+        Returns:
+            Violation messages; empty when the geometry is valid.
+        """
+        problems = []
+        if input_length < 1:
+            problems.append(f"input_length must be positive, got {input_length}.")
+        if self.min_input_length is not None and input_length < self.min_input_length:
+            problems.append(
+                f"input_length={input_length} bp is below the architectural minimum "
+                f"{self.min_input_length} bp; use an input of at least {self.min_input_length} bp."
+            )
+        if self.input_length_multiple is not None and input_length % self.input_length_multiple:
+            problems.append(f"input_length={input_length} bp must be a multiple of {self.input_length_multiple} bp.")
+        if self.bin_size is not None and bin_size != self.bin_size:
+            problems.append(
+                f"bin_size={bin_size} is fixed at {self.bin_size} by the architecture; set bin_size={self.bin_size}."
+            )
+        if output_bins is not None:
+            if self.output_geometry == "scalar" and output_bins != 1:
+                problems.append(f"output_bins={output_bins} must be 1 for a scalar output; set output_bins=1.")
+            if self.output_geometry == "profile" and bin_size > 0 and output_bins > input_length // bin_size:
+                problems.append(
+                    f"output_bins={output_bins} exceeds input_length // bin_size = {input_length // bin_size} "
+                    f"({input_length} bp in {bin_size} bp bins); lower output_bins or use a longer input."
+                )
+        return problems
+
+    def check(self, *, input_length: int, bin_size: int, output_bins: int | None, subject: str = "model") -> None:
+        """Raise one ``ValueError`` listing every violated rule (see :meth:`violations`)."""
+        raise_constraint_violations(
+            subject, self.violations(input_length=input_length, bin_size=bin_size, output_bins=output_bins)
+        )
+
+
+@dataclass(frozen=True)
+class CutPoint:
+    """A named point inside a backbone where a new head can attach.
+
+    :meth:`BaseModel.embed` returns the representation at the cut point as
+    ``(B, input_bins, channels)`` with ``input_bins = ceil(input_length / bin_size)``.
+    The implicit ``"output"`` point (the whole model) is not declared here.
+
+    Parameters
+    ----------
+    bin_size
+        Base pairs per bin of the cut-point representation.
+    channels
+        Channel width of the cut-point representation.
+    constraints
+        Input rules that apply when a head attaches here, instead of the backbone's
+        full-model constraints; ``None`` declares none.
+    freezing
+        Freezing groups (group name -> backbone module paths) for a model whose head
+        attaches here; the attached model adds its own ``"head"`` group.
+    """
+
+    bin_size: int
+    channels: int
+    constraints: ModelConstraints | None = None
+    freezing: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+
+    def input_bins(self, input_length: int) -> int:
+        """Number of bins the cut point produces for ``input_length`` bp (ceil)."""
+        return -(-input_length // self.bin_size)
 
 
 class BaseModel(ABC, nn.Module):
@@ -76,7 +211,16 @@ class BaseModel(ABC, nn.Module):
     -----------------
     Predictions of shape ``(B, output_bins, C)``.
     For scalar models (e.g., GAP pooling), ``output_bins=1``.
+
+    Geometry declarations
+    ---------------------
+    ``constraints`` (default ``None``: no pre-build checks) declares the verified
+    geometry rules of the whole model. ``cut_points`` names the points where a new
+    head can attach; :meth:`embed` returns the representation at one of them.
     """
+
+    constraints: ClassVar[ModelConstraints | None] = None
+    cut_points: ClassVar[Mapping[str, CutPoint]] = MappingProxyType({})
 
     @abstractmethod
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -185,11 +329,39 @@ class BaseModel(ABC, nn.Module):
 
         The smallest input window the architecture can process. Used by
         :meth:`predict_on_design` to fail loudly when a model is configured with a
-        window below its floor. The default (one output bin) imposes no floor beyond
-        producing at least one bin; models with a hard architectural minimum (e.g.
-        AlphaGenome's pair-bias grid) override this.
+        window below its floor. Read from ``constraints.min_input_length``; without a
+        declared minimum it is one output bin.
         """
+        constraints = type(self).constraints
+        if constraints is not None and constraints.min_input_length is not None:
+            return constraints.min_input_length
         return self.bin_size
+
+    def embed(self, x: torch.Tensor, at: str) -> torch.Tensor:
+        """Return the differentiable representation at cut point ``at``.
+
+        Parameters
+        ----------
+        x
+            One-hot sequence, channels-last: ``(B, L, 4)``.
+        at
+            Name of a declared cut point (see ``cut_points``).
+
+        Returns
+        -------
+        Representation of shape ``(B, input_bins, channels)`` with
+        ``input_bins = ceil(L / cut.bin_size)``.
+
+        Raises
+        ------
+        ValueError
+            If the model does not declare the cut point ``at``.
+        """
+        msg = (
+            f"{type(self).__name__} declares no cut point {at!r}; declared cut points: {tuple(type(self).cut_points)}."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
 
     @property
     def spec(self) -> ModelSpec:

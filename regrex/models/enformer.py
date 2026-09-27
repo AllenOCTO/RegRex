@@ -8,7 +8,7 @@ import torch
 import torch.nn as nn
 from enformer_pytorch import Enformer
 
-from regrex.models.base import BaseModel
+from regrex.models.base import BaseModel, ModelConstraints
 from regrex.utils.logger import setup_logger
 
 if TYPE_CHECKING:
@@ -74,6 +74,9 @@ class EnformerWrapper(BaseModel):
 
     Inherits from :class:`BaseModel` to satisfy the common model API.
     """
+
+    # Crop rule: output_bins <= input_length // bin_size (the target-length crop cannot grow).
+    constraints = ModelConstraints("profile")
 
     def __init__(
         self,

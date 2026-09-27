@@ -267,3 +267,35 @@ def test_all_are_pooling_strategy_and_differentiable(pooling):
     x = torch.randn(3, 2, 6, requires_grad=True)
     pooling(x).sum().backward()
     assert x.grad is not None and torch.isfinite(x.grad).all()
+
+
+class TestCheckInputBins:
+    """One bin-count rule per strategy, shared by forward() and the head builder."""
+
+    def test_flatten_requires_exact_count(self):
+        FlattenPool(3).check_input_bins(3)
+        with pytest.raises(ValueError, match=r"input_bins \(4\) must equal n_bins \(3\)"):
+            FlattenPool(3).check_input_bins(4)
+
+    def test_center_crop_requires_minimum_count(self):
+        CenterCropPool(3).check_input_bins(5)
+        with pytest.raises(ValueError, match=r"input_bins \(2\) >= n_bins \(3\)"):
+            CenterCropPool(3).check_input_bins(2)
+
+    @pytest.mark.parametrize("pooling", [MeanPool(), AdaptiveAvgPoolFlatten(2)])
+    @pytest.mark.parametrize("input_bins", [1, 3, 17])
+    def test_bin_agnostic_strategies_accept_any_count(self, pooling, input_bins):
+        pooling.check_input_bins(input_bins)
+
+    @pytest.mark.parametrize("pooling", [FlattenPool(3), CenterCropPool(3)])
+    def test_forward_raises_the_check_message(self, pooling):
+        with pytest.raises(ValueError) as declared:
+            pooling.check_input_bins(2 if isinstance(pooling, CenterCropPool) else 4)
+        bins = 2 if isinstance(pooling, CenterCropPool) else 4
+        with pytest.raises(ValueError) as forward:
+            pooling(torch.randn(1, bins, 5))
+        assert str(forward.value) == str(declared.value)
+
+    def test_only_flatten_declares_auto_bins(self):
+        assert FlattenPool.auto_params == ("n_bins",)
+        assert MeanPool.auto_params == CenterCropPool.auto_params == AdaptiveAvgPoolFlatten.auto_params == ()

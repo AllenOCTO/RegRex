@@ -109,6 +109,90 @@
   `-v2` checkpoints. A later release moves the converted checkpoints back to the original
   repository names.
 
+* **models:** finetuning head blocks (`finetuning.adapter`, `conf/head/*.yaml`) name the head
+  class in `_target_` and, optionally, the backbone cut point it attaches at in `attach`
+  (default `output`, the whole model). One shared head builder,
+  `regrex.models.head_builder.attach_head`, builds every head for the CLI and later for the
+  Python API. `get_adapter_for_model` and `model_type` are removed.
+
+  | Before (`model_type`) | After (`_target_`)                                                       |
+  | --------------------- | ------------------------------------------------------------------------ |
+  | `enformer`            | `regrex.models.head_adapters.EnformerAdapter`                            |
+  | `borzoi`              | `regrex.models.head_adapters.BorzoiAdapter`                              |
+  | `alphagenome`         | `regrex.models.head_adapters.AlphaGenomeAdapter`                         |
+  | `dilated_cnn`         | `regrex.models.head_adapters.DilatedCNNAdapter`                          |
+  | `generic` (default)   | `regrex.models.head_adapters.GenericHeadAdapter`                         |
+  | `alphagenome_mpra`    | `regrex.models.readout_head.ScalarReadoutHead` with `attach: encoder`    |
+
+  The `mpra` head is a `ScalarReadoutHead` at the backbone's `encoder` cut point, replacing
+  `AlphaGenomeAdapter(readout="scalar")`; `AlphaGenomeAdapter` keeps only the tracks head and
+  rejects unknown arguments. State-dict names (`base_model.*`, `readout.*`), freezing groups
+  (`backbone`, `encoder`, `head`), outputs and content-mask handling are unchanged. The
+  builder fills `in_channels` (from the cut point), `num_tracks` and the input length (from
+  the data), so head blocks no longer set them. `FlattenPool` `n_bins: auto` resolves to
+  `ceil(input_length / 128)` at the AlphaGenome encoder (3 for 281 bp).
+  `ALPHAGENOME_ENCODER_DIM` in `head_adapters` is now `ALPHAGENOME_ENCODER_CHANNELS` in
+  `regrex.models.alphagenome`.
+
+  `train.py` passes the data's input length to `BaseLightningModule(input_length=...)`, which
+  saves it and the resolved head block (no `auto`) in the hyperparameters, so a checkpoint
+  reloads without data. A finetuned model whose input length differs from the data's now
+  fails before training instead of at the first batch; a head at a cut point takes the data
+  length.
+
+  Finetune checkpoints saved before this change fail to load with
+  `Head config has no '_target_' naming the head class`. Convert each one once (or retrain);
+  the script writes a new file and never modifies the original:
+
+  ```python
+  import sys
+  from pathlib import Path
+
+  import torch
+
+  HEAD_CLASSES = {
+      "enformer": "regrex.models.head_adapters.EnformerAdapter",
+      "borzoi": "regrex.models.head_adapters.BorzoiAdapter",
+      "alphagenome": "regrex.models.head_adapters.AlphaGenomeAdapter",
+      "dilated_cnn": "regrex.models.head_adapters.DilatedCNNAdapter",
+      "generic": "regrex.models.head_adapters.GenericHeadAdapter",
+  }
+
+  src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+  if dst.exists() or dst.resolve() == src.resolve():
+      raise SystemExit(f"refusing to overwrite {dst}; choose a new output path")
+  checkpoint = torch.load(src, map_location="cpu", weights_only=False)
+  hyper_parameters = checkpoint["hyper_parameters"]
+  head = dict(hyper_parameters["finetuning_config"]["adapter"] or {})
+  if not head or "_target_" in head:
+      raise SystemExit(f"{src} has no head block to convert")
+  kind = head.pop("model_type", "generic")
+  if kind == "alphagenome_mpra" or head.get("readout") == "scalar":
+      # The encoder cut point supplies in_channels; the saved input_length moves to the module.
+      hyper_parameters["input_length"] = head.pop("input_length")
+      for key in ("readout", "in_channels", "modality", "primary_resolution"):
+          head.pop(key, None)
+      head.setdefault("pooling", {"_target_": "regrex.models.pooling.MeanPool"})
+      head = {"_target_": "regrex.models.readout_head.ScalarReadoutHead", "attach": "encoder", **head}
+  else:
+      head.pop("readout", None)
+      head = {"_target_": HEAD_CLASSES[kind], **head}
+  hyper_parameters["finetuning_config"] = {**hyper_parameters["finetuning_config"], "adapter": head}
+  torch.save(checkpoint, dst)
+  ```
+
+  Run it as `python convert_head_block.py old.ckpt new.ckpt`, then check that
+  `BaseLightningModule(**torch.load("new.ckpt", weights_only=False)["hyper_parameters"])`
+  loads the state dict and gives the same predictions as before. Custom head YAML files and
+  overrides change the same way (for example `finetuning.adapter.model_type=borzoi` becomes
+  `finetuning.adapter._target_=regrex.models.head_adapters.BorzoiAdapter`).
+
+* **models:** `BaseModel` gains `constraints` (`ModelConstraints`: verified geometry rules,
+  default `None`), `cut_points` (`CutPoint`) and `embed(x, at)`. `min_input_length` reads
+  `constraints`. AlphaGenome declares the `encoder` cut point (128 bp bins, 1536 channels);
+  its 2048 bp minimum applies to the full model only. Pooling strategies own
+  `check_input_bins`, shared by `forward` and the head builder.
+
 ## [0.4.2](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.4.1...regrex-bio-v0.4.2) (2026-08-15)
 
 
