@@ -174,7 +174,7 @@ def _reject_searchpath_inputs(
         if override.key_or_group == "hydra.searchpath"
     ]
     primary = loader.repository.load_config(config_name) if config_name is not None else None
-    if primary is not None and OmegaConf.select(primary.config, "hydra.searchpath"):
+    if primary is not None and OmegaConf.select(primary.config, "hydra.searchpath") is not None:
         sources.append(f"primary config {config_name!r}")
     if sources:
         raise _config_error(
@@ -191,8 +191,8 @@ def _compose_config(
 
     Without *context*, a ``hydra.searchpath`` override or primary-config entry behaves
     as in Hydra. With an explicit *context*, the context is the only external search
-    path: a ``hydra.searchpath`` override (any spelling, even ``[]``) or primary-config
-    entry raises ``ValueError`` before composition.
+    path: a ``hydra.searchpath`` override (any spelling) or primary-config entry, even
+    ``[]``, raises ``ValueError`` before composition.
     """
     # Public hydra.compose uses GlobalHydra; this loader belongs only to this call.
     loader = ConfigLoaderImpl(config_search_path=_search_path(context))

@@ -199,8 +199,9 @@ def test_explicit_context_rejects_hydra_searchpath_specifications(labs: tuple[Pa
         (None, ("+hydra.searchpath=[file://{lab_b}]", "+checkpoint=only_b")),
         (None, ("hydra.searchpath=[]",)),
         ("primary_b", ()),
+        ("primary_empty", ()),
     ],
-    ids=["repeated-override", "append-override", "empty-override", "primary"],
+    ids=["repeated-override", "append-override", "empty-override", "primary", "empty-primary"],
 )
 def test_explicit_context_rejects_searchpath_inputs_before_hydra_uses_them(
     labs: tuple[Path, Path], config_name: str | None, overrides: tuple[str, ...]
@@ -213,6 +214,7 @@ def test_explicit_context_rejects_searchpath_inputs_before_hydra_uses_them(
         lab_a / "primary_b.yaml",
         f"defaults: [_self_, {{checkpoint: only_b}}]\nhydra:\n  searchpath: [file://{lab_b}]\n",
     )
+    _write(lab_a / "primary_empty.yaml", "hydra:\n  searchpath: []\n")
     context = _capture_config_context([lab_a])
     assert "only_b" not in _group_options("checkpoint", context)
     with pytest.raises(ValueError, match="hydra.searchpath"):
