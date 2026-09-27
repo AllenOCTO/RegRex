@@ -192,6 +192,33 @@ def test_explicit_context_rejects_hydra_searchpath_specifications(labs: tuple[Pa
         _compose_config("lab_train", context=_capture_config_context([lab_a]))
 
 
+@pytest.mark.parametrize(
+    ("config_name", "overrides"),
+    [
+        (None, ("hydra.searchpath=[file://{lab_b}]", "hydra.searchpath=[]", "+checkpoint=only_b")),
+        (None, ("+hydra.searchpath=[file://{lab_b}]", "+checkpoint=only_b")),
+        (None, ("hydra.searchpath=[]",)),
+        ("primary_b", ()),
+    ],
+    ids=["repeated-override", "append-override", "empty-override", "primary"],
+)
+def test_explicit_context_rejects_searchpath_inputs_before_hydra_uses_them(
+    labs: tuple[Path, Path], config_name: str | None, overrides: tuple[str, ...]
+) -> None:
+    """Regression for T10-R1: Hydra loads from the first override or the primary config,
+    so a later ``hydra.searchpath=[]`` must not hide an earlier directory."""
+    lab_a, lab_b = labs
+    _write(lab_b / "checkpoint" / "only_b.yaml", "_target_: builtins.dict\nsource: only_b\n")
+    _write(
+        lab_a / "primary_b.yaml",
+        f"defaults: [_self_, {{checkpoint: only_b}}]\nhydra:\n  searchpath: [file://{lab_b}]\n",
+    )
+    context = _capture_config_context([lab_a])
+    assert "only_b" not in _group_options("checkpoint", context)
+    with pytest.raises(ValueError, match="hydra.searchpath"):
+        _compose_config(config_name, [override.format(lab_b=lab_b) for override in overrides], context)
+
+
 def test_checkpoint_config_found_in_a_context_loads_from_that_context(
     labs: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:

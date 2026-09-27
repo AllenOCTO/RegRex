@@ -15,6 +15,7 @@ from pathlib import Path
 from hydra._internal.config_loader_impl import ConfigLoaderImpl
 from hydra._internal.utils import create_config_search_path
 from hydra.core.config_search_path import ConfigSearchPath
+from hydra.core.override_parser.overrides_parser import OverridesParser
 from hydra.errors import HydraException
 from hydra.types import RunMode
 from omegaconf import DictConfig, OmegaConf, open_dict
@@ -159,6 +160,30 @@ def _group_options(group: str, context: _ConfigContext | None = None) -> list[st
     return loader.get_group_options(group)
 
 
+def _reject_searchpath_inputs(
+    loader: ConfigLoaderImpl, config_name: str | None, overrides: Sequence[str], context: _ConfigContext
+) -> None:
+    """Fail if an override or the primary config would add to *context*'s search path.
+
+    Hydra builds sources from the first ``hydra.searchpath`` override, or else from the
+    primary config, before composition; the composed value can differ, so check inputs.
+    """
+    sources = [
+        f"override {override.input_line!r}"
+        for override in OverridesParser.create().parse_overrides(list(overrides))
+        if override.key_or_group == "hydra.searchpath"
+    ]
+    primary = loader.repository.load_config(config_name) if config_name is not None else None
+    if primary is not None and OmegaConf.select(primary.config, "hydra.searchpath"):
+        sources.append(f"primary config {config_name!r}")
+    if sources:
+        raise _config_error(
+            ValueError,
+            f"hydra.searchpath from {', '.join(sources)} conflicts with the captured config directories "
+            f"{list(context.dirs)!r}; pass directories only through config_dirs.",
+        )
+
+
 def _compose_config(
     config_name: str | None = None, overrides: Sequence[str] = (), context: _ConfigContext | None = None
 ) -> DictConfig:
@@ -166,11 +191,14 @@ def _compose_config(
 
     Without *context*, a ``hydra.searchpath`` override or primary-config entry behaves
     as in Hydra. With an explicit *context*, the context is the only external search
-    path: any ``hydra.searchpath`` specification raises ``ValueError``.
+    path: a ``hydra.searchpath`` override (any spelling, even ``[]``) or primary-config
+    entry raises ``ValueError`` before composition.
     """
     # Public hydra.compose uses GlobalHydra; this loader belongs only to this call.
     loader = ConfigLoaderImpl(config_search_path=_search_path(context))
     try:
+        if context is not None:
+            _reject_searchpath_inputs(loader, config_name, overrides, context)
         cfg = loader.load_configuration(
             config_name=config_name,
             overrides=list(overrides),
@@ -180,13 +208,6 @@ def _compose_config(
     except HydraException as exc:
         logger.error("Cannot compose Hydra config %r: %s", config_name, exc)
         raise
-    if context is not None and (searchpath := OmegaConf.select(cfg, "hydra.searchpath")):
-        source = "the overrides" if config_name is None else f"the overrides or config {config_name!r}"
-        raise _config_error(
-            ValueError,
-            f"hydra.searchpath={list(searchpath)!r} from {source} conflicts with the captured config "
-            f"directories {list(context.dirs)!r}; pass directories only through config_dirs.",
-        )
     with open_dict(cfg):
         del cfg["hydra"]
     return cfg
