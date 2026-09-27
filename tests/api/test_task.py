@@ -316,6 +316,42 @@ def test_discovery_does_not_skip_malformed_task_configs(tmp_path: Path) -> None:
         Task.list(config_dirs=[lab])
 
 
+def test_structural_interpolations_resolve_within_the_task_config(tmp_path: Path) -> None:
+    lab = tmp_path / "lab"
+    _write(
+        lab / "task" / "alias.yaml",
+        "# @package _global_\ndefaults:\n  - /loss@library.loss: mse\n  - /metrics@library.metrics: scalar_regression\n"
+        "  - /callbacks@library.tracks: visualize_tracks\n  - _self_\n"
+        "requirements:\n  data:\n    output_bins: 1\n"
+        "loss: ${library.loss}\nmetrics: ${library.metrics}\ncallbacks:\n  tracks: ${library.tracks}\n"
+        "task:\n  name: alias\n  requires: ${requirements}\n",
+    )
+    task = Task("alias", config_dirs=[lab])
+    assert [repr(listed) for listed in Task.list(config_dirs=[lab])][0] == "Task('alias')"
+    replayed = Task.from_yaml(task.to_yaml(tmp_path / "alias.yaml"))
+
+    for declaration in (task, replayed):
+        config = declaration.preview()["config"]
+        assert config["task"]["requires"] == "${requirements}"
+        assert config["callbacks"]["tracks"] == "${library.tracks}"
+        assert declaration.requires == declaration.preview()["requires"] == {"data": {"output_bins": 1}}
+        assert declaration.loss == {"_target_": "torch.nn.MSELoss", "reduction": "mean"}
+        assert declaration.metrics == Task("peak_regression").metrics
+
+    _write(
+        lab / "task" / "dangling.yaml",
+        "# @package _global_\ndefaults:\n  - alias\n  - _self_\ntask:\n  requires: ${runner.requirements}\n",
+    )
+    with pytest.raises(ValueError, match="task.requires must resolve within the task config"):
+        Task("dangling", config_dirs=[lab])
+    _write(
+        lab / "task" / "null_ref.yaml",
+        "# @package _global_\ndefaults:\n  - alias\n  - _self_\nnothing: null\ntask:\n  requires: ${nothing}\n",
+    )
+    with pytest.raises(TypeError, match="task.requires must be a mapping"):
+        Task("null_ref", config_dirs=[lab])
+
+
 def test_task_config_cannot_add_a_second_search_path(labs: tuple[Path, Path]) -> None:
     lab_a, lab_b = labs
     _write(lab_b / "loss" / "lab_b_only.yaml", "_target_: torch.nn.L1Loss\n")

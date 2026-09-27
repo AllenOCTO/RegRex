@@ -371,6 +371,8 @@ Task exposes `loss`, `metrics`, `target_array`, `requires`, `preview()`,
 `from_yaml(path) -> Task` and `to_yaml(path) -> Path`. A declaration stores composed
 configuration and never imports or instantiates loss, metric or callback recipes;
 lazy interpolations such as `${seed}` stay unresolved.
+A component or `task` value may reference other config, as in `requires: ${requirements}`;
+it must resolve within the task config and is type-checked through that reference.
 
 ```python
 task = Task("peak_regression")                    # task/peak_regression.yaml

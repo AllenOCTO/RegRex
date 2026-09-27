@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import torch
 from omegaconf import DictConfig, ListConfig, OmegaConf
+from omegaconf.errors import InterpolationResolutionError
 
 from regrex._config import _compose_config, _config_error, _ConfigContext, _group_options
 from regrex.utils.logger import setup_logger
@@ -168,11 +169,12 @@ class Task:
             else:
                 base[key] = _plain(value, key)
 
-        self._validate(base, live_loss, source)
+        config = OmegaConf.create(base)
+        OmegaConf.set_readonly(config, True)
+        self._validate(base, config, live_loss, source)
         self._context = context
         self._live_loss = live_loss
-        self._config = OmegaConf.create(base)
-        OmegaConf.set_readonly(self._config, True)
+        self._config = config
 
     @staticmethod
     def _task_keys(base: dict[str, Any], params: Mapping[str, object], source: str) -> set[str]:
@@ -222,30 +224,48 @@ class Task:
         return callbacks
 
     @staticmethod
-    def _validate(config: Mapping[str, Any], live_loss: torch.nn.Module | None, source: str) -> None:
-        if live_loss is None and not isinstance(config.get("loss"), dict):
+    def _validate(base: Mapping[str, Any], config: DictConfig, live_loss: torch.nn.Module | None, source: str) -> None:
+        """Type-check the declared structure of *config*, composed from the plain *base*.
+
+        Each structural value's own interpolation is resolved within *config* before
+        its type is checked; interpolations nested inside it stay unresolved.
+        """
+
+        def resolved(parent: DictConfig, key: str, path: str) -> object:
+            try:
+                return parent[key]
+            except InterpolationResolutionError as exc:
+                raise _config_error(ValueError, f"{source}: {path} must resolve within the task config; {exc}") from exc
+
+        if live_loss is None and not ("loss" in base and isinstance(resolved(config, "loss", "loss"), DictConfig)):
             raise _config_error(
                 ValueError,
-                f"{source} declares no loss recipe (got {config.get('loss')!r}); pass loss=<loss config name>, "
+                f"{source} declares no loss recipe (got {base.get('loss')!r}); pass loss=<loss config name>, "
                 "a recipe mapping or a torch.nn.Module.",
             )
-        if not isinstance(config.get("metrics"), dict):
+        if not ("metrics" in base and isinstance(resolved(config, "metrics", "metrics"), DictConfig)):
             raise _config_error(
                 ValueError,
-                f"{source} declares no metrics recipe (got {config.get('metrics')!r}); "
+                f"{source} declares no metrics recipe (got {base.get('metrics')!r}); "
                 "pass metrics=<metrics config name> or a recipe mapping.",
             )
-        callbacks = config.get("callbacks", {})
-        if not isinstance(callbacks, dict) or not all(
-            entry is None or isinstance(entry, dict) for entry in callbacks.values()
-        ):
-            raise _config_error(
-                TypeError, f"{source}: callbacks must map names to recipe mappings or null, got {callbacks!r}."
-            )
-        task_node = config.get("task", {})
-        for key, expected in (("name", str), ("target_array", str), ("requires", dict)):
-            if key in task_node and not (isinstance(task_node[key], expected) and task_node[key] != ""):
-                kind = "a mapping" if expected is dict else "a non-empty string"
+        if "callbacks" in base:
+            callbacks = resolved(config, "callbacks", "callbacks")
+            if not isinstance(callbacks, DictConfig) or not all(
+                entry is None or isinstance(entry, DictConfig)
+                for entry in (resolved(callbacks, name, f"callbacks.{name}") for name in map(str, callbacks))
+            ):
+                raise _config_error(
+                    TypeError,
+                    f"{source}: callbacks must map names to recipe mappings or null, got {base['callbacks']!r}.",
+                )
+        task_node = base.get("task", {})
+        for key, expected in (("name", str), ("target_array", str), ("requires", DictConfig)):
+            if key not in task_node:
+                continue
+            value = resolved(config.task, key, f"task.{key}")
+            if not (isinstance(value, expected) and value != ""):
+                kind = "a mapping" if expected is DictConfig else "a non-empty string"
                 raise _config_error(TypeError, f"{source}: task.{key} must be {kind}, got {task_node[key]!r}.")
 
     @classmethod
