@@ -86,8 +86,11 @@
      converted file as the repository's only `.ckpt`, with the other files unchanged.
   5. Check that `load_model("<zoo name>")` loads from the `-v2` repository.
 
-  Rollback: revert the `conf/checkpoint/` repository references; the originals are
-  untouched. A later release moves the converted checkpoints back to the original
+  Rollback: code and checkpoints go back together. Install the previous release, or revert
+  this whole change; its code and repository references load the untouched originals.
+  Reverting only the repository references does not work, because this release's code
+  cannot load original-format checkpoints. To keep this release's code, keep the converted
+  `-v2` checkpoints. A later release moves the converted checkpoints back to the original
   repository names.
 
 ## [0.4.2](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.4.1...regrex-bio-v0.4.2) (2026-08-15)
