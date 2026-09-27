@@ -82,7 +82,7 @@
   2. Convert it with the script above and record the output SHA-256.
   3. Check that the converted file loads with this release and matches the original's
      predictions on the same inputs.
-  4. Create the private `-v2` repository with the same access as the original. Upload the
+  4. Create a private `-v2` repository in the same organization. Upload the
      converted file as the repository's only `.ckpt`, with the other files unchanged.
   5. Check that `load_model("<zoo name>")` loads from the `-v2` repository.
 
