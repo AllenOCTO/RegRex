@@ -163,7 +163,7 @@ class Task:
                 else:
                     base[key] = _recipe(value, key, metrics=key == "metrics")
             elif key == "callbacks":
-                base["callbacks"] = self._callbacks(base.get("callbacks"), value, context, source)
+                base["callbacks"] = self._callbacks(self._referenced(base, "callbacks", source), value, context, source)
             elif key in task_keys:
                 base.setdefault("task", {})[key] = _plain(value, key)
             else:
@@ -202,6 +202,21 @@ class Task:
                 f"Unknown Task parameter(s) {unknown} for {source}; valid parameters are {sorted(allowed)}.{hints}",
             )
         return task_keys
+
+    @staticmethod
+    def _referenced(base: dict[str, Any], key: str, source: str) -> object:
+        """Return ``base[key]``, replacing a whole-value reference by the mapping it names in *base*.
+
+        Only that reference is resolved; interpolations inside the mapping stay unresolved.
+        """
+        value = base.get(key)
+        if not isinstance(value, str):
+            return value
+        try:
+            node = OmegaConf.create(base)[key]
+        except InterpolationResolutionError as exc:
+            raise _config_error(ValueError, f"{source}: {key} must resolve within the task config; {exc}") from exc
+        return _mapping(node) if isinstance(node, DictConfig) else value
 
     @staticmethod
     def _callbacks(current: object, value: object, context: _ConfigContext, source: str) -> dict[str, object]:

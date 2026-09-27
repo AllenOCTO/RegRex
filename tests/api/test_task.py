@@ -352,6 +352,33 @@ def test_structural_interpolations_resolve_within_the_task_config(tmp_path: Path
         Task("null_ref", config_dirs=[lab])
 
 
+def test_callback_overrides_merge_onto_a_referenced_callbacks_component(tmp_path: Path) -> None:
+    lab = tmp_path / "lab"
+    _write(
+        lab / "task" / "callback_ref.yaml",
+        "# @package _global_\ndefaults:\n  - /loss: mse\n  - /metrics: scalar_regression\n"
+        "  - /callbacks@library.callbacks.tracks: visualize_tracks\n  - _self_\n"
+        "callbacks: ${library.callbacks}\ntask:\n  name: callback_ref\n",
+    )
+    extra = {"_target_": f"{MISSING_MODULE}.Callback"}
+    assert Task("callback_ref", config_dirs=[lab]).preview()["config"]["callbacks"] == "${library.callbacks}"
+
+    merged = Task("callback_ref", config_dirs=[lab], callbacks={"extra": extra})
+    callbacks = merged.preview()["config"]["callbacks"]
+    assert list(callbacks) == ["tracks", "extra"]
+    assert callbacks["tracks"]["seed"] == "${seed}"
+    assert Task.from_yaml(merged.to_yaml(tmp_path / "merged.yaml")).preview() == merged.preview()
+    disabled = Task("callback_ref", config_dirs=[lab], callbacks={"tracks": None})
+    assert disabled.preview()["config"]["callbacks"] == {"tracks": None}
+
+    _write(
+        lab / "task" / "callback_dangling.yaml",
+        "# @package _global_\ndefaults:\n  - callback_ref\n  - _self_\ncallbacks: ${runner.callbacks}\n",
+    )
+    with pytest.raises(ValueError, match="callbacks must resolve within the task config"):
+        Task("callback_dangling", config_dirs=[lab], callbacks={"extra": extra})
+
+
 def test_task_config_cannot_add_a_second_search_path(labs: tuple[Path, Path]) -> None:
     lab_a, lab_b = labs
     _write(lab_b / "loss" / "lab_b_only.yaml", "_target_: torch.nn.L1Loss\n")
