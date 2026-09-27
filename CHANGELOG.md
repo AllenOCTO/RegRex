@@ -142,7 +142,9 @@
 
   Finetune checkpoints saved before this change fail to load with
   `Head config has no '_target_' naming the head class`. Convert each one once (or retrain);
-  the script writes a new file and never modifies the original:
+  the script writes a new file and never modifies the original. A scalar (MPRA) head now
+  needs the training data's input length; the script reads the saved head's `input_length`,
+  or takes it as a third argument when the head did not store one:
 
   ```python
   import sys
@@ -159,6 +161,7 @@
   }
 
   src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+  data_length = int(sys.argv[3]) if len(sys.argv) > 3 else None
   if dst.exists() or dst.resolve() == src.resolve():
       raise SystemExit(f"refusing to overwrite {dst}; choose a new output path")
   checkpoint = torch.load(src, map_location="cpu", weights_only=False)
@@ -168,8 +171,16 @@
       raise SystemExit(f"{src} has no head block to convert")
   kind = head.pop("model_type", "generic")
   if kind == "alphagenome_mpra" or head.get("readout") == "scalar":
-      # The encoder cut point supplies in_channels; the saved input_length moves to the module.
-      hyper_parameters["input_length"] = head.pop("input_length")
+      # The encoder cut point supplies in_channels; the input length moves to the module.
+      saved_length = head.pop("input_length", None)
+      if saved_length is None and data_length is None:
+          raise SystemExit(
+              f"{src} has a scalar head without input_length; pass the training data's input "
+              "length in bp as the third argument (e.g. 281 for the lentiMPRA construct)"
+          )
+      if saved_length is not None and data_length is not None and saved_length != data_length:
+          raise SystemExit(f"{src} stores input_length={saved_length}; the argument says {data_length}")
+      hyper_parameters["input_length"] = saved_length if saved_length is not None else data_length
       for key in ("readout", "in_channels", "modality", "primary_resolution"):
           head.pop(key, None)
       head.setdefault("pooling", {"_target_": "regrex.models.pooling.MeanPool"})
@@ -181,7 +192,7 @@
   torch.save(checkpoint, dst)
   ```
 
-  Run it as `python convert_head_block.py old.ckpt new.ckpt`, then check that
+  Run it as `python convert_head_block.py old.ckpt new.ckpt [input_length]`, then check that
   `BaseLightningModule(**torch.load("new.ckpt", weights_only=False)["hyper_parameters"])`
   loads the state dict and gives the same predictions as before. Custom head YAML files and
   overrides change the same way (for example `finetuning.adapter.model_type=borzoi` becomes
