@@ -19,6 +19,12 @@ A variable may declare a ``role`` that RegRex checks and uses:
 
 * ``coordinate`` -- ``chromosome`` (str), ``start`` and ``end`` (int, BED convention).
 * ``split`` -- values in ``train``/``val``/``test``/``unassigned``; selectable for training.
+* ``strand`` -- tracks only, at most one per annotation: each track's BED strand ``+``, ``-``
+  or ``.`` (unstranded).
+
+The sequence variables ``left_pad``/``right_pad`` and ``tgt_n_left_invalid``/
+``tgt_n_right_invalid`` are recognized by name, not role: the loader turns them into the
+geometric ``content_mask`` and ``target_mask`` (see :func:`declared_target_invalidity`).
 
 Only integer, float, boolean and string variables are supported. Only float variables that are
 not coordinates may hold missing values (``NaN``); integer, boolean and string variables always
@@ -65,10 +71,26 @@ DESCRIPTION_ATTR = "description"
 ROLE_ATTR = "role"
 """Variable attr naming its role, if any."""
 
-Role = Literal["coordinate", "split"]
+Role = Literal["coordinate", "split", "strand"]
 ROLE_COORDINATE: Role = "coordinate"
 ROLE_SPLIT: Role = "split"
-ROLES: tuple[Role, ...] = (ROLE_COORDINATE, ROLE_SPLIT)
+ROLE_STRAND: Role = "strand"
+ROLES: tuple[Role, ...] = (ROLE_COORDINATE, ROLE_SPLIT, ROLE_STRAND)
+
+UNSTRANDED = "."
+"""Strand value of a track whose signal is not strand-specific."""
+
+STRAND_VALUES = ("+", "-", UNSTRANDED)
+"""BED strand values a strand variable may hold."""
+
+PADDING_VARIABLES = ("left_pad", "right_pad")
+"""Sequence variables giving the fill length on each side of the biological content."""
+
+TARGET_INVALIDITY_VARIABLES = ("tgt_n_left_invalid", "tgt_n_right_invalid")
+"""Sequence variables counting target bins outside the real genomic span on each side."""
+
+GEOMETRY_VARIABLES = PADDING_VARIABLES + TARGET_INVALIDITY_VARIABLES
+"""Sequence variable names the loader reads as padding and target-invalidity geometry."""
 
 PROVENANCE_ATTR = "regrex_provenance"
 """Dataset-level attr holding a JSON mapping describing how the annotation was produced."""
@@ -136,7 +158,7 @@ class VariableInfo:
 
     Attributes:
         description: One line saying what the values mean (required, non-empty).
-        role: Optional role RegRex checks and uses (``"coordinate"`` or ``"split"``).
+        role: Optional role RegRex checks and uses (``"coordinate"``, ``"split"`` or ``"strand"``).
         attrs: Further JSON-serializable attrs, e.g. method parameters.
     """
 
@@ -254,15 +276,79 @@ def _check_variable_metadata(
     if (role == ROLE_COORDINATE) != (name in axis.coordinates):
         allowed = list(axis.coordinates) or "none on this axis"
         _fail(InvalidAnnotationError, f"{where}: role {ROLE_COORDINATE!r} is reserved for coordinates ({allowed}).")
-    if role == ROLE_SPLIT:
-        if _kind(values) != "str":
-            _fail(InvalidAnnotationError, f"{where}: a split variable must hold strings.")
-        unknown = sorted(set(values.tolist()) - {*SPLIT_NAMES, UNASSIGNED_SPLIT})
-        if unknown:
+    check_role_values(where, role, values)
+
+
+_ROLE_VALUES: dict[str, tuple[str, ...]] = {
+    ROLE_SPLIT: (*SPLIT_NAMES, UNASSIGNED_SPLIT),
+    ROLE_STRAND: STRAND_VALUES,
+}
+
+
+def check_role_values(where: str, role: object, values: np.ndarray) -> None:
+    """Check the values of a variable declaring ``role`` against that role's rules.
+
+    Shared by stored annotations and in-memory Data. ``values`` are normalized (see
+    :func:`normalize_values`); roles without value rules, or no role, pass.
+
+    Raises:
+        InvalidAnnotationError: A split or strand variable does not hold strings from its allowed set.
+    """
+    allowed = _ROLE_VALUES.get(role) if isinstance(role, str) else None
+    if allowed is None:
+        return
+    if _kind(values) != "str":
+        _fail(InvalidAnnotationError, f"{where}: a {role} variable must hold strings.")
+    unknown = sorted(set(values.tolist()) - set(allowed))
+    if unknown:
+        _fail(InvalidAnnotationError, f"{where}: unknown {role} value(s) {unknown}; expected {list(allowed)}.")
+
+
+def strand_variable(roles: Mapping[str, object], axis: AnnotationAxis, *, label: str) -> str | None:
+    """Return the variable declaring role ``strand``, given each variable's role attr.
+
+    The role applies only to the tracks axis, and at most one variable may declare it.
+
+    Raises:
+        InvalidAnnotationError: A strand role is declared on another axis or more than once.
+    """
+    names = sorted(name for name, role in roles.items() if role == ROLE_STRAND)
+    if names and axis.name != TRACKS.name:
+        _fail(InvalidAnnotationError, f"{label}: role {ROLE_STRAND!r} applies only to tracks; found on {names}.")
+    if len(names) > 1:
+        _fail(InvalidAnnotationError, f"{label}: at most one variable may declare role {ROLE_STRAND!r}; got {names}.")
+    return names[0] if names else None
+
+
+def declared_target_invalidity(names: Sequence[str], *, label: str) -> bool:
+    """Whether sequence variable ``names`` declare geometric target invalidity, from names only.
+
+    Follows the loader's name rules: padding and target-invalidity variables come in pairs, and
+    target invalidity requires padding. True only when all four geometry variables are present,
+    which is when the loader emits a per-row ``target_mask``. Count ranges need values and stay
+    with the loader.
+
+    Raises:
+        InvalidAnnotationError: A pair is incomplete, or target invalidity lacks padding.
+    """
+    present = set(names)
+    for group, kind in ((PADDING_VARIABLES, "padding"), (TARGET_INVALIDITY_VARIABLES, "target-invalidity")):
+        found = present.intersection(group)
+        if found and len(found) != len(group):
+            missing = sorted(set(group) - found)
             _fail(
                 InvalidAnnotationError,
-                f"{where}: unknown split value(s) {unknown}; expected {[*SPLIT_NAMES, UNASSIGNED_SPLIT]}.",
+                f"{label}: sequence annotation has incomplete {kind} metadata; missing {missing}.",
             )
+    has_padding = present.issuperset(PADDING_VARIABLES)
+    has_invalidity = present.issuperset(TARGET_INVALIDITY_VARIABLES)
+    if has_invalidity and not has_padding:
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: target-invalidity metadata requires both 'left_pad' and 'right_pad' "
+            "so target and content masks remain consistent.",
+        )
+    return has_invalidity
 
 
 def split_variables(ds: xr.Dataset) -> list[str]:
@@ -275,8 +361,8 @@ def validate(ds: xr.Dataset, axis: AnnotationAxis, *, label: str) -> xr.Dataset:
 
     Raises:
         InvalidAnnotationError: Wrong dimensions, missing/duplicate IDs, incomplete coordinates,
-            missing descriptions, invalid roles or split values, unsupported dtypes or disallowed
-            missing values.
+            missing descriptions, invalid roles, split or strand values, a misplaced or repeated
+            strand role, unsupported dtypes or disallowed missing values.
     """
     if set(ds.dims) != {axis.dim}:
         _fail(InvalidAnnotationError, f"{label}: expected the single dimension {axis.dim!r}, got {dict(ds.sizes)}.")
@@ -301,6 +387,7 @@ def validate(ds: xr.Dataset, axis: AnnotationAxis, *, label: str) -> xr.Dataset:
         values = normalize_values(f"{label} {key!r}", ds[name].values, kind=axis.coordinates.get(key))
         _check_variable_metadata(label, key, values, ds[name].attrs, axis)
         variables[key] = (axis.dim, values, dict(ds[name].attrs))
+    strand_variable({key: attrs.get(ROLE_ATTR) for key, (_, _, attrs) in variables.items()}, axis, label=label)
     if axis.name == SEQUENCES.name and all(name in variables for name in axis.coordinates):
         chromosome = variables["chromosome"][1]
         start = variables["start"][1]
@@ -489,7 +576,7 @@ class AnnotationVariable:
     Attributes:
         values: 1-D values, one per axis entry.
         description: One line saying what the values mean.
-        role: Optional role (``"coordinate"`` or ``"split"``).
+        role: Optional role (``"coordinate"``, ``"split"`` or ``"strand"``).
         attrs: Further JSON-serializable attrs, e.g. method parameters.
     """
 

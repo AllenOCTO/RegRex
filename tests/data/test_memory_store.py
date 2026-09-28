@@ -9,6 +9,7 @@ import pytest
 import zarr
 
 from regrex.data import memory_store
+from regrex.data.dataset import open_dataset
 from regrex.data.dataset_store import read_seq, read_target, resolve
 from regrex.utils import memory
 from regrex.utils.sequence_encoding import N_INDEX, NUC_TO_IDX, NUM_BASES, PADDING_INDEX
@@ -103,6 +104,44 @@ def test_invalid_arrays_are_rejected_before_memory_check(
     filesystem = fsspec.filesystem("memory")
     before = set(filesystem.store)
     monkeypatch.setattr(memory, "available_memory_bytes", lambda: 1)
+
+    with pytest.raises(error, match=match):
+        memory_store.build_memory_store(**inputs)  # type: ignore[arg-type]
+
+    assert set(filesystem.store) == before
+
+
+def test_build_memory_store_publishes_declared_roles() -> None:
+    inputs = _inputs()
+    cast(pd.DataFrame, inputs["tracks"])["strand"] = ["+", "."]
+    cast(pd.DataFrame, inputs["sequences"])["fold"] = ["train", "test"]
+    owner = memory_store.build_memory_store(  # type: ignore[arg-type]
+        **inputs, sequence_roles={"fold": "split"}, track_roles={"strand": "strand"}
+    )
+    try:
+        (info,) = open_dataset(owner.url).species
+        assert info.strand_variable == "strand"
+        assert info.split_variables == ("fold",)
+    finally:
+        owner.close()
+
+
+@pytest.mark.parametrize(
+    "overrides, error, match",
+    [
+        ({"sequence_roles": None}, TypeError, "sequence_roles must map sequences column names to 'split'"),
+        ({"sequence_roles": {"missing": "split"}}, ValueError, "sequence_roles names 'missing'"),
+        ({"track_roles": {"track_id": "strand"}}, ValueError, "track_roles cannot declare 'track_id'"),
+        ({"track_roles": {"strand": "split"}}, ValueError, r"track_roles\['strand'\] must be 'strand'"),
+        ({"sequences": pd.DataFrame({"id": ["s0", "s1"], "left_pad": [0, 0]})}, ValueError, "reserved for stored"),
+    ],
+)
+def test_invalid_declarations_create_no_store(overrides: dict[str, object], error: type[Exception], match: str) -> None:
+    inputs = _inputs()
+    cast(pd.DataFrame, inputs["tracks"])["strand"] = ["+", "."]
+    inputs.update(overrides)
+    filesystem = fsspec.filesystem("memory")
+    before = set(filesystem.store)
 
     with pytest.raises(error, match=match):
         memory_store.build_memory_store(**inputs)  # type: ignore[arg-type]

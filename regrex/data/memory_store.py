@@ -9,7 +9,8 @@ hold the handle. The memory filesystem is per process, so a handle cannot be pic
 from __future__ import annotations
 
 import weakref
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Literal, NoReturn
 from uuid import uuid4
 
@@ -19,7 +20,20 @@ import numpy.typing as npt
 import pandas as pd
 
 from regrex.data.annotation_access import publish_frame
-from regrex.data.annotations import SEQUENCES, AxisName, from_frame, get_axis
+from regrex.data.annotations import (
+    GEOMETRY_VARIABLES,
+    ROLE_SPLIT,
+    ROLE_STRAND,
+    SEQUENCES,
+    TRACKS,
+    AnnotationAxis,
+    AxisName,
+    Role,
+    VariableInfo,
+    from_frame,
+    get_axis,
+    strand_variable,
+)
 from regrex.data.dataset_store import (
     annotation_label,
     validate_sequence_input,
@@ -78,11 +92,48 @@ def _fail(exc_type: type[Exception], message: str) -> NoReturn:
     raise exc_type(message)
 
 
-def _supplied_descriptions(frame: pd.DataFrame, id_name: str, coordinates: Sequence[str]) -> dict[str, str]:
-    """Provenance-only descriptions for caller columns; coordinates get canonical ones."""
-    skipped = {id_name, *coordinates}
+_NO_ROLES: Mapping[str, Role] = MappingProxyType({})
+
+
+def _declared_roles(
+    roles: object, frame: pd.DataFrame, axis: AnnotationAxis, role: Role, *, argument: str, label: str
+) -> dict[str, Role]:
+    """Validate ``{column: role}`` declarations on a supplied table; values are checked on publication.
+
+    The ID column and coordinates cannot take a role: coordinate roles are implied by their names.
+    """
+    if not isinstance(roles, Mapping):
+        _fail(
+            TypeError,
+            f"{label}: {argument} must map {axis.name} column names to {role!r}; got {type(roles).__name__}. "
+            "Omit it to declare no roles.",
+        )
+    for name, declared in roles.items():
+        if not isinstance(name, str):
+            _fail(TypeError, f"{label}: {argument} keys must be column names; got {name!r}.")
+        if declared != role:
+            _fail(ValueError, f"{label}: {argument}[{name!r}] must be {role!r}; got {declared!r}.")
+        if name == axis.id_name or name in axis.coordinates:
+            _fail(
+                ValueError,
+                f"{label}: {argument} cannot declare {name!r}; the ID column has no role and coordinate "
+                "roles are implied.",
+            )
+        # Exact label match: a stringified alias of a non-string label would not resolve later.
+        if name not in frame.columns:
+            _fail(ValueError, f"{label}: {argument} names {name!r}, which is not a {axis.name} column.")
+    return dict.fromkeys(sorted(roles), role)
+
+
+def _supplied_variables(
+    frame: pd.DataFrame, axis: AnnotationAxis, roles: Mapping[str, Role]
+) -> dict[str, VariableInfo]:
+    """Provenance-only descriptions for caller columns plus declared roles; coordinates get canonical ones."""
+    skipped = {axis.id_name, *axis.coordinates}
     return {
-        str(name): f"Column {name!r} supplied to Data.from_arrays." for name in frame.columns if name not in skipped
+        str(name): VariableInfo(f"Column {name!r} supplied to Data.from_arrays.", role=roles.get(str(name)))
+        for name in frame.columns
+        if name not in skipped
     }
 
 
@@ -95,12 +146,17 @@ def build_memory_store(
     species: str,
     target_metadata: Mapping[str, TargetMetadata],
     duplicate_sequence_policy: Literal["auto", "allow", "reject"] = "auto",
+    sequence_roles: Mapping[str, Role] = _NO_ROLES,
+    track_roles: Mapping[str, Role] = _NO_ROLES,
     label: str = "In-memory dataset",
 ) -> MemoryStore:
     """Validate and publish a dataset in RAM, removing partial writes on failure.
 
     Inputs use the stored contract: integer DNA ``(N, L)``, named targets
-    ``(N, output_bins, C)``, and annotation tables aligned to those axes.
+    ``(N, output_bins, C)``, and annotation tables aligned to those axes. ``sequence_roles``
+    declares ``{column: "split"}`` on the sequences table and ``track_roles`` at most one
+    ``{column: "strand"}`` on the tracks table; roles are never inferred from names, and the
+    sequences table may not use the loader-reserved geometry names.
     The returned owner must stay alive for as long as any reader uses its URL.
     Caller arrays and tables are not mutated or retained by the store.
     """
@@ -111,11 +167,25 @@ def build_memory_store(
     for axis, frame in tables.items():
         if not isinstance(frame, pd.DataFrame):
             _fail(TypeError, f"{label}: {axis} must be a pandas DataFrame; got {type(frame).__name__}.")
+    reserved = [name for name in GEOMETRY_VARIABLES if name in {str(column) for column in sequences.columns}]
+    if reserved:
+        _fail(
+            ValueError,
+            f"{label}: sequences columns {reserved} use names reserved for stored loader geometry "
+            f"{list(GEOMETRY_VARIABLES)}; rename them.",
+        )
+    roles: dict[AxisName, dict[str, Role]] = {
+        "sequences": _declared_roles(
+            sequence_roles, sequences, SEQUENCES, ROLE_SPLIT, argument="sequence_roles", label=label
+        ),
+        "tracks": _declared_roles(track_roles, tracks, TRACKS, ROLE_STRAND, argument="track_roles", label=label),
+    }
+    strand_variable(roles["tracks"], TRACKS, label=f"{label} track_roles")
     # Validate the tables under the stored rules before any write; publication repeats this.
-    described: dict[AxisName, dict[str, str]] = {}
+    described: dict[AxisName, dict[str, VariableInfo]] = {}
     for axis, frame in tables.items():
         schema = get_axis(axis)
-        described[axis] = _supplied_descriptions(frame, schema.id_name, list(schema.coordinates))
+        described[axis] = _supplied_variables(frame, schema, roles[axis])
         from_frame(
             frame,
             schema,

@@ -17,9 +17,10 @@ import zarr
 import regrex.utils.memory as memory
 from regrex import Data
 from regrex.data import annotations as ann
-from regrex.data.annotation_access import publish_frame
+from regrex.data.annotation_access import add_annotation_variable, add_split, publish_frame
 from regrex.data.annotations import InvalidAnnotationError
 from regrex.data.dataset_store import SEQUENCE_HASH_VARIABLE
+from regrex.data.target_storage import publish_target_metadata
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
 from tests.data.store_helpers import make_store
 
@@ -284,12 +285,13 @@ def test_annotation_columns_must_hold_stored_value_types(axis: str, cell: object
 
 
 def test_construction_and_reads_write_nothing_and_generate_no_split(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
     data = _data()
     data.select(sequences=["s_a"]).seq()
     data.target(tracks=["t_y"])
+    data.preview()
 
     # Split and fold columns stay plain annotations; no split role is inferred from their names.
     assert data.sequences[["fold", "split"]].to_dict("list") == {
@@ -297,10 +299,133 @@ def test_construction_and_reads_write_nothing_and_generate_no_split(
         "split": ["train", "val", "test", "train"],
     }
     assert data.split_options == ("chromosome",)
-    for operation in (data.load, data.preview, lambda: data.to_zarr(tmp_path / "out.zarr"), lambda: data.config):
+    for operation in (data.load, lambda: data.to_zarr(tmp_path / "out.zarr"), lambda: data.config):
         with pytest.raises(NotImplementedError, match="contract-only scaffolding"):
             operation()
     assert not list(tmp_path.iterdir())
+
+
+def test_packet_example_declares_split_and_strand_roles_without_coordinates() -> None:
+    data = Data.from_arrays(
+        DNA,
+        {"target": _target(2)[:, :, :2]},
+        tracks=pd.DataFrame({"track_id": ["D1", "D2"], "strand": [".", "."]}),
+        sequences=pd.DataFrame(
+            {"id": SEQUENCE_IDS, "fold": ["train", "train", "val", "test"], "note": ["a", "b", "c", "d"]}
+        ),
+        species=SPECIES,
+        target_metadata={"target": {"kind": "continuous"}},
+        sequence_roles={"fold": "split"},
+        track_roles={"strand": "strand"},
+    )
+
+    assert data.split_options == ("fold",)
+    assert data.stranded is False
+    assert data.has_target_mask is False
+    assert data.preview() == {
+        "source": "memory",
+        "path": None,
+        "species": {
+            SPECIES: {
+                "num_sequences": N_ROWS,
+                "num_tracks": 2,
+                "input_length": INPUT_LENGTH,
+                "target_metadata": {"target": {"kind": "continuous", "output_bins": 2, "num_tracks": 2}},
+                "split_options": ("fold",),
+                "stranded": False,
+                "has_target_mask": False,
+                "undeclared": (),
+            }
+        },
+    }
+    # Roles are owned with the snapshot; returned tables stay plain pandas.
+    assert data.tracks.attrs == {} and list(data.tracks.columns) == ["track_id", "strand"]
+
+
+def test_memory_strandedness_follows_declared_tracks_and_selection() -> None:
+    tracks = _tracks().assign(strand=["-", ".", "."])
+    data = _data(tracks=tracks, track_roles={"strand": "strand"})
+
+    assert data.stranded is True
+    assert data.select(tracks=["t_x", "t_y"]).stranded is False
+    assert data.select(tracks=data.tracks["track_id"] == "none").stranded is False
+    undeclared = _data()
+    assert undeclared.preview()["species"][SPECIES]["undeclared"] == ("stranded",)  # type: ignore[index]
+    with pytest.raises(ValueError, match=r"\[human\] strandedness is undeclared.*track_roles"):
+        _ = undeclared.stranded
+
+
+@pytest.mark.parametrize(
+    ("overrides", "error", "match"),
+    [
+        ({"sequence_roles": None}, TypeError, "sequence_roles must map sequences column names.*got NoneType"),
+        ({"track_roles": None}, TypeError, "track_roles must map tracks column names.*got NoneType"),
+        ({"sequence_roles": {"fold": "split"}}, InvalidAnnotationError, r"unknown split value\(s\) \['f0', 'f1'\]"),
+        ({"sequence_roles": {"id": "split"}}, ValueError, "cannot declare 'id'"),
+        ({"sequence_roles": {"chromosome": "split"}}, ValueError, "cannot declare 'chromosome'.*coordinate"),
+        ({"sequence_roles": {"missing": "split"}}, ValueError, "'missing', which is not a sequences column"),
+        ({"sequence_roles": {"split": "strand"}}, ValueError, r"sequence_roles\['split'\] must be 'split'"),
+        ({"track_roles": {"assay": "strand"}}, InvalidAnnotationError, r"unknown strand value\(s\) \['atac', 'rna'\]"),
+        ({"track_roles": {"track_id": "strand"}}, ValueError, "cannot declare 'track_id'"),
+        ({"track_roles": {"assay": "split"}}, ValueError, r"track_roles\['assay'\] must be 'strand'"),
+        (
+            {"tracks": _tracks().rename(columns={"assay": 0}), "track_roles": {"0": "strand"}},
+            ValueError,
+            "'0', which is not a tracks column",
+        ),
+    ],
+)
+def test_role_declarations_reuse_stored_rules(overrides: dict[str, object], error: type, match: str) -> None:
+    with pytest.raises(error, match=match):
+        _data(**overrides)
+
+
+def test_at_most_one_tracks_column_declares_strand() -> None:
+    tracks = _tracks().assign(strand=[".", ".", "."], orientation=["+", "-", "."])
+
+    with pytest.raises(InvalidAnnotationError, match="at most one variable may declare role 'strand'"):
+        _data(tracks=tracks, track_roles={"strand": "strand", "orientation": "strand"})
+
+
+@pytest.mark.parametrize("name", ["left_pad", "right_pad", "tgt_n_left_invalid", "tgt_n_right_invalid"])
+def test_loader_reserved_geometry_names_are_rejected(name: str) -> None:
+    with pytest.raises(ValueError, match=rf"\['{name}'\] use names reserved for stored loader geometry"):
+        _data(sequences=_sequences().assign(**{name: 0}))
+
+
+def _stored_twin(tmp_path: Path) -> str:
+    """The ``_data`` fixture published as a store with the same declared roles and target metadata."""
+    sequences = _sequences().reset_index(drop=True)
+    store = make_store(
+        tmp_path / "twin.zarr",
+        species=SPECIES,
+        sequences=sequences[["id", "chromosome", "start", "end"]],
+        input_length=INPUT_LENGTH,
+        output_bins=2,
+        track_ids=TRACK_IDS,
+    )
+    add_split(store, SPECIES, "split", sequences["split"], description="Split.")
+    add_annotation_variable(store, SPECIES, "tracks", "strand", ["+", ".", "."], description="Strand.", role="strand")
+    publish_target_metadata(store, SPECIES, {"target": {"kind": "continuous"}})
+    return store
+
+
+@pytest.mark.parametrize("tracks", [None, ["t_y", "t_x"], ["t_x"], []])
+def test_stored_and_memory_metadata_agree_under_track_selection(tmp_path: Path, tracks: list[str] | None) -> None:
+    memory = _data(
+        tracks=_tracks().assign(strand=["+", ".", "."]),
+        sequence_roles={"split": "split"},
+        track_roles={"strand": "strand"},
+    )
+    stored = Data(_stored_twin(tmp_path))
+    if tracks is not None:
+        memory, stored = memory.select(tracks=tracks), stored.select(tracks=tracks)
+
+    assert memory.target_metadata == stored.target_metadata
+    assert memory.split_options == stored.split_options == ("chromosome", "split")
+    assert memory.stranded == stored.stranded == ("t_z" in (tracks if tracks is not None else TRACK_IDS))
+    assert memory.has_target_mask == stored.has_target_mask
+    assert memory.preview()["species"] == stored.preview()["species"]
 
 
 @pytest.mark.parametrize(

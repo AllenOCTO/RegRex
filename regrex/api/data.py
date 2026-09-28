@@ -12,7 +12,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from heapq import nsmallest
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NoReturn, cast
+from typing import TYPE_CHECKING, Literal, NoReturn
 
 import numpy as np
 import pandas as pd
@@ -21,6 +21,7 @@ import zarr
 from regrex.data.annotations import (
     SEQUENCES,
     TRACKS,
+    UNSTRANDED,
     AxisName,
     InvalidAnnotationError,
     MissingAnnotationError,
@@ -34,7 +35,10 @@ from regrex.data.dataset_store import (
     species_group,
 )
 from regrex.data.memory_store import MemoryStore, build_memory_store
-from regrex.data.target_storage import TargetMetadata, read_target_metadata
+from regrex.data.target_storage import (  # TargetMetadata is re-exported as regrex.TargetMetadata.
+    TargetMetadata,
+    describe_targets,
+)
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_seq
 
@@ -181,9 +185,12 @@ class Data:
     semantics; later global changes do not affect this declaration.
     Opening reads metadata only; selections and loading return new views.
 
-    Implemented: ``Data(path)``, ``Data.from_arrays``, ``species``, ``select``, ``seq``,
-    ``target`` and the per-species ``tracks``, ``sequences``, ``target_metadata``,
-    ``split_options`` and ``input_length``. Every
+    Implemented: ``Data(path)``, ``Data.from_arrays``, ``species``, ``select``, ``isel``,
+    ``seq``, ``target``, ``preview`` and the per-species ``tracks``, ``sequences``,
+    ``target_metadata``, ``split_options``, ``input_length``, ``stranded`` and
+    ``has_target_mask``. Target kind and strand are declared, never inferred: undeclared
+    stored metadata still opens and previews, but ``target_metadata`` and ``stranded`` raise
+    with the call that declares it, while invalid declarations fail at open. Every
     species in a store must register a tracks annotation. Per-species access on a
     multi-species view requires ``select(species=...)``. The first ``sequences`` access or
     sequence selection applies the full annotation verification contract, which reads
@@ -320,6 +327,46 @@ class Data:
     def _species_group(self) -> zarr.Group:
         return species_group(open_store(self._dataset.store_path), self._species_infos[0].name)
 
+    def _count(self, axis: AxisName) -> int:
+        """Selected rows of ``axis`` in this single-species view, from positions or metadata only."""
+        positions = self._positions.get(axis)
+        if positions is not None:
+            return len(positions)
+        info = self._species_infos[0]
+        return info.n_tracks_data if axis == "tracks" else info.n_samples
+
+    def _target_entries(self, accessor: str, *, require_declared: bool) -> dict[str, dict[str, object]]:
+        """Describe each target array of this single-species view from metadata only.
+
+        Undeclared arrays report ``kind: None``, or fail when ``require_declared``.
+        """
+        info = self._single_species(accessor)
+        return describe_targets(
+            self._species_group(),
+            species=info.name,
+            store_path=self._dataset.store_path,
+            target_arrays=info.target_arrays,
+            declared=info.target_metadata,
+            num_tracks=self._count("tracks"),
+            require_declared=require_declared,
+        )
+
+    def _stranded(self, accessor: str) -> bool:
+        """Whether any selected track declares ``+`` or ``-``; requires a declared strand column."""
+        info = self._single_species(accessor)
+        column = info.strand_variable
+        if column is None:
+            _fail(
+                ValueError,
+                f"[{info.name}] strandedness is undeclared; declare it with "
+                "Data.from_arrays(..., track_roles={column: 'strand'}) or, for a stored dataset, register a "
+                "tracks variable with role 'strand' via regrex.data.annotation_access.add_annotation_variable("
+                f"store, {info.name!r}, 'tracks', 'strand', values, description=..., role='strand'), one '+', "
+                "'-' or '.' per track, as the only writer while nothing reads the store. Strand is never inferred.",
+            )
+        values = self._frame("tracks", accessor)[column]
+        return bool((values != UNSTRANDED).any())
+
     @classmethod
     def from_arrays(
         cls,
@@ -331,6 +378,8 @@ class Data:
         species: str,
         target_metadata: Mapping[str, TargetMetadata],
         duplicate_sequence_policy: Literal["auto", "allow", "reject"] = "auto",
+        sequence_roles: Mapping[str, Literal["split"]] | _Omitted = _OMITTED,
+        track_roles: Mapping[str, Literal["strand"]] | _Omitted = _OMITTED,
     ) -> Data:
         """Declare one species group of in-memory data from explicitly supplied metadata.
 
@@ -339,8 +388,10 @@ class Data:
             targets: Numeric targets, shape ``(N, output_bins, C)``, or named
                 arrays of that shape. Target kind must be declared, not inferred.
             tracks: Track annotations with explicit ``track_id`` values for the C tracks.
-            sequences: Annotations for N rows with unique row IDs, split/fold
-                columns or real chromosome/start/end coordinates.
+            sequences: Annotations for N rows with unique row IDs and, optionally, real
+                chromosome/start/end coordinates. The loader-reserved geometry names
+                ``left_pad``, ``right_pad``, ``tgt_n_left_invalid`` and
+                ``tgt_n_right_invalid`` are rejected.
             species: Species label for this group of arrays and annotations.
             target_metadata: Metadata keyed by target array name. An unnamed target
                 array uses ``"target"``; categorical targets require ``class_order``.
@@ -350,24 +401,33 @@ class Data:
                 sequences at distinct genomic loci can match; it rejects
                 coordinate-free and same-locus duplicates. ``"allow"`` and
                 ``"reject"`` explicitly override that policy.
+            sequence_roles: Sequences columns declared as splits, ``{column: "split"}``; each
+                holds ``train``/``val``/``test``/``unassigned``. Omitted declares none.
+            track_roles: At most one tracks column declared as strand, ``{column: "strand"}``,
+                holding ``+``, ``-`` or ``.`` per track. Omitted declares none.
 
         The arrays and tables are written to a new store in this process's memory under the
         same rules as a stored dataset, so later changes to the caller's inputs do not affect
         the result. DNA is stored as ``int8`` and read back as ``int64``; targets keep their
         dtype. Annotation rows keep their order and are relabelled by position; the
         ``DataFrame`` index is ignored, and IDs come only from the ``track_id`` and ``id``
-        columns. Other columns must be int, float, bool or str; they are kept without a declared
-        role, so ``split_options`` only offers ``chromosome`` when coordinates are given. No
-        split is generated and targets are not normalized. Values are never used to infer kind,
-        class order or species. The result cannot be pickled or sent to another process.
+        columns. Other columns must be int, float, bool or str. A column named ``split`` or
+        ``fold`` has no role unless declared, so roles are never inferred from names.
+        Construction needs no split; training composition requires one. No split is generated
+        and targets are not normalized. Values are never used to infer kind, class order,
+        strand or species. The result cannot be pickled or sent to another process.
 
         Raises:
-            TypeError: An input has the wrong type or dtype, for example one-hot or float DNA.
-            ValueError: A shape, encoding, target name, species or metadata entry is invalid, or
-                rows or tracks are misaligned. A ``target`` array is required.
+            TypeError: An input has the wrong type or dtype, for example one-hot or float DNA,
+                or ``sequence_roles``/``track_roles`` is not a mapping, including ``None``.
+            ValueError: A shape, encoding, target name, species or metadata entry is invalid,
+                rows or tracks are misaligned, a role names an unknown, ID or coordinate column
+                or another role, or sequences use a reserved geometry name. A ``target`` array is
+                required.
             InvalidAnnotationError: IDs are missing, repeated or not strings, a column has an
-                unsupported type, coordinates are partial or invalid, or duplicate DNA violates
-                ``duplicate_sequence_policy``.
+                unsupported type, coordinates are partial or invalid, duplicate DNA violates
+                ``duplicate_sequence_policy``, a declared column holds values its role does not
+                allow, or several tracks columns declare strand.
             MemoryError: The inputs would not fit in available memory; nothing is written.
         """
         label = f"[{species}] Data.from_arrays"
@@ -382,6 +442,8 @@ class Data:
             species=species,
             target_metadata=target_metadata,
             duplicate_sequence_policy=duplicate_sequence_policy,
+            sequence_roles={} if isinstance(sequence_roles, _Omitted) else sequence_roles,
+            track_roles={} if isinstance(track_roles, _Omitted) else track_roles,
             label="Data.from_arrays",
         )
         data = cls(store.url)
@@ -510,8 +572,46 @@ class Data:
         _unsupported("Data.to_xarray")
 
     def preview(self) -> Mapping[str, object]:
-        """Describe metadata, geometry, target capabilities and exportability without reading values."""
-        _unsupported("Data.preview")
+        """Describe every species in this view from metadata, without reading stored values.
+
+        Returns a new mapping with ``source`` (``"store"`` or ``"memory"``), the store ``path``
+        (``None`` for memory) and, per species, the selected ``num_sequences`` and
+        ``num_tracks``, ``input_length``, ``target_metadata`` (as the property, with
+        ``kind: None`` when undeclared), ``split_options``, ``stranded`` (``None`` when
+        undeclared), ``has_target_mask`` and ``undeclared``, the names of undeclared fields such
+        as ``"target_metadata.target.kind"`` or ``"stranded"``. No species selection is needed.
+        Stored ``seq``, ``target``, ``id`` and sequence annotation values are never read; the
+        verified tracks annotation is read only when a strand role is declared.
+        """
+        if len(self._species_infos) == 1:
+            views: list[Data] = [self]
+        else:
+            # Track/sequence positions exist only on single-species views.
+            views = [self._view((info,), {}) for info in self._species_infos]
+        return {
+            "source": "store" if self._owner is None else "memory",
+            "path": self._dataset.store_path if self._owner is None else None,
+            "species": {view._species_infos[0].name: view._preview_species() for view in views},
+        }
+
+    def _preview_species(self) -> dict[str, object]:
+        entries = self._target_entries("preview", require_declared=False)
+        undeclared = [f"target_metadata.{name}.kind" for name, entry in entries.items() if entry["kind"] is None]
+        stranded: bool | None = None
+        if self._species_infos[0].strand_variable is None:
+            undeclared.append("stranded")
+        else:
+            stranded = self._stranded("preview")
+        return {
+            "num_sequences": self._count("sequences"),
+            "num_tracks": self._count("tracks"),
+            "input_length": self.input_length,
+            "target_metadata": entries,
+            "split_options": self.split_options,
+            "stranded": stranded,
+            "has_target_mask": self.has_target_mask,
+            "undeclared": tuple(undeclared),
+        }
 
     def describe(self, *, num_workers: int = 0) -> pd.DataFrame:
         """Read all selected values in chunks for per-track statistics; default to no worker processes."""
@@ -551,40 +651,26 @@ class Data:
         """Describe each target array for the selected species.
 
         Entries hold the declared ``kind`` (counts, continuous, binary or categorical) and, for
-        categorical targets, ``class_order``, plus the array's ``output_bins`` and the selected
-        ``num_tracks`` (C). No normalization strategy or scientific kind is inferred. Each call
-        returns new mappings, read from metadata only.
+        categorical targets, ``class_order``, plus the array's ``output_bins``, the selected
+        ``num_tracks`` (C) and, for derived arrays with a published materialization record,
+        ``processing`` (``source_array``, ``input_space``, ``output_space``,
+        ``pipeline_fingerprint``). No normalization strategy or scientific kind is inferred.
+        Each call returns new mappings, read from metadata only.
 
         Raises:
             ValueError: A stored target array has no declared kind; the message names the
                 arrays and the ``publish_target_metadata`` call that declares them.
         """
-        info = self._single_species("target_metadata")
-        group = self._species_group()
-        label = f"[{info.name}]"
-        declared = read_target_metadata(group, label=label)
-        undeclared = [name for name in info.target_arrays if name not in declared]
-        if undeclared:
-            _fail(
-                ValueError,
-                f"{label} target arrays {undeclared} have no declared kind; declare them with "
-                f"regrex.data.target_storage.publish_target_metadata(store, {info.name!r}, "
-                "{name: {'kind': ...}}).",
-            )
-        num_tracks = len(self._frame("tracks", "target_metadata"))
-        return {
-            name: {
-                "kind": declared[name]["kind"],
-                "output_bins": int(cast(zarr.Array, group[name]).shape[1]),
-                "num_tracks": num_tracks,
-                **({"class_order": declared[name]["class_order"]} if "class_order" in declared[name] else {}),
-            }
-            for name in info.target_arrays
-        }
+        return self._target_entries("target_metadata", require_declared=True)
 
     @property
     def split_options(self) -> tuple[str, ...]:
-        """Return stored split choices; loading never generates splits."""
+        """Return declared split choices; loading never generates splits.
+
+        ``"chromosome"`` comes first when the sequences carry coordinates, then the sorted
+        columns with role ``split`` (``sequence_roles`` for ``from_arrays``). Empty means no
+        split is declared yet.
+        """
         return self._single_species("split_options").split_options
 
     @property
@@ -594,10 +680,24 @@ class Data:
 
     @property
     def stranded(self) -> bool:
-        """Report whether the selected data is stranded."""
-        _unsupported("Data.stranded")
+        """Report whether any selected track declares strand ``+`` or ``-``; no tracks means ``False``.
+
+        Reads the verified tracks annotation's ``strand``-role variable (``track_roles`` for
+        ``from_arrays``).
+
+        Raises:
+            ValueError: No strand role is declared; the message names the call that declares it.
+        """
+        return self._stranded("stranded")
 
     @property
     def has_target_mask(self) -> bool:
-        """Report target-mask presence, without implementing masking."""
-        _unsupported("Data.has_target_mask")
+        """Report whether the data declares per-row geometric target validity, without masking.
+
+        True when the sequence annotation has all of ``left_pad``, ``right_pad``,
+        ``tgt_n_left_invalid`` and ``tgt_n_right_invalid``, so the loader emits ``target_mask``.
+        This is a capability read from variable names, not a scan for invalid bins or NaN
+        values. ``False`` means no explicit geometric mask is provided and training derives one
+        from ``content_mask``. ``from_arrays`` rejects these names, so its Data reports ``False``.
+        """
+        return self._single_species("has_target_mask").has_target_invalidity

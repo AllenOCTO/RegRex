@@ -14,6 +14,7 @@ from regrex.data.target_storage import (
     TARGET_PIPELINE_FINGERPRINT_ATTR,
     TargetMaterializationData,
     TargetMaterializationRecord,
+    describe_targets,
     get_materialization_registry,
     publish_target_metadata,
     read_target_metadata,
@@ -360,3 +361,38 @@ def test_publish_refuses_a_present_null_attr_and_preserves_it(tmp_path) -> None:
         publish_target_metadata(store, "human", {"target": {"kind": "counts"}})
     attrs = zarr.open_group(store, mode="r")["human"].attrs
     assert TARGET_METADATA_ATTR in attrs and attrs[TARGET_METADATA_ATTR] is None
+
+
+def test_describe_targets_reports_declared_metadata_and_recorded_processing(tmp_path) -> None:
+    group = _group(tmp_path)
+    derived = group.create_array("target__affine", data=np.zeros((3, 4, 2), dtype=np.float32))
+    record = _record().to_dict()
+    record.update({"array_name": "target__affine", "shape": [3, 4, 2]})
+    derived.attrs[TARGET_PIPELINE_FINGERPRINT_ATTR] = record["pipeline_fingerprint"]
+    group.attrs[TARGET_MATERIALIZATIONS_ATTR] = {"target__affine": record}
+    declared = {"target": {"kind": "categorical", "class_order": ("a", "b")}}
+    describe = {
+        "species": "human",
+        "store_path": "targets.zarr",
+        "target_arrays": ("target", "target__affine"),
+        "declared": declared,
+    }
+
+    entries = describe_targets(group, num_tracks=1, require_declared=False, **describe)  # type: ignore[arg-type]
+
+    assert entries == {
+        "target": {"kind": "categorical", "output_bins": 2, "num_tracks": 1, "class_order": ("a", "b")},
+        "target__affine": {
+            "kind": None,
+            "output_bins": 4,
+            "num_tracks": 1,
+            "processing": {
+                "source_array": "target",
+                "input_space": "source",
+                "output_space": "affine",
+                "pipeline_fingerprint": "fp123",
+            },
+        },
+    }
+    with pytest.raises(ValueError, match=r"\[human\] target kind is undeclared for \['target__affine'\] in targets"):
+        describe_targets(group, num_tracks=1, require_declared=True, **describe)  # type: ignore[arg-type]
