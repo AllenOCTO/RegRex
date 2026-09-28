@@ -385,3 +385,58 @@ df["correct2"] = df["signal2"].round() == df["es2"].round()
 # Inspect any mismatches
 df.query("not correct1 or not correct2")
 ```
+
+## Example: basal-ganglia API demo dataset
+
+`scripts/prepare_basal_ganglia_api_demo.py` builds the bounded human/marmoset dataset for the
+public-API demonstration from `conf/preprocess/basal_ganglia_api_demo.yaml`. Each species gets
+its own single-species model data in one store:
+
+| Setting | Human (`Homo_sapiens`) | Marmoset (`Callithrix_jacchus`) |
+|---|---|---|
+| Rows (`cohort_split`) | 45,000 train + 5,000 val | 45,000 train + 5,000 val |
+| Tracks | all 60 | all 55 (`SMC` excluded) |
+| Validation chromosomes | chr12 | chr9 |
+| Reserved (never sampled) | chr19 | chr22, chrX, chrY and their `_random` scaffolds |
+| Reference | `hg38.fa` | HMBA `calJac4.fa` (not UCSC calJac4) |
+
+Inputs are 2114-bp windows centred on each original 501-bp peak. The target is one output bin,
+the mean signal over the 501-bp peak, with uncovered bases counted as zero. The builder runs in
+BED-region mode: the recipe omits `bin_size` and `target_length`.
+
+```bash
+# Repeatable selection check: writes cohort files and plan.json, builds nothing.
+uv run --group s3 python scripts/prepare_basal_ganglia_api_demo.py plan --work-dir WORK
+
+# Local all-track pilot on 1,000 evenly spaced cohort rows per species.
+uv run --group s3 python scripts/prepare_basal_ganglia_api_demo.py build --work-dir PILOT --pilot-rows 1000
+
+# Full build from a clean commit, published to a new run directory.
+uv run --group s3 python scripts/prepare_basal_ganglia_api_demo.py build --work-dir WORK \
+    --publish-root /s3_data/s2f-data/regrex-data/T21-basal-ganglia-demo
+
+# Read-only check of a published run.
+uv run python scripts/prepare_basal_ganglia_api_demo.py verify RUN_DIR
+```
+
+Sampling happens after chromosome partitioning, with the recipe seed and an independent random
+stream per species and split. No target value is read to choose regions. The script stops,
+rather than shrinking the cohort, on:
+
+- any input whose S3 VersionId, CRC64NVME or size differs from the recipe;
+- a peak that is not 501 bp, a duplicated peak or a peak outside its FASTA contig;
+- a BigWig contig whose size differs from the FASTA;
+- a partition too small for the requested rows.
+
+A published run holds `dataset.zarr`, the cohort BED/TSV files, the recipe and resolved builder
+config, and `metadata_declarations.json`. `COMPLETE.json` is written last with every file's
+sha256; a run still marked `INCOMPLETE` must not be used.
+
+Limitations:
+
+- Identity checks before and after the build detect replaced source objects. They do not prove
+  that the mounted FASTA and BigWig bytes read during the build were the pinned versions.
+- Target kind (`continuous`, per-TSS normalized) and track strand (`unknown`) are in
+  `metadata_declarations.json` only; they are not yet published as dataset metadata.
+- This is a software demonstration cohort, not a powered scientific sample. Rows on the same
+  chromosome may overlap, and the reserved test chromosomes are not part of it.

@@ -1,0 +1,179 @@
+# Bounded basal-ganglia public-API demonstration dataset (D31).
+#
+# Consumed by scripts/prepare_basal_ganglia_api_demo.py. The script samples a cohort BED per
+# species from `recipe`, then passes the builder keys below, with resolved species paths, to
+# regrex.data.zarr_build.build_from_cfg. bin_size and target_length are intentionally absent:
+# BED-region mode stores the 2114-bp input window and scores the mean signal over each original
+# 501-bp peak as a single output bin.
+#
+# Input identities are the T16 snapshot (S3 VersionId + full-object CRC64NVME; exact size from the
+# same object versions). The script stops if a current object differs.
+sequence_length: 2114
+aggregation_method: mean
+store_seq_onehot: false
+shift_pad: 0
+alignment_dir: null
+batch_size: 1024
+chunk_size: 64
+n_workers: 2
+
+recipe:
+  seed: 42
+  region_width: 501
+  split_variable: cohort_split
+  # `<chrom>_*_random` unlocalized scaffolds belong to `<chrom>` for partitioning, so reserved
+  # chromosomes stay reserved with their scaffolds. `chrUn_*` contigs have no chromosome.
+  assign_unlocalized_scaffolds: true
+  source:
+    bucket: s2f-data
+    mount: /s3_data/s2f-data
+  # Declarations for the later T19 metadata publisher; the script writes them as a sidecar only.
+  declarations:
+    target_kind: continuous
+    normalization: per-TSS
+    uncovered_signal: measured_zero
+    strand: unknown
+  species:
+    Homo_sapiens:
+      fasta: {key: genomes/fasta/hg38.fa, version_id: "lCsx9ikSUvD5F9zcGrEMKmHEXMzur.TT", crc64nvme: "XdBp+kK+deY=", size: 3273481150}
+      fasta_index: {key: genomes/fasta/hg38.fa.fai, version_id: ".Lc1GGmWNXXms5a.ItpDW9JTRGnVBhzA", crc64nvme: "aZvN4MBgFKo=", size: 19381}
+      regions: {key: atac/basal_ganglia/unmatched/human/merged_peaks.bed, version_id: "Ke0MScekSoNlnQyReiQTXfxslbSkcVmU", crc64nvme: "5k8wcAdnwns=", size: 32531627}
+      bigwig_prefix: atac/basal_ganglia/human
+      val_chromosomes: [chr12]
+      reserved_chromosomes: [chr19]
+      n_train: 45000
+      n_val: 5000
+      n_tracks: 60
+      named_tracks: {D1: STRd_D1_Matrix_MSN, D2: STRd_D2_Matrix_MSN}
+      excluded_tracks: {}
+      tracks:
+        AMY-SLEA-BNST_D1_GABA: {version_id: "rkb1CUX5VUUp5C6xRR1N_XMrBDgWGVHo", crc64nvme: "Q9HpJuy6xaI=", size: 152449076}
+        AMY-SLEA-BNST_GABA: {version_id: "DvYIGx7IZGn2Hul_uxT9sOqA6A0.yK32", crc64nvme: "I8ZHc+XWjo8=", size: 666009220}
+        Astrocyte: {version_id: "7cy_VUXp5XwNBa1G44lp25gs26n1mLlC", crc64nvme: "1hle7LnY+9k=", size: 1545873795}
+        BAM: {version_id: "5wq0W8wIAuy7JFu.KZncEhYfubcFvPKH", crc64nvme: "xRPGr1zJgYQ=", size: 272669768}
+        BF_SKOR1_Glut: {version_id: "tYl7dp6wAIJLNxzpfTKO6_oFVANbP7SE", crc64nvme: "KpaRL+WHydQ=", size: 595008401}
+        B_cells: {version_id: "MdfwPZ0IkFvaGlFsWXSOezapt_RqF6_.", crc64nvme: "SD9mL7/L5f8=", size: 16305463}
+        COP: {version_id: "glNiGkQC5P8fgkkLFj3UGPaA6qUe92LU", crc64nvme: "eNp+kS/JKl4=", size: 203713661}
+        Endo: {version_id: "ddRc_t.G_3eW9eyYliZ6wWrzqw6CE1j.", crc64nvme: "WjJeA5sfXO4=", size: 551122900}
+        Ependymal: {version_id: "J0Bw4rbcDCNyaktgjiw7_KE9pQvzjrpt", crc64nvme: "oMFxBpMAdko=", size: 784979281}
+        GPe-NDB-SI_LHX6-LHX8-GBX1_GABA: {version_id: "vegWBifkjht0I0v7wGjAlljnFLn4b0Q3", crc64nvme: "DPrCwiBQs4U=", size: 705568548}
+        GPe_MEIS2-SOX6_GABA: {version_id: "CsFzCMZltD7uGUUGdqaFodOk2nnzJ9r3", crc64nvme: "qa4qsZRMy0g=", size: 809275425}
+        GPe_SOX6-CTXND1_GABA: {version_id: "fv5MZ8mHQ2HmyKXPo5E_Zs3wzGG6yQai", crc64nvme: "zOvvsxUmoHk=", size: 774412829}
+        GPi_Core: {version_id: "HbnDx.o2arTw5x.hqSDKVkTlRJzRymep", crc64nvme: "N9A2KXmpTkI=", size: 365715467}
+        GPi_Shell: {version_id: "dSL09AM3PdAVBC0ouE.inbh_Ke98Bpaf", crc64nvme: "U7H1Z8bCCGA=", size: 161714595}
+        GPin-BF_Cholinergic_GABA: {version_id: "J9IeOKe_IoWbfQh4ey_giBm4v2YON2wl", crc64nvme: "wQJKmX+UWBA=", size: 203880755}
+        ImAstro: {version_id: "8RRb._.bcdywuHhT8yo23J6JaQnfPPkl", crc64nvme: "B46xEiScIck=", size: 858438181}
+        ImOligo: {version_id: "xQ9nfn2555hdwdo0BEBvX62UFZN2RcSY", crc64nvme: "VJjApj5VPH8=", size: 737002830}
+        LAMP5-CXCL14_GABA: {version_id: "NYwq2mYdH2J61FwM9jT50Djt_FAmIVZd", crc64nvme: "g1B87VYnwBY=", size: 688875765}
+        LAMP5-LHX6_GABA: {version_id: "CyxNp2PQxZNH9CZhAjq2r5NlChsysNeV", crc64nvme: "gH0UJGeg108=", size: 324749806}
+        Microglia: {version_id: "_9FynMuW65Krwl0hXlLYpGx7Q7SYBAqe", crc64nvme: "jrKwwzgAgns=", size: 1284392139}
+        Monocyte: {version_id: "9PUq_FZQGdY7szBQtwucYZYVGvjB1jzE", crc64nvme: "LnanwbCrsKw=", size: 44285897}
+        OB_Dopa-GABA: {version_id: "0wwliXBiAykDaNE4cCPC7dLdtXrpz0ij", crc64nvme: "ZQayvQSPdj4=", size: 26599638}
+        OB_FRMD7_GABA: {version_id: "JbkZdmLhn9RVXXJBs.BxS7MPM8T8p4Tg", crc64nvme: "8tjBjfPxSPI=", size: 208956666}
+        OPC: {version_id: "Jqgt9qrxsYY1SwHBBJii_qUmO7sgh2LX", crc64nvme: "/ywTv0INhDg=", size: 1048843817}
+        OT_D1_ICj: {version_id: "rYG8oeWIEl4Z3hsTVYab7zn7fA.iQ06q", crc64nvme: "PfK9zbi5r6E=", size: 597133416}
+        Oligo_OPALIN: {version_id: "KMlpPDX1EG4jZb1ZQZ3zp98LqzxZ0QNY", crc64nvme: "pr2T95/94Pc=", size: 1432959262}
+        Oligo_PLEKHG1: {version_id: "Kw8b66yBVkot5KDjn91zgcff.3uacDUv", crc64nvme: "4yNOc0EwhFM=", size: 1264749732}
+        Pericyte: {version_id: "MRRBqT6KqE11cgFzKNjXMXRotKMYj9C.", crc64nvme: "RFFdNPIJi1E=", size: 284861441}
+        SMC: {version_id: "Z8Pf1DDAARxfnWdPF1pZ0TsH.YNO_9aP", crc64nvme: "YmTFaX0eQpo=", size: 146573648}
+        SN-VTR-HTH_GATA3-TCF7L2_GABA: {version_id: "VV4lJzxi.cWVUiB3HkOC3JlXXwGtde7v", crc64nvme: "Henx1OZsVZM=", size: 327771281}
+        SN-VTR_CALB1_Dopa: {version_id: "92aUPtCk4F.C1XsXJ7dbYJOlDqqVeaVO", crc64nvme: "JZh8LzwfADE=", size: 15483702}
+        SN-VTR_GAD2_Dopa: {version_id: "MXMvi6mUuLKfvyLNm_3BTxBzV_Wqukiy", crc64nvme: "osvdAxQrpko=", size: 22112666}
+        SN_EBF2_GABA: {version_id: "ifj4oqvNHX50tGTlQSiKVgeAhGELthLs", crc64nvme: "OQ6jdb53pNc=", size: 184654347}
+        SN_GATA3-PVALB_GABA: {version_id: "TDEYdkG.4DoJsHp0OJOCoBm0d8Q0D4aD", crc64nvme: "1Z16CKKxBVQ=", size: 476681}
+        SN_SEMA5A_GABA: {version_id: "67YHY0v4_7Q8hWk8Gcs.o0n.tyXxvkF3", crc64nvme: "ZOjrMz0rrGc=", size: 151181985}
+        SN_SOX6_Dopa: {version_id: "1WtzYyY7uTUJ8j3oU4Okn._Qp5t0_veQ", crc64nvme: "TaRCtXsMIdI=", size: 164342263}
+        STH_PVALB-PITX2_Glut: {version_id: "rJNME3RffBPGVY5gGrNKzhRYYNgyIBUV", crc64nvme: "Q1iu8nCjPoc=", size: 215678421}
+        STR-BF_TAC3-PLPP4-LHX8_GABA: {version_id: "rzZ2X45T0PFsHU8NPh4h_K26WycfoLbI", crc64nvme: "0/xr8e8P3GY=", size: 677793559}
+        STR_Cholinergic_GABA: {version_id: "BH9TabT846hKACMGISW1l3GOeIK0KXce", crc64nvme: "Nvr7f+YJ2Sw=", size: 138788197}
+        STR_D1D2_Hybrid_MSN: {version_id: "SsmYKXmGiu5vq2HooTOeV8H6s9jTsg8d", crc64nvme: "Ui3QfRT7ZFY=", size: 1301966900}
+        STR_FS_PTHLH-PVALB_GABA: {version_id: "oURqU4Aitp6oYGImappkpztXfuZHKIW0", crc64nvme: "LYwc+ZkGtb8=", size: 1192616813}
+        STR_LYPD6-RSPO2_GABA: {version_id: "b_gGuzxG6CbWdsHtx0lvdNFDY733YzrE", crc64nvme: "KJ4U3aa/wrM=", size: 587913166}
+        STR_SST-ADARB2_GABA: {version_id: "OLc9RvgEjz7eeIcGo3o0nprueH6J1_Ag", crc64nvme: "7QmbDlbYDFA=", size: 176004487}
+        STR_SST-CHODL_GABA: {version_id: "5USDdJbR5GQihfaqjLmhshtY.ZbcA2mL", crc64nvme: "WrextfFLVBU=", size: 874465113}
+        STR_SST-RSPO2_GABA: {version_id: "QYAy8a4QGhK3fAYUOi64nkFHzdwtMs6M", crc64nvme: "nN8KQbkhSoY=", size: 595849681}
+        STR_TAC3-PLPP4_GABA: {version_id: "A.bHlFqM9HFRBlC3O36w.hlo5fd1dKcZ", crc64nvme: "rEzjQSUKTv4=", size: 1102291958}
+        STRd_Cholinergic_GABA: {version_id: "ICIBtjAlz4Oh7GJyh9SrGD9blgosB4V6", crc64nvme: "dNbOSOMQx6A=", size: 139619476}
+        STRd_D1_Matrix_MSN: {version_id: "BH2O4To5GkkE2Zae1rAfW4c1ORa0W7lh", crc64nvme: "K1NbULlpIYQ=", size: 1662708537}
+        STRd_D1_Striosome_MSN: {version_id: "tIYL_5V4zW0KasKd5.f_1xFcnGB13STy", crc64nvme: "QJJGKXl4oy0=", size: 1391530191}
+        STRd_D2_Matrix_MSN: {version_id: ".wyTcjg4NGtGBhR_ILAGwkTWwzJ8Pk_T", crc64nvme: "zBanVsYQe8M=", size: 1669378718}
+        STRd_D2_StrioMat_Hybrid_MSN: {version_id: "eeEKvs33qOPuk0aN3h4iD2c527QpA1LJ", crc64nvme: "HKo7KUe1Tvg=", size: 959416994}
+        STRd_D2_Striosome_MSN: {version_id: "zIsJt6rkXRGUC8MzdAjdWz9XrY5zBRc8", crc64nvme: "7J0spEuPIRQ=", size: 1334314777}
+        STRv_D1_MSN: {version_id: "VWy_ltpzFY8UUXSWtS5_ftv5nDjlpeTV", crc64nvme: "Ku/eM89UmqI=", size: 1399559128}
+        STRv_D1_NUDAP_MSN: {version_id: "7eDYgkgxMLUoB3f6SMoFIloAj_K56V8n", crc64nvme: "4NTLT5zO56g=", size: 1131247962}
+        STRv_D2_MSN: {version_id: "Kle1K.7ou3yPQwTxb0.U5TT18L.kT.C.", crc64nvme: "P7kOsWvZI/Y=", size: 1400819431}
+        T_cells: {version_id: "8u4G8emVLBs.IL67fQIFeMdLe6S2o5ME", crc64nvme: "Ou9MoOQZJyE=", size: 198671856}
+        VIP_GABA: {version_id: "MPPD6YdkqlSewXieKpVgNYgnxebRc4rH", crc64nvme: "Xc36Qzeb0g4=", size: 842757583}
+        VLMC: {version_id: "4R1TMAu9YmSrvhOeVwdWHZdwba9P8t_u", crc64nvme: "hvn3vhutUd0=", size: 545278237}
+        VTR-HTH_Glut: {version_id: "KHQMzyQPrAMZXshJ0ZIHqOJllXQwrHZL", crc64nvme: "3GOT1/f+mxY=", size: 306698518}
+        ZI-HTH_GABA: {version_id: "UpezF3EshYOBDbtN3PtZEfeH5RZK4ksR", crc64nvme: "JaDSMwk+GOc=", size: 335485004}
+    Callithrix_jacchus:
+      # HMBA marmoset genome.fa copy, not UCSC calJac4.
+      fasta: {key: genomes/fasta/calJac4.fa, version_id: "JFOTgDlTVOeuth2zEMn2NCDLke4XMgfk", crc64nvme: "Be4NeK/L68M=", size: 2910845005}
+      fasta_index: {key: genomes/fasta/calJac4.fa.fai, version_id: "r0FquxVFtedD7eetnNgygaSDyO2qr2yG", crc64nvme: "vtTn48y4fOU=", size: 54642}
+      regions: {key: atac/basal_ganglia/unmatched/marmoset/merged_peaks.bed, version_id: "CeondjIlEet1DeR.SiJ7JxTfLr3C197W", crc64nvme: "qXxwUVB5MtU=", size: 29213493}
+      bigwig_prefix: atac/basal_ganglia/marmoset
+      val_chromosomes: [chr9]
+      reserved_chromosomes: [chr22, chrX, chrY]
+      n_train: 45000
+      n_val: 5000
+      n_tracks: 55
+      named_tracks: {D1: STRd_D1_Matrix_MSN, D2: STRd_D2_Matrix_MSN}
+      excluded_tracks:
+        SMC: byte-identical to the copy removed for outlier signal; excluded by owner decision (D29)
+      tracks:
+        AMY-SLEA-BNST_GABA: {version_id: "WS6xODEgY4sUk._myzdZlza.jklbJgtX", crc64nvme: "bwTiQJdN7kY=", size: 530695499}
+        Astrocyte: {version_id: "qXygg1_95_ptVzSPii7z1cEY1x9K.4da", crc64nvme: "wT5HfIvkOas=", size: 893063335}
+        BAM: {version_id: "zY_fG.5Cfl6gfD5DpRmyd387EakGQDa3", crc64nvme: "GnMgPkcXlBc=", size: 62559809}
+        BF_SKOR1_Glut: {version_id: "bqXNO130frRls.FwosXRUBPK75rY7gUB", crc64nvme: "Z1NXtlSHh1c=", size: 217857619}
+        COP: {version_id: "WJJwkWu39fpia_jL9EO4x8Z6HiUfs9W7", crc64nvme: "cwiTXaExuq8=", size: 128409384}
+        Endo: {version_id: "BVB1yweSK7naCexvuA1o4_nkNhHzJnMh", crc64nvme: "JUCQ+IC6NgA=", size: 160003540}
+        Ependymal: {version_id: "Cd9c_gZu1omrK11JG0Au4dAVUCqJctFa", crc64nvme: "D4FNkQjVGaw=", size: 241784500}
+        GPe-NDB-SI_LHX6-LHX8-GBX1_GABA: {version_id: "F8Zra5sx.m2EOz9rtZCUI2DWWiFqVdax", crc64nvme: "1tbyHM8eI/E=", size: 527175038}
+        GPe_MEIS2-SOX6_GABA: {version_id: "oy2lQUh7NIfh.9adTUhrWEVsUq_BJwah", crc64nvme: "VNOOQ5E8Bn0=", size: 168605040}
+        GPe_SOX6-CTXND1_GABA: {version_id: "vm0uQxq0Bq.NEopmBJ0Ud6J0sVNGdRAI", crc64nvme: "mEwMWuk2Unw=", size: 234889648}
+        GPi_Core: {version_id: "lC_M9kZtA__Eh73etPYa..slygvVDydQ", crc64nvme: "NkjlLToqIrY=", size: 155475616}
+        GPi_Shell: {version_id: "jkAR5NJlbpLATed42_lQ9YajAj2g.TpC", crc64nvme: "sHvm7eYdnuc=", size: 70175931}
+        GPin-BF_Cholinergic_GABA: {version_id: "LeL53q4zYKWLsxYjm.hMrAcojU03g18I", crc64nvme: "qQMlxtbGA+U=", size: 202687013}
+        ImOligo: {version_id: ".DVn02n7fXoD690ACLdTUj.ByoMbuTet", crc64nvme: "lYygCF/QnXY=", size: 618840617}
+        LAMP5-CXCL14_GABA: {version_id: "ai2wrDjtJS1CEQcqYfWF7sV2_HyPKxBl", crc64nvme: "/+oG/pmjjdE=", size: 633340972}
+        LAMP5-LHX6_GABA: {version_id: "KYIulY6ortZ3f0d5tgSXoTh_9bPY9kdA", crc64nvme: "/L++twcwk3g=", size: 670062158}
+        Microglia: {version_id: "isxbfo0CZWca7S9oLipW1UZ05xKcxzXT", crc64nvme: "Mk5g76DLjG8=", size: 692355707}
+        OB_Dopa-GABA: {version_id: "jc8c4g5q5o64_Dqa3AKXZotS2anit4.F", crc64nvme: "ouvxig2YiQ4=", size: 41795305}
+        OB_FRMD7_GABA: {version_id: "TuuNWqvRXEE9imQ_bbJGTM5wRHbnBntV", crc64nvme: "nXlL4WP0kHU=", size: 85117637}
+        OPC: {version_id: "JJfYHStq1ySL2uftOEaxwiJV1OCA8ZlG", crc64nvme: "FGNLu4EaCjg=", size: 720578368}
+        OT_D1_ICj: {version_id: "4MkwrjsCQemmLLKtEPTa2WrqN83wkRs2", crc64nvme: "aIz23KKVx3g=", size: 254892983}
+        Oligo_OPALIN: {version_id: "4JToFYc.CD0kx5DPjngg87R55tL.VvI_", crc64nvme: "TKxiOoJsjOs=", size: 1050095530}
+        Oligo_PLEKHG1: {version_id: "suhzt.qa_hsIWVd3CvVWaxkj3dYQcXI2", crc64nvme: "r5dC2l+MUVQ=", size: 628600142}
+        Pericyte: {version_id: "u_EUEUzE.Gv4JbqSghcEbEOciFlbD8cb", crc64nvme: "SIkddtm7j0g=", size: 64832348}
+        SN-VTR-HTH_GATA3-TCF7L2_GABA: {version_id: "NCD5wzdPtUa6LBmySXYNtvQEU4vLoYoJ", crc64nvme: "2guDGKQMc/E=", size: 668573436}
+        SN-VTR_CALB1_Dopa: {version_id: "GYqKUbUiUBXeP2jvJOs69ENYQo3Qokul", crc64nvme: "YQL9urGrWmQ=", size: 285051266}
+        SN-VTR_GAD2_Dopa: {version_id: "vM2Tz2HxiNXLEEow19oXP6Ud0pYUpRYs", crc64nvme: "dz4L3CMQX1o=", size: 191973592}
+        SN_EBF2_GABA: {version_id: "3f20NYL02CmbsF9HJx9WgPKp52wkWn7j", crc64nvme: "4cNVzMdE/yU=", size: 175273223}
+        SN_GATA3-PAX8_GABA: {version_id: "jGY69sPnTVTomdAJvu_.eijtJTN7fd0v", crc64nvme: "Gag15jPQJmE=", size: 310308090}
+        SN_GATA3-PVALB_GABA: {version_id: "bwbajsomoBJXyt.ct61WWcDTIrn5m.j9", crc64nvme: "V1IC5WFwD3U=", size: 154065842}
+        SN_SEMA5A_GABA: {version_id: "Psoxp429KH9WgA647P13JFHpiWcBfxfX", crc64nvme: "gTQv12N0LiA=", size: 83870801}
+        SN_SOX6_Dopa: {version_id: "Ai6Wu8ZUHskRfxz8FqLUCiYk1Lozl6PH", crc64nvme: "cdDRZtEc3I0=", size: 287690230}
+        STH_PVALB-PITX2_Glut: {version_id: "kgOFTLfsVwrY0oQemXI4UwEwp0GPHMTm", crc64nvme: "8uWLRYdV5hA=", size: 339824143}
+        STR-BF_TAC3-PLPP4-LHX8_GABA: {version_id: "u7Wb_bv4PIwoNc5jj0DlFuu18mGI50li", crc64nvme: "YtJV0di1Q5Q=", size: 221079980}
+        STR_Cholinergic_GABA: {version_id: "Qq6HIOUuar6aY1TVn9oSxm4KdFM1N7x3", crc64nvme: "t5h2Q3TtVKc=", size: 151582339}
+        STR_D1D2_Hybrid_MSN: {version_id: "fp_0RFoHojnwm2p67ARWpe0_PQYtcIri", crc64nvme: "yMYQcsELDkk=", size: 797245047}
+        STR_FS_PTHLH-PVALB_GABA: {version_id: "htyfqKDBU7GKn1wv1Bx.lQ6Zi_A4fGuK", crc64nvme: "vbxYBS+peXE=", size: 729676944}
+        STR_LYPD6-RSPO2_GABA: {version_id: "b0dhmu4v7c.wuHZal4qX2vvKE9yWewGM", crc64nvme: "iloFvWBSu6U=", size: 723590102}
+        STR_SST-ADARB2_GABA: {version_id: "dlWVAixgW6w0Ch_dtmNyVljwoT8HwObc", crc64nvme: "tgnKY9xhbKU=", size: 147972056}
+        STR_SST-CHODL_GABA: {version_id: "E3dS.e6xC6O.ylE8IlQaUd62RrxUxKRK", crc64nvme: "Ei1odXrzjWQ=", size: 521189208}
+        STR_SST-RSPO2_GABA: {version_id: "rMBtVD3uTgraLdsYxShl5tF.faBAM63O", crc64nvme: "d1AGT8ccoZ8=", size: 807635673}
+        STR_TAC3-PLPP4_GABA: {version_id: "1BfvwIZ45LkFvXLsp4.6ANMu_x8HzqHT", crc64nvme: "Rp0Vk9mawQ8=", size: 557226092}
+        STRd_Cholinergic_GABA: {version_id: "KFDSgxKMaj04kia9qEtds1q2t_3QUZSe", crc64nvme: "yPK3t/76HcU=", size: 246291892}
+        STRd_D1_Matrix_MSN: {version_id: "FYGoj4O3GqIadd50.7DenH766mdztkO2", crc64nvme: "/tMP7JPXQq8=", size: 1275712832}
+        STRd_D1_Striosome_MSN: {version_id: "39IDnxQvv71mCGeAXL0Im9faU4Yo7fpZ", crc64nvme: "J7W31KsoU3w=", size: 800717542}
+        STRd_D2_Matrix_MSN: {version_id: "Sp8hR9wpCv2pgDNQGRmIe1TZb1WfCQTk", crc64nvme: "MU14sPItVvM=", size: 1250380217}
+        STRd_D2_StrioMat_Hybrid_MSN: {version_id: "3cOywseYFVmSCPP5wPvkc0iN_Vhy4dWw", crc64nvme: "jLshA2MJRS0=", size: 299803373}
+        STRd_D2_Striosome_MSN: {version_id: "ptj__h4jXJKjactss0hXxwuHZHshggU8", crc64nvme: "k/0q0KeVdrw=", size: 735189206}
+        STRv_D1_MSN: {version_id: "FTIE_AEbGiTgHGYoUAQ7jGjvohNZhXIR", crc64nvme: "oxrsWnplo1c=", size: 993687761}
+        STRv_D1_NUDAP_MSN: {version_id: "iCuIL40mKpeMIkAB4a_dnGtIE0MDmATq", crc64nvme: "k9co04SgMao=", size: 815087870}
+        STRv_D2_MSN: {version_id: "E3MaZQRiGob_KY92JyGyL9Tl9x6yulfJ", crc64nvme: "bvLPU/+K178=", size: 969753610}
+        VIP_GABA: {version_id: "U0drpCAIkiUFp8AudhSFPHsnQc7.T2cH", crc64nvme: "z1b8EIxezck=", size: 861013632}
+        VLMC: {version_id: "lKWaBKkhxspgCyhaeZIcVv08cY8q9j2T", crc64nvme: "tjn69OcJcy8=", size: 278096685}
+        VTR-HTH_Glut: {version_id: "jvXNzr9y9b8yL3pnz7SKNqH.EWBYS5MQ", crc64nvme: "NjgUKplAct4=", size: 798178866}
+        ZI-HTH_GABA: {version_id: "ZMDz4qhCH4Cl1.S3zNwrAaQ5jGtOFDvE", crc64nvme: "50mE49ewg14=", size: 913583929}
