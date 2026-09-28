@@ -416,7 +416,6 @@ def test_unsupported_operations_are_logged_and_do_not_write(
         lambda: data.preview(),
         lambda: data.describe(),
         lambda: data.config,
-        lambda: data.targets,
         lambda: data.stranded,
         lambda: data.has_target_mask,
         lambda: model.module,

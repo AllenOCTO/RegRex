@@ -52,7 +52,7 @@ from regrex.data.annotations import (
 )
 from regrex.utils.logger import setup_logger
 from regrex.utils.memory import require_memory
-from regrex.utils.sequence_encoding import NUM_BASES, one_hot_to_indices
+from regrex.utils.sequence_encoding import NUC_TO_IDX, NUM_BASES, PADDING_INDEX, one_hot_to_indices
 
 logger = setup_logger(__name__)
 
@@ -413,6 +413,21 @@ def read_seq(group: zarr.Group, rows: Rows, *, label: str) -> npt.NDArray[np.int
     return indices
 
 
+_TARGET_PREFIX = "target__"
+
+
+def is_target_array_name(name: object) -> bool:
+    """Whether ``name`` is ``"target"`` or a non-empty ``"target__<name>"``."""
+    return isinstance(name, str) and (
+        name == "target" or (name.startswith(_TARGET_PREFIX) and len(name) > len(_TARGET_PREFIX))
+    )
+
+
+def target_array_names(group: zarr.Group) -> tuple[str, ...]:
+    """Sorted names of the stored target arrays (see :func:`is_target_array_name`), from metadata only."""
+    return tuple(name for name in sorted(group.array_keys()) if is_target_array_name(name))
+
+
 def read_target(group: zarr.Group, name: str, rows: Rows, tracks: Rows, *, label: str) -> npt.NDArray[np.generic]:
     """Read ``(B, output_bins, C)`` values of target array ``name`` for the selected rows and tracks.
 
@@ -425,9 +440,9 @@ def read_target(group: zarr.Group, name: str, rows: Rows, tracks: Rows, *, label
         ValueError: ``name`` is not aligned with ``target`` on ``N`` and ``C``.
         MemoryError: The read would not fit in available memory.
     """
-    available = [key for key in sorted(group.array_keys()) if key == "target" or key.startswith("target__")]
+    available = target_array_names(group)
     if name not in available:
-        _fail(KeyError, f"{label} target array {name!r} is not stored; available: {available}.")
+        _fail(KeyError, f"{label} target array {name!r} is not stored; available: {list(available)}.")
     target = _species_array(group, name, label=label)
     reference = tuple(int(size) for size in _species_array(group, "target", label=label).shape)
     shape = tuple(int(size) for size in target.shape)
@@ -444,6 +459,86 @@ def read_target(group: zarr.Group, name: str, rows: Rows, tracks: Rows, *, label
         remedy="select fewer sequences or tracks, or read them in batches",
     )
     return np.asarray(target.oindex[rows, :, tracks])
+
+
+_CANONICAL_DNA = np.array(sorted({*NUC_TO_IDX.values(), PADDING_INDEX}), dtype=np.int8)
+
+
+def write_species_arrays(
+    store_path: str | Path,
+    species: str,
+    *,
+    seq: npt.NDArray[np.generic],
+    targets: Mapping[str, npt.NDArray[np.generic]],
+    ids: Sequence[str],
+) -> None:
+    """Create one new species group's core arrays, stamping the current schema on a new store.
+
+    DNA is stored as ``int8`` canonical indices ``(N, L)``; targets keep their dtype. Annotations
+    are published separately (:func:`publish`). Run as the only writer while no process reads
+    the store.
+
+    Args:
+        store_path: Dataset store; created when absent.
+        species: New species group name.
+        seq: Canonical integer DNA (A=0, C=1, G=2, T=3, N=4, padding=-1), shape ``(N, L)``.
+        targets: Arrays named ``target`` (required) or ``target__<name>``, each integer or float
+            with shape ``(N, output_bins, C)`` and the same ``C``; ``output_bins`` may differ.
+        ids: The ``N`` sequence IDs, in row order.
+
+    Raises:
+        TypeError: ``seq`` is not integer, or a target is not integer or float.
+        ValueError: ``species`` already exists, or a shape, name or DNA value is invalid.
+    """
+    label = f"[{species}]"
+    if seq.dtype.kind not in "iu":
+        _fail(
+            TypeError,
+            f"{label} seq must hold canonical integer DNA (A=0, C=1, G=2, T=3, N=4, padding=-1); "
+            f"got dtype {seq.dtype}. One-hot or float DNA is not converted.",
+        )
+    if seq.ndim != 2 or seq.shape[1] == 0:
+        _fail(ValueError, f"{label} seq must have shape (N, L) with L > 0; got {seq.shape}.")
+    invalid = np.argwhere(~np.isin(seq, _CANONICAL_DNA))
+    if invalid.size:
+        row, column = (int(i) for i in invalid[0])
+        _fail(
+            ValueError,
+            f"{label} seq[{row}, {column}] = {seq[row, column]} is not a canonical index "
+            f"{_CANONICAL_DNA.tolist()} ({len(invalid)} invalid value(s)).",
+        )
+    n_rows = int(seq.shape[0])
+    if len(ids) != n_rows:
+        _fail(ValueError, f"{label} {len(ids)} sequence IDs for seq with N={n_rows} rows.")
+    names = list(targets)
+    bad_names = [name for name in names if not is_target_array_name(name)]
+    if bad_names or "target" not in names:
+        _fail(
+            ValueError,
+            f"{label} target arrays are named 'target' (required) or '{_TARGET_PREFIX}<name>'; got {names}.",
+        )
+    n_tracks = int(targets["target"].shape[2]) if targets["target"].ndim == 3 else -1
+    for name, array in targets.items():
+        if array.dtype.kind not in "iuf":
+            _fail(TypeError, f"{label} target {name!r} must be integer or float; got dtype {array.dtype}.")
+        if array.ndim != 3 or array.shape[0] != n_rows or array.shape[2] != n_tracks:
+            _fail(
+                ValueError,
+                f"{label} target {name!r} has shape {array.shape}; it needs (N={n_rows}, output_bins, C) with "
+                "the same C as 'target'. Axes are never remapped or broadcast.",
+            )
+
+    root = zarr.open_group(str(store_path), mode="a")
+    stamp_schema_version(root)
+    if species in root:
+        _fail(ValueError, f"{label} species group already exists in {store_path}; refusing to overwrite it.")
+    group = root.create_group(species)
+    group.create_array("seq", data=seq.astype(np.int8, copy=False))
+    for name, array in sorted(targets.items()):
+        group.create_array(name, data=array)
+    stored_ids = group.create_array("id", shape=(n_rows,), dtype=str)
+    stored_ids[:] = np.asarray(list(ids), dtype=object)
+    validate_species_arrays(group, label=label)
 
 
 def check_store_alignment(ds: xr.Dataset, axis: AnnotationAxis, group: zarr.Group, *, label: str) -> None:

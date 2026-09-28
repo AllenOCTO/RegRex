@@ -1,5 +1,6 @@
 """Stored ``Data(path)`` opening, selection, per-species metadata accessors and value reads."""
 
+import logging
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -14,6 +15,7 @@ import regrex.data.dataset_store as dataset_store
 import regrex.utils.memory as memory
 from regrex import Data
 from regrex.data.annotations import InvalidAnnotationError, MissingAnnotationError
+from regrex.data.target_storage import publish_target_metadata
 from regrex.utils.sequence_encoding import (
     N_INDEX,
     NUM_BASES,
@@ -105,7 +107,7 @@ def test_multi_species_access_requires_species_selection(multi_species_store: st
     data = Data(multi_species_store)
 
     assert data.species == ("human", "mouse")
-    for accessor in ("tracks", "sequences", "split_options", "input_length"):
+    for accessor in ("tracks", "sequences", "target_metadata", "split_options", "input_length"):
         with pytest.raises(ValueError, match=rf"Data\.{accessor} is per-species.*select\(species="):
             getattr(data, accessor)
 
@@ -117,6 +119,32 @@ def test_multi_species_access_requires_species_selection(multi_species_store: st
     assert data.species == ("human", "mouse")
     with pytest.raises(ValueError, match="per-species"):
         _ = data.tracks
+
+
+def test_stored_target_metadata_reports_declarations_and_selected_tracks(store: str) -> None:
+    group = zarr.open_group(store, mode="a")["human"]
+    group.create_array("target__class", data=np.zeros((4, 5, 2), dtype=np.int8))
+    publish_target_metadata(
+        store,
+        "human",
+        {"target": {"kind": "counts"}, "target__class": {"kind": "categorical", "class_order": ["a", "b"]}},
+    )
+    data = Data(store)
+
+    assert data.target_metadata == {
+        "target": {"kind": "counts", "output_bins": 2, "num_tracks": 2},
+        "target__class": {"kind": "categorical", "output_bins": 5, "num_tracks": 2, "class_order": ("a", "b")},
+    }
+    assert data.select(tracks=["t1"]).target_metadata["target"]["num_tracks"] == 1
+
+
+def test_stored_target_metadata_names_undeclared_arrays(store: str, caplog: pytest.LogCaptureFixture) -> None:
+    publish_target_metadata(store, "human", {"target": {"kind": "counts"}})
+    zarr.open_group(store, mode="a")["human"].create_array("target__raw", data=np.zeros((4, 2, 2)))
+
+    with caplog.at_level(logging.ERROR), pytest.raises(ValueError, match=r"\['target__raw'\] have no declared kind"):
+        _ = Data(store).target_metadata
+    assert "publish_target_metadata(store, 'human'" in caplog.text
 
 
 def test_select_rejects_species_outside_the_view(multi_species_store: str) -> None:
