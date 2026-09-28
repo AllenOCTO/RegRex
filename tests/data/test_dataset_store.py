@@ -847,3 +847,36 @@ def test_zarr_v2_rejected_without_modification(tmp_path: Path, entry_point: str)
     with pytest.raises(UnsupportedDatasetError, match="Zarr format 3; found format 2"):
         calls[entry_point]()
     assert {p.relative_to(store): p.read_bytes() for p in store.rglob("*") if p.is_file()} == before
+
+
+def test_write_species_arrays_creates_a_stamped_species_group(tmp_path: Path) -> None:
+    store = tmp_path / "written.zarr"
+    seq = np.array([[0, 1, 2, 3], [4, -1, 0, 0]], dtype=np.int64)
+    target = np.arange(2 * 3 * 2, dtype=np.float32).reshape(2, 3, 2)
+    extra = np.zeros((2, 1, 2), dtype=np.int16)
+
+    dataset_store.write_species_arrays(
+        store, "human", seq=seq, targets={"target": target, "target__x": extra}, ids=["a", "b"]
+    )
+
+    group = zarr.open_group(str(store), mode="r")["human"]
+    assert (
+        dataset_store.read_schema_version(zarr.open_group(str(store), mode="r")) == dataset_store.DATASET_SCHEMA_VERSION
+    )
+    assert group["seq"].dtype == np.int8
+    np.testing.assert_array_equal(group["seq"][:], seq)
+    np.testing.assert_array_equal(group["target"][:], target)
+    assert group["target__x"].dtype == np.int16
+    assert group["id"][:].tolist() == ["a", "b"]
+    assert dataset_store.target_array_names(group) == ("target", "target__x")
+
+
+def test_write_species_arrays_refuses_an_existing_species(tmp_path: Path) -> None:
+    store = make_store(tmp_path / "data.zarr", species="human")
+    before = zarr.open_group(store, mode="r")["human"]["seq"][:]
+
+    with pytest.raises(ValueError, match=r"\[human\] species group already exists"):
+        dataset_store.write_species_arrays(
+            store, "human", seq=np.zeros((1, 3), dtype=np.int8), targets={"target": np.zeros((1, 1, 1))}, ids=["x"]
+        )
+    np.testing.assert_array_equal(zarr.open_group(store, mode="r")["human"]["seq"][:], before)

@@ -6,15 +6,20 @@ import numpy as np
 import pytest
 import zarr
 
+from regrex.data.dataset_store import UnsupportedDatasetError
 from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
 from regrex.data.target_storage import (
     TARGET_MATERIALIZATIONS_ATTR,
+    TARGET_METADATA_ATTR,
     TARGET_PIPELINE_FINGERPRINT_ATTR,
     TargetMaterializationData,
     TargetMaterializationRecord,
     get_materialization_registry,
+    publish_target_metadata,
+    read_target_metadata,
     resolve_target_array,
 )
+from tests.data.store_helpers import make_store
 
 
 def _record(fingerprint: str = "fp123") -> TargetMaterializationRecord:
@@ -244,3 +249,114 @@ def test_resolve_rejects_dataset_track_names_mismatch(tmp_path) -> None:
         resolve_target_array(group, "target_affine", track_names=["track_b", "track_a"])
 
     assert resolve_target_array(group, "target_affine", track_names=["track_a", "track_b"]).path == "target_affine"
+
+
+def _metadata_store(tmp_path) -> str:
+    store = make_store(tmp_path / "metadata.zarr", species="human")
+    zarr.open_group(store, mode="a")["human"].create_array("target__class", data=np.zeros((4, 2, 2), dtype=np.int8))
+    return store
+
+
+def _stored_attr(store: str) -> object:
+    return zarr.open_group(store, mode="r")["human"].attrs.get(TARGET_METADATA_ATTR)
+
+
+def test_absent_target_metadata_declares_nothing(tmp_path) -> None:
+    group = zarr.open_group(_metadata_store(tmp_path), mode="r")["human"]
+
+    assert dict(read_target_metadata(group, label="test")) == {}
+
+
+def test_publish_merges_validated_declarations_in_one_attr_write(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = _metadata_store(tmp_path)
+    publish_target_metadata(store, "human", {"target": {"kind": "continuous"}})
+    writes: list[object] = []
+    original = zarr.Group.update_attributes
+
+    def spy(self: zarr.Group, new_attributes: dict[str, object]) -> zarr.Group:
+        writes.append(dict(new_attributes))
+        return original(self, new_attributes)
+
+    monkeypatch.setattr(zarr.Group, "update_attributes", spy)
+    declared = publish_target_metadata(
+        store, "human", {"target__class": {"kind": "categorical", "class_order": ["low", "high"]}}
+    )
+
+    assert len(writes) == 1
+    assert _stored_attr(store) == {
+        "target": {"kind": "continuous"},
+        "target__class": {"kind": "categorical", "class_order": ["low", "high"]},
+    }
+    group = zarr.open_group(store, mode="r")["human"]
+    assert read_target_metadata(group, label="test") == declared
+    assert declared["target__class"] == {"kind": "categorical", "class_order": ("low", "high")}
+
+
+def test_redeclaring_a_different_kind_needs_replace_and_leaves_store_unchanged(tmp_path) -> None:
+    store = _metadata_store(tmp_path)
+    publish_target_metadata(store, "human", {"target": {"kind": "counts"}})
+    before = _stored_attr(store)
+
+    with pytest.raises(ValueError, match=r"\['target'\] already declare different metadata; pass replace=True"):
+        publish_target_metadata(store, "human", {"target": {"kind": "continuous"}, "target__class": {"kind": "binary"}})
+    assert _stored_attr(store) == before
+
+    publish_target_metadata(store, "human", {"target": {"kind": "counts"}})  # same declaration: no change
+    publish_target_metadata(store, "human", {"target": {"kind": "continuous"}}, replace=True)
+    assert _stored_attr(store) == {"target": {"kind": "continuous"}}
+
+
+@pytest.mark.parametrize(
+    ("entries", "error", "match"),
+    [
+        ({"target__missing": {"kind": "counts"}}, ValueError, r"\['target__missing'\] are not target arrays"),
+        ({"seq": {"kind": "counts"}}, ValueError, "not target arrays"),
+        ({"target": {"kind": "categorical"}}, ValueError, "requires class_order"),
+        ({"target": {"kind": "counts", "units": "reads"}}, ValueError, "unknown key"),
+        ({}, TypeError, "non-empty mapping"),
+    ],
+)
+def test_publish_rejects_invalid_entries_without_writing(tmp_path, entries: dict, error: type, match: str) -> None:
+    store = _metadata_store(tmp_path)
+
+    with pytest.raises(error, match=match):
+        publish_target_metadata(store, "human", entries)
+    assert _stored_attr(store) is None
+
+
+def test_publish_checks_the_store_schema_and_species(tmp_path) -> None:
+    store = _metadata_store(tmp_path)
+    with pytest.raises(KeyError, match="no species group 'mouse'"):
+        publish_target_metadata(store, "mouse", {"target": {"kind": "counts"}})
+    del zarr.open_group(store, mode="a").attrs["regrex_dataset_schema_version"]
+    with pytest.raises(UnsupportedDatasetError):
+        publish_target_metadata(store, "human", {"target": {"kind": "counts"}})
+
+
+@pytest.mark.parametrize(
+    ("attr", "error", "match"),
+    [
+        ({"target__x": {"kind": "counts"}}, ValueError, r"declares \['target__x'\].*remove the stale entries"),
+        ({"target": {"kind": "categorical"}}, ValueError, "requires class_order"),
+        ({"target": {"kind": "counts", "unit": "reads"}}, ValueError, "unknown key"),
+        ({"target": {"kind": "log"}}, ValueError, "needs kind in"),
+        (["target"], TypeError, "must map target array names"),
+        (None, TypeError, "must map target array names.*got NoneType"),
+    ],
+)
+def test_read_rejects_invalid_or_stale_declarations(tmp_path, attr: object, error: type, match: str) -> None:
+    group = zarr.open_group(_metadata_store(tmp_path), mode="a")["human"]
+    group.attrs[TARGET_METADATA_ATTR] = attr
+
+    with pytest.raises(error, match=match):
+        read_target_metadata(group, label="test")
+
+
+def test_publish_refuses_a_present_null_attr_and_preserves_it(tmp_path) -> None:
+    store = _metadata_store(tmp_path)
+    zarr.open_group(store, mode="a")["human"].attrs[TARGET_METADATA_ATTR] = None
+
+    with pytest.raises(TypeError, match="got NoneType"):
+        publish_target_metadata(store, "human", {"target": {"kind": "counts"}})
+    attrs = zarr.open_group(store, mode="r")["human"].attrs
+    assert TARGET_METADATA_ATTR in attrs and attrs[TARGET_METADATA_ATTR] is None
