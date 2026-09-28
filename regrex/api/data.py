@@ -23,9 +23,9 @@ from regrex.data.annotations import (
     MissingAnnotationError,
 )
 from regrex.data.dataset import RegRexDataset, SpeciesInfo, open_dataset
-from regrex.data.dataset_store import open_store, resolve, species_group
+from regrex.data.dataset_store import open_store, read_seq, read_target, resolve, species_group
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import indices_to_seq, one_hot_to_indices
+from regrex.utils.sequence_encoding import indices_to_seq
 
 from ._contracts import _OMITTED, _Omitted, _unsupported
 
@@ -47,18 +47,18 @@ def _fail(exc_type: type[Exception], message: str) -> NoReturn:
 
 def _require_tracks(info: SpeciesInfo, store_path: str) -> None:
     """Require a registered tracks annotation covering the target's C tracks, from metadata only."""
-    if info.n_tracks is None:
+    if info.n_tracks_anno is None:
         _fail(
             MissingAnnotationError,
             f"[{info.name}] Data requires a registered tracks annotation with explicit track_id values, "
             f"but {store_path} has none; publish one with "
             "regrex.data.annotation_access.publish_frame(..., axis='tracks', ...) or rebuild the dataset.",
         )
-    if info.n_tracks != info.n_celltypes:
+    if info.n_tracks_anno != info.n_tracks_data:
         _fail(
             InvalidAnnotationError,
-            f"[{info.name}] tracks annotation registers {info.n_tracks} tracks but 'target' has "
-            f"{info.n_celltypes}; republish the tracks annotation for this store.",
+            f"[{info.name}] tracks annotation registers {info.n_tracks_anno} tracks but 'target' has "
+            f"{info.n_tracks_data}; republish the tracks annotation for this store.",
         )
 
 
@@ -253,12 +253,8 @@ class Data:
     def _rows(self, axis: AxisName) -> npt.NDArray[np.intp] | slice:
         return self._positions.get(axis, slice(None))
 
-    def _stored_array(self, name: str) -> zarr.Array:
-        info = self._species_infos[0]
-        node = species_group(open_store(self._dataset.store_path), info.name).get(name)
-        if not isinstance(node, zarr.Array):
-            _fail(InvalidAnnotationError, f"[{info.name}] {name!r} must be a Zarr array in {self._dataset.store_path}.")
-        return node
+    def _species_group(self) -> zarr.Group:
+        return species_group(open_store(self._dataset.store_path), self._species_infos[0].name)
 
     @classmethod
     def from_arrays(
@@ -353,6 +349,9 @@ class Data:
             A caller-owned ``int64`` NumPy array of shape ``(B, input_length)`` using the
             canonical encoding, with any stored ``shift_pad`` flanks removed. No random crop,
             shift, reverse complement or augmentation is applied.
+
+        Raises:
+            MemoryError: The result would not fit in available memory; nothing is read.
         """
         info = self._single_species("seq")
         if isinstance(ids, pd.Series):
@@ -361,12 +360,7 @@ class Data:
                 "Data.seq(ids=...) takes sequence IDs; select with a boolean Series via data.select(sequences=...).",
             )
         view = self if ids is None else self._select_axes(None, ids, "seq")
-        stored = view._stored_array("seq")
-        flank = (int(stored.shape[1]) - info.input_length) // 2
-        window = (view._rows("sequences"), slice(flank, flank + info.input_length))
-        values = np.asarray(stored.oindex[window + (slice(None),) * (stored.ndim - 2)])
-        indices = one_hot_to_indices(values) if values.ndim == 3 else values.astype(np.int64)
-        assert indices.shape[1:] == (info.input_length,), indices.shape
+        indices = read_seq(view._species_group(), view._rows("sequences"), label=f"[{info.name}]")
         if as_str:
             return [indices_to_seq(row) for row in indices]
         return indices
@@ -392,22 +386,13 @@ class Data:
             KeyError: ``array`` is not stored for this species, or a requested ID is unknown.
             ValueError: ``array`` does not have shape ``(N, output_bins, C)`` aligned with the
                 sequences and tracks annotations; axes are never remapped or broadcast.
+            MemoryError: The result would not fit in available memory; nothing is read.
         """
         info = self._single_species("target")
-        if array not in info.target_arrays:
-            _fail(
-                KeyError, f"[{info.name}] target array {array!r} is not stored; available: {list(info.target_arrays)}."
-            )
         view = self._select_axes(tracks, sequences, "target")
-        stored = view._stored_array(array)
-        shape = tuple(int(size) for size in stored.shape)
-        if len(shape) != 3 or shape[0] != info.n_samples or shape[2] != info.n_celltypes:
-            _fail(
-                ValueError,
-                f"[{info.name}] target array {array!r} has shape {shape}; Data.target needs "
-                f"(N={info.n_samples}, output_bins, C={info.n_celltypes}) aligned with the annotations.",
-            )
-        return np.asarray(stored.oindex[view._rows("sequences"), :, view._rows("tracks")])
+        return read_target(
+            view._species_group(), array, view._rows("sequences"), view._rows("tracks"), label=f"[{info.name}]"
+        )
 
     def to_xarray(self) -> xr.Dataset:
         """Return a lazy signal dataset with sequence, bin and track dimensions."""

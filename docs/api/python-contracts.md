@@ -149,6 +149,9 @@ test = human.select(sequences=folds)  # boolean Series aligned by row label
   `(N, output_bins, C)` aligned with the annotations; axes are never remapped.
 - Empty selections keep the array rank with a zero-length axis. Returned arrays and
   tables belong to the caller.
+- Before reading, `seq` and `target` compare the result size with the memory this process
+  can use, including a container's cgroup limit. If it does not fit, they raise
+  `MemoryError` naming the size, and nothing is read; select fewer rows or read in batches.
 
 Opening and species selection read no values. Sequence selection needs the verified
 `sequences` table, so its first use scans stored DNA as above; track selection reads

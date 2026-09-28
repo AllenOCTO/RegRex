@@ -11,6 +11,7 @@ import zarr
 from zarr.core.array import AsyncArray
 
 import regrex.data.dataset_store as dataset_store
+import regrex.utils.memory as memory
 from regrex import Data
 from regrex.data.annotations import InvalidAnnotationError, MissingAnnotationError
 from regrex.utils.sequence_encoding import (
@@ -429,6 +430,26 @@ def test_selection_reads_no_target_payload_and_value_reads_are_bounded(
     view.target()
 
     assert reads == [("human/seq", (3, INPUT_LENGTH)), ("human/target", (3, OUTPUT_BINS, 2))]
+
+
+def test_value_reads_that_do_not_fit_in_memory_fail_before_reading(
+    value_store: str, reads: list[tuple[str, tuple[int, ...]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    view = Data(value_store).select(tracks=["t_y", "t_x"], sequences=["s_d", "s_a", "s_e"])
+    _ = view.tracks, view.sequences
+    # int8 storage read plus the int64 result: 3 x 7 x (1 + 8) bytes.
+    monkeypatch.setattr(memory, "available_memory_bytes", lambda: 3 * INPUT_LENGTH * 9 - 1)
+    reads.clear()
+
+    with pytest.raises(MemoryError, match=r"\[human\] reading 'seq' as 3 x 7 int64 needs about .*select fewer"):
+        view.seq()
+    monkeypatch.setattr(memory, "available_memory_bytes", lambda: 3 * OUTPUT_BINS * 2 * 4 - 1)  # float32 target
+    with pytest.raises(MemoryError, match=r"\[human\] reading 'target' as 3 x 3 x 2 float32 needs about"):
+        view.target(array="target")
+    assert reads == []
+
+    monkeypatch.setattr(memory, "available_memory_bytes", lambda: 3 * INPUT_LENGTH * 9)
+    assert view.seq().shape == (3, INPUT_LENGTH)
 
 
 def test_track_selection_and_target_need_no_sequence_verification(
