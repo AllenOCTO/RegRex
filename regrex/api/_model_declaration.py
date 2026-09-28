@@ -23,11 +23,12 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
 
 import hydra.utils
 import torch
-from omegaconf import OmegaConf, open_dict
+from omegaconf import DictConfig, OmegaConf, open_dict
 
 from regrex._config import _compose_config, _ConfigContext, _group_options
 from regrex.models._checkpoint_reference import (
     _CheckpointReference,
+    _load_checkpoint_descriptor,
     _load_checkpoint_reference,
     _resolve_checkpoint_reference,
 )
@@ -143,7 +144,8 @@ def _declare(
     species, track_ids, data_length = _data_values(data)
     _check_params(config, config_params, checkpoint is not None)
 
-    model_config = _compose_named(_MODEL_GROUP, config, context)
+    model_node = _compose_node(_MODEL_GROUP, config, context)
+    model_config = cast(dict[str, Any], OmegaConf.to_container(model_node, resolve=False))
     unknown = sorted(set(config_params) - set(model_config) - set(GEOMETRY_KEYS) - set(_DATA_KEYS))
     if unknown:
         hints = []
@@ -153,17 +155,17 @@ def _declare(
         _fail(
             TypeError, f"Model config {config!r} has no parameter {', '.join(hints)}; options: {sorted(model_config)}."
         )
-    model_class = _model_class(config, model_config.get("_target_"))
+    model_class = _model_class(config, model_node.get("_target_"))
     conflicts = _data_conflicts(config_params, data_length, track_ids)
 
     length = data_length if data_length is not None else cast("int | None", config_params.get("input_length"))
     head_config = _declare_head(config, head, model_class, length, context) if head is not None else None
 
     if checkpoint is None:
-        model_config = _fill(model_config, config_params, species, track_ids, data_length)
+        model_config = _fill(model_node, config_params, species, track_ids, data_length)
     else:
         # The checkpoint's loader builds the architecture; record only explicit geometry.
-        model_config = {**model_config, **config_params}
+        model_config = _fill(model_node, config_params, None, None, None)
     declaration = _Declaration(
         name=config,
         context=context,
@@ -209,15 +211,22 @@ def _check_params(config: str, config_params: Mapping[str, object], has_checkpoi
             )
 
 
-def _compose_named(group: str, name: str, context: _ConfigContext) -> dict[str, Any]:
-    """Compose ``group/name`` under *context* as a resolved plain dict; unknown names list the options."""
+def _compose_node(group: str, name: str, context: _ConfigContext) -> DictConfig:
+    """Compose ``group/name`` under *context*, unresolved, keeping its interpolation root.
+
+    Unknown names list the options.
+    """
     options = _group_options(group, context)
     if name not in options:
         close = difflib.get_close_matches(name, options, n=3)
         hint = f" Did you mean {close}?" if close else ""
         _fail(ValueError, f"Unknown {group} config {name!r}.{hint} Available {group} configs: {sorted(options)}.")
-    composed = _compose_config(overrides=[f"+{group}={name}"], context=context)[group]
-    return cast(dict[str, Any], OmegaConf.to_container(composed, resolve=True))
+    return cast(DictConfig, _compose_config(overrides=[f"+{group}={name}"], context=context)[group])
+
+
+def _compose_named(group: str, name: str, context: _ConfigContext) -> dict[str, Any]:
+    """Compose ``group/name`` under *context* as a resolved plain dict (see :func:`_compose_node`)."""
+    return cast(dict[str, Any], OmegaConf.to_container(_compose_node(group, name, context), resolve=True))
 
 
 def _model_class(config: str, target: object) -> type[BaseModel] | None:
@@ -273,14 +282,16 @@ def _data_conflicts(
 
 
 def _fill(
-    model_config: Mapping[str, Any],
+    node: DictConfig,
     config_params: Mapping[str, object],
     species: str | None,
     track_ids: tuple[str, ...] | None,
     data_length: int | None,
 ) -> dict[str, Any]:
-    """Merge explicit parameters, then Data values, into the model config before resolution."""
-    node = OmegaConf.create(dict(model_config))
+    """Set explicit parameters, then Data values, on the composed node; then resolve it.
+
+    Resolving last makes interpolations follow the overridden and Data-filled values.
+    """
     with open_dict(node):
         for key, value in config_params.items():
             node[key] = value
@@ -548,7 +559,7 @@ def _load_checkpoint(declaration: _Declaration) -> BaseModel:
     """Load the checkpoint fresh and check it holds the declared architecture without a saved head."""
     checkpoint = declaration.checkpoint
     if checkpoint.kind == "mapping":
-        loaded = hydra.utils.instantiate(dict(cast(Mapping[str, Any], checkpoint.reference)), _convert_="all")
+        loaded = _load_checkpoint_descriptor(cast(Mapping[str, Any], checkpoint.reference))
     elif checkpoint.kind == "local":
         loaded = _load_checkpoint_reference(_CheckpointReference("local", cast(str, checkpoint.reference)))
     else:

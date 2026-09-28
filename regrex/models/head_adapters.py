@@ -65,7 +65,11 @@ class BaseAdapter(BaseModel):
 
     @classmethod
     def constraints_for(cls, head_params: Mapping[str, Any], cut: CutPoint | None) -> ModelConstraints | None:
-        """Head-specific geometry rules; ``None`` keeps the backbone's own constraints."""
+        """Head-specific geometry rules; ``None`` keeps the backbone's own constraints.
+
+        ``head_params`` are the config parameters; nested ``_target_`` components are not
+        instantiated, so the rules can be checked before anything is built.
+        """
         return None
 
     @abstractmethod

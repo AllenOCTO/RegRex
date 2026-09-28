@@ -24,10 +24,12 @@ offline caller gets a network error for them. Spell local files as
 skip the probe.
 
 Once a source is selected, its composition, download and load errors
-propagate; no other source is tried. A Hugging Face probe failure, and a Hugging
-Face HTTP error while loading, keep their type and carry a note (logged and
-attached with ``add_note``) naming the reference and source that could not be
-reached, the likely causes and the local-path spelling.
+propagate; no other source is tried. A loader instantiated from a descriptor
+raises its own exception, not Hydra's ``InstantiationException`` wrapper. A
+Hugging Face probe failure, and a Hugging Face HTTP error while loading, keep
+their type and carry a note (logged and attached with ``add_note``) naming the
+reference and source that could not be reached, the likely causes and the
+local-path spelling.
 
 An optional :class:`~regrex._config._ConfigContext` adds captured external
 config directories to the config lookup. A config reference keeps the context
@@ -35,9 +37,10 @@ it was found with, so loading composes from the same directories. The zoo index
 stays bundled-only; without a context, lookup uses packaged configs as before.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from regrex.models.base import BaseModel
 from regrex.models.model_zoo import (
@@ -169,6 +172,33 @@ def _load_checkpoint_reference(reference: _CheckpointReference) -> BaseModel:
         raise
 
 
+def _load_checkpoint_descriptor(descriptor: Mapping[str, Any]) -> BaseModel:
+    """Build a new model from an inline ``conf/checkpoint/`` loader descriptor.
+
+    Errors propagate as for :func:`_load_checkpoint_reference`, including the note.
+    """
+    from huggingface_hub.errors import HfHubHTTPError
+
+    try:
+        return _instantiate_loader(descriptor)
+    except HfHubHTTPError as exc:
+        _note_unreachable(exc, str(descriptor.get("path", descriptor["_target_"])), "mapping")
+        raise
+
+
+def _instantiate_loader(descriptor: Mapping[str, Any]) -> BaseModel:
+    """Instantiate a loader descriptor, re-raising the loader's own error rather than Hydra's wrapper."""
+    import hydra.utils
+    from hydra.errors import InstantiationException
+
+    try:
+        return cast(BaseModel, hydra.utils.instantiate(descriptor, _convert_="all"))
+    except InstantiationException as exc:
+        if exc.__cause__ is None:
+            raise
+        raise exc.__cause__ from None
+
+
 def _load_reference(reference: _CheckpointReference) -> BaseModel:
     if reference.kind == "zoo":
         alias = _load_bundled_registry()[reference.location]
@@ -176,14 +206,12 @@ def _load_reference(reference: _CheckpointReference) -> BaseModel:
             alias, reference.location, cache=DEFAULT_CACHE_DIR, device=None, s3_kwargs=None, hf_token=None
         )
     if reference.kind == "config":
-        import hydra.utils
-
         from regrex._config import _compose_config
 
         cfg = _compose_config(
             overrides=[f"+{_CHECKPOINT_GROUP}={reference.location}"], context=reference.config_context
         )
-        return cast(BaseModel, hydra.utils.instantiate(cfg[_CHECKPOINT_GROUP], _convert_="all"))
+        return _instantiate_loader(cfg[_CHECKPOINT_GROUP])
     if reference.kind in ("s3", "huggingface"):
         return _load_checkpoint_source(reference.location)
     return _load_local_checkpoint(Path(reference.location))

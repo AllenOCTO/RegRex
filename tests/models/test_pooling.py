@@ -277,6 +277,14 @@ class TestCheckInputBins:
         with pytest.raises(ValueError, match=r"input_bins \(4\) must equal n_bins \(3\)"):
             FlattenPool(3).check_input_bins(4)
 
+    def test_rule_runs_from_constructor_params_without_building(self):
+        FlattenPool.check_bins(3, n_bins=3)
+        with pytest.raises(ValueError, match=r"input_bins \(4\) must equal n_bins \(3\)"):
+            FlattenPool.check_bins(4, n_bins=3)
+        with pytest.raises(ValueError, match=r"input_bins \(2\) >= n_bins \(3\)"):
+            CenterCropPool.check_bins(2, n_bins=3)
+        MeanPool.check_bins(17)
+
     def test_center_crop_requires_minimum_count(self):
         CenterCropPool(3).check_input_bins(5)
         with pytest.raises(ValueError, match=r"input_bins \(2\) >= n_bins \(3\)"):

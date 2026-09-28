@@ -251,6 +251,20 @@ def test_without_data_values_stay_unresolved_with_guidance(caplog: pytest.LogCap
     assert model._preview()["values"]["target_names"]["source"] == "unresolved"
 
 
+def test_interpolations_follow_parameters_and_data(tmp_path: Path, data32: Data) -> None:
+    linked = {
+        **PACKAGED_DILATED_CNN,
+        **TINY,
+        "num_filters": "${model.first_conv_filters}",
+        "input_length": 2114,
+        "linked_length": "${model.input_length}",  # declaration only; never built
+    }
+    root = _write_config(tmp_path / "lab", "model", "lab_linked", linked)
+    config = Model("lab_linked", data=data32, first_conv_filters=8, config_dirs=[root]).config["model"]
+    assert (config["first_conv_filters"], config["num_filters"]) == (8, 8)
+    assert config["linked_length"] == 32  # follows the Data-filled input_length, not 2114
+
+
 def test_unknown_names_and_parameters_are_actionable() -> None:
     with pytest.raises(ValueError, match=r"Unknown model config 'crestemplate'.*Did you mean \['crested'\]"):
         Model("crestemplate")
@@ -287,6 +301,7 @@ def test_checkpoint_with_encoder_head_declares_offline(
     tmp_path: Path, offline: list[MagicMock], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     factory = _forbid_factory(monkeypatch, "regrex.models.alphagenome", "create_alphagenome")
+    instantiate = _forbid(monkeypatch, "hydra.utils.instantiate")  # no head component is built either
     data = _data(tmp_path, "mpra400", input_length=400, track_ids=("activity",))
 
     model = Model("alphagenome", checkpoint="alphagenome_all_folds", head="mpra", data=data)
@@ -307,6 +322,9 @@ def test_checkpoint_with_encoder_head_declares_offline(
     }
     with pytest.raises(ValueError, match="FlattenPool"):
         Model("alphagenome", checkpoint="alphagenome_all_folds", head=three_bins, data=data)
+    explicit = Model("alphagenome", checkpoint="alphagenome_all_folds", head="mpra", input_length=400)
+    assert explicit.config["head"]["pooling"]["n_bins"] == 4
+    assert instantiate.call_count == 0
 
 
 def test_encoder_head_without_data_keeps_auto_unresolved() -> None:
@@ -386,6 +404,25 @@ def test_repo_id_is_unprobed_until_build_and_keeps_error_type(data32: Data, monk
     note = "\n".join(raised.value.__notes__)
     assert K6_NOTE in note and "'org/private-model'" in note and "huggingface" in note
     assert "HF_TOKEN" in note and "hf auth login" in note and "./org/private-model" in note
+
+
+def failing_loader(**params: object) -> BaseModel:
+    """A checkpoint loader whose download is refused."""
+    raise RepositoryNotFoundError("401 private repo")
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["checkpoint-config", "mapping"])
+def test_descriptor_loader_errors_keep_their_type_and_note(tmp_path: Path, data32: Data, named: bool) -> None:
+    descriptor = {"_target_": f"{__name__}.failing_loader", "path": "org/private-model"}
+    root = _write_config(tmp_path / "lab", "checkpoint", "lab_private", descriptor)
+    checkpoint = "lab_private" if named else descriptor
+    model = Model("dilated_cnn", checkpoint=checkpoint, data=data32, config_dirs=[root])
+
+    with pytest.raises(RepositoryNotFoundError) as raised:
+        model._build(seed=0)
+    note = "\n".join(raised.value.__notes__)
+    assert K6_NOTE in note and "HF_TOKEN" in note
+    assert ("'lab_private'" if named else "'org/private-model'") in note
 
 
 def test_hf_load_errors_carry_the_note(monkeypatch: pytest.MonkeyPatch) -> None:
