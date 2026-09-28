@@ -338,6 +338,15 @@ def test_pilot_subset_is_evenly_spaced_across_splits(synthetic):
     assert set(pilot["source_bed_row"]) <= set(cohort["source_bed_row"])
 
 
+def test_pilot_subset_covers_every_split_even_when_splits_are_clustered(synthetic):
+    cohort, _ = _select(synthetic[0], "human")
+    # Cohort order is chr1 train, chr2 val, chrX train: global spacing of 2 rows would pick train only.
+    assert prep.pilot_subset(cohort, 2)["cohort_split"].tolist() == ["train", "val"]
+    assert prep.pilot_subset(cohort, 4)["cohort_split"].value_counts().to_dict() == {"train": 3, "val": 1}
+    with pytest.raises(prep.PreparationError, match="cannot cover"):
+        prep.pilot_subset(cohort, 1)
+
+
 def test_plan_is_repeatable_without_building(synthetic, tmp_path):
     cfg, recipe_path, *_ = synthetic
     first = prep.plan(cfg, tmp_path / "a", recipe_path, _pinned_head(cfg))
@@ -345,6 +354,10 @@ def test_plan_is_repeatable_without_building(synthetic, tmp_path):
     assert first["selection"] == second["selection"]
     assert first["full_cohort_bed_sha256"] == second["full_cohort_bed_sha256"]
     assert not (tmp_path / "a" / prep.STORE_NAME).exists()
+    written = json.loads((tmp_path / "a" / "plan.json").read_text())["full_cohort_builder_config"]
+    assert written["species"]["human"]["bed"] == str(tmp_path / "a" / "cohort" / "human.full.bed")
+    assert list(written["species"]["human"]["bigwigs"]) == list(TRACKS)
+    assert "bin_size" not in written and "target_length" not in written
 
 
 # --------------------------------------------------------------------------- end to end

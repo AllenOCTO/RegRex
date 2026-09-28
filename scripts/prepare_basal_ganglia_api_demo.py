@@ -19,7 +19,7 @@ one output bin holding the mean signal over each peak. This script:
 
 Subcommands::
 
-    # Selection and resolved builder config only (no build); repeatable to check determinism.
+    # Selection and the resolved full-cohort builder config in plan.json (no build); repeatable.
     uv run --group s3 python scripts/prepare_basal_ganglia_api_demo.py plan --work-dir WORK
 
     # Local all-track pilot on an evenly spaced subset of the cohort (not publishable).
@@ -337,11 +337,22 @@ def select_cohort(
 
 
 def pilot_subset(cohort: pd.DataFrame, n_rows: int) -> pd.DataFrame:
-    """Evenly spaced cohort rows, covering both splits, for a bounded timing pilot."""
+    """Bounded timing pilot: rows allocated to each split in proportion (at least one each),
+    evenly spaced within the split, returned in cohort order."""
     if n_rows >= len(cohort):
         return cohort.copy()
-    positions = np.unique(np.linspace(0, len(cohort) - 1, n_rows).round().astype(int))
-    return cohort.iloc[positions].reset_index(drop=True)
+    sizes = cohort["cohort_split"].value_counts().reindex(COHORT_SPLITS, fill_value=0)
+    sizes = sizes[sizes > 0]
+    if n_rows < len(sizes):
+        _fail(f"--pilot-rows {n_rows} cannot cover the {len(sizes)} cohort splits; use at least {len(sizes)}.")
+    allocation = {split: max(1, round(n_rows * int(size) / len(cohort))) for split, size in sizes.items()}
+    largest = max(allocation, key=lambda split: allocation[split])
+    allocation[largest] += n_rows - sum(allocation.values())
+    positions = []
+    for split, n_split in allocation.items():
+        rows = np.flatnonzero(cohort["cohort_split"].to_numpy() == split)
+        positions.append(rows[np.linspace(0, len(rows) - 1, n_split).round().astype(int)])
+    return cohort.iloc[np.sort(np.concatenate(positions))].reset_index(drop=True)
 
 
 def frame_digest(frame: pd.DataFrame) -> str:
@@ -689,7 +700,7 @@ def write_json(path: Path, payload: Any) -> None:
 
 
 def plan(cfg: Mapping[str, Any], work_dir: Path, recipe_path: Path, head: HeadFn | None) -> dict[str, Any]:
-    """Check inputs, select cohorts and write cohort files plus the resolved builder config."""
+    """Check inputs, select cohorts and write cohort files plus plan.json with the full-cohort builder config."""
     work_dir.mkdir(parents=True, exist_ok=True)
     recipe = cfg["recipe"]
     identities = check_input_identities(cfg, head, stage="before") if head is not None else None
@@ -720,6 +731,9 @@ def plan(cfg: Mapping[str, Any], work_dir: Path, recipe_path: Path, head: HeadFn
         "input_identities_before": identities,
         "selection": selection,
         "full_cohort_bed_sha256": bed_hashes,
+        "full_cohort_builder_config": resolve_builder_config(
+            cfg, {species: work_dir / "cohort" / f"{species}.full.bed" for species in cohorts}, work_dir / STORE_NAME
+        ),
     }
     write_json(work_dir / "plan.json", result)
     return {**result, "cohorts": cohorts, "fasta_lengths": fasta_lengths}
