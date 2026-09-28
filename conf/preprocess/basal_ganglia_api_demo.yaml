@@ -28,11 +28,16 @@ recipe:
     bucket: s2f-data
     mount: /s3_data/s2f-data
   # Declarations for the later T19 metadata publisher; the script writes them as a sidecar only.
+  # target_kind is the TargetMetadata kind of the `target` array; strand is every track's
+  # `strand` annotation role (ATAC is unstranded).
   declarations:
     target_kind: continuous
+    strand: "."
+  # Provenance only: how the signal was produced. TargetMetadata has no fields for these, so they
+  # are recorded apart from the declarations and are not metadata-publisher input.
+  provenance_notes:
     normalization: per-TSS
     uncovered_signal: measured_zero
-    strand: unknown
   species:
     Homo_sapiens:
       fasta: {key: genomes/fasta/hg38.fa, version_id: "lCsx9ikSUvD5F9zcGrEMKmHEXMzur.TT", crc64nvme: "XdBp+kK+deY=", size: 3273481150}

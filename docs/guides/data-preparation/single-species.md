@@ -436,7 +436,9 @@ Limitations:
 
 - Identity checks before and after the build detect replaced source objects. They do not prove
   that the mounted FASTA and BigWig bytes read during the build were the pinned versions.
-- Target kind (`continuous`, per-TSS normalized) and track strand (`unknown`) are in
-  `metadata_declarations.json` only; they are not yet published as dataset metadata.
+- Target kind (`continuous`) and track strand (`.`, unstranded ATAC) are in
+  `metadata_declarations.json` only; they are not yet published as dataset metadata. Its
+  separate `provenance_notes` (per-TSS normalization, uncovered bases as measured zero) are
+  provenance only, not target metadata.
 - This is a software demonstration cohort, not a powered scientific sample. Rows on the same
   chromosome may overlap, and the reserved test chromosomes are not part of it.

@@ -35,7 +35,8 @@ Subcommands::
 Identity checks before and after the run detect replaced source objects. They do not prove that
 the mounted FASTA/BigWig bytes read during the run were the pinned versions; the manifest records
 this limitation. The target-kind and strand declarations are written as a sidecar for the later
-metadata publisher, not into the store.
+metadata publisher, not into the store; normalization and uncovered-signal notes sit apart in
+that sidecar as provenance only.
 """
 
 from __future__ import annotations
@@ -94,12 +95,12 @@ PROVENANCE_LIMITATIONS = (
     "during the run were the pinned versions; source objects were not copied or hashed.",
     "Region BED bytes are hashed (sha256) exactly as read, in addition to their S3 identity.",
     "The 'merged' peak-calling method and union scope of merged_peaks.bed are undocumented.",
-    "Replicate aggregation of the BigWig tracks is undocumented; track strandedness is not "
-    "established and is declared unknown.",
+    "Replicate aggregation of the BigWig tracks is undocumented. ATAC tracks are declared unstranded ('.').",
     "Rows may overlap other rows on the same chromosome within a partition; the cohort is not an "
     "independent-locus scientific sample.",
-    "Target kind, normalization and strand are recorded in metadata_declarations.json only; they "
-    "still need to be applied through the accepted metadata publisher.",
+    "Target kind and track strand are recorded in metadata_declarations.json only; they still "
+    "need to be applied through the accepted metadata publisher. Its provenance_notes "
+    "(normalization, uncovered signal) are not TargetMetadata fields.",
 )
 
 
@@ -675,21 +676,27 @@ def resource_usage() -> dict[str, float]:
 
 
 def metadata_declarations(cfg: Mapping[str, Any]) -> dict[str, Any]:
-    """Target-kind and strand declarations to apply later through the metadata publisher."""
-    declared = cfg["recipe"]["declarations"]
+    """Declarations to apply later through the metadata publisher, and provenance kept apart.
+
+    Per species, ``target_metadata`` maps the target array to its TargetMetadata payload and
+    ``track_strand`` gives each track's ``strand`` annotation role. ``provenance_notes`` describe
+    how the signal was produced; TargetMetadata has no fields for them, so they are not publisher
+    input.
+    """
+    recipe = cfg["recipe"]
+    declared = recipe["declarations"]
     return {
         "status": "not published to the store; apply through the accepted metadata publisher",
         "species": {
             species: {
-                "target": {
-                    "array": "target",
-                    "kind": declared["target_kind"],
-                    "normalization": declared["normalization"],
-                    "uncovered_signal": declared["uncovered_signal"],
-                },
+                "target_metadata": {"target": {"kind": declared["target_kind"]}},
                 "track_strand": dict.fromkeys(spec["tracks"], declared["strand"]),
             }
-            for species, spec in cfg["recipe"]["species"].items()
+            for species, spec in recipe["species"].items()
+        },
+        "provenance_notes": {
+            "status": "provenance only; not TargetMetadata fields and not metadata-publisher input",
+            **recipe["provenance_notes"],
         },
     }
 

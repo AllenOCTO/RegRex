@@ -20,7 +20,7 @@ import pyBigWig
 import pytest
 from pyfaidx import Fasta
 
-from regrex.api import Data
+from regrex.api import Data, TargetMetadata
 from regrex.utils.sequence_encoding import N_INDEX, NUC_TO_IDX, PADDING_INDEX
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -155,12 +155,8 @@ def _write_inputs(mount: Path) -> tuple[dict[str, Any], dict[str, dict[str, dict
             "split_variable": "cohort_split",
             "assign_unlocalized_scaffolds": True,
             "source": {"bucket": "synthetic", "mount": str(mount)},
-            "declarations": {
-                "target_kind": "continuous",
-                "normalization": "per-TSS",
-                "uncovered_signal": "measured_zero",
-                "strand": "unknown",
-            },
+            "declarations": {"target_kind": "continuous", "strand": "."},
+            "provenance_notes": {"normalization": "per-TSS", "uncovered_signal": "measured_zero"},
             "species": recipe_species,
         },
     }
@@ -227,6 +223,20 @@ def test_repository_recipe_is_the_accepted_demo_recipe():
     assert human["fasta"]["key"] == "genomes/fasta/hg38.fa"
     assert marmoset["fasta"]["key"] == "genomes/fasta/calJac4.fa"
     assert len(prep.pinned_inputs(cfg)) == 60 + 55 + 6
+
+
+def test_repository_declarations_are_unstranded_and_keep_provenance_apart():
+    cfg = prep.load_recipe(prep.DEFAULT_RECIPE)
+    declarations = prep.metadata_declarations(cfg)
+    target_fields = TargetMetadata.__required_keys__ | TargetMetadata.__optional_keys__
+    for species, spec in cfg["recipe"]["species"].items():
+        declared = declarations["species"][species]
+        assert declared["target_metadata"] == {"target": {"kind": "continuous"}}
+        assert set(declared["target_metadata"]["target"]) <= target_fields
+        assert declared["track_strand"] == dict.fromkeys(spec["tracks"], ".")
+    notes = declarations["provenance_notes"]
+    assert (notes["normalization"], notes["uncovered_signal"]) == ("per-TSS", "measured_zero")
+    assert notes["status"].startswith("provenance only")
 
 
 @pytest.mark.parametrize(
@@ -382,8 +392,9 @@ def test_build_publish_and_verify_end_to_end(synthetic, tmp_path, clean_revision
     assert manifest["input_identities_before"] == manifest["input_identities_after"]
     assert manifest["rows_on_contigs_absent_from_track"]["human"] == {"VIP_GABA": {"chr2": 2}}
     declarations = json.loads((run_dir / "metadata_declarations.json").read_text())
-    assert declarations["species"]["human"]["target"]["kind"] == "continuous"
-    assert set(declarations["species"]["human"]["track_strand"].values()) == {"unknown"}
+    assert declarations["species"]["human"]["target_metadata"] == {"target": {"kind": "continuous"}}
+    assert set(declarations["species"]["human"]["track_strand"].values()) == {"."}
+    assert declarations["provenance_notes"]["uncovered_signal"] == "measured_zero"
 
     data = Data(run_dir / prep.STORE_NAME)
     for species, spec in SPECIES.items():
