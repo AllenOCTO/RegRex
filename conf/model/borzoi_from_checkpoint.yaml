@@ -4,5 +4,5 @@
 # Override the checkpoint path on the command line:
 #   model=borzoi_from_checkpoint model.name=/path/to/last.ckpt
 _target_: regrex.models.load_model
-name: ???       # Required: path to a .ckpt file
+name: ???       # Required: ./relative or /absolute path to a .ckpt file
 device: null    # Optional: 'cpu', 'cuda', etc.

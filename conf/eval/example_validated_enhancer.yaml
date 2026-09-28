@@ -19,10 +19,12 @@ manifest:
 
   # One or more models, shared across the entry below. A list runs the entry once
   # per model (model x eval-method) for a head-to-head comparison. Each value may
-  # be a checkpoint path, a model-zoo name, or a HuggingFace id.
+  # be a checkpoint path, a model-zoo name, or a HuggingFace id. Write local
+  # checkpoints as ./name.ckpt or an absolute path; a bare name is looked up on
+  # the Hugging Face Hub first.
   model:
-    - your_human_model.ckpt
-    - your_mouse_model.ckpt
+    - ./your_human_model.ckpt
+    - ./your_mouse_model.ckpt
 
   enhancer_table: data/enhancers/motor_cortex_enhancers.csv
   coord_column: Coordinates       # chr:start-end, used to fetch sequences from `fasta`

@@ -31,7 +31,8 @@ settings reach both steps as optional keyword arguments: a caller *registry*
 (a loaded ``registry_path`` file) replaces the bundled zoo names in step 1 and
 must be passed to both steps; *hf_token* reaches the probe and the download;
 *cache_dir*, *device* and *s3_kwargs* reach the loaders. Omitted, each keeps
-the defaults used by ``Model(checkpoint=...)``.
+its default: bundled zoo names, the ``HF_TOKEN`` environment token, the default
+cache and no device mapping.
 """
 
 from collections.abc import Mapping

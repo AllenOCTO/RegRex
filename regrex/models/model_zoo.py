@@ -12,7 +12,7 @@ what the reference is:
 - a **local Lightning checkpoint** (``./my.ckpt`` or an absolute path).
 
 The order and its Hugging Face ambiguity rule live in one place,
-:mod:`regrex.models._checkpoint_reference`, shared with ``Model(checkpoint=...)``.
+:mod:`regrex.models._checkpoint_reference`.
 All checkpoint-based paths share one primitive — :func:`_load_local_checkpoint`
 auto-detects the architecture from the checkpoint and dispatches to the matching
 ``load_<arch>_from_lightning_checkpoint`` loader::

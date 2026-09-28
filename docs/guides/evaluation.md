@@ -39,7 +39,10 @@ wandb:
 
 A manifest (`conf/eval/*.yaml`) declares **what to evaluate** — a `manifest`
 mapping holding optional shared fields plus an `entries` list, each entry
-specifying a `model` (checkpoint path), dataset, splits, and metrics:
+specifying a `model` (checkpoint path), dataset, splits, and metrics. `model`
+is resolved like [`load_model`](huggingface-hub.md#from-a-local-checkpoint-or-s3):
+write local checkpoints as `./path.ckpt` or an absolute path, because a relative
+spelling such as `checkpoints/model.ckpt` is looked up on the Hugging Face Hub first.
 
 ```yaml
 manifest:
@@ -219,13 +222,13 @@ The evaluation harness is structured as:
 manifest:
   entries:
     - name: enformer_human
-      model: checkpoints/enformer_human.ckpt
+      model: ./checkpoints/enformer_human.ckpt
       dataset: single_species
       splits: [test, val]
       metrics: [pearson_per_target, spearman_per_target, mae, r2]
 
     - name: dcnn_human
-      model: checkpoints/dcnn_human.ckpt
+      model: ./checkpoints/dcnn_human.ckpt
       dataset: single_species_scalar
       splits: [test]
       metrics: [pearson_across_batch, ccc, zero_penalty]

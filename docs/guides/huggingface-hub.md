@@ -55,12 +55,14 @@ model = load_model("./checkpoints/best.ckpt")
 model = load_model("s3://my-bucket/checkpoints/best.ckpt")
 ```
 
-Names are resolved in one order, shared with `Model(checkpoint=...)`: registered
-name, `conf/checkpoint/` config, `s3://` URI, Hugging Face repo ID, then local
-file. A relative spelling such as `best.ckpt` or `checkpoints/best.ckpt` is also a
-valid repo ID, so it is looked up on the Hub first. A Hub error (missing, gated or
-private repo, no network) is raised unchanged and never falls back to a local
-file. Write local files as `./best.ckpt` or an absolute path to skip the Hub.
+Names are resolved in one order: registered name, `conf/checkpoint/` config,
+`s3://` URI, Hugging Face repo ID, then local file. A relative spelling such as
+`best.ckpt` or `checkpoints/best.ckpt` is also a valid repo ID, so it is looked up
+on the Hub first. A Hub error (missing, gated or private repo, no network) is
+raised unchanged and never falls back to a local file. Write local files as
+`./best.ckpt` or an absolute path to skip the Hub. Evaluation manifests and the
+`alphagenome_from_checkpoint`/`borzoi_from_checkpoint` model configs resolve their
+checkpoint strings the same way; `enformer_from_checkpoint` takes a local path only.
 
 !!! note "S3 needs the `s3` group"
     Loading from `s3://` requires the optional `s3` dependency group

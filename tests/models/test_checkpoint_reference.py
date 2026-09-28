@@ -403,3 +403,33 @@ def test_load_model_s3_routes_by_scheme_with_caller_settings(
     download.assert_called_once_with("s3://bucket/key.ckpt", cache_dir=tmp_path / "cache", s3_kwargs=s3_kwargs)
     hub["model_info"].assert_not_called()
     assert model.training
+
+
+def _checkpoint_strings(node: object) -> list[str]:
+    if isinstance(node, dict):
+        return [found for value in node.values() for found in _checkpoint_strings(value)]
+    if isinstance(node, list):
+        return [found for value in node for found in _checkpoint_strings(value)]
+    return [node] if isinstance(node, str) and node.endswith(".ckpt") and not node.startswith("s3://") else []
+
+
+def test_packaged_eval_examples_spell_local_checkpoints_so_they_skip_the_hub(
+    calls: Calls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from huggingface_hub.errors import HFValidationError
+    from huggingface_hub.utils import validate_repo_id
+
+    monkeypatch.delenv("EVAL_CHECKPOINT", raising=False)
+    references = [
+        reference
+        for path in sorted((CONF / "eval").glob("*.yaml"))
+        for reference in _checkpoint_strings(OmegaConf.to_container(OmegaConf.load(path), resolve=True))
+    ]
+    assert "./checkpoints/toy_model.ckpt" in references
+    for reference in references:
+        with pytest.raises(HFValidationError):
+            validate_repo_id(reference)
+
+    path = _touch("checkpoints/toy_model.ckpt")
+    assert _resolve_checkpoint_reference("./checkpoints/toy_model.ckpt") == _CheckpointReference("local", str(path))
+    calls.probe.assert_not_called()
