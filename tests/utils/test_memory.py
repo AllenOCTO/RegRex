@@ -69,3 +69,10 @@ def test_require_memory_raises_with_size_and_remedy(monkeypatch: pytest.MonkeyPa
     memory.require_memory(610_000_000, what="reading x", remedy="read less")
     with pytest.raises(MemoryError, match=r"reading x needs about 846\.0 MB, but only 610\.0 MB .*; read less\."):
         memory.require_memory(846_000_000, what="reading x", remedy="read less")
+
+
+def test_small_sizes_are_reported_in_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(memory, "available_memory_bytes", lambda: 179)
+
+    with pytest.raises(MemoryError, match=r"needs about 180 bytes, but only 179 bytes"):
+        memory.require_memory(180, what="reading x", remedy="read less")

@@ -92,7 +92,9 @@ def available_memory_bytes() -> int:
 
 
 def _format_bytes(n_bytes: int) -> str:
-    return f"{n_bytes / 1e9:.1f} GB" if n_bytes >= 1e9 else f"{n_bytes / 1e6:.1f} MB"
+    if n_bytes >= 1e9:
+        return f"{n_bytes / 1e9:.1f} GB"
+    return f"{n_bytes / 1e6:.1f} MB" if n_bytes >= 1e6 else f"{n_bytes:,} bytes"
 
 
 def require_memory(n_bytes: int, *, what: str, remedy: str) -> None:
