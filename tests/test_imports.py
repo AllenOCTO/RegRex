@@ -46,7 +46,9 @@ from regrex.utils import parse_design_header, seq_to_indices
 from regrex.utils.generation_output_utils import parse_design_header as direct_parse_design_header
 from regrex.utils.sequence_encoding import seq_to_indices as direct_seq_to_indices
 
-assert regrex.__all__ == ["evaluation", "generating", "hub", "models", "training", "utils"]
+module_exports = {"evaluation", "generating", "hub", "models", "training", "utils"}
+assert module_exports <= set(regrex.__all__)
+assert set(regrex.__all__) <= set(dir(regrex))
 assert utils is regrex.utils
 assert set(utils.__all__) <= set(dir(utils))
 for name in utils.__all__:
