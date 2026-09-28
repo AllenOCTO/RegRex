@@ -21,11 +21,11 @@ import regrex
 from regrex import (
     Data,
     Model,
-    StageResult,
     TargetMetadata,
     Task,
     TrainingExperiment,
     TrainingResult,
+    TrainingStageResult,
 )
 
 PUBLIC_EXPORTS = (
@@ -35,7 +35,7 @@ PUBLIC_EXPORTS = (
     "Task",
     "TrainingExperiment",
     "TrainingResult",
-    "StageResult",
+    "TrainingStageResult",
     "set_config_dirs",
 )
 LEGACY_MODULES = ("evaluation", "generating", "hub", "models", "training", "utils")
@@ -318,7 +318,7 @@ def test_target_metadata_requires_kind_and_allows_categorical_class_order() -> N
 
 
 def test_load_model_signatures_preserve_default_selection() -> None:
-    for result_type in (StageResult, TrainingResult):
+    for result_type in (TrainingStageResult, TrainingResult):
         signature = inspect.signature(result_type.load_model)
         assert tuple(signature.parameters) == ("self", "checkpoint")
         assert signature.parameters["checkpoint"].default == "best"
@@ -353,7 +353,7 @@ def test_load_model_signatures_preserve_default_selection() -> None:
         (TrainingExperiment.preview, ("self",), "Mapping[str, object]"),
         (TrainingExperiment.to_yaml, ("self", "path"), "Path"),
         (TrainingExperiment.run, ("self",), "TrainingResult"),
-        (StageResult.load_model, ("self", "checkpoint"), "Model"),
+        (TrainingStageResult.load_model, ("self", "checkpoint"), "Model"),
         (TrainingResult.load_model, ("self", "checkpoint"), "Model"),
     ],
 )
@@ -387,7 +387,7 @@ def test_unsupported_operations_are_logged_and_do_not_write(
     model = object.__new__(Model)
     task = object.__new__(Task)
     experiment = object.__new__(TrainingExperiment)
-    stage = StageResult(metrics={}, config={}, provenance={}, artifacts={}, best_checkpoint=path)
+    stage = TrainingStageResult(metrics={}, config={}, provenance={}, artifacts={}, best_checkpoint=path)
     result = TrainingResult(
         model=model,
         metrics={},
@@ -444,7 +444,7 @@ def test_result_records_preserve_supplied_state_and_shallow_snapshots(tmp_path: 
     artifacts = {"config": tmp_path / "resolved.yaml"}
     best = tmp_path / "best.ckpt"
     last = tmp_path / "last.ckpt"
-    stage = StageResult(
+    stage = TrainingStageResult(
         metrics=metrics,
         config=config,
         provenance=provenance,
@@ -493,7 +493,7 @@ def test_result_records_preserve_supplied_state_and_shallow_snapshots(tmp_path: 
 
 
 def test_stage_checkpoints_can_be_absent() -> None:
-    stage = StageResult(metrics={}, config={}, provenance={}, artifacts={})
+    stage = TrainingStageResult(metrics={}, config={}, provenance={}, artifacts={})
     assert stage.best_checkpoint is None
     assert stage.last_checkpoint is None
     assert stage.artifacts == {}
@@ -501,14 +501,14 @@ def test_stage_checkpoints_can_be_absent() -> None:
 
 @pytest.fixture
 def training_result(tmp_path: Path) -> TrainingResult:
-    probe = StageResult(
+    probe = TrainingStageResult(
         metrics={"val__loss": 0.5},
         config={"stage": "probe"},
         provenance={"stage": "probe"},
         artifacts={"checkpoint": tmp_path / "probe.ckpt"},
         best_checkpoint=tmp_path / "probe.ckpt",
     )
-    final = StageResult(
+    final = TrainingStageResult(
         metrics={"val__loss": 0.25},
         config={"stage": "final"},
         provenance={"stage": "final"},
@@ -644,9 +644,9 @@ def test_training_result_nan_metric_consistency(
             replace(training_result, stages={"a_final": final}, metrics={"val__corr": overall_metric})
 
 
-@pytest.mark.parametrize("record_type", (StageResult, TrainingResult))
+@pytest.mark.parametrize("record_type", (TrainingStageResult, TrainingResult))
 def test_result_records_use_identity_equality_with_tensor_metrics(
-    record_type: type[StageResult] | type[TrainingResult], training_result: TrainingResult
+    record_type: type[TrainingStageResult] | type[TrainingResult], training_result: TrainingResult
 ) -> None:
     metrics = torch.tensor([0.25, 0.5])
     stage = replace(training_result.stages["a_final"], metrics={"val__loss": metrics})
@@ -667,9 +667,9 @@ def test_result_records_use_identity_equality_with_tensor_metrics(
         assert record != other
 
 
-@pytest.mark.parametrize("record_type", (StageResult, TrainingResult))
+@pytest.mark.parametrize("record_type", (TrainingStageResult, TrainingResult))
 def test_result_records_are_explicitly_unhashable(
-    record_type: type[StageResult] | type[TrainingResult], training_result: TrainingResult
+    record_type: type[TrainingStageResult] | type[TrainingResult], training_result: TrainingResult
 ) -> None:
     record = training_result if record_type is TrainingResult else training_result.stages["a_final"]
     assert record_type.__hash__ is None

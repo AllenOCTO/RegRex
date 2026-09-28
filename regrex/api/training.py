@@ -63,7 +63,7 @@ def _same_metric(actual: float | torch.Tensor, expected: float | torch.Tensor) -
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, eq=False)
-class StageResult:
+class TrainingStageResult:
     """Record actual stage outputs and selected checkpoint paths.
 
     Metrics are final captured trainer metrics, not best-checkpoint re-evaluation
@@ -99,7 +99,7 @@ class StageResult:
         clearly. Eligibility of other explicit paths is not specified by this
         contract. Runtime loading is unsupported here.
         """
-        _unsupported("StageResult.load_model")
+        _unsupported("TrainingStageResult.load_model")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, eq=False)
@@ -125,7 +125,7 @@ class TrainingResult:
 
     model: Model
     metrics: Mapping[str, float | torch.Tensor]
-    stages: Mapping[str, StageResult]
+    stages: Mapping[str, TrainingStageResult]
     config: Mapping[str, object]
     provenance: Mapping[str, object]
     artifacts: Mapping[str, Path]

@@ -63,7 +63,7 @@ class Data:
         target_metadata: Mapping[str, TargetMetadata],
         duplicate_sequence_policy: Literal["auto", "allow", "reject"] = "auto",
     ) -> Data:
-        """Declare one species group of in-memory data without inventing metadata.
+        """Declare one species group of in-memory data from explicitly supplied metadata.
 
         Args:
             seq: Canonically encoded integer DNA, shape ``(N, L)``.

@@ -1,7 +1,7 @@
 # Python API contracts (contract-only scaffold)
 
 **Status: contracts only, not an executable workflow.** `Data`, `Model`, `Task`,
-`TrainingExperiment`, `TrainingResult`, `StageResult` and `TargetMetadata`
+`TrainingExperiment`, `TrainingResult`, `TrainingStageResult` and `TargetMetadata`
 are importable from `regrex`, alongside `set_config_dirs`. Every constructor, factory,
 operation and property on the first four types currently logs and raises
 `NotImplementedError`, as does `set_config_dirs`. They do not compose
@@ -220,11 +220,11 @@ and resumes the current one. Change data/task/head by chaining experiments.
 
 ## Results, ownership and replay
 
-`TrainingResult` and `StageResult` are frozen, keyword-only records. Both require
-`metrics`, `config`, `provenance`, `artifacts`. `StageResult.best_checkpoint`
-and `StageResult.last_checkpoint` are nullable and default to `None`.
+`TrainingResult` and `TrainingStageResult` are frozen, keyword-only records. Both require
+`metrics`, `config`, `provenance`, `artifacts`. `TrainingStageResult.best_checkpoint`
+and `TrainingStageResult.last_checkpoint` are nullable and default to `None`.
 `TrainingResult` additionally requires `model`, a nonempty `stages` mapping from
-stage names to `StageResult` in execution order, and a non-null `best_checkpoint`.
+stage names to `TrainingStageResult` in execution order, and a non-null `best_checkpoint`.
 Its `last_checkpoint` is nullable and defaults to `None`. The overall metrics,
 best checkpoint and last checkpoint must match the final named stage; inconsistent
 records are rejected. Stage order is insertion order, not sorted name order.

@@ -12,7 +12,16 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from . import evaluation, generating, hub, models, training, utils
-    from .api import Data, Model, StageResult, TargetMetadata, Task, TrainingExperiment, TrainingResult, set_config_dirs
+    from .api import (
+        Data,
+        Model,
+        TargetMetadata,
+        Task,
+        TrainingExperiment,
+        TrainingResult,
+        TrainingStageResult,
+        set_config_dirs,
+    )
 
 __version__ = "0.4.2"  # x-release-please-version
 
@@ -24,7 +33,7 @@ _API_EXPORTS = (
     "Task",
     "TrainingExperiment",
     "TrainingResult",
-    "StageResult",
+    "TrainingStageResult",
     "set_config_dirs",
 )
 
@@ -41,7 +50,7 @@ __all__ = [
     "Task",
     "TrainingExperiment",
     "TrainingResult",
-    "StageResult",
+    "TrainingStageResult",
     "set_config_dirs",
 ]
 

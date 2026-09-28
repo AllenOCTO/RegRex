@@ -9,7 +9,7 @@ from ._contracts import _unsupported
 from .data import Data, TargetMetadata
 from .model import Model
 from .task import Task
-from .training import StageResult, TrainingExperiment, TrainingResult
+from .training import TrainingExperiment, TrainingResult, TrainingStageResult
 
 __all__ = [
     "Data",
@@ -18,7 +18,7 @@ __all__ = [
     "Task",
     "TrainingExperiment",
     "TrainingResult",
-    "StageResult",
+    "TrainingStageResult",
     "set_config_dirs",
 ]
 
