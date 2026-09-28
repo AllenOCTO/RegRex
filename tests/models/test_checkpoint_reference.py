@@ -1,7 +1,9 @@
 """Checkpoint-string resolution order, error propagation and fresh loading."""
 
+import logging
+import shutil
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 import torch
@@ -16,7 +18,7 @@ from regrex.models._checkpoint_reference import (
     _resolve_checkpoint_reference,
 )
 from regrex.models.lightning_module import BaseLightningModule
-from regrex.models.model_zoo import _load_bundled_registry, load_model
+from regrex.models.model_zoo import DEFAULT_CACHE_DIR, _load_bundled_registry, load_model
 
 CONF = Path(__file__).resolve().parents[2] / "conf"
 ZOO_NAME = "BG-human-dilatedCNN"
@@ -88,13 +90,16 @@ def test_config_load_instantiates_composed_descriptor(calls: Calls) -> None:
     model = _load_checkpoint_reference(_resolve_checkpoint_reference(CONFIG_NAME))
 
     instantiate = calls.leaves["hydra.utils.instantiate"]
-    assert model is instantiate.return_value
     instantiate.assert_called_once()
     descriptor = instantiate.call_args.args[0]
     assert OmegaConf.to_container(descriptor) == OmegaConf.to_container(
         OmegaConf.load(CONF / "checkpoint" / f"{CONFIG_NAME}.yaml")
     )
-    assert instantiate.call_args.kwargs == {"_convert_": "all"}
+    # Same call-time arguments as a zoo name: the pretrained loader receives only the resolved token.
+    assert instantiate.call_args.kwargs == {"_partial_": True, "_convert_": "all"}
+    loader = instantiate.return_value
+    assert model is loader.return_value
+    assert set(loader.call_args.kwargs) == {"token"}
     calls.probe.assert_not_called()
 
 
@@ -189,7 +194,7 @@ def test_hf_load_uses_source_loader_once(calls: Calls) -> None:
 
     loader = calls.leaves["_load_checkpoint_source"]
     assert model is loader.return_value
-    loader.assert_called_once_with("org/model")
+    loader.assert_called_once_with("org/model", device=None, cache_dir=DEFAULT_CACHE_DIR, s3_kwargs=None, hf_token=None)
 
 
 # ---------------------------------------------------------------------------
@@ -208,7 +213,7 @@ def test_s3_bypasses_hf_and_local(calls: Calls) -> None:
     loader.side_effect = RuntimeError("s3 download failed")
     with pytest.raises(RuntimeError, match="s3 download failed"):
         _load_checkpoint_reference(reference)
-    loader.assert_called_once_with(uri)
+    loader.assert_called_once_with(uri, device=None, cache_dir=DEFAULT_CACHE_DIR, s3_kwargs=None, hf_token=None)
     calls.leaves["_load_local_checkpoint"].assert_not_called()
 
 
@@ -304,3 +309,97 @@ def test_local_reference_matches_load_model(tiny_checkpoint: Path) -> None:
     x = torch.randint(0, 4, (2, SEQ_LEN), generator=torch.Generator().manual_seed(1))
     with torch.no_grad():
         torch.testing.assert_close(resolved(x), loaded(x))
+
+
+# ---------------------------------------------------------------------------
+# Public load_model follows the same resolution (D23/D33)
+# ---------------------------------------------------------------------------
+HUB_ERRORS = [RepositoryNotFoundError("404 Repository Not Found"), GatedRepoError("403 gated repo")]
+
+
+@pytest.fixture()
+def hub(monkeypatch: pytest.MonkeyPatch) -> dict[str, MagicMock]:
+    """Offline Hugging Face probe, file listing and download."""
+    mocks = {name: MagicMock(name=name) for name in ("model_info", "list_repo_files", "hf_hub_download")}
+    for name, mock in mocks.items():
+        monkeypatch.setattr(f"huggingface_hub.{name}", mock)
+    return mocks
+
+
+@pytest.mark.parametrize("error", HUB_ERRORS, ids=["not-found", "gated"])
+def test_load_model_same_named_file_needs_explicit_local_spelling(
+    tiny_checkpoint: Path, hub: dict[str, MagicMock], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error: Exception
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    shutil.copy(tiny_checkpoint, tmp_path / "best.ckpt")
+    hub["model_info"].side_effect = error
+
+    with pytest.raises(type(error)) as raised:
+        load_model("best.ckpt")  # a valid repo ID: probed first, and the Hub's answer is final
+    assert raised.value is error
+    hub["list_repo_files"].assert_not_called()
+
+    first = load_model("./best.ckpt", mode="train")
+    second = load_model("./best.ckpt")
+    assert hub["model_info"].call_count == 1  # the explicit local spelling skips the probe
+    assert first is not second
+    assert first.training and not second.training
+    torch.testing.assert_close(first.state_dict(), second.state_dict())
+
+
+@pytest.mark.parametrize("error", HUB_ERRORS, ids=["not-found", "gated"])
+def test_load_model_hub_listing_errors_keep_their_type(hub: dict[str, MagicMock], error: Exception) -> None:
+    hub["list_repo_files"].side_effect = error
+
+    with pytest.raises(type(error)) as raised:
+        load_model("org/model")
+    assert raised.value is error
+    hub["hf_hub_download"].assert_not_called()
+
+
+def test_load_model_accessible_repo_without_checkpoint_is_a_content_error(hub: dict[str, MagicMock]) -> None:
+    hub["list_repo_files"].return_value = ["README.md"]
+    with pytest.raises(ValueError, match=r"No \.ckpt file found in HuggingFace repo 'org/model'"):
+        load_model("org/model")
+
+
+def test_load_model_threads_settings_and_hides_token(
+    tiny_checkpoint: Path,
+    hub: dict[str, MagicMock],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    secret = "hf_explicit_secret_token"
+    monkeypatch.setenv("HF_TOKEN", "env-token")
+    hub["list_repo_files"].return_value = ["model.ckpt"]
+    hub["hf_hub_download"].return_value = str(tiny_checkpoint)
+
+    with caplog.at_level(logging.DEBUG):
+        model = load_model("org/model", hf_token=secret, cache_dir=tmp_path / "cache", device="cpu")
+
+    assert hub["model_info"].call_args.kwargs["token"] == secret
+    assert hub["list_repo_files"].call_args.kwargs["token"] == secret
+    download = hub["hf_hub_download"].call_args.kwargs
+    assert (download["token"], download["cache_dir"]) == (secret, str(tmp_path / "cache" / "huggingface"))
+    assert not model.training
+    assert {parameter.device.type for parameter in model.parameters()} == {"cpu"}
+
+    hub["model_info"].side_effect = RepositoryNotFoundError("404 Repository Not Found")
+    with caplog.at_level(logging.DEBUG), pytest.raises(RepositoryNotFoundError):
+        load_model("org/other", hf_token=secret)
+    assert secret not in caplog.text
+
+
+def test_load_model_s3_routes_by_scheme_with_caller_settings(
+    tiny_checkpoint: Path, hub: dict[str, MagicMock], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _touch("s3:/bucket/key.ckpt")  # a same-spelled local file is never consulted
+    s3_kwargs = {"region_name": "us-west-2"}
+    with patch("regrex.models.model_zoo._download_from_s3", return_value=tiny_checkpoint) as download:
+        model = load_model("s3://bucket/key.ckpt", cache_dir=tmp_path / "cache", s3_kwargs=s3_kwargs, mode="train")
+
+    download.assert_called_once_with("s3://bucket/key.ckpt", cache_dir=tmp_path / "cache", s3_kwargs=s3_kwargs)
+    hub["model_info"].assert_not_called()
+    assert model.training

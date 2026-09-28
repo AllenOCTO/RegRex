@@ -6,18 +6,20 @@ what the reference is:
 - a **registered name** (see :func:`list_models`) — a zoo name for one of the
   bundled ``conf/checkpoint/`` loader descriptors, listed in
   ``conf/checkpoint/zoo/aliases.yaml``;
+- a **checkpoint config** — a ``conf/checkpoint/`` option such as ``enformer_official``;
 - an **S3 URI** (``s3://bucket/key.ckpt``);
-- a **local Lightning checkpoint** (``path/to/my.ckpt``);
-- a **HuggingFace repo ID** (``org/model``) not in the registry.
+- a **HuggingFace repo ID** (``org/model``) not in the registry;
+- a **local Lightning checkpoint** (``./my.ckpt`` or an absolute path).
 
+The order and its Hugging Face ambiguity rule live in one place,
+:mod:`regrex.models._checkpoint_reference`, shared with ``Model(checkpoint=...)``.
 All checkpoint-based paths share one primitive — :func:`_load_local_checkpoint`
 auto-detects the architecture from the checkpoint and dispatches to the matching
-``load_<arch>_from_lightning_checkpoint`` loader — so the resolution logic lives
-in exactly one place::
+``load_<arch>_from_lightning_checkpoint`` loader::
 
     from regrex.models import load_model
     model = load_model("BG-human-dilatedCNN")          # registry name
-    model = load_model("path/to/my.ckpt")              # local checkpoint
+    model = load_model("./path/to/my.ckpt")            # local checkpoint
     model = load_model("AllenInstitute/BG-human")      # HuggingFace repo ID
 
 To share a new model via the zoo, add a loader descriptor to ``conf/checkpoint/``
@@ -216,24 +218,32 @@ def load_model(
 ) -> BaseModel:
     """Load a model from any source through a single entry point.
 
-    *name* is resolved in this order:
+    *name* is resolved in this order; the first match is final:
 
     1. **Registered model** (see :func:`list_models`) — loaded by
        instantiating its ``conf/checkpoint/`` descriptor (or, with
        *registry_path*, dispatched by the file entry's ``source``).
-    2. **S3 URI** (``s3://bucket/key.ckpt``) — downloaded, then loaded with the
+    2. **Checkpoint config** (a ``conf/checkpoint/`` option) — its descriptor
+       is loaded with the same call-time arguments as a registered name.
+    3. **S3 URI** (``s3://bucket/key.ckpt``) — downloaded, then loaded with the
        architecture auto-detected from the checkpoint.
-    3. **Local checkpoint** (an existing ``.ckpt`` file) — loaded with the
-       architecture auto-detected from the checkpoint.
-    4. **HuggingFace repo ID** (``org/model``) — the repo's ``.ckpt`` is
+    4. **HuggingFace repo ID** — probed on the Hub; the repo's ``.ckpt`` is
        downloaded and loaded with the architecture auto-detected. Enables
        loading private models that are not in the public registry.
+    5. **Local checkpoint** — an existing file, loaded with the architecture
+       auto-detected from the checkpoint.
+
+    A bare or single-slash name (``best.ckpt``, ``runs/best.ckpt``) is a valid
+    repo ID and is probed on the Hub first; any probe error propagates and no
+    same-named local file is used. Write local files as ``./best.ckpt`` or an
+    absolute path to skip the Hub.
 
     Parameters
     ----------
     name
-        Registered model name, ``s3://`` URI, local ``.ckpt`` path, or
-        HuggingFace repo ID (e.g. ``"AllenInstitute/BG-human-dilatedCNN"``).
+        Registered model name, ``checkpoint/`` config option, ``s3://`` URI,
+        HuggingFace repo ID (e.g. ``"AllenInstitute/BG-human-dilatedCNN"``),
+        or local checkpoint path.
     device
         Map checkpoint weights to this device (e.g. ``"cpu"``, ``"cuda:0"``).
     mode
@@ -257,44 +267,30 @@ def load_model(
     Returns
     -------
     BaseModel in the requested *mode* (eval by default), moved to *device* when given.
+
+    Raises
+    ------
+    FileNotFoundError
+        If no source matches; the message lists each source and why it missed.
+    huggingface_hub.errors.HfHubHTTPError, OSError
+        Any Hugging Face probe, listing or download failure, unchanged — for
+        example ``RepositoryNotFoundError`` or ``GatedRepoError``.
+    ValueError
+        If *mode* is invalid, a registry is malformed, or a Hugging Face repo
+        has no ``.ckpt`` file.
     """
+    from regrex.models._checkpoint_reference import _load_checkpoint_reference, _resolve_checkpoint_reference
+
     if mode not in ("eval", "train"):
         msg = f"Invalid mode {mode!r}. Expected 'eval' or 'train'."
         logger.error(msg)
         raise ValueError(msg)
 
-    registry: dict[str, dict] | dict[str, _CheckpointAlias] = (
-        _load_bundled_registry() if registry_path is None else _load_registry(registry_path)
+    registry = None if registry_path is None else _load_registry(registry_path)
+    reference = _resolve_checkpoint_reference(name, registry=registry, hf_token=hf_token)
+    model = _load_checkpoint_reference(
+        reference, registry=registry, cache_dir=cache_dir, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
     )
-    cache = Path(cache_dir) if cache_dir else DEFAULT_CACHE_DIR
-
-    if name in registry:
-        entry = registry[name]
-        if isinstance(entry, _CheckpointAlias):
-            model = _load_checkpoint_alias(
-                entry, name, cache=cache, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
-            )
-        else:
-            model = _load_registered(entry, name, cache=cache, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token)
-    elif name.startswith("s3://"):
-        model = _load_local_checkpoint(_download_from_s3(name, cache_dir=cache, s3_kwargs=s3_kwargs), device=device)
-    elif Path(name).expanduser().is_file():
-        model = _load_local_checkpoint(Path(name).expanduser(), device=device)
-    elif name.endswith(".ckpt"):
-        msg = f"Local checkpoint '{name}' does not exist."
-        logger.error(msg)
-        raise FileNotFoundError(msg)
-    elif "/" in name:
-        logger.info(f"Model '{name}' not in registry; treating as a HuggingFace repo ID")
-        model = _load_from_hf_repo(name, hf_token=hf_token, cache_dir=cache, device=device)
-    else:
-        available = ", ".join(sorted(registry))
-        msg = (
-            f"Unknown model '{name}'. Not a registered name, S3 URI, local .ckpt path, "
-            f"or HuggingFace repo ID. Available models: {available}"
-        )
-        logger.error(msg)
-        raise ValueError(msg)
 
     model.train(mode == "train")
     if device is not None:
@@ -329,18 +325,36 @@ def _load_checkpoint_alias(
     ``Config`` in *s3_kwargs* reach the loader unchanged. Loader errors
     propagate; no other source is tried.
     """
+    logger.info(f"Loading model '{name}' from checkpoint descriptor '{alias.checkpoint}'")
+    return _call_checkpoint_loader(alias.descriptor, cache=cache, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token)
+
+
+def _call_checkpoint_loader(
+    descriptor: DictConfig,
+    *,
+    cache: Path,
+    device: str | None,
+    s3_kwargs: dict | None,
+    hf_token: str | None,
+) -> BaseModel:
+    """Instantiate a ``conf/checkpoint/`` descriptor with the call-time arguments its loader takes.
+
+    A loader in :data:`_CALL_TIME_KWARGS` receives exactly its listed arguments
+    (see :func:`_load_checkpoint_alias`); any other loader is instantiated as
+    written.
+    """
     import hydra.utils
 
-    target = alias.descriptor["_target_"]
+    target = descriptor["_target_"]
     if target == _PRETRAINED_TARGET:
         from regrex.hub.auth import get_hf_token
 
         call_kwargs: dict[str, object] = {"token": get_hf_token(hf_token)}
-    else:
+    elif target == _CHECKPOINT_TARGET:
         call_kwargs = {"device": device, "cache_dir": cache, "s3_kwargs": s3_kwargs, "hf_token": hf_token}
-
-    logger.info(f"Loading model '{name}' from checkpoint descriptor '{alias.checkpoint}'")
-    loader = hydra.utils.instantiate(alias.descriptor, _partial_=True, _convert_="all")
+    else:
+        return cast(BaseModel, hydra.utils.instantiate(descriptor, _convert_="all"))
+    loader = hydra.utils.instantiate(descriptor, _partial_=True, _convert_="all")
     return cast(BaseModel, loader(**call_kwargs))
 
 
@@ -457,7 +471,10 @@ def _load_from_hf_repo(
     Raises
     ------
     ValueError
-        If listing the repo fails or it contains no ``.ckpt`` file.
+        If the repo contains no ``.ckpt`` file.
+    huggingface_hub.errors.HfHubHTTPError, OSError
+        Any listing or download failure, unchanged (for example
+        ``RepositoryNotFoundError`` or ``GatedRepoError``).
     """
     from huggingface_hub import hf_hub_download, list_repo_files
 
@@ -467,10 +484,9 @@ def _load_from_hf_repo(
 
     try:
         files = list_repo_files(repo_id, token=token)
-    except Exception as e:
-        msg = f"Failed to list files in HuggingFace repo '{repo_id}': {e}"
-        logger.error(msg)
-        raise ValueError(msg) from e
+    except Exception as exc:
+        logger.error("Failed to list files in HuggingFace repo %r (%s: %s).", repo_id, type(exc).__name__, exc)
+        raise
 
     ckpt_files = [f for f in files if f.endswith(".ckpt")]
     if not ckpt_files:

@@ -51,8 +51,16 @@ For private repos, ensure `HF_TOKEN` is set or pass `hf_token=` explicitly.
 
 ```python
 model = load_model("/data/zoo/V1_human_DCNN_2048.ckpt")
+model = load_model("./checkpoints/best.ckpt")
 model = load_model("s3://my-bucket/checkpoints/best.ckpt")
 ```
+
+Names are resolved in one order, shared with `Model(checkpoint=...)`: registered
+name, `conf/checkpoint/` config, `s3://` URI, Hugging Face repo ID, then local
+file. A relative spelling such as `best.ckpt` or `checkpoints/best.ckpt` is also a
+valid repo ID, so it is looked up on the Hub first. A Hub error (missing, gated or
+private repo, no network) is raised unchanged and never falls back to a local
+file. Write local files as `./best.ckpt` or an absolute path to skip the Hub.
 
 !!! note "S3 needs the `s3` group"
     Loading from `s3://` requires the optional `s3` dependency group
