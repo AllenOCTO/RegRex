@@ -270,6 +270,8 @@ def test_unknown_names_and_parameters_are_actionable() -> None:
         Model("crestemplate")
     with pytest.raises(TypeError, match=r"no parameter 'num_filter' \(did you mean 'num_filters'\?\)"):
         Model("crested", num_filter=8)
+    with pytest.raises(TypeError, match="no parameter 'bin_size'"):
+        Model("crested", bin_size=1)  # DilatedCNN fixes bin_size; its config does not declare it
     with pytest.raises(TypeError, match=r"\['_target_'\] are reserved Hydra keys"):
         Model("crested", _target_="regrex.models.readout_head.ScalarReadoutHead")
     with pytest.raises(ValueError, match=r"\['input_length'\] cannot be None"):

@@ -146,7 +146,10 @@ def _declare(
 
     model_node = _compose_node(_MODEL_GROUP, config, context)
     model_config = cast(dict[str, Any], OmegaConf.to_container(model_node, resolve=False))
-    unknown = sorted(set(config_params) - set(model_config) - set(GEOMETRY_KEYS) - set(_DATA_KEYS))
+    # A from-scratch factory receives only declared keys (plus the Data-filled ones); with a
+    # checkpoint, geometry keys are assertions checked against the loaded module.
+    allowed = set(model_config) | set(_DATA_KEYS) | (set(GEOMETRY_KEYS) if checkpoint is not None else set())
+    unknown = sorted(set(config_params) - allowed)
     if unknown:
         hints = []
         for key in unknown:
