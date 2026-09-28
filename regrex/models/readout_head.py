@@ -76,6 +76,7 @@ class PooledReadoutConstraints(ModelConstraints):
         problems = super().violations(input_length=input_length, bin_size=bin_size, output_bins=output_bins)
         if self.pooling is not None and self.cut is not None and input_length >= 1:
             try:
+                self.pooling.check_params(**self.pooling_params)
                 self.pooling.check_bins(self.cut.input_bins(input_length), **self.pooling_params)
             except ValueError as error:
                 problems.append(str(error))
@@ -141,7 +142,15 @@ class ScalarReadoutHead(nn.Module):
         pooling = head_params.get("pooling")
         if not isinstance(pooling, Mapping):
             return PooledReadoutConstraints("scalar", cut=cut)
-        pooling_cls = hydra.utils.get_class(pooling["_target_"])
+        target = pooling.get("_target_")
+        if not isinstance(target, str):
+            msg = (
+                "ScalarReadoutHead pooling has no '_target_' naming its class "
+                "(e.g. _target_: regrex.models.pooling.FlattenPool)."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        pooling_cls = hydra.utils.get_class(target)
         if not issubclass(pooling_cls, PoolingStrategy):
             msg = f"ScalarReadoutHead pooling {pooling['_target_']} is not a PoolingStrategy."
             logger.error(msg)

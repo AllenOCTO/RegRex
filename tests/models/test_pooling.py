@@ -284,6 +284,10 @@ class TestCheckInputBins:
         with pytest.raises(ValueError, match=r"input_bins \(2\) >= n_bins \(3\)"):
             CenterCropPool.check_bins(2, n_bins=3)
         MeanPool.check_bins(17)
+        with pytest.raises(ValueError, match=r"FlattenPool requires n_bins >= 1, got 0"):
+            FlattenPool.check_params(n_bins=0)
+        with pytest.raises(ValueError, match=r"AdaptiveAvgPoolFlatten requires output_bins >= 1, got None"):
+            AdaptiveAvgPoolFlatten.check_params()
 
     def test_center_crop_requires_minimum_count(self):
         CenterCropPool(3).check_input_bins(5)

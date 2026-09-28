@@ -270,6 +270,8 @@ def test_unknown_names_and_parameters_are_actionable() -> None:
         Model("crestemplate")
     with pytest.raises(TypeError, match=r"no parameter 'num_filter' \(did you mean 'num_filters'\?\)"):
         Model("crested", num_filter=8)
+    with pytest.raises(TypeError, match=r"\['_target_'\] are reserved Hydra keys"):
+        Model("crested", _target_="regrex.models.readout_head.ScalarReadoutHead")
     with pytest.raises(ValueError, match=r"\['input_length'\] cannot be None"):
         Model("crested", input_length=None)
     with pytest.raises(ValueError, match="Unknown head config 'mpraa'"):
@@ -325,6 +327,40 @@ def test_checkpoint_with_encoder_head_declares_offline(
     explicit = Model("alphagenome", checkpoint="alphagenome_all_folds", head="mpra", input_length=400)
     assert explicit.config["head"]["pooling"]["n_bins"] == 4
     assert instantiate.call_count == 0
+
+
+def _encoder_head(pooling: dict[str, object]) -> dict[str, object]:
+    return {"_target_": "regrex.models.readout_head.ScalarReadoutHead", "attach": "encoder", "pooling": pooling}
+
+
+@pytest.mark.parametrize(
+    ("pooling", "message"),
+    [
+        ({"_target_": "regrex.models.pooling.CenterCropPool", "n_bins": 0}, "CenterCropPool requires n_bins >= 1"),
+        (
+            {"_target_": "regrex.models.pooling.AdaptiveAvgPoolFlatten", "output_bins": 0},
+            "AdaptiveAvgPoolFlatten requires output_bins >= 1",
+        ),
+        ({"n_bins": 3}, "pooling has no '_target_'"),
+    ],
+    ids=["center-crop-zero", "adaptive-zero", "no-target"],
+)
+def test_invalid_pooling_fails_at_declaration_without_building(
+    monkeypatch: pytest.MonkeyPatch, pooling: dict[str, object], message: str
+) -> None:
+    instantiate = _forbid(monkeypatch, "hydra.utils.instantiate")
+    with pytest.raises(ValueError, match=message):
+        Model("alphagenome", checkpoint="alphagenome_all_folds", head=_encoder_head(pooling), input_length=400)
+    assert instantiate.call_count == 0
+
+
+def test_data_conflicts_and_head_problems_share_one_message(tmp_path: Path) -> None:
+    data = _data(tmp_path, "mpra400", input_length=400)
+    three_bins = _encoder_head({"_target_": "regrex.models.pooling.FlattenPool", "n_bins": 3})
+    with pytest.raises(ValueError) as error:
+        Model("alphagenome", checkpoint="alphagenome_all_folds", head=three_bins, data=data, input_length=281)
+    assert "explicit input_length=281 conflicts with Data.input_length=400" in str(error.value)
+    assert "input_bins (4) must equal n_bins (3)" in str(error.value)
 
 
 def test_encoder_head_without_data_keeps_auto_unresolved() -> None:
@@ -492,6 +528,13 @@ def test_configured_initialization_follows_the_run_seed(data32: Data) -> None:
     _states_equal(first, same)
     assert _states_differ(first, other)
     assert torch.equal(torch.random.get_rng_state(), rng_before)
+
+
+def test_build_does_not_reseed_cuda(data32: Data, monkeypatch: pytest.MonkeyPatch) -> None:
+    cuda_seed = MagicMock(name="torch.cuda.manual_seed_all")
+    monkeypatch.setattr("torch.cuda.manual_seed_all", cuda_seed)
+    Model("dilated_cnn", data=data32, **TINY)._build(seed=7)
+    assert cuda_seed.call_count == 0
 
 
 def test_new_head_initialization_follows_the_seed_and_keeps_checkpoint_weights(

@@ -159,7 +159,13 @@ def _declare(
     conflicts = _data_conflicts(config_params, data_length, track_ids)
 
     length = data_length if data_length is not None else cast("int | None", config_params.get("input_length"))
-    head_config = _declare_head(config, head, model_class, length, context) if head is not None else None
+    try:
+        head_config = _declare_head(config, head, model_class, length, context) if head is not None else None
+    except ValueError as exc:
+        if not conflicts:
+            raise
+        # Report the Data conflicts together with the head's problems, in one message.
+        raise_constraint_violations(f"model {config!r} with its head", [*conflicts, str(exc)])
 
     if checkpoint is None:
         model_config = _fill(model_node, config_params, species, track_ids, data_length)
@@ -197,7 +203,14 @@ def _data_values(data: Data | None) -> tuple[str | None, tuple[str, ...] | None,
 
 
 def _check_params(config: str, config_params: Mapping[str, object], has_checkpoint: bool) -> None:
-    """Reject null geometry and, with a checkpoint, every non-geometry parameter."""
+    """Reject Hydra directives, null geometry and, with a checkpoint, every non-geometry parameter."""
+    reserved = sorted(key for key in config_params if key.startswith("_"))
+    if reserved:
+        _fail(
+            TypeError,
+            f"Model {config!r}: {reserved} are reserved Hydra keys, not parameters; "
+            "choose another model config instead of replacing its _target_.",
+        )
     nulls = sorted(key for key in {*GEOMETRY_KEYS, *_DATA_KEYS} if key in config_params and config_params[key] is None)
     if nulls:
         _fail(ValueError, f"Model {config!r}: {nulls} cannot be None; omit a parameter to keep the config value.")
@@ -522,7 +535,8 @@ def _materialize(declaration: _Declaration, *, seed: int) -> BaseModel:
 
     Configured initialization and a new head's initialization follow *seed*; a
     checkpoint is resolved (replaying the captured context) and loaded fresh, so runs
-    never share a module or trained state. The global RNG state is left unchanged.
+    never share a module or trained state. Construction runs on the CPU: only the CPU
+    generator is seeded, and its global state is restored afterwards.
     """
     if isinstance(seed, bool) or not isinstance(seed, int):
         _fail(TypeError, f"seed must be an int, got {type(seed).__name__}.")
@@ -532,7 +546,7 @@ def _materialize(declaration: _Declaration, *, seed: int) -> BaseModel:
         _get(declaration, "input_length")
 
     with torch.random.fork_rng(devices=[]):
-        torch.manual_seed(seed)
+        torch.default_generator.manual_seed(seed)  # torch.manual_seed would also reseed CUDA
         if declaration.checkpoint is None:
             backbone = cast(
                 BaseModel,
