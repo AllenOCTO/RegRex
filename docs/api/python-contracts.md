@@ -166,7 +166,10 @@ Model("crested").target_names                     # ValueError: filled from Data
   every problem: the architecture's constraints (for example Enformer's
   `output_bins <= input_length // bin_size`), or, for a head at a cut point, the cut
   point's and the head's rules. A model whose factory declares no BaseModel return
-  class gets no pre-build checks, only the checks after building.
+  class gets no pre-build checks, only the checks after building, and cannot take a
+  checkpoint (its architecture could not be checked). Data fills only parameters the
+  config's target accepts; a config that loads saved weights raises `TypeError` with
+  Data and takes its weights as `checkpoint=` on the architecture config instead.
 - **Heads** name a `conf/head/` config or give one inline; they are sized from the
   Data, and `auto` bin counts resolve from its length and are recorded in
   `config["head"]`. `supported_heads` lists the head configs whose class accepts the

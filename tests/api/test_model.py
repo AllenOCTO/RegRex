@@ -203,6 +203,11 @@ def undeclared_factory(target_names, input_length, output_bins, **params):  # no
     return create_dilated_cnn(target_names, input_length=16, output_bins=output_bins, **params)
 
 
+def not_a_model_factory(**params):  # noqa: ANN003, ANN201
+    """An unannotated user factory that returns a plain module, not a BaseModel."""
+    return torch.nn.Linear(1, 1)
+
+
 # ---------------------------------------------------------------------------
 # 1. Offline declaration and preview (paper case 1)
 # ---------------------------------------------------------------------------
@@ -431,6 +436,47 @@ def test_undeclared_factory_skips_prebuild_checks_but_not_postbuild(tmp_path: Pa
 def test_non_model_class_is_rejected_as_model_config() -> None:
     with pytest.raises(ValueError, match="ScalarReadoutHead, which is not a BaseModel"):
         Model("scalar_readout_head")
+
+
+def test_undeclared_factory_result_must_be_a_base_model(tmp_path: Path, data32: Data) -> None:
+    root = _write_config(tmp_path / "lab", "model", "lab_linear", {"_target_": f"{__name__}.not_a_model_factory"})
+    model = Model("lab_linear", data=data32, config_dirs=[root])
+    with pytest.raises(TypeError, match="model config 'lab_linear' built Linear, not a BaseModel"):
+        model._build(seed=0)
+
+
+@pytest.mark.parametrize("config", ["borzoi_pretrained", "lab_undeclared"])
+def test_checkpoint_needs_a_declared_architecture_to_check(
+    config: str, tmp_path: Path, tiny_checkpoint: Path, data32: Data
+) -> None:
+    """Without a declared class the loaded checkpoint's architecture could not be checked."""
+    root = _write_config(
+        tmp_path / "lab",
+        "model",
+        "lab_undeclared",
+        {**PACKAGED_DILATED_CNN, **TINY, "_target_": f"{__name__}.undeclared_factory"},
+    )
+    with pytest.raises(ValueError, match=rf"Model config '{config}' declares no model class.*checkpoint"):
+        Model(config, checkpoint=tiny_checkpoint, config_dirs=[root])
+    Model(config, data=data32, config_dirs=[root])  # without a checkpoint it stays usable
+
+
+def test_data_values_must_be_parameters_of_the_config_target(data32: Data) -> None:
+    """A loader-style config whose target takes no target_names cannot be filled from Data."""
+    with pytest.raises(TypeError, match=r"'enformer_pretrained' cannot take \['target_names'\]"):
+        Model("enformer_pretrained", data=data32)
+    with pytest.raises(TypeError, match=r"cannot take \['target_names'\]"):
+        Model("enformer_pretrained", target_names=["t0"])
+    assert Model("enformer_pretrained").input_length == 196608  # no Data: nothing to inject
+
+
+def test_preview_reports_configured_target_names_origin(tmp_path: Path) -> None:
+    config = {**PACKAGED_DILATED_CNN, **TINY, "target_names": ["a", "b"]}
+    root = _write_config(tmp_path / "lab", "model", "lab_named", config)
+    preset = Model("lab_named", config_dirs=[root])._preview()["values"]["target_names"]
+    explicit = Model("lab_named", target_names=["c"], config_dirs=[root])._preview()["values"]["target_names"]
+    assert (preset["value"], preset["source"]) == (["a", "b"], "config")
+    assert (explicit["value"], explicit["source"]) == (["c"], "parameter")
 
 
 # ---------------------------------------------------------------------------

@@ -59,11 +59,13 @@ class Model:
         ``conf/head/`` config or gives one inline; it is sized from the Data.
 
         Raises:
-            ValueError: Unknown config/head name, Data conflict, multi-species Data or
-                a geometry rule violation.
-            TypeError: A parameter the model config does not declare, an explicit
-                ``None`` for a geometry or Data-filled parameter (omit it to keep
-                the config value), or a non-geometry parameter with a checkpoint.
+            ValueError: Unknown config/head name, Data conflict, multi-species Data,
+                a geometry rule violation, or a checkpoint with a model config that
+                declares no model class.
+            TypeError: A parameter the model config does not declare, a Data-filled
+                value its target has no parameter for, an explicit ``None`` for a
+                geometry or Data-filled parameter (omit it to keep the config value),
+                or a non-geometry parameter with a checkpoint.
             FileNotFoundError: An explicit local checkpoint path does not exist.
         """
         from ._model_declaration import _declare

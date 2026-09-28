@@ -159,6 +159,18 @@ def _declare(
             TypeError, f"Model config {config!r} has no parameter {', '.join(hints)}; options: {sorted(model_config)}."
         )
     model_class = _model_class(config, model_node.get("_target_"))
+    if checkpoint is not None and model_class is None:
+        _fail(
+            ValueError,
+            f"Model config {config!r} declares no model class, so a checkpoint's architecture cannot be "
+            "checked against it. Use the architecture's model config, or annotate its factory's return "
+            "type with a BaseModel subclass.",
+        )
+    if checkpoint is None:
+        filled = {key for key in _DATA_KEYS if key in config_params}
+        filled |= {"input_length"} if data_length is not None else set()
+        filled |= {"target_names"} if track_ids is not None else set()
+        _check_target_accepts(config, model_node["_target_"], filled - set(model_config))
     conflicts = _data_conflicts(config_params, data_length, track_ids)
 
     length = data_length if data_length is not None else cast("int | None", config_params.get("input_length"))
@@ -225,6 +237,21 @@ def _check_params(config: str, config_params: Mapping[str, object], has_checkpoi
                 f"Model {config!r} with checkpoint= accepts only geometry parameters {list(GEOMETRY_KEYS)}; "
                 f"got {extra}. The checkpoint's loader builds the architecture, so other parameters cannot apply.",
             )
+
+
+def _check_target_accepts(config: str, target: str, keys: set[str]) -> None:
+    """Reject values the declaration would set that the config's target has no parameter for."""
+    parameters = inspect.signature(hydra.utils.get_object(target)).parameters.values()
+    if any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters):
+        return
+    missing = sorted(keys - {parameter.name for parameter in parameters})
+    if missing:
+        _fail(
+            TypeError,
+            f"Model config {config!r} cannot take {missing}: its target {target} has no such parameter. "
+            "A config that loads saved weights is not an architecture config; pass the weights as "
+            "checkpoint= to the architecture's model config instead.",
+        )
 
 
 def _compose_node(group: str, name: str, context: _ConfigContext) -> DictConfig:
@@ -449,7 +476,7 @@ def _resolve(declaration: _Declaration, name: str) -> _Value:
         names = declaration.model_config.get("target_names")
         if names is None:
             return from_data
-        return _Value(copy.deepcopy(names), "parameter")
+        return _Value(copy.deepcopy(names), "parameter" if name in declaration.explicit else "config")
     if name == "output_geometry":
         if declaration.at_cut_point:
             return _Value("scalar", "head")
@@ -551,10 +578,10 @@ def _materialize(declaration: _Declaration, *, seed: int) -> BaseModel:
     with torch.random.fork_rng(devices=[]):
         torch.default_generator.manual_seed(seed)  # torch.manual_seed would also reseed CUDA
         if declaration.checkpoint is None:
-            backbone = cast(
-                BaseModel,
-                hydra.utils.instantiate(dict(declaration.model_config), _convert_="all", _recursive_=False),
-            )
+            built = hydra.utils.instantiate(dict(declaration.model_config), _convert_="all", _recursive_=False)
+            if not isinstance(built, BaseModel):
+                _fail(TypeError, f"model config {declaration.name!r} built {type(built).__name__}, not a BaseModel.")
+            backbone = built
         else:
             backbone = _load_checkpoint(declaration)
         if declaration.head is None:
