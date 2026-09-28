@@ -468,3 +468,30 @@ def test_local_pilot_builds_subset_without_publishing(synthetic, tmp_path):
     assert {species: v["rows"] for species, v in manifest["validation"].items()} == {"human": 3, "marmoset": 3}
     with pytest.raises(prep.PreparationError, match="already exists"):
         prep.build(cfg, recipe_path, tmp_path / "pilot", None, pilot_rows=3)
+
+
+@pytest.mark.parametrize("run_id", ["../escape", "/tmp/absolute", "nested/run", "..", "."])
+def test_run_id_must_be_one_directory_name(synthetic, tmp_path, clean_revision, run_id):
+    cfg, recipe_path, *_ = synthetic
+    with pytest.raises(prep.PreparationError, match="single directory name"):
+        prep.build(cfg, recipe_path, tmp_path / "w", _pinned_head(cfg), publish_root=tmp_path / "p", run_id=run_id)
+    assert not (tmp_path / "w").exists() and not (tmp_path / "escape").exists()
+
+
+def test_failed_final_check_leaves_run_incomplete(synthetic, tmp_path, clean_revision, monkeypatch):
+    cfg, recipe_path, *_ = synthetic
+    original = prep.check_run
+
+    def failing_check(run_dir, manifest, *, exclude):
+        original(run_dir, manifest, exclude=exclude)
+        prep._fail("simulated failure in the final read check")
+
+    monkeypatch.setattr(prep, "check_run", failing_check)
+    with pytest.raises(prep.PreparationError, match="simulated failure"):
+        prep.build(cfg, recipe_path, tmp_path / "w", _pinned_head(cfg), publish_root=tmp_path / "p", run_id="r")
+    run_dir = tmp_path / "p" / "r"
+    assert (run_dir / prep.INCOMPLETE_MARKER).exists()
+    assert not (run_dir / prep.COMPLETION_MANIFEST).exists()
+    monkeypatch.setattr(prep, "check_run", original)
+    with pytest.raises(prep.PreparationError, match="INCOMPLETE"):
+        prep.verify(run_dir)

@@ -739,6 +739,8 @@ def build(
     if publish_root is not None and (pilot_rows is not None or head is None):
         _fail("Publishing needs the full cohort and input identity checks (no --pilot-rows or --skip-identity).")
     revision = source_revision()
+    if publish_root is not None and run_id is not None:
+        check_run_id(run_id)
     if publish_root is not None and revision["dirty"]:
         _fail("Refusing to publish from a dirty source tree; commit first so the revision identifies the code.")
     store = work_dir / STORE_NAME
@@ -804,8 +806,19 @@ def build(
 PUBLISHED_FILES = ("recipe.yaml", "builder_config.json", "metadata_declarations.json", "plan.json")
 
 
+def check_run_id(run_id: str) -> None:
+    """Require a run ID to be one plain directory name, so a run cannot escape the publish root."""
+    if run_id in ("", ".", "..") or Path(run_id).name != run_id or "/" in run_id or "\\" in run_id:
+        _fail(f"Run ID {run_id!r} must be a single directory name (no separators, '.' or '..').")
+
+
 def publish(work_dir: Path, publish_root: Path, run_id: str, manifest: dict[str, Any]) -> Path:
-    """Copy a validated local build into a new run directory; write the completion manifest last."""
+    """Copy a validated local build into a new run directory and verify it.
+
+    The ``INCOMPLETE`` marker stays until every check has passed; only then is the completion
+    manifest written and the marker removed, so a failed publication is never shown as complete.
+    """
+    check_run_id(run_id)
     run_dir = publish_root / run_id
     publish_root.mkdir(parents=True, exist_ok=True)
     try:
@@ -822,43 +835,49 @@ def publish(work_dir: Path, publish_root: Path, run_id: str, manifest: dict[str,
     shutil.copytree(work_dir / "cohort", run_dir / "cohort")
     for name in PUBLISHED_FILES:
         shutil.copyfile(work_dir / name, run_dir / name)
-    published = tree_checksums(run_dir, exclude=(INCOMPLETE_MARKER,))
-    differing = sorted(path for path in set(published) | set(local) if published.get(path) != local.get(path))
-    if differing:
-        _fail(f"{len(differing)} published file(s) differ from the validated local build, e.g. {differing[:5]}")
-    manifest = {**manifest, "run_id": run_id, "files": published}
+    manifest = {**manifest, "run_id": run_id, "files": local}
+    check_run(run_dir, manifest, exclude=INCOMPLETE_MARKER)
     write_json(run_dir / COMPLETION_MANIFEST, manifest)
     (run_dir / INCOMPLETE_MARKER).unlink()
-    logger.info(f"Published {run_dir}")
-    verify(run_dir)
+    logger.info(f"Published and verified {run_dir}")
     return run_dir
 
 
+def check_run(run_dir: Path, manifest: Mapping[str, Any], *, exclude: str) -> None:
+    """Require the run's files (except ``exclude``) to match the manifest and its store to open and read."""
+
+    def compare(stage: str) -> int:
+        current = tree_checksums(run_dir, exclude=(exclude,))
+        differing = sorted(
+            k for k in set(current) | set(manifest["files"]) if current.get(k) != manifest["files"].get(k)
+        )
+        if differing:
+            _fail(
+                f"{run_dir}: {len(differing)} file(s) differ from the completion manifest {stage}, e.g. {differing[:5]}"
+            )
+        return len(current)
+
+    n_files = compare("before reading")
+    data = Data(run_dir / STORE_NAME)
+    for species, expected in manifest["validation"].items():
+        view = data.select(species=species)
+        target = view.select(tracks=[view.tracks["track_id"].iloc[0]]).target()
+        geometry = [len(view.sequences), len(view.tracks), len(target)]
+        if geometry != [expected["rows"], expected["target_shape"][2], expected["rows"]]:
+            _fail(f"[{species}] published store geometry differs from the completion manifest.")
+    compare("after reading")
+    logger.info(f"Checked {run_dir}: {n_files} files match the completion manifest.")
+
+
 def verify(run_dir: Path) -> dict[str, Any]:
-    """Re-open a published run read-only: completion manifest, file checksums and Data reads."""
+    """Re-open a published run read-only: completion state, file checksums and Data reads."""
     if (run_dir / INCOMPLETE_MARKER).exists():
         _fail(f"{run_dir} is marked {INCOMPLETE_MARKER}.")
     manifest_path = run_dir / COMPLETION_MANIFEST
     if not manifest_path.is_file():
         _fail(f"{run_dir} has no {COMPLETION_MANIFEST}; the run is incomplete.")
     manifest = json.loads(manifest_path.read_text())
-    current = tree_checksums(run_dir, exclude=(COMPLETION_MANIFEST,))
-    if current != manifest["files"]:
-        differing = sorted(
-            k for k in set(current) | set(manifest["files"]) if current.get(k) != manifest["files"].get(k)
-        )
-        _fail(f"{run_dir}: {len(differing)} file(s) differ from the completion manifest, e.g. {differing[:5]}")
-    data = Data(run_dir / STORE_NAME)
-    for species, expected in manifest["validation"].items():
-        view = data.select(species=species)
-        target = view.select(tracks=[view.tracks["track_id"].iloc[0]]).target()
-        if [len(view.sequences), len(view.tracks)] != [expected["rows"], expected["target_shape"][2]] or len(
-            target
-        ) != expected["rows"]:
-            _fail(f"[{species}] published store geometry differs from the completion manifest.")
-    if tree_checksums(run_dir, exclude=(COMPLETION_MANIFEST,)) != manifest["files"]:
-        _fail(f"{run_dir}: files changed while verifying.")
-    logger.info(f"Verified {run_dir}: {len(current)} files match {COMPLETION_MANIFEST}.")
+    check_run(run_dir, manifest, exclude=COMPLETION_MANIFEST)
     return manifest
 
 
