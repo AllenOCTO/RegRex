@@ -3,11 +3,12 @@
 **Status: mostly contracts, not an executable workflow.** `Data`, `Model`, `Task`,
 `TrainingExperiment`, `TrainingResult`, `StageResult` and `TargetMetadata`
 are importable from `regrex`, alongside `set_config_dirs`. The value records and
-[stored Data metadata access](#stored-data-metadata-access) are implemented. Every
+[stored Data metadata access](#stored-data-metadata-access) and
+[Model declarations](#model-declarations) are implemented. Every
 other constructor, factory, operation and property on the first four types logs and
 raises `NotImplementedError`. `set_config_dirs` stores validated global defaults,
-but no public constructor consumes them yet. The stubs do not compose
-Hydra, read data values or checkpoints, build models, train, export YAML or create
+which only `Model` declarations consume so far. Apart from Model declarations, the
+stubs do not compose Hydra; nothing reads data values, trains, exports YAML or creates
 directories. The existing CLI/runtime is unchanged;
 this page describes the approved target behavior for future runtime work.
 
@@ -58,16 +59,18 @@ collision; the zoo index stays bundled-only. They are exported as
 `hydra.searchpath` entries of the form `file://<absolute directory>`. The
 path-based YAML factories restore recorded configuration and search directories, rather than reinterpreting an export using new global
 defaults. The global setting and internal capture/composition are implemented;
-constructors, `Task.list` and the YAML factories do not use them yet. An explicit
+`Model` uses them, while the other constructors, `Task.list` and the YAML factories
+do not yet. An explicit
 capture and a `hydra.searchpath` specification in the same composition fail rather
 than silently combining.
 
-For `Model(checkpoint=...)`, a string resolves first as a named `checkpoint/`
-config, then on Hugging Face, and finally as a local path. Only a confirmed
-no-match advances to the next source. A matching config that fails to compose,
-or an authorization, network, download or checkpoint-loading error, must surface
-with context rather than silently fall back to another source. Resolution and
-loading remain unimplemented here.
+For `Model(checkpoint=...)`, a string resolves as a model zoo name, then a named
+`checkpoint/` config, then an `s3://` URI (selected by its scheme), then a Hugging
+Face repo, and finally a local path. Only a confirmed no-match advances to the next
+source. A matching config that fails to compose, or an authorization, network,
+download or checkpoint-loading error, surfaces with its original type rather than
+silently falling back to another source. Resolution and loading happen for each run
+([Model declarations](#model-declarations)).
 
 Data opens metadata only. `from_arrays` accepts NumPy arrays or tensors: integer
 DNA `(N, L)` and targets `(N, output_bins, C)`, optionally a mapping of named target
@@ -134,15 +137,65 @@ parameters with a path, track/sequence selection, values, `preview`, `describe`,
 `targets`, `stranded`, `has_target_mask`, `config`, `from_arrays`, `load` and
 `to_zarr` still raise `NotImplementedError`.
 
+### Model declarations
+
 Model exposes `config`, `training_config`, `provenance`, `module`, `target_names`, `input_length`,
 `input_length_fixed`, `bin_size`, `output_bins`, `output_geometry` (`scalar` or
-`profile`) and `supported_heads`. Variable geometry may be filled from data;
-fixed architecture/checkpoint dimensions must be checked, not overwritten.
-`input_length` is the configured length even for a variable-length architecture.
-Track names retain BaseModel's list or species-to-list representation.
+`profile`) and `supported_heads`. Track names retain BaseModel's list or
+species-to-list representation. `from_checkpoint` and `from_module` still raise
+`NotImplementedError`.
+
+```python
+data = Data("peaks_1000bp.zarr")                  # one species, 1000 bp, 19 tracks
+model = Model("crested", data=data)
+model.input_length, model.bin_size, model.output_bins   # (1000, 1, 1)
+model.supported_heads                             # ("dilated_cnn", "dilated_cnn_logits")
+Model("crested", data=data, input_length=2114)    # ValueError: conflicts with Data.input_length=1000
+Model("crested").target_names                     # ValueError: filled from Data; pass data=
+```
+
+- **Declaring is offline.** A declaration composes the model and head configs under its
+  captured `config_dirs` and checks explicit local paths. It never instantiates a
+  model factory, loads weights or uses the network, and no property does either.
+- **Data decides the length.** Single-species Data fills `input_length` and
+  `target_names`; an explicit value that differs raises. `output_bins` stays the
+  configured value. Multi-species Data raises: select one species first
+  (`data.select(species="human")`); the CLI keeps multi-species training. Without
+  Data, the configured values are defaults and Data-filled values raise with guidance.
+- **Geometry rules are checked before anything is built,** in one `ValueError` listing
+  every problem: the architecture's constraints (for example Enformer's
+  `output_bins <= input_length // bin_size`), or, for a head at a cut point, the cut
+  point's and the head's rules. A model whose factory declares no BaseModel return
+  class gets no pre-build checks, only the checks after building.
+- **Heads** name a `conf/head/` config or give one inline; they are sized from the
+  Data, and `auto` bin counts resolve from its length and are recorded in
+  `config["head"]`. `supported_heads` lists the head configs whose class accepts the
+  architecture; an unsupported pairing raises with that list.
+- **Checkpoints** are classified locally at declaration: zoo name, `checkpoint/`
+  config, `s3://`, existing local file, or an unprobed Hugging Face repo ID (which
+  may also name a local file; the run decides). A `Path` is always a local file and a
+  mapping is an inline `conf/checkpoint/` loader descriptor needing `_target_`. Only
+  geometry parameters are accepted with a checkpoint. A checkpoint's own length and
+  saved tracks are known after loading; those properties raise until then.
+  `input_length_fixed` is `True` when the checkpoint's length is kept and `False`
+  when a head at a cut point takes the Data length.
+- **Each run builds a fresh module** under the run seed: a config is instantiated
+  and a checkpoint is resolved and loaded again, replaying the captured context,
+  before a new head is attached. After attachment the module must match the Data:
+  a kept checkpoint length must equal the Data length (adapting a checkpoint to a
+  new length is not supported yet), a checkpoint used without a head must carry the
+  Data tracks in order, and a checkpoint made for another architecture raises.
+  Hugging Face lookup failures keep their exception type and carry a note naming
+  the reference, likely causes (wrong name, gated/private access, missing
+  `HF_TOKEN`/`hf auth login`) and the `./` spelling for local files.
+- `config` is `{"model", "checkpoint", "head"}` with filled and resolved values:
+  `model` records Data-filled values (with a checkpoint, the architecture config and
+  explicit geometry only), `checkpoint` is `{"reference", "kind"}` or `None`, and
+  `head` is the head config or `None`. `training_config` and `provenance` are `None`
+  for a new declaration.
 
 Ordinary `Model(config, ...)` declarations remain unbuilt until seeded execution;
-their pre-execution `.module` access fails explicitly.
+their pre-execution `.module` access raises `RuntimeError`.
 `Model.from_checkpoint(path)` explicitly materializes
 a usable model without another training run, preserving architecture/config
 provenance and exportability when unchanged. Checkpoint-backed Models, including
@@ -155,6 +208,8 @@ construction and preview do not mutate, move, copy or adapt it, but execution
 may train that same instance. This live wrapper is non-exportable. The experiment
 seed does not retroactively seed a caller's initialization. There is no Model
 `build`, `fit`, `train` or generic attribute forwarding.
+
+### Task declarations
 
 Task exposes `loss`, `metrics`, `target_array`, `requires`, `preview()`,
 `from_yaml(path) -> Task` and `to_yaml(path) -> Path`.

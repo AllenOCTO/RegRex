@@ -24,7 +24,10 @@ offline caller gets a network error for them. Spell local files as
 skip the probe.
 
 Once a source is selected, its composition, download and load errors
-propagate; no other source is tried.
+propagate; no other source is tried. A Hugging Face probe failure, and a Hugging
+Face HTTP error while loading, keep their type and carry a note (logged and
+attached with ``add_note``) naming the reference and source that could not be
+reached, the likely causes and the local-path spelling.
 
 An optional :class:`~regrex._config._ConfigContext` adds captured external
 config directories to the config lookup. A config reference keeps the context
@@ -134,23 +137,39 @@ def _probe_hf_repo(repo_id: str) -> None:
     try:
         model_info(repo_id, token=get_hf_token())
     except Exception as exc:
-        logger.error(
-            "Hugging Face probe for checkpoint %r failed (%s: %s); no other source is tried. "
-            "For a local file, spell it './%s' or give an absolute path.",
-            repo_id,
-            type(exc).__name__,
-            exc,
-            repo_id,
-        )
+        _note_unreachable(exc, repo_id, "huggingface")
         raise
+
+
+def _note_unreachable(exc: BaseException, reference: str, source: str) -> None:
+    """Log and attach reachability guidance to *exc* without changing its type."""
+    note = (
+        f"Checkpoint {reference!r} could not be reached from source {source!r} "
+        f"({type(exc).__name__}); no other source is tried. Likely causes: a wrong name, "
+        "no access to a gated or private repo, or missing credentials (set HF_TOKEN or run "
+        f"`hf auth login`). For a local file, spell it './{reference}' or give an absolute path."
+    )
+    logger.error("%s Original error: %s", note, exc)
+    exc.add_note(note)
 
 
 def _load_checkpoint_reference(reference: _CheckpointReference) -> BaseModel:
     """Build a new model from *reference* with the existing leaf loaders.
 
     Every call constructs a fresh module; no model is cached. Mode and device
-    are left to the caller. Loader errors propagate.
+    are left to the caller. Loader errors propagate; Hugging Face HTTP errors
+    carry the reachability note.
     """
+    from huggingface_hub.errors import HfHubHTTPError
+
+    try:
+        return _load_reference(reference)
+    except HfHubHTTPError as exc:
+        _note_unreachable(exc, reference.location, reference.kind)
+        raise
+
+
+def _load_reference(reference: _CheckpointReference) -> BaseModel:
     if reference.kind == "zoo":
         alias = _load_bundled_registry()[reference.location]
         return _load_checkpoint_alias(
