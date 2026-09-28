@@ -274,10 +274,25 @@ def test_unknown_names_and_parameters_are_actionable() -> None:
         Model("crested", bin_size=1)  # DilatedCNN fixes bin_size; its config does not declare it
     with pytest.raises(TypeError, match=r"\['_target_'\] are reserved Hydra keys"):
         Model("crested", _target_="regrex.models.readout_head.ScalarReadoutHead")
-    with pytest.raises(ValueError, match=r"\['input_length'\] cannot be None"):
-        Model("crested", input_length=None)
     with pytest.raises(ValueError, match="Unknown head config 'mpraa'"):
         Model("alphagenome", head="mpraa")
+
+
+@pytest.mark.parametrize("key", ["input_length", "bin_size", "output_bins", "target_names"])
+def test_explicit_none_for_geometry_or_data_value_is_a_type_error(key: str, data32: Data) -> None:
+    with pytest.raises(TypeError, match=rf"\['{key}'\] cannot be None; omit a parameter to keep the config value"):
+        Model("crested", **{key: None})
+    with pytest.raises(TypeError, match=rf"\['{key}'\] cannot be None"):
+        Model("crested", data=data32, **{key: None})
+
+
+def test_omission_and_meaningful_nulls_keep_their_contracts(data32: Data) -> None:
+    assert Model("crested").input_length == 2114  # omitted: the configured default
+    model = Model("crested", data=data32, checkpoint=None, head=None)  # None: no checkpoint, no head
+    assert model.config["checkpoint"] is None and model.config["head"] is None
+    assert model.input_length == 32
+    with pytest.raises(ValueError, match="explicit input_length=2114 conflicts"):  # a real value error stays one
+        Model("crested", data=data32, input_length=2114)
 
 
 # ---------------------------------------------------------------------------

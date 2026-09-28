@@ -61,8 +61,9 @@ class Model:
         Raises:
             ValueError: Unknown config/head name, Data conflict, multi-species Data or
                 a geometry rule violation.
-            TypeError: A parameter the model config does not declare, or a
-                non-geometry parameter with a checkpoint.
+            TypeError: A parameter the model config does not declare, an explicit
+                ``None`` for a geometry or Data-filled parameter (omit it to keep
+                the config value), or a non-geometry parameter with a checkpoint.
             FileNotFoundError: An explicit local checkpoint path does not exist.
         """
         from ._model_declaration import _declare

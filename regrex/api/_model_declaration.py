@@ -216,7 +216,7 @@ def _check_params(config: str, config_params: Mapping[str, object], has_checkpoi
         )
     nulls = sorted(key for key in {*GEOMETRY_KEYS, *_DATA_KEYS} if key in config_params and config_params[key] is None)
     if nulls:
-        _fail(ValueError, f"Model {config!r}: {nulls} cannot be None; omit a parameter to keep the config value.")
+        _fail(TypeError, f"Model {config!r}: {nulls} cannot be None; omit a parameter to keep the config value.")
     if has_checkpoint:
         extra = sorted(set(config_params) - set(GEOMETRY_KEYS))
         if extra:
