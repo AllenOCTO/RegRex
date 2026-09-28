@@ -1,12 +1,13 @@
 # Python API contracts (contract-only scaffold)
 
-**Status: contracts only, not an executable workflow.** `Data`, `Model`, `Task`,
+**Status: mostly contracts, not an executable workflow.** `Data`, `Model`, `Task`,
 `TrainingExperiment`, `TrainingResult`, `TrainingStageResult` and `TargetMetadata`
-are importable from `regrex`, alongside `set_config_dirs`. Every constructor, factory,
-operation and property on the first four types currently logs and raises
-`NotImplementedError`, as does `set_config_dirs`. They do not compose
-Hydra, read data/checkpoints, build models, train, export YAML or create directories.
-Only the value records are implemented. The existing CLI/runtime is unchanged;
+are importable from `regrex`, alongside `set_config_dirs`. The value records and
+[stored Data metadata access](#stored-data-metadata-access) are implemented. Every
+other constructor, factory, operation and property on the first four types logs and
+raises `NotImplementedError`, as does `set_config_dirs`. They do not compose
+Hydra, read data values or checkpoints, build models, train, export YAML or create
+directories. The existing CLI/runtime is unchanged;
 this page describes the approved target behavior for future runtime work.
 
 Root API declarations and module exports (`evaluation`, `generating`, `hub`, `models`,
@@ -100,6 +101,30 @@ Species and split options are tuples; tracks/sequences are pandas tables.
 Selections/loading/persistence do not mutate the source. Non-configurable
 selections are non-exportable. Training streams data without requiring `load()`;
 loading never generates new splits. Target masking and normalization are deferred.
+
+### Stored Data metadata access
+
+`Data(path)` opens an existing RegRex Zarr store, or a directory containing exactly one,
+from metadata only. Opening fails when a species has no registered tracks annotation, or
+when that annotation's row count differs from the target's C tracks. These parts run today:
+
+```python
+data = Data("dataset.zarr")
+data.species                          # ("human", "mouse")
+human = data.select(species="human")  # new view; data is unchanged
+human.tracks                          # verified pandas table with track_id
+human.sequences                       # verified pandas table with id
+human.split_options                   # ("chromosome", "fold")
+human.input_length                    # L, excluding any stored shift flank
+```
+
+On a multi-species view, the per-species accessors fail until a species is selected.
+Each view verifies an annotation on first access and returns a copy the caller owns.
+`sequences` verification reads stored DNA rows in chunks to check their hashes, so the
+first access scales with the dataset size. `Data(config=...)`, `config_dirs` or config
+parameters with a path, track/sequence selection, values, `preview`, `describe`,
+`targets`, `stranded`, `has_target_mask`, `config`, `from_arrays`, `load` and
+`to_zarr` still raise `NotImplementedError`.
 
 Model exposes `config`, `training_config`, `provenance`, `module`, `target_names`, `input_length`,
 `input_length_fixed`, `bin_size`, `output_bins`, `output_geometry` (`scalar` or
