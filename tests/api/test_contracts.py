@@ -342,6 +342,7 @@ def test_load_model_signatures_preserve_default_selection() -> None:
             "Data",
         ),
         (Data.select, ("self", "species", "tracks", "sequences"), "Data"),
+        (Data.isel, ("self", "tracks", "sequences"), "Data"),
         (Data.load, ("self",), "Data"),
         (Data.to_zarr, ("self", "path"), "Data"),
         (Model.from_checkpoint, ("path",), "Model"),

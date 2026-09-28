@@ -84,6 +84,7 @@ contain multiple species.
 | Data surface | Target contract |
 | --- | --- |
 | `select(*, species=None, tracks=None, sequences=None)` | New `Data`; track/sequence IDs or boolean annotation Series |
+| `isel(*, tracks=None, sequences=None)` | New `Data`; zero-based positions within the current view |
 | `load()` | New in-memory `Data`, loading only the selected subset |
 | `to_zarr(path)` | New persisted/exportable `Data`, **not** mutation of the source |
 | `seq(ids=None, as_str=False)` | Integer array/tensor `(B, L)`, or `list[str]` |
@@ -134,6 +135,7 @@ view.target()                 # (2, output_bins, 2): every selected row x track
 human.target(array="target__raw", tracks=["heart"])
 folds = human.sequences["fold"] == "test"
 test = human.select(sequences=folds)  # boolean Series aligned by row label
+view.isel(sequences=[0])      # the first row of this view: seq_9
 ```
 
 - `select` applies `species=` first, then narrows the current tracks/sequences; a
@@ -142,6 +144,9 @@ test = human.select(sequences=folds)  # boolean Series aligned by row label
 - A boolean Series must be built from the current `tracks`/`sequences` table: its row
   labels (stored positions, kept through selection) must match exactly, in any order.
   Missing or extra labels, duplicate labels, missing values and non-boolean dtypes fail.
+- `isel` selects by zero-based position within the current view, in the requested order:
+  after the selection above, `isel(sequences=[0])` is `seq_9`, although its row label is 9.
+  Positions must be unique integers in range; `select` never accepts positions.
 - `seq` returns canonical integer DNA with any stored `shift_pad` flanks removed, so L
   equals `input_length`. Stored integer and one-hot DNA decode the same way, including
   N and padding. No crop, shift, reverse complement or augmentation is applied.

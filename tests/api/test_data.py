@@ -489,3 +489,45 @@ def test_derived_views_reuse_the_verified_source_annotation(value_store: str, mo
 
     assert view.seq(ids=["s_c"]).shape == (1, INPUT_LENGTH)
     assert view.target(sequences=["s_b"]).shape == (1, OUTPUT_BINS, len(TRACK_IDS))
+
+
+def test_isel_selects_positions_within_the_current_view(value_store: str) -> None:
+    data = Data(value_store)
+    view = data.select(sequences=["s_d", "s_a", "s_e"])  # stored row labels 4, 1, 2
+
+    first = view.isel(sequences=[0])  # the first row shown, not stored row 0 ("s_c")
+
+    assert first.sequences["id"].tolist() == ["s_d"]
+    assert first.sequences.index.tolist() == [4]
+    np.testing.assert_array_equal(first.seq(), view.seq()[[0]])
+    reordered = data.isel(tracks=np.array([3, 1]), sequences=range(2))
+    assert reordered.tracks["track_id"].tolist() == ["t_w", "t_x"]
+    assert reordered.sequences["id"].tolist() == ["s_c", "s_a"]
+    np.testing.assert_array_equal(reordered.target(), data.target()[:2][:, :, [3, 1]])
+    assert data.isel(tracks=[]).target().shape == (len(SEQUENCE_IDS), OUTPUT_BINS, 0)
+    assert data.sequences["id"].tolist() == list(SEQUENCE_IDS)
+
+
+@pytest.mark.parametrize(
+    ("positions", "error", "match"),
+    [
+        ([3], IndexError, r"zero-based within this view of 3 sequences; out of range: \[3\]"),
+        ([-1], IndexError, r"out of range: \[-1\]"),
+        ([0, 0], ValueError, r"requested once; duplicated: \[0\]"),
+        (["s_a"], TypeError, r"positions must be integers; got str 's_a'\. Use data\.select"),
+        ([True], TypeError, "positions must be integers; got bool"),
+        ([0.0], TypeError, "positions must be integers; got float"),
+        ("0", TypeError, "sequence of zero-based positions"),
+        (pd.Series([0]), TypeError, r"Use data\.select\(sequences=\.\.\.\) for IDs or a boolean Series"),
+    ],
+)
+def test_isel_rejects_invalid_positions(value_store: str, positions: object, error: type, match: str) -> None:
+    view = Data(value_store).select(sequences=["s_d", "s_a", "s_e"])
+
+    with pytest.raises(error, match=match):
+        view.isel(sequences=positions)  # type: ignore[arg-type]
+
+
+def test_isel_is_per_species(multi_species_store: str) -> None:
+    with pytest.raises(ValueError, match=r"Data\.isel\(tracks=\.\.\., sequences=\.\.\.\) is per-species"):
+        Data(multi_species_store).isel(tracks=[0])

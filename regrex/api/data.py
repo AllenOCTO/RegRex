@@ -7,7 +7,7 @@ persistence and the ``config`` route are not implemented yet and raise ``NotImpl
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NoReturn, TypedDict
 
@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
 type _Array = npt.NDArray[np.generic] | torch.Tensor
 type _Selection = str | Sequence[str] | pd.Series
+type _Positions = Sequence[int] | npt.NDArray[np.integer]
 
 logger = setup_logger(__name__)
 
@@ -115,6 +116,40 @@ def _selected_labels(frame: pd.DataFrame, selector: _Selection, *, axis: AxisNam
             f"e.g. {unknown[:5]}.",
         )
     return frame.index[positions]
+
+
+def _positional_labels(frame: pd.DataFrame, positions: _Positions, *, axis: AxisName, label: str) -> pd.Index:
+    """Resolve zero-based positions within the current annotation ``frame`` to its row labels.
+
+    Positions keep the requested order and must be unique, non-negative integers below the
+    current row count. They count rows of this view, never stored row labels or IDs.
+    """
+    if isinstance(positions, pd.Series | str | bytes) or not isinstance(positions, Sequence | np.ndarray):
+        _fail(
+            TypeError,
+            f"{label}: {axis} are selected by a sequence of zero-based positions within this view; got "
+            f"{type(positions).__name__}. Use data.select({axis}=...) for IDs or a boolean Series.",
+        )
+    requested = list(positions)
+    non_integers = [value for value in requested if isinstance(value, bool) or not isinstance(value, int | np.integer)]
+    if non_integers:
+        _fail(
+            TypeError,
+            f"{label}: {axis} positions must be integers; got {type(non_integers[0]).__name__} {non_integers[0]!r}. "
+            f"Use data.select({axis}=...) for IDs.",
+        )
+    as_ints = [int(value) for value in requested]
+    out_of_range = [value for value in as_ints if not 0 <= value < len(frame)]
+    if out_of_range:
+        _fail(
+            IndexError,
+            f"{label}: {axis} positions are zero-based within this view of {len(frame)} {axis}; "
+            f"out of range: {out_of_range[:5]}.",
+        )
+    duplicates = sorted({value for value in as_ints if as_ints.count(value) > 1})
+    if duplicates:
+        _fail(ValueError, f"{label}: each {axis} position may be requested once; duplicated: {duplicates[:5]}.")
+    return frame.index[as_ints]
 
 
 class _RequiredTargetMetadata(TypedDict):
@@ -234,18 +269,28 @@ class Data:
     def _annotation(self, axis: AxisName) -> pd.DataFrame:
         return self._frame(axis, axis).copy()
 
-    def _select_axes(self, tracks: _Selection | None, sequences: _Selection | None, accessor: str) -> Data:
+    def _select_axes(
+        self,
+        tracks: _Selection | _Positions | None,
+        sequences: _Selection | _Positions | None,
+        accessor: str,
+        *,
+        resolve: Callable[..., pd.Index] = _selected_labels,
+    ) -> Data:
         """Narrow this single-species view by track and sequence selectors, relative to its rows."""
         if tracks is None and sequences is None:
             return self
         positions = dict(self._positions)
-        selectors: tuple[tuple[AxisName, _Selection | None], ...] = (("tracks", tracks), ("sequences", sequences))
+        selectors: tuple[tuple[AxisName, _Selection | _Positions | None], ...] = (
+            ("tracks", tracks),
+            ("sequences", sequences),
+        )
         for axis, selector in selectors:
             if selector is None:
                 continue
             frame = self._frame(axis, accessor)
             label = f"[{self._species_infos[0].name}] Data.{accessor}"
-            selected = np.array(_selected_labels(frame, selector, axis=axis, label=label), dtype=np.intp)
+            selected = np.array(resolve(frame, selector, axis=axis, label=label), dtype=np.intp)
             selected.flags.writeable = False
             positions[axis] = selected
         return self._view(self._species_infos, positions)
@@ -327,6 +372,23 @@ class Data:
         if tracks is not None or sequences is not None:
             view._single_species("select(tracks=..., sequences=...)")
         narrowed = view._select_axes(tracks, sequences, "select")
+        return narrowed if narrowed is not self else self._view(self._species_infos, self._positions)
+
+    def isel(self, *, tracks: _Positions | None = None, sequences: _Positions | None = None) -> Data:
+        """Return a new selection by zero-based positions within this view, never mutate self.
+
+        Positions count the rows of the current ``tracks``/``sequences`` tables, so ``0`` is the
+        first row shown, whatever its row label or ID; they keep the requested order. Use
+        ``select`` for IDs or boolean Series. Sequence selection applies the full sequence
+        annotation verification on first use.
+
+        Raises:
+            ValueError: The view has several species, or a position is repeated.
+            IndexError: A position is negative or not below the current row count.
+            TypeError: The positions are not a sequence of integers.
+        """
+        self._single_species("isel(tracks=..., sequences=...)")
+        narrowed = self._select_axes(tracks, sequences, "isel", resolve=_positional_labels)
         return narrowed if narrowed is not self else self._view(self._species_infos, self._positions)
 
     def load(self) -> Data:
