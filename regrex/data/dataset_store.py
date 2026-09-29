@@ -471,6 +471,76 @@ def read_target(group: zarr.Group, name: str, rows: Rows, tracks: Rows, *, label
 _CANONICAL_DNA = np.array(sorted({*NUC_TO_IDX.values(), PADDING_INDEX}), dtype=np.int8)
 
 
+def validate_sequence_input(
+    seq: npt.NDArray[np.generic],
+    *,
+    ids: Sequence[str],
+    label: str,
+) -> int:
+    """Validate canonical integer DNA ``(N, L)`` and ID count without writing; return N."""
+    if seq.dtype.kind not in "iu":
+        _fail(
+            TypeError,
+            f"{label} seq must hold canonical integer DNA (A=0, C=1, G=2, T=3, N=4, padding=-1); "
+            f"got dtype {seq.dtype}. One-hot or float DNA is not converted.",
+        )
+    if seq.ndim != 2 or seq.shape[1] == 0:
+        _fail(ValueError, f"{label} seq must have shape (N, L) with L > 0; got {seq.shape}.")
+    invalid = np.argwhere(~np.isin(seq, _CANONICAL_DNA))
+    if invalid.size:
+        row, column = (int(i) for i in invalid[0])
+        _fail(
+            ValueError,
+            f"{label} seq[{row}, {column}] = {seq[row, column]} is not a canonical index "
+            f"{_CANONICAL_DNA.tolist()} ({len(invalid)} invalid value(s)).",
+        )
+    n_rows = int(seq.shape[0])
+    if len(ids) != n_rows:
+        _fail(ValueError, f"{label} {len(ids)} sequence IDs for seq with N={n_rows} rows.")
+    return n_rows
+
+
+def _validate_target_input(
+    name: str,
+    array: npt.NDArray[np.generic],
+    *,
+    n_rows: int,
+    n_tracks: int | None,
+    label: str,
+) -> None:
+    if array.dtype.kind not in "iuf":
+        _fail(TypeError, f"{label} target {name!r} must be integer or float; got dtype {array.dtype}.")
+    if array.ndim != 3 or array.shape[0] != n_rows or (n_tracks is not None and array.shape[2] != n_tracks):
+        _fail(
+            ValueError,
+            f"{label} target {name!r} has shape {array.shape}; it needs (N={n_rows}, output_bins, C) with "
+            "the same C as 'target'. Axes are never remapped or broadcast.",
+        )
+
+
+def validate_target_inputs(
+    targets: Mapping[str, npt.NDArray[np.generic]],
+    *,
+    n_rows: int,
+    label: str,
+) -> int:
+    """Validate named targets ``(N, output_bins, C)`` without writing; return C."""
+    names = list(targets)
+    bad_names = [name for name in names if not is_target_array_name(name)]
+    if bad_names or "target" not in names:
+        _fail(
+            ValueError,
+            f"{label} target arrays are named 'target' (required) or '{_TARGET_PREFIX}<name>'; got {names}.",
+        )
+    primary = targets["target"]
+    _validate_target_input("target", primary, n_rows=n_rows, n_tracks=None, label=label)
+    n_tracks = int(primary.shape[2])
+    for name, array in targets.items():
+        if name != "target":
+            _validate_target_input(name, array, n_rows=n_rows, n_tracks=n_tracks, label=label)
+    return n_tracks
+
+
 def write_species_arrays(
     store_path: str | Path,
     species: str,
@@ -498,42 +568,8 @@ def write_species_arrays(
         ValueError: ``species`` already exists, or a shape, name or DNA value is invalid.
     """
     label = f"[{species}]"
-    if seq.dtype.kind not in "iu":
-        _fail(
-            TypeError,
-            f"{label} seq must hold canonical integer DNA (A=0, C=1, G=2, T=3, N=4, padding=-1); "
-            f"got dtype {seq.dtype}. One-hot or float DNA is not converted.",
-        )
-    if seq.ndim != 2 or seq.shape[1] == 0:
-        _fail(ValueError, f"{label} seq must have shape (N, L) with L > 0; got {seq.shape}.")
-    invalid = np.argwhere(~np.isin(seq, _CANONICAL_DNA))
-    if invalid.size:
-        row, column = (int(i) for i in invalid[0])
-        _fail(
-            ValueError,
-            f"{label} seq[{row}, {column}] = {seq[row, column]} is not a canonical index "
-            f"{_CANONICAL_DNA.tolist()} ({len(invalid)} invalid value(s)).",
-        )
-    n_rows = int(seq.shape[0])
-    if len(ids) != n_rows:
-        _fail(ValueError, f"{label} {len(ids)} sequence IDs for seq with N={n_rows} rows.")
-    names = list(targets)
-    bad_names = [name for name in names if not is_target_array_name(name)]
-    if bad_names or "target" not in names:
-        _fail(
-            ValueError,
-            f"{label} target arrays are named 'target' (required) or '{_TARGET_PREFIX}<name>'; got {names}.",
-        )
-    n_tracks = int(targets["target"].shape[2]) if targets["target"].ndim == 3 else -1
-    for name, array in targets.items():
-        if array.dtype.kind not in "iuf":
-            _fail(TypeError, f"{label} target {name!r} must be integer or float; got dtype {array.dtype}.")
-        if array.ndim != 3 or array.shape[0] != n_rows or array.shape[2] != n_tracks:
-            _fail(
-                ValueError,
-                f"{label} target {name!r} has shape {array.shape}; it needs (N={n_rows}, output_bins, C) with "
-                "the same C as 'target'. Axes are never remapped or broadcast.",
-            )
+    n_rows = validate_sequence_input(seq, ids=ids, label=label)
+    validate_target_inputs(targets, n_rows=n_rows, label=label)
 
     root = zarr.open_group(str(store_path), mode="a")
     stamp_schema_version(root)

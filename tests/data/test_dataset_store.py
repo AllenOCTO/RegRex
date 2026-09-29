@@ -880,3 +880,16 @@ def test_write_species_arrays_refuses_an_existing_species(tmp_path: Path) -> Non
             store, "human", seq=np.zeros((1, 3), dtype=np.int8), targets={"target": np.zeros((1, 1, 1))}, ids=["x"]
         )
     np.testing.assert_array_equal(zarr.open_group(store, mode="r")["human"]["seq"][:], before)
+
+
+def test_write_species_arrays_validates_primary_target_before_secondary(tmp_path: Path) -> None:
+    store = tmp_path / "invalid.zarr"
+    with pytest.raises(ValueError, match=r"target 'target' has shape"):
+        dataset_store.write_species_arrays(
+            store,
+            "human",
+            seq=np.zeros((2, 3), dtype=np.int8),
+            ids=["a", "b"],
+            targets={"target__extra": np.zeros((2, 1, 4)), "target": np.zeros((2, 4))},
+        )
+    assert not store.exists()
