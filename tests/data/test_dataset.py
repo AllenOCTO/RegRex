@@ -15,6 +15,7 @@ from regrex.data.annotations import (
     ROLE_ATTR,
     AnnotationVariable,
     InvalidAnnotationError,
+    MissingAnnotationError,
     declared_target_invalidity,
 )
 from regrex.data.dataset import open_dataset, resolve_store_path
@@ -28,7 +29,7 @@ from regrex.data.dataset_store import (
 from regrex.data.target_storage import TARGET_METADATA_ATTR, publish_target_metadata
 from regrex.data.zarr_dataset import SingleSpecieDataset
 from regrex.utils.sequence_encoding import NUM_BASES
-from tests.data.store_helpers import make_store
+from tests.data.store_helpers import make_store, publish_annotations
 
 L, OUTPUT_BINS, C = 40, 4, 3
 N_SAMPLES = {"human": 12, "mouse": 8}
@@ -184,6 +185,7 @@ def test_open_dataset_accepts_channels_last_onehot_sequences(tmp_path):
     store = make_store(tmp_path / "onehot.zarr", annotations=False)
     group = zarr.open_group(store, mode="a")["human"]
     n_rows, input_length = group["seq"].shape
+    publish_annotations(store, "human", _stored_ids(n_rows), track_ids=("t0", "t1"))
     group.create_array(
         "seq",
         data=np.zeros((n_rows, input_length, NUM_BASES), dtype=np.float32),
@@ -294,6 +296,7 @@ def test_split_options_list_chromosome_and_split_variables(tmp_path):
         tmp_path / "c.zarr", n_sequences=2, sequences=sequences, variables={"fold_0": split_info("F0.")}
     )
     bare = make_store(tmp_path / "b.zarr", n_sequences=2, annotations=False)
+    publish_annotations(bare, "human", _stored_ids(2), track_ids=("t0", "t1"))
 
     assert open_dataset(with_coords).species[0].split_options == ("chromosome", "fold_0")
     assert open_dataset(bare).species[0].split_options == ()
@@ -424,3 +427,17 @@ def test_geometry_name_rule_matches_the_unchanged_loader(tmp_path, names: tuple[
     opened = outcome(lambda: open_dataset(store).species[0].has_target_invalidity)
 
     assert rule == loader == opened
+
+
+def _stored_ids(n: int) -> pd.DataFrame:
+    """Sequence IDs as make_store writes them, without coordinates."""
+    return pd.DataFrame({"id": [f"human_{i}" for i in range(n)]})
+
+
+def test_open_requires_a_registered_tracks_annotation(tmp_path) -> None:
+    path = make_store(tmp_path / "data.zarr", species="human", n_sequences=4, annotations=False)
+    publish_annotations(path, "human", _stored_ids(4), track_ids=None)
+    with pytest.raises(
+        MissingAnnotationError, match=r"\[human\] requires a registered tracks annotation.*publish_frame"
+    ):
+        open_dataset(path)

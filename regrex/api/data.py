@@ -23,8 +23,6 @@ from regrex.data.annotations import (
     TRACKS,
     UNSTRANDED,
     AxisName,
-    InvalidAnnotationError,
-    MissingAnnotationError,
 )
 from regrex.data.dataset import RegRexDataset, SpeciesInfo, open_dataset
 from regrex.data.dataset_store import (
@@ -59,23 +57,6 @@ logger = setup_logger(__name__)
 def _fail(exc_type: type[Exception], message: str) -> NoReturn:
     logger.error(message)
     raise exc_type(message)
-
-
-def _require_tracks(info: SpeciesInfo, store_path: str) -> None:
-    """Require a registered tracks annotation covering the target's C tracks, from metadata only."""
-    if info.n_tracks_anno is None:
-        _fail(
-            MissingAnnotationError,
-            f"[{info.name}] Data requires a registered tracks annotation with explicit track_id values, "
-            f"but {store_path} has none; publish one with "
-            "regrex.data.annotation_access.publish_frame(..., axis='tracks', ...) or rebuild the dataset.",
-        )
-    if info.n_tracks_anno != info.n_tracks_data:
-        _fail(
-            InvalidAnnotationError,
-            f"[{info.name}] tracks annotation registers {info.n_tracks_anno} tracks but 'target' has "
-            f"{info.n_tracks_data}; republish the tracks annotation for this store.",
-        )
 
 
 _ID_NAMES: dict[AxisName, str] = {"tracks": TRACKS.id_name, "sequences": SEQUENCES.id_name}
@@ -241,8 +222,6 @@ class Data:
         if config_dirs is not _OMITTED or config_params:
             _unsupported("Data(path) with config_dirs or config parameters")
         dataset = open_dataset(path)
-        for info in dataset.species:
-            _require_tracks(info, dataset.store_path)
         self._bind(dataset, dataset.species, {}, {}, owner=None)
 
     def _bind(
@@ -283,11 +262,8 @@ class Data:
         frame = self._annotations.get(axis)
         if frame is None:
             frame = resolve(self._dataset.store_path, info.name, axis).read()
-            if not frame.index.equals(pd.RangeIndex(len(frame))):
-                _fail(
-                    InvalidAnnotationError,
-                    f"[{info.name}] {axis} annotation rows must be labelled by stored position; got {frame.index!r}.",
-                )
+            # to_frame labels rows by stored position; take() and boolean selection rely on it.
+            assert frame.index.equals(pd.RangeIndex(len(frame))), frame.index
             self._annotations[axis] = frame
         positions = self._positions.get(axis)
         return frame if positions is None else frame.take(positions)

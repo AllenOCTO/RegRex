@@ -19,6 +19,8 @@ import zarr
 from regrex.data.annotations import (
     ROLE_ATTR,
     ROLE_SPLIT,
+    InvalidAnnotationError,
+    MissingAnnotationError,
     declared_target_invalidity,
     get_axis,
     strand_variable,
@@ -115,8 +117,9 @@ class SpeciesInfo:
         target_arrays: Names of target arrays present (``target`` plus any ``target__*``).
         sequence_variables: Variable names on the registered sequence annotation, or ``()`` when
             none is registered.
-        n_tracks_anno: Row count of the registered tracks annotation, or ``None`` when none is
-            registered. A valid store has ``n_tracks_anno == n_tracks_data``.
+        n_tracks_anno: Row count of the registered tracks annotation. :func:`open_dataset`
+            requires one per species with ``n_tracks_anno == n_tracks_data``; ``None`` only
+            for instances built without a store.
         split_variables: Names of the sequence variables with role ``split`` -- the values
             ``split_config: {method: annotation, column: ...}`` can select -- or ``()`` when no
             sequence annotation is registered.
@@ -246,8 +249,10 @@ def open_dataset(path: str | Path) -> RegRexDataset:
         ValueError: The store contains no species group or a species' core arrays violate the
             canonical shape, dtype, or alignment contract, or declared target metadata is invalid.
         TypeError: The declared target metadata attr or an entry has the wrong type.
-        InvalidAnnotationError: A strand role is misplaced or repeated, or the sequence
-            annotation declares an incomplete set of geometry variables.
+        MissingAnnotationError: A species has no registered tracks annotation.
+        InvalidAnnotationError: The tracks annotation's row count differs from the target's
+            ``C``, a strand role is misplaced or repeated, or the sequence annotation declares
+            an incomplete set of geometry variables.
     """
     store_path = resolve_store_path(path)
     root = open_store(store_path)
@@ -272,6 +277,21 @@ def open_dataset(path: str | Path) -> RegRexDataset:
         tracks_entry = inventory.entry_for(name, "tracks")
         track_roles = _variable_roles(root, tracks_entry)
         n_tracks_anno = tracks_entry.n_rows if tracks_entry is not None else None
+        if n_tracks_anno is None:
+            msg = (
+                f"{label} requires a registered tracks annotation with explicit track_id values, but has none; "
+                "publish one with regrex.data.annotation_access.publish_frame(..., axis='tracks', ...) or "
+                "rebuild the dataset."
+            )
+            logger.error(msg)
+            raise MissingAnnotationError(msg)
+        if n_tracks_anno != n_tracks_data:
+            msg = (
+                f"{label} tracks annotation registers {n_tracks_anno} tracks but 'target' has {n_tracks_data}; "
+                "republish the tracks annotation for this store."
+            )
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
         strand = strand_variable(track_roles, get_axis("tracks"), label=f"{label} tracks annotation")
         species.append(
             SpeciesInfo(
