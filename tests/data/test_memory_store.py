@@ -11,7 +11,7 @@ import zarr
 from regrex.data import memory_store
 from regrex.data.dataset_store import read_seq, read_target, resolve
 from regrex.utils import memory
-from regrex.utils.sequence_encoding import N_INDEX, NUC_TO_IDX, PADDING_INDEX
+from regrex.utils.sequence_encoding import N_INDEX, NUC_TO_IDX, NUM_BASES, PADDING_INDEX
 
 
 def _inputs() -> dict[str, object]:
@@ -79,4 +79,32 @@ def test_build_memory_store_checks_memory_before_creating_a_store(monkeypatch: p
     monkeypatch.setattr(memory, "available_memory_bytes", lambda: 0)
     with pytest.raises(MemoryError, match="pass fewer rows"):
         memory_store.build_memory_store(**_inputs())  # type: ignore[arg-type]
+    assert set(filesystem.store) == before
+
+
+@pytest.mark.parametrize("invalid_input", ["one_hot_dna", "primary_target", "secondary_target"])
+def test_invalid_arrays_are_rejected_before_memory_check(
+    monkeypatch: pytest.MonkeyPatch,
+    invalid_input: str,
+) -> None:
+    inputs = _inputs()
+    error: type[Exception]
+    if invalid_input == "one_hot_dna":
+        inputs["seq"] = np.zeros((2, 2, NUM_BASES), dtype=np.float32)
+        error, match = TypeError, "seq must hold canonical integer DNA"
+    elif invalid_input == "primary_target":
+        inputs["targets"] = {"target": np.zeros((2, 2), dtype=np.float32)}
+        error, match = ValueError, "target 'target' has shape"
+    else:
+        targets = cast(dict[str, np.ndarray], inputs["targets"])
+        targets["target__extra"] = np.zeros((2, 1, 3), dtype=np.float32)
+        inputs["target_metadata"] = {"target": {"kind": "continuous"}, "target__extra": {"kind": "continuous"}}
+        error, match = ValueError, "target 'target__extra' has shape"
+    filesystem = fsspec.filesystem("memory")
+    before = set(filesystem.store)
+    monkeypatch.setattr(memory, "available_memory_bytes", lambda: 1)
+
+    with pytest.raises(error, match=match):
+        memory_store.build_memory_store(**inputs)  # type: ignore[arg-type]
+
     assert set(filesystem.store) == before

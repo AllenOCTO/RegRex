@@ -20,7 +20,12 @@ import pandas as pd
 
 from regrex.data.annotation_access import publish_frame
 from regrex.data.annotations import SEQUENCES, AxisName, from_frame, get_axis
-from regrex.data.dataset_store import annotation_label, write_species_arrays
+from regrex.data.dataset_store import (
+    annotation_label,
+    validate_sequence_input,
+    validate_target_inputs,
+    write_species_arrays,
+)
 from regrex.data.target_storage import TargetMetadata, publish_target_metadata
 from regrex.utils.logger import setup_logger
 from regrex.utils.memory import require_memory
@@ -118,6 +123,9 @@ def build_memory_store(
             description=f"{axis.capitalize()} supplied to Data.from_arrays.",
             variables=described[axis],
         )
+    ids = list(sequences[SEQUENCES.id_name])
+    n_rows = validate_sequence_input(seq, ids=ids, label=label)
+    validate_target_inputs(targets, n_rows=n_rows, label=label)
     if not isinstance(target_metadata, Mapping):
         _fail(TypeError, f"{label}: target_metadata must map each target array name to its metadata.")
     missing = [name for name in targets if name not in target_metadata]
@@ -136,7 +144,7 @@ def build_memory_store(
 
     store = MemoryStore()
     try:
-        write_species_arrays(store.url, species, seq=seq, targets=targets, ids=list(sequences[SEQUENCES.id_name]))
+        write_species_arrays(store.url, species, seq=seq, targets=targets, ids=ids)
         for axis, frame in tables.items():
             publish_frame(
                 store.url,
