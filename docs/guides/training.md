@@ -158,6 +158,33 @@ Building-block and value overrides still apply, for example `optimizer=adamw`,
 `scheduler=constant_lr`, `learning_rate=5e-5` or
 `finetuning.freezing.unfreeze_groups=[embedders,head]`.
 
+#### Configuration precedence
+
+Hydra merges settings in defaults-list order; later values win. The training
+setups and task presets use `# @package _global_`, so they can contribute values
+to the same root keys. For example, a custom task setting `learning_rate: 5e-5`
+overrides the earlier `training: finetune` value of `1e-4`.
+
+Extracting the training setups changed this precedence: previously, learning
+rate, matmul precision and most freezing settings lived in the caller's final
+`_self_` and overrode competing values from earlier groups. They now come from
+the training setup, so later groups can override them. Built-in callers retain
+their values, but custom YAML configurations with competing settings may change.
+
+To make an experiment's choice explicit, set the value in a wrapper config
+after including the caller, with `_self_` last:
+
+```yaml
+defaults:
+  - config_finetune
+  - _self_
+
+learning_rate: 1e-4
+```
+
+Explicit CLI value overrides such as `learning_rate=1e-4` take precedence over
+the composed YAML settings.
+
 ### Training parameters
 
 | Override | Description | Default |

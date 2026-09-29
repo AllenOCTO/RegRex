@@ -1,6 +1,7 @@
 """Training-setup presets and their selection by the top-level training configs."""
 
 from pathlib import Path
+from shutil import copytree
 
 import pytest
 from hydra import compose, initialize_config_dir
@@ -180,3 +181,62 @@ def test_finetuning_freezing_and_two_stage_overrides() -> None:
     }
     disabled = _compose("config_finetune_alphagenome_mpra", ["two_stage.enabled=false"])
     assert disabled.two_stage.enabled is False
+
+
+@pytest.mark.parametrize(
+    ("config_name", "overrides", "learning_rate", "precision", "unfreeze_groups"),
+    [
+        ("config_finetune", [], 5e-5, "high", ["encoder"]),
+        ("experiment", [], 1e-4, "highest", ["head", "encoder"]),
+        (
+            "experiment",
+            [
+                "learning_rate=2e-5",
+                "matmul_precision.precision=medium",
+                "finetuning.freezing.unfreeze_groups=[head]",
+            ],
+            2e-5,
+            "medium",
+            ["head"],
+        ),
+    ],
+)
+def test_downstream_yaml_precedence(
+    tmp_path: Path,
+    config_name: str,
+    overrides: list[str],
+    learning_rate: float,
+    precision: str,
+    unfreeze_groups: list[str],
+) -> None:
+    conf = copytree(CONF, tmp_path / "conf")
+    (conf / "task" / "custom.yaml").write_text(
+        "# @package _global_\n"
+        "defaults:\n"
+        "  - profile_regression\n"
+        "  - _self_\n"
+        "learning_rate: 5e-5\n"
+        "matmul_precision:\n"
+        "  precision: high\n"
+        "finetuning:\n"
+        "  freezing:\n"
+        "    unfreeze_groups: [encoder]\n"
+    )
+    (conf / "experiment.yaml").write_text(
+        "defaults:\n"
+        "  - config_finetune\n"
+        "  - _self_\n"
+        "learning_rate: 1e-4\n"
+        "matmul_precision:\n"
+        "  precision: highest\n"
+        "finetuning:\n"
+        "  freezing:\n"
+        "    unfreeze_groups: [head, encoder]\n"
+    )
+
+    with initialize_config_dir(config_dir=str(conf), version_base=None):
+        cfg = compose(config_name=config_name, overrides=["task=custom", *overrides])
+
+    assert cfg.learning_rate == learning_rate
+    assert cfg.matmul_precision.precision == precision
+    assert cfg.finetuning.freezing.unfreeze_groups == unfreeze_groups
