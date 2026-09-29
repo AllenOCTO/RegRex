@@ -3,6 +3,7 @@
 import tomllib
 from collections.abc import Sequence
 from importlib.resources import files
+from importlib.resources.abc import Traversable
 from pathlib import Path
 
 from hydra._internal.config_loader_impl import ConfigLoaderImpl
@@ -17,7 +18,11 @@ logger = setup_logger(__name__)
 
 
 def _config_path() -> str:
-    """Return Hydra's package URI, or an absolute path in a verified checkout."""
+    """Return the ``config_path`` for ``hydra.main``: a package URI, or an absolute path in a verified checkout.
+
+    Only ``hydra.main`` accepts both forms. Python code composes with ``_compose_config`` and reads
+    preset files through ``_config_root``.
+    """
     if files("regrex").joinpath("conf", "config_train.yaml").is_file():
         return "pkg://regrex.conf"
 
@@ -36,6 +41,14 @@ def _config_path() -> str:
     )
     logger.error(message)
     raise FileNotFoundError(message)
+
+
+def _config_root() -> Traversable:
+    """Return the config tree behind ``_config_path`` for reading preset files directly."""
+    config_path = _config_path()
+    if config_path.startswith("pkg://"):
+        return files(config_path.removeprefix("pkg://"))
+    return Path(config_path)
 
 
 def _compose_config(config_name: str | None = None, overrides: Sequence[str] = ()) -> DictConfig:

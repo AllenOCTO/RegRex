@@ -68,6 +68,7 @@ def decoy_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_source_discovery_is_cwd_independent(decoy_cwd: Path) -> None:
     assert Path(_config.__file__).resolve() == ROOT / "regrex" / "_config.py"
     assert _config._config_path() == str(ROOT / "conf")
+    assert _config._config_root() == ROOT / "conf"
     with initialize_config_dir(config_dir=_config._config_path(), version_base=None):
         cfg = compose(config_name="config_train", overrides=["data=single_species_toy"])
     assert cfg.seed == 2137
@@ -258,11 +259,12 @@ site = Path(sys.argv[1])
 sys.path[:0] = sys.argv[1:3]
 import regrex
 from omegaconf import OmegaConf
-from regrex._config import _config_path
+from regrex._config import _config_path, _config_root
 from regrex.inference_tasks._common import _get_method_name
 
 assert Path(regrex.__file__).is_relative_to(site), regrex.__file__
 assert _config_path() == "pkg://regrex.conf"
+assert _config_root().joinpath("method", "embeddings.yaml").is_file()
 cfg = OmegaConf.create({"task": {"name": "regression"}, "method": {"name": "embeddings", "batch_size": 8}})
 assert _get_method_name(cfg, ("embeddings",)) == "embeddings"
 cfg.method.n_shufles = 20

@@ -1,12 +1,10 @@
 """Shared utilities for inference tasks."""
 
 from collections.abc import Collection
-from importlib.resources import files
-from pathlib import Path
 
 from omegaconf import DictConfig, OmegaConf
 
-from regrex._config import _config_path
+from regrex._config import _config_root
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -25,9 +23,7 @@ def _get_method_name(cfg: DictConfig, supported_methods: Collection[str]) -> str
         logger.error(msg)
         raise ValueError(msg)
 
-    config_path = _config_path()
-    config_root = files(config_path.removeprefix("pkg://")) if config_path.startswith("pkg://") else Path(config_path)
-    canonical = OmegaConf.create(config_root.joinpath("method", f"{name}.yaml").read_text(encoding="utf-8"))
+    canonical = OmegaConf.create(_config_root().joinpath("method", f"{name}.yaml").read_text(encoding="utf-8"))
     valid_keys = set(canonical)
     unknown_keys = sorted(str(key) for key in method_cfg if key not in valid_keys)
     if unknown_keys:
