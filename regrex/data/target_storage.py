@@ -38,6 +38,7 @@ __all__ = [
     "resolve_target_array",
     "target_array_names",
     "validate_target_metadata",
+    "verify_materialization",
 ]
 
 logger = setup_logger(__name__)
@@ -572,3 +573,25 @@ def resolve_target_array(
         logger.error(msg)
         raise ValueError(msg)
     return target
+
+
+def verify_materialization(group: zarr.Group, name: str, *, track_names: Sequence[str] | None = None) -> None:
+    """Check target array ``name`` against its materialization record, when it has one.
+
+    ``target`` and arrays without a record pass unchanged: a ``target__*`` array may be a
+    supplied named target whose kind is declared in the target metadata and which never had a
+    pipeline. Only pipeline-derived arrays can disagree with the tracks annotation's order, and
+    those carry a record, which is checked here (fingerprint, shape, dtype and ``track_names``).
+
+    Args:
+        group: The species group.
+        name: Stored target array name.
+        track_names: The dataset's track order (the tracks annotation's ``track_id``), compared
+            with a record's ``track_names``.
+
+    Raises:
+        ValueError: The record disagrees with the array or with ``track_names``.
+    """
+    if name == "target" or name not in get_materialization_registry(group):
+        return
+    resolve_target_array(group, name, track_names=track_names)

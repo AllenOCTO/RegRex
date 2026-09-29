@@ -29,7 +29,7 @@ data.zarr/                            root attrs: regrex_dataset_schema_version,
 | Component | What it holds | Aligned with |
 |-----------|---------------|--------------|
 | `seq` | Integer-encoded windows (`A=0, C=1, G=2, T=3, N=4`, padding `-1`). | row *i* |
-| `target` | Binned signal, `(N, output_bins, C)`. Derived views may sit next to it as `target__<name>`. | row *i*, track *j* |
+| `target` | Binned signal, `(N, output_bins, C)`. Named target arrays, supplied or pipeline-derived, may sit next to it as `target__<name>`. | row *i*, track *j* |
 | `id` | Stable window identifiers. | row *i* |
 | `sequences` (optional) | Coordinates (`chromosome`, `start`, `end`; all or none), split schemes (`split`, `fold_0`, ...), specificity (`specificity_score`, `is_specific`) and any other per-window facts. | `id`, row for row |
 | `tracks` (required for loading) | `track_id` (the ordered track names used as `celltype_names`) and per-track metadata such as `description`. | `target`'s last axis |

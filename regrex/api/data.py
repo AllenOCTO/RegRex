@@ -34,7 +34,7 @@ from regrex.data.dataset_store import (
     species_group,
 )
 from regrex.data.memory_store import MemoryStore, build_memory_store
-from regrex.data.target_storage import TargetMetadata, read_target_metadata
+from regrex.data.target_storage import TargetMetadata, read_target_metadata, verify_materialization
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_seq
 
@@ -487,7 +487,8 @@ class Data:
         Args:
             tracks: Track IDs or boolean Series narrowing this view's tracks, as in ``select``.
             sequences: Sequence IDs or boolean Series narrowing this view's rows, as in ``select``.
-            array: Stored target array name, ``"target"`` or a ``"target__*"`` name.
+            array: Stored target array name, ``"target"`` or a ``"target__*"`` name. A derived
+                array with a materialization record is checked against it, track order included.
 
         Returns:
             A caller-owned NumPy array holding every selected row for every selected track, in
@@ -496,14 +497,18 @@ class Data:
         Raises:
             KeyError: ``array`` is not stored for this species, or a requested ID is unknown.
             ValueError: ``array`` does not have shape ``(N, output_bins, C)`` aligned with the
-                sequences and tracks annotations; axes are never remapped or broadcast.
+                sequences and tracks annotations, or its materialization record disagrees with
+                the array or the tracks annotation's order; axes are never remapped or broadcast.
             MemoryError: The estimated array allocation exceeds detected available memory.
         """
         info = self._single_species("target")
         view = self._select_axes(tracks, sequences, "target")
-        return read_target(
-            view._species_group(), array, view._rows("sequences"), view._rows("tracks"), label=f"[{info.name}]"
-        )
+        group = view._species_group()
+        if array != "target":
+            view._frame("tracks", "target")  # loads and caches the verified tracks annotation
+            stored_track_ids = view._annotations["tracks"][TRACKS.id_name].tolist()
+            verify_materialization(group, array, track_names=stored_track_ids)
+        return read_target(group, array, view._rows("sequences"), view._rows("tracks"), label=f"[{info.name}]")
 
     def to_xarray(self) -> xr.Dataset:
         """Return a lazy signal dataset with sequence, bin and track dimensions."""

@@ -18,6 +18,7 @@ from regrex.data.target_storage import (
     publish_target_metadata,
     read_target_metadata,
     resolve_target_array,
+    verify_materialization,
 )
 from tests.data.store_helpers import make_store
 
@@ -360,3 +361,20 @@ def test_publish_refuses_a_present_null_attr_and_preserves_it(tmp_path) -> None:
         publish_target_metadata(store, "human", {"target": {"kind": "counts"}})
     attrs = zarr.open_group(store, mode="r")["human"].attrs
     assert TARGET_METADATA_ATTR in attrs and attrs[TARGET_METADATA_ATTR] is None
+
+
+def test_verify_materialization_checks_a_record_only_when_one_exists(tmp_path) -> None:
+    group = _group(tmp_path)
+    group.create_array("target__plain", data=np.zeros((3, 2, 2), dtype=np.float32))
+    verify_materialization(group, "target", track_names=["track_a", "track_b"])
+    # A named target without a record has no pipeline to check; it reads as supplied.
+    verify_materialization(group, "target__plain", track_names=["track_b", "track_a"])
+
+    record = _record().to_dict()
+    record["array_name"] = "target__affine"
+    derived = group.create_array("target__affine", data=np.zeros((3, 2, 2), dtype=np.float32))
+    derived.attrs[TARGET_PIPELINE_FINGERPRINT_ATTR] = record["pipeline_fingerprint"]
+    group.attrs[TARGET_MATERIALIZATIONS_ATTR] = {"target__affine": record}
+    verify_materialization(group, "target__affine", track_names=["track_a", "track_b"])
+    with pytest.raises(ValueError, match="track order"):
+        verify_materialization(group, "target__affine", track_names=["track_b", "track_a"])
