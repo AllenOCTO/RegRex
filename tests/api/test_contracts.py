@@ -105,7 +105,9 @@ def test_api_exports_resolve_lazily_and_cache(name: str, monkeypatch: pytest.Mon
         calls.append((relative_name, package))
         return api
 
-    monkeypatch.delitem(regrex.__dict__, name, raising=False)
+    # Record the original entry (or its absence) so the fake cached below is undone afterwards.
+    monkeypatch.setitem(regrex.__dict__, name, None)
+    monkeypatch.delitem(regrex.__dict__, name)
     monkeypatch.setattr(regrex, "import_module", import_module)
     assert getattr(regrex, name) is exported
     assert getattr(regrex, name) is exported
