@@ -282,8 +282,10 @@ def test_data_method_signatures() -> None:
         "species",
         "target_metadata",
         "duplicate_sequence_policy",
+        "sequence_roles",
+        "track_roles",
     )
-    assert all(p.default is inspect.Parameter.empty for p in tuple(arrays.values())[:-1])
+    assert all(p.default is inspect.Parameter.empty for p in tuple(arrays.values())[:-3])
     assert arrays["seq"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
     assert arrays["targets"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
     assert arrays["tracks"].kind is inspect.Parameter.KEYWORD_ONLY
@@ -293,6 +295,10 @@ def test_data_method_signatures() -> None:
     assert arrays["duplicate_sequence_policy"].kind is inspect.Parameter.KEYWORD_ONLY
     assert arrays["duplicate_sequence_policy"].annotation == "Literal['auto', 'allow', 'reject']"
     assert arrays["duplicate_sequence_policy"].default == "auto"
+    for name, role in (("sequence_roles", "split"), ("track_roles", "strand")):
+        assert arrays[name].kind is inspect.Parameter.KEYWORD_ONLY
+        assert arrays[name].annotation == f"Mapping[str, Literal['{role}']] | _Omitted"
+        assert repr(arrays[name].default) == "<omitted>"
     selection = inspect.signature(Data.select).parameters
     assert tuple(selection) == ("self", "species", "tracks", "sequences")
     assert all(p.kind is inspect.Parameter.KEYWORD_ONLY and p.default is None for p in tuple(selection.values())[1:])
@@ -340,10 +346,13 @@ def test_load_model_signatures_preserve_default_selection() -> None:
                 "species",
                 "target_metadata",
                 "duplicate_sequence_policy",
+                "sequence_roles",
+                "track_roles",
             ),
             "Data",
         ),
         (Data.select, ("self", "species", "tracks", "sequences"), "Data"),
+        (Data.isel, ("self", "tracks", "sequences"), "Data"),
         (Data.load, ("self",), "Data"),
         (Data.to_zarr, ("self", "path"), "Data"),
         (Model.from_checkpoint, ("path",), "Model"),
@@ -411,19 +420,11 @@ def test_unsupported_operations_are_logged_and_do_not_write(
         lambda: Task.list(),
         lambda: Task.from_yaml(path),
         lambda: TrainingExperiment.from_yaml(path),
-        lambda: data.select(tracks=["t0"]),
-        lambda: data.select(sequences=["s0"]),
         lambda: data.load(),
         lambda: data.to_zarr(path),
-        lambda: data.seq(),
-        lambda: data.target(),
         lambda: data.to_xarray(),
-        lambda: data.preview(),
         lambda: data.describe(),
         lambda: data.config,
-        lambda: data.targets,
-        lambda: data.stranded,
-        lambda: data.has_target_mask,
         lambda: model.module,
         lambda: model.training_config,
         lambda: model.provenance,

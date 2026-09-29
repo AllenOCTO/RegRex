@@ -17,6 +17,7 @@ from regrex.utils.sequence_encoding import (
     ONEHOT_PAD,
     PADDING_INDEX,
     indices_to_onehot,
+    one_hot_to_indices,
     seq_to_indices,
     to_one_hot,
 )
@@ -150,6 +151,39 @@ class TestNumpyTorchConsistency:
         np_oh = to_one_hot(idx)
         torch_oh = indices_to_onehot(torch.tensor(idx, dtype=torch.long)).numpy()
         np.testing.assert_array_almost_equal(np_oh, torch_oh)
+
+
+# ---------------------------------------------------------------------------
+# one_hot_to_indices
+# ---------------------------------------------------------------------------
+
+
+class TestOneHotToIndices:
+    """Inverse conversion preserves canonical N/padding and keeps argmax for other rows."""
+
+    def test_numpy_round_trips_canonical_encoding(self):
+        idx = seq_to_indices("ACGTN.")
+        np.testing.assert_array_equal(one_hot_to_indices(to_one_hot(idx)), idx)
+
+    def test_torch_round_trips_canonical_encoding(self):
+        idx = torch.tensor([[0, 4, -1, 3], [-1, -1, 2, 4]])
+        result = one_hot_to_indices(indices_to_onehot(idx))
+        torch.testing.assert_close(torch.from_numpy(result), idx)
+
+    @pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+    def test_float_dtypes_keep_n_and_padding(self, dtype):
+        one_hot = np.array([ONEHOT_N, ONEHOT_PAD, [0, 0, 1, 0]], dtype=dtype)
+        np.testing.assert_array_equal(one_hot_to_indices(one_hot), [N_INDEX, PADDING_INDEX, 2])
+
+    def test_integer_one_hot_all_zero_is_n_not_padding(self):
+        one_hot = np.array([[0, 0, 0, 0], [0, 1, 0, 0]], dtype=np.uint8)
+        np.testing.assert_array_equal(one_hot_to_indices(one_hot), [N_INDEX, 1])
+
+    def test_non_canonical_rows_use_argmax(self):
+        probabilities = np.array([[0.1, 0.2, 0.6, 0.1], [0.25, 0.25, 0.5, 0.0], [0.3, 0.3, 0.2, 0.2]])
+        np.testing.assert_array_equal(one_hot_to_indices(probabilities), [2, 2, 0])
+        result = one_hot_to_indices(torch.tensor(probabilities, requires_grad=True))
+        np.testing.assert_array_equal(result, [2, 2, 0])
 
 
 # ---------------------------------------------------------------------------

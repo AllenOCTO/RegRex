@@ -29,7 +29,7 @@ data.zarr/                            root attrs: regrex_dataset_schema_version,
 | Component | What it holds | Aligned with |
 |-----------|---------------|--------------|
 | `seq` | Integer-encoded windows (`A=0, C=1, G=2, T=3, N=4`, padding `-1`). | row *i* |
-| `target` | Binned signal, `(N, output_bins, C)`. Derived views may sit next to it as `target__<name>`. | row *i*, track *j* |
+| `target` | Binned signal, `(N, output_bins, C)`. Named target arrays, supplied or pipeline-derived, may sit next to it as `target__<name>`. | row *i*, track *j* |
 | `id` | Stable window identifiers. | row *i* |
 | `sequences` (optional) | Coordinates (`chromosome`, `start`, `end`; all or none), split schemes (`split`, `fold_0`, ...), specificity (`specificity_score`, `is_specific`) and any other per-window facts. | `id`, row for row |
 | `tracks` (required for loading) | `track_id` (the ordered track names used as `celltype_names`) and per-track metadata such as `description`. | `target`'s last axis |
@@ -104,18 +104,18 @@ RegRexDataset(schema_version=2)
   species (1):
     [sequences] human  rows=6  sha256=7c5e0258a0b7  human/annotations/sequences/4188...
     [tracks] human  rows=3  sha256=eb26ae031bbc  human/annotations/tracks/7eea...
-    human  N=6  bins=4  C=3  targets=['target']  sequence_vars=['chromosome', 'end', 'split', 'start']  n_tracks=3  split_options=['chromosome', 'split']
+    human  N=6  bins=4  C=3  targets=['target']  sequence_vars=['chromosome', 'end', 'split', 'start']  n_tracks_anno=3  split_options=['chromosome', 'split']
 ```
 
 Per-species facts are also available as fields:
 
 ```python
 human = ds.species[0]
-human.n_samples, human.output_bins, human.n_celltypes  # (6, 4, 3)
-human.sequence_variables                               # ('chromosome', 'end', 'split', 'start')
-human.split_variables                                  # ('split',)
-human.split_options                                    # ('chromosome', 'split'): empty means not trainable yet
-human.target_arrays                                    # ('target',)
+human.n_samples, human.output_bins, human.n_tracks_data  # (6, 4, 3)
+human.sequence_variables                                 # ('chromosome', 'end', 'split', 'start')
+human.split_variables                                    # ('split',)
+human.split_options                                      # ('chromosome', 'split'): empty means not trainable yet
+human.target_arrays                                      # ('target',)
 ```
 
 ### Check integrity

@@ -2,12 +2,12 @@
 
 **Status: mostly contracts, not an executable workflow.** `Data`, `Model`, `Task`,
 `TrainingExperiment`, `TrainingResult`, `TrainingStageResult` and `TargetMetadata`
-are importable from `regrex`, alongside `set_config_dirs`. The value records and
-[stored Data metadata access](#stored-data-metadata-access) are implemented. Every
-other constructor, factory, operation and property on the first four types logs and
-raises `NotImplementedError`, as does `set_config_dirs`. They do not compose
-Hydra, read data values or checkpoints, build models, train, export YAML or create
-directories. The existing CLI/runtime is unchanged;
+are importable from `regrex`, alongside `set_config_dirs`. The value records,
+[stored Data access](#stored-data-access) and [in-memory Data](#in-memory-data) are
+implemented. Every other constructor, factory, operation and property on the first four
+types logs and raises `NotImplementedError`, as does `set_config_dirs`. They do not compose
+Hydra, read checkpoints, build models, train, export YAML or create
+directories; only Data reads stored or supplied values. The existing CLI/runtime is unchanged;
 this page describes the approved target behavior for future runtime work.
 
 Root API declarations and module exports (`evaluation`, `generating`, `hub`, `models`,
@@ -23,7 +23,7 @@ set_config_dirs(config_dirs: Sequence[str | Path]) -> None
 Data(path=None, *, config=None, config_dirs=<omitted>, **config_params)
 Data.from_arrays(
     seq, targets, *, tracks, sequences, species, target_metadata,
-    duplicate_sequence_policy="auto"
+    duplicate_sequence_policy="auto", sequence_roles=<omitted>, track_roles=<omitted>
 ) -> Data
 Model(config, *, data=None, checkpoint=None, head=None, config_dirs=<omitted>, **config_params)
 Model.from_checkpoint(path) -> Model
@@ -66,8 +66,9 @@ DNA `(N, L)` and targets `(N, output_bins, C)`, optionally a mapping of named ta
 arrays. Each call supplies one `species` group. `tracks` and `sequences` are pandas
 annotation tables. `tracks` must provide `track_id` values; persisted Data stores
 also require a registered tracks annotation. Sequence row IDs are
-always unique within a species. Sequences need split/fold columns or real
-coordinates; no fake coordinates are generated. `duplicate_sequence_policy` is
+always unique within a species. Construction does not require a split; training
+composition requires one, either declared split columns or real coordinates, and no
+fake coordinates are generated. `duplicate_sequence_policy` is
 `"auto"`, `"allow"`, or `"reject"` (default: `"auto"`). In auto mode, equal DNA is
 allowed only when every duplicate row has a complete real and distinct
 `chromosome`/`start`/`end` coordinate tuple; coordinate-free and same-locus
@@ -84,6 +85,7 @@ contain multiple species.
 | Data surface | Target contract |
 | --- | --- |
 | `select(*, species=None, tracks=None, sequences=None)` | New `Data`; track/sequence IDs or boolean annotation Series |
+| `isel(*, tracks=None, sequences=None)` | New `Data`; zero-based positions within the current view |
 | `load()` | New in-memory `Data`, loading only the selected subset |
 | `to_zarr(path)` | New persisted/exportable `Data`, **not** mutation of the source |
 | `seq(ids=None, as_str=False)` | Integer array/tensor `(B, L)`, or `list[str]` |
@@ -92,17 +94,20 @@ contain multiple species.
 | `preview()` | Metadata/capability/exportability mapping, without reading values or building objects |
 | `describe(*, num_workers=0)` | Reads all selected values in chunks for per-track statistics as a pandas table; zero means no worker processes |
 
-Properties: `config`, `species`, `tracks`, `sequences`, `targets`, `split_options`,
+Properties: `config`, `species`, `tracks`, `sequences`, `target_metadata`, `split_options`,
 `input_length`, `stranded`, `has_target_mask`. Per-species access requires an
-explicit species selection on multi-species data. `targets` maps array names to
+explicit species selection on multi-species data. `target_metadata` maps array names to
 `kind`, derived `output_bins`, `num_tracks`, recorded `processing`, and categorical
 `class_order`. Exposing recorded processing does not introduce a normalization strategy.
+`stranded` is true when any selected track has strand `+` or `-`, and false for zero
+selected tracks. `has_target_mask` reports a declared geometric capability, not a
+scan for invalid or missing values.
 Species and split options are tuples; tracks/sequences are pandas tables.
 Selections/loading/persistence do not mutate the source. Non-configurable
 selections are non-exportable. Training streams data without requiring `load()`;
 loading never generates new splits. Target masking and normalization are deferred.
 
-### Stored Data metadata access
+### Stored Data access
 
 `Data(path)` opens an existing RegRex Zarr store, or a directory containing exactly one,
 from metadata only. Opening fails when a species has no registered tracks annotation, or
@@ -119,12 +124,158 @@ human.input_length                    # L, excluding any stored shift flank
 ```
 
 On a multi-species view, the per-species accessors fail until a species is selected.
-Each view verifies an annotation on first access and returns a copy the caller owns.
+Each view verifies an annotation on first access and returns a copy the caller owns;
+views selected from it reuse the tables it has already verified.
 `sequences` verification reads stored DNA rows in chunks to check their hashes, so the
-first access scales with the dataset size. `Data(config=...)`, `config_dirs` or config
-parameters with a path, track/sequence selection, values, `preview`, `describe`,
-`targets`, `stranded`, `has_target_mask`, `config`, `from_arrays`, `load` and
-`to_zarr` still raise `NotImplementedError`.
+first access scales with the dataset size.
+
+Track and sequence selection and value reads also run, per species:
+
+```python
+view = human.select(tracks=["liver", "heart"], sequences=["seq_9", "seq_2"])
+view.seq()                    # int64 (2, L), rows in requested order
+view.seq(ids=["seq_2"], as_str=True)  # list[str]; N stays "N", padding is "."
+view.target()                 # (2, output_bins, 2): every selected row x track
+human.target(array="target__raw", tracks=["heart"])
+folds = human.sequences["fold"] == "test"
+test = human.select(sequences=folds)  # boolean Series aligned by row label
+view.isel(sequences=[0])      # the first row of this view: seq_9
+```
+
+- `select` applies `species=` first, then narrows the current tracks/sequences; a
+  selection never widens its source. IDs are `track_id` / sequence `id` values, kept in
+  the requested order; unknown, out-of-view or repeated IDs fail.
+- A boolean Series must be built from the current `tracks`/`sequences` table: its row
+  labels (stored positions, kept through selection) must match exactly, in any order.
+  Missing or extra labels, duplicate labels, missing values and non-boolean dtypes fail.
+- `isel` selects by zero-based position within the current view, in the requested order:
+  after the selection above, `isel(sequences=[0])` is `seq_9`, although its row label is 9.
+  Positions must be unique integers in range; `select` never accepts positions.
+- `seq` returns canonical integer DNA with any stored `shift_pad` flanks removed, so L
+  equals `input_length`. Stored integer and one-hot DNA decode the same way, including
+  N and padding. No crop, shift, reverse complement or augmentation is applied.
+- `target` reads a stored array named `target` or `target__*`, which must have shape
+  `(N, output_bins, C)` aligned with the annotations; axes are never remapped. A `target__*`
+  array with a materialization record is checked against it, track order included, before
+  reading; an array without a record is a named target and reads as stored.
+- Empty selections keep the array rank with a zero-length axis. Returned arrays and
+  tables belong to the caller.
+- Before materializing values, `seq` and `target` compare their estimated array allocation
+  with available memory, including detected cgroup limits. Sequence estimates include
+  conversion temporaries and avoid double-counting native `int64` storage. If the estimate
+  exceeds available memory, they raise `MemoryError` with guidance to select fewer rows or
+  read in batches. This best-effort snapshot does not guarantee that a read will fit:
+  concurrent allocations and additional library overhead can still exhaust memory.
+
+Opening and species selection read no values. Sequence selection needs the verified
+`sequences` table, so its first use scans stored DNA as above; track selection reads
+only the tracks table. `seq` and `target` read only the selected rows and tracks.
+`Data(config=...)`, `config_dirs` or config parameters with a path, `describe`,
+`config`, `load`, `to_xarray` and `to_zarr` still raise `NotImplementedError` on stored
+Data.
+
+#### Stored scientific metadata
+
+Target kind and strand are declared by the data owner and never inferred from values,
+names, filenames or `track_strand_pair`:
+
+```python
+from regrex.data.annotation_access import add_annotation_variable
+from regrex.data.target_storage import publish_target_metadata
+
+publish_target_metadata("dataset.zarr", "human", {"target": {"kind": "continuous"}})
+add_annotation_variable("dataset.zarr", "human", "tracks", "strand", [".", "+", "-"],
+                        description="Signal strand (. = unstranded)", role="strand")
+
+human = Data("dataset.zarr").select(species="human", tracks=["liver"])
+human.target_metadata  # {"target": {"kind": "continuous", "output_bins": ..., "num_tracks": 1}}
+human.stranded         # False: the selected track is "."
+human.has_target_mask  # True only when the sequences declare the four geometry variables
+Data("dataset.zarr").preview()["species"]["mouse"]["undeclared"]  # e.g. ("stranded",)
+```
+
+- `publish_target_metadata(store, species, entries, *, replace=False)` validates entries
+  with the in-memory `TargetMetadata` rules and writes them into the species-group attr
+  `regrex_target_metadata` in one metadata write. Changing an existing declaration needs
+  `replace=True`; a refused call leaves the store unchanged. Each derived `target__*`
+  array needs its own entry, because a transform can change the kind. Counts and bins
+  come from array shapes; `processing` comes only from the materialization registry and
+  is omitted for the source `target`.
+- Strand is a per-track tracks variable with role `strand` and values `+`, `-` or `.`; at
+  most one such variable is allowed, and only on tracks.
+- `has_target_mask` is true when the sequence annotation has `left_pad`, `right_pad`,
+  `tgt_n_left_invalid` and `tgt_n_right_invalid`, so the loader emits `target_mask`. When
+  false, no explicit geometric mask is provided and training derives one from
+  `content_mask`. Incomplete sets fail at open with the loader's rules.
+- Undeclared metadata still opens and previews: `preview()` reports `kind: None` or
+  `stranded: None` and lists the field in `undeclared`. `target_metadata` and `stranded` raise
+  `ValueError` naming the species, arrays and the declaring call. Invalid declarations
+  (malformed attr, unknown key or kind, missing `class_order`, stale array name, misplaced
+  or repeated strand role) fail at open; invalid strand values fail when the tracks
+  annotation is verified.
+- `preview()` spans every species in the view. It reads attrs, shapes and annotation
+  variable names only, plus the verified tracks annotation when a strand role is
+  declared; it never reads `seq`, `target`, `id` or sequence annotation values.
+- Publishing requires one writer and no concurrent readers. There is no automatic
+  backfill; existing stores stay undeclared until declared.
+
+### In-memory Data
+
+`Data.from_arrays(...)` writes caller-supplied arrays and tables to a dataset store held
+in this process's memory, then reads it exactly like stored Data:
+
+```python
+data = Data.from_arrays(
+    seq,                    # int (N, L): A=0, C=1, G=2, T=3, N=4, padding=-1
+    {"target": activity, "target__class": labels},  # each (N, output_bins, C)
+    tracks=track_table,     # C rows with track_id
+    sequences=sequence_table,  # N rows with id; optional chromosome/start/end
+    species="human",
+    target_metadata={
+        "target": {"kind": "continuous"},
+        "target__class": {"kind": "categorical", "class_order": ["low", "high"]},
+    },
+)
+view = data.select(tracks=["K562"], sequences=["enh_7", "enh_2"])
+view.seq(as_str=True)         # the two supplied rows, in requested order
+view.target(array="target__class")  # (2, output_bins, 1), values as supplied
+view.target_metadata          # kind, class_order, output_bins, num_tracks = 1
+
+folds = Data.from_arrays(
+    seq, activity, tracks=track_table, sequences=sequence_table, species="human",
+    target_metadata={"target": {"kind": "continuous"}},
+    sequence_roles={"fold": "split"},   # values train/val/test/unassigned
+    track_roles={"strand": "strand"},   # values +, - or .
+)
+folds.split_options           # ("chromosome", "fold") with coordinates, else ("fold",)
+folds.stranded                # any selected track is + or -
+```
+
+- Every rule of the stored format applies, checked by the same code: canonical integer
+  DNA `(N, L)`; a required `target` array plus optional `target__*` arrays, integer or
+  float `(N, output_bins, C)` with a shared C; `track_id` / `id` IDs; int, float, bool or
+  str table columns; complete, valid coordinates; and `duplicate_sequence_policy`.
+  Nothing is reshaped, transposed or broadcast. `sequences` includes the per-row
+  `seq_sha256` hash that publication adds.
+- Inputs are copied into the store, so later changes to the caller's arrays, tables or
+  metadata do not affect the Data. The DataFrame index is ignored; rows keep the supplied
+  order. Supplied columns are described only as supplied.
+- `sequence_roles` and `track_roles` are keyword-only `{column: role}` mappings, published
+  as annotation roles with the stored role rules. Omitted means no roles; `None` raises
+  `TypeError`. The ID column, coordinates and unknown columns cannot take a role. A column
+  named `split` or `fold` stays a plain annotation unless declared. `split_options` and
+  `stranded` then behave exactly as for stored Data.
+- The loader-reserved geometry names `left_pad`, `right_pad`, `tgt_n_left_invalid` and
+  `tgt_n_right_invalid` are rejected in `sequences`, so `has_target_mask` is `False`.
+  `preview()` reports `source: "memory"` and `path: None`.
+- `target_metadata` must describe exactly the supplied arrays. `class_order` is required
+  for, and only accepted on, categorical targets. No one-hot or class-index meaning is
+  attached to the values.
+- Before writing, the input size is compared with available memory, as for reads.
+- The store lives while any view of it exists. It is per process: pickling the Data, or
+  sending it to a DataLoader worker started with `spawn`, raises `TypeError`.
+
+Construction writes nothing to disk, generates no split and does not normalize targets.
 
 Model exposes `config`, `training_config`, `provenance`, `module`, `target_names`, `input_length`,
 `input_length_fixed`, `bin_size`, `output_bins`, `output_geometry` (`scalar` or

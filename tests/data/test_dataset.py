@@ -1,23 +1,35 @@
 """Tests for the self-describing dataset format in regrex.data.dataset."""
 
+import itertools
+import pickle
+
 import numpy as np
 import pandas as pd
 import pytest
 import torch
 import zarr
 
-from regrex.data.annotation_access import add_split, set_annotation_variables
-from regrex.data.annotations import AnnotationVariable
+from regrex.data.annotation_access import add_annotation_variable, add_split, set_annotation_variables
+from regrex.data.annotations import (
+    GEOMETRY_VARIABLES,
+    ROLE_ATTR,
+    AnnotationVariable,
+    InvalidAnnotationError,
+    MissingAnnotationError,
+    declared_target_invalidity,
+)
 from regrex.data.dataset import open_dataset, resolve_store_path
 from regrex.data.dataset_store import (
     DATASET_SCHEMA_VERSION,
     SCHEMA_VERSION_ATTR,
     UnsupportedDatasetError,
+    read_inventory,
     stamp_schema_version,
 )
+from regrex.data.target_storage import TARGET_METADATA_ATTR, publish_target_metadata
 from regrex.data.zarr_dataset import SingleSpecieDataset
 from regrex.utils.sequence_encoding import NUM_BASES
-from tests.data.store_helpers import make_store
+from tests.data.store_helpers import make_store, publish_annotations
 
 L, OUTPUT_BINS, C = 40, 4, 3
 N_SAMPLES = {"human": 12, "mouse": 8}
@@ -136,18 +148,18 @@ def test_open_dataset_discovers_species_annotations_and_describe(tiny_dataset):
     human = next(s for s in ds.species if s.name == "human")
     assert human.n_samples == N_SAMPLES["human"]
     assert human.output_bins == OUTPUT_BINS
-    assert human.n_celltypes == C
+    assert human.n_tracks_data == C
     assert human.target_arrays == ("target", "target__cpm")
-    assert human.n_tracks == C
+    assert human.n_tracks_anno == C
     assert {"chromosome", "start", "end", "left_pad", "right_pad", "is_specific"} <= set(human.sequence_variables)
 
     mouse = next(s for s in ds.species if s.name == "mouse")
     assert mouse.target_arrays == ("target",)
-    assert mouse.n_tracks == C
+    assert mouse.n_tracks_anno == C
     assert "is_specific" not in mouse.sequence_variables
 
     text = ds.describe()
-    for token in ("schema_version=2", "human", "mouse", "target__cpm", "n_tracks=3"):
+    for token in ("schema_version=2", "human", "mouse", "target__cpm", "n_tracks_anno=3"):
         assert token in text
     assert repr(ds) == text
 
@@ -173,6 +185,7 @@ def test_open_dataset_accepts_channels_last_onehot_sequences(tmp_path):
     store = make_store(tmp_path / "onehot.zarr", annotations=False)
     group = zarr.open_group(store, mode="a")["human"]
     n_rows, input_length = group["seq"].shape
+    publish_annotations(store, "human", _stored_ids(n_rows), track_ids=("t0", "t1"))
     group.create_array(
         "seq",
         data=np.zeros((n_rows, input_length, NUM_BASES), dtype=np.float32),
@@ -283,7 +296,148 @@ def test_split_options_list_chromosome_and_split_variables(tmp_path):
         tmp_path / "c.zarr", n_sequences=2, sequences=sequences, variables={"fold_0": split_info("F0.")}
     )
     bare = make_store(tmp_path / "b.zarr", n_sequences=2, annotations=False)
+    publish_annotations(bare, "human", _stored_ids(2), track_ids=("t0", "t1"))
 
     assert open_dataset(with_coords).species[0].split_options == ("chromosome", "fold_0")
     assert open_dataset(bare).species[0].split_options == ()
     assert "none (add a split to train)" in open_dataset(bare).describe()
+
+
+def _geometry_store(tmp_path, names: tuple[str, ...]) -> str:
+    """Single-species store whose sequence annotation holds the named geometry variables (all zero)."""
+    sequences = pd.DataFrame(
+        {
+            "id": ["a", "b"],
+            "chromosome": ["chr1", "chr1"],
+            "start": [0, 8],
+            "end": [8, 16],
+            **{name: [0, 0] for name in names},
+        }
+    )
+    return make_store(tmp_path / "geometry.zarr", sequences=sequences, input_length=8, output_bins=2)
+
+
+def test_open_reports_undeclared_metadata_defaults(tmp_path) -> None:
+    info = open_dataset(make_store(tmp_path / "plain.zarr")).species[0]
+
+    assert dict(info.target_metadata) == {}
+    assert info.strand_variable is None
+    assert info.has_target_invalidity is False
+
+
+def test_open_reads_declared_metadata_without_inheriting_it(tmp_path) -> None:
+    store = make_store(tmp_path / "declared.zarr", track_ids=("t0", "t1"))
+    publish_target_metadata(store, "human", {"target": {"kind": "counts"}})
+    zarr.open_group(store, mode="a")["human"].create_array("target__log", data=np.zeros((4, 2, 2), dtype=np.float32))
+    add_annotation_variable(store, "human", "tracks", "strand", ["+", "."], description="Strand.", role="strand")
+
+    info = open_dataset(store).species[0]
+
+    assert info.target_arrays == ("target", "target__log")
+    assert dict(info.target_metadata) == {"target": {"kind": "counts"}}  # target__log stays undeclared
+    assert info.strand_variable == "strand"
+
+
+def test_declared_metadata_is_frozen_and_survives_pickling(tmp_path) -> None:
+    store = make_store(tmp_path / "pickled.zarr")
+    publish_target_metadata(store, "human", {"target": {"kind": "categorical", "class_order": ["a", "b"]}})
+    dataset = open_dataset(store)
+
+    restored = pickle.loads(pickle.dumps(dataset))
+
+    assert restored.species == dataset.species
+    info = restored.species[0]
+    assert info.target_metadata == {"target": {"kind": "categorical", "class_order": ("a", "b")}}
+    with pytest.raises(TypeError):
+        info.target_metadata["target"]["kind"] = "counts"  # type: ignore[index]
+    assert hash(info) == hash(dataset.species[0])
+
+
+@pytest.mark.parametrize(
+    ("attr", "error", "match"),
+    [
+        ({"target__x": {"kind": "counts"}}, ValueError, r"\[human\] regrex_target_metadata declares \['target__x'\]"),
+        ({"target": {"kind": "categorical"}}, ValueError, "categorical target 'target' requires class_order"),
+        ({"target": {"kind": "counts", "unit": "reads"}}, ValueError, "unknown key"),
+        (None, TypeError, "regrex_target_metadata must map target array names.*got NoneType"),
+    ],
+)
+def test_invalid_target_metadata_fails_at_open_naming_store_and_species(
+    tmp_path, attr: object, error: type, match: str
+) -> None:
+    store = make_store(tmp_path / "invalid.zarr")
+    zarr.open_group(store, mode="a")["human"].attrs[TARGET_METADATA_ATTR] = attr
+
+    with pytest.raises(error, match=match) as raised:
+        open_dataset(store)
+    assert store in str(raised.value)
+
+
+def _set_role(store: str, axis: str, variable: str, role: str) -> None:
+    """Write a role attr directly, bypassing the validating publisher."""
+    root = zarr.open_group(store, mode="a")
+    entry = read_inventory(root).entry_for("human", axis)  # type: ignore[arg-type]
+    assert entry is not None
+    root[entry.path][variable].attrs[ROLE_ATTR] = role
+
+
+def test_repeated_or_misplaced_strand_roles_fail_at_open(tmp_path) -> None:
+    store = make_store(tmp_path / "strands.zarr", track_ids=("t0", "t1"))
+    for name in ("strand", "orientation"):
+        add_annotation_variable(store, "human", "tracks", name, [".", "."], description=f"{name}.")
+    _set_role(store, "tracks", "strand", "strand")
+    assert open_dataset(store).species[0].strand_variable == "strand"
+    _set_role(store, "tracks", "orientation", "strand")
+    with pytest.raises(InvalidAnnotationError, match="at most one variable may declare role 'strand'"):
+        open_dataset(store)
+
+    sequences = make_store(tmp_path / "sequence_strand.zarr")
+    _set_role(sequences, "sequences", "chromosome", "strand")
+    with pytest.raises(InvalidAnnotationError, match="applies only to tracks"):
+        open_dataset(sequences)
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        names
+        for size in range(len(GEOMETRY_VARIABLES) + 1)
+        for names in itertools.combinations(GEOMETRY_VARIABLES, size)
+    ],
+)
+def test_geometry_name_rule_matches_the_unchanged_loader(tmp_path, names: tuple[str, ...]) -> None:
+    """``open_dataset``, the shared name rule and the loader accept, reject and flag the same sets."""
+    store = _geometry_store(tmp_path, names)
+    config = {"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []}
+
+    def outcome(build) -> object:
+        try:
+            return build()
+        except InvalidAnnotationError:
+            return InvalidAnnotationError
+
+    loader = outcome(
+        lambda: (
+            SingleSpecieDataset(
+                zarr_root=store, split="train", species="human", split_config=config
+            )._has_target_invalidity
+        )
+    )
+    rule = outcome(lambda: declared_target_invalidity(names, label="test"))
+    opened = outcome(lambda: open_dataset(store).species[0].has_target_invalidity)
+
+    assert rule == loader == opened
+
+
+def _stored_ids(n: int) -> pd.DataFrame:
+    """Sequence IDs as make_store writes them, without coordinates."""
+    return pd.DataFrame({"id": [f"human_{i}" for i in range(n)]})
+
+
+def test_open_requires_a_registered_tracks_annotation(tmp_path) -> None:
+    path = make_store(tmp_path / "data.zarr", species="human", n_sequences=4, annotations=False)
+    publish_annotations(path, "human", _stored_ids(4), track_ids=None)
+    with pytest.raises(
+        MissingAnnotationError, match=r"\[human\] requires a registered tracks annotation.*publish_frame"
+    ):
+        open_dataset(path)

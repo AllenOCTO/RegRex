@@ -260,3 +260,111 @@ class TestMetadata:
     def test_split_role_requires_strings(self) -> None:
         with pytest.raises(InvalidAnnotationError, match="must hold strings"):
             _from(_sequences_frame(fold_0=[0, 1, 2]), fold_0=ann.split_info("Folds."))
+
+
+def _tracks(**variables: tuple[list[object], str | None]) -> xr.Dataset:
+    """A tracks annotation with three tracks and ``name=(values, role)`` variables."""
+    data_vars = {
+        name: ("track", np.asarray(values), {"description": f"Test {name}.", "role": role})
+        for name, (values, role) in variables.items()
+    }
+    for variable in data_vars.values():
+        if variable[2]["role"] is None:
+            del variable[2]["role"]
+    return xr.Dataset(
+        data_vars, coords={"track": np.array(["t0", "t1", "t2"], dtype=object)}, attrs={"description": "Tracks."}
+    )
+
+
+class TestStrandRole:
+    """The ``strand`` role: tracks only, at most once, BED strand strings."""
+
+    def test_accepts_bed_strand_values_on_tracks(self) -> None:
+        validated = ann.validate(_tracks(strand=(["+", "-", "."], "strand")), ann.TRACKS, label=LABEL)
+        assert validated["strand"].attrs["role"] == ann.ROLE_STRAND
+        assert ann.strand_variable({"strand": "strand", "assay": None}, ann.TRACKS, label=LABEL) == "strand"
+        assert ann.strand_variable({"assay": None}, ann.TRACKS, label=LABEL) is None
+
+    @pytest.mark.parametrize(
+        ("values", "match"),
+        [
+            (["+", "forward", "."], r"unknown strand value\(s\) \['forward'\]"),
+            ([1, 0, 1], "must hold strings"),
+        ],
+    )
+    def test_rejects_invalid_strand_values(self, values: list[object], match: str) -> None:
+        with pytest.raises(InvalidAnnotationError, match=match):
+            ann.validate(_tracks(strand=(values, "strand")), ann.TRACKS, label=LABEL)
+
+    def test_rejects_two_strand_roles(self) -> None:
+        tracks = _tracks(strand=(["+", "-", "."], "strand"), orientation=([".", ".", "."], "strand"))
+        with pytest.raises(InvalidAnnotationError, match=r"at most one.*\['orientation', 'strand'\]"):
+            ann.validate(tracks, ann.TRACKS, label=LABEL)
+
+    def test_rejects_strand_role_on_sequences(self) -> None:
+        with pytest.raises(InvalidAnnotationError, match="applies only to tracks"):
+            _from(_sequences_frame(strand=["+", "-", "."]), strand=ann.VariableInfo("Strand.", role=ann.ROLE_STRAND))
+
+    def test_role_values_are_checked_by_one_shared_rule(self) -> None:
+        ann.check_role_values(LABEL, ann.ROLE_SPLIT, np.array(["train", "unassigned"], dtype=object))
+        ann.check_role_values(LABEL, None, np.array([1, 2]))
+        with pytest.raises(InvalidAnnotationError, match=r"unknown split value\(s\) \['fold_1'\]"):
+            ann.check_role_values(LABEL, ann.ROLE_SPLIT, np.array(["train", "fold_1"], dtype=object))
+
+
+class TestExistingDigestsUnchanged:
+    """Adding the strand role must not change the digest of annotations written before it."""
+
+    def test_digests_match_values_pinned_before_the_strand_role(self) -> None:
+        sequences = xr.Dataset(
+            {
+                "chromosome": ("sequence", np.array(["chr1", "chr2"], dtype=object), {"role": "coordinate"}),
+                "start": ("sequence", np.array([0, 10]), {"role": "coordinate"}),
+                "end": ("sequence", np.array([5, 20]), {"role": "coordinate"}),
+                "fold": ("sequence", np.array(["train", "val"], dtype=object), {"role": "split"}),
+                "gc": ("sequence", np.array([0.5, np.nan]), {}),
+            },
+            coords={"sequence": np.array(["a", "b"], dtype=object)},
+        )
+        tracks = xr.Dataset(
+            {"assay": ("track", np.array(["atac", "rna"], dtype=object), {})},
+            coords={"track": np.array(["t0", "t1"], dtype=object)},
+        )
+
+        # Computed with the annotation schema at 4ffbfb25, before the strand role existed.
+        assert (
+            ann.annotation_digest(sequences, SEQUENCES).sha256
+            == "4996d7f7e423bfba407673025aa79a378b9d13636ad3f15a4810ad6122b012b6"
+        )
+        assert (
+            ann.annotation_digest(tracks, ann.TRACKS).sha256
+            == "1e8847459fe9ee8af9b0974ee70c9a55e090bedf3a3e7ac43f06023361bf5453"
+        )
+
+
+class TestDeclaredTargetInvalidity:
+    """The geometry name rule; its parity with the loader is checked in ``test_dataset.py``."""
+
+    @pytest.mark.parametrize(
+        ("names", "expected"),
+        [
+            ((), False),
+            (("left_pad", "right_pad"), False),
+            (ann.GEOMETRY_VARIABLES, True),
+            ((*ann.GEOMETRY_VARIABLES, "gc"), True),
+        ],
+    )
+    def test_true_only_with_all_four_geometry_names(self, names: tuple[str, ...], expected: bool) -> None:
+        assert ann.declared_target_invalidity(names, label=LABEL) is expected
+
+    @pytest.mark.parametrize(
+        ("names", "match"),
+        [
+            (("left_pad",), r"incomplete padding metadata; missing \['right_pad'\]"),
+            (("left_pad", "right_pad", "tgt_n_left_invalid"), "incomplete target-invalidity metadata"),
+            (ann.TARGET_INVALIDITY_VARIABLES, "requires both 'left_pad' and 'right_pad'"),
+        ],
+    )
+    def test_rejects_partial_geometry_sets(self, names: tuple[str, ...], match: str) -> None:
+        with pytest.raises(InvalidAnnotationError, match=match):
+            ann.declared_target_invalidity(names, label=LABEL)

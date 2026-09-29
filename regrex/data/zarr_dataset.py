@@ -20,6 +20,7 @@ from regrex.data.dataset_store import (
     open_store,
     read_inventory,
     resolve,
+    stored_shift_pad,
     validate_species_arrays,
 )
 from regrex.data.target_storage import resolve_target_array
@@ -186,11 +187,8 @@ class SingleSpecieDataset(Dataset):
         self.sequences = self.specie_group["seq"]
         self.targets = resolve_target_array(self.specie_group, target_array, track_names=self.celltype_names)
 
-        # shift_pad is the flank (bases) stored on each side of the model-input
-        # window at build time. Zarr datasets built before stochastic shift was
-        # added lack this attr; their stored window was always exactly the
-        # model-input width, i.e. shift_pad=0.
-        self.shift_pad = int(self.sequences.attrs.get("shift_pad", 0))
+        # shift_pad is the flank (bases) stored on each side of the model-input window.
+        self.shift_pad = stored_shift_pad(self.sequences, label=f"[{species}]")
         self.input_length = self.sequences.shape[1] - 2 * self.shift_pad
 
         # Load per-window padding from the (already loaded) sequence annotation so
