@@ -502,6 +502,20 @@ def test_negative_max_shift_raises(shift_zarr_data):
         )
 
 
+@pytest.mark.parametrize("shift_pad", ["5", 1.5, -1, 15])
+def test_invalid_stored_shift_pad_raises(shift_zarr_data, shift_pad):
+    """The loader validates the stored flank with the same rule as dataset opening."""
+    seq = zarr.open_group(str(shift_zarr_data["zarr_root"]), mode="a")["human"]["seq"]
+    seq.attrs["shift_pad"] = shift_pad
+    with pytest.raises(InvalidAnnotationError, match=r"\[human\] 'seq' attr shift_pad"):
+        SingleSpecieDataset(
+            zarr_root=shift_zarr_data["zarr_root"],
+            split_config=shift_zarr_data["split_config"],
+            split="train",
+            species="human",
+        )
+
+
 @pytest.mark.parametrize("p_no_shift", [-0.1, 1.1])
 def test_p_no_shift_out_of_range_raises(shift_zarr_data, p_no_shift):
     """p_no_shift must be a probability in [0, 1]."""

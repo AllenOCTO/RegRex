@@ -3,11 +3,11 @@
 **Status: mostly contracts, not an executable workflow.** `Data`, `Model`, `Task`,
 `TrainingExperiment`, `TrainingResult`, `TrainingStageResult` and `TargetMetadata`
 are importable from `regrex`, alongside `set_config_dirs`. The value records and
-[stored Data metadata access](#stored-data-metadata-access) are implemented. Every
+[stored Data access](#stored-data-access) are implemented. Every
 other constructor, factory, operation and property on the first four types logs and
 raises `NotImplementedError`, as does `set_config_dirs`. They do not compose
-Hydra, read data values or checkpoints, build models, train, export YAML or create
-directories. The existing CLI/runtime is unchanged;
+Hydra, read checkpoints, build models, train, export YAML or create
+directories; only stored Data reads data values. The existing CLI/runtime is unchanged;
 this page describes the approved target behavior for future runtime work.
 
 Root API declarations and module exports (`evaluation`, `generating`, `hub`, `models`,
@@ -84,6 +84,7 @@ contain multiple species.
 | Data surface | Target contract |
 | --- | --- |
 | `select(*, species=None, tracks=None, sequences=None)` | New `Data`; track/sequence IDs or boolean annotation Series |
+| `isel(*, tracks=None, sequences=None)` | New `Data`; zero-based positions within the current view |
 | `load()` | New in-memory `Data`, loading only the selected subset |
 | `to_zarr(path)` | New persisted/exportable `Data`, **not** mutation of the source |
 | `seq(ids=None, as_str=False)` | Integer array/tensor `(B, L)`, or `list[str]` |
@@ -102,7 +103,7 @@ Selections/loading/persistence do not mutate the source. Non-configurable
 selections are non-exportable. Training streams data without requiring `load()`;
 loading never generates new splits. Target masking and normalization are deferred.
 
-### Stored Data metadata access
+### Stored Data access
 
 `Data(path)` opens an existing RegRex Zarr store, or a directory containing exactly one,
 from metadata only. Opening fails when a species has no registered tracks annotation, or
@@ -119,12 +120,55 @@ human.input_length                    # L, excluding any stored shift flank
 ```
 
 On a multi-species view, the per-species accessors fail until a species is selected.
-Each view verifies an annotation on first access and returns a copy the caller owns.
+Each view verifies an annotation on first access and returns a copy the caller owns;
+views selected from it reuse the tables it has already verified.
 `sequences` verification reads stored DNA rows in chunks to check their hashes, so the
-first access scales with the dataset size. `Data(config=...)`, `config_dirs` or config
-parameters with a path, track/sequence selection, values, `preview`, `describe`,
-`targets`, `stranded`, `has_target_mask`, `config`, `from_arrays`, `load` and
-`to_zarr` still raise `NotImplementedError`.
+first access scales with the dataset size.
+
+Track and sequence selection and value reads also run, per species:
+
+```python
+view = human.select(tracks=["liver", "heart"], sequences=["seq_9", "seq_2"])
+view.seq()                    # int64 (2, L), rows in requested order
+view.seq(ids=["seq_2"], as_str=True)  # list[str]; N stays "N", padding is "."
+view.target()                 # (2, output_bins, 2): every selected row x track
+human.target(array="target__raw", tracks=["heart"])
+folds = human.sequences["fold"] == "test"
+test = human.select(sequences=folds)  # boolean Series aligned by row label
+view.isel(sequences=[0])      # the first row of this view: seq_9
+```
+
+- `select` applies `species=` first, then narrows the current tracks/sequences; a
+  selection never widens its source. IDs are `track_id` / sequence `id` values, kept in
+  the requested order; unknown, out-of-view or repeated IDs fail.
+- A boolean Series must be built from the current `tracks`/`sequences` table: its row
+  labels (stored positions, kept through selection) must match exactly, in any order.
+  Missing or extra labels, duplicate labels, missing values and non-boolean dtypes fail.
+- `isel` selects by zero-based position within the current view, in the requested order:
+  after the selection above, `isel(sequences=[0])` is `seq_9`, although its row label is 9.
+  Positions must be unique integers in range; `select` never accepts positions.
+- `seq` returns canonical integer DNA with any stored `shift_pad` flanks removed, so L
+  equals `input_length`. Stored integer and one-hot DNA decode the same way, including
+  N and padding. No crop, shift, reverse complement or augmentation is applied.
+- `target` reads a stored array named `target` or `target__*`, which must have shape
+  `(N, output_bins, C)` aligned with the annotations; axes are never remapped. A `target__*`
+  array with a materialization record is checked against it, track order included, before
+  reading; an array without a record is a named target and reads as stored.
+- Empty selections keep the array rank with a zero-length axis. Returned arrays and
+  tables belong to the caller.
+- Before materializing values, `seq` and `target` compare their estimated array allocation
+  with available memory, including detected cgroup limits. Sequence estimates include
+  conversion temporaries and avoid double-counting native `int64` storage. If the estimate
+  exceeds available memory, they raise `MemoryError` with guidance to select fewer rows or
+  read in batches. This best-effort snapshot does not guarantee that a read will fit:
+  concurrent allocations and additional library overhead can still exhaust memory.
+
+Opening and species selection read no values. Sequence selection needs the verified
+`sequences` table, so its first use scans stored DNA as above; track selection reads
+only the tracks table. `seq` and `target` read only the selected rows and tracks.
+`Data(config=...)`, `config_dirs` or config parameters with a path, `preview`,
+`describe`, `targets`, `stranded`, `has_target_mask`, `config`, `from_arrays`, `load`,
+`to_xarray` and `to_zarr` still raise `NotImplementedError`.
 
 Model exposes `config`, `training_config`, `provenance`, `module`, `target_names`, `input_length`,
 `input_length_fixed`, `bin_size`, `output_bins`, `output_geometry` (`scalar` or

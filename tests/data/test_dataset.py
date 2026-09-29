@@ -136,18 +136,18 @@ def test_open_dataset_discovers_species_annotations_and_describe(tiny_dataset):
     human = next(s for s in ds.species if s.name == "human")
     assert human.n_samples == N_SAMPLES["human"]
     assert human.output_bins == OUTPUT_BINS
-    assert human.n_celltypes == C
+    assert human.n_tracks_data == C
     assert human.target_arrays == ("target", "target__cpm")
-    assert human.n_tracks == C
+    assert human.n_tracks_anno == C
     assert {"chromosome", "start", "end", "left_pad", "right_pad", "is_specific"} <= set(human.sequence_variables)
 
     mouse = next(s for s in ds.species if s.name == "mouse")
     assert mouse.target_arrays == ("target",)
-    assert mouse.n_tracks == C
+    assert mouse.n_tracks_anno == C
     assert "is_specific" not in mouse.sequence_variables
 
     text = ds.describe()
-    for token in ("schema_version=2", "human", "mouse", "target__cpm", "n_tracks=3"):
+    for token in ("schema_version=2", "human", "mouse", "target__cpm", "n_tracks_anno=3"):
         assert token in text
     assert repr(ds) == text
 
