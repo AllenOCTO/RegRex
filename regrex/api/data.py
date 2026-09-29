@@ -1,8 +1,9 @@
 """Immutable data views over stored RegRex datasets.
 
 ``Data(path)`` opens a store from metadata only and exposes species, track and sequence
-selection, per-species annotation metadata, and selected DNA and target values. In-memory data,
-persistence and the ``config`` route are not implemented yet and raise ``NotImplementedError``.
+selection, per-species annotation metadata, and selected DNA and target values.
+``Data.from_arrays`` writes caller arrays to a store held in memory and reads it the same way.
+Persistence and the ``config`` route are not implemented yet and raise ``NotImplementedError``.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from heapq import nsmallest
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NoReturn, TypedDict
+from typing import TYPE_CHECKING, Literal, NoReturn, cast
 
 import numpy as np
 import pandas as pd
@@ -25,8 +26,15 @@ from regrex.data.annotations import (
     MissingAnnotationError,
 )
 from regrex.data.dataset import RegRexDataset, SpeciesInfo, open_dataset
-from regrex.data.dataset_store import open_store, read_seq, read_target, resolve, species_group
-from regrex.data.target_storage import verify_materialization
+from regrex.data.dataset_store import (
+    open_store,
+    read_seq,
+    read_target,
+    resolve,
+    species_group,
+)
+from regrex.data.memory_store import MemoryStore, build_memory_store
+from regrex.data.target_storage import TargetMetadata, read_target_metadata, verify_materialization
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_seq
 
@@ -155,14 +163,13 @@ def _positional_labels(frame: pd.DataFrame, positions: _Positions, *, axis: Axis
     return frame.index[as_ints]
 
 
-class _RequiredTargetMetadata(TypedDict):
-    kind: Literal["counts", "continuous", "binary", "categorical"]
-
-
-class TargetMetadata(_RequiredTargetMetadata, total=False):
-    """Required scientific kind and optional categorical class order for a target array."""
-
-    class_order: Sequence[str]
+def _as_numpy(value: object, name: str, *, label: str) -> npt.NDArray[np.generic]:
+    """A NumPy view of a NumPy array or tensor; the store write makes the owned copy."""
+    if isinstance(value, np.ndarray):
+        return value
+    if type(value).__module__.startswith("torch") and hasattr(value, "detach"):
+        return value.detach().cpu().numpy()
+    return _fail(TypeError, f"{label}: {name} must be a NumPy array or torch.Tensor; got {type(value).__name__}.")
 
 
 class Data:
@@ -174,8 +181,9 @@ class Data:
     semantics; later global changes do not affect this declaration.
     Opening reads metadata only; selections and loading return new views.
 
-    Implemented: ``Data(path)``, ``species``, ``select``, ``seq``, ``target`` and the
-    per-species ``tracks``, ``sequences``, ``split_options`` and ``input_length``. Every
+    Implemented: ``Data(path)``, ``Data.from_arrays``, ``species``, ``select``, ``seq``,
+    ``target`` and the per-species ``tracks``, ``sequences``, ``target_metadata``,
+    ``split_options`` and ``input_length``. Every
     species in a store must register a tracks annotation. Per-species access on a
     multi-species view requires ``select(species=...)``. The first ``sequences`` access or
     sequence selection applies the full annotation verification contract, which reads
@@ -183,9 +191,12 @@ class Data:
     species reuse tables their source already verified. Value reads touch only
     the selected rows and tracks. All other construction, access and operations raise
     ``NotImplementedError``.
+
+    ``Data.from_arrays`` builds the same stored layout in this process's memory; that Data
+    cannot be pickled or sent to another process.
     """
 
-    __slots__ = ("_annotations", "_dataset", "_positions", "_species_infos")
+    __slots__ = ("_annotations", "_dataset", "_owner", "_positions", "_species_infos")
 
     _dataset: RegRexDataset
     _species_infos: tuple[SpeciesInfo, ...]
@@ -193,6 +204,8 @@ class Data:
     _positions: dict[AxisName, npt.NDArray[np.intp]]
     # Verified, unselected annotation frames; never mutated or returned directly.
     _annotations: dict[AxisName, pd.DataFrame]
+    # Keeps an in-memory store alive while any view reads it; None for stores on disk.
+    _owner: MemoryStore | None
 
     def __init__(
         self,
@@ -223,7 +236,7 @@ class Data:
         dataset = open_dataset(path)
         for info in dataset.species:
             _require_tracks(info, dataset.store_path)
-        self._bind(dataset, dataset.species, {}, {})
+        self._bind(dataset, dataset.species, {}, {}, owner=None)
 
     def _bind(
         self,
@@ -231,17 +244,20 @@ class Data:
         species: tuple[SpeciesInfo, ...],
         positions: Mapping[AxisName, npt.NDArray[np.intp]],
         annotations: Mapping[AxisName, pd.DataFrame],
+        *,
+        owner: MemoryStore | None,
     ) -> None:
         self._dataset = dataset
         self._species_infos = species
         self._positions = dict(positions)
         self._annotations = dict(annotations)
+        self._owner = owner
 
     def _view(self, species: tuple[SpeciesInfo, ...], positions: Mapping[AxisName, npt.NDArray[np.intp]]) -> Data:
         """Return a new view; verified annotations carry over only for the same species."""
         view = object.__new__(type(self))
         annotations = self._annotations if species == self._species_infos else {}
-        view._bind(self._dataset, species, positions, annotations)
+        view._bind(self._dataset, species, positions, annotations, owner=self._owner)
         return view
 
     def _single_species(self, accessor: str) -> SpeciesInfo:
@@ -335,12 +351,42 @@ class Data:
                 coordinate-free and same-locus duplicates. ``"allow"`` and
                 ``"reject"`` explicitly override that policy.
 
-        Scientific metadata validation and storage remain unsupported in this
-        contract-only scaffold. A future persisted store records and verifies the
-        selected duplicate policy. Values are never used to infer kind, class
-        order or species.
+        The arrays and tables are written to a new store in this process's memory under the
+        same rules as a stored dataset, so later changes to the caller's inputs do not affect
+        the result. DNA is stored as ``int8`` and read back as ``int64``; targets keep their
+        dtype. Annotation rows keep their order and are relabelled by position; the
+        ``DataFrame`` index is ignored, and IDs come only from the ``track_id`` and ``id``
+        columns. Other columns must be int, float, bool or str; they are kept without a declared
+        role, so ``split_options`` only offers ``chromosome`` when coordinates are given. No
+        split is generated and targets are not normalized. Values are never used to infer kind,
+        class order or species. The result cannot be pickled or sent to another process.
+
+        Raises:
+            TypeError: An input has the wrong type or dtype, for example one-hot or float DNA.
+            ValueError: A shape, encoding, target name, species or metadata entry is invalid, or
+                rows or tracks are misaligned. A ``target`` array is required.
+            InvalidAnnotationError: IDs are missing, repeated or not strings, a column has an
+                unsupported type, coordinates are partial or invalid, or duplicate DNA violates
+                ``duplicate_sequence_policy``.
+            MemoryError: The inputs would not fit in available memory; nothing is written.
         """
-        _unsupported("Data.from_arrays")
+        label = f"[{species}] Data.from_arrays"
+        dna = _as_numpy(seq, "seq", label=label)
+        supplied = targets.items() if isinstance(targets, Mapping) else (("target", targets),)
+        arrays = {name: _as_numpy(value, f"target {name!r}", label=label) for name, value in supplied}
+        store = build_memory_store(
+            dna,
+            arrays,
+            tracks=tracks,
+            sequences=sequences,
+            species=species,
+            target_metadata=target_metadata,
+            duplicate_sequence_policy=duplicate_sequence_policy,
+            label="Data.from_arrays",
+        )
+        data = cls(store.url)
+        data._owner = store
+        return data
 
     def select(
         self,
@@ -506,15 +552,40 @@ class Data:
         return self._annotation("sequences")
 
     @property
-    def targets(self) -> Mapping[str, Mapping[str, object]]:
+    def target_metadata(self) -> Mapping[str, Mapping[str, object]]:
         """Describe each target array for the selected species.
 
-        Entries declare ``kind`` (counts, continuous, binary or categorical),
-        derived ``output_bins`` and ``num_tracks`` (C), recorded ``processing``,
-        and, for categorical targets, ``class_order``. No normalization strategy
-        or scientific kind is inferred.
+        Entries hold the declared ``kind`` (counts, continuous, binary or categorical) and, for
+        categorical targets, ``class_order``, plus the array's ``output_bins`` and the selected
+        ``num_tracks`` (C). No normalization strategy or scientific kind is inferred. Each call
+        returns new mappings, read from metadata only.
+
+        Raises:
+            ValueError: A stored target array has no declared kind; the message names the
+                arrays and the ``publish_target_metadata`` call that declares them.
         """
-        _unsupported("Data.targets")
+        info = self._single_species("target_metadata")
+        group = self._species_group()
+        label = f"[{info.name}]"
+        declared = read_target_metadata(group, label=label)
+        undeclared = [name for name in info.target_arrays if name not in declared]
+        if undeclared:
+            _fail(
+                ValueError,
+                f"{label} target arrays {undeclared} have no declared kind; declare them with "
+                f"regrex.data.target_storage.publish_target_metadata(store, {info.name!r}, "
+                "{name: {'kind': ...}}).",
+            )
+        num_tracks = len(self._frame("tracks", "target_metadata"))
+        return {
+            name: {
+                "kind": declared[name]["kind"],
+                "output_bins": int(cast(zarr.Array, group[name]).shape[1]),
+                "num_tracks": num_tracks,
+                **({"class_order": declared[name]["class_order"]} if "class_order" in declared[name] else {}),
+            }
+            for name in info.target_arrays
+        }
 
     @property
     def split_options(self) -> tuple[str, ...]:

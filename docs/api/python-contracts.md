@@ -2,12 +2,12 @@
 
 **Status: mostly contracts, not an executable workflow.** `Data`, `Model`, `Task`,
 `TrainingExperiment`, `TrainingResult`, `TrainingStageResult` and `TargetMetadata`
-are importable from `regrex`, alongside `set_config_dirs`. The value records and
-[stored Data access](#stored-data-access) are implemented. Every
-other constructor, factory, operation and property on the first four types logs and
-raises `NotImplementedError`, as does `set_config_dirs`. They do not compose
+are importable from `regrex`, alongside `set_config_dirs`. The value records,
+[stored Data access](#stored-data-access) and [in-memory Data](#in-memory-data) are
+implemented. Every other constructor, factory, operation and property on the first four
+types logs and raises `NotImplementedError`, as does `set_config_dirs`. They do not compose
 Hydra, read checkpoints, build models, train, export YAML or create
-directories; only stored Data reads data values. The existing CLI/runtime is unchanged;
+directories; only Data reads stored or supplied values. The existing CLI/runtime is unchanged;
 this page describes the approved target behavior for future runtime work.
 
 Root API declarations and module exports (`evaluation`, `generating`, `hub`, `models`,
@@ -93,9 +93,9 @@ contain multiple species.
 | `preview()` | Metadata/capability/exportability mapping, without reading values or building objects |
 | `describe(*, num_workers=0)` | Reads all selected values in chunks for per-track statistics as a pandas table; zero means no worker processes |
 
-Properties: `config`, `species`, `tracks`, `sequences`, `targets`, `split_options`,
+Properties: `config`, `species`, `tracks`, `sequences`, `target_metadata`, `split_options`,
 `input_length`, `stranded`, `has_target_mask`. Per-species access requires an
-explicit species selection on multi-species data. `targets` maps array names to
+explicit species selection on multi-species data. `target_metadata` maps array names to
 `kind`, derived `output_bins`, `num_tracks`, recorded `processing`, and categorical
 `class_order`. Exposing recorded processing does not introduce a normalization strategy.
 Species and split options are tuples; tracks/sequences are pandas tables.
@@ -167,8 +167,55 @@ Opening and species selection read no values. Sequence selection needs the verif
 `sequences` table, so its first use scans stored DNA as above; track selection reads
 only the tracks table. `seq` and `target` read only the selected rows and tracks.
 `Data(config=...)`, `config_dirs` or config parameters with a path, `preview`,
-`describe`, `targets`, `stranded`, `has_target_mask`, `config`, `from_arrays`, `load`,
-`to_xarray` and `to_zarr` still raise `NotImplementedError`.
+`describe`, `stranded`, `has_target_mask`, `config`, `load`, `to_xarray` and `to_zarr`
+still raise `NotImplementedError`.
+
+`target_metadata` reads the kind (and categorical `class_order`) each target array
+declares, plus its `output_bins` and the selected `num_tracks`. A stored array without a
+declaration fails with the `regrex.data.target_storage.publish_target_metadata` call that
+declares it; kind is never inferred.
+
+### In-memory Data
+
+`Data.from_arrays(...)` writes caller-supplied arrays and tables to a dataset store held
+in this process's memory, then reads it exactly like stored Data:
+
+```python
+data = Data.from_arrays(
+    seq,                    # int (N, L): A=0, C=1, G=2, T=3, N=4, padding=-1
+    {"target": activity, "target__class": labels},  # each (N, output_bins, C)
+    tracks=track_table,     # C rows with track_id
+    sequences=sequence_table,  # N rows with id; optional chromosome/start/end
+    species="human",
+    target_metadata={
+        "target": {"kind": "continuous"},
+        "target__class": {"kind": "categorical", "class_order": ["low", "high"]},
+    },
+)
+view = data.select(tracks=["K562"], sequences=["enh_7", "enh_2"])
+view.seq(as_str=True)         # the two supplied rows, in requested order
+view.target(array="target__class")  # (2, output_bins, 1), values as supplied
+view.target_metadata          # kind, class_order, output_bins, num_tracks = 1
+```
+
+- Every rule of the stored format applies, checked by the same code: canonical integer
+  DNA `(N, L)`; a required `target` array plus optional `target__*` arrays, integer or
+  float `(N, output_bins, C)` with a shared C; `track_id` / `id` IDs; int, float, bool or
+  str table columns; complete, valid coordinates; and `duplicate_sequence_policy`.
+  Nothing is reshaped, transposed or broadcast. `sequences` includes the per-row
+  `seq_sha256` hash that publication adds.
+- Inputs are copied into the store, so later changes to the caller's arrays, tables or
+  metadata do not affect the Data. The DataFrame index is ignored; rows keep the supplied
+  order. Supplied columns are described only as supplied, with no role, so
+  `split_options` offers `chromosome` only when coordinates are given.
+- `target_metadata` must describe exactly the supplied arrays. `class_order` is required
+  for, and only accepted on, categorical targets. No one-hot or class-index meaning is
+  attached to the values.
+- Before writing, the input size is compared with available memory, as for reads.
+- The store lives while any view of it exists. It is per process: pickling the Data, or
+  sending it to a DataLoader worker started with `spawn`, raises `TypeError`.
+
+Construction writes nothing to disk, generates no split and does not normalize targets.
 
 Model exposes `config`, `training_config`, `provenance`, `module`, `target_names`, `input_length`,
 `input_length_fixed`, `bin_size`, `output_bins`, `output_geometry` (`scalar` or

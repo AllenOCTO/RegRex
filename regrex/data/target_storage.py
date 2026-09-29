@@ -1,28 +1,43 @@
-"""Selection of source and published derived target arrays.
+"""Selection of source and published derived target arrays, and their declared metadata.
 
 Chunked materialization of pipelines into new Zarr arrays is a separate, deferred
 concern; this module only publishes-record identity and resolves an array by name.
+
+Each species group may also declare the scientific ``kind`` (and categorical
+``class_order``) of its target arrays in one group attr, :data:`TARGET_METADATA_ATTR`.
+Declarations use the :class:`TargetMetadata` schema shared with in-memory Data. An array
+without an entry is undeclared; nothing is inferred from values, names or a source array.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from types import MappingProxyType
-from typing import TypedDict, cast
+from typing import Literal, NoReturn, TypedDict, cast, get_args, get_type_hints
 
 import zarr
+from zarr.core.common import JSON
 
+from regrex.data.dataset_store import is_target_array_name, open_store, species_group, target_array_names
 from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
 from regrex.utils.logger import setup_logger
 
 __all__ = [
     "TARGET_MATERIALIZATIONS_ATTR",
+    "TARGET_METADATA_ATTR",
     "TARGET_PIPELINE_FINGERPRINT_ATTR",
     "TargetMaterializationData",
     "TargetMaterializationRecord",
+    "TargetMetadata",
+    "is_target_array_name",
     "get_materialization_registry",
+    "publish_target_metadata",
+    "read_target_metadata",
     "resolve_target_array",
+    "target_array_names",
+    "validate_target_metadata",
     "verify_materialization",
 ]
 
@@ -32,6 +47,167 @@ TARGET_PIPELINE_FINGERPRINT_ATTR = "target_processing_fingerprint"
 TARGET_MATERIALIZATIONS_ATTR = "target_materializations"
 #: Track order the dataset labels tracks with; a derived array must match it or be rejected.
 CELLTYPE_NAMES_ATTR = "celltype_names"
+#: Species-group attr mapping each target array name to its declared :class:`TargetMetadata`.
+TARGET_METADATA_ATTR = "regrex_target_metadata"
+
+
+def _fail(exc_type: type[Exception], message: str) -> NoReturn:
+    logger.error(message)
+    raise exc_type(message)
+
+
+class _RequiredTargetMetadata(TypedDict):
+    kind: Literal["counts", "continuous", "binary", "categorical"]
+
+
+class TargetMetadata(_RequiredTargetMetadata, total=False):
+    """Required scientific kind and optional categorical class order for a target array."""
+
+    class_order: Sequence[str]
+
+
+_TARGET_METADATA_HINTS = get_type_hints(TargetMetadata)
+TARGET_KINDS: tuple[str, ...] = get_args(_TARGET_METADATA_HINTS["kind"])
+_TARGET_METADATA_KEYS = frozenset(_TARGET_METADATA_HINTS)
+
+
+def validate_target_metadata(name: str, entry: object, *, label: str) -> Mapping[str, object]:
+    """Validate declared metadata for one target array and return a frozen, owned copy.
+
+    Shared by in-memory and stored Data so both follow one schema. ``class_order`` becomes a
+    tuple; the result holds ``kind`` and, for categorical targets only, ``class_order``.
+
+    Raises:
+        TypeError: ``entry`` is not a mapping or ``class_order`` is not a sequence of names.
+        ValueError: Unknown keys, an unknown kind, or a missing, misplaced, empty or repeated
+            class order.
+    """
+    if not isinstance(entry, Mapping):
+        _fail(TypeError, f"{label}: target_metadata[{name!r}] must be a mapping such as {{'kind': 'continuous'}}.")
+    unknown = sorted(str(key) for key in entry if key not in _TARGET_METADATA_KEYS)
+    if unknown:
+        _fail(ValueError, f"{label}: target_metadata[{name!r}] has unknown key(s) {unknown}; use kind and class_order.")
+    kind = entry.get("kind")
+    if kind not in TARGET_KINDS:
+        _fail(
+            ValueError,
+            f"{label}: target_metadata[{name!r}] needs kind in {list(TARGET_KINDS)}; got {kind!r}. "
+            "Kind is declared, never inferred from values.",
+        )
+    if kind != "categorical":
+        if "class_order" in entry:
+            _fail(ValueError, f"{label}: class_order applies only to categorical targets; {name!r} is {kind!r}.")
+        return MappingProxyType({"kind": kind})
+    order = entry.get("class_order")
+    if order is None:
+        _fail(
+            ValueError,
+            f"{label}: categorical target {name!r} requires class_order, the declared class names in order.",
+        )
+    if isinstance(order, str | bytes) or not isinstance(order, Sequence):
+        _fail(TypeError, f"{label}: class_order for {name!r} must be a sequence of class names; got {order!r}.")
+    classes = tuple(order)
+    if not classes or not all(isinstance(value, str) and value.strip() for value in classes):
+        _fail(ValueError, f"{label}: class_order for {name!r} must list non-empty class-name strings; got {order!r}.")
+    if len(set(classes)) != len(classes):
+        _fail(ValueError, f"{label}: class_order for {name!r} repeats a class name: {list(classes)}.")
+    return MappingProxyType({"kind": kind, "class_order": classes})
+
+
+def read_target_metadata(group: zarr.Group, *, label: str) -> Mapping[str, Mapping[str, object]]:
+    """Read and validate a species group's declared target metadata, without reading values.
+
+    An absent attr declares nothing, so every target array is undeclared. A present attr, including
+    JSON ``null``, must be a valid mapping.
+
+    Args:
+        group: The species group.
+        label: Store and species context for error messages.
+
+    Returns:
+        A frozen mapping from declared array name to its validated metadata.
+
+    Raises:
+        TypeError: The attr or an entry has the wrong type.
+        ValueError: An entry is invalid or names a target array the group does not hold.
+    """
+    if TARGET_METADATA_ATTR not in group.attrs:
+        return MappingProxyType({})
+    raw = group.attrs[TARGET_METADATA_ATTR]
+    where = f"{label} {TARGET_METADATA_ATTR}"
+    if not isinstance(raw, Mapping):
+        _fail(TypeError, f"{where} must map target array names to metadata; got {type(raw).__name__}.")
+    arrays = target_array_names(group)
+    stale = sorted(str(name) for name in raw if name not in arrays)
+    if stale:
+        _fail(
+            ValueError,
+            f"{where} declares {stale}, which are not target arrays of this group (arrays: {list(arrays)}); "
+            "remove the stale entries.",
+        )
+    return MappingProxyType({name: validate_target_metadata(name, raw[name], label=where) for name in sorted(raw)})
+
+
+def _serialized(entry: Mapping[str, object]) -> dict[str, JSON]:
+    """JSON attr form of validated metadata: ``kind`` and, when present, ``class_order`` as a list."""
+    serialized: dict[str, JSON] = {"kind": cast(str, entry["kind"])}
+    if "class_order" in entry:
+        serialized["class_order"] = list(cast("tuple[str, ...]", entry["class_order"]))
+    return serialized
+
+
+def publish_target_metadata(
+    store_path: str | Path,
+    species: str,
+    entries: Mapping[str, TargetMetadata],
+    *,
+    replace: bool = False,
+) -> Mapping[str, Mapping[str, object]]:
+    """Declare the kind (and categorical class order) of target arrays in one species group.
+
+    Validates every entry, merges it into the existing declarations and writes the group attr
+    once, a single metadata-object replacement. Declarations are never inherited: a derived
+    ``target__*`` array needs its own entry. Run as the only writer while no process reads the
+    store.
+
+    Args:
+        store_path: Dataset store.
+        species: Species group.
+        entries: Metadata keyed by existing target array name.
+        replace: Allow changing an entry that is already declared differently.
+
+    Returns:
+        The complete declarations now stored for ``species``.
+
+    Raises:
+        UnsupportedDatasetError: The store does not use the supported schema or layout.
+        KeyError: ``species`` is not a group of the store.
+        TypeError: ``entries`` or an entry has the wrong type.
+        ValueError: An entry is invalid, names a missing target array, would change an existing
+            declaration without ``replace=True``, or the existing declarations are invalid.
+    """
+    root = open_store(store_path, mode="a")
+    group = species_group(root, species)
+    label = f"{store_path} [{species}]"
+    if not isinstance(entries, Mapping) or not entries:
+        _fail(TypeError, f"{label}: entries must be a non-empty mapping of target array name to metadata.")
+    existing = read_target_metadata(group, label=label)
+    arrays = target_array_names(group)
+    unknown = sorted(str(name) for name in entries if name not in arrays)
+    if unknown:
+        _fail(ValueError, f"{label}: {unknown} are not target arrays of this group; arrays: {list(arrays)}.")
+    declared = {name: validate_target_metadata(name, entries[name], label=label) for name in sorted(entries)}
+    changed = sorted(name for name, entry in declared.items() if name in existing and existing[name] != entry)
+    if changed and not replace:
+        _fail(
+            ValueError,
+            f"{label}: {changed} already declare different metadata; pass replace=True to change them. "
+            "The store is unchanged.",
+        )
+    merged = {**existing, **declared}
+    group.attrs[TARGET_METADATA_ATTR] = {name: _serialized(entry) for name, entry in sorted(merged.items())}
+    logger.info("Declared target metadata for %s in %s: %s", species, store_path, sorted(declared))
+    return MappingProxyType(dict(sorted(merged.items())))
 
 
 class TargetMaterializationData(TypedDict):
