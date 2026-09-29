@@ -281,7 +281,8 @@ class TestRunEmbeddings:
                     "species_column": None,
                     "metadata_columns": ["label"],
                 },
-                "embeddings": {
+                "method": {
+                    "name": "embeddings",
                     "layer": "conv",
                     "batch_size": 2,
                     "umap": {"enabled": False, "n_neighbors": 5, "min_dist": 0.3, "color_by": []},
@@ -315,7 +316,8 @@ class TestRunEmbeddings:
                     "species_column": None,
                     "metadata_columns": [],
                 },
-                "embeddings": {
+                "method": {
+                    "name": "embeddings",
                     "layer": "conv",
                     "batch_size": 2,
                     "umap": {"enabled": False, "n_neighbors": 3, "min_dist": 0.1, "color_by": []},
@@ -354,7 +356,8 @@ class TestRunEmbeddings:
                     "species_column": "species",
                     "metadata_columns": [],
                 },
-                "embeddings": {
+                "method": {
+                    "name": "embeddings",
                     "layer": "conv",
                     "batch_size": 2,
                     "umap": {"enabled": False, "n_neighbors": 2, "min_dist": 0.1, "color_by": []},
@@ -381,7 +384,8 @@ class TestRunEmbeddings:
             {
                 "species": None,
                 "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": ["label"]},
-                "embeddings": {
+                "method": {
+                    "name": "embeddings",
                     "layer": "conv",
                     "batch_size": 2,
                     "umap": {"enabled": False, "n_neighbors": 5, "min_dist": 0.3, "color_by": []},
@@ -423,7 +427,8 @@ class TestRunEmbeddings:
             {
                 "species": None,
                 "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": ["label"]},
-                "embeddings": {
+                "method": {
+                    "name": "embeddings",
                     "layer": "conv",
                     "batch_size": 2,
                     "umap": {"enabled": False, "n_neighbors": 5, "min_dist": 0.3, "color_by": []},
@@ -455,7 +460,8 @@ class TestRunEmbeddings:
             {
                 "species": None,
                 "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": ["sequence"]},
-                "embeddings": {
+                "method": {
+                    "name": "embeddings",
                     "layer": "conv",
                     "batch_size": 2,
                     "umap": {"enabled": False, "n_neighbors": 2, "min_dist": 0.1, "color_by": []},
@@ -485,7 +491,8 @@ class TestRunEmbeddings:
             {
                 "species": None,
                 "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": ["sequence"]},
-                "embeddings": {
+                "method": {
+                    "name": "embeddings",
                     "layer": "conv",
                     "batch_size": 2,
                     "umap": {"enabled": False, "n_neighbors": 2, "min_dist": 0.1, "color_by": []},
@@ -511,7 +518,8 @@ class TestRunEmbeddings:
             {
                 "species": None,
                 "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": ["label"]},
-                "embeddings": {
+                "method": {
+                    "name": "embeddings",
                     "layer": "conv",
                     "batch_size": 2,
                     "embeddings_filename": "run1_embeddings.pt",

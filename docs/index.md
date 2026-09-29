@@ -36,7 +36,7 @@ Choose your workflow:
         model=enformer_pretrained \
         data.file_path=/path/to/sequences.tsv \
         data.sequence_column=sequence \
-        task=embeddings \
+        method=embeddings \
         name=my_first_inference_run
     ```
 

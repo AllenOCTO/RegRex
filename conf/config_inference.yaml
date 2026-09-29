@@ -1,12 +1,12 @@
 # Inference: run model predictions and extract embeddings.
 #
 # Usage:
-#   uv run python regrex/inference.py task=embeddings
-#   uv run python regrex/inference.py task=embeddings embeddings.layer=model.transformer
+#   uv run python regrex/inference.py method=embeddings
+#   uv run python regrex/inference.py method=embeddings method.layer=model.transformer
 defaults:
   - data: inference/tsv
   - model: enformer_pretrained
-  - task: embeddings
+  - method: embeddings
   - override hydra/job_logging: custom
   - _self_
 

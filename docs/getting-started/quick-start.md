@@ -96,7 +96,7 @@ uv run python regrex/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     data.sequence_column=sequence \
-    task=embeddings \
+    method=embeddings \
     name=quick_inference
 ```
 

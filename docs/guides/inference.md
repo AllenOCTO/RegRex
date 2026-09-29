@@ -6,7 +6,7 @@
     ```bash
     # Inference: embeddings
     uv run python regrex/inference.py \
-        data.file_path=sequences.tsv task=embeddings
+        data.file_path=sequences.tsv method=embeddings
 
     # Interpretation: attribution scores, seqlets, ISM, etc.
     uv run python regrex/interpret.py \
@@ -52,6 +52,36 @@ multi-genome / metadata patterns.
 
 ## CLI workflow (recommended)
 
+### Method configuration
+
+`inference.py` selects `method=embeddings` from `conf/method/embeddings.yaml`.
+Its payload is flat: `cfg.method.name` identifies the algorithm and
+`cfg.method.<parameter>` contains its settings. For example:
+
+```yaml
+defaults:
+  - method: embeddings
+  - _self_
+
+method:
+  pca:
+    enabled: true
+```
+
+Use `method=embeddings method.pca.enabled=true` to select a preset and enable PCA.
+Method parameters belong directly under `method`, without a preset-name wrapper.
+The preset supplies
+`method.name: embeddings`; standalone configs must supply the name explicitly.
+Changing only `method.name` does not load a preset's parameters.
+Top-level method keys are validated against the canonical bundled
+`conf/method/embeddings.yaml`, independent of external config search paths.
+Custom preset filenames may reuse `name: embeddings` with those keys.
+Data, model, seed, device, species, plot and output settings are shared
+top-level configuration fields.
+
+`interpret.py` selects `task=<preset>` from `conf/task/`, with parameters
+under the named root payload, such as `contributions.n_shuffles`.
+
 ### Inference: Embeddings
 
 ```bash
@@ -59,14 +89,14 @@ multi-genome / metadata patterns.
 uv run python regrex/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    task=embeddings
+    method=embeddings
 
 # From a FASTA file
 uv run python regrex/inference.py \
     model=enformer_pretrained \
     data=inference/fasta \
     data.file_path=/path/to/sequences.fa \
-    task=embeddings
+    method=embeddings
 ```
 
 ### Interpretation: Contribution scores
