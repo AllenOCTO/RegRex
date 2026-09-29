@@ -151,7 +151,9 @@ view.isel(sequences=[0])      # the first row of this view: seq_9
   equals `input_length`. Stored integer and one-hot DNA decode the same way, including
   N and padding. No crop, shift, reverse complement or augmentation is applied.
 - `target` reads a stored array named `target` or `target__*`, which must have shape
-  `(N, output_bins, C)` aligned with the annotations; axes are never remapped.
+  `(N, output_bins, C)` aligned with the annotations; axes are never remapped. A `target__*`
+  array with a materialization record is checked against it, track order included, before
+  reading; an array without a record is a named target and reads as stored.
 - Empty selections keep the array rank with a zero-length axis. Returned arrays and
   tables belong to the caller.
 - Before materializing values, `seq` and `target` compare their estimated array allocation

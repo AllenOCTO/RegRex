@@ -50,7 +50,6 @@ from regrex.data.annotations import (
     InvalidAnnotationError,
     MissingAnnotationError,
 )
-from regrex.data.target_storage import resolve_target_array
 from regrex.utils.logger import setup_logger
 from regrex.utils.memory import require_memory
 from regrex.utils.sequence_encoding import NUM_BASES, one_hot_to_indices
@@ -424,15 +423,14 @@ def read_seq(group: zarr.Group, rows: Rows, *, label: str) -> npt.NDArray[np.int
 def read_target(group: zarr.Group, name: str, rows: Rows, tracks: Rows, *, label: str) -> npt.NDArray[np.generic]:
     """Read ``(B, output_bins, C)`` values of target array ``name`` for the selected rows and tracks.
 
-    ``name`` may have its own ``output_bins`` but must match ``target`` on ``N`` and ``C``. Derived
-    arrays must be published and share the tracks annotation's order; axes are never remapped or
-    broadcast. The stored dtype is kept, and the result's size is checked against available memory
-    before target values are read.
+    ``name`` may have its own ``output_bins`` but must match ``target`` on ``N`` and ``C``; axes are
+    never remapped or broadcast. The stored dtype is kept, and the result's size is checked against
+    available memory before anything is read. Materialization records are not consulted here; see
+    :func:`regrex.data.target_storage.verify_materialization`.
 
     Raises:
         KeyError: ``name`` is not a stored target array.
-        ValueError: ``name`` is not aligned with ``target`` on ``N`` and ``C``, or its materialization
-            metadata or track order is inconsistent.
+        ValueError: ``name`` is not aligned with ``target`` on ``N`` and ``C``.
         MemoryError: The estimated array allocation exceeds detected available memory.
     """
     available = [key for key in sorted(group.array_keys()) if key == "target" or key.startswith("target__")]
@@ -447,11 +445,6 @@ def read_target(group: zarr.Group, name: str, rows: Rows, tracks: Rows, *, label
             f"{label} target array {name!r} has shape {shape}; reading it needs "
             f"(N={reference[0]}, output_bins, C={reference[2]}) aligned with 'target'.",
         )
-    if name != "target":
-        root = zarr.open_group(store=group.store, mode="r")
-        annotation = resolve(store_path_of(root), group.path, "tracks", root=root, verify=False)
-        track_names = annotation.read(["track_id"])["track_id"].tolist()
-        target = resolve_target_array(group, name, track_names=track_names)
     n_rows, n_tracks = _n_selected(rows, shape[0]), _n_selected(tracks, shape[2])
     require_memory(
         n_rows * shape[1] * n_tracks * np.dtype(target.dtype).itemsize,

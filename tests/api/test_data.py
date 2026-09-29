@@ -395,8 +395,8 @@ def test_target_reads_named_arrays_and_rejects_unknown_or_misaligned(value_store
     group.create_array("target__flat", data=np.zeros((len(SEQUENCE_IDS), len(TRACK_IDS))))
     data = Data(value_store)
 
-    with pytest.raises(ValueError, match="not a published materialization"):
-        data.target(array="target__alt")
+    # Without a materialization record, target__alt is a plain named target and reads as stored.
+    np.testing.assert_array_equal(data.target(array="target__alt"), alternative)
     record = TargetMaterializationRecord(
         {
             "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,

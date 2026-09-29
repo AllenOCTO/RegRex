@@ -14,6 +14,7 @@ from regrex.data.target_storage import (
     TargetMaterializationRecord,
     get_materialization_registry,
     resolve_target_array,
+    verify_materialization,
 )
 
 
@@ -244,3 +245,20 @@ def test_resolve_rejects_dataset_track_names_mismatch(tmp_path) -> None:
         resolve_target_array(group, "target_affine", track_names=["track_b", "track_a"])
 
     assert resolve_target_array(group, "target_affine", track_names=["track_a", "track_b"]).path == "target_affine"
+
+
+def test_verify_materialization_checks_a_record_only_when_one_exists(tmp_path) -> None:
+    group = _group(tmp_path)
+    group.create_array("target__plain", data=np.zeros((3, 2, 2), dtype=np.float32))
+    verify_materialization(group, "target", track_names=["track_a", "track_b"])
+    # A named target without a record has no pipeline to check; it reads as supplied.
+    verify_materialization(group, "target__plain", track_names=["track_b", "track_a"])
+
+    record = _record().to_dict()
+    record["array_name"] = "target__affine"
+    derived = group.create_array("target__affine", data=np.zeros((3, 2, 2), dtype=np.float32))
+    derived.attrs[TARGET_PIPELINE_FINGERPRINT_ATTR] = record["pipeline_fingerprint"]
+    group.attrs[TARGET_MATERIALIZATIONS_ATTR] = {"target__affine": record}
+    verify_materialization(group, "target__affine", track_names=["track_a", "track_b"])
+    with pytest.raises(ValueError, match="track order"):
+        verify_materialization(group, "target__affine", track_names=["track_b", "track_a"])
