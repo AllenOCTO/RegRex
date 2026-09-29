@@ -51,6 +51,7 @@ assert module_exports <= set(regrex.__all__)
 assert set(regrex.__all__) <= set(dir(regrex))
 assert utils is regrex.utils
 assert set(utils.__all__) <= set(dir(utils))
+assert "__all__" in dir(utils)
 for name in utils.__all__:
     getattr(utils, name)
 assert parse_design_header is direct_parse_design_header
@@ -83,5 +84,6 @@ for module in (regrex, utils):
     else:
         raise AssertionError("unknown attribute did not raise AttributeError")
 """,
+        # -S skips site-packages, simulating a missing dependency without uninstalling it.
         "-S",
     )

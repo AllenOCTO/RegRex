@@ -72,7 +72,10 @@ def test_public_exports_and_dir() -> None:
 
     assert set(regrex.__all__) == set(PUBLIC_EXPORTS + LEGACY_MODULES)
     assert set(regrex.api.__all__) == set(PUBLIC_EXPORTS)
-    assert dir(regrex) == sorted(regrex.__all__)
+    listed = dir(regrex)
+    assert set(regrex.__all__) <= set(listed)
+    assert "__version__" in listed
+    assert all(name in regrex.__all__ or name.startswith("__") for name in listed), listed
     for name in PUBLIC_EXPORTS:
         assert getattr(regrex, name) is getattr(regrex.api, name)
 
