@@ -389,20 +389,27 @@ def read_seq(group: zarr.Group, rows: Rows, *, label: str) -> npt.NDArray[np.int
     """Read the model-input window of the selected ``seq`` rows as canonical integer DNA ``(B, L)``.
 
     Only the selected rows and the window inside the ``shift_pad`` flanks are read. Integer and
-    one-hot storage both decode to ``int64``, keeping N and padding. The result's size is checked
-    against available memory before anything is read.
+    one-hot storage both decode to ``int64``, keeping N and padding. The estimated peak array
+    allocation is checked against available memory before materializing values.
 
     Raises:
         InvalidAnnotationError: ``seq`` is missing or its ``shift_pad`` is invalid.
-        MemoryError: The read would not fit in available memory.
+        MemoryError: The estimated array allocation exceeds detected available memory.
     """
     seq = _species_array(group, "seq", label=label)
     shift_pad = stored_shift_pad(seq, label=label)
     input_length = int(seq.shape[1]) - 2 * shift_pad
     n_rows = _n_selected(rows, int(seq.shape[0]))
-    stored_itemsize = np.dtype(seq.dtype).itemsize * (NUM_BASES if seq.ndim == 3 else 1)
+    dtype = np.dtype(seq.dtype)
+    index_itemsize = np.dtype(np.int64).itemsize
+    if seq.ndim == 3:
+        # one_hot_to_indices retains two masks, argmax, and both nested np.where results.
+        bytes_per_base = NUM_BASES * dtype.itemsize + 2 * np.dtype(bool).itemsize + 3 * index_itemsize
+    else:
+        # astype(copy=False) reuses native int64 storage; other dtypes need a second array.
+        bytes_per_base = dtype.itemsize + (0 if dtype == np.dtype(np.int64) else index_itemsize)
     require_memory(
-        n_rows * input_length * (stored_itemsize + np.dtype(np.int64).itemsize),
+        n_rows * input_length * bytes_per_base,
         what=f"{label} reading 'seq' as {n_rows} x {input_length} int64",
         remedy="select fewer sequences or read them in batches",
     )
@@ -423,7 +430,7 @@ def read_target(group: zarr.Group, name: str, rows: Rows, tracks: Rows, *, label
     Raises:
         KeyError: ``name`` is not a stored target array.
         ValueError: ``name`` is not aligned with ``target`` on ``N`` and ``C``.
-        MemoryError: The read would not fit in available memory.
+        MemoryError: The estimated array allocation exceeds detected available memory.
     """
     available = [key for key in sorted(group.array_keys()) if key == "target" or key.startswith("target__")]
     if name not in available:

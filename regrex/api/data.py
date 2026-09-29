@@ -7,7 +7,9 @@ persistence and the ``config`` route are not implemented yet and raise ``NotImpl
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
+from heapq import nsmallest
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NoReturn, TypedDict
 
@@ -106,7 +108,7 @@ def _selected_labels(frame: pd.DataFrame, selector: _Selection, *, axis: AxisNam
     requested_index = pd.Index(requested, dtype=object)
     duplicates = requested_index[requested_index.duplicated()].unique().tolist()
     if duplicates:
-        _fail(ValueError, f"{label}: each {id_name} may be requested once; duplicated: {duplicates[:5]}.")
+        _fail(ValueError, f"{label}: each {id_name} may be requested once; duplicated: {duplicates}.")
     positions = pd.Index(frame[id_name], dtype=object).get_indexer(requested_index)
     unknown = [value for value, position in zip(requested, positions, strict=True) if position < 0]
     if unknown:
@@ -146,9 +148,9 @@ def _positional_labels(frame: pd.DataFrame, positions: _Positions, *, axis: Axis
             f"{label}: {axis} positions are zero-based within this view of {len(frame)} {axis}; "
             f"out of range: {out_of_range[:5]}.",
         )
-    duplicates = sorted({value for value in as_ints if as_ints.count(value) > 1})
+    duplicates = nsmallest(5, (value for value, count in Counter(as_ints).items() if count > 1))
     if duplicates:
-        _fail(ValueError, f"{label}: each {axis} position may be requested once; duplicated: {duplicates[:5]}.")
+        _fail(ValueError, f"{label}: each {axis} position may be requested once; duplicated: {duplicates}.")
     return frame.index[as_ints]
 
 
@@ -413,7 +415,7 @@ class Data:
             shift, reverse complement or augmentation is applied.
 
         Raises:
-            MemoryError: The result would not fit in available memory; nothing is read.
+            MemoryError: The estimated array allocation exceeds detected available memory.
         """
         info = self._single_species("seq")
         if isinstance(ids, pd.Series):
@@ -448,7 +450,7 @@ class Data:
             KeyError: ``array`` is not stored for this species, or a requested ID is unknown.
             ValueError: ``array`` does not have shape ``(N, output_bins, C)`` aligned with the
                 sequences and tracks annotations; axes are never remapped or broadcast.
-            MemoryError: The result would not fit in available memory; nothing is read.
+            MemoryError: The estimated array allocation exceeds detected available memory.
         """
         info = self._single_species("target")
         view = self._select_axes(tracks, sequences, "target")

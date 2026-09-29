@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from pathlib import Path
+from time import perf_counter
 
 import numpy as np
 import pandas as pd
@@ -531,3 +532,40 @@ def test_isel_rejects_invalid_positions(value_store: str, positions: object, err
 def test_isel_is_per_species(multi_species_store: str) -> None:
     with pytest.raises(ValueError, match=r"Data\.isel\(tracks=\.\.\., sequences=\.\.\.\) is per-species"):
         Data(multi_species_store).isel(tracks=[0])
+
+
+@pytest.mark.parametrize("storage, bytes_per_base", [("int8", 9), ("int64", 8), ("float32", 42)])
+def test_seq_memory_budget_matches_conversion_path(
+    tmp_path: Path,
+    reads: list[tuple[str, tuple[int, ...]]],
+    monkeypatch: pytest.MonkeyPatch,
+    storage: str,
+    bytes_per_base: int,
+) -> None:
+    expected = np.array([[N_INDEX, PADDING_INDEX]], dtype=np.int64)
+    values = np.array([[ONEHOT_N, ONEHOT_PAD]], dtype=storage) if storage == "float32" else expected.astype(storage)
+    group = zarr.open_group(str(tmp_path / "seq.zarr"), mode="w")
+    group.create_array("seq", data=values)
+    needed = expected.size * bytes_per_base
+    monkeypatch.setattr(memory, "available_memory_bytes", lambda: needed - 1)
+    reads.clear()
+    with pytest.raises(MemoryError, match="select fewer sequences"):
+        dataset_store.read_seq(group, slice(None), label="[human]")
+    assert reads == []
+
+    monkeypatch.setattr(memory, "available_memory_bytes", lambda: needed)
+    actual = dataset_store.read_seq(group, slice(None), label="[human]")
+    np.testing.assert_array_equal(actual, expected)
+    assert actual.dtype == np.int64
+
+
+def test_positional_selection_scales_to_large_views() -> None:
+    from regrex.api.data import _positional_labels
+
+    frame = pd.DataFrame(index=pd.RangeIndex(100_000))
+    start = perf_counter()
+    selected = _positional_labels(frame, range(len(frame) - 1, -1, -1), axis="sequences", label="isel")
+    elapsed = perf_counter() - start
+    assert selected.equals(frame.index[::-1])
+    # A generous ceiling for a linear scan; repeated list.count takes about a minute.
+    assert elapsed < 10, f"Selecting 100,000 positions took {elapsed:.1f}s"
