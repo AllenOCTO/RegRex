@@ -108,7 +108,7 @@ def _selected_labels(frame: pd.DataFrame, selector: _Selection, *, axis: AxisNam
     requested_index = pd.Index(requested, dtype=object)
     duplicates = requested_index[requested_index.duplicated()].unique().tolist()
     if duplicates:
-        _fail(ValueError, f"{label}: each {id_name} may be requested once; duplicated: {duplicates}.")
+        _fail(ValueError, f"{label}: each {id_name} may be requested once; duplicated: {duplicates[:5]}.")
     positions = pd.Index(frame[id_name], dtype=object).get_indexer(requested_index)
     unknown = [value for value, position in zip(requested, positions, strict=True) if position < 0]
     if unknown:

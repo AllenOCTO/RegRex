@@ -569,3 +569,16 @@ def test_positional_selection_scales_to_large_views() -> None:
     assert selected.equals(frame.index[::-1])
     # A generous ceiling for a linear scan; repeated list.count takes about a minute.
     assert elapsed < 10, f"Selecting 100,000 positions took {elapsed:.1f}s"
+
+
+def test_select_duplicate_diagnostics_are_bounded(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    data = Data(make_store(tmp_path / "duplicates.zarr", n_sequences=8))
+    ids = data.sequences["id"].tolist()
+    caplog.clear()
+
+    with pytest.raises(ValueError) as error:
+        data.select(sequences=ids + ids)
+
+    assert f"duplicated: {ids[:5]}" in str(error.value)
+    assert str(error.value) in caplog.messages
+    assert all(identifier not in caplog.text for identifier in ids[5:])
