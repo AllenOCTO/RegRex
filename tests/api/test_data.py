@@ -15,10 +15,12 @@ from zarr.core.array import AsyncArray
 import regrex.data.dataset_store as dataset_store
 import regrex.utils.memory as memory
 from regrex import Data
+from regrex.data.annotation_access import add_annotation_variable, add_split
 from regrex.data.annotations import InvalidAnnotationError, MissingAnnotationError
 from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
 from regrex.data.target_storage import (
     TARGET_MATERIALIZATIONS_ATTR,
+    TARGET_METADATA_ATTR,
     TARGET_PIPELINE_FINGERPRINT_ATTR,
     TargetMaterializationRecord,
     publish_target_metadata,
@@ -149,9 +151,32 @@ def test_stored_target_metadata_names_undeclared_arrays(store: str, caplog: pyte
     publish_target_metadata(store, "human", {"target": {"kind": "counts"}})
     zarr.open_group(store, mode="a")["human"].create_array("target__raw", data=np.zeros((4, 2, 2)))
 
-    with caplog.at_level(logging.ERROR), pytest.raises(ValueError, match=r"\['target__raw'\] have no declared kind"):
+    with (
+        caplog.at_level(logging.ERROR),
+        pytest.raises(ValueError, match=r"target kind is undeclared for \['target__raw'\]"),
+    ):
         _ = Data(store).target_metadata
     assert "publish_target_metadata(store, 'human'" in caplog.text
+
+
+def test_undeclared_stored_metadata_opens_previews_and_raises_on_access(
+    store: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    data = Data(store)
+
+    human = data.preview()["species"]["human"]  # type: ignore[index]
+    assert human["target_metadata"] == {"target": {"kind": None, "output_bins": 2, "num_tracks": 2}}
+    assert human["stranded"] is None
+    assert human["undeclared"] == ("target_metadata.target.kind", "stranded")
+    with (
+        caplog.at_level(logging.ERROR),
+        pytest.raises(ValueError, match=r"\[human\] target kind is undeclared") as error,
+    ):
+        _ = data.target_metadata
+    assert "['target']" in str(error.value) and "publish_target_metadata(store, 'human'" in str(error.value)
+    assert str(error.value) in caplog.messages
+    with pytest.raises(ValueError, match=r"\[human\] strandedness is undeclared.*add_annotation_variable"):
+        _ = data.stranded
 
 
 def test_select_rejects_species_outside_the_view(multi_species_store: str) -> None:
@@ -641,3 +666,238 @@ def test_select_duplicate_diagnostics_are_bounded(tmp_path: Path, caplog: pytest
     assert f"duplicated: {ids[:5]}" in str(error.value)
     assert str(error.value) in caplog.messages
     assert all(identifier not in caplog.text for identifier in ids[5:])
+
+
+@pytest.fixture
+def paper_store(tmp_path: Path) -> str:
+    """Synthetic two-species store: human C=3 with all four geometry variables; marmoset C=2 without."""
+    path = tmp_path / "paper.zarr"
+    human_sequences = pd.DataFrame(
+        {
+            "id": ["h0", "h1", "h2"],
+            "chromosome": ["chr1", "chr2", "chr3"],
+            "start": [0, 0, 0],
+            "end": [8, 8, 8],
+            "left_pad": [0, 1, 0],
+            "right_pad": [0, 0, 2],
+            "tgt_n_left_invalid": [0, 1, 0],
+            "tgt_n_right_invalid": [0, 0, 1],
+        }
+    )
+    make_store(path, species="human", sequences=human_sequences, output_bins=4, track_ids=("D1", "D2", "t3"))
+    make_store(path, species="marmoset", n_sequences=3, output_bins=4, track_ids=("D1", "D2"), seed=1)
+    publish_target_metadata(path, "human", {"target": {"kind": "continuous"}})
+    publish_target_metadata(path, "marmoset", {"target": {"kind": "continuous"}})
+    add_annotation_variable(
+        path, "human", "tracks", "strand", [".", ".", "."], description="Signal strand (. = unstranded)", role="strand"
+    )
+    return str(path)
+
+
+def test_packet_example_declares_targets_strand_and_mask_per_species(paper_store: str) -> None:
+    data = Data(paper_store)
+
+    assert data.preview()["species"]["marmoset"]["undeclared"] == ("stranded",)  # type: ignore[index]
+    human = data.select(species="human", tracks=["D1", "D2"])
+    assert human.target_metadata == {"target": {"kind": "continuous", "output_bins": 4, "num_tracks": 2}}
+    assert human.stranded is False
+    assert human.has_target_mask is True
+    marmoset = data.select(species="marmoset", tracks=["D1", "D2"])
+    assert marmoset.target_metadata["target"]["num_tracks"] == 2
+    assert data.select(species="human").target_metadata["target"]["num_tracks"] == 3
+    assert marmoset.has_target_mask is False
+    with pytest.raises(ValueError, match=r"\[marmoset\] strandedness is undeclared.*role='strand'"):
+        _ = marmoset.stranded
+
+
+def test_multi_species_metadata_access_requires_species_selection(paper_store: str) -> None:
+    data = Data(paper_store)
+
+    for accessor in ("target_metadata", "stranded", "has_target_mask"):
+        with pytest.raises(ValueError, match=rf"Data\.{accessor} is per-species.*select\(species="):
+            getattr(data, accessor)
+
+
+def test_stranded_is_any_selected_stranded_track(paper_store: str) -> None:
+    add_annotation_variable(
+        paper_store, "human", "tracks", "strand", ["+", ".", "-"], description="Strand.", role="strand", overwrite=True
+    )
+    human = Data(paper_store).select(species="human")
+
+    assert human.stranded is True
+    assert human.select(tracks=["D2"]).stranded is False
+    assert human.select(tracks=["D2", "t3"]).stranded is True
+    assert human.select(tracks=human.tracks["track_id"] == "none").stranded is False  # zero tracks
+
+
+def test_preview_spans_species_and_reads_only_the_tracks_annotation_with_a_strand_role(
+    paper_store: str, reads: list[tuple[str, tuple[int, ...]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError("preview verified stored sequences")
+
+    monkeypatch.setattr(dataset_store, "_stored_sequence_hashes", fail)
+    data = Data(paper_store)
+    reads.clear()
+
+    preview = data.preview()
+
+    assert preview["source"] == "store" and preview["path"] == paper_store
+    assert preview["species"] == {
+        "human": {
+            "num_sequences": 3,
+            "num_tracks": 3,
+            "input_length": 8,
+            "target_metadata": {"target": {"kind": "continuous", "output_bins": 4, "num_tracks": 3}},
+            "split_options": ("chromosome",),
+            "stranded": False,
+            "has_target_mask": True,
+            "undeclared": (),
+        },
+        "marmoset": {
+            "num_sequences": 3,
+            "num_tracks": 2,
+            "input_length": 8,
+            "target_metadata": {"target": {"kind": "continuous", "output_bins": 4, "num_tracks": 2}},
+            "split_options": ("chromosome",),
+            "stranded": None,
+            "has_target_mask": False,
+            "undeclared": ("stranded",),
+        },
+    }
+    assert reads, "the declared human strand role needs the tracks annotation"
+    assert all(path.startswith("human/annotations/tracks/") for path, _ in reads), reads
+
+
+def test_preview_without_strand_roles_reads_no_values(
+    paper_store: str, reads: list[tuple[str, tuple[int, ...]]]
+) -> None:
+    view = Data(paper_store).select(species="marmoset", tracks=["D2"])
+    reads.clear()
+
+    marmoset = view.preview()["species"]["marmoset"]  # type: ignore[index]
+
+    assert marmoset["num_tracks"] == 1 and marmoset["target_metadata"]["target"]["num_tracks"] == 1
+    assert (view.target_metadata["target"]["kind"], view.has_target_mask, view.split_options) == (
+        "continuous",
+        False,
+        ("chromosome",),
+    )
+    assert reads == []
+
+
+def _publish_derived(store: str) -> None:
+    """Publish a derived ``target__log`` array with a materialization record on the human group."""
+    group = zarr.open_group(store, mode="a")["human"]
+    derived = group.create_array("target__log", data=np.zeros((3, 4, 3), dtype=np.float32))
+    derived.attrs[TARGET_PIPELINE_FINGERPRINT_ATTR] = "fp-log"
+    group.attrs[TARGET_MATERIALIZATIONS_ATTR] = {
+        "target__log": {
+            "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,
+            "array_name": "target__log",
+            "source_array": "target",
+            "source_sha256": "abc",
+            "input_space": "source",
+            "output_space": "log1p",
+            "pipeline_fingerprint": "fp-log",
+            "materialization_fingerprint": "mat-log",
+            "track_names": ["D1", "D2", "t3"],
+            "shape": [3, 4, 3],
+            "dtype": "float32",
+        }
+    }
+
+
+def test_derived_arrays_stay_undeclared_and_report_recorded_processing(paper_store: str) -> None:
+    _publish_derived(paper_store)
+    human = Data(paper_store).select(species="human")
+
+    assert human.preview()["species"]["human"]["undeclared"] == ("target_metadata.target__log.kind",)  # type: ignore[index]
+    with pytest.raises(ValueError, match=r"undeclared for \['target__log'\]"):
+        _ = human.target_metadata
+
+    publish_target_metadata(paper_store, "human", {"target__log": {"kind": "continuous"}})
+    targets = Data(paper_store).select(species="human", tracks=["t3"]).target_metadata
+    assert targets == {
+        "target": {"kind": "continuous", "output_bins": 4, "num_tracks": 1},
+        "target__log": {
+            "kind": "continuous",
+            "output_bins": 4,
+            "num_tracks": 1,
+            "processing": {
+                "source_array": "target",
+                "input_space": "source",
+                "output_space": "log1p",
+                "pipeline_fingerprint": "fp-log",
+            },
+        },
+    }
+
+
+def test_categorical_class_order_is_reported_and_caller_owned(paper_store: str) -> None:
+    publish_target_metadata(
+        paper_store, "human", {"target": {"kind": "categorical", "class_order": ["low", "high"]}}, replace=True
+    )
+    human = Data(paper_store).select(species="human")
+
+    targets = human.target_metadata
+    assert targets["target"] == {
+        "kind": "categorical",
+        "output_bins": 4,
+        "num_tracks": 3,
+        "class_order": ("low", "high"),
+    }
+    targets["target"]["kind"] = "changed"  # type: ignore[index]
+    assert human.target_metadata["target"]["kind"] == "categorical"
+
+
+def test_invalid_declarations_fail_at_open_with_the_memory_message(paper_store: str) -> None:
+    zarr.open_group(paper_store, mode="a")["human"].attrs[TARGET_METADATA_ATTR] = {"target": {"kind": "categorical"}}
+    with pytest.raises(ValueError, match="categorical target 'target' requires class_order") as stored:
+        Data(paper_store)
+    with pytest.raises(ValueError, match="categorical target 'target' requires class_order") as memory:
+        Data.from_arrays(
+            np.zeros((1, 4), dtype=np.int8),
+            np.zeros((1, 1, 1)),
+            tracks=pd.DataFrame({"track_id": ["D1"]}),
+            sequences=pd.DataFrame({"id": ["s0"]}),
+            species="human",
+            target_metadata={"target": {"kind": "categorical"}},  # type: ignore[typeddict-item]
+        )
+    assert paper_store in str(stored.value) and "[human]" in str(stored.value)
+    suffix = "categorical target 'target' requires class_order, the declared class names in order."
+    assert str(stored.value).endswith(suffix) and str(memory.value).endswith(suffix)
+
+
+def test_invalid_strand_values_fail_at_tracks_verification(paper_store: str) -> None:
+    root = zarr.open_group(paper_store, mode="a")
+    entry = dataset_store.read_inventory(root).entry_for("human", "tracks")
+    assert entry is not None
+    root[entry.path]["strand"][:] = np.array(["forward", ".", "."], dtype=object)
+    human = Data(paper_store).select(species="human")  # opening reads roles only
+
+    with pytest.raises(InvalidAnnotationError, match=r"unknown strand value\(s\) \['forward'\]"):
+        _ = human.stranded
+
+
+def test_partial_geometry_fails_at_open(tmp_path: Path) -> None:
+    sequences = pd.DataFrame(
+        {
+            "id": ["a", "b"],
+            "chromosome": ["chr1", "chr1"],
+            "start": [0, 8],
+            "end": [8, 16],
+            "tgt_n_left_invalid": [0, 0],
+        }
+    )
+    path = make_store(tmp_path / "partial.zarr", sequences=sequences)
+
+    with pytest.raises(InvalidAnnotationError, match="incomplete target-invalidity metadata"):
+        Data(path)
+
+
+def test_split_options_follow_declared_split_roles_only(paper_store: str) -> None:
+    add_annotation_variable(paper_store, "marmoset", "sequences", "fold", ["train", "val", "test"], description="Fold.")
+    assert Data(paper_store).select(species="marmoset").split_options == ("chromosome",)
+    add_split(paper_store, "marmoset", "fold", ["train", "val", "test"], description="Fold.", overwrite=True)
+    assert Data(paper_store).select(species="marmoset").split_options == ("chromosome", "fold")

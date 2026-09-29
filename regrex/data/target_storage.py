@@ -20,7 +20,13 @@ from typing import Literal, NoReturn, TypedDict, cast, get_args, get_type_hints
 import zarr
 from zarr.core.common import JSON
 
-from regrex.data.dataset_store import is_target_array_name, open_store, species_group, target_array_names
+from regrex.data.dataset_store import (
+    is_target_array_name,
+    open_store,
+    species_group,
+    target_array,
+    target_array_names,
+)
 from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
 from regrex.utils.logger import setup_logger
 
@@ -31,6 +37,7 @@ __all__ = [
     "TargetMaterializationData",
     "TargetMaterializationRecord",
     "TargetMetadata",
+    "describe_targets",
     "is_target_array_name",
     "get_materialization_registry",
     "publish_target_metadata",
@@ -573,6 +580,71 @@ def resolve_target_array(
         logger.error(msg)
         raise ValueError(msg)
     return target
+
+
+def describe_targets(
+    group: zarr.Group,
+    *,
+    species: str,
+    store_path: str,
+    target_arrays: Sequence[str],
+    declared: Mapping[str, Mapping[str, object]],
+    num_tracks: int,
+    require_declared: bool,
+) -> dict[str, dict[str, object]]:
+    """Describe each of ``target_arrays`` from metadata only, never reading values.
+
+    Each entry holds the declared ``kind`` (``None`` when undeclared), the array's own
+    ``output_bins``, the caller's selected ``num_tracks`` (C), any further declared keys such as
+    ``class_order`` and, for a derived array with a materialization record, ``processing``
+    (``source_array``, ``input_space``, ``output_space``, ``pipeline_fingerprint``).
+
+    Args:
+        group: The species group.
+        species: Species name, for messages.
+        store_path: Store location, for messages.
+        target_arrays: Stored target array names to describe.
+        declared: Validated declared metadata per array (:func:`read_target_metadata`).
+        num_tracks: Selected track count to report; the track axis is not read.
+        require_declared: Fail instead of reporting ``kind: None`` for undeclared arrays.
+
+    Raises:
+        ValueError: ``require_declared`` and an array has no declared kind; the message names
+            the arrays and the :func:`publish_target_metadata` call that declares them.
+        KeyError: A name in ``target_arrays`` is not a stored target array.
+    """
+    label = f"[{species}]"
+    undeclared = [name for name in target_arrays if name not in declared]
+    if require_declared and undeclared:
+        example = {name: {"kind": "<counts|continuous|binary|categorical>"} for name in undeclared}
+        _fail(
+            ValueError,
+            f"{label} target kind is undeclared for {undeclared} in {store_path}; declare it with "
+            f"regrex.data.target_storage.publish_target_metadata(store, {species!r}, {example}) "
+            "as the only writer while nothing reads the store. Kind is never inferred.",
+        )
+    registry = get_materialization_registry(group)
+    entries: dict[str, dict[str, object]] = {}
+    for name in target_arrays:
+        metadata = declared.get(name, {})
+        entry: dict[str, object] = {
+            "kind": metadata.get("kind"),
+            "output_bins": int(target_array(group, name, label=label).shape[1]),
+            "num_tracks": num_tracks,
+        }
+        record = registry.get(name) if name != "target" else None
+        if record is not None:
+            # Checks the record against the array's fingerprint, shape, dtype and track attrs.
+            resolve_target_array(group, name)
+            entry["processing"] = {
+                "source_array": record.source_array,
+                "input_space": record.input_space,
+                "output_space": record.output_space,
+                "pipeline_fingerprint": record.pipeline_fingerprint,
+            }
+        entry.update({key: value for key, value in metadata.items() if key != "kind"})
+        entries[name] = entry
+    return entries
 
 
 def verify_materialization(group: zarr.Group, name: str, *, track_names: Sequence[str] | None = None) -> None:

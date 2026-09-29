@@ -8,13 +8,23 @@ Current datasets are one Zarr store at schema version :data:`DATASET_SCHEMA_VERS
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import cast
 
 import zarr
 
-from regrex.data.annotations import ROLE_ATTR, ROLE_SPLIT, get_axis
+from regrex.data.annotations import (
+    ROLE_ATTR,
+    ROLE_SPLIT,
+    InvalidAnnotationError,
+    MissingAnnotationError,
+    declared_target_invalidity,
+    get_axis,
+    strand_variable,
+)
 from regrex.data.dataset_store import (
     DATASET_SCHEMA_VERSION,
     AnnotationEntry,
@@ -25,28 +35,29 @@ from regrex.data.dataset_store import (
     open_store,
     read_inventory,
     require_present,
+    target_array_names,
     validate_species_arrays,
     variable_names,
 )
+from regrex.data.target_storage import read_target_metadata
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import path_exists, rglob, rjoin
 
 logger = setup_logger(__name__)
 
 
-def _split_variable_names(root: zarr.Group, entry: AnnotationEntry | None) -> tuple[str, ...]:
-    """Names of the registered sequence variables with role ``split``, from array attrs only.
+def _variable_roles(root: zarr.Group, entry: AnnotationEntry | None) -> dict[str, object]:
+    """Role attr of each registered annotation variable (``None`` when unset), from array attrs only.
 
     Reads each variable array's attrs directly off the Zarr group metadata -- the same cheap,
     metadata-only survey :func:`~regrex.data.dataset_store.variable_names` does -- rather than
     loading and validating the annotation's values.
     """
     if entry is None:
-        return ()
+        return {}
     group = require_present(root, entry)
     dim = get_axis(entry.axis).dim
-    names = (name for name in group.array_keys() if name != dim)
-    return tuple(sorted(name for name in names if group[name].attrs.get(ROLE_ATTR) == ROLE_SPLIT))
+    return {name: group[name].attrs.get(ROLE_ATTR) for name in sorted(group.array_keys()) if name != dim}
 
 
 def resolve_store_path(path: str | Path) -> str:
@@ -88,6 +99,10 @@ def resolve_store_path(path: str | Path) -> str:
     raise ValueError(msg)
 
 
+def _frozen_metadata(metadata: Mapping[str, Mapping[str, object]]) -> Mapping[str, Mapping[str, object]]:
+    return MappingProxyType({name: MappingProxyType(dict(entry)) for name, entry in metadata.items()})
+
+
 @dataclass(frozen=True)
 class SpeciesInfo:
     """Discovered metadata for one species group.
@@ -102,11 +117,19 @@ class SpeciesInfo:
         target_arrays: Names of target arrays present (``target`` plus any ``target__*``).
         sequence_variables: Variable names on the registered sequence annotation, or ``()`` when
             none is registered.
-        n_tracks_anno: Row count of the registered tracks annotation, or ``None`` when none is
-            registered. A valid store has ``n_tracks_anno == n_tracks_data``.
+        n_tracks_anno: Row count of the registered tracks annotation. :func:`open_dataset`
+            requires one per species with ``n_tracks_anno == n_tracks_data``; ``None`` only
+            for instances built without a store.
         split_variables: Names of the sequence variables with role ``split`` -- the values
             ``split_config: {method: annotation, column: ...}`` can select -- or ``()`` when no
             sequence annotation is registered.
+        target_metadata: Validated declared metadata (``kind``, categorical ``class_order``) per
+            target array, from the group's ``regrex_target_metadata`` attr. Arrays without an
+            entry are undeclared.
+        strand_variable: Name of the tracks variable with role ``strand``, or ``None`` when no
+            strandedness is declared.
+        has_target_invalidity: Whether the sequence annotation declares all four geometry
+            variables, so the loader emits a per-row ``target_mask``.
     """
 
     name: str
@@ -118,6 +141,22 @@ class SpeciesInfo:
     sequence_variables: tuple[str, ...] = ()
     n_tracks_anno: int | None = None
     split_variables: tuple[str, ...] = ()
+    target_metadata: Mapping[str, Mapping[str, object]] = field(default_factory=dict, hash=False)
+    strand_variable: str | None = None
+    has_target_invalidity: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "target_metadata", _frozen_metadata(self.target_metadata))
+
+    def __getstate__(self) -> dict[str, object]:
+        # MappingProxyType cannot be pickled; ship plain dicts and refreeze on load.
+        state = dict(self.__dict__)
+        state["target_metadata"] = {name: dict(entry) for name, entry in self.target_metadata.items()}
+        return state
+
+    def __setstate__(self, state: dict[str, object]) -> None:
+        self.__dict__.update(state)
+        self.__post_init__()
 
     @property
     def split_options(self) -> tuple[str, ...]:
@@ -208,7 +247,12 @@ def open_dataset(path: str | Path) -> RegRexDataset:
         UnsupportedDatasetError: The store does not use :data:`DATASET_SCHEMA_VERSION` or carries
             the development ``annotations/regions`` layout (see :func:`open_store`).
         ValueError: The store contains no species group or a species' core arrays violate the
-            canonical shape, dtype, or alignment contract.
+            canonical shape, dtype, or alignment contract, or declared target metadata is invalid.
+        TypeError: The declared target metadata attr or an entry has the wrong type.
+        MissingAnnotationError: A species has no registered tracks annotation.
+        InvalidAnnotationError: The tracks annotation's row count differs from the target's
+            ``C``, a strand role is misplaced or repeated, or the sequence annotation declares
+            an incomplete set of geometry variables.
     """
     store_path = resolve_store_path(path)
     root = open_store(store_path)
@@ -224,15 +268,31 @@ def open_dataset(path: str | Path) -> RegRexDataset:
         n_samples, output_bins, n_tracks_data = validate_species_arrays(grp, label=f"[{name}]")
         input_length = model_input_length(cast(zarr.Array, grp["seq"]), label=f"[{name}]")
 
+        label = f"{store_path} [{name}]"
         sequences_entry = inventory.entry_for(name, "sequences")
         sequence_variables = variable_names(root, sequences_entry) if sequences_entry is not None else ()
-        split_vars = _split_variable_names(root, sequences_entry)
+        sequence_roles = _variable_roles(root, sequences_entry)
+        split_vars = tuple(variable for variable, role in sequence_roles.items() if role == ROLE_SPLIT)
+        strand_variable(sequence_roles, get_axis("sequences"), label=f"{label} sequences annotation")
         tracks_entry = inventory.entry_for(name, "tracks")
-        if tracks_entry is not None:
-            require_present(root, tracks_entry)
+        track_roles = _variable_roles(root, tracks_entry)
         n_tracks_anno = tracks_entry.n_rows if tracks_entry is not None else None
-
-        target_arrays = tuple(k for k in sorted(grp.array_keys()) if k == "target" or k.startswith("target__"))
+        if n_tracks_anno is None:
+            msg = (
+                f"{label} requires a registered tracks annotation with explicit track_id values, but has none; "
+                "publish one with regrex.data.annotation_access.publish_frame(..., axis='tracks', ...) or "
+                "rebuild the dataset."
+            )
+            logger.error(msg)
+            raise MissingAnnotationError(msg)
+        if n_tracks_anno != n_tracks_data:
+            msg = (
+                f"{label} tracks annotation registers {n_tracks_anno} tracks but 'target' has {n_tracks_data}; "
+                "republish the tracks annotation for this store."
+            )
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        strand = strand_variable(track_roles, get_axis("tracks"), label=f"{label} tracks annotation")
         species.append(
             SpeciesInfo(
                 name=name,
@@ -240,10 +300,13 @@ def open_dataset(path: str | Path) -> RegRexDataset:
                 input_length=input_length,
                 output_bins=output_bins,
                 n_tracks_data=n_tracks_data,
-                target_arrays=target_arrays,
+                target_arrays=target_array_names(grp),
                 sequence_variables=sequence_variables,
                 n_tracks_anno=n_tracks_anno,
                 split_variables=split_vars,
+                target_metadata=read_target_metadata(grp, label=label),
+                strand_variable=strand,
+                has_target_invalidity=declared_target_invalidity(sequence_variables, label=label),
             )
         )
 

@@ -435,6 +435,30 @@ def target_array_names(group: zarr.Group) -> tuple[str, ...]:
     return tuple(name for name in sorted(group.array_keys()) if is_target_array_name(name))
 
 
+def target_array(group: zarr.Group, name: str, *, label: str) -> zarr.Array:
+    """The stored target array ``name``, checked from metadata to align with ``target`` on ``N`` and ``C``.
+
+    ``name`` may have its own ``output_bins``; axes are never remapped or broadcast.
+
+    Raises:
+        KeyError: ``name`` is not a stored target array.
+        ValueError: ``name`` is not aligned with ``target`` on ``N`` and ``C``.
+    """
+    available = target_array_names(group)
+    if name not in available:
+        _fail(KeyError, f"{label} target array {name!r} is not stored; available: {list(available)}.")
+    target = _species_array(group, name, label=label)
+    reference = tuple(int(size) for size in _species_array(group, "target", label=label).shape)
+    shape = tuple(int(size) for size in target.shape)
+    if len(shape) != 3 or shape[0] != reference[0] or shape[2] != reference[2]:
+        _fail(
+            ValueError,
+            f"{label} target array {name!r} has shape {shape}; it needs "
+            f"(N={reference[0]}, output_bins, C={reference[2]}) aligned with 'target'.",
+        )
+    return target
+
+
 def read_target(group: zarr.Group, name: str, rows: Rows, tracks: Rows, *, label: str) -> npt.NDArray[np.generic]:
     """Read ``(B, output_bins, C)`` values of target array ``name`` for the selected rows and tracks.
 
@@ -448,18 +472,8 @@ def read_target(group: zarr.Group, name: str, rows: Rows, tracks: Rows, *, label
         ValueError: ``name`` is not aligned with ``target`` on ``N`` and ``C``.
         MemoryError: The estimated array allocation exceeds detected available memory.
     """
-    available = target_array_names(group)
-    if name not in available:
-        _fail(KeyError, f"{label} target array {name!r} is not stored; available: {list(available)}.")
-    target = _species_array(group, name, label=label)
-    reference = tuple(int(size) for size in _species_array(group, "target", label=label).shape)
+    target = target_array(group, name, label=label)
     shape = tuple(int(size) for size in target.shape)
-    if len(shape) != 3 or shape[0] != reference[0] or shape[2] != reference[2]:
-        _fail(
-            ValueError,
-            f"{label} target array {name!r} has shape {shape}; reading it needs "
-            f"(N={reference[0]}, output_bins, C={reference[2]}) aligned with 'target'.",
-        )
     n_rows, n_tracks = _n_selected(rows, shape[0]), _n_selected(tracks, shape[2])
     require_memory(
         n_rows * shape[1] * n_tracks * np.dtype(target.dtype).itemsize,
