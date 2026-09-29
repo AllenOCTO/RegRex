@@ -464,7 +464,8 @@ def read_target(group: zarr.Group, name: str, rows: Rows, tracks: Rows, *, label
 
     ``name`` may have its own ``output_bins`` but must match ``target`` on ``N`` and ``C``; axes are
     never remapped or broadcast. The stored dtype is kept, and the result's size is checked against
-    available memory before anything is read.
+    available memory before anything is read. Materialization records are not consulted here; see
+    :func:`regrex.data.target_storage.verify_materialization`.
 
     Raises:
         KeyError: ``name`` is not a stored target array.

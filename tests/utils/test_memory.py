@@ -13,7 +13,9 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text)
 
 
-def _v2_tree(tmp_path: Path, levels: dict[str, tuple[str, int, int]]) -> tuple[Path, Path]:
+def _v2_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, levels: dict[str, tuple[str, int, int]]
+) -> tuple[Path, Path]:
     """Fake cgroup v2 root with ``{relative dir: (memory.max, memory.current, inactive_file)}``."""
     root = tmp_path / "cgroup"
     for relative, (limit, current, inactive) in levels.items():
@@ -23,19 +25,40 @@ def _v2_tree(tmp_path: Path, levels: dict[str, tuple[str, int, int]]) -> tuple[P
         _write(directory / "memory.stat", f"anon 1\ninactive_file {inactive}\n")
     proc = tmp_path / "proc_cgroup"
     _write(proc, "0::/job/task\n")
+    mountinfo = tmp_path / "mountinfo"
+    _write(mountinfo, f"25 20 0:23 / {root} rw - cgroup2 cgroup rw\n")
+    monkeypatch.setattr(memory, "PROC_SELF_MOUNTINFO", mountinfo)
     return root, proc
 
 
-def test_cgroup_v2_headroom_excludes_reclaimable_cache_and_skips_unlimited_levels(tmp_path: Path) -> None:
-    root, proc = _v2_tree(tmp_path, {"job": ("1000000", 600_000, 100_000), "job/task": ("max", 500_000, 0)})
+def test_cgroup_v2_headroom_excludes_reclaimable_cache_and_skips_unlimited_levels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, proc = _v2_tree(
+        tmp_path, monkeypatch, {"job": ("1000000", 600_000, 100_000), "job/task": ("max", 500_000, 0)}
+    )
 
     assert memory.cgroup_headroom_bytes(root, proc) == 500_000
 
 
-def test_cgroup_v2_headroom_uses_the_tightest_enclosing_limit(tmp_path: Path) -> None:
-    root, proc = _v2_tree(tmp_path, {"job": ("1000000", 600_000, 100_000), "job/task": ("800000", 500_000, 0)})
+def test_cgroup_v2_headroom_uses_the_tightest_enclosing_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, proc = _v2_tree(
+        tmp_path, monkeypatch, {"job": ("1000000", 600_000, 100_000), "job/task": ("800000", 500_000, 0)}
+    )
 
     assert memory.cgroup_headroom_bytes(root, proc) == 300_000
+
+
+@pytest.mark.parametrize("parent_limit, expected", [("1000000", 300_000), ("700000", 100_000)])
+def test_cgroup_v2_maps_a_mounted_subtree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parent_limit: str, expected: int
+) -> None:
+    root, proc = _v2_tree(tmp_path, monkeypatch, {"": (parent_limit, 600_000, 0), "task": ("800000", 500_000, 0)})
+    mountinfo = tmp_path / "mountinfo"
+    _write(mountinfo, f"25 20 0:23 /job {root} rw - cgroup2 cgroup rw\n")
+    monkeypatch.setattr(memory, "PROC_SELF_MOUNTINFO", mountinfo)
+
+    assert memory.cgroup_headroom_bytes(root, proc) == expected
 
 
 def _v1_tree(
