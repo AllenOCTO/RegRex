@@ -29,7 +29,7 @@ def run_seqlets(
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying encoded sequences and optional metadata.
-        cfg: Full inference config.
+        cfg: Full config with seqlet parameters in ``method``.
         output_dir: Directory for saved outputs.
     """
     from tangermeme.plot import plot_logo
@@ -42,7 +42,7 @@ def run_seqlets(
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
 
-    seqlets_cfg = cfg.seqlets
+    seqlets_cfg = cfg.method
     n = min(seqlets_cfg.get("n_sequences", len(sequences)), len(sequences))
 
     target_idx = seqlets_cfg.get("target_idx", 0)
@@ -75,13 +75,13 @@ def run_seqlets(
     X_attr = attributions.permute(0, 2, 1)  # (n, length, 4)
 
     motifs_file = seqlets_cfg.get("motifs_file")
-    method = seqlets_cfg.get("method", "recursive")
-    logger.info(f"Using seqlet calling method: {method}")
+    algorithm = seqlets_cfg.get("algorithm", "recursive")
+    logger.info(f"Using seqlet calling algorithm: {algorithm}")
     seqlets_df, motif_idxs, motif_pvalues = analyze_seqlets(
         X_seq.cpu(),
         X_attr.cpu(),
         motifs_file,
-        method=method,
+        method=algorithm,
         additional_flanks=seqlets_cfg.get("additional_flanks", 0),
         threshold=seqlets_cfg.get("threshold", 0.01),
         min_seqlet_len=seqlets_cfg.get("min_seqlet_len", 4),

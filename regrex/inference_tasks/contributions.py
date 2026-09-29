@@ -26,18 +26,18 @@ def run_contributions(
 
     Supports both gradient-based methods (model-agnostic) and tangermeme-based
     methods (optimized for Enformer). The backend is selected via
-    ``contributions.backend`` config.
+    ``method.backend`` config.
 
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying encoded sequences and optional metadata.
-        cfg: Full inference config.
+        cfg: Full config with contribution parameters in ``method``.
         output_dir: Directory for saved outputs.
     """
     from regrex.utils.sequence_encoding import indices_to_onehot
     from regrex.utils.visualize_contributions import plot_contribution_scores
 
-    cont_cfg = cfg.contributions
+    cont_cfg = cfg.method
     backend = cont_cfg.get("backend", "gradient")
     n = min(cont_cfg.n_sequences, len(seq_data))
     species_col = cfg.data.get("species_column")
@@ -189,7 +189,7 @@ def _compute_gradient(model, seq_data, idx, target_idx, cont_cfg, species):
     from regrex.interpretation import contribution_scores
 
     kwargs = {"batch_size": cont_cfg.get("batch_size", 1)}
-    if cont_cfg.method in ("integrated_grad", "expected_integrated_grad"):
+    if cont_cfg.algorithm in ("integrated_grad", "expected_integrated_grad"):
         kwargs["num_steps"] = cont_cfg.get("num_steps", 25)
         kwargs["num_baselines"] = cont_cfg.get("num_baselines", 25)
 
@@ -197,7 +197,7 @@ def _compute_gradient(model, seq_data, idx, target_idx, cont_cfg, species):
         model,
         seq_data[idx : idx + 1],
         target_idx=target_idx,
-        method=cont_cfg.method,
+        method=cont_cfg.algorithm,
         species=species,
         **kwargs,
     )

@@ -15,7 +15,8 @@ RegRex uses [Hydra](https://hydra.cc/) for configuration. Each entry point has a
 |-------------|---------------|---------|
 | `regrex/train.py` | `conf/config_train.yaml` | Train from scratch |
 | `regrex/train.py --config-name config_finetune` | `conf/config_finetune.yaml` | Finetune pretrained models |
-| `regrex/inference.py` | `conf/config_inference.yaml` | Run embeddings/contributions on tabular sequences |
+| `regrex/inference.py` | `conf/config_inference.yaml` | Extract embeddings |
+| `regrex/interpret.py` | `conf/config_interpret.yaml` | Run contributions and other interpretation methods |
 | `regrex/generate.py` | `conf/config_generate.yaml` | Generate sequences |
 
 Override any parameter on the command line:
@@ -65,7 +66,7 @@ This allows you to version-control experiment configs separately from the codeba
 Output directory pattern depends on the entry point:
 
 - `train.py` (incl. `--config-name config_finetune`): `hydraruns/<name>/`
-- `inference.py` and `generate.py`: `hydraruns/<name>/<date>/<time>/`
+- `inference.py`, `interpret.py` and `generate.py`: `hydraruns/<name>/<date>/<time>/`
 
 ## Available models
 

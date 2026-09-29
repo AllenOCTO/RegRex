@@ -253,32 +253,27 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 viz_cfg = OmegaConf.create(
     {
-        "model": {"bin_size": BIN_SIZE},
-        "genomic_region": {
-            "visualization": {
-                "output_file": "genomic_region_simulated.png",
-                "dpi": 150,
-                "figsize_width": 16,
-                "figsize_per_track": 1.5,
-                "show_target": True,
-                "show_prediction": True,
-                "show_attribution": True,
-                "show_genes": True,
-                "show_enhancers": False,
-                "show_phylop": True,
-                "show_ccres": False,
-                "show_flanking_grey": True,
-                "show_input_region": True,
-                "gene_track": {
-                    "show_gene_names": True,
-                    "font_size": 8,
-                    "max_gene_name_length": 20,
-                },
-                "attribution_track": {
-                    "plot_type": "line",
-                    "color": "purple",
-                },
-            }
+        "output_file": "genomic_region_simulated.png",
+        "dpi": 150,
+        "figsize_width": 16,
+        "figsize_per_track": 1.5,
+        "show_target": True,
+        "show_prediction": True,
+        "show_attribution": True,
+        "show_genes": True,
+        "show_enhancers": False,
+        "show_phylop": True,
+        "show_ccres": False,
+        "show_flanking_grey": True,
+        "show_input_region": True,
+        "gene_track": {
+            "show_gene_names": True,
+            "font_size": 8,
+            "max_gene_name_length": 20,
+        },
+        "attribution_track": {
+            "plot_type": "line",
+            "color": "purple",
         },
     }
 )
@@ -292,11 +287,12 @@ plot_genomic_region(
     attributions=attributions_np,
     genes=genes,
     phylop_scores=phylop_scores,
-    cfg=viz_cfg,
+    viz_cfg=viz_cfg,
     output_dir=OUTPUT_DIR,
     cell_type="Simulated",
     enhancers=None,
     ccre_tracks=None,
+    bin_size=BIN_SIZE,
 )
 logger.info(f"Saved genomic region plot to {OUTPUT_DIR / 'genomic_region_simulated.png'}")
 

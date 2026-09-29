@@ -251,6 +251,7 @@ def test_wheel_method_validation_uses_bundled_keys(installed_wheel: Path, decoy_
     (method_dir / "embeddings.yaml").write_text("name: embeddings\nn_shufles: 20\n")
     probe = """
 import sys
+from importlib.resources import files
 from pathlib import Path
 
 site = Path(sys.argv[1])
@@ -272,6 +273,26 @@ except ValueError as exc:
     assert "Valid keys:" in str(exc) and "batch_size" in str(exc)
 else:
     raise AssertionError("Method validation accepted a key from the unrelated cwd config")
+
+canonical = {}
+for preset_file in files("regrex.conf").joinpath("method").iterdir():
+    if preset_file.name.endswith(".yaml"):
+        name = preset_file.name.removesuffix(".yaml")
+        preset = OmegaConf.create(preset_file.read_text())
+        assert preset.name == name
+        assert _get_method_name(OmegaConf.create({"method": preset}), (name,)) == name
+        canonical[name] = preset
+assert len(canonical) == 6
+assert canonical["contributions"].algorithm == "saliency_map"
+assert canonical["seqlets"].algorithm == "recursive"
+cfg = OmegaConf.create({"method": canonical["contributions"]})
+cfg.method.name = "seqlets"
+try:
+    _get_method_name(cfg, ("seqlets",))
+except ValueError as exc:
+    assert "Unknown parameters for method 'seqlets':" in str(exc) and "backend" in str(exc)
+else:
+    raise AssertionError("Method validation accepted contributions parameters for seqlets")
 """
     _run(
         [sys.executable, "-I", "-S", "-B", "-c", probe, str(installed_wheel), sysconfig.get_path("purelib")],
