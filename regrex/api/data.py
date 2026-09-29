@@ -440,7 +440,7 @@ class Data:
         Args:
             tracks: Track IDs or boolean Series narrowing this view's tracks, as in ``select``.
             sequences: Sequence IDs or boolean Series narrowing this view's rows, as in ``select``.
-            array: Stored target array name, ``"target"`` or a ``"target__*"`` name.
+            array: Stored source ``"target"`` or a published ``"target__*"`` materialization.
 
         Returns:
             A caller-owned NumPy array holding every selected row for every selected track, in
@@ -448,8 +448,9 @@ class Data:
 
         Raises:
             KeyError: ``array`` is not stored for this species, or a requested ID is unknown.
-            ValueError: ``array`` does not have shape ``(N, output_bins, C)`` aligned with the
-                sequences and tracks annotations; axes are never remapped or broadcast.
+            ValueError: ``array`` has invalid materialization metadata, a different track order,
+                or shape ``(N, output_bins, C)`` not aligned with the sequences and tracks
+                annotations; axes are never remapped or broadcast.
             MemoryError: The estimated array allocation exceeds detected available memory.
         """
         info = self._single_species("target")

@@ -15,6 +15,12 @@ import regrex.data.dataset_store as dataset_store
 import regrex.utils.memory as memory
 from regrex import Data
 from regrex.data.annotations import InvalidAnnotationError, MissingAnnotationError
+from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
+from regrex.data.target_storage import (
+    TARGET_MATERIALIZATIONS_ATTR,
+    TARGET_PIPELINE_FINGERPRINT_ATTR,
+    TargetMaterializationRecord,
+)
 from regrex.utils.sequence_encoding import (
     N_INDEX,
     NUM_BASES,
@@ -384,11 +390,30 @@ def test_target_reads_the_cartesian_row_by_track_selection(value_store: str) -> 
 def test_target_reads_named_arrays_and_rejects_unknown_or_misaligned(value_store: str) -> None:
     group = zarr.open_group(value_store, mode="a")["human"]
     alternative = np.arange(len(SEQUENCE_IDS) * 5 * len(TRACK_IDS), dtype=np.float64).reshape(len(SEQUENCE_IDS), 5, -1)
-    group.create_array("target__alt", data=alternative)
+    derived = group.create_array("target__alt", data=alternative)
     group.create_array("target__tracks_first", data=np.zeros((len(SEQUENCE_IDS), len(TRACK_IDS) + 1, OUTPUT_BINS)))
     group.create_array("target__flat", data=np.zeros((len(SEQUENCE_IDS), len(TRACK_IDS))))
     data = Data(value_store)
 
+    with pytest.raises(ValueError, match="not a published materialization"):
+        data.target(array="target__alt")
+    record = TargetMaterializationRecord(
+        {
+            "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,
+            "array_name": "target__alt",
+            "source_array": "target",
+            "source_sha256": "abc",
+            "input_space": "source",
+            "output_space": "affine",
+            "pipeline_fingerprint": "fp123",
+            "materialization_fingerprint": "mat123",
+            "track_names": list(TRACK_IDS),
+            "shape": list(alternative.shape),
+            "dtype": str(alternative.dtype),
+        }
+    )
+    derived.attrs[TARGET_PIPELINE_FINGERPRINT_ATTR] = record.pipeline_fingerprint
+    group.attrs[TARGET_MATERIALIZATIONS_ATTR] = {record.array_name: record.to_dict()}
     values = data.target(tracks=["t_x"], sequences=["s_b", "s_c"], array="target__alt")
 
     torch.testing.assert_close(torch.from_numpy(values), torch.from_numpy(alternative[np.ix_([3, 0], range(5), [1])]))
@@ -397,6 +422,12 @@ def test_target_reads_named_arrays_and_rejects_unknown_or_misaligned(value_store
     for name in ("target__tracks_first", "target__flat"):
         with pytest.raises(ValueError, match=rf"{name}.*needs \(N=5, output_bins, C=4\)"):
             data.target(array=name)
+
+    reversed_record = record.to_dict()
+    reversed_record["track_names"] = list(reversed(TRACK_IDS))
+    group.attrs[TARGET_MATERIALIZATIONS_ATTR] = {record.array_name: reversed_record}
+    with pytest.raises(ValueError, match="track order.*tracks annotation track_id"):
+        data.target(tracks=["t_x"], array="target__alt")
 
 
 def test_target_keeps_rank_for_empty_selections(value_store: str) -> None:

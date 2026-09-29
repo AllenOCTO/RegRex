@@ -49,7 +49,7 @@ def _reclaimable_bytes(stat_path: Path, key: str) -> int:
     return 0
 
 
-def _cgroup_v2_dirs(cgroup_root: Path, proc_cgroup: Path) -> list[Path]:
+def _cgroup_v2_dirs(cgroup_root: Path, proc_cgroup: Path, proc_mountinfo: Path) -> list[Path]:
     """This process's cgroup v2 directory and its ancestors, innermost first."""
     try:
         lines = proc_cgroup.read_text().splitlines()
@@ -58,6 +58,12 @@ def _cgroup_v2_dirs(cgroup_root: Path, proc_cgroup: Path) -> list[Path]:
     relative = next((line[3:] for line in lines if line.startswith("0::")), None)
     if relative is None:
         return []
+    try:
+        mounts = proc_mountinfo.read_text().splitlines()
+    except OSError:
+        mounts = None
+    if mounts is not None:
+        return _mounted_cgroup_dirs(Path(relative), mounts, "cgroup2")
     current = cgroup_root / relative.lstrip("/")
     dirs = [current, *current.parents]
     return [d for d in dirs if d == cgroup_root or cgroup_root in d.parents]
@@ -78,13 +84,20 @@ def _cgroup_v1_dirs(proc_cgroup: Path, proc_mountinfo: Path) -> list[Path]:
             break
     if membership is None:
         return []
+    return _mounted_cgroup_dirs(membership, mounts, "cgroup")
+
+
+def _mounted_cgroup_dirs(membership: Path, mounts: list[str], filesystem_type: str) -> list[Path]:
+    """Map membership through matching mount roots and stop at each visible mount."""
     directories: list[Path] = []
     for line in mounts:
         before, _, after = line.partition(" - ")
         fields, filesystem = before.split(), after.split()
         if len(fields) < 5 or len(filesystem) < 3:
             continue
-        if filesystem[0] != "cgroup" or "memory" not in filesystem[2].split(","):
+        if filesystem[0] != filesystem_type:
+            continue
+        if filesystem_type == "cgroup" and "memory" not in filesystem[2].split(","):
             continue
         # mountinfo escapes spaces, tabs, newlines and backslashes as octal sequences.
         root, mount = (Path(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), text)) for text in fields[3:5])
@@ -100,10 +113,10 @@ def cgroup_headroom_bytes(cgroup_root: Path = CGROUP_ROOT, proc_cgroup: Path = P
 
     Usage excludes inactive page cache, which the kernel reclaims before enforcing the limit.
     Supports cgroup v2 (``memory.max``) and v1 (``memory.limit_in_bytes``).
-    For v1, process membership and mountinfo locate the visible memory hierarchy.
+    Process membership and mountinfo locate the visible memory hierarchy in both versions.
     """
     headrooms: list[int] = []
-    for directory in _cgroup_v2_dirs(cgroup_root, proc_cgroup):
+    for directory in _cgroup_v2_dirs(cgroup_root, proc_cgroup, PROC_SELF_MOUNTINFO):
         limit = _read_int(directory / "memory.max")
         usage = _read_int(directory / "memory.current")
         if limit is not None and usage is not None:

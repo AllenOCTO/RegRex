@@ -33,9 +33,48 @@ from regrex.data.dataset_store import (
     resolve,
     stamp_schema_version,
 )
+from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
+from regrex.data.target_storage import (
+    TARGET_MATERIALIZATIONS_ATTR,
+    TARGET_PIPELINE_FINGERPRINT_ATTR,
+    TargetMaterializationRecord,
+)
 from tests.data.store_helpers import make_store
 
 SPECIES = "human"
+
+
+@pytest.mark.parametrize("track_names", [("K562", "HepG2"), ("HepG2", "K562")])
+def test_read_target_validates_derived_track_order(tmp_path: Path, track_names: tuple[str, str]) -> None:
+    store = make_store(tmp_path / "ds", n_sequences=3, track_ids=("K562", "HepG2"))
+    group = zarr.open_group(store, mode="a")[SPECIES]
+    values = np.arange(12, dtype=np.float32).reshape(3, 2, 2)
+    derived = group.create_array("target__affine", data=values)
+    record = TargetMaterializationRecord(
+        {
+            "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,
+            "array_name": "target__affine",
+            "source_array": "target",
+            "source_sha256": "abc",
+            "input_space": "source",
+            "output_space": "affine",
+            "pipeline_fingerprint": "fp123",
+            "materialization_fingerprint": "mat123",
+            "track_names": list(track_names),
+            "shape": list(values.shape),
+            "dtype": str(values.dtype),
+        }
+    )
+    derived.attrs[TARGET_PIPELINE_FINGERPRINT_ATTR] = record.pipeline_fingerprint
+    group.attrs[TARGET_MATERIALIZATIONS_ATTR] = {record.array_name: record.to_dict()}
+    rows, tracks = np.array([2, 0], dtype=np.intp), np.array([0], dtype=np.intp)
+
+    if track_names != ("K562", "HepG2"):
+        with pytest.raises(ValueError, match="track order.*tracks annotation track_id"):
+            dataset_store.read_target(group, record.array_name, rows, tracks, label="[human]")
+    else:
+        result = dataset_store.read_target(group, record.array_name, rows, tracks, label="[human]")
+        np.testing.assert_array_equal(result, values[rows, :, :1])
 
 
 def _memory_url() -> str:
