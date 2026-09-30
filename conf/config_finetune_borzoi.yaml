@@ -1,5 +1,6 @@
 defaults:
-  - data: single_species_tables
+  - data: single_species
+  - datamodule: profile_small_batch
   - logger: wandb
   - training: finetune
   # Borzoi's published objective (total_weight=0.2); override with loss=poisson

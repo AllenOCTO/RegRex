@@ -11,10 +11,11 @@ from typing import cast
 import numpy as np
 import pandas as pd
 import torch
+from hydra.errors import HydraException
 from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
 
-from regrex.evaluation._config_helpers import get_config_dir
+from regrex._config import _compose_config, _config_root
 from regrex.evaluation.manifest import (
     EvalEntry,
     EvaluationManifest,
@@ -62,34 +63,48 @@ class EvaluationResults:
     validated_enhancer: ValidatedEnhancerResult | None = None
 
 
-def _resolve_data_config(dataset_name: str, seed: int) -> DictConfig:
-    """Load a data config from conf/data/{dataset_name}.yaml.
-
-    Loads the YAML directly via OmegaConf (avoids GlobalHydra conflicts when
-    called inside a ``@hydra.main()`` process) and resolves the ``${seed}``
-    interpolation.
+def _resolve_data_config(dataset_name: str, seed: int, datamodule: str | None = None) -> DictConfig:
+    """Compose a dataset and its explicit loading preset without changing Hydra state.
 
     Args:
         dataset_name: Name matching a YAML file under ``conf/data/``.
         seed: Random seed to interpolate into the config.
+        datamodule: Loading preset from ``conf/datamodule/``. Required for dataset-only
+            configs; omit when the data config already defines a complete datamodule.
 
     Returns:
         Resolved DictConfig for the data module.
 
     Raises:
-        FileNotFoundError: If the data config file does not exist.
+        ValueError: If a selection cannot be composed or the loading selector is inappropriate.
     """
-    config_dir = get_config_dir()
-    data_config_path = config_dir / "data" / f"{dataset_name}.yaml"
-
-    if not data_config_path.exists():
-        logger.error("Data config not found: %s", data_config_path)
-        raise FileNotFoundError(f"Data config not found: {data_config_path}")
-
-    cfg = OmegaConf.load(data_config_path)
-    # Resolve ${seed} interpolation by providing it as a parent context
-    parent = OmegaConf.create({"seed": seed})
-    cfg = OmegaConf.merge(parent, {"data": cfg})
+    overrides = [f"+data={dataset_name}", f"+seed={seed}"]
+    if datamodule is not None:
+        # Data configs carry no defaults list, so the raw file shows whether a datamodule is built in.
+        # This reads the primary config tree only; a search-path override that shadows the file would
+        # bypass the guard. Custom data configs with a built-in datamodule are unsupported here.
+        identity_file = _config_root().joinpath("data", f"{dataset_name}.yaml")
+        if identity_file.is_file() and "_target_" in OmegaConf.create(identity_file.read_text(encoding="utf-8")):
+            msg = f"data={dataset_name} already defines a datamodule; omit the datamodule selector."
+            logger.error(msg)
+            raise ValueError(msg)
+        overrides.append(f"+datamodule={datamodule}")
+    try:
+        cfg = _compose_config(overrides=overrides)
+    except HydraException as exc:
+        msg = f"Cannot compose evaluation data={dataset_name}, datamodule={datamodule}: {exc}"
+        logger.error(msg)
+        raise ValueError(msg) from exc
+    if "_target_" not in cfg.data:
+        if "datamodule" in cfg:
+            msg = (
+                f"datamodule={datamodule} composed under cfg.datamodule instead of cfg.data; "
+                "its YAML must start with '# @package data'."
+            )
+        else:
+            msg = f"data={dataset_name} requires an explicit datamodule loading selector."
+        logger.error(msg)
+        raise ValueError(msg)
     resolved = OmegaConf.to_container(cfg.data, resolve=True)
     return cast(DictConfig, OmegaConf.create(resolved))
 
@@ -229,7 +244,7 @@ def _run_stage1_evaluation(
 
         model = load_model(entry.model, device=str(device))
 
-        data_cfg = _resolve_data_config(entry.dataset, seed)
+        data_cfg = _resolve_data_config(entry.dataset, seed, datamodule=entry.datamodule)
         datamodule = instantiate(data_cfg)
         needs_train_val = any(s in ("train", "val") for s in entry.splits)
         if needs_train_val:

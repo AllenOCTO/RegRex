@@ -261,12 +261,16 @@ Use the data module to load batches during training:
 ```python
 from omegaconf import OmegaConf
 import hydra
+from pathlib import Path
 from regrex.utils import setup_logger
 
 # Setup
 logger = setup_logger("data_loader")
-cfg = OmegaConf.load("conf/data/single_species.yaml")
-cfg.seed = 42
+with hydra.initialize_config_dir(config_dir=str(Path("conf").resolve()), version_base=None):
+    cfg = hydra.compose(
+        config_name="config_train",
+        overrides=["data=single_species", "datamodule=profile", "data.zarr_root=/path/to/dataset.zarr", "seed=42"],
+    ).data
 
 logger.info("Configuration:")
 logger.info(OmegaConf.to_yaml(cfg))
