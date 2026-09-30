@@ -81,6 +81,8 @@ def _resolve_data_config(dataset_name: str, seed: int, datamodule: str | None = 
     overrides = [f"+data={dataset_name}", f"+seed={seed}"]
     if datamodule is not None:
         # Data configs carry no defaults list, so the raw file shows whether a datamodule is built in.
+        # This reads the primary config tree only; a search-path override that shadows the file would
+        # bypass the guard. Custom data configs with a built-in datamodule are unsupported here.
         identity_file = _config_root().joinpath("data", f"{dataset_name}.yaml")
         if identity_file.is_file() and "_target_" in OmegaConf.create(identity_file.read_text(encoding="utf-8")):
             msg = f"data={dataset_name} already defines a datamodule; omit the datamodule selector."
