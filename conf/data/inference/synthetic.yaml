@@ -4,9 +4,9 @@
 # Generates random sequences with embedded motifs at specific positions.
 #
 # Usage:
-#   uv run python regrex/inference.py \
+#   uv run python regrex/interpret.py \
 #     data=inference/synthetic \
-#     task=marginalization
+#     method=marginalization
 
 data:
   source: synthetic

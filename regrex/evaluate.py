@@ -27,6 +27,7 @@ import torch
 from dotenv import load_dotenv
 from omegaconf import DictConfig
 
+from regrex._config import _config_path
 from regrex.evaluation.evaluator import EvaluationResults, run_evaluation
 from regrex.evaluation.manifest import EvaluationManifest
 from regrex.evaluation.reporter import log_to_wandb, write_summary, write_validated_enhancer_summary
@@ -42,7 +43,7 @@ def _build_manifest(cfg: DictConfig) -> EvaluationManifest:
     return EvaluationManifest.from_config(cfg.eval)
 
 
-@hydra.main(config_path="../conf", config_name="config_evaluate", version_base=None)
+@hydra.main(config_path=_config_path(), config_name="config_evaluate", version_base=None)
 def main(cfg: DictConfig) -> None:
     """Run evaluation from Hydra config.
 

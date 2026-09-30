@@ -1,0 +1,430 @@
+"""Source and real-wheel Hydra discovery without running experiment code."""
+
+import subprocess
+import sys
+import sysconfig
+from contextlib import nullcontext
+from pathlib import Path
+from zipfile import ZipFile
+
+import pytest
+import yaml
+from hydra import compose, initialize_config_dir
+from hydra.core.global_hydra import GlobalHydra
+from hydra.core.hydra_config import HydraConfig
+from hydra.errors import MissingConfigException
+from omegaconf import OmegaConf
+
+from regrex import _config
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# -I -S excludes cwd, PYTHONPATH, and editable-install .pth files. Dependencies
+# remain available, but every regrex module must come from the wheel target.
+WHEEL_PROBE = """
+import runpy
+import sys
+from importlib.resources import files
+from pathlib import Path
+
+site = Path(sys.argv[1])
+sys.path[:0] = sys.argv[1:3]
+sys.argv = sys.argv[3:]
+import regrex
+from regrex._config import _config_path
+
+assert Path(regrex.__file__).is_relative_to(site), regrex.__file__
+assert Path(str(files("regrex.conf"))).is_relative_to(site)
+assert _config_path() == "pkg://regrex.conf"
+try:
+    if sys.argv[0] == "regrex-train":
+        runpy.run_path(str(site / "bin" / "regrex-train"), run_name="__main__")
+    else:
+        runpy.run_module(sys.argv[0], run_name="__main__")
+except SystemExit as exc:
+    assert exc.code in (None, 0), exc.code
+for name, module in tuple(sys.modules.items()):
+    if name == "regrex" or name.startswith("regrex."):
+        assert Path(module.__file__).is_relative_to(site), (name, module.__file__)
+"""
+
+
+def _run(command: list[str], cwd: Path) -> str:
+    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=False, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+@pytest.fixture
+def decoy_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Supply an unrelated cwd/conf that must never become the config root."""
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    (conf / "config_train.yaml").write_text("decoy: true\n")
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def test_source_discovery_is_cwd_independent(decoy_cwd: Path) -> None:
+    assert Path(_config.__file__).resolve() == ROOT / "regrex" / "_config.py"
+    assert _config._config_path() == str(ROOT / "conf")
+    assert _config._config_root() == ROOT / "conf"
+    with initialize_config_dir(config_dir=_config._config_path(), version_base=None):
+        cfg = compose(config_name="config_train", overrides=["data=single_species_toy"])
+    assert cfg.seed == 2137
+    assert "decoy" not in cfg
+
+
+@pytest.fixture
+def extra_configs(decoy_cwd: Path) -> Path:
+    directory = decoy_cwd / "lab_conf"
+    (directory / "method").mkdir(parents=True)
+    (directory / "lab_train.yaml").write_text("defaults: [config_train, _self_]\nname: lab_run\nseed: 37\n")
+    (directory / "method" / "runner.yaml").write_text(
+        "# @package method\nname: runner\numap:\n  color_by: ${data.metadata_columns}\n"
+    )
+    return directory
+
+
+@pytest.mark.parametrize("active_app", [False, True], ids=["ordinary-python", "active-hydra"])
+def test_python_composition_preserves_hydra_state(
+    active_app: bool, extra_configs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    overrides = ["seed=37", "data=single_species_toy"]
+    with initialize_config_dir(config_dir=str(ROOT / "conf"), version_base=None):
+        expected = compose(config_name="config_train", overrides=overrides)
+    previous_runtime = HydraConfig.instance().cfg
+    try:
+        context = (
+            initialize_config_dir(config_dir=str(ROOT / "conf"), version_base=None) if active_app else nullcontext()
+        )
+        with context:
+            if active_app:
+                app = compose(config_name="config_train", overrides=["seed=81"], return_hydra_config=True)
+                HydraConfig.instance().set_config(app)
+            global_app = GlobalHydra.instance().hydra
+            runtime = HydraConfig.instance().cfg
+            snapshot = OmegaConf.to_container(runtime, resolve=False) if runtime is not None else None
+
+            def reject_state_change(*_args: object, **_kwargs: object) -> None:
+                pytest.fail("Composition must not change Hydra global or runtime state")
+
+            with monkeypatch.context() as guard:
+                guard.setattr(GlobalHydra, "initialize", reject_state_change)
+                guard.setattr(GlobalHydra, "clear", reject_state_change)
+                guard.setattr(HydraConfig, "set_config", reject_state_change)
+                cfg = _config._compose_config("config_train", overrides=overrides)
+                assert OmegaConf.to_container(cfg, resolve=False) == OmegaConf.to_container(expected, resolve=False)
+                assert cfg.data.seed == 37
+                assert overrides == ["seed=37", "data=single_species_toy"]
+                cfg.seed = 99
+                assert _config._compose_config("config_train").seed == 2137
+                assert _config._compose_config() == {}
+                searchpath = (f"hydra.searchpath=[{extra_configs.as_uri()}]",)
+                selected = _config._compose_config(overrides=(*searchpath, "+method=runner"))
+                with monkeypatch.context() as primary_root:
+                    primary_root.setattr(_config, "_config_path", lambda: str(extra_configs))
+                    method = _config._compose_config(config_name="method/runner")
+                assert set(method) == {"method"}
+                assert method.method.name == "runner"
+                assert (
+                    OmegaConf.to_container(method, resolve=False)["method"]["umap"]["color_by"]
+                    == "${data.metadata_columns}"
+                )
+                assert OmegaConf.to_container(selected, resolve=False) == OmegaConf.to_container(method, resolve=False)
+                with pytest.raises(MissingConfigException):
+                    _config._compose_config("missing_primary_config")
+            assert GlobalHydra.instance().hydra is global_app
+            assert HydraConfig.instance().cfg is runtime
+            assert (OmegaConf.to_container(runtime, resolve=False) if runtime is not None else None) == snapshot
+    finally:
+        HydraConfig.instance().cfg = previous_runtime
+
+
+@pytest.mark.integration
+def test_fresh_editable_install_discovers_source_configs(decoy_cwd: Path) -> None:
+    assert not decoy_cwd.is_relative_to(ROOT), "Run installation probes outside the source checkout"
+    target = decoy_cwd / "editable-site"
+    _run(["uv", "pip", "install", "--no-deps", "--target", str(target), "--editable", str(ROOT)], ROOT)
+    before = set(decoy_cwd.rglob("*"))
+    # Only the fresh installation's .pth may add the checkout to sys.path;
+    # do not activate editable installs from the dependency environment.
+    probe = """
+import runpy
+import site
+import sys
+from pathlib import Path
+
+target, dependencies, source = sys.argv[1:]
+source = Path(source)
+site.addsitedir(target)
+sys.path.append(dependencies)
+import regrex
+from regrex import _config, train
+
+assert Path(regrex.__file__).resolve() == source / "regrex" / "__init__.py"
+assert Path(train.__file__).resolve() == source / "regrex" / "train.py"
+assert _config._config_path() == str(source / "conf")
+sys.argv = ["regrex-train", "--cfg", "job"]
+runpy.run_path(str(Path(target) / "bin" / "regrex-train"), run_name="__main__")
+"""
+    output = _run(
+        [sys.executable, "-I", "-S", "-B", "-c", probe, str(target), sysconfig.get_path("purelib"), str(ROOT)],
+        decoy_cwd,
+    )
+    with initialize_config_dir(config_dir=str(ROOT / "conf"), version_base=None):
+        expected = compose(config_name="config_train")
+    assert yaml.safe_load(output) == OmegaConf.to_container(expected, resolve=False)
+    assert set(decoy_cwd.rglob("*")) == before, "Config-only CLI created run outputs"
+
+
+@pytest.mark.parametrize(("project_name", "has_configs"), [(None, True), ("unrelated", True), ("regrex-bio", False)])
+def test_unverified_or_missing_source_configs_fail(
+    decoy_cwd: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    project_name: str | None,
+    has_configs: bool,
+) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    if project_name is not None:
+        (source / "pyproject.toml").write_text(f'[project]\nname = "{project_name}"\n')
+    if has_configs:
+        (source / "conf").mkdir()
+        (source / "conf" / "config_train.yaml").write_text("decoy: true\n")
+    monkeypatch.setattr(_config, "__file__", str(source / "regrex" / "_config.py"))
+    with pytest.raises(FileNotFoundError, match="Reinstall regrex-bio"):
+        _config._config_path()
+    assert "RegRex Hydra configs were not found" in caplog.text
+
+
+@pytest.fixture(scope="module")
+def installed_wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Build with native Hatch tooling and install only this wheel, without deps."""
+    stage = tmp_path_factory.mktemp("config-wheel")
+    dist = stage / "dist"
+    _run(["uv", "build", "--wheel", "--out-dir", str(dist)], ROOT)
+    (wheel,) = dist.glob("*.whl")
+    with ZipFile(wheel) as archive:
+        packaged = {
+            name.removeprefix("regrex/conf/"): archive.read(name)
+            for name in archive.namelist()
+            if name.startswith("regrex/conf/") and name.endswith(".yaml")
+        }
+        source = {
+            path.relative_to(ROOT / "conf").as_posix(): path.read_bytes() for path in (ROOT / "conf").rglob("*.yaml")
+        }
+        assert packaged == source
+        assert "regrex/conf/__init__.py" in archive.namelist()
+    site = stage / "site"
+    _run(["uv", "pip", "install", "--no-deps", "--target", str(site), str(wheel)], ROOT)
+    return site
+
+
+def _wheel_cli(site: Path, cwd: Path, entrypoint: str, *args: str) -> object:
+    assert not cwd.is_relative_to(ROOT), "Run wheel probes outside the source checkout"
+    before = set(cwd.rglob("*"))
+    output = _run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            "-B",
+            "-c",
+            WHEEL_PROBE,
+            str(site),
+            sysconfig.get_path("purelib"),
+            entrypoint,
+            *args,
+        ],
+        cwd,
+    )
+    assert set(cwd.rglob("*")) == before, "Config-only CLI created run outputs"
+    return yaml.safe_load(output)
+
+
+@pytest.mark.integration
+def test_wheel_method_validation_uses_bundled_keys(installed_wheel: Path, decoy_cwd: Path) -> None:
+    method_dir = decoy_cwd / "conf" / "method"
+    method_dir.mkdir()
+    (method_dir / "embeddings.yaml").write_text("name: embeddings\nn_shufles: 20\n")
+    probe = """
+import sys
+from importlib.resources import files
+from pathlib import Path
+
+site = Path(sys.argv[1])
+sys.path[:0] = sys.argv[1:3]
+import regrex
+from omegaconf import OmegaConf
+from regrex._config import _config_path, _config_root
+from regrex.inference_tasks._common import _get_method_name
+
+assert Path(regrex.__file__).is_relative_to(site), regrex.__file__
+assert _config_path() == "pkg://regrex.conf"
+assert _config_root().joinpath("method", "embeddings.yaml").is_file()
+cfg = OmegaConf.create({"task": {"name": "regression"}, "method": {"name": "embeddings", "batch_size": 8}})
+assert _get_method_name(cfg, ("embeddings",)) == "embeddings"
+cfg.method.n_shufles = 20
+try:
+    _get_method_name(cfg, ("embeddings",))
+except ValueError as exc:
+    assert "Unknown parameters for method 'embeddings': n_shufles." in str(exc)
+    assert "Valid keys:" in str(exc) and "batch_size" in str(exc)
+else:
+    raise AssertionError("Method validation accepted a key from the unrelated cwd config")
+
+canonical = {}
+for preset_file in files("regrex.conf").joinpath("method").iterdir():
+    if preset_file.name.endswith(".yaml"):
+        name = preset_file.name.removesuffix(".yaml")
+        preset = OmegaConf.create(preset_file.read_text())
+        assert preset.name == name
+        assert _get_method_name(OmegaConf.create({"method": preset}), (name,)) == name
+        canonical[name] = preset
+assert len(canonical) == 6
+assert canonical["contributions"].algorithm == "saliency_map"
+assert canonical["seqlets"].algorithm == "recursive"
+cfg = OmegaConf.create({"method": canonical["contributions"]})
+cfg.method.name = "seqlets"
+try:
+    _get_method_name(cfg, ("seqlets",))
+except ValueError as exc:
+    assert "Unknown parameters for method 'seqlets':" in str(exc) and "backend" in str(exc)
+else:
+    raise AssertionError("Method validation accepted contributions parameters for seqlets")
+"""
+    _run(
+        [sys.executable, "-I", "-S", "-B", "-c", probe, str(installed_wheel), sysconfig.get_path("purelib")],
+        decoy_cwd,
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("entrypoint", "config_name", "overrides"),
+    [
+        ("regrex-train", "config_train", ["data=single_species_toy", "model=dilated_cnn", "seed=17"]),
+        ("regrex-train", "config_finetune", ["data=single_species_toy", "optimizer=adamw"]),
+        ("regrex.evaluate", "config_evaluate", ["eval=example_bigwig_tracks"]),
+        ("regrex.generate", "config_generate", ["data=generate/fasta"]),
+        ("regrex.inference", "config_inference", ["data=inference/synthetic"]),
+        ("regrex.interpret", "config_interpret", ["model=dilated_cnn"]),
+        ("regrex.variant_effects", "config_variant_effects", ["seed=17"]),
+    ],
+)
+def test_wheel_cli_matches_source_composition(
+    installed_wheel: Path, decoy_cwd: Path, entrypoint: str, config_name: str, overrides: list[str]
+) -> None:
+    with initialize_config_dir(config_dir=_config._config_path(), version_base=None):
+        expected = compose(config_name=config_name, overrides=overrides)
+    config_args = ["--config-name", config_name] if config_name == "config_finetune" else []
+    actual = _wheel_cli(installed_wheel, decoy_cwd, entrypoint, "--cfg", "job", *config_args, *overrides)
+    assert actual == OmegaConf.to_container(expected, resolve=False)
+
+
+@pytest.mark.integration
+def test_wheel_config_dir_extends_packaged_defaults(
+    installed_wheel: Path, extra_configs: Path, decoy_cwd: Path
+) -> None:
+    actual = _wheel_cli(
+        installed_wheel,
+        decoy_cwd,
+        "regrex-train",
+        "--cfg",
+        "job",
+        "--config-dir",
+        str(extra_configs),
+        "--config-name",
+        "lab_train",
+    )
+    with initialize_config_dir(config_dir=str(ROOT / "conf"), version_base=None):
+        expected = compose(config_name="config_train", overrides=["name=lab_run", "seed=37"])
+    assert actual == OmegaConf.to_container(expected, resolve=False)
+
+
+@pytest.mark.integration
+def test_wheel_python_composition(installed_wheel: Path, extra_configs: Path, decoy_cwd: Path) -> None:
+    probe = """
+import sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path[:0] = sys.argv[1:3]
+from hydra import compose, initialize_config_module
+from hydra.core.global_hydra import GlobalHydra
+from hydra.core.hydra_config import HydraConfig
+from hydra.errors import MissingConfigException
+from omegaconf import OmegaConf
+from regrex import _config
+assert Path(_config.__file__).is_relative_to(Path(sys.argv[1]))
+assert _config._config_path() == "pkg://regrex.conf"
+
+def verify():
+    app = GlobalHydra.instance().hydra
+    runtime = HydraConfig.instance().cfg
+    snapshot = OmegaConf.to_container(runtime, resolve=False) if runtime is not None else None
+    cfg = _config._compose_config("config_train", overrides=("seed=37",))
+    assert cfg.seed == cfg.data.seed == 37
+    method = _config._compose_config(overrides=(f"hydra.searchpath=[{Path(sys.argv[3]).as_uri()}]", "+method=runner"))
+    with patch.object(_config, "_config_path", return_value=sys.argv[3]):
+        primary = _config._compose_config("method/runner")
+    assert OmegaConf.to_container(primary, resolve=False) == OmegaConf.to_container(method, resolve=False)
+    assert set(method) == {"method"} and method.method.name == "runner"
+    assert OmegaConf.to_container(method, resolve=False)["method"]["umap"]["color_by"] == "${data.metadata_columns}"
+    try:
+        _config._compose_config("missing_primary_config")
+    except MissingConfigException:
+        pass
+    else:
+        raise AssertionError("Missing configs must fail")
+    assert GlobalHydra.instance().hydra is app
+    assert HydraConfig.instance().cfg is runtime
+    assert (OmegaConf.to_container(runtime, resolve=False) if runtime is not None else None) == snapshot
+    return cfg
+
+cfg = verify()
+with initialize_config_module(config_module="regrex.conf", version_base=None):
+    app = compose(config_name="config_train", overrides=["seed=81"], return_hydra_config=True)
+    HydraConfig.instance().set_config(app)
+    assert OmegaConf.to_container(verify(), resolve=False) == OmegaConf.to_container(cfg, resolve=False)
+sys.stdout.write(OmegaConf.to_yaml(cfg))
+"""
+    output = _run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            "-B",
+            "-c",
+            probe,
+            str(installed_wheel),
+            sysconfig.get_path("purelib"),
+            str(extra_configs),
+        ],
+        decoy_cwd,
+    )
+    with initialize_config_dir(config_dir=str(ROOT / "conf"), version_base=None):
+        expected = compose(config_name="config_train", overrides=["seed=37"])
+    assert yaml.safe_load(output) == OmegaConf.to_container(expected, resolve=False)
+
+
+@pytest.mark.integration
+def test_wheel_cli_preserves_explicit_config_path(installed_wheel: Path, decoy_cwd: Path) -> None:
+    external = decoy_cwd / "external"
+    external.mkdir()
+    (external / "custom.yaml").write_text("value: external\n")
+    actual = _wheel_cli(
+        installed_wheel,
+        decoy_cwd,
+        "regrex-train",
+        "--cfg",
+        "job",
+        "--config-path",
+        str(external),
+        "--config-name",
+        "custom",
+        "value=override",
+    )
+    assert actual == {"value": "override"}

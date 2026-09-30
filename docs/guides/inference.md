@@ -6,11 +6,11 @@
     ```bash
     # Inference: embeddings
     uv run python regrex/inference.py \
-        data.file_path=sequences.tsv task=embeddings
+        data.file_path=sequences.tsv method=embeddings
 
     # Interpretation: attribution scores, seqlets, ISM, etc.
     uv run python regrex/interpret.py \
-        data.file_path=sequences.tsv task=contributions
+        data.file_path=sequences.tsv method=contributions
 
     # Variant effect prediction: GWAS/VCF + reference FASTA
     uv run python regrex/variant_effects.py \
@@ -52,6 +52,54 @@ multi-genome / metadata patterns.
 
 ## CLI workflow (recommended)
 
+### Method configuration
+
+Inference and interpretation select presets with `method=<preset>` from
+`conf/method/`. The payload is flat: `cfg.method.name` identifies the runner kind and
+`cfg.method.<parameter>` contains its settings. For example:
+
+```yaml
+defaults:
+  - method: embeddings
+  - _self_
+
+method:
+  pca:
+    enabled: true
+```
+
+Use `method=embeddings method.pca.enabled=true` to select a preset and enable PCA.
+Method parameters belong directly under `method`, without a preset-name wrapper.
+The preset supplies `method.name: embeddings`; this is the runner kind, not the
+preset filename. Standalone configs must supply the name explicitly.
+Top-level method keys are validated against the canonical bundled
+`conf/method/<runner>.yaml`, independent of external config search paths.
+Custom preset filenames may reuse a known runner name with that runner's keys.
+Data, model, seed, device, species, plot and output settings are shared
+top-level configuration fields.
+
+When extending `config_interpret`, select a different preset in `defaults`:
+
+```yaml
+defaults:
+  - config_interpret
+  - override method: seqlets
+  - _self_
+
+method:
+  n_shuffles: 20
+```
+
+Changing only `method.name` retains the previous preset's parameters rather than
+loading the selected runner's preset.
+
+For interpretation, use `method=contributions method.n_shuffles=20`.
+Contributions and seqlets select their inner algorithm with `method.algorithm`,
+such as `method.algorithm=saliency_map`.
+Genomic visualization settings live under `method.visualization`.
+Run the five interpretation methods with `interpret.py`, and embeddings with
+`inference.py`. Dataset splitting has its own `data.split_config.method` setting.
+
 ### Inference: Embeddings
 
 ```bash
@@ -59,14 +107,14 @@ multi-genome / metadata patterns.
 uv run python regrex/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    task=embeddings
+    method=embeddings
 
 # From a FASTA file
 uv run python regrex/inference.py \
     model=enformer_pretrained \
     data=inference/fasta \
     data.file_path=/path/to/sequences.fa \
-    task=embeddings
+    method=embeddings
 ```
 
 ### Interpretation: Contribution scores
@@ -75,9 +123,9 @@ uv run python regrex/inference.py \
 uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    task=contributions \
-    contributions.method=saliency_map \
-    contributions.n_sequences=10
+    method=contributions \
+    method.algorithm=saliency_map \
+    method.n_sequences=10
 ```
 
 ### Interpretation: Seqlet discovery (motif patterns)
@@ -86,8 +134,8 @@ uv run python regrex/interpret.py \
 uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    task=seqlets \
-    seqlets.n_sequences=5
+    method=seqlets \
+    method.n_sequences=5
 ```
 
 ### Interpretation: Saturation mutagenesis (ISM)
@@ -99,23 +147,23 @@ By default runs on a 10 bp centred window. Use `start`/`end` to target a specifi
 uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    task=saturation_mutagenesis
+    method=saturation_mutagenesis
 
 # Specific 200 bp region of interest
 uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    task=saturation_mutagenesis \
-    saturation_mutagenesis.start=98304 \
-    saturation_mutagenesis.end=98504 \
-    saturation_mutagenesis.batch_size=64
+    method=saturation_mutagenesis \
+    method.start=98304 \
+    method.end=98504 \
+    method.batch_size=64
 ```
 
 Outputs per sequence: `saturation_mutagenesis_{i}.npy` (shape `(L_window, 4)`) and
 `saturation_mutagenesis_{i}.png` (sequence logo).
 
 Multi-GPU parallelism is automatic when multiple CUDA devices are visible.
-Pin specific devices with `saturation_mutagenesis.devices=[cuda:0,cuda:1]`.
+Pin specific devices with `method.devices=[cuda:0,cuda:1]`.
 
 ### Variant effect prediction (SAD)
 
@@ -139,7 +187,7 @@ uv run python regrex/variant_effects.py \
 uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/regions.tsv \
-    task=genomic_region
+    method=genomic_region
 ```
 
 ### Interpretation: Motif marginalization
@@ -148,7 +196,7 @@ uv run python regrex/interpret.py \
 uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
-    task=marginalization
+    method=marginalization
 ```
 
 ## Python API workflow

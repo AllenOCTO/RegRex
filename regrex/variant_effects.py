@@ -33,6 +33,7 @@ from dotenv import load_dotenv
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
+from regrex._config import _config_path
 from regrex.inference_tasks import run_variant_effects
 from regrex.utils.logger import setup_logger
 
@@ -41,7 +42,7 @@ matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
 logger = setup_logger(__name__)
 
 
-@hydra.main(version_base=None, config_path="../conf", config_name="config_variant_effects")
+@hydra.main(version_base=None, config_path=_config_path(), config_name="config_variant_effects")
 def main(cfg: DictConfig) -> None:
     """Run variant effect prediction."""
     load_dotenv()
