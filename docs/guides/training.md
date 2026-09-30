@@ -136,6 +136,55 @@ same space.
 | `data=single_species_toy` | Small dataset (chr20-22) for testing |
 | `data.batch_size=N` | Override batch size |
 
+### Training setup
+
+The `training` group selects the optimizer, scheduler, trainer, training
+callbacks, learning rate and matmul precision. Fine-tuning setups also set
+`finetuning.freezing`, and the MPRA setup sets `two_stage`.
+
+| Setup | Optimizer | Scheduler | Learning rate | Precision | Stages | Used by |
+|-------|-----------|-----------|---------------|-----------|--------|---------|
+| `default` | `adamw` | `warmup` | `1e-4` | `highest` | one | `config_train` |
+| `finetune` | `adam` | `warmup` | `1e-4` | `medium` | one, head only (`unfreeze_groups: [head]`) | `config_finetune*` |
+| `mpra_probe_then_unfreeze` | `adam` (`weight_decay: 1e-6`) | `constant_lr` | `3e-4` | `medium` | probe, then unfreeze `encoder` | `config_finetune_alphagenome_mpra` |
+
+`mpra_probe_then_unfreeze` also sets `trainer.accumulate_grad_batches: 4`,
+`save_top_k: 1`, `save_last: false` and early-stopping patience 5. It omits
+learning-rate monitoring.
+
+Select a setup in a config's defaults list, for example `- training: finetune`.
+The entry comes before `task` so training callbacks precede task diagnostics.
+Building-block and value overrides still apply, for example `optimizer=adamw`,
+`scheduler=constant_lr`, `learning_rate=5e-5` or
+`finetuning.freezing.unfreeze_groups=[embedders,head]`.
+
+#### Configuration precedence
+
+Hydra merges settings in defaults-list order; later values win. The training
+setups and task presets use `# @package _global_`, so they can contribute values
+to the same root keys. For example, a custom task setting `learning_rate: 5e-5`
+overrides the earlier `training: finetune` value of `1e-4`.
+
+Extracting the training setups changed this precedence: previously, learning
+rate, matmul precision and most freezing settings lived in the caller's final
+`_self_` and overrode competing values from earlier groups. They now come from
+the training setup, so later groups can override them. Built-in callers retain
+their values, but custom YAML configurations with competing settings may change.
+
+To make an experiment's choice explicit, set the value in a wrapper config
+after including the caller, with `_self_` last:
+
+```yaml
+defaults:
+  - config_finetune
+  - _self_
+
+learning_rate: 1e-4
+```
+
+Explicit CLI value overrides such as `learning_rate=1e-4` take precedence over
+the composed YAML settings.
+
 ### Training parameters
 
 | Override | Description | Default |
@@ -175,8 +224,8 @@ DilatedCNN output. Building-block overrides such as `loss=mse`,
 Profile and peak tasks select `callbacks.correlation_heatmap` and
 `callbacks.visualize_tracks`; MPRA and classification tasks select neither.
 Callback key overrides such as `callbacks.visualize_tracks=null` disable a
-callback. Checkpointing, early stopping and learning-rate monitoring are
-configured by the top-level training/fine-tuning configuration.
+callback. Checkpointing, early stopping and learning-rate monitoring come from
+the [training setup](#training-setup).
 
 ### Loss
 
@@ -270,7 +319,8 @@ One directory per experiment, fully managed by Hydra:
 
 ## Callbacks
 
-Default callbacks (configured in `conf/config_train.yaml`):
+Default callbacks (the [training setup](#training-setup) and the
+[prediction task](#prediction-task) select them):
 
 | Callback | Purpose |
 |----------|---------|

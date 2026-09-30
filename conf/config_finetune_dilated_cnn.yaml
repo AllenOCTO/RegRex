@@ -1,25 +1,13 @@
 defaults:
   - data: single_species_scalar  # Scalar (GAP) output — matches DilatedCNN's output_length=1
   - logger: wandb
-  - trainer: default
-  - optimizer: adam
-  - scheduler: warmup
-  - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
-  - callbacks@callbacks.model_checkpoint: model_checkpoint
-  - callbacks@callbacks.early_stopping: early_stopping
+  - training: finetune
   - task: peak_regression_poisson
   - head@finetuning.adapter: dilated_cnn
   - override hydra/job_logging: custom
   - _self_
 
 seed: 2301
-
-# Default finetuning learning rate
-learning_rate: 1e-4
-
-matmul_precision:
-  _target_: torch.set_float32_matmul_precision
-  precision: medium
 
 mode: ${data.mode}
 name: finetune_dilated_cnn_${mode}
@@ -40,12 +28,10 @@ finetuning:
 
   # 2. Adapter: conf/head/dilated_cnn.yaml, selected in defaults
 
-  # 3. Freezing configuration
-  freezing:
-    unfreeze_groups: [head]  # Keep only the new output_linear trainable, freeze backbone
-    # For partial backbone unfreezing, use freeze_groups instead:
-    #   freeze_groups: [backbone]       # freeze first_conv + dil_layers
-    #   freeze_groups: [conv_blocks]    # freeze dil_layers only
+  # 3. Freezing: only the new output_linear is trainable (conf/training/finetune.yaml).
+  #    For partial backbone unfreezing, set freeze_groups and null unfreeze_groups:
+  #      finetuning.freezing.unfreeze_groups=null +finetuning.freezing.freeze_groups=[backbone]
+  #    ([backbone] freezes first_conv + dil_layers; [conv_blocks] freezes dil_layers only.)
 
 # Model config (unused in finetuning, kept for compatibility)
 model_config: {}
