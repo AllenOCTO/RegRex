@@ -69,5 +69,6 @@ def __getattr__(name: str) -> object:
 
 
 def __dir__() -> list[str]:
-    """List only the public exports."""
-    return sorted(__all__)
+    """List the public exports and the module's dunder attributes."""
+    dunders = {name for name in globals() if name.startswith("__") and name.endswith("__")}
+    return sorted({*__all__, *dunders})
