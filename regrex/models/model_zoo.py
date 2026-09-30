@@ -55,7 +55,7 @@ _ALIAS_OPTIONAL_FIELDS = {"private"}
 # Loader targets a zoo name may select, with the keyword arguments load_model()
 # controls for each at call time. A descriptor must not set them.
 _PRETRAINED_TARGET = "regrex.models.checkpoint_utils.load_model_from_pretrained"
-_CHECKPOINT_TARGET = "regrex.models.model_zoo._load_checkpoint_source"
+_CHECKPOINT_TARGET = "regrex.models.checkpoint_utils._load_checkpoint_source"
 _CALL_TIME_KWARGS = {
     _PRETRAINED_TARGET: frozenset({"token"}),
     _CHECKPOINT_TARGET: frozenset({"device", "cache_dir", "s3_kwargs", "hf_token"}),
@@ -322,7 +322,7 @@ def _load_checkpoint_alias(
 
     - ``load_model_from_pretrained`` (native foundation weights) receives the
       resolved HuggingFace ``token``;
-    - :func:`_load_checkpoint_source` (a Lightning ``.ckpt`` in a HuggingFace
+    - :func:`~regrex.models.checkpoint_utils._load_checkpoint_source` (a Lightning ``.ckpt`` in a HuggingFace
       repo or S3) receives ``device``, ``cache_dir``, ``s3_kwargs`` and
       ``hf_token``.
 
@@ -372,32 +372,10 @@ def _load_registered(
     if source == "pretrained":
         return checkpoint_utils.load_pretrained_weights(architecture, path, token=hf_token)
     if source == "checkpoint":
-        return _load_checkpoint_source(path, device=device, cache_dir=cache, s3_kwargs=s3_kwargs, hf_token=hf_token)
+        return checkpoint_utils._load_checkpoint_source(
+            path, device=device, cache_dir=cache, s3_kwargs=s3_kwargs, hf_token=hf_token
+        )
 
     msg = f"Unsupported source '{source}' for model '{name}' in registry. Expected 'pretrained' or 'checkpoint'."
     logger.error(msg)
     raise ValueError(msg)
-
-
-def _load_checkpoint_source(
-    path: str,
-    *,
-    device: str | None = None,
-    cache_dir: str | Path | None = None,
-    s3_kwargs: dict | None = None,
-    hf_token: str | None = None,
-) -> BaseModel:
-    """Load a registered Lightning ``.ckpt`` from its fixed remote source.
-
-    An ``s3://`` URI is downloaded from S3; anything else is a HuggingFace repo
-    ID. Unlike :func:`load_model`, *path* is never looked up as a registered
-    name or a local file, so a registered source cannot be replaced by a file
-    in the working directory. Checkpoint descriptors in ``conf/checkpoint/``
-    target this loader; the architecture is auto-detected from the checkpoint.
-    """
-    cache = Path(cache_dir) if cache_dir else DEFAULT_CACHE_DIR
-    if path.startswith("s3://"):
-        return checkpoint_utils.load_lightning_checkpoint(
-            checkpoint_utils.download_from_s3(path, cache_dir=cache, s3_kwargs=s3_kwargs), device=device
-        )
-    return checkpoint_utils.load_hf_checkpoint(path, token=hf_token, cache_dir=cache, device=device)

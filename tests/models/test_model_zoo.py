@@ -428,7 +428,10 @@ class TestBundledRegistryValidation:
     def test_s3_descriptor_receives_call_time_arguments_unchanged(self, config_root, tmp_path):
         config_root(
             {"s3-model": {"checkpoint": "s3_model", "description": "S3 checkpoint"}},
-            s3_model={"_target_": "regrex.models.model_zoo._load_checkpoint_source", "path": "s3://bucket/model.ckpt"},
+            s3_model={
+                "_target_": "regrex.models.checkpoint_utils._load_checkpoint_source",
+                "path": "s3://bucket/model.ckpt",
+            },
         )
         s3_config = object()  # e.g. a botocore Config, which OmegaConf cannot hold
         with (
@@ -463,7 +466,7 @@ class TestBundledRegistryValidation:
                 {"m": {"checkpoint": "c", "description": "d"}},
                 {
                     "c": {
-                        "_target_": "regrex.models.model_zoo._load_checkpoint_source",
+                        "_target_": "regrex.models.checkpoint_utils._load_checkpoint_source",
                         "path": "org/x",
                         "hf_token": "secret",
                     }
