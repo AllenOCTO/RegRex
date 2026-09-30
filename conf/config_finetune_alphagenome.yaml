@@ -8,6 +8,8 @@ defaults:
   - callbacks@callbacks.model_checkpoint: model_checkpoint
   - callbacks@callbacks.early_stopping: early_stopping
   - task: profile_regression
+  - checkpoint@finetuning.pretrained_model: alphagenome_all_folds
+  - head@finetuning.adapter: alphagenome
   - override hydra/job_logging: custom
   - _self_
 
@@ -24,27 +26,9 @@ matmul_precision:
 mode: ${data.mode}
 name: finetune_alphagenome_${mode}
 
+# 1. Pretrained AlphaGenome trunk: conf/checkpoint/alphagenome_all_folds.yaml
+# 2. New modality head: conf/head/alphagenome.yaml (modality/resolution must match 1.)
 finetuning:
-  # 1. Load pretrained AlphaGenome trunk from HuggingFace Hub.
-  #    Set model_name to a local .safetensors path to skip the download.
-  pretrained_model:
-    _target_: regrex.models.checkpoint_utils.load_model_from_pretrained
-    model_name: gtca/alphagenome_pytorch
-    source: alphagenome
-    # HF Hub kwargs (used when model_name is a repo ID, not a local path):
-    filename: model_all_folds.safetensors   # or model_fold_{0..3}.safetensors
-    # hf_cache_dir: null                    # optional: local cache directory
-    # Wrapper kwargs forwarded to AlphaGenomeWrapper.from_pretrained:
-    primary_modality: atac                  # atac | dnase | rna_seq | procap | cage | chip_tf | chip_histone
-    primary_resolution: 128                 # 1 or 128 bp
-    prediction_space: experimental          # raw BigWig target / inference space
-
-  # 2. Replace the modality head with a new randomly-initialized head.
-  adapter:
-    model_type: alphagenome
-    modality: atac               # must match pretrained_model.primary_modality
-    primary_resolution: 128      # must match pretrained_model.primary_resolution
-
   # 3. Freeze everything except the new head.
   freezing:
     unfreeze_groups: [head]

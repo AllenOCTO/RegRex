@@ -19,6 +19,7 @@ defaults:
   - callbacks@callbacks.model_checkpoint: model_checkpoint
   - callbacks@callbacks.early_stopping: early_stopping
   - task: sequence_classification
+  - head@finetuning.adapter: dilated_cnn_logits  # raw logits for CrossEntropyLoss
   - override hydra/job_logging: custom
   - _self_
 
@@ -41,10 +42,6 @@ finetuning:
     _target_: regrex.models.model_zoo.load_model
     name: BG-human-dilatedCNN  # resolved from model_zoo.yaml registry
     mode: train
-
-  adapter:
-    model_type: dilated_cnn
-    disable_output_activation: true  # classification head emits raw logits for CrossEntropyLoss
 
   freezing:
     unfreeze_groups: [head]  # linear probe: train only the new head, freeze the backbone

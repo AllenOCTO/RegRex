@@ -1,0 +1,8 @@
+# AlphaGenomeAdapter scalar readout -> (B, 1, 1) for MPRA activity.
+model_type: alphagenome_mpra
+pooling:                         # concat all encoder bins; needs the exact bin count
+  _target_: regrex.models.pooling.FlattenPool
+  n_bins: 3                      # 281 bp -> 3 encoder bins at 128 bp resolution
+hidden_sizes: [1024]
+dropout: 0.1
+input_length: ${data.input_length}

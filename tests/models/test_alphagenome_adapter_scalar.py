@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import torch
 import torch.nn as nn
-from omegaconf import OmegaConf
+from hydra import compose, initialize_config_dir
 
 from regrex.models.alphagenome import AlphaGenomeWrapper
 from regrex.models.head_adapters import (
@@ -124,8 +124,8 @@ class TestReadoutDelegation:
         assert adapter.readout.head.in_features == ALPHAGENOME_ENCODER_DIM * 2
 
     def test_mpra_finetuning_config_uses_pooling_strategy(self, ag_wrapper):
-        config_path = Path(__file__).parents[2] / "conf" / "config_finetune_alphagenome_mpra.yaml"
-        config = OmegaConf.load(config_path)
+        with initialize_config_dir(config_dir=str(Path(__file__).parents[2] / "conf"), version_base=None):
+            config = compose(config_name="config_finetune_alphagenome_mpra")
 
         adapter = _scalar_adapter(ag_wrapper, pooling=config.finetuning.adapter.pooling)
 
