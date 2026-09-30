@@ -227,6 +227,85 @@ def test_no_match_names_every_source(calls: Calls) -> None:
     calls.probe.assert_not_called()
 
 
+# ---------------------------------------------------------------------------
+# Explicit checkpoint_source: one source, no fallback
+# ---------------------------------------------------------------------------
+def test_explicit_local_skips_hub_and_registered_names(calls: Calls) -> None:
+    bare = _touch("best.ckpt")  # a valid repo ID: "auto" would probe the Hub
+    zoo_file = _touch(ZOO_NAME)  # "auto" would pick the zoo name
+
+    assert _resolve_checkpoint_reference("best.ckpt", checkpoint_source="local") == _CheckpointReference(
+        "local", str(bare)
+    )
+    assert _resolve_checkpoint_reference(ZOO_NAME, checkpoint_source="local") == _CheckpointReference(
+        "local", str(zoo_file)
+    )
+    calls.probe.assert_not_called()
+    calls.assert_no_construction()
+
+
+def test_explicit_local_without_file_raises(calls: Calls) -> None:
+    with pytest.raises(FileNotFoundError, match="checkpoint_source='local' but there is no file"):
+        _resolve_checkpoint_reference("best.ckpt", checkpoint_source="local")
+    calls.probe.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("name", "source"), [(ZOO_NAME, "zoo"), (CONFIG_NAME, "config"), ("s3://bucket/key.ckpt", "s3")]
+)
+def test_explicit_source_selects_that_source(calls: Calls, name: str, source: str) -> None:
+    assert _resolve_checkpoint_reference(name, checkpoint_source=source) == _CheckpointReference(source, name)
+    calls.probe.assert_not_called()
+    calls.assert_no_construction()
+
+
+def test_explicit_huggingface_probes_a_registered_name(calls: Calls) -> None:
+    reference = _resolve_checkpoint_reference(CONFIG_NAME, checkpoint_source="huggingface")
+
+    assert reference == _CheckpointReference("huggingface", CONFIG_NAME)
+    assert calls.probe.call_args.args == (CONFIG_NAME,)
+
+
+def test_explicit_huggingface_probe_error_propagates(calls: Calls) -> None:
+    _touch("org/model")
+    error = RepositoryNotFoundError("404 Repository Not Found")
+    calls.probe.side_effect = error
+
+    with pytest.raises(RepositoryNotFoundError) as raised:
+        _resolve_checkpoint_reference("org/model", checkpoint_source="huggingface")
+    assert raised.value is error
+    calls.assert_no_construction()
+
+
+@pytest.mark.parametrize(
+    ("name", "source", "problem"),
+    [
+        (CONFIG_NAME, "zoo", "not a model zoo name"),
+        (ZOO_NAME, "config", "not a checkpoint/ config option"),
+        ("org/model", "s3", "not an s3:// URI"),
+        ("./model.ckpt", "huggingface", "not a valid Hugging Face repo ID"),
+    ],
+)
+def test_explicit_source_mismatch_raises_without_fallback(calls: Calls, name: str, source: str, problem: str) -> None:
+    _touch(name)  # a same-named file must not be used as a fallback
+
+    with pytest.raises(ValueError, match=f"checkpoint_source={source!r} but .* is {problem}"):
+        _resolve_checkpoint_reference(name, checkpoint_source=source)
+    calls.probe.assert_not_called()
+    calls.assert_no_construction()
+
+
+def test_unknown_checkpoint_source_raises(calls: Calls) -> None:
+    with pytest.raises(ValueError, match="Unknown checkpoint_source 'hub'"):
+        _resolve_checkpoint_reference("org/model", checkpoint_source="hub")  # type: ignore[arg-type]
+    calls.probe.assert_not_called()
+
+
+def test_auto_no_match_suggests_checkpoint_source(calls: Calls) -> None:
+    with pytest.raises(FileNotFoundError, match="Pass checkpoint_source="):
+        _resolve_checkpoint_reference("./missing.ckpt")
+
+
 def test_corrupt_local_file_raises_load_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.chdir(tmp_path)
     path = _touch("corrupt.ckpt")
@@ -433,3 +512,34 @@ def test_packaged_eval_examples_spell_local_checkpoints_so_they_skip_the_hub(
     path = _touch("checkpoints/toy_model.ckpt")
     assert _resolve_checkpoint_reference("./checkpoints/toy_model.ckpt") == _CheckpointReference("local", str(path))
     calls.probe.assert_not_called()
+
+
+def test_load_model_explicit_local_loads_bare_name_offline(
+    tiny_checkpoint: Path, hub: dict[str, MagicMock], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    shutil.copy(tiny_checkpoint, tmp_path / "best.ckpt")
+    hub["model_info"].side_effect = OfflineModeIsEnabled("HF_HUB_OFFLINE=1")
+
+    model = load_model("best.ckpt", checkpoint_source="local")
+
+    hub["model_info"].assert_not_called()
+    torch.testing.assert_close(model.state_dict(), load_model(str(tmp_path / "best.ckpt")).state_dict())
+
+
+@pytest.mark.parametrize("config_name", ["alphagenome_from_checkpoint", "borzoi_from_checkpoint"])
+def test_from_checkpoint_model_configs_pass_checkpoint_source(
+    tiny_checkpoint: Path, hub: dict[str, MagicMock], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, config_name: str
+) -> None:
+    from hydra.utils import instantiate
+
+    monkeypatch.chdir(tmp_path)
+    shutil.copy(tiny_checkpoint, tmp_path / "best.ckpt")
+    cfg = OmegaConf.load(CONF / "model" / f"{config_name}.yaml")
+    assert cfg.checkpoint_source == "auto"
+
+    cfg.name, cfg.checkpoint_source = "best.ckpt", "local"
+    model = instantiate(cfg)
+
+    hub["model_info"].assert_not_called()
+    torch.testing.assert_close(model.state_dict(), load_model(str(tmp_path / "best.ckpt")).state_dict())

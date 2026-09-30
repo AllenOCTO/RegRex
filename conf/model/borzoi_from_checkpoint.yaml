@@ -5,4 +5,5 @@
 #   model=borzoi_from_checkpoint model.name=/path/to/last.ckpt
 _target_: regrex.models.load_model
 name: ???       # Required: ./relative or /absolute path to a .ckpt file
+checkpoint_source: auto  # 'local' reads name as a file and never contacts the Hub
 device: null    # Optional: 'cpu', 'cuda', etc.

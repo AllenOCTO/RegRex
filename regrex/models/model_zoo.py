@@ -32,13 +32,16 @@ import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import yaml
 from omegaconf import DictConfig, OmegaConf
 
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
+
+if TYPE_CHECKING:
+    from regrex.models._checkpoint_reference import CheckpointSource
 
 logger = setup_logger(__name__)
 
@@ -209,6 +212,7 @@ def list_models(registry_path: Path | None = None) -> dict[str, str]:
 def load_model(
     name: str,
     *,
+    checkpoint_source: "CheckpointSource" = "auto",
     device: str | None = None,
     mode: Literal["eval", "train"] = "eval",
     cache_dir: str | Path | None = None,
@@ -218,7 +222,8 @@ def load_model(
 ) -> BaseModel:
     """Load a model from any source through a single entry point.
 
-    *name* is resolved in this order; the first match is final:
+    With ``checkpoint_source="auto"`` (the default), *name* is resolved in this
+    order; the first match is final:
 
     1. **Registered model** (see :func:`list_models`) — loaded by
        instantiating its ``conf/checkpoint/`` descriptor (or, with
@@ -235,8 +240,8 @@ def load_model(
 
     A bare or single-slash name (``best.ckpt``, ``runs/best.ckpt``) is a valid
     repo ID and is probed on the Hub first; any probe error propagates and no
-    same-named local file is used. Write local files as ``./best.ckpt`` or an
-    absolute path to skip the Hub.
+    same-named local file is used. Pass ``checkpoint_source="local"``, or write
+    ``./best.ckpt`` or an absolute path, to skip the Hub.
 
     Parameters
     ----------
@@ -244,6 +249,10 @@ def load_model(
         Registered model name, ``checkpoint/`` config option, ``s3://`` URI,
         HuggingFace repo ID (e.g. ``"AllenInstitute/BG-human-dilatedCNN"``),
         or local checkpoint path.
+    checkpoint_source
+        ``"auto"`` (default) tries the sources above in order. ``"zoo"``,
+        ``"config"``, ``"s3"``, ``"huggingface"`` or ``"local"`` reads *name* as
+        that source only and fails if it does not fit; no other source is tried.
     device
         Map checkpoint weights to this device (e.g. ``"cpu"``, ``"cuda:0"``).
     mode
@@ -271,13 +280,14 @@ def load_model(
     Raises
     ------
     FileNotFoundError
-        If no source matches; the message lists each source and why it missed.
+        If no source matches, or ``checkpoint_source="local"`` names no file.
     huggingface_hub.errors.HfHubHTTPError, OSError
         Any Hugging Face probe, listing or download failure, unchanged — for
         example ``RepositoryNotFoundError`` or ``GatedRepoError``.
     ValueError
-        If *mode* is invalid, a registry is malformed, or a Hugging Face repo
-        has no ``.ckpt`` file.
+        If *mode* or *checkpoint_source* is invalid, *name* does not fit an
+        explicit *checkpoint_source*, a registry is malformed, or a Hugging Face
+        repo has no ``.ckpt`` file.
     """
     from regrex.models._checkpoint_reference import _load_checkpoint_reference, _resolve_checkpoint_reference
 
@@ -287,7 +297,9 @@ def load_model(
         raise ValueError(msg)
 
     registry = None if registry_path is None else _load_registry(registry_path)
-    reference = _resolve_checkpoint_reference(name, registry=registry, hf_token=hf_token)
+    reference = _resolve_checkpoint_reference(
+        name, checkpoint_source=checkpoint_source, registry=registry, hf_token=hf_token
+    )
     model = _load_checkpoint_reference(
         reference, registry=registry, cache_dir=cache_dir, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
     )

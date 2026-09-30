@@ -64,6 +64,19 @@ raised unchanged and never falls back to a local file. Write local files as
 `alphagenome_from_checkpoint`/`borzoi_from_checkpoint` model configs resolve their
 checkpoint strings the same way; `enformer_from_checkpoint` takes a local path only.
 
+This order is `checkpoint_source="auto"`, the default. To name the source
+yourself, pass one of `"zoo"`, `"config"`, `"s3"`, `"huggingface"` or `"local"`:
+the name is read as that source only, and a mismatch is an error rather than a
+fallback. `"local"` never contacts the Hub:
+
+```python
+model = load_model("best.ckpt", checkpoint_source="local")
+model = load_model("AllenInstitute/BG-human-dilatedCNN", checkpoint_source="huggingface")
+```
+
+The two model configs expose the same option, for example
+`model=borzoi_from_checkpoint model.name=best.ckpt model.checkpoint_source=local`.
+
 !!! note "S3 needs the `s3` group"
     Loading from `s3://` requires the optional `s3` dependency group
     (`uv sync --group s3`); otherwise `load_model` raises a clear error.
