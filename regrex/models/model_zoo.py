@@ -3,9 +3,9 @@
 :func:`load_model` resolves a reference to a :class:`BaseModel`, dispatching on
 what the reference is:
 
-- a **registered name** (see :func:`list_models`) — the registry lives in
-  ``regrex/models/model_zoo.yaml`` and each entry declares its
-  ``source`` (``pretrained`` or ``checkpoint``);
+- a **registered name** (see :func:`list_models`) — a zoo name for one of the
+  bundled ``conf/checkpoint/`` loader descriptors, listed in
+  ``conf/checkpoint/zoo/aliases.yaml``;
 - an **S3 URI** (``s3://bucket/key.ckpt``);
 - a **local Lightning checkpoint** (``path/to/my.ckpt``);
 - a **HuggingFace repo ID** (``org/model``) not in the registry.
@@ -21,16 +21,18 @@ auto-detects the architecture from the checkpoint and dispatches to the matching
     model = load_model("path/to/my.ckpt")              # local checkpoint
     model = load_model("AllenInstitute/BG-human")      # HuggingFace repo ID
 
-To share a new model via the zoo, add an entry to ``model_zoo.yaml``. The
-train/finetune entrypoints use a separate Hydra-based construction path
-(``hydra.utils.instantiate(cfg.model)`` with configs under ``conf/model/``).
+To share a new model via the zoo, add a loader descriptor to ``conf/checkpoint/``
+and a zoo name for it to ``conf/checkpoint/zoo/aliases.yaml``. The same
+descriptor can be selected into the finetune configs with
+``checkpoint@finetuning.pretrained_model=<descriptor>``.
 """
 
-from importlib.resources import files
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 import yaml
+from omegaconf import DictConfig, OmegaConf
 
 from regrex.models import checkpoint_utils
 from regrex.models.base import BaseModel
@@ -39,17 +41,124 @@ from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
-REGISTRY_PATH = Path(str(files("regrex.models") / "model_zoo.yaml"))
-
 
 # ---------------------------------------------------------------------------
 # Registry helpers
 # ---------------------------------------------------------------------------
 _REQUIRED_FIELDS = {"description", "architecture", "source", "path"}
 
+_CHECKPOINT_GROUP = "checkpoint"
+_ALIASES_FILE = ("zoo", "aliases.yaml")
+_ALIAS_REQUIRED_FIELDS = {"checkpoint", "description"}
+_ALIAS_OPTIONAL_FIELDS = {"private"}
 
-def _load_registry(path: Path | None = None) -> dict[str, dict]:
-    """Read the YAML model registry and validate entries.
+# Loader targets a zoo name may select, with the keyword arguments load_model()
+# controls for each at call time. A descriptor must not set them.
+_PRETRAINED_TARGET = "regrex.models.checkpoint_utils.load_model_from_pretrained"
+_CHECKPOINT_TARGET = "regrex.models.checkpoint_utils._load_checkpoint_source"
+_CALL_TIME_KWARGS = {
+    _PRETRAINED_TARGET: frozenset({"token"}),
+    _CHECKPOINT_TARGET: frozenset({"device", "cache_dir", "s3_kwargs", "hf_token"}),
+}
+
+
+@dataclass(frozen=True)
+class _CheckpointAlias:
+    """A zoo name for one bundled ``conf/checkpoint/`` loader descriptor.
+
+    ``descriptor`` is the descriptor file's content, unchanged: it is
+    instantiated exactly as the finetune configs instantiate it, so zoo
+    metadata (``description``, ``private``) never reaches the loader.
+    """
+
+    checkpoint: str
+    description: str
+    descriptor: DictConfig
+
+
+def _load_bundled_registry() -> dict[str, _CheckpointAlias]:
+    """Read the bundled zoo names and resolve each to its checkpoint descriptor.
+
+    Configs are located through the common packaged-config discovery, so the
+    registry works from an installed wheel as well as a source checkout.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the alias index or a referenced descriptor is missing.
+    ValueError
+        If the alias index or a descriptor is malformed, or a descriptor uses a
+        loader that zoo names cannot select.
+    """
+    from regrex._config import _config_root
+
+    group = _config_root().joinpath(_CHECKPOINT_GROUP)
+    index = group.joinpath(*_ALIASES_FILE)
+    index_label = f"{_CHECKPOINT_GROUP}/{'/'.join(_ALIASES_FILE)}"
+    raw_aliases = yaml.safe_load(index.read_text(encoding="utf-8"))
+    if not isinstance(raw_aliases, dict) or not raw_aliases:
+        msg = f"Model zoo index {index_label} must be a non-empty mapping from names to entries."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    registry: dict[str, _CheckpointAlias] = {}
+    for name, entry in raw_aliases.items():
+        if not isinstance(entry, dict):
+            msg = f"Model '{name}' in {index_label} must be a mapping, got {type(entry).__name__}."
+            logger.error(msg)
+            raise ValueError(msg)
+        missing = _ALIAS_REQUIRED_FIELDS - set(entry)
+        unknown = set(entry) - _ALIAS_REQUIRED_FIELDS - _ALIAS_OPTIONAL_FIELDS
+        if missing or unknown:
+            msg = f"Model '{name}' in {index_label} has missing fields {missing or '{}'} and unknown fields {unknown or '{}'}."
+            logger.error(msg)
+            raise ValueError(msg)
+
+        checkpoint = entry["checkpoint"]
+        descriptor_file = group.joinpath(f"{checkpoint}.yaml")
+        if not descriptor_file.is_file():
+            msg = f"Model '{name}' in {index_label} selects missing descriptor {_CHECKPOINT_GROUP}/{checkpoint}.yaml."
+            logger.error(msg)
+            raise FileNotFoundError(msg)
+        descriptor = OmegaConf.create(descriptor_file.read_text(encoding="utf-8"))
+        _validate_alias_descriptor(name, checkpoint, descriptor)
+        registry[name] = _CheckpointAlias(
+            checkpoint=checkpoint, description=entry["description"], descriptor=cast(DictConfig, descriptor)
+        )
+    return registry
+
+
+def _validate_alias_descriptor(name: str, checkpoint: str, descriptor: object) -> None:
+    """Check that a zoo name can load *descriptor* with its call-time arguments."""
+    label = f"Descriptor {_CHECKPOINT_GROUP}/{checkpoint}.yaml (model '{name}')"
+    if not isinstance(descriptor, DictConfig) or "_target_" not in descriptor:
+        msg = f"{label} must be a mapping with a _target_."
+        logger.error(msg)
+        raise ValueError(msg)
+    target = descriptor["_target_"]
+    if target not in _CALL_TIME_KWARGS:
+        msg = f"{label} uses loader {target!r}; zoo names support: {', '.join(sorted(_CALL_TIME_KWARGS))}."
+        logger.error(msg)
+        raise ValueError(msg)
+    reserved = _CALL_TIME_KWARGS[target] & set(descriptor)
+    if reserved:
+        msg = f"{label} sets call-time arguments {sorted(reserved)}; load_model() supplies these."
+        logger.error(msg)
+        raise ValueError(msg)
+    if target == _PRETRAINED_TARGET and descriptor.get("source", "huggingface") != "huggingface":
+        msg = f"{label} uses source {descriptor['source']!r}; zoo names support only source 'huggingface'."
+        logger.error(msg)
+        raise ValueError(msg)
+
+
+def _load_registry(path: Path) -> dict[str, dict]:
+    """Read a user-supplied YAML registry file and validate entries.
+
+    This backs the ``registry_path`` argument. Each top-level key
+    is a model name; its entry has ``description``, ``architecture``,
+    ``source`` (``pretrained`` or ``checkpoint``) and ``path`` (a HuggingFace
+    repo ID or ``s3://`` URI), plus an optional ``private`` flag. See
+    :func:`_load_registered` for how entries load.
 
     Raises
     ------
@@ -57,7 +166,6 @@ def _load_registry(path: Path | None = None) -> dict[str, dict]:
         If the registry file is empty, not a mapping, or any model entry is
         not a mapping or is missing required fields.
     """
-    path = path or REGISTRY_PATH
     with open(path) as f:
         raw_registry = yaml.safe_load(f)
     if raw_registry is None:
@@ -83,9 +191,16 @@ def _load_registry(path: Path | None = None) -> dict[str, dict]:
 # Public API
 # ---------------------------------------------------------------------------
 def list_models(registry_path: Path | None = None) -> dict[str, str]:
-    """Return ``{name: description}`` for every registered model."""
-    registry = _load_registry(registry_path)
-    return {name: entry["description"] for name, entry in registry.items()}
+    """Return ``{name: description}`` for every registered model.
+
+    Parameters
+    ----------
+    registry_path
+        Read this YAML registry file instead of the bundled zoo names.
+    """
+    if registry_path is not None:
+        return {name: entry["description"] for name, entry in _load_registry(registry_path).items()}
+    return {name: alias.description for name, alias in _load_bundled_registry().items()}
 
 
 def load_model(
@@ -102,8 +217,9 @@ def load_model(
 
     *name* is resolved in this order:
 
-    1. **Registered model** (see :func:`list_models`) — dispatched by the
-       entry's ``source`` (``pretrained`` or ``checkpoint``).
+    1. **Registered model** (see :func:`list_models`) — loaded by
+       instantiating its ``conf/checkpoint/`` descriptor (or, with
+       *registry_path*, dispatched by the file entry's ``source``).
     2. **S3 URI** (``s3://bucket/key.ckpt``) — downloaded, then loaded with the
        architecture auto-detected from the checkpoint.
     3. **Local checkpoint** (an existing ``.ckpt`` file) — loaded with the
@@ -127,7 +243,8 @@ def load_model(
         Local directory for caching downloaded checkpoints.
         Defaults to ``~/.cache/regrex/model_zoo/``.
     registry_path
-        Override the default YAML registry file.
+        Read registered names from this YAML registry file instead of
+        the bundled zoo names (see :func:`_load_registry` for its schema).
     s3_kwargs
         Extra keyword arguments forwarded to ``boto3.client("s3", ...)``.
         Useful for passing credentials, e.g.
@@ -145,13 +262,19 @@ def load_model(
         logger.error(msg)
         raise ValueError(msg)
 
-    registry = _load_registry(registry_path)
+    registry: dict[str, dict] | dict[str, _CheckpointAlias] = (
+        _load_bundled_registry() if registry_path is None else _load_registry(registry_path)
+    )
     cache = Path(cache_dir) if cache_dir else DEFAULT_CACHE_DIR
 
     if name in registry:
-        model = _load_registered(
-            registry[name], name, cache=cache, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
-        )
+        entry = registry[name]
+        if isinstance(entry, _CheckpointAlias):
+            model = _load_checkpoint_alias(
+                entry, name, cache=cache, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
+            )
+        else:
+            model = _load_registered(entry, name, cache=cache, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token)
     elif name.startswith("s3://"):
         model = checkpoint_utils.load_lightning_checkpoint(
             checkpoint_utils.download_from_s3(name, cache_dir=cache, s3_kwargs=s3_kwargs), device=device
@@ -183,6 +306,45 @@ def load_model(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+def _load_checkpoint_alias(
+    alias: _CheckpointAlias,
+    name: str,
+    *,
+    cache: Path,
+    device: str | None,
+    s3_kwargs: dict | None,
+    hf_token: str | None,
+) -> BaseModel:
+    """Instantiate a zoo name's checkpoint descriptor with call-time arguments.
+
+    The descriptor is instantiated as a partial, exactly as written, and then
+    called with the arguments :data:`_CALL_TIME_KWARGS` assigns to its loader:
+
+    - ``load_model_from_pretrained`` (native foundation weights) receives the
+      resolved HuggingFace ``token``;
+    - :func:`~regrex.models.checkpoint_utils._load_checkpoint_source` (a Lightning ``.ckpt`` in a HuggingFace
+      repo or S3) receives ``device``, ``cache_dir``, ``s3_kwargs`` and
+      ``hf_token``.
+
+    Call-time arguments bypass OmegaConf, so objects such as a botocore
+    ``Config`` in *s3_kwargs* reach the loader unchanged. Loader errors
+    propagate; no other source is tried.
+    """
+    import hydra.utils
+
+    target = alias.descriptor["_target_"]
+    if target == _PRETRAINED_TARGET:
+        from regrex.hub.auth import get_hf_token
+
+        call_kwargs: dict[str, object] = {"token": get_hf_token(hf_token)}
+    else:
+        call_kwargs = {"device": device, "cache_dir": cache, "s3_kwargs": s3_kwargs, "hf_token": hf_token}
+
+    logger.info(f"Loading model '{name}' from checkpoint descriptor '{alias.checkpoint}'")
+    loader = hydra.utils.instantiate(alias.descriptor, _partial_=True, _convert_="all")
+    return cast(BaseModel, loader(**call_kwargs))
+
+
 def _load_registered(
     entry: dict,
     name: str,
@@ -192,7 +354,7 @@ def _load_registered(
     s3_kwargs: dict | None,
     hf_token: str | None,
 ) -> BaseModel:
-    """Dispatch a registry entry to the loader matching its ``source``.
+    """Dispatch a registry-file entry to the loader matching its ``source``.
 
     ``source`` values describe the artifact format:
 
@@ -210,11 +372,9 @@ def _load_registered(
     if source == "pretrained":
         return checkpoint_utils.load_pretrained_weights(architecture, path, token=hf_token)
     if source == "checkpoint":
-        if path.startswith("s3://"):
-            return checkpoint_utils.load_lightning_checkpoint(
-                checkpoint_utils.download_from_s3(path, cache_dir=cache, s3_kwargs=s3_kwargs), device=device
-            )
-        return checkpoint_utils.load_hf_checkpoint(path, token=hf_token, cache_dir=cache, device=device)
+        return checkpoint_utils._load_checkpoint_source(
+            path, device=device, cache_dir=cache, s3_kwargs=s3_kwargs, hf_token=hf_token
+        )
 
     msg = f"Unsupported source '{source}' for model '{name}' in registry. Expected 'pretrained' or 'checkpoint'."
     logger.error(msg)

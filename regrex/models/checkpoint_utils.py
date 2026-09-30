@@ -321,6 +321,28 @@ def load_lightning_checkpoint(
     return _build_from_architecture(detected, checkpoint_path, device)
 
 
+def _load_checkpoint_source(
+    path: str,
+    *,
+    device: str | None = None,
+    cache_dir: str | Path | None = None,
+    s3_kwargs: dict | None = None,
+    hf_token: str | None = None,
+) -> BaseModel:
+    """Load a registered Lightning ``.ckpt`` from its fixed remote source.
+
+    An ``s3://`` URI is downloaded from S3; anything else is a HuggingFace repo
+    ID. Unlike :func:`~regrex.models.model_zoo.load_model`, *path* is never looked up as a registered
+    name or a local file, so a registered source cannot be replaced by a file
+    in the working directory. Checkpoint descriptors in ``conf/checkpoint/``
+    target this loader; the architecture is auto-detected from the checkpoint.
+    """
+    cache = Path(cache_dir) if cache_dir else DEFAULT_CACHE_DIR
+    if path.startswith("s3://"):
+        return load_lightning_checkpoint(download_from_s3(path, cache_dir=cache, s3_kwargs=s3_kwargs), device=device)
+    return load_hf_checkpoint(path, token=hf_token, cache_dir=cache, device=device)
+
+
 def _check_dedicated_loader(architecture: str) -> None:
     """Reject an explicit *architecture* that has no dedicated checkpoint loader."""
     if architecture not in _DEDICATED_CHECKPOINT_LOADERS:

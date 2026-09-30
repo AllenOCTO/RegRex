@@ -207,24 +207,32 @@ uv run python regrex/train.py model=my_model data=your_data name=test
 
 ### Step 4b: Register in the model zoo (optional, recommended)
 
-If you want your model to be loadable via `load_model("...")`, add an entry to `conf/model_zoo.yaml`:
+If you want your model to be loadable via `load_model("...")`, add a loader
+descriptor to `conf/checkpoint/` and a zoo name for it to
+`conf/checkpoint/zoo/aliases.yaml`. A Lightning `.ckpt` (as produced by
+`push_to_hub`) uses `_load_checkpoint_source` with a HuggingFace repo ID or
+`s3://` URI, which is never resolved as a local path; its architecture is
+auto-detected from the checkpoint:
 
 ```yaml
-my-model-name:
-    description: "Short model summary"
-    architecture: my_model_arch
-    source: checkpoint
-    path: "s3://your-bucket/path/to/checkpoint.ckpt"
+# conf/checkpoint/my_model.yaml
+_target_: regrex.models.checkpoint_utils._load_checkpoint_source
+path: "s3://your-bucket/path/to/checkpoint.ckpt"
 ```
 
-`source` describes the **artifact format**, not its provenance:
+```yaml
+# conf/checkpoint/zoo/aliases.yaml
+my-model-name:
+  checkpoint: my_model
+  description: "Short model summary"
+```
 
-- `pretrained` — weights in HuggingFace's native layout (config + weights file),
-  loaded via the architecture wrapper's `from_pretrained`. Used for externally
-  published foundation models (Enformer, Borzoi).
-- `checkpoint` — a single Lightning `.ckpt` (`state_dict` + `hyper_parameters`)
-  as produced by `push_to_hub`. The location is inferred from `path`: an
-  `s3://` URI is fetched from S3, anything else is treated as a HuggingFace repo ID.
+Weights in HuggingFace's native layout (Enformer, Borzoi) use
+`regrex.models.checkpoint_utils.load_model_from_pretrained` with
+`source: huggingface` instead; see `conf/checkpoint/enformer_official.yaml`.
+`load_model()` supplies device, mode, cache and authentication arguments at call
+time, so descriptors never set them. The same descriptor can be selected for
+finetuning with `checkpoint@finetuning.pretrained_model=my_model`.
 
 ### Required interface
 

@@ -304,6 +304,39 @@ else:
 
 
 @pytest.mark.integration
+def test_wheel_model_zoo_uses_packaged_checkpoints(installed_wheel: Path, decoy_cwd: Path) -> None:
+    probe = """
+import sys
+from importlib.resources import files
+from pathlib import Path
+
+site = Path(sys.argv[1])
+sys.path[:0] = sys.argv[1:3]
+import regrex
+import torch
+from regrex._config import _config_path
+from regrex.models import list_models, load_model
+from regrex.models.enformer import EnformerWrapper
+from regrex.models.model_zoo import _load_bundled_registry
+
+assert Path(regrex.__file__).is_relative_to(site), regrex.__file__
+assert _config_path() == "pkg://regrex.conf"
+assert not files("regrex.models").joinpath("model_zoo.yaml").is_file()
+models = list_models()
+assert len(models) == 10 and "BG-human-dilatedCNN" in models, models
+assert _load_bundled_registry()["BG-human-dilatedCNN"].checkpoint == "bg_human_dilated_cnn"
+calls = []
+EnformerWrapper.from_pretrained = classmethod(lambda cls, *a, **kw: calls.append((a, kw)) or torch.nn.Linear(1, 1))
+load_model("enformer-pretrained", hf_token="t")
+assert calls == [(("EleutherAI/enformer-official-rough",), {"use_tf_gamma": True, "token": "t"})], calls
+"""
+    _run(
+        [sys.executable, "-I", "-S", "-B", "-c", probe, str(installed_wheel), sysconfig.get_path("purelib")],
+        decoy_cwd,
+    )
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("entrypoint", "config_name", "overrides"),
     [
