@@ -47,14 +47,12 @@ from pathlib import Path
 from typing import Literal, get_args
 
 from regrex.models.base import BaseModel
+from regrex.models.checkpoint_utils import DEFAULT_CACHE_DIR, _load_checkpoint_source, load_lightning_checkpoint
 from regrex.models.model_zoo import (
     _CHECKPOINT_GROUP,
-    DEFAULT_CACHE_DIR,
     _call_checkpoint_loader,
     _load_bundled_registry,
     _load_checkpoint_alias,
-    _load_checkpoint_source,
-    _load_local_checkpoint,
     _load_registered,
 )
 from regrex.utils.logger import setup_logger
@@ -259,4 +257,4 @@ def _load_checkpoint_reference(
         return _load_checkpoint_source(
             reference.location, device=device, cache_dir=cache, s3_kwargs=s3_kwargs, hf_token=hf_token
         )
-    return _load_local_checkpoint(Path(reference.location), device=device)
+    return load_lightning_checkpoint(Path(reference.location), device=device)

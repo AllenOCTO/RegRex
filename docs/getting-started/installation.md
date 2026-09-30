@@ -48,7 +48,7 @@ regrex-train --config-name config_finetune --cfg job
 
 Omit `--cfg job` to train after supplying the required data/model settings.
 In a checkout, use `uv run regrex-train` or `uv run python regrex/train.py`.
-Select groups with overrides such as `data=single_species_toy`.
+Select groups with overrides such as `data=single_species_toy datamodule=toy`.
 A `conf/` directory in the working directory is never selected implicitly.
 
 ### Extending the presets
@@ -81,6 +81,11 @@ Hydra's `hydra.searchpath` override adds config groups, for example an
 ```bash
 regrex-train --cfg job 'hydra.searchpath=[file:///absolute/path/to/lab_conf]' optimizer=lab_adam
 ```
+
+Custom loading presets in a `datamodule/` group must start with `# @package data`,
+like the packaged ones, so Hydra merges them into the `data.*` node. Without the
+directive the preset lands under `datamodule.*` and composition fails with an error
+that names the missing directive.
 
 Use `--config-path /absolute/path/to/complete_conf` only to **replace** the main
 configuration root with a complete configuration tree. It does not keep packaged

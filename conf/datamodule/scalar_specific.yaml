@@ -1,0 +1,17 @@
+# @package data
+_target_: regrex.data.lightning_datamodule.ZarrDataModule
+split_config:
+  method: chromosome
+  # mm10 chromosome split (DeepBICCN2-style).
+  train_chroms: [chr2, chr3, chr4, chr5, chr6, chr7, chr11, chr12, chr13, chr14, chr15, chr16, chr17, chr19, chrX, chrY]
+  val_chroms: [chr8, chr10]
+  test_chroms: [chr1, chr9, chr18]
+  specificity_filter:
+    enabled: true
+    # Filter the dataset's own sequence annotation; apply_to selects which splits.
+    apply_to: [train, val, test]
+batch_size: 1024
+num_workers: 16
+pin_memory: true
+drop_last: true
+seed: ${seed}

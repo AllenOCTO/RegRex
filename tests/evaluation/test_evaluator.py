@@ -17,6 +17,7 @@ from omegaconf import OmegaConf
 from regrex.evaluation.evaluator import (
     EvaluationResults,
     _compute_metrics_for_bundle,
+    _resolve_data_config,
     _resolve_shared_enhancer_ids,
     _resolve_shared_labels,
     run_evaluation,
@@ -117,6 +118,7 @@ class TestRunEvaluation:
                             "name": "test_model",
                             "model": str(ckpt),
                             "dataset": "single_species_toy",
+                            "datamodule": "toy",
                             "splits": ["test"],
                             "metrics": ["mae", "mse"],
                         }
@@ -143,7 +145,7 @@ class TestRunEvaluation:
         mock_load_model.return_value = model
 
         # Mock data config
-        mock_resolve_cfg.return_value = OmegaConf.create({"_target_": "unittest.mock.MagicMock"})
+        mock_resolve_cfg.return_value = _resolve_data_config("single_species_toy", 42, datamodule="toy")
 
         # Mock predictions
         rng = np.random.default_rng(42)
@@ -180,7 +182,10 @@ class TestRunEvaluation:
         assert result["species"].isna().all()
         assert result["target_names"].iloc[0] == ["track_0", "track_1", "track_2"]
         assert mock_predict.call_args.kwargs["model_reference"].endswith("model.ckpt")
-        assert mock_predict.call_args.kwargs["data_config"]["_target_"] == "unittest.mock.MagicMock"
+        mock_resolve_cfg.assert_called_once_with("single_species_toy", 42, datamodule="toy")
+        assert mock_predict.call_args.kwargs["data_config"] == OmegaConf.to_container(
+            mock_resolve_cfg.return_value, resolve=True
+        )
 
     @patch("regrex.evaluation.evaluator.load_model")
     @patch("regrex.evaluation.evaluator._resolve_data_config")

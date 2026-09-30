@@ -16,6 +16,7 @@ from hydra.errors import MissingConfigException
 from omegaconf import OmegaConf
 
 from regrex import _config
+from regrex.evaluation.evaluator import _resolve_data_config
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -70,7 +71,7 @@ def test_source_discovery_is_cwd_independent(decoy_cwd: Path) -> None:
     assert _config._config_path() == str(ROOT / "conf")
     assert _config._config_root() == ROOT / "conf"
     with initialize_config_dir(config_dir=_config._config_path(), version_base=None):
-        cfg = compose(config_name="config_train", overrides=["data=single_species_toy"])
+        cfg = compose(config_name="config_train", overrides=["data=single_species_toy", "datamodule=toy"])
     assert cfg.seed == 2137
     assert "decoy" not in cfg
 
@@ -90,7 +91,7 @@ def extra_configs(decoy_cwd: Path) -> Path:
 def test_python_composition_preserves_hydra_state(
     active_app: bool, extra_configs: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    overrides = ["seed=37", "data=single_species_toy"]
+    overrides = ["seed=37", "data=single_species_toy", "datamodule=toy"]
     with initialize_config_dir(config_dir=str(ROOT / "conf"), version_base=None):
         expected = compose(config_name="config_train", overrides=overrides)
     previous_runtime = HydraConfig.instance().cfg
@@ -116,7 +117,7 @@ def test_python_composition_preserves_hydra_state(
                 cfg = _config._compose_config("config_train", overrides=overrides)
                 assert OmegaConf.to_container(cfg, resolve=False) == OmegaConf.to_container(expected, resolve=False)
                 assert cfg.data.seed == 37
-                assert overrides == ["seed=37", "data=single_species_toy"]
+                assert overrides == ["seed=37", "data=single_species_toy", "datamodule=toy"]
                 cfg.seed = 99
                 assert _config._compose_config("config_train").seed == 2137
                 assert _config._compose_config() == {}
@@ -339,8 +340,8 @@ assert calls == [(("EleutherAI/enformer-official-rough",), {"use_tf_gamma": True
 @pytest.mark.parametrize(
     ("entrypoint", "config_name", "overrides"),
     [
-        ("regrex-train", "config_train", ["data=single_species_toy", "model=dilated_cnn", "seed=17"]),
-        ("regrex-train", "config_finetune", ["data=single_species_toy", "optimizer=adamw"]),
+        ("regrex-train", "config_train", ["data=single_species_toy", "datamodule=toy", "model=dilated_cnn", "seed=17"]),
+        ("regrex-train", "config_finetune", ["data=single_species_toy", "datamodule=toy", "optimizer=adamw"]),
         ("regrex-train", "config_finetune_alphagenome_mpra", ["two_stage.second_stage_epochs=3"]),
         ("regrex.evaluate", "config_evaluate", ["eval=example_bigwig_tracks"]),
         ("regrex.generate", "config_generate", ["data=generate/fasta"]),
@@ -442,6 +443,29 @@ sys.stdout.write(OmegaConf.to_yaml(cfg))
     with initialize_config_dir(config_dir=str(ROOT / "conf"), version_base=None):
         expected = compose(config_name="config_train", overrides=["seed=37"])
     assert yaml.safe_load(output) == OmegaConf.to_container(expected, resolve=False)
+
+
+@pytest.mark.integration
+def test_wheel_evaluation_data_composition(installed_wheel: Path, decoy_cwd: Path) -> None:
+    assert not decoy_cwd.is_relative_to(ROOT)
+    probe = """
+import sys
+from pathlib import Path
+sys.path[:0] = sys.argv[1:3]
+import regrex
+from regrex._config import _config_path
+from regrex.evaluation.evaluator import _resolve_data_config
+from omegaconf import OmegaConf
+assert Path(regrex.__file__).is_relative_to(Path(sys.argv[1]))
+assert _config_path() == "pkg://regrex.conf"
+sys.stdout.write(OmegaConf.to_yaml(_resolve_data_config("single_species", 37, "scalar")))
+"""
+    output = _run(
+        [sys.executable, "-I", "-S", "-B", "-c", probe, str(installed_wheel), sysconfig.get_path("purelib")],
+        decoy_cwd,
+    )
+    expected = _resolve_data_config("single_species", 37, "scalar")
+    assert yaml.safe_load(output) == OmegaConf.to_container(expected, resolve=True)
 
 
 @pytest.mark.integration

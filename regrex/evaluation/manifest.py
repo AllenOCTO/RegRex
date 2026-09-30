@@ -187,6 +187,8 @@ class EvalEntry:
         name: Identity label for this entry (defaults to ``model`` when omitted).
         model: Model reference to load — a Lightning ``.ckpt`` path for Stage 1.
         dataset: Name of a ``conf/data/*`` config (resolved by Hydra compose).
+        datamodule: Loading preset from ``conf/datamodule/*`` for dataset-only configs.
+            Omit for data configs that already define a complete datamodule.
         splits: Which data splits to evaluate on.
         metrics: Which metrics to compute (keys into :data:`METRIC_REGISTRY`).
         eval_species: Species whose data to score (for multi-species datasets).
@@ -207,11 +209,18 @@ class EvalEntry:
     eval_species: list[str] | None = None
     model_species: str | None = None
     inverse_transform: str | Mapping[str, object] | None = None
+    datamodule: str | None = None
 
 
 def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
     """Construct an :class:`EvalEntry` from an expanded entry config dict."""
     _require_entry_fields(raw, ("model", "dataset"), index)
+
+    datamodule = raw.get("datamodule")
+    if datamodule is not None and (not isinstance(datamodule, str) or not datamodule.strip()):
+        msg = f"Entry {index} 'datamodule' must be a non-empty string or null."
+        logger.error(msg)
+        raise ValueError(msg)
 
     splits_raw = raw.get("splits", ["test"])
     if not isinstance(splits_raw, (ListConfig, list)):
@@ -263,6 +272,7 @@ def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
         name=str(raw.get("name") or model),
         model=model,
         dataset=str(raw["dataset"]),
+        datamodule=datamodule,
         splits=splits,
         metrics=metrics,
         eval_species=eval_species,

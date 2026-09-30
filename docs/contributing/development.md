@@ -216,7 +216,7 @@ auto-detected from the checkpoint:
 
 ```yaml
 # conf/checkpoint/my_model.yaml
-_target_: regrex.models.model_zoo._load_checkpoint_source
+_target_: regrex.models.checkpoint_utils._load_checkpoint_source
 path: "s3://your-bucket/path/to/checkpoint.ckpt"
 ```
 

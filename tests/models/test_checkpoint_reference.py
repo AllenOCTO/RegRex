@@ -17,8 +17,9 @@ from regrex.models._checkpoint_reference import (
     _load_checkpoint_reference,
     _resolve_checkpoint_reference,
 )
+from regrex.models.checkpoint_utils import DEFAULT_CACHE_DIR
 from regrex.models.lightning_module import BaseLightningModule
-from regrex.models.model_zoo import DEFAULT_CACHE_DIR, _load_bundled_registry, load_model
+from regrex.models.model_zoo import _load_bundled_registry, load_model
 
 CONF = Path(__file__).resolve().parents[2] / "conf"
 ZOO_NAME = "BG-human-dilatedCNN"
@@ -33,12 +34,12 @@ class Calls:
         self.probe = MagicMock(name="model_info")
         monkeypatch.setattr("huggingface_hub.model_info", self.probe)
         self.leaves = {}
-        for name in ("_load_checkpoint_alias", "_load_checkpoint_source", "_load_local_checkpoint"):
+        for name in ("_load_checkpoint_alias", "_load_checkpoint_source", "load_lightning_checkpoint"):
             self.leaves[name] = MagicMock(name=name)
             monkeypatch.setattr(ref_module, name, self.leaves[name])
         for target in (
             "hydra.utils.instantiate",
-            "regrex.models.model_zoo._download_from_s3",
+            "regrex.models.checkpoint_utils.download_from_s3",
             "huggingface_hub.hf_hub_download",
             "huggingface_hub.list_repo_files",
         ):
@@ -110,7 +111,7 @@ def test_config_instantiation_error_propagates_without_fallback(calls: Calls) ->
     with pytest.raises(RuntimeError, match="descriptor broke"):
         _load_checkpoint_reference(_resolve_checkpoint_reference(CONFIG_NAME))
     calls.probe.assert_not_called()
-    calls.leaves["_load_local_checkpoint"].assert_not_called()
+    calls.leaves["load_lightning_checkpoint"].assert_not_called()
 
 
 def test_config_composition_error_propagates_without_fallback(calls: Calls, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -214,7 +215,7 @@ def test_s3_bypasses_hf_and_local(calls: Calls) -> None:
     with pytest.raises(RuntimeError, match="s3 download failed"):
         _load_checkpoint_reference(reference)
     loader.assert_called_once_with(uri, device=None, cache_dir=DEFAULT_CACHE_DIR, s3_kwargs=None, hf_token=None)
-    calls.leaves["_load_local_checkpoint"].assert_not_called()
+    calls.leaves["load_lightning_checkpoint"].assert_not_called()
 
 
 def test_no_match_names_every_source(calls: Calls) -> None:
@@ -476,7 +477,7 @@ def test_load_model_s3_routes_by_scheme_with_caller_settings(
     monkeypatch.chdir(tmp_path)
     _touch("s3:/bucket/key.ckpt")  # a same-spelled local file is never consulted
     s3_kwargs = {"region_name": "us-west-2"}
-    with patch("regrex.models.model_zoo._download_from_s3", return_value=tiny_checkpoint) as download:
+    with patch("regrex.models.checkpoint_utils.download_from_s3", return_value=tiny_checkpoint) as download:
         model = load_model("s3://bucket/key.ckpt", cache_dir=tmp_path / "cache", s3_kwargs=s3_kwargs, mode="train")
 
     download.assert_called_once_with("s3://bucket/key.ckpt", cache_dir=tmp_path / "cache", s3_kwargs=s3_kwargs)

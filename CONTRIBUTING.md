@@ -4,7 +4,7 @@ Thank you for contributing to RegRex. Contributions may include bug reports, doc
 
 ## Before you start
 
-For a bug or focused improvement, open an issue or draft PR early if the intended behavior is unclear. For a new interface, architecture change, or work spanning several concerns, first write a short design note covering the problem, proposed approach, and important alternatives.
+For a bug or focused improvement, open an issue or draft PR early if the intended behavior is unclear. For a new interface, architecture change, or work spanning several concerns, open a design proposal early. Before implementation, agree on a short design note covering the problem, proposed approach, and important alternatives.
 
 Keep changes small enough to review independently. Data handling, model architecture, losses, training, and evaluation are usually easier to review as separate PRs. If you find adjacent work, record it in an issue instead of expanding the current PR without discussion.
 
@@ -56,31 +56,28 @@ Explain the stack and merge order in each PR description. After a prerequisite m
 
 ## Opening issues
 
-Issues are the queue for work we may prioritize and execute, not a place to save empty
-ideas. Before opening one, search open and closed issues and check the current `dev`
-branch. Add evidence to an existing issue when it already represents the same outcome.
-
-Open an issue when you have at least one of the following:
-
-- Incorrect behavior in a supported workflow.
-- A concrete user, engineering, or scientific outcome worth scheduling.
-- A specific design decision that blocks planned work.
-
-Do not open an empty placeholder, copy a review comment without explaining its impact,
-or propose “investigate X” without stating the decision or evidence that would complete
-the investigation.
+Start with the problem and a concrete example. Short reports are welcome; you do not
+need an implementation plan, a diagnosis, or a regression test to open an issue.
+Search existing issues and add evidence there when they cover the same problem.
 
 ### Choose the smallest suitable form
 
 | Form | Use it for |
 |---|---|
-| **Bug report** | Existing supported behavior is incorrect. |
-| **Work proposal** | One feature, maintenance task, documentation item, integration, or experiment with a known outcome. |
-| **Design decision** | An unresolved interface, architecture, or scientific-method choice blocks implementation. |
+| **Bug report** | Something failed or produced an unexpected result. |
+| **Feature or task** | Something you want to accomplish or improve. |
+| **Design proposal** | Discussing how something should work before building it. |
 
-Every issue must explain the need, define one scoped outcome, state when it is done, and
-link relevant evidence or existing work. Maintainers assign priority and effort during
-triage; reporters should describe impact and constraints instead of guessing labels.
+Reporters provide the problem and an example of the behavior or result they need.
+Maintainers help establish scope, acceptance criteria, and implementation work during
+triage. They also assign priority and effort. Include relevant links and constraints
+when known; leave optional fields empty when they do not add useful information.
+
+For design proposals, start with a concrete workflow and a proposed approach or open
+question. Consider important alternatives before implementation. Once agreement is
+reached, record `Decided (@owner): <decision and main reason>` at the top and link the
+follow-up issues or PRs. Close the design issue when its questions are settled and
+follow-up work is linked; track delivery in that linked work.
 
 Use consistent, searchable titles such as:
 
@@ -108,8 +105,8 @@ design(models): define the custom-head adapter contract
 
 The submitter remains responsible for the issue, including an LLM-generated draft:
 
-- Verify claims against the current repository; do not file speculative diagnoses as fact.
-- Cite commands, configs, files/functions, runs, papers, or datasets that support the claim.
+- Check AI-generated claims before submitting; describe uncertain diagnoses as hypotheses.
+- Include commands, configs, files/functions, runs, papers, or datasets when available.
 - Separate observed facts, interpretation, and proposed changes.
 - Prefer one actionable issue over a broad inventory of loosely related work.
 - Do not invent severity, effort, publication priority, or `agent-friendly` status.
@@ -133,12 +130,16 @@ Keep the subject under 72 characters and make it specific. Add a body when the r
 
 ## Pull requests
 
-Use `.github/PULL_REQUEST_TEMPLATE.md`. Every PR should explain:
+Use `.github/PULL_REQUEST_TEMPLATE.md`. Start with a human-written summary: two short
+sentences (three maximum) explaining why the work was needed and what it changes for
+a user or maintainer. Write this yourself rather than asking an agent to draft it.
+Agents preparing a draft PR should leave this section clearly marked as awaiting the
+author's summary until the author provides it.
 
-1. What changed.
-2. Why the change is needed, with a linked issue when applicable.
-3. How it was tested and what evidence supports correctness.
-4. Edge cases, performance concerns, compatibility implications, and intentionally deferred work.
+Describe what was tested and the result, including relevant checks that could not be
+run. Add change details only when the summary and diff need explanation. Add reviewer
+notes for compatibility or migration, important trade-offs, known limitations, deferred
+work, or prerequisite PRs and merge order. Delete unused optional sections.
 
 Also:
 
@@ -224,6 +225,6 @@ Commit the resulting `pyproject.toml` and `uv.lock` changes together, and explai
 
 ## Reporting bugs and asking questions
 
-Before opening an issue, check whether one already exists. Include the command or minimal code that reproduces the problem, the actual and expected behavior, relevant configuration, and environment details such as OS, Python version, accelerator, and package or checkpoint version.
+Use the [issue forms described above](#opening-issues) to report a problem or propose work. Include relevant version and environment details when known.
 
 If you are unsure how to structure a contribution, open an issue or draft PR early. Early alignment is preferable to reviewing a large change built on a different assumption.

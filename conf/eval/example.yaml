@@ -15,6 +15,7 @@ manifest:
     - name: toy_model
       model: ${oc.env:EVAL_CHECKPOINT,./checkpoints/toy_model.ckpt}
       dataset: single_species_toy
+      datamodule: toy
       splits: [test]
       metrics:
         - pearson_per_target

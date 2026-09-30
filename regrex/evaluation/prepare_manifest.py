@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Mapping, Sequence
+from enum import Enum
 from pathlib import Path
 
 import pandas as pd
@@ -31,6 +32,10 @@ from regrex.evaluation.manifest import STAGE1_ENTRY_TYPE, VALIDATED_ENHANCER_ENT
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+
+class _Omitted(Enum):
+    VALUE = "omitted"
 
 
 def _target_labels(df: pd.DataFrame, target_column: str) -> list[str]:
@@ -220,7 +225,7 @@ DEFAULT_POSITIVE_CLASS_PREFIXES = ["On_Target"]
 
 _COMBINED_HEADER = (
     "# Evaluation manifest. Each entry declares its own `entry_type`:\n"
-    "#   - stage1: model x dataset x split benchmarking (needs `dataset`).\n"
+    "#   - stage1: model x dataset x split benchmarking (`dataset` + `datamodule` for Zarr).\n"
     "#   - validated_enhancer_eval: rank metrics on validated enhancers (needs\n"
     "#     `enhancer_table` + `target_to_track`; replace each null with a model\n"
     "#     track name, a list of track names, or leave null to skip that label).\n"
@@ -351,6 +356,7 @@ def build_stage1_entry(
     metrics: list[str] | None = None,
     eval_species: list[str] | None = None,
     inverse_transform: str | Mapping[str, object] | None = None,
+    datamodule: str | None | _Omitted = _Omitted.VALUE,
 ) -> dict[str, object]:
     """Build a single Stage 1 manifest entry as a plain dict.
 
@@ -365,15 +371,25 @@ def build_stage1_entry(
         eval_species: Species to score for multi-species datasets.
         inverse_transform: Opt into coverage-space reporting; ``"auto"`` reads the stored
             target-transform params, or an explicit transform-spec mapping.
+        datamodule: Loading preset from ``conf/datamodule/*`` for dataset-only configs.
+            Omit to inherit a shared manifest selector; pass ``None`` to disable it.
 
     Returns:
         Entry dict ready to drop into ``manifest.entries``.
 
     Raises:
-        ValueError: If ``dataset`` is empty.
+        ValueError: If ``dataset`` is empty or ``datamodule`` is not a non-empty string or null.
     """
     if not dataset:
         msg = "stage1 entry requires a non-empty 'dataset'."
+        logger.error(msg)
+        raise ValueError(msg)
+    if (
+        datamodule is not _Omitted.VALUE
+        and datamodule is not None
+        and (not isinstance(datamodule, str) or not datamodule.strip())
+    ):
+        msg = "stage1 'datamodule' must be a non-empty string or null."
         logger.error(msg)
         raise ValueError(msg)
 
@@ -383,6 +399,8 @@ def build_stage1_entry(
     if model:
         entry["model"] = model
     entry["dataset"] = dataset
+    if datamodule is not _Omitted.VALUE:
+        entry["datamodule"] = datamodule
     entry["splits"] = list(splits) if splits else ["test"]
     if metrics:
         entry["metrics"] = list(metrics)

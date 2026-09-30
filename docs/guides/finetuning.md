@@ -46,7 +46,7 @@ The weights and head you choose must match the data's input length.
 
 ```bash
 uv run python regrex/train.py --config-name config_finetune \
-    data=single_species \
+    data=single_species datamodule=profile \
     data.zarr_root=/path/to/data.zarr \
     trainer.max_epochs=10 \
     name=finetuned_enformer
@@ -138,7 +138,7 @@ The default configs use `unfreeze_groups` (freeze everything except listed group
 uv run python regrex/train.py --config-name config_finetune \
     '~finetuning.freezing.unfreeze_groups' \
     '+finetuning.freezing.freeze_groups=[conv_tower]' \
-    data=single_species data.zarr_root=/path/to/data.zarr \
+    data=single_species datamodule=profile data.zarr_root=/path/to/data.zarr \
     name=enformer_freeze_conv
 ```
 

@@ -179,10 +179,16 @@ train[0].keys()            # seq, target, content_mask, index, reverse_complemen
 
 ```yaml
 # conf/data/<name>.yaml
-_target_: regrex.data.lightning_datamodule.ZarrDataModule
 zarr_root: ???
 mode: single-species
 species: human
+```
+
+```yaml
+# @package data
+# conf/datamodule/<name>.yaml
+_target_: regrex.data.lightning_datamodule.ZarrDataModule
+seed: ${seed}
 verify_annotations: true
 split_config:
   method: annotation       # or: chromosome, with train_chroms / val_chroms / test_chroms
@@ -191,6 +197,10 @@ split_config:
     enabled: true          # keep only rows with is_specific == True
     apply_to: [train]
 ```
+
+Select both groups with `data=<name> datamodule=<name>` and set `data.zarr_root`
+to the store path. Loading arguments compose into the same `data` node as the
+dataset identity.
 
 Absent val/test assignments produce empty datasets, which the DataModule skips. Missing training
 rows still fail explicitly. Specificity filtering preserves an already-empty split, but fails if
