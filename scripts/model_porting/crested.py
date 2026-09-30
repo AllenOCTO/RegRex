@@ -239,8 +239,8 @@ def _derive_dilated_cnn_config(keras_model: Any) -> dict[str, Any]:
 
     return {
         "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
-        "seq_len": seq_len,
-        "output_length": 1,
+        "input_length": seq_len,
+        "output_bins": 1,
         "first_conv_filters": first_conv_filters,
         "first_conv_filter_size": first_conv_filter_size,
         "first_conv_activation": {"_target_": "torch.nn.GELU"},

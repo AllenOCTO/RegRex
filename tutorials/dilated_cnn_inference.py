@@ -73,7 +73,7 @@ model = load_model("BG-human-dilatedCNN")
 model.to(DEVICE)
 cell_type_names = model.target_names
 SEQ_LEN = model.input_length
-logger.info(f"Loaded model onto {DEVICE} ({len(cell_type_names)} cell types, seq_len={SEQ_LEN})")
+logger.info(f"Loaded model onto {DEVICE} ({len(cell_type_names)} cell types, input_length={SEQ_LEN})")
 
 # %% [markdown]
 # ## Select regions for inference
@@ -121,7 +121,7 @@ all_preds = []
 
 with torch.no_grad():
     for _start, _end, batch in genomic_data.iter_onehot_batches(BATCH_SIZE, desc="Inference"):
-        # ``batch`` is already on the model's device, padded to seq_len, dtype float32.
+        # ``batch`` is already on the model's device, padded to input_length, dtype float32.
         preds = model.forward_onehot(batch).cpu().numpy()
         all_preds.append(preds)
 
