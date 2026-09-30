@@ -4,8 +4,9 @@
 `TrainingExperiment`, `TrainingResult`, `TrainingStageResult` and `TargetMetadata`
 are importable from `regrex`, alongside `set_config_dirs`. The value records,
 [stored Data access](#stored-data-access) and [in-memory Data](#in-memory-data) are
-implemented. Every other constructor, factory, operation and property on the first four
-types logs and raises `NotImplementedError`, as does `set_config_dirs`. They do not compose
+implemented. `set_config_dirs` stores validated global defaults, but no public
+constructor consumes them yet. Every other constructor, factory, operation and property
+on the first four types logs and raises `NotImplementedError`. They do not compose
 Hydra, read checkpoints, build models, train, export YAML or create
 directories; only Data reads stored or supplied values. The existing CLI/runtime is unchanged;
 this page describes the approved target behavior for future runtime work.
@@ -40,19 +41,26 @@ Hydra search paths. Model config names are **never checkpoint paths**. Config
 parameters select/override existing pieces, not a parallel Python registry.
 Unknown parameters must eventually fail with actionable suggestions.
 
-`set_config_dirs` declares ordered global defaults for external configuration
-directories. The `Data`, `Model`, `Task` and `TrainingExperiment` constructors,
-and `Task.list`, accept keyword-only
+`set_config_dirs` replaces the ordered global defaults for external configuration
+directories. Each entry must be an existing local directory; relative paths resolve
+against the working directory when the defaults are set, and later `cwd` changes do
+not move them. `None`, a single path rather than a sequence, URIs and missing
+directories fail with a logged error. The `Data`, `Model`, `Task` and
+`TrainingExperiment` constructors, and `Task.list`, accept keyword-only
 `config_dirs: Sequence[str | Path] | _Omitted = <omitted>`.
 Omitting it snapshots the current global defaults for that declaration or
 discovery call. An explicit sequence replaces those defaults, never appends to
 them; `[]` selects packaged configs only. `None` is invalid, not another spelling
 of omission. Later global changes do not alter existing declarations.
-Captured directories preserve Hydra's search order and are exported as
-`hydra.searchpath`. The path-based YAML factories restore recorded configuration
-and search directories, rather than reinterpreting an export using new global
-defaults. These are contracts only: no global setting or search-path composition
-is implemented here.
+Captured directories are searched in order after the packaged configs, exactly
+where Hydra places `hydra.searchpath`, so a packaged config wins a same-named
+collision; the zoo index stays bundled-only. They are exported as
+`hydra.searchpath` entries of the form `file://<absolute directory>`. The
+path-based YAML factories restore recorded configuration and search directories, rather than reinterpreting an export using new global
+defaults. The global setting and internal capture/composition are implemented;
+constructors, `Task.list` and the YAML factories do not use them yet. An explicit
+capture and a `hydra.searchpath` specification in the same composition fail rather
+than silently combining.
 
 For `Model(checkpoint=...)`, a string resolves first as a named `checkpoint/`
 config, then on Hugging Face, and finally as a local path. Only a confirmed

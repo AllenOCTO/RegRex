@@ -419,7 +419,6 @@ def test_unsupported_operations_are_logged_and_do_not_write(
         lambda: Task(loss="mse"),
         lambda: TrainingExperiment(model=model, data=data, task="example"),
         lambda: Model.from_checkpoint(path),
-        lambda: regrex.set_config_dirs([path]),
         lambda: Task.list(),
         lambda: Task.from_yaml(path),
         lambda: TrainingExperiment.from_yaml(path),

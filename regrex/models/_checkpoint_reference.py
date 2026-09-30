@@ -39,12 +39,17 @@ must be passed to both steps; *hf_token* reaches the probe and the download;
 *cache_dir*, *device* and *s3_kwargs* reach the loaders. Omitted, each keeps
 its default: bundled zoo names, the ``HF_TOKEN`` environment token, the default
 cache and no device mapping.
+
+An optional :class:`~regrex._config._ConfigContext` adds captured external
+config directories to the config lookup. A config reference keeps the context
+it was found with, so loading composes from the same directories. The zoo index
+stays bundled-only; without a context, lookup uses packaged configs as before.
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, get_args
+from typing import TYPE_CHECKING, Literal, get_args
 
 from regrex.models.base import BaseModel
 from regrex.models.checkpoint_utils import DEFAULT_CACHE_DIR, _load_checkpoint_source, load_lightning_checkpoint
@@ -56,6 +61,9 @@ from regrex.models.model_zoo import (
     _load_registered,
 )
 from regrex.utils.logger import setup_logger
+
+if TYPE_CHECKING:
+    from regrex._config import _ConfigContext
 
 logger = setup_logger(__name__)
 
@@ -70,14 +78,18 @@ class _CheckpointReference:
 
     ``location`` is the zoo name, ``checkpoint/`` config option, S3 URI,
     Hugging Face repo ID, or absolute local path, according to ``kind``.
+    ``config_context`` is the explicit context a ``config`` reference was found
+    with; loading reuses it. It is ``None`` for other kinds and no-context lookups.
     """
 
     kind: _SourceKind
     location: str
+    config_context: "_ConfigContext | None" = None
 
 
 def _resolve_checkpoint_reference(
     reference: str,
+    config_context: "_ConfigContext | None" = None,
     *,
     checkpoint_source: CheckpointSource = "auto",
     registry: Mapping[str, dict] | None = None,
@@ -88,6 +100,7 @@ def _resolve_checkpoint_reference(
     See the module docstring for the source order, *checkpoint_source*, the
     Hugging Face ambiguity rule and the optional *registry* and *hf_token*. The
     optional Hugging Face metadata probe is this function's only network call.
+    *config_context* only changes the ``checkpoint/`` config lookup.
 
     Raises
     ------
@@ -110,12 +123,14 @@ def _resolve_checkpoint_reference(
         logger.error(msg)
         raise ValueError(msg)
     if checkpoint_source != "auto":
-        return _resolve_explicit_source(reference, checkpoint_source, registry=registry, hf_token=hf_token)
+        return _resolve_explicit_source(
+            reference, checkpoint_source, config_context=config_context, registry=registry, hf_token=hf_token
+        )
 
     if reference in (_load_bundled_registry() if registry is None else registry):
         return _CheckpointReference("zoo", reference)
-    if reference in _group_options(_CHECKPOINT_GROUP):
-        return _CheckpointReference("config", reference)
+    if reference in _group_options(_CHECKPOINT_GROUP, config_context):
+        return _CheckpointReference("config", reference, config_context)
     if reference.startswith("s3://"):
         return _CheckpointReference("s3", reference)
 
@@ -151,6 +166,7 @@ def _resolve_explicit_source(
     reference: str,
     source: _SourceKind,
     *,
+    config_context: "_ConfigContext | None",
     registry: Mapping[str, dict] | None,
     hf_token: str | None,
 ) -> _CheckpointReference:
@@ -171,8 +187,8 @@ def _resolve_explicit_source(
     elif source == "config":
         from regrex._config import _group_options
 
-        if reference in _group_options(_CHECKPOINT_GROUP):
-            return _CheckpointReference("config", reference)
+        if reference in _group_options(_CHECKPOINT_GROUP, config_context):
+            return _CheckpointReference("config", reference, config_context)
         problem = f"not a {_CHECKPOINT_GROUP}/ config option"
     elif source == "s3":
         if reference.startswith("s3://"):
@@ -249,7 +265,9 @@ def _load_checkpoint_reference(
     if reference.kind == "config":
         from regrex._config import _compose_config
 
-        cfg = _compose_config(overrides=[f"+{_CHECKPOINT_GROUP}={reference.location}"])
+        cfg = _compose_config(
+            overrides=[f"+{_CHECKPOINT_GROUP}={reference.location}"], context=reference.config_context
+        )
         return _call_checkpoint_loader(
             cfg[_CHECKPOINT_GROUP], cache=cache, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
         )
