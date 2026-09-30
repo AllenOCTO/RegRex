@@ -228,21 +228,25 @@ class TestLoadModelFromPretrainedHuggingfaceCheckpoint:
 
     @patch("regrex.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint")
     @patch("huggingface_hub.hf_hub_download")
+    @patch("huggingface_hub.list_repo_files", return_value=["README.md", "best.ckpt"])
     @patch("regrex.hub.auth.get_hf_token", return_value="env-token")
-    def test_downloads_with_token_and_detects_architecture(self, _mock_token, mock_hf_download, mock_loader, tmp_path):
-        """Private repos work: the resolved token reaches the download, and no architecture is needed."""
+    def test_downloads_with_token_and_detects_architecture(
+        self, _mock_token, mock_list, mock_hf_download, mock_loader, tmp_path
+    ):
+        """A repo pushed with its own checkpoint name loads like it does in load_model: token, discovery, detection."""
         from regrex.models.checkpoint_utils import DEFAULT_CACHE_DIR, load_model_from_pretrained
 
-        ckpt = _save_lightning_checkpoint(tmp_path / "model.ckpt", DILATED_CNN_CONFIG)
+        ckpt = _save_lightning_checkpoint(tmp_path / "best.ckpt", DILATED_CNN_CONFIG)
         mock_hf_download.return_value = str(ckpt)
         fake_model = MagicMock()
         mock_loader.return_value = fake_model
 
         result = load_model_from_pretrained("your-org/dilated-cnn-human", source="huggingface_checkpoint")
 
+        mock_list.assert_called_once_with("your-org/dilated-cnn-human", token="env-token")
         mock_hf_download.assert_called_once_with(
             repo_id="your-org/dilated-cnn-human",
-            filename="model.ckpt",
+            filename="best.ckpt",
             token="env-token",
             cache_dir=str(DEFAULT_CACHE_DIR / "huggingface"),
         )
@@ -270,8 +274,9 @@ class TestLoadModelFromPretrainedHuggingfaceCheckpoint:
         mock_loader.assert_called_once_with(ckpt, map_location="cpu")
 
     @patch("huggingface_hub.hf_hub_download")
+    @patch("huggingface_hub.list_repo_files", return_value=["model.ckpt"])
     @patch("regrex.hub.auth.get_hf_token", return_value=None)
-    def test_architecture_contradicting_checkpoint_raises(self, _mock_token, mock_hf_download, tmp_path):
+    def test_architecture_contradicting_checkpoint_raises(self, _mock_token, _mock_list, mock_hf_download, tmp_path):
         from regrex.models.checkpoint_utils import load_model_from_pretrained
 
         ckpt = _save_lightning_checkpoint(tmp_path / "model.ckpt", DILATED_CNN_CONFIG)
@@ -284,8 +289,11 @@ class TestLoadModelFromPretrainedHuggingfaceCheckpoint:
 
     @patch("regrex.models.checkpoint_utils._load_via_lightning_module")
     @patch("huggingface_hub.hf_hub_download")
+    @patch("huggingface_hub.list_repo_files", return_value=["model.ckpt"])
     @patch("regrex.hub.auth.get_hf_token", return_value=None)
-    def test_finetuned_checkpoint_rebuilds_generically(self, _mock_token, mock_hf_download, mock_generic, tmp_path):
+    def test_finetuned_checkpoint_rebuilds_generically(
+        self, _mock_token, _mock_list, mock_hf_download, mock_generic, tmp_path
+    ):
         """A finetuning-format checkpoint (no model_config target) no longer needs an architecture."""
         from regrex.models.checkpoint_utils import load_model_from_pretrained
 
@@ -302,17 +310,23 @@ class TestLoadModelFromPretrainedHuggingfaceCheckpoint:
     @patch("regrex.models.dilated_cnn.load_dilated_cnn_from_lightning_checkpoint")
     @patch("huggingface_hub.hf_hub_download")
     @patch("regrex.hub.auth.get_hf_token", return_value=None)
-    def test_architecture_selects_loader_when_checkpoint_declares_none(
-        self, _mock_token, mock_hf_download, mock_loader, tmp_path
-    ):
+    def test_architecture_that_cannot_be_checked_raises(self, _mock_token, mock_hf_download, mock_loader, tmp_path):
+        """A finetuning checkpoint declares no architecture; an expectation must not route it to a dedicated loader."""
         from regrex.models.checkpoint_utils import load_model_from_pretrained
 
         ckpt = _save_lightning_checkpoint(tmp_path / "model.ckpt", {}, finetuning_config={"adapter": {}})
         mock_hf_download.return_value = str(ckpt)
 
-        load_model_from_pretrained("your-org/finetuned", source="huggingface_checkpoint", architecture="dilated_cnn")
-
-        mock_loader.assert_called_once_with(ckpt, map_location=None)
+        with pytest.raises(
+            ValueError, match="declares no architecture, so the expected 'dilated_cnn' cannot be checked"
+        ):
+            load_model_from_pretrained(
+                "your-org/finetuned",
+                source="huggingface_checkpoint",
+                filename="model.ckpt",
+                architecture="dilated_cnn",
+            )
+        mock_loader.assert_not_called()
 
     @patch("huggingface_hub.hf_hub_download")
     def test_unsupported_architecture_raises_before_download(self, mock_hf_download):

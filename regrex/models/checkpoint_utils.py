@@ -61,9 +61,10 @@ def load_model_from_pretrained(
         model_type: Required for ``source="huggingface"``. Explicitly specifies the model
             architecture: ``"enformer"`` or ``"borzoi"``.
         **model_kwargs: Additional kwargs passed to the underlying loader.
-            For ``"huggingface_checkpoint"``: ``filename`` (str, default ``"model.ckpt"``),
-            ``architecture`` (optional; must match the checkpoint when given),
-            ``map_location`` and ``token``.
+            For ``"huggingface_checkpoint"``: ``filename`` (optional; by default the
+            repo's ``.ckpt`` file is found by listing it), ``architecture`` (optional;
+            must match the architecture the checkpoint declares), ``map_location``
+            and ``token``.
 
     Returns:
         Model instance implementing BaseModel interface
@@ -102,7 +103,7 @@ def load_model_from_pretrained(
     elif source == "huggingface_checkpoint":
         model = load_hf_checkpoint(
             model_name,
-            filename=model_kwargs.pop("filename", "model.ckpt"),
+            filename=model_kwargs.pop("filename", None),
             architecture=model_kwargs.pop("architecture", None),
             token=model_kwargs.pop("token", None),
             device=model_kwargs.pop("map_location", None),
@@ -269,16 +270,17 @@ def load_lightning_checkpoint(
     architecture
         Optional expected architecture, one of the dedicated loaders
         (``"dilated_cnn"``, ``"enformer"``, ``"borzoi"``). It must match the
-        architecture the checkpoint declares; for a checkpoint that declares
-        none, it selects the dedicated loader.
+        architecture the checkpoint declares. A checkpoint that declares none
+        (for example a finetuning checkpoint) cannot be checked, so it is
+        rejected; omit *architecture* to rebuild such a checkpoint generically.
 
     Raises
     ------
     FileNotFoundError
         If *checkpoint_path* does not exist.
     ValueError
-        If *architecture* has no dedicated loader or contradicts the checkpoint,
-        or the model can be neither identified by architecture nor
+        If *architecture* has no dedicated loader, contradicts the checkpoint, or
+        cannot be checked because the checkpoint declares none, or the model can be neither identified by architecture nor
         reconstructed from the checkpoint (see :func:`_load_via_lightning_module`).
     """
     import torch
@@ -300,18 +302,23 @@ def load_lightning_checkpoint(
     # weight placement, and load_model() moves the final model to device.
     checkpoint = torch.load(str(checkpoint_path), map_location="cpu", weights_only=False)
     detected = _get_architecture(checkpoint.get("hyper_parameters", {}))
-    if architecture is not None and detected is not None and detected != architecture:
-        msg = f"Checkpoint {checkpoint_path} declares architecture '{detected}', not the expected '{architecture}'."
+    if architecture is not None and detected != architecture:
+        if detected is None:
+            msg = (
+                f"Checkpoint {checkpoint_path} declares no architecture, so the expected '{architecture}' "
+                "cannot be checked. Omit 'architecture' to rebuild the model generically from the checkpoint."
+            )
+        else:
+            msg = f"Checkpoint {checkpoint_path} declares architecture '{detected}', not the expected '{architecture}'."
         logger.error(msg)
         raise ValueError(msg)
 
-    resolved = detected or architecture
-    if resolved is None:
+    if detected is None:
         logger.info("Architecture not declared in checkpoint; using generic LightningModule reconstruction")
         return _load_via_lightning_module(checkpoint_path)
 
-    logger.info(f"Detected architecture: {resolved}")
-    return _build_from_architecture(resolved, checkpoint_path, device)
+    logger.info(f"Detected architecture: {detected}")
+    return _build_from_architecture(detected, checkpoint_path, device)
 
 
 def _check_dedicated_loader(architecture: str) -> None:
