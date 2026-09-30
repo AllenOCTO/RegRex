@@ -1,21 +1,37 @@
-"""Construction helpers for building models from pretrained foundation weights.
+"""Load models from checkpoints and pretrained weights.
 
-:func:`load_model_from_pretrained` builds a model from an external source
-(HuggingFace native weights, a Lightning ``.ckpt`` hosted on the Hub, or
-AlphaGenome weights). It is used by the finetuning construction path (referenced
-as a Hydra ``_target_`` in the ``conf/`` finetune configs).
+This module is the one place that turns a stored model artifact into a
+:class:`~regrex.models.base.BaseModel`:
 
-To *load a trained model for inference*, use
-:func:`regrex.models.load_model` instead — it resolves zoo names,
-local checkpoints, S3 URIs, and HuggingFace repos through a single entry point.
+- :func:`load_lightning_checkpoint` — a local Lightning ``.ckpt``, with the
+  architecture auto-detected from its hyperparameters;
+- :func:`load_hf_checkpoint` — a Lightning ``.ckpt`` in a HuggingFace repo;
+- :func:`load_pretrained_weights` — native Enformer/Borzoi weights;
+- :func:`download_from_s3` — fetch a checkpoint from S3 into a local cache.
+
+:func:`load_model_from_pretrained` exposes these loaders to the finetuning
+construction path (a Hydra ``_target_`` in the ``conf/`` finetune configs).
+
+To *load a trained model for inference*, use :func:`regrex.models.load_model`
+instead — it resolves zoo names, local checkpoints, S3 URIs, and HuggingFace
+repos, then loads them with the functions here.
 """
 
-from typing import Any
+import os
+import tempfile
+from pathlib import Path, PurePosixPath
+from typing import Any, cast
 
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+DEFAULT_CACHE_DIR = Path.home() / ".cache" / "regrex" / "model_zoo"
+
+# Architectures with a dedicated ``load_<arch>_from_lightning_checkpoint`` loader.
+# Any other architecture is rebuilt generically from the LightningModule.
+_DEDICATED_CHECKPOINT_LOADERS = ("dilated_cnn", "enformer", "borzoi")
 
 
 def load_model_from_pretrained(
@@ -31,10 +47,9 @@ def load_model_from_pretrained(
 
     - ``"huggingface"`` — HuggingFace model hub (Enformer, Borzoi).
       Requires ``model_type`` to be one of ``"enformer"`` or ``"borzoi"``.
-    - ``"huggingface_checkpoint"`` — Lightning ``.ckpt`` hosted on HuggingFace Hub.
-      Requires ``filename`` and ``architecture`` kwargs (e.g. ``"dilated_cnn"``).
-      The checkpoint is downloaded via :func:`huggingface_hub.hf_hub_download` and
-      loaded with the architecture-specific loader.
+    - ``"huggingface_checkpoint"`` — Lightning ``.ckpt`` hosted on HuggingFace Hub,
+      loaded with :func:`load_hf_checkpoint`. The architecture is auto-detected
+      from the checkpoint.
     - ``"alphagenome"`` — AlphaGenome weights hosted on HuggingFace Hub or local file.
 
     Args:
@@ -46,8 +61,9 @@ def load_model_from_pretrained(
         model_type: Required for ``source="huggingface"``. Explicitly specifies the model
             architecture: ``"enformer"`` or ``"borzoi"``.
         **model_kwargs: Additional kwargs passed to the underlying loader.
-            For ``"huggingface_checkpoint"``: ``filename`` (str, default ``"model.ckpt"``)
-            and ``architecture`` (str, e.g. ``"dilated_cnn"``).
+            For ``"huggingface_checkpoint"``: ``filename`` (str, default ``"model.ckpt"``),
+            ``architecture`` (optional; must match the checkpoint when given),
+            ``map_location`` and ``token``.
 
     Returns:
         Model instance implementing BaseModel interface
@@ -80,67 +96,24 @@ def load_model_from_pretrained(
             )
 
         logger.info(f"Loading pretrained model from HuggingFace: {model_name}")
-
-        if model_type == "borzoi":
-            from regrex.models.borzoi import BorzoiWrapper
-
-            logger.info("Loading Borzoi model")
-            model = BorzoiWrapper.from_pretrained(model_name, **model_kwargs)
-        elif model_type == "enformer":
-            from regrex.models.enformer import EnformerWrapper
-
-            logger.info("Loading Enformer model")
-            model = EnformerWrapper.from_pretrained(model_name, **model_kwargs)
-        else:
-            raise ValueError(
-                f"Unknown model_type '{model_type}' for source='huggingface'. Supported types: ['enformer', 'borzoi']."
-            )
-
+        model = load_pretrained_weights(model_type, model_name, **model_kwargs)
         logger.info(f"Successfully loaded {type(model).__name__} from HuggingFace")
         return model
     elif source == "huggingface_checkpoint":
-        from huggingface_hub import hf_hub_download
-
-        filename = model_kwargs.pop("filename", "model.ckpt")
-        architecture = model_kwargs.pop("architecture", None)
-        map_location = model_kwargs.pop("map_location", None)
-
-        if architecture is None:
-            raise ValueError(
-                "source='huggingface_checkpoint' requires an 'architecture' kwarg (e.g. architecture='dilated_cnn')."
-            )
-
-        logger.info(f"Downloading checkpoint from HuggingFace Hub: {model_name}/{filename}")
-        local_path = hf_hub_download(repo_id=model_name, filename=filename)
-        logger.info(f"Downloaded to: {local_path}")
-
-        if architecture == "dilated_cnn":
-            from regrex.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
-
-            model = load_dilated_cnn_from_lightning_checkpoint(local_path, map_location=map_location)
-        elif architecture == "enformer":
-            from regrex.models.enformer import load_enformer_from_lightning_checkpoint
-
-            model = load_enformer_from_lightning_checkpoint(local_path, map_location=map_location)
-        elif architecture == "borzoi":
-            from regrex.models.borzoi import load_borzoi_from_lightning_checkpoint
-
-            model = load_borzoi_from_lightning_checkpoint(local_path, map_location=map_location)
-        else:
-            raise ValueError(
-                f"Unsupported architecture '{architecture}' for source='huggingface_checkpoint'. "
-                f"Supported architectures: ['dilated_cnn', 'enformer', 'borzoi']."
-            )
-
+        model = load_hf_checkpoint(
+            model_name,
+            filename=model_kwargs.pop("filename", "model.ckpt"),
+            architecture=model_kwargs.pop("architecture", None),
+            token=model_kwargs.pop("token", None),
+            device=model_kwargs.pop("map_location", None),
+        )
         logger.info(f"Successfully loaded {type(model).__name__} from HuggingFace checkpoint")
         return model
     elif source == "alphagenome":
-        from pathlib import Path as _Path
-
         from regrex.models.alphagenome import AlphaGenomeWrapper
 
         # model_name may be a local file path or a HuggingFace repo ID
-        is_local = _Path(model_name).exists() or model_name.endswith((".safetensors", ".pt", ".pth"))
+        is_local = Path(model_name).exists() or model_name.endswith((".safetensors", ".pt", ".pth"))
         if is_local:
             logger.info(f"Loading AlphaGenome from local file: {model_name}")
             model = AlphaGenomeWrapper.from_pretrained(weights_path=model_name, **model_kwargs)
@@ -154,3 +127,345 @@ def load_model_from_pretrained(
         raise ValueError(
             f"Unknown source '{source}'. Supported sources: ['huggingface', 'huggingface_checkpoint', 'alphagenome']"
         )
+
+
+def load_pretrained_weights(
+    architecture: str,
+    repo_id: str,
+    *,
+    token: str | None = None,
+    **from_pretrained_kwargs: Any,
+) -> BaseModel:
+    """Load native foundation weights via the architecture wrapper.
+
+    Used for externally published models stored in HuggingFace's native format
+    (config + weights), not as a Lightning checkpoint.
+
+    Parameters
+    ----------
+    architecture
+        ``"enformer"`` or ``"borzoi"``.
+    repo_id
+        HuggingFace repository ID.
+    token
+        Token for private model access, resolved via
+        :func:`~regrex.hub.auth.get_hf_token`.
+    **from_pretrained_kwargs
+        Forwarded to the wrapper's ``from_pretrained``.
+    """
+    from regrex.hub.auth import get_hf_token
+
+    resolved_token = get_hf_token(token)
+
+    if architecture == "enformer":
+        from regrex.models.enformer import EnformerWrapper
+
+        return EnformerWrapper.from_pretrained(repo_id, token=resolved_token, **from_pretrained_kwargs)
+    if architecture == "borzoi":
+        from regrex.models.borzoi import BorzoiWrapper
+
+        return BorzoiWrapper.from_pretrained(repo_id, token=resolved_token, **from_pretrained_kwargs)
+
+    msg = (
+        f"Pretrained-weight loading not supported for architecture '{architecture}'. "
+        "Supported architectures: 'enformer', 'borzoi'."
+    )
+    logger.error(msg)
+    raise ValueError(msg)
+
+
+def load_hf_checkpoint(
+    repo_id: str,
+    *,
+    filename: str | None = None,
+    architecture: str | None = None,
+    token: str | None = None,
+    cache_dir: Path = DEFAULT_CACHE_DIR,
+    device: str | None = None,
+) -> BaseModel:
+    """Download a Lightning ``.ckpt`` from a HuggingFace repo and load it.
+
+    Parameters
+    ----------
+    repo_id
+        HuggingFace repository ID.
+    filename
+        Checkpoint file in the repo. When ``None``, the repo's ``.ckpt`` file is
+        found by listing it (the first one, with a warning, if there are several).
+    architecture
+        Optional expected architecture; see :func:`load_lightning_checkpoint`.
+    token
+        Token for private repos, resolved via :func:`~regrex.hub.auth.get_hf_token`.
+    cache_dir
+        Downloads are cached under ``cache_dir / "huggingface"``.
+    device
+        Passed to :func:`load_lightning_checkpoint`.
+
+    Raises
+    ------
+    ValueError
+        If *architecture* has no dedicated loader, listing the repo fails, or it
+        contains no ``.ckpt`` file.
+    """
+    from huggingface_hub import hf_hub_download, list_repo_files
+
+    from regrex.hub.auth import get_hf_token
+
+    if architecture is not None:
+        _check_dedicated_loader(architecture)
+    resolved_token = get_hf_token(token)
+
+    if filename is None:
+        try:
+            files = list_repo_files(repo_id, token=resolved_token)
+        except Exception as e:
+            msg = f"Failed to list files in HuggingFace repo '{repo_id}': {e}"
+            logger.error(msg)
+            raise ValueError(msg) from e
+
+        ckpt_files = [f for f in files if f.endswith(".ckpt")]
+        if not ckpt_files:
+            msg = f"No .ckpt file found in HuggingFace repo '{repo_id}'. Files: {files}"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        filename = ckpt_files[0]
+        if len(ckpt_files) > 1:
+            logger.warning(f"Multiple .ckpt files in '{repo_id}', using: {filename}")
+
+    logger.info(f"Downloading {filename} from {repo_id}")
+    local_path = Path(
+        hf_hub_download(
+            repo_id=repo_id,
+            filename=filename,
+            token=resolved_token,
+            cache_dir=str(cache_dir / "huggingface"),
+        )
+    )
+    return load_lightning_checkpoint(local_path, device=device, architecture=architecture)
+
+
+def load_lightning_checkpoint(
+    checkpoint_path: Path,
+    *,
+    device: str | None = None,
+    architecture: str | None = None,
+) -> BaseModel:
+    """Load a local Lightning ``.ckpt``, auto-detecting its architecture.
+
+    This is the single place that maps a checkpoint file to a model. It reads
+    the architecture from ``hyper_parameters.model_config._target_`` and
+    dispatches to the matching loader via :func:`_build_from_architecture`.
+    Finetuning-format checkpoints store a ``finetuning_config`` and an empty
+    ``model_config`` (no ``_target_``), so the architecture is undetectable; for
+    those, the model is rebuilt generically from the LightningModule.
+
+    Parameters
+    ----------
+    checkpoint_path
+        Local ``.ckpt`` file.
+    device
+        Map checkpoint weights to this device.
+    architecture
+        Optional expected architecture, one of the dedicated loaders
+        (``"dilated_cnn"``, ``"enformer"``, ``"borzoi"``). It must match the
+        architecture the checkpoint declares; for a checkpoint that declares
+        none, it selects the dedicated loader.
+
+    Raises
+    ------
+    FileNotFoundError
+        If *checkpoint_path* does not exist.
+    ValueError
+        If *architecture* has no dedicated loader or contradicts the checkpoint,
+        or the model can be neither identified by architecture nor
+        reconstructed from the checkpoint (see :func:`_load_via_lightning_module`).
+    """
+    import torch
+
+    from regrex.hub.model_card import _get_architecture
+
+    if architecture is not None:
+        _check_dedicated_loader(architecture)
+
+    checkpoint_path = Path(checkpoint_path)
+    if not checkpoint_path.is_file():
+        msg = f"Checkpoint not found: {checkpoint_path}"
+        logger.error(msg)
+        raise FileNotFoundError(msg)
+
+    # Read on CPU: this load is only to detect the architecture from
+    # hyper_parameters. A checkpoint saved on CUDA would otherwise fail to load
+    # on a CPU-only host when device is None. The downstream loader handles
+    # weight placement, and load_model() moves the final model to device.
+    checkpoint = torch.load(str(checkpoint_path), map_location="cpu", weights_only=False)
+    detected = _get_architecture(checkpoint.get("hyper_parameters", {}))
+    if architecture is not None and detected is not None and detected != architecture:
+        msg = f"Checkpoint {checkpoint_path} declares architecture '{detected}', not the expected '{architecture}'."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    resolved = detected or architecture
+    if resolved is None:
+        logger.info("Architecture not declared in checkpoint; using generic LightningModule reconstruction")
+        return _load_via_lightning_module(checkpoint_path)
+
+    logger.info(f"Detected architecture: {resolved}")
+    return _build_from_architecture(resolved, checkpoint_path, device)
+
+
+def _check_dedicated_loader(architecture: str) -> None:
+    """Reject an explicit *architecture* that has no dedicated checkpoint loader."""
+    if architecture not in _DEDICATED_CHECKPOINT_LOADERS:
+        msg = (
+            f"Unsupported architecture '{architecture}' for checkpoint loading. "
+            f"Supported architectures: {list(_DEDICATED_CHECKPOINT_LOADERS)}; "
+            "omit 'architecture' to auto-detect it from the checkpoint."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+
+def _build_from_architecture(
+    architecture: str,
+    checkpoint_path: Path,
+    device: str | None,
+) -> BaseModel:
+    """Dispatch an auto-detected architecture to its checkpoint loader."""
+    if architecture == "enformer":
+        from regrex.models.enformer import load_enformer_from_lightning_checkpoint
+
+        # load_enformer_from_lightning_checkpoint is typed -> nn.Module because it
+        # can also return HeadAdapterWrapper; zoo entries are always BaseModel.
+        return cast(BaseModel, load_enformer_from_lightning_checkpoint(checkpoint_path, map_location=device))
+
+    if architecture == "borzoi":
+        from regrex.models.borzoi import load_borzoi_from_lightning_checkpoint
+
+        return cast(BaseModel, load_borzoi_from_lightning_checkpoint(checkpoint_path, map_location=device))
+
+    if architecture == "dilated_cnn":
+        from regrex.models.dilated_cnn import load_dilated_cnn_from_lightning_checkpoint
+
+        return load_dilated_cnn_from_lightning_checkpoint(checkpoint_path, map_location=device)
+
+    # AlphaGenome (no dedicated loader) and any other architecture: reconstruct
+    # generically from the Lightning module.
+    return _load_via_lightning_module(checkpoint_path)
+
+
+def _load_via_lightning_module(checkpoint_path: Path) -> BaseModel:
+    """Generic fallback: rebuild a model from a Lightning checkpoint.
+
+    Handles architectures without a dedicated ``load_<arch>_from_lightning_checkpoint``
+    loader by reconstructing
+    :class:`~regrex.models.lightning_module.BaseLightningModule` from the
+    saved ``hyper_parameters`` and extracting its ``model``.
+
+    Raises
+    ------
+    ValueError
+        If the checkpoint has neither ``model_config._target_`` nor a
+        ``finetuning_config`` to reconstruct the model from.
+    """
+    import torch
+
+    from regrex.models.lightning_module import BaseLightningModule
+
+    # Reconstruct on CPU for robustness (a CUDA-saved checkpoint must load on a
+    # CPU-only host); load_model() moves the returned model to device.
+    checkpoint = torch.load(str(checkpoint_path), map_location="cpu", weights_only=False)
+    hyper_parameters = checkpoint.get("hyper_parameters", {})
+    model_config = hyper_parameters.get("model_config", {})
+    has_finetuning_config = bool(hyper_parameters.get("finetuning_config"))
+    if "_target_" not in model_config and not has_finetuning_config:
+        msg = "Checkpoint model_config missing _target_ and no finetuning_config present; cannot reconstruct model."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    module = BaseLightningModule(**hyper_parameters)
+    module.load_state_dict(checkpoint["state_dict"])
+    model = module.model
+    model.eval()
+    return model
+
+
+def download_from_s3(
+    s3_path: str,
+    cache_dir: Path,
+    s3_kwargs: dict | None = None,
+) -> Path:
+    """Download a checkpoint from S3 if not already cached.
+
+    Uses ``boto3`` for S3 access.  The file is cached under *cache_dir* using
+    the S3 key as the relative path so that repeated calls are instant.
+
+    Parameters
+    ----------
+    s3_kwargs
+        Extra keyword arguments forwarded to ``boto3.client("s3", ...)``.
+        Credentials are normally resolved from the standard AWS chain
+        (environment variables, ``~/.aws/credentials``, ``AWS_PROFILE``, or an
+        IAM role); prefer that over passing keys here.
+
+    Returns the local ``Path`` to the cached file.
+
+    Raises
+    ------
+    ValueError
+        If *s3_path* is not a valid ``s3://bucket/key`` URI or the derived
+        key would escape *cache_dir*.
+    """
+    try:
+        import boto3
+    except ImportError as exc:
+        msg = "Loading from S3 requires boto3, which is in the optional 's3' group. Install it with `uv sync --group s3` (or `pip install boto3`)."
+        logger.error(msg)
+        raise ImportError(msg) from exc
+
+    if not s3_path.startswith("s3://"):
+        msg = f"S3 path must start with 's3://', got: {s3_path!r}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    without_scheme = s3_path[5:]  # strip "s3://"
+    if "/" not in without_scheme:
+        msg = f"S3 path must include a key after the bucket: {s3_path!r}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    bucket, key = without_scheme.split("/", 1)
+    if not bucket or not key:
+        msg = f"S3 path must include a non-empty bucket and key: {s3_path!r}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    # Normalize the key to prevent path traversal (e.g. ".." segments).
+    safe_key = PurePosixPath(key).as_posix()
+    local_path = (cache_dir / safe_key).resolve()
+    if not local_path.is_relative_to(cache_dir.resolve()):
+        msg = f"Derived local path {local_path} escapes cache directory {cache_dir}."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    if local_path.exists():
+        logger.info(f"Using cached checkpoint: {local_path}")
+        return local_path
+
+    logger.info(f"Downloading checkpoint from {s3_path} …")
+    local_path.parent.mkdir(parents=True, exist_ok=True)
+
+    s3 = boto3.client("s3", **(s3_kwargs or {}))
+    # Download to a unique temp file and atomically rename, so an interrupted
+    # transfer never leaves a corrupt checkpoint that the cache check trusts.
+    fd, tmp_name = tempfile.mkstemp(dir=local_path.parent, suffix=".tmp")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        s3.download_file(bucket, key, str(tmp_path))
+        tmp_path.replace(local_path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+    logger.info(f"Cached checkpoint at {local_path}")
+    return local_path
