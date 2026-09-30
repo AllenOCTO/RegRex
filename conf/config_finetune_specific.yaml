@@ -27,24 +27,12 @@
 defaults:
   - data: single_species_specific  # scalar (GAP) output — matches DilatedCNN output_length=1
   - logger: wandb
-  - trainer: default
-  - optimizer: adam
-  - scheduler: warmup
-  - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
-  - callbacks@callbacks.model_checkpoint: model_checkpoint
-  - callbacks@callbacks.early_stopping: early_stopping
+  - training: finetune
   - task: peak_regression
   - override hydra/job_logging: custom
   - _self_
 
 seed: 2301
-
-# Fine-tuning on the specific subset typically uses a lower LR than pretraining.
-learning_rate: 1e-4
-
-matmul_precision:
-  _target_: torch.set_float32_matmul_precision
-  precision: medium
 
 mode: ${data.mode}
 name: ???
@@ -62,9 +50,11 @@ finetuning:
   adapter: null
 
   # 3. Freeze nothing — fine-tune the entire model end to end. An empty
-  #    freeze_groups leaves all parameters trainable.
+  #    freeze_groups leaves all parameters trainable; null disables the
+  #    head-only unfreeze_groups default from conf/training/finetune.yaml.
   freezing:
     freeze_groups: []
+    unfreeze_groups: null
 
 # Model config (unused in fine-tuning, kept for compatibility).
 model_config: {}
