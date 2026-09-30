@@ -12,9 +12,10 @@ contribute to the pooled representation.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
+import hydra.utils
 import torch
 from torch import nn
 
@@ -62,18 +63,21 @@ def _build_head(in_dim: int, hidden_sizes: list[int], dropout: float, activation
 class PooledReadoutConstraints(ModelConstraints):
     """Readout rules at a cut point: the pooling must accept the cut point's bin count.
 
-    ``violations`` adds the pooling's :meth:`~regrex.models.pooling.PoolingStrategy.check_input_bins`
-    result for ``cut.input_bins(input_length)`` to the generic rules.
+    ``violations`` adds the pooling's :meth:`~regrex.models.pooling.PoolingStrategy.check_bins`
+    result for ``cut.input_bins(input_length)`` to the generic rules. The pooling is given
+    as its class and constructor parameters, so nothing is built to check it.
     """
 
-    pooling: PoolingStrategy | None = None
+    pooling: type[PoolingStrategy] | None = None
+    pooling_params: Mapping[str, Any] = field(default_factory=dict)
     cut: CutPoint | None = None
 
     def violations(self, *, input_length: int, bin_size: int, output_bins: int | None) -> list[str]:
         problems = super().violations(input_length=input_length, bin_size=bin_size, output_bins=output_bins)
         if self.pooling is not None and self.cut is not None and input_length >= 1:
             try:
-                self.pooling.check_input_bins(self.cut.input_bins(input_length))
+                self.pooling.check_params(**self.pooling_params)
+                self.pooling.check_bins(self.cut.input_bins(input_length), **self.pooling_params)
             except ValueError as error:
                 problems.append(str(error))
         return problems
@@ -131,13 +135,28 @@ class ScalarReadoutHead(nn.Module):
         """Scalar output whose pooling must accept the cut point's bin count.
 
         Args:
-            head_params: Instantiated head parameters (``pooling`` is a strategy object).
+            head_params: Head parameters from the config; ``pooling`` is a ``_target_``
+                mapping (or ``None``) and is not instantiated.
             cut: The cut point the head attaches at.
         """
         pooling = head_params.get("pooling")
-        return PooledReadoutConstraints(
-            "scalar", pooling=pooling if isinstance(pooling, PoolingStrategy) else None, cut=cut
-        )
+        if not isinstance(pooling, Mapping):
+            return PooledReadoutConstraints("scalar", cut=cut)
+        target = pooling.get("_target_")
+        if not isinstance(target, str):
+            msg = (
+                "ScalarReadoutHead pooling has no '_target_' naming its class "
+                "(e.g. _target_: regrex.models.pooling.FlattenPool)."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        pooling_cls = hydra.utils.get_class(target)
+        if not issubclass(pooling_cls, PoolingStrategy):
+            msg = f"ScalarReadoutHead pooling {pooling['_target_']} is not a PoolingStrategy."
+            logger.error(msg)
+            raise ValueError(msg)
+        params = {key: value for key, value in pooling.items() if not key.startswith("_")}
+        return PooledReadoutConstraints("scalar", pooling=pooling_cls, pooling_params=params, cut=cut)
 
     def __init__(
         self,

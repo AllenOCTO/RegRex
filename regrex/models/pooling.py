@@ -5,7 +5,7 @@ planned scalar readout head can import it without pulling data/model packages in
 cycle; it depends only on :mod:`torch` and the project logger.
 """
 
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import torch
 from torch import nn
@@ -69,6 +69,13 @@ def _apply_bin_mask(x: torch.Tensor, bin_mask: torch.Tensor | None) -> torch.Ten
     return x * bin_mask.unsqueeze(-1).to(device=x.device, dtype=x.dtype)
 
 
+def _require_positive(owner: type, name: str, value: int | None) -> None:
+    if value is None or value < 1:
+        msg = f"{owner.__name__} requires {name} >= 1, got {value}."
+        logger.error(msg)
+        raise ValueError(msg)
+
+
 class PoolingStrategy(nn.Module):
     """Collapse a per-bin representation ``(B, input_bins, in_channels)`` to a fixed
     ``(B, feature_dim)`` vector for :class:`~regrex.models.readout_head.ScalarReadoutHead`.
@@ -85,8 +92,9 @@ class PoolingStrategy(nn.Module):
 
     ``auto_params`` names the constructor parameters that a head config may write as
     ``auto``; the head builder fills them with the cut point's bin count before
-    instantiation, so the strategy never sees the string. :meth:`check_input_bins` is
-    the one bin-count rule, shared by :meth:`forward` and the head builder.
+    instantiation, so the strategy never sees the string. :meth:`check_bins` is the one
+    bin-count rule. It reads constructor parameters, so the head builder can check a
+    config before anything is built; :meth:`check_input_bins` applies it in :meth:`forward`.
     """
 
     auto_params: ClassVar[tuple[str, ...]] = ()
@@ -95,11 +103,22 @@ class PoolingStrategy(nn.Module):
         """Return the pooled feature width for a given input channel count."""
         raise NotImplementedError
 
-    def check_input_bins(self, input_bins: int) -> None:
-        """Raise ``ValueError`` if this strategy cannot pool ``input_bins`` bins.
+    @classmethod
+    def check_params(cls, **params: Any) -> None:
+        """Raise ``ValueError`` if ``params`` are invalid constructor parameters.
 
-        The default accepts any bin count.
+        Shared by the constructor and config-level checks. The default accepts any.
         """
+
+    @classmethod
+    def check_bins(cls, input_bins: int, **params: Any) -> None:  # noqa: ARG003
+        """Raise ``ValueError`` if a strategy built with ``params`` cannot pool ``input_bins`` bins.
+
+        ``params`` are the constructor parameters. The default accepts any bin count.
+        """
+
+    def check_input_bins(self, input_bins: int) -> None:
+        """Raise ``ValueError`` if this strategy cannot pool ``input_bins`` bins (see :meth:`check_bins`)."""
 
     def forward(self, x: torch.Tensor, bin_mask: torch.Tensor | None = None) -> torch.Tensor:
         raise NotImplementedError
@@ -137,25 +156,31 @@ class FlattenPool(PoolingStrategy):
 
     auto_params = ("n_bins",)
 
+    @classmethod
+    def check_params(cls, **params: Any) -> None:
+        _require_positive(cls, "n_bins", params.get("n_bins"))
+
     def __init__(self, n_bins: int) -> None:
         super().__init__()
-        if n_bins < 1:
-            msg = f"FlattenPool requires n_bins >= 1, got {n_bins}."
-            logger.error(msg)
-            raise ValueError(msg)
+        self.check_params(n_bins=n_bins)
         self.n_bins = n_bins
 
     def feature_dim(self, in_channels: int) -> int:
         return in_channels * self.n_bins
 
-    def check_input_bins(self, input_bins: int) -> None:
-        if input_bins != self.n_bins:
+    @classmethod
+    def check_bins(cls, input_bins: int, **params: Any) -> None:
+        n_bins = params["n_bins"]
+        if input_bins != n_bins:
             msg = (
                 f"FlattenPool is fixed-length: input_bins ({input_bins}) must equal n_bins "
-                f"({self.n_bins}). Use CenterCropPool to crop a longer input, or fix n_bins."
+                f"({n_bins}). Use CenterCropPool to crop a longer input, or fix n_bins."
             )
             logger.error(msg)
             raise ValueError(msg)
+
+    def check_input_bins(self, input_bins: int) -> None:
+        self.check_bins(input_bins, n_bins=self.n_bins)
 
     def forward(self, x: torch.Tensor, bin_mask: torch.Tensor | None = None) -> torch.Tensor:
         batch, length, channels = x.shape
@@ -175,22 +200,28 @@ class CenterCropPool(PoolingStrategy):
     input as a configuration error rather than silently padding.
     """
 
+    @classmethod
+    def check_params(cls, **params: Any) -> None:
+        _require_positive(cls, "n_bins", params.get("n_bins"))
+
     def __init__(self, n_bins: int) -> None:
         super().__init__()
-        if n_bins < 1:
-            msg = f"CenterCropPool requires n_bins >= 1, got {n_bins}."
-            logger.error(msg)
-            raise ValueError(msg)
+        self.check_params(n_bins=n_bins)
         self.n_bins = n_bins
 
     def feature_dim(self, in_channels: int) -> int:
         return in_channels * self.n_bins
 
-    def check_input_bins(self, input_bins: int) -> None:
-        if input_bins < self.n_bins:
-            msg = f"CenterCropPool requires input_bins ({input_bins}) >= n_bins ({self.n_bins})."
+    @classmethod
+    def check_bins(cls, input_bins: int, **params: Any) -> None:
+        n_bins = params["n_bins"]
+        if input_bins < n_bins:
+            msg = f"CenterCropPool requires input_bins ({input_bins}) >= n_bins ({n_bins})."
             logger.error(msg)
             raise ValueError(msg)
+
+    def check_input_bins(self, input_bins: int) -> None:
+        self.check_bins(input_bins, n_bins=self.n_bins)
 
     def forward(self, x: torch.Tensor, bin_mask: torch.Tensor | None = None) -> torch.Tensor:
         batch, length, channels = x.shape
@@ -217,12 +248,13 @@ class AdaptiveAvgPoolFlatten(PoolingStrategy):
     are part of the span. ``None`` preserves the original behavior and pools every input bin.
     """
 
+    @classmethod
+    def check_params(cls, **params: Any) -> None:
+        _require_positive(cls, "output_bins", params.get("output_bins"))
+
     def __init__(self, output_bins: int) -> None:
         super().__init__()
-        if output_bins < 1:
-            msg = f"AdaptiveAvgPoolFlatten requires output_bins >= 1, got {output_bins}."
-            logger.error(msg)
-            raise ValueError(msg)
+        self.check_params(output_bins=output_bins)
         self.output_bins = output_bins
 
     def feature_dim(self, in_channels: int) -> int:

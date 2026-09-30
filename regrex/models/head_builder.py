@@ -136,12 +136,16 @@ def _fill_auto(node: Any, input_bins: int | None, missing: str, head_name: str, 
     return node
 
 
+def _head_params(config: Mapping[str, Any]) -> dict[str, Any]:
+    """Head-class parameters from the config: format keys dropped, nothing instantiated."""
+    return {key: value for key, value in config.items() if key not in _FORMAT_KEYS}
+
+
 def _instantiate_params(config: Mapping[str, Any]) -> dict[str, Any]:
     """Head-class keyword arguments: format keys dropped, nested ``_target_`` configs instantiated."""
     return {
         key: hydra.utils.instantiate(value) if isinstance(value, Mapping) and "_target_" in value else value
-        for key, value in config.items()
-        if key not in _FORMAT_KEYS
+        for key, value in _head_params(config).items()
     }
 
 
@@ -182,6 +186,7 @@ def resolve_head_config(
 
     Returns:
         A plain-container copy with every ``auto`` replaced by its integer value.
+        Nothing is instantiated: head constraints read the config parameters.
 
     Raises:
         ValueError: The head class is missing or does not accept the backbone, the cut
@@ -213,7 +218,7 @@ def resolve_head_config(
     if cut is None:
         return resolved
     if input_length is not None:
-        _check_cut_path(head_cls, _instantiate_params(resolved), backbone_cls, attach, cut, input_length)
+        _check_cut_path(head_cls, _head_params(resolved), backbone_cls, attach, cut, input_length)
     return resolved
 
 
