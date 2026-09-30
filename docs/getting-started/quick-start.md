@@ -23,7 +23,7 @@ Override any parameter on the command line:
 
 ```bash
 uv run python regrex/train.py \
-    data=single_species_toy \
+    data=single_species_toy datamodule=toy \
     trainer.max_epochs=5 \
     learning_rate=1e-4 \
     name=my_experiment
@@ -38,7 +38,7 @@ Switch entire config sections using group overrides:
 uv run python regrex/train.py model=dilated_cnn
 
 # Switch dataset
-uv run python regrex/train.py data=single_species_toy
+uv run python regrex/train.py data=single_species_toy datamodule=toy
 
 # Switch scheduler
 uv run python regrex/train.py scheduler=linear_warmup_linear_decay
@@ -85,7 +85,7 @@ Output directory pattern depends on the entry point:
 
 ```bash
 uv run python regrex/train.py \
-    data=single_species_toy \
+    data=single_species_toy datamodule=toy \
     trainer.max_epochs=5 \
     name=quick_train
 ```

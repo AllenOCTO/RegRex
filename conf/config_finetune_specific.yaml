@@ -3,8 +3,8 @@
 #
 # Modeled on DeepBICCN2: mouse (mm10) cortex, dilated_cnn architecture, scalar
 # peak regression over 19 cell types, CosineMSELogLoss. Mirrors
-# config_finetune_dilated_cnn.yaml but swaps the data preset for
-# single_species_specific (which enables split_config.specificity_filter).
+# config_finetune_dilated_cnn.yaml but selects data=single_species_specific and
+# datamodule=scalar_specific, which enables split_config.specificity_filter.
 #
 # Workflow:
 #   1. Build the zarr in peak-regression mode with `zarr_build.py` (scalar target).
@@ -20,12 +20,13 @@
 #             data.zarr_root=/path/to/dataset.zarr \
 #             finetuning.pretrained_model.name=/path/to/model.ckpt
 #
-# The data preset (single_species_specific) intersects each split's indices with
+# The loading preset (scalar_specific) intersects each split's indices with
 # the sequence annotation's `is_specific` mask. Everything else mirrors
 # config_finetune_dilated_cnn.yaml.
 
 defaults:
-  - data: single_species_specific  # scalar (GAP) output — matches DilatedCNN output_length=1
+  - data: single_species_specific  # Mouse dataset with specificity annotations.
+  - datamodule: scalar_specific
   - logger: wandb
   - training: finetune
   - task: peak_regression

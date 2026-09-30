@@ -1,64 +1,31 @@
-name: Design decision
-description: Resolve a concrete interface, architecture, or scientific-method decision before implementation.
+name: Design proposal
+description: Discuss how something should work before building it.
 title: "design: "
 labels:
   - needs-design
 body:
   - type: markdown
     attributes:
-      value: |
-        Use this form only when an unresolved decision blocks planned work. Close it once the decision is recorded and implementation work is represented by actionable issues or subissues.
+      value: Short answers are welcome. Examples, commands, and links are useful.
 
   - type: textarea
-    id: decision
+    id: need
     attributes:
-      label: Decision to make
-      description: State the single decision and the work it blocks.
+      label: What should someone be able to do?
+      description: Show one concrete workflow or example and explain what is awkward or missing today.
     validations:
       required: true
 
   - type: textarea
-    id: context
+    id: proposal
     attributes:
-      label: Context and constraints
-      description: Cite current code/contracts and relevant scientific, compatibility, data, or compute constraints. Distinguish facts from assumptions.
+      label: What do you propose—or need help deciding?
+      description: Sketch the behavior, API, config, or approach. Pseudocode is welcome. If the approach is unclear, state the question.
     validations:
       required: true
 
   - type: textarea
-    id: options
+    id: questions
     attributes:
-      label: Options and trade-offs
-      description: Describe the viable options and their meaningful costs or risks.
-    validations:
-      required: true
-
-  - type: textarea
-    id: recommendation
-    attributes:
-      label: Recommended direction
-      description: Give a recommendation when you have one, including why it best fits RegRex.
-
-  - type: textarea
-    id: done
-    attributes:
-      label: Decision complete when
-      description: Define the evidence or agreement needed and the implementation issues/subissues that should follow.
-    validations:
-      required: true
-
-  - type: textarea
-    id: relationships
-    attributes:
-      label: Related work
-      description: Link the parent issue, blocked issues, relevant PRs, code, papers, or prior discussion.
-    validations:
-      required: true
-
-  - type: checkboxes
-    id: verified
-    attributes:
-      label: Submission check
-      options:
-        - label: I searched for an existing decision and verified any LLM-generated claims against the current repository.
-          required: true
+      label: Trade-offs and open questions
+      description: What alternatives, constraints, or uncertainties should we discuss? Include relevant links.

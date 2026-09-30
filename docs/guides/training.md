@@ -2,7 +2,7 @@
 
 !!! tip "TL;DR"
     ```bash
-    uv run python regrex/train.py data=single_species_toy trainer.max_epochs=5 name=test
+    uv run python regrex/train.py data=single_species_toy datamodule=toy trainer.max_epochs=5 name=test
     ```
 
 ## How training works
@@ -22,7 +22,7 @@ All parameters come from `conf/config_train.yaml` and its referenced config grou
 
 ```bash
 uv run python regrex/train.py \
-    data=single_species_toy \
+    data=single_species_toy datamodule=toy \
     trainer.max_epochs=5 \
     name=enformer_test
 ```
@@ -33,7 +33,7 @@ uv run python regrex/train.py \
 uv run python regrex/train.py \
     model=dilated_cnn \
     task=peak_regression_poisson \
-    data=single_species_toy \
+    data=single_species_toy datamodule=toy \
     trainer.max_epochs=5 \
     scheduler=linear_warmup_linear_decay \
     name=dilated_cnn_test
@@ -49,7 +49,7 @@ uv run python regrex/train.py \
         model=crested \
         task=peak_regression_poisson \
         optimizer=adam \
-        data=single_species_toy \
+        data=single_species_toy datamodule=toy \
         trainer.max_epochs=5 \
         name=crested_test
 ```
@@ -70,7 +70,7 @@ defaults:
 ```bash
 uv run python regrex/train.py \
     model=borzoi \
-    data=single_species \
+    data=single_species datamodule=profile \
     trainer.max_epochs=5 \
     name=borzoi_test
 ```
@@ -80,7 +80,7 @@ uv run python regrex/train.py \
 ```bash
 uv run python regrex/train.py \
     model=alphagenome \
-    data=single_species_tables \
+    data=single_species datamodule=profile_small_batch \
     data.zarr_root=/path/to/alphagenome_data.zarr \
     trainer.max_epochs=5 \
     name=alphagenome_test
@@ -128,13 +128,34 @@ same space.
 | `model=borzoi` | Borzoi architecture (524,288 bp input, 6,144 output bins) |
 | `model=alphagenome` | AlphaGenome architecture (1,048,576 bp input, 8,192 output bins) |
 
-### Data
+### Data and loading
+
+For Zarr training, `conf/data/` selects dataset identity (`zarr_root`, `species`,
+`mode`). `conf/datamodule/` selects the `ZarrDataModule` target, batch/worker and
+memory settings, sampling, splits, augmentation, and the `${seed}` reference.
+Loading presets use `# @package data`: both groups compose into the same
+`data.*` node. Select the dataset and loading preset together; key overrides
+such as `data.batch_size=4` and `data.zarr_root=/path/to/dataset.zarr` apply there.
 
 | Override | Description |
 |----------|-------------|
-| `data=single_species` | Full single-species dataset (requires `zarr_root`) |
-| `data=single_species_toy` | Small dataset (chr20-22) for testing |
+| `data=single_species datamodule=profile` | Human dataset, chromosome splits, batch size 12 |
+| `data=single_species datamodule=scalar` | Human dataset, chromosome splits, batch size 1024 |
+| `data=single_species datamodule=profile_small_batch` | Human dataset, chromosome splits, batch size 8 |
+| `data=single_species_specific datamodule=scalar_specific` | Mouse specificity-filtered chromosome splits, no augmentation |
+| `data=single_species_toy datamodule=toy` | Profile toy store, chr20/21/22 splits |
+| `data=single_species_toy_scalar_output datamodule=toy` | Scalar toy store, chr20/21/22 splits |
+| `data=multi_species_toy datamodule=multi_species_toy` | Primate dataset, annotation splits |
+| `data=basenji_barnyard_131k datamodule=published` | Basenji2 windows, annotation splits and shift augmentation |
+| `data=enformer_barnyard datamodule=published` | Enformer windows, annotation splits and shift augmentation |
+| `data=borzoi_paper datamodule=published` | Borzoi windows, annotation splits and shift augmentation |
 | `data.batch_size=N` | Override batch size |
+
+Set the mandatory `data.zarr_root` for datasets without a bundled store.
+Complete table-data presets (`lentimpra`, `sequence_classification`) supply
+their own datamodule settings and use no loading group. Their dedicated
+fine-tuning configs select them directly; with `config_train`, use
+`data=lentimpra '~datamodule'` to omit its default loading group.
 
 ### Training setup
 
@@ -263,7 +284,7 @@ uv run python regrex/train.py \
 
 ```bash
 uv run python regrex/train.py \
-    data=single_species \
+    data=single_species datamodule=profile \
     resume_from_checkpoint=/path/to/checkpoint.ckpt \
     name=resumed_run
 ```
@@ -301,7 +322,7 @@ Lightning automatically uses all available GPUs. To control GPU count:
 
 ```bash
 uv run python regrex/train.py \
-    data=single_species \
+    data=single_species datamodule=profile \
     trainer.devices=2 \
     name=multi_gpu_run
 ```
