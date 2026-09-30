@@ -255,6 +255,7 @@ def test_multispecies_toy_config_builds_species_keyed_model(tmp_path):
             config_name="config_train",
             overrides=[
                 "data=multi_species_toy",
+                "datamodule=multi_species_toy",
                 f"data.zarr_root={store}",
                 f"data.species=[{','.join(species)}]",
                 "data.split_config.method=chromosome",
