@@ -26,7 +26,7 @@
 
 defaults:
   - data: single_species_specific  # Mouse dataset with specificity annotations.
-  - datamodule: scalar_specific
+  - datamodule: scalar_specific  # scalar (GAP) output — matches DilatedCNN output_bins=1
   - logger: wandb
   - training: finetune
   - task: peak_regression

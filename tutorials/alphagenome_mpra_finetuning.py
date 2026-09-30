@@ -27,8 +27,8 @@
 #
 # * data — `scripts/mpra/prepare_lentimpra.py` (download + 281 bp construct + fold split) →
 #   `SequenceRegressionDataModule`
-# * head — the `alphagenome_mpra` adapter (`AlphaGenomeAdapter` scalar readout: encoder →
-#   `ScalarReadoutHead` → one value per sequence)
+# * head — the `mpra` head (`conf/head/mpra.yaml`): a `ScalarReadoutHead` attached at the
+#   AlphaGenome encoder cut point → one value per sequence
 # * loss / metrics — `conf/loss/mse.yaml`, pooled Pearson from `conf/metrics/scalar_regression.yaml`
 # * schedule — the two-stage trainer in `regrex/train.py` (probe the frozen encoder, reload
 #   the best probe, then unfreeze the encoder), all wired by

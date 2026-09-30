@@ -45,7 +45,8 @@ import torch
 import torch.nn as nn
 
 from regrex.models.dilated_cnn import create_dilated_cnn
-from regrex.models.head_adapters import DilatedCNNAdapter, get_adapter_for_model
+from regrex.models.head_adapters import DilatedCNNAdapter
+from regrex.models.head_builder import attach_head
 from regrex.training.freezing import apply_freezing_config
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import NUM_BASES
@@ -78,8 +79,8 @@ SOURCE_TRACKS = [f"source_track_{i}" for i in range(6)]
 
 pretrained = create_dilated_cnn(
     target_names=SOURCE_TRACKS,
-    seq_len=SEQ_LEN,
-    output_length=1,  # scalar (global-average-pooled) output
+    input_length=SEQ_LEN,
+    output_bins=1,  # scalar (global-average-pooled) output
     first_conv_filters=32,
     first_conv_filter_size=15,
     first_conv_pool=None,
@@ -145,6 +146,7 @@ logger.info(f"Output shape: {tuple(out.shape)}  (B, output_bins, new_tracks)")
 # it is used directly instead of mirroring the old linear layer. `in_features` is
 # inferred from the pretrained head so the new head slots in cleanly.
 
+
 # %%
 def mlp_head(in_features: int, num_tracks: int) -> nn.Module:
     """A two-hidden-layer MLP head with dropout."""
@@ -158,9 +160,7 @@ def mlp_head(in_features: int, num_tracks: int) -> nn.Module:
     )
 
 
-mlp_adapter = DilatedCNNAdapter(
-    copy.deepcopy(pretrained), num_tracks=len(NEW_TRACKS), head_factory=mlp_head
-).to(DEVICE)
+mlp_adapter = DilatedCNNAdapter(copy.deepcopy(pretrained), num_tracks=len(NEW_TRACKS), head_factory=mlp_head).to(DEVICE)
 mlp_adapter.target_names = NEW_TRACKS
 
 with torch.no_grad():
@@ -169,17 +169,20 @@ logger.info(f"MLP head: {mlp_adapter.base_model.output_linear}")
 logger.info(f"Output shape: {tuple(out.shape)}  (unchanged contract: B, output_bins, new_tracks)")
 
 # %% [markdown]
-# The same head_factory works through the generic registry entry point, so
-# configs (`finetuning.adapter`) can select it without any bespoke code:
+# A finetuning config selects the head with a head block (`finetuning.adapter`, e.g.
+# `conf/head/dilated_cnn.yaml`) whose `_target_` names the adapter class. The shared
+# head builder used by `train.py` checks that the head accepts this backbone and builds
+# it. An importable head factory can be named in the block as
+# `head_factory: {_target_: my_module.mlp_head, _partial_: true}`.
 
 # %%
-registry_adapter = get_adapter_for_model(
-    model=copy.deepcopy(pretrained),
-    model_type="dilated_cnn",
+config_adapter, resolved_head = attach_head(
+    copy.deepcopy(pretrained),
+    {"_target_": "regrex.models.head_adapters.DilatedCNNAdapter"},
     num_tracks=len(NEW_TRACKS),
-    head_factory=mlp_head,
+    input_length=pretrained.input_length,
 )
-logger.info(f"Registry-built head type: {type(registry_adapter.base_model.output_linear).__name__}")
+logger.info(f"Config-built adapter: {type(config_adapter).__name__}, head block: {resolved_head}")
 
 # %% [markdown]
 # ## 3. Freeze the backbone vs. full finetune

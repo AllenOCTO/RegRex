@@ -1,5 +1,210 @@
 # Changelog
 
+## Unreleased
+
+### ⚠ BREAKING CHANGES
+
+* **models:** DilatedCNN geometry now uses the same names as every other model:
+  `input_length` and `output_bins`. The `create_dilated_cnn` factory, the `DilatedCNN`
+  constructor and `conf/model/{dilated_cnn,crested}.yaml` use these names.
+
+  | Before          | After          |
+  | --------------- | -------------- |
+  | `seq_len`       | `input_length` |
+  | `output_length` | `output_bins`  |
+
+  Outputs, shapes and architecture are unchanged for equivalent values. Update custom
+  YAML files and command-line overrides (for example `model.seq_len=500` becomes
+  `model.input_length=500`).
+
+  DilatedCNN Lightning checkpoints saved before this change cannot be loaded; they fail with
+  `DilatedCNN.__init__() got an unexpected keyword argument 'seq_len'`. Convert
+  each one once with the script below. It renames the keys in every DilatedCNN
+  `model_config` (plain or OmegaConf) in the checkpoint's `hyper_parameters`, leaves
+  weights and config types untouched and writes a new file; the original is never modified.
+
+  ```python
+  import sys
+  from pathlib import Path
+
+  import torch
+  from omegaconf import DictConfig, ListConfig, OmegaConf
+
+  RENAMES = {"seq_len": "input_length", "output_length": "output_bins"}
+  TARGETS = {"regrex.models.dilated_cnn.create_dilated_cnn", "regrex.models.dilated_cnn.DilatedCNN"}
+
+
+  def rename(node, old, new):
+      """Rename ``old`` to ``new`` in ``node``, keeping an OmegaConf node's own flags."""
+      if not isinstance(node, DictConfig):
+          node[new] = node.pop(old)
+          return
+      flags = {flag: node._get_node_flag(flag) for flag in ("struct", "readonly")}
+      OmegaConf.set_struct(node, False)
+      OmegaConf.set_readonly(node, False)
+      try:
+          node[new] = node.pop(old)
+      finally:
+          OmegaConf.set_struct(node, flags["struct"])
+          OmegaConf.set_readonly(node, flags["readonly"])
+
+
+  def convert(node):
+      """Return the number of DilatedCNN configs renamed in ``node`` (modified in place)."""
+      count = 0
+      if isinstance(node, (dict, DictConfig)):
+          if node.get("_target_") in TARGETS:
+              renamed = [old for old in RENAMES if old in node]
+              for old in renamed:
+                  if RENAMES[old] in node:
+                      raise ValueError(f"config has both {old!r} and {RENAMES[old]!r}: {node}")
+                  rename(node, old, RENAMES[old])
+              count += bool(renamed)
+          count += sum(convert(node[key]) for key in list(node.keys()))
+      elif isinstance(node, (list, ListConfig)):
+          count += sum(convert(value) for value in node)
+      return count
+
+
+  src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+  if dst.exists() or dst.resolve() == src.resolve():
+      raise SystemExit(f"refusing to overwrite {dst}; choose a new output path")
+  checkpoint = torch.load(src, map_location="cpu", weights_only=False)
+  if convert(checkpoint.get("hyper_parameters", {})) == 0:
+      raise SystemExit(f"{src} has no DilatedCNN config with old geometry keys; nothing to convert")
+  torch.save(checkpoint, dst)
+  ```
+
+  Run it as `python convert_dilated_cnn.py old.ckpt new.ckpt`, then check that
+  `regrex.models.model_zoo.load_model("new.ckpt")` loads and gives the same predictions as
+  before. A finetuned checkpoint rebuilds its backbone from
+  `finetuning_config.pretrained_model`: a zoo name loads the converted zoo weights, but a
+  local path or Hugging Face repository ID must point at a converted backbone.
+
+* **models:** the four DilatedCNN zoo models load converted checkpoints from private
+  `-v2` Hugging Face repositories. Zoo names and `conf/checkpoint/` names are unchanged.
+
+  | Zoo name                | Repository                                  |
+  | ----------------------- | ------------------------------------------- |
+  | `BG-human-dilatedCNN`   | `AllenInstitute/BG-human-dilatedCNN-v2`     |
+  | `BG-macaque-dilatedCNN` | `AllenInstitute/BG-macaque-dilatedCNN-v2`   |
+  | `DeepBICCN`             | `AllenInstitute/DeepBICCN-v2`               |
+  | `DeepBICCN2`            | `AllenInstitute/DeepBICCN2-v2`              |
+
+  The original repositories are unchanged, so earlier releases keep loading the original
+  checkpoints. Rollout, for each repository:
+
+  1. Download the original `.ckpt`, keep a backup and record its SHA-256.
+  2. Convert it with the script above and record the output SHA-256.
+  3. Check that the converted file loads with this release and matches the original's
+     predictions on the same inputs.
+  4. Create a private `-v2` repository in the same organization. Upload the
+     converted file as the repository's only `.ckpt`, with the other files unchanged.
+  5. Check that `load_model("<zoo name>")` loads from the `-v2` repository.
+
+  Rollback: code and checkpoints go back together. Install the previous release, or revert
+  this whole change; its code and repository references load the untouched originals.
+  Reverting only the repository references does not work, because this release's code
+  cannot load original-format checkpoints. To keep this release's code, keep the converted
+  `-v2` checkpoints. A later release moves the converted checkpoints back to the original
+  repository names.
+
+* **models:** finetuning head blocks (`finetuning.adapter`, `conf/head/*.yaml`) name the head
+  class in `_target_` and, optionally, the backbone cut point it attaches at in `attach`
+  (default `output`, the whole model). One shared head builder,
+  `regrex.models.head_builder.attach_head`, builds every head for the CLI and later for the
+  Python API. `get_adapter_for_model` and `model_type` are removed.
+
+  | Before (`model_type`) | After (`_target_`)                                                       |
+  | --------------------- | ------------------------------------------------------------------------ |
+  | `enformer`            | `regrex.models.head_adapters.EnformerAdapter`                            |
+  | `borzoi`              | `regrex.models.head_adapters.BorzoiAdapter`                              |
+  | `alphagenome`         | `regrex.models.head_adapters.AlphaGenomeAdapter`                         |
+  | `dilated_cnn`         | `regrex.models.head_adapters.DilatedCNNAdapter`                          |
+  | `generic` (default)   | `regrex.models.head_adapters.GenericHeadAdapter`                         |
+  | `alphagenome_mpra`    | `regrex.models.readout_head.ScalarReadoutHead` with `attach: encoder`    |
+
+  The `mpra` head is a `ScalarReadoutHead` at the backbone's `encoder` cut point, replacing
+  `AlphaGenomeAdapter(readout="scalar")`; `AlphaGenomeAdapter` keeps only the tracks head and
+  rejects unknown arguments. State-dict names (`base_model.*`, `readout.*`), freezing groups
+  (`backbone`, `encoder`, `head`), outputs and content-mask handling are unchanged. The
+  builder fills `in_channels` (from the cut point), `num_tracks` and the input length (from
+  the data), so head blocks no longer set them. `FlattenPool` `n_bins: auto` resolves to
+  `ceil(input_length / 128)` at the AlphaGenome encoder (3 for 281 bp).
+  `ALPHAGENOME_ENCODER_DIM` in `head_adapters` is now `ALPHAGENOME_ENCODER_CHANNELS` in
+  `regrex.models.alphagenome`.
+
+  `train.py` passes the data's input length to `BaseLightningModule(input_length=...)`, which
+  saves it and the resolved head block (no `auto`) in the hyperparameters, so a checkpoint
+  reloads without data. A finetuned model whose input length differs from the data's now
+  fails before training instead of at the first batch; a head at a cut point takes the data
+  length.
+
+  Finetune checkpoints saved before this change fail to load with
+  `Head config has no '_target_' naming the head class`. Convert each one once (or retrain);
+  the script writes a new file and never modifies the original. A scalar (MPRA) head now
+  needs the training data's input length; the script reads the saved head's `input_length`,
+  or takes it as a third argument when the head did not store one:
+
+  ```python
+  import sys
+  from pathlib import Path
+
+  import torch
+
+  HEAD_CLASSES = {
+      "enformer": "regrex.models.head_adapters.EnformerAdapter",
+      "borzoi": "regrex.models.head_adapters.BorzoiAdapter",
+      "alphagenome": "regrex.models.head_adapters.AlphaGenomeAdapter",
+      "dilated_cnn": "regrex.models.head_adapters.DilatedCNNAdapter",
+      "generic": "regrex.models.head_adapters.GenericHeadAdapter",
+  }
+
+  src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+  data_length = int(sys.argv[3]) if len(sys.argv) > 3 else None
+  if dst.exists() or dst.resolve() == src.resolve():
+      raise SystemExit(f"refusing to overwrite {dst}; choose a new output path")
+  checkpoint = torch.load(src, map_location="cpu", weights_only=False)
+  hyper_parameters = checkpoint["hyper_parameters"]
+  head = dict(hyper_parameters["finetuning_config"]["adapter"] or {})
+  if not head or "_target_" in head:
+      raise SystemExit(f"{src} has no head block to convert")
+  kind = head.pop("model_type", "generic")
+  if kind == "alphagenome_mpra" or head.get("readout") == "scalar":
+      # The encoder cut point supplies in_channels; the input length moves to the module.
+      saved_length = head.pop("input_length", None)
+      if saved_length is None and data_length is None:
+          raise SystemExit(
+              f"{src} has a scalar head without input_length; pass the training data's input "
+              "length in bp as the third argument (e.g. 281 for the lentiMPRA construct)"
+          )
+      if saved_length is not None and data_length is not None and saved_length != data_length:
+          raise SystemExit(f"{src} stores input_length={saved_length}; the argument says {data_length}")
+      hyper_parameters["input_length"] = saved_length if saved_length is not None else data_length
+      for key in ("readout", "in_channels", "modality", "primary_resolution"):
+          head.pop(key, None)
+      if head.get("pooling") is None:  # the scalar adapter read a missing or null pooling as MeanPool
+          head["pooling"] = {"_target_": "regrex.models.pooling.MeanPool"}
+      head = {"_target_": "regrex.models.readout_head.ScalarReadoutHead", "attach": "encoder", **head}
+  else:
+      head.pop("readout", None)
+      head = {"_target_": HEAD_CLASSES[kind], **head}
+  hyper_parameters["finetuning_config"] = {**hyper_parameters["finetuning_config"], "adapter": head}
+  torch.save(checkpoint, dst)
+  ```
+
+  Run it as `python convert_head_block.py old.ckpt new.ckpt [input_length]`, then check that
+  `BaseLightningModule(**torch.load("new.ckpt", weights_only=False)["hyper_parameters"])`
+  loads the state dict and gives the same predictions as before. Custom head YAML files and
+  overrides change the same way (for example `finetuning.adapter.model_type=borzoi` becomes
+  `finetuning.adapter._target_=regrex.models.head_adapters.BorzoiAdapter`).
+
+* **models:** `BaseModel` gains `constraints` (`ModelConstraints`: verified geometry rules,
+  default `None`), `cut_points` (`CutPoint`) and `embed(x, at)`. `min_input_length` reads
+  `constraints`. AlphaGenome declares the `encoder` cut point (128 bp bins, 1536 channels);
+  its 2048 bp minimum applies to the full model only. Pooling strategies own
+  `check_input_bins`, shared by `forward` and the head builder.
+
 ## [0.4.2](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.4.1...regrex-bio-v0.4.2) (2026-08-15)
 
 

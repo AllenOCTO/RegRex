@@ -141,14 +141,14 @@ class MyModel(BaseModel):
     ----------
     target_names : list[str]
         Output track names.
-    seq_len : int
+    input_length : int
         Expected input sequence length.
     """
 
-    def __init__(self, target_names: list[str], seq_len: int = 1000):
+    def __init__(self, target_names: list[str], input_length: int = 1000):
         super().__init__()
         self._target_names = target_names
-        self._seq_len = seq_len
+        self._input_length = input_length
         # ... build layers ...
 
     @property
@@ -157,7 +157,7 @@ class MyModel(BaseModel):
 
     @property
     def input_length(self) -> int:
-        return self._seq_len
+        return self._input_length
 
     @property
     def bin_size(self) -> int:
@@ -184,9 +184,9 @@ class MyModel(BaseModel):
 Add to the same file:
 
 ```python
-def create_my_model(target_names: list[str], seq_len: int = 1000, **kwargs) -> MyModel:
+def create_my_model(target_names: list[str], input_length: int = 1000, **kwargs) -> MyModel:
     """Factory function for Hydra instantiation."""
-    return MyModel(target_names=target_names, seq_len=seq_len, **kwargs)
+    return MyModel(target_names=target_names, input_length=input_length, **kwargs)
 ```
 
 ### Step 3: Create a config
@@ -195,7 +195,7 @@ Create `conf/model/my_model.yaml`:
 
 ```yaml
 _target_: regrex.models.my_model.create_my_model
-seq_len: 1000
+input_length: 1000
 # target_names is passed automatically from the data module
 ```
 

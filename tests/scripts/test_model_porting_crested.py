@@ -134,7 +134,7 @@ def test_derive_dilated_cnn_config():
     keras_model = _make_fake_dilated_cnn(seq_len=64, fc_filters=8, fc_size=5, num_filters=8, filter_size=3, n_dil=2)
     config = porting._derive_dilated_cnn_config(keras_model)
 
-    assert config["seq_len"] == 64
+    assert config["input_length"] == 64
     assert config["first_conv_filters"] == 8
     assert config["first_conv_filter_size"] == 5
     assert config["n_dil_layers"] == 2

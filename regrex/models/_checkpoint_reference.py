@@ -30,7 +30,12 @@ or resolution fails without trying another source. ``"local"`` never contacts
 the Hub, so ``best.ckpt`` resolves offline.
 
 Once a source is selected, its composition, download and load errors
-propagate; no other source is tried.
+propagate; no other source is tried. A loader instantiated from a descriptor
+raises its own exception, not Hydra's ``InstantiationException`` wrapper. A
+Hugging Face probe failure, and a Hugging Face HTTP error while loading, keep
+their type and carry a note (logged and attached with ``add_note``) naming the
+reference and source that could not be reached, the likely causes and the
+local-path spelling.
 
 Public :func:`~regrex.models.model_zoo.load_model` uses this same order. Its
 settings reach both steps as optional keyword arguments: a caller *registry*
@@ -39,12 +44,18 @@ must be passed to both steps; *hf_token* reaches the probe and the download;
 *cache_dir*, *device* and *s3_kwargs* reach the loaders. Omitted, each keeps
 its default: bundled zoo names, the ``HF_TOKEN`` environment token, the default
 cache and no device mapping.
+
+An optional :class:`~regrex._config._ConfigContext` adds captured external
+config directories to the config lookup. A config reference keeps the context
+it was found with, so loading composes from the same directories. The zoo index
+stays bundled-only; without a context, lookup uses packaged configs as before.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 
 from regrex.models.base import BaseModel
 from regrex.models.checkpoint_utils import DEFAULT_CACHE_DIR, _load_checkpoint_source, load_lightning_checkpoint
@@ -56,6 +67,9 @@ from regrex.models.model_zoo import (
     _load_registered,
 )
 from regrex.utils.logger import setup_logger
+
+if TYPE_CHECKING:
+    from regrex._config import _ConfigContext
 
 logger = setup_logger(__name__)
 
@@ -70,14 +84,18 @@ class _CheckpointReference:
 
     ``location`` is the zoo name, ``checkpoint/`` config option, S3 URI,
     Hugging Face repo ID, or absolute local path, according to ``kind``.
+    ``config_context`` is the explicit context a ``config`` reference was found
+    with; loading reuses it. It is ``None`` for other kinds and no-context lookups.
     """
 
     kind: _SourceKind
     location: str
+    config_context: "_ConfigContext | None" = None
 
 
 def _resolve_checkpoint_reference(
     reference: str,
+    config_context: "_ConfigContext | None" = None,
     *,
     checkpoint_source: CheckpointSource = "auto",
     registry: Mapping[str, dict] | None = None,
@@ -88,6 +106,7 @@ def _resolve_checkpoint_reference(
     See the module docstring for the source order, *checkpoint_source*, the
     Hugging Face ambiguity rule and the optional *registry* and *hf_token*. The
     optional Hugging Face metadata probe is this function's only network call.
+    *config_context* only changes the ``checkpoint/`` config lookup.
 
     Raises
     ------
@@ -110,12 +129,14 @@ def _resolve_checkpoint_reference(
         logger.error(msg)
         raise ValueError(msg)
     if checkpoint_source != "auto":
-        return _resolve_explicit_source(reference, checkpoint_source, registry=registry, hf_token=hf_token)
+        return _resolve_explicit_source(
+            reference, checkpoint_source, config_context=config_context, registry=registry, hf_token=hf_token
+        )
 
     if reference in (_load_bundled_registry() if registry is None else registry):
         return _CheckpointReference("zoo", reference)
-    if reference in _group_options(_CHECKPOINT_GROUP):
-        return _CheckpointReference("config", reference)
+    if reference in _group_options(_CHECKPOINT_GROUP, config_context):
+        return _CheckpointReference("config", reference, config_context)
     if reference.startswith("s3://"):
         return _CheckpointReference("s3", reference)
 
@@ -151,6 +172,7 @@ def _resolve_explicit_source(
     reference: str,
     source: _SourceKind,
     *,
+    config_context: "_ConfigContext | None",
     registry: Mapping[str, dict] | None,
     hf_token: str | None,
 ) -> _CheckpointReference:
@@ -171,8 +193,8 @@ def _resolve_explicit_source(
     elif source == "config":
         from regrex._config import _group_options
 
-        if reference in _group_options(_CHECKPOINT_GROUP):
-            return _CheckpointReference("config", reference)
+        if reference in _group_options(_CHECKPOINT_GROUP, config_context):
+            return _CheckpointReference("config", reference, config_context)
         problem = f"not a {_CHECKPOINT_GROUP}/ config option"
     elif source == "s3":
         if reference.startswith("s3://"):
@@ -204,15 +226,21 @@ def _probe_hf_repo(repo_id: str, hf_token: str | None = None) -> None:
     try:
         model_info(repo_id, token=get_hf_token(hf_token))
     except Exception as exc:
-        logger.error(
-            "Hugging Face probe for checkpoint %r failed (%s: %s); no other source is tried. "
-            "For a local file, pass checkpoint_source='local' or spell it './%s'.",
-            repo_id,
-            type(exc).__name__,
-            exc,
-            repo_id,
-        )
+        _note_unreachable(exc, repo_id, "huggingface")
         raise
+
+
+def _note_unreachable(exc: BaseException, reference: str, source: str) -> None:
+    """Log and attach reachability guidance to *exc* without changing its type."""
+    note = (
+        f"Checkpoint {reference!r} could not be reached from source {source!r} "
+        f"({type(exc).__name__}); no other source is tried. Likely causes: a wrong name, "
+        "no access to a gated or private repo, or missing credentials (set HF_TOKEN or run "
+        f"`hf auth login`). For a local file, pass checkpoint_source='local', spell it "
+        f"'./{reference}' or give an absolute path."
+    )
+    logger.error("%s Original error: %s", note, exc)
+    exc.add_note(note)
 
 
 def _load_checkpoint_reference(
@@ -229,8 +257,63 @@ def _load_checkpoint_reference(
     Every call constructs a fresh module; no model is cached. *device* maps
     checkpoint weights when loading; the final mode and placement are left to
     the caller. Pass the *registry* the reference was resolved with. Loader
-    errors propagate.
+    errors propagate; Hugging Face HTTP errors carry the reachability note.
     """
+    from huggingface_hub.errors import HfHubHTTPError
+
+    try:
+        return _load_reference(
+            reference, registry=registry, cache_dir=cache_dir, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
+        )
+    except HfHubHTTPError as exc:
+        _note_unreachable(exc, reference.location, reference.kind)
+        raise
+
+
+def _load_checkpoint_descriptor(descriptor: Mapping[str, Any]) -> BaseModel:
+    """Build a new model from an inline ``conf/checkpoint/`` loader descriptor.
+
+    Errors propagate as for :func:`_load_checkpoint_reference`, including the note.
+    """
+    from huggingface_hub.errors import HfHubHTTPError
+
+    try:
+        return _instantiate_loader(descriptor)
+    except HfHubHTTPError as exc:
+        _note_unreachable(exc, str(descriptor.get("path", descriptor["_target_"])), "mapping")
+        raise
+
+
+@contextmanager
+def _loader_errors() -> Iterator[None]:
+    """Re-raise a loader's own error rather than Hydra's ``InstantiationException`` wrapper."""
+    from hydra.errors import InstantiationException
+
+    try:
+        yield
+    except InstantiationException as exc:
+        if exc.__cause__ is None:
+            raise
+        raise exc.__cause__ from None
+
+
+def _instantiate_loader(descriptor: Mapping[str, Any]) -> BaseModel:
+    """Instantiate a loader descriptor as written, with the loader's own errors."""
+    import hydra.utils
+
+    with _loader_errors():
+        return cast(BaseModel, hydra.utils.instantiate(descriptor, _convert_="all"))
+
+
+def _load_reference(
+    reference: _CheckpointReference,
+    *,
+    registry: Mapping[str, dict] | None,
+    cache_dir: str | Path | None,
+    device: str | None,
+    s3_kwargs: dict | None,
+    hf_token: str | None,
+) -> BaseModel:
     cache = Path(cache_dir) if cache_dir else DEFAULT_CACHE_DIR
     if reference.kind == "zoo":
         if registry is not None:
@@ -249,10 +332,13 @@ def _load_checkpoint_reference(
     if reference.kind == "config":
         from regrex._config import _compose_config
 
-        cfg = _compose_config(overrides=[f"+{_CHECKPOINT_GROUP}={reference.location}"])
-        return _call_checkpoint_loader(
-            cfg[_CHECKPOINT_GROUP], cache=cache, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
+        cfg = _compose_config(
+            overrides=[f"+{_CHECKPOINT_GROUP}={reference.location}"], context=reference.config_context
         )
+        with _loader_errors():
+            return _call_checkpoint_loader(
+                cfg[_CHECKPOINT_GROUP], cache=cache, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
+            )
     if reference.kind in ("s3", "huggingface"):
         return _load_checkpoint_source(
             reference.location, device=device, cache_dir=cache, s3_kwargs=s3_kwargs, hf_token=hf_token
