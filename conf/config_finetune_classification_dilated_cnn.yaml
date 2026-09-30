@@ -11,15 +11,14 @@
 #     finetuning.pretrained_model.name=AllenInstitute/BG-human-dilatedCNN
 defaults:
   - data: sequence_classification
-  - metrics: classification_multiclass
   - logger: wandb
   - trainer: default
-  - loss: cross_entropy
   - optimizer: adam
   - scheduler: warmup
   - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
   - callbacks@callbacks.model_checkpoint: model_checkpoint
   - callbacks@callbacks.early_stopping: early_stopping
+  - task: sequence_classification
   - override hydra/job_logging: custom
   - _self_
 

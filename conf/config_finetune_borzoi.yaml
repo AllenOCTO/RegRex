@@ -1,16 +1,14 @@
 defaults:
   - data: single_species_tables
-  - metrics: enformer  # Multi-bin metrics (same for Borzoi and Enformer)
   - logger: wandb
   - trainer: default
-  - loss: poisson_multinomial  # Borzoi's published objective (total_weight=0.2); override with loss=poisson
   - optimizer: adam
   - scheduler: warmup
   - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
   - callbacks@callbacks.model_checkpoint: model_checkpoint
   - callbacks@callbacks.early_stopping: early_stopping
-  - callbacks@callbacks.correlation_heatmap: correlation_heatmap
-  - callbacks@callbacks.visualize_tracks: visualize_tracks
+  # Borzoi's published objective (total_weight=0.2); override with loss=poisson
+  - task: profile_regression_multinomial
   - override hydra/job_logging: custom
   - _self_
 
