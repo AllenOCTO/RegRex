@@ -24,7 +24,7 @@ finetuning:
     _target_: regrex.models.checkpoint_utils.load_model_from_pretrained
     model_name: ???  # Set to your HuggingFace repo ID, e.g. "your-org/dilated-cnn-human"
     source: huggingface_checkpoint
-    filename: model.ckpt
+    filename: null  # Optional: the repo's .ckpt is found automatically; set to pick one
     architecture: dilated_cnn
 
   # 2. Adapter: conf/head/dilated_cnn.yaml, selected in defaults
