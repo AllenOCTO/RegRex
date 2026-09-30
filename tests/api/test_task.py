@@ -371,6 +371,19 @@ def test_callback_overrides_merge_onto_a_referenced_callbacks_component(tmp_path
     disabled = Task("callback_ref", config_dirs=[lab], callbacks={"tracks": None})
     assert disabled.preview()["config"]["callbacks"] == {"tracks": None}
 
+    library = {"callbacks": {"replacement": {"_target_": f"{MISSING_MODULE}.Callback", "seed": "${seed}"}}}
+    overrides = {"tracks": None, "extra": extra}
+    callbacks_first = Task("callback_ref", config_dirs=[lab], callbacks=overrides, library=library)
+    library_first = Task("callback_ref", config_dirs=[lab], library=library, callbacks=overrides)
+
+    assert callbacks_first.preview() == library_first.preview()
+    assert callbacks_first.preview()["config"]["callbacks"] == {
+        **library["callbacks"],
+        "tracks": None,
+        "extra": extra,
+    }
+    assert Task.from_yaml(callbacks_first.to_yaml(tmp_path / "overridden.yaml")).preview() == callbacks_first.preview()
+
     _write(
         lab / "task" / "callback_dangling.yaml",
         "# @package _global_\ndefaults:\n  - callback_ref\n  - _self_\ncallbacks: ${runner.callbacks}\n",

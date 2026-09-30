@@ -34,7 +34,7 @@ def _config_path() -> str:
     if files("regrex").joinpath("conf", "config_train.yaml").is_file():
         return "pkg://regrex.conf"
 
-    source_root = Path(__file__).resolve().parent.parent
+    source_root = Path(__file__).resolve().parents[2]
     manifest = source_root / "pyproject.toml"
     source_conf = source_root / "conf"
     if manifest.is_file() and (source_conf / "config_train.yaml").is_file():
