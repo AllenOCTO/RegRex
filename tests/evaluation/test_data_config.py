@@ -11,6 +11,7 @@ from hydra.utils import instantiate
 from omegaconf import OmegaConf
 
 from regrex.data.lightning_datamodule import ZarrDataModule
+from regrex.evaluation import evaluator
 from regrex.evaluation.evaluator import _resolve_data_config
 from regrex.evaluation.manifest import EvaluationManifest
 from regrex.evaluation.prepare_manifest import build_stage1_entry, prepare_evaluation_manifest
@@ -117,6 +118,27 @@ def test_dataset_only_selection_requires_loading_preset(caplog: pytest.LogCaptur
     with pytest.raises(ValueError, match="explicit datamodule"):
         _resolve_data_config("single_species_toy", seed=37)
     assert "single_species_toy" in caplog.text
+
+
+def test_unpackaged_datamodule_yaml_names_missing_directive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A loading preset without ``# @package data`` lands under ``cfg.datamodule`` and is reported as such."""
+    (tmp_path / "datamodule").mkdir()
+    (tmp_path / "datamodule" / "unpackaged.yaml").write_text(
+        "_target_: regrex.data.lightning_datamodule.ZarrDataModule\nbatch_size: 4\n"
+    )
+    real_compose = evaluator._compose_config
+    monkeypatch.setattr(
+        evaluator,
+        "_compose_config",
+        lambda overrides: real_compose(overrides=[*overrides, f"hydra.searchpath=[file://{tmp_path}]"]),
+    )
+    with pytest.raises(ValueError, match="must start with '# @package data'"):
+        _resolve_data_config("single_species_toy", 37, "unpackaged")
+    assert "datamodule=unpackaged" in caplog.text
+    cfg = _resolve_data_config("single_species_toy", 37, "toy")
+    assert cfg._target_ == "regrex.data.lightning_datamodule.ZarrDataModule"
 
 
 def test_composition_preserves_active_hydra_state() -> None:

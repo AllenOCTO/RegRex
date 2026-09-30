@@ -15,7 +15,7 @@ from hydra.errors import HydraException
 from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
 
-from regrex._config import _compose_config
+from regrex._config import _compose_config, _config_root
 from regrex.evaluation.manifest import (
     EvalEntry,
     EvaluationManifest,
@@ -79,20 +79,28 @@ def _resolve_data_config(dataset_name: str, seed: int, datamodule: str | None = 
         ValueError: If a selection cannot be composed or the loading selector is inappropriate.
     """
     overrides = [f"+data={dataset_name}", f"+seed={seed}"]
+    if datamodule is not None:
+        # Data configs carry no defaults list, so the raw file shows whether a datamodule is built in.
+        identity_file = _config_root().joinpath("data", f"{dataset_name}.yaml")
+        if identity_file.is_file() and "_target_" in OmegaConf.create(identity_file.read_text(encoding="utf-8")):
+            msg = f"data={dataset_name} already defines a datamodule; omit the datamodule selector."
+            logger.error(msg)
+            raise ValueError(msg)
+        overrides.append(f"+datamodule={datamodule}")
     try:
         cfg = _compose_config(overrides=overrides)
-        if datamodule is not None:
-            if "_target_" in cfg.data:
-                msg = f"data={dataset_name} already defines a datamodule; omit the datamodule selector."
-                logger.error(msg)
-                raise ValueError(msg)
-            cfg = _compose_config(overrides=[*overrides, f"+datamodule={datamodule}"])
     except HydraException as exc:
         msg = f"Cannot compose evaluation data={dataset_name}, datamodule={datamodule}: {exc}"
         logger.error(msg)
         raise ValueError(msg) from exc
     if "_target_" not in cfg.data:
-        msg = f"data={dataset_name} requires an explicit datamodule loading selector."
+        if "datamodule" in cfg:
+            msg = (
+                f"datamodule={datamodule} composed under cfg.datamodule instead of cfg.data; "
+                "its YAML must start with '# @package data'."
+            )
+        else:
+            msg = f"data={dataset_name} requires an explicit datamodule loading selector."
         logger.error(msg)
         raise ValueError(msg)
     resolved = OmegaConf.to_container(cfg.data, resolve=True)

@@ -82,6 +82,11 @@ Hydra's `hydra.searchpath` override adds config groups, for example an
 regrex-train --cfg job 'hydra.searchpath=[file:///absolute/path/to/lab_conf]' optimizer=lab_adam
 ```
 
+Custom loading presets in a `datamodule/` group must start with `# @package data`,
+like the packaged ones, so Hydra merges them into the `data.*` node. Without the
+directive the preset lands under `datamodule.*` and composition fails with an error
+that names the missing directive.
+
 Use `--config-path /absolute/path/to/complete_conf` only to **replace** the main
 configuration root with a complete configuration tree. It does not keep packaged
 defaults available automatically.
