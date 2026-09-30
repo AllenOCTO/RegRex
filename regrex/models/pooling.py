@@ -5,6 +5,8 @@ planned scalar readout head can import it without pulling data/model packages in
 cycle; it depends only on :mod:`torch` and the project logger.
 """
 
+from typing import ClassVar
+
 import torch
 from torch import nn
 
@@ -77,14 +79,27 @@ class PoolingStrategy(nn.Module):
     content). All strategies are differentiable with respect to ``x`` and safe in
     ``forward`` / ``forward_onehot`` and training paths.
 
-    The AlphaGenome scalar adapter extracts biological spans before encoding for
-    :class:`AdaptiveAvgPoolFlatten`; its encoder outputs need no ``bin_mask``.
-    Other strategies retain their existing adapter behavior.
+    A head attached at a backbone cut point extracts biological spans before encoding
+    for :class:`AdaptiveAvgPoolFlatten`; its cut-point outputs need no ``bin_mask``.
+    Other strategies pool the full frame.
+
+    ``auto_params`` names the constructor parameters that a head config may write as
+    ``auto``; the head builder fills them with the cut point's bin count before
+    instantiation, so the strategy never sees the string. :meth:`check_input_bins` is
+    the one bin-count rule, shared by :meth:`forward` and the head builder.
     """
+
+    auto_params: ClassVar[tuple[str, ...]] = ()
 
     def feature_dim(self, in_channels: int) -> int:
         """Return the pooled feature width for a given input channel count."""
         raise NotImplementedError
+
+    def check_input_bins(self, input_bins: int) -> None:
+        """Raise ``ValueError`` if this strategy cannot pool ``input_bins`` bins.
+
+        The default accepts any bin count.
+        """
 
     def forward(self, x: torch.Tensor, bin_mask: torch.Tensor | None = None) -> torch.Tensor:
         raise NotImplementedError
@@ -120,6 +135,8 @@ class FlattenPool(PoolingStrategy):
     unwired ``bin_mask`` hook (#260).
     """
 
+    auto_params = ("n_bins",)
+
     def __init__(self, n_bins: int) -> None:
         super().__init__()
         if n_bins < 1:
@@ -131,15 +148,18 @@ class FlattenPool(PoolingStrategy):
     def feature_dim(self, in_channels: int) -> int:
         return in_channels * self.n_bins
 
-    def forward(self, x: torch.Tensor, bin_mask: torch.Tensor | None = None) -> torch.Tensor:
-        batch, length, channels = x.shape
-        if length != self.n_bins:
+    def check_input_bins(self, input_bins: int) -> None:
+        if input_bins != self.n_bins:
             msg = (
-                f"FlattenPool is fixed-length: input_bins ({length}) must equal n_bins "
+                f"FlattenPool is fixed-length: input_bins ({input_bins}) must equal n_bins "
                 f"({self.n_bins}). Use CenterCropPool to crop a longer input, or fix n_bins."
             )
             logger.error(msg)
             raise ValueError(msg)
+
+    def forward(self, x: torch.Tensor, bin_mask: torch.Tensor | None = None) -> torch.Tensor:
+        batch, length, channels = x.shape
+        self.check_input_bins(length)
         if bin_mask is not None:
             msg = "FlattenPool does not support bin_mask (fixed position-specific weights); pass bin_mask=None."
             logger.error(msg)
@@ -166,12 +186,15 @@ class CenterCropPool(PoolingStrategy):
     def feature_dim(self, in_channels: int) -> int:
         return in_channels * self.n_bins
 
-    def forward(self, x: torch.Tensor, bin_mask: torch.Tensor | None = None) -> torch.Tensor:
-        batch, length, channels = x.shape
-        if length < self.n_bins:
-            msg = f"CenterCropPool requires input_bins ({length}) >= n_bins ({self.n_bins})."
+    def check_input_bins(self, input_bins: int) -> None:
+        if input_bins < self.n_bins:
+            msg = f"CenterCropPool requires input_bins ({input_bins}) >= n_bins ({self.n_bins})."
             logger.error(msg)
             raise ValueError(msg)
+
+    def forward(self, x: torch.Tensor, bin_mask: torch.Tensor | None = None) -> torch.Tensor:
+        batch, length, channels = x.shape
+        self.check_input_bins(length)
         x = _apply_bin_mask(x, bin_mask)
         start = (length - self.n_bins) // 2
         x = x[:, start : start + self.n_bins, :]

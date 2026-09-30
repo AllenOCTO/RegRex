@@ -1,13 +1,17 @@
 """
 Model adapters for finetuning.
 
-Provides a registry pattern for wrapping models with new prediction heads
-while maintaining the BaseModel interface. Supports model-specific adapters
-(e.g., EnformerAdapter wrapping enformer_pytorch.HeadAdapterWrapper) and
-a generic fallback for models without custom adapters.
+Adapters are heads that attach at a backbone's implicit ``output`` cut point: they wrap
+a pretrained model, replace its final prediction head and keep the BaseModel interface.
+A head config names the adapter class in ``_target_``; the shared head builder
+(:mod:`regrex.models.head_builder`) checks it against the backbone and builds it.
+Model-specific adapters (e.g. EnformerAdapter wrapping
+enformer_pytorch.HeadAdapterWrapper) sit next to a generic fallback for models without
+custom adapters.
 
 All adapters:
 - Accept a pretrained BaseModel instance and new num_tracks
+- Declare the backbone classes they accept (``accepted_backbones``)
 - Replace the final prediction head with a randomly-initialized head
 - Preserve all BaseModel interface properties and methods
 - Handle integer-encoded input via forward() (not one-hot)
@@ -20,11 +24,8 @@ from typing import TYPE_CHECKING, Any, cast
 import torch
 import torch.nn as nn
 
-from regrex.models.base import BaseModel
-from regrex.models.pooling import AdaptiveAvgPoolFlatten, MeanPool, PoolingStrategy
-from regrex.models.readout_head import ScalarReadoutHead
+from regrex.models.base import BaseModel, CutPoint, ModelConstraints
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import indices_to_onehot
 
 if TYPE_CHECKING:
     from regrex.models.dilated_cnn import DilatedCNN
@@ -56,6 +57,16 @@ class BaseAdapter(BaseModel):
         self.base_model = model
         self.new_num_tracks = num_tracks
         self._target_names: list[str] | dict[str, list[str]] | None = None  # Can be overridden by Lightning module
+
+    @classmethod
+    def accepted_backbones(cls) -> tuple[type[BaseModel], ...] | None:
+        """Backbone classes this adapter can wrap; the default accepts any BaseModel."""
+        return (BaseModel,)
+
+    @classmethod
+    def constraints_for(cls, head_params: Mapping[str, Any], cut: CutPoint | None) -> ModelConstraints | None:
+        """Head-specific geometry rules; ``None`` keeps the backbone's own constraints."""
+        return None
 
     @abstractmethod
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -128,6 +139,12 @@ class EnformerAdapter(BaseAdapter):
         >>> adapter = EnformerAdapter(pretrained, num_tracks=50)
         >>> # Now adapter implements BaseModel and can be used for finetuning
     """
+
+    @classmethod
+    def accepted_backbones(cls) -> tuple[type[BaseModel], ...]:
+        from regrex.models.enformer import EnformerWrapper
+
+        return (EnformerWrapper,)
 
     def __init__(
         self,
@@ -247,6 +264,12 @@ class BorzoiAdapter(BaseAdapter):
         >>> adapter = BorzoiAdapter(pretrained, num_tracks=50, species="human")
         >>> # Now adapter implements BaseModel and can be used for finetuning
     """
+
+    @classmethod
+    def accepted_backbones(cls) -> tuple[type[BaseModel], ...]:
+        from regrex.models.borzoi import BorzoiWrapper
+
+        return (BorzoiWrapper,)
 
     def __init__(
         self,
@@ -400,54 +423,37 @@ class BorzoiAdapter(BaseAdapter):
         }
 
 
-# AlphaGenome encoder channel dim (C in the encoder trunk (B, C, T)); default
-# in_channels for the scalar readout head. Overridable for a differently-sized backbone.
-ALPHAGENOME_ENCODER_DIM = 1536
-
-
 class AlphaGenomeAdapter(BaseAdapter):
     """
-    Adapter for AlphaGenome models, with two readout modes.
+    Adapter for AlphaGenome genomic-track finetuning.
 
-    ``readout="tracks"`` (default) — replaces the target-modality head with a fresh
+    Replaces the target-modality head with a fresh
     :class:`~alphagenome_pytorch.heads.GenomeTracksHead` for ``num_tracks`` and runs the
     full pretrained backbone (encoder + transformer tower + embedders), returning binned
-    ``(B, output_bins, C)``. This is genomic-track fine-tuning; the backbone can be frozen
-    via :func:`apply_freezing_config`.
+    ``(B, output_bins, C)``. The backbone can be frozen via :func:`apply_freezing_config`.
 
-    ``readout="scalar"`` — runs only the AlphaGenome *encoder* and hands its per-bin
-    embedding to a shared :class:`~regrex.models.readout_head.ScalarReadoutHead` (masked
-    pooling + linear/MLP), returning one scalar per track ``(B, 1, C)`` — the MPRA
-    activity / scalar-regression readout (encoder resolution ~128 bp). The adapter's only
-    scalar-mode responsibility is the AlphaGenome-specific bit: extracting the encoder and
-    transposing its channels-first ``(B, C, T)`` output to the channels-last ``(B, T, C)``
-    the readout expects. Pooling, the MLP head, and their validation live in
-    ``ScalarReadoutHead``.
-
-    Either mode accepts integer-encoded or one-hot sequences via :meth:`forward` /
-    :meth:`forward_onehot`.
+    Scalar (e.g. MPRA) readouts attach a
+    :class:`~regrex.models.readout_head.ScalarReadoutHead` at the AlphaGenome
+    ``encoder`` cut point through :mod:`regrex.models.head_builder` instead.
 
     Example:
         >>> from regrex.models.alphagenome import AlphaGenomeWrapper
         >>> pretrained = AlphaGenomeWrapper.from_pretrained()
         >>> tracks = AlphaGenomeAdapter(pretrained, num_tracks=50, modality="atac")
-        >>> mpra = AlphaGenomeAdapter(pretrained, num_tracks=1, readout="scalar")  # MPRA
     """
+
+    @classmethod
+    def accepted_backbones(cls) -> tuple[type[BaseModel], ...]:
+        from regrex.models.alphagenome import AlphaGenomeWrapper
+
+        return (AlphaGenomeWrapper,)
 
     def __init__(
         self,
         model: BaseModel,
         num_tracks: int,
-        readout: str = "tracks",
         modality: str = "atac",
         primary_resolution: int = 128,
-        pooling: PoolingStrategy | Mapping[str, Any] | None = None,
-        hidden_sizes: list[int] | None = None,
-        dropout: float = 0.0,
-        activation: str = "relu",
-        in_channels: int = ALPHAGENOME_ENCODER_DIM,
-        input_length: int | None = None,
-        **kwargs,
     ):
         """
         Initialize AlphaGenome adapter.
@@ -455,48 +461,20 @@ class AlphaGenomeAdapter(BaseAdapter):
         Args:
             model: Pretrained :class:`~regrex.models.alphagenome.AlphaGenomeWrapper`.
             num_tracks: Number of output tracks for the new head.
-            readout: ``"tracks"`` (binned ``GenomeTracksHead``, default) or ``"scalar"``
-                (encoder + ``ScalarReadoutHead`` -> one scalar per track).
-            modality: (tracks) Assay modality whose head to replace
+            modality: Assay modality whose head to replace
                 (``"atac"`` | ``"dnase"`` | ``"rna_seq"`` | ``"procap"`` |
                 ``"cage"`` | ``"chip_tf"`` | ``"chip_histone"``).
-            primary_resolution: (tracks) Output resolution in bp (1 or 128).
-            pooling: (scalar) A :class:`~regrex.models.pooling.PoolingStrategy` collapsing
-                the encoder bin axis (e.g. ``MeanPool()``, ``FlattenPool(n_bins=2)``,
-                ``AdaptiveAvgPoolFlatten(4)``, ``CenterCropPool(2)``). Defaults to ``MeanPool()``.
-            hidden_sizes: (scalar) MLP head hidden widths; empty/``None`` = single linear.
-            dropout: (scalar) Dropout after each hidden layer.
-            activation: (scalar) Hidden-layer activation, ``"relu"`` or ``"gelu"``.
-            in_channels: (scalar) Encoder per-bin channel dim (AlphaGenome = 1536).
-            input_length: (scalar) Expected input length in bp; overrides the large native
-                AlphaGenome ``input_length`` so downstream cropping/metadata reflect the
-                short MPRA construct. Delegates to the base model when ``None``.
-            **kwargs: Additional kwargs (ignored, for interface compatibility).
+            primary_resolution: Output resolution in bp (1 or 128).
         """
         super().__init__(model, num_tracks)
 
-        if kwargs:
-            logger.debug(f"Ignoring unused kwargs for AlphaGenomeAdapter: {list(kwargs.keys())}")
+        from alphagenome_pytorch import AlphaGenome
+        from alphagenome_pytorch.heads import GenomeTracksHead
 
         from regrex.models.alphagenome import AlphaGenomeWrapper
 
         if not isinstance(model, AlphaGenomeWrapper):
             raise ValueError(f"AlphaGenomeAdapter expects an AlphaGenomeWrapper instance, got {type(model).__name__}")
-        if readout not in ("tracks", "scalar"):
-            raise ValueError(f"readout must be 'tracks' or 'scalar', got {readout!r}")
-
-        self._readout = readout
-        self._input_length_override = input_length
-
-        if readout == "tracks":
-            self._init_tracks_head(model, num_tracks, modality, primary_resolution)
-        else:
-            self._init_scalar_head(num_tracks, pooling, hidden_sizes, dropout, activation, in_channels)
-
-    def _init_tracks_head(self, model: BaseModel, num_tracks: int, modality: str, primary_resolution: int) -> None:
-        """Binned readout: replace the modality's ``GenomeTracksHead`` and run the full backbone."""
-        from alphagenome_pytorch import AlphaGenome
-        from alphagenome_pytorch.heads import GenomeTracksHead
 
         ag_model = cast(AlphaGenome, model.model)  # the underlying alphagenome_pytorch.AlphaGenome
 
@@ -530,182 +508,30 @@ class AlphaGenomeAdapter(BaseAdapter):
             f"resolution={primary_resolution}bp, num_tracks={num_tracks}"
         )
 
-    @staticmethod
-    def _resolve_pooling(pooling: PoolingStrategy | Mapping[str, Any] | None) -> PoolingStrategy:
-        """Resolve the ``pooling`` argument to a :class:`PoolingStrategy`.
-
-        ``None`` -> :class:`MeanPool`; a strategy object -> itself; a Hydra config mapping
-        (``{_target_: ..., ...}``, as it arrives from a finetuning config) -> instantiated.
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
-        if pooling is None:
-            return MeanPool()
-        if isinstance(pooling, PoolingStrategy):
-            return pooling
-        if not isinstance(pooling, Mapping):
-            msg = f"pooling must be a PoolingStrategy or a config mapping, got {type(pooling).__name__}."
-            logger.error(msg)
-            raise ValueError(msg)
-        import hydra
-
-        resolved = hydra.utils.instantiate(pooling)
-        if not isinstance(resolved, PoolingStrategy):
-            msg = f"pooling config must instantiate a PoolingStrategy, got {type(resolved).__name__}."
-            logger.error(msg)
-            raise ValueError(msg)
-        return resolved
-
-    def _init_scalar_head(
-        self,
-        num_tracks: int,
-        pooling: PoolingStrategy | Mapping[str, Any] | None,
-        hidden_sizes: list[int] | None,
-        dropout: float,
-        activation: str,
-        in_channels: int,
-    ) -> None:
-        """Scalar readout: encoder only + shared ScalarReadoutHead -> ``(B, 1, C)``.
-
-        The encoder is read from ``self.base_model.model`` at forward time rather than
-        stored here, so it is not registered as a duplicate submodule of the adapter.
-        """
-        resolved_pooling = self._resolve_pooling(pooling)
-        # ScalarReadoutHead validates the pooling object, activation, and the channel dim.
-        self.readout = ScalarReadoutHead(
-            in_channels=in_channels,
-            num_tracks=num_tracks,
-            pooling=resolved_pooling,
-            hidden_sizes=hidden_sizes,
-            dropout=dropout,
-            activation=activation,
-        )
-        logger.info(
-            f"Created AlphaGenomeAdapter (scalar): pooling={type(resolved_pooling).__name__}, num_tracks={num_tracks}"
-        )
-
-    def forward(self, x: torch.Tensor, content_mask: torch.Tensor | None = None) -> torch.Tensor:
-        """
-        Forward pass with integer-encoded or one-hot input.
+        Forward pass with integer-encoded input.
 
         Args:
-            x: Integer-encoded ``(B, L)`` or one-hot ``(B, L, 4)`` sequence.
+            x: Integer-encoded ``(B, L)`` sequence.
 
         Returns:
-            ``(B, output_bins, C)`` for ``readout="tracks"``, ``(B, 1, C)`` for
-            ``readout="scalar"``.
+            ``(B, output_bins, C)`` predictions.
         """
-        if self._readout == "tracks":
-            return self.adapted_model.forward(x)
-        return self.forward_onehot(indices_to_onehot(x), content_mask=content_mask)
+        return self.adapted_model.forward(x)
 
-    def forward_onehot(
-        self,
-        x: torch.Tensor,
-        species: str | None = None,
-        content_mask: torch.Tensor | None = None,
-    ) -> torch.Tensor:
+    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
         """
         Forward pass with one-hot input.
 
         Args:
             x: One-hot ``(B, L, 4)`` sequence.
             species: Unused; organism is fixed at wrapper construction time.
-            content_mask: Optional bp-resolution ``(B, L)`` boolean mask. In scalar
-                adaptive-pooling mode, ``True`` positions must form one centered,
-                contiguous biological span per sample. Spans are extracted before
-                encoding and batched by length so the encoder context is independent
-                of the surrounding frame.
 
         Returns:
-            ``(B, output_bins, C)`` for ``readout="tracks"``, ``(B, 1, C)`` for
-            ``readout="scalar"``. The scalar path extracts the encoder trunk ``(B, C, T)``
-            and transposes it to ``(B, T, C)`` for the readout; gradients are preserved.
+            ``(B, output_bins, C)`` predictions; gradients are preserved.
         """
-        if self._readout == "tracks":
-            return self.adapted_model.forward_onehot(x, species=species)
-        from alphagenome_pytorch import AlphaGenome
-
-        # Read the encoder through the wrapped model (already registered under
-        # base_model.model) rather than holding a second reference to it.
-        ag_model = cast(AlphaGenome, self.base_model.model)
-        if content_mask is not None and self.consumes_content_mask:
-            return self._forward_content_spans(x, content_mask)
-        trunk, _ = ag_model.encoder(x)  # (B, C, T), channels-first
-        return self.readout(trunk.transpose(1, 2))  # -> (B, T, C) -> (B, 1, C)
-
-    def _forward_content_spans(
-        self,
-        x: torch.Tensor,
-        content_mask: torch.Tensor,
-    ) -> torch.Tensor:
-        """Encode equal-length biological spans together, preserving order and gradients."""
-        from alphagenome_pytorch import AlphaGenome
-
-        from regrex.models.alphagenome import ALPHAGENOME_DEFAULT_BIN_SIZE
-
-        input_shape = (x.size(0), x.size(1))
-        if tuple(content_mask.shape) != input_shape:
-            msg = f"content_mask shape {tuple(content_mask.shape)} must match sequence shape {input_shape}."
-            logger.error(msg)
-            raise ValueError(msg)
-        if content_mask.dtype != torch.bool:
-            msg = f"content_mask must have dtype bool, got {content_mask.dtype}."
-            logger.error(msg)
-            raise ValueError(msg)
-
-        content_mask = content_mask.to(device=x.device)
-        valid_bp = content_mask.sum(dim=1)
-        if not bool((valid_bp > 0).all()):
-            msg = "content_mask must contain a non-empty valid span for every sample."
-            logger.error(msg)
-            raise ValueError(msg)
-        bp_start = (input_shape[1] - valid_bp) // 2
-        bp_positions = torch.arange(input_shape[1], device=content_mask.device).unsqueeze(0)
-        expected_mask = (bp_positions >= bp_start.unsqueeze(1)) & (bp_positions < (bp_start + valid_bp).unsqueeze(1))
-        if not bool((content_mask == expected_mask).all()):
-            msg = "content_mask must contain one centered contiguous valid span per sample."
-            logger.error(msg)
-            raise ValueError(msg)
-
-        ag_model = cast(AlphaGenome, self.base_model.model)
-        predictions = []
-        sample_order = []
-        for length in valid_bp.unique():
-            sample_indices = torch.where(valid_bp == length)[0]
-            sequences = x[sample_indices][content_mask[sample_indices]].reshape(sample_indices.numel(), -1, x.size(2))
-            trunk, _ = ag_model.encoder(sequences)
-            expected_bins = (sequences.size(1) + ALPHAGENOME_DEFAULT_BIN_SIZE - 1) // ALPHAGENOME_DEFAULT_BIN_SIZE
-            if trunk.size(2) != expected_bins:
-                msg = (
-                    f"AlphaGenome encoder returned {trunk.size(2)} bins for L={sequences.size(1)}; "
-                    f"expected ceil(L / {ALPHAGENOME_DEFAULT_BIN_SIZE}) = {expected_bins}."
-                )
-                logger.error(msg)
-                raise ValueError(msg)
-            predictions.append(self.readout(trunk.transpose(1, 2)))
-            sample_order.append(sample_indices)
-        return torch.cat(predictions, dim=0)[torch.cat(sample_order).argsort()]
-
-    @property
-    def consumes_content_mask(self) -> bool:
-        """Consume bp masks only for scalar valid-span adaptive pooling."""
-        return self._readout == "scalar" and isinstance(self.readout.pooling, AdaptiveAvgPoolFlatten)
-
-    @property
-    def input_length(self) -> int:
-        """Expected input length; scalar mode may override the large native value."""
-        if self._input_length_override is not None:
-            return self._input_length_override
-        return self.base_model.input_length
-
-    @property
-    def bin_size(self) -> int:
-        """1 in scalar mode (one value per sequence); delegates in tracks mode."""
-        return 1 if self._readout == "scalar" else self.base_model.bin_size
-
-    @property
-    def output_bins(self) -> int:
-        """1 in scalar mode (one value per sequence); delegates in tracks mode."""
-        return 1 if self._readout == "scalar" else self.base_model.output_bins
+        return self.adapted_model.forward_onehot(x, species=species)
 
     @property
     def freezing_structure(self) -> dict[str, list[str]]:
@@ -715,25 +541,12 @@ class AlphaGenomeAdapter(BaseAdapter):
         Because :attr:`base_model` is registered under ``base_model`` in
         :meth:`named_modules`, all backbone paths are prefixed accordingly.
 
-        Scalar mode (encoder + readout):
-
-        - ``backbone`` / ``encoder`` — the CNN sequence encoder.
-        - ``head`` — the ``ScalarReadoutHead`` (pooling + MLP).
-
-        Tracks mode (full backbone + track head):
-
         - ``backbone`` — entire AlphaGenome model.
         - ``encoder`` — CNN sequence encoder.
         - ``transformer`` — transformer tower.
         - ``embedders`` — output embedders and decoder (upstream of heads).
         - ``head`` — the replaced prediction head for the target modality.
         """
-        if self._readout == "scalar":
-            return {
-                "backbone": ["base_model.model.encoder"],
-                "encoder": ["base_model.model.encoder"],
-                "head": ["readout"],
-            }
         return {
             "backbone": ["base_model.model"],
             "encoder": ["base_model.model.encoder"],
@@ -768,6 +581,12 @@ class DilatedCNNAdapter(BaseAdapter):
     """
 
     base_model: "DilatedCNN"
+
+    @classmethod
+    def accepted_backbones(cls) -> tuple[type[BaseModel], ...]:
+        from regrex.models.dilated_cnn import DilatedCNN
+
+        return (DilatedCNN,)
 
     def __init__(
         self,
@@ -1024,61 +843,3 @@ class GenericHeadAdapter(BaseAdapter):
         """
         base_structure = self.base_model.freezing_structure
         return {group: [f"base_model.{p}" for p in patterns] for group, patterns in base_structure.items()}
-
-
-def _build_alphagenome_scalar_adapter(model: BaseModel, num_tracks: int, **kwargs: Any) -> AlphaGenomeAdapter:
-    """Registry alias: :class:`AlphaGenomeAdapter` in ``readout="scalar"`` (MPRA) mode."""
-    kwargs.setdefault("readout", "scalar")
-    return AlphaGenomeAdapter(model, num_tracks, **kwargs)
-
-
-# Adapter Registry
-def get_adapter_for_model(
-    model: BaseModel,
-    model_type: str,
-    num_tracks: int,
-    **adapter_kwargs: Any,
-) -> BaseAdapter:
-    """
-    Factory function to create the appropriate adapter for a model.
-
-    Args:
-        model: Pretrained model implementing BaseModel interface
-        model_type: Type of adapter to create:
-            - "enformer": Use EnformerAdapter (wraps HeadAdapterWrapper)
-            - "alphagenome": Use AlphaGenomeAdapter (readout="tracks": GenomeTracksHead,
-              binned (B, output_bins, num_tracks))
-            - "alphagenome_mpra": Use AlphaGenomeAdapter with readout="scalar" (encoder +
-              ScalarReadoutHead, output (B, 1, num_tracks))
-            - "dilated_cnn": Use DilatedCNNAdapter
-            - "generic": Use GenericHeadAdapter (fallback)
-        num_tracks: Number of output tracks for the new head
-        **adapter_kwargs: Additional kwargs passed to adapter constructor
-
-    Returns:
-        Adapter instance implementing BaseModel interface
-
-    Example:
-        >>> adapter = get_adapter_for_model(
-        ...     model=pretrained_enformer,
-        ...     model_type="enformer",
-        ...     num_tracks=50,
-        ...     post_transformer_embed=False,
-        ... )
-    """
-    adapters: dict[str, Callable[..., BaseAdapter]] = {
-        "enformer": EnformerAdapter,
-        "borzoi": BorzoiAdapter,
-        "alphagenome": AlphaGenomeAdapter,
-        "alphagenome_mpra": _build_alphagenome_scalar_adapter,
-        "dilated_cnn": DilatedCNNAdapter,
-        "generic": GenericHeadAdapter,
-    }
-
-    if model_type not in adapters:
-        msg = f"Unknown adapter type '{model_type}'. Available types: {list(adapters.keys())}."
-        logger.error(msg)
-        raise ValueError(msg)
-
-    adapter_class = adapters[model_type]
-    return adapter_class(model, num_tracks, **adapter_kwargs)

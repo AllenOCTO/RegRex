@@ -162,6 +162,27 @@ class ZarrDataModule(L.LightningDataModule):
                 logger.info("Test split is empty; skipping test.")
                 self.test_dataset = None
 
+    @property
+    def input_length(self) -> int:
+        """Model input length in bp of the training split (available after :meth:`setup`).
+
+        Raises:
+            RuntimeError: If called before ``setup(stage="train")``.
+            ValueError: If multi-species training datasets disagree on the length.
+        """
+        if self.train_dataset is None:
+            msg = "ZarrDataModule.input_length is available after setup(stage='train')."
+            logger.error(msg)
+            raise RuntimeError(msg)
+        if isinstance(self.train_dataset, MultiSpecieRandomDataset):
+            lengths = {species: dataset.input_length for species, dataset in self.train_dataset.datasets.items()}
+            if len(set(lengths.values())) != 1:
+                msg = f"Training species have different input lengths {lengths}; one model needs one input length."
+                logger.error(msg)
+                raise ValueError(msg)
+            return next(iter(lengths.values()))
+        return self.train_dataset.input_length
+
     def train_dataloader(self) -> DataLoader:
         """Create train dataloader.
 

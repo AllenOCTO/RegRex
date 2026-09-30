@@ -1,3 +1,3 @@
 # EnformerAdapter (wraps HeadAdapterWrapper); num_tracks is inferred from the data.
-model_type: enformer
+_target_: regrex.models.head_adapters.EnformerAdapter
 post_transformer_embed: false  # Use embeddings after final pointwise block

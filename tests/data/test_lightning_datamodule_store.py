@@ -106,3 +106,28 @@ def test_missing_data_fails_in_setup_with_the_path(tmp_path):
     )
     with pytest.raises(FileNotFoundError, match="absent"):
         dm.setup("train")
+
+
+@pytest.mark.parametrize("mode", ["single-species", "multi-species"])
+def test_input_length_is_the_training_window(tmp_path, mode):
+    store = tmp_path / "ds.zarr"
+    species = ["human"] if mode == "single-species" else ["human", "mouse"]
+    for name in species:
+        make_store(store, species=name, n_sequences=6, input_length=12, sequences=_split_sequences())
+    dm = ZarrDataModule(zarr_root=store, mode=mode, species=species, split_config={"method": "annotation"})
+    with pytest.raises(RuntimeError, match="after setup"):
+        _ = dm.input_length
+    dm.setup("train")
+    assert dm.input_length == 12
+
+
+def test_multispecies_input_lengths_must_agree(tmp_path):
+    store = tmp_path / "ds.zarr"
+    for name, length in [("human", 12), ("mouse", 16)]:
+        make_store(store, species=name, n_sequences=6, input_length=length, sequences=_split_sequences())
+    dm = ZarrDataModule(
+        zarr_root=store, mode="multi-species", species=["human", "mouse"], split_config={"method": "annotation"}
+    )
+    dm.setup("train")
+    with pytest.raises(ValueError, match="different input lengths"):
+        _ = dm.input_length

@@ -73,9 +73,10 @@ def test_caller_selects_descriptors_into_legacy_keys(config_name: str, descripto
         assert cfg.finetuning.adapter is None
 
 
-def test_mpra_head_resolves_data_input_length() -> None:
+def test_mpra_head_leaves_bin_count_to_the_builder() -> None:
     cfg = _compose("config_finetune_alphagenome_mpra")
-    assert cfg.finetuning.adapter.input_length == cfg.data.input_length == 281
+    assert cfg.finetuning.adapter.attach == "encoder"
+    assert cfg.finetuning.adapter.pooling.n_bins == "auto"
 
 
 def test_legacy_key_overrides_still_apply() -> None:
@@ -95,5 +96,44 @@ def test_group_override_replaces_only_its_block() -> None:
     assert _plain(cfg.finetuning.pretrained_model) == _plain(
         OmegaConf.load(CONF / "checkpoint" / "borzoi_replicate_0.yaml")
     )
-    assert _plain(cfg.finetuning.adapter) == {"model_type": "borzoi"}
+    assert _plain(cfg.finetuning.adapter) == {"_target_": "regrex.models.head_adapters.BorzoiAdapter"}
     assert cfg.finetuning.freezing == default.finetuning.freezing
+
+
+# caller -> (backbone class, head class) the composed head block selects.
+HEAD_CLASSES = {
+    "config_finetune": ("regrex.models.enformer.EnformerWrapper", "regrex.models.head_adapters.EnformerAdapter"),
+    "config_finetune_borzoi": ("regrex.models.borzoi.BorzoiWrapper", "regrex.models.head_adapters.BorzoiAdapter"),
+    "config_finetune_alphagenome": (
+        "regrex.models.alphagenome.AlphaGenomeWrapper",
+        "regrex.models.head_adapters.AlphaGenomeAdapter",
+    ),
+    "config_finetune_alphagenome_mpra": (
+        "regrex.models.alphagenome.AlphaGenomeWrapper",
+        "regrex.models.readout_head.ScalarReadoutHead",
+    ),
+    "config_finetune_dilated_cnn": (
+        "regrex.models.dilated_cnn.DilatedCNN",
+        "regrex.models.head_adapters.DilatedCNNAdapter",
+    ),
+    "config_finetune_classification_dilated_cnn": (
+        "regrex.models.dilated_cnn.DilatedCNN",
+        "regrex.models.head_adapters.DilatedCNNAdapter",
+    ),
+}
+
+
+@pytest.mark.parametrize(("config_name", "classes"), HEAD_CLASSES.items())
+def test_packaged_head_selects_its_class_and_accepts_the_backbone(config_name: str, classes: tuple) -> None:
+    from hydra.utils import get_class
+
+    from regrex.models.head_builder import resolve_head_config
+
+    backbone, head = classes
+    cfg = _compose(config_name)
+    assert cfg.finetuning.adapter._target_ == head
+    # Output heads keep the checkpoint's geometry; only a cut-point head reads the data length.
+    resolved = resolve_head_config(
+        cfg.finetuning.adapter, get_class(backbone), input_length=cfg.data.get("input_length")
+    )
+    assert "auto" not in str(resolved)

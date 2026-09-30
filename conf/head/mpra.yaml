@@ -1,8 +1,10 @@
-# AlphaGenomeAdapter scalar readout -> (B, 1, 1) for MPRA activity.
-model_type: alphagenome_mpra
+# Scalar readout -> (B, 1, C) for MPRA activity, attached at the backbone's encoder cut
+# point (any backbone that declares one, e.g. AlphaGenome). The builder fills in_channels
+# (cut point), num_tracks and the input length (data).
+_target_: regrex.models.readout_head.ScalarReadoutHead
+attach: encoder
 pooling:                         # concat all encoder bins; needs the exact bin count
   _target_: regrex.models.pooling.FlattenPool
-  n_bins: 3                      # 281 bp -> 3 encoder bins at 128 bp resolution
+  n_bins: auto                   # ceil(input_length / cut bin size): 281 bp -> 3 at 128 bp
 hidden_sizes: [1024]
 dropout: 0.1
-input_length: ${data.input_length}

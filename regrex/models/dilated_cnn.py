@@ -22,7 +22,7 @@ import torch
 import torch.nn as nn
 from omegaconf import DictConfig
 
-from regrex.models.base import BaseModel
+from regrex.models.base import BaseModel, ModelConstraints
 from regrex.models.pooling import masked_mean
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_onehot
@@ -91,6 +91,9 @@ class DilatedCNN(BaseModel):
         Coefficient for explicit L2 regularization of convolution kernels only.
         ``0.0`` disables explicit regularization.
     """
+
+    # Global average pooling: one output bin at 1 bp per bin.
+    constraints = ModelConstraints("scalar", bin_size=1)
 
     def __init__(
         self,

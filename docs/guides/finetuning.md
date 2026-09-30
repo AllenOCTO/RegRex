@@ -120,7 +120,7 @@ uv run python regrex/train.py --config-name config_finetune_alphagenome \
 
 By default the adapter replaces the pretrained head with a single linear layer sized to your tracks (a linear probe). To install a richer head — e.g. a deeper MLP for a new regression or classification task — pass a `head_factory(in_features, num_tracks) -> nn.Module`. The factory builds the head directly; `in_features` is inferred from the pretrained head so it slots in cleanly, and the `(B, output_bins, num_tracks)` output contract is unchanged.
 
-The same argument flows through the model-agnostic entry point `get_adapter_for_model(...)`, so it is reachable from a Hydra `finetuning.adapter` config (`_partial_: true`) without any model-specific code.
+A head block (`finetuning.adapter`) can name an importable factory as `head_factory: {_target_: my_module.mlp_head, _partial_: true}`; the shared head builder instantiates it and passes it to the adapter named in the block's `_target_`.
 
 For a runnable, fully synthetic walkthrough (linear probe vs. custom MLP head, freezing vs. full finetune, and a short training loop) see `tutorials/dilated_cnn_finetuning.py`:
 

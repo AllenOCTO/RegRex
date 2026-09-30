@@ -81,7 +81,15 @@ class BaseLightningModule(L.LightningModule):
         train_metrics_config: list[dict],
         val_metrics_config: list[dict],
         finetuning_config: dict | None = None,
+        input_length: int | None = None,
     ):
+        """
+        Args:
+            input_length: Effective input length in bp from the training data. Saved in
+                the hyperparameters; a finetuning head at a cut point is built for it,
+                and a finetuned model must match it. ``None`` when unknown (e.g. a
+                checkpoint saved before this argument existed).
+        """
         super().__init__()
         self.save_hyperparameters(
             ignore=[
@@ -117,7 +125,7 @@ class BaseLightningModule(L.LightningModule):
 
         # Finetuning mode: load pretrained model, optionally adapt it, apply freezing
         if finetuning_config is not None:
-            self.model: BaseModel = self._build_finetuning_model(finetuning_config, target_names)
+            self.model: BaseModel = self._build_finetuning_model(finetuning_config, target_names, input_length)
         else:
             # Training from scratch: build model via Hydra instantiate
             # The model_config must contain _target_ pointing to the factory.
@@ -160,23 +168,33 @@ class BaseLightningModule(L.LightningModule):
         self,
         finetuning_config: dict,
         target_names: list[str] | dict[str, list[str]],
+        input_length: int | None = None,
     ) -> BaseModel:
         """
         Build model for finetuning mode.
 
-        Loads a pretrained model, optionally applies an adapter, and applies freezing.
+        Loads a pretrained model, optionally attaches a new head through the shared
+        head builder (:func:`~regrex.models.head_builder.attach_head`), and applies
+        freezing. The resolved head config (``auto`` values filled) replaces
+        ``hparams["finetuning_config"]["adapter"]`` so a checkpoint reloads without data.
 
         Args:
             finetuning_config: Dict with keys:
                 - pretrained_model: config for loading pretrained model
-                - adapter: optional config for changing the prediction interface
+                - adapter: optional head config (``_target_``, optional ``attach``)
                 - freezing: config for freezing (freeze_groups or unfreeze_groups)
             target_names: Target names for the new head
+            input_length: Effective input length in bp from the data, or ``None``
 
         Returns:
             Model ready for finetuning
+
+        Raises:
+            ValueError: If the finetuned model's ``input_length`` differs from
+                ``input_length`` (a checkpoint's length is kept unless the head
+                attaches at a cut point).
         """
-        from regrex.models.head_adapters import get_adapter_for_model
+        from regrex.models.head_builder import attach_head
         from regrex.training.freezing import apply_freezing_config
 
         logger.info("Building model for finetuning mode")
@@ -210,16 +228,15 @@ class BaseLightningModule(L.LightningModule):
         # adapter, preserve the loaded module and every pretrained parameter exactly.
         adapter_config = finetuning_config.get("adapter")
         if adapter_config:
-            model_type = adapter_config.get("model_type", "generic")
-            adapter_kwargs = {k: v for k, v in adapter_config.items() if k != "model_type"}
-            finetuning_model = get_adapter_for_model(
-                model=pretrained_model,
-                model_type=model_type,
+            finetuning_model, resolved_head = attach_head(
+                pretrained_model,
+                adapter_config,
                 num_tracks=num_tracks,
-                **adapter_kwargs,
+                input_length=input_length,
             )
             finetuning_model.target_names = target_names
-            logger.info(f"Applied {model_type} adapter with {num_tracks} output tracks")
+            # Save the resolved head so reload (BaseLightningModule(**hparams)) needs no data.
+            self.hparams["finetuning_config"] = {**self.hparams["finetuning_config"], "adapter": resolved_head}
         else:
             pretrained_target_names = pretrained_model.target_names
             if isinstance(pretrained_target_names, dict) or list(pretrained_target_names) != list(target_names):
@@ -244,6 +261,15 @@ class BaseLightningModule(L.LightningModule):
             finetuning_model = pretrained_model
             logger.info(f"Using pretrained model unchanged with {num_tracks} output tracks")
 
+        if input_length is not None and finetuning_model.input_length != input_length:
+            msg = (
+                f"The {type(pretrained_model).__name__} checkpoint fixes input_length={finetuning_model.input_length}; "
+                f"the data input_length is {input_length}. Use data of length {finetuning_model.input_length}; "
+                "adapting a checkpoint to a new length is not supported yet."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
         # 4. Apply freezing
         freezing_config = finetuning_config.get("freezing")
         if freezing_config:
@@ -251,7 +277,7 @@ class BaseLightningModule(L.LightningModule):
         else:
             logger.warning("No freezing config provided - all parameters will be trainable")
 
-        return cast(BaseModel, finetuning_model)
+        return finetuning_model
 
     # ------------------------------------------------------------------
     # Forward

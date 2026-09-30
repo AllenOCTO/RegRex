@@ -175,7 +175,7 @@ def main(cfg: DictConfig):
             elif "checkpoint_path" in pretrained_cfg:
                 logger.info(f"  Checkpoint: {pretrained_cfg.checkpoint_path}")
         if cfg.finetuning.get("adapter"):
-            logger.info(f"  Adapter type: {cfg.finetuning.adapter.get('model_type', 'generic')}")
+            logger.info(f"  Head: {cfg.finetuning.adapter.get('_target_')}")
         else:
             logger.info("  Adapter: none (pretrained model is used unchanged)")
         if "freezing" in cfg.finetuning:
@@ -200,6 +200,7 @@ def main(cfg: DictConfig):
         train_metrics_config=cfg.metrics.train_metrics,
         val_metrics_config=cfg.metrics.val_metrics,
         finetuning_config=cfg.get("finetuning"),
+        input_length=datamodule.input_length,
     )
 
     # Instantiate callbacks
