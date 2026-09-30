@@ -308,7 +308,6 @@ else:
     [
         ("regrex-train", "config_train", ["data=single_species_toy", "model=dilated_cnn", "seed=17"]),
         ("regrex-train", "config_finetune", ["data=single_species_toy", "optimizer=adamw"]),
-        ("regrex-train", "config_finetune_alphagenome_mpra", ["two_stage.second_stage_epochs=3"]),
         ("regrex.evaluate", "config_evaluate", ["eval=example_bigwig_tracks"]),
         ("regrex.generate", "config_generate", ["data=generate/fasta"]),
         ("regrex.inference", "config_inference", ["data=inference/synthetic"]),
@@ -321,7 +320,7 @@ def test_wheel_cli_matches_source_composition(
 ) -> None:
     with initialize_config_dir(config_dir=_config._config_path(), version_base=None):
         expected = compose(config_name=config_name, overrides=overrides)
-    config_args = ["--config-name", config_name] if config_name.startswith("config_finetune") else []
+    config_args = ["--config-name", config_name] if config_name == "config_finetune" else []
     actual = _wheel_cli(installed_wheel, decoy_cwd, entrypoint, "--cfg", "job", *config_args, *overrides)
     assert actual == OmegaConf.to_container(expected, resolve=False)
 

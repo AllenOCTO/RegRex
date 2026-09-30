@@ -1,7 +1,12 @@
 defaults:
   - data: single_species_tables
   - logger: wandb
-  - training: finetune
+  - trainer: default
+  - optimizer: adam
+  - scheduler: warmup
+  - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
+  - callbacks@callbacks.model_checkpoint: model_checkpoint
+  - callbacks@callbacks.early_stopping: early_stopping
   # Borzoi's published objective (total_weight=0.2); override with loss=poisson
   - task: profile_regression_multinomial
   - checkpoint@finetuning.pretrained_model: borzoi_replicate_0
@@ -11,6 +16,13 @@ defaults:
 
 seed: 2301
 
+# Default finetuning learning rate
+learning_rate: 1e-4
+
+matmul_precision:
+  _target_: torch.set_float32_matmul_precision
+  precision: medium
+
 mode: ${data.mode}
 name: finetune_borzoi_${mode}
 
@@ -18,8 +30,18 @@ name: finetune_borzoi_${mode}
 # This section configures the three-step finetuning process:
 # 1. Load pretrained Borzoi model from HuggingFace (conf/checkpoint, selected in defaults)
 # 2. Apply BorzoiAdapter, replacing the human output head (conf/head, selected in defaults)
-# 3. Apply freezing (head only, from conf/training/finetune.yaml). To partially
-#    unfreeze the transformer: finetuning.freezing.unfreeze_groups=[head,transformer]
+# 3. Apply freezing (freeze backbone, keep head trainable)
+finetuning:
+  # 3. Freezing configuration
+  freezing:
+    unfreeze_groups: [head]  # Keep only the new head trainable, freeze everything else
+    # For more control, use freeze_groups instead:
+    #   - Enformer:    freeze_groups: [backbone, conv_tower]
+    #   - Borzoi:      freeze_groups: [conv_tower, transformer]
+    #   - AlphaGenome: freeze_groups: [encoder, transformer]   (see config_finetune_alphagenome.yaml)
+    #   - DilatedCNN:  freeze_groups: [backbone]               (see config_finetune_dilated_cnn.yaml)
+    # To partially unfreeze the transformer:
+    #   unfreeze_groups: [head, transformer]
 
 # Model config (unused in finetuning, kept for compatibility)
 model_config: {}

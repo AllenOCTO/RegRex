@@ -1,7 +1,12 @@
 defaults:
   - data: single_species_tables
   - logger: wandb
-  - training: finetune
+  - trainer: default
+  - optimizer: adam
+  - scheduler: warmup
+  - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
+  - callbacks@callbacks.model_checkpoint: model_checkpoint
+  - callbacks@callbacks.early_stopping: early_stopping
   - task: profile_regression
   - checkpoint@finetuning.pretrained_model: alphagenome_all_folds
   - head@finetuning.adapter: alphagenome
@@ -12,14 +17,23 @@ seed: 2301
 data: # override the batch_size from the default in single_species_tables.yaml
   batch_size: 2  # AlphaGenome has larger inputs; reduce vs. the default of 8
 
+learning_rate: 1e-4
+
+matmul_precision:
+  _target_: torch.set_float32_matmul_precision
+  precision: medium
+
 mode: ${data.mode}
 name: finetune_alphagenome_${mode}
 
 # 1. Pretrained AlphaGenome trunk: conf/checkpoint/alphagenome_all_folds.yaml
 # 2. New modality head: conf/head/alphagenome.yaml (modality/resolution must match 1.)
-# 3. Freezing: head only, from conf/training/finetune.yaml. For partial unfreezing, e.g.
-#    fine-tune embedders + head (transformer stays frozen):
-#    finetuning.freezing.unfreeze_groups=[embedders,head]
+finetuning:
+  # 3. Freeze everything except the new head.
+  freezing:
+    unfreeze_groups: [head]
+    # For partial unfreezing, e.g. fine-tune embedders + head (transformer stays frozen):
+    # unfreeze_groups: [embedders, head]
 
 hydra:
   job:

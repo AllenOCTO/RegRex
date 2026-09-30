@@ -151,8 +151,7 @@ This is necessary because Hydra's struct mode does not allow adding undeclared k
 | AlphaGenome | `backbone`, `encoder`, `transformer`, `embedders`, `head` |
 | DilatedCNN | `backbone`, `conv_blocks`, `head` |
 
-Alternatively, in a YAML config that selects `training: finetune`, set `freeze_groups` and disable the
-setup's default with `unfreeze_groups: null`.
+Alternatively, edit the YAML config directly to use `freeze_groups` without any CLI gymnastics.
 
 ## Differences from training from scratch
 

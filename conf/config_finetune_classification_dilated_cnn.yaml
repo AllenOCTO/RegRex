@@ -12,13 +12,24 @@
 defaults:
   - data: sequence_classification
   - logger: wandb
-  - training: finetune
+  - trainer: default
+  - optimizer: adam
+  - scheduler: warmup
+  - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
+  - callbacks@callbacks.model_checkpoint: model_checkpoint
+  - callbacks@callbacks.early_stopping: early_stopping
   - task: sequence_classification
   - head@finetuning.adapter: dilated_cnn_logits  # raw logits for CrossEntropyLoss
   - override hydra/job_logging: custom
   - _self_
 
 seed: 2301
+learning_rate: 1e-4
+
+matmul_precision:
+  _target_: torch.set_float32_matmul_precision
+  precision: medium
+
 mode: ${data.mode}
 # Output dir is hydraruns/${name}; auto-resume picks up <output_dir>/checkpoints/last.ckpt
 # so a preempted job resumes cleanly. IMPORTANT: keep `name` unique per run — include
@@ -31,7 +42,9 @@ finetuning:
     _target_: regrex.models.model_zoo.load_model
     name: BG-human-dilatedCNN  # resolved from model_zoo.yaml registry
     mode: train
-  # Freezing: linear probe (train only the new head), from conf/training/finetune.yaml.
+
+  freezing:
+    unfreeze_groups: [head]  # linear probe: train only the new head, freeze the backbone
 
 model_config: {}
 
