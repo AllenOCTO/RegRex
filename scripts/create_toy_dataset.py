@@ -14,14 +14,13 @@ Output layout under ``--output-dir``:
     │   └── track2.bw          (one file per N_BIGWIG_TRACKS)
     ├── narrow/
     │   ├── narrow_windows.bed  (one row per NARROW_SEQ_LEN window)
-    │   ├── narrow.zarr/        (DilatedCNN preset: output_bins=1)
-    │   └── tables/
-    │       └── toy_coords.parquet
+    │   └── narrow.zarr/        (DilatedCNN preset: output_bins=1)
     └── wide/
         ├── wide_windows.bed    (one row per WIDE_SEQ_LEN window)
-        ├── wide.zarr/          (transformer preset: output_bins=WIDE_SEQ_LEN // WIDE_BIN_SIZE)
-        └── tables/
-            └── toy_coords.parquet
+        └── wide.zarr/          (transformer preset: output_bins=WIDE_SEQ_LEN // WIDE_BIN_SIZE)
+
+Each store holds the sequence and target arrays plus the ``sequences`` and ``tracks``
+annotations that ``build_from_cfg`` publishes inside the zarr (see ``regrex.data.dataset_store``).
 
 Run:
     uv run python scripts/create_toy_dataset.py --output-dir /path/to/output
@@ -75,7 +74,7 @@ N_WORKERS: int = 2  # parallel zarr-build workers; increase for faster builds
 BATCH_SIZE: int = 32  # windows per write batch
 CHUNK_SIZE: int = 8  # zarr chunk size along the sample axis
 
-# Species name used as the zarr group key and in parquet file names.
+# Species name used as the zarr group key.
 SPECIES: str = "toy"
 
 # FASTA line width — must not change once a zarr is built from this FASTA.
