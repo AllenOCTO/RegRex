@@ -219,10 +219,10 @@ def load_hf_checkpoint(
     if filename is None:
         try:
             files = list_repo_files(repo_id, token=resolved_token)
-        except Exception as e:
-            msg = f"Failed to list files in HuggingFace repo '{repo_id}': {e}"
-            logger.error(msg)
-            raise ValueError(msg) from e
+        except Exception as exc:
+            # Keep the Hub's error type (missing, gated, offline) so callers can tell them apart.
+            logger.error("Failed to list files in HuggingFace repo %r (%s: %s).", repo_id, type(exc).__name__, exc)
+            raise
 
         ckpt_files = [f for f in files if f.endswith(".ckpt")]
         if not ckpt_files:

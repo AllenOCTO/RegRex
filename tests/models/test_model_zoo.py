@@ -8,17 +8,26 @@ import hydra.utils
 import pytest
 import torch.nn as nn
 import yaml
+from huggingface_hub.errors import RepositoryNotFoundError
 from omegaconf import OmegaConf
 
 from regrex.models.borzoi import BorzoiWrapper
+from regrex.models.checkpoint_utils import DEFAULT_CACHE_DIR
 from regrex.models.enformer import EnformerWrapper
 from regrex.models.model_zoo import (
-    DEFAULT_CACHE_DIR,
     _load_bundled_registry,
     _load_registry,
     list_models,
     load_model,
 )
+
+
+@pytest.fixture(autouse=True)
+def hub_probe(monkeypatch):
+    """Offline Hugging Face probe: a valid repo ID resolves unless a test sets ``side_effect``."""
+    probe = MagicMock(name="model_info")
+    monkeypatch.setattr("huggingface_hub.model_info", probe)
+    return probe
 
 
 @pytest.fixture()
@@ -112,18 +121,28 @@ class TestListModels:
 class TestLoadModelValidation:
     """Tests for load_model input validation."""
 
-    def test_unknown_model_raises(self, sample_registry):
-        with pytest.raises(ValueError, match="Unknown model 'no-such-model'"):
+    def test_unknown_bare_name_raises_hub_error(self, sample_registry, hub_probe):
+        """A bare unknown name is a valid repo ID: the Hub's answer propagates unchanged."""
+        error = RepositoryNotFoundError("404 Repository Not Found")
+        hub_probe.side_effect = error
+        with (
+            patch("regrex.models.checkpoint_utils.load_hf_checkpoint") as hf_repo,
+            pytest.raises(RepositoryNotFoundError) as raised,
+        ):
             load_model("no-such-model", registry_path=sample_registry)
+        assert raised.value is error
+        hf_repo.assert_not_called()
 
-    def test_unknown_model_lists_available(self, sample_registry):
-        with pytest.raises(ValueError, match="Available models:"):
-            load_model("no-such-model", registry_path=sample_registry)
+    def test_unmatched_local_spelling_names_every_source(self, sample_registry, hub_probe):
+        with pytest.raises(FileNotFoundError, match="No checkpoint source matches './no-such.ckpt'"):
+            load_model("./no-such.ckpt", registry_path=sample_registry)
+        hub_probe.assert_not_called()
 
-    def test_missing_local_ckpt_raises(self, sample_registry, tmp_path):
+    def test_missing_local_ckpt_raises(self, sample_registry, tmp_path, hub_probe):
         missing = tmp_path / "does-not-exist.ckpt"
-        with pytest.raises(FileNotFoundError, match="does not exist"):
+        with pytest.raises(FileNotFoundError, match=f"no file at {missing}"):
             load_model(str(missing), registry_path=sample_registry)
+        hub_probe.assert_not_called()
 
     def test_invalid_mode_raises(self, sample_registry):
         with pytest.raises(ValueError, match="Invalid mode"):
@@ -396,9 +415,66 @@ class TestBundledRegistry:
             "AllenInstitute/BG-human-dilatedCNN", token=None, cache_dir=DEFAULT_CACHE_DIR, device=None
         )
 
-    def test_custom_registry_replaces_bundled_names(self, sample_registry):
-        with pytest.raises(ValueError, match="Unknown model 'enformer-pretrained'"):
+    def test_custom_registry_replaces_bundled_names(self, sample_registry, hub_probe):
+        hub_probe.side_effect = RepositoryNotFoundError("404 Repository Not Found")
+        with (
+            patch.object(EnformerWrapper, "from_pretrained") as from_pretrained,
+            pytest.raises(RepositoryNotFoundError),
+        ):
             load_model("enformer-pretrained", registry_path=sample_registry)
+        from_pretrained.assert_not_called()
+
+    def test_custom_registry_entry_wins_over_same_named_bundled_name(self, tmp_path, hub_probe):
+        custom = {
+            "BG-human-dilatedCNN": {
+                "description": "Caller's own entry",
+                "architecture": "dilated_cnn",
+                "source": "checkpoint",
+                "path": "lab/own-dilated-cnn",
+            }
+        }
+        registry_path = tmp_path / "registry.yaml"
+        registry_path.write_text(yaml.dump(custom))
+        with patch("regrex.models.checkpoint_utils.load_hf_checkpoint", return_value=nn.Linear(1, 1)) as hf_repo:
+            load_model("BG-human-dilatedCNN", registry_path=registry_path, hf_token="tok")
+        hf_repo.assert_called_once_with("lab/own-dilated-cnn", token="tok", cache_dir=DEFAULT_CACHE_DIR, device=None)
+        hub_probe.assert_not_called()
+
+    def test_config_name_loads_like_its_zoo_name(self, tmp_path, hub_probe):
+        """A checkpoint/ config option gets the same call-time settings as the zoo name aliasing it."""
+        model = nn.Linear(1, 1).eval()
+        with patch("regrex.models.checkpoint_utils.load_hf_checkpoint", return_value=model) as hf_repo:
+            result = load_model("bg_human_dilated_cnn", mode="train", device="cpu", cache_dir=tmp_path, hf_token="tok")
+        hf_repo.assert_called_once_with(
+            "AllenInstitute/BG-human-dilatedCNN", token="tok", cache_dir=tmp_path, device="cpu"
+        )
+        hub_probe.assert_not_called()
+        assert result is model and model.training
+
+        with patch.object(EnformerWrapper, "from_pretrained", return_value=nn.Linear(1, 1)) as from_pretrained:
+            load_model("enformer_official", hf_token="explicit-token")
+        assert from_pretrained.call_args.kwargs["token"] == "explicit-token"
+
+    def test_alphagenome_config_forwards_token_and_cache_dir(self, tmp_path, hub_probe):
+        """The AlphaGenome descriptor downloads with the caller's token and cache directory."""
+        pretrained = MagicMock()
+        pretrained.heads = {"atac": MagicMock()}
+        weights = tmp_path / "model_all_folds.safetensors"
+        with (
+            patch("regrex.models.alphagenome.AlphaGenome") as alphagenome_cls,
+            patch("huggingface_hub.hf_hub_download", return_value=str(weights)) as download,
+        ):
+            alphagenome_cls.from_pretrained.return_value = pretrained
+            model = load_model("alphagenome_all_folds", cache_dir=tmp_path, hf_token="tok")
+        download.assert_called_once_with(
+            repo_id="gtca/alphagenome_pytorch",
+            filename="model_all_folds.safetensors",
+            local_dir=str(tmp_path),
+            token="tok",
+        )
+        alphagenome_cls.from_pretrained.assert_called_once_with(str(weights))
+        hub_probe.assert_not_called()
+        assert model.model is pretrained and not model.training
 
     def test_registry_path_directory_is_not_reinterpreted(self, tmp_path):
         with pytest.raises(IsADirectoryError):
@@ -535,7 +611,9 @@ class TestLoadModelDirectHubRepo:
         assert call_kwargs["device"] == "cuda:0"
         assert call_kwargs["cache_dir"] == Path("/tmp/cache")
 
-    def test_name_without_slash_not_in_registry_raises(self, sample_registry):
-        """Names without / that aren't in registry still raise ValueError."""
-        with pytest.raises(ValueError, match="Unknown model"):
-            load_model("not-a-repo-id", registry_path=sample_registry)
+    def test_bare_name_is_probed_with_caller_token(self, sample_registry, hub_probe):
+        with patch("regrex.models.checkpoint_utils.load_hf_checkpoint", return_value=nn.Linear(1, 1)) as hf_repo:
+            load_model("bare-repo", registry_path=sample_registry, hf_token="secret")
+        assert hub_probe.call_args.args == ("bare-repo",)
+        assert hub_probe.call_args.kwargs["token"] == "secret"
+        assert hf_repo.call_args.args == ("bare-repo",)

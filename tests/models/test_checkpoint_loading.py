@@ -20,6 +20,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 import torch.nn as nn
+from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError
 
 from regrex.models.checkpoint_utils import (
     _build_from_architecture,
@@ -494,13 +495,20 @@ class TestLoadHfCheckpoint:
         with pytest.raises(ValueError, match="No .ckpt file found"):
             load_hf_checkpoint("org/model", token="token")
 
+    @pytest.mark.parametrize(
+        "error", [RepositoryNotFoundError("404 Repository Not Found"), GatedRepoError("403 gated repo")]
+    )
     @patch("regrex.hub.auth.get_hf_token", return_value="token")
+    @patch("huggingface_hub.hf_hub_download")
     @patch("huggingface_hub.list_repo_files")
-    def test_failed_repo_access_raises(self, mock_list, _mock_token):
-        mock_list.side_effect = Exception("404 Not Found")
+    def test_failed_repo_listing_keeps_hub_error(self, mock_list, mock_download, _mock_token, error):
+        """A Hub error keeps its type so callers can tell a missing repo from a gated one."""
+        mock_list.side_effect = error
 
-        with pytest.raises(ValueError, match="Failed to list files"):
+        with pytest.raises(type(error)) as raised:
             load_hf_checkpoint("org/nonexistent", token="token")
+        assert raised.value is error
+        mock_download.assert_not_called()
 
 
 class TestLoadLightningCheckpoint:

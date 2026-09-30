@@ -469,6 +469,21 @@ class TestFromPretrainedHuggingFace:
                 filename="model_fold_0.safetensors",
             )
 
+    def test_hf_download_passes_token(self, mock_alphagenome_cls):
+        """token reaches hf_hub_download so private repositories authenticate."""
+        with patch("huggingface_hub.hf_hub_download", return_value="/tmp/cached/model.safetensors") as mock_dl:
+            AlphaGenomeWrapper.from_pretrained(
+                token="hf-secret",
+                input_length=_TEST_INPUT,
+                bin_size=_BIN_SIZE,
+                output_bins=_TEST_BINS,
+            )
+            mock_dl.assert_called_once_with(
+                repo_id=ALPHAGENOME_HF_REPO,
+                filename=ALPHAGENOME_HF_DEFAULT_FILE,
+                token="hf-secret",
+            )
+
     def test_hf_download_passes_cache_dir(self, mock_alphagenome_cls):
         """cache_dir is forwarded as local_dir to hf_hub_download."""
         with patch("huggingface_hub.hf_hub_download", return_value="/custom/cache/model.safetensors") as mock_dl:

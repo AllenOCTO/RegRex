@@ -51,6 +51,16 @@ def _config_root() -> Traversable:
     return Path(config_path)
 
 
+def _group_options(group: str) -> list[str]:
+    """Return the config options of *group* on the search path :func:`_compose_config` uses.
+
+    Only the group's own options are listed; configs in its subgroups (such as
+    ``checkpoint/zoo/aliases``) are not options of *group*.
+    """
+    loader = ConfigLoaderImpl(config_search_path=create_config_search_path(_config_path()))
+    return loader.get_group_options(group)
+
+
 def _compose_config(config_name: str | None = None, overrides: Sequence[str] = ()) -> DictConfig:
     """Compose a job config with lazy interpolations, without changing Hydra application state."""
     # Public hydra.compose uses GlobalHydra; this loader belongs only to this call.
