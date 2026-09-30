@@ -362,6 +362,9 @@ def _call_checkpoint_loader(
         from regrex.hub.auth import get_hf_token
 
         call_kwargs: dict[str, object] = {"token": get_hf_token(hf_token)}
+        if descriptor.get("source") == "alphagenome":
+            # AlphaGenome downloads its weights itself; point that download at the caller's cache.
+            call_kwargs["cache_dir"] = cache
     elif target == _CHECKPOINT_TARGET:
         call_kwargs = {"device": device, "cache_dir": cache, "s3_kwargs": s3_kwargs, "hf_token": hf_token}
     else:

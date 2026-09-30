@@ -359,6 +359,7 @@ class AlphaGenomeWrapper(BaseModel):
         repo_id: str = ALPHAGENOME_HF_REPO,
         filename: str = ALPHAGENOME_HF_DEFAULT_FILE,
         cache_dir: str | Path | None = None,
+        token: str | None = None,
         prediction_space: AlphaGenomePredictionSpace = ALPHAGENOME_DEFAULT_PREDICTION_SPACE,
         **kwargs,
     ) -> "AlphaGenomeWrapper":
@@ -389,6 +390,9 @@ class AlphaGenomeWrapper(BaseModel):
                 Passed as ``local_dir`` to :func:`~huggingface_hub.hf_hub_download`.
                 If ``None``, uses the HuggingFace default cache
                 (``~/.cache/huggingface/hub``).
+            token: HuggingFace Hub token passed to
+                :func:`~huggingface_hub.hf_hub_download` for private repositories.
+                If ``None``, the Hub's default credentials apply.
             prediction_space: Output space for both forward paths. ``"experimental"``
                 matches measured signal; ``"model"`` requires scaled targets.
             **kwargs: Additional kwargs (ignored, for interface compatibility).
@@ -424,6 +428,8 @@ class AlphaGenomeWrapper(BaseModel):
             hf_kwargs: dict[str, Any] = {"repo_id": repo_id, "filename": filename}
             if cache_dir is not None:
                 hf_kwargs["local_dir"] = str(cache_dir)
+            if token is not None:
+                hf_kwargs["token"] = token
             local_path = hf_hub_download(**hf_kwargs)
             weights_path = Path(local_path)
         else:

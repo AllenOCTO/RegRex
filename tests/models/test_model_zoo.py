@@ -455,6 +455,27 @@ class TestBundledRegistry:
             load_model("enformer_official", hf_token="explicit-token")
         assert from_pretrained.call_args.kwargs["token"] == "explicit-token"
 
+    def test_alphagenome_config_forwards_token_and_cache_dir(self, tmp_path, hub_probe):
+        """The AlphaGenome descriptor downloads with the caller's token and cache directory."""
+        pretrained = MagicMock()
+        pretrained.heads = {"atac": MagicMock()}
+        weights = tmp_path / "model_all_folds.safetensors"
+        with (
+            patch("regrex.models.alphagenome.AlphaGenome") as alphagenome_cls,
+            patch("huggingface_hub.hf_hub_download", return_value=str(weights)) as download,
+        ):
+            alphagenome_cls.from_pretrained.return_value = pretrained
+            model = load_model("alphagenome_all_folds", cache_dir=tmp_path, hf_token="tok")
+        download.assert_called_once_with(
+            repo_id="gtca/alphagenome_pytorch",
+            filename="model_all_folds.safetensors",
+            local_dir=str(tmp_path),
+            token="tok",
+        )
+        alphagenome_cls.from_pretrained.assert_called_once_with(str(weights))
+        hub_probe.assert_not_called()
+        assert model.model is pretrained and not model.training
+
     def test_registry_path_directory_is_not_reinterpreted(self, tmp_path):
         with pytest.raises(IsADirectoryError):
             list_models(registry_path=tmp_path)
