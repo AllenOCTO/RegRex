@@ -1,194 +1,95 @@
 """
 Integration tests: end-to-end toy dataset pipeline.
 
-Validates that synthetic FASTA + bigWig + BED → zarr preprocessing
-produces zarr stores that satisfy the (B, L) / (B, output_bins, C) shape
-contracts and that both model families can run a training step on the
-resulting data without mocking any preprocessing component.
+Builds the synthetic FASTA + bigWig + BED → zarr toy dataset with
+``scripts/create_toy_dataset.py`` (no mocks of preprocessing), then loads it
+through the same Hydra presets and ``ZarrDataModule`` path that ``train.py``
+uses, checking the (B, L) / (B, output_bins, C) shape contracts and that both
+model families can run a training step on the resulting data.
 
 Run (excluding from the default suite when needed):
     uv run pytest tests/integration/test_toy_dataset_pipeline.py \
         -m "integration" -q --no-cov --tb=short
 """
 
+import importlib.util
+import sys
 from pathlib import Path
 
+import hydra
 import numpy as np
-import pyBigWig
 import pytest
 import torch
+import zarr
+from hydra import compose, initialize_config_dir
+from omegaconf import DictConfig
 
-from regrex.data.zarr_build import build_from_cfg
-from regrex.data.zarr_dataset import SingleSpecieDataset
-from regrex.models.dilated_cnn import DilatedCNN
+from regrex import _config
+from regrex.models.lightning_module import BaseLightningModule
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
 
-# ── Test-dataset sizing ────────────────────────────────────────────────────────
-# These are intentionally smaller than the defaults in create_toy_dataset.py so
-# the fixture completes quickly in CI.  Adjust here if a specific test needs more
-# samples; the script defaults are the reference for the S3-hosted dataset.
+_SCRIPT = Path(__file__).parents[2] / "scripts" / "create_toy_dataset.py"
+_spec = importlib.util.spec_from_file_location("create_toy_dataset", _SCRIPT)
+create_toy_dataset = importlib.util.module_from_spec(_spec)
+sys.modules["create_toy_dataset"] = create_toy_dataset
+_spec.loader.exec_module(create_toy_dataset)
 
+# ── Test-dataset sizing ────────────────────────────────────────────────────────
+# Chromosomes are intentionally smaller than the script defaults so the fixture
+# completes quickly in CI; window lengths and bin sizes are the script's own.
 _CHROM_SIZES: dict[str, int] = {
-    "chrA": 100_000,  # training chromosome
+    "chrA": 100_000,  # training chromosome (conf/datamodule/synthetic_toy.yaml)
     "chrB": 100_000,  # validation chromosome
     "chrC": 100_000,  # test chromosome
 }
-_N_TRACKS: int = 2
 _SEED: int = 42
-_SPECIES: str = "toy"
+_N_TRACKS: int = create_toy_dataset.N_BIGWIG_TRACKS
+_TRACK_NAMES: list[str] = [f"track{i + 1}" for i in range(_N_TRACKS)]
+_SPECIES: str = create_toy_dataset.SPECIES
 
-# Narrow preset — DilatedCNN (scalar output, output_bins=1)
-_NARROW_SEQ_LEN: int = 2_048
+_NARROW_SEQ_LEN: int = create_toy_dataset.NARROW_SEQ_LEN
 _NARROW_OUTPUT_BINS: int = 1  # BED-region mode, no bin_size
+_WIDE_SEQ_LEN: int = create_toy_dataset.WIDE_SEQ_LEN
+_WIDE_OUTPUT_BINS: int = _WIDE_SEQ_LEN // create_toy_dataset.WIDE_BIN_SIZE
 
-# Wide preset — transformer / Enformer-style (binned output)
-_WIDE_SEQ_LEN: int = 16_384
-_WIDE_BIN_SIZE: int = 128
-_WIDE_OUTPUT_BINS: int = _WIDE_SEQ_LEN // _WIDE_BIN_SIZE  # 128
-
-_SPLIT_CONFIG: dict = {
-    "method": "chromosome",
-    "train_chroms": ["chrA"],
-    "val_chroms": ["chrB"],
-    "test_chroms": ["chrC"],
-}
+# Shrink the DilatedCNN preset so one CPU training step stays fast.
+_SMALL_DILATED_CNN = ["model.first_conv_filters=16", "model.num_filters=16", "model.n_dil_layers=2"]
 
 
-# ── Private fixture helpers ────────────────────────────────────────────────────
+def _build(output_dir: Path) -> dict[str, Path]:
+    create_toy_dataset.build(output_dir, chrom_sizes=_CHROM_SIZES, seed=_SEED, n_workers=1)
+    return {"narrow": output_dir / "narrow" / "narrow.zarr", "wide": output_dir / "wide" / "wide.zarr"}
 
 
-def _write_fasta(fa_path: Path, chrom_sizes: dict[str, int], seed: int, line_width: int = 60) -> None:
-    rng = np.random.default_rng(seed)
-    bases = np.array(list("ACGT"))
-    fai_rows: list[tuple[str, int, int, int, int]] = []
-
-    with open(fa_path, "wb") as fa:
-        for chrom, size in chrom_sizes.items():
-            fa.write(f">{chrom}\n".encode("ascii"))
-            offset = fa.tell()
-            seq = "".join(rng.choice(bases, size=size))
-            for i in range(0, size, line_width):
-                fa.write(seq[i : i + line_width].encode("ascii") + b"\n")
-            fai_rows.append((chrom, size, offset, line_width, line_width + 1))
-
-    with open(str(fa_path) + ".fai", "w") as fai:
-        for chrom, size, offset, bpl, bytpl in fai_rows:
-            fai.write(f"{chrom}\t{size}\t{offset}\t{bpl}\t{bytpl}\n")
+def _compose(preset: str, zarr_root: Path, overrides: list[str] | None = None) -> DictConfig:
+    """Compose ``config_train`` with the toy presets, as ``train.py`` would."""
+    with initialize_config_dir(config_dir=_config._config_path(), version_base=None):
+        return compose(
+            config_name="config_train",
+            overrides=[
+                f"data=synthetic_toy_{preset}",
+                "datamodule=synthetic_toy",
+                f"data.zarr_root={zarr_root}",
+                "data.num_workers=0",
+                "name=toy_pipeline",
+                *(overrides or []),
+            ],
+        )
 
 
-def _write_bigwig(bw_path: Path, chrom_sizes: dict[str, int], rng: np.random.Generator) -> None:
-    bw = pyBigWig.open(str(bw_path), "w")
-    bw.addHeader(list(chrom_sizes.items()))
-    for chrom, size in chrom_sizes.items():
-        signal = rng.exponential(scale=0.3, size=size) + 0.1
-        n_peaks = max(1, int(size / 1_000_000 * 20))
-        centers = rng.integers(500, size - 500, size=n_peaks)
-        for center in centers:
-            half = 250
-            start, end = max(0, center - half), min(size, center + half)
-            x = np.linspace(-3.0, 3.0, end - start)
-            signal[start:end] += rng.uniform(2.0, 10.0) * np.exp(-(x**2))
-        bw.addEntries(chrom, 0, values=np.maximum(signal, 0.0).tolist(), span=1, step=1)
-    bw.close()
-
-
-def _write_bed(bed_path: Path, chrom_sizes: dict[str, int], window: int) -> None:
-    with open(bed_path, "w") as bed:
-        for chrom, size in chrom_sizes.items():
-            for start in range(0, size - window + 1, window):
-                bed.write(f"{chrom}\t{start}\t{start + window}\n")
-
-
-def _build_zarr(
-    preset_dir: Path,
-    name: str,
-    fa_path: Path,
-    bigwigs: dict[str, str],
-    seq_len: int,
-    bin_size: int | None,
-) -> Path:
-    preset_dir.mkdir(parents=True, exist_ok=True)
-    bed_path = preset_dir / f"{name}_windows.bed"
-    zarr_path = preset_dir / f"{name}.zarr"
-    _write_bed(bed_path, _CHROM_SIZES, window=seq_len)
-    cfg: dict = {
-        "out_zarr": str(zarr_path),
-        "sequence_length": seq_len,
-        "batch_size": 32,
-        "chunk_size": 8,
-        "n_workers": 1,
-        "aggregation_method": "mean",
-        "store_seq_onehot": False,
-        "species": {
-            _SPECIES: {
-                "fasta": str(fa_path),
-                "bed": str(bed_path),
-                "chrom_mapping": None,
-                "bigwigs": bigwigs,
-            }
-        },
-    }
-    if bin_size is not None:
-        cfg["bin_size"] = bin_size
-    build_from_cfg(cfg)
-    return zarr_path
+def _datamodule(cfg: DictConfig):
+    datamodule = hydra.utils.instantiate(cfg.data)
+    datamodule.setup(stage="train")
+    return datamodule
 
 
 # ── Session fixture — built once, shared by all tests ─────────────────────────
 
 
 @pytest.fixture(scope="session")
-def toy_zarr_roots(tmp_path_factory):
-    """Build narrow and wide toy zarr stores; return their paths."""
-    base = tmp_path_factory.mktemp("toy_pipeline")
-
-    fa_path = base / "toy_genome.fa"
-    _write_fasta(fa_path, _CHROM_SIZES, seed=_SEED)
-
-    rng = np.random.default_rng(_SEED + 1)
-    bigwigs: dict[str, str] = {}
-    for i in range(_N_TRACKS):
-        bw_path = base / f"track{i + 1}.bw"
-        _write_bigwig(bw_path, _CHROM_SIZES, rng=rng)
-        bigwigs[f"track{i + 1}"] = str(bw_path)
-
-    narrow_dir = base / "narrow"
-    narrow_dir.mkdir()
-    narrow_zarr = _build_zarr(narrow_dir, "narrow", fa_path, bigwigs, _NARROW_SEQ_LEN, bin_size=None)
-
-    wide_dir = base / "wide"
-    wide_dir.mkdir()
-    wide_zarr = _build_zarr(wide_dir, "wide", fa_path, bigwigs, _WIDE_SEQ_LEN, bin_size=_WIDE_BIN_SIZE)
-
-    return {"narrow": narrow_zarr, "wide": wide_zarr}
-
-
-# ── Minimal DilatedCNN kwargs ──────────────────────────────────────────────────
-
-
-def _dilated_cnn_kwargs(**overrides) -> dict:
-    defaults = {
-        "seq_len": _NARROW_SEQ_LEN,
-        "num_classes": _N_TRACKS,
-        "target_names": [f"track{i + 1}" for i in range(_N_TRACKS)],
-        "output_length": 1,
-        "first_conv_filters": 16,
-        "first_conv_filter_size": 5,
-        "first_conv_pool": {"_target_": "torch.nn.MaxPool1d", "kernel_size": 2, "padding": 1},
-        "first_conv_activation": {"_target_": "torch.nn.GELU"},
-        "first_conv_normalization": None,
-        "first_conv_dropout": None,
-        "n_dil_layers": 2,
-        "num_filters": 16,
-        "filter_size": 3,
-        "activation": {"_target_": "torch.nn.ReLU"},
-        "normalization": None,
-        "dropout": None,
-        "output_activation": {"_target_": "torch.nn.Softplus"},
-        "dense_bias": True,
-    }
-    defaults.update(overrides)
-    return defaults
+def toy_zarr_roots(tmp_path_factory) -> dict[str, Path]:
+    """Build narrow and wide toy zarr stores into a not-yet-existing directory."""
+    return _build(tmp_path_factory.mktemp("toy_pipeline") / "toy_dataset")
 
 
 class _MockBinnedModel(torch.nn.Module):
@@ -213,54 +114,66 @@ class _MockBinnedModel(torch.nn.Module):
 class TestNarrowPreset:
     """Narrow preset: FASTA+bigWig+BED → zarr with output_bins=1 (DilatedCNN)."""
 
-    def test_dataset_reads_correct_shapes(self, toy_zarr_roots):
-        zarr_root = toy_zarr_roots["narrow"]
-        ds = SingleSpecieDataset(zarr_root, "train", _SPECIES, _SPLIT_CONFIG)
-        assert len(ds) > 0, "No training windows found — check BED / split config"
+    def test_datamodule_batch_shapes(self, toy_zarr_roots):
+        cfg = _compose("narrow", toy_zarr_roots["narrow"])
+        datamodule = _datamodule(cfg)
+        assert len(datamodule.train_dataset) > 0, "No training windows found — check BED / split config"
+        assert datamodule.val_dataset is not None and len(datamodule.val_dataset) > 0
 
-        item = ds[0]
-        seq, target = item["seq"], item["target"]
+        batch = next(iter(datamodule.train_dataloader()))
+        B = cfg.data.batch_size
+        assert batch["seq"].shape == (B, _NARROW_SEQ_LEN)
+        assert batch["seq"].dtype in (torch.int32, torch.int64)
+        assert batch["target"].shape == (B, _NARROW_OUTPUT_BINS, _N_TRACKS)
+        assert batch["target"].dtype == torch.float32
 
-        # (L,) integer sequence
-        assert seq.shape == (_NARROW_SEQ_LEN,), f"Expected seq shape ({_NARROW_SEQ_LEN},), got {seq.shape}"
-        assert seq.dtype == torch.int64 or seq.dtype == torch.int32
-
-        # (output_bins, C) target
-        assert target.shape == (
-            _NARROW_OUTPUT_BINS,
-            _N_TRACKS,
-        ), f"Expected target shape ({_NARROW_OUTPUT_BINS}, {_N_TRACKS}), got {target.shape}"
-        assert target.dtype == torch.float32
-
-    def test_dilated_cnn_training_step(self, toy_zarr_roots):
-        ds = SingleSpecieDataset(toy_zarr_roots["narrow"], "train", _SPECIES, _SPLIT_CONFIG)
-        item = ds[0]
-        seq_batch = item["seq"].unsqueeze(0)  # (1, L)
-
-        model = DilatedCNN(**_dilated_cnn_kwargs())
-        model.train()
-
-        output = model(seq_batch)  # (1, 1, C)
-
-        assert output.shape == (
-            1,
-            _NARROW_OUTPUT_BINS,
-            _N_TRACKS,
-        ), f"DilatedCNN output shape mismatch: {output.shape}"
-
-        loss = output.sum()
-        loss.backward()
-
-        # At least one gradient is non-zero
-        grads = [p.grad for p in model.parameters() if p.grad is not None]
-        assert grads, "No gradients computed after backward pass"
-        assert any(g.abs().sum() > 0 for g in grads)
+    def test_track_names_come_from_bigwigs(self, toy_zarr_roots):
+        datamodule = _datamodule(_compose("narrow", toy_zarr_roots["narrow"]))
+        assert list(datamodule.train_dataset.celltype_names) == _TRACK_NAMES
 
     def test_sequence_values_in_valid_range(self, toy_zarr_roots):
-        ds = SingleSpecieDataset(toy_zarr_roots["narrow"], "train", _SPECIES, _SPLIT_CONFIG)
-        seq = ds[0]["seq"]
+        datamodule = _datamodule(_compose("narrow", toy_zarr_roots["narrow"]))
+        seq = datamodule.train_dataset[0]["seq"]
         assert seq.min() >= PADDING_INDEX, f"Sequence index below PADDING_INDEX ({PADDING_INDEX}): {seq.min()}"
         assert seq.max() <= N_INDEX, f"Sequence index above N_INDEX ({N_INDEX}): {seq.max()}"
+
+    def test_dilated_cnn_trains_from_hydra_presets(self, toy_zarr_roots, tmp_path):
+        cfg = _compose(
+            "narrow", toy_zarr_roots["narrow"], ["model=dilated_cnn", "task=peak_regression", *_SMALL_DILATED_CNN]
+        )
+        datamodule = _datamodule(cfg)
+        model = BaseLightningModule(
+            mode=cfg.mode,
+            species=cfg.data.species,
+            target_names=datamodule.train_dataset.celltype_names,
+            model_config=cfg.model,
+            optimizer_config=cfg.optimizer,
+            scheduler_config=cfg.scheduler,
+            loss_fn_config=cfg.loss,
+            learning_rate=cfg.learning_rate,
+            train_metrics_config=cfg.metrics.train_metrics,
+            val_metrics_config=cfg.metrics.val_metrics,
+        )
+        before = [p.detach().clone() for p in model.parameters()]
+
+        trainer = hydra.utils.instantiate(
+            cfg.trainer,
+            accelerator="cpu",
+            devices=1,
+            precision="32-true",
+            fast_dev_run=1,
+            logger=False,
+            callbacks=[],
+            enable_checkpointing=False,
+            enable_progress_bar=False,
+            enable_model_summary=False,
+            default_root_dir=str(tmp_path),
+        )
+        trainer.fit(model, datamodule=datamodule)
+
+        assert any(not torch.equal(b, a) for b, a in zip(before, model.parameters(), strict=True)), (
+            "No parameter changed after one DilatedCNN training step"
+        )
 
 
 @pytest.mark.integration
@@ -268,43 +181,33 @@ class TestNarrowPreset:
 class TestWidePreset:
     """Wide preset: FASTA+bigWig+BED → zarr with output_bins=128 (transformer)."""
 
-    def test_dataset_reads_correct_shapes(self, toy_zarr_roots):
-        zarr_root = toy_zarr_roots["wide"]
-        ds = SingleSpecieDataset(zarr_root, "train", _SPECIES, _SPLIT_CONFIG)
-        assert len(ds) > 0, "No training windows found — check BED / split config"
+    def test_datamodule_batch_shapes(self, toy_zarr_roots):
+        # The small test chromosomes hold fewer wide windows than the preset batch size.
+        cfg = _compose("wide", toy_zarr_roots["wide"], ["data.batch_size=4"])
+        datamodule = _datamodule(cfg)
+        assert len(datamodule.train_dataset) >= cfg.data.batch_size, "Too few training windows for one batch"
 
-        item = ds[0]
-        seq, target = item["seq"], item["target"]
-
-        assert seq.shape == (_WIDE_SEQ_LEN,), f"Expected seq shape ({_WIDE_SEQ_LEN},), got {seq.shape}"
-        assert target.shape == (
-            _WIDE_OUTPUT_BINS,
-            _N_TRACKS,
-        ), f"Expected target shape ({_WIDE_OUTPUT_BINS}, {_N_TRACKS}), got {target.shape}"
+        batch = next(iter(datamodule.train_dataloader()))
+        B = cfg.data.batch_size
+        assert batch["seq"].shape == (B, _WIDE_SEQ_LEN)
+        assert batch["target"].shape == (B, _WIDE_OUTPUT_BINS, _N_TRACKS)
 
     def test_binned_model_training_step(self, toy_zarr_roots):
-        ds = SingleSpecieDataset(toy_zarr_roots["wide"], "train", _SPECIES, _SPLIT_CONFIG)
-        item = ds[0]
-        seq_batch = item["seq"].unsqueeze(0)  # (1, L)
+        datamodule = _datamodule(_compose("wide", toy_zarr_roots["wide"]))
+        seq_batch = datamodule.train_dataset[0]["seq"].unsqueeze(0)  # (1, L)
 
         model = _MockBinnedModel(output_bins=_WIDE_OUTPUT_BINS, n_tracks=_N_TRACKS)
         model.train()
 
-        output = model(seq_batch)  # (1, 128, C)
+        output = model(seq_batch)  # (1, output_bins, C)
+        assert output.shape == (1, _WIDE_OUTPUT_BINS, _N_TRACKS), f"Wide-preset output shape mismatch: {output.shape}"
 
-        assert output.shape == (
-            1,
-            _WIDE_OUTPUT_BINS,
-            _N_TRACKS,
-        ), f"Wide-preset model output shape mismatch: {output.shape}"
-
-        loss = output.sum()
-        loss.backward()
+        output.sum().backward()
         assert model.scale.grad is not None
 
     def test_target_is_non_negative(self, toy_zarr_roots):
-        ds = SingleSpecieDataset(toy_zarr_roots["wide"], "train", _SPECIES, _SPLIT_CONFIG)
-        target = ds[0]["target"]
+        datamodule = _datamodule(_compose("wide", toy_zarr_roots["wide"]))
+        target = datamodule.train_dataset[0]["target"]
         # bigWig signal was clipped to ≥0; targets should be non-negative
         assert (target >= 0).all(), "Negative target values found in wide-preset zarr"
 
@@ -314,46 +217,10 @@ class TestWidePreset:
 class TestDeterminism:
     """Same seed → identical zarr content on repeated builds."""
 
-    def test_sequences_are_deterministic(self, toy_zarr_roots, tmp_path):
-        fa_path = tmp_path / "det_genome.fa"
-        _write_fasta(fa_path, _CHROM_SIZES, seed=_SEED)
-
-        rng = np.random.default_rng(_SEED + 1)
-        bigwigs: dict[str, str] = {}
-        for i in range(_N_TRACKS):
-            bw_path = tmp_path / f"det_track{i + 1}.bw"
-            _write_bigwig(bw_path, _CHROM_SIZES, rng=rng)
-            bigwigs[f"track{i + 1}"] = str(bw_path)
-
-        zarr_path = _build_zarr(
-            tmp_path / "det_narrow",
-            "narrow",
-            fa_path,
-            bigwigs,
-            _NARROW_SEQ_LEN,
-            bin_size=None,
-        )
-
-        ds1 = SingleSpecieDataset(toy_zarr_roots["narrow"], "train", _SPECIES, _SPLIT_CONFIG)
-        ds2 = SingleSpecieDataset(zarr_path, "train", _SPECIES, _SPLIT_CONFIG)
-
-        assert len(ds1) == len(ds2), "Dataset lengths differ across builds"
-        torch.testing.assert_close(ds1[0]["seq"], ds2[0]["seq"])
-        torch.testing.assert_close(ds1[0]["target"], ds2[0]["target"])
-
-    def test_tmp_path_dir_created(self, tmp_path):
-        # Guard: ensure _build_zarr creates the preset dir on demand.
-        preset_dir = tmp_path / "guard_narrow"
-        preset_dir.mkdir(parents=True, exist_ok=True)
-        fa_path = tmp_path / "guard_genome.fa"
-        _write_fasta(fa_path, _CHROM_SIZES, seed=_SEED)
-
-        rng = np.random.default_rng(_SEED + 1)
-        bw: dict[str, str] = {}
-        for i in range(_N_TRACKS):
-            p = tmp_path / f"g_track{i + 1}.bw"
-            _write_bigwig(p, _CHROM_SIZES, rng=rng)
-            bw[f"track{i + 1}"] = str(p)
-
-        zarr_path = _build_zarr(preset_dir, "narrow", fa_path, bw, _NARROW_SEQ_LEN, bin_size=None)
-        assert zarr_path.exists()
+    def test_rebuild_is_identical(self, toy_zarr_roots, tmp_path):
+        rebuilt = _build(tmp_path / "toy_dataset")
+        for preset in ("narrow", "wide"):
+            first = zarr.open_group(str(toy_zarr_roots[preset]), mode="r")[_SPECIES]
+            second = zarr.open_group(str(rebuilt[preset]), mode="r")[_SPECIES]
+            for array in ("seq", "target"):
+                np.testing.assert_array_equal(first[array][:], second[array][:], err_msg=f"{preset}/{array}")

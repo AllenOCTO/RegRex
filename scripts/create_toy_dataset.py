@@ -25,18 +25,28 @@ annotations that ``build_from_cfg`` publishes inside the zarr (see ``regrex.data
 Run:
     uv run python scripts/create_toy_dataset.py --output-dir /path/to/output
 
+Train on the narrow store with the matching Hydra presets:
+    uv run python regrex/train.py data=synthetic_toy_narrow datamodule=synthetic_toy \
+        model=dilated_cnn task=peak_regression name=toy \
+        data.zarr_root=/path/to/output/narrow/narrow.zarr
+
 This dataset will eventually be hosted on S3; the defaults below are intended to
 be reasonable for local development while staying well under a few hundred MB.
 """
 
 import argparse
+import sys
 from pathlib import Path
 
 import numpy as np
 import pyBigWig
 
-from regrex.data.zarr_build import build_from_cfg
-from regrex.utils.logger import setup_logger
+# Reuse the FASTA writer from the sibling create_synthetic_fasta script.
+sys.path.insert(0, str(Path(__file__).parent))
+from create_synthetic_fasta import write_fasta  # noqa: E402
+
+from regrex.data.zarr_build import build_from_cfg  # noqa: E402
+from regrex.utils.logger import setup_logger  # noqa: E402
 
 logger = setup_logger(__name__)
 
@@ -44,7 +54,7 @@ logger = setup_logger(__name__)
 # Three chromosomes → train / val / test chromosome-based splits.
 # Increase for a denser dataset; the S3-hosted version may use larger values.
 # At 500 kbp each:
-#   - narrow preset: ~244 windows per chrom, 732 total
+#   - narrow preset: ~236 windows per chrom, 708 total
 #   - wide preset:    ~30 windows per chrom,  90 total
 TOY_CHROM_SIZES: dict[str, int] = {
     "chrA": 500_000,  # training chromosome
@@ -59,8 +69,8 @@ PEAKS_PER_MB: int = 20  # peak density per megabase
 
 # ── Narrow preset  (DilatedCNN — scalar output, output_bins=1) ─────────────────
 # No bin_size → zarr build uses BED-region mode → one scalar target per window.
-NARROW_SEQ_LEN: int = 2_048  # bp; must equal DilatedCNN seq_len
-NARROW_STEP: int = 2_048  # tiling step; non-overlapping (= window size)
+NARROW_SEQ_LEN: int = 2_114  # bp; matches seq_len in conf/model/dilated_cnn.yaml
+NARROW_STEP: int = 2_114  # tiling step; non-overlapping (= window size)
 
 # ── Wide preset  (transformer / Enformer-style — binned output) ────────────────
 # output_bins = WIDE_SEQ_LEN // WIDE_BIN_SIZE = 128
@@ -77,38 +87,7 @@ CHUNK_SIZE: int = 8  # zarr chunk size along the sample axis
 # Species name used as the zarr group key.
 SPECIES: str = "toy"
 
-# FASTA line width — must not change once a zarr is built from this FASTA.
-_LINE_WIDTH: int = 60
-
-
 # ── Generation helpers ─────────────────────────────────────────────────────────
-
-
-def _write_fasta(output_fa: Path, chrom_sizes: dict[str, int], seed: int) -> None:
-    """Write synthetic FASTA + .fai index."""
-    rng = np.random.default_rng(seed)
-    bases = np.array(list("ACGT"))
-    fai_rows: list[tuple[str, int, int, int, int]] = []
-
-    with open(output_fa, "wb") as fa:
-        for chrom, size in chrom_sizes.items():
-            fa.write(f">{chrom}\n".encode("ascii"))
-            seq_offset = fa.tell()
-            seq = "".join(rng.choice(bases, size=size))
-            for i in range(0, size, _LINE_WIDTH):
-                fa.write(seq[i : i + _LINE_WIDTH].encode("ascii") + b"\n")
-            fai_rows.append((chrom, size, seq_offset, _LINE_WIDTH, _LINE_WIDTH + 1))
-            logger.info(f"  {chrom}: {size:,} bp")
-
-    fai_path = Path(str(output_fa) + ".fai")
-    with open(fai_path, "w") as fai:
-        for chrom, size, offset, bpl, bytpl in fai_rows:
-            fai.write(f"{chrom}\t{size}\t{offset}\t{bpl}\t{bytpl}\n")
-
-    sizes_path = output_fa.parent / (output_fa.stem + ".chrom.sizes")
-    with open(sizes_path, "w") as sz:
-        for chrom, size in chrom_sizes.items():
-            sz.write(f"{chrom}\t{size}\n")
 
 
 def _write_bigwig(
@@ -211,7 +190,7 @@ def build(
     # ── FASTA ────────────────────────────────────────────────────────────────
     logger.info("=== Generating synthetic FASTA ===")
     fasta_path = fasta_dir / "toy_genome.fa"
-    _write_fasta(fasta_path, chrom_sizes, seed=seed)
+    write_fasta(str(fasta_path), chrom_sizes, seed=seed)
 
     # ── bigWigs ──────────────────────────────────────────────────────────────
     logger.info("=== Generating bigWigs ===")
