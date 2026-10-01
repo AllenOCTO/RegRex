@@ -396,8 +396,11 @@ collections or live objects nested in a mapping. Every run builds fresh metrics 
 each phase and species so running totals cannot leak across train/validation phases,
 species or experiments. Custom metric classes remain configurable through recipes.
 
-`preview()` returns fresh copies of `config`, `requires` and `exportable`; mutating
-them, the inputs or property results does not change the declaration.
+`preview()` returns fresh copies of `config`, `requires` and `exportable`, and the
+configuration properties return copies; mutating those copies or the caller's inputs
+does not change the declaration. A borrowed live loss is the one exception: `task.loss`
+and `preview()["config"]["loss"]` are that same module by identity, so changing it in
+place changes the declared loss. Task never clones or detaches a live loss.
 Five bundled tasks do not declare requirements yet: their `.requires` raises
 `LookupError` and `preview()["requires"]` is `None`, which reports absence rather
 than an empty, permissive requirement set.
@@ -408,7 +411,8 @@ not create parent directories and fails before writing for a borrowed live loss.
 exactly as captured, never the current global defaults or working directory.
 
 `Task.list()` returns a declaration for every `task/` config on its captured search
-path and raises rather than skipping a config that cannot be declared. It does not
+path, including nested configs such as `task/lab/custom.yaml` as `lab/custom`, and
+raises rather than skipping a config that cannot be declared. It does not
 check compatibility. Passing `model` or `data` raises `NotImplementedError` before
 discovery: filtering needs the remaining task requirements and Data metadata contracts.
 `Task.list` is the sole discovery/filter interface: no `compatible`, `describe`,
