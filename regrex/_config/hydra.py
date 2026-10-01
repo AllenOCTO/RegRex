@@ -15,6 +15,7 @@ from pathlib import Path
 from hydra._internal.config_loader_impl import ConfigLoaderImpl
 from hydra._internal.utils import create_config_search_path
 from hydra.core.config_search_path import ConfigSearchPath
+from hydra.core.object_type import ObjectType
 from hydra.core.override_parser.overrides_parser import OverridesParser
 from hydra.errors import HydraException
 from hydra.types import RunMode
@@ -155,15 +156,29 @@ def _search_path(context: _ConfigContext | None) -> ConfigSearchPath:
     return search_path
 
 
-def _group_options(group: str, context: _ConfigContext | None = None) -> list[str]:
+def _group_options(group: str, context: _ConfigContext | None = None, *, nested: bool = False) -> list[str]:
     """Return the config options of *group* on the search path :func:`_compose_config` uses.
 
-    Only the group's own options are listed; configs in its subgroups (such as
-    ``checkpoint/zoo/aliases``) are not options of *group*. *context* adds captured
-    directories exactly as :func:`_compose_config` does for the same context.
+    By default only the group's own options are listed; configs in its subgroups
+    (such as ``checkpoint/zoo/aliases``) are not options of *group*. With
+    ``nested=True``, subgroup configs are included under the slash-separated option
+    names Hydra accepts for the group (``lab/custom`` for ``task/lab/custom.yaml``),
+    sorted together with the direct options. *context* adds captured directories
+    exactly as :func:`_compose_config` does for the same context.
     """
     loader = ConfigLoaderImpl(config_search_path=_search_path(context))
-    return loader.get_group_options(group)
+    if not nested:
+        return loader.get_group_options(group)
+    options: list[str] = []
+    pending = [""]
+    while pending:
+        prefix = pending.pop()
+        subgroup = f"{group}/{prefix}" if prefix else group
+        options.extend(f"{prefix}/{name}" if prefix else name for name in loader.get_group_options(subgroup))
+        pending.extend(
+            f"{prefix}/{child}" if prefix else child for child in loader.get_group_options(subgroup, ObjectType.GROUP)
+        )
+    return sorted(options)
 
 
 def _reject_searchpath_inputs(

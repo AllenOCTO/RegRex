@@ -316,6 +316,28 @@ def test_discovery_does_not_skip_malformed_task_configs(tmp_path: Path) -> None:
         Task.list(config_dirs=[lab])
 
 
+def test_nested_external_tasks_are_declared_and_discovered(tmp_path: Path) -> None:
+    """Regression: ``Task("lab/custom")`` composed, but ``Task.list()`` skipped subgroup configs."""
+    lab = tmp_path / "lab"
+    defaults = "# @package _global_\ndefaults:\n  - /loss: mse\n  - /metrics: scalar_regression\n  - _self_\n"
+    _write(
+        lab / "task" / "lab" / "custom.yaml",
+        defaults + "task:\n  name: custom\n  target_array: target\n  requires:\n    data:\n      output_bins: 1\n",
+    )
+    task = Task("lab/custom", config_dirs=[lab])
+    assert task.requires == {"data": {"output_bins": 1}}
+
+    listed = Task.list(config_dirs=[lab])
+    assert len(listed) == len(BUNDLED_TASKS) + 1
+    [nested] = [candidate for candidate in listed if repr(candidate) == "Task('custom')"]
+    assert nested.preview() == task.preview()
+
+    # A deeper nested config that cannot be declared fails discovery explicitly.
+    _write(lab / "task" / "lab" / "deeper" / "broken.yaml", defaults + "task:\n  name: broken\n  requires: null\n")
+    with pytest.raises(TypeError, match="task.requires must be a mapping"):
+        Task.list(config_dirs=[lab])
+
+
 def test_structural_interpolations_resolve_within_the_task_config(tmp_path: Path) -> None:
     lab = tmp_path / "lab"
     _write(

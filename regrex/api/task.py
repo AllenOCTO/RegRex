@@ -94,9 +94,11 @@ class Task:
     ) -> list[Task]:
         """List task configs using this call's captured config directories.
 
-        Filtering by ``model`` or ``data`` is not implemented and fails before
-        any discovery. Unfiltered results are declarations, not compatibility
-        checks; a task config that cannot be declared raises.
+        Every ``task/`` config on that search path is listed, including nested
+        ones such as ``task/lab/custom.yaml`` as ``lab/custom``. Filtering by
+        ``model`` or ``data`` is not implemented and fails before any discovery.
+        Unfiltered results are declarations, not compatibility checks; a task
+        config that cannot be declared raises.
         """
         if model is not None or data is not None:
             message = (
@@ -107,7 +109,7 @@ class Task:
             raise NotImplementedError(message)
         context = _capture_config_context(config_dirs)
         tasks = []
-        for name in _group_options("task", context):
+        for name in _group_options("task", context, nested=True):
             task = cls.__new__(cls)
             task._declare(context, name, {})
             tasks.append(task)
