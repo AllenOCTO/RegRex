@@ -128,6 +128,14 @@ def test_contexts_with_the_same_config_name_stay_independent(labs: tuple[Path, P
     assert "runner" not in _group_options("method")
 
 
+def test_nested_group_options_are_opt_in() -> None:
+    assert "zoo/aliases" not in _group_options("checkpoint")
+    nested = _group_options("checkpoint", nested=True)
+    assert "zoo/aliases" in nested
+    assert "zoo" not in nested
+    assert set(nested) > set(_group_options("checkpoint"))
+
+
 @pytest.mark.parametrize("order", [(0, 1), (1, 0)])
 def test_discovery_and_composition_follow_native_hydra_order(labs: tuple[Path, Path], order: tuple[int, int]) -> None:
     directories = [labs[index] for index in order]

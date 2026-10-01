@@ -399,7 +399,6 @@ def test_unsupported_operations_are_logged_and_do_not_write(
     # Bypass failing constructors solely to check the unsupported method contracts.
     data = object.__new__(Data)
     model = object.__new__(Model)
-    task = object.__new__(Task)
     experiment = object.__new__(TrainingExperiment)
     stage = TrainingStageResult(metrics={}, config={}, provenance={}, artifacts={}, best_checkpoint=path)
     result = TrainingResult(
@@ -415,20 +414,14 @@ def test_unsupported_operations_are_logged_and_do_not_write(
         lambda: Data(config="example"),
         lambda: Data(path, config_dirs=[path]),
         lambda: Data(path, split="train"),
-        lambda: Task(loss="mse"),
         lambda: TrainingExperiment(model=model, data=data, task="example"),
         lambda: Model.from_checkpoint(path),
-        lambda: Task.list(),
-        lambda: Task.from_yaml(path),
         lambda: TrainingExperiment.from_yaml(path),
         lambda: data.load(),
         lambda: data.to_zarr(path),
         lambda: data.to_xarray(),
         lambda: data.describe(),
         lambda: data.config,
-        lambda: task.metrics,
-        lambda: task.preview(),
-        lambda: task.to_yaml(path),
         lambda: experiment.preview(),
         lambda: experiment.to_yaml(path),
         lambda: experiment.output_dir,

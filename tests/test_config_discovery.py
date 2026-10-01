@@ -17,6 +17,7 @@ from hydra.errors import MissingConfigException
 from omegaconf import OmegaConf
 
 from regrex import _config
+from regrex._config import hydra as hydra_config
 from regrex.evaluation.evaluator import _resolve_data_config
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,7 +69,7 @@ def decoy_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_source_discovery_is_cwd_independent(decoy_cwd: Path) -> None:
-    assert Path(_config.__file__).resolve() == ROOT / "regrex" / "_config.py"
+    assert Path(_config.__file__).resolve() == ROOT / "regrex" / "_config" / "__init__.py"
     assert _config._config_path() == str(ROOT / "conf")
     assert _config._config_root() == ROOT / "conf"
     with initialize_config_dir(config_dir=_config._config_path(), version_base=None):
@@ -137,7 +138,7 @@ def test_python_composition_preserves_hydra_state(
         searchpath = (f"hydra.searchpath=[{extra_configs.as_uri()}]",)
         selected = _config._compose_config(overrides=(*searchpath, "+method=runner"))
         with monkeypatch.context() as primary_root:
-            primary_root.setattr(_config, "_config_path", lambda: str(extra_configs))
+            primary_root.setattr(hydra_config, "_config_path", lambda: str(extra_configs))
             method = _config._compose_config(config_name="method/runner")
         assert set(method) == {"method"}
         assert method.method.name == "runner"
@@ -220,7 +221,7 @@ def test_unverified_or_missing_source_configs_fail(
     if has_configs:
         (source / "conf").mkdir()
         (source / "conf" / "config_train.yaml").write_text("decoy: true\n")
-    monkeypatch.setattr(_config, "__file__", str(source / "regrex" / "_config.py"))
+    monkeypatch.setattr(hydra_config, "__file__", str(source / "regrex" / "_config" / "hydra.py"))
     with pytest.raises(FileNotFoundError, match="Reinstall regrex-bio"):
         _config._config_path()
     assert "RegRex Hydra configs were not found" in caplog.text
@@ -418,6 +419,7 @@ from hydra.core.hydra_config import HydraConfig
 from hydra.errors import MissingConfigException
 from omegaconf import OmegaConf
 from regrex import _config
+from regrex._config import hydra as hydra_config
 assert Path(_config.__file__).is_relative_to(Path(sys.argv[1]))
 assert _config._config_path() == "pkg://regrex.conf"
 
@@ -428,7 +430,7 @@ def verify():
     cfg = _config._compose_config("config_train", overrides=("seed=37",))
     assert cfg.seed == cfg.data.seed == 37
     method = _config._compose_config(overrides=(f"hydra.searchpath=[{Path(sys.argv[3]).as_uri()}]", "+method=runner"))
-    with patch.object(_config, "_config_path", return_value=sys.argv[3]):
+    with patch.object(hydra_config, "_config_path", return_value=sys.argv[3]):
         primary = _config._compose_config("method/runner")
     assert OmegaConf.to_container(primary, resolve=False) == OmegaConf.to_container(method, resolve=False)
     assert set(method) == {"method"} and method.method.name == "runner"

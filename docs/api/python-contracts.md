@@ -3,13 +3,15 @@
 **Status: mostly contracts, not an executable workflow.** `Data`, `Model`, `Task`,
 `TrainingExperiment`, `TrainingResult`, `TrainingStageResult` and `TargetMetadata`
 are importable from `regrex`, alongside `set_config_dirs`. The value records,
-[stored Data access](#stored-data-access), [in-memory Data](#in-memory-data) and
-[Model declarations](#model-declarations) are implemented. `set_config_dirs` stores
-validated global defaults, which only `Model` declarations consume so far. Every other
-constructor, factory, operation and property on the first four types logs and raises
-`NotImplementedError`. Apart from Model declarations, they do not compose Hydra, read
-checkpoints or build models; nothing trains, exports YAML or creates directories, and only
-Data reads stored or supplied values. The existing CLI/runtime is unchanged;
+[stored Data access](#stored-data-access), [in-memory Data](#in-memory-data),
+[Model declarations](#model-declarations) and [Task declarations](#task-declarations)
+are implemented. `set_config_dirs` stores validated global defaults, which `Model` and
+`Task` declarations consume. Every other constructor, factory, operation and property on
+`Data`, `Model` and `TrainingExperiment` logs and raises `NotImplementedError`, as does
+filtered `Task.list`. Apart from Model and Task declarations, they do not compose Hydra,
+read checkpoints or build models; nothing trains or creates directories, only `Task`
+exports YAML, and only Data reads stored or supplied values. The existing CLI/runtime is
+unchanged;
 this page describes the approved target behavior for future runtime work.
 
 Root API declarations and module exports (`evaluation`, `generating`, `hub`, `models`,
@@ -59,8 +61,8 @@ collision; the zoo index stays bundled-only. They are exported as
 `hydra.searchpath` entries of the form `file://<absolute directory>`. The
 path-based YAML factories restore recorded configuration and search directories, rather than reinterpreting an export using new global
 defaults. The global setting and internal capture/composition are implemented;
-`Model` uses them, while the other constructors, `Task.list` and the YAML factories
-do not yet. An explicit
+`Model`, `Task`, `Task.list` and the Task YAML factories use them, while the other
+constructors and `TrainingExperiment.from_yaml` do not yet. An explicit
 capture and a `hydra.searchpath` specification in the same composition fail rather
 than silently combining.
 
@@ -366,17 +368,55 @@ seed does not retroactively seed a caller's initialization. There is no Model
 ### Task declarations
 
 Task exposes `loss`, `metrics`, `target_array`, `requires`, `preview()`,
-`from_yaml(path) -> Task` and `to_yaml(path) -> Path`.
-`preview()` describes `config`, `requires`, `exportable`.
-Named tasks and inline pieces such as `Task(loss="mse", metrics="scalar_regression")`
-share Hydra configuration; config-only inline tasks export inline or as reusable
-task YAML, paired with `Task.from_yaml`. Live loss components are non-exportable.
-Metrics accept only a config name or recipe mapping, not live metric objects or
-collections. Every run builds fresh metrics for each phase and species so running
-totals cannot leak across train/validation phases, species or experiments.
-Custom metric classes remain configurable through recipes.
-`Task.list` is the sole
-discovery/filter interface: no `compatible`, `describe`, `registry` or `register`.
+`from_yaml(path) -> Task` and `to_yaml(path) -> Path`. A declaration stores composed
+configuration and never imports or instantiates loss, metric or callback recipes;
+lazy interpolations such as `${seed}` stay unresolved.
+A component or `task` value may reference other config, as in `requires: ${requirements}`;
+it must resolve within the task config and is type-checked through that reference.
+
+```python
+task = Task("peak_regression")                    # task/peak_regression.yaml
+inline = Task(loss="mse", metrics="scalar_regression", target_array="target")
+custom = Task("peak_regression", loss="poisson", callbacks={"visualize_tracks": None})
+task.preview()  # {"config": {...}, "requires": {...}, "exportable": True}
+```
+
+A named task composes its `task/` config with the task-owned `loss`, `metrics` and
+`callbacks` at the config root. `loss` and `metrics` take a config name from their
+group or a recipe mapping that replaces the whole component; `loss` may also borrow
+a live `torch.nn.Module`, kept by identity. `callbacks` maps names to a `callbacks`
+config name, a recipe mapping, or `None` to disable that callback; unnamed task
+callbacks are kept in order. `name`, `target_array` and `requires` set the `task`
+node, as do extra keys declared by an external task config. Omitted parameters keep
+the composed config. Explicit `None` for these parameters fails, and unknown
+parameters fail with suggestions. Inline tasks must declare a loss and metrics.
+
+Metrics accept only a config name or recipe mapping, never live metric objects,
+collections or live objects nested in a mapping. Every run builds fresh metrics for
+each phase and species so running totals cannot leak across train/validation phases,
+species or experiments. Custom metric classes remain configurable through recipes.
+
+`preview()` returns fresh copies of `config`, `requires` and `exportable`, and the
+configuration properties return copies; mutating those copies or the caller's inputs
+does not change the declaration. A borrowed live loss is the one exception: `task.loss`
+and `preview()["config"]["loss"]` are that same module by identity, so changing it in
+place changes the declared loss. Task never clones or detaches a live loss.
+Five bundled tasks do not declare requirements yet: their `.requires` raises
+`LookupError` and `preview()["requires"]` is `None`, which reports absence rather
+than an empty, permissive requirement set.
+
+`to_yaml` writes the composed config plus the captured `hydra.searchpath`; it does
+not create parent directories and fails before writing for a borrowed live loss.
+`Task.from_yaml` restores that config and uses only the recorded search path, parsed
+exactly as captured, never the current global defaults or working directory.
+
+`Task.list()` returns a declaration for every `task/` config on its captured search
+path, including nested configs such as `task/lab/custom.yaml` as `lab/custom`, and
+raises rather than skipping a config that cannot be declared. It does not
+check compatibility. Passing `model` or `data` raises `NotImplementedError` before
+discovery: filtering needs the remaining task requirements and Data metadata contracts.
+`Task.list` is the sole discovery/filter interface: no `compatible`, `describe`,
+`registry` or `register`.
 
 ## Training declaration and preview
 
