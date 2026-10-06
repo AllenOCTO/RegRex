@@ -18,6 +18,7 @@ from regrex._config.requirements import (
     overall,
     validate_training_requires,
 )
+from regrex.losses import PoissonMultinomial
 
 TASKS = (
     "peak_regression",
@@ -271,8 +272,45 @@ def test_execution_obligations_stay_identifiable() -> None:
     }
     # Obligations follow the configured loss, not the preset name.
     assert checks("peak_regression", loss="poisson") == poisson
-    assert checks("peak_regression", loss=torch.nn.PoissonNLLLoss()) == poisson
+    assert checks("peak_regression", loss=torch.nn.PoissonNLLLoss()) == poisson - {"predictions.nonnegative"}
+    assert checks("peak_regression", loss=torch.nn.PoissonNLLLoss(log_input=False)) == poisson
+    assert checks("peak_regression", loss=PoissonMultinomial()) == poisson
     assert all(isinstance(o, Obligation) and o.reason for o in Task("profile_regression")._obligations())
+
+
+@pytest.mark.parametrize("log_input", [None, True, False])
+@pytest.mark.parametrize("source", ["borrowed", "torch.nn.PoissonNLLLoss", "torch.nn.modules.loss.PoissonNLLLoss"])
+def test_poisson_prediction_obligations_follow_input_space(source: str, log_input: bool | None) -> None:
+    params = {} if log_input is None else {"log_input": log_input}
+    loss = torch.nn.PoissonNLLLoss(**params)
+    task = (
+        Task("peak_regression_poisson", loss=loss)
+        if source == "borrowed"
+        else Task(loss={"_target_": source, **params}, metrics="scalar_regression")
+    )
+
+    checks = {obligation.check for obligation in task._obligations()}
+
+    assert "targets.finite_nonnegative" in checks
+    assert ("predictions.nonnegative" in checks) is (log_input is False)
+    negative_prediction_loss = loss(torch.tensor([-1.0]), torch.tensor([1.0]))
+    assert torch.isfinite(negative_prediction_loss).item() is (log_input is not False)
+
+
+def test_one_hot_obligation_excludes_soft_label_distributions() -> None:
+    soft_labels = torch.tensor([[0.5, 0.5, 0.0]])
+    assert torch.all(soft_labels >= 0) and torch.all(soft_labels.sum(dim=-1) == 1)
+    assert not torch.all((soft_labels == 0) | (soft_labels == 1))
+
+    obligation = next(
+        check for check in Task("sequence_classification")._obligations() if check.check == "targets.one_hot"
+    )
+
+    assert obligation == Obligation(
+        "targets.one_hot",
+        "requires.data.class_axis",
+        "each target row contains only 0 or 1 and exactly one entry equals 1",
+    )
 
 
 def test_inference_rules_never_require_measured_targets() -> None:

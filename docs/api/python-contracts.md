@@ -457,10 +457,14 @@ Model↔Data binding, augmentation and callbacks are checked when an operation b
 them, so a listed task is feasible, not proof that a run is executable.
 
 Checks that need values run during execution, never at discovery: Poisson-family
-losses need finite, non-negative targets and non-negative predictions; `counts`
-targets are integers; classification targets are one-hot rows whose labels agree
-with `class_order`, with no invalid scalar bins until classification metrics consume
-the target mask.
+losses need finite, non-negative targets. `PoissonNLLLoss(log_input=False)` and
+`PoissonMultinomial` also need non-negative predictions; `PoissonNLLLoss` with
+`log_input=True` (the PyTorch default) accepts negative log-rates. These obligations
+follow the configured or borrowed loss; the bundled `poisson` preset uses
+`log_input: false`. `counts` targets are integers. Classification targets are one-hot
+rows containing only 0 or 1 with exactly one entry equal to 1, not soft-label
+distributions. Their labels agree with `class_order`, with no invalid scalar bins
+until classification metrics consume the target mask.
 
 #### Typed recipes
 

@@ -223,9 +223,11 @@ def _obligations(family: Family, config: DictConfig, *, live_loss: object = None
     if family == "training":
         if live_loss is not None:
             loss_target: str | None = f"{type(live_loss).__module__}.{type(live_loss).__qualname__}"
+            log_input = getattr(live_loss, "log_input", True)
         else:
             loss_target = OmegaConf.select(config, "loss._target_")
-        return training_obligations(loss_target, _requires(config, "task"))
+            log_input = OmegaConf.select(config, "loss.log_input", default=True)
+        return training_obligations(loss_target, _requires(config, "task"), log_input=log_input)
     return inference_obligations(_mapping(config.method.recipe), _inference_options(config, "inference recipe"))
 
 

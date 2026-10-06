@@ -53,12 +53,11 @@ _TRAINING_SECTIONS = {
 }
 _INFERENCE_SECTIONS: dict[str, tuple[str, ...]] = {"data": (), "model": ("target",)}
 
-# Losses whose Poisson term needs finite, non-negative targets and predictions (T20 §4.6).
+# Losses whose Poisson term needs finite, non-negative targets (T20 §4.6).
 # Config paths and defining-module paths (for borrowed live losses) of each loss class.
-_POISSON_FAMILY_LOSSES = frozenset(
+_POISSON_NLL_LOSSES = frozenset({"torch.nn.PoissonNLLLoss", "torch.nn.modules.loss.PoissonNLLLoss"})
+_POISSON_FAMILY_LOSSES = _POISSON_NLL_LOSSES | frozenset(
     {
-        "torch.nn.PoissonNLLLoss",
-        "torch.nn.modules.loss.PoissonNLLLoss",
         "regrex.losses.PoissonMultinomial",
         "regrex.losses.poisson_multinomial.PoissonMultinomial",
     }
@@ -445,17 +444,21 @@ def evaluate_inference(
 # ---------------------------------------------------------------------------
 # Execution obligations
 # ---------------------------------------------------------------------------
-def training_obligations(loss_target: str | None, requires: Mapping[str, Any] | None) -> tuple[Obligation, ...]:
+def training_obligations(
+    loss_target: str | None, requires: Mapping[str, Any] | None, *, log_input: bool = True
+) -> tuple[Obligation, ...]:
     """Return value-dependent checks that executing a task with this loss and ``requires`` must perform.
 
     *loss_target* is the loss recipe's ``_target_``, or a borrowed loss's class path.
+    *log_input* is its PoissonNLLLoss input mode, which defaults to log-rates in PyTorch.
     """
     obligations: list[Obligation] = []
     if loss_target in _POISSON_FAMILY_LOSSES:
-        obligations += [
-            Obligation("targets.finite_nonnegative", "loss._target_", "every unmasked target is finite and >= 0"),
-            Obligation("predictions.nonnegative", "loss._target_", "every prediction is >= 0"),
-        ]
+        obligations.append(
+            Obligation("targets.finite_nonnegative", "loss._target_", "every unmasked target is finite and >= 0")
+        )
+        if loss_target not in _POISSON_NLL_LOSSES or not log_input:
+            obligations.append(Obligation("predictions.nonnegative", "loss._target_", "every prediction is >= 0"))
     data = (requires or {}).get("data", {})
     if "counts" in data.get("target_kind", ()):
         obligations.append(
@@ -467,7 +470,11 @@ def training_obligations(loss_target: str | None, requires: Mapping[str, Any] | 
         )
     if data.get("class_axis") == "tracks":
         obligations += [
-            Obligation("targets.one_hot", "requires.data.class_axis", "each target row is non-negative and sums to 1"),
+            Obligation(
+                "targets.one_hot",
+                "requires.data.class_axis",
+                "each target row contains only 0 or 1 and exactly one entry equals 1",
+            ),
             Obligation(
                 "targets.class_order_labels",
                 "requires.data.class_axis",
