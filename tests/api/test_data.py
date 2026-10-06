@@ -753,6 +753,7 @@ def test_preview_spans_species_and_reads_only_the_tracks_annotation_with_a_stran
             "stranded": False,
             "has_target_mask": True,
             "undeclared": (),
+            "split": None,
         },
         "marmoset": {
             "num_sequences": 3,
@@ -763,6 +764,7 @@ def test_preview_spans_species_and_reads_only_the_tracks_annotation_with_a_stran
             "stranded": None,
             "has_target_mask": False,
             "undeclared": ("stranded",),
+            "split": None,
         },
     }
     assert reads, "the declared human strand role needs the tracks annotation"

@@ -411,9 +411,6 @@ def test_unsupported_operations_are_logged_and_do_not_write(
         best_checkpoint=path,
     )
     operations = (
-        lambda: Data(config="example"),
-        lambda: Data(path, config_dirs=[path]),
-        lambda: Data(path, split="train"),
         lambda: TrainingExperiment(model=model, data=data, task="example"),
         lambda: Model.from_checkpoint(path),
         lambda: TrainingExperiment.from_yaml(path),
@@ -421,7 +418,6 @@ def test_unsupported_operations_are_logged_and_do_not_write(
         lambda: data.to_zarr(path),
         lambda: data.to_xarray(),
         lambda: data.describe(),
-        lambda: data.config,
         lambda: experiment.preview(),
         lambda: experiment.to_yaml(path),
         lambda: experiment.output_dir,

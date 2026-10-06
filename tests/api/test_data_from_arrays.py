@@ -299,7 +299,7 @@ def test_construction_and_reads_write_nothing_and_generate_no_split(
         "split": ["train", "val", "test", "train"],
     }
     assert data.split_options == ("chromosome",)
-    for operation in (data.load, lambda: data.to_zarr(tmp_path / "out.zarr"), lambda: data.config):
+    for operation in (data.load, lambda: data.to_zarr(tmp_path / "out.zarr")):
         with pytest.raises(NotImplementedError, match="contract-only scaffolding"):
             operation()
     assert not list(tmp_path.iterdir())
@@ -335,6 +335,7 @@ def test_packet_example_declares_split_and_strand_roles_without_coordinates() ->
                 "stranded": False,
                 "has_target_mask": False,
                 "undeclared": (),
+                "split": None,
             }
         },
     }
