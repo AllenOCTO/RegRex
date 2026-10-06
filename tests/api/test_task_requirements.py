@@ -1,0 +1,345 @@
+"""Requirement grammars and the pure evaluator over synthetic metadata facts (T20 §7 matrix)."""
+
+from __future__ import annotations
+
+import copy
+import logging
+from typing import Any
+
+import pytest
+
+from regrex import Task
+from regrex._config import requirements
+from regrex._config.requirements import (
+    Obligation,
+    evaluate_inference,
+    evaluate_training,
+    overall,
+    training_obligations,
+    validate_training_requires,
+)
+
+TASKS = (
+    "peak_regression",
+    "peak_regression_poisson",
+    "profile_regression",
+    "profile_regression_multinomial",
+    "mpra_regression",
+    "sequence_classification",
+)
+CLASSES = ("low", "mid", "high")
+
+
+def _species(
+    kind: str | None = "continuous",
+    bins: int = 1,
+    track_ids: tuple[str, ...] = tuple(f"t{i}" for i in range(60)),
+    *,
+    stranded: bool | None = False,
+    class_order: tuple[str, ...] | None = None,
+    array: str = "target",
+) -> dict[str, Any]:
+    entry: dict[str, Any] = {"kind": kind, "output_bins": bins, "num_tracks": len(track_ids)}
+    if class_order is not None:
+        entry["class_order"] = list(class_order)
+    return {"targets": {array: entry}, "track_ids": track_ids, "stranded": stranded}
+
+
+def _model(geometry: str | None, *, deferred: bool = False) -> dict[str, Any]:
+    return {
+        "output_geometry": geometry,
+        "target": "regrex.models.dilated_cnn.create_dilated_cnn",
+        "deferred": frozenset({"output_geometry"} if deferred else ()),
+    }
+
+
+HUMAN = _species()
+CATEGORICAL = _species("categorical", track_ids=CLASSES, class_order=CLASSES)
+COUNTS_PROFILE = _species("counts", 896, ("plus", "minus"))
+RC = {"reverse_complement": True, "strand_pairing_verified": None}
+
+# (data facts per species, model facts, augment facts, outcomes for TASKS in order)
+MATRIX = {
+    "A1": ({"human": HUMAN}, _model("scalar"), None, "PPFFPF"),
+    "A2": ({"marmoset": _species(track_ids=tuple(f"m{i}" for i in range(55)))}, _model("scalar"), None, "PPFFPF"),
+    "A3": ({"human": CATEGORICAL}, _model("scalar"), None, "FFFFFP"),
+    "A4": (
+        {"human": _species("categorical", track_ids=CLASSES, class_order=("high", "low", "mid"))},
+        _model("scalar"),
+        None,
+        "FFFFFF",
+    ),
+    "A5": (
+        {"human": _species("categorical", track_ids=("low", "high"), class_order=CLASSES)},
+        _model("scalar"),
+        None,
+        "FFFFFF",
+    ),
+    "A6": (
+        {"human": _species("categorical", track_ids=("label",), class_order=("a", "b"))},
+        _model("scalar"),
+        None,
+        "FFFFFF",
+    ),
+    "A7": ({"human": _species("categorical", 2, CLASSES, class_order=CLASSES)}, _model("profile"), None, "FFFFFF"),
+    "A8": ({"human": COUNTS_PROFILE}, _model("profile"), None, "FFPPFF"),
+    "A9": ({"human": _species("counts")}, _model("scalar"), None, "PPFFFF"),
+    "A10": ({"human": _species(bins=2)}, _model("profile"), None, "FFPPFF"),
+    "A11": ({"human": HUMAN}, _model("profile"), None, "FFFFFF"),
+    "A12": ({"human": _species(None, track_ids=CLASSES)}, _model("scalar"), None, "UUFFUU"),
+    "A13": (
+        {"human": _species("categorical", track_ids=CLASSES, class_order=CLASSES, array="target__class")},
+        _model("scalar"),
+        None,
+        "FFFFFF",
+    ),
+    "A14": ({"human": HUMAN}, _model(None), None, "UUFFUF"),
+    "A16": ({"human": _species(stranded=None)}, _model("scalar"), RC, "UUFFFF"),
+    "A17": ({"human": {**COUNTS_PROFILE, "stranded": True}}, _model("profile"), RC, "FFUUFF"),
+    "A18": ({"human": HUMAN}, _model("scalar"), RC, "PPFFFF"),
+    "A21": ({"human": HUMAN, "marmoset": _species(None)}, _model("scalar"), None, "UUFFUF"),
+}
+OUTCOME = {"P": "PASS", "F": "FAIL", "U": "UNKNOWN"}
+
+
+@pytest.fixture(scope="module")
+def bundled() -> dict[str, dict[str, Any]]:
+    """Each bundled task's requires, composed from its preset rather than restated here."""
+    return {name: dict(Task(name).requires) for name in TASKS}
+
+
+@pytest.mark.parametrize("case", MATRIX)
+def test_acceptance_matrix(case: str, bundled: dict[str, dict[str, Any]]) -> None:
+    data, model, augment, expected = MATRIX[case]
+    actual = "".join(
+        overall(evaluate_training(bundled[name], target_array="target", data=data, model=model, augment=augment))[0]
+        for name in TASKS
+    )
+    assert actual == expected
+
+
+def test_has_target_mask_is_never_a_discovery_fact(bundled: dict[str, dict[str, Any]]) -> None:
+    """A19/A20/A23: a declared target mask capability does not change any outcome."""
+    for facts in (HUMAN, COUNTS_PROFILE, CATEGORICAL):
+        masked = {**facts, "has_target_mask": True}
+        for name in TASKS:
+            plain = evaluate_training(bundled[name], target_array="target", data={"s": facts})
+            assert evaluate_training(bundled[name], target_array="target", data={"s": masked}) == plain
+
+
+def test_reasons_name_the_mismatch(bundled: dict[str, dict[str, Any]]) -> None:
+    def failures(name: str, data: dict[str, Any], model: dict[str, Any] | None = None) -> dict[str, str]:
+        results = evaluate_training(bundled[name], target_array="target", data=data, model=model)
+        return {result.rule: result.reason for result in results if result.outcome == "FAIL"}
+
+    order = failures("sequence_classification", MATRIX["A4"][0])
+    assert order.keys() == {"requires.data.class_axis"}
+    assert "['high', 'low', 'mid']" in order["requires.data.class_axis"]
+    assert "['low', 'mid', 'high']" in order["requires.data.class_axis"]
+    assert failures("sequence_classification", MATRIX["A6"][0]).keys() == {
+        "requires.data.num_tracks",
+        "requires.data.class_axis",
+    }
+    assert failures("sequence_classification", {"human": HUMAN}).keys() == {"requires.data.target_kind"}
+    assert failures("profile_regression", {"human": HUMAN}, _model("scalar")).keys() == {
+        "requires.data.output_bins",
+        "requires.model.output",
+    }
+    absent = failures("peak_regression", MATRIX["A13"][0])
+    assert absent.keys() == {"task.target_array"}
+    assert "available: ['target__class']" in absent["task.target_array"]
+
+
+def test_unknown_causes_are_structured_not_parsed(bundled: dict[str, dict[str, Any]]) -> None:
+    peak = bundled["peak_regression"]
+    [kind] = [
+        r for r in evaluate_training(peak, target_array="target", data={"h": _species(None)}) if r.rule.endswith("kind")
+    ]
+    assert (kind.outcome, kind.cause, kind.species) == ("UNKNOWN", "undeclared", "h")
+    assert "publish_target_metadata" in (kind.fix or "")
+
+    [undeclared] = evaluate_training(peak, target_array="target", model=_model(None))
+    [deferred] = evaluate_training(peak, target_array="target", model=_model(None, deferred=True))
+    assert (undeclared.cause, deferred.cause) == ("undeclared", "deferred")
+
+    [pairing] = [
+        r
+        for r in evaluate_training(
+            bundled["profile_regression"],
+            target_array="target",
+            data={"h": {**COUNTS_PROFILE, "stranded": True}},
+            augment=RC,
+        )
+        if r.rule.startswith("requires.augment")
+    ]
+    assert (pairing.outcome, pairing.cause) == ("UNKNOWN", "deferred")
+    verified = {"reverse_complement": True, "strand_pairing_verified": True}
+    results = evaluate_training(
+        bundled["profile_regression"],
+        target_array="target",
+        data={"h": {**COUNTS_PROFILE, "stranded": True}},
+        augment=verified,
+    )
+    assert overall(results) == "PASS"
+
+    [missing] = evaluate_training(None, target_array="target", data={"h": HUMAN}, model=_model("scalar"))
+    assert (missing.rule, missing.outcome, missing.cause) == ("requires", "UNKNOWN", "undeclared")
+
+
+def test_known_failure_outranks_unknown_and_unknown_is_never_compatible(bundled: dict[str, dict[str, Any]]) -> None:
+    results = evaluate_training(
+        bundled["profile_regression"], target_array="target", data={"h": _species(None)}, model=_model(None)
+    )
+    assert {r.outcome for r in results} == {"FAIL", "UNKNOWN"}
+    assert overall(results) == "FAIL"
+    assert overall(
+        evaluate_training(bundled["peak_regression"], target_array="target", data={"h": _species(None)})
+    ) == ("UNKNOWN")
+    assert overall(()) == "PASS"
+
+
+def test_queries_check_only_their_supplied_sides(bundled: dict[str, dict[str, Any]]) -> None:
+    peak = bundled["peak_regression"]
+    assert {r.rule for r in evaluate_training(peak, target_array="target", model=_model("profile"))} == {
+        "requires.model.output"
+    }
+    data_only = evaluate_training(peak, target_array="target", data={"h": HUMAN})
+    assert {r.rule for r in data_only} == {"requires.data.target_kind", "requires.data.output_bins"}
+    assert evaluate_training(peak, target_array="target") == ()
+    with pytest.raises(TypeError, match="need data facts"):
+        evaluate_training(peak, target_array="target", augment=RC)
+
+
+VALID = {"data": {}, "model": {}, "augment": {}}
+
+
+@pytest.mark.parametrize(
+    ("requires", "error", "match"),
+    [
+        (
+            {"data": {"target_knd": ["counts"]}, "model": {}, "augment": {}},
+            ValueError,
+            "unknown keys \\['target_knd'\\]",
+        ),
+        ({**VALID, "data": {"output_bins": 0}}, ValueError, "output_bins must be a positive integer"),
+        ({**VALID, "data": {"output_bins": True}}, ValueError, "output_bins must be"),
+        ({**VALID, "data": {"output_bins": {"min": 0}}}, ValueError, "output_bins must be"),
+        ({**VALID, "data": {"num_tracks": 2}}, ValueError, "num_tracks must be \\{min"),
+        ({**VALID, "data": {"target_kind": ["bogus"]}}, ValueError, "target_kind must be distinct values"),
+        ({**VALID, "data": {"target_kind": []}}, ValueError, "target_kind must be distinct values"),
+        ({**VALID, "data": {"target_kind": ["counts"], "class_axis": "tracks"}}, ValueError, "class_axis requires"),
+        ({**VALID, "data": {"target_kind": ["categorical"], "class_axis": "rows"}}, ValueError, "must be 'tracks'"),
+        ({**VALID, "extra": {}}, ValueError, "exactly the sections"),
+        ({"data": {}, "model": {}}, ValueError, "exactly the sections"),
+        ({**VALID, "model": {"output": "vector"}}, ValueError, "output must be one of"),
+        ({**VALID, "model": []}, TypeError, "model must be a mapping"),
+        ({**VALID, "augment": {"reverse_complement": True}}, ValueError, "reverse_complement must be false"),
+        ({**VALID, "augment": {"reverse_complement": {"stranded": []}}}, ValueError, "reverse_complement must be"),
+        ({**VALID, "augment": {"reverse_complement": {}}}, ValueError, "reverse_complement must be"),
+        ({**VALID, "augment": {"reverse_complement": {"stranded": "yes"}}}, ValueError, "reverse_complement must be"),
+    ],
+)
+def test_training_grammar_is_closed(
+    requires: dict[str, Any], error: type[Exception], match: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A22 plus the remaining forms of the closed grammar, at the validator and at declaration."""
+    with caplog.at_level(logging.ERROR), pytest.raises(error, match=match) as raised:
+        validate_training_requires(requires, "probe")
+    assert str(raised.value) in caplog.messages
+    with pytest.raises(error, match=match):
+        Task("peak_regression", requires=requires)
+
+
+def test_accepted_forms_validate(bundled: dict[str, dict[str, Any]]) -> None:
+    for requires in (*bundled.values(), VALID, {**VALID, "augment": {"reverse_complement": {"stranded": [True]}}}):
+        validate_training_requires(copy.deepcopy(requires), "probe")
+
+
+def test_execution_obligations_stay_identifiable() -> None:
+    def checks(name: str, **params: object) -> set[str]:
+        task = Task(name, **params)
+        return {obligation.check for obligation in training_obligations(task.preview()["config"])}
+
+    poisson = {"targets.finite_nonnegative", "predictions.nonnegative", "targets.integer_counts"}
+    for name in ("peak_regression_poisson", "profile_regression", "profile_regression_multinomial"):
+        assert checks(name) == poisson
+    assert checks("peak_regression") == {"targets.integer_counts"}
+    assert checks("mpra_regression") == set()
+    assert checks("sequence_classification") == {
+        "targets.one_hot",
+        "targets.class_order_labels",
+        "target_mask.valid_scalar_bins",
+    }
+    # Obligations follow the configured loss, not the preset name.
+    assert checks("peak_regression", loss="poisson") == poisson
+    assert all(
+        isinstance(o, Obligation) and o.reason
+        for o in training_obligations(Task("profile_regression").preview()["config"])
+    )
+
+
+def test_inference_rules_never_require_measured_targets() -> None:
+    requires = {"data": {}, "model": {"target": ["regrex.models.dilated_cnn.create_dilated_cnn"]}}
+    sequence_only = {"h": {"targets": {}, "track_ids": (), "stranded": None}}
+    assert evaluate_inference({"data": {}, "model": {}}, data=sequence_only, model=_model(None)) == ()
+    [rule] = evaluate_inference(requires, data=sequence_only, model=_model("scalar"))
+    assert (rule.rule, rule.outcome) == ("recipe.requires.model.target", "PASS")
+    other = {**_model("profile"), "target": "regrex.models.enformer.create_enformer"}
+    assert overall(evaluate_inference(requires, model=other)) == "FAIL"
+    unknown = {**_model("scalar"), "target": None}
+    assert [r.cause for r in evaluate_inference(requires, model=unknown)] == ["undeclared"]
+    assert [r.cause for r in evaluate_inference(requires, model={**unknown, "deferred": frozenset({"target"})})] == [
+        "deferred"
+    ]
+    # The training evaluator still fails the same target-free facts.
+    assert overall(evaluate_training(Task("peak_regression").requires, target_array="target", data=sequence_only)) == (
+        "FAIL"
+    )
+
+
+def test_fact_projection_from_previews() -> None:
+    preview = {
+        "source": "store",
+        "path": "x.zarr",
+        "species": {
+            "human": {
+                "num_sequences": 3,
+                "num_tracks": 2,
+                "input_length": 8,
+                "target_metadata": {"target": {"kind": "counts", "output_bins": 4, "num_tracks": 2}},
+                "split_options": (),
+                "stranded": None,
+                "has_target_mask": False,
+                "undeclared": ("stranded",),
+            }
+        },
+    }
+    facts = requirements.data_facts(preview, {"human": ["a", "b"]})
+    assert facts == {
+        "human": {
+            "targets": {"target": {"kind": "counts", "output_bins": 4, "num_tracks": 2}},
+            "track_ids": ("a", "b"),
+            "stranded": None,
+        }
+    }
+    unresolved = {"value": None, "source": "unresolved", "reason": "prose is never parsed"}
+    model_preview = {
+        "config": {"model": {}},
+        "checkpoint": {"kind": "unprobed"},
+        "values": {"output_geometry": unresolved},
+    }
+    assert requirements.model_facts(model_preview) == {
+        "output_geometry": None,
+        "target": None,
+        "deferred": frozenset({"output_geometry", "target"}),
+    }
+    configured = {
+        "config": {"model": {"_target_": "pkg.Net"}},
+        "checkpoint": None,
+        "values": {"output_geometry": {"value": "profile", "source": "constraints", "reason": None}},
+    }
+    assert requirements.model_facts(configured) == {
+        "output_geometry": "profile",
+        "target": "pkg.Net",
+        "deferred": frozenset(),
+    }

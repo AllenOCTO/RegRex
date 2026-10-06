@@ -32,6 +32,9 @@ PEAK_REQUIRES = {
     "model": {"output": "scalar"},
     "augment": {"reverse_complement": {"stranded": False}},
 }
+# The smallest complete requirement declaration: every section present, one rule.
+MINIMAL_REQUIRES = {"data": {"output_bins": 1}, "model": {}, "augment": {}}
+MINIMAL_REQUIRES_YAML = "  requires:\n    data:\n      output_bins: 1\n    model: {}\n    augment: {}\n"
 # Targets in a module that does not exist: importing or instantiating any recipe fails.
 MISSING_MODULE = "lab_missing_module"
 METRIC_RECIPES = {"train_metrics": [{"_target_": f"{MISSING_MODULE}.Metric"}], "val_metrics": []}
@@ -86,20 +89,22 @@ def test_named_task_composes_task_owned_components_lazily() -> None:
     assert repr(task) == "Task('peak_regression')"
 
 
-def test_bundled_presets_are_discoverable_and_missing_requirements_stay_explicit(
+def test_bundled_presets_declare_requirements_and_missing_ones_stay_explicit(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     tasks = Task.list()
     assert [repr(task) for task in tasks] == [f"Task({name!r})" for name in BUNDLED_TASKS]
     for task in tasks:
-        preview = task.preview()
-        if repr(task) == "Task('peak_regression')":
-            continue
-        assert preview["requires"] is None
-        assert "requires" not in preview["config"]["task"]
-        with caplog.at_level(logging.ERROR), pytest.raises(LookupError, match="no declared requirements") as error:
-            _ = task.requires
-        assert str(error.value) in caplog.messages
+        assert task.preview()["requires"] == task.requires
+        assert set(task.requires) == {"data", "model", "augment"}
+    assert Task("peak_regression").requires == PEAK_REQUIRES
+
+    inline = Task(loss="mse", metrics="scalar_regression")
+    assert inline.preview()["requires"] is None
+    assert "task" not in inline.preview()["config"]
+    with caplog.at_level(logging.ERROR), pytest.raises(LookupError, match="no declared requirements") as error:
+        _ = inline.requires
+    assert str(error.value) in caplog.messages
 
 
 def test_filtered_discovery_fails_before_discovery_or_data_access(caplog: pytest.LogCaptureFixture) -> None:
@@ -177,10 +182,11 @@ def test_explicit_null_is_rejected_rather_than_treated_as_omission(
 
 
 def test_explicit_requirements_are_preserved_without_invention() -> None:
-    declared = {"data": {"output_bins": 1}}
+    declared = MINIMAL_REQUIRES
     assert Task("mpra_regression", requires=declared).requires == declared
     assert Task("peak_regression", requires=declared).requires == declared
-    assert Task(loss="mse", metrics="scalar_regression", requires={}).preview()["requires"] == {}
+    unconstrained = {"data": {}, "model": {}, "augment": {}}
+    assert Task(loss="mse", metrics="scalar_regression", requires=unconstrained).preview()["requires"] == unconstrained
 
 
 def test_unknown_parameters_fail_with_suggestions_but_external_keys_are_accepted(labs: tuple[Path, Path]) -> None:
@@ -224,7 +230,7 @@ def test_inline_tasks_require_loss_and_metrics() -> None:
 
 def test_inputs_and_returned_views_cannot_change_a_declaration() -> None:
     metrics = {"train_metrics": [{"_target_": f"{MISSING_MODULE}.Metric"}], "val_metrics": []}
-    requires = {"data": {"output_bins": 1}}
+    requires = {"data": {"output_bins": 1}, "model": {}, "augment": {}}
     task = Task(loss="mse", metrics=metrics, requires=requires)
     metrics["train_metrics"].append({"_target_": "added"})
     requires["data"]["output_bins"] = 2
@@ -236,7 +242,7 @@ def test_inputs_and_returned_views_cannot_change_a_declaration() -> None:
 
     assert task.metrics == METRIC_RECIPES
     assert task.loss == {"_target_": "torch.nn.MSELoss", "reduction": "mean"}
-    assert task.requires == {"data": {"output_bins": 1}}
+    assert task.requires == MINIMAL_REQUIRES
 
 
 def test_live_loss_keeps_identity_and_blocks_export(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -322,10 +328,10 @@ def test_nested_external_tasks_are_declared_and_discovered(tmp_path: Path) -> No
     defaults = "# @package _global_\ndefaults:\n  - /loss: mse\n  - /metrics: scalar_regression\n  - _self_\n"
     _write(
         lab / "task" / "lab" / "custom.yaml",
-        defaults + "task:\n  name: custom\n  target_array: target\n  requires:\n    data:\n      output_bins: 1\n",
+        defaults + "task:\n  name: custom\n  target_array: target\n" + MINIMAL_REQUIRES_YAML,
     )
     task = Task("lab/custom", config_dirs=[lab])
-    assert task.requires == {"data": {"output_bins": 1}}
+    assert task.requires == MINIMAL_REQUIRES
 
     listed = Task.list(config_dirs=[lab])
     assert len(listed) == len(BUNDLED_TASKS) + 1
@@ -344,7 +350,7 @@ def test_structural_interpolations_resolve_within_the_task_config(tmp_path: Path
         lab / "task" / "alias.yaml",
         "# @package _global_\ndefaults:\n  - /loss@library.loss: mse\n  - /metrics@library.metrics: scalar_regression\n"
         "  - /callbacks@library.tracks: visualize_tracks\n  - _self_\n"
-        "requirements:\n  data:\n    output_bins: 1\n"
+        "requirements:\n  data:\n    output_bins: 1\n  model: {}\n  augment: {}\n"
         "loss: ${library.loss}\nmetrics: ${library.metrics}\ncallbacks:\n  tracks: ${library.tracks}\n"
         "task:\n  name: alias\n  requires: ${requirements}\n",
     )
@@ -356,7 +362,7 @@ def test_structural_interpolations_resolve_within_the_task_config(tmp_path: Path
         config = declaration.preview()["config"]
         assert config["task"]["requires"] == "${requirements}"
         assert config["callbacks"]["tracks"] == "${library.tracks}"
-        assert declaration.requires == declaration.preview()["requires"] == {"data": {"output_bins": 1}}
+        assert declaration.requires == declaration.preview()["requires"] == MINIMAL_REQUIRES
         assert declaration.loss == {"_target_": "torch.nn.MSELoss", "reduction": "mean"}
         assert declaration.metrics == Task("peak_regression").metrics
 
