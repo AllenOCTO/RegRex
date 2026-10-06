@@ -39,6 +39,7 @@ PUBLIC_EXPORTS = (
     "set_config_dirs",
 )
 LEGACY_MODULES = ("evaluation", "generating", "hub", "models", "training", "utils")
+MODULE_EXPORTS = (*LEGACY_MODULES, "experiments")
 
 
 def test_plain_root_import_is_dependency_light() -> None:
@@ -58,8 +59,8 @@ class BlockRuntime(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, BlockRuntime())
 import regrex
 assert "regrex.api" not in sys.modules
-assert not any(name.startswith("regrex.api.") for name in sys.modules)
-for name in ("evaluation", "generating", "hub", "models", "training", "utils"):
+assert not any(name.startswith(("regrex.api.", "regrex._config")) for name in sys.modules)
+for name in ("evaluation", "experiments", "generating", "hub", "models", "training", "utils"):
     assert "regrex." + name not in sys.modules
     assert name in dir(regrex)
 """
@@ -70,7 +71,7 @@ for name in ("evaluation", "generating", "hub", "models", "training", "utils"):
 def test_public_exports_and_dir() -> None:
     import regrex.api
 
-    assert set(regrex.__all__) == set(PUBLIC_EXPORTS + LEGACY_MODULES)
+    assert set(regrex.__all__) == set(PUBLIC_EXPORTS + MODULE_EXPORTS)
     assert set(regrex.api.__all__) == set(PUBLIC_EXPORTS)
     listed = dir(regrex)
     assert set(regrex.__all__) <= set(listed)
@@ -80,7 +81,7 @@ def test_public_exports_and_dir() -> None:
         assert getattr(regrex, name) is getattr(regrex.api, name)
 
 
-@pytest.mark.parametrize("name", LEGACY_MODULES)
+@pytest.mark.parametrize("name", MODULE_EXPORTS)
 def test_legacy_module_exports_resolve_and_cache(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     module = ModuleType(f"regrex.{name}")
     calls = []
@@ -378,6 +379,24 @@ def test_method_names_and_return_contracts(method: Callable[..., object], names:
     assert all(
         p.annotation is not inspect.Parameter.empty for name, p in signature.parameters.items() if name != "self"
     )
+
+
+def test_experiments_namespace_exports_only_implemented_recipes() -> None:
+    import regrex.experiments as rexp
+
+    assert rexp.__all__ == ["InferenceTask", "TrainingTask"]
+    assert regrex.experiments is rexp
+    for name in ("Training", "Inference", "UnfreezeStage", "Task"):
+        assert not hasattr(rexp, name)
+    assert issubclass(rexp.TrainingTask, Task)
+    signature = inspect.signature(rexp.InferenceTask)
+    assert list(signature.parameters) == ["config", "config_dirs", "options"]
+    assert signature.parameters["config"].default is inspect.Parameter.empty
+    for recipe in (rexp.TrainingTask, rexp.InferenceTask):
+        assert not hasattr(recipe, "run")
+        parameters = inspect.signature(recipe.list).parameters
+        assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in parameters.values())
+        assert parameters["model"].default is parameters["data"].default is None
 
 
 def test_task_discovery_and_forbidden_surfaces() -> None:

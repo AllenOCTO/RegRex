@@ -54,7 +54,15 @@ _TRAINING_SECTIONS = {
 _INFERENCE_SECTIONS: dict[str, tuple[str, ...]] = {"data": (), "model": ("target",)}
 
 # Losses whose Poisson term needs finite, non-negative targets and predictions (T20 §4.6).
-_POISSON_FAMILY_LOSSES = frozenset({"torch.nn.PoissonNLLLoss", "regrex.losses.PoissonMultinomial"})
+# Config paths and defining-module paths (for borrowed live losses) of each loss class.
+_POISSON_FAMILY_LOSSES = frozenset(
+    {
+        "torch.nn.PoissonNLLLoss",
+        "torch.nn.modules.loss.PoissonNLLLoss",
+        "regrex.losses.PoissonMultinomial",
+        "regrex.losses.poisson_multinomial.PoissonMultinomial",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -437,16 +445,18 @@ def evaluate_inference(
 # ---------------------------------------------------------------------------
 # Execution obligations
 # ---------------------------------------------------------------------------
-def training_obligations(config: Mapping[str, Any]) -> tuple[Obligation, ...]:
-    """Return value-dependent checks that executing the plain task *config* must perform."""
+def training_obligations(loss_target: str | None, requires: Mapping[str, Any] | None) -> tuple[Obligation, ...]:
+    """Return value-dependent checks that executing a task with this loss and ``requires`` must perform.
+
+    *loss_target* is the loss recipe's ``_target_``, or a borrowed loss's class path.
+    """
     obligations: list[Obligation] = []
-    loss = config.get("loss")
-    if isinstance(loss, Mapping) and loss.get("_target_") in _POISSON_FAMILY_LOSSES:
+    if loss_target in _POISSON_FAMILY_LOSSES:
         obligations += [
             Obligation("targets.finite_nonnegative", "loss._target_", "every unmasked target is finite and >= 0"),
             Obligation("predictions.nonnegative", "loss._target_", "every prediction is >= 0"),
         ]
-    data = (config.get("task", {}).get("requires") or {}).get("data", {})
+    data = (requires or {}).get("data", {})
     if "counts" in data.get("target_kind", ()):
         obligations.append(
             Obligation(

@@ -7,6 +7,7 @@ import logging
 from typing import Any
 
 import pytest
+import torch
 
 from regrex import Task
 from regrex._config import requirements
@@ -15,7 +16,6 @@ from regrex._config.requirements import (
     evaluate_inference,
     evaluate_training,
     overall,
-    training_obligations,
     validate_training_requires,
 )
 
@@ -257,8 +257,7 @@ def test_accepted_forms_validate(bundled: dict[str, dict[str, Any]]) -> None:
 
 def test_execution_obligations_stay_identifiable() -> None:
     def checks(name: str, **params: object) -> set[str]:
-        task = Task(name, **params)
-        return {obligation.check for obligation in training_obligations(task.preview()["config"])}
+        return {obligation.check for obligation in Task(name, **params)._obligations()}
 
     poisson = {"targets.finite_nonnegative", "predictions.nonnegative", "targets.integer_counts"}
     for name in ("peak_regression_poisson", "profile_regression", "profile_regression_multinomial"):
@@ -272,10 +271,8 @@ def test_execution_obligations_stay_identifiable() -> None:
     }
     # Obligations follow the configured loss, not the preset name.
     assert checks("peak_regression", loss="poisson") == poisson
-    assert all(
-        isinstance(o, Obligation) and o.reason
-        for o in training_obligations(Task("profile_regression").preview()["config"])
-    )
+    assert checks("peak_regression", loss=torch.nn.PoissonNLLLoss()) == poisson
+    assert all(isinstance(o, Obligation) and o.reason for o in Task("profile_regression")._obligations())
 
 
 def test_inference_rules_never_require_measured_targets() -> None:

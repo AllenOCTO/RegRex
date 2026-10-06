@@ -311,7 +311,7 @@ for preset_file in files("regrex.conf").joinpath("method").iterdir():
         assert preset.name == name
         assert _get_method_name(OmegaConf.create({"method": preset}), (name,)) == name
         canonical[name] = preset
-assert len(canonical) == 6
+assert len(canonical) == 8
 assert canonical["contributions"].algorithm == "saliency_map"
 assert canonical["seqlets"].algorithm == "recursive"
 cfg = OmegaConf.create({"method": canonical["contributions"]})
@@ -327,6 +327,69 @@ else:
         [sys.executable, "-I", "-S", "-B", "-c", probe, str(installed_wheel), sysconfig.get_path("purelib")],
         decoy_cwd,
     )
+
+
+@pytest.mark.integration
+def test_wheel_experiments_recipes_use_packaged_presets(installed_wheel: Path, decoy_cwd: Path) -> None:
+    lab = decoy_cwd / "lab"
+    (lab / "method").mkdir(parents=True)
+    (lab / "method" / "fast_embed.yaml").write_text("# @package method\nname: dilated_cnn_embeddings\n")
+    # A same-named cwd preset must not change the packaged recipe or its capability metadata.
+    (decoy_cwd / "conf" / "method").mkdir()
+    (decoy_cwd / "conf" / "method" / "predict.yaml").write_text("name: predict\nrecipe: {family: other}\n")
+    probe = """
+import sys
+from pathlib import Path
+
+site, out, lab = Path(sys.argv[1]), Path(sys.argv[3]), sys.argv[4]
+sys.path[:0] = sys.argv[1:3]
+import regrex
+assert "regrex.experiments" not in sys.modules
+import regrex.experiments as rexp
+from regrex.experiments._recipes import _as_recipe
+
+assert rexp.__all__ == ["InferenceTask", "TrainingTask"]
+assert [repr(r) for r in rexp.InferenceTask.list()] == ["InferenceTask('dilated_cnn_embeddings')", "InferenceTask('predict')"]
+assert len(rexp.InferenceTask.list(config_dirs=[lab])) == 3
+training = rexp.TrainingTask.list()
+assert len(training) == 6 and all(set(task.requires) == {"data", "model", "augment"} for task in training)
+predict = rexp.InferenceTask("predict")
+assert predict.requires == {"data": {}, "model": {}}
+assert _as_recipe("predict", rexp.InferenceTask).preview() == predict.preview()
+embed = rexp.InferenceTask("fast_embed", config_dirs=[lab])
+assert embed.preview() == rexp.InferenceTask("dilated_cnn_embeddings", pooling="mean").preview()
+assert rexp.InferenceTask.from_yaml(embed.to_yaml(out / "embed.yaml")).preview() == embed.preview()
+for make, error in ((lambda: rexp.InferenceTask("contributions"), TypeError),
+                    (lambda: rexp.InferenceTask("dilated_cnn_embeddings", pooling="max"), ValueError),
+                    (lambda: rexp.TrainingTask("predict"), TypeError)):
+    try:
+        make()
+    except error:
+        pass
+    else:
+        raise AssertionError("an invalid recipe was declared")
+for name, module in tuple(sys.modules.items()):
+    if name == "regrex" or name.startswith("regrex."):
+        assert Path(module.__file__).is_relative_to(site), (name, module.__file__)
+"""
+    out = decoy_cwd / "out"
+    out.mkdir()
+    _run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            "-B",
+            "-c",
+            probe,
+            str(installed_wheel),
+            sysconfig.get_path("purelib"),
+            str(out),
+            str(lab),
+        ],
+        decoy_cwd,
+    )
+    assert (out / "embed.yaml").is_file()
 
 
 @pytest.mark.integration

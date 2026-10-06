@@ -107,18 +107,11 @@ def test_bundled_presets_declare_requirements_and_missing_ones_stay_explicit(
     assert str(error.value) in caplog.messages
 
 
-def test_filtered_discovery_fails_before_discovery_or_data_access(caplog: pytest.LogCaptureFixture) -> None:
-    class Untouchable:
-        def __getattribute__(self, name: str) -> object:
-            raise AssertionError(f"Task.list read {name}")
-
-    for filters in ({"model": Untouchable()}, {"data": Untouchable()}):
+def test_filters_are_checked_before_discovery(caplog: pytest.LogCaptureFixture) -> None:
+    for filters in ({"model": object()}, {"data": object()}):
         caplog.clear()
         # An invalid config_dirs would fail capture; the filter must fail first.
-        with (
-            caplog.at_level(logging.ERROR),
-            pytest.raises(NotImplementedError, match="filtering is not implemented") as error,
-        ):
+        with caplog.at_level(logging.ERROR), pytest.raises(TypeError, match="must be a regrex") as error:
             Task.list(config_dirs=None, **filters)  # type: ignore[arg-type]
         assert str(error.value) in caplog.messages
 
