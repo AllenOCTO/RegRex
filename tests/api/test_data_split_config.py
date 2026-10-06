@@ -144,6 +144,30 @@ def test_explicit_parameters_replace_preset_values_as_python_values(store: str, 
     assert packaged.config == {"zarr_root": store, "mode": "single-species", "species": "human"}
 
 
+def test_overrides_apply_before_dependent_preset_fields_resolve(tmp_path: Path) -> None:
+    make_store(tmp_path / "human.zarr", species="mouse", n_sequences=2)
+    mouse = make_store(tmp_path / "mouse.zarr", species="mouse", n_sequences=3)
+    literal = make_store(tmp_path / "lit${.species}.zarr", species="mouse", n_sequences=1)
+    dependent = {"zarr_root": f"{tmp_path}/${{.species}}.zarr", "mode": "single-species"}
+    labs = _preset(tmp_path / "labs", "dependent", dependent | {"species": "human"})
+    _preset(labs, "unset", dependent | {"species": "???"})
+
+    overridden = Data(config="dependent", config_dirs=[labs], species="mouse")
+    assert overridden.config["zarr_root"] == mouse
+    assert overridden.preview()["species"]["mouse"]["num_sequences"] == 3  # type: ignore[index]
+    assert Data(config="unset", config_dirs=[labs], species="mouse").config["zarr_root"] == mouse
+    with pytest.raises(
+        ValueError, match=r"cannot resolve zarr_root: .*data\.species\. Pass zarr_root or the value it depends on"
+    ):
+        Data(config="unset", config_dirs=[labs])
+    # Python strings are literal: '${.species}' in a parameter is not an interpolation.
+    assert Data(config="dependent", config_dirs=[labs], zarr_root=literal, species="mouse").config == {
+        "zarr_root": literal,
+        "mode": "single-species",
+        "species": "mouse",
+    }
+
+
 @pytest.mark.parametrize(
     ("params", "error", "match"),
     [
