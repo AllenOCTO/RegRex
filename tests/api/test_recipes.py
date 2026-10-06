@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -359,8 +358,7 @@ def test_class_order_uses_selected_track_ids(tmp_path: Path, no_values_or_builds
     assert Task.list(data=subset) == []
 
 
-def test_light_root_import_does_not_load_experiments() -> None:
-    assert "regrex.experiments" in sys.modules  # imported by this test module
+def test_root_exposes_the_experiments_namespace() -> None:
     import regrex
 
     assert regrex.experiments.InferenceTask is InferenceTask
