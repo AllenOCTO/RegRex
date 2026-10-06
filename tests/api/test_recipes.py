@@ -76,6 +76,27 @@ def test_training_task_is_the_task_declaration() -> None:
     assert repr(TrainingTask(loss="mse", metrics="scalar_regression")) == "TrainingTask(<inline>)"
 
 
+def test_training_task_keeps_task_override_and_ownership_rules(tmp_path: Path) -> None:
+    callbacks = {"visualize_tracks": None, "extra": {"_target_": "lab.Callback"}}
+    forward = TrainingTask("peak_regression", callbacks=callbacks, loss="poisson", target_array="target__norm")
+    backward = TrainingTask("peak_regression", target_array="target__norm", loss="poisson", callbacks=callbacks)
+    assert forward.preview() == backward.preview()
+    config = forward.preview()["config"]
+    assert list(config["callbacks"]) == ["correlation_heatmap", "visualize_tracks", "extra"]  # type: ignore[index]
+    assert config["callbacks"]["visualize_tracks"] is None  # type: ignore[index]
+    with pytest.raises(TypeError, match="'callbacks' cannot be None"):
+        TrainingTask("peak_regression", callbacks=None)
+
+    loss = torch.nn.PoissonNLLLoss()
+    borrowed = TrainingTask("peak_regression", loss=loss)
+    assert borrowed.loss is loss
+    assert borrowed.preview()["exportable"] is False
+    with pytest.raises(ValueError, match="not exportable"):
+        borrowed.to_yaml(tmp_path / "borrowed.yaml")
+    captured = TrainingTask("peak_regression", config_dirs=[])
+    assert captured._context == Task("peak_regression", config_dirs=[])._context
+
+
 def test_inference_recipes_declare_their_contract() -> None:
     predict = InferenceTask("predict")
     assert predict.requires == {"data": {}, "model": {}}
