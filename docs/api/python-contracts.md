@@ -8,7 +8,7 @@ are importable from `regrex`, alongside `set_config_dirs`. The value records,
 are implemented. `set_config_dirs` stores validated global defaults, which `Model` and
 `Task` declarations consume. Every other constructor, factory, operation and property on
 `Data`, `Model` and `TrainingExperiment` logs and raises `NotImplementedError`, as does
-filtered `Task.list`. Apart from Model and Task declarations, they do not compose Hydra,
+filtered `Task.list`. Apart from Model and Task, they do not compose Hydra,
 read checkpoints or build models; nothing trains or creates directories, only `Task`
 exports YAML, and only Data reads stored or supplied values. The existing CLI/runtime is
 unchanged;
