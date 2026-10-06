@@ -133,7 +133,11 @@ def test_lazy_exports_do_not_hide_missing_dependencies(name: str, monkeypatch: p
     ("constructor", "names", "positional"),
     [
         (Data, ("path", "config", "config_dirs", "config_params"), ("path",)),
-        (Model, ("config", "data", "checkpoint", "head", "config_dirs", "config_params"), ("config",)),
+        (
+            Model,
+            ("config", "data", "checkpoint", "checkpoint_source", "head", "config_dirs", "config_params"),
+            ("config",),
+        ),
         (Task, ("config", "config_dirs", "config_params"), ("config",)),
     ],
 )
@@ -152,6 +156,8 @@ def test_component_constructor_signatures(
         assert parameter.annotation is not inspect.Parameter.empty
         if name == "config_dirs":
             assert parameter.default is inspect.signature(TrainingExperiment).parameters["config"].default
+        elif name == "checkpoint_source":
+            assert parameter.default == "auto"
         elif name != "config_params":
             assert parameter.default is (inspect.Parameter.empty if constructor is Model and name == "config" else None)
 
@@ -358,7 +364,7 @@ def test_load_model_signatures_preserve_default_selection() -> None:
         (Data.isel, ("self", "tracks", "sequences"), "Data"),
         (Data.load, ("self",), "Data"),
         (Data.to_zarr, ("self", "path"), "Data"),
-        (Model.from_checkpoint, ("path",), "Model"),
+        (Model.from_checkpoint, ("path", "checkpoint_source"), "Model"),
         (Model.from_module, ("module",), "Model"),
         (Task.list, ("model", "data", "config_dirs"), "list[Task]"),
         (Task.preview, ("self",), "Mapping[str, object]"),
@@ -415,7 +421,6 @@ def test_unsupported_operations_are_logged_and_do_not_write(
         lambda: Data(path, config_dirs=[path]),
         lambda: Data(path, split="train"),
         lambda: TrainingExperiment(model=model, data=data, task="example"),
-        lambda: Model.from_checkpoint(path),
         lambda: TrainingExperiment.from_yaml(path),
         lambda: data.load(),
         lambda: data.to_zarr(path),
