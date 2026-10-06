@@ -49,7 +49,8 @@ from regrex.models._model_declaration import (
     _Value,
 )
 from regrex.models.base import BaseModel
-from regrex.models.head_builder import check_model_geometry
+from regrex.models.head_adapters import BaseAdapter
+from regrex.models.head_builder import AttachedHeadModel, check_model_geometry
 
 _Origin = Literal["declaration", "checkpoint", "module"]
 
@@ -212,24 +213,31 @@ class _ModelState:
         """Return property *name* with its source, without raising or logging.
 
         A live module answers geometry and track names itself (source ``"module"``);
-        ``output_geometry`` keeps a declaration's answer, else uses the module class's
-        constraints. An unbuilt declaration answers from its config (see ``_resolve``).
+        ``output_geometry`` is scalar for cut-point heads and follows the backbone's
+        constraints for output adapters, with the declaration used only as a fallback.
+        An unbuilt declaration answers from its config (see ``_resolve``).
         """
-        declared = None if self.declaration is None else _resolve(self.declaration, name)
         if self._module is None:
-            return declared
+            return _resolve(self.declaration, name)
         if name != "output_geometry":
             return _Value(copy.deepcopy(getattr(self._module, name)), "module")
-        if declared is not None and declared.reason is None:
-            return declared
-        constraints = type(self._module).constraints
-        if constraints is None:
-            return _Value(
-                None,
-                "unresolved",
-                f"{self.describe()}.output_geometry: {type(self._module).__name__} declares no ModelConstraints.",
-            )
-        return _Value(constraints.output_geometry, "constraints")
+        module = self._module
+        while isinstance(module, BaseAdapter):
+            if isinstance(module, AttachedHeadModel):
+                return _Value("scalar", "module")
+            module = module.base_model
+        constraints = type(module).constraints
+        if constraints is not None:
+            return _Value(constraints.output_geometry, "constraints")
+        if self.declaration is not None:
+            declared = _resolve(self.declaration, name)
+            if declared.reason is None:
+                return declared
+        return _Value(
+            None,
+            "unresolved",
+            f"{self.describe()}.output_geometry: {type(module).__name__} declares no ModelConstraints.",
+        )
 
     def get(self, name: str) -> Any:
         """Return property *name*, raising its ``ValueError`` (logged) when it is not known."""

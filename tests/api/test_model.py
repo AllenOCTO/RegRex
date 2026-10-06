@@ -913,6 +913,67 @@ def test_from_module_rejects_a_non_base_model() -> None:
         Model.from_module(torch.nn.Linear(1, 1))  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("origin", ["module", "checkpoint", "declaration"])
+@pytest.mark.parametrize(
+    ("head", "geometry"), [("dilated_cnn", "scalar"), ("generic", "profile"), ("encoder", "scalar")]
+)
+def test_live_adapters_use_attached_output_geometry(tmp_path: Path, origin: str, head: str, geometry: str) -> None:
+    input_length = 32 if head == "dilated_cnn" else 64
+    if head == "dilated_cnn":
+        pretrained = {"_target_": f"{__name__}._tiny_cnn", "target_names": ["original"]}
+        head_config = {"_target_": "regrex.models.head_adapters.DilatedCNNAdapter"}
+    else:
+        pretrained = {"_target_": f"{__name__}.load_tiny_encoder", "input_length": input_length}
+        head_config = (
+            _encoder_head({"_target_": "regrex.models.pooling.MeanPool"})
+            if head == "encoder"
+            else {"_target_": "regrex.models.head_adapters.GenericHeadAdapter", "head_attr_name": "head"}
+        )
+    torch.manual_seed(0)
+    finetuned = BaseLightningModule(
+        mode="single-species",
+        species="human",
+        target_names=["t0", "t1"],
+        input_length=input_length,
+        model_config={},
+        finetuning_config={"pretrained_model": pretrained, "adapter": head_config},
+        optimizer_config={"_target_": "torch.optim.Adam", "_partial_": True},
+        scheduler_config={},
+        loss_fn_config={"_target_": "torch.nn.MSELoss"},
+        learning_rate=1e-3,
+        train_metrics_config=[],
+        val_metrics_config=[],
+    )
+    if origin == "module":
+        model = Model.from_module(finetuned.model)
+        assert model.module is finetuned.model
+    else:
+        checkpoint = tmp_path / "finetuned.ckpt"
+        torch.save({"hyper_parameters": dict(finetuned.hparams), "state_dict": finetuned.state_dict()}, checkpoint)
+        if origin == "checkpoint":
+            model = Model.from_checkpoint(checkpoint)
+        else:
+            root = _write_config(
+                tmp_path / "lab", "model", "tiny_encoder", {"_target_": f"{__name__}.create_tiny_encoder"}
+            )
+            backbone = "dilated_cnn" if head == "dilated_cnn" else "tiny_encoder"
+            model = Model(backbone, checkpoint=checkpoint, config_dirs=[root])
+            assert model.output_geometry == ("scalar" if head == "dilated_cnn" else "profile")
+            model._build(seed=0)
+        _states_equal(model.module, finetuned.model)
+
+    assert model.output_geometry == geometry
+    assert model._preview()["values"]["output_geometry"] == {
+        "value": geometry,
+        "source": "module" if head == "encoder" else "constraints",
+        "reason": None,
+    }
+    model.module.eval()
+    with torch.no_grad():
+        prediction = model.module(torch.zeros(2, input_length, dtype=torch.long))
+    assert prediction.shape == (2, 1 if geometry == "scalar" else 8, 2)
+
+
 # ---------------------------------------------------------------------------
 # 13. checkpoint_source on declarations
 # ---------------------------------------------------------------------------
