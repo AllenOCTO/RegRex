@@ -61,7 +61,7 @@ def _fail(exc_type: type[Exception], message: str) -> NoReturn:
 
 def local_source(path: str | Path) -> str:
     """Return a local store path as an absolute path now; URIs keep their scheme unchanged."""
-    text = os.fspath(path)
+    text = os.fspath(path) if isinstance(path, str | os.PathLike) else None
     if not isinstance(text, str) or not text:
         _fail(TypeError, f"A dataset store path must be a non-empty str or Path, got {path!r}.")
     return text if is_remote(text) else os.path.abspath(os.path.expanduser(text))

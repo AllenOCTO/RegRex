@@ -17,8 +17,9 @@ def test_local_sources_resolve_now_and_uris_keep_their_scheme(tmp_path: Path, mo
     assert local_source(Path("a/../x.zarr")) == str(tmp_path / "x.zarr")
     assert local_source("~/x.zarr") == os.path.join(str(tmp_path / "home"), "x.zarr")
     assert local_source("gs://bucket/x.zarr") == "gs://bucket/x.zarr"
-    with pytest.raises(TypeError, match="non-empty"):
-        local_source("")
+    for invalid in ("", 3, b"x.zarr"):
+        with pytest.raises(TypeError, match="non-empty str or Path"):
+            local_source(invalid)  # type: ignore[arg-type]
 
 
 def test_memory_stores_are_not_persistent() -> None:
