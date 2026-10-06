@@ -161,11 +161,68 @@ def test_overrides_apply_before_dependent_preset_fields_resolve(tmp_path: Path) 
     ):
         Data(config="unset", config_dirs=[labs])
     # Python strings are literal: '${.species}' in a parameter is not an interpolation.
-    assert Data(config="dependent", config_dirs=[labs], zarr_root=literal, species="mouse").config == {
-        "zarr_root": literal,
-        "mode": "single-species",
-        "species": "mouse",
-    }
+    opened = Data(config="dependent", config_dirs=[labs], zarr_root=literal, species="mouse")
+    assert opened.preview()["path"] == literal
+    assert opened.species == ("mouse",)
+
+
+@pytest.mark.parametrize("explicit_path", [False, True])
+@pytest.mark.parametrize("selected", [False, True])
+def test_literal_path_yaml_replay_keeps_source_and_rows(tmp_path: Path, explicit_path: bool, selected: bool) -> None:
+    literal = make_store(tmp_path / "lit${.species}.zarr", species="mouse", n_sequences=4)
+    substituted = make_store(tmp_path / "litmouse.zarr", species="mouse", n_sequences=4, seed=1)
+    view = Data(config="single_species", zarr_root=literal, species="mouse") if explicit_path else Data(literal)
+    if selected:
+        view = view.isel(sequences=[2, 0], tracks=[1, 0])
+
+    replayed = _replay(view, tmp_path / "saved", species="mouse")
+
+    assert replayed.preview()["path"] == literal
+    assert replayed.config == view.config
+    pd.testing.assert_frame_equal(replayed.sequences, view.sequences)
+    pd.testing.assert_frame_equal(replayed.tracks, view.tracks)
+    np.testing.assert_array_equal(replayed.seq(), view.seq())
+    np.testing.assert_array_equal(replayed.target(), view.target())
+    assert not np.array_equal(view.seq(), Data(substituted).seq()[[2, 0]] if selected else Data(substituted).seq())
+
+
+@pytest.mark.parametrize("key", ["split_config", "selection"])
+@pytest.mark.parametrize("mandatory", [False, True])
+def test_optional_config_fields_distinguish_omission_from_mandatory(
+    store: str, tmp_path: Path, key: str, mandatory: bool
+) -> None:
+    config: dict[str, object] = {"zarr_root": store, "mode": "single-species", "species": "human"}
+    if mandatory:
+        config[key] = "???"
+    labs = _preset(tmp_path / "labs", "mine", config)
+
+    if mandatory:
+        with pytest.raises(ValueError, match=f"no value for {key}; pass it explicitly"):
+            Data(config="mine", config_dirs=[labs])
+    else:
+        view = Data(config="mine", config_dirs=[labs])
+        assert view.config == config
+        assert view.preview()["species"]["human"]["num_sequences"] == 4  # type: ignore[index]
+
+
+@pytest.mark.parametrize("replacement", ["split", "no_split", "selection"])
+def test_mandatory_optional_fields_accept_explicit_replacements(store: str, tmp_path: Path, replacement: str) -> None:
+    expected = Data(store).select(species="human")
+    if replacement == "selection":
+        expected = expected.isel(sequences=[2, 0])
+        key, value = "selection", expected.config["selection"]
+    else:
+        if replacement == "split":
+            expected = expected.split("fold_0")
+        key, value = "split_config", expected.config.get("split_config")
+    labs = _preset(
+        tmp_path / "labs", "mine", {"zarr_root": store, "mode": "single-species", "species": "human", key: "???"}
+    )
+
+    view = Data(config="mine", config_dirs=[labs], **{key: value})
+
+    assert view.config == expected.config
+    pd.testing.assert_frame_equal(view.sequences, expected.sequences)
 
 
 @pytest.mark.parametrize(

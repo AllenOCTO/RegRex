@@ -5,6 +5,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import yaml
+from omegaconf import OmegaConf
 
 from regrex.data.data_view import SplitChoice, check_positions, is_persistent, local_source, view_config
 
@@ -55,3 +57,34 @@ def test_view_config_encodes_species_split_and_selection_as_new_plain_values() -
     assert multi == {"zarr_root": "/s.zarr", "mode": "multi-species", "species": ["mouse", "human"]}
     with pytest.raises(ValueError, match="persistent store"):
         view_config("memory://x.zarr", ("human",), {}, None, label="test")
+
+
+@pytest.mark.parametrize(
+    "literal",
+    ["${.species}", r"\${.species}", r"\\${.species}", "${missing}", "${oc.env:REGREX_UNSET}", "${"],
+)
+@pytest.mark.parametrize("method", ["annotation", "chromosome"])
+def test_view_config_yaml_replay_preserves_nested_literal_strings(literal: str, method: str) -> None:
+    store_path, species = f"/lit{literal}.zarr", f"mouse{literal}"
+    split = (
+        SplitChoice(method=method, column=f"fold{literal}")
+        if method == "annotation"
+        else SplitChoice(method=method, chromosomes=(("train_chroms", (f"chr{literal}",)),))
+    )
+    config = view_config(store_path, (species,), {"sequences": np.array([1, 0])}, split, label="test")
+
+    resolved = OmegaConf.to_container(OmegaConf.create(yaml.safe_dump(config)), resolve=True)
+
+    assert resolved == {
+        "zarr_root": store_path,
+        "mode": "single-species",
+        "species": species,
+        "split_config": split.to_config(),
+        "selection": {"zarr_root": store_path, "species": species, "sequences": [1, 0]},
+    }
+    multi = view_config(store_path, (species, "human"), {}, None, label="test")
+    assert OmegaConf.to_container(OmegaConf.create(yaml.safe_dump(multi)), resolve=True) == {
+        "zarr_root": store_path,
+        "mode": "multi-species",
+        "species": [species, "human"],
+    }

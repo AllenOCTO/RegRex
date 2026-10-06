@@ -9,14 +9,13 @@ from __future__ import annotations
 
 import difflib
 import os
-import re
 from collections.abc import Mapping
 from typing import Any, cast
 
 from omegaconf import DictConfig, ListConfig, OmegaConf, open_dict
 from omegaconf.errors import OmegaConfBaseException
 
-from regrex.data.data_view import MULTI_SPECIES, SINGLE_SPECIES
+from regrex.data.data_view import MULTI_SPECIES, SINGLE_SPECIES, escape_config_literals
 
 from .hydra import _compose_config, _config_error, _ConfigContext, _group_options
 
@@ -26,7 +25,6 @@ _DATA_KEYS = ("zarr_root", "mode", "species", "split_config", "selection")
 _REQUIRED_KEYS = ("zarr_root", "mode", "species")
 # ``split_config: null`` explicitly declares no split; other keys are omitted instead.
 _NULLABLE_KEYS = frozenset({"split_config"})
-_INTERPOLATION = re.compile(r"(\\*)\$\{")
 
 
 def _compose_data_node(config: object, context: _ConfigContext) -> DictConfig:
@@ -56,18 +54,6 @@ def _plain(value: object, key: str, source: str) -> object:
         raise _config_error(
             TypeError, f"{source}: {key} must hold plain config values, got {type(value).__name__}: {exc}"
         ) from exc
-
-
-def _escaped(value: object) -> object:
-    """Return plain *value* with every string escaped so OmegaConf reads it literally."""
-    if isinstance(value, str):
-        # ``\${`` is a literal ``${``; backslashes before it are doubled to stay literal too.
-        return _INTERPOLATION.sub(lambda match: match.group(1) * 2 + "\\${", value)
-    if isinstance(value, dict):
-        return {key: _escaped(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_escaped(item) for item in value]
-    return value
 
 
 def _resolved(node: DictConfig, key: str, source: str) -> object:
@@ -154,19 +140,19 @@ def _compose_data_config(config: str, params: Mapping[str, object], context: _Co
                 raise _config_error(
                     TypeError, f"{source}: {key} cannot be None; omit it to keep the data config's value."
                 )
-            node[key] = None if value is None else _escaped(_plain(value, key, source))
+            node[key] = None if value is None else escape_config_literals(_plain(value, key, source))
 
     settings: dict[str, Any] = {}
     for key in _DATA_KEYS:
-        if key in node:  # OmegaConf reports ``???`` values as absent
-            value = _resolved(node, key, source)
-            if value is None and key not in _NULLABLE_KEYS:
-                raise _config_error(TypeError, f"{source}: {key} is null in the data config; omit or set it.")
-            settings[key] = value
-        elif key in _REQUIRED_KEYS:
+        if OmegaConf.is_missing(node, key) or (key in _REQUIRED_KEYS and key not in node):
             raise _config_error(
                 ValueError,
                 f"{source} has no value for {key}; pass it explicitly, for example Data(config=..., {key}=...).",
             )
+        if key in node:
+            value = _resolved(node, key, source)
+            if value is None and key not in _NULLABLE_KEYS:
+                raise _config_error(TypeError, f"{source}: {key} is null in the data config; omit or set it.")
+            settings[key] = value
     _check_types(settings, source)
     return settings

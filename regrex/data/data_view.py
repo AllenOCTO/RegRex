@@ -24,6 +24,7 @@ even when ``zarr_root`` or ``species`` is overridden on replay.
 from __future__ import annotations
 
 import os
+import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -52,6 +53,18 @@ _CHROMOSOME = "chromosome"
 _CHROMOSOME_KEYS = ("train_chroms", "val_chroms", "test_chroms")
 _AUTO = "auto"
 _MEMORY_SCHEME = "memory://"
+_INTERPOLATION = re.compile(r"(\\*)\$\{")
+
+
+def escape_config_literals(value: object) -> object:
+    """Escape interpolations and preceding backslashes recursively for literal OmegaConf replay."""
+    if isinstance(value, str):
+        return _INTERPOLATION.sub(lambda match: match.group(1) * 2 + "\\${", value)
+    if isinstance(value, dict):
+        return {key: escape_config_literals(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [escape_config_literals(item) for item in value]
+    return value
 
 
 def _fail(exc_type: type[Exception], message: str) -> NoReturn:
@@ -295,6 +308,8 @@ def view_config(
 ) -> dict[str, object]:
     """Return a new replayable ``data`` group mapping for a view of a persistent store.
 
+    Strings are escaped for literal OmegaConf resolution when saved as YAML.
+
     Raises:
         ValueError: The store is held in memory, so no path can replay it.
     """
@@ -315,4 +330,4 @@ def view_config(
         config["selection"] = {"zarr_root": store_path, "species": species[0]} | {
             axis: positions[axis].tolist() for axis in _AXES if axis in positions
         }
-    return config
+    return {key: escape_config_literals(value) for key, value in config.items()}

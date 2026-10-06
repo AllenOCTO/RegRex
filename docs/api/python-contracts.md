@@ -250,7 +250,9 @@ strings; omit one to keep the preset's value. `None` is accepted only for `split
 (no split). Any other key, in the preset or as a parameter, fails: batch size, workers,
 augmentation and trainer settings belong to operations, and table datamodule presets are
 not stored datasets. Missing `???` values, unknown species and invalid modes fail with the
-parameter to pass.
+parameter to pass. This includes `split_config: ???` and `selection: ???`: omitting these
+fields is allowed, but mandatory placeholders require explicit replacements. Passing
+`split_config=None` satisfies a mandatory split placeholder by declaring no split.
 
 ```python
 human = Data("dataset.zarr").select(species="human")
@@ -281,8 +283,11 @@ subset.config
   matches, so positions never bind to another store or species.
 - Saved as `data/<name>.yaml` in a config directory, the mapping replays with
   `Data(config=name, config_dirs=[directory])` from any working directory. Local paths are
-  absolute; URIs keep their scheme. Replay does not detect a store rebuilt in place with
-  different rows beyond range checks.
+  absolute; URIs keep their scheme. Exported strings escape OmegaConf interpolation syntax,
+  including in nested selections and splits, so literal `${...}` text and preceding
+  backslashes survive YAML replay. Python parameters remain literal; use `preview()['path']`
+  for the opened path rather than the escaped export. Replay does not detect a store rebuilt
+  in place with different rows beyond range checks.
 - In-memory Data supports `split` and `preview`, but `config` raises `ValueError` naming
   the persistence requirement; nothing is saved implicitly.
 

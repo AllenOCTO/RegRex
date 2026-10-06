@@ -656,7 +656,8 @@ class Data:
         species. An empty list selects no rows; an omitted axis selects all. Saved as
         ``data/<name>.yaml`` in a config directory, ``Data(config=name, config_dirs=[...])``
         replays the same rows, tracks, order and split. The mapping is the caller's to change.
-        Reads metadata only.
+        Strings are escaped for literal OmegaConf resolution on YAML replay; use
+        ``preview()['path']`` for the literal opened path. Reads metadata only.
 
         Raises:
             ValueError: This Data is held in memory (``Data.from_arrays``), so no path replays it.
