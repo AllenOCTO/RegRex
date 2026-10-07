@@ -5,10 +5,10 @@
 are importable from `regrex`, alongside `set_config_dirs`. The value records,
 [stored Data access](#stored-data-access), [in-memory Data](#in-memory-data),
 [Model declarations](#model-declarations) and [Task declarations](#task-declarations)
-are implemented. `set_config_dirs` stores validated global defaults, which `Model` and
+are implemented. `set_config_dirs` stores validated global defaults, which `Data(config=...)`, `Model` and
 `Task` declarations consume. Every other constructor, factory, operation and property on
 `Data`, `Model` and `TrainingExperiment` logs and raises `NotImplementedError`, as does
-filtered `Task.list`. Apart from Model and Task, they do not compose Hydra,
+filtered `Task.list`. Apart from Data, Model and Task, they do not compose Hydra,
 read checkpoints or build models; nothing trains or creates directories, only `Task`
 exports YAML, and only Data reads stored or supplied values. The existing CLI/runtime is
 unchanged;
@@ -61,7 +61,7 @@ collision; the zoo index stays bundled-only. They are exported as
 `hydra.searchpath` entries of the form `file://<absolute directory>`. The
 path-based YAML factories restore recorded configuration and search directories, rather than reinterpreting an export using new global
 defaults. The global setting and internal capture/composition are implemented;
-`Model`, `Task`, `Task.list` and the Task YAML factories use them, while the other
+`Data(config=...)`, `Model`, `Task`, `Task.list` and the Task YAML factories use them, while the other
 constructors and `TrainingExperiment.from_yaml` do not yet. An explicit
 capture and a `hydra.searchpath` specification in the same composition fail rather
 than silently combining.
@@ -99,6 +99,7 @@ contain multiple species.
 | --- | --- |
 | `select(*, species=None, tracks=None, sequences=None)` | New `Data`; track/sequence IDs or boolean annotation Series |
 | `isel(*, tracks=None, sequences=None)` | New `Data`; zero-based positions within the current view |
+| `split(column)` | New `Data` choosing a declared split column; keeps every row and its assignment |
 | `load()` | New in-memory `Data`, loading only the selected subset |
 | `to_zarr(path)` | New persisted/exportable `Data`, **not** mutation of the source |
 | `seq(ids=None, as_str=False)` | Integer array/tensor `(B, L)`, or `list[str]` |
@@ -116,8 +117,8 @@ explicit species selection on multi-species data. `target_metadata` maps array n
 selected tracks. `has_target_mask` reports a declared geometric capability, not a
 scan for invalid or missing values.
 Species and split options are tuples; tracks/sequences are pandas tables.
-Selections/loading/persistence do not mutate the source. Non-configurable
-selections are non-exportable. Training streams data without requiring `load()`;
+Selections/loading/persistence do not mutate the source. Views of in-memory Data
+have no replayable `config`. Training streams data without requiring `load()`;
 loading never generates new splits. Target masking and normalization are deferred.
 
 ### Stored Data access
@@ -183,9 +184,9 @@ view.isel(sequences=[0])      # the first row of this view: seq_9
 Opening and species selection read no values. Sequence selection needs the verified
 `sequences` table, so its first use scans stored DNA as above; track selection reads
 only the tracks table. `seq` and `target` read only the selected rows and tracks.
-`Data(config=...)`, `config_dirs` or config parameters with a path, `describe`,
-`config`, `load`, `to_xarray` and `to_zarr` still raise `NotImplementedError` on stored
-Data.
+`describe`, `load`, `to_xarray` and `to_zarr` still raise `NotImplementedError` on
+stored Data. `Data(path)` with `config_dirs` or config parameters raises `TypeError`;
+use [`Data(config=...)`](#configured-data-split-views-and-replay) instead.
 
 #### Stored scientific metadata
 
@@ -231,6 +232,102 @@ Data("dataset.zarr").preview()["species"]["mouse"]["undeclared"]  # e.g. ("stran
   declared; it never reads `seq`, `target`, `id` or sequence annotation values.
 - Publishing requires one writer and no concurrent readers. There is no automatic
   backfill; existing stores stay undeclared until declared.
+
+### Configured Data, split views and replay
+
+`Data(config=name, **config_params)` composes the `data/<name>` preset under the captured
+`config_dirs` and opens its store from metadata only. It takes the existing data-group keys:
+
+| Key | Meaning |
+| --- | --- |
+| `zarr_root` | Store, or a directory containing exactly one; local paths resolve against the working directory when declared |
+| `mode` | `single-species` or `multi-species` |
+| `species` | One species name for `single-species`, or a list for `multi-species`; required |
+| `split_config` | `{method: annotation, column: ...}`, `{method: chromosome, train_chroms/val_chroms/test_chroms: ...}`, or `null` for none |
+| `selection` | Stored row positions recorded by `Data.config`; not written by hand |
+
+Explicit parameters replace the preset's values as Python values, never as override
+strings; omit one to keep the preset's value. `None` is accepted only for `split_config`
+(no split). Any other key, in the preset or as a parameter, fails: batch size, workers,
+augmentation and trainer settings belong to operations, and table datamodule presets are
+not stored datasets. Missing `???` values, unknown species and invalid modes fail with the
+parameter to pass. This includes `split_config: ???` and `selection: ???`: omitting these
+fields is allowed, but mandatory placeholders require explicit replacements. Passing
+`split_config=None` satisfies a mandatory split placeholder by declaring no split.
+
+```python
+from regrex import Data
+
+data = Data(
+    config="single_species",
+    zarr_root="dataset.zarr",
+    species="human",
+    split_config={
+        "method": "chromosome",
+        "train_chroms": "auto",  # every chromosome not listed for val/test
+        "val_chroms": ["chr8"],
+        "test_chroms": ["chr9"],
+    },
+)
+data.preview()["species"]["human"]["split"]
+# {"method": "chromosome", "train_chroms": "auto", "val_chroms": ["chr8"], "test_chroms": ["chr9"]}
+subset = data.isel(sequences=[9, 2]).select(tracks=["heart"])  # new view; data is unchanged
+subset.config
+# {"zarr_root": "/abs/dataset.zarr", "mode": "single-species", "species": "human",
+#  "split_config": {"method": "chromosome", "train_chroms": "auto",
+#                   "val_chroms": ["chr8"], "test_chroms": ["chr9"]},
+#  "selection": {"zarr_root": "/abs/dataset.zarr", "species": "human",
+#                "tracks": [4], "sequences": [9, 2]}}
+```
+
+??? note "Split by a sequences column instead"
+
+    A store can also encode partitions as sequences columns with role `split`, such as
+    `fold_0`, `fold_1`, each holding `train`/`val`/`test`/`unassigned` per row. Choose one
+    by name on a single-species view:
+
+    ```python
+    from regrex import Data
+
+    human = Data("dataset.zarr").select(species="human")
+    human.split_options  # ("chromosome", "fold_0")
+    fold = human.split("fold_0")  # new view; human is unchanged
+    fold.preview()["species"]["human"]["split"]
+    # {"method": "annotation", "column": "fold_0"}
+    ```
+
+    The config form is `split_config={"method": "annotation", "column": "fold_0"}`.
+    Add a split column with `regrex.data.annotation_access.add_split`.
+
+- `split(column)` requires one selected species and a sequences column with role `split`
+  (in `split_options`). A column's name never implies the role. It keeps every row with its
+  `train`/`val`/`test`/`unassigned` assignment and generates nothing. Calling it on a view
+  with a split chooses the new column in the new view. Later selections keep the split;
+  selecting another species does not carry it. `split("chromosome")` fails: a chromosome
+  partition needs explicit lists through `split_config`, and no lists are invented.
+- `split`, `config` and `Data(config=...)` read metadata only: no `seq`, `target`, `id`
+  chunks or annotation values. `preview` reads the same metadata plus, when a strand role is
+  declared, the verified tracks annotation; it never reads sequences annotation values.
+  Membership is read and checked where values
+  are read: explicit `sequences` access keeps its verification, and the loader must verify
+  split values and chromosome names before execution.
+- `config` returns a new plain mapping in the data-group vocabulary. `selection` records the
+  view's stored row positions in view order, so ID, boolean, reordered `isel` and chained
+  selections replay exactly. An omitted axis selects all rows; `[]` selects none.
+  `selection` repeats `zarr_root` and `species`, and replay fails if either no longer
+  matches, so positions never bind to another store or species.
+- Saved as `data/<name>.yaml` in a config directory, the mapping replays with
+  `Data(config=name, config_dirs=[directory])` from any working directory. Local paths are
+  absolute; URIs keep their scheme. Exported strings escape OmegaConf interpolation syntax,
+  including in nested selections and splits, so literal `${...}` text and preceding
+  backslashes survive YAML replay. Python parameters remain literal; use `preview()['path']`
+  for the opened path rather than the escaped export. Replay does not detect a store rebuilt
+  in place with different rows beyond range checks.
+- In-memory Data supports `split` and `preview`, but `config` raises `ValueError` naming
+  the persistence requirement; nothing is saved implicitly.
+
+Training/inference adapters for this mapping and loader execution of `selection` are later
+work; the existing training CLI does not read `selection`.
 
 ### In-memory Data
 
