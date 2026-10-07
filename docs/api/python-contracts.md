@@ -546,17 +546,21 @@ are required; a key omitted inside a section is unconstrained, and an unknown
 section, key or value fails at declaration.
 
 ```yaml
+# conf/task/sequence_classification.yaml (task node excerpt)
 requires:
   data:                               # targets[task.target_array], per selected species
-    target_kind: [counts, continuous] # counts | continuous | binary | categorical
+    target_kind: [categorical]        # any of: counts | continuous | binary | categorical
     output_bins: 1                    # exact, or {min: 2}
     num_tracks: {min: 2}              # lower bound on selected tracks
     class_axis: tracks                # class_order equals the selected track IDs, in order
   model:
     output: scalar                    # scalar | profile
   augment:
-    reverse_complement: false         # or {stranded: false} / {stranded: [false, true]}
+    reverse_complement:               # false forbids it; a mapping allows it for the listed
+      stranded: false                 # strandedness, e.g. {stranded: [false, true]}
 ```
+
+`class_axis` is valid only with `target_kind: [categorical]`.
 
 | Task | `target_kind` | `output_bins` | Other data rules | Model | Reverse complement |
 |---|---|---|---|---|---|
@@ -584,7 +588,7 @@ Checks that need values run during execution, never at discovery: Poisson-family
 losses need finite, non-negative targets. `PoissonNLLLoss(log_input=False)` and
 `PoissonMultinomial` also need non-negative predictions; `PoissonNLLLoss` with
 `log_input=True` (the PyTorch default) accepts negative log-rates. These obligations
-follow the configured or borrowed loss; the bundled `poisson` preset uses
+follow the configured or borrowed loss, including subclasses of a borrowed loss; the bundled `poisson` preset uses
 `log_input: false`. `counts` targets are integers. Classification targets are one-hot
 rows containing only 0 or 1 with exactly one entry equal to 1, not soft-label
 distributions. Their labels agree with `class_order`, with no invalid scalar bins
@@ -610,7 +614,7 @@ rexp.InferenceTask.list()  # [InferenceTask('dilated_cnn_embeddings'), Inference
 | Recipe | Output | Requirements |
 |---|---|---|
 | `predict` | the model's predictions per input sequence | none; measured targets are never read |
-| `dilated_cnn_embeddings` | one embedding row per input sequence | a DilatedCNN model |
+| `dilated_cnn_embeddings` | one embedding row per input sequence | a DilatedCNN: a config whose `_target_` is `create_dilated_cnn` or `DilatedCNN`, or a live module that is a `DilatedCNN` or subclass |
 
 The `dilated_cnn_embeddings` representation is the DilatedCNN backbone output
 immediately before its output head, not the output logits. `pooling="mean"` averages
