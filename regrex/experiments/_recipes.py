@@ -16,7 +16,7 @@ from regrex.api._contracts import _OMITTED, _Omitted
 from regrex.api.task import Task, _filtered, _recipe_facts
 
 if TYPE_CHECKING:
-    from regrex._config.requirements import Obligation
+    from regrex._config.obligations import Obligation
     from regrex.api.data import Data
     from regrex.api.model import Model
 

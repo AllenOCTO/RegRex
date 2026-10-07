@@ -14,23 +14,15 @@ Training tasks declare ``task.requires`` with three required sections::
         reverse_complement: false | {stranded: <bool> | [<bool>, ...]}
 
 Inference recipes declare ``recipe.requires`` with ``data`` (no keys yet: measured targets
-are never required) and ``model`` (optional ``target``: accepted model config ``_target_``
-values). A key omitted inside a present section is unconstrained; unknown sections, keys or
-values are declaration errors.
+are never required) and ``model`` (optional ``target``: accepted architecture class or
+factory paths). A key omitted inside a present section is unconstrained; unknown sections,
+keys or values are declaration errors.
 
-Evaluation returns one :class:`RuleResult` per in-scope rule. ``UNKNOWN`` carries a
-structured ``cause`` that separates a missing declaration (``"undeclared"``) from a fact
-known only after loading weights or reading values (``"deferred"``). ``UNKNOWN`` never
-means compatible. Checks that need values or weights are recorded as
-:class:`Obligation` entries for execution, never reported as ``PASS``.
-
-Facts are plain mappings, projected from metadata only:
-
-- data: ``{species: {"targets": {array: {"kind", "output_bins", "num_tracks", "class_order"?}},
-  "track_ids": tuple[str, ...], "stranded": bool | None}}``;
-- model: ``{"output_geometry": "scalar" | "profile" | None, "target": str | None,
-  "deferred": frozenset[str]}`` where ``deferred`` names unknown facts fixed by loading;
-- augment: ``{"reverse_complement": bool, "strand_pairing_verified": bool | None}``.
+Evaluation takes the plain facts of :mod:`regrex._config.facts` and returns one
+:class:`RuleResult` per in-scope rule. ``UNKNOWN`` carries a structured ``cause`` that
+separates a missing declaration (``"undeclared"``) from a fact known only after loading a
+checkpoint (``"deferred"``). ``UNKNOWN`` never means compatible. Checks that need values or
+weights are execution obligations (:mod:`regrex._config.obligations`), never ``PASS``.
 """
 
 from __future__ import annotations
@@ -39,6 +31,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from .facts import AugmentFacts, DataFacts, ModelFacts, SpeciesFacts
 from .hydra import _config_error
 
 Outcome = Literal["PASS", "FAIL", "UNKNOWN"]
@@ -52,16 +45,6 @@ _TRAINING_SECTIONS = {
     "augment": ("reverse_complement",),
 }
 _INFERENCE_SECTIONS: dict[str, tuple[str, ...]] = {"data": (), "model": ("target",)}
-
-# Losses whose Poisson term needs finite, non-negative targets (T20 §4.6).
-# Config paths and defining-module paths (for borrowed live losses) of each loss class.
-_POISSON_NLL_LOSSES = frozenset({"torch.nn.PoissonNLLLoss", "torch.nn.modules.loss.PoissonNLLLoss"})
-_POISSON_FAMILY_LOSSES = _POISSON_NLL_LOSSES | frozenset(
-    {
-        "regrex.losses.PoissonMultinomial",
-        "regrex.losses.poisson_multinomial.PoissonMultinomial",
-    }
-)
 
 
 @dataclass(frozen=True)
@@ -78,19 +61,6 @@ class RuleResult:
     fix: str | None = None
     species: str | None = None
     cause: UnknownCause | None = None
-
-
-@dataclass(frozen=True)
-class Obligation:
-    """A check that needs observed values or loaded weights and must run during execution.
-
-    ``check`` is a stable identifier, ``rule`` the declaration that implies it, and
-    ``reason`` what execution must verify.
-    """
-
-    check: str
-    rule: str
-    reason: str
 
 
 def overall(results: Sequence[RuleResult]) -> Outcome:
@@ -185,7 +155,9 @@ def validate_inference_requires(requires: object, source: str) -> None:
     if "target" in requires["model"] and (
         not isinstance(targets, list | tuple) or not targets or not all(isinstance(t, str) and t for t in targets)
     ):
-        raise _invalid(source, f"recipe.requires.model.target must list model _target_ paths, got {targets!r}.")
+        raise _invalid(
+            source, f"recipe.requires.model.target must list architecture class or factory paths, got {targets!r}."
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -201,10 +173,10 @@ def _undeclared_requirements(scope: str) -> RuleResult:
     )
 
 
-def _model_output(rule: str, expected: str, model: Mapping[str, Any]) -> RuleResult:
-    geometry = model.get("output_geometry")
+def _model_output(rule: str, expected: str, model: ModelFacts) -> RuleResult:
+    geometry = model["output_geometry"]
     if geometry is None:
-        if "output_geometry" in model.get("deferred", ()):
+        if "output_geometry" in model["deferred"]:
             return RuleResult(
                 rule,
                 "UNKNOWN",
@@ -227,9 +199,11 @@ def _model_output(rule: str, expected: str, model: Mapping[str, Any]) -> RuleRes
 
 
 def _data_rules(
-    data: Mapping[str, Any], target_array: str, species_facts: Mapping[str, Any], species: str
+    data: Mapping[str, Any], target_array: str, species_facts: SpeciesFacts, species: str
 ) -> Iterator[RuleResult]:
-    def result(rule: str, outcome: Outcome, reason: str, fix: str | None = None, cause: UnknownCause | None = None):
+    def result(
+        rule: str, outcome: Outcome, reason: str, fix: str | None = None, cause: UnknownCause | None = None
+    ) -> RuleResult:
         return RuleResult(f"requires.data.{rule}", outcome, reason, fix, species, cause)
 
     targets = species_facts["targets"]
@@ -243,7 +217,7 @@ def _data_rules(
         )
         return
     entry = targets[target_array]
-    kind = entry.get("kind")
+    kind = entry["kind"]
     backfill = (
         f"declare it with regrex.data.target_storage.publish_target_metadata(store, {species!r}, "
         f"{{{target_array!r}: {{'kind': ...}}}}), or Data.from_arrays(..., target_metadata=...)"
@@ -284,15 +258,10 @@ def _data_rules(
             None if ok else "select more tracks",
         )
     if "class_axis" in data and kind in (None, "categorical"):
-        order, track_ids = entry.get("class_order"), species_facts.get("track_ids")
-        if order is None or track_ids is None:
-            missing = "class_order" if order is None else "track IDs"
+        order, track_ids = entry.get("class_order"), species_facts["track_ids"]
+        if order is None:
             yield result(
-                "class_axis",
-                "UNKNOWN",
-                f"the {missing} of {target_array!r} is undeclared",
-                backfill if order is None else "select a species with registered tracks",
-                "undeclared",
+                "class_axis", "UNKNOWN", f"the class_order of {target_array!r} is undeclared", backfill, "undeclared"
             )
         elif list(order) != list(track_ids):
             yield result(
@@ -306,10 +275,10 @@ def _data_rules(
 
 
 def _augment_rules(
-    rc: object, augment: Mapping[str, Any], species_facts: Mapping[str, Any], species: str
+    rc: object, augment: AugmentFacts, species_facts: SpeciesFacts, species: str
 ) -> Iterator[RuleResult]:
     rule = "requires.augment.reverse_complement"
-    if not augment.get("reverse_complement"):
+    if not augment["reverse_complement"]:
         return
     if rc is False:
         yield RuleResult(
@@ -322,7 +291,7 @@ def _augment_rules(
         return
     assert isinstance(rc, Mapping)
     stranded_values = rc["stranded"] if isinstance(rc["stranded"], list | tuple) else [rc["stranded"]]
-    stranded = species_facts.get("stranded")
+    stranded = species_facts["stranded"]
     if stranded is None:
         yield RuleResult(
             rule,
@@ -341,8 +310,8 @@ def _augment_rules(
             "remove reverse-complement augmentation",
             species,
         )
-    elif stranded and augment.get("strand_pairing_verified") is not True:
-        verified = augment.get("strand_pairing_verified")
+    elif stranded and augment["strand_pairing_verified"] is not True:
+        verified = augment["strand_pairing_verified"]
         if verified is False:
             yield RuleResult(
                 rule,
@@ -368,9 +337,9 @@ def evaluate_training(
     requires: Mapping[str, Any] | None,
     *,
     target_array: str | None,
-    data: Mapping[str, Mapping[str, Any]] | None = None,
-    model: Mapping[str, Any] | None = None,
-    augment: Mapping[str, Any] | None = None,
+    data: DataFacts | None = None,
+    model: ModelFacts | None = None,
+    augment: AugmentFacts | None = None,
 ) -> tuple[RuleResult, ...]:
     """Evaluate a validated training ``requires`` against the supplied fact sides only.
 
@@ -406,88 +375,39 @@ def evaluate_training(
 def evaluate_inference(
     requires: Mapping[str, Any] | None,
     *,
-    data: Mapping[str, Mapping[str, Any]] | None = None,
-    model: Mapping[str, Any] | None = None,
+    data: DataFacts | None = None,
+    model: ModelFacts | None = None,
 ) -> tuple[RuleResult, ...]:
     """Evaluate a validated inference ``recipe.requires``; measured targets are never needed."""
     if requires is None:
         return (_undeclared_requirements("inference recipe"),)
     results: list[RuleResult] = []
     if model is not None and "target" in requires["model"]:
-        accepted, target = list(requires["model"]["target"]), model.get("target")
+        accepted, architectures = list(requires["model"]["target"]), model["architectures"]
         rule = "recipe.requires.model.target"
-        if target is None:
-            cause: UnknownCause = "deferred" if "target" in model.get("deferred", ()) else "undeclared"
+        if not architectures:
+            cause: UnknownCause = "deferred" if "architectures" in model["deferred"] else "undeclared"
             results.append(
                 RuleResult(
                     rule,
                     "UNKNOWN",
-                    "the model config names no architecture _target_",
-                    "declare the model by config or checkpoint with a model _target_",
+                    "the model declares no architecture",
+                    "declare the model by a config with a model _target_, or load it",
                     cause=cause,
                 )
             )
-        elif target not in accepted:
+        elif not set(architectures) & set(accepted):
             results.append(
                 RuleResult(
                     rule,
                     "FAIL",
-                    f"the recipe needs a model built by one of {accepted}, got {target}",
+                    f"the recipe needs one of the architectures {accepted}, got {architectures[0]}",
                     "choose a supported architecture",
                 )
             )
         else:
-            results.append(RuleResult(rule, "PASS", f"the model is built by {target}"))
+            results.append(RuleResult(rule, "PASS", f"the model architecture is {architectures[0]}"))
     return tuple(results)
-
-
-# ---------------------------------------------------------------------------
-# Execution obligations
-# ---------------------------------------------------------------------------
-def training_obligations(
-    loss_target: str | None, requires: Mapping[str, Any] | None, *, log_input: bool = True
-) -> tuple[Obligation, ...]:
-    """Return value-dependent checks that executing a task with this loss and ``requires`` must perform.
-
-    *loss_target* is the loss recipe's ``_target_``, or a borrowed loss's class path.
-    *log_input* is its PoissonNLLLoss input mode, which defaults to log-rates in PyTorch.
-    """
-    obligations: list[Obligation] = []
-    if loss_target in _POISSON_FAMILY_LOSSES:
-        obligations.append(
-            Obligation("targets.finite_nonnegative", "loss._target_", "every unmasked target is finite and >= 0")
-        )
-        if loss_target not in _POISSON_NLL_LOSSES or not log_input:
-            obligations.append(Obligation("predictions.nonnegative", "loss._target_", "every prediction is >= 0"))
-    data = (requires or {}).get("data", {})
-    if "counts" in data.get("target_kind", ()):
-        obligations.append(
-            Obligation(
-                "targets.integer_counts",
-                "requires.data.target_kind",
-                "targets are integers when the selected array's kind is counts",
-            )
-        )
-    if data.get("class_axis") == "tracks":
-        obligations += [
-            Obligation(
-                "targets.one_hot",
-                "requires.data.class_axis",
-                "each target row contains only 0 or 1 and exactly one entry equals 1",
-            ),
-            Obligation(
-                "targets.class_order_labels",
-                "requires.data.class_axis",
-                "the stored labels agree with class_order (a Data.describe scan)",
-            ),
-            Obligation(
-                "target_mask.valid_scalar_bins",
-                "requires.data.class_axis",
-                "no batch marks a scalar target bin invalid, from target_mask or the content_mask fallback, "
-                "until classification metrics consume the mask",
-            ),
-        ]
-    return tuple(obligations)
 
 
 # ---------------------------------------------------------------------------
@@ -541,68 +461,3 @@ def validate_inference_recipe(recipe: object, options: Mapping[str, Any], source
             f"unsupported pooling {pooling!r}; this recipe supports {list(supported)} over the content-mask "
             "positions of its representation.",
         )
-
-
-def inference_obligations(recipe: Mapping[str, Any], options: Mapping[str, Any]) -> tuple[Obligation, ...]:
-    """Return the execution checks a validated inference recipe leaves pending."""
-    obligations = [
-        Obligation(
-            "inputs.model_geometry",
-            "recipe.requires",
-            "sequences match the model's input length and encoding; no measured targets are read",
-        ),
-    ]
-    if recipe["output"] == "embeddings":
-        obligations += [
-            Obligation(
-                "embeddings.representation",
-                "recipe.representation",
-                f"extract the {recipe['representation']} backbone output immediately before the output head, "
-                "never output logits or a transformer layer path",
-            ),
-            Obligation(
-                "embeddings.pooling",
-                "pooling",
-                f"{options['pooling']}-pool each sequence once over its valid content-mask positions, "
-                "not over channels or already pooled predictions",
-            ),
-            Obligation("embeddings.rows", "recipe.output", "one embedding row per input sequence, in input order"),
-        ]
-    return tuple(obligations)
-
-
-# ---------------------------------------------------------------------------
-# Fact projection from existing metadata-only previews
-# ---------------------------------------------------------------------------
-def data_facts(preview: Mapping[str, Any], track_ids: Mapping[str, Sequence[str]]) -> dict[str, dict[str, Any]]:
-    """Project a ``Data.preview()`` mapping and per-species track IDs into data facts."""
-    facts = {}
-    for species, entry in preview["species"].items():
-        facts[species] = {
-            "targets": {name: dict(target) for name, target in entry["target_metadata"].items()},
-            "track_ids": tuple(track_ids[species]),
-            "stranded": entry["stranded"],
-        }
-    return facts
-
-
-def model_facts(preview: Mapping[str, Any]) -> dict[str, Any]:
-    """Project a ``Model._preview()`` mapping into model facts.
-
-    An unresolved value of a checkpoint-backed declaration is fixed by loading
-    (``deferred``); otherwise it is undeclared.
-    """
-    record = preview["values"]["output_geometry"]
-    model_config = (preview.get("config") or {}).get("model") or {}
-    target = model_config.get("_target_") if isinstance(model_config, Mapping) else None
-    has_checkpoint = preview.get("checkpoint") is not None
-    deferred = set()
-    if record["source"] == "unresolved" and has_checkpoint:
-        deferred.add("output_geometry")
-    if target is None and has_checkpoint:
-        deferred.add("target")
-    return {
-        "output_geometry": None if record["source"] == "unresolved" else record["value"],
-        "target": target if isinstance(target, str) else None,
-        "deferred": frozenset(deferred),
-    }

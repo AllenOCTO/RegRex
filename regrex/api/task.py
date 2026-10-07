@@ -16,8 +16,10 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 
 from regrex._config import _config_error, _ConfigContext, _group_options
+from regrex._config.facts import data_facts, model_facts
+from regrex._config.obligations import Obligation
 from regrex._config.recipes import Family, _compose_training, _evaluate, _export, _load, _obligations, _report
-from regrex._config.requirements import Obligation, data_facts, model_facts, overall
+from regrex._config.requirements import overall
 from regrex._config.task import _mapping, _merge_task_config
 from regrex.utils.logger import setup_logger
 
@@ -204,8 +206,9 @@ class Task:
 def _recipe_facts(*, model: object, data: object) -> dict[str, Any]:
     """Project the supplied Model and Data into plain metadata facts for recipe discovery.
 
-    Uses ``Model._preview()``, ``Data.preview()`` and each species' verified track IDs;
-    never builds a model, loads weights or reads sequence or target values.
+    Uses ``Model._preview()`` (and the class of an existing live module), ``Data.preview()``
+    and each species' verified track IDs; never builds a model, loads weights or reads
+    sequence or target values.
     """
     facts: dict[str, Any] = {}
     if model is not None:
@@ -213,16 +216,18 @@ def _recipe_facts(*, model: object, data: object) -> dict[str, Any]:
 
         if not isinstance(model, Model):
             raise _config_error(TypeError, f"model must be a regrex.Model, got {type(model).__name__}.")
-        facts["model"] = model_facts(model._preview())
+        preview = model._preview()
+        module_type = type(model.module) if preview["live"] else None
+        facts["model"] = model_facts(preview, module_type=module_type)
     if data is not None:
         from .data import Data
 
         if not isinstance(data, Data):
             raise _config_error(TypeError, f"data must be a regrex.Data, got {type(data).__name__}.")
-        preview = data.preview()
-        species = cast(Mapping[str, object], preview["species"])
+        data_preview = data.preview()
+        species = cast(Mapping[str, object], data_preview["species"])
         track_ids = {name: tuple(data.select(species=name).tracks["track_id"]) for name in species}
-        facts["data"] = data_facts(preview, track_ids)
+        facts["data"] = data_facts(data_preview, track_ids)
     return facts
 
 

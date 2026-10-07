@@ -12,21 +12,21 @@ from __future__ import annotations
 import difflib
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 from omegaconf import DictConfig, OmegaConf
 from omegaconf.errors import InterpolationResolutionError
 
+from .facts import DataFacts, ModelFacts, class_paths
 from .hydra import _config_error, _config_root, _ConfigContext, _group_options
+from .obligations import Obligation, inference_obligations, training_obligations
 from .requirements import (
     INFERENCE_FAMILY,
-    Obligation,
     RuleResult,
     evaluate_inference,
     evaluate_training,
-    inference_obligations,
-    training_obligations,
     validate_inference_recipe,
 )
 from .task import _compose_option, _compose_task_config, _mapping, _option_name, _plain, _requires
@@ -48,13 +48,43 @@ def _canonical_method(name: object) -> dict[str, Any] | None:
     return _mapping(OmegaConf.create(path.read_text(encoding="utf-8")))
 
 
-def _inference_capability(node: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Return the canonical inference metadata of a composed method *node*, or ``None`` for another family."""
-    canonical = _canonical_method(node.get("name"))
+@dataclass(frozen=True)
+class _InferenceRunner:
+    """An inference runner: its name, bundled canonical preset and that preset's capability metadata."""
+
+    name: str
+    canonical: dict[str, Any]
+    recipe: dict[str, Any]
+
+    @property
+    def options(self) -> list[str]:
+        """The recipe options a preset of this runner may set."""
+        return sorted(set(self.canonical) - {"name", _RECIPE_KEY})
+
+
+def _inference_runner(node: Mapping[str, Any]) -> _InferenceRunner | None:
+    """Resolve the runner of a composed method *node* once; ``None`` when it is not an inference runner."""
+    runner = node.get("name")
+    canonical = _canonical_method(runner)
     recipe = None if canonical is None else canonical.get(_RECIPE_KEY)
-    if isinstance(recipe, dict) and recipe.get("family") == INFERENCE_FAMILY:
-        return recipe
-    return None
+    if not (isinstance(recipe, dict) and recipe.get("family") == INFERENCE_FAMILY):
+        return None
+    assert isinstance(runner, str) and canonical is not None
+    return _InferenceRunner(runner, canonical, recipe)
+
+
+def _require_inference_runner(node: Mapping[str, Any], source: str) -> _InferenceRunner:
+    """Return the inference runner of *node*, or raise naming why it is not an inference recipe."""
+    runner = _inference_runner(node)
+    if runner is not None:
+        return runner
+    defines = " and defines recipe metadata, which only a bundled inference preset may declare"
+    raise _config_error(
+        TypeError,
+        f"{source} selects method runner {node.get('name')!r}{defines if _RECIPE_KEY in node else ''}; it is not "
+        "an inference recipe, because only inference presets declare recipe.family: inference (interpretation and "
+        "other CLI methods do not). InferenceTask.list() lists inference recipes.",
+    )
 
 
 def _check_family(family: Family, name: str, context: _ConfigContext) -> None:
@@ -85,61 +115,47 @@ def _compose_inference(config: str, options: Mapping[str, object], context: _Con
     node = _compose_option("method", "method", name, context)
     if not isinstance(node, dict):
         raise _config_error(TypeError, f"{source}: the method preset must be a mapping, got {node!r}.")
-    canonical = _canonical_method(node.get("name")) or {}
-    allowed = sorted(set(canonical) - {"name", _RECIPE_KEY})
-    unknown = sorted(set(options) - set(allowed))
-    if unknown and _inference_capability(node) is not None:
+    runner = _require_inference_runner(node, source)
+    unknown = sorted(set(options) - set(runner.options))
+    if unknown:
         hints = "".join(
             f" Did you mean {match[0]!r} for {key!r}?"
             for key in unknown
-            if (match := difflib.get_close_matches(key, allowed, n=1))
+            if (match := difflib.get_close_matches(key, runner.options, n=1))
         )
         raise _config_error(
             TypeError,
-            f"Unknown option(s) {unknown} for inference recipe {node['name']!r}; valid options are {allowed}.{hints}",
+            f"Unknown option(s) {unknown} for inference recipe {runner.name!r}; valid options are "
+            f"{runner.options}.{hints}",
         )
     for key, value in options.items():
         node[key] = _plain(value, key)
-    return _inference_config(node, source)
+    return _inference_config(node, source, runner)
 
 
-def _inference_config(node: dict[str, Any], source: str) -> DictConfig:
+def _inference_config(node: dict[str, Any], source: str, runner: _InferenceRunner | None = None) -> DictConfig:
     """Validate a plain method *node* as an inference recipe; return a read-only ``{"method": node}``.
 
     The runner's canonical preset defines the valid keys, the capability metadata and
     the values of keys an external preset omits; the result records all of them.
     """
-    recipe = _inference_capability(node)
-    runner = node.get("name")
-    if recipe is None:
-        defines = (
-            " and defines recipe metadata, which only a bundled inference preset may declare"
-            if (_RECIPE_KEY in node)
-            else ""
-        )
-        raise _config_error(
-            TypeError,
-            f"{source} selects method runner {runner!r}{defines}; it is not an inference recipe, because only "
-            "inference presets declare recipe.family: inference (interpretation and other CLI methods do not). "
-            "InferenceTask.list() lists inference recipes.",
-        )
-    canonical = _canonical_method(runner)
-    assert canonical is not None
-    unknown = sorted(set(node) - set(canonical))
+    runner = runner or _require_inference_runner(node, source)
+    unknown = sorted(set(node) - set(runner.canonical))
     if unknown:
         raise _config_error(
             ValueError,
-            f"{source}: unknown keys {unknown} for inference runner {runner!r}; valid keys are {sorted(canonical)}.",
+            f"{source}: unknown keys {unknown} for inference runner {runner.name!r}; valid keys are "
+            f"{sorted(runner.canonical)}.",
         )
-    node = {**canonical, **node}
-    if node[_RECIPE_KEY] != recipe:
+    node = {**runner.canonical, **node}
+    if node[_RECIPE_KEY] != runner.recipe:
         raise _config_error(
             ValueError,
-            f"{source}: recipe metadata is fixed by the bundled {runner!r} preset and cannot be changed.",
+            f"{source}: recipe metadata is fixed by the bundled {runner.name!r} preset and cannot be changed.",
         )
     config = OmegaConf.create({"method": node})
     OmegaConf.set_readonly(config, True)
-    validate_inference_recipe(recipe, _inference_options(config, source), source)
+    validate_inference_recipe(runner.recipe, _inference_options(config, source), source)
     return config
 
 
@@ -158,7 +174,7 @@ def _inference_options_on_path(context: _ConfigContext) -> list[str]:
     names = []
     for name in _group_options("method", context, nested=True):
         node = _compose_option("method", "method", name, context)
-        if isinstance(node, dict) and (_inference_capability(node) is not None or _RECIPE_KEY in node):
+        if isinstance(node, dict) and (_inference_runner(node) is not None or _RECIPE_KEY in node):
             names.append(name)
     return names
 
@@ -205,8 +221,8 @@ def _evaluate(
     family: Family,
     config: DictConfig,
     *,
-    data: Mapping[str, Mapping[str, Any]] | None = None,
-    model: Mapping[str, Any] | None = None,
+    data: DataFacts | None = None,
+    model: ModelFacts | None = None,
 ) -> tuple[RuleResult, ...]:
     """Evaluate a declared recipe *config* of *family* against the supplied fact sides only."""
     if family == "training":
@@ -222,12 +238,20 @@ def _obligations(family: Family, config: DictConfig, *, live_loss: object = None
     """
     if family == "training":
         if live_loss is not None:
-            loss_target: str | None = f"{type(live_loss).__module__}.{type(live_loss).__qualname__}"
+            loss_classes = class_paths(type(live_loss))
             log_input = getattr(live_loss, "log_input", True)
         else:
-            loss_target = OmegaConf.select(config, "loss._target_")
-            log_input = OmegaConf.select(config, "loss.log_input", default=True)
-        return training_obligations(loss_target, _requires(config, "task"), log_input=log_input)
+            target = OmegaConf.select(config, "loss._target_")
+            loss_classes = (target,) if isinstance(target, str) else ()
+            # Absent means PyTorch's log-space default; an unresolvable value is unknown (None),
+            # so the prediction check stays.
+            loss = config.get("loss")
+            log_input = (
+                OmegaConf.select(config, "loss.log_input", throw_on_resolution_failure=False)
+                if isinstance(loss, DictConfig) and "log_input" in loss
+                else True
+            )
+        return training_obligations(loss_classes, _requires(config, "task"), log_input=log_input)
     return inference_obligations(_mapping(config.method.recipe), _inference_options(config, "inference recipe"))
 
 

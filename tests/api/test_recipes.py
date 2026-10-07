@@ -338,6 +338,18 @@ def test_filtered_inference_discovery_needs_no_targets(tmp_path: Path, no_values
     assert [repr(r) for r in InferenceTask.list(model=enformer)] == ["InferenceTask('predict')"]
 
 
+def test_borrowed_live_module_is_identified_by_its_class(no_values_or_builds: Callable[[], None]) -> None:
+    """A borrowed module has no config ``_target_``; its class identifies the architecture."""
+    from tests.api.test_model import _tiny_cnn
+
+    borrowed = Model.from_module(_tiny_cnn(["t0"]))
+    no_values_or_builds()
+    assert [repr(r) for r in InferenceTask.list(model=borrowed)] == [
+        "InferenceTask('dilated_cnn_embeddings')",
+        "InferenceTask('predict')",
+    ]
+
+
 def test_filters_reject_other_objects_before_discovery() -> None:
     with pytest.raises(TypeError, match="model must be a regrex.Model"):
         TrainingTask.list(model="dilated_cnn")  # type: ignore[arg-type]

@@ -10,15 +10,18 @@ import pytest
 import torch
 
 from regrex import Task
-from regrex._config import requirements
+from regrex._config.facts import data_facts, model_facts
+from regrex._config.obligations import Obligation
 from regrex._config.requirements import (
-    Obligation,
     evaluate_inference,
     evaluate_training,
     overall,
     validate_training_requires,
 )
 from regrex.losses import PoissonMultinomial
+from regrex.models.dilated_cnn import DilatedCNN
+
+DILATED_CNN = "regrex.models.dilated_cnn.create_dilated_cnn"
 
 TASKS = (
     "peak_regression",
@@ -49,7 +52,7 @@ def _species(
 def _model(geometry: str | None, *, deferred: bool = False) -> dict[str, Any]:
     return {
         "output_geometry": geometry,
-        "target": "regrex.models.dilated_cnn.create_dilated_cnn",
+        "architectures": (DILATED_CNN,),
         "deferred": frozenset({"output_geometry"} if deferred else ()),
     }
 
@@ -57,6 +60,7 @@ def _model(geometry: str | None, *, deferred: bool = False) -> dict[str, Any]:
 HUMAN = _species()
 CATEGORICAL = _species("categorical", track_ids=CLASSES, class_order=CLASSES)
 COUNTS_PROFILE = _species("counts", 896, ("plus", "minus"))
+SCALAR_RECORD = {"value": "scalar", "source": "module", "reason": None}
 RC = {"reverse_complement": True, "strand_pairing_verified": None}
 
 # (data facts per species, model facts, augment facts, outcomes for TASKS in order)
@@ -297,6 +301,32 @@ def test_poisson_prediction_obligations_follow_input_space(source: str, log_inpu
     assert torch.isfinite(negative_prediction_loss).item() is (log_input is not False)
 
 
+def test_borrowed_loss_subclasses_keep_their_base_obligations() -> None:
+    class LabPoisson(torch.nn.PoissonNLLLoss):
+        pass
+
+    class LabMultinomial(PoissonMultinomial):
+        pass
+
+    def checks(loss: torch.nn.Module) -> set[str]:
+        return {obligation.check for obligation in Task("peak_regression_poisson", loss=loss)._obligations()}
+
+    assert checks(LabPoisson()) == {"targets.finite_nonnegative", "targets.integer_counts"}
+    assert checks(LabPoisson(log_input=False)) == {
+        "targets.finite_nonnegative",
+        "predictions.nonnegative",
+        "targets.integer_counts",
+    }
+    assert checks(LabMultinomial()) == checks(PoissonMultinomial())
+    assert "predictions.nonnegative" in checks(LabMultinomial())
+
+
+def test_unknown_poisson_input_space_keeps_the_prediction_check() -> None:
+    """Only a log_input known to be exactly True drops the non-negative prediction check."""
+    task = Task(loss={"_target_": "torch.nn.PoissonNLLLoss", "log_input": "${missing}"}, metrics="scalar_regression")
+    assert "predictions.nonnegative" in {obligation.check for obligation in task._obligations()}
+
+
 def test_one_hot_obligation_excludes_soft_label_distributions() -> None:
     soft_labels = torch.tensor([[0.5, 0.5, 0.0]])
     assert torch.all(soft_labels >= 0) and torch.all(soft_labels.sum(dim=-1) == 1)
@@ -314,18 +344,26 @@ def test_one_hot_obligation_excludes_soft_label_distributions() -> None:
 
 
 def test_inference_rules_never_require_measured_targets() -> None:
-    requires = {"data": {}, "model": {"target": ["regrex.models.dilated_cnn.create_dilated_cnn"]}}
+    requires = {"data": {}, "model": {"target": [DILATED_CNN, "regrex.models.dilated_cnn.DilatedCNN"]}}
     sequence_only = {"h": {"targets": {}, "track_ids": (), "stranded": None}}
     assert evaluate_inference({"data": {}, "model": {}}, data=sequence_only, model=_model(None)) == ()
     [rule] = evaluate_inference(requires, data=sequence_only, model=_model("scalar"))
     assert (rule.rule, rule.outcome) == ("recipe.requires.model.target", "PASS")
-    other = {**_model("profile"), "target": "regrex.models.enformer.create_enformer"}
+    other = {**_model("profile"), "architectures": ("regrex.models.enformer.create_enformer",)}
     assert overall(evaluate_inference(requires, model=other)) == "FAIL"
-    unknown = {**_model("scalar"), "target": None}
+    unknown = {**_model("scalar"), "architectures": ()}
     assert [r.cause for r in evaluate_inference(requires, model=unknown)] == ["undeclared"]
-    assert [r.cause for r in evaluate_inference(requires, model={**unknown, "deferred": frozenset({"target"})})] == [
-        "deferred"
-    ]
+    deferred = {**unknown, "deferred": frozenset({"architectures"})}
+    assert [r.cause for r in evaluate_inference(requires, model=deferred)] == ["deferred"]
+
+    # A live module matches through its class paths, so a DilatedCNN subclass passes.
+    class LabDilatedCNN(DilatedCNN):
+        pass
+
+    live_preview = {"config": None, "checkpoint": None, "values": {"output_geometry": SCALAR_RECORD}}
+    live = model_facts(live_preview, module_type=LabDilatedCNN)
+    assert "regrex.models.dilated_cnn.DilatedCNN" in live["architectures"]
+    assert overall(evaluate_inference(requires, model=live)) == "PASS"
     # The training evaluator still fails the same target-free facts.
     assert overall(evaluate_training(Task("peak_regression").requires, target_array="target", data=sequence_only)) == (
         "FAIL"
@@ -341,7 +379,15 @@ def test_fact_projection_from_previews() -> None:
                 "num_sequences": 3,
                 "num_tracks": 2,
                 "input_length": 8,
-                "target_metadata": {"target": {"kind": "counts", "output_bins": 4, "num_tracks": 2}},
+                "target_metadata": {
+                    "target": {"kind": "counts", "output_bins": 4, "num_tracks": 2, "processing": {"x": 1}},
+                    "target__class": {
+                        "kind": "categorical",
+                        "output_bins": 1,
+                        "num_tracks": 2,
+                        "class_order": ("a", "b"),
+                    },
+                },
                 "split_options": (),
                 "stranded": None,
                 "has_target_mask": False,
@@ -349,10 +395,13 @@ def test_fact_projection_from_previews() -> None:
             }
         },
     }
-    facts = requirements.data_facts(preview, {"human": ["a", "b"]})
-    assert facts == {
+    # Only the fact schema is projected; other descriptor keys such as processing are dropped.
+    assert data_facts(preview, {"human": ["a", "b"]}) == {
         "human": {
-            "targets": {"target": {"kind": "counts", "output_bins": 4, "num_tracks": 2}},
+            "targets": {
+                "target": {"kind": "counts", "output_bins": 4, "num_tracks": 2},
+                "target__class": {"kind": "categorical", "output_bins": 1, "num_tracks": 2, "class_order": ["a", "b"]},
+            },
             "track_ids": ("a", "b"),
             "stranded": None,
         }
@@ -363,18 +412,18 @@ def test_fact_projection_from_previews() -> None:
         "checkpoint": {"kind": "unprobed"},
         "values": {"output_geometry": unresolved},
     }
-    assert requirements.model_facts(model_preview) == {
+    assert model_facts(model_preview) == {
         "output_geometry": None,
-        "target": None,
-        "deferred": frozenset({"output_geometry", "target"}),
+        "architectures": (),
+        "deferred": frozenset({"output_geometry", "architectures"}),
     }
     configured = {
         "config": {"model": {"_target_": "pkg.Net"}},
         "checkpoint": None,
         "values": {"output_geometry": {"value": "profile", "source": "constraints", "reason": None}},
     }
-    assert requirements.model_facts(configured) == {
+    assert model_facts(configured) == {
         "output_geometry": "profile",
-        "target": "pkg.Net",
+        "architectures": ("pkg.Net",),
         "deferred": frozenset(),
     }
