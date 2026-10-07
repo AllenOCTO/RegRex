@@ -1,16 +1,15 @@
 """Immutable data views over stored RegRex datasets.
 
-``Data(path)`` opens a store from metadata only and exposes species, track and sequence
-selection, per-species annotation metadata, and selected DNA and target values.
+``Data(path)`` and ``Data(config=...)`` open a store from metadata only and expose species,
+track and sequence selection, split choice, per-species annotation metadata, and selected DNA
+and target values. ``Data.config`` records a view of a persistent store for replay.
 ``Data.from_arrays`` writes caller arrays to a store held in memory and reads it the same way.
-Persistence and the ``config`` route are not implemented yet and raise ``NotImplementedError``.
+Persistence, loading and statistics are not implemented yet and raise ``NotImplementedError``.
 """
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from heapq import nsmallest
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NoReturn
 
@@ -18,11 +17,20 @@ import numpy as np
 import pandas as pd
 import zarr
 
+from regrex._config.data import _compose_data_config
 from regrex.data.annotations import (
     SEQUENCES,
     TRACKS,
     UNSTRANDED,
     AxisName,
+)
+from regrex.data.data_view import (
+    SplitChoice,
+    annotation_split,
+    check_positions,
+    local_source,
+    resolve_view,
+    view_config,
 )
 from regrex.data.dataset import RegRexDataset, SpeciesInfo, open_dataset
 from regrex.data.dataset_store import (
@@ -41,6 +49,7 @@ from regrex.data.target_storage import (  # TargetMetadata is re-exported as reg
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_seq
 
+from ._config_context import _capture_config_context
 from ._contracts import _OMITTED, _Omitted, _unsupported
 
 if TYPE_CHECKING:
@@ -121,32 +130,15 @@ def _positional_labels(frame: pd.DataFrame, positions: _Positions, *, axis: Axis
     Positions keep the requested order and must be unique, non-negative integers below the
     current row count. They count rows of this view, never stored row labels or IDs.
     """
-    if isinstance(positions, pd.Series | str | bytes) or not isinstance(positions, Sequence | np.ndarray):
-        _fail(
-            TypeError,
-            f"{label}: {axis} are selected by a sequence of zero-based positions within this view; got "
-            f"{type(positions).__name__}. Use data.select({axis}=...) for IDs or a boolean Series.",
-        )
-    requested = list(positions)
-    non_integers = [value for value in requested if isinstance(value, bool) or not isinstance(value, int | np.integer)]
-    if non_integers:
-        _fail(
-            TypeError,
-            f"{label}: {axis} positions must be integers; got {type(non_integers[0]).__name__} {non_integers[0]!r}. "
-            f"Use data.select({axis}=...) for IDs.",
-        )
-    as_ints = [int(value) for value in requested]
-    out_of_range = [value for value in as_ints if not 0 <= value < len(frame)]
-    if out_of_range:
-        _fail(
-            IndexError,
-            f"{label}: {axis} positions are zero-based within this view of {len(frame)} {axis}; "
-            f"out of range: {out_of_range[:5]}.",
-        )
-    duplicates = nsmallest(5, (value for value, count in Counter(as_ints).items() if count > 1))
-    if duplicates:
-        _fail(ValueError, f"{label}: each {axis} position may be requested once; duplicated: {duplicates}.")
-    return frame.index[as_ints]
+    rows = check_positions(
+        positions,
+        len(frame),
+        axis=axis,
+        label=label,
+        within=f"this view of {len(frame)} {axis}",
+        hint=f"Use data.select({axis}=...) for IDs or a boolean Series.",
+    )
+    return frame.index[rows]
 
 
 def _as_numpy(value: object, name: str, *, label: str) -> npt.NDArray[np.generic]:
@@ -161,14 +153,14 @@ def _as_numpy(value: object, name: str, *, label: str) -> npt.NDArray[np.generic
 class Data:
     """Describe a dataset without loading sequence or target values.
 
-    Target behavior: ``path`` and ``config`` are alternatives. Named configs are
-    discovered in Hydra's ``data/`` group, including external search paths.
-    ``config_dirs`` captures search directories using ``set_config_dirs``
-    semantics; later global changes do not affect this declaration.
-    Opening reads metadata only; selections and loading return new views.
+    ``path`` and ``config`` are alternatives. Named configs are discovered in Hydra's
+    ``data/`` group, including external search paths. ``config_dirs`` captures search
+    directories using ``set_config_dirs`` semantics; later global changes do not affect this
+    declaration. Opening reads metadata only; selections and splits return new views.
 
-    Implemented: ``Data(path)``, ``Data.from_arrays``, ``species``, ``select``, ``isel``,
-    ``seq``, ``target``, ``preview`` and the per-species ``tracks``, ``sequences``,
+    Implemented: ``Data(path)``, ``Data(config=...)``, ``Data.from_arrays``, ``species``,
+    ``select``, ``isel``, ``split``, ``config``, ``seq``, ``target``, ``preview`` and the
+    per-species ``tracks``, ``sequences``,
     ``target_metadata``, ``split_options``, ``input_length``, ``stranded`` and
     ``has_target_mask``. Target kind and strand are declared, never inferred: undeclared
     stored metadata still opens and previews, but ``target_metadata`` and ``stranded`` raise
@@ -185,7 +177,7 @@ class Data:
     cannot be pickled or sent to another process.
     """
 
-    __slots__ = ("_annotations", "_dataset", "_owner", "_positions", "_species_infos")
+    __slots__ = ("_annotations", "_dataset", "_owner", "_positions", "_species_infos", "_split")
 
     _dataset: RegRexDataset
     _species_infos: tuple[SpeciesInfo, ...]
@@ -195,6 +187,8 @@ class Data:
     _annotations: dict[AxisName, pd.DataFrame]
     # Keeps an in-memory store alive while any view reads it; None for stores on disk.
     _owner: MemoryStore | None
+    # Chosen partition of a single-species view; rows keep their assignments. None: no split.
+    _split: SplitChoice | None
 
     def __init__(
         self,
@@ -204,26 +198,47 @@ class Data:
         config_dirs: Sequence[str | Path] | _Omitted = _OMITTED,
         **config_params: object,
     ) -> None:
-        """Declare a store path or named data config with explicit config parameters.
+        """Declare a store path, or a named ``data`` config with explicit config parameters.
+
+        ``Data(path)`` opens every species of the store. ``Data(config=name, **config_params)``
+        composes ``data/<name>`` and takes ``zarr_root``, ``mode`` (``"single-species"`` or
+        ``"multi-species"``), ``species`` (a name, or a list for multi-species), ``split_config``
+        (``{"method": "annotation", "column": ...}``, ``{"method": "chromosome", ...}`` with
+        explicit ``*_chroms`` lists, or ``None`` for no split) and ``selection`` as recorded by
+        ``Data.config``. Parameters replace the config's values as Python values; omit one to keep
+        the config's value. Local store paths resolve against the working directory now.
 
         Raises:
-            ValueError: Both or neither of ``path`` and ``config`` are given.
-            NotImplementedError: ``config`` is given, or ``path`` is combined with
-                ``config_dirs`` or config parameters.
-            FileNotFoundError: No Zarr store exists at ``path``.
+            ValueError: Both or neither of ``path`` and ``config`` are given; ``config`` is not a
+                data config; a required value is missing; or a split, selection or mode is invalid
+                for the store.
+            TypeError: ``path`` is combined with ``config_dirs`` or config parameters; a parameter
+                is not a Data parameter (loading and trainer settings belong to operations); or a
+                value is ``None`` where only omission is allowed, or has the wrong type.
+            KeyError: A configured species is not in the store.
+            FileNotFoundError: No Zarr store exists at the path.
             MissingAnnotationError: A species has no registered tracks annotation.
             InvalidAnnotationError: A tracks annotation does not match the target's tracks.
         """
         if path is not None and config is not None:
             _fail(ValueError, "Data takes either a store path or config=, not both.")
         if config is not None:
-            _unsupported("Data(config=...)")
+            label = f"Data(config={config!r})"
+            settings = _compose_data_config(config, config_params, _capture_config_context(config_dirs))
+            dataset = open_dataset(local_source(settings["zarr_root"]))
+            species, positions, split = resolve_view(dataset, settings, label=label)
+            self._bind(dataset, species, positions, {}, split=split, owner=None)
+            return
         if path is None:
             _fail(ValueError, "Data needs a dataset store path, for example Data('dataset.zarr').")
         if config_dirs is not _OMITTED or config_params:
-            _unsupported("Data(path) with config_dirs or config parameters")
-        dataset = open_dataset(path)
-        self._bind(dataset, dataset.species, {}, {}, owner=None)
+            _fail(
+                TypeError,
+                "Data(path) opens the whole store and takes no config_dirs or config parameters; narrow it "
+                "with select, isel or split, or declare Data(config=..., zarr_root=path, ...).",
+            )
+        dataset = open_dataset(local_source(path))
+        self._bind(dataset, dataset.species, {}, {}, split=None, owner=None)
 
     def _bind(
         self,
@@ -232,19 +247,29 @@ class Data:
         positions: Mapping[AxisName, npt.NDArray[np.intp]],
         annotations: Mapping[AxisName, pd.DataFrame],
         *,
+        split: SplitChoice | None,
         owner: MemoryStore | None,
     ) -> None:
         self._dataset = dataset
         self._species_infos = species
         self._positions = dict(positions)
         self._annotations = dict(annotations)
+        self._split = split
         self._owner = owner
 
-    def _view(self, species: tuple[SpeciesInfo, ...], positions: Mapping[AxisName, npt.NDArray[np.intp]]) -> Data:
-        """Return a new view; verified annotations carry over only for the same species."""
+    def _view(
+        self,
+        species: tuple[SpeciesInfo, ...],
+        positions: Mapping[AxisName, npt.NDArray[np.intp]],
+        split: SplitChoice | None | _Omitted = _OMITTED,
+    ) -> Data:
+        """Return a new view; verified annotations and the split carry over only for the same species."""
         view = object.__new__(type(self))
-        annotations = self._annotations if species == self._species_infos else {}
-        view._bind(self._dataset, species, positions, annotations, owner=self._owner)
+        same = species == self._species_infos
+        annotations = self._annotations if same else {}
+        if isinstance(split, _Omitted):
+            split = self._split if same else None
+        view._bind(self._dataset, species, positions, annotations, split=split, owner=self._owner)
         return view
 
     def _single_species(self, accessor: str) -> SpeciesInfo:
@@ -479,6 +504,26 @@ class Data:
         narrowed = self._select_axes(tracks, sequences, "isel", resolve=_positional_labels)
         return narrowed if narrowed is not self else self._view(self._species_infos, self._positions)
 
+    def split(self, column: str) -> Data:
+        """Return a new view that chooses the sequences column ``column`` as its partition.
+
+        The column must carry role ``split`` (see ``split_options``); roles are declared, never
+        inferred from a column's name. Every selected row is kept with its ``train``/``val``/
+        ``test``/``unassigned`` assignment; nothing is generated or filtered. Choosing a split
+        on a view that has one replaces it in the new view. Later selections keep the split.
+        Reads metadata only; rows' assignments are read and checked when values are loaded.
+        A chromosome partition needs explicit chromosome lists, declared through
+        ``Data(config=..., split_config={"method": "chromosome", ...})``.
+
+        Raises:
+            ValueError: The view has several species, ``column`` is not a declared split
+                column of the selected species, or is ``"chromosome"``.
+            TypeError: ``column`` is not a str.
+        """
+        info = self._single_species("split")
+        choice = annotation_split(info, column, label=f"Data.split({column!r})")
+        return self._view(self._species_infos, self._positions, choice)
+
     def load(self) -> Data:
         """Return a new in-memory Data containing only the current selection."""
         _unsupported("Data.load")
@@ -561,7 +606,8 @@ class Data:
         ``num_tracks``, ``input_length``, ``target_metadata`` (as the property, with
         ``kind: None`` when undeclared), ``split_options``, ``stranded`` (``None`` when
         undeclared), ``has_target_mask`` and ``undeclared``, the names of undeclared fields such
-        as ``"target_metadata.target.kind"`` or ``"stranded"``. No species selection is needed.
+        as ``"target_metadata.target.kind"`` or ``"stranded"``, and the chosen ``split`` as a
+        ``split_config`` mapping (``None`` when none is chosen). No species selection is needed.
         Stored ``seq``, ``target``, ``id`` and sequence annotation values are never read; the
         verified tracks annotation is read only when a strand role is declared.
         """
@@ -593,6 +639,7 @@ class Data:
             "stranded": stranded,
             "has_target_mask": self.has_target_mask,
             "undeclared": tuple(undeclared),
+            "split": None if self._split is None else self._split.to_config(),
         }
 
     def describe(self, *, num_workers: int = 0) -> pd.DataFrame:
@@ -601,8 +648,21 @@ class Data:
 
     @property
     def config(self) -> Mapping[str, object]:
-        """Return the data configuration, including recorded selections."""
-        _unsupported("Data.config")
+        """Return a new ``data`` config mapping that replays this view of a persistent store.
+
+        Holds the absolute local store path (URIs unchanged) as ``zarr_root``, ``mode`` and
+        ``species``, the chosen ``split_config`` and, when tracks or sequences are selected, a
+        ``selection`` with their stored row positions in view order, bound to this store and
+        species. An empty list selects no rows; an omitted axis selects all. Saved as
+        ``data/<name>.yaml`` in a config directory, ``Data(config=name, config_dirs=[...])``
+        replays the same rows, tracks, order and split. The mapping is the caller's to change.
+        Strings are escaped for literal OmegaConf resolution on YAML replay; use
+        ``preview()['path']`` for the literal opened path. Reads metadata only.
+
+        Raises:
+            ValueError: This Data is held in memory (``Data.from_arrays``), so no path replays it.
+        """
+        return view_config(self._dataset.store_path, self.species, self._positions, self._split, label="Data.config")
 
     @property
     def species(self) -> tuple[str, ...]:

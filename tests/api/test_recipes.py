@@ -13,7 +13,7 @@ import torch
 import zarr
 from hydra.errors import MissingConfigException
 
-import regrex.api._model_declaration as model_declaration
+import regrex.models._model_declaration as model_declaration
 from regrex import Data, Model, Task
 from regrex._config import _ConfigContext
 from regrex.api import _config_context
