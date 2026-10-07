@@ -1,4 +1,4 @@
-"""Public Model declarations; construction happens per run (see ``_model_declaration``)."""
+"""Public Model: a thin wrapper over core state in ``regrex.models._model_state``."""
 
 from __future__ import annotations
 
@@ -7,30 +7,32 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from ._config_context import _capture_config_context
-from ._contracts import _OMITTED, _Omitted, _unsupported
+from ._contracts import _OMITTED, _Omitted
 
 if TYPE_CHECKING:
+    from regrex.models._checkpoint_reference import CheckpointSource
+    from regrex.models._model_declaration import _DataFacts
+    from regrex.models._model_state import _ModelState
     from regrex.models.base import BaseModel
 
-    from ._model_declaration import _Declaration
     from .data import Data
 
 
 class Model:
-    """Describe a configured model or borrow an existing BaseModel.
+    """Describe a configured model, load a checkpoint or borrow an existing BaseModel.
 
     Ordinary ``Model(config, ...)`` declarations stay unbuilt: declaring and reading
     properties compose local configs and check paths only, never instantiating a
-    factory, loading weights or using the network. Each run builds a fresh, seeded
-    module; ``module`` access on a declaration fails rather than construct one.
-    Explicit ``from_checkpoint`` loading may materialize a model before a run.
-    Only ``from_module`` borrows a live module for in-place training; construction
-    and preview never copy, move or adapt it. Checkpoint-backed models rebuild
-    from their saved checkpoint for each run, leaving earlier results and folds
-    unchanged, including when chaining with ``result.model``.
+    factory, loading weights or using the network; ``module`` raises until then. The
+    first experiment that uses a declaration builds it once under its seed; after that
+    this Model owns that live module and every later use starts from its exact current
+    weights, never rebuilding or reseeding it. Independent runs need separate Models.
+    ``from_checkpoint`` loads a new live Model now; ``from_module`` borrows a live
+    module without copying, moving or adapting it.
     Named declarations capture ``config_dirs`` using ``set_config_dirs`` semantics.
-    ``from_checkpoint`` and ``from_module`` still raise ``NotImplementedError``.
     """
+
+    _state: _ModelState
 
     def __init__(
         self,
@@ -38,6 +40,7 @@ class Model:
         *,
         data: Data | None = None,
         checkpoint: str | Path | Mapping[str, object] | None = None,
+        checkpoint_source: CheckpointSource = "auto",
         head: str | Mapping[str, object] | None = None,
         config_dirs: Sequence[str | Path] | _Omitted = _OMITTED,
         **config_params: object,
@@ -49,99 +52,120 @@ class Model:
         species first. Fixed architecture/checkpoint dimensions are checked, not
         overwritten; every known geometry rule is checked here, in one message.
         Checkpoint weights initialize the model; this is not training-state resume.
-        A checkpoint string resolves at each run through the model zoo, then
-        ``checkpoint/`` configs, then ``s3://`` URIs (by scheme), then Hugging Face,
-        then local paths; declaring classifies it locally and never probes Hugging
-        Face. Only a confirmed no-match advances to the next source; config,
-        download and loading failures propagate. A ``Path`` is always a local file
-        and a mapping is an inline ``conf/checkpoint/`` loader descriptor. With a
+        With ``checkpoint_source="auto"`` (the default) a checkpoint string resolves,
+        when the model is built, through the model zoo, then ``checkpoint/`` configs,
+        then ``s3://`` URIs (by scheme), then Hugging Face, then local paths; declaring
+        classifies it locally and never probes Hugging Face. Only a confirmed no-match
+        advances to the next source; config, download and loading failures propagate.
+        Any other ``checkpoint_source`` (``"zoo"``, ``"config"``, ``"s3"``,
+        ``"huggingface"``, ``"local"``) reads the string as that source only;
+        ``"local"`` never contacts the Hub. A ``Path`` is always a local file and a
+        mapping is an inline ``conf/checkpoint/`` loader descriptor. With a
         checkpoint, only geometry parameters are accepted. ``head`` names a
         ``conf/head/`` config or gives one inline; it is sized from the Data.
 
         Raises:
             ValueError: Unknown config/head name, Data conflict, multi-species Data,
-                a geometry rule violation, or a checkpoint with a model config that
-                declares no model class.
+                a geometry rule violation, a checkpoint with a model config that
+                declares no model class, an unknown ``checkpoint_source``, or one
+                that the checkpoint does not fit or that contradicts a ``Path`` or
+                mapping checkpoint.
             TypeError: A parameter the model config does not declare, a Data-filled
                 value its target has no parameter for, an explicit ``None`` for a
                 geometry or Data-filled parameter (omit it to keep the config value),
-                or a non-geometry parameter with a checkpoint.
+                a non-geometry parameter with a checkpoint, or ``checkpoint_source``
+                without a checkpoint.
             FileNotFoundError: An explicit local checkpoint path does not exist.
         """
-        from ._model_declaration import _declare
+        from regrex.models._model_declaration import _declare
+        from regrex.models._model_state import _ModelState
 
-        self._declaration: _Declaration = _declare(
-            config,
-            data=data,
-            checkpoint=checkpoint,
-            head=head,
-            context=_capture_config_context(config_dirs),
-            config_params=config_params,
+        self._state = _ModelState.declared(
+            _declare(
+                config,
+                data=_data_facts(data),
+                checkpoint=checkpoint,
+                checkpoint_source=checkpoint_source,
+                head=head,
+                context=_capture_config_context(config_dirs),
+                config_params=config_params,
+            )
         )
 
     @classmethod
-    def from_checkpoint(cls, path: str | Path) -> Model:
-        """Materialize an exportable model from a checkpoint without another training run.
+    def _wrap(cls, state: _ModelState) -> Model:
+        model = cls.__new__(cls)
+        model._state = state
+        return model
 
-        Architecture and configuration provenance are preserved. An unmodified
-        checkpoint-backed model remains exportable; changing its live weights
-        requires persistence before those changes can be exported. Each run
-        rebuilds from the saved checkpoint instead of training this instance.
-        Runner-written checkpoints carry the full resolved run config and small
-        provenance block, exposed as ``training_config`` and ``provenance``
-        without repurposing ``Model.config``. Older checkpoints may omit this
-        metadata; experiments must receive missing information explicitly.
-        Loading happens in this call; only training is deferred to a run.
+    @classmethod
+    def from_checkpoint(cls, path: str | Path, *, checkpoint_source: CheckpointSource = "auto") -> Model:
+        """Load a checkpoint into a new live Model now, without another training run.
+
+        The reference resolves as for ``Model(..., checkpoint=...)``: a ``Path`` is a
+        local file, a string follows ``checkpoint_source`` (``"auto"`` may probe
+        Hugging Face; ``"local"`` never does). The architecture comes from the
+        checkpoint. Each call loads another module; the result's ``config`` records
+        the resolved reference and stays replayable while its weights are unchanged.
+        ``training_config`` and ``provenance`` are ``None`` when the checkpoint stores
+        no run config or provenance. Resolution and loader errors propagate.
         """
-        _unsupported("Model.from_checkpoint")
+        from regrex.models._model_state import _ModelState
+
+        return cls._wrap(
+            _ModelState.from_checkpoint(
+                path, checkpoint_source=checkpoint_source, context=_capture_config_context(_OMITTED)
+            )
+        )
 
     @classmethod
     def from_module(cls, module: BaseModel) -> Model:
-        """Borrow a BaseModel unchanged; the resulting live wrapper is not exportable."""
-        _unsupported("Model.from_module")
+        """Borrow *module* as is; the Model is live but not replayable.
+
+        The module is not copied, moved, detached, reseeded or switched to another
+        mode; an experiment that uses the Model trains that same object.
+        """
+        from regrex.models._model_state import _ModelState
+
+        return cls._wrap(_ModelState.from_module(module, context=_capture_config_context(_OMITTED)))
 
     @property
     def module(self) -> BaseModel:
         """Return the actual live module, or fail explicitly if not yet materialized.
 
         Raises:
-            RuntimeError: This is a declaration; each run builds its own module.
+            RuntimeError: An unbuilt declaration; nothing is built by this access.
         """
-        from ._model_declaration import _fail
-
-        _fail(
-            RuntimeError,
-            f"{self._declaration.describe()} is a declaration with no live module; each run builds a fresh one. "
-            "Use Model.from_checkpoint(...) or Model.from_module(...) for a live module.",
-        )
+        return self._state.module()
 
     @property
     def config(self) -> Mapping[str, object]:
         """Return ``{"model", "checkpoint", "head"}`` with filled and resolved values, as a copy.
 
         ``model`` records Data-filled values for a config-only model; with a checkpoint
-        it names the architecture plus explicit geometry. ``checkpoint`` is
-        ``{"reference", "kind"}`` or ``None``; ``head`` has ``auto`` values resolved
-        once the length is known, or is ``None``.
-        """
-        from ._model_declaration import _config
+        it names the architecture plus explicit geometry, and it is ``None`` for
+        ``from_checkpoint``. ``checkpoint`` is ``{"reference", "kind",
+        "checkpoint_source"}`` or ``None``; ``head`` has ``auto`` values resolved once
+        the length is known, or is ``None``. A config describes the declaration or
+        checkpoint, not edits made to the live module since.
 
-        return _config(self._declaration)
+        Raises:
+            ValueError: A borrowed ``from_module`` Model has no config.
+        """
+        return self._state.config()
 
     @property
     def training_config(self) -> Mapping[str, object] | None:
-        """Return the saved complete run config, or None if checkpoint metadata is absent.
+        """Return the complete run config saved with the checkpoint, or None if none was saved.
 
-        Always ``None`` for a new declaration.
+        ``None`` for declarations, borrowed modules and checkpoints without saved run
+        metadata, which no current checkpoint format stores.
         """
         return None
 
     @property
     def provenance(self) -> Mapping[str, object] | None:
-        """Return saved checkpoint provenance, or None if that metadata is absent.
-
-        Always ``None`` for a new declaration.
-        """
+        """Return provenance saved with the checkpoint, or None if none was saved (see ``training_config``)."""
         return None
 
     @property
@@ -152,63 +176,66 @@ class Model:
             ValueError: Filled from Data that was not given, or saved in a checkpoint
                 used without a head (known after loading).
         """
-        from ._model_declaration import _get
-
-        return _get(self._declaration, "target_names")
+        return self._state.get("target_names")
 
     @property
     def input_length(self) -> int:
-        """Return the input length: the Data's, else the configured one.
+        """Return the input length: the live module's, else the Data's, else the configured one.
 
         Raises:
             ValueError: Fixed by a checkpoint (known after loading), or taken from
                 Data that was not given by a head at a cut point.
         """
-        from ._model_declaration import _get
-
-        return _get(self._declaration, "input_length")
+        return self._state.get("input_length")
 
     @property
     def input_length_fixed(self) -> bool:
-        """``True`` when a checkpoint's length is kept; ``False`` when Data supplies it."""
-        return self._declaration.checkpoint is not None and not self._declaration.at_cut_point
+        """``True`` when a live module or a checkpoint's kept length fixes it; ``False`` when Data supplies it."""
+        return self._state.input_length_fixed
 
     @property
     def bin_size(self) -> int:
         """Return base pairs per output bin (``1`` for a head at a cut point)."""
-        from ._model_declaration import _get
-
-        return _get(self._declaration, "bin_size")
+        return self._state.get("bin_size")
 
     @property
     def output_bins(self) -> int:
-        """Return the configured number of output bins (``1`` for a head at a cut point)."""
-        from ._model_declaration import _get
-
-        return _get(self._declaration, "output_bins")
+        """Return the number of output bins (``1`` for a head at a cut point)."""
+        return self._state.get("output_bins")
 
     @property
     def output_geometry(self) -> Literal["scalar", "profile"]:
         """Return declared output geometry for compatibility checks."""
-        from ._model_declaration import _get
-
-        return _get(self._declaration, "output_geometry")
+        return self._state.get("output_geometry")
 
     @property
     def supported_heads(self) -> tuple[str, ...]:
         """Return the ``conf/head/`` configs whose head class accepts this architecture."""
-        from ._model_declaration import _supported_heads
-
-        return _supported_heads(self._declaration.model_class, self._declaration.context)
+        return self._state.supported_heads()
 
     def _preview(self) -> Mapping[str, object]:
-        """Describe the declaration offline, with each value's source (for experiment previews)."""
-        from ._model_declaration import _preview
-
-        return _preview(self._declaration)
+        """Describe the Model offline, with each value's source (for experiment previews)."""
+        return self._state.preview()
 
     def _build(self, *, seed: int) -> BaseModel:
-        """Build a fresh module for one run under *seed*; the declaration is unchanged."""
-        from ._model_declaration import _materialize
+        """Return the live module, building an unbuilt declaration once under *seed* first.
 
-        return _materialize(self._declaration, seed=seed)
+        A live Model returns the same module with its current weights for any seed.
+        """
+        return self._state.materialize(seed=seed)
+
+
+def _data_facts(data: Data | None) -> _DataFacts | None:
+    """Return the single-species facts a declaration fills from, or raise for multi-species Data."""
+    from regrex.models._model_declaration import _DataFacts, _fail
+
+    if data is None:
+        return None
+    species = data.species
+    if len(species) != 1:
+        _fail(
+            ValueError,
+            f"Model supports one species for now; this Data has species {list(species)}. "
+            f"Select one: data.select(species={species[0]!r}).",
+        )
+    return _DataFacts(species[0], tuple(str(track) for track in data.tracks["track_id"]), data.input_length)

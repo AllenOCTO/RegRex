@@ -1,9 +1,10 @@
-"""Private Model declarations: offline config capture, geometry fill and per-run construction.
+"""Private Model declarations: offline config capture, geometry fill and seeded construction.
 
 :func:`_declare` composes the model (and head) config under a captured config context,
-fills Data-derived values and checks every known geometry rule without building,
-loading or reaching the network. :func:`_materialize` builds a fresh module from a
-declaration for one seeded run and checks the built module against it.
+fills values derived from plain :class:`_DataFacts` and checks every known geometry
+rule without building, loading or reaching the network. :func:`_materialize` builds a
+new module from a declaration under a seed and checks the built module against it;
+:mod:`regrex.models._model_state` calls it once per declaration and owns the result.
 
 Geometry rules follow the path a head creates: without a head, or with a head at the
 backbone's ``output``, the backbone's constraints apply and a checkpoint keeps its
@@ -17,9 +18,9 @@ import copy
 import difflib
 import inspect
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, astuple, dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
+from typing import Any, Literal, NoReturn, cast
 
 import hydra.utils
 import torch
@@ -27,7 +28,10 @@ from omegaconf import DictConfig, OmegaConf, open_dict
 
 from regrex._config import _compose_config, _ConfigContext, _group_options
 from regrex.models._checkpoint_reference import (
+    CheckpointSource,
+    _check_checkpoint_source,
     _CheckpointReference,
+    _classify_checkpoint_reference,
     _load_checkpoint_descriptor,
     _load_checkpoint_reference,
     _resolve_checkpoint_reference,
@@ -42,11 +46,7 @@ from regrex.models.head_builder import (
     check_model_geometry,
     resolve_head_config,
 )
-from regrex.models.model_zoo import _CHECKPOINT_GROUP, _load_bundled_registry
 from regrex.utils.logger import setup_logger
-
-if TYPE_CHECKING:
-    from .data import Data
 
 logger = setup_logger(__name__)
 
@@ -56,7 +56,7 @@ GEOMETRY_KEYS = ("input_length", "bin_size", "output_bins")
 # Keys a declaration fills from Data; an explicit value must agree with the Data.
 _DATA_KEYS = ("input_length", "target_names")
 
-_CheckpointKind = Literal["zoo", "config", "s3", "unprobed", "local", "mapping"]
+_CheckpointKind = Literal["zoo", "config", "s3", "huggingface", "unprobed", "local", "mapping"]
 
 
 def _fail(exc_type: type[Exception], message: str) -> NoReturn:
@@ -65,22 +65,33 @@ def _fail(exc_type: type[Exception], message: str) -> NoReturn:
 
 
 @dataclass(frozen=True)
+class _DataFacts:
+    """Plain single-species Data facts a declaration fills from: no Data object reaches core."""
+
+    species: str
+    track_ids: tuple[str, ...]
+    input_length: int
+
+
+@dataclass(frozen=True)
 class _Checkpoint:
-    """A checkpoint reference classified locally; it is resolved and loaded per run.
+    """A checkpoint reference classified locally; it is resolved and loaded at materialization.
 
     ``reference`` is the string as given, an absolute path for ``local`` (explicit
     local spellings and ``Path`` arguments), or the loader descriptor for ``mapping``.
-    ``unprobed`` is a valid Hugging Face repo ID that may also name a local file;
-    D23's probe decides at load.
+    ``unprobed`` is a valid Hugging Face repo ID that may also name a local file under
+    ``checkpoint_source="auto"``; D23's probe decides at load. ``huggingface`` is a repo
+    ID read with ``checkpoint_source="huggingface"``, also probed only at load.
     """
 
     kind: _CheckpointKind
     reference: str | Mapping[str, Any]
+    source: CheckpointSource
     context: _ConfigContext
 
     def config(self) -> dict[str, Any]:
         """Return the ``Model.config["checkpoint"]`` record."""
-        return {"reference": copy.deepcopy(self.reference), "kind": self.kind}
+        return {"reference": copy.deepcopy(self.reference), "kind": self.kind, "checkpoint_source": self.source}
 
 
 @dataclass(frozen=True)
@@ -132,8 +143,9 @@ class _Declaration:
 def _declare(
     config: str,
     *,
-    data: Data | None,
+    data: _DataFacts | None,
     checkpoint: str | Path | Mapping[str, object] | None,
+    checkpoint_source: CheckpointSource,
     head: str | Mapping[str, object] | None,
     context: _ConfigContext,
     config_params: Mapping[str, object],
@@ -141,7 +153,13 @@ def _declare(
     """Compose, fill and check a Model declaration without building or loading anything."""
     if not isinstance(config, str):
         _fail(TypeError, f"Model config must be a model config name (str), got {type(config).__name__}.")
-    species, track_ids, data_length = _data_values(data)
+    checkpoint_source = _check_checkpoint_source(checkpoint_source)
+    if checkpoint is None and checkpoint_source != "auto":
+        _fail(
+            TypeError,
+            f"checkpoint_source={checkpoint_source!r} selects how checkpoint= is read, but no checkpoint was given.",
+        )
+    species, track_ids, data_length = (None, None, None) if data is None else astuple(data)
     _check_params(config, config_params, checkpoint is not None)
 
     model_node = _compose_node(_MODEL_GROUP, config, context)
@@ -193,7 +211,7 @@ def _declare(
         model_config=model_config,
         model_class=model_class,
         explicit=frozenset(config_params),
-        checkpoint=_classify_checkpoint(checkpoint, context) if checkpoint is not None else None,
+        checkpoint=None if checkpoint is None else _classify_checkpoint(checkpoint, checkpoint_source, context),
         head=head_config,
         length=length,
         data_length=data_length,
@@ -201,20 +219,6 @@ def _declare(
     )
     _check_declared_geometry(declaration, conflicts)
     return declaration
-
-
-def _data_values(data: Data | None) -> tuple[str | None, tuple[str, ...] | None, int | None]:
-    """Return ``(species, track_ids, input_length)`` from single-species Data."""
-    if data is None:
-        return None, None, None
-    species = data.species
-    if len(species) != 1:
-        _fail(
-            ValueError,
-            f"Model supports one species for now; this Data has species {list(species)}. "
-            f"Select one: data.select(species={species[0]!r}).",
-        )
-    return species[0], tuple(str(track) for track in data.tracks["track_id"]), data.input_length
 
 
 def _check_params(config: str, config_params: Mapping[str, object], has_checkpoint: bool) -> None:
@@ -378,9 +382,21 @@ def _declare_head(
     return resolve_head_config(head_config, model_class, input_length=length)
 
 
-def _classify_checkpoint(checkpoint: str | Path | Mapping[str, object], context: _ConfigContext) -> _Checkpoint:
-    """Classify a checkpoint locally (K6): zoo, config, ``s3://``, local file, unprobed repo ID or mapping."""
+def _classify_checkpoint(
+    checkpoint: str | Path | Mapping[str, object], source: CheckpointSource, context: _ConfigContext
+) -> _Checkpoint:
+    """Classify a checkpoint offline (K6) with the shared resolver's rules for *source*.
+
+    A mapping is an inline loader descriptor and a ``Path`` is always local, so an
+    explicit *source* that contradicts either form raises instead of reinterpreting it.
+    """
     if isinstance(checkpoint, Mapping):
+        if source != "auto":
+            _fail(
+                ValueError,
+                f"checkpoint_source={source!r} cannot apply to a checkpoint mapping: a mapping is an inline "
+                "loader descriptor. Omit checkpoint_source, or pass the checkpoint as a string.",
+            )
         descriptor = cast(dict[str, Any], OmegaConf.to_container(OmegaConf.create(dict(checkpoint)), resolve=True))
         if not isinstance(descriptor.get("_target_"), str):
             _fail(
@@ -388,36 +404,25 @@ def _classify_checkpoint(checkpoint: str | Path | Mapping[str, object], context:
                 "checkpoint mapping needs '_target_' naming its loader, as in conf/checkpoint/*.yaml "
                 "(e.g. _target_: regrex.models.checkpoint_utils._load_checkpoint_source).",
             )
-        return _Checkpoint("mapping", descriptor, context)
+        return _Checkpoint("mapping", descriptor, source, context)
     if isinstance(checkpoint, Path):
+        if source not in ("auto", "local"):
+            _fail(
+                ValueError,
+                f"checkpoint_source={source!r} cannot apply to a Path, which is always a local file. "
+                "Pass the reference as a string to read it from another source.",
+            )
         path = checkpoint.expanduser().absolute()
         if not path.is_file():
             _fail(FileNotFoundError, f"checkpoint path {str(checkpoint)!r} is not a file (a Path is always local).")
-        return _Checkpoint("local", str(path), context)
+        return _Checkpoint("local", str(path), source, context)
     if not isinstance(checkpoint, str):
         _fail(TypeError, f"checkpoint must be a str, Path or mapping, got {type(checkpoint).__name__}.")
-    if checkpoint in _load_bundled_registry():
-        return _Checkpoint("zoo", checkpoint, context)
-    if checkpoint in _group_options(_CHECKPOINT_GROUP, context):
-        return _Checkpoint("config", checkpoint, context)
-    if checkpoint.startswith("s3://"):
-        return _Checkpoint("s3", checkpoint, context)
-    if _is_repo_id(checkpoint):
-        return _Checkpoint("unprobed", checkpoint, context)
-    # Not a repo ID, so the resolver stays offline: it returns the local file or names every source it tried.
-    resolved = _resolve_checkpoint_reference(checkpoint, context)
-    return _Checkpoint("local", resolved.location, context)
-
-
-def _is_repo_id(reference: str) -> bool:
-    from huggingface_hub.errors import HFValidationError
-    from huggingface_hub.utils import validate_repo_id
-
-    try:
-        validate_repo_id(reference)
-    except HFValidationError:
-        return False
-    return True
+    # Offline: a repo ID that only the Hugging Face probe can confirm is left for load.
+    classified = _classify_checkpoint_reference(checkpoint, context, checkpoint_source=source)
+    if classified is None:
+        return _Checkpoint("unprobed" if source == "auto" else "huggingface", checkpoint, source, context)
+    return _Checkpoint(classified.kind, classified.location, source, context)
 
 
 def _check_declared_geometry(declaration: _Declaration, problems: list[str]) -> None:
@@ -550,7 +555,7 @@ def _preview(declaration: _Declaration) -> dict[str, Any]:
             **checkpoint.config(),
             "resolution": "Hugging Face or local path, resolved at load (D23)"
             if checkpoint.kind == "unprobed"
-            else "resolved and loaded for each run",
+            else "resolved and loaded when the model is materialized",
         },
         "input_length_fixed": checkpoint is not None and not declaration.at_cut_point,
         "values": {name: asdict(_resolve(declaration, name)) for name in PROPERTIES},
@@ -558,15 +563,16 @@ def _preview(declaration: _Declaration) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Per-run construction
+# Seeded construction (called once per declaration by ``_model_state``)
 # ---------------------------------------------------------------------------
 def _materialize(declaration: _Declaration, *, seed: int) -> BaseModel:
-    """Build a fresh module for one run under *seed*, then check it against the declaration.
+    """Build a new module from *declaration* under *seed*, then check it against the declaration.
 
     Configured initialization and a new head's initialization follow *seed*; a
-    checkpoint is resolved (replaying the captured context) and loaded fresh, so runs
-    never share a module or trained state. Construction runs on the CPU: only the CPU
-    generator is seeded, and its global state is restored afterwards.
+    checkpoint is resolved (replaying the captured context and ``checkpoint_source``)
+    and loaded. Construction runs on the CPU: only the CPU generator is seeded, and
+    its global state is restored afterwards. Every call builds another module; the
+    caller owns caching it.
     """
     if isinstance(seed, bool) or not isinstance(seed, int):
         _fail(TypeError, f"seed must be an int, got {type(seed).__name__}.")
@@ -600,15 +606,19 @@ def _materialize(declaration: _Declaration, *, seed: int) -> BaseModel:
 
 
 def _load_checkpoint(declaration: _Declaration) -> BaseModel:
-    """Load the checkpoint fresh and check it holds the declared architecture without a saved head."""
+    """Load the checkpoint and check it holds the declared architecture without a saved head."""
     checkpoint = declaration.checkpoint
     if checkpoint.kind == "mapping":
         loaded = _load_checkpoint_descriptor(cast(Mapping[str, Any], checkpoint.reference))
-    elif checkpoint.kind == "local":
-        loaded = _load_checkpoint_reference(_CheckpointReference("local", cast(str, checkpoint.reference)))
-    else:
-        reference = _resolve_checkpoint_reference(cast(str, checkpoint.reference), checkpoint.context)
+    elif checkpoint.kind in ("unprobed", "huggingface"):
+        reference = _resolve_checkpoint_reference(
+            cast(str, checkpoint.reference), checkpoint.context, checkpoint_source=checkpoint.source
+        )
         loaded = _load_checkpoint_reference(reference)
+    else:
+        kind = cast(Literal["zoo", "config", "s3", "local"], checkpoint.kind)
+        context = checkpoint.context if kind == "config" else None
+        loaded = _load_checkpoint_reference(_CheckpointReference(kind, cast(str, checkpoint.reference), context))
     if not isinstance(loaded, BaseModel):
         _fail(TypeError, f"checkpoint loader returned {type(loaded).__name__}, not a BaseModel.")
     backbone = loaded.base_model if isinstance(loaded, BaseAdapter) else loaded

@@ -93,6 +93,15 @@ class _CheckpointReference:
     config_context: "_ConfigContext | None" = None
 
 
+def _check_checkpoint_source(checkpoint_source: object) -> CheckpointSource:
+    """Return *checkpoint_source* if it is a :data:`CheckpointSource` value; raise ``ValueError`` otherwise."""
+    if checkpoint_source not in get_args(CheckpointSource):
+        msg = f"Unknown checkpoint_source {checkpoint_source!r}. Expected one of {list(get_args(CheckpointSource))}."
+        logger.error(msg)
+        raise ValueError(msg)
+    return cast(CheckpointSource, checkpoint_source)
+
+
 def _resolve_checkpoint_reference(
     reference: str,
     config_context: "_ConfigContext | None" = None,
@@ -122,16 +131,33 @@ def _resolve_checkpoint_reference(
     huggingface_hub.errors.HfHubHTTPError, OSError
         Any Hugging Face probe failure, unchanged (see the module docstring).
     """
-    from regrex._config import _group_options
+    classified = _classify_checkpoint_reference(
+        reference, config_context, checkpoint_source=checkpoint_source, registry=registry
+    )
+    if classified is not None:
+        return classified
+    _probe_hf_repo(reference, hf_token)
+    return _CheckpointReference("huggingface", reference)
 
-    if checkpoint_source not in get_args(CheckpointSource):
-        msg = f"Unknown checkpoint_source {checkpoint_source!r}. Expected one of {list(get_args(CheckpointSource))}."
-        logger.error(msg)
-        raise ValueError(msg)
+
+def _classify_checkpoint_reference(
+    reference: str,
+    config_context: "_ConfigContext | None" = None,
+    *,
+    checkpoint_source: CheckpointSource = "auto",
+    registry: Mapping[str, dict] | None = None,
+) -> _CheckpointReference | None:
+    """Select the source for *reference* offline, or return ``None`` when only the Hugging Face probe decides.
+
+    This is :func:`_resolve_checkpoint_reference` up to its probe: ``None`` means
+    *reference* is a valid repo ID that resolution would probe, under ``"auto"`` or
+    ``"huggingface"``. It never contacts the network and raises the same errors.
+    """
+    checkpoint_source = _check_checkpoint_source(checkpoint_source)
     if checkpoint_source != "auto":
-        return _resolve_explicit_source(
-            reference, checkpoint_source, config_context=config_context, registry=registry, hf_token=hf_token
-        )
+        return _classify_explicit_source(reference, checkpoint_source, config_context=config_context, registry=registry)
+
+    from regrex._config import _group_options
 
     if reference in (_load_bundled_registry() if registry is None else registry):
         return _CheckpointReference("zoo", reference)
@@ -148,8 +174,7 @@ def _resolve_checkpoint_reference(
     except HFValidationError as exc:
         hf_reason = f"skipped, not a valid repo ID: {exc}"
     else:
-        _probe_hf_repo(reference, hf_token)
-        return _CheckpointReference("huggingface", reference)
+        return None
 
     local_path = Path(reference).expanduser().absolute()
     if local_path.is_file():
@@ -168,15 +193,14 @@ def _resolve_checkpoint_reference(
     raise FileNotFoundError(msg)
 
 
-def _resolve_explicit_source(
+def _classify_explicit_source(
     reference: str,
     source: _SourceKind,
     *,
     config_context: "_ConfigContext | None",
     registry: Mapping[str, dict] | None,
-    hf_token: str | None,
-) -> _CheckpointReference:
-    """Resolve *reference* as *source* only; no other source is tried."""
+) -> _CheckpointReference | None:
+    """Classify *reference* as *source* only; no other source is tried. ``None`` awaits the Hugging Face probe."""
     if source == "local":
         local_path = Path(reference).expanduser().absolute()
         if local_path.is_file():
@@ -209,8 +233,7 @@ def _resolve_explicit_source(
         except HFValidationError as exc:
             problem = f"not a valid Hugging Face repo ID: {exc}"
         else:
-            _probe_hf_repo(reference, hf_token)
-            return _CheckpointReference("huggingface", reference)
+            return None
 
     msg = f"checkpoint_source={source!r} but {reference!r} is {problem}."
     logger.error(msg)

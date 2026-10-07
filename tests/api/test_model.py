@@ -1,4 +1,4 @@
-"""Public Model declarations: offline preview, geometry fill, path checks and seeded per-run builds."""
+"""Public Model: offline declarations, geometry fill, path checks, live-state ownership and replay."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import logging
 from collections.abc import Iterator
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -51,7 +51,26 @@ def data32(tmp_path: Path) -> Data:
     return _data(tmp_path, "d32", input_length=32)
 
 
-def _save_dilated_cnn(path: Path, *, input_length: int, target_names: list[str], seed: int = 0) -> Path:
+# TINY plus a batch norm, so the model has persistent buffers.
+TINY_BN = {**TINY, "first_conv_normalization": {"_target_": "torch.nn.BatchNorm1d"}}
+# The remaining DilatedCNN arguments, for building one directly or saving a checkpoint.
+ARCHITECTURE = {
+    "first_conv_activation": {"_target_": "torch.nn.GELU"},
+    "first_conv_pool": None,
+    "filter_size": 3,
+    "activation": {"_target_": "torch.nn.ReLU"},
+    "normalization": None,
+    "dense_bias": True,
+}
+
+
+def _tiny_cnn(target_names: list[str], params: dict[str, Any] = TINY) -> DilatedCNN:
+    return create_dilated_cnn(target_names, input_length=32, output_bins=1, **ARCHITECTURE, **params)
+
+
+def _save_dilated_cnn(
+    path: Path, *, input_length: int, target_names: list[str], seed: int = 0, params: dict[str, Any] = TINY
+) -> Path:
     """Save a small DilatedCNN Lightning checkpoint with random nonzero weights (as in the T08 tests)."""
     torch.manual_seed(seed)
     module = BaseLightningModule(
@@ -62,13 +81,8 @@ def _save_dilated_cnn(path: Path, *, input_length: int, target_names: list[str],
             "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
             "input_length": input_length,
             "output_bins": 1,
-            "first_conv_activation": {"_target_": "torch.nn.GELU"},
-            "first_conv_pool": None,
-            "filter_size": 3,
-            "activation": {"_target_": "torch.nn.ReLU"},
-            "normalization": None,
-            "dense_bias": True,
-            **TINY,
+            **ARCHITECTURE,
+            **params,
         },
         optimizer_config={"_target_": "torch.optim.Adam", "_partial_": True},
         scheduler_config={},
@@ -332,7 +346,11 @@ def test_checkpoint_with_encoder_head_declares_offline(
     _read_everything(model)
 
     assert model.config["head"]["pooling"]["n_bins"] == 4
-    assert model.config["checkpoint"] == {"reference": "alphagenome_all_folds", "kind": "config"}
+    assert model.config["checkpoint"] == {
+        "reference": "alphagenome_all_folds",
+        "kind": "config",
+        "checkpoint_source": "auto",
+    }
     assert (model.input_length, model.bin_size, model.output_bins) == (400, 1, 1)
     assert model.input_length_fixed is False
     assert model.output_geometry == "scalar"
@@ -548,7 +566,7 @@ def test_checkpoint_rejects_non_geometry_parameters(tiny_checkpoint: Path) -> No
 
 
 # ---------------------------------------------------------------------------
-# 6. Fresh builds: distinct checkpoint modules, seeded initialization
+# 6. Materialization: once per declaration, then the exact live module (D40)
 # ---------------------------------------------------------------------------
 def _states_equal(first: BaseModel, second: BaseModel) -> None:
     torch.testing.assert_close(first.state_dict(), second.state_dict())
@@ -562,33 +580,11 @@ def _states_differ(first: BaseModel, second: BaseModel, part: str = "") -> bool:
     )
 
 
-@pytest.mark.parametrize("as_mapping", [False, True], ids=["path", "mapping"])
-def test_checkpoint_builds_are_distinct_modules_with_equal_state(
-    tiny_checkpoint: Path, data32: Data, as_mapping: bool
-) -> None:
-    checkpoint = (
-        {
-            "_target_": "regrex.models.checkpoint_utils.load_lightning_checkpoint",
-            "checkpoint_path": str(tiny_checkpoint),
-        }
-        if as_mapping
-        else tiny_checkpoint
-    )
-    model = Model("dilated_cnn", checkpoint=checkpoint, data=data32)
-    first, second = model._build(seed=0), model._build(seed=1)
-
-    assert first is not second
-    _states_equal(first, second)
-    with torch.no_grad():
-        next(first.parameters()).add_(1.0)
-    assert _states_differ(first, second)
-    _states_equal(second, model._build(seed=2))
-
-
-def test_configured_initialization_follows_the_run_seed(data32: Data) -> None:
-    model = Model("dilated_cnn", data=data32, **TINY)
+def test_separate_declarations_build_separate_modules_and_the_seed_only_initializes(data32: Data) -> None:
     rng_before = torch.random.get_rng_state()
-    first, same, other = model._build(seed=7), model._build(seed=7), model._build(seed=8)
+    first = Model("dilated_cnn", data=data32, **TINY)._build(seed=7)
+    same = Model("dilated_cnn", data=data32, **TINY)._build(seed=7)
+    other = Model("dilated_cnn", data=data32, **TINY)._build(seed=8)
 
     assert isinstance(first, DilatedCNN) and first is not same
     _states_equal(first, same)
@@ -607,13 +603,98 @@ def test_new_head_initialization_follows_the_seed_and_keeps_checkpoint_weights(
     tiny_checkpoint: Path, tmp_path: Path
 ) -> None:
     data = _data(tmp_path, "d32x3", input_length=32, track_ids=("a", "b", "c"))
-    model = Model("dilated_cnn", checkpoint=tiny_checkpoint, head="dilated_cnn", data=data)
-    first, same, other = model._build(seed=3), model._build(seed=3), model._build(seed=4)
 
+    def build(seed: int) -> BaseModel:
+        return Model("dilated_cnn", checkpoint=tiny_checkpoint, head="dilated_cnn", data=data)._build(seed=seed)
+
+    first, same, other = build(3), build(3), build(4)
     assert first.target_names == ["a", "b", "c"]
     _states_equal(first, same)
     assert _states_differ(first, other, part="output_linear")
     assert not _states_differ(first, other, part="first_conv")
+
+
+@pytest.fixture()
+def bn_checkpoint(tmp_path: Path) -> Path:
+    return _save_dilated_cnn(tmp_path / "bn.ckpt", input_length=32, target_names=["t0", "t1"], params=TINY_BN)
+
+
+def _live_model(kind: str, data: Data, checkpoint: Path) -> Model:
+    """Return a Model of *kind* whose module has parameters and persistent buffers, built once."""
+    if kind == "config":
+        model = Model("dilated_cnn", data=data, **TINY_BN)
+    elif kind == "checkpoint-declaration":
+        model = Model("dilated_cnn", checkpoint=checkpoint, data=data)
+    elif kind == "from_checkpoint":
+        return Model.from_checkpoint(checkpoint)
+    else:
+        torch.manual_seed(0)
+        return Model.from_module(_tiny_cnn(["t0", "t1"], TINY_BN))
+    model._build(seed=0)
+    return model
+
+
+LIVE_KINDS = ["config", "checkpoint-declaration", "from_checkpoint", "from_module"]
+
+
+@pytest.mark.parametrize("kind", LIVE_KINDS)
+def test_live_weights_and_buffers_survive_another_build_without_reloading(
+    kind: str, data32: Data, bn_checkpoint: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _live_model(kind, data32, bn_checkpoint)
+    module = model.module
+    weight = module.first_conv.weight
+    with torch.no_grad():
+        weight.add_(1.0)
+        module.first_bn.running_mean.fill_(3.0)
+    expected = {key: value.clone() for key, value in module.state_dict().items()}
+    loads = MagicMock(name="_load_checkpoint_reference", side_effect=AssertionError("reloaded"))
+    monkeypatch.setattr("regrex.models._model_declaration._load_checkpoint_reference", loads)
+    monkeypatch.setattr("regrex.models._model_state._load_checkpoint_reference", loads)
+    instantiate = _forbid(monkeypatch, "hydra.utils.instantiate")
+    rng_before = torch.random.get_rng_state()
+
+    again = model._build(seed=123)
+
+    assert again is module and model.module is module and module.first_conv.weight is weight
+    torch.testing.assert_close(module.state_dict(), expected)
+    assert loads.call_count == instantiate.call_count == 0
+    assert torch.equal(torch.random.get_rng_state(), rng_before)
+    with pytest.raises(TypeError, match="seed must be an int"):
+        model._build(seed="0")  # type: ignore[arg-type]
+
+
+def test_unbuilt_module_access_has_no_side_effects(data32: Data, offline: list[MagicMock]) -> None:
+    model = Model("dilated_cnn", data=data32, **TINY)
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="declaration with no live module"):
+            _ = model.module
+    assert model._preview()["live"] is False
+    assert isinstance(model._build(seed=0), DilatedCNN)
+
+
+def test_failed_build_leaves_the_declaration_unbuilt(tiny_checkpoint: Path, tmp_path: Path) -> None:
+    data = _data(tmp_path, "other-tracks", input_length=32, track_ids=("t1", "t0"))
+    model = Model("dilated_cnn", checkpoint=tiny_checkpoint, data=data)
+    for _ in range(2):
+        with pytest.raises(ValueError, match="identical target names in the same order"):
+            model._build(seed=0)
+    with pytest.raises(RuntimeError, match="no live module"):
+        _ = model.module
+
+
+def test_materialized_declaration_reports_module_values(tiny_checkpoint: Path, data32: Data) -> None:
+    model = Model("dilated_cnn", checkpoint=tiny_checkpoint, data=data32)
+    with pytest.raises(ValueError, match="known after loading"):
+        _ = model.output_bins
+    model._build(seed=0)
+
+    preview = model._preview()
+    assert preview["origin"] == "declaration" and preview["live"] is True
+    assert preview["values"]["output_bins"] == {"value": 1, "source": "module", "reason": None}
+    assert preview["values"]["output_geometry"] == {"value": "scalar", "source": "constraints", "reason": None}
+    assert (model.input_length, model.target_names) == (32, ["t0", "t1"])
+    assert model.config["checkpoint"]["kind"] == "local"
 
 
 # ---------------------------------------------------------------------------
@@ -702,9 +783,296 @@ def test_captured_directories_survive_default_changes(tmp_path: Path, tiny_check
 
     built = model._build(seed=0)
     assert built.first_conv.out_channels == 4
-    assert from_checkpoint.config["checkpoint"] == {"reference": "lab_ckpt", "kind": "config"}
+    assert from_checkpoint.config["checkpoint"] == {
+        "reference": "lab_ckpt",
+        "kind": "config",
+        "checkpoint_source": "auto",
+    }
     _states_equal(
         from_checkpoint._build(seed=0),
         ref_module._load_checkpoint_reference(ref_module._CheckpointReference("local", str(tiny_checkpoint))),
     )
     assert Model("lab_cnn", data=data32).config["model"]["first_conv_filters"] == 8
+
+
+# ---------------------------------------------------------------------------
+# 11. Explicit checkpoint loading
+# ---------------------------------------------------------------------------
+def test_from_checkpoint_loads_distinct_models_with_saved_weights(
+    bn_checkpoint: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe = _forbid(monkeypatch, "huggingface_hub.model_info")
+    first, second = Model.from_checkpoint(bn_checkpoint), Model.from_checkpoint(str(bn_checkpoint))
+
+    assert first is not second and first.module is not second.module
+    _states_equal(first.module, second.module)
+    assert isinstance(first.module, DilatedCNN)
+    assert first.config == {
+        "model": None,
+        "checkpoint": {"reference": str(bn_checkpoint), "kind": "local", "checkpoint_source": "auto"},
+        "head": None,
+    }
+    assert first.training_config is None and first.provenance is None
+    assert (first.input_length, first.output_bins, first.target_names) == (32, 1, ["t0", "t1"])
+    assert first.input_length_fixed is True and first.output_geometry == "scalar"
+    preview = first._preview()
+    assert preview["origin"] == "checkpoint" and preview["live"] is True
+    assert preview["values"]["input_length"] == {"value": 32, "source": "module", "reason": None}
+    assert probe.call_count == 0
+
+
+def test_from_checkpoint_local_source_never_probes(
+    tiny_checkpoint: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe = _forbid(monkeypatch, "huggingface_hub.model_info")
+    monkeypatch.chdir(tmp_path)
+
+    model = Model.from_checkpoint("tiny.ckpt", checkpoint_source="local")
+    assert model.config["checkpoint"] == {
+        "reference": str(tiny_checkpoint),
+        "kind": "local",
+        "checkpoint_source": "local",
+    }
+    declared = Model("dilated_cnn", checkpoint="tiny.ckpt", checkpoint_source="local")
+    assert declared.config["checkpoint"]["kind"] == "local"
+    _states_equal(declared._build(seed=0), model.module)
+    assert probe.call_count == 0
+
+
+def test_from_checkpoint_errors_propagate_without_fallback(
+    tiny_checkpoint: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="checkpoint_source='zoo' but 'tiny.ckpt' is not a model zoo name"):
+        Model.from_checkpoint("tiny.ckpt", checkpoint_source="zoo")
+    with pytest.raises(ValueError, match="cannot apply to a Path"):
+        Model.from_checkpoint(tiny_checkpoint, checkpoint_source="huggingface")
+    with pytest.raises(ValueError, match="Unknown checkpoint_source 'disk'"):
+        Model.from_checkpoint(tiny_checkpoint, checkpoint_source="disk")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="must be a str or Path"):
+        Model.from_checkpoint(1)  # type: ignore[arg-type]
+
+    corrupt = tmp_path / "corrupt.ckpt"
+    corrupt.write_bytes(b"not a checkpoint")
+    with pytest.raises(Exception) as raised:
+        Model.from_checkpoint(corrupt)
+    assert not isinstance(raised.value, (FileNotFoundError, ValueError))
+
+    error = RepositoryNotFoundError("404 Repository Not Found")
+    monkeypatch.setattr("huggingface_hub.model_info", MagicMock(side_effect=error))
+    (tmp_path / "org").mkdir()
+    (tmp_path / "org" / "repo").write_bytes(tiny_checkpoint.read_bytes())
+    with pytest.raises(RepositoryNotFoundError) as probed:
+        Model.from_checkpoint("org/repo")  # a same-named local file is never the fallback
+    assert probed.value is error
+
+
+# ---------------------------------------------------------------------------
+# 12. Borrowed modules
+# ---------------------------------------------------------------------------
+def test_from_module_borrows_without_changing_the_module(data32: Data) -> None:
+    torch.manual_seed(0)
+    module = _tiny_cnn(["t0", "t1"], TINY_BN).double()
+    module.train()
+    weight = module.first_conv.weight
+    module.first_bn.weight.requires_grad_(False)
+    weight.grad = torch.ones_like(weight)
+    grad = weight.grad
+    before = {key: value.clone() for key, value in module.state_dict().items()}
+    rng_before = torch.random.get_rng_state()
+
+    model = Model.from_module(module)
+    _read_everything_live(model)
+    assert model._build(seed=5) is module and model.module is module
+
+    assert module.training is True and module.first_conv.weight is weight and weight.grad is grad
+    assert weight.dtype == torch.float64 and weight.device.type == "cpu"
+    assert module.first_bn.weight.requires_grad is False and weight.requires_grad is True
+    torch.testing.assert_close(module.state_dict(), before)
+    assert torch.equal(torch.random.get_rng_state(), rng_before)
+    assert model.supported_heads == ("dilated_cnn", "dilated_cnn_logits")
+    assert model._preview()["config"] is None and model._preview()["origin"] == "module"
+    with pytest.raises(ValueError, match="borrows a live module and has no config"):
+        _ = model.config
+
+    onehot = indices_to_onehot(torch.zeros(1, 32, dtype=torch.long)).double().requires_grad_(True)
+    model.module.forward_onehot(onehot).sum().backward()
+    assert onehot.grad is not None and onehot.grad.abs().sum() > 0
+
+
+def _read_everything_live(model: Model) -> None:
+    for name in ("input_length", "bin_size", "output_bins", "target_names", "output_geometry"):
+        getattr(model, name)
+    assert model.training_config is None and model.provenance is None
+    _ = model.input_length_fixed, model.supported_heads
+    model._preview()
+
+
+def test_from_module_rejects_a_non_base_model() -> None:
+    with pytest.raises(TypeError, match="needs a BaseModel, got Linear"):
+        Model.from_module(torch.nn.Linear(1, 1))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("origin", ["module", "checkpoint", "declaration"])
+@pytest.mark.parametrize(
+    ("head", "geometry"), [("dilated_cnn", "scalar"), ("generic", "profile"), ("encoder", "scalar")]
+)
+def test_live_adapters_use_attached_output_geometry(tmp_path: Path, origin: str, head: str, geometry: str) -> None:
+    input_length = 32 if head == "dilated_cnn" else 64
+    if head == "dilated_cnn":
+        pretrained = {"_target_": f"{__name__}._tiny_cnn", "target_names": ["original"]}
+        head_config = {"_target_": "regrex.models.head_adapters.DilatedCNNAdapter"}
+    else:
+        pretrained = {"_target_": f"{__name__}.load_tiny_encoder", "input_length": input_length}
+        head_config = (
+            _encoder_head({"_target_": "regrex.models.pooling.MeanPool"})
+            if head == "encoder"
+            else {"_target_": "regrex.models.head_adapters.GenericHeadAdapter", "head_attr_name": "head"}
+        )
+    torch.manual_seed(0)
+    finetuned = BaseLightningModule(
+        mode="single-species",
+        species="human",
+        target_names=["t0", "t1"],
+        input_length=input_length,
+        model_config={},
+        finetuning_config={"pretrained_model": pretrained, "adapter": head_config},
+        optimizer_config={"_target_": "torch.optim.Adam", "_partial_": True},
+        scheduler_config={},
+        loss_fn_config={"_target_": "torch.nn.MSELoss"},
+        learning_rate=1e-3,
+        train_metrics_config=[],
+        val_metrics_config=[],
+    )
+    if origin == "module":
+        model = Model.from_module(finetuned.model)
+        assert model.module is finetuned.model
+    else:
+        checkpoint = tmp_path / "finetuned.ckpt"
+        torch.save({"hyper_parameters": dict(finetuned.hparams), "state_dict": finetuned.state_dict()}, checkpoint)
+        if origin == "checkpoint":
+            model = Model.from_checkpoint(checkpoint)
+        else:
+            root = _write_config(
+                tmp_path / "lab", "model", "tiny_encoder", {"_target_": f"{__name__}.create_tiny_encoder"}
+            )
+            backbone = "dilated_cnn" if head == "dilated_cnn" else "tiny_encoder"
+            model = Model(backbone, checkpoint=checkpoint, config_dirs=[root])
+            assert model.output_geometry == ("scalar" if head == "dilated_cnn" else "profile")
+            model._build(seed=0)
+        _states_equal(model.module, finetuned.model)
+
+    assert model.output_geometry == geometry
+    assert model._preview()["values"]["output_geometry"] == {
+        "value": geometry,
+        "source": "module" if head == "encoder" else "constraints",
+        "reason": None,
+    }
+    model.module.eval()
+    with torch.no_grad():
+        prediction = model.module(torch.zeros(2, input_length, dtype=torch.long))
+    assert prediction.shape == (2, 1 if geometry == "scalar" else 8, 2)
+
+
+# ---------------------------------------------------------------------------
+# 13. checkpoint_source on declarations
+# ---------------------------------------------------------------------------
+def test_declared_huggingface_source_is_offline_until_build_and_never_falls_back(
+    tiny_checkpoint: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe = MagicMock(name="model_info", side_effect=RepositoryNotFoundError("404"))
+    monkeypatch.setattr("huggingface_hub.model_info", probe)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "org").mkdir()
+    (tmp_path / "org" / "repo").write_bytes(tiny_checkpoint.read_bytes())
+
+    model = Model("dilated_cnn", checkpoint="org/repo", checkpoint_source="huggingface")
+    assert model.config["checkpoint"] == {
+        "reference": "org/repo",
+        "kind": "huggingface",
+        "checkpoint_source": "huggingface",
+    }
+    assert probe.call_count == 0
+    with pytest.raises(RepositoryNotFoundError):
+        model._build(seed=0)
+    assert probe.call_count == 1
+
+
+def test_incompatible_checkpoint_sources_raise(tiny_checkpoint: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tiny_checkpoint.parent)
+    descriptor = {"_target_": "regrex.models.checkpoint_utils.load_lightning_checkpoint", "checkpoint_path": "x"}
+    with pytest.raises(ValueError, match="cannot apply to a checkpoint mapping"):
+        Model("dilated_cnn", checkpoint=descriptor, checkpoint_source="local")
+    with pytest.raises(ValueError, match="cannot apply to a Path"):
+        Model("dilated_cnn", checkpoint=tiny_checkpoint, checkpoint_source="s3")
+    with pytest.raises(ValueError, match="checkpoint_source='s3' but 'tiny.ckpt' is not an s3:// URI"):
+        Model("dilated_cnn", checkpoint="tiny.ckpt", checkpoint_source="s3")
+    with pytest.raises(ValueError, match="Unknown checkpoint_source"):
+        Model("dilated_cnn", checkpoint="tiny.ckpt", checkpoint_source="disk")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="no checkpoint was given"):
+        Model("dilated_cnn", checkpoint_source="local")
+    assert Model("dilated_cnn", checkpoint=tiny_checkpoint, checkpoint_source="local").config["checkpoint"] == {
+        "reference": str(tiny_checkpoint),
+        "kind": "local",
+        "checkpoint_source": "local",
+    }
+
+
+# ---------------------------------------------------------------------------
+# 14. Replayability of the current weights
+# ---------------------------------------------------------------------------
+def test_unbuilt_and_unchanged_models_replay(data32: Data, bn_checkpoint: Path) -> None:
+    declared = Model("dilated_cnn", data=data32, **TINY_BN)
+    unbuilt = declared._state.replay()
+    assert unbuilt.reason is None and unbuilt.recipe == {
+        "origin": "declaration",
+        "config": declared.config,
+        "seed": None,
+    }
+    declared._build(seed=4)
+    assert declared._state.replay().recipe == {"origin": "declaration", "config": declared.config, "seed": 4}
+
+    loaded = Model.from_checkpoint(bn_checkpoint)
+    loaded.module.to(torch.float32).eval()  # moving or switching mode does not change the weights
+    assert loaded._state.replay().recipe == {"origin": "checkpoint", "config": loaded.config, "seed": None}
+
+
+@pytest.mark.parametrize("kind", ["config", "checkpoint-declaration", "from_checkpoint"])
+@pytest.mark.parametrize("edit", ["parameter-data", "buffer", "replaced-parameter"])
+def test_edited_weights_or_buffers_do_not_replay(kind: str, edit: str, data32: Data, bn_checkpoint: Path) -> None:
+    model = _live_model(kind, data32, bn_checkpoint)
+    module = model.module
+    original = module.first_conv.weight.detach().clone()
+    if edit == "parameter-data":
+        module.first_conv.weight.data[0, 0, 0] += 1.0  # bypasses autograd version counters
+        name = "first_conv.weight"
+    elif edit == "buffer":
+        module.first_bn.num_batches_tracked += 1
+        name = "first_bn.num_batches_tracked"
+    else:
+        module.first_conv.weight = torch.nn.Parameter(original + 1.0)
+        name = "first_conv.weight"
+
+    replay = model._state.replay()
+    assert replay.recipe is None and name in cast(str, replay.reason)
+    assert "Save the current weights as a checkpoint" in cast(str, replay.reason)
+    assert model.config  # introspection still succeeds; it is not an exportability check
+    assert model._state.replay().recipe is None  # the check neither resets nor saves anything
+
+
+def test_restored_weights_replay_again(data32: Data) -> None:
+    model = _live_model("config", data32, Path("unused"))
+    weight = model.module.first_conv.weight
+    original = weight.detach().clone()
+    with torch.no_grad():
+        weight.add_(1.0)
+    assert model._state.replay().recipe is None
+    with torch.no_grad():
+        weight.copy_(original)
+    assert model._state.replay().recipe is not None
+
+
+def test_borrowed_modules_never_replay() -> None:
+    model = Model.from_module(_tiny_cnn(["t0"]))
+    replay = model._state.replay()
+    assert replay.recipe is None and "borrows an unpersisted live module" in cast(str, replay.reason)
