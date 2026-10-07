@@ -14,6 +14,7 @@ from regrex._config import _group_options
 from regrex.models import _checkpoint_reference as ref_module
 from regrex.models._checkpoint_reference import (
     _CheckpointReference,
+    _classify_checkpoint_reference,
     _load_checkpoint_reference,
     _resolve_checkpoint_reference,
 )
@@ -305,6 +306,20 @@ def test_unknown_checkpoint_source_raises(calls: Calls) -> None:
 def test_auto_no_match_suggests_checkpoint_source(calls: Calls) -> None:
     with pytest.raises(FileNotFoundError, match="Pass checkpoint_source="):
         _resolve_checkpoint_reference("./missing.ckpt")
+
+
+@pytest.mark.parametrize("source", ["auto", "huggingface"])
+def test_classification_defers_repo_ids_to_the_probe_and_stays_offline(calls: Calls, source: str) -> None:
+    _touch("best.ckpt")
+    assert _classify_checkpoint_reference("best.ckpt", checkpoint_source=source) is None
+    assert _classify_checkpoint_reference("best.ckpt", checkpoint_source="local") == _CheckpointReference(
+        "local", str(Path("best.ckpt").absolute())
+    )
+    assert _classify_checkpoint_reference(ZOO_NAME) == _CheckpointReference("zoo", ZOO_NAME)
+    with pytest.raises(ValueError, match="checkpoint_source='zoo' but 'best.ckpt' is not a model zoo name"):
+        _classify_checkpoint_reference("best.ckpt", checkpoint_source="zoo")
+    assert calls.probe.call_count == 0
+    calls.assert_no_construction()
 
 
 def test_corrupt_local_file_raises_load_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
