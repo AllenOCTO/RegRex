@@ -241,7 +241,8 @@ Data("dataset.zarr").preview()["species"]["mouse"]["undeclared"]  # e.g. ("stran
 | Key | Meaning |
 | --- | --- |
 | `zarr_root` | Store, or a directory containing exactly one; local paths resolve against the working directory when declared |
-| `mode` | `single-species` (one `species` name) or `multi-species` (a list) |
+| `mode` | `single-species` or `multi-species` |
+| `species` | One species name for `single-species`, or a list for `multi-species`; required |
 | `split_config` | `{method: annotation, column: ...}`, `{method: chromosome, train_chroms/val_chroms/test_chroms: ...}`, or `null` for none |
 | `selection` | Stored row positions recorded by `Data.config`; not written by hand |
 
@@ -255,16 +256,48 @@ fields is allowed, but mandatory placeholders require explicit replacements. Pas
 `split_config=None` satisfies a mandatory split placeholder by declaring no split.
 
 ```python
-human = Data("dataset.zarr").select(species="human")
-fold = human.split("fold_0")           # new view; human is unchanged
-subset = fold.isel(sequences=[9, 2]).select(tracks=["heart"])
-fold.preview()["species"]["human"]["split"]   # {"method": "annotation", "column": "fold_0"}
+from regrex import Data
+
+data = Data(
+    config="single_species",
+    zarr_root="dataset.zarr",
+    species="human",
+    split_config={
+        "method": "chromosome",
+        "train_chroms": "auto",  # every chromosome not listed for val/test
+        "val_chroms": ["chr8"],
+        "test_chroms": ["chr9"],
+    },
+)
+data.preview()["species"]["human"]["split"]
+# {"method": "chromosome", "train_chroms": "auto", "val_chroms": ["chr8"], "test_chroms": ["chr9"]}
+subset = data.isel(sequences=[9, 2]).select(tracks=["heart"])  # new view; data is unchanged
 subset.config
 # {"zarr_root": "/abs/dataset.zarr", "mode": "single-species", "species": "human",
-#  "split_config": {"method": "annotation", "column": "fold_0"},
+#  "split_config": {"method": "chromosome", "train_chroms": "auto",
+#                   "val_chroms": ["chr8"], "test_chroms": ["chr9"]},
 #  "selection": {"zarr_root": "/abs/dataset.zarr", "species": "human",
 #                "tracks": [4], "sequences": [9, 2]}}
 ```
+
+??? note "Split by a sequences column instead"
+
+    A store can also encode partitions as sequences columns with role `split`, such as
+    `fold_0`, `fold_1`, each holding `train`/`val`/`test`/`unassigned` per row. Choose one
+    by name on a single-species view:
+
+    ```python
+    from regrex import Data
+
+    human = Data("dataset.zarr").select(species="human")
+    human.split_options  # ("chromosome", "fold_0")
+    fold = human.split("fold_0")  # new view; human is unchanged
+    fold.preview()["species"]["human"]["split"]
+    # {"method": "annotation", "column": "fold_0"}
+    ```
+
+    The config form is `split_config={"method": "annotation", "column": "fold_0"}`.
+    Add a split column with `regrex.data.annotation_access.add_split`.
 
 - `split(column)` requires one selected species and a sequences column with role `split`
   (in `split_options`). A column's name never implies the role. It keeps every row with its
@@ -272,8 +305,10 @@ subset.config
   with a split chooses the new column in the new view. Later selections keep the split;
   selecting another species does not carry it. `split("chromosome")` fails: a chromosome
   partition needs explicit lists through `split_config`, and no lists are invented.
-- `split`, `config`, `preview` and `Data(config=...)` read metadata only: no `seq`,
-  `target`, `id` chunks or annotation values. Membership is read and checked where values
+- `split`, `config` and `Data(config=...)` read metadata only: no `seq`, `target`, `id`
+  chunks or annotation values. `preview` reads the same metadata plus, when a strand role is
+  declared, the verified tracks annotation; it never reads sequences annotation values.
+  Membership is read and checked where values
   are read: explicit `sequences` access keeps its verification, and the loader must verify
   split values and chromosome names before execution.
 - `config` returns a new plain mapping in the data-group vocabulary. `selection` records the
