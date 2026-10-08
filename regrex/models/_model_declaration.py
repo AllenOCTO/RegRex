@@ -37,7 +37,7 @@ from regrex.models._checkpoint_reference import (
     _resolve_checkpoint_reference,
 )
 from regrex.models.base import BaseModel, raise_constraint_violations
-from regrex.models.head_adapters import BaseAdapter, select_dilated_cnn_outputs
+from regrex.models.head_adapters import BaseAdapter
 from regrex.models.head_builder import (
     OUTPUT_CUT_POINT,
     _check_backbone,
@@ -46,6 +46,7 @@ from regrex.models.head_builder import (
     check_model_geometry,
     replaces_saved_head,
     resolve_head_config,
+    select_outputs,
 )
 from regrex.utils.logger import setup_logger
 
@@ -669,7 +670,7 @@ def _materialize(declaration: _Declaration, *, seed: int) -> BaseModel:
             backbone = _load_checkpoint(declaration)
         module: BaseModel
         if declaration.output_tracks is not None:
-            module = select_dilated_cnn_outputs(backbone, declaration.output_tracks)
+            module, _ = select_outputs(backbone, declaration.output_tracks)
         elif declaration.head is None:
             module = backbone
         else:

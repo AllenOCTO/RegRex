@@ -598,6 +598,7 @@ class DilatedCNNAdapter(BaseAdapter):
         num_tracks: int,
         head_factory: Callable[[int, int], nn.Module] | None = None,
         disable_output_activation: bool = False,
+        dense_bias: bool = True,
         **kwargs,
     ):
         """
@@ -614,6 +615,8 @@ class DilatedCNNAdapter(BaseAdapter):
                 with :class:`torch.nn.Identity`. Set for classification finetuning so
                 the head emits raw logits (the pretrained regression model applies
                 ``Softplus``, which is invalid for ``CrossEntropyLoss``/``BCEWithLogitsLoss``).
+            dense_bias: Whether the default replacement ``nn.Linear`` has a bias, as in
+                ``DilatedCNN(dense_bias=...)``. ``False`` with a ``head_factory`` raises.
             **kwargs: Additional kwargs (ignored, for interface compatibility)
         """
         if kwargs:
@@ -626,6 +629,12 @@ class DilatedCNNAdapter(BaseAdapter):
                 raise AttributeError(msg)
             model.output_activation = torch.nn.Identity()
             logger.info("Disabled output_activation (set to Identity) for logit outputs")
+        if not dense_bias:
+            if head_factory is not None:
+                msg = "dense_bias=False configures the default linear head; a head_factory builds its own head."
+                logger.error(msg)
+                raise ValueError(msg)
+            head_factory = _unbiased_linear
         self._inner = GenericHeadAdapter(model, num_tracks, head_attr_name="output_linear", head_factory=head_factory)
 
     @property
@@ -668,6 +677,10 @@ class DilatedCNNAdapter(BaseAdapter):
         return self._inner.freezing_structure
 
 
+def _unbiased_linear(in_features: int, num_tracks: int) -> nn.Linear:
+    return nn.Linear(in_features, num_tracks, bias=False)
+
+
 def dilated_cnn_with_linear_output(model: BaseModel, *, action: str) -> "DilatedCNN":
     """Return the DilatedCNN whose linear ``output_linear`` *model* exposes, or raise.
 
@@ -698,30 +711,64 @@ def dilated_cnn_with_linear_output(model: BaseModel, *, action: str) -> "Dilated
     return backbone
 
 
-def select_dilated_cnn_outputs(model: BaseModel, names: Sequence[str]) -> DilatedCNNAdapter:
-    """Keep only the learned outputs called *names*, in that order, as a new ``DilatedCNNAdapter``.
+# Activations applied to each output independently, with no per-output parameters: selecting
+# rows before them equals selecting outputs after them. Matched by exact type.
+_ELEMENTWISE_ACTIVATIONS: tuple[type[nn.Module], ...] = (
+    nn.Identity,
+    nn.Softplus,
+    nn.Sigmoid,
+    nn.LogSigmoid,
+    nn.Tanh,
+    nn.ReLU,
+    nn.ReLU6,
+    nn.LeakyReLU,
+    nn.ELU,
+    nn.CELU,
+    nn.SELU,
+    nn.GELU,
+    nn.SiLU,
+    nn.Mish,
+    nn.Softsign,
+    nn.Hardtanh,
+    nn.Hardsigmoid,
+    nn.Hardswish,
+)
 
-    Rows of ``output_linear.weight`` (and entries of its bias) are copied by output
-    identity, using the checkpoint's own track names: never by position or by matching
-    sizes. The backbone is reused as is, so the output activation and all other learned
-    weights are unchanged. A saved ``DilatedCNNAdapter`` is unwrapped first, so adapters
-    never nest. Nothing is initialized: the global RNG is not used.
+
+def dilated_cnn_output_rows(model: BaseModel, names: Sequence[str]) -> list[int]:
+    """Return the ``output_linear`` rows of the saved outputs called *names*, in that order.
+
+    Rows are found by the checkpoint's own track names, never by position or size.
+    Selecting rows must not change the kept outputs, so the output activation must act
+    on each output independently (:data:`_ELEMENTWISE_ACTIVATIONS` or none); an activation
+    that couples outputs (``Softmax``) or has per-output parameters (``PReLU``) is rejected.
+    Nothing is modified.
 
     Args:
-        model: A supported DilatedCNN, or DilatedCNNAdapter over one, with saved track names.
+        model: A DilatedCNN, or DilatedCNNAdapter over one, with a plain linear readout.
         names: Distinct requested track names, in the wanted output order.
 
     Raises:
-        ValueError: Unsupported architecture or readout, missing, duplicated or
-            multi-species saved track names, names the checkpoint does not have, or
+        ValueError: Unsupported architecture, readout or activation; missing, duplicated
+            or multi-species saved track names; names the checkpoint does not have; or
             repeated requested names.
     """
     backbone = dilated_cnn_with_linear_output(model, action="select outputs of")
-    saved = model._target_names if isinstance(model, DilatedCNNAdapter) else model.target_names
-    linear = backbone.output_linear
-    if not isinstance(saved, list) or len(saved) != linear.out_features:
+    activation = backbone.output_activation
+    if activation is not None and type(activation) not in _ELEMENTWISE_ACTIVATIONS:
         msg = (
-            f"Cannot select outputs: the checkpoint stores no track names for its {linear.out_features} outputs "
+            f"Cannot select outputs: the output activation {type(activation).__name__} may combine outputs, so "
+            "the kept outputs would change. Only element-wise activations "
+            f"({', '.join(cls.__name__ for cls in _ELEMENTWISE_ACTIVATIONS)}) or none are supported; "
+            'use head="dilated_cnn_logits" to train new outputs instead.'
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    saved = model._target_names if isinstance(model, DilatedCNNAdapter) else model.target_names
+    out_features = backbone.output_linear.out_features
+    if not isinstance(saved, list) or len(saved) != out_features:
+        msg = (
+            f"Cannot select outputs: the checkpoint stores no track names for its {out_features} outputs "
             f"(got {saved if not isinstance(saved, list) else len(saved)}), so no row can be identified. "
             "Use a checkpoint saved with target_names."
         )
@@ -741,25 +788,7 @@ def select_dilated_cnn_outputs(model: BaseModel, names: Sequence[str]) -> Dilate
         msg = f"output_tracks {missing} are not outputs of the checkpoint; it has {list(saved)[:20]}."
         logger.error(msg)
         raise ValueError(msg)
-    rows = torch.tensor([saved.index(name) for name in names], device=linear.weight.device)
-    selected = torch.nn.utils.skip_init(
-        nn.Linear,
-        linear.in_features,
-        len(names),
-        bias=linear.bias is not None,
-        device=linear.weight.device,
-        dtype=linear.weight.dtype,
-    )
-    with torch.no_grad():
-        selected.weight.copy_(linear.weight[rows])
-        if linear.bias is not None:
-            selected.bias.copy_(linear.bias[rows])
-    selected.weight.requires_grad_(linear.weight.requires_grad)
-    if linear.bias is not None:
-        selected.bias.requires_grad_(linear.bias.requires_grad)
-    adapter = DilatedCNNAdapter(backbone, len(names), head_factory=lambda in_features, num_tracks: selected)
-    adapter.target_names = list(names)
-    return adapter
+    return [saved.index(name) for name in names]
 
 
 def _infer_head_out_width(module: nn.Module) -> int | None:

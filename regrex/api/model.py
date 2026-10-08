@@ -67,10 +67,11 @@ class Model:
         initializes new output parameters while keeping the checkpoint's backbone
         (``"dilated_cnn_logits"`` for raw logits, also over an already-headed DilatedCNN
         checkpoint). ``output_tracks`` instead keeps learned outputs: an ordered list of
-        names the checkpoint saved, whose weight rows, biases and output activation are
-        copied in that order. It needs a DilatedCNN checkpoint with a linear output and
-        saved track names, excludes ``head`` and, with Data, must equal the Data's tracks.
-        The names are checked when the checkpoint is loaded, never inferred from Data.
+        names the checkpoint saved, whose weight rows and biases are copied in that order,
+        keeping the output activation. It needs a DilatedCNN checkpoint with a linear
+        output, saved track names and an element-wise output activation (``Softmax`` is
+        rejected), excludes ``head`` and, with Data, must equal the Data's tracks. The
+        names are checked when the checkpoint is loaded, never inferred from Data.
 
         Raises:
             ValueError: Unknown config/head name, Data conflict, multi-species Data,
@@ -184,9 +185,11 @@ class Model:
     def target_names(self) -> list[str] | dict[str, list[str]]:
         """Return output track names using the BaseModel single/multi-species convention.
 
+        Requested ``output_tracks`` are reported before loading; the checkpoint confirms them.
+
         Raises:
             ValueError: Filled from Data that was not given, or saved in a checkpoint
-                used without a head (known after loading).
+                used without a head or ``output_tracks`` (known after loading).
         """
         return self._state.get("target_names")
 

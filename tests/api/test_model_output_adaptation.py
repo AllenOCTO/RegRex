@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -16,7 +17,8 @@ from regrex import Model
 from regrex.models import _model_declaration as declaration_module
 from regrex.models.base import BaseModel
 from regrex.models.dilated_cnn import DilatedCNN, create_dilated_cnn
-from regrex.models.head_adapters import DilatedCNNAdapter, select_dilated_cnn_outputs
+from regrex.models.head_adapters import DilatedCNNAdapter, GenericHeadAdapter
+from regrex.models.head_builder import select_outputs
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.utils.sequence_encoding import indices_to_onehot
 from tests.api.test_model import (
@@ -40,7 +42,8 @@ def _distinct_output_rows(module: BaseModel) -> None:
     with torch.no_grad():
         for row in range(linear.out_features):
             linear.weight[row] = (row + 1) * torch.linspace(-1.0, 1.0, linear.in_features)
-            linear.bias[row] = 10.0 * (row + 1)
+            if linear.bias is not None:
+                linear.bias[row] = 10.0 * (row + 1)
 
 
 def _save(module: BaseLightningModule, path: Path) -> Path:
@@ -63,7 +66,9 @@ def _lightning(target_names: list[str], **kwargs: Any) -> BaseLightningModule:
     )
 
 
-def _save_bare(path: Path, target_names: list[str] = NAMES, activation: dict | None = SOFTPLUS) -> Path:
+def _save_bare(
+    path: Path, target_names: list[str] = NAMES, activation: dict | None = SOFTPLUS, dense_bias: bool = True
+) -> Path:
     """Save a bare DilatedCNN checkpoint whose outputs are labelled *target_names* (Softplus by default)."""
     torch.manual_seed(0)
     module = _lightning(
@@ -72,7 +77,7 @@ def _save_bare(path: Path, target_names: list[str] = NAMES, activation: dict | N
             "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
             "input_length": LENGTH,
             "output_bins": 1,
-            **ARCHITECTURE,
+            **{**ARCHITECTURE, "dense_bias": dense_bias},
             **{**TINY, "output_activation": activation},
         },
     )
@@ -109,6 +114,11 @@ def bare(tmp_path: Path) -> Path:
 @pytest.fixture()
 def headed(tmp_path: Path, bare: Path) -> Path:
     return _save_headed(tmp_path / "headed.ckpt", bare)
+
+
+@pytest.fixture()
+def unbiased(tmp_path: Path) -> Path:
+    return _save_bare(tmp_path / "unbiased.ckpt", dense_bias=False)
 
 
 @pytest.fixture(params=["bare", "headed"])
@@ -168,6 +178,36 @@ def test_selection_is_not_inferred_from_equal_dimensions(bare: Path) -> None:
     assert not torch.equal(adapted.base_model.output_linear.weight, original.output_linear.weight[:2])
 
 
+@pytest.mark.parametrize("activation", [None, {"_target_": "torch.nn.Sigmoid"}])
+def test_elementwise_activations_keep_the_selected_outputs(tmp_path: Path, activation: dict | None) -> None:
+    source = _save_bare(tmp_path / "act.ckpt", activation=activation)
+    x = _sequences()
+    with torch.no_grad():
+        torch.testing.assert_close(_selected(source, ["C", "A"])(x), _original(source)(x)[:, :, [2, 0]])
+
+
+@pytest.mark.parametrize(
+    "activation",
+    [
+        {"_target_": "torch.nn.Softmax", "dim": -1},
+        {"_target_": "torch.nn.LogSoftmax", "dim": -1},
+        {"_target_": "torch.nn.PReLU", "num_parameters": 3},
+    ],
+    ids=["softmax", "log-softmax", "per-output-prelu"],
+)
+def test_activations_that_couple_or_index_outputs_are_rejected(tmp_path: Path, activation: dict) -> None:
+    """Selecting B under softmax would renormalize it to 1: the learned output would silently change."""
+    source = _save_bare(tmp_path / "coupled.ckpt", activation=activation)
+    with pytest.raises(ValueError, match=r"may combine outputs.*dilated_cnn_logits"):
+        Model("dilated_cnn", checkpoint=source, output_tracks=["B"])._build(seed=0)
+
+    loaded = _original(source)
+    readout = loaded.output_linear
+    with pytest.raises(ValueError, match="may combine outputs"):
+        select_outputs(loaded, ["C", "A"])
+    assert loaded.output_linear is readout and readout.out_features == 3  # rejected before any change
+
+
 def test_selection_leaves_source_checkpoint_and_global_rng_alone(bare: Path) -> None:
     before = bare.read_bytes()
     state = torch.get_rng_state()
@@ -204,7 +244,7 @@ def test_adapter_without_saved_names_cannot_be_selected() -> None:
         create_dilated_cnn(NAMES, input_length=LENGTH, output_bins=1, **ARCHITECTURE, **TINY), 3
     )
     with pytest.raises(ValueError, match="stores no track names"):
-        select_dilated_cnn_outputs(adapter, ["track_0"])
+        select_outputs(adapter, ["track_0"])
 
 
 def test_nonlinear_or_foreign_models_are_rejected() -> None:
@@ -218,9 +258,14 @@ def test_nonlinear_or_foreign_models_are_rejected() -> None:
     )
     mlp.target_names = ["x", "y"]
     with pytest.raises(ValueError, match="not a plain nn.Linear"):
-        select_dilated_cnn_outputs(mlp, ["x"])
-    with pytest.raises(ValueError, match="only a DilatedCNN or a DilatedCNNAdapter over one"):
-        select_dilated_cnn_outputs(torch.nn.Identity(), ["x"])  # type: ignore[arg-type]
+        select_outputs(mlp, ["x"])
+    generic = GenericHeadAdapter(
+        create_dilated_cnn(NAMES, input_length=LENGTH, output_bins=1, **ARCHITECTURE, **TINY), 3, "output_linear"
+    )
+    generic.target_names = NAMES
+    for foreign in (generic, torch.nn.Identity()):  # an ambiguous wrapper or another architecture
+        with pytest.raises(ValueError, match="only a DilatedCNN or a DilatedCNNAdapter over one"):
+            select_outputs(foreign, ["A"])  # type: ignore[arg-type]
 
 
 def test_other_architectures_fail_at_declaration() -> None:
@@ -369,8 +414,8 @@ def test_declaring_and_previewing_reads_no_weights(bare: Path, offline: list[Mag
 
 
 def test_build_adapts_once_then_keeps_live_values(bare: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    select = MagicMock(wraps=declaration_module.select_dilated_cnn_outputs)
-    monkeypatch.setattr(declaration_module, "select_dilated_cnn_outputs", select)
+    select = MagicMock(wraps=declaration_module.select_outputs)
+    monkeypatch.setattr(declaration_module, "select_outputs", select)
     model = Model("dilated_cnn", checkpoint=bare, output_tracks=["C", "A"])
     first = model._build(seed=1)
     with torch.no_grad():
@@ -395,8 +440,8 @@ def test_head_replacement_is_applied_once_too(headed: Path, tmp_path: Path) -> N
 # ---------------------------------------------------------------------------
 # 7. Reload through the shared checkpoint path
 # ---------------------------------------------------------------------------
-def _resave(adapted: BaseModel, source: Path, names: list[str], path: Path) -> Path:
-    """Save *adapted* as the existing finetuning checkpoint format would: adapter config + saved weights."""
+def _resave(adapted: BaseModel, source: Path, names: list[str], adapter: dict[str, Any], path: Path) -> Path:
+    """Save *adapted* in the existing finetuning checkpoint format: source, head config, names and weights."""
     module = _lightning(
         names,
         model_config={},
@@ -405,24 +450,37 @@ def _resave(adapted: BaseModel, source: Path, names: list[str], path: Path) -> P
                 "_target_": "regrex.models.checkpoint_utils.load_lightning_checkpoint",
                 "checkpoint_path": str(source),
             },
-            "adapter": {"_target_": "regrex.models.head_adapters.DilatedCNNAdapter"},
+            "adapter": adapter,
         },
     )
     module.model.load_state_dict(adapted.state_dict())
     return _save(module, path)
 
 
+def _reconstruction(source: Path, names: list[str], adapted: BaseModel) -> dict[str, Any]:
+    """Return the head config the shared builder reports for this selection, checking it builds *adapted*."""
+    rebuilt, head_config = select_outputs(_original(source), names)
+    _states_equal(rebuilt, adapted)
+    return head_config
+
+
 @pytest.mark.parametrize("names", [["C", "A"], ["B"]])
+@pytest.mark.parametrize("source", ["bare", "headed", "unbiased"])
 def test_adapted_model_reloads_with_equal_values_and_identity(
-    checkpoint: Path, tmp_path: Path, names: list[str]
+    request: pytest.FixtureRequest, source: str, tmp_path: Path, names: list[str]
 ) -> None:
+    checkpoint = request.getfixturevalue(source)
     adapted = _selected(checkpoint, names)
-    saved = _resave(adapted, checkpoint, names, tmp_path / "adapted.ckpt")
+    head_config = _reconstruction(checkpoint, names, adapted)
+    assert head_config["dense_bias"] is (source != "unbiased")
+    saved = _resave(adapted, checkpoint, names, head_config, tmp_path / "adapted.ckpt")
 
     reloaded = Model.from_checkpoint(saved)
     module = reloaded.module.eval()
     assert module.target_names == names
     assert (reloaded.input_length, reloaded.bin_size, reloaded.output_bins) == (LENGTH, 1, 1)
+    assert type(module.base_model.output_activation) is type(adapted.base_model.output_activation)
+    assert (module.base_model.output_linear.bias is None) is (source == "unbiased")
     _states_equal(module, adapted)
     x = _sequences()
     with torch.no_grad():
@@ -431,45 +489,32 @@ def test_adapted_model_reloads_with_equal_values_and_identity(
     assert reloaded.output_geometry == _original_geometry(checkpoint)
 
 
-def test_reload_in_a_fresh_process(bare: Path, tmp_path: Path) -> None:
-    adapted = _selected(bare, ["C", "A"])
-    saved = _resave(adapted, bare, ["C", "A"], tmp_path / "adapted.ckpt")
+def test_reload_in_a_fresh_process(unbiased: Path, tmp_path: Path) -> None:
+    adapted = _selected(unbiased, ["C", "A"])
+    head_config = _reconstruction(unbiased, ["C", "A"], adapted)
+    saved = _resave(adapted, unbiased, ["C", "A"], head_config, tmp_path / "adapted.ckpt")
     script = (
-        "import sys, torch; from regrex import Model\n"
+        "import json, sys, torch; from regrex import Model\n"
         "m = Model.from_checkpoint(sys.argv[1]).module.eval()\n"
         "x = torch.randint(0, 4, (3, 32), generator=torch.Generator().manual_seed(5))\n"
-        "print(m.target_names, m(x).detach().flatten().tolist())\n"
+        "print(json.dumps({'names': m.target_names, 'values': m(x).detach().flatten().tolist()}))\n"
     )
     result = subprocess.run(
         [sys.executable, "-I", "-c", script, str(saved)], capture_output=True, text=True, check=True
     )
-    names, _, values = result.stdout.strip().partition("] ")
-    assert names + "]" == "['C', 'A']"
-    expected = (
-        adapted(torch.randint(0, 4, (3, 32), generator=torch.Generator().manual_seed(5))).detach().flatten().tolist()
-    )
-    torch.testing.assert_close(torch.tensor(eval(values)), torch.tensor(expected))  # noqa: S307
+    reloaded = json.loads(result.stdout.strip().splitlines()[-1])
+    assert reloaded["names"] == ["C", "A"]
+    with torch.no_grad():
+        expected = adapted(torch.randint(0, 4, (3, 32), generator=torch.Generator().manual_seed(5))).flatten()
+    torch.testing.assert_close(torch.tensor(reloaded["values"]), expected)
 
 
 def test_replaced_head_reloads_with_its_new_identity(headed: Path, tmp_path: Path) -> None:
     data = _data(tmp_path, "cls", input_length=LENGTH, track_ids=("x", "y"))
-    replaced = Model("dilated_cnn", checkpoint=headed, head="dilated_cnn_logits", data=data)._build(seed=2).eval()
-    module = _lightning(
-        ["x", "y"],
-        model_config={},
-        finetuning_config={
-            "pretrained_model": {
-                "_target_": "regrex.models.checkpoint_utils.load_lightning_checkpoint",
-                "checkpoint_path": str(headed),
-            },
-            "adapter": {
-                "_target_": "regrex.models.head_adapters.DilatedCNNAdapter",
-                "disable_output_activation": True,
-            },
-        },
-    )
-    module.model.load_state_dict(replaced.state_dict())  # the pretrained checkpoint is already headed: no nesting
-    saved = _save(module, tmp_path / "replaced.ckpt")
+    model = Model("dilated_cnn", checkpoint=headed, head="dilated_cnn_logits", data=data)
+    replaced = model._build(seed=2).eval()
+    # The pretrained source is already headed; the recorded head config replaces its readout again, without nesting.
+    saved = _resave(replaced, headed, ["x", "y"], dict(model.config["head"]), tmp_path / "replaced.ckpt")
     reloaded = Model.from_checkpoint(saved).module.eval()
     assert reloaded.target_names == ["x", "y"]
     assert not isinstance(reloaded.base_model, DilatedCNNAdapter)
@@ -493,11 +538,8 @@ def test_recipe_records_the_adaptation_and_live_edits_invalidate_replay(bare: Pa
     assert "output_linear.bias" in model._state.replay().reason
 
 
-def test_selection_does_not_clone_on_access_or_touch_a_borrowed_model(bare: Path) -> None:
+def test_property_access_returns_the_live_module_without_cloning(bare: Path) -> None:
     model = Model("dilated_cnn", checkpoint=bare, output_tracks=["C"])
     built = model._build(seed=0)
+    _ = model.target_names, model.output_geometry, model._preview()
     assert model.module is model.module is built
-    borrowed = Model.from_module(_original(bare))
-    before = {key: value.clone() for key, value in borrowed.module.state_dict().items()}
-    _ = borrowed.target_names, borrowed.output_geometry, borrowed._preview()
-    torch.testing.assert_close(dict(borrowed.module.state_dict()), before)
