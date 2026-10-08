@@ -663,9 +663,10 @@ recipes to a Model and Data are not part of `regrex.experiments` yet.
 
 ## Training declaration and preview
 
-**Status: composition only.** `regrex.experiments.Training` binds a `Model`, `Data` and a
-`Task` into one run on the CLI's training configuration. It composes, previews and
-exports YAML. `run()` raises `NotImplementedError`; execution is a later release.
+**Status: implemented for single-stage runs.** `regrex.experiments.Training` binds a `Model`,
+`Data` and a `Task` into one run on the CLI's training configuration. It composes,
+previews, exports YAML and runs on the same core path as `python -m regrex.train`
+([Running](#running)).
 
 ```text
 Training(
@@ -677,6 +678,7 @@ Training(
 Training.from_yaml(path) -> Training
 training.preview() -> Mapping[str, object]
 training.to_yaml(path) -> Path
+training.run() -> TrainingResult
 ```
 
 `task` is a `Task`, a `TrainingTask` (the same declaration) or a `task/` preset name; all
@@ -767,6 +769,40 @@ support for selections, partitions of in-memory Data and freezing groups of an u
 `passed`. `status` is `incompatible`, `incomplete` or `pending`; no status means training is
 safe to start. A preview with deferred and pending checks is usable; it is not a run.
 
+### Running
+
+`run()` trains and validates the supplied Model in place with `regrex.train.fit`, the function
+behind the CLI, and returns a `TrainingResult` with one stage, `train`:
+
+1. A preview failure or missing declaration stops the run before anything is built.
+2. An unbuilt declaration is built once from its Data-bound values under the run `seed`; a
+   checkpoint, loaded or borrowed Model starts from its current weights. The built model is
+   bound to the Data again, so checks deferred until loading run now.
+3. Lightning fits with validation and writes checkpoints under `output_dir/checkpoints`, which
+   must hold none yet; nothing auto-resumes. `freezing` keeps frozen modules in eval mode, so
+   their BatchNorm statistics stay fixed, while trainable modules train.
+4. The selected best checkpoint is restored into the Model, whose modules return to the
+   train/eval modes and device they had. A run with no best checkpoint fails.
+
+Execution checks from preview's `pending` list are enforced: target requirements
+(`targets.finite_nonnegative`, `targets.integer_counts` for counts targets, `targets.one_hot`)
+on every training and validation batch, `predictions.nonnegative` on every forward pass, train
+and validation rows on the split, and `freezing` groups when they are applied. A requirement
+the runner cannot check yet stops the run before it starts: a Data `selection`, in-memory Data
+(`Data.from_arrays`), and the classification label checks. The caller's random generators,
+Lightning seed variables and matmul precision are restored afterwards.
+
+`result.model` is the supplied Model. `metrics` are the trainer's final logged values;
+`artifacts` maps each written checkpoint, relative to `output_dir`, to its path; `config` is
+the resolved run config; `provenance` records package versions, seed, accelerator, devices,
+precision, the Model, the Data path and the selected checkpoint. `load_model("best")`,
+`load_model("last")` or `load_model(path)` loads a checkpoint as a new Model with
+`Model.from_checkpoint`. A second run needs a fresh Model (or one deliberately continued from
+these weights) and a new `output_dir`. The composed setup's `logger` (W&B by default) and
+trainer settings apply unchanged; pass `overrides` such as `"~logger"` or
+`"trainer.accelerator=cpu"` to change them. The `visualize_tracks` and `correlation_heatmap`
+callbacks log images to W&B; set them to `null` when running without it.
+
 ### Export and replay
 
 `to_yaml(path)` writes the CLI's primary config: the composed config, `hydra.searchpath`
@@ -791,15 +827,16 @@ containing `${...}`, are escaped and stay literal; interpolations from configs s
 Exportability compares the current weights with those built or loaded, so editing them after
 construction makes `to_yaml` fail rather than describe weights the YAML cannot reproduce.
 Training snapshots its composed config and input facts at construction: later changes to the
-caller's mappings, Model or Data do not change it. The runtime will freeze the run's inputs
-before training updates the Model.
+caller's mappings, Model or Data do not change it. `run()` fixes the export blockers before it
+trains, so `to_yaml` afterwards still describes the run's inputs, not the trained weights.
 
 `Training.from_yaml(path)` uses only the file's search path. It reopens the written Data
 view from metadata, which must match, and declares the Model again, unbuilt; a checkpoint
 loads at the run. Exporting it again writes the same file. Unsupported data loading for
 `selection` and in-memory stores remains a `pending` runtime check.
 
-The example below is composition only, on a temporary synthetic store:
+The example below composes, exports and runs a small model on a temporary synthetic store,
+on the CPU without W&B:
 
 ```python
 import tempfile
@@ -835,7 +872,8 @@ add_split(store, "human", "fold_0", ["train", "train", "val", "test"], descripti
 
 data = rr.Data(store).select(species="human").split("fold_0")
 training = rexp.Training(
-    model=rr.Model("dilated_cnn"),  # input_length and target_names come from the Data
+    # A narrow DilatedCNN; input_length and target_names come from the Data.
+    model=rr.Model("dilated_cnn", first_conv_filters=8, n_dil_layers=2, num_filters=8),
     data=data,
     task="peak_regression",
     max_epochs=5,
@@ -844,12 +882,18 @@ training = rexp.Training(
     seed=42,
     augment=[],
     output_dir=root / "run",
+    # The plotting callbacks log images to W&B, so they are off with the logger.
+    overrides=["~logger", "trainer.accelerator=cpu", "trainer.precision=32",
+               "callbacks.visualize_tracks=null", "callbacks.correlation_heatmap=null"],
 )
 preview = training.preview()
 preview["compatibility"]["status"]  # 'pending': execution checks remain
 preview["components"]["model"]["values"]["input_length"]  # {'value': 1024, 'source': 'data', 'reason': None}
 path = training.to_yaml(root / "toy_training.yaml")
 assert rexp.Training.from_yaml(path).preview()["config"] == preview["config"]
+result = training.run()  # trains, validates, and restores the best checkpoint into the Model
+result.best_checkpoint.name  # e.g. 'epoch=00-val__loss=1.94.ckpt'
+result.model.module.target_names  # ['t0', 't1']
 ```
 
 ## Results, ownership and replay

@@ -207,9 +207,9 @@ def fit(
             logger.info("  Adapter: none (pretrained model is used unchanged)")
         freezing = cfg.finetuning.get("freezing") or {}  # null freezing: everything trains
         if "freeze_groups" in freezing:
-            logger.info(f"  Freeze groups: {freezing.freeze_groups}")
+            logger.info(f"  Freeze groups: {freezing.get('freeze_groups')}")
         elif "unfreeze_groups" in freezing:
-            logger.info(f"  Unfreeze groups: {freezing.unfreeze_groups}")
+            logger.info(f"  Unfreeze groups: {freezing.get('unfreeze_groups')}")
         model_config = cfg.get("model_config", {})
     else:
         logger.info(f"Initializing {model_choice} model in {cfg.mode} mode...")

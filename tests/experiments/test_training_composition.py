@@ -180,8 +180,6 @@ def test_accepted_example_binds_a_bare_declaration_from_metadata_only(
     assert not output_dir.exists()
     _assert_same_rng(rng)
     assert not GlobalHydra.instance().is_initialized()
-    with pytest.raises(NotImplementedError, match="Training.run"):
-        training.run()
 
 
 def test_task_string_and_typed_recipe_compose_identical_runs(data: Data, tmp_path: Path) -> None:

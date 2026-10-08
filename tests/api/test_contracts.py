@@ -434,16 +434,6 @@ def test_unsupported_operations_are_logged_and_do_not_write(
     data = object.__new__(Data)
     model = object.__new__(Model)
     experiment = object.__new__(TrainingExperiment)
-    stage = TrainingStageResult(metrics={}, config={}, provenance={}, artifacts={}, best_checkpoint=path)
-    result = TrainingResult(
-        model=model,
-        metrics={},
-        stages={"final": stage},
-        config={},
-        provenance={},
-        artifacts={},
-        best_checkpoint=path,
-    )
     operations = (
         lambda: TrainingExperiment(model=model, data=data, task="example"),
         lambda: TrainingExperiment.from_yaml(path),
@@ -455,8 +445,6 @@ def test_unsupported_operations_are_logged_and_do_not_write(
         lambda: experiment.to_yaml(path),
         lambda: experiment.output_dir,
         lambda: experiment.run(),
-        lambda: stage.load_model(),
-        lambda: result.load_model(),
     )
     for operation in operations:
         caplog.clear()
