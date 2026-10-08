@@ -268,7 +268,6 @@ def test_multispecies_toy_config_builds_species_keyed_model(tmp_path):
                 "model.dim=384",
                 "model.depth=1",
                 "model.heads=2",
-                "+model.target_length=4",  # Enformer crop; EnformerWrapper does not derive it from output_bins
             ],
         )
     datamodule = hydra.utils.instantiate(cfg.data)

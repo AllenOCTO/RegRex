@@ -725,3 +725,50 @@ class TestFreezingStructure:
                 assert any(name == pattern or name.startswith(pattern + ".") for name in named), (
                     f"freezing_structure group '{group}' pattern '{pattern}' matches no submodule"
                 )
+
+
+# A real (tiny) upstream Enformer, so the crop is exercised rather than mocked.
+TINY_ENFORMER = {"dim": 48, "dim_divisible_by": 8, "depth": 1, "heads": 2, "attn_dim_key": 8}
+
+
+class TestOutputBinsSetTheCrop:
+    """``output_bins`` is the upstream ``target_length`` crop: the forward output has that many bins."""
+
+    @pytest.mark.parametrize("output_bins", [16, 8, 4])
+    def test_forward_output_has_the_declared_bins(self, output_bins: int) -> None:
+        from regrex.models.enformer import create_enformer
+
+        torch.manual_seed(0)
+        model = create_enformer(
+            target_names=["a", "b"], input_length=2048, output_bins=output_bins, **TINY_ENFORMER
+        ).eval()
+        x = torch.randint(0, NUM_BASES, (2, 2048))
+        with torch.no_grad():
+            out = model(x)
+        assert out.shape == (2, model.output_bins, 2) == (2, output_bins, 2)
+
+    def test_matching_target_length_is_accepted(self) -> None:
+        from regrex.models.enformer import create_enformer
+
+        model = create_enformer(target_names=["a"], input_length=2048, output_bins=8, target_length=8, **TINY_ENFORMER)
+        with torch.no_grad():
+            assert model(torch.randint(0, NUM_BASES, (1, 2048))).shape == (1, 8, 1)
+
+    def test_contradicting_target_length_fails_before_building(self) -> None:
+        from regrex.models.enformer import create_enformer
+
+        with patch("regrex.models.enformer.Enformer.from_hparams") as build:
+            with pytest.raises(ValueError, match="target_length=896 contradicts output_bins=8"):
+                create_enformer(target_names=["a"], input_length=2048, output_bins=8, target_length=896)
+        build.assert_not_called()
+
+    def test_from_pretrained_crops_to_output_bins(self, tmp_path) -> None:
+        from enformer_pytorch import Enformer
+
+        torch.manual_seed(0)
+        upstream = Enformer.from_hparams(output_heads={"human": 3}, **TINY_ENFORMER)  # default 896-bin crop
+        with patch("enformer_pytorch.modeling_enformer.from_pretrained", return_value=upstream):
+            model = EnformerWrapper.from_pretrained(targets_dir=tmp_path, input_length=2048, output_bins=8)
+        with torch.no_grad():
+            out = model(torch.randint(0, NUM_BASES, (1, 2048)))
+        assert out.shape == (1, 8, 3) and model.output_bins == 8

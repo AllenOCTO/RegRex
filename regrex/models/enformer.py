@@ -67,6 +67,17 @@ def load_pretrained_target_names(
     return target_names
 
 
+def _check_target_length(target_length: int | None, output_bins: int) -> None:
+    """Reject an upstream ``target_length`` that contradicts ``output_bins`` (the crop length)."""
+    if target_length is not None and target_length != output_bins:
+        msg = (
+            f"Enformer target_length={target_length} contradicts output_bins={output_bins}: output_bins sets "
+            "the output crop. Set output_bins only and remove target_length."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+
 class EnformerWrapper(BaseModel):
     """
     Enformer wrapper that provides a consistent interface for both
@@ -101,11 +112,16 @@ class EnformerWrapper(BaseModel):
             use_checkpointing: Enable gradient checkpointing to save memory.
             input_length: Input sequence length in base pairs.
             bin_size: Base pairs per output bin.
-            output_bins: Number of output bins.
+            output_bins: Number of output bins; the upstream ``target_length`` crop is set to it.
             dim: Model hidden dimension.
-            **enformer_kwargs (Any): Extra kwargs forwarded to ``Enformer.from_hparams``.
+            **enformer_kwargs (Any): Extra kwargs forwarded to ``Enformer.from_hparams``. A
+                ``target_length`` must equal ``output_bins``; omit it.
+
+        Raises:
+            ValueError: ``target_length`` differs from ``output_bins``.
         """
         super().__init__()
+        _check_target_length(enformer_kwargs.pop("target_length", None), output_bins)
 
         self.output_heads = output_heads
         self.is_single_head = len(output_heads) == 1
@@ -122,6 +138,7 @@ class EnformerWrapper(BaseModel):
             output_heads=output_heads,
             dropout_rate=dropout_rate,
             use_checkpointing=use_checkpointing,
+            target_length=output_bins,
             **enformer_kwargs,
         )
 
@@ -376,7 +393,7 @@ class EnformerWrapper(BaseModel):
             use_tf_gamma: Whether to use TensorFlow gamma positions
             input_length: Input sequence length in base pairs
             bin_size: Base pairs per output bin
-            output_bins: Number of output bins
+            output_bins: Number of output bins; the pretrained model's crop is set to it.
 
         Returns:
             EnformerWrapper: Instance with loaded pretrained weights.
@@ -391,6 +408,7 @@ class EnformerWrapper(BaseModel):
         # Load pretrained Enformer
         logger.info(f"Loading pretrained Enformer model: {model_name}")
         enformer_model = enformer_from_pretrained(model_name, use_tf_gamma=use_tf_gamma, token=token)
+        enformer_model.set_target_length(output_bins)
         enformer_model.eval()
 
         # Determine targets directory
