@@ -83,6 +83,7 @@ class BaseLightningModule(L.LightningModule):
         val_metrics_config: list[dict],
         finetuning_config: dict | None = None,
         input_length: int | None = None,
+        network: BaseModel | None = None,
     ):
         """
         Args:
@@ -90,6 +91,11 @@ class BaseLightningModule(L.LightningModule):
                 the hyperparameters; a finetuning head at a cut point is built for it,
                 and a finetuned model must match it. ``None`` when unknown (e.g. a
                 checkpoint saved before this argument existed).
+            network: A live model to train as is, instead of building one from
+                ``model_config`` or loading and adapting ``finetuning_config``. It must
+                already predict ``target_names`` in order at ``input_length``;
+                ``finetuning_config.freezing`` still applies. The configs are saved
+                unchanged, so a checkpoint reloads without it.
         """
         super().__init__()
         self.save_hyperparameters(
@@ -103,6 +109,7 @@ class BaseLightningModule(L.LightningModule):
                 "finetuning_config",
                 "species",
                 "target_names",
+                "network",
             ]
         )
         # Save configs as plain Python dicts so torch.load(weights_only=True) can deserialize them.
@@ -124,9 +131,12 @@ class BaseLightningModule(L.LightningModule):
         self.mode = mode
         self.species = species if isinstance(species, (list, ListConfig)) else [species]
 
+        if network is not None:
+            freezing = (finetuning_config or {}).get("freezing")
+            self.model: BaseModel = self._adopt_network(network, target_names, input_length, freezing)
         # Finetuning mode: load pretrained model, optionally adapt it, apply freezing
-        if finetuning_config is not None:
-            self.model: BaseModel = self._build_finetuning_model(finetuning_config, target_names, input_length)
+        elif finetuning_config is not None:
+            self.model = self._build_finetuning_model(finetuning_config, target_names, input_length)
         else:
             # Training from scratch: build model via Hydra instantiate
             # The model_config must contain _target_ pointing to the factory.
@@ -178,6 +188,29 @@ class BaseLightningModule(L.LightningModule):
         if mode:
             set_train_modes(self.model)
         return self
+
+    @staticmethod
+    def _adopt_network(
+        network: BaseModel,
+        target_names: list[str] | dict[str, list[str]],
+        input_length: int | None,
+        freezing_config: dict | None,
+    ) -> BaseModel:
+        """Check that *network* already fits the data, then apply *freezing_config* to it."""
+        problems = []
+        if _to_plain(network.target_names) != _to_plain(target_names):
+            problems.append(f"target_names {_to_plain(network.target_names)} != data {_to_plain(target_names)}")
+        if input_length is not None and network.input_length != input_length:
+            problems.append(f"input_length {network.input_length} != data {input_length}")
+        if problems:
+            msg = f"The supplied {type(network).__name__} does not fit the training data: {'; '.join(problems)}."
+            logger.error(msg)
+            raise ValueError(msg)
+        if freezing_config:
+            from regrex.training.freezing import apply_freezing_config
+
+            apply_freezing_config(network, freezing_config)
+        return network
 
     def _build_finetuning_model(
         self,

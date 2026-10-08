@@ -37,6 +37,10 @@ model is trained for ``second_stage_epochs`` at ``second_stage_lr`` (see
       unfreeze_groups: [encoder]
 """
 
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
 import hydra
 import lightning as L
 from dotenv import load_dotenv
@@ -44,6 +48,7 @@ from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
 from regrex._config import _config_path
+from regrex.models.base import BaseModel
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
 from regrex.training.two_stage import run_second_stage
@@ -121,18 +126,40 @@ def _run_inloop_test(trainer: L.Trainer, model: L.LightningModule, datamodule) -
         )
 
 
-@hydra.main(version_base=None, config_path=_config_path(), config_name="config_train")
-def main(cfg: DictConfig):
-    """Main entry point for training and finetuning."""
-    load_dotenv()
+@dataclass(frozen=True)
+class FitOutcome:
+    """What :func:`fit` trained: the final module (Stage 2's under two-stage), its trainer and data."""
+
+    module: BaseLightningModule
+    trainer: L.Trainer
+    datamodule: L.LightningDataModule
+
+
+def fit(
+    cfg: DictConfig,
+    *,
+    run_dir: Path,
+    network: BaseModel | None = None,
+    resume: bool = True,
+    callbacks: Sequence[L.Callback] = (),
+    model_choice: str | None = None,
+) -> FitOutcome:
+    """Train and validate one composed training config; the core path behind the CLI and ``Training.run``.
+
+    Args:
+        cfg: Composed ``config_train`` or ``config_finetune`` config.
+        run_dir: Run output directory, for auto-resume and the W&B run ID.
+        network: Live model to train instead of building one from ``cfg``; see
+            :class:`~regrex.models.lightning_module.BaseLightningModule`.
+        resume: Resume from ``resume_from_checkpoint`` or ``<run_dir>/checkpoints/last.ckpt``
+            when present (:func:`resolve_ckpt_path`); ``False`` always starts fresh.
+        callbacks: Callbacks added to the configured ones.
+        model_choice: Model preset name, for logging only.
+    """
     is_finetuning = cfg.get("finetuning") is not None
 
     # Preflight: reject an invalid two-stage config now, before Stage 1 spends any compute.
     _validate_two_stage_config(cfg, is_finetuning)
-
-    hydra_cfg = HydraConfig.get()
-    # The "model" defaults key is only present in training configs, not finetuning ones.
-    model_choice = hydra_cfg.runtime.choices.get("model") if not is_finetuning else None
 
     # Print config for debugging
     logger.info("Configuration:")
@@ -201,20 +228,21 @@ def main(cfg: DictConfig):
         val_metrics_config=cfg.metrics.val_metrics,
         finetuning_config=cfg.get("finetuning"),
         input_length=datamodule.input_length,
+        network=network,
     )
 
     # Instantiate callbacks
     logger.info("Setting up callbacks...")
-    callbacks = _instantiate_callbacks(cfg)
+    configured = [*_instantiate_callbacks(cfg), *callbacks]
 
     # Instantiate logger (with W&B run continuity when a previous run_id exists)
-    lightning_logger = setup_logger_with_wandb_resume(cfg)
+    lightning_logger = setup_logger_with_wandb_resume(cfg, run_dir)
 
     # Instantiate trainer
     logger.info("Initializing trainer...")
     trainer = hydra.utils.instantiate(
         cfg.trainer,
-        callbacks=callbacks,
+        callbacks=configured,
         logger=lightning_logger,
     )
 
@@ -245,7 +273,7 @@ def main(cfg: DictConfig):
     trainer.fit(
         model=model,
         datamodule=datamodule,
-        ckpt_path=resolve_ckpt_path(cfg),
+        ckpt_path=resolve_ckpt_path(cfg, run_dir) if resume else None,
     )
 
     # Stage 2 (two-stage finetuning): reload the best Stage-1 checkpoint, unfreeze the
@@ -266,7 +294,7 @@ def main(cfg: DictConfig):
             # collide with Stage 1's (which stay in the run's base checkpoint dir).
             make_trainer=lambda max_epochs: hydra.utils.instantiate(
                 cfg.trainer,
-                callbacks=_instantiate_callbacks(cfg, ckpt_subdir="stage2"),
+                callbacks=[*_instantiate_callbacks(cfg, ckpt_subdir="stage2"), *callbacks],
                 logger=lightning_logger,
                 max_epochs=max_epochs,
             ),
@@ -282,6 +310,17 @@ def main(cfg: DictConfig):
     if trainer.checkpoint_callback:
         logger.info(f"Best model checkpoint: {trainer.checkpoint_callback.best_model_path}")
         logger.info(f"Last checkpoint: {trainer.checkpoint_callback.last_model_path}")
+    return FitOutcome(model, trainer, datamodule)
+
+
+@hydra.main(version_base=None, config_path=_config_path(), config_name="config_train")
+def main(cfg: DictConfig) -> None:
+    """Main entry point for training and finetuning."""
+    load_dotenv()
+    runtime = HydraConfig.get().runtime
+    # The "model" defaults key is only present in training configs, not finetuning ones.
+    model_choice = runtime.choices.get("model") if cfg.get("finetuning") is None else None
+    fit(cfg, run_dir=Path(runtime.output_dir), model_choice=model_choice)
 
 
 if __name__ == "__main__":

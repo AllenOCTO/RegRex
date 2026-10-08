@@ -27,7 +27,7 @@ def _get_run_dir() -> Path:
     return Path(HydraConfig.get().runtime.output_dir)
 
 
-def resolve_ckpt_path(cfg: DictConfig) -> str | None:
+def resolve_ckpt_path(cfg: DictConfig, run_dir: Path | None = None) -> str | None:
     """Return the resolved (absolute) checkpoint path to resume from, or ``None``.
 
     Resolution order:
@@ -42,6 +42,7 @@ def resolve_ckpt_path(cfg: DictConfig) -> str | None:
 
     Args:
         cfg: Hydra config with an optional ``resume_from_checkpoint`` key.
+        run_dir: Run output directory; defaults to Hydra's runtime output directory.
 
     Returns:
         Resolved absolute path string of the checkpoint to resume, or ``None``.
@@ -62,7 +63,7 @@ def resolve_ckpt_path(cfg: DictConfig) -> str | None:
             logger.info(f"Auto-resuming from checkpoint dirpath: {resolved}")
             return resolved
 
-    last_ckpt = (_get_run_dir() / "checkpoints" / "last.ckpt").resolve()
+    last_ckpt = (Path(run_dir or _get_run_dir()) / "checkpoints" / "last.ckpt").resolve()
     if last_ckpt.exists():
         logger.info(f"Auto-resuming from last checkpoint: {last_ckpt}")
         return str(last_ckpt)
@@ -98,7 +99,7 @@ def get_wandb_run_id(run_dir: Path | str) -> str | None:
     return None
 
 
-def setup_logger_with_wandb_resume(cfg: DictConfig) -> object | None:
+def setup_logger_with_wandb_resume(cfg: DictConfig, run_dir: Path | None = None) -> object | None:
     """Instantiate the Lightning logger with W&B run continuity support.
 
     If ``<hydra_output_dir>/wandb_run_id.txt`` exists, the same W&B run is
@@ -111,6 +112,7 @@ def setup_logger_with_wandb_resume(cfg: DictConfig) -> object | None:
     Args:
         cfg: Hydra config with ``logger`` and any other keys that should be
             logged as hyperparameters.
+        run_dir: Run output directory; defaults to Hydra's runtime output directory.
 
     Returns:
         Instantiated Lightning logger, or ``None`` when ``cfg.logger`` is not
@@ -122,7 +124,7 @@ def setup_logger_with_wandb_resume(cfg: DictConfig) -> object | None:
     log = setup_logger(__name__)
     log.info("Setting up logger...")
 
-    run_dir = _get_run_dir()
+    run_dir = Path(run_dir or _get_run_dir())
     is_wandb = cfg.logger.get("_target_") == "lightning.pytorch.loggers.WandbLogger"
 
     if is_wandb:
