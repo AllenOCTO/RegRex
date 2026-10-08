@@ -541,26 +541,9 @@ discovery/filter interface: no `compatible`, `describe`, `registry` or `register
 
 #### Task requirements
 
-Every bundled task declares `task.requires` in a closed grammar. All three sections
-are required; a key omitted inside a section is unconstrained, and an unknown
-section, key or value fails at declaration.
-
-```yaml
-# conf/task/sequence_classification.yaml (task node excerpt)
-requires:
-  data:                               # targets[task.target_array], per selected species
-    target_kind: [categorical]        # any of: counts | continuous | binary | categorical
-    output_bins: 1                    # exact, or {min: 2}
-    num_tracks: {min: 2}              # lower bound on selected tracks
-    class_axis: tracks                # class_order equals the selected track IDs, in order
-  model:
-    output: scalar                    # scalar | profile
-  augment:
-    reverse_complement:               # false forbids it; a mapping allows it for the listed
-      stranded: false                 # strandedness, e.g. {stranded: [false, true]}
-```
-
-`class_axis` is valid only with `target_kind: [categorical]`.
+Every bundled task declares `task.requires` in a closed grammar of `data`, `model`
+and `augment` rules. [Writing task requirements](../guides/training.md#writing-task-requirements)
+explains each key with a worked custom task.
 
 | Task | `target_kind` | `output_bins` | Other data rules | Model | Reverse complement |
 |---|---|---|---|---|---|

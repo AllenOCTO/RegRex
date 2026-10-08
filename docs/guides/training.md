@@ -246,7 +246,8 @@ Profile and peak tasks select `callbacks.correlation_heatmap` and
 `callbacks.visualize_tracks`; MPRA and classification tasks select neither.
 Callback key overrides such as `callbacks.visualize_tracks=null` disable a
 callback. Checkpointing, early stopping and learning-rate monitoring come from
-the [training setup](#training-setup).
+the [training setup](#training-setup). Each task also declares which data and
+models it fits; see [Writing task requirements](#writing-task-requirements).
 
 ### Loss
 
@@ -266,6 +267,151 @@ formulations are algebraically identical to `poisson`; Borzoi trains at `total_w
 along the genome. Use it to reproduce Borzoi-style training or whenever profile shape
 along the bin axis matters. It does **not** supervise cross-cell-type specificity — the
 multinomial is over positions, not tracks.
+
+## Writing task requirements
+
+A task's `requires` block says which data and models it fits. Python discovery uses
+it: `TrainingTask.list(model=..., data=...)` keeps only the tasks whose requirements
+all pass. Command-line training does not read it.
+
+!!! tip "TL;DR"
+    Declare all three sections. An empty section (`{}`) accepts anything.
+
+    ```yaml
+    requires:
+      data: {target_kind: [continuous], output_bins: 1}
+      model: {output: scalar}
+      augment: {reverse_complement: {stranded: false}}
+    ```
+
+### A custom task
+
+Put the task in your own config directory, here `my_configs/task/lab/peak_mse.yaml`:
+
+```yaml
+# @package _global_
+defaults:
+  - /loss: mse
+  - /metrics: scalar_regression
+  - _self_
+
+task:
+  name: peak_mse
+  target_array: target
+  requires:
+    data:
+      target_kind: [continuous]   # the kind declared for targets["target"]
+      output_bins: 1              # one scalar per sequence and track
+    model:
+      output: scalar
+    augment:
+      reverse_complement:
+        stranded: false           # reverse complement only on unstranded tracks
+```
+
+Declare it and list the tasks that fit a model:
+
+```python
+import regrex as rr
+import regrex.experiments as rexp
+
+task = rexp.TrainingTask("lab/peak_mse", config_dirs=["my_configs"])
+task.requires
+# {'data': {'target_kind': ['continuous'], 'output_bins': 1},
+#  'model': {'output': 'scalar'},
+#  'augment': {'reverse_complement': {'stranded': False}}}
+
+rexp.TrainingTask.list(model=rr.Model("dilated_cnn"), config_dirs=["my_configs"])
+# [TrainingTask('peak_mse'), TrainingTask('mpra_regression'), TrainingTask('peak_regression'),
+#  TrainingTask('peak_regression_poisson'), TrainingTask('sequence_classification')]
+```
+
+The default DilatedCNN predicts one scalar per track, so the profile tasks drop out.
+The log says why:
+
+```text
+TrainingTask('profile_regression'): excluded
+  FAIL requires.model.output: the task needs a profile model, got scalar; choose a profile model
+```
+
+??? example "Filter by Data instead"
+
+    ```python
+    import numpy as np
+    import pandas as pd
+
+    rng = np.random.default_rng(0)
+    data = rr.Data.from_arrays(
+        rng.integers(0, 4, size=(4, 32)),               # (N, L) integer sequences
+        rng.random((4, 1, 2)).astype("float32"),        # (N, output_bins, C) targets
+        tracks=pd.DataFrame({"track_id": ["liver", "heart"], "strand": [".", "."]}),
+        sequences=pd.DataFrame({"id": ["s0", "s1", "s2", "s3"]}),
+        species="human",
+        target_metadata={"target": {"kind": "continuous"}},
+        track_roles={"strand": "strand"},
+    )
+    rexp.TrainingTask.list(data=data, config_dirs=["my_configs"])
+    # [TrainingTask('peak_mse'), TrainingTask('mpra_regression'), TrainingTask('peak_regression'),
+    #  TrainingTask('peak_regression_poisson')]
+    ```
+
+    Profile tasks fail `output_bins` (one bin, at least two needed) and
+    `sequence_classification` fails `target_kind`. Data rules run for every selected species.
+
+### Requirement keys
+
+| Section | Key | Form | Passes when |
+|---|---|---|---|
+| `data` | `target_kind` | list of `counts`, `continuous`, `binary`, `categorical` | the kind declared for `targets[task.target_array]` is listed |
+| `data` | `output_bins` | `1`, or `{min: 2}` | the target array has exactly, or at least, that many bins |
+| `data` | `num_tracks` | `{min: 2}` | at least that many tracks are selected |
+| `data` | `class_axis` | `tracks`, with `target_kind: [categorical]` | `class_order` equals the selected track IDs, in order |
+| `model` | `output` | `scalar` or `profile` | the model's output geometry matches |
+| `augment` | `reverse_complement` | `false`, `{stranded: false}` or `{stranded: [false, true]}` | `false` forbids it; a mapping allows it for the listed strandedness |
+
+`augment` rules apply when a run selects augmentations; `list` does not check them.
+
+!!! warning "Omitted is not the same as absent"
+    A key left out of a section accepts any value: `model: {}` fits every model.
+    A task with no `requires` at all is different. Its compatibility is unknown, so
+    filtered lists exclude it:
+
+    ```text
+    TrainingTask('draft'): excluded
+      UNKNOWN (undeclared) requires: the task declares no requirements, so its compatibility is unknown, not unconstrained; ...
+    ```
+
+!!! failure "Mistakes fail when the task is declared"
+    The grammar is closed, so a typo is never ignored. Passing `requires=` replaces the
+    preset's block:
+
+    ```python
+    rexp.TrainingTask(
+        "lab/peak_mse",
+        config_dirs=["my_configs"],
+        requires={"data": {"target_knd": ["continuous"]}, "model": {}, "augment": {}},
+    )
+    # ValueError: task config 'lab/peak_mse': task.requires.data has unknown keys ['target_knd'];
+    # valid keys are ['target_kind', 'output_bins', 'num_tracks', 'class_axis'].
+    ```
+
+    A missing section, `output_bins: 0`, or `class_axis` without
+    `target_kind: [categorical]` fails the same way.
+
+### Reading the outcome
+
+| Outcome | Meaning | In a filtered list |
+|---|---|---|
+| `PASS` | the metadata satisfies the rule | kept when every rule passes |
+| `FAIL` | a known mismatch | excluded |
+| `UNKNOWN` | a fact is undeclared, such as a target kind never published, or known only after loading a checkpoint | excluded |
+
+!!! note "What requirements do not check"
+    Requirements read metadata only. Value checks, such as finite non-negative targets
+    for Poisson losses or one-hot classification targets, run during training. Whether
+    the model's tracks and bins match the data is checked when the two are bound. A
+    listed task fits; it does not prove a run will succeed. The bundled tasks'
+    requirements are in the [Python API contracts](../api/python-contracts.md#task-requirements).
 
 ## Multi-species training
 
