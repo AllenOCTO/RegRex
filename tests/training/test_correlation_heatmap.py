@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import lightning as L
 import pytest
 import torch
-from lightning.pytorch.loggers import Logger
+from lightning.pytorch.loggers import CSVLogger, Logger
 from torch.utils.data import DataLoader, TensorDataset
 
 from regrex.training.callbacks.correlation_heatmap import CorrelationHeatmapCallback
@@ -209,3 +209,23 @@ def test_real_fit_skips_sanity_heatmap_and_logs_one_epoch_artifact():
     heatmaps = [payload for payload in logger.experiment.logged if "val__correlation_heatmap" in payload]
     assert len(heatmaps) == 1
     assert heatmaps[0]["epoch"] == 0
+
+
+def test_real_fit_with_csv_logger_skips_heatmap_upload_and_warns(tmp_path, caplog):
+    trainer = L.Trainer(
+        accelerator="cpu",
+        devices=1,
+        logger=CSVLogger(tmp_path),
+        callbacks=[CorrelationHeatmapCallback()],
+        max_epochs=1,
+        enable_checkpointing=False,
+        enable_model_summary=False,
+        enable_progress_bar=False,
+        num_sanity_val_steps=0,
+    )
+    loader = DataLoader(TensorDataset(torch.zeros(1, 1)), batch_size=1)
+
+    with caplog.at_level("WARNING"):
+        trainer.fit(_ValidationModule(), train_dataloaders=loader, val_dataloaders=loader)
+
+    assert "CorrelationHeatmapCallback: logger CSVLogger cannot store figures" in caplog.text

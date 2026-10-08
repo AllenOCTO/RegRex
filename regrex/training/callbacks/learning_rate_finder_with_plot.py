@@ -5,6 +5,8 @@ import seaborn as sns
 import wandb
 from lightning.pytorch.callbacks import LearningRateFinder
 
+from regrex.training.callbacks._figure_logging import figure_experiment, warn_if_figures_dropped
+
 
 class LearningRateFinderWithPlot(LearningRateFinder):
     """Run Lightning's LR finder at fit start and log the loss-vs-LR curve to W&B."""
@@ -63,7 +65,10 @@ class LearningRateFinderWithPlot(LearningRateFinder):
             plt.tight_layout()
 
             # Log to wandb
-            if trainer.logger is not None:
-                trainer.logger.experiment.log({"lr_finder_curve": wandb.Image(fig)})
+            experiment = figure_experiment(trainer)
+            if experiment is not None:
+                experiment.log({"lr_finder_curve": wandb.Image(fig)})
+            else:
+                warn_if_figures_dropped(trainer, type(self).__name__)
 
             plt.close(fig)

@@ -11,6 +11,8 @@ import numpy as np
 import seaborn as sns
 import wandb
 
+from regrex.training.callbacks._figure_logging import figure_experiment, warn_if_figures_dropped
+
 
 class CorrelationHeatmapCallback(L.Callback):
     """Log a heatmap of per-cell-type Pearson correlations to W&B at the end of validation.
@@ -24,6 +26,10 @@ class CorrelationHeatmapCallback(L.Callback):
     def __init__(self, log_every_n_epochs: int = 1):
         super().__init__()
         self.log_every_n_epochs = log_every_n_epochs
+
+    def setup(self, trainer: L.Trainer, pl_module: L.LightningModule, stage: str) -> None:
+        """Warn once when the configured logger cannot receive figures."""
+        warn_if_figures_dropped(trainer, type(self).__name__)
 
     def on_validation_end(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
         """Collect logged correlation metrics and log a heatmap image.
@@ -61,10 +67,9 @@ class CorrelationHeatmapCallback(L.Callback):
             return
 
         # Log to wandb
-        if trainer.logger:
-            trainer.logger.experiment.log(  # type: ignore[attr-defined]
-                {"val__correlation_heatmap": wandb.Image(fig), "epoch": trainer.current_epoch}
-            )
+        experiment = figure_experiment(trainer)
+        if experiment is not None:
+            experiment.log({"val__correlation_heatmap": wandb.Image(fig), "epoch": trainer.current_epoch})
 
         plt.close(fig)
 
