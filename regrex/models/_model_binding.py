@@ -39,6 +39,7 @@ from regrex.models._model_declaration import (
     _Value,
 )
 from regrex.models._model_state import _ModelState
+from regrex.models.head_adapters import BaseAdapter
 
 # The loader every non-config checkpoint reference replays through; config references use the
 # ``checkpoint`` group so external config directories stay on Hydra's search path.
@@ -99,6 +100,9 @@ def bind_model(
     values = {name: state.value(name) if declaration is None else _resolve(declaration, name) for name in PROPERTIES}
     deferred: UnknownCause = "deferred" if not state.live and _declared(state).checkpoint is not None else "undeclared"
     results.append(_compare_input_length(values["input_length"], input_length, state, deferred))
+    minimum = _minimum_input_length(state, declaration)
+    if minimum is not None:
+        results.append(_compare_minimum(minimum, input_length, state))
     results.append(_compare_targets(values["target_names"], data, deferred))
     if output_bins is not None:
         results.append(_compare_output_bins(values["output_bins"], output_bins, deferred))
@@ -181,6 +185,36 @@ def _checkpoint_argument(checkpoint: _Checkpoint) -> str | Path | Mapping[str, A
     if checkpoint.kind == "local":
         return Path(cast(str, checkpoint.reference))
     return cast(str, checkpoint.reference)
+
+
+def _minimum_input_length(state: _ModelState, declaration: _Declaration | None) -> int | None:
+    """Return the backbone's minimum input length from its declared config or live module, if known.
+
+    Every head reads the backbone's output, so the backbone's minimum applies with any head.
+    A checkpoint's architecture is known only after loading; its saved length is checked then.
+    """
+    if state.live:
+        module = state.module()
+        while isinstance(module, BaseAdapter):
+            module = module.base_model
+        return module.min_input_length if type(module).constraints is not None else None
+    if declaration is None or declaration.checkpoint is not None or declaration.model_class is None:
+        return None
+    constraints = declaration.model_class.geometry_constraints(declaration.model_config)
+    return None if constraints is None else constraints.min_input_length
+
+
+def _compare_minimum(minimum: int, input_length: int, state: _ModelState) -> RuleResult:
+    rule = "binding.min_input_length"
+    if input_length < minimum:
+        return RuleResult(
+            rule,
+            "FAIL",
+            f"{state.describe()} needs input_length >= {minimum} bp, its receptive field; Data.input_length is "
+            f"{input_length}",
+            f"use Data of at least {minimum} bp, or configure the model for shorter inputs",
+        )
+    return RuleResult(rule, "PASS", f"input_length={input_length} >= the model's minimum {minimum} bp")
 
 
 def _unknown(rule: str, value: _Value, cause: UnknownCause) -> RuleResult:

@@ -919,3 +919,39 @@ class TestContentMaskGAP:
         with torch.no_grad():
             out = model(seq.cuda(), content_mask=content_mask)  # mask stays on CPU
         assert out.is_cuda
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {},
+        {"n_dil_layers": 3, "filter_size": 5},
+        {"first_conv_pool": {"_target_": "torch.nn.MaxPool1d", "kernel_size": 3, "stride": 2, "padding": 1}},
+        {"first_conv_pool": {"_target_": "torch.nn.AvgPool1d", "kernel_size": 4, "stride": 3}},
+    ],
+)
+def test_declared_minimum_input_length_is_the_shortest_input_forward_accepts(overrides: dict) -> None:
+    def runs(length: int) -> bool:
+        model = DilatedCNN(**_minimal_kwargs(input_length=length, **overrides)).eval()
+        try:
+            with torch.no_grad():
+                model(torch.zeros(1, length, dtype=torch.long))
+        except RuntimeError:
+            return False
+        return True
+
+    minimum = DilatedCNN.geometry_constraints(_minimal_kwargs(**overrides)).min_input_length
+    assert minimum is not None and runs(minimum) and not runs(minimum - 1)
+    assert DilatedCNN(**_minimal_kwargs(input_length=minimum, **overrides)).min_input_length == minimum
+    violations = DilatedCNN.geometry_constraints(_minimal_kwargs(**overrides)).violations(
+        input_length=minimum - 1, bin_size=1, output_bins=1
+    )
+    assert violations == [
+        f"input_length={minimum - 1} bp is below the architectural minimum {minimum} bp; "
+        f"use an input of at least {minimum} bp."
+    ]
+
+
+def test_unknown_first_pool_declares_no_minimum() -> None:
+    pool = {"_target_": "torch.nn.AdaptiveMaxPool1d", "output_size": 64}
+    assert DilatedCNN.geometry_constraints(_minimal_kwargs(first_conv_pool=pool)).min_input_length is None

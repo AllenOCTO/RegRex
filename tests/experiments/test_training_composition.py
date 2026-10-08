@@ -34,6 +34,8 @@ from tests.data.store_helpers import make_store
 LENGTH = 32
 TRACKS = ("t0", "t1")
 FOLD = ["train", "train", "val", "test"]
+FULL_MINIMUM = 1021  # packaged DilatedCNN: 8 dilated layers of filter 3 remove 2 * (2 + 4 + ... + 256) bp
+FULL_LENGTH = 1024
 BASIC = {"max_epochs": 3, "batch_size": 2, "learning_rate": 1e-3, "seed": 7, "augment": []}
 
 
@@ -50,8 +52,9 @@ def _store(
     tracks: tuple[str, ...] = TRACKS,
     class_order: list[str] | None = None,
     split: bool = True,
+    input_length: int = LENGTH,
 ) -> str:
-    make_store(path, n_sequences=4, input_length=LENGTH, output_bins=output_bins, track_ids=tracks)
+    make_store(path, n_sequences=4, input_length=input_length, output_bins=output_bins, track_ids=tracks)
     if kind is not None:
         metadata: dict[str, object] = {"kind": kind}
         if class_order is not None:
@@ -132,8 +135,9 @@ def _assert_same_rng(before: tuple[Any, ...]) -> None:
 # Binding the accepted example
 # ---------------------------------------------------------------------------
 def test_accepted_example_binds_a_bare_declaration_from_metadata_only(
-    data: Data, tmp_path: Path, guarded: Callable[[], None]
+    tmp_path: Path, guarded: Callable[[], None]
 ) -> None:
+    data = _data(tmp_path / "long.zarr", input_length=FULL_LENGTH)
     model = Model("dilated_cnn")
     state, declaration, config = model._state, model._state.declaration, model.config
     output_dir = tmp_path / "runs" / "fold_0"
@@ -154,9 +158,12 @@ def test_accepted_example_binds_a_bare_declaration_from_metadata_only(
     preview = training.preview()
 
     values = preview["components"]["model"]["values"]
-    assert values["input_length"] == {"value": LENGTH, "source": "data", "reason": None}
+    assert values["input_length"] == {"value": FULL_LENGTH, "source": "data", "reason": None}
     assert values["target_names"] == {"value": list(TRACKS), "source": "data", "reason": None}
-    assert preview["config"]["model"]["input_length"] == LENGTH
+    assert preview["config"]["model"]["input_length"] == FULL_LENGTH
+    assert _rules(preview, "passed")["binding.min_input_length"]["reason"] == (
+        f"input_length={FULL_LENGTH} >= the model's minimum {FULL_MINIMUM} bp"
+    )
     assert preview["config"]["model"]["target_names"] == list(TRACKS)
     assert preview["compatibility"]["status"] == "pending"
     assert not preview["compatibility"]["failures"] and not preview["compatibility"]["missing"]
@@ -714,3 +721,22 @@ def test_overrides_and_yaml_cannot_enable_two_stages(data: Data, tmp_path: Path)
     path.write_text(yaml.safe_dump(written, sort_keys=False))
     with pytest.raises(NotImplementedError, match="enables two-stage training"):
         rexp.Training.from_yaml(path)
+
+
+def test_input_shorter_than_the_receptive_field_fails_from_metadata(data: Data, guarded: Callable[[], None]) -> None:
+    module = create_dilated_cnn(
+        list(TRACKS), input_length=LENGTH, output_bins=1, **ARCHITECTURE, **{**TINY, "n_dil_layers": 4}
+    )
+    guarded()
+    declared = _training(Model("dilated_cnn"), data).preview()
+    failure = _rules(declared, "failures")["binding.min_input_length"]
+    assert failure["reason"] == (
+        f"Model('dilated_cnn') needs input_length >= {FULL_MINIMUM} bp, its receptive field; Data.input_length is 32"
+    )
+    assert declared["compatibility"]["status"] == "incompatible"
+
+    live = _training(Model.from_module(module), data, config="finetune").preview()
+    assert "needs input_length >= 61 bp" in _rules(live, "failures")["binding.min_input_length"]["reason"]
+    assert _rules(_training(_tiny(), data).preview(), "passed")["binding.min_input_length"]["reason"] == (
+        "input_length=32 >= the model's minimum 5 bp"
+    )

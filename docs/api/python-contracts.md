@@ -717,7 +717,9 @@ Model declaration rules; explicit or fixed values must agree. Training never bui
 loads, copies, moves or changes the Model: it stays the object a run trains, and the bound
 declaration is held separately for the runner. Every Model must then agree with the Data:
 
-- `input_length` equals `Data.input_length`;
+- `input_length` equals `Data.input_length`, and is at least the architecture's minimum: for
+  `Model("dilated_cnn")` its receptive field, 1,021 bp with the packaged layers, derived from
+  the configured layers (`BaseModel.geometry_constraints`) or the live module;
 - `target_names` equal the selected track IDs **in order**; the same names in another order
   fail, because output channels are matched by position;
 - `output_bins` equals the selected target array's bins.
@@ -804,7 +806,7 @@ from regrex.data.annotation_access import add_split, publish_frame
 from regrex.data.dataset_store import stamp_schema_version
 from regrex.data.target_storage import publish_target_metadata
 
-# A stored dataset: 4 human sequences of 32 bp, 2 tracks with one scalar bin each.
+# A stored dataset: 4 human sequences of 1,024 bp, 2 tracks with one scalar bin each.
 root = Path(tempfile.mkdtemp())
 store = root / "toy.zarr"
 group = zarr.open_group(store, mode="w")
@@ -812,7 +814,7 @@ stamp_schema_version(group)
 human = group.create_group("human")
 rng = np.random.default_rng(0)
 ids = [f"seq{i}" for i in range(4)]
-human.create_array("seq", data=rng.integers(0, 4, size=(4, 32), dtype=np.int8))
+human.create_array("seq", data=rng.integers(0, 4, size=(4, 1024), dtype=np.int8))
 human.create_array("target", data=rng.random((4, 1, 2), dtype=np.float32))
 human.create_array("id", shape=(4,), dtype=str)[:] = np.asarray(ids, dtype=object)
 publish_frame(store, "human", "sequences", pd.DataFrame({"id": ids}), description="Toy rows.", produced_by="docs")
@@ -836,7 +838,7 @@ training = rexp.Training(
 )
 preview = training.preview()
 preview["compatibility"]["status"]  # 'pending': execution checks remain
-preview["components"]["model"]["values"]["input_length"]  # {'value': 32, 'source': 'data', 'reason': None}
+preview["components"]["model"]["values"]["input_length"]  # {'value': 1024, 'source': 'data', 'reason': None}
 path = training.to_yaml(root / "toy_training.yaml")
 assert rexp.Training.from_yaml(path).preview()["config"] == preview["config"]
 ```
