@@ -28,6 +28,7 @@ from regrex.data.annotations import (
 )
 from regrex.data.dataset_store import (
     DATASET_SCHEMA_VERSION,
+    SEQUENCE_ONLY_ATTR,
     AnnotationEntry,
     AnnotationInventory,
     AnnotationStatus,
@@ -273,9 +274,9 @@ def open_dataset(path: str | Path) -> RegRexDataset:
     species: list[SpeciesInfo] = []
     for name in sorted(root.group_keys()):
         grp = cast(zarr.Group, root[name])
-        # A species group has at least one core-array name. Other top-level groups lack all
-        # three and are skipped; a partially present core layout is an explicit error.
-        if not any(core_name in grp for core_name in ("seq", "target", "id")):
+        # A species group has at least one core-array name or the sequence-only declaration. Other
+        # top-level groups lack all of them and are skipped; a partial core layout is an explicit error.
+        if not any(core_name in grp for core_name in ("seq", "target", "id")) and SEQUENCE_ONLY_ATTR not in grp.attrs:
             continue
         sequence_only = is_sequence_only(grp, label=f"[{name}]")
         output_bins: int | None = None

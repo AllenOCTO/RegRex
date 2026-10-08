@@ -110,6 +110,14 @@ def test_hand_edited_store_registering_tracks_without_targets_is_rejected(tmp_pa
         open_dataset(store)
 
 
+def test_declaration_without_core_arrays_is_an_error_not_a_skipped_group(tmp_path) -> None:
+    store = make_store(tmp_path / "s.zarr", species="human")
+    zarr.open_group(store, mode="a").require_group("mouse").attrs[SEQUENCE_ONLY_ATTR] = True
+
+    with pytest.raises(InvalidAnnotationError, match=r"\[mouse\] 'seq' must be a Zarr array; found missing"):
+        open_dataset(store)
+
+
 def test_writer_distinguishes_none_from_empty_targets(tmp_path) -> None:
     seq = np.zeros((2, 4), dtype=np.int8)
     path = tmp_path / "w.zarr"
