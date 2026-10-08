@@ -325,7 +325,7 @@ def _finish(
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise _config_error(TypeError, f"The training seed must be an int, got {seed!r}.")
     results = (*bound.results, *_data_results(data, species, config), *_task_results(config, task, data, bound))
-    results += tuple(_missing_values(config))
+    results += (*_freezing_results(config, bound), *_missing_values(config))
     blockers = [reason for reason in (data.config_reason, described.reason) if reason is not None]
     if task.live_loss is not None:
         blockers.append(
@@ -345,7 +345,7 @@ def _finish(
         setup=setup,
         origins=origins,
         results=results,
-        obligations=_execution_obligations(config, task, data),
+        obligations=_execution_obligations(config, task, data, live=bound.state.live),
         blockers=tuple(blockers),
     )
 
@@ -699,7 +699,35 @@ def _missing_values(config: DictConfig | ListConfig, prefix: str = "") -> list[R
     return results
 
 
-def _execution_obligations(config: DictConfig, task: TrainingTask, data: TrainingData) -> tuple[Obligation, ...]:
+def _freezing_groups(config: DictConfig) -> list[str]:
+    freezing = _select(config, "finetuning.freezing")
+    if not isinstance(freezing, dict):
+        return []
+    return [group for key in _FREEZING_KEYS for group in freezing.get(key) or []]
+
+
+def _freezing_results(config: DictConfig, bound: BoundModel) -> list[RuleResult]:
+    """Check freezing groups against a live module's ``freezing_structure``; an unbuilt one checks at the run."""
+    groups = _freezing_groups(config)
+    if not groups or not bound.state.live:
+        return []
+    available = list(bound.state.module().freezing_structure)
+    unknown = [group for group in groups if group not in available]
+    if unknown:
+        return [
+            RuleResult(
+                "finetuning.freezing",
+                "FAIL",
+                f"freezing groups {unknown} are not in the model's freezing_structure {available}",
+                "choose groups from the model's freezing_structure",
+            )
+        ]
+    return [RuleResult("finetuning.freezing", "PASS", f"freezing groups {groups} exist")]
+
+
+def _execution_obligations(
+    config: DictConfig, task: TrainingTask, data: TrainingData, *, live: bool
+) -> tuple[Obligation, ...]:
     obligations = list(_obligations("training", task.config, live_loss=task.live_loss))
     obligations.append(
         Obligation(
@@ -726,8 +754,7 @@ def _execution_obligations(config: DictConfig, task: TrainingTask, data: Trainin
                 "the loader reads the in-memory store this process holds; no path replays it",
             )
         )
-    freezing = OmegaConf.select(config, "finetuning.freezing")
-    if isinstance(freezing, DictConfig) and any(freezing.get(key) for key in _FREEZING_KEYS):
+    if _freezing_groups(config) and not live:
         obligations.append(
             Obligation(
                 "freezing.groups",

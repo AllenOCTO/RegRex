@@ -319,6 +319,10 @@ def test_precedence_runs_from_setup_to_arguments_to_overrides(data: Data, tmp_pa
     assert config["data"]["seed"] == 11
     assert config["callbacks"]["model_checkpoint"]["dirpath"] == f"{training.preview()['output_dir']}/checkpoints"
 
+    disabled = _training(_tiny(), data, rexp.TrainingTask("peak_regression", callbacks={"early_stopping": None}))
+    assert disabled.preview()["config"]["callbacks"]["early_stopping"] is None  # the task beats the setup
+    assert disabled.preview()["origins"]["callbacks.early_stopping"] == "task"
+
     with pytest.raises(ValueError, match="conflicts with the learning_rate= argument"):
         _training(_tiny(), data, overrides=["learning_rate=1"])
     with pytest.raises(ValueError) as owned:
@@ -368,6 +372,11 @@ def test_freezing_and_setups_follow_the_model_source(data: Data, tmp_path: Path)
     )
     with pytest.raises(ValueError, match="pass config='default' or config='finetune'"):
         _training(borrowed, data)
+    head_only = _training(borrowed, data, config="finetune").preview()
+    assert _rules(head_only, "passed")["finetuning.freezing"]["reason"] == "freezing groups ['head'] exist"
+    missing = _training(borrowed, data, config="finetune", freezing={"freeze_groups": ["encoder"]}).preview()
+    reason = _rules(missing, "failures")["finetuning.freezing"]["reason"]
+    assert "['encoder'] are not in the model's freezing_structure" in reason
 
 
 def test_external_search_context_round_trips_without_hydra_state(data: Data, tmp_path: Path) -> None:
