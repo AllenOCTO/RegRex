@@ -18,7 +18,7 @@ All adapters:
 """
 
 from abc import abstractmethod
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 import torch
@@ -628,13 +628,24 @@ class DilatedCNNAdapter(BaseAdapter):
             logger.info("Disabled output_activation (set to Identity) for logit outputs")
         self._inner = GenericHeadAdapter(model, num_tracks, head_attr_name="output_linear", head_factory=head_factory)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Forward pass delegates to inner GenericHeadAdapter."""
-        return self._inner.forward(x)
+    @property
+    def consumes_content_mask(self) -> bool:
+        """Whether the wrapped DilatedCNN excludes fill from its pooling: always ``True``."""
+        return self.base_model.consumes_content_mask
 
-    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
-        """Forward pass with one-hot input delegates to inner GenericHeadAdapter."""
-        return self._inner.forward_onehot(x, species=species)
+    def forward(self, x: torch.Tensor, content_mask: torch.Tensor | None = None) -> torch.Tensor:
+        """Integer-encoded ``(B, L)`` input -> ``(B, 1, C)``; ``content_mask`` ``(B, L)`` goes to the pooling."""
+        if content_mask is None:
+            return self.base_model(x)
+        return self.base_model(x, content_mask=content_mask)
+
+    def forward_onehot(
+        self, x: torch.Tensor, species: str | None = None, content_mask: torch.Tensor | None = None
+    ) -> torch.Tensor:
+        """One-hot ``(B, L, 4)`` input -> ``(B, 1, C)`` with gradients; ``content_mask`` as in :meth:`forward`."""
+        if content_mask is None:
+            return self.base_model.forward_onehot(x, species=species)
+        return self.base_model.forward_onehot(x, species=species, content_mask=content_mask)
 
     def regularization_loss(self) -> torch.Tensor:
         """Return the base DilatedCNN kernel regularization loss."""
@@ -655,6 +666,100 @@ class DilatedCNNAdapter(BaseAdapter):
             }
         """
         return self._inner.freezing_structure
+
+
+def dilated_cnn_with_linear_output(model: BaseModel, *, action: str) -> "DilatedCNN":
+    """Return the DilatedCNN whose linear ``output_linear`` *model* exposes, or raise.
+
+    Supported: a bare :class:`~regrex.models.dilated_cnn.DilatedCNN` and a
+    :class:`DilatedCNNAdapter` over one, both with a plain ``nn.Linear`` readout. Any
+    other architecture, wrapper or readout (for example an MLP from a ``head_factory``)
+    raises ``ValueError``: *action* ("select outputs of", "replace the head of") names
+    the operation in the message. The returned backbone is the one inside *model*, not
+    a copy.
+    """
+    from regrex.models.dilated_cnn import DilatedCNN
+
+    backbone = model.base_model if isinstance(model, DilatedCNNAdapter) else model
+    if not isinstance(backbone, DilatedCNN):
+        msg = (
+            f"Cannot {action} a {type(model).__name__}: only a DilatedCNN or a DilatedCNNAdapter over one is "
+            "supported. Use the checkpoint as it is (no head, no output_tracks) or a supported architecture."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    if type(backbone.output_linear) is not nn.Linear:
+        msg = (
+            f"Cannot {action} this DilatedCNN: its output layer is a {type(backbone.output_linear).__name__}, "
+            "not a plain nn.Linear. Only a linear readout is supported."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    return backbone
+
+
+def select_dilated_cnn_outputs(model: BaseModel, names: Sequence[str]) -> DilatedCNNAdapter:
+    """Keep only the learned outputs called *names*, in that order, as a new ``DilatedCNNAdapter``.
+
+    Rows of ``output_linear.weight`` (and entries of its bias) are copied by output
+    identity, using the checkpoint's own track names: never by position or by matching
+    sizes. The backbone is reused as is, so the output activation and all other learned
+    weights are unchanged. A saved ``DilatedCNNAdapter`` is unwrapped first, so adapters
+    never nest. Nothing is initialized: the global RNG is not used.
+
+    Args:
+        model: A supported DilatedCNN, or DilatedCNNAdapter over one, with saved track names.
+        names: Distinct requested track names, in the wanted output order.
+
+    Raises:
+        ValueError: Unsupported architecture or readout, missing, duplicated or
+            multi-species saved track names, names the checkpoint does not have, or
+            repeated requested names.
+    """
+    backbone = dilated_cnn_with_linear_output(model, action="select outputs of")
+    saved = model._target_names if isinstance(model, DilatedCNNAdapter) else model.target_names
+    linear = backbone.output_linear
+    if not isinstance(saved, list) or len(saved) != linear.out_features:
+        msg = (
+            f"Cannot select outputs: the checkpoint stores no track names for its {linear.out_features} outputs "
+            f"(got {saved if not isinstance(saved, list) else len(saved)}), so no row can be identified. "
+            "Use a checkpoint saved with target_names."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    if len(set(saved)) != len(saved):
+        duplicated = sorted({name for name in saved if saved.count(name) > 1})
+        msg = f"Cannot select outputs: the checkpoint's track names repeat {duplicated}, so rows are ambiguous."
+        logger.error(msg)
+        raise ValueError(msg)
+    if len(set(names)) != len(names):
+        msg = f"output_tracks must be distinct, got {list(names)}."
+        logger.error(msg)
+        raise ValueError(msg)
+    missing = [name for name in names if name not in saved]
+    if missing:
+        msg = f"output_tracks {missing} are not outputs of the checkpoint; it has {list(saved)[:20]}."
+        logger.error(msg)
+        raise ValueError(msg)
+    rows = torch.tensor([saved.index(name) for name in names], device=linear.weight.device)
+    selected = torch.nn.utils.skip_init(
+        nn.Linear,
+        linear.in_features,
+        len(names),
+        bias=linear.bias is not None,
+        device=linear.weight.device,
+        dtype=linear.weight.dtype,
+    )
+    with torch.no_grad():
+        selected.weight.copy_(linear.weight[rows])
+        if linear.bias is not None:
+            selected.bias.copy_(linear.bias[rows])
+    selected.weight.requires_grad_(linear.weight.requires_grad)
+    if linear.bias is not None:
+        selected.bias.requires_grad_(linear.bias.requires_grad)
+    adapter = DilatedCNNAdapter(backbone, len(names), head_factory=lambda in_features, num_tracks: selected)
+    adapter.target_names = list(names)
+    return adapter
 
 
 def _infer_head_out_width(module: nn.Module) -> int | None:

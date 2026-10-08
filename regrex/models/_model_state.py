@@ -202,7 +202,12 @@ class _ModelState:
         if self.declaration is not None:
             return _config(self.declaration)
         if self.origin == "checkpoint":
-            return {"model": None, "checkpoint": copy.deepcopy(dict(cast(Mapping, self._checkpoint))), "head": None}
+            return {
+                "model": None,
+                "checkpoint": copy.deepcopy(dict(cast(Mapping, self._checkpoint))),
+                "head": None,
+                "output_tracks": None,
+            }
         return _fail(
             ValueError,
             f"{self.describe()} borrows a live module and has no config to describe it. Save it as a "

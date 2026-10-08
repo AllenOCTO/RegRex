@@ -32,7 +32,7 @@ import torch.nn as nn
 from omegaconf import OmegaConf
 
 from regrex.models.base import BaseModel, CutPoint, ModelConstraints, raise_constraint_violations
-from regrex.models.head_adapters import BaseAdapter
+from regrex.models.head_adapters import BaseAdapter, DilatedCNNAdapter, dilated_cnn_with_linear_output
 from regrex.models.pooling import AdaptiveAvgPoolFlatten
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_onehot
@@ -235,6 +235,21 @@ def check_model_geometry(model: BaseModel) -> None:
     )
 
 
+def replaces_saved_head(backbone: BaseModel, head_config: Mapping[str, Any]) -> bool:
+    """Whether *head_config* may replace the head *backbone* already carries.
+
+    Only a :class:`~regrex.models.head_adapters.DilatedCNNAdapter` replaced by another
+    ``DilatedCNNAdapter`` at ``output`` is supported: the saved readout is discarded and
+    the backbone is kept. Other saved heads (and any head at a cut point) are not.
+    """
+    config = _plain_copy(head_config)
+    return (
+        isinstance(backbone, DilatedCNNAdapter)
+        and config.get("attach", OUTPUT_CUT_POINT) == OUTPUT_CUT_POINT
+        and issubclass(_head_class(config), DilatedCNNAdapter)
+    )
+
+
 def attach_head(
     backbone: BaseModel,
     head_config: Mapping[str, Any],
@@ -246,6 +261,8 @@ def attach_head(
 
     Args:
         backbone: Loaded backbone; a head at ``output`` replaces its prediction head in place.
+            A saved ``DilatedCNNAdapter`` is unwrapped first when the new head is also one
+            (see :func:`replaces_saved_head`).
         head_config: Head block; see the module docstring.
         num_tracks: Output track count ``C`` of the new head.
         input_length: Effective input length in bp from the data. Required for a head at
@@ -255,6 +272,9 @@ def attach_head(
     Returns:
         ``(model, resolved_head_config)``; save the resolved config for reconstruction.
     """
+    if replaces_saved_head(backbone, head_config):
+        # Reuse the backbone; the saved readout is replaced below, so adapters never nest.
+        backbone = dilated_cnn_with_linear_output(backbone, action="replace the head of")
     resolved = resolve_head_config(head_config, type(backbone), input_length=input_length)
     head_cls = _head_class(resolved)
     attach = resolved.get("attach", OUTPUT_CUT_POINT)
