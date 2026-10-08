@@ -1,0 +1,12 @@
+# Checkpoint-start dilated_cnn finetuning: new head for the data's tracks, head-only
+# training (finetuning.freezing from training/finetune). Set
+# finetuning.pretrained_model.name to a local .ckpt, e.g. from acceptance_dilated_cnn.
+defaults:
+  - config_finetune
+  - acceptance_runtime
+  - override checkpoint@finetuning.pretrained_model: acceptance_local
+  - override head@finetuning.adapter: dilated_cnn
+  - override datamodule: scalar
+  - override task: peak_regression_poisson
+  - _self_
+name: acceptance_dilated_cnn_finetune
