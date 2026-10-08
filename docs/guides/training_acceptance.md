@@ -127,7 +127,9 @@ evidence. A run adds what the CPU cases cannot show: real weights load into the
 expected geometry, mixed precision on a GPU, and memory at full input length.
 
 ```bash
-BOUND="~logger trainer.max_epochs=1 +trainer.limit_train_batches=8 +trainer.limit_val_batches=4"
+# Without W&B, Lightning logs to CSV; the task plotting callbacks log to W&B only, so they are off.
+BOUND="~logger callbacks.visualize_tracks=null callbacks.correlation_heatmap=null \
+    trainer.max_epochs=1 +trainer.limit_train_batches=8 +trainer.limit_val_batches=4"
 
 # Enformer: EleutherAI/enformer-official-rough; 196,608 bp windows, 896 bins of 128 bp
 uv run python regrex/train.py --config-name config_finetune name=acceptance_enformer_pretrained \
