@@ -472,16 +472,22 @@ Model("crested").target_names                     # ValueError: filled from Data
   Model("dilated_cnn", checkpoint="best.ckpt", head="dilated_cnn_logits", data=data)  # new raw-logit head
   ```
 
-  `output_tracks` needs a checkpoint, is an ordered list of distinct names, excludes `head`, and with
-  `data=` must equal the Data's tracks. It copies the weight rows and biases saved under those names,
-  by name rather than position or size, and keeps the backbone and output activation. `head=` keeps the
-  backbone and initializes new output parameters (under the build seed) for the Data's tracks; over an
-  already-headed DilatedCNN checkpoint the saved readout is discarded and the output activation stays as
-  loaded. Both are applied once, when the Model is built; declaring reads no weights, and names are
-  checked against the checkpoint then. Supported: bare `DilatedCNN` and `DilatedCNNAdapter` checkpoints with a
-  plain linear readout and saved, distinct track names. Other architectures, custom or non-linear heads and
-  missing names fail. The result is a `DilatedCNNAdapter`; an existing finetuning checkpoint saved from it
-  reloads through `Model.from_checkpoint` with its saved rows (the selection is never reapplied).
+  `output_tracks` keeps learned outputs. It needs a checkpoint, takes an ordered list of distinct names,
+  excludes `head`, and with `data=` must equal the Data's tracks (a selection is never inferred from Data).
+  It copies the readout rows saved under those names (by name, not position or size), with their biases or
+  none, and keeps the backbone and output activation. The activation must act on each output on its own
+  (for example `Softplus`, `Sigmoid` or none); `Softmax`-like or per-output-parameter activations are
+  rejected because selecting would change the kept outputs.
+
+  `head=` creates new outputs for the Data's tracks under the build seed and keeps the backbone, including
+  over an already-headed DilatedCNN checkpoint, whose saved readout is discarded. `dilated_cnn_logits`
+  removes the output activation; another DilatedCNN head keeps the activation the checkpoint loaded with.
+
+  Both apply once, when the Model is built: declaring reads no weights, and names are checked against the
+  checkpoint then. Supported checkpoints are a `DilatedCNN` or a `DilatedCNNAdapter` over one, with a plain
+  linear readout and saved, distinct track names; anything else fails. The result is a `DilatedCNNAdapter`.
+  Saved in the existing finetuning checkpoint format (its source checkpoint, the resolved head config and
+  `target_names`), it reloads through `Model.from_checkpoint` with the saved weights; nothing is reapplied.
 - `training_config` and `provenance` return the run config and provenance saved with a
   checkpoint, and are `None` when none was saved. No current checkpoint format saves
   them, so they are `None` for every Model today.

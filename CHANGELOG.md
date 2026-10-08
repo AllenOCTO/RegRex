@@ -6,8 +6,9 @@
 
 * **models:** `Model(..., checkpoint=..., output_tracks=[...])` selects and orders learned DilatedCNN outputs by
   name; `head="dilated_cnn_logits"` now also replaces the readout of an already-headed DilatedCNN checkpoint.
-  `Model.config` gains an `output_tracks` key. `DilatedCNNAdapter` now passes `content_mask` to the DilatedCNN
-  pooling and reports `consumes_content_mask=True`, so finetuned DilatedCNNs exclude fill like the bare model.
+  `Model.config` gains an `output_tracks` key. `DilatedCNNAdapter` gains `dense_bias` (default `true`) so a
+  bias-free readout can be rebuilt, and now passes `content_mask` to the DilatedCNN pooling
+  (`consumes_content_mask=True`), so finetuned DilatedCNNs exclude fill like the bare model.
 
 ### ⚠ BREAKING CHANGES
 
