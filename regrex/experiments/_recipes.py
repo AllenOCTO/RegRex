@@ -116,17 +116,22 @@ class InferenceTask:
         return f"InferenceTask({OmegaConf.select(self._config, 'method.name')!r})"
 
 
-def _as_recipe(task: object, recipe_type: type[TrainingTask] | type[InferenceTask]) -> Task | InferenceTask:
+def _as_recipe(
+    task: object,
+    recipe_type: type[TrainingTask] | type[InferenceTask],
+    config_dirs: Sequence[str | Path] | _Omitted = _OMITTED,
+) -> Task | InferenceTask:
     """Return *task* as a *recipe_type* recipe: the declaration itself, or a preset name declared by its constructor.
 
-    The single normalization path for operations that take ``task=``. A plain ``Task``
-    is a training recipe. A recipe of the other family, or another object, is rejected.
+    The single normalization path for operations that take ``task=``. A preset name is
+    looked up with the operation's *config_dirs*. A plain ``Task`` is a training recipe.
+    A recipe of the other family, or another object, is rejected.
     """
     family = Task if recipe_type is TrainingTask else InferenceTask
     if isinstance(task, family):
         return task
     if isinstance(task, str):
-        return recipe_type(task)
+        return recipe_type(task, config_dirs=config_dirs)
     if isinstance(task, Task | InferenceTask):
         found = "a training" if isinstance(task, Task) else "an inference"
         raise _config_error(TypeError, f"{task!r} is {found} recipe; this operation needs a {recipe_type.__name__}.")

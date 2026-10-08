@@ -76,7 +76,7 @@ class Training:
         ``config`` names a ``training/`` setup. Omitted, it is ``finetune`` for a Model that
         starts from a checkpoint and ``default`` for a declaration without weights; a borrowed
         module (``Model.from_module``) needs it explicitly. ``task`` is a ``TrainingTask`` or a
-        ``task/`` preset name. ``max_epochs``, ``batch_size``, ``learning_rate``,
+        ``task/`` preset name, looked up with ``config_dirs`` (captured as by ``set_config_dirs``). ``max_epochs``, ``batch_size``, ``learning_rate``,
         ``num_workers``, ``augment`` (names or ``{name: params}`` mappings), ``seed`` and
         ``freezing`` (``freeze_groups`` or ``unfreeze_groups``) set the matching config values;
         omitted ones keep the setup's. ``None`` is a supplied null, valid only for
@@ -101,9 +101,9 @@ class Training:
             raise _config_error(TypeError, f"model must be a regrex.Model, got {type(model).__name__}.")
         if not isinstance(data, Data):
             raise _config_error(TypeError, f"data must be a regrex.Data, got {type(data).__name__}.")
-        if not (isinstance(config, _Omitted) or isinstance(config, str)):
+        if not isinstance(config, _Omitted | str):
             raise _config_error(TypeError, f"config must be a training/ setup name, got {config!r}.")
-        recipe = _as_recipe(task, TrainingTask)
+        recipe = _as_recipe(task, TrainingTask, config_dirs)
         supplied = {
             "max_epochs": max_epochs,
             "batch_size": batch_size,

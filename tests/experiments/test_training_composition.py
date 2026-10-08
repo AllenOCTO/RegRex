@@ -393,6 +393,16 @@ def test_external_search_context_round_trips_without_hydra_state(data: Data, tmp
     def external() -> rexp.Training:
         return _training(_tiny(), data, config="short", config_dirs=[lab], output_dir=tmp_path / "ext")
 
+    (lab / "task").mkdir()
+    (lab / "task" / "lab_peaks.yaml").write_text(
+        "# @package _global_\n"
+        "defaults: [/loss: mse, /metrics: scalar_regression, _self_]\n"
+        "task: {name: lab_peaks, target_array: target, requires: {data: {output_bins: 1}, model: {output: scalar}, "
+        "augment: {}}}\n"
+    )
+    named = _training(_tiny(), data, "lab_peaks", config="short", config_dirs=[lab], output_dir=tmp_path / "ext")
+    assert named.preview()["components"]["task"]["name"] == "lab_peaks"
+
     def packaged() -> rexp.Training:
         return _training(_tiny(), data, output_dir=tmp_path / "pkg")
 

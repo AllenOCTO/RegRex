@@ -306,11 +306,23 @@ def compose_training(
         origins["name"] = "default <model>_<task>_<config hash>"
     output_dir = _output_dir(controls, config, origins)
     OmegaConf.set_readonly(config, True)
-    return _finish(config, context, bound, described, data, task, species, output_dir, setup, origins)
+    return _finish(
+        config,
+        context=context,
+        bound=bound,
+        described=described,
+        data=data,
+        task=task,
+        species=species,
+        output_dir=output_dir,
+        setup=setup,
+        origins=origins,
+    )
 
 
 def _finish(
     config: DictConfig,
+    *,
     context: _ConfigContext,
     bound: BoundModel,
     described: ModelConfig,
@@ -817,6 +829,7 @@ def _resolve_node(node: DictConfig | ListConfig) -> object:
 # Composition from exported YAML
 # ---------------------------------------------------------------------------
 _DATA_VIEW_KEYS = ("zarr_root", "mode", "species", "split_config", "selection")
+_MODEL_FINETUNING_KEYS = ("pretrained_model", "adapter")
 _TASK_ROOT_KEYS = ("loss", "metrics", "task")
 
 
@@ -839,15 +852,17 @@ class LoadedTraining:
         return _select(OmegaConf.create(copy.deepcopy(dict(self.content))), path)
 
     def model_nodes(self) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-        """Return the written ``model`` and ``finetuning`` nodes with literals resolved."""
-        return self._resolved("model"), self._resolved("finetuning")
+        """Return the written ``model`` node and the model part of ``finetuning``, literals resolved."""
+        finetuning = {key: self._resolved(f"finetuning.{key}") for key in _MODEL_FINETUNING_KEYS}
+        finetuning = {key: value for key, value in finetuning.items() if value is not None}
+        return self._resolved("model"), finetuning or None
 
     def data_settings(self) -> dict[str, Any]:
         """Return the Data view keys with literals resolved, as ``Data(config=...)`` parameters."""
-        data = self._resolved("data")
+        data = self.content.get("data")
         if not isinstance(data, dict):
             raise _config_error(ValueError, f"{self.path}: 'data' must be a mapping, got {data!r}.")
-        return {key: data[key] for key in _DATA_VIEW_KEYS if key in data}
+        return {key: self._resolved(f"data.{key}") for key in _DATA_VIEW_KEYS if key in data}
 
 
 def load_training(path: str | Path) -> LoadedTraining:
@@ -913,14 +928,10 @@ def compose_loaded(loaded: LoadedTraining, *, model: _ModelState, data: Training
     described = model_config(bound)
     written_model = {key: content[key] for key in ("model",) if key in content}
     finetuning = content.get("finetuning") or {}
-    written_model |= {
-        "finetuning": {key: finetuning[key] for key in ("pretrained_model", "adapter") if key in finetuning}
-    }
+    written_model |= {"finetuning": {key: finetuning[key] for key in _MODEL_FINETUNING_KEYS if key in finetuning}}
     expected = {key: node for key, node in described.written.items() if key != "finetuning"}
     expected["finetuning"] = {
-        key: node
-        for key, node in described.written.get("finetuning", {}).items()
-        if key in ("pretrained_model", "adapter")
+        key: node for key, node in described.written.get("finetuning", {}).items() if key in _MODEL_FINETUNING_KEYS
     }
     defaults = {group: choice for entry in described.defaults for group, choice in entry.items()}
     choices = {"model": loaded.model_name, "checkpoint@finetuning.pretrained_model": loaded.checkpoint_name}
@@ -943,4 +954,15 @@ def compose_loaded(loaded: LoadedTraining, *, model: _ModelState, data: Training
         _apply_model(config, described, {})
     origins = {"config": source}
     OmegaConf.set_readonly(config, True)
-    return _finish(config, loaded.context, bound, described, data, task, species, loaded.output_dir, None, origins)
+    return _finish(
+        config,
+        context=loaded.context,
+        bound=bound,
+        described=described,
+        data=data,
+        task=task,
+        species=species,
+        output_dir=loaded.output_dir,
+        setup=None,
+        origins=origins,
+    )
