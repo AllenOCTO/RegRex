@@ -1,0 +1,281 @@
+"""Execute a :class:`~regrex.training.composition.TrainingComposition` on the core training path.
+
+:func:`execute` builds (or takes) the caller's model, trains it with :func:`regrex.train.fit`,
+the same path as ``python -m regrex.train``, and restores the selected best checkpoint into it.
+Execution checks the composition could not perform are enforced here: built-model facts are
+bound again, each target and prediction obligation is checked on every batch, and an
+obligation this runner cannot check stops the run before it starts. The caller's random
+generators, environment and matmul precision are restored afterwards; the run itself is seeded
+from the config, as the CLI seeds it.
+"""
+
+from __future__ import annotations
+
+import os
+import random
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, cast
+
+import lightning as L
+import numpy as np
+import torch
+from lightning.pytorch.callbacks import ModelCheckpoint
+from omegaconf import OmegaConf
+
+import regrex
+from regrex._config import _config_error
+from regrex.models.base import BaseModel
+from regrex.training.composition import TrainingComposition
+from regrex.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+_Check = Callable[[torch.Tensor], str | None]
+
+
+def _finite_nonnegative(values: torch.Tensor) -> str | None:
+    return None if bool(torch.isfinite(values).all() and (values >= 0).all()) else "a non-finite or negative value"
+
+
+def _integers(values: torch.Tensor) -> str | None:
+    return None if bool((values == values.round()).all()) else "a non-integer value"
+
+
+def _one_hot(values: torch.Tensor) -> str | None:
+    binary = bool(((values == 0) | (values == 1)).all())
+    return None if binary and bool((values.sum(dim=-1) == 1).all()) else "a row that is not one-hot"
+
+
+def _nonnegative(values: torch.Tensor) -> str | None:
+    return None if bool((values >= 0).all()) else "a negative value"
+
+
+# Obligations checked on every training and validation batch, keyed by obligation check.
+_TARGET_CHECKS: dict[str, _Check] = {
+    "targets.finite_nonnegative": _finite_nonnegative,
+    "targets.integer_counts": _integers,
+    "targets.one_hot": _one_hot,
+}
+_PREDICTION_CHECKS: dict[str, _Check] = {"predictions.nonnegative": _nonnegative}
+# Obligations the run itself enforces: apply_freezing_config rejects unknown groups, and
+# _BatchContract.on_fit_start requires train and validation rows.
+_ENFORCED_BY_RUN = frozenset({"freezing.groups", "partitions.membership"})
+
+
+@dataclass(frozen=True)
+class TrainingRun:
+    """What :func:`execute` did: the trained module (holding the best weights) and the run's records."""
+
+    composition: TrainingComposition  # frozen for replay before training
+    network: BaseModel
+    metrics: Mapping[str, float | torch.Tensor]
+    config: Mapping[str, Any]
+    provenance: Mapping[str, Any]
+    checkpoints: tuple[Path, ...]
+    best_checkpoint: Path
+    last_checkpoint: Path | None
+
+
+def execute(composition: TrainingComposition) -> TrainingRun:
+    """Train the composition's Model in place and restore its best checkpoint into it.
+
+    Raises:
+        ValueError: The composition has failures or missing declarations, the built model
+            does not fit the Data, or a batch breaks a target or prediction obligation.
+        NotImplementedError: An obligation this runner cannot check yet, such as a Data
+            ``selection`` or an in-memory Data.
+        FileExistsError: The output directory already holds checkpoints.
+        RuntimeError: The run selected no best checkpoint.
+    """
+    _require_ready(composition)
+    checks = _batch_checks(composition)
+    checkpoint_dir = composition.output_dir / "checkpoints"
+    if checkpoint_dir.exists() and any(checkpoint_dir.iterdir()):
+        raise _config_error(
+            FileExistsError,
+            f"Training.run: {checkpoint_dir} already holds checkpoints. Choose a new output_dir; "
+            "resuming a run is not supported yet.",
+        )
+    frozen = composition.for_run()
+    cfg = composition.run_config()
+    state = composition.model.state
+    with _preserved_global_state():
+        network = state.materialize(seed=composition.seed, declaration=composition.model.declaration)
+        _require_built_fit(composition)
+        modes = {module: module.training for module in network.modules()}
+        device = next(network.parameters()).device
+        from regrex.train import fit
+
+        outcome = fit(cfg, run_dir=composition.output_dir, network=network, resume=False, callbacks=[checks])
+    callback = outcome.trainer.checkpoint_callback
+    if not isinstance(callback, ModelCheckpoint):
+        callback = None
+    best = Path(callback.best_model_path) if callback is not None and callback.best_model_path else None
+    if best is None or not best.is_file():
+        raise _config_error(
+            RuntimeError,
+            "Training.run: the run selected no best checkpoint, so no best weights can be restored. "
+            "Keep the model_checkpoint callback and a validation split that logs its monitored metric.",
+        )
+    metrics = {name: _captured(value) for name, value in outcome.trainer.callback_metrics.items()}
+    outcome.module.load_state_dict(torch.load(best, map_location="cpu", weights_only=False)["state_dict"])
+    for module, training in modes.items():
+        module.training = training
+    network.to(device)
+    last = Path(callback.last_model_path) if callback is not None and callback.last_model_path else None
+    checkpoints = tuple(sorted(path for path in checkpoint_dir.rglob("*.ckpt") if path.is_file()))
+    return TrainingRun(
+        composition=frozen,
+        network=network,
+        metrics=metrics,
+        config=OmegaConf.to_container(cfg, resolve=True),  # type: ignore[arg-type]
+        provenance=_provenance(composition, outcome.trainer, best),
+        checkpoints=checkpoints,
+        best_checkpoint=best,
+        last_checkpoint=last if last is not None and last.is_file() else None,
+    )
+
+
+def _require_ready(composition: TrainingComposition) -> None:
+    problems = [
+        f"{result.rule}: {result.reason}" + (f" Fix: {result.fix}" if result.fix else "")
+        for result in composition.results
+        if result.outcome == "FAIL" or (result.outcome == "UNKNOWN" and result.cause == "undeclared")
+    ]
+    if problems:
+        raise _config_error(
+            ValueError,
+            "Training.run: the composition is not runnable:\n" + "\n".join(f"  - {p}" for p in problems),
+        )
+
+
+def _require_built_fit(composition: TrainingComposition) -> None:
+    """Bind the built or loaded model to the Data again, now that its saved facts are known."""
+    problems = [
+        f"{result.rule}: {result.reason}" for result in composition.rebind().results if result.outcome != "PASS"
+    ]
+    if problems:
+        raise _config_error(
+            ValueError,
+            "Training.run: the built model does not fit the Data:\n" + "\n".join(f"  - {p}" for p in problems),
+        )
+
+
+def _batch_checks(composition: TrainingComposition) -> _BatchContract:
+    unsupported = [
+        f"{obligation.check}: {obligation.reason}"
+        for obligation in composition.obligations
+        if obligation.check not in _TARGET_CHECKS
+        and obligation.check not in _PREDICTION_CHECKS
+        and obligation.check not in _ENFORCED_BY_RUN
+    ]
+    if unsupported:
+        raise _config_error(
+            NotImplementedError,
+            "Training.run cannot check these requirements yet, so it does not start:\n"
+            + "\n".join(f"  - {u}" for u in unsupported),
+        )
+    checks = {obligation.check for obligation in composition.obligations}
+    if _target_kind(composition) != "counts":
+        checks.discard("targets.integer_counts")  # applies to counts targets only
+    return _BatchContract(
+        {name: check for name, check in _TARGET_CHECKS.items() if name in checks},
+        {name: check for name, check in _PREDICTION_CHECKS.items() if name in checks},
+    )
+
+
+def _target_kind(composition: TrainingComposition) -> object:
+    entry = composition.data.preview["species"][composition.species]["target_metadata"]
+    metadata = entry.get(OmegaConf.select(composition.config, "data.target_array")) or {}
+    return metadata.get("kind")
+
+
+class _BatchContract(L.Callback):
+    """Check target and prediction obligations on every training and validation batch."""
+
+    def __init__(self, targets: Mapping[str, _Check], predictions: Mapping[str, _Check]) -> None:
+        self.targets, self.predictions = dict(targets), dict(predictions)
+        self._hook: Any = None
+
+    def on_fit_start(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
+        datamodule: Any = getattr(trainer, "datamodule", None)
+        for split in ("train", "val"):
+            dataset = getattr(datamodule, f"{split}_dataset", None)
+            if dataset is None or len(dataset) == 0:
+                raise _config_error(ValueError, f"Training.run: the Data split selects no {split} rows.")
+        if self.predictions:
+            network = cast(torch.nn.Module, pl_module.model)
+            self._hook = network.register_forward_hook(self._check_predictions)
+
+    def on_fit_end(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
+        if self._hook is not None:
+            self._hook.remove()
+            self._hook = None
+
+    def on_exception(self, trainer: L.Trainer, pl_module: L.LightningModule, exception: BaseException) -> None:
+        self.on_fit_end(trainer, pl_module)
+
+    def on_train_batch_start(self, trainer: L.Trainer, pl_module: L.LightningModule, batch: Any, batch_idx: int):
+        self._check(self.targets, batch["target"], "target")
+
+    def on_validation_batch_start(
+        self, trainer: L.Trainer, pl_module: L.LightningModule, batch: Any, batch_idx: int, dataloader_idx: int = 0
+    ):
+        self._check(self.targets, batch["target"], "target")
+
+    def _check_predictions(self, _module: torch.nn.Module, _inputs: Any, output: torch.Tensor) -> None:
+        self._check(self.predictions, output.detach(), "prediction")
+
+    @staticmethod
+    def _check(checks: Mapping[str, _Check], values: torch.Tensor, label: str) -> None:
+        for name, check in checks.items():
+            problem = check(values)
+            if problem is not None:
+                raise _config_error(ValueError, f"Training.run: a {label} batch breaks {name}: it holds {problem}.")
+
+
+def _captured(value: torch.Tensor | float) -> float | torch.Tensor:
+    if isinstance(value, torch.Tensor):
+        value = value.detach().cpu()
+        return float(value) if value.numel() == 1 else value.clone()
+    return float(value)
+
+
+def _provenance(composition: TrainingComposition, trainer: L.Trainer, best: Path) -> dict[str, Any]:
+    state = composition.model.state
+    return {
+        "versions": {"regrex": regrex.__version__, "torch": torch.__version__, "lightning": L.__version__},
+        "seed": composition.seed,
+        "accelerator": type(trainer.accelerator).__name__,
+        "devices": trainer.num_devices,
+        "precision": str(trainer.precision),
+        "model": {"origin": state.origin, "description": state.describe(), "module_id": id(state.module())},
+        "data": {"path": composition.data.preview["path"], "species": composition.species},
+        "task": composition.task.label,
+        "selected_checkpoint": best,
+        "results": [asdict(result) for result in composition.results],
+    }
+
+
+@contextmanager
+def _preserved_global_state() -> Iterator[None]:
+    """Restore the caller's random generators, Lightning seed variables and matmul precision."""
+    environment = {name: os.environ.get(name) for name in ("PL_GLOBAL_SEED", "PL_SEED_WORKERS")}
+    python_state, numpy_state = random.getstate(), np.random.get_state()
+    precision = torch.get_float32_matmul_precision()
+    cuda = list(range(torch.cuda.device_count())) if torch.cuda.is_initialized() else []
+    try:
+        with torch.random.fork_rng(devices=cuda):
+            yield
+    finally:
+        for name, value in environment.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        random.setstate(python_state)
+        np.random.set_state(numpy_state)
+        torch.set_float32_matmul_precision(precision)

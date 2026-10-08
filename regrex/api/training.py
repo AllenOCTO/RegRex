@@ -62,6 +62,23 @@ def _same_metric(actual: float | torch.Tensor, expected: float | torch.Tensor) -
     return actual == expected or (math.isnan(actual) and math.isnan(expected))
 
 
+def _load_recorded(
+    record: TrainingStageResult | TrainingResult, checkpoint: Literal["best", "last"] | str | Path, owner: str
+) -> Model:
+    """Load the checkpoint *record* names by selector, or an explicit path, as a new Model."""
+    from .model import Model
+
+    if checkpoint in ("best", "last"):
+        path = record.best_checkpoint if checkpoint == "best" else record.last_checkpoint
+        if path is None:
+            message = f"{owner}.load_model({checkpoint!r}): this record has no {checkpoint} checkpoint."
+            logger.error(message)
+            raise ValueError(message)
+    else:
+        path = Path(checkpoint)
+    return Model.from_checkpoint(Path(path), checkpoint_source="local")
+
+
 @dataclass(frozen=True, slots=True, kw_only=True, eq=False)
 class TrainingStageResult:
     """Record actual stage outputs and selected checkpoint paths.
@@ -94,12 +111,11 @@ class TrainingStageResult:
     def load_model(self, checkpoint: Literal["best", "last"] | str | Path = "best") -> Model:
         """Load stage best/last by selector or recorded path, without optimizer state.
 
-        Loading delegates to the shared Model checkpoint loader and does not
-        mutate previously loaded candidates. An unavailable selection must fail
-        clearly. Eligibility of other explicit paths is not specified by this
-        contract. Runtime loading is unsupported here.
+        Loading delegates to the shared Model checkpoint loader (``Model.from_checkpoint``,
+        local files only) and returns a new Model each call, so earlier candidates are not
+        changed. A selector with no recorded checkpoint fails.
         """
-        _unsupported("TrainingStageResult.load_model")
+        return _load_recorded(self, checkpoint, "TrainingStageResult")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, eq=False)
@@ -160,12 +176,11 @@ class TrainingResult:
     def load_model(self, checkpoint: Literal["best", "last"] | str | Path = "best") -> Model:
         """Load final-stage best/last by selector or recorded path, without trainer state.
 
-        Loading delegates to the shared Model checkpoint loader without mutating
-        ``model`` or earlier candidates. An unavailable selection must fail
-        clearly. Eligibility of other explicit paths is not specified by this
-        contract. Runtime loading is unsupported here.
+        Loading delegates to the shared Model checkpoint loader (``Model.from_checkpoint``,
+        local files only) and returns a new Model each call, without changing ``model`` or
+        earlier candidates. A selector with no recorded checkpoint fails.
         """
-        _unsupported("TrainingResult.load_model")
+        return _load_recorded(self, checkpoint, "TrainingResult")
 
 
 class TrainingExperiment:

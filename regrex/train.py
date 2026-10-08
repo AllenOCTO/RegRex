@@ -205,11 +205,11 @@ def fit(
             logger.info(f"  Head: {cfg.finetuning.adapter.get('_target_')}")
         else:
             logger.info("  Adapter: none (pretrained model is used unchanged)")
-        if "freezing" in cfg.finetuning:
-            if "freeze_groups" in cfg.finetuning.freezing:
-                logger.info(f"  Freeze groups: {cfg.finetuning.freezing.freeze_groups}")
-            elif "unfreeze_groups" in cfg.finetuning.freezing:
-                logger.info(f"  Unfreeze groups: {cfg.finetuning.freezing.unfreeze_groups}")
+        freezing = cfg.finetuning.get("freezing") or {}  # null freezing: everything trains
+        if "freeze_groups" in freezing:
+            logger.info(f"  Freeze groups: {freezing.freeze_groups}")
+        elif "unfreeze_groups" in freezing:
+            logger.info(f"  Unfreeze groups: {freezing.unfreeze_groups}")
         model_config = cfg.get("model_config", {})
     else:
         logger.info(f"Initializing {model_choice} model in {cfg.mode} mode...")

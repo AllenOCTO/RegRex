@@ -22,7 +22,7 @@ import copy
 import hashlib
 import os
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -163,7 +163,8 @@ class TrainingComposition:
     ``${hydra:runtime.output_dir}``) left for the run. ``model`` keeps the caller's model state
     as runtime owner and the Data-bound declaration the runner builds. ``results`` are metadata
     checks; ``obligations`` are checks only execution can perform. ``blockers`` say why YAML
-    cannot replay these inputs, apart from weights edited in place (checked at export).
+    cannot replay these inputs, apart from weights edited in place (checked at export, or once
+    by :meth:`for_run` before execution changes them).
     """
 
     config: DictConfig
@@ -180,6 +181,7 @@ class TrainingComposition:
     results: tuple[RuleResult, ...]
     obligations: tuple[Obligation, ...]
     blockers: tuple[str, ...] = field(default=())
+    weights_checked: bool = False
 
     @property
     def status(self) -> Status:
@@ -197,11 +199,27 @@ class TrainingComposition:
     def export_blockers(self) -> list[str]:
         """Return every reason YAML cannot replay this run, reading live weights once to detect edits."""
         blockers = list(self.blockers)
-        if self.model_config.reason is None:
+        if self.model_config.reason is None and not self.weights_checked:
             reason = replay_reason(self.model.state, self.seed)
             if reason is not None:
                 blockers.append(reason)
         return blockers
+
+    def for_run(self) -> TrainingComposition:
+        """Return this composition with its export blockers fixed now, before a run trains the Model.
+
+        Export then describes the run's inputs, not the weights the run leaves in the Model.
+        """
+        return replace(self, blockers=tuple(self.export_blockers()), weights_checked=True)
+
+    def rebind(self) -> BoundModel:
+        """Bind the Model to the Data again; after it is built or loaded, its actual facts are compared."""
+        return _bind(self.model.state, self.data, self.species, OmegaConf.select(self.config, "data.target_array"))
+
+    def run_config(self) -> DictConfig:
+        """Return a new, writable config to execute, with ``${hydra:runtime.output_dir}`` filled in."""
+        output_dir = str(escape_config_literals(str(self.output_dir)))
+        return OmegaConf.create(cast(dict[str, Any], _substitute(_mapping(self.config), output_dir)))
 
     def preview(self) -> dict[str, Any]:
         """Describe the composition as plain values; see ``Training.preview``."""

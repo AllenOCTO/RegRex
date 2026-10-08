@@ -178,20 +178,22 @@ class _ModelState:
             )
         return self._module
 
-    def materialize(self, *, seed: int) -> BaseModel:
+    def materialize(self, *, seed: int, declaration: _Declaration | None = None) -> BaseModel:
         """Build an unbuilt declaration once under *seed*; otherwise return the current module unchanged.
 
         Only the first successful call on a declaration builds (and records *seed*).
         Later calls, and every call on a loaded or borrowed module, return the same
-        object with its current weights whatever *seed* is. A failed build leaves the
-        declaration unbuilt.
+        object with its current weights whatever *seed* and *declaration* are. A failed
+        build leaves the declaration unbuilt. *declaration* is this declaration bound to
+        Data (as Training binds it); when given, it is built and becomes this state's.
         """
         if isinstance(seed, bool) or not isinstance(seed, int):
             _fail(TypeError, f"seed must be an int, got {type(seed).__name__}.")
         if self._module is None:
-            module = _materialize(self.declaration, seed=seed)
+            declaration = declaration or self.declaration
+            module = _materialize(declaration, seed=seed)
             self._digest = _state_digest(module)
-            self._module, self._seed = module, seed
+            self._module, self._seed, self.declaration = module, seed, declaration
         return self._module
 
     # ------------------------------------------------------------------

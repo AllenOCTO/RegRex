@@ -13,6 +13,7 @@ from regrex._config import _config_error
 from regrex.api._config_context import _capture_config_context
 from regrex.api._contracts import _OMITTED, _Omitted
 from regrex.api.task import _data_snapshot
+from regrex.api.training import TrainingResult, TrainingStageResult
 from regrex.training.composition import (
     TrainingComposition,
     TrainingData,
@@ -46,7 +47,7 @@ class Training:
     copied, moved or changed; it remains the object a run trains. Nothing reads sequence or
     target values, seeds random generators, creates directories or contacts the network.
     The composed config and input facts are a snapshot: later changes to the caller's
-    mappings, Model or Data do not change this Training. ``run`` is not implemented yet.
+    mappings, Model or Data do not change this Training. ``run`` trains the Model in place.
     """
 
     _composition: TrainingComposition
@@ -181,9 +182,47 @@ class Training:
         """
         return self._composition.export(path)
 
-    def run(self) -> NoReturn:
-        """Not implemented: this release composes, previews and exports training only."""
-        _not_implemented("Training.run", "training execution is not implemented yet")
+    def run(self) -> TrainingResult:
+        """Train and validate the supplied Model in place on the CLI's core path; return the result.
+
+        An unbuilt Model is built once under the run ``seed``; a loaded or borrowed one starts
+        from its current weights. The run writes Lightning checkpoints under ``output_dir``
+        (which must hold none yet), then restores the selected best checkpoint into the Model,
+        returns its modules to the train/eval modes and device they had before the run. The
+        caller's random generators and matmul precision are restored. ``to_yaml`` keeps
+        describing this run's inputs afterwards. A second run needs a fresh Model.
+
+        Raises:
+            ValueError: The preview has failures or missing declarations, the built model does
+                not fit the Data, the split selects no train or validation rows, or a batch
+                breaks a task requirement (for example a negative count target).
+            NotImplementedError: A requirement the runner cannot check yet, such as a Data
+                ``selection`` or in-memory Data.
+            FileExistsError: ``output_dir`` already holds checkpoints.
+        """
+        from regrex.training.execution import execute
+
+        run = execute(self._composition)
+        self._composition = run.composition
+        artifacts = {str(path.relative_to(run.composition.output_dir)): path for path in run.checkpoints}
+        stage = TrainingStageResult(
+            metrics=run.metrics,
+            config=run.config,
+            provenance=run.provenance,
+            artifacts=artifacts,
+            best_checkpoint=run.best_checkpoint,
+            last_checkpoint=run.last_checkpoint,
+        )
+        return TrainingResult(
+            model=self._model,
+            metrics=run.metrics,
+            stages={"train": stage},
+            config=run.config,
+            provenance=run.provenance,
+            artifacts=artifacts,
+            best_checkpoint=run.best_checkpoint,
+            last_checkpoint=run.last_checkpoint,
+        )
 
     def __repr__(self) -> str:
         composition = self._composition
