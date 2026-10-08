@@ -2,14 +2,6 @@
 
 ## Unreleased
 
-### Features
-
-* **models:** `Model(..., checkpoint=..., output_tracks=[...])` selects and orders learned DilatedCNN outputs by
-  name; `head="dilated_cnn_logits"` now also replaces the readout of an already-headed DilatedCNN checkpoint.
-  `Model.config` gains an `output_tracks` key. `DilatedCNNAdapter` gains `dense_bias` (default `true`) so a
-  bias-free readout can be rebuilt, and now passes `content_mask` to the DilatedCNN pooling
-  (`consumes_content_mask=True`), so finetuned DilatedCNNs exclude fill like the bare model.
-
 ### ⚠ BREAKING CHANGES
 
 * **models:** DilatedCNN geometry now uses the same names as every other model:
@@ -212,6 +204,21 @@
   `constraints`. AlphaGenome declares the `encoder` cut point (128 bp bins, 1536 channels);
   its 2048 bp minimum applies to the full model only. Pooling strategies own
   `check_input_bins`, shared by `forward` and the head builder.
+
+### Features
+
+* **models:** `Model(..., checkpoint=..., output_tracks=[...])` selects and orders learned DilatedCNN outputs by
+  name; `head="dilated_cnn_logits"` now also replaces the readout of an already-headed DilatedCNN checkpoint.
+  `Model.config` gains an `output_tracks` key. `DilatedCNNAdapter` gains `dense_bias` (default `true`) so a
+  bias-free readout can be rebuilt.
+
+### Bug Fixes
+
+* **models:** `DilatedCNNAdapter` now passes `content_mask` to the DilatedCNN pooling and reports
+  `consumes_content_mask=True`, so a finetuned DilatedCNN averages over real sequence only, like the bare
+  model, instead of letting padding dilute its predictions. Fixed-length data is unaffected (the mask is all
+  real). A DilatedCNN finetuned through the adapter before this fix learned with padding included, so its
+  predictions on padded inputs change; retrain it if it is used with variable-length, padded data.
 
 ## [0.4.2](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.4.1...regrex-bio-v0.4.2) (2026-08-15)
 
