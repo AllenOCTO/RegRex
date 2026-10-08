@@ -9,3 +9,12 @@ defaults:
 task:
   name: peak_regression_poisson
   target_array: target
+  requires:
+    data:
+      target_kind: [counts, continuous]
+      output_bins: 1
+    model:
+      output: scalar
+    augment:
+      reverse_complement:
+        stranded: false

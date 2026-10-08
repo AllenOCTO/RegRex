@@ -11,7 +11,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from . import evaluation, generating, hub, models, training, utils
+    from . import evaluation, experiments, generating, hub, models, training, utils
     from .api import (
         Data,
         Model,
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 __version__ = "0.4.2"  # x-release-please-version
 
-_MODULE_EXPORTS = ("evaluation", "generating", "hub", "models", "training", "utils")
+_MODULE_EXPORTS = ("evaluation", "experiments", "generating", "hub", "models", "training", "utils")
 _API_EXPORTS = (
     "Data",
     "TargetMetadata",
@@ -39,6 +39,7 @@ _API_EXPORTS = (
 
 __all__ = [
     "evaluation",
+    "experiments",
     "generating",
     "hub",
     "models",

@@ -1,0 +1,18 @@
+# @package method
+# Inference recipe: DilatedCNN backbone embeddings, one row per input sequence.
+# The representation is the backbone output immediately before the output head (not the
+# output logits), pooled once over the biological content positions of the content mask.
+# Declared for regrex.experiments.InferenceTask; no CLI entrypoint runs it yet.
+name: dilated_cnn_embeddings
+pooling: mean             # one of recipe.pooling
+recipe:                   # capability metadata, fixed by this canonical preset
+  family: inference
+  output: embeddings
+  representation: pre_head
+  pooling: [mean]
+  requires:
+    data: {}
+    model:
+      target:
+        - regrex.models.dilated_cnn.create_dilated_cnn
+        - regrex.models.dilated_cnn.DilatedCNN

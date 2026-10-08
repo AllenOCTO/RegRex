@@ -20,6 +20,7 @@ INTERPRETATION_METHODS = (
     "marginalization",
     "genomic_region",
 )
+INFERENCE_RECIPES = ("dilated_cnn_embeddings", "predict")
 METHOD_CASES = [("inference", "embeddings")] + [("interpret", method) for method in INTERPRETATION_METHODS]
 
 
@@ -38,7 +39,19 @@ def test_canonical_presets_match_dispatch_inventory(monkeypatch: pytest.MonkeyPa
 
     assert dispatched == set(METHOD_CASES)
     assert len(dispatched) == len({name for _, name in dispatched})
-    assert {name for _, name in dispatched} == {path.stem for path in (CONF_DIR / "method").glob("*.yaml")}
+    presets = {path.stem for path in (CONF_DIR / "method").glob("*.yaml")}
+    # Typed InferenceTask recipes are declared presets that no CLI entrypoint dispatches yet.
+    assert presets - {name for _, name in dispatched} == set(INFERENCE_RECIPES)
+
+
+@pytest.mark.parametrize("entrypoint", ["inference", "interpret"])
+@pytest.mark.parametrize("method", INFERENCE_RECIPES)
+def test_cli_rejects_declared_inference_recipes_before_loading(entrypoint: str, method: str) -> None:
+    """A declared recipe is never routed into an existing runner that ignores its semantics."""
+    module = import_module(f"regrex.{entrypoint}")
+    cfg = OmegaConf.create({"method": OmegaConf.load(CONF_DIR / "method" / f"{method}.yaml")})
+    with pytest.raises(ValueError, match=f"Unsupported method.name: '{method}'"):
+        module.main.__wrapped__(cfg)
 
 
 def test_interpretation_defaults_to_contributions() -> None:
