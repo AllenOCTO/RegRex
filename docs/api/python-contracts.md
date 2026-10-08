@@ -29,7 +29,7 @@ Data.from_arrays(
     seq, targets, *, tracks, sequences, species, target_metadata,
     duplicate_sequence_policy="auto", sequence_roles=<omitted>, track_roles=<omitted>
 ) -> Data
-Model(config, *, data=None, checkpoint=None, head=None, config_dirs=<omitted>, **config_params)
+Model(config, *, data=None, checkpoint=None, head=None, output_tracks=None, config_dirs=<omitted>, **config_params)
 Model.from_checkpoint(path) -> Model
 Model.from_module(module: BaseModel) -> Model
 Task(config=None, *, config_dirs=<omitted>, **config_params)
@@ -397,7 +397,7 @@ species-to-list representation. There are three ways to get a Model:
 | Call | Live module | `config` |
 |---|---|---|
 | `Model(config, ...)` | none until an experiment first uses it; then built once | the declaration |
-| `Model.from_checkpoint(path)` | loaded now | `{"model": None, "checkpoint": {...}, "head": None}` |
+| `Model.from_checkpoint(path)` | loaded now | `{"model": None, "checkpoint": {...}, "head": None, "output_tracks": None}` |
 | `Model.from_module(module)` | the caller's module, borrowed | raises `ValueError` |
 
 ```python
@@ -459,12 +459,29 @@ Model("crested").target_names                     # ValueError: filled from Data
   never rebuilt, reloaded, reseeded, copied or moved. Training updates that module, so
   independent folds or replicates need separate Models; separate declarations with the
   same seed build separate, equal modules. Properties then read the live module.
-- `config` is `{"model", "checkpoint", "head"}` with filled and resolved values:
+- `config` is `{"model", "checkpoint", "head", "output_tracks"}` with filled and resolved values:
   `model` records Data-filled values (with a checkpoint, the architecture config and
   explicit geometry only; `None` after `from_checkpoint`), `checkpoint` is
   `{"reference", "kind", "checkpoint_source"}` or `None`, and `head` is the head config
-  or `None`. It describes the declaration or checkpoint, not later edits to the live
+  or `None`, and `output_tracks` the requested output list or `None`. It describes the declaration or checkpoint, not later edits to the live
   module, so reading it does not prove the Model can be exported.
+- **Output adaptation of a DilatedCNN checkpoint.** Two explicit, exclusive operations:
+
+  ```python
+  Model("dilated_cnn", checkpoint="best.ckpt", output_tracks=["C", "A"])  # keep learned outputs C then A
+  Model("dilated_cnn", checkpoint="best.ckpt", head="dilated_cnn_logits", data=data)  # new raw-logit head
+  ```
+
+  `output_tracks` needs a checkpoint, is an ordered list of distinct names, excludes `head`, and with
+  `data=` must equal the Data's tracks. It copies the weight rows and biases saved under those names,
+  by name rather than position or size, and keeps the backbone and output activation. `head=` keeps the
+  backbone and initializes new output parameters (under the build seed) for the Data's tracks; over an
+  already-headed DilatedCNN checkpoint the saved readout is discarded and the output activation stays as
+  loaded. Both are applied once, when the Model is built; declaring reads no weights, and names are
+  checked against the checkpoint then. Supported: bare `DilatedCNN` and `DilatedCNNAdapter` checkpoints with a
+  plain linear readout and saved, distinct track names. Other architectures, custom or non-linear heads and
+  missing names fail. The result is a `DilatedCNNAdapter`; an existing finetuning checkpoint saved from it
+  reloads through `Model.from_checkpoint` with its saved rows (the selection is never reapplied).
 - `training_config` and `provenance` return the run config and provenance saved with a
   checkpoint, and are `None` when none was saved. No current checkpoint format saves
   them, so they are `None` for every Model today.
