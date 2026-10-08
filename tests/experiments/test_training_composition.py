@@ -1,0 +1,609 @@
+"""regrex.experiments.Training: metadata-only binding, precedence, preview checks and YAML replay."""
+
+from __future__ import annotations
+
+import os
+import random
+import subprocess
+import sys
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import hydra.utils
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+import yaml
+import zarr
+from hydra.core.global_hydra import GlobalHydra
+from omegaconf import OmegaConf
+
+import regrex.api._config_context as config_context
+import regrex.experiments as rexp
+from regrex import Data, Model
+from regrex._config import _ConfigContext
+from regrex.data.annotation_access import add_annotation_variable, add_split
+from regrex.data.target_storage import publish_target_metadata
+from regrex.models import _checkpoint_reference, _model_declaration
+from regrex.models.dilated_cnn import create_dilated_cnn
+from tests.api.test_model import ARCHITECTURE, TINY, _save_dilated_cnn
+from tests.data.store_helpers import make_store
+
+LENGTH = 32
+TRACKS = ("t0", "t1")
+FOLD = ["train", "train", "val", "test"]
+BASIC = {"max_epochs": 3, "batch_size": 2, "learning_rate": 1e-3, "seed": 7, "augment": []}
+
+
+@pytest.fixture(autouse=True)
+def _packaged_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(config_context, "_default_context", _ConfigContext())
+
+
+def _store(
+    path: Path,
+    *,
+    kind: str | None = "continuous",
+    output_bins: int = 1,
+    tracks: tuple[str, ...] = TRACKS,
+    class_order: list[str] | None = None,
+    split: bool = True,
+) -> str:
+    make_store(path, n_sequences=4, input_length=LENGTH, output_bins=output_bins, track_ids=tracks)
+    if kind is not None:
+        metadata: dict[str, object] = {"kind": kind}
+        if class_order is not None:
+            metadata["class_order"] = class_order
+        publish_target_metadata(str(path), "human", {"target": metadata})
+    add_annotation_variable(str(path), "human", "tracks", "strand", ["."] * len(tracks), description="s", role="strand")
+    if split:
+        add_split(str(path), "human", "fold_0", FOLD, description="Fold 0.")
+    return str(path)
+
+
+def _data(path: Path, **store: Any) -> Data:
+    data = Data(_store(path, **store)).select(species="human")
+    return data.split("fold_0") if store.get("split", True) else data
+
+
+@pytest.fixture
+def data(tmp_path: Path) -> Data:
+    return _data(tmp_path / "data.zarr")
+
+
+def _tiny(**params: Any) -> Model:
+    return Model("dilated_cnn", **TINY, **params)
+
+
+def _training(model: Model, data: Data, task: Any = "peak_regression", **kwargs: Any) -> rexp.Training:
+    return rexp.Training(model=model, data=data, task=task, **{**BASIC, **kwargs})
+
+
+def _rules(preview: Any, section: str) -> dict[str, dict[str, Any]]:
+    return {result["rule"]: result for result in preview["compatibility"][section]}
+
+
+def _write(root: Path, group: str, name: str, content: dict[str, Any]) -> Path:
+    (root / group).mkdir(parents=True, exist_ok=True)
+    (root / group / f"{name}.yaml").write_text(yaml.safe_dump(content))
+    return root
+
+
+@pytest.fixture
+def guarded(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
+    """Return a switch after which builds, loads, network probes and stored value reads fail."""
+    original = zarr.Array.__getitem__
+
+    def values(self: zarr.Array, selection: object) -> object:
+        if self.name.rsplit("/", 1)[-1] in {"seq", "target", "id"}:
+            raise AssertionError(f"composition read {self.name}")
+        return original(self, selection)
+
+    def forbidden(*_: object, **__: object) -> None:
+        raise AssertionError("composition built, loaded or probed something")
+
+    def arm() -> None:
+        monkeypatch.setattr(zarr.Array, "__getitem__", values)
+        monkeypatch.setattr(Data, "sequences", property(forbidden))
+        monkeypatch.setattr(_model_declaration, "_materialize", forbidden)
+        monkeypatch.setattr(_checkpoint_reference, "_load_reference", forbidden)
+        monkeypatch.setattr(_checkpoint_reference, "_probe_hf_repo", forbidden)
+        monkeypatch.setattr(hydra.utils, "instantiate", forbidden)
+        monkeypatch.setattr(torch, "load", forbidden)
+
+    return arm
+
+
+def _rng_state() -> tuple[Any, ...]:
+    return torch.random.get_rng_state(), np.random.get_state()[1].copy(), random.getstate()
+
+
+def _assert_same_rng(before: tuple[Any, ...]) -> None:
+    after = _rng_state()
+    assert torch.equal(before[0], after[0])
+    assert np.array_equal(before[1], after[1])
+    assert before[2] == after[2]
+
+
+# ---------------------------------------------------------------------------
+# Binding the accepted example
+# ---------------------------------------------------------------------------
+def test_accepted_example_binds_a_bare_declaration_from_metadata_only(
+    data: Data, tmp_path: Path, guarded: Callable[[], None]
+) -> None:
+    model = Model("dilated_cnn")
+    state, declaration, config = model._state, model._state.declaration, model.config
+    output_dir = tmp_path / "runs" / "fold_0"
+    rng = _rng_state()
+    guarded()
+
+    training = rexp.Training(
+        model=model,
+        data=data,
+        task=rexp.TrainingTask("peak_regression"),
+        max_epochs=5,
+        batch_size=32,
+        learning_rate=1e-4,
+        seed=42,
+        output_dir=output_dir,
+        augment=[],
+    )
+    preview = training.preview()
+
+    values = preview["components"]["model"]["values"]
+    assert values["input_length"] == {"value": LENGTH, "source": "data", "reason": None}
+    assert values["target_names"] == {"value": list(TRACKS), "source": "data", "reason": None}
+    assert preview["config"]["model"]["input_length"] == LENGTH
+    assert preview["config"]["model"]["target_names"] == list(TRACKS)
+    assert preview["compatibility"]["status"] == "pending"
+    assert not preview["compatibility"]["failures"] and not preview["compatibility"]["missing"]
+    assert {"partitions.membership"} <= {item["check"] for item in preview["compatibility"]["pending"]}
+    assert preview["setup"] == "default" and "without weights" in preview["origins"]["setup"]
+    assert preview["seed"] == 42 and preview["output_dir"] == output_dir
+    assert preview["stages"] == ({"name": "train", "max_epochs": 5, "learning_rate": 1e-4, "freezing": None},)
+    assert preview["exportable"] is True
+    # The caller's Model is untouched: same state and declaration, still unbuilt, no Data filled in.
+    assert model._state is state and model._state.declaration is declaration and not state.live
+    assert model.config == config and config["model"]["target_names"] is None
+    assert not output_dir.exists()
+    _assert_same_rng(rng)
+    assert not GlobalHydra.instance().is_initialized()
+    with pytest.raises(NotImplementedError, match="Training.run"):
+        training.run()
+
+
+def test_task_string_and_typed_recipe_compose_identical_runs(data: Data, tmp_path: Path) -> None:
+    model = Model("dilated_cnn")
+    typed = _training(model, data, rexp.TrainingTask("peak_regression"), output_dir=tmp_path / "run")
+    named = _training(model, data, "peak_regression", output_dir=tmp_path / "run")
+    assert typed.to_yaml(tmp_path / "typed.yaml").read_text() == named.to_yaml(tmp_path / "named.yaml").read_text()
+    assert typed.preview()["config"] == named.preview()["config"]
+
+
+def test_equal_size_but_differently_ordered_identities_fail(tmp_path: Path) -> None:
+    data = _data(tmp_path / "data.zarr")
+    reversed_tracks = list(reversed(TRACKS))
+
+    explicit = _training(Model("dilated_cnn", target_names=reversed_tracks), data).preview()
+    assert "target_names conflict" in _rules(explicit, "failures")["binding.model"]["reason"]
+
+    live = Model.from_module(
+        create_dilated_cnn(reversed_tracks, input_length=LENGTH, output_bins=1, **ARCHITECTURE, **TINY)
+    )
+    borrowed = _training(live, data, config="finetune").preview()
+    assert "different order" in _rules(borrowed, "failures")["binding.target_names"]["reason"]
+
+    classes = _data(tmp_path / "classes.zarr", kind="categorical", class_order=reversed_tracks)
+    classified = _training(Model("dilated_cnn", head="dilated_cnn_logits"), classes, "sequence_classification")
+    failures = _rules(classified.preview(), "failures")
+    assert "differs from the selected track IDs" in failures["requires.data.class_axis"]["reason"]
+
+
+def test_fixed_geometry_and_scientific_semantics_fail_with_context(tmp_path: Path) -> None:
+    data = _data(tmp_path / "data.zarr")
+    fixed = Model.from_module(create_dilated_cnn(list(TRACKS), input_length=64, output_bins=1, **ARCHITECTURE, **TINY))
+    failures = _rules(_training(fixed, data, config="finetune").preview(), "failures")
+    assert "input_length=64; Data.input_length is 32" in failures["binding.input_length"]["reason"]
+
+    conflict = _rules(_training(_tiny(input_length=64), data).preview(), "failures")
+    assert "explicit input_length=64 conflicts with Data.input_length=32" in conflict["binding.model"]["reason"]
+
+    profile = _data(tmp_path / "profile.zarr", output_bins=2)
+    failures = _rules(_training(_tiny(), profile).preview(), "failures")
+    assert "predicts 1 output bins; the target array has 2" in failures["binding.output_bins"]["reason"]
+    assert "requires.data.output_bins" in failures
+
+    continuous = _training(Model("dilated_cnn", head="dilated_cnn_logits"), data, "sequence_classification")
+    preview = continuous.preview()
+    assert preview["compatibility"]["status"] == "incompatible"
+    assert (
+        "continuous; the task needs one of ['categorical']"
+        in _rules(preview, "failures")["requires.data.target_kind"]["reason"]
+    )
+
+    undeclared = _training(_tiny(), _data(tmp_path / "undeclared.zarr", kind=None)).preview()
+    assert undeclared["compatibility"]["status"] == "incomplete"
+    assert _rules(undeclared, "missing")["requires.data.target_kind"]["cause"] == "undeclared"
+
+
+def test_counts_task_keeps_value_checks_pending(tmp_path: Path) -> None:
+    counts = _data(tmp_path / "counts.zarr", kind="counts")
+    preview = _training(_tiny(), counts, "peak_regression_poisson").preview()
+    pending = {item["check"] for item in preview["compatibility"]["pending"]}
+    assert {"targets.integer_counts", "targets.finite_nonnegative", "partitions.membership"} <= pending
+    assert preview["compatibility"]["status"] == "pending"
+
+
+def test_checkpoint_declaration_defers_saved_facts_and_defaults_to_finetuning(
+    data: Data, tmp_path: Path, guarded: Callable[[], None]
+) -> None:
+    checkpoint = tmp_path / "unloaded.ckpt"
+    checkpoint.write_bytes(b"never read")
+    guarded()
+    training = rexp.Training(model=Model("dilated_cnn", checkpoint=checkpoint), data=data, task="peak_regression")
+    preview = training.preview()
+    deferred = _rules(preview, "deferred")
+    assert {"binding.input_length", "binding.target_names", "binding.output_bins"} <= set(deferred)
+    assert all(result["cause"] == "deferred" for result in deferred.values())
+    assert preview["setup"] == "finetune" and "starts from weights" in preview["origins"]["setup"]
+    assert preview["stages"][0]["freezing"] == {"unfreeze_groups": ["head"]}
+    assert preview["config"]["finetuning"]["pretrained_model"] == {
+        "_target_": "regrex.models.model_zoo.load_model",
+        "name": str(checkpoint),
+        "checkpoint_source": "local",
+    }
+    assert preview["compatibility"]["status"] == "pending"
+    assert "freezing.groups" in {item["check"] for item in preview["compatibility"]["pending"]}
+
+
+def test_record_less_named_target_and_missing_partitions_fail_precisely(tmp_path: Path) -> None:
+    store = _store(tmp_path / "named.zarr")
+    group = zarr.open_group(store, mode="a")["human"]
+    group.create_array("target__scaled", data=np.zeros((4, 1, 2), dtype=np.float32))
+    publish_target_metadata(store, "human", {"target__scaled": {"kind": "continuous"}})
+    data = Data(store).select(species="human").split("fold_0")
+
+    named = _training(_tiny(), data, rexp.TrainingTask("peak_regression", target_array="target__scaled")).preview()
+    assert "no materialization record" in _rules(named, "failures")["data.target_array"]["reason"]
+    default = _training(_tiny(), data).preview()
+    assert "data.target_array" not in _rules(default, "failures")
+
+    unsplit = _training(_tiny(), Data(store).select(species="human")).preview()
+    failure = _rules(unsplit, "failures")["data.split"]
+    assert "no train and validation partitions" in failure["reason"] and "fold_0" in failure["fix"]
+    assert unsplit["config"]["data"]["split_config"] is None
+
+
+def test_selection_keeps_partitions_rows_and_track_order(data: Data, tmp_path: Path) -> None:
+    view = data.select(tracks=["t1", "t0"], sequences=["human_3", "human_0", "human_2"])
+    reversed_model = _training(_tiny(), view, output_dir=tmp_path / "run")
+    preview = reversed_model.preview()
+    assert preview["config"]["model"]["target_names"] == ["t1", "t0"]
+    assert preview["config"]["data"]["split_config"] == {"method": "annotation", "column": "fold_0"}
+    assert preview["config"]["data"]["selection"]["tracks"] == [1, 0]
+    assert preview["config"]["data"]["selection"]["sequences"] == [3, 0, 2]
+    assert "loader.selection" in {item["check"] for item in preview["compatibility"]["pending"]}
+
+    replayed = rexp.Training.from_yaml(reversed_model.to_yaml(tmp_path / "view.yaml"))
+    assert list(replayed._data.tracks["track_id"]) == ["t1", "t0"]
+    assert list(replayed._data.sequences["id"]) == ["human_3", "human_0", "human_2"]
+    assert replayed.preview()["config"] == preview["config"]
+
+    empty = _training(_tiny(), data.select(tracks=[])).preview()
+    assert "selects no tracks" in _rules(empty, "failures")["data.tracks"]["reason"]
+
+
+# ---------------------------------------------------------------------------
+# Precedence, nulls, overrides and search context
+# ---------------------------------------------------------------------------
+def test_precedence_runs_from_setup_to_arguments_to_overrides(data: Data, tmp_path: Path) -> None:
+    base = rexp.Training(model=_tiny(), data=data, task="peak_regression").preview()
+    assert base["config"]["learning_rate"] == 1e-4 and base["origins"].get("learning_rate") is None
+    assert base["seed"] == 2137 and base["config"]["data"]["augmentations"] == ["reverse_complement"]
+
+    training = _training(
+        _tiny(),
+        data,
+        learning_rate=3e-3,
+        seed=11,
+        overrides=["optimizer=adam", "optimizer.weight_decay=0.5", "callbacks.early_stopping.patience=2"],
+    )
+    config = training.preview()["config"]
+    assert config["optimizer"]["_target_"] == "torch.optim.Adam"
+    assert config["optimizer"]["lr"] == 3e-3  # ${learning_rate} follows the named argument
+    assert config["optimizer"]["weight_decay"] == 0.5
+    assert config["callbacks"]["early_stopping"]["patience"] == 2
+    assert config["callbacks"]["visualize_tracks"]["seed"] == 11  # task callback interpolates ${seed}
+    assert config["data"]["seed"] == 11
+    assert config["callbacks"]["model_checkpoint"]["dirpath"] == f"{training.preview()['output_dir']}/checkpoints"
+
+    with pytest.raises(ValueError, match="conflicts with the learning_rate= argument"):
+        _training(_tiny(), data, overrides=["learning_rate=1"])
+    with pytest.raises(ValueError) as owned:
+        _training(_tiny(), data, overrides=["model.input_length=8", "task=sequence_classification", "hydra.run.dir=x"])
+    assert all(part in str(owned.value) for part in ("changes 'model'", "selects 'task'", "sets Hydra settings"))
+    with pytest.raises(ValueError, match="conflicts with the max_epochs= argument"):
+        _training(_tiny(), data, overrides=["trainer.max_epochs=9"])
+
+
+def test_null_omitted_and_empty_values_stay_distinct(data: Data, tmp_path: Path) -> None:
+    preview = _training(_tiny(), data, max_epochs=None, augment=None).preview()
+    assert preview["config"]["trainer"]["max_epochs"] is None
+    assert preview["config"]["data"]["augmentations"] is None
+    assert _training(_tiny(), data, augment=[]).preview()["config"]["data"]["augmentations"] == []
+    with pytest.raises(TypeError, match=r"(?s)batch_size cannot be None.*seed cannot be None"):
+        _training(_tiny(), data, batch_size=None, seed=None)
+    with pytest.raises(ValueError, match="batch_size: must be >= 1"):
+        _training(_tiny(), data, batch_size=0)
+    with pytest.raises(ValueError, match="freezing applies to a Model that starts from weights"):
+        _training(_tiny(), data, freezing={"unfreeze_groups": ["head"]})
+    with pytest.raises(ValueError, match="live Augmentation objects are not supported"):
+        _training(_tiny(), data, augment=[object()])
+    with pytest.raises(NotImplementedError, match="two_stage is not supported"):
+        _training(_tiny(), data, two_stage={"unfreeze_groups": ["backbone"]})
+    with pytest.raises(NotImplementedError, match="resume is not supported"):
+        _training(_tiny(), data, resume="auto")
+    with pytest.raises(TypeError, match="split"):
+        _training(_tiny(), data, split="fold_0")
+
+
+def test_freezing_and_setups_follow_the_model_source(data: Data, tmp_path: Path) -> None:
+    checkpoint = tmp_path / "unloaded.ckpt"
+    checkpoint.write_bytes(b"")
+    declared = Model("dilated_cnn", checkpoint=checkpoint)
+    frozen = _training(declared, data, freezing={"freeze_groups": ["backbone"]}).preview()
+    assert frozen["config"]["finetuning"]["freezing"] == {"freeze_groups": ["backbone"]}
+    unfrozen = _training(declared, data, freezing=None).preview()
+    assert unfrozen["config"]["finetuning"]["freezing"] is None
+    full = _training(declared, data, config="default").preview()
+    assert "freezing" not in full["config"]["finetuning"] and full["setup"] == "default"
+    with pytest.raises(ValueError, match="configures finetuning, but"):
+        _training(_tiny(), data, config="finetune")
+    with pytest.raises(NotImplementedError, match="two-stage"):
+        _training(declared, data, config="mpra_probe_then_unfreeze")
+    borrowed = Model.from_module(
+        create_dilated_cnn(list(TRACKS), input_length=LENGTH, output_bins=1, **ARCHITECTURE, **TINY)
+    )
+    with pytest.raises(ValueError, match="pass config='default' or config='finetune'"):
+        _training(borrowed, data)
+
+
+def test_external_search_context_round_trips_without_hydra_state(data: Data, tmp_path: Path) -> None:
+    lab = tmp_path / "lab"
+    (lab / "training").mkdir(parents=True)
+    (lab / "training" / "short.yaml").write_text(
+        "# @package _global_\n"
+        "defaults: [/trainer: default, /optimizer: adamw, /scheduler: warmup, _self_]\n"
+        "learning_rate: 5.0e-4\n"
+        "scheduler: {total_iters: '${trainer.max_epochs}'}\n"
+        "trainer: {max_time: '???'}\n"
+    )
+
+    def external() -> rexp.Training:
+        return _training(_tiny(), data, config="short", config_dirs=[lab], output_dir=tmp_path / "ext")
+
+    def packaged() -> rexp.Training:
+        return _training(_tiny(), data, output_dir=tmp_path / "pkg")
+
+    first = [external().preview()["config"], packaged().preview()["config"]]
+    second = [packaged().preview()["config"], external().preview()["config"]]
+    assert first == second[::-1]
+    assert not GlobalHydra.instance().is_initialized()
+
+    training = external()
+    preview = training.preview()
+    assert preview["config"]["scheduler"]["total_iters"] == 3  # follows max_epochs=3
+    assert preview["config"]["trainer"]["max_time"] == "???"
+    assert preview["compatibility"]["status"] == "incomplete"
+    assert "config.trainer.max_time" in _rules(preview, "missing")
+
+    path = training.to_yaml(tmp_path / "external.yaml")
+    written = yaml.safe_load(path.read_text())
+    assert written["hydra"]["searchpath"] == [f"file://{lab}"]
+    assert written["trainer"]["max_time"] == "???"
+    replayed = rexp.Training.from_yaml(path)
+    assert replayed.preview()["config"] == preview["config"]
+    assert replayed.to_yaml(tmp_path / "again.yaml").read_text() == path.read_text()
+
+
+# ---------------------------------------------------------------------------
+# YAML export, replay and the CLI
+# ---------------------------------------------------------------------------
+def test_literal_paths_replay_the_written_store_not_a_substituted_one(tmp_path: Path) -> None:
+    literal = tmp_path / "${.species}"
+    literal.mkdir()
+    (tmp_path / "human").mkdir()
+    data = _data(literal / "data.zarr")
+    _store(tmp_path / "human" / "data.zarr", tracks=("other", "tracks"))  # where ${.species} would point
+    output_dir = tmp_path / "runs" / "${name}"
+
+    training = _training(_tiny(), data, output_dir=output_dir)
+    path = training.to_yaml(tmp_path / "literal.yaml")
+    replayed = rexp.Training.from_yaml(path)
+    assert replayed.preview()["components"]["data"]["path"] == str(literal / "data.zarr")
+    assert replayed.preview()["output_dir"] == output_dir
+    assert replayed.preview()["config"]["model"]["target_names"] == list(TRACKS)
+    assert replayed.to_yaml(tmp_path / "again.yaml").read_text() == path.read_text()
+
+
+def test_replay_fails_when_the_written_store_changed(data: Data, tmp_path: Path) -> None:
+    path = _training(_tiny(), data, output_dir=tmp_path / "run").to_yaml(tmp_path / "run.yaml")
+    written = yaml.safe_load(path.read_text())
+    written["data"]["species"] = "mouse"
+    path.write_text(yaml.safe_dump(written, sort_keys=False))
+    with pytest.raises(KeyError, match="mouse"):
+        rexp.Training.from_yaml(path)
+    written["data"]["species"] = "human"
+    written["model"]["target_names"] = ["t1", "t0"]
+    path.write_text(yaml.safe_dump(written, sort_keys=False))
+    replayed = rexp.Training.from_yaml(path)
+    assert "binding.model" in _rules(replayed.preview(), "failures")
+
+
+@pytest.fixture
+def exported(data: Data, tmp_path: Path) -> Iterator[tuple[rexp.Training, Path]]:
+    training = _training(_tiny(), data, output_dir=tmp_path / "cli run")
+    yield training, training.to_yaml(tmp_path / "cli.yaml")
+
+
+def test_exported_yaml_composes_through_the_cli(exported: tuple[rexp.Training, Path]) -> None:
+    training, path = exported
+    command = [sys.executable, "-m", "regrex.train", "--config-dir", str(path.parent), "--config-name", path.stem]
+    result = subprocess.run(
+        [*command, "--cfg", "job"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "PYTHONWARNINGS": "ignore"},
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    composed = yaml.safe_load(result.stdout)
+    assert composed == OmegaConf.to_container(training._composition.config, resolve=False)
+
+
+def test_exported_yaml_passes_the_cli_preflight(exported: tuple[rexp.Training, Path]) -> None:
+    from hydra._internal.config_loader_impl import ConfigLoaderImpl
+    from hydra._internal.utils import create_config_search_path
+    from hydra.types import RunMode
+
+    from regrex._config import _config_path
+    from regrex.train import _validate_two_stage_config
+
+    _, path = exported
+    search_path = create_config_search_path(_config_path())
+    search_path.prepend("command-line", f"file://{path.parent}")
+    cfg = ConfigLoaderImpl(config_search_path=search_path).load_configuration(
+        config_name=path.stem, overrides=[], run_mode=RunMode.RUN, from_shell=False
+    )
+    _validate_two_stage_config(cfg, is_finetuning=cfg.get("finetuning") is not None)
+    assert cfg.hydra.runtime.choices["model"] == "dilated_cnn"
+    assert cfg.hydra.run.dir == str(path.parent / "cli run")
+    assert cfg.data.target_array == "target" and cfg.task.name == "peak_regression"
+
+
+def test_checkpoint_config_reference_replays_through_the_search_path(data: Data, tmp_path: Path) -> None:
+    checkpoint = _save_dilated_cnn(tmp_path / "lab.ckpt", input_length=LENGTH, target_names=list(TRACKS))
+    lab = _write(
+        tmp_path / "lab",
+        "checkpoint",
+        "lab_ckpt",
+        {
+            "_target_": "regrex.models.checkpoint_utils.load_lightning_checkpoint",
+            "checkpoint_path": str(checkpoint),
+        },
+    )
+    model = Model("dilated_cnn", checkpoint="lab_ckpt", config_dirs=[lab])
+    training = _training(model, data, config_dirs=[lab], output_dir=tmp_path / "run")
+    path = training.to_yaml(tmp_path / "ckpt.yaml")
+    written = yaml.safe_load(path.read_text())
+    assert {"checkpoint@finetuning.pretrained_model": "lab_ckpt"} in written["defaults"]
+    assert "pretrained_model" not in written["finetuning"]
+    replayed = rexp.Training.from_yaml(path)
+    assert replayed._model.config["checkpoint"]["reference"] == "lab_ckpt"
+    assert replayed.preview()["config"] == training.preview()["config"]
+    assert replayed.to_yaml(tmp_path / "again.yaml").read_text() == path.read_text()
+
+
+# ---------------------------------------------------------------------------
+# Exportability and detached snapshots
+# ---------------------------------------------------------------------------
+def test_exportability_is_honest_for_each_model_and_data_source(data: Data, tmp_path: Path) -> None:
+    checkpoint = _save_dilated_cnn(tmp_path / "tiny.ckpt", input_length=LENGTH, target_names=list(TRACKS))
+
+    declared = _training(Model("dilated_cnn", checkpoint=checkpoint), data, output_dir=tmp_path / "a")
+    assert declared.preview()["exportable"]
+    replayed = rexp.Training.from_yaml(declared.to_yaml(tmp_path / "declared.yaml"))
+    assert replayed._model.config["checkpoint"]["reference"] == str(checkpoint)
+
+    loaded = Model.from_checkpoint(checkpoint)
+    unchanged = _training(loaded, data, output_dir=tmp_path / "b")
+    path = unchanged.to_yaml(tmp_path / "loaded.yaml")
+    from_yaml = rexp.Training.from_yaml(path)
+    assert not from_yaml._model._state.live  # declared again; loads at the run, not now
+    assert from_yaml.to_yaml(tmp_path / "loaded_again.yaml").read_text() == path.read_text()
+
+    with torch.no_grad():
+        next(loaded.module.parameters()).add_(1.0)
+    edited = unchanged.preview()
+    assert not edited["exportable"] and "no longer reproduce" in edited["export_blockers"][0]
+    with pytest.raises(ValueError, match="no longer reproduce"):
+        unchanged.to_yaml(tmp_path / "edited.yaml")
+    assert not (tmp_path / "edited.yaml").exists()
+
+    built = Model("dilated_cnn", data=data, **TINY)
+    built._build(seed=5)
+    same_seed = _training(built, data, seed=5, output_dir=tmp_path / "c")
+    assert same_seed.preview()["exportable"]
+    other_seed = _training(built, data, seed=6, output_dir=tmp_path / "c").preview()
+    assert "initialized under seed 5" in other_seed["export_blockers"][0]
+
+    module = create_dilated_cnn(list(TRACKS), input_length=LENGTH, output_bins=1, **ARCHITECTURE, **TINY)
+    borrowed = _training(Model.from_module(module), data, config="finetune").preview()
+    assert "borrows an unpersisted live module" in borrowed["export_blockers"][0]
+
+    rng = np.random.default_rng(0)
+    memory = Data.from_arrays(
+        rng.integers(0, 4, size=(4, LENGTH)),
+        rng.random((4, 1, len(TRACKS))).astype(np.float32),
+        tracks=pd.DataFrame({"track_id": list(TRACKS), "strand": ["."] * len(TRACKS)}),
+        sequences=pd.DataFrame({"id": [f"s{i}" for i in range(4)], "fold_0": FOLD}),
+        species="human",
+        target_metadata={"target": {"kind": "continuous"}},
+        sequence_roles={"fold_0": "split"},
+        track_roles={"strand": "strand"},
+    ).split("fold_0")
+    in_memory = _training(_tiny(), memory)
+    preview = in_memory.preview()
+    assert preview["compatibility"]["status"] == "pending"
+    assert "held in memory" in preview["export_blockers"][0]
+    assert "loader.memory_store" in {item["check"] for item in preview["compatibility"]["pending"]}
+
+    live_loss = _training(_tiny(), data, rexp.TrainingTask("peak_regression", loss=torch.nn.MSELoss())).preview()
+    assert "borrows a live MSELoss loss" in live_loss["export_blockers"][0]
+
+
+def test_borrowed_module_is_never_moved_copied_or_changed(data: Data, guarded: Callable[[], None]) -> None:
+    module = create_dilated_cnn(list(TRACKS), input_length=LENGTH, output_bins=1, **ARCHITECTURE, **TINY)
+    module.eval()
+    before = {name: (tensor, tensor.clone()) for name, tensor in module.state_dict(keep_vars=True).items()}
+    model = Model.from_module(module)
+    guarded()
+    preview = _training(model, data, config="finetune").preview()
+    assert preview["components"]["model"]["origin"] == "module"
+    assert model.module is module and not module.training
+    for name, tensor in module.state_dict(keep_vars=True).items():
+        original, copy = before[name]
+        assert tensor is original and tensor.device == copy.device
+        torch.testing.assert_close(tensor, copy)
+
+
+def test_snapshots_are_detached_from_caller_objects(data: Data, tmp_path: Path) -> None:
+    checkpoint = tmp_path / "unloaded.ckpt"
+    checkpoint.write_bytes(b"")
+    freezing = {"unfreeze_groups": ["head"]}
+    augment: list[Any] = [{"stochastic_shift": {"max_shift": 1}}]
+    training = _training(
+        Model("dilated_cnn", checkpoint=checkpoint), data, freezing=freezing, augment=augment, output_dir=tmp_path / "r"
+    )
+    before = training.preview()
+    freezing["unfreeze_groups"].append("backbone")
+    augment[0]["stochastic_shift"]["max_shift"] = 9
+    augment.append("reverse_complement")
+    after = training.preview()
+    assert after["config"] == before["config"]
+    assert after["config"]["finetuning"]["freezing"] == {"unfreeze_groups": ["head"]}
+    assert after["config"]["data"]["augmentations"] == [{"stochastic_shift": {"max_shift": 1}}]
+
+
+def test_multi_species_data_and_wrong_inputs_fail(tmp_path: Path) -> None:
+    store = _store(tmp_path / "two.zarr")
+    make_store(store, species="mouse", n_sequences=2, input_length=LENGTH, track_ids=("m0",), seed=1)
+    with pytest.raises(ValueError, match="supports one species"):
+        rexp.Training(model=_tiny(), data=Data(store), task="peak_regression")
+    with pytest.raises(TypeError, match="model must be a regrex.Model"):
+        rexp.Training(model=object(), data=Data(store), task="peak_regression")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="inference recipe"):
+        rexp.Training(model=_tiny(), data=Data(store), task=rexp.InferenceTask("predict"))  # type: ignore[arg-type]

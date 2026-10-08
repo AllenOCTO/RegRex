@@ -13,10 +13,12 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 
 from hydra._internal.config_loader_impl import ConfigLoaderImpl
+from hydra._internal.defaults_list import create_defaults_list
 from hydra._internal.utils import create_config_search_path
 from hydra.core.config_search_path import ConfigSearchPath
 from hydra.core.object_type import ObjectType
 from hydra.core.override_parser.overrides_parser import OverridesParser
+from hydra.core.override_parser.types import Override
 from hydra.errors import HydraException
 from hydra.types import RunMode
 from omegaconf import DictConfig, OmegaConf, open_dict
@@ -232,3 +234,36 @@ def _compose_config(
     with open_dict(cfg):
         del cfg["hydra"]
     return cfg
+
+
+def _split_overrides(
+    config_name: str | None, overrides: Sequence[str], context: _ConfigContext | None = None
+) -> tuple[list[str], list[Override]]:
+    """Split Hydra *overrides* into defaults-list (group) overrides and config value overrides.
+
+    Hydra applies group overrides while building the defaults list and value overrides to the
+    composed config; this returns the group overrides as strings for :func:`_compose_config`
+    and the parsed value overrides for :func:`_apply_value_overrides`, in their given order.
+    """
+    loader = ConfigLoaderImpl(config_search_path=_search_path(context))
+    try:
+        parsed, repo = loader._parse_overrides_and_create_caching_repo(  # pylint: disable=protected-access
+            config_name, list(overrides)
+        )
+        values = create_defaults_list(
+            repo=repo, config_name=config_name, overrides_list=parsed, prepend_hydra=True, skip_missing=False
+        ).config_overrides
+    except HydraException as exc:
+        logger.error("Cannot apply overrides %s to Hydra config %r: %s", list(overrides), config_name, exc)
+        raise
+    value_ids = {id(override) for override in values}
+    return [override.input_line for override in parsed if id(override) not in value_ids], list(values)
+
+
+def _apply_value_overrides(cfg: DictConfig, overrides: Sequence[Override]) -> None:
+    """Apply parsed config value overrides to *cfg* in place, with Hydra's own semantics."""
+    try:
+        ConfigLoaderImpl._apply_overrides_to_config(list(overrides), cfg)  # pylint: disable=protected-access
+    except HydraException as exc:
+        logger.error("Cannot apply overrides %s: %s", [override.input_line for override in overrides], exc)
+        raise
