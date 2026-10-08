@@ -352,10 +352,10 @@ class Data:
         if positions is not None:
             return len(positions)
         info = self._species_infos[0]
-        if axis == "tracks":
-            self._require_targets(info, "tracks")
-            return info.n_tracks_data
-        return info.n_samples
+        if axis == "sequences":
+            return info.n_samples
+        self._require_targets(info, "tracks")
+        return int(info.n_tracks_data)
 
     def _target_entries(self, accessor: str, *, require_declared: bool) -> dict[str, dict[str, object]]:
         """Describe each target array of this single-species view from metadata only.
@@ -672,11 +672,10 @@ class Data:
         entries = self._target_entries("preview", require_declared=False)
         undeclared = [f"target_metadata.{name}.kind" for name, entry in entries.items() if entry["kind"] is None]
         stranded: bool | None = None
-        if info.sequence_only:
-            pass  # No tracks, so strand is not applicable rather than undeclared.
-        elif info.strand_variable is None:
+        # Without tracks, strand is not applicable rather than undeclared.
+        if not info.sequence_only and info.strand_variable is None:
             undeclared.append("stranded")
-        else:
+        elif not info.sequence_only:
             stranded = self._stranded("preview")
         return {
             "sequence_only": info.sequence_only,

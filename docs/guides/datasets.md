@@ -49,10 +49,12 @@ data.zarr/
 
 The declaration is additive: the schema version stays 2, supervised stores are unchanged and need
 no conversion. Without the attr, a missing `target` is still an error. With it, the group may not
-hold any `target`/`target__*` array, target metadata or a tracks annotation; such a store is
-invalid, as is any value other than `true`. One store may mix sequence-only and supervised species.
-Older RegRex versions do not know the attr and stop at the missing `target` array. The supervised
-loaders reject a sequence-only species. Write one with
+hold any `target`/`target__*` array, target metadata, tracks annotation or target-invalidity
+variables (`tgt_n_left_invalid`, `tgt_n_right_invalid`); such a store is invalid, as is any value
+other than `true`. Padding variables (`left_pad`, `right_pad`) describe the sequences and remain
+allowed. One store may mix sequence-only and supervised species. Older RegRex versions do not
+know the attr and stop at the missing `target` array, so they cannot open such a store at all.
+The supervised loaders reject a sequence-only species. Write one with
 `write_species_arrays(path, species, seq=..., targets=None, ids=...)` followed by `publish_frame`.
 
 ### Descriptions and roles

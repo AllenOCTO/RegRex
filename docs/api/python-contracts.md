@@ -413,12 +413,13 @@ Data("enhancers.zarr")                      # opens a store whose species declar
 - Stored form: the species group carries the boolean attr `regrex_sequence_only: true`
   ([layout](../guides/datasets.md#sequence-only-species)). A store without the attr
   still needs `target`; removing a target from a supervised store does not turn it
-  into sequence-only data.
+  into sequence-only data. RegRex versions without this contract cannot open a store
+  that contains a sequence-only species.
 - Available: `species`, `select(species=..., sequences=...)`, `isel(sequences=...)`,
   `split`, `config` replay of a stored view, `seq`, `sequences`, `input_length` and
-  `split_options`. Opening, `preview`, `config` and `split` read metadata only; `seq`
-  and the first `sequences` access or sequence selection read and verify values as for
-  supervised Data. Selected `seq()` rows feed the existing
+  `split_options`. Opening, `preview`, `config` and `split` read metadata only. `seq`
+  reads the selected rows; the first `sequences` access or sequence selection also
+  verifies the stored DNA hashes, as for supervised Data. Selected `seq()` rows feed the existing
   `regrex.data.sequence_data.SequenceData.from_integer_encoded` container, with IDs
   as the metadata index; padding and N keep their canonical one-hot meaning.
 - Metadata: `preview()` reports `sequence_only: True`, `num_tracks: None` (no track axis,

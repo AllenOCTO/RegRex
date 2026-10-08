@@ -306,6 +306,26 @@ def test_yaml_replay_keeps_source_rows_and_split_without_targets(
         assert ("selection" in replayed.config) == (selection is not None)
 
 
+@pytest.mark.parametrize("key", ["split_config", "selection"])
+def test_mandatory_optional_fields_need_explicit_values_without_targets(tmp_path: Path, key: str) -> None:
+    store = make_sequence_only_store(tmp_path / "seq.zarr", SPECIES, seq=DNA, sequences=_sequences())
+    expected = Data(store).select(species=SPECIES)
+    expected = expected.isel(sequences=[2, 0]) if key == "selection" else expected.split("split")
+    preset = tmp_path / "labs"
+    (preset / "data").mkdir(parents=True)
+    (preset / "data" / "mine.yaml").write_text(
+        yaml.safe_dump({"zarr_root": store, "mode": "single-species", "species": SPECIES, key: "???"})
+    )
+
+    with pytest.raises(ValueError, match=f"no value for {key}; pass it explicitly"):
+        Data(config="mine", config_dirs=[preset])
+    view = Data(config="mine", config_dirs=[preset], **{key: expected.config[key]})
+
+    assert view.config == expected.config
+    assert view.sequences["id"].tolist() == expected.sequences["id"].tolist()
+    np.testing.assert_array_equal(view.seq(), expected.seq())
+
+
 def test_recorded_tracks_selection_cannot_be_replayed_on_sequence_only_data(tmp_path: Path) -> None:
     data = _stored(tmp_path)
     selection = {"zarr_root": data.config["zarr_root"], "species": SPECIES, "tracks": [0]}
@@ -336,6 +356,14 @@ def test_metadata_only_operations_read_no_values(tmp_path: Path, forbid_values: 
     assert replayed.config == config
     assert data.input_length == 5
     assert data.target_metadata == {}
+
+
+def test_supervised_store_that_lost_its_target_does_not_open_as_data(tmp_path: Path) -> None:
+    store = make_store(tmp_path / "sup.zarr", species=SPECIES)
+    del zarr.open_group(store, mode="a")[SPECIES]["target"]
+
+    with pytest.raises(InvalidAnnotationError, match="Only a species declared sequence-only"):
+        Data(store)
 
 
 def test_explicit_sequence_reads_still_verify_stored_dna(tmp_path: Path) -> None:

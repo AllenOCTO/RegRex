@@ -6,7 +6,7 @@ import pytest
 import torch
 import zarr
 
-from regrex.data.annotation_access import publish_frame
+from regrex.data.annotation_access import add_annotation_variable, publish_frame
 from regrex.data.annotations import InvalidAnnotationError
 from regrex.data.dataset import open_dataset
 from regrex.data.dataset_store import (
@@ -14,7 +14,7 @@ from regrex.data.dataset_store import (
     TARGET_MATERIALIZATIONS_ATTR,
     TARGET_METADATA_ATTR,
     read_inventory,
-    validate_sequence_only_arrays,
+    validate_core_arrays,
     validate_species_arrays,
     write_species_arrays,
 )
@@ -48,7 +48,14 @@ def test_supervised_store_that_lost_its_target_still_fails(tmp_path) -> None:
     store = make_store(tmp_path / "s.zarr")
     del _group(store)["target"]
 
-    with pytest.raises(InvalidAnnotationError, match="'target' must be a Zarr array; found missing"):
+    with pytest.raises(
+        InvalidAnnotationError,
+        match=r"'target' must be a Zarr array; found missing\. Only a species declared sequence-only",
+    ):
+        open_dataset(store)
+    # The declaration cannot rescue it either: the tracks annotation of the lost target is still registered.
+    _group(store).attrs[SEQUENCE_ONLY_ATTR] = True
+    with pytest.raises(InvalidAnnotationError, match="declared sequence-only but registers a tracks annotation"):
         open_dataset(store)
 
 
@@ -129,11 +136,12 @@ def test_writer_distinguishes_none_from_empty_targets(tmp_path) -> None:
     write_species_arrays(path, "human", seq=seq, targets=None, ids=["a", "b"])
     group = _group(str(path))
     assert sorted(group.array_keys()) == ["id", "seq"]
-    assert validate_sequence_only_arrays(group, label="[human]") == 2
+    core = validate_core_arrays(group, label="[human]")
+    assert (core.n_samples, core.target_shape, core.sequence_only) == (2, None, True)
     with pytest.raises(InvalidAnnotationError, match="cannot be used for supervised training"):
         validate_species_arrays(group, label="[human]")
-    with pytest.raises(InvalidAnnotationError, match="is not declared sequence-only"):
-        validate_sequence_only_arrays(_group(make_store(tmp_path / "sup.zarr")), label="[human]")
+    supervised = validate_core_arrays(_group(make_store(tmp_path / "sup.zarr", output_bins=3)), label="[human]")
+    assert (supervised.target_shape, supervised.sequence_only) == ((4, 3, 2), False)
 
 
 @pytest.mark.parametrize("break_it", ["ids_shape", "row_count", "seq_dtype"])
@@ -199,5 +207,32 @@ def test_supervised_data_through_the_same_loader_boundary_is_unchanged(tmp_path)
         sample = dataset[position]
         np.testing.assert_array_equal(sample["target"].numpy(), stored[row])
         assert sample["target"].dtype == torch.float32
+        # Without geometry variables, the content mask is all-valid and no target mask is emitted.
+        assert sample["content_mask"].all()
         assert "target_mask" not in sample
     assert next(iter(module.train_dataloader()))["target"].shape == (3, 3, 2)
+
+
+def test_declared_species_rejects_target_invalidity_but_keeps_padding(tmp_path) -> None:
+    store = make_sequence_only_store(tmp_path / "s.zarr")
+    for name in ("left_pad", "right_pad"):
+        add_annotation_variable(store, "human", "sequences", name, [0, 1, 0, 2], description=f"{name}.")
+    assert not open_dataset(store).species[0].has_target_invalidity
+
+    with pytest.raises(InvalidAnnotationError, match=r"target-invalidity variables \['tgt_n_left_invalid'\]"):
+        add_annotation_variable(store, "human", "sequences", "tgt_n_left_invalid", [0] * 4, description="Bins.")
+    assert open_dataset(store).species[0].sequence_variables == ("left_pad", "right_pad", "seq_sha256")
+
+    # A store edited outside the publication path is rejected when opened.
+    supervised = make_store(tmp_path / "sup.zarr", n_sequences=4)
+    for name in ("left_pad", "right_pad", "tgt_n_left_invalid", "tgt_n_right_invalid"):
+        add_annotation_variable(supervised, "human", "sequences", name, [0] * 4, description=f"{name}.")
+    root = zarr.open_group(supervised, mode="a")
+    root.attrs["regrex_annotations"] = {
+        "entries": [e for e in root.attrs["regrex_annotations"]["entries"] if e["axis"] != "tracks"]
+    }
+    group = _group(supervised)
+    del group["target"]
+    group.attrs[SEQUENCE_ONLY_ATTR] = True
+    with pytest.raises(InvalidAnnotationError, match="declares target-invalidity variables"):
+        open_dataset(supervised)

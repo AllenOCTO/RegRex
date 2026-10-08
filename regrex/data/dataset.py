@@ -33,14 +33,13 @@ from regrex.data.dataset_store import (
     AnnotationInventory,
     AnnotationStatus,
     check_entry,
-    is_sequence_only,
     model_input_length,
     open_store,
     read_inventory,
+    reject_target_geometry,
     require_present,
     target_array_names,
-    validate_sequence_only_arrays,
-    validate_species_arrays,
+    validate_core_arrays,
     variable_names,
 )
 from regrex.data.target_storage import read_target_metadata
@@ -278,13 +277,7 @@ def open_dataset(path: str | Path) -> RegRexDataset:
         # top-level groups lack all of them and are skipped; a partial core layout is an explicit error.
         if not any(core_name in grp for core_name in ("seq", "target", "id")) and SEQUENCE_ONLY_ATTR not in grp.attrs:
             continue
-        sequence_only = is_sequence_only(grp, label=f"[{name}]")
-        output_bins: int | None = None
-        n_tracks_data: int | None = None
-        if sequence_only:
-            n_samples = validate_sequence_only_arrays(grp, label=f"[{name}]")
-        else:
-            n_samples, output_bins, n_tracks_data = validate_species_arrays(grp, label=f"[{name}]")
+        core = validate_core_arrays(grp, label=f"[{name}]")
         input_length = model_input_length(cast(zarr.Array, grp["seq"]), label=f"[{name}]")
 
         label = f"{store_path} [{name}]"
@@ -296,7 +289,7 @@ def open_dataset(path: str | Path) -> RegRexDataset:
         tracks_entry = inventory.entry_for(name, "tracks")
         track_roles = _variable_roles(root, tracks_entry)
         n_tracks_anno = tracks_entry.n_rows if tracks_entry is not None else None
-        if sequence_only:
+        if core.target_shape is None:
             if tracks_entry is not None:
                 msg = (
                     f"{label} is declared sequence-only but registers a tracks annotation ({tracks_entry.n_rows} "
@@ -305,12 +298,12 @@ def open_dataset(path: str | Path) -> RegRexDataset:
                 )
                 logger.error(msg)
                 raise InvalidAnnotationError(msg)
-            # Partial geometry declarations stay invalid; without targets they mask nothing.
-            declared_target_invalidity(sequence_variables, label=label)
+            reject_target_geometry(sequence_variables, label=label)
+            declared_target_invalidity(sequence_variables, label=label)  # padding pairs stay complete
             species.append(
                 SpeciesInfo(
                     name=name,
-                    n_samples=n_samples,
+                    n_samples=core.n_samples,
                     input_length=input_length,
                     output_bins=None,
                     n_tracks_data=None,
@@ -323,6 +316,7 @@ def open_dataset(path: str | Path) -> RegRexDataset:
                 )
             )
             continue
+        n_samples, output_bins, n_tracks_data = core.target_shape
         if n_tracks_anno is None:
             msg = (
                 f"{label} requires a registered tracks annotation with explicit track_id values, but has none; "
