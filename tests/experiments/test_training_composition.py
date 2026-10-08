@@ -97,7 +97,8 @@ def guarded(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
     original = zarr.Array.__getitem__
 
     def values(self: zarr.Array, selection: object) -> object:
-        if self.name.rsplit("/", 1)[-1] in {"seq", "target", "id"}:
+        parts = self.name.strip("/").split("/")
+        if len(parts) == 2 and parts[1] in {"seq", "target", "id"}:  # stored values, not annotation columns
             raise AssertionError(f"composition read {self.name}")
         return original(self, selection)
 
@@ -159,7 +160,8 @@ def test_accepted_example_binds_a_bare_declaration_from_metadata_only(
     assert preview["config"]["model"]["target_names"] == list(TRACKS)
     assert preview["compatibility"]["status"] == "pending"
     assert not preview["compatibility"]["failures"] and not preview["compatibility"]["missing"]
-    assert {"partitions.membership"} <= {item["check"] for item in preview["compatibility"]["pending"]}
+    partitions = _rules(preview, "passed")["data.partitions"]["reason"]
+    assert partitions == "selected rows per partition: train=2, val=1, test=1"
     assert preview["setup"] == "default" and "without weights" in preview["origins"]["setup"]
     assert preview["seed"] == 42 and preview["output_dir"] == output_dir
     assert preview["stages"] == ({"name": "train", "max_epochs": 5, "learning_rate": 1e-4, "freezing": None},)
@@ -232,7 +234,7 @@ def test_counts_task_keeps_value_checks_pending(tmp_path: Path) -> None:
     counts = _data(tmp_path / "counts.zarr", kind="counts")
     preview = _training(_tiny(), counts, "peak_regression_poisson").preview()
     pending = {item["check"] for item in preview["compatibility"]["pending"]}
-    assert {"targets.integer_counts", "targets.finite_nonnegative", "partitions.membership"} <= pending
+    assert {"targets.integer_counts", "targets.finite_nonnegative"} <= pending
     assert preview["compatibility"]["status"] == "pending"
 
 
@@ -578,7 +580,9 @@ def test_exportability_is_honest_for_each_model_and_data_source(data: Data, tmp_
     preview = in_memory.preview()
     assert preview["compatibility"]["status"] == "pending"
     assert "held in memory" in preview["export_blockers"][0]
-    assert "loader.memory_store" in {item["check"] for item in preview["compatibility"]["pending"]}
+    assert {"loader.memory_store", "partitions.membership"} <= {
+        item["check"] for item in preview["compatibility"]["pending"]
+    }
 
     live_loss = _training(_tiny(), data, rexp.TrainingTask("peak_regression", loss=torch.nn.MSELoss())).preview()
     assert "borrows a live MSELoss loss" in live_loss["export_blockers"][0]
@@ -626,3 +630,87 @@ def test_multi_species_data_and_wrong_inputs_fail(tmp_path: Path) -> None:
         rexp.Training(model=object(), data=Data(store), task="peak_regression")  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="inference recipe"):
         rexp.Training(model=_tiny(), data=Data(store), task=rexp.InferenceTask("predict"))  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# Review regressions
+# ---------------------------------------------------------------------------
+def _loader_config(root: Path, checkpoint: Path) -> Path:
+    return _write(
+        root,
+        "checkpoint",
+        "shared",
+        {"_target_": "regrex.models.checkpoint_utils.load_lightning_checkpoint", "checkpoint_path": str(checkpoint)},
+    )
+
+
+@pytest.mark.parametrize("training_dirs", ["colliding", "missing"])
+def test_checkpoint_config_keeps_the_models_resolution_on_replay(
+    data: Data, tmp_path: Path, training_dirs: str
+) -> None:
+    first, second = tmp_path / "first.ckpt", tmp_path / "second.ckpt"
+    model_dirs = [_loader_config(tmp_path / "a", first)]
+    dirs = [_loader_config(tmp_path / "b", second)] if training_dirs == "colliding" else []
+    model = Model("dilated_cnn", checkpoint="shared", config_dirs=model_dirs)
+    training = _training(model, data, config_dirs=dirs, output_dir=tmp_path / "run")
+    assert training.preview()["config"]["finetuning"]["pretrained_model"]["checkpoint_path"] == str(first)
+
+    path = training.to_yaml(tmp_path / "shared.yaml")
+    written = yaml.safe_load(path.read_text())
+    assert written["finetuning"]["pretrained_model"]["checkpoint_path"] == str(first)
+    assert not any("checkpoint@finetuning.pretrained_model" in entry for entry in written["defaults"][:-2])
+    replayed = rexp.Training.from_yaml(path)
+    assert replayed.preview()["config"]["finetuning"]["pretrained_model"]["checkpoint_path"] == str(first)
+    assert replayed.to_yaml(tmp_path / "again.yaml").read_text() == path.read_text()
+
+
+def test_model_config_resolved_elsewhere_is_not_exportable(data: Data, tmp_path: Path) -> None:
+    lab = _write(tmp_path / "lab", "model", "lab_cnn", {"defaults": ["dilated_cnn", "_self_"], **TINY})
+    training = _training(Model("lab_cnn", config_dirs=[lab]), data, output_dir=tmp_path / "run")
+    blockers = training.preview()["export_blockers"]
+    assert "model config 'lab_cnn'" in blockers[0] and "resolve differently or not at all" in blockers[0]
+    with pytest.raises(ValueError, match="lab_cnn"):
+        training.to_yaml(tmp_path / "lab.yaml")
+    assert _training(Model("lab_cnn", config_dirs=[lab]), data, config_dirs=[lab]).preview()["exportable"]
+
+
+def test_obligations_follow_the_loss_after_overrides(data: Data, tmp_path: Path) -> None:
+    counts = _data(tmp_path / "counts.zarr", kind="counts")
+    task = rexp.TrainingTask("peak_regression_poisson", loss={"_target_": "torch.nn.PoissonNLLLoss", "log_input": True})
+    log_space = _training(_tiny(), counts, task, output_dir=tmp_path / "log")
+    assert "predictions.nonnegative" not in {item["check"] for item in log_space.preview()["compatibility"]["pending"]}
+
+    rates = _training(_tiny(), counts, task, overrides=["loss.log_input=false"], output_dir=tmp_path / "rate")
+    pending = rates.preview()["compatibility"]["pending"]
+    assert "predictions.nonnegative" in {item["check"] for item in pending}
+    replayed = rexp.Training.from_yaml(rates.to_yaml(tmp_path / "rate.yaml"))
+    assert replayed.preview()["compatibility"]["pending"] == pending
+
+
+def test_selection_without_a_required_partition_fails(data: Data, tmp_path: Path) -> None:
+    train_only = _training(_tiny(), data.select(sequences=["human_0", "human_1"])).preview()
+    failure = _rules(train_only, "failures")["data.partitions"]
+    assert failure["reason"] == "the selected rows have no val rows under the chosen split (train=2, val=0, test=0)"
+    assert "partitions.membership" not in {item["check"] for item in train_only["compatibility"]["pending"]}
+
+    store = _store(tmp_path / "chroms.zarr", split=False)  # rows on chr1..chr4
+    split = {"method": "chromosome", "train_chroms": "auto", "val_chroms": ["chr3"], "test_chroms": ["chr4"]}
+    chromosomes = Data(config="single_species", zarr_root=store, species="human", split_config=split)
+    whole = _training(_tiny(), chromosomes).preview()
+    assert _rules(whole, "passed")["data.partitions"]["reason"] == "selected rows per partition: train=2, val=1, test=1"
+    held_out = _training(_tiny(), chromosomes.select(sequences=["human_0", "human_3"])).preview()
+    reason = _rules(held_out, "failures")["data.partitions"]["reason"]
+    assert reason == "the selected rows have no val rows under the chosen split (train=1, val=0, test=1)"
+
+
+def test_overrides_and_yaml_cannot_enable_two_stages(data: Data, tmp_path: Path) -> None:
+    with pytest.raises(NotImplementedError, match="enables two-stage training"):
+        _training(_tiny(), data, overrides=["+two_stage={enabled:true}"])
+    with pytest.raises(ValueError, match="configures finetuning, but"):
+        _training(_tiny(), data, overrides=["+finetuning.freezing={unfreeze_groups:[head]}"])
+    path = _training(_tiny(), data, output_dir=tmp_path / "run").to_yaml(tmp_path / "run.yaml")
+    written = yaml.safe_load(path.read_text())
+    written["two_stage"] = {"enabled": True, "second_stage_lr": 1e-5, "second_stage_epochs": 2}
+    path.write_text(yaml.safe_dump(written, sort_keys=False))
+    with pytest.raises(NotImplementedError, match="enables two-stage training"):
+        rexp.Training.from_yaml(path)

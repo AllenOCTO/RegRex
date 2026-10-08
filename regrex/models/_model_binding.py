@@ -21,7 +21,7 @@ from typing import Any, cast
 
 from omegaconf import OmegaConf
 
-from regrex._config import _ConfigContext
+from regrex._config import _ConfigContext, _group_options
 from regrex._config.facts import ModelFacts, model_facts
 from regrex._config.requirements import RuleResult, UnknownCause
 from regrex.data.data_view import escape_config_literals
@@ -271,8 +271,14 @@ class ModelConfig:
     reason: str | None = None
 
 
-def model_config(bound: BoundModel) -> ModelConfig:
-    """Describe *bound* in the CLI layout, without building, loading or hashing anything."""
+def model_config(bound: BoundModel, context: _ConfigContext) -> ModelConfig:
+    """Describe *bound* in the CLI layout, as the training config's search *context* replays it.
+
+    Names the YAML looks up on *context* (the model config, a ``checkpoint/`` config) must
+    resolve there as they did under the Model's own captured directories. A checkpoint config
+    that resolves differently is written inline instead; a model config that does makes the
+    model unexportable. Nothing is built, loaded or hashed.
+    """
     state = bound.state
     declaration = bound.declaration
     if state.origin == "module":
@@ -286,15 +292,21 @@ def model_config(bound: BoundModel) -> ModelConfig:
     if state.origin == "checkpoint":
         record = cast(Mapping[str, Any], state.config()["checkpoint"])
         checkpoint = _Checkpoint(record["kind"], record["reference"], record["kind"], state.context)
-        return _finetuning(checkpoint, None)
+        return _finetuning(checkpoint, None, None, context)
     reason = None
     if declaration is None:
         # A built declaration describes its live module; an unbuilt one failed to bind.
         declaration = _declared(state)
         reason = None if state.live else "the Model could not be bound to the Data; see the binding checks."
+    if reason is None and not _resolves_same(_MODEL_DEFAULT, declaration.name, declaration.context, context):
+        reason = (
+            f"{declaration.describe()} uses model config {declaration.name!r} from its own config_dirs "
+            f"{list(declaration.context.dirs)}, which the Training config_dirs {list(context.dirs)} resolve "
+            "differently or not at all; give Training config_dirs under which that name is the same config."
+        )
     if declaration.checkpoint is not None and declaration.model_class is None:
         # A whole checkpoint read back from YAML: described as Model.from_checkpoint is.
-        return _finetuning(declaration.checkpoint, None, reason)
+        return _finetuning(declaration.checkpoint, None, reason, context)
     if declaration.checkpoint is None:
         if declaration.head is not None:
             return ModelConfig(
@@ -308,7 +320,7 @@ def model_config(bound: BoundModel) -> ModelConfig:
         defaults = ({_MODEL_DEFAULT: declaration.name},)
         return ModelConfig({"model": node}, {"model": copy.deepcopy(node)}, defaults, reason)
     geometry = _literal({key: declaration.model_config[key] for key in sorted(declaration.explicit)})
-    described = _finetuning(declaration.checkpoint, declaration.head)
+    described = _finetuning(declaration.checkpoint, declaration.head, None, context)
     nodes = {"model": _literal(declaration.model_config), **described.nodes}
     written = {"model": geometry, **described.written}
     return ModelConfig(nodes, written, ({_MODEL_DEFAULT: declaration.name}, *described.defaults), reason)
@@ -319,12 +331,31 @@ def _literal(node: Mapping[str, Any]) -> dict[str, Any]:
     return cast(dict[str, Any], escape_config_literals(copy.deepcopy(dict(node))))
 
 
-def _finetuning(checkpoint: _Checkpoint, head: Mapping[str, Any] | None, reason: str | None = None) -> ModelConfig:
-    """Describe a checkpoint (and head) as the CLI's ``finetuning`` node."""
+def _resolves_same(group: str, name: str, captured: _ConfigContext, context: _ConfigContext) -> bool:
+    """Whether ``group/name`` composes to the same config under *context* as under *captured*."""
+    if captured == context:
+        return True
+    if name not in _group_options(group, context):
+        return False
+    return OmegaConf.to_container(_compose_node(group, name, captured)) == OmegaConf.to_container(
+        _compose_node(group, name, context)
+    )
+
+
+def _finetuning(
+    checkpoint: _Checkpoint, head: Mapping[str, Any] | None, reason: str | None, context: _ConfigContext
+) -> ModelConfig:
+    """Describe a checkpoint (and head) as the CLI's ``finetuning`` node, replayed on *context*."""
     adapter = {} if head is None else {"adapter": _literal(head)}
     if checkpoint.kind == "config":
         name = cast(str, checkpoint.reference)
-        node = cast(dict, OmegaConf.to_container(_compose_node("checkpoint", name, checkpoint.context)))
+        composed = _compose_node("checkpoint", name, checkpoint.context)
+        if not _resolves_same("checkpoint", name, checkpoint.context, context):
+            # Keep the loader the Model resolved; the training search path would find another one.
+            inline = {"pretrained_model": _literal(cast(dict, OmegaConf.to_container(composed, resolve=True)))}
+            node = {**inline, **adapter}
+            return ModelConfig({"finetuning": node}, {"finetuning": copy.deepcopy(node)}, (), reason)
+        node = cast(dict, OmegaConf.to_container(composed))
         return ModelConfig(
             {"finetuning": {"pretrained_model": node, **adapter}},
             {"finetuning": copy.deepcopy(adapter)},

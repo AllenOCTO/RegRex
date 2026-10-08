@@ -679,9 +679,10 @@ training.to_yaml(path) -> Path
 names a `training/` setup. Omitted, it is `finetune` for a Model that starts from a
 checkpoint (`Model(..., checkpoint=...)` or `Model.from_checkpoint`) and `default` for a
 declaration without weights; preview records which. A borrowed `Model.from_module` gives no
-weight origin, so it needs `config=` explicitly. A setup that configures finetuning fails for
-a Model without weights, and a two-stage setup fails until staged execution exists.
-`two_stage=` and `resume=` raise `NotImplementedError`.
+weight origin, so it needs `config=` explicitly. These rules apply to the final config, after
+overrides and when reading YAML: finetuning settings fail for a Model without weights, and
+`two_stage.enabled` fails until staged execution exists. `two_stage=` and `resume=` raise
+`NotImplementedError`.
 
 ### Composition and precedence
 
@@ -724,8 +725,10 @@ declaration is held separately for the runner. Every Model must then agree with 
 A checkpoint declaration's saved values are known only after loading, so those checks are
 `deferred`, not passed. The task's metadata requirements (target kind, geometry, class order
 against the selected tracks, model output and reverse-complement augmentation) use the
-same evaluator as `TrainingTask.list`. Training also fails when the Data chooses no split, or
-selects no sequences or tracks, and when the task's `target_array` is a `target__*` array
+same evaluator as `TrainingTask.list`, applied to the final config after overrides; a loss
+override changes the execution checks too. Training also fails when the Data chooses no split, when the selected
+rows have no train or no validation rows under that split, when it selects no sequences or
+tracks, and when the task's `target_array` is a `target__*` array
 without a materialization record: `Data.target` reads such arrays, but the training loader
 needs the record for their track order (D37). With a live module, `freezing` groups are
 checked against its `freezing_structure`.
@@ -734,7 +737,9 @@ checked against its `freezing_structure`.
 
 `preview()` reads metadata only: no model is built, no weights are loaded, no sequence or
 target values are read, nothing is seeded or created, and Hydra's global state is untouched.
-The Data's track annotation is read for track IDs. Its keys are:
+The Data's track annotation is read for track IDs, and for a stored Data view its sequences
+annotation's split column (or `chromosome`) for the selected rows' partitions, without the
+sequence-hash verification. Its keys are:
 
 | Key | Meaning |
 | --- | --- |
@@ -747,8 +752,8 @@ The Data's track annotation is read for track IDs. Its keys are:
 
 `compatibility` lists `failures` (known incompatibilities), `missing` (undeclared metadata
 or mandatory `???` config values), `deferred` (facts a checkpoint fixes when it loads),
-`pending` (checks that need values or execution, such as partition membership, count or
-one-hot targets, loader support for selections and freezing groups of an unbuilt Model) and
+`pending` (checks that need values or execution, such as count or one-hot targets, loader
+support for selections, partitions of in-memory Data and freezing groups of an unbuilt Model) and
 `passed`. `status` is `incompatible`, `incomplete` or `pending`; no status means training is
 safe to start. A preview with deferred and pending checks is usable; it is not a run.
 
@@ -756,7 +761,10 @@ safe to start. A preview with deferred and pending checks is usable; it is not a
 
 `to_yaml(path)` writes the CLI's primary config: the composed config, `hydra.searchpath`
 (the captured `config_dirs`), `hydra.run.dir` (the output directory) and `defaults` naming
-the model config and any `checkpoint/` config reference. `python -m regrex.train
+the model config and any `checkpoint/` config reference. Those names must resolve on the
+Training's `config_dirs` as they did on the Model's: a `checkpoint/` config that resolves
+differently is written inline as the loader the Model resolved, and a model config that
+does makes the Training unexportable. `python -m regrex.train
 --config-dir <dir> --config-name <name>` composes it; that shows the CLI reads the same
 configuration, not that execution matches. Strings from Python values, such as paths
 containing `${...}`, are escaped and stay literal; interpolations from configs stay live.

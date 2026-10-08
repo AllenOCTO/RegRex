@@ -19,6 +19,7 @@ from regrex.training.composition import (
     compose_loaded,
     compose_training,
     load_training,
+    training_data,
 )
 from regrex.training.composition import (
     TrainingTask as _TaskInput,
@@ -199,8 +200,8 @@ def _training_data(data: Data) -> TrainingData:
     """Snapshot *data*'s metadata facts for core composition; reads no stored values."""
     preview, track_ids = _data_snapshot(data)
     if preview["source"] == "store":
-        return TrainingData(preview, track_ids, data.config)
-    return TrainingData(
+        return training_data(preview, track_ids, data.config)
+    return training_data(
         preview,
         track_ids,
         None,

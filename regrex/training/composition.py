@@ -26,6 +26,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast
 
+import numpy as np
 from omegaconf import DictConfig, ListConfig, OmegaConf, open_dict
 from omegaconf.errors import OmegaConfBaseException
 
@@ -91,13 +92,51 @@ class TrainingData:
 
     ``preview`` is ``Data.preview()``; ``track_ids`` the selected track IDs per species, in
     order; ``config`` the replayable ``Data.config`` (escaped strings) of a persistent store,
-    or ``None`` with ``config_reason`` when the Data is held in memory.
+    or ``None`` with ``config_reason`` when the Data is held in memory. ``partitions`` counts
+    the selected rows per ``train``/``val``/``test`` assignment of the chosen split, or is
+    ``None`` when no split is chosen or the store is in memory. Build it with :func:`training_data`.
     """
 
     preview: Mapping[str, Any]
     track_ids: Mapping[str, tuple[str, ...]]
     config: Mapping[str, Any] | None
     config_reason: str | None = None
+    partitions: Mapping[str, int] | None = None
+
+
+_PARTITIONS = ("train", "val", "test")
+_REQUIRED_PARTITIONS = ("train", "val")
+
+
+def training_data(
+    preview: Mapping[str, Any],
+    track_ids: Mapping[str, tuple[str, ...]],
+    config: Mapping[str, Any] | None,
+    config_reason: str | None = None,
+) -> TrainingData:
+    """Snapshot a Data view's metadata, counting its selected rows per split partition.
+
+    For a persistent single-species view with a chosen split, reads only the split's sequences
+    annotation column (the split column, or ``chromosome``), without the sequence-hash
+    verification; no sequence or target values are read. Chromosome splits assign rows as the
+    loader does: listed ``val_chroms``/``test_chroms``, then ``train_chroms`` or, for ``"auto"``,
+    every other chromosome.
+    """
+    partitions = None
+    species = list(preview["species"])
+    split = preview["species"][species[0]]["split"] if len(species) == 1 else None
+    if config is not None and split is not None:
+        from regrex.data.dataset_store import resolve
+
+        column = split["column"] if split["method"] == "annotation" else "chromosome"
+        values = resolve(preview["path"], species[0], "sequences", verify=False).read([column])[column]
+        rows = (config.get("selection") or {}).get("sequences")
+        values = values if rows is None else values.iloc[np.asarray(rows, dtype=np.intp)]
+        if split["method"] == "annotation":
+            partitions = {name: int((values == name).sum()) for name in _PARTITIONS}
+        else:
+            partitions = {name: int(values.isin(_chromosomes(split, name, values)).sum()) for name in _PARTITIONS}
+    return TrainingData(copy.deepcopy(dict(preview)), dict(track_ids), copy.deepcopy(config), config_reason, partitions)
 
 
 @dataclass(frozen=True)
@@ -273,7 +312,7 @@ def compose_training(
     species = _single_species(data)
     target_array = OmegaConf.select(task.config, "task.target_array")
     bound = _bind(model, data, species, target_array)
-    described = model_config(bound)
+    described = model_config(bound, context)
     origins: dict[str, str] = {}
 
     if setup is None:
@@ -290,7 +329,6 @@ def compose_training(
     _check_controls(controls, bound)
     groups, values = _overrides(primary, setup, overrides, controls, context)
     config = _compose_config(primary, groups, context)
-    _check_setup(config, setup, bound)
 
     with open_dict(config):
         _apply_task(config, task, origins)
@@ -298,6 +336,9 @@ def compose_training(
         _apply_data(config, data, species, target_array, origins)
         _apply_controls(config, controls, origins)
     _apply_value_overrides(config, values)
+    _check_setup(
+        config, f"setup {setup!r} with overrides {list(overrides)}" if overrides else f"setup {setup!r}", bound
+    )
     for override in values:
         origins[override.key_or_group] = f"override {override.input_line!r}"
     if OmegaConf.is_missing(config, "name"):
@@ -395,19 +436,19 @@ def _default_setup(bound: BoundModel) -> str:
     return FINETUNE_SETUP if bound.starts_from_weights else SCRATCH_SETUP
 
 
-def _check_setup(config: DictConfig, setup: str, bound: BoundModel) -> None:
-    two_stage = config.get("two_stage")
-    if isinstance(two_stage, DictConfig) and two_stage.get("enabled", False):
+def _check_setup(config: DictConfig, source: str, bound: BoundModel) -> None:
+    """Reject a final composed config (*source* describes it) that Training cannot run or that misfits the Model."""
+    if _select(config, "two_stage.enabled"):
         raise _config_error(
             NotImplementedError,
-            f"Training setup {setup!r} enables two-stage training, which Training does not run yet; "
+            f"The training config from {source} enables two-stage training, which Training does not run yet; "
             "choose a single-stage setup.",
         )
     if "finetuning" in config and not bound.starts_from_weights:
         raise _config_error(
             ValueError,
-            f"Training setup {setup!r} configures finetuning, but {bound.state.describe()} starts without "
-            f"weights; use config={SCRATCH_SETUP!r}, or declare the Model with checkpoint=.",
+            f"The training config from {source} configures finetuning, but {bound.state.describe()} starts "
+            f"without weights; use config={SCRATCH_SETUP!r}, or declare the Model with checkpoint=.",
         )
 
 
@@ -634,6 +675,15 @@ def _output_dir(controls: Mapping[str, object], config: DictConfig, origins: dic
 # ---------------------------------------------------------------------------
 # Checks
 # ---------------------------------------------------------------------------
+def _chromosomes(split: Mapping[str, Any], partition: str, chromosomes: Any) -> list[str]:
+    """Return the chromosomes of *partition*, as the loader's chromosome split selects each partition."""
+    listed = split.get(f"{partition}_chroms") or []
+    if listed != "auto":
+        return list(listed)
+    reserved = {chrom for key in ("val_chroms", "test_chroms") for chrom in split.get(key) or []}
+    return sorted(set(chromosomes) - reserved)
+
+
 def _data_results(data: TrainingData, species: str, config: DictConfig) -> list[RuleResult]:
     entry = data.preview["species"][species]
     results = []
@@ -656,6 +706,23 @@ def _data_results(data: TrainingData, species: str, config: DictConfig) -> list[
         )
     else:
         results.append(RuleResult("data.split", "PASS", f"split {entry['split']}", species=species))
+    if data.partitions is not None:
+        empty = [name for name in _REQUIRED_PARTITIONS if data.partitions[name] == 0]
+        counts = ", ".join(f"{name}={count}" for name, count in data.partitions.items())
+        if empty:
+            results.append(
+                RuleResult(
+                    "data.partitions",
+                    "FAIL",
+                    f"the selected rows have no {' or '.join(empty)} rows under the chosen split ({counts})",
+                    "select rows from every required partition; test rows stay held out",
+                    species,
+                )
+            )
+        else:
+            results.append(
+                RuleResult("data.partitions", "PASS", f"selected rows per partition: {counts}", species=species)
+            )
     target_array = _select(config, "data.target_array")
     target = entry["target_metadata"].get(target_array) if isinstance(target_array, str) else None
     if target is not None and target_array != "target" and "processing" not in target:
@@ -679,8 +746,8 @@ def _task_results(config: DictConfig, task: TrainingTask, data: TrainingData, bo
     augment: AugmentFacts = {"reverse_complement": "reverse_complement" in names, "strand_pairing_verified": None}
     return list(
         evaluate_training(
-            _requires(task.config, "task"),
-            target_array=OmegaConf.select(task.config, "task.target_array"),
+            _requires(config, "task"),
+            target_array=OmegaConf.select(config, "task.target_array"),
             data=data_facts(data.preview, data.track_ids),
             model=bound.facts,
             augment=augment,
@@ -740,15 +807,17 @@ def _freezing_results(config: DictConfig, bound: BoundModel) -> list[RuleResult]
 def _execution_obligations(
     config: DictConfig, task: TrainingTask, data: TrainingData, *, live: bool
 ) -> tuple[Obligation, ...]:
-    obligations = list(_obligations("training", task.config, live_loss=task.live_loss))
-    obligations.append(
-        Obligation(
-            "partitions.membership",
-            "data.split_config",
-            "the selected rows include train and validation assignments; test rows stay held out and "
-            "unassigned rows are not trained on (read when values load)",
+    # The final config, after overrides, decides the effective loss and its checks.
+    obligations = list(_obligations("training", config, live_loss=task.live_loss))
+    if data.partitions is None:
+        obligations.append(
+            Obligation(
+                "partitions.membership",
+                "data.split_config",
+                "the selected rows include train and validation assignments; test rows stay held out and "
+                "unassigned rows are not trained on (read when values load)",
+            )
         )
-    )
     if OmegaConf.select(config, "data.selection") is not None:
         obligations.append(
             Obligation(
@@ -925,7 +994,7 @@ def compose_loaded(loaded: LoadedTraining, *, model: _ModelState, data: Training
     species = _single_species(data)
     target_array = OmegaConf.select(task_config, "task.target_array")
     bound = _bind(model, data, species, target_array)
-    described = model_config(bound)
+    described = model_config(bound, loaded.context)
     written_model = {key: content[key] for key in ("model",) if key in content}
     finetuning = content.get("finetuning") or {}
     written_model |= {"finetuning": {key: finetuning[key] for key in _MODEL_FINETUNING_KEYS if key in finetuning}}
@@ -950,6 +1019,7 @@ def compose_loaded(loaded: LoadedTraining, *, model: _ModelState, data: Training
             f"{source}: the reopened Data describes {reopened}, not the written view {view}; the store changed.",
         )
     config = OmegaConf.create(content)
+    _check_setup(config, source, bound)
     with open_dict(config):
         _apply_model(config, described, {})
     origins = {"config": source}
