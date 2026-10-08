@@ -256,6 +256,17 @@ def _split_overrides(
     except HydraException as exc:
         logger.error("Cannot apply overrides %s to Hydra config %r: %s", list(overrides), config_name, exc)
         raise
+    except ValueError as exc:  # Hydra's message for `<group>=null` names neither the override nor the fix
+        if "Config group override" not in str(exc):
+            raise
+        nulls = [
+            override.input_line
+            for override in parsed
+            if not override.is_delete() and override.value() is None and repo.group_exists(override.key_or_group)
+        ]
+        msg = f"Config groups cannot be set to null: {nulls}. Remove a group with '~<group>', for example '~scheduler'."
+        logger.error(msg)
+        raise ValueError(msg) from exc
     value_ids = {id(override) for override in values}
     return [override.input_line for override in parsed if id(override) not in value_ids], list(values)
 

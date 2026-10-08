@@ -421,3 +421,11 @@ def test_default_regression_rejects_non_finite_targets(tmp_path, row, value):
     model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
     with pytest.raises(ValueError, match="targets.finite"):
         _training(model, data, family, conf, tmp_path / "run", task="peak_regression").run()
+
+
+def test_null_config_group_points_to_removal(tmp_path):
+    family = FAMILIES["dilated_cnn"]
+    conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
+    model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
+    with pytest.raises(ValueError, match=r"\['scheduler=null'\].*'~scheduler'"):
+        _training(model, data, family, conf, tmp_path / "run", overrides=[*OVERRIDES, "scheduler=null"])
