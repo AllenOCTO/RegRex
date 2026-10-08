@@ -745,6 +745,7 @@ def test_preview_spans_species_and_reads_only_the_tracks_annotation_with_a_stran
     assert preview["source"] == "store" and preview["path"] == paper_store
     assert preview["species"] == {
         "human": {
+            "sequence_only": False,
             "num_sequences": 3,
             "num_tracks": 3,
             "input_length": 8,
@@ -756,6 +757,7 @@ def test_preview_spans_species_and_reads_only_the_tracks_annotation_with_a_stran
             "split": None,
         },
         "marmoset": {
+            "sequence_only": False,
             "num_sequences": 3,
             "num_tracks": 2,
             "input_length": 8,

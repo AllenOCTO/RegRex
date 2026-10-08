@@ -294,7 +294,11 @@ def test_data_method_signatures() -> None:
         "sequence_roles",
         "track_roles",
     )
-    assert all(p.default is inspect.Parameter.empty for p in tuple(arrays.values())[:-3])
+    # Sequences and species are always required; targets and everything that describes them are optional.
+    required = {name for name, p in arrays.items() if p.default is inspect.Parameter.empty}
+    assert required == {"seq", "sequences", "species"}
+    for name in ("targets", "tracks", "target_metadata"):
+        assert arrays[name].default is None
     assert arrays["seq"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
     assert arrays["targets"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
     assert arrays["tracks"].kind is inspect.Parameter.KEYWORD_ONLY

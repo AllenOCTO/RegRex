@@ -137,14 +137,49 @@ def _supplied_variables(
     }
 
 
+def _require_target_arguments(
+    targets: Mapping[str, npt.NDArray[np.generic]] | None,
+    tracks: pd.DataFrame | None,
+    target_metadata: Mapping[str, TargetMetadata] | None,
+    track_roles: Mapping[str, Role],
+    *,
+    label: str,
+) -> None:
+    """Fail when target-bearing and target-free arguments are mixed; ``targets=None`` is the only target-free route.
+
+    An empty mapping is a malformed target set, never a switch to sequence-only data.
+    """
+    if targets is None:
+        stray = {
+            "tracks": tracks is not None,
+            "target_metadata": target_metadata is not None,
+            "track_roles": track_roles is not _NO_ROLES,
+        }
+        given = [name for name, present in stray.items() if present]
+        if given:
+            _fail(
+                ValueError,
+                f"{label}: {given} describe measured targets, but no targets were supplied. Omit them for "
+                "sequence-only data, or pass targets.",
+            )
+        return
+    missing = [name for name, value in (("tracks", tracks), ("target_metadata", target_metadata)) if value is None]
+    if missing:
+        _fail(
+            ValueError,
+            f"{label}: targets need {missing} (an explicit track_id table and each target's kind). "
+            "Omit targets to build sequence-only data.",
+        )
+
+
 def build_memory_store(
     seq: npt.NDArray[np.generic],
-    targets: Mapping[str, npt.NDArray[np.generic]],
+    targets: Mapping[str, npt.NDArray[np.generic]] | None,
     *,
-    tracks: pd.DataFrame,
+    tracks: pd.DataFrame | None,
     sequences: pd.DataFrame,
     species: str,
-    target_metadata: Mapping[str, TargetMetadata],
+    target_metadata: Mapping[str, TargetMetadata] | None,
     duplicate_sequence_policy: Literal["auto", "allow", "reject"] = "auto",
     sequence_roles: Mapping[str, Role] = _NO_ROLES,
     track_roles: Mapping[str, Role] = _NO_ROLES,
@@ -153,7 +188,9 @@ def build_memory_store(
     """Validate and publish a dataset in RAM, removing partial writes on failure.
 
     Inputs use the stored contract: integer DNA ``(N, L)``, named targets
-    ``(N, output_bins, C)``, and annotation tables aligned to those axes. ``sequence_roles``
+    ``(N, output_bins, C)``, and annotation tables aligned to those axes. ``targets=None``
+    deliberately builds a sequence-only species: ``tracks``, ``target_metadata`` and ``track_roles``
+    must then be omitted, and no target, tracks annotation or output axis is created. ``sequence_roles``
     declares ``{column: "split"}`` on the sequences table and ``track_roles`` at most one
     ``{column: "strand"}`` on the tracks table; roles are never inferred from names, and the
     sequences table may not use the loader-reserved geometry names.
@@ -163,7 +200,10 @@ def build_memory_store(
     if not isinstance(species, str) or not species.strip():
         _fail(ValueError, f"{label} needs a non-empty species label; got {species!r}.")
     label = f"[{species}] {label}"
-    tables: dict[AxisName, pd.DataFrame] = {"tracks": tracks, "sequences": sequences}
+    _require_target_arguments(targets, tracks, target_metadata, track_roles, label=label)
+    tables: dict[AxisName, pd.DataFrame] = {"sequences": sequences}
+    if tracks is not None:
+        tables = {"tracks": tracks, **tables}
     for axis, frame in tables.items():
         if not isinstance(frame, pd.DataFrame):
             _fail(TypeError, f"{label}: {axis} must be a pandas DataFrame; got {type(frame).__name__}.")
@@ -178,9 +218,10 @@ def build_memory_store(
         "sequences": _declared_roles(
             sequence_roles, sequences, SEQUENCES, ROLE_SPLIT, argument="sequence_roles", label=label
         ),
-        "tracks": _declared_roles(track_roles, tracks, TRACKS, ROLE_STRAND, argument="track_roles", label=label),
     }
-    strand_variable(roles["tracks"], TRACKS, label=f"{label} track_roles")
+    if tracks is not None:
+        roles["tracks"] = _declared_roles(track_roles, tracks, TRACKS, ROLE_STRAND, argument="track_roles", label=label)
+        strand_variable(roles["tracks"], TRACKS, label=f"{label} track_roles")
     # Validate the tables under the stored rules before any write; publication repeats this.
     described: dict[AxisName, dict[str, VariableInfo]] = {}
     for axis, frame in tables.items():
@@ -195,20 +236,22 @@ def build_memory_store(
         )
     ids = list(sequences[SEQUENCES.id_name])
     n_rows = validate_sequence_input(seq, ids=ids, label=label)
-    validate_target_inputs(targets, n_rows=n_rows, label=label)
-    if not isinstance(target_metadata, Mapping):
-        _fail(TypeError, f"{label}: target_metadata must map each target array name to its metadata.")
-    missing = [name for name in targets if name not in target_metadata]
-    unexpected = [name for name in target_metadata if name not in targets]
-    if missing or unexpected:
-        _fail(
-            ValueError,
-            f"{label}: target_metadata must describe exactly the target arrays {list(targets)}; "
-            f"missing {missing}, unexpected {unexpected}.",
-        )
+    target_arrays = {} if targets is None else targets
+    if targets is not None:
+        validate_target_inputs(targets, n_rows=n_rows, label=label)
+        if not isinstance(target_metadata, Mapping):
+            _fail(TypeError, f"{label}: target_metadata must map each target array name to its metadata.")
+        missing = [name for name in targets if name not in target_metadata]
+        unexpected = [name for name in target_metadata if name not in targets]
+        if missing or unexpected:
+            _fail(
+                ValueError,
+                f"{label}: target_metadata must describe exactly the target arrays {list(targets)}; "
+                f"missing {missing}, unexpected {unexpected}.",
+            )
     require_memory(
-        seq.nbytes + sum(array.nbytes for array in targets.values()),
-        what=f"{label} storing {len(seq)} sequences and {len(targets)} target array(s)",
+        seq.nbytes + sum(array.nbytes for array in target_arrays.values()),
+        what=f"{label} storing {len(seq)} sequences and {len(target_arrays)} target array(s)",
         remedy="pass fewer rows, or build a stored dataset on disk and open it with Data(path)",
     )
 
@@ -226,7 +269,8 @@ def build_memory_store(
                 produced_by=_PRODUCED_BY,
                 duplicate_sequence_policy=duplicate_sequence_policy if axis == "sequences" else None,
             )
-        publish_target_metadata(store.url, species, target_metadata)
+        if target_metadata is not None:
+            publish_target_metadata(store.url, species, target_metadata)
     except Exception:
         logger.error(f"{label}: the inputs were rejected while building the in-memory store {store.url}.")
         store.close()

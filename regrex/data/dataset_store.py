@@ -5,10 +5,16 @@ its annotations (see :mod:`regrex.data.annotations`)::
 
     data.zarr/                      attrs: regrex_dataset_schema_version, regrex_annotations
     └── <species>/
-        ├── seq, target, id
+        ├── seq, target, id          (a sequence-only species has seq and id only, see below)
         └── annotations/
             ├── sequences/<generation>
             └── tracks/<generation>
+
+A species group declares that it has no measured targets with the boolean attr
+:data:`SEQUENCE_ONLY_ATTR` (``true``). The declaration is additive (schema version unchanged), explicit
+and validated: a marked group holds no target array, target metadata or tracks annotation, while an
+unmarked group that lacks ``target`` stays invalid. Readers without this declaration fail at the
+missing ``target`` array rather than misreading the group.
 
 The inventory (``regrex_annotations`` root attr) names the authoritative generation of every
 annotation together with its row count and logical digest. Replacing an annotation writes a new
@@ -69,6 +75,12 @@ INVENTORY_ATTR = "regrex_annotations"
 """Root attr holding the annotation inventory."""
 
 ANNOTATIONS_GROUP = "annotations"
+
+#: Species-group attr, ``true`` when the species deliberately holds sequences without measured targets.
+SEQUENCE_ONLY_ATTR = "regrex_sequence_only"
+#: Species-group attrs that describe target arrays; a sequence-only species holds neither.
+TARGET_METADATA_ATTR = "regrex_target_metadata"
+TARGET_MATERIALIZATIONS_ATTR = "target_materializations"
 
 CONVERSION_HINT = (
     "Convert datasets with Parquet annotations using `python scripts/convert_parquet_annotations.py "
@@ -301,31 +313,35 @@ def species_group(root: zarr.Group, species: str) -> zarr.Group:
     return node
 
 
-def validate_species_arrays(group: zarr.Group, *, label: str) -> tuple[int, int, int]:
-    """Validate one species' core arrays using metadata only.
-
-    The accepted sequence representations are integer indices ``(N, L)`` and channels-last
-    one-hot values ``(N, L, 4)``. Targets use ``(N, output_bins, C)`` and IDs use ``(N,)``.
-
-    Returns:
-        ``(N, output_bins, C)`` from the validated target shape.
+def is_sequence_only(group: zarr.Group, *, label: str) -> bool:
+    """Whether a species group declares :data:`SEQUENCE_ONLY_ATTR`, from metadata only.
 
     Raises:
-        InvalidAnnotationError: A core node is missing, is not an array, has an invalid shape or
-            dtype, or the arrays disagree on ``N``.
+        InvalidAnnotationError: The attr is present but is not the boolean ``true``.
     """
-    seq, target, ids = (_species_array(group, name, label=label) for name in ("seq", "target", "id"))
-    seq_shape = tuple(int(value) for value in seq.shape)
-    target_shape = tuple(int(value) for value in target.shape)
-    id_shape = tuple(int(value) for value in ids.shape)
-
-    if len(id_shape) != 1:
-        _fail(InvalidAnnotationError, f"{label} 'id' must have shape (N,); got {id_shape}.")
-    if len(target_shape) != 3:
+    if SEQUENCE_ONLY_ATTR not in group.attrs:
+        return False
+    declared = group.attrs[SEQUENCE_ONLY_ATTR]
+    if declared is not True:
         _fail(
             InvalidAnnotationError,
-            f"{label} 'target' must have shape (N, output_bins, C); got {target_shape}.",
+            f"{label} {SEQUENCE_ONLY_ATTR} must be true to declare a sequence-only species; got {declared!r}. "
+            "Remove the attr for a supervised species.",
         )
+    return True
+
+
+def _validate_sequence_and_ids(group: zarr.Group, *, label: str) -> tuple[tuple[int, ...], int]:
+    """Check ``seq`` and ``id`` from metadata; return the ``seq`` shape and the ID count.
+
+    The accepted sequence representations are integer indices ``(N, L)`` and channels-last
+    one-hot values ``(N, L, 4)``; IDs use ``(N,)`` and agree with ``seq`` on ``N``.
+    """
+    seq, ids = (_species_array(group, name, label=label) for name in ("seq", "id"))
+    seq_shape = tuple(int(value) for value in seq.shape)
+    id_shape = tuple(int(value) for value in ids.shape)
+    if len(id_shape) != 1:
+        _fail(InvalidAnnotationError, f"{label} 'id' must have shape (N,); got {id_shape}.")
     seq_dtype = np.dtype(seq.dtype)
     integer_indices = len(seq_shape) == 2 and np.issubdtype(seq_dtype, np.integer)
     onehot_dtype = np.issubdtype(seq_dtype, np.floating)
@@ -336,12 +352,76 @@ def validate_species_arrays(group: zarr.Group, *, label: str) -> tuple[int, int,
             f"{label} 'seq' must be integer (N, L) or floating-point one-hot (N, L, {NUM_BASES}); "
             f"got shape {seq_shape} and dtype {seq.dtype}.",
         )
+    return seq_shape, id_shape[0]
 
-    n_rows = {"seq": seq_shape[0], "target": target_shape[0], "id": id_shape[0]}
+
+def validate_species_arrays(group: zarr.Group, *, label: str) -> tuple[int, int, int]:
+    """Validate one supervised species' core arrays using metadata only.
+
+    The accepted sequence representations are integer indices ``(N, L)`` and channels-last
+    one-hot values ``(N, L, 4)``. Targets use ``(N, output_bins, C)`` and IDs use ``(N,)``.
+    A species declared sequence-only has no target and is rejected here; see
+    :func:`validate_sequence_only_arrays`.
+
+    Returns:
+        ``(N, output_bins, C)`` from the validated target shape.
+
+    Raises:
+        InvalidAnnotationError: A core node is missing, is not an array, has an invalid shape or
+            dtype, the arrays disagree on ``N``, or the species is declared sequence-only.
+    """
+    if is_sequence_only(group, label=label):
+        _fail(
+            InvalidAnnotationError,
+            f"{label} is declared sequence-only ({SEQUENCE_ONLY_ATTR}) and has no measured targets, so it "
+            "cannot be used for supervised training or target access. Use a species with a 'target' array.",
+        )
+    seq_shape, n_ids = _validate_sequence_and_ids(group, label=label)
+    target = _species_array(group, "target", label=label)
+    target_shape = tuple(int(value) for value in target.shape)
+    if len(target_shape) != 3:
+        _fail(
+            InvalidAnnotationError,
+            f"{label} 'target' must have shape (N, output_bins, C); got {target_shape}.",
+        )
+    n_rows = {"seq": seq_shape[0], "target": target_shape[0], "id": n_ids}
     if len(set(n_rows.values())) != 1:
         detail = ", ".join(f"{name!r} has {count} rows" for name, count in n_rows.items())
         _fail(InvalidAnnotationError, f"{label} core arrays disagree on N: {detail}.")
     return target_shape
+
+
+def validate_sequence_only_arrays(group: zarr.Group, *, label: str) -> int:
+    """Validate one declared sequence-only species using metadata only; return ``N``.
+
+    The group holds ``seq`` and ``id`` that agree on ``N`` and no target content. Target
+    arrays or target metadata in a declared group contradict the declaration. The tracks
+    annotation is checked against the inventory when the store is opened.
+
+    Raises:
+        InvalidAnnotationError: The species is not declared sequence-only, a core node is invalid,
+            or the group holds target arrays or target metadata.
+    """
+    if not is_sequence_only(group, label=label):
+        _fail(
+            InvalidAnnotationError,
+            f"{label} is not declared sequence-only; set {SEQUENCE_ONLY_ATTR}=true only when it has no targets.",
+        )
+    contradicting = [*target_array_names(group)]
+    contradicting += [attr for attr in (TARGET_METADATA_ATTR, TARGET_MATERIALIZATIONS_ATTR) if attr in group.attrs]
+    if contradicting:
+        _fail(
+            InvalidAnnotationError,
+            f"{label} is declared sequence-only ({SEQUENCE_ONLY_ATTR}) but holds target content "
+            f"{contradicting}. Remove the declaration to keep it supervised, or remove the target content.",
+        )
+    seq_shape, n_ids = _validate_sequence_and_ids(group, label=label)
+    if seq_shape[0] != n_ids:
+        _fail(
+            InvalidAnnotationError,
+            f"{label} core arrays disagree on N: 'seq' has {seq_shape[0]} rows, 'id' has {n_ids} rows.",
+        )
+    return n_ids
 
 
 Rows = npt.NDArray[np.intp] | slice
@@ -561,7 +641,7 @@ def write_species_arrays(
     species: str,
     *,
     seq: npt.NDArray[np.generic],
-    targets: Mapping[str, npt.NDArray[np.generic]],
+    targets: Mapping[str, npt.NDArray[np.generic]] | None,
     ids: Sequence[str],
 ) -> None:
     """Create one new species group's core arrays, stamping the current schema on a new store.
@@ -576,6 +656,8 @@ def write_species_arrays(
         seq: Canonical integer DNA (A=0, C=1, G=2, T=3, N=4, padding=-1), shape ``(N, L)``.
         targets: Arrays named ``target`` (required) or ``target__<name>``, each integer or float
             with shape ``(N, output_bins, C)`` and the same ``C``; ``output_bins`` may differ.
+            ``None`` deliberately creates a sequence-only species (:data:`SEQUENCE_ONLY_ATTR`); an
+            empty mapping is malformed, not a synonym.
         ids: The ``N`` sequence IDs, in row order.
 
     Raises:
@@ -584,7 +666,8 @@ def write_species_arrays(
     """
     label = f"[{species}]"
     n_rows = validate_sequence_input(seq, ids=ids, label=label)
-    validate_target_inputs(targets, n_rows=n_rows, label=label)
+    if targets is not None:
+        validate_target_inputs(targets, n_rows=n_rows, label=label)
 
     root = zarr.open_group(str(store_path), mode="a")
     stamp_schema_version(root)
@@ -592,29 +675,46 @@ def write_species_arrays(
         _fail(ValueError, f"{label} species group already exists in {store_path}; refusing to overwrite it.")
     group = root.create_group(species)
     group.create_array("seq", data=seq.astype(np.int8, copy=False))
-    for name, array in sorted(targets.items()):
-        group.create_array(name, data=array)
+    if targets is None:
+        group.attrs[SEQUENCE_ONLY_ATTR] = True
+    else:
+        for name, array in sorted(targets.items()):
+            group.create_array(name, data=array)
     stored_ids = group.create_array("id", shape=(n_rows,), dtype=str)
     stored_ids[:] = np.asarray(list(ids), dtype=object)
-    validate_species_arrays(group, label=label)
+    if targets is None:
+        validate_sequence_only_arrays(group, label=label)
+    else:
+        validate_species_arrays(group, label=label)
 
 
 def check_store_alignment(ds: xr.Dataset, axis: AnnotationAxis, group: zarr.Group, *, label: str) -> None:
     """Check a validated annotation against a species' signal arrays without writing.
 
     Sequence rows match ``id (N,)``, ``seq (N, L)`` and ``target (N, output_bins, C)``;
-    track rows match ``C``. Reads IDs but only inspects the signal arrays' shapes.
+    track rows match ``C``. A sequence-only species has no tracks, so a tracks annotation is
+    rejected for it. Reads IDs but only inspects the signal arrays' shapes.
 
     Raises:
         InvalidAnnotationError: Annotation IDs or row counts do not match the stored arrays.
     """
-    n_samples, _output_bins, n_tracks = validate_species_arrays(group, label=label)
+    n_tracks: int | None
+    if is_sequence_only(group, label=label):
+        n_samples, n_tracks = validate_sequence_only_arrays(group, label=label), None
+    else:
+        n_samples, _output_bins, n_tracks = validate_species_arrays(group, label=label)
     if axis.name == "sequences":
         n_rows = int(ds.sizes[axis.dim])
         if n_samples != n_rows:
             _fail(InvalidAnnotationError, f"{label}: {n_rows} sequences but core arrays have {n_samples} rows.")
         ann.check_alignment(ds, axis, np.asarray(cast(zarr.Array, group["id"])[:]), label=label)
         return
+    if n_tracks is None:
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: the species is declared sequence-only ({SEQUENCE_ONLY_ATTR}) and has no targets, so it "
+            "has no tracks to annotate.",
+        )
     if int(ds.sizes[axis.dim]) != n_tracks:
         _fail(InvalidAnnotationError, f"{label}: {ds.sizes[axis.dim]} tracks but 'target' has {n_tracks}.")
 

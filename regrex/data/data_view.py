@@ -118,8 +118,15 @@ def check_positions(values: object, count: int, *, axis: AxisName, label: str, w
 
 
 def stored_rows(info: SpeciesInfo, axis: AxisName) -> int:
-    """Stored rows of *axis* for one species, from metadata."""
-    return info.n_tracks_data if axis == "tracks" else info.n_samples
+    """Stored rows of *axis* for one species, from metadata; a sequence-only species has no tracks."""
+    if axis != "tracks":
+        return info.n_samples
+    if info.n_tracks_data is None:
+        _fail(
+            ValueError,
+            f"[{info.name}] is sequence-only and has no tracks; select sequences only.",
+        )
+    return info.n_tracks_data
 
 
 @dataclass(frozen=True)

@@ -327,6 +327,7 @@ def test_packet_example_declares_split_and_strand_roles_without_coordinates() ->
         "path": None,
         "species": {
             SPECIES: {
+                "sequence_only": False,
                 "num_sequences": N_ROWS,
                 "num_tracks": 2,
                 "input_length": INPUT_LENGTH,

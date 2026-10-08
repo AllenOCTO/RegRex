@@ -2,8 +2,9 @@
 
 Current datasets are one Zarr store at schema version :data:`DATASET_SCHEMA_VERSION` (see
 :mod:`regrex.data.dataset_store`). Each species group contains aligned ``seq``, ``target`` and
-``id`` arrays plus, optionally, registered ``sequences`` and ``tracks`` annotations (see
-:mod:`regrex.data.annotations`).
+``id`` arrays and a registered ``tracks`` annotation, plus an optional ``sequences`` annotation (see
+:mod:`regrex.data.annotations`). A species declared sequence-only
+(:data:`~regrex.data.dataset_store.SEQUENCE_ONLY_ATTR`) has ``seq`` and ``id`` and no target or tracks.
 """
 
 from __future__ import annotations
@@ -31,11 +32,13 @@ from regrex.data.dataset_store import (
     AnnotationInventory,
     AnnotationStatus,
     check_entry,
+    is_sequence_only,
     model_input_length,
     open_store,
     read_inventory,
     require_present,
     target_array_names,
+    validate_sequence_only_arrays,
     validate_species_arrays,
     variable_names,
 )
@@ -112,14 +115,17 @@ class SpeciesInfo:
         n_samples: Number of windows ``N`` (``target`` axis 0).
         input_length: Model-input sequence length ``L``: the stored ``seq`` width minus the
             ``shift_pad`` flank recorded on each side (``0`` when the attr is absent).
-        output_bins: Target bins per window (``target`` axis 1).
-        n_tracks_data: Output tracks ``C`` in the stored target array (``target`` axis 2).
-        target_arrays: Names of target arrays present (``target`` plus any ``target__*``).
+        output_bins: Target bins per window (``target`` axis 1); ``None`` for a sequence-only
+            species, which has no target geometry.
+        n_tracks_data: Output tracks ``C`` in the stored target array (``target`` axis 2);
+            ``None`` for a sequence-only species.
+        target_arrays: Names of target arrays present (``target`` plus any ``target__*``); empty
+            for a sequence-only species.
         sequence_variables: Variable names on the registered sequence annotation, or ``()`` when
             none is registered.
         n_tracks_anno: Row count of the registered tracks annotation. :func:`open_dataset`
-            requires one per species with ``n_tracks_anno == n_tracks_data``; ``None`` only
-            for instances built without a store.
+            requires one per supervised species with ``n_tracks_anno == n_tracks_data``; ``None``
+            for a sequence-only species (which has no tracks) and for instances built without a store.
         split_variables: Names of the sequence variables with role ``split`` -- the values
             ``split_config: {method: annotation, column: ...}`` can select -- or ``()`` when no
             sequence annotation is registered.
@@ -129,14 +135,16 @@ class SpeciesInfo:
         strand_variable: Name of the tracks variable with role ``strand``, or ``None`` when no
             strandedness is declared.
         has_target_invalidity: Whether the sequence annotation declares all four geometry
-            variables, so the loader emits a per-row ``target_mask``.
+            variables, so the loader emits a per-row ``target_mask``; always ``False`` without targets.
+        sequence_only: Whether the species is declared sequence-only: it has sequences and IDs
+            but no measured targets, tracks or target metadata.
     """
 
     name: str
     n_samples: int
     input_length: int
-    output_bins: int
-    n_tracks_data: int
+    output_bins: int | None
+    n_tracks_data: int | None
     target_arrays: tuple[str, ...]
     sequence_variables: tuple[str, ...] = ()
     n_tracks_anno: int | None = None
@@ -144,6 +152,7 @@ class SpeciesInfo:
     target_metadata: Mapping[str, Mapping[str, object]] = field(default_factory=dict, hash=False)
     strand_variable: str | None = None
     has_target_invalidity: bool = False
+    sequence_only: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "target_metadata", _frozen_metadata(self.target_metadata))
@@ -222,8 +231,9 @@ class RegRexDataset:
             for e in self.inventory.entries
         ]
         lines += [
-            f"    {s.name}  N={s.n_samples}  bins={s.output_bins}  C={s.n_tracks_data}  "
-            f"targets={list(s.target_arrays)}  sequence_vars={list(s.sequence_variables)}  "
+            f"    {s.name}  N={s.n_samples}  "
+            + ("sequence-only (no targets)  " if s.sequence_only else f"bins={s.output_bins}  C={s.n_tracks_data}  ")
+            + f"targets={list(s.target_arrays)}  sequence_vars={list(s.sequence_variables)}  "
             f"n_tracks_anno={s.n_tracks_anno}  split_options={list(s.split_options) or 'none (add a split to train)'}"
             for s in self.species
         ]
@@ -248,10 +258,12 @@ def open_dataset(path: str | Path) -> RegRexDataset:
             the development ``annotations/regions`` layout (see :func:`open_store`).
         ValueError: The store contains no species group or a species' core arrays violate the
             canonical shape, dtype, or alignment contract, or declared target metadata is invalid.
+            A species without ``target`` is valid only when declared sequence-only.
         TypeError: The declared target metadata attr or an entry has the wrong type.
-        MissingAnnotationError: A species has no registered tracks annotation.
-        InvalidAnnotationError: The tracks annotation's row count differs from the target's
-            ``C``, a strand role is misplaced or repeated, or the sequence annotation declares
+        MissingAnnotationError: A supervised species has no registered tracks annotation.
+        InvalidAnnotationError: A sequence-only declaration contradicts the stored content (target
+            arrays, target metadata or a tracks annotation), the tracks annotation's row count
+            differs from the target's ``C``, a strand role is misplaced or repeated, or the sequence annotation declares
             an incomplete set of geometry variables.
     """
     store_path = resolve_store_path(path)
@@ -265,7 +277,13 @@ def open_dataset(path: str | Path) -> RegRexDataset:
         # three and are skipped; a partially present core layout is an explicit error.
         if not any(core_name in grp for core_name in ("seq", "target", "id")):
             continue
-        n_samples, output_bins, n_tracks_data = validate_species_arrays(grp, label=f"[{name}]")
+        sequence_only = is_sequence_only(grp, label=f"[{name}]")
+        output_bins: int | None = None
+        n_tracks_data: int | None = None
+        if sequence_only:
+            n_samples = validate_sequence_only_arrays(grp, label=f"[{name}]")
+        else:
+            n_samples, output_bins, n_tracks_data = validate_species_arrays(grp, label=f"[{name}]")
         input_length = model_input_length(cast(zarr.Array, grp["seq"]), label=f"[{name}]")
 
         label = f"{store_path} [{name}]"
@@ -277,6 +295,33 @@ def open_dataset(path: str | Path) -> RegRexDataset:
         tracks_entry = inventory.entry_for(name, "tracks")
         track_roles = _variable_roles(root, tracks_entry)
         n_tracks_anno = tracks_entry.n_rows if tracks_entry is not None else None
+        if sequence_only:
+            if tracks_entry is not None:
+                msg = (
+                    f"{label} is declared sequence-only but registers a tracks annotation ({tracks_entry.n_rows} "
+                    "rows); a species without targets has no tracks. Remove the tracks annotation or the "
+                    "sequence-only declaration."
+                )
+                logger.error(msg)
+                raise InvalidAnnotationError(msg)
+            # Partial geometry declarations stay invalid; without targets they mask nothing.
+            declared_target_invalidity(sequence_variables, label=label)
+            species.append(
+                SpeciesInfo(
+                    name=name,
+                    n_samples=n_samples,
+                    input_length=input_length,
+                    output_bins=None,
+                    n_tracks_data=None,
+                    target_arrays=(),
+                    sequence_variables=sequence_variables,
+                    n_tracks_anno=None,
+                    split_variables=split_vars,
+                    has_target_invalidity=False,
+                    sequence_only=True,
+                )
+            )
+            continue
         if n_tracks_anno is None:
             msg = (
                 f"{label} requires a registered tracks annotation with explicit track_id values, but has none; "
@@ -312,7 +357,7 @@ def open_dataset(path: str | Path) -> RegRexDataset:
 
     if not species:
         found = sorted(root.group_keys())
-        msg = f"No species groups (with 'seq'+'target') in Zarr store {store_path!r}; groups found: {found}"
+        msg = f"No species groups (with 'seq'+'id' and 'target', or sequence-only) in Zarr store {store_path!r}; groups found: {found}"
         logger.error(msg)
         raise ValueError(msg)
 

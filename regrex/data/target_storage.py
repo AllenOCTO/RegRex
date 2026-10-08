@@ -21,6 +21,8 @@ import zarr
 from zarr.core.common import JSON
 
 from regrex.data.dataset_store import (
+    TARGET_MATERIALIZATIONS_ATTR,
+    TARGET_METADATA_ATTR,
     is_target_array_name,
     open_store,
     species_group,
@@ -51,11 +53,8 @@ __all__ = [
 logger = setup_logger(__name__)
 
 TARGET_PIPELINE_FINGERPRINT_ATTR = "target_processing_fingerprint"
-TARGET_MATERIALIZATIONS_ATTR = "target_materializations"
 #: Track order the dataset labels tracks with; a derived array must match it or be rejected.
 CELLTYPE_NAMES_ATTR = "celltype_names"
-#: Species-group attr mapping each target array name to its declared :class:`TargetMetadata`.
-TARGET_METADATA_ATTR = "regrex_target_metadata"
 
 
 def _fail(exc_type: type[Exception], message: str) -> NoReturn:

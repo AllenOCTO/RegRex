@@ -11,7 +11,7 @@ import zarr
 
 from regrex.data.annotation_access import publish_frame
 from regrex.data.annotations import SEQUENCES, VariableInfo, split_info
-from regrex.data.dataset_store import stamp_schema_version
+from regrex.data.dataset_store import stamp_schema_version, write_species_arrays
 from regrex.utils.sequence_encoding import NUM_BASES
 
 _SPLIT_LIKE_PREFIX = "fold_"
@@ -112,4 +112,28 @@ def make_store(
     ids[:] = np.asarray(sequences["id"], dtype=object)
     if annotations:
         publish_annotations(store, species, sequences, track_ids, variables=variables)
+    return str(store)
+
+
+def make_sequence_only_store(
+    store: str | Path,
+    species: str = "human",
+    *,
+    seq: np.ndarray | None = None,
+    sequences: pd.DataFrame | None = None,
+    variables: Mapping[str, str | VariableInfo] | None = None,
+    seed: int = 0,
+) -> str:
+    """Create a species group declared sequence-only: ``seq``, ``id``, the marker and a sequences annotation.
+
+    ``seq`` defaults to random canonical bases ``(len(sequences), 8)``; ``sequences`` defaults to
+    coordinate-free rows ``<species>_<i>``. No target, tracks annotation or target metadata is written.
+    """
+    if sequences is None:
+        n_rows = 4 if seq is None else len(seq)
+        sequences = pd.DataFrame({"id": [f"{species}_{i}" for i in range(n_rows)]})
+    if seq is None:
+        seq = np.random.default_rng(seed).integers(0, NUM_BASES, size=(len(sequences), 8), dtype=np.int8)
+    write_species_arrays(store, species, seq=seq, targets=None, ids=list(sequences["id"]))
+    publish_annotations(store, species, sequences, variables=variables)
     return str(store)
