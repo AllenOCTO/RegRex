@@ -109,7 +109,12 @@ def execute(composition: TrainingComposition) -> TrainingRun:
         device = next(network.parameters()).device
         from regrex.train import fit
 
-        outcome = fit(cfg, run_dir=composition.output_dir, network=network, resume=False, callbacks=[checks])
+        try:
+            outcome = fit(cfg, run_dir=composition.output_dir, network=network, resume=False, callbacks=[checks])
+        finally:  # the caller's modes and device, also when the run fails
+            for module, training in modes.items():
+                module.training = training
+            network.to(device)
     callback = outcome.trainer.checkpoint_callback
     if not isinstance(callback, ModelCheckpoint):
         callback = None
@@ -122,9 +127,6 @@ def execute(composition: TrainingComposition) -> TrainingRun:
         )
     metrics = {name: _captured(value) for name, value in outcome.trainer.callback_metrics.items()}
     outcome.module.load_state_dict(torch.load(best, map_location="cpu", weights_only=False)["state_dict"])
-    for module, training in modes.items():
-        module.training = training
-    network.to(device)
     last = Path(callback.last_model_path) if callback is not None and callback.last_model_path else None
     checkpoints = tuple(sorted(path for path in checkpoint_dir.rglob("*.ckpt") if path.is_file()))
     return TrainingRun(
@@ -219,12 +221,12 @@ class _BatchContract(L.Callback):
         self.on_fit_end(trainer, pl_module)
 
     def on_train_batch_start(self, trainer: L.Trainer, pl_module: L.LightningModule, batch: Any, batch_idx: int):
-        self._check(self.targets, batch["target"], "target")
+        self._check(self.targets, _unmasked_targets(batch), "target")
 
     def on_validation_batch_start(
         self, trainer: L.Trainer, pl_module: L.LightningModule, batch: Any, batch_idx: int, dataloader_idx: int = 0
     ):
-        self._check(self.targets, batch["target"], "target")
+        self._check(self.targets, _unmasked_targets(batch), "target")
 
     def _check_predictions(self, _module: torch.nn.Module, _inputs: Any, output: torch.Tensor) -> None:
         self._check(self.predictions, output.detach(), "prediction")
@@ -235,6 +237,12 @@ class _BatchContract(L.Callback):
             problem = check(values)
             if problem is not None:
                 raise _config_error(ValueError, f"Training.run: a {label} batch breaks {name}: it holds {problem}.")
+
+
+def _unmasked_targets(batch: Mapping[str, torch.Tensor]) -> torch.Tensor:
+    """Targets ``(B, output_bins, C)`` without the bins ``target_mask`` ``(B, output_bins)`` marks invalid."""
+    mask = batch.get("target_mask")
+    return batch["target"] if mask is None else batch["target"][mask.bool()]
 
 
 def _captured(value: torch.Tensor | float) -> float | torch.Tensor:

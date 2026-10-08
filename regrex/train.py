@@ -150,7 +150,8 @@ def fit(
         cfg: Composed ``config_train`` or ``config_finetune`` config.
         run_dir: Run output directory, for auto-resume and the W&B run ID.
         network: Live model to train instead of building one from ``cfg``; see
-            :class:`~regrex.models.lightning_module.BaseLightningModule`.
+            :class:`~regrex.models.lightning_module.BaseLightningModule`. A two-stage Stage 2
+            reloads a new module from the Stage-1 checkpoint, so it does not train *network*.
         resume: Resume from ``resume_from_checkpoint`` or ``<run_dir>/checkpoints/last.ckpt``
             when present (:func:`resolve_ckpt_path`); ``False`` always starts fresh.
         callbacks: Callbacks added to the configured ones.

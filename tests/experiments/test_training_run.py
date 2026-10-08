@@ -17,6 +17,7 @@ import pandas as pd
 import pytest
 import torch
 import yaml
+import zarr
 
 import regrex as rr
 import regrex.experiments as rexp
@@ -297,3 +298,37 @@ def test_run_refuses_requirements_it_cannot_check(tmp_path):
     with pytest.raises(NotImplementedError, match="loader.memory_store"):
         training.run()
     assert not (tmp_path / "run").exists()
+
+
+@pytest.mark.parametrize(("value", "error"), [(float("nan"), None), (-1.0, "targets.finite_nonnegative")])
+def test_run_checks_every_unmasked_target(tmp_path, value, error):
+    """A NaN in a masked edge bin is allowed; a negative count in a used bin stops the run."""
+    family = FAMILIES["enformer"]
+    conf = _config_dir(tmp_path, "enformer", family)
+    n = 12
+    sequences = pd.DataFrame(
+        {
+            "id": [f"s{i}" for i in range(n)],
+            "chromosome": [f"chr{i + 1}" for i in range(n)],
+            "start": np.arange(n) * 10_000,
+            "end": np.arange(n) * 10_000 + family.input_length,
+            "left_pad": np.zeros(n, dtype=np.int64),
+            "right_pad": np.zeros(n, dtype=np.int64),
+            "tgt_n_left_invalid": np.ones(n, dtype=np.int64),  # bin 0 is outside the measured window
+            "tgt_n_right_invalid": np.zeros(n, dtype=np.int64),
+        }
+    )
+    store = make_store(
+        tmp_path / "s.zarr", species="human", input_length=family.input_length, output_bins=8, sequences=sequences
+    )
+    target = zarr.open_group(store)["human"]["target"]
+    target[:, 0 if error is None else 3, 0] = value
+    add_split(store, "human", "fold_0", ["train"] * 8 + ["val"] * 4, description="Synthetic fold.")
+    publish_target_metadata(store, "human", {"target": {"kind": "continuous"}})
+    data = rr.Data(store).select(species="human").split("fold_0")
+    training = _training(rr.Model("tiny_enformer", config_dirs=[conf]), data, family, conf, tmp_path / "run")
+    if error is None:
+        assert np.isfinite(training.run().metrics["val__loss"])
+    else:
+        with pytest.raises(ValueError, match=error):
+            training.run()
