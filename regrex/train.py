@@ -43,6 +43,7 @@ from pathlib import Path
 
 import hydra
 import lightning as L
+import torch
 from dotenv import load_dotenv
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
@@ -142,6 +143,7 @@ def fit(
     network: BaseModel | None = None,
     resume: bool = True,
     callbacks: Sequence[L.Callback] = (),
+    loss: torch.nn.Module | None = None,
     model_choice: str | None = None,
 ) -> FitOutcome:
     """Train and validate one composed training config; the core path behind the CLI and ``Training.run``.
@@ -155,6 +157,7 @@ def fit(
         resume: Resume from ``resume_from_checkpoint`` or ``<run_dir>/checkpoints/last.ckpt``
             when present (:func:`resolve_ckpt_path`); ``False`` always starts fresh.
         callbacks: Callbacks added to the configured ones.
+        loss: Live loss to train with instead of instantiating ``cfg.loss``.
         model_choice: Model preset name, for logging only.
     """
     is_finetuning = cfg.get("finetuning") is not None
@@ -194,14 +197,15 @@ def fit(
         )
         logger.info("Initializing model for finetuning...")
         logger.info("Finetuning configuration:")
-        if "pretrained_model" in cfg.finetuning:
-            pretrained_cfg = cfg.finetuning.pretrained_model
-            if "name" in pretrained_cfg:
-                logger.info(f"  Pretrained model: {pretrained_cfg.name}")
-            elif "model_name" in pretrained_cfg:
-                logger.info(f"  Pretrained model: {pretrained_cfg.model_name}")
-            elif "checkpoint_path" in pretrained_cfg:
-                logger.info(f"  Checkpoint: {pretrained_cfg.checkpoint_path}")
+        pretrained_cfg = cfg.finetuning.get("pretrained_model") or {}  # null: a supplied network
+        for key, label in (
+            ("name", "Pretrained model"),
+            ("model_name", "Pretrained model"),
+            ("checkpoint_path", "Checkpoint"),
+        ):
+            if key in pretrained_cfg:
+                logger.info(f"  {label}: {pretrained_cfg.get(key)}")
+                break
         if cfg.finetuning.get("adapter"):
             logger.info(f"  Head: {cfg.finetuning.adapter.get('_target_')}")
         else:
@@ -222,14 +226,15 @@ def fit(
         target_names=target_names,
         model_config=model_config,
         optimizer_config=cfg.optimizer,
-        scheduler_config=cfg.scheduler,
-        loss_fn_config=cfg.loss,
+        scheduler_config=cfg.get("scheduler"),
+        loss_fn_config=cfg.get("loss"),
         learning_rate=cfg.learning_rate,
         train_metrics_config=cfg.metrics.train_metrics,
         val_metrics_config=cfg.metrics.val_metrics,
         finetuning_config=cfg.get("finetuning"),
         input_length=datamodule.input_length,
         network=network,
+        loss_fn=loss,
     )
 
     # Instantiate callbacks
@@ -271,6 +276,9 @@ def fit(
 
     # Fit (Stage 1 when two-stage finetuning is enabled)
     logger.info(f"Starting {'finetuning' if is_finetuning else 'training'}...")
+    # Reseed after construction, so training draws the same stream whether the model was built
+    # here, loaded, or supplied already built (Training.run builds it under its own seeded scope).
+    L.seed_everything(cfg.seed, workers=True)
     trainer.fit(
         model=model,
         datamodule=datamodule,

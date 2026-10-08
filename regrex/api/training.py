@@ -68,6 +68,15 @@ def _load_recorded(
     """Load the checkpoint *record* names by selector, or an explicit path, as a new Model."""
     from .model import Model
 
+    model = record.provenance.get("model")
+    if isinstance(model, Mapping) and model.get("origin") == "module":
+        message = (
+            f"{owner}.load_model: this run trained a borrowed module (Model.from_module), whose checkpoints "
+            "record no architecture to rebuild. The trained Model holds the best weights; to reload a file, "
+            "load its state_dict into a module of the same architecture."
+        )
+        logger.error(message)
+        raise ValueError(message)
     if checkpoint in ("best", "last"):
         path = record.best_checkpoint if checkpoint == "best" else record.last_checkpoint
         if path is None:

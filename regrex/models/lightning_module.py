@@ -76,14 +76,15 @@ class BaseLightningModule(L.LightningModule):
         target_names: list[str] | dict[str, list[str]],
         model_config: dict,
         optimizer_config: dict,
-        scheduler_config: dict,
-        loss_fn_config: dict,
+        scheduler_config: dict | None,
+        loss_fn_config: dict | None,
         learning_rate: float,
         train_metrics_config: list[dict],
         val_metrics_config: list[dict],
         finetuning_config: dict | None = None,
         input_length: int | None = None,
         network: BaseModel | None = None,
+        loss_fn: nn.Module | None = None,
     ):
         """
         Args:
@@ -96,6 +97,8 @@ class BaseLightningModule(L.LightningModule):
                 already predict ``target_names`` in order at ``input_length``;
                 ``finetuning_config.freezing`` still applies. The configs are saved
                 unchanged, so a checkpoint reloads without it.
+            loss_fn: A live loss to train with as is, instead of instantiating
+                ``loss_fn_config`` (then ``None``); it is not saved in the hyperparameters.
         """
         super().__init__()
         self.save_hyperparameters(
@@ -110,6 +113,7 @@ class BaseLightningModule(L.LightningModule):
                 "species",
                 "target_names",
                 "network",
+                "loss_fn",
             ]
         )
         # Save configs as plain Python dicts so torch.load(weights_only=True) can deserialize them.
@@ -158,8 +162,8 @@ class BaseLightningModule(L.LightningModule):
         self.optimizer_config = copy.deepcopy(optimizer_config)
         self.scheduler_config = copy.deepcopy(scheduler_config)
 
-        # Instantiate loss function
-        self.loss_fn = hydra.utils.instantiate(loss_fn_config)
+        # Instantiate loss function, unless a live one is supplied
+        self.loss_fn = loss_fn if loss_fn is not None else hydra.utils.instantiate(loss_fn_config)
 
         # Instantiate metrics — all share the same update(preds, target, mask)
         # signature with (B, L, C) tensors, making them interchangeable.
@@ -196,7 +200,11 @@ class BaseLightningModule(L.LightningModule):
         input_length: int | None,
         freezing_config: dict | None,
     ) -> BaseModel:
-        """Check that *network* already fits the data, then apply *freezing_config* to it."""
+        """Check that *network* already fits the data, then apply this run's *freezing_config* to it.
+
+        Every parameter is made trainable first, so a module frozen by an earlier run follows
+        this run's freezing alone.
+        """
         problems = []
         if _to_plain(network.target_names) != _to_plain(target_names):
             problems.append(f"target_names {_to_plain(network.target_names)} != data {_to_plain(target_names)}")
@@ -206,9 +214,10 @@ class BaseLightningModule(L.LightningModule):
             msg = f"The supplied {type(network).__name__} does not fit the training data: {'; '.join(problems)}."
             logger.error(msg)
             raise ValueError(msg)
-        if freezing_config:
-            from regrex.training.freezing import apply_freezing_config
+        from regrex.training.freezing import apply_freezing_config, unfreeze_params
 
+        unfreeze_params(network)
+        if freezing_config:
             apply_freezing_config(network, freezing_config)
         return network
 
@@ -257,7 +266,13 @@ class BaseLightningModule(L.LightningModule):
         # 1. Load pretrained model
         pretrained_config = finetuning_config.get("pretrained_model", {})
         if not pretrained_config:
-            raise ValueError("finetuning_config must contain 'pretrained_model' section")
+            msg = (
+                "finetuning_config has no 'pretrained_model' to load. A model trained from a borrowed "
+                "module (Model.from_module) records no architecture, so its checkpoint cannot be rebuilt; "
+                "load the weights into a module of the same architecture with load_state_dict."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
 
         # Load via checkpoint utils
         pretrained_model = hydra.utils.instantiate(pretrained_config, _convert_="all")
@@ -665,6 +680,8 @@ class BaseLightningModule(L.LightningModule):
 
         trainable_params = [p for p in self.parameters() if p.requires_grad]
         optimizer = hydra.utils.instantiate(self.optimizer_config, params=trainable_params)
+        if not self.scheduler_config:  # no scheduler: a constant learning rate
+            return {"optimizer": optimizer}
         scheduler = hydra.utils.instantiate(self.scheduler_config, optimizer=optimizer)
 
         if isinstance(scheduler, ReduceLROnPlateau):

@@ -778,30 +778,38 @@ behind the CLI, and returns a `TrainingResult` with one stage, `train`:
 2. An unbuilt declaration is built once from its Data-bound values under the run `seed`; a
    checkpoint, loaded or borrowed Model starts from its current weights. The built model is
    bound to the Data again, so checks deferred until loading run now.
-3. Lightning fits with validation and writes checkpoints under `output_dir/checkpoints`, which
-   must hold none yet; nothing auto-resumes. `freezing` keeps frozen modules in eval mode, so
-   their BatchNorm statistics stay fixed, while trainable modules train.
-4. The selected best checkpoint is restored into the Model, whose modules return to the
+3. Lightning fits with validation and writes checkpoints where the `model_checkpoint` callback
+   points (`output_dir/checkpoints` unless overridden), which must hold none yet; nothing
+   auto-resumes. Each run applies its own `freezing` to every parameter, so a Model frozen by
+   an earlier run trains fully under `freezing=None`. Frozen modules stay in eval mode, so
+   their BatchNorm statistics stay fixed, while trainable modules train. A task's live loss
+   is the object the run calls.
+4. Training draws its random stream from the run `seed` after the model exists, as the CLI
+   does, so `to_yaml` replayed with `python -m regrex.train` repeats the same experiment.
+5. The selected best checkpoint is restored into the Model, whose modules return to the
    train/eval modes and device they had. A run with no best checkpoint fails.
 
-Execution checks from preview's `pending` list are enforced: target requirements
-(`targets.finite_nonnegative`, `targets.integer_counts` for counts targets, `targets.one_hot`)
-on every training and validation batch, `predictions.nonnegative` on every forward pass, train
+Every unmasked target must be finite (`targets.finite`), for any task. Execution checks from
+preview's `pending` list are enforced too: target requirements (`targets.finite_nonnegative`,
+`targets.integer_counts` for counts targets, `targets.one_hot`) on every training and
+validation batch, `predictions.nonnegative` on every forward pass, train
 and validation rows on the split, and `freezing` groups when they are applied. A requirement
 the runner cannot check yet stops the run before it starts: a Data `selection`, in-memory Data
 (`Data.from_arrays`), and the classification label checks. The caller's random generators,
 Lightning seed variables and matmul precision are restored afterwards.
 
 `result.model` is the supplied Model. `metrics` are the trainer's final logged values;
-`artifacts` maps each written checkpoint, relative to `output_dir`, to its path; `config` is
+`artifacts` maps each written checkpoint, by its path within the checkpoint directory, to its path; `config` is
 the resolved run config; `provenance` records package versions, seed, accelerator, devices,
 precision, the Model, the Data path and the selected checkpoint. `load_model("best")`,
 `load_model("last")` or `load_model(path)` loads a checkpoint as a new Model with
-`Model.from_checkpoint`. A second run needs a fresh Model (or one deliberately continued from
+`Model.from_checkpoint`; for a borrowed `Model.from_module` it fails, since its checkpoints
+record no architecture, while `result.model` still holds the best weights. A second run needs a fresh Model (or one deliberately continued from
 these weights) and a new `output_dir`. The composed setup's `logger` (W&B by default) and
 trainer settings apply unchanged; pass `overrides` such as `"~logger"` or
 `"trainer.accelerator=cpu"` to change them. The `visualize_tracks` and `correlation_heatmap`
-callbacks log images to W&B; set them to `null` when running without it.
+callbacks log images to W&B; set them to `null` when running without it. `"~scheduler"` trains
+at a constant learning rate on both the API and the CLI.
 
 ### Export and replay
 

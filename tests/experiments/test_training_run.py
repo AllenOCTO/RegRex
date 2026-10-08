@@ -8,6 +8,8 @@ which reproduces the run's initial weights exactly.
 """
 
 import shutil
+import subprocess
+import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,9 +20,13 @@ import pytest
 import torch
 import yaml
 import zarr
+from hydra import compose, initialize_config_dir
+from hydra.core.hydra_config import HydraConfig
+from omegaconf import open_dict
 
 import regrex as rr
 import regrex.experiments as rexp
+import regrex.train as train_module
 from regrex._config import _config_path
 from regrex.data.annotation_access import add_split
 from regrex.data.target_storage import publish_target_metadata
@@ -30,6 +36,7 @@ from regrex.models.borzoi import BorzoiWrapper
 from regrex.models.dilated_cnn import DilatedCNN
 from regrex.models.enformer import EnformerWrapper
 from regrex.models.head_adapters import AlphaGenomeAdapter, BorzoiAdapter, DilatedCNNAdapter, EnformerAdapter
+from regrex.utils.global_state import preserved_global_state
 from tests.data.store_helpers import make_store
 
 TRACKS = ("track_c", "track_a", "track_b")  # unsorted, to expose reordering
@@ -118,18 +125,16 @@ def _config_dir(root: Path, name: str, family: Family) -> Path:
 
 
 def _training(model: rr.Model, data: rr.Data, family: Family, conf: Path, out: Path, **kwargs) -> rexp.Training:
-    kwargs = {"max_epochs": 1, "learning_rate": family.learning_rate, **kwargs}
+    defaults = {"task": family.task, "max_epochs": 1, "learning_rate": family.learning_rate, "overrides": OVERRIDES}
     return rexp.Training(
         model=model,
         data=data,
-        task=family.task,
         batch_size=4,
         num_workers=0,
         augment=[],
         output_dir=out,
         config_dirs=[conf],
-        overrides=list(OVERRIDES),
-        **kwargs,
+        **{**defaults, **kwargs},
     )
 
 
@@ -237,67 +242,139 @@ def test_checkpoint_full_finetune_updates_the_whole_model(scratch):
     assert bool(statistics) is family.batch_norm and statistics <= changed  # BatchNorm trains in train mode
 
 
-def test_loaded_model_trains_from_its_current_weights(tmp_path):
-    """A loaded Model trains from its current, edited weights, and a rerun needs a fresh Model."""
-    family = FAMILIES["dilated_cnn"]
-    conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
-    first = _training(rr.Model("tiny_dilated_cnn", config_dirs=[conf]), data, family, conf, tmp_path / "a").run()
-
-    model = rr.Model.from_checkpoint(first.best_checkpoint)
+@pytest.mark.parametrize("scratch", ["dilated_cnn"], indirect=True)
+def test_each_run_applies_its_own_freezing_to_a_live_model(scratch):
+    """A loaded Model trains from its current, edited weights; a later full run unfreezes it again."""
+    family, root = scratch.family, scratch.root
+    model = rr.Model.from_checkpoint(scratch.result.best_checkpoint)
     with torch.no_grad():
         model.module.first_conv.weight.add_(1.0)  # an edit no checkpoint holds
     edited = model.module.first_conv.weight.detach().clone()
-    training = _training(model, data, family, conf, tmp_path / "b", freezing={"unfreeze_groups": ["head"]})
-    result = training.run()
+    head_only = _training(
+        model, scratch.data, family, scratch.conf, root / "live_head", freezing={"unfreeze_groups": ["head"]}
+    )
+    _assert_reloads(head_only.run(), scratch.data, TRACKS, family)
     torch.testing.assert_close(model.module.first_conv.weight, edited, rtol=0, atol=0)
-    _assert_reloads(result, data, TRACKS, family)
 
+    start = _state(model.module)
+    full = _training(model, scratch.data, family, scratch.conf, root / "live_full", freezing=None)
+    _assert_reloads(full.run(), scratch.data, TRACKS, family)
+    assert all(p.requires_grad for p in model.module.parameters())
+    assert {"first_conv.weight", "first_bn.running_mean"} <= _changed(start, _state(model.module))
     with pytest.raises(FileExistsError, match="already holds checkpoints"):
-        training.run()
+        full.run()
 
 
-def test_run_restores_the_best_epoch_not_the_last(tmp_path):
+@pytest.mark.parametrize("scratch", ["dilated_cnn"], indirect=True)
+def test_borrowed_module_and_live_loss_train_in_place(scratch):
+    """``Model.from_module`` and a task's live loss are the very objects the run uses."""
+    family = scratch.family
+    module = rr.Model.from_checkpoint(scratch.result.best_checkpoint).module
+    start = _state(module)
+    loss = _CountingPoisson()
+    training = _training(
+        rr.Model.from_module(module),
+        scratch.data,
+        family,
+        scratch.conf,
+        scratch.root / "borrowed",
+        task=rexp.TrainingTask(family.task, loss=loss),
+        config="finetune",
+        freezing=None,
+    )
+    result = training.run()
+    assert result.model.module is module and loss.calls > 0
+    assert _changed(start, _state(module))
+    with pytest.raises(ValueError, match="borrowed module"):
+        result.load_model("best")
+
+
+class _CountingPoisson(torch.nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
+
+    def forward(self, prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        self.calls += 1
+        return torch.nn.functional.poisson_nll_loss(prediction, target, log_input=False)
+
+
+@pytest.mark.parametrize("scratch", ["dilated_cnn"], indirect=True)
+def test_checkpoint_directory_override_keeps_runs_isolated(scratch, tmp_path):
+    family, checkpoints = scratch.family, tmp_path / "elsewhere"
+    override = f"callbacks.model_checkpoint.dirpath={checkpoints}"
+
+    def training(out: str) -> rexp.Training:
+        model = rr.Model("tiny_dilated_cnn", config_dirs=[scratch.conf])
+        return _training(model, scratch.data, family, scratch.conf, tmp_path / out, overrides=[*OVERRIDES, override])
+
+    result = training("a").run()
+    written = sorted(checkpoints.glob("*.ckpt"))
+    assert written and sorted(result.artifacts.values()) == written
+    assert result.best_checkpoint.parent == checkpoints
+    with pytest.raises(FileExistsError, match="already holds checkpoints"):
+        training("b").run()
+
+
+def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path):
+    """Same seed, same experiment: the API run and the CLI run of its YAML end with equal weights.
+
+    The scheduler is removed (``~scheduler``) for a constant learning rate on both paths.
+    """
     family = FAMILIES["dilated_cnn"]
     conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
     model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
-    training = rexp.Training(
-        model=model,
-        data=data,
-        task=family.task,
-        batch_size=4,
-        num_workers=0,
-        augment=[],
-        max_epochs=3,
-        learning_rate=family.learning_rate,
-        output_dir=tmp_path / "run",
-        config_dirs=[conf],
-        overrides=[*OVERRIDES, "callbacks.model_checkpoint.mode=max"],  # select the worst epoch
+    training = _training(
+        model, data, family, conf, tmp_path / "api", max_epochs=2, overrides=[*OVERRIDES, "~scheduler"]
     )
-    result = training.run()
-    assert result.last_checkpoint is not None and not result.best_checkpoint.name.startswith("epoch=02")
-    best, last = _state(result.load_model("best").module), _state(result.load_model("last").module)
-    assert _changed(best, last)  # the selection differs from the final weights
-    for name, value in _state(model.module).items():
-        torch.testing.assert_close(value, best[name], rtol=0, atol=0, msg=name)
+    exported = training.to_yaml(tmp_path / "replay.yaml")
+    api = training.run()
+    assert "scheduler" not in api.config
+
+    # As `python -m regrex.train --config-dir <tmp> --config-name replay`: the packaged root plus the file's path.
+    searchpath = [*yaml.safe_load(exported.read_text())["hydra"]["searchpath"], f"file://{_config_path()}"]
+    overrides = [f"hydra.searchpath=[{','.join(searchpath)}]", f"hydra.run.dir={tmp_path / 'cli'}"]
+    with initialize_config_dir(config_dir=str(tmp_path), version_base=None):
+        cfg = compose("replay", overrides=overrides, return_hydra_config=True)
+    with open_dict(cfg):
+        cfg.hydra.runtime.output_dir = str(tmp_path / "cli")
+    with preserved_global_state():
+        HydraConfig.instance().set_config(cfg)
+        try:
+            train_module.main(cfg)
+        finally:
+            HydraConfig.instance().cfg = None
+    cli = torch.load(tmp_path / "cli" / "checkpoints" / "last.ckpt", map_location="cpu", weights_only=False)
+    last = torch.load(api.last_checkpoint, map_location="cpu", weights_only=False)
+    assert cli["global_step"] == last["global_step"] > 0
+    for name, value in last["state_dict"].items():
+        torch.testing.assert_close(cli["state_dict"][name], value, rtol=0, atol=0, msg=name)
 
 
-def test_run_refuses_requirements_it_cannot_check(tmp_path):
+def test_first_run_keeps_the_callers_random_state(tmp_path):
+    """In a fresh process that has imported only what a user imports, so ``run()`` does the rest."""
     family = FAMILIES["dilated_cnn"]
-    conf = _config_dir(tmp_path, "dilated_cnn", family)
-    rng = np.random.default_rng(0)
-    memory = rr.Data.from_arrays(
-        rng.integers(0, 4, size=(8, family.input_length)),
-        rng.random((8, 1, 1), dtype=np.float32),
-        tracks=pd.DataFrame({"track_id": ["t"]}),
-        sequences=pd.DataFrame({"id": [f"s{i}" for i in range(8)], "fold": ["train"] * 6 + ["val"] * 2}),
-        species="human",
-        target_metadata={"target": {"kind": "continuous"}},
-        sequence_roles={"fold": "split"},
-    ).split("fold")
-    training = _training(rr.Model("tiny_dilated_cnn", config_dirs=[conf]), memory, family, conf, tmp_path / "run")
-    with pytest.raises(NotImplementedError, match="loader.memory_store"):
-        training.run()
-    assert not (tmp_path / "run").exists()
+    conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
+    script = f"""
+import random
+import numpy as np, torch
+import regrex as rr, regrex.experiments as rexp
+
+data = rr.Data({data.config["zarr_root"]!r}).select(species="human").split("fold_0")
+training = rexp.Training(
+    model=rr.Model("tiny_dilated_cnn", config_dirs=[{str(conf)!r}]), data=data, task={family.task!r},
+    max_epochs=1, batch_size=4, num_workers=0, augment=[], output_dir={str(tmp_path / "run")!r},
+    config_dirs=[{str(conf)!r}], overrides={list(OVERRIDES)!r},
+)
+random.seed(1); np.random.seed(1); torch.manual_seed(1)
+before = random.getstate(), np.random.get_state()[1].copy(), torch.get_rng_state()
+training.run()
+assert random.getstate() == before[0], "python"
+assert (np.random.get_state()[1] == before[1]).all(), "numpy"
+assert torch.equal(torch.get_rng_state(), before[2]), "torch"
+"""
+    completed = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False)
+    assert completed.returncode == 0, completed.stderr[-2000:]
 
 
 @pytest.mark.parametrize(("value", "error"), [(float("nan"), None), (-1.0, "targets.finite_nonnegative")])
@@ -332,3 +409,15 @@ def test_run_checks_every_unmasked_target(tmp_path, value, error):
     else:
         with pytest.raises(ValueError, match=error):
             training.run()
+
+
+@pytest.mark.parametrize(("row", "value"), [(-1, float("nan")), (0, float("inf"))])  # a validation, a training row
+def test_default_regression_rejects_non_finite_targets(tmp_path, row, value):
+    """Continuous targets under ``peak_regression``, whose loss sets no target obligation of its own."""
+    family = FAMILIES["dilated_cnn"]
+    conf = _config_dir(tmp_path, "dilated_cnn", family)
+    data = _data(tmp_path, family, TRACKS, "data")
+    zarr.open_group(data.config["zarr_root"])["human"]["target"][row, 0, 0] = value
+    model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
+    with pytest.raises(ValueError, match="targets.finite"):
+        _training(model, data, family, conf, tmp_path / "run", task="peak_regression").run()

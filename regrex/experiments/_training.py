@@ -200,11 +200,13 @@ class Training:
                 ``selection`` or in-memory Data.
             FileExistsError: ``output_dir`` already holds checkpoints.
         """
-        from regrex.training.execution import execute
+        from regrex.utils.global_state import preserved_global_state
 
+        with preserved_global_state():  # importing Lightning reseeds Python's random generator
+            from regrex.training.execution import execute
         run = execute(self._composition)
         self._composition = run.composition
-        artifacts = {str(path.relative_to(run.composition.output_dir)): path for path in run.checkpoints}
+        artifacts = run.artifacts
         stage = TrainingStageResult(
             metrics=run.metrics,
             config=run.config,
@@ -232,7 +234,8 @@ class Training:
 def _not_implemented(operation: str, reason: str) -> NoReturn:
     raise _config_error(
         NotImplementedError,
-        f"{operation}: {reason}. Training composes, previews and exports a run; execution is a later release.",
+        f"{operation}: {reason}. Training.run executes one stage from fresh weights or the Model's current "
+        "weights; run a second Training for a further stage.",
     )
 
 

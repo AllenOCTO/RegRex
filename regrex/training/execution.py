@@ -11,16 +11,12 @@ from the config, as the CLI seeds it.
 
 from __future__ import annotations
 
-import os
-import random
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, cast
 
 import lightning as L
-import numpy as np
 import torch
 from lightning.pytorch.callbacks import ModelCheckpoint
 from omegaconf import OmegaConf
@@ -29,11 +25,16 @@ import regrex
 from regrex._config import _config_error
 from regrex.models.base import BaseModel
 from regrex.training.composition import TrainingComposition
+from regrex.utils.global_state import preserved_global_state
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
 _Check = Callable[[torch.Tensor], str | None]
+
+
+def _finite(values: torch.Tensor) -> str | None:
+    return None if bool(torch.isfinite(values).all()) else "a NaN or infinite value"
 
 
 def _finite_nonnegative(values: torch.Tensor) -> str | None:
@@ -53,6 +54,8 @@ def _nonnegative(values: torch.Tensor) -> str | None:
     return None if bool((values >= 0).all()) else "a negative value"
 
 
+# Checked for every run, whatever the task: no loss or metric is meaningful on these.
+_ALWAYS = {"targets.finite": _finite}
 # Obligations checked on every training and validation batch, keyed by obligation check.
 _TARGET_CHECKS: dict[str, _Check] = {
     "targets.finite_nonnegative": _finite_nonnegative,
@@ -74,7 +77,7 @@ class TrainingRun:
     metrics: Mapping[str, float | torch.Tensor]
     config: Mapping[str, Any]
     provenance: Mapping[str, Any]
-    checkpoints: tuple[Path, ...]
+    artifacts: Mapping[str, Path]  # each checkpoint written, by its path within the checkpoint directory
     best_checkpoint: Path
     last_checkpoint: Path | None
 
@@ -92,17 +95,17 @@ def execute(composition: TrainingComposition) -> TrainingRun:
     """
     _require_ready(composition)
     checks = _batch_checks(composition)
-    checkpoint_dir = composition.output_dir / "checkpoints"
+    cfg = composition.run_config()
+    checkpoint_dir = _checkpoint_dir(cfg)
     if checkpoint_dir.exists() and any(checkpoint_dir.iterdir()):
         raise _config_error(
             FileExistsError,
-            f"Training.run: {checkpoint_dir} already holds checkpoints. Choose a new output_dir; "
-            "resuming a run is not supported yet.",
+            f"Training.run: {checkpoint_dir} already holds checkpoints. Choose a new output_dir (or "
+            "checkpoint dirpath); resuming a run is not supported yet.",
         )
     frozen = composition.for_run()
-    cfg = composition.run_config()
     state = composition.model.state
-    with _preserved_global_state():
+    with preserved_global_state():
         network = state.materialize(seed=composition.seed, declaration=composition.model.declaration)
         _require_built_fit(composition)
         modes = {module: module.training for module in network.modules()}
@@ -110,7 +113,14 @@ def execute(composition: TrainingComposition) -> TrainingRun:
         from regrex.train import fit
 
         try:
-            outcome = fit(cfg, run_dir=composition.output_dir, network=network, resume=False, callbacks=[checks])
+            outcome = fit(
+                cfg,
+                run_dir=composition.output_dir,
+                network=network,
+                resume=False,
+                callbacks=[checks],
+                loss=composition.task.live_loss,  # type: ignore[arg-type]
+            )
         finally:  # the caller's modes and device, also when the run fails
             for module, training in modes.items():
                 module.training = training
@@ -128,17 +138,30 @@ def execute(composition: TrainingComposition) -> TrainingRun:
     metrics = {name: _captured(value) for name, value in outcome.trainer.callback_metrics.items()}
     outcome.module.load_state_dict(torch.load(best, map_location="cpu", weights_only=False)["state_dict"])
     last = Path(callback.last_model_path) if callback is not None and callback.last_model_path else None
-    checkpoints = tuple(sorted(path for path in checkpoint_dir.rglob("*.ckpt") if path.is_file()))
+    written = Path(callback.dirpath) if callback is not None and callback.dirpath else checkpoint_dir
+    artifacts = {str(path.relative_to(written)): path for path in sorted(written.rglob("*.ckpt")) if path.is_file()}
     return TrainingRun(
         composition=frozen,
         network=network,
         metrics=metrics,
         config=OmegaConf.to_container(cfg, resolve=True),  # type: ignore[arg-type]
         provenance=_provenance(composition, outcome.trainer, best),
-        checkpoints=checkpoints,
+        artifacts=artifacts,
         best_checkpoint=best,
         last_checkpoint=last if last is not None and last.is_file() else None,
     )
+
+
+def _checkpoint_dir(cfg: Any) -> Path:
+    """Where the ``model_checkpoint`` callback writes; selecting the best weights needs it."""
+    dirpath = OmegaConf.select(cfg, "callbacks.model_checkpoint.dirpath")
+    if not dirpath:
+        raise _config_error(
+            ValueError,
+            "Training.run selects the best weights with the model_checkpoint callback; keep it, "
+            "with a dirpath, in the config.",
+        )
+    return Path(str(dirpath)).expanduser().resolve()
 
 
 def _require_ready(composition: TrainingComposition) -> None:
@@ -184,7 +207,7 @@ def _batch_checks(composition: TrainingComposition) -> _BatchContract:
     if _target_kind(composition) != "counts":
         checks.discard("targets.integer_counts")  # applies to counts targets only
     return _BatchContract(
-        {name: check for name, check in _TARGET_CHECKS.items() if name in checks},
+        {**_ALWAYS, **{name: check for name, check in _TARGET_CHECKS.items() if name in checks}},
         {name: check for name, check in _PREDICTION_CHECKS.items() if name in checks},
     )
 
@@ -266,24 +289,3 @@ def _provenance(composition: TrainingComposition, trainer: L.Trainer, best: Path
         "selected_checkpoint": best,
         "results": [asdict(result) for result in composition.results],
     }
-
-
-@contextmanager
-def _preserved_global_state() -> Iterator[None]:
-    """Restore the caller's random generators, Lightning seed variables and matmul precision."""
-    environment = {name: os.environ.get(name) for name in ("PL_GLOBAL_SEED", "PL_SEED_WORKERS")}
-    python_state, numpy_state = random.getstate(), np.random.get_state()
-    precision = torch.get_float32_matmul_precision()
-    cuda = list(range(torch.cuda.device_count())) if torch.cuda.is_initialized() else []
-    try:
-        with torch.random.fork_rng(devices=cuda):
-            yield
-    finally:
-        for name, value in environment.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
-        random.setstate(python_state)
-        np.random.set_state(numpy_state)
-        torch.set_float32_matmul_precision(precision)
