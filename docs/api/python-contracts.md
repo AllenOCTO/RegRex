@@ -26,7 +26,7 @@ load its dependencies. Import errors propagate rather than being hidden.
 set_config_dirs(config_dirs: Sequence[str | Path]) -> None
 Data(path=None, *, config=None, config_dirs=<omitted>, **config_params)
 Data.from_arrays(
-    seq, targets, *, tracks, sequences, species, target_metadata,
+    seq, targets=None, *, tracks=None, sequences, species, target_metadata=None,
     duplicate_sequence_policy="auto", sequence_roles=<omitted>, track_roles=<omitted>
 ) -> Data
 Model(config, *, data=None, checkpoint=None, head=None, config_dirs=<omitted>, **config_params)
@@ -76,9 +76,11 @@ silently falling back to another source. Resolution and loading happen for each 
 
 Data opens metadata only. `from_arrays` accepts NumPy arrays or tensors: integer
 DNA `(N, L)` and targets `(N, output_bins, C)`, optionally a mapping of named target
-arrays. Each call supplies one `species` group. `tracks` and `sequences` are pandas
-annotation tables. `tracks` must provide `track_id` values; persisted Data stores
-also require a registered tracks annotation. Sequence row IDs are
+arrays. Omitting `targets` (or passing `None`) deliberately builds
+[sequence-only Data](#sequence-only-data). Each call supplies one `species` group.
+`tracks` and `sequences` are pandas annotation tables. With targets, `tracks` must
+provide `track_id` values; persisted Data stores with targets also require a
+registered tracks annotation. Sequence row IDs are
 always unique within a species. Construction does not require a split; training
 composition requires one, either declared split columns or real coordinates, and no
 fake coordinates are generated. `duplicate_sequence_policy` is
@@ -386,6 +388,51 @@ folds.stranded                # any selected track is + or -
   sending it to a DataLoader worker started with `spawn`, raises `TypeError`.
 
 Construction writes nothing to disk, generates no split and does not normalize targets.
+
+### Sequence-only Data
+
+Sequences and IDs without measured targets are valid Data, for sequence access and
+later inference. The absence is **declared**, never inferred from a missing array.
+
+```python
+candidates = Data.from_arrays(seq, sequences=id_table, species="human")  # no targets
+candidates.preview()["species"]["human"]
+# {"sequence_only": True, "num_tracks": None, "target_metadata": {}, "stranded": None,
+#  "has_target_mask": False, "num_sequences": N, "input_length": L, ...}
+candidates.seq(["enh_7"], as_str=True)     # canonical strings: N is "N", padding is "."
+Data("enhancers.zarr")                      # opens a store whose species declares it
+```
+
+- Construction: omit `targets` or pass `targets=None`. `tracks`, `target_metadata` and
+  `track_roles` then must be omitted too, and passing any of them (even `{}`) fails.
+  Passing targets without `tracks` and `target_metadata` fails. An empty mapping,
+  `targets={}`, is a malformed target set, never a spelling of sequence-only. Sequence
+  IDs, annotations, `sequence_roles`, the duplicate policy, species, length, padding
+  versus N and the memory guard behave as for supervised data. No dummy target, output
+  axis, track, inferred kind or synthetic coordinate is created.
+- Stored form: the species group carries the boolean attr `regrex_sequence_only: true`
+  ([layout](../guides/datasets.md#sequence-only-species)). A store without the attr
+  still needs `target`; removing a target from a supervised store does not turn it
+  into sequence-only data.
+- Available: `species`, `select(species=..., sequences=...)`, `isel(sequences=...)`,
+  `split`, `config` replay of a stored view, `seq`, `sequences`, `input_length` and
+  `split_options`. Opening, `preview`, `config` and `split` read metadata only; `seq`
+  and the first `sequences` access or sequence selection read and verify values as for
+  supervised Data. Selected `seq()` rows feed the existing
+  `regrex.data.sequence_data.SequenceData.from_integer_encoded` container, with IDs
+  as the metadata index; padding and N keep their canonical one-hot meaning.
+- Metadata: `preview()` reports `sequence_only: True`, `num_tracks: None` (no track axis,
+  not zero), an empty `target_metadata`, `stranded: None` and `has_target_mask: False`;
+  supervised species report `sequence_only: False`. A multi-species store describes each
+  species independently, so one sequence-only species does not relax another's contract.
+- Unavailable: `target`, `tracks`, `stranded` and `select`/`isel` of `tracks` raise
+  `ValueError` stating that the species is sequence-only. A recorded `selection` with
+  `tracks` cannot replay on it. The supervised loaders (`SingleSpecieDataset`,
+  `ZarrDataModule`) reject a sequence-only species when constructed, before any
+  batching or training.
+- Not included: prediction or embedding runtime, `Data.to_zarr`, and conversion of real
+  data. A sequence-only store is written with the core store writer
+  (`write_species_arrays(..., targets=None, ...)`) and `publish_frame`.
 
 ### Model declarations
 

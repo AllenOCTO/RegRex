@@ -8,6 +8,7 @@ import fsspec
 import numpy as np
 import pandas as pd
 import pytest
+import torch
 import yaml
 import zarr
 from zarr.core.array import AsyncArray
@@ -17,6 +18,7 @@ import regrex.utils.memory as memory
 from regrex import Data
 from regrex.data.annotation_access import add_split
 from regrex.data.annotations import InvalidAnnotationError
+from regrex.data.sequence_data import SequenceData
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
 from tests.data.store_helpers import make_sequence_only_store, make_store
 
@@ -363,3 +365,23 @@ def test_mixed_species_store_describes_each_species_independently(tmp_path: Path
     np.testing.assert_array_equal(data.select(species="mouse").seq(), DNA[:3])
     with pytest.raises(ValueError, match=r"\[mouse\] is sequence-only"):
         data.select(species="mouse").target()
+
+
+# Sequence access contract for later inference
+
+
+def test_selected_sequences_feed_the_existing_model_input_container(tmp_path: Path) -> None:
+    for data in (_memory(), _stored(tmp_path)):
+        view = data.select(sequences=["s_e", "s_a"])
+        container = SequenceData.from_integer_encoded(
+            torch.from_numpy(view.seq()),
+            input_length=view.input_length,
+            metadata_df=view.sequences.set_index("id"),
+        )
+
+        # IDs and order travel with the rows; padding and N keep their canonical meaning.
+        assert container.names == ["s_e", "s_a"]
+        np.testing.assert_array_equal(container.integer_encoded.numpy(), DNA[[2, 1]])
+        torch.testing.assert_close(container.one_hot[0, 0], torch.full((4,), 0.25))
+        torch.testing.assert_close(container.one_hot[1, 0], torch.zeros(4))
+        assert container.padding_mask.tolist() == [[True, False, False, False, True], [False] * 5]

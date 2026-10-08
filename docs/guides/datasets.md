@@ -34,6 +34,27 @@ data.zarr/                            root attrs: regrex_dataset_schema_version,
 | `sequences` (optional) | Coordinates (`chromosome`, `start`, `end`; all or none), split schemes (`split`, `fold_0`, ...), specificity (`specificity_score`, `is_specific`) and any other per-window facts. | `id`, row for row |
 | `tracks` (required for loading) | `track_id` (the ordered track names used as `celltype_names`) and per-track metadata such as `description`. | `target`'s last axis |
 
+### Sequence-only species
+
+A species without measured targets, for sequence access and later inference, is declared
+with the boolean group attr `regrex_sequence_only: true`:
+
+```console
+data.zarr/
+└── enhancers/                        attrs: regrex_sequence_only = true
+    ├── seq      (N, L)
+    ├── id       (N,)
+    └── annotations/sequences/<generation>      no target, no tracks annotation
+```
+
+The declaration is additive: the schema version stays 2, supervised stores are unchanged and need
+no conversion. Without the attr, a missing `target` is still an error. With it, the group may not
+hold any `target`/`target__*` array, target metadata or a tracks annotation; such a store is
+invalid, as is any value other than `true`. One store may mix sequence-only and supervised species.
+Older RegRex versions do not know the attr and stop at the missing `target` array. The supervised
+loaders reject a sequence-only species. Write one with
+`write_species_arrays(path, species, seq=..., targets=None, ids=...)` followed by `publish_frame`.
+
 ### Descriptions and roles
 
 Every annotation and every variable carries a one-line `description`; writes without one fail.
