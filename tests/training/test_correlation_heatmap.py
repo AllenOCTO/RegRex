@@ -6,15 +6,20 @@ from types import SimpleNamespace
 import lightning as L
 import pytest
 import torch
-from lightning.pytorch.loggers import CSVLogger, Logger
+from lightning.pytorch.loggers import CSVLogger
 from torch.utils.data import DataLoader, TensorDataset
 
 from regrex.training.callbacks.correlation_heatmap import CorrelationHeatmapCallback
 
 
+def _fake_trainer(callback_metrics):
+    # A non-zero rank without W&B builds the heatmap but writes nothing.
+    return SimpleNamespace(current_epoch=0, callback_metrics=callback_metrics, loggers=[], is_global_zero=False)
+
+
 def _run_callback(callback_metrics, *, mode, species, callback=None):
     callback = callback or CorrelationHeatmapCallback()
-    trainer = SimpleNamespace(current_epoch=0, callback_metrics=callback_metrics, logger=None)
+    trainer = _fake_trainer(callback_metrics)
     module = SimpleNamespace(mode=mode, species=species)
     callback.on_validation_end(trainer, module)
 
@@ -30,9 +35,8 @@ def test_multi_species_heatmap_separates_panels_and_preserves_order(monkeypatch)
         return figure
 
     monkeypatch.setattr(callback, "_create_multi_species_heatmap", capture_figure)
-    trainer = SimpleNamespace(
-        current_epoch=0,
-        callback_metrics=OrderedDict(
+    trainer = _fake_trainer(
+        OrderedDict(
             [
                 ("val__corr__human", torch.tensor(0.5)),
                 ("val__corr__human__h_second", torch.tensor(0.8)),
@@ -41,8 +45,7 @@ def test_multi_species_heatmap_separates_panels_and_preserves_order(monkeypatch)
                 ("val__corr__human__h_first__extra", torch.tensor(0.9)),
                 ("val__corr__mouse__m_second", torch.tensor(0.6)),
             ]
-        ),
-        logger=None,
+        )
     )
     module = SimpleNamespace(mode="multi-species", species=["human", "mouse"])
 
@@ -139,38 +142,6 @@ def test_ambiguous_species_vocab_is_rejected_before_aggregate_filtering():
         )
 
 
-class _ExperimentSpy:
-    def __init__(self) -> None:
-        self.logged: list[dict] = []
-
-    def log(self, payload: dict) -> None:
-        self.logged.append(payload)
-
-
-class _LoggerSpy(Logger):
-    def __init__(self) -> None:
-        super().__init__()
-        self._experiment = _ExperimentSpy()
-
-    @property
-    def experiment(self) -> _ExperimentSpy:
-        return self._experiment
-
-    @property
-    def name(self) -> str:
-        return "test"
-
-    @property
-    def version(self) -> str:
-        return "0"
-
-    def log_hyperparams(self, params, *args, **kwargs) -> None:
-        pass
-
-    def log_metrics(self, metrics, step=None) -> None:
-        pass
-
-
 class _ValidationModule(L.LightningModule):
     mode = "single-species"
     species = ["human"]
@@ -189,8 +160,8 @@ class _ValidationModule(L.LightningModule):
         self.log("val__corr__track", torch.tensor(0.75), on_step=False, on_epoch=True)
 
 
-def test_real_fit_skips_sanity_heatmap_and_logs_one_epoch_artifact():
-    logger = _LoggerSpy()
+def test_real_fit_skips_sanity_heatmap_and_logs_one_epoch_artifact(wandb_logger_spy):
+    logger = wandb_logger_spy
     trainer = L.Trainer(
         accelerator="cpu",
         devices=1,
@@ -206,16 +177,17 @@ def test_real_fit_skips_sanity_heatmap_and_logs_one_epoch_artifact():
 
     trainer.fit(_ValidationModule(), train_dataloaders=loader, val_dataloaders=loader)
 
-    heatmaps = [payload for payload in logger.experiment.logged if "val__correlation_heatmap" in payload]
+    heatmaps = [payload for payload in logger.spy.logged if "val__correlation_heatmap" in payload]
     assert len(heatmaps) == 1
     assert heatmaps[0]["epoch"] == 0
 
 
-def test_real_fit_with_csv_logger_skips_heatmap_upload_and_warns(tmp_path, caplog):
+def test_real_fit_with_csv_logger_saves_heatmap_beside_metrics(tmp_path):
+    csv_logger = CSVLogger(tmp_path)
     trainer = L.Trainer(
         accelerator="cpu",
         devices=1,
-        logger=CSVLogger(tmp_path),
+        logger=csv_logger,
         callbacks=[CorrelationHeatmapCallback()],
         max_epochs=1,
         enable_checkpointing=False,
@@ -225,7 +197,8 @@ def test_real_fit_with_csv_logger_skips_heatmap_upload_and_warns(tmp_path, caplo
     )
     loader = DataLoader(TensorDataset(torch.zeros(1, 1)), batch_size=1)
 
-    with caplog.at_level("WARNING"):
-        trainer.fit(_ValidationModule(), train_dataloaders=loader, val_dataloaders=loader)
+    trainer.fit(_ValidationModule(), train_dataloaders=loader, val_dataloaders=loader)
 
-    assert "CorrelationHeatmapCallback: logger CSVLogger cannot store figures" in caplog.text
+    log_dir = tmp_path / "lightning_logs" / "version_0"
+    assert (log_dir / "metrics.csv").is_file()
+    assert [path.name for path in (log_dir / "figures").iterdir()] == ["val__correlation_heatmap_epoch000.png"]

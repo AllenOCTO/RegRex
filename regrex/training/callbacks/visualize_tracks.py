@@ -1,4 +1,4 @@
-"""Callback that logs predicted vs. target track plots to W&B."""
+"""Callback that logs predicted vs. target track plots (W&B, or PNG files without W&B)."""
 
 import os
 from typing import Any
@@ -7,18 +7,16 @@ import matplotlib
 
 matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
 import lightning as L
-import matplotlib.pyplot as plt
 import numpy as np
 import torch
-import wandb
 
 from regrex.training.batch_utils import center_crop_target
-from regrex.training.callbacks._figure_logging import figure_experiment, warn_if_figures_dropped
+from regrex.training.callbacks._figure_logging import log_figure
 from regrex.utils.visualize_tracks import create_track_plot
 
 
 class VisualizeTracksCallback(L.Callback):
-    """Sample validation predictions and log overlay plots to W&B.
+    """Sample validation predictions and log overlay plots with ``log_figure``.
 
     Uses reservoir sampling to pick representative samples without
     requiring an extra data pass.
@@ -35,10 +33,6 @@ class VisualizeTracksCallback(L.Callback):
         self.log_every_n_epochs = log_every_n_epochs
         self.rng = np.random.RandomState(seed)
 
-    def setup(self, trainer: L.Trainer, pl_module: L.LightningModule, stage: str) -> None:
-        """Warn once when the configured logger cannot receive figures."""
-        warn_if_figures_dropped(trainer, type(self).__name__)
-
     def on_validation_epoch_start(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
         """Reset sample buffers for the new epoch."""
         if getattr(pl_module, "mode", None) == "single-species":
@@ -51,7 +45,7 @@ class VisualizeTracksCallback(L.Callback):
         self, trainer: L.Trainer, pl_module: L.LightningModule, outputs, batch, batch_idx: int, dataloader_idx: int = 0
     ) -> None:
         """Collect prediction samples via reservoir sampling."""
-        if trainer.current_epoch % self.log_every_n_epochs != 0 or figure_experiment(trainer) is None:
+        if trainer.current_epoch % self.log_every_n_epochs != 0:
             return
 
         self.batches_seen += 1
@@ -140,16 +134,15 @@ class VisualizeTracksCallback(L.Callback):
                             }
 
     def on_validation_epoch_end(self, trainer, pl_module):
-        experiment = figure_experiment(trainer)
-        if trainer.current_epoch % self.log_every_n_epochs != 0 or experiment is None:
+        if trainer.current_epoch % self.log_every_n_epochs != 0:
             return
 
         if pl_module.mode == "single-species":
-            self._log_single_species(trainer, pl_module, experiment)
+            self._log_single_species(trainer, pl_module)
         elif pl_module.mode == "multi-species":
-            self._log_multi_species(trainer, pl_module, experiment)
+            self._log_multi_species(trainer, pl_module)
 
-    def _log_single_species(self, trainer, pl_module, experiment):
+    def _log_single_species(self, trainer, pl_module):
         """Log single-species visualizations."""
         if not self.sample_data:
             return
@@ -175,11 +168,9 @@ class VisualizeTracksCallback(L.Callback):
                 title_prefix=title_prefix,
             )
 
-            experiment.log({f"val__predictions__sample_{sample_idx}": wandb.Image(fig), "epoch": trainer.current_epoch})
+            log_figure(trainer, f"val__predictions__sample_{sample_idx}", fig, epoch=trainer.current_epoch)
 
-            plt.close(fig)
-
-    def _log_multi_species(self, trainer, pl_module, experiment):
+    def _log_multi_species(self, trainer, pl_module):
         """Log multi-species visualizations."""
         for species in pl_module.species:
             if not self.sample_data[species]:
@@ -206,11 +197,6 @@ class VisualizeTracksCallback(L.Callback):
                     title_prefix=title_prefix,
                 )
 
-                experiment.log(
-                    {
-                        f"val__predictions__{species}__sample_{sample_idx}": wandb.Image(fig),
-                        "epoch": trainer.current_epoch,
-                    }
+                log_figure(
+                    trainer, f"val__predictions__{species}__sample_{sample_idx}", fig, epoch=trainer.current_epoch
                 )
-
-                plt.close(fig)

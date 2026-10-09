@@ -1,4 +1,4 @@
-"""Callback that logs a per-cell-type correlation heatmap to W&B."""
+"""Callback that logs a per-cell-type correlation heatmap (W&B, or PNG files without W&B)."""
 
 import os
 
@@ -9,14 +9,14 @@ import lightning as L
 import matplotlib.pyplot as plt
 import numpy as np
 import seaborn as sns
-import wandb
 
-from regrex.training.callbacks._figure_logging import figure_experiment, warn_if_figures_dropped
+from regrex.training.callbacks._figure_logging import log_figure
 
 
 class CorrelationHeatmapCallback(L.Callback):
-    """Log a heatmap of per-cell-type Pearson correlations to W&B at the end of validation.
+    """Log a heatmap of per-cell-type Pearson correlations at the end of validation.
 
+    Figures go to W&B, or to PNG files when the run has no W&B logger (see ``log_figure``).
     Supports both single-species and multi-species modes.
 
     Args:
@@ -26,10 +26,6 @@ class CorrelationHeatmapCallback(L.Callback):
     def __init__(self, log_every_n_epochs: int = 1):
         super().__init__()
         self.log_every_n_epochs = log_every_n_epochs
-
-    def setup(self, trainer: L.Trainer, pl_module: L.LightningModule, stage: str) -> None:
-        """Warn once when the configured logger cannot receive figures."""
-        warn_if_figures_dropped(trainer, type(self).__name__)
 
     def on_validation_end(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
         """Collect logged correlation metrics and log a heatmap image.
@@ -66,12 +62,7 @@ class CorrelationHeatmapCallback(L.Callback):
         else:
             return
 
-        # Log to wandb
-        experiment = figure_experiment(trainer)
-        if experiment is not None:
-            experiment.log({"val__correlation_heatmap": wandb.Image(fig), "epoch": trainer.current_epoch})
-
-        plt.close(fig)
+        log_figure(trainer, "val__correlation_heatmap", fig, epoch=trainer.current_epoch)
 
     @staticmethod
     def _validate_species_vocab(species_list: list[str]) -> None:

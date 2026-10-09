@@ -1,8 +1,7 @@
-"""Figure callbacks with a logger that cannot store figures (Lightning's default without W&B)."""
+"""Figure callbacks without W&B save PNG files beside the run's CSV metrics."""
 
 from pathlib import Path
 
-import pytest
 from hydra import compose, initialize_config_dir
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import open_dict
@@ -13,8 +12,8 @@ from tests.data.store_helpers import make_store
 CONF = Path(__file__).resolve().parents[2] / "conf"
 
 
-def test_fit_without_wandb_keeps_the_task_plotting_callbacks_and_skips_their_figures(tmp_path, caplog):
-    """``~logger`` leaves Lightning's default logger; validation used to crash in ``visualize_tracks``."""
+def test_fit_without_wandb_saves_task_figures_beside_metrics(tmp_path):
+    """``~logger`` leaves Lightning's default ``CSVLogger``; validation used to crash in ``visualize_tracks``."""
     # 20 rows on chr1..chr20: chr8 and chr18 are the packaged validation chromosomes.
     store = make_store(tmp_path / "toy.zarr", species="Homo_sapiens", n_sequences=20, input_length=128, output_bins=1)
     overrides = [
@@ -46,23 +45,14 @@ def test_fit_without_wandb_keeps_the_task_plotting_callbacks_and_skips_their_fig
         cfg.hydra.runtime.output_dir = str(tmp_path / "run")
     HydraConfig.instance().set_config(cfg)
     try:
-        with caplog.at_level("WARNING"):
-            train_module.main(cfg)
+        train_module.main(cfg)
     finally:
         HydraConfig.instance().cfg = None
 
-    assert list((tmp_path / "run" / "checkpoints").glob("*.ckpt"))
-    for callback in ("VisualizeTracksCallback", "CorrelationHeatmapCallback"):
-        assert f"{callback}: logger" in caplog.text and "cannot store figures" in caplog.text
-
-
-@pytest.mark.parametrize("has_log", [True, False])
-def test_figure_experiment_requires_a_log_method(has_log):
-    from types import SimpleNamespace
-
-    from regrex.training.callbacks._figure_logging import figure_experiment
-
-    experiment = SimpleNamespace(log=lambda payload: None) if has_log else SimpleNamespace()
-    trainer = SimpleNamespace(logger=SimpleNamespace(experiment=experiment))
-    assert (figure_experiment(trainer) is experiment) is has_log  # type: ignore[arg-type]
-    assert figure_experiment(SimpleNamespace(logger=None)) is None  # type: ignore[arg-type]
+    run_dir = tmp_path / "run"
+    assert list((run_dir / "checkpoints").glob("*.ckpt"))
+    log_dir = run_dir / "lightning_logs" / "version_0"
+    assert (log_dir / "metrics.csv").is_file()
+    figures = {path.name for path in (log_dir / "figures").iterdir()}
+    assert "val__correlation_heatmap_epoch000.png" in figures
+    assert "val__predictions__sample_0_epoch000.png" in figures
