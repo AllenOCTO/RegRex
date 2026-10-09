@@ -486,8 +486,10 @@ Model("crested").target_names                     # ValueError: filled from Data
   Both apply once, when the Model is built: declaring reads no weights, and names are checked against the
   checkpoint then. Supported checkpoints are a `DilatedCNN` or a `DilatedCNNAdapter` over one, with a plain
   linear readout and saved, distinct track names; anything else fails. The result is a `DilatedCNNAdapter`.
-  Saved in the existing finetuning checkpoint format (its source checkpoint, the resolved head config and
-  `target_names`), it reloads through `Model.from_checkpoint` with the saved weights; nothing is reapplied.
+  In a finetuning checkpoint or CLI config, a selection is recorded as `finetuning.output_tracks` next to
+  `pretrained_model` (instead of `adapter`). Building from that config selects the same learned rows from the
+  source checkpoint; reloading then replaces them with the saved weights, so `Model.from_checkpoint` returns
+  the trained outputs, never the selection reapplied.
 - `training_config` and `provenance` return the run config and provenance saved with a
   checkpoint, and are `None` when none was saved. No current checkpoint format saves
   them, so they are `None` for every Model today.

@@ -209,8 +209,9 @@
 
 * **models:** `Model(..., checkpoint=..., output_tracks=[...])` selects and orders learned DilatedCNN outputs by
   name; `head="dilated_cnn_logits"` now also replaces the readout of an already-headed DilatedCNN checkpoint.
-  `Model.config` gains an `output_tracks` key. `DilatedCNNAdapter` gains `dense_bias` (default `true`) so a
-  bias-free readout can be rebuilt.
+  `Model.config` gains an `output_tracks` key, and finetuning configs accept `output_tracks` (in place of
+  `adapter`) to keep those learned outputs, so CLI runs and checkpoint reloads rebuild the selection.
+  `DilatedCNNAdapter` gains `dense_bias` (default `true`) so a bias-free readout can be rebuilt.
 
 ### Bug Fixes
 

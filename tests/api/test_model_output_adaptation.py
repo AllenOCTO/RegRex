@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import itertools
 import json
 import subprocess
@@ -440,21 +441,26 @@ def test_head_replacement_is_applied_once_too(headed: Path, tmp_path: Path) -> N
 # ---------------------------------------------------------------------------
 # 7. Reload through the shared checkpoint path
 # ---------------------------------------------------------------------------
-def _resave(adapted: BaseModel, source: Path, names: list[str], adapter: dict[str, Any], path: Path) -> Path:
-    """Save *adapted* in the existing finetuning checkpoint format: source, head config, names and weights."""
-    module = _lightning(
-        names,
-        model_config={},
-        finetuning_config={
-            "pretrained_model": {
-                "_target_": "regrex.models.checkpoint_utils.load_lightning_checkpoint",
-                "checkpoint_path": str(source),
-            },
-            "adapter": adapter,
-        },
-    )
+def _finetuning(source: Path, **recorded: Any) -> dict[str, Any]:
+    """Return a finetuning config over *source* recording an adaptation (``output_tracks=`` or ``adapter=``)."""
+    loader = {"_target_": "regrex.models.checkpoint_utils.load_lightning_checkpoint", "checkpoint_path": str(source)}
+    return {"pretrained_model": loader, **recorded}
+
+
+def _resave(adapted: BaseModel, names: list[str], finetuning: dict[str, Any], path: Path) -> Path:
+    """Save *adapted* in the finetuning checkpoint format: *finetuning* config, names and weights."""
+    module = _lightning(names, model_config={}, finetuning_config=finetuning)
     module.model.load_state_dict(adapted.state_dict())
     return _save(module, path)
+
+
+def _trained(module: BaseModel) -> BaseModel:
+    """Return a copy of *module* whose weights moved, as a training run would move them."""
+    trained = copy.deepcopy(module)
+    with torch.no_grad():
+        for parameter in trained.parameters():
+            parameter.add_(0.25)
+    return trained
 
 
 def _reconstruction(source: Path, names: list[str], adapted: BaseModel) -> dict[str, Any]:
@@ -464,16 +470,37 @@ def _reconstruction(source: Path, names: list[str], adapted: BaseModel) -> dict[
     return head_config
 
 
-@pytest.mark.parametrize("names", [["C", "A"], ["B"]])
+@pytest.mark.parametrize("names", [["C", "A"], ["C", "B", "A"]])
 @pytest.mark.parametrize("source", ["bare", "headed", "unbiased"])
-def test_adapted_model_reloads_with_equal_values_and_identity(
-    request: pytest.FixtureRequest, source: str, tmp_path: Path, names: list[str]
+def test_finetuning_output_tracks_start_from_the_learned_rows(
+    request: pytest.FixtureRequest, source: str, names: list[str]
+) -> None:
+    """The CLI/reload builder selects exactly what the Python declaration selects, so a replay starts alike."""
+    checkpoint = request.getfixturevalue(source)
+    built = _lightning(names, model_config={}, finetuning_config=_finetuning(checkpoint, output_tracks=names)).model
+    assert built.target_names == names
+    _states_equal(built, _selected(checkpoint, names))
+    x = _sequences()
+    with torch.no_grad():
+        torch.testing.assert_close(built.eval()(x), _original(checkpoint)(x)[:, :, [NAMES.index(n) for n in names]])
+
+
+@pytest.mark.parametrize("recorded", ["output_tracks", "adapter"])
+@pytest.mark.parametrize("names", [["C", "A"], ["C", "B", "A"], ["B"]])
+@pytest.mark.parametrize("source", ["bare", "headed", "unbiased"])
+def test_trained_selection_reloads_with_its_weights_and_identity(
+    request: pytest.FixtureRequest, source: str, tmp_path: Path, names: list[str], recorded: str
 ) -> None:
     checkpoint = request.getfixturevalue(source)
     adapted = _selected(checkpoint, names)
-    head_config = _reconstruction(checkpoint, names, adapted)
-    assert head_config["dense_bias"] is (source != "unbiased")
-    saved = _resave(adapted, checkpoint, names, head_config, tmp_path / "adapted.ckpt")
+    if recorded == "output_tracks":
+        finetuning = _finetuning(checkpoint, output_tracks=names)
+    else:
+        head_config = _reconstruction(checkpoint, names, adapted)
+        assert head_config["dense_bias"] is (source != "unbiased")
+        finetuning = _finetuning(checkpoint, adapter=head_config)
+    trained = _trained(adapted).eval()
+    saved = _resave(trained, names, finetuning, tmp_path / "adapted.ckpt")
 
     reloaded = Model.from_checkpoint(saved)
     module = reloaded.module.eval()
@@ -481,18 +508,36 @@ def test_adapted_model_reloads_with_equal_values_and_identity(
     assert (reloaded.input_length, reloaded.bin_size, reloaded.output_bins) == (LENGTH, 1, 1)
     assert type(module.base_model.output_activation) is type(adapted.base_model.output_activation)
     assert (module.base_model.output_linear.bias is None) is (source == "unbiased")
-    _states_equal(module, adapted)
+    _states_equal(module, trained)  # the trained weights, not the selection reapplied to the source
     x = _sequences()
     with torch.no_grad():
-        torch.testing.assert_close(module(x), adapted(x))
-    assert reloaded.config["output_tracks"] is None  # nothing is reapplied: the saved rows are final
+        torch.testing.assert_close(module(x), trained(x))
+    assert reloaded.config["output_tracks"] is None
     assert reloaded.output_geometry == _original_geometry(checkpoint)
 
 
+@pytest.mark.parametrize(
+    ("recorded", "names", "message"),
+    [
+        (
+            {"output_tracks": ["C", "A"], "adapter": {"_target_": "regrex.models.head_adapters.DilatedCNNAdapter"}},
+            ["C", "A"],
+            "both 'adapter'",
+        ),
+        ({"output_tracks": ["A", "C"]}, ["C", "A"], "must equal the dataset targets"),
+    ],
+    ids=["with-adapter", "other-order"],
+)
+def test_finetuning_output_tracks_must_be_the_only_adaptation_and_match_the_targets(
+    bare: Path, recorded: dict[str, Any], names: list[str], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        _lightning(names, model_config={}, finetuning_config=_finetuning(bare, **recorded))
+
+
 def test_reload_in_a_fresh_process(unbiased: Path, tmp_path: Path) -> None:
-    adapted = _selected(unbiased, ["C", "A"])
-    head_config = _reconstruction(unbiased, ["C", "A"], adapted)
-    saved = _resave(adapted, unbiased, ["C", "A"], head_config, tmp_path / "adapted.ckpt")
+    trained = _trained(_selected(unbiased, ["C", "A"])).eval()
+    saved = _resave(trained, ["C", "A"], _finetuning(unbiased, output_tracks=["C", "A"]), tmp_path / "adapted.ckpt")
     script = (
         "import json, sys, torch; from regrex import Model\n"
         "m = Model.from_checkpoint(sys.argv[1]).module.eval()\n"
@@ -505,7 +550,7 @@ def test_reload_in_a_fresh_process(unbiased: Path, tmp_path: Path) -> None:
     reloaded = json.loads(result.stdout.strip().splitlines()[-1])
     assert reloaded["names"] == ["C", "A"]
     with torch.no_grad():
-        expected = adapted(torch.randint(0, 4, (3, 32), generator=torch.Generator().manual_seed(5))).flatten()
+        expected = trained(torch.randint(0, 4, (3, 32), generator=torch.Generator().manual_seed(5))).flatten()
     torch.testing.assert_close(torch.tensor(reloaded["values"]), expected)
 
 
@@ -514,7 +559,7 @@ def test_replaced_head_reloads_with_its_new_identity(headed: Path, tmp_path: Pat
     model = Model("dilated_cnn", checkpoint=headed, head="dilated_cnn_logits", data=data)
     replaced = model._build(seed=2).eval()
     # The pretrained source is already headed; the recorded head config replaces its readout again, without nesting.
-    saved = _resave(replaced, headed, ["x", "y"], dict(model.config["head"]), tmp_path / "replaced.ckpt")
+    saved = _resave(replaced, ["x", "y"], _finetuning(headed, adapter=dict(model.config["head"])), tmp_path / "r.ckpt")
     reloaded = Model.from_checkpoint(saved).module.eval()
     assert reloaded.target_names == ["x", "y"]
     assert not isinstance(reloaded.base_model, DilatedCNNAdapter)
