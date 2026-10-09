@@ -17,7 +17,7 @@ Output layout under ``--output-dir``:
     │   └── narrow.zarr/        (DilatedCNN preset: output_bins=1)
     └── wide/
         ├── wide_windows.bed    (one row per WIDE_SEQ_LEN window)
-        └── wide.zarr/          (transformer preset: output_bins=WIDE_SEQ_LEN // WIDE_BIN_SIZE)
+        └── wide.zarr/          (generic binned-output preset: output_bins = WIDE_SEQ_LEN // WIDE_BIN_SIZE bins per window)
 
 Each store holds the sequence and target arrays plus the ``sequences`` and ``tracks``
 annotations that ``build_from_cfg`` publishes inside the zarr (see ``regrex.data.dataset_store``).
@@ -66,13 +66,20 @@ TOY_CHROM_SIZES: dict[str, int] = {
 N_BIGWIG_TRACKS: int = 2  # number of synthetic accessibility tracks
 MEAN_PEAK_WIDTH: int = 500  # bp; mean width of synthetic ATAC-like peaks
 PEAKS_PER_MB: int = 20  # peak density per megabase
+PEAK_HEIGHT_MIN: float = 2.0  # per-track peak magnitude range (sampled independently per track)
+PEAK_HEIGHT_MAX: float = 20.0
+PEAK_DROPOUT: float = 0.3  # probability a shared peak is closed in a given track
+BACKGROUND_SCALE: float = 0.3  # exponential background noise scale
+BACKGROUND_OFFSET: float = 0.1
+SIGNAL_TYPES: tuple[str, ...] = ("continuous", "count")
+SIGNAL_TYPE: str = "continuous"  # "count" Poisson-samples fragment-count-like integers
 
 # ── Narrow preset  (DilatedCNN — scalar output, output_bins=1) ─────────────────
 # No bin_size → zarr build uses BED-region mode → one scalar target per window.
 NARROW_SEQ_LEN: int = 2_114  # bp; matches seq_len in conf/model/dilated_cnn.yaml
 NARROW_STEP: int = 2_114  # tiling step; non-overlapping (= window size)
 
-# ── Wide preset  (transformer / Enformer-style — binned output) ────────────────
+# ── Wide preset  (generic binned-output preset) ────────────────
 # output_bins = WIDE_SEQ_LEN // WIDE_BIN_SIZE = 128
 WIDE_SEQ_LEN: int = 16_384  # bp; model input_length
 WIDE_STEP: int = 16_384  # tiling step; non-overlapping
@@ -90,23 +97,48 @@ SPECIES: str = "toy"
 # ── Generation helpers ─────────────────────────────────────────────────────────
 
 
-def _write_bigwig(
-    output_bw: Path,
+def _sample_peaks(
     chrom_sizes: dict[str, int],
     rng: np.random.Generator,
     mean_peak_width: int,
     peaks_per_mb: int,
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Draw peak centers and widths once per chromosome, shared by every track."""
+    peaks: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    for chrom, size in chrom_sizes.items():
+        n_peaks = max(1, int(size / 1_000_000 * peaks_per_mb))
+        centers = rng.integers(1_000, size - 1_000, size=n_peaks)
+        widths = rng.integers(max(100, mean_peak_width // 2), mean_peak_width * 2, size=n_peaks)
+        peaks[chrom] = (centers, widths)
+    return peaks
+
+
+def _write_bigwig(
+    output_bw: Path,
+    chrom_sizes: dict[str, int],
+    peaks: dict[str, tuple[np.ndarray, np.ndarray]],
+    rng: np.random.Generator,
+    signal_type: str = SIGNAL_TYPE,
 ) -> None:
-    """Write one synthetic bigWig with Gaussian-shaped peaks."""
+    """Write one synthetic bigWig with Gaussian-shaped peaks at shared locations.
+
+    Peak magnitudes and background noise are drawn from ``rng`` independently per track, so
+    some peaks are accessible in every track (promoter-like), some in one (specific), and
+    most in between. ``signal_type="count"`` Poisson-samples the continuous signal.
+    """
+    if signal_type not in SIGNAL_TYPES:
+        msg = f"signal_type must be one of {SIGNAL_TYPES}, got {signal_type!r}"
+        logger.error(msg)
+        raise ValueError(msg)
+
     bw = pyBigWig.open(str(output_bw), "w")
     bw.addHeader(list(chrom_sizes.items()))
 
     for chrom, size in chrom_sizes.items():
-        signal = rng.exponential(scale=0.3, size=size) + 0.1
-        n_peaks = max(1, int(size / 1_000_000 * peaks_per_mb))
-        centers = rng.integers(1_000, size - 1_000, size=n_peaks)
-        widths = rng.integers(max(100, mean_peak_width // 2), mean_peak_width * 2, size=n_peaks)
-        heights = rng.uniform(2.0, 20.0, size=n_peaks)
+        signal = rng.exponential(scale=BACKGROUND_SCALE, size=size) + BACKGROUND_OFFSET
+        centers, widths = peaks[chrom]
+        heights = rng.uniform(PEAK_HEIGHT_MIN, PEAK_HEIGHT_MAX, size=len(centers))
+        heights[rng.random(len(centers)) < PEAK_DROPOUT] = 0.0
 
         for center, width, height in zip(centers, widths, heights, strict=True):
             half = width // 2
@@ -115,6 +147,8 @@ def _write_bigwig(
             signal[start:end] += height * np.exp(-(x**2))
 
         signal = np.maximum(signal, 0.0)
+        if signal_type == "count":
+            signal = rng.poisson(signal).astype(np.float64)
         bw.addEntries(chrom, 0, values=signal.tolist(), span=1, step=1)
 
     bw.close()
@@ -177,6 +211,7 @@ def build(
     wide_bin_size: int = WIDE_BIN_SIZE,
     mean_peak_width: int = MEAN_PEAK_WIDTH,
     peaks_per_mb: int = PEAKS_PER_MB,
+    signal_type: str = SIGNAL_TYPE,
     seed: int = SEED,
     species: str = SPECIES,
     n_workers: int = N_WORKERS,
@@ -194,13 +229,14 @@ def build(
 
     # ── bigWigs ──────────────────────────────────────────────────────────────
     logger.info("=== Generating bigWigs ===")
-    # Advance the RNG past the FASTA seed so each track gets independent signal.
+    # Peak locations/widths are shared across tracks; magnitudes and noise are per track.
     rng = np.random.default_rng(seed + 1)
+    peaks = _sample_peaks(chrom_sizes, rng, mean_peak_width=mean_peak_width, peaks_per_mb=peaks_per_mb)
     bigwigs: dict[str, str] = {}
     for i in range(n_bigwig_tracks):
         bw_path = bw_dir / f"track{i + 1}.bw"
         logger.info(f"  track{i + 1}.bw")
-        _write_bigwig(bw_path, chrom_sizes, rng=rng, mean_peak_width=mean_peak_width, peaks_per_mb=peaks_per_mb)
+        _write_bigwig(bw_path, chrom_sizes, peaks, rng=rng, signal_type=signal_type)
         bigwigs[f"track{i + 1}"] = str(bw_path)
 
     # ── Presets ───────────────────────────────────────────────────────────────
@@ -233,14 +269,14 @@ def build(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Build a toy FASTA+bigWig+BED→zarr dataset for DilatedCNN and transformer presets.",
+        description="Build a toy FASTA+bigWig+BED→zarr dataset for the narrow (scalar) and wide (binned-output) presets.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Dataset layout:
   <output_dir>/fasta/        — synthetic genome
   <output_dir>/bigwigs/      — N_BIGWIG_TRACKS ATAC-like signal tracks
   <output_dir>/narrow/       — DilatedCNN preset (seq_len=NARROW_SEQ_LEN, output_bins=1)
-  <output_dir>/wide/         — transformer preset (seq_len=WIDE_SEQ_LEN, output_bins=128)
+  <output_dir>/wide/         — generic binned-output preset (seq_len=WIDE_SEQ_LEN, output_bins=WIDE_SEQ_LEN // WIDE_BIN_SIZE)
 
 All sizing constants are defined at the top of this script; edit them there
 to adjust dataset dimensions before an S3 upload.
@@ -257,10 +293,16 @@ Example:
         default=N_WORKERS,
         help=f"Zarr build worker count (default: {N_WORKERS})",
     )
+    parser.add_argument(
+        "--signal-type",
+        choices=SIGNAL_TYPES,
+        default=SIGNAL_TYPE,
+        help=f"bigWig values: continuous or Poisson-sampled counts (default: {SIGNAL_TYPE})",
+    )
     args = parser.parse_args()
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    build(output_dir=args.output_dir, seed=args.seed, n_workers=args.n_workers)
+    build(output_dir=args.output_dir, seed=args.seed, n_workers=args.n_workers, signal_type=args.signal_type)
 
 
 if __name__ == "__main__":

@@ -4,8 +4,8 @@ Integration tests: end-to-end toy dataset pipeline.
 Builds the synthetic FASTA + bigWig + BED → zarr toy dataset with
 ``scripts/create_toy_dataset.py`` (no mocks of preprocessing), then loads it
 through the same Hydra presets and ``ZarrDataModule`` path that ``train.py``
-uses, checking the (B, L) / (B, output_bins, C) shape contracts and that both
-model families can run a training step on the resulting data.
+uses, checking the (B, L) / (B, output_bins, C) shape contracts and that the narrow preset trains a DilatedCNN step
+and the wide preset yields binned targets.
 
 Run (excluding from the default suite when needed):
     uv run pytest tests/integration/test_toy_dataset_pipeline.py \
@@ -93,7 +93,7 @@ def toy_zarr_roots(tmp_path_factory) -> dict[str, Path]:
 
 
 class _MockBinnedModel(torch.nn.Module):
-    """Minimal stand-in for a binned-output transformer; validates pipeline shapes."""
+    """Minimal stand-in for a binned-output model; validates pipeline shapes."""
 
     def __init__(self, output_bins: int, n_tracks: int) -> None:
         super().__init__()
@@ -179,7 +179,7 @@ class TestNarrowPreset:
 @pytest.mark.integration
 @pytest.mark.slow
 class TestWidePreset:
-    """Wide preset: FASTA+bigWig+BED → zarr with output_bins=128 (transformer)."""
+    """Wide preset: FASTA+bigWig+BED → zarr with a generic binned-output preset (output_bins=128)."""
 
     def test_datamodule_batch_shapes(self, toy_zarr_roots):
         # The small test chromosomes hold fewer wide windows than the preset batch size.
@@ -224,3 +224,62 @@ class TestDeterminism:
             second = zarr.open_group(str(rebuilt[preset]), mode="r")[_SPECIES]
             for array in ("seq", "target"):
                 np.testing.assert_array_equal(first[array][:], second[array][:], err_msg=f"{preset}/{array}")
+
+
+def _read_bigwig(path: Path, chrom: str, length: int) -> np.ndarray:
+    import pyBigWig
+
+    bw = pyBigWig.open(str(path))
+    try:
+        return np.asarray(bw.values(chrom, 0, length), dtype=np.float64)
+    finally:
+        bw.close()
+
+
+@pytest.mark.integration
+class TestSignalGeneration:
+    """Shared peak locations with per-track magnitudes, and count vs continuous output."""
+
+    _SIZES = {"chrA": 20_000}
+
+    def _tracks(self, tmp_path, signal_type="continuous", n=3, seed=7):
+        rng = np.random.default_rng(seed)
+        peaks = create_toy_dataset._sample_peaks(self._SIZES, rng, mean_peak_width=300, peaks_per_mb=500)
+        paths = []
+        for i in range(n):
+            path = tmp_path / f"t{i}.bw"
+            create_toy_dataset._write_bigwig(path, self._SIZES, peaks, rng, signal_type=signal_type)
+            paths.append(path)
+        return peaks, [_read_bigwig(p, "chrA", self._SIZES["chrA"]) for p in paths]
+
+    def test_peaks_shared_but_magnitudes_differ(self, tmp_path):
+        peaks, tracks = self._tracks(tmp_path)
+        centers, _ = peaks["chrA"]
+        at_peaks = np.stack([t[centers] for t in tracks])  # (n_tracks, n_peaks)
+        # Every track is elevated over background at some shared peak; magnitudes differ per track.
+        assert (at_peaks.max(axis=0) > 2 * create_toy_dataset.PEAK_HEIGHT_MIN).any()
+        assert not np.allclose(at_peaks[0], at_peaks[1])
+        # Dropout yields peaks open in some tracks but not others.
+        open_mask = at_peaks > create_toy_dataset.PEAK_HEIGHT_MIN
+        n_open = open_mask.sum(axis=0)
+        assert ((n_open > 0) & (n_open < len(tracks))).any()
+
+    def test_fixed_seed_reproducible(self, tmp_path):
+        (tmp_path / "a").mkdir()
+        (tmp_path / "b").mkdir()
+        _, first = self._tracks(tmp_path / "a")
+        _, second = self._tracks(tmp_path / "b")
+        for x, y in zip(first, second, strict=True):
+            np.testing.assert_array_equal(x, y)
+
+    def test_count_mode_is_non_negative_integers(self, tmp_path):
+        _, tracks = self._tracks(tmp_path, signal_type="count", n=1)
+        values = tracks[0].astype(np.float32)  # bigWig stores float32
+        assert (values >= 0).all()
+        np.testing.assert_array_equal(values, np.round(values))
+
+    def test_unknown_signal_type_raises(self, tmp_path):
+        rng = np.random.default_rng(0)
+        peaks = create_toy_dataset._sample_peaks(self._SIZES, rng, 300, 20)
+        with pytest.raises(ValueError, match="signal_type"):
+            create_toy_dataset._write_bigwig(tmp_path / "x.bw", self._SIZES, peaks, rng, signal_type="bogus")
