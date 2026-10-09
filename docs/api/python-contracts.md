@@ -403,8 +403,8 @@ candidates.seq(["enh_7"], as_str=True)     # canonical strings: N is "N", paddin
 Data("enhancers.zarr")                      # opens a store whose species declares it
 ```
 
-- Construction: omit `targets` or pass `targets=None`. `tracks`, `target_metadata` and
-  `track_roles` then must be omitted too, and passing any of them (even `{}`) fails.
+- Construction: omit `targets` or pass `targets=None`. `tracks` and `target_metadata` then
+  must be omitted or `None`, `track_roles` must be omitted, and any other value (even `{}`) fails.
   Passing targets without `tracks` and `target_metadata` fails. An empty mapping,
   `targets={}`, is a malformed target set, never a spelling of sequence-only. Sequence
   IDs, annotations, `sequence_roles`, the duplicate policy, species, length, padding
