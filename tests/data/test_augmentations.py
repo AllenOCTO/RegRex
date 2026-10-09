@@ -127,6 +127,13 @@ class TestBuildAugmentations:
 
 
 class TestReverseComplement:
+    @pytest.mark.parametrize("bin_size", [True, 0, -1, 128.0, "128", {}, [128]])
+    def test_invalid_bin_size_metadata_raises(self, bin_size):
+        dataset = _dataset(input_length=2048)
+        dataset.targets.attrs.update({"bin_size": bin_size, "target_mode": "central_window"})
+        with pytest.raises(ValueError, match="positive integer target bin_size"):
+            ReverseComplement(p=1).validate(dataset)
+
     def test_derived_targets_use_source_geometry(self):
         dataset = _dataset(input_length=2048)
         dataset.targets.shape = (1, 7, 3)

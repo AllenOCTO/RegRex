@@ -142,10 +142,15 @@ class ReverseComplement(Augmentation):
         """Reject asymmetric target spans and cache optional track-pairing metadata."""
         targets = dataset.targets
         # Derived targets can omit geometry attrs; their source defines the bin grid.
-        source = dataset.specie_group.get("target", targets)
+        group = cast("zarr.Group", dataset.specie_group)
+        source = group["target"] if "target" in group else targets
         bin_size = targets.attrs.get("bin_size", source.attrs.get("bin_size"))
         target_mode = targets.attrs.get("target_mode", source.attrs.get("target_mode"))
         if self.p > 0 and bin_size is not None and target_mode != "bed_region":
+            if isinstance(bin_size, bool) or not isinstance(bin_size, int) or bin_size < 1:
+                msg = f"ReverseComplement requires a positive integer target bin_size, got {bin_size!r}."
+                logger.error(msg)
+                raise ValueError(msg)
             start, end = center_crop_bins_to_bp(dataset.input_length, bin_size, targets.shape[1])
             if start != dataset.input_length - end:
                 msg = (
