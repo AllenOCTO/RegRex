@@ -351,6 +351,10 @@ Default callbacks (the [training setup](#training-setup) and the
 | `correlation_heatmap` | Logs per-track correlation heatmaps |
 | `visualize_tracks` | Plots predicted vs actual tracks |
 
+Figure callbacks upload to W&B. Without a W&B logger they save PNG files to
+`figures/` in the run's log directory, for example
+`lightning_logs/version_0/figures/` beside `metrics.csv`.
+
 Disable a callback by setting it to null:
 
 ```bash
