@@ -705,7 +705,9 @@ defaults as `python -m regrex.train`. Values apply in increasing precedence:
 
 An override of a value that a named argument also sets fails, as does an override of a value
 the Model, Data or task owns (`model`, the Model's `finetuning` keys, the Data view, `task`,
-`hydra`); change that input instead. Omitted arguments keep the configured value. `None` is a supplied null, valid only
+`hydra`); change that input instead. `optimizer.lr` follows `learning_rate` (the run builds its
+optimizer from `learning_rate`), so an `optimizer.lr` override fails, and a config or YAML whose
+`optimizer.lr` differs from `learning_rate` fails. Omitted arguments keep the configured value. `None` is a supplied null, valid only
 for `max_epochs` (Lightning's default limit), `augment` (no augmentation) and `freezing`
 (no freezing); elsewhere it fails. `augment` takes registered names or `{name: params}`
 mappings; live `Augmentation` objects are not supported yet. `freezing` takes

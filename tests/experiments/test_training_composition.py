@@ -324,6 +324,7 @@ def test_precedence_runs_from_setup_to_arguments_to_overrides(data: Data, tmp_pa
     config = training.preview()["config"]
     assert config["optimizer"]["_target_"] == "torch.optim.Adam"
     assert config["optimizer"]["lr"] == 3e-3  # ${learning_rate} follows the named argument
+    assert training.preview()["stages"][0]["learning_rate"] == 3e-3 == config["learning_rate"]
     assert config["optimizer"]["weight_decay"] == 0.5
     assert config["callbacks"]["early_stopping"]["patience"] == 2
     assert config["callbacks"]["visualize_tracks"]["seed"] == 11  # task callback interpolates ${seed}
@@ -341,6 +342,26 @@ def test_precedence_runs_from_setup_to_arguments_to_overrides(data: Data, tmp_pa
     assert all(part in str(owned.value) for part in ("changes 'model'", "selects 'task'", "sets Hydra settings"))
     with pytest.raises(ValueError, match="conflicts with the max_epochs= argument"):
         _training(_tiny(), data, overrides=["trainer.max_epochs=9"])
+
+
+def test_optimizer_lr_follows_learning_rate(data: Data, tmp_path: Path) -> None:
+    """The run builds its optimizer from ``learning_rate``; a diverging ``optimizer.lr`` never takes effect."""
+    for kwargs in ({"learning_rate": 1e-4}, {}):
+        with pytest.raises(ValueError, match="optimizer.lr=0.1' sets the optimizer's learning rate") as excinfo:
+            _training(_tiny(), data, overrides=["optimizer.lr=0.1"], **kwargs)
+        assert "learning_rate= argument" in str(excinfo.value)
+
+    exported = _training(_tiny(), data, learning_rate=2e-3).to_yaml(tmp_path / "run.yaml")
+    content = yaml.safe_load(exported.read_text())
+    assert content["optimizer"]["lr"] == "${learning_rate}" and content["learning_rate"] == 2e-3
+    replayed = rexp.Training.from_yaml(exported).preview()
+    assert replayed["stages"][0]["learning_rate"] == 2e-3 == replayed["config"]["optimizer"]["lr"]
+
+    content["optimizer"]["lr"] = 0.1
+    edited = tmp_path / "edited.yaml"
+    edited.write_text(yaml.safe_dump(content))
+    with pytest.raises(ValueError, match=r"optimizer.lr=0.1 but learning_rate=0.002"):
+        rexp.Training.from_yaml(edited)
 
 
 def test_null_omitted_and_empty_values_stay_distinct(data: Data, tmp_path: Path) -> None:

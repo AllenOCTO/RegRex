@@ -64,6 +64,9 @@ CONTROL_PATHS = {
     "freezing": "finetuning.freezing",
     "output_dir": "hydra.run.dir",
 }
+# The run's module builds its optimizer with the root ``learning_rate``, so the optimizer's own
+# ``lr`` must follow it (``${learning_rate}``); a diverging value would describe a rate no run uses.
+OPTIMIZER_LR_PATH = "optimizer.lr"
 # The Model's keys under ``finetuning`` and the Data view's keys under ``data``: the composition
 # writes them from its inputs, and YAML replay reads them back.
 _MODEL_FINETUNING_KEYS = ("pretrained_model", "adapter", "output_tracks")
@@ -237,7 +240,8 @@ class TrainingComposition:
                 {
                     "name": "train",
                     "max_epochs": _select(self.config, "trainer.max_epochs"),
-                    "learning_rate": _select(self.config, "learning_rate"),
+                    # The effective optimizer rate: _check_setup rejects a diverging optimizer.lr.
+                    "learning_rate": _select(self.config, CONTROL_PATHS["learning_rate"]),
                     "freezing": _mapping_or_none(OmegaConf.select(self.config, "finetuning.freezing")),
                 },
             ),
@@ -449,6 +453,15 @@ def _check_setup(config: DictConfig, source: str, bound: BoundModel) -> None:
             f"The training config from {source} configures finetuning, but {bound.state.describe()} starts "
             f"without weights; use config={SCRATCH_SETUP!r}, or declare the Model with checkpoint=.",
         )
+    optimizer_lr = _select(config, OPTIMIZER_LR_PATH)
+    learning_rate = _select(config, CONTROL_PATHS["learning_rate"])
+    if optimizer_lr is not None and optimizer_lr != learning_rate:
+        raise _config_error(
+            ValueError,
+            f"The training config from {source} sets {OPTIMIZER_LR_PATH}={optimizer_lr!r} but "
+            f"learning_rate={learning_rate!r}; the run builds its optimizer with learning_rate, so set "
+            f"{OPTIMIZER_LR_PATH} to ${{learning_rate}} and change learning_rate instead.",
+        )
 
 
 def _check_controls(controls: Mapping[str, object], bound: BoundModel) -> None:
@@ -568,6 +581,12 @@ def _overrides(
         owned = [path for path in _OWNED_PATHS if _overlaps(key, path)]
         if owned:
             problems.append(f"{override.input_line!r} changes {owned[0]!r}, which the Model, Data or task sets.")
+        if key == OPTIMIZER_LR_PATH:
+            problems.append(
+                f"{override.input_line!r} sets the optimizer's learning rate, which follows learning_rate; use "
+                "the learning_rate= argument or a learning_rate= override."
+            )
+            continue
         named = [name for name, path in supplied.items() if _overlaps(key, path)]
         if named:
             problems.append(f"{override.input_line!r} conflicts with the {named[0]}= argument; give one of them.")
