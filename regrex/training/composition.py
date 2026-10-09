@@ -64,8 +64,9 @@ CONTROL_PATHS = {
     "freezing": "finetuning.freezing",
     "output_dir": "hydra.run.dir",
 }
-# The run's module builds its optimizer with the root ``learning_rate``, so the optimizer's own
-# ``lr`` must follow it (``${learning_rate}``); a diverging value would describe a rate no run uses.
+# The run instantiates ``optimizer`` as configured, so ``optimizer.lr`` is the rate it trains with;
+# the preview and the named control report ``learning_rate``, so ``optimizer.lr`` must be set and
+# equal to it (normally ``${learning_rate}``). An absent ``lr`` would train with the optimizer's default.
 OPTIMIZER_LR_PATH = "optimizer.lr"
 # The Model's keys under ``finetuning`` and the Data view's keys under ``data``: the composition
 # writes them from its inputs, and YAML replay reads them back.
@@ -240,7 +241,7 @@ class TrainingComposition:
                 {
                     "name": "train",
                     "max_epochs": _select(self.config, "trainer.max_epochs"),
-                    # The effective optimizer rate: _check_setup rejects a diverging optimizer.lr.
+                    # Equal to the optimizer's rate: _check_setup requires optimizer.lr == learning_rate.
                     "learning_rate": _select(self.config, CONTROL_PATHS["learning_rate"]),
                     "freezing": _mapping_or_none(OmegaConf.select(self.config, "finetuning.freezing")),
                 },
@@ -455,12 +456,19 @@ def _check_setup(config: DictConfig, source: str, bound: BoundModel) -> None:
         )
     optimizer_lr = _select(config, OPTIMIZER_LR_PATH)
     learning_rate = _select(config, CONTROL_PATHS["learning_rate"])
-    if optimizer_lr is not None and optimizer_lr != learning_rate:
+    if optimizer_lr is None:
+        raise _config_error(
+            ValueError,
+            f"The training config from {source} does not set {OPTIMIZER_LR_PATH}, so the run would train with "
+            f"the optimizer's default rate, not learning_rate={learning_rate!r}; set {OPTIMIZER_LR_PATH} to "
+            "${learning_rate} in the optimizer config.",
+        )
+    if optimizer_lr != learning_rate:
         raise _config_error(
             ValueError,
             f"The training config from {source} sets {OPTIMIZER_LR_PATH}={optimizer_lr!r} but "
-            f"learning_rate={learning_rate!r}; the run builds its optimizer with learning_rate, so set "
-            f"{OPTIMIZER_LR_PATH} to ${{learning_rate}} and change learning_rate instead.",
+            f"learning_rate={learning_rate!r}; the run trains with {OPTIMIZER_LR_PATH} while Training reports "
+            f"learning_rate, so set {OPTIMIZER_LR_PATH} to ${{learning_rate}} and change learning_rate instead.",
         )
 
 

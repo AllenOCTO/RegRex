@@ -345,7 +345,7 @@ def test_precedence_runs_from_setup_to_arguments_to_overrides(data: Data, tmp_pa
 
 
 def test_optimizer_lr_follows_learning_rate(data: Data, tmp_path: Path) -> None:
-    """The run builds its optimizer from ``learning_rate``; a diverging ``optimizer.lr`` never takes effect."""
+    """The run trains with ``optimizer.lr``; Training reports ``learning_rate``, so they must be one setting."""
     for kwargs in ({"learning_rate": 1e-4}, {}):
         with pytest.raises(ValueError, match="optimizer.lr=0.1' sets the optimizer's learning rate") as excinfo:
             _training(_tiny(), data, overrides=["optimizer.lr=0.1"], **kwargs)
@@ -362,6 +362,47 @@ def test_optimizer_lr_follows_learning_rate(data: Data, tmp_path: Path) -> None:
     edited.write_text(yaml.safe_dump(content))
     with pytest.raises(ValueError, match=r"optimizer.lr=0.1 but learning_rate=0.002"):
         rexp.Training.from_yaml(edited)
+
+    del content["optimizer"]["lr"]
+    edited.write_text(yaml.safe_dump(content))
+    with pytest.raises(ValueError, match="does not set optimizer.lr"):
+        rexp.Training.from_yaml(edited)
+
+    # A preset without lr would train with the optimizer's default while the preview says otherwise.
+    lab = _write(tmp_path / "lab", "optimizer", "bare", {"_target_": "torch.optim.Adam"})
+    with pytest.raises(ValueError, match="does not set optimizer.lr"):
+        _training(_tiny(), data, config_dirs=[lab], overrides=["optimizer=bare"])
+
+
+def test_cli_module_trains_with_the_previewed_learning_rate(data: Data, tmp_path: Path) -> None:
+    """The CLI module, given the composed nodes as DictConfig like train.py, builds an optimizer at the previewed rate."""
+    from regrex.models.lightning_module import BaseLightningModule
+
+    training = _training(_tiny(), data, learning_rate=2e-3, overrides=["optimizer=adam"])
+    replayed = rexp.Training.from_yaml(training.to_yaml(tmp_path / "run.yaml"))
+    for candidate in (training, replayed):
+        config = candidate._composition.config
+        nodes = {
+            key: OmegaConf.create(OmegaConf.to_container(config[key], resolve=True))
+            for key in ("model", "optimizer", "scheduler", "loss")
+        }
+        module = BaseLightningModule(
+            mode=config.mode,
+            species=config.data.species,
+            target_names=list(TRACKS),
+            model_config=nodes["model"],
+            optimizer_config=nodes["optimizer"],
+            scheduler_config=nodes["scheduler"],
+            loss_fn_config=nodes["loss"],
+            learning_rate=config.learning_rate,
+            train_metrics_config=[],
+            val_metrics_config=[],
+            input_length=LENGTH,
+        )
+        optimizer = module.configure_optimizers()["optimizer"]
+        assert isinstance(optimizer, torch.optim.Adam)
+        # defaults["lr"] is the configured rate; the warmup scheduler already scaled the live group rate.
+        assert optimizer.defaults["lr"] == 2e-3 == candidate.preview()["stages"][0]["learning_rate"]
 
 
 def test_null_omitted_and_empty_values_stay_distinct(data: Data, tmp_path: Path) -> None:
