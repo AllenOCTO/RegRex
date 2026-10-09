@@ -461,3 +461,47 @@ def test_null_config_group_points_to_removal(tmp_path):
     model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
     with pytest.raises(ValueError, match=r"\['scheduler=null'\].*'~scheduler'"):
         _training(model, data, family, conf, tmp_path / "run", overrides=[*OVERRIDES, "scheduler=null"])
+
+
+def test_run_restores_the_best_epoch_not_the_last(tmp_path):
+    family = FAMILIES["dilated_cnn"]
+    conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
+    model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
+    training = rexp.Training(
+        model=model,
+        data=data,
+        task=family.task,
+        batch_size=4,
+        num_workers=0,
+        augment=[],
+        max_epochs=3,
+        learning_rate=family.learning_rate,
+        output_dir=tmp_path / "run",
+        config_dirs=[conf],
+        overrides=[*OVERRIDES, "callbacks.model_checkpoint.mode=max"],  # select the worst epoch
+    )
+    result = training.run()
+    assert result.last_checkpoint is not None and not result.best_checkpoint.name.startswith("epoch=02")
+    best, last = _state(result.load_model("best").module), _state(result.load_model("last").module)
+    assert _changed(best, last)  # the selection differs from the final weights
+    for name, value in _state(model.module).items():
+        torch.testing.assert_close(value, best[name], rtol=0, atol=0, msg=name)
+
+
+def test_run_refuses_requirements_it_cannot_check(tmp_path):
+    family = FAMILIES["dilated_cnn"]
+    conf = _config_dir(tmp_path, "dilated_cnn", family)
+    rng = np.random.default_rng(0)
+    memory = rr.Data.from_arrays(
+        rng.integers(0, 4, size=(8, family.input_length)),
+        rng.random((8, 1, 1), dtype=np.float32),
+        tracks=pd.DataFrame({"track_id": ["t"]}),
+        sequences=pd.DataFrame({"id": [f"s{i}" for i in range(8)], "fold": ["train"] * 6 + ["val"] * 2}),
+        species="human",
+        target_metadata={"target": {"kind": "continuous"}},
+        sequence_roles={"fold": "split"},
+    ).split("fold")
+    training = _training(rr.Model("tiny_dilated_cnn", config_dirs=[conf]), memory, family, conf, tmp_path / "run")
+    with pytest.raises(NotImplementedError, match="loader.memory_store"):
+        training.run()
+    assert not (tmp_path / "run").exists()
