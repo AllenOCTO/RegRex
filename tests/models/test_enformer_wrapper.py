@@ -19,13 +19,22 @@ from regrex.models.enformer import EnformerWrapper
 from regrex.utils.sequence_encoding import NUM_BASES
 
 
+def _mock_upstream_enformer() -> Mock:
+    """A Mock upstream Enformer with the trunk layout the wrapper replaces the crop in."""
+    from enformer_pytorch.modeling_enformer import TargetLengthCrop
+
+    mock_model = Mock()
+    mock_model.use_checkpointing = False
+    mock_model._trunk = torch.nn.Sequential(torch.nn.Identity(), TargetLengthCrop(896), torch.nn.Identity())
+    return mock_model
+
+
 @pytest.fixture
 def mock_enformer_from_hparams():
     """Mock Enformer.from_hparams to avoid loading actual model."""
     with patch("regrex.models.enformer.Enformer.from_hparams") as mock:
         # Create a mock model that returns predictable outputs
-        mock_model = Mock()
-        mock_model.use_checkpointing = False
+        mock_model = _mock_upstream_enformer()
 
         # Make the mock callable and return a dict
         mock_model.side_effect = lambda seq: {"human": torch.randn(seq.shape[0], 896, 5313)}
@@ -38,8 +47,7 @@ def mock_enformer_from_hparams():
 def mock_enformer_multi_species():
     """Mock Enformer for multi-species models."""
     with patch("regrex.models.enformer.Enformer.from_hparams") as mock:
-        mock_model = Mock()
-        mock_model.use_checkpointing = False
+        mock_model = _mock_upstream_enformer()
 
         # Make the mock callable and return multi-species dict
         mock_model.side_effect = lambda seq: {
@@ -734,7 +742,8 @@ TINY_ENFORMER = {"dim": 48, "dim_divisible_by": 8, "depth": 1, "heads": 2, "attn
 class TestOutputBinsSetTheCrop:
     """``output_bins`` is the upstream ``target_length`` crop: the forward output has that many bins."""
 
-    @pytest.mark.parametrize("output_bins", [16, 8, 4])
+    # 2048 bp / 128 bp = 16 bins before the crop; odd counts and 1 differ in parity from 16.
+    @pytest.mark.parametrize("output_bins", [16, 15, 8, 7, 4, 1])
     def test_forward_output_has_the_declared_bins(self, output_bins: int) -> None:
         from regrex.models.enformer import create_enformer
 
@@ -743,9 +752,50 @@ class TestOutputBinsSetTheCrop:
             target_names=["a", "b"], input_length=2048, output_bins=output_bins, **TINY_ENFORMER
         ).eval()
         x = torch.randint(0, NUM_BASES, (2, 2048))
+        onehot = torch.nn.functional.one_hot(x, NUM_BASES).float()
         with torch.no_grad():
             out = model(x)
-        assert out.shape == (2, model.output_bins, 2) == (2, output_bins, 2)
+            assert out.shape == (2, model.output_bins, 2) == (2, output_bins, 2)
+            assert model.forward_onehot(onehot).shape == (2, output_bins, 2)
+
+    def test_forward_onehot_keeps_gradients_through_the_crop(self) -> None:
+        from regrex.models.enformer import create_enformer
+
+        torch.manual_seed(0)
+        model = create_enformer(target_names=["a"], input_length=2048, output_bins=1, **TINY_ENFORMER).eval()
+        onehot = torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 2048)), NUM_BASES).float()
+        onehot.requires_grad_(True)
+        model.forward_onehot(onehot).sum().backward()
+        assert onehot.grad is not None and torch.isfinite(onehot.grad).all()
+
+    def test_crop_keeps_the_central_bins(self) -> None:
+        """The cropped output equals the central slice of the uncropped one; an odd difference drops the last bin."""
+        from regrex.models.enformer import create_enformer
+
+        torch.manual_seed(0)
+        full = create_enformer(target_names=["a", "b"], input_length=2048, output_bins=16, **TINY_ENFORMER).eval()
+        x = torch.randint(0, NUM_BASES, (2, 2048))
+        with torch.no_grad():
+            reference = full(x)
+            for output_bins, start in [(8, 4), (7, 4), (1, 7)]:
+                torch.manual_seed(0)
+                model = create_enformer(
+                    target_names=["a", "b"], input_length=2048, output_bins=output_bins, **TINY_ENFORMER
+                ).eval()
+                torch.testing.assert_close(model(x), reference[:, start : start + output_bins])
+
+    def test_more_bins_than_the_trunk_produces_fails_with_geometry(self) -> None:
+        from regrex.models.enformer import create_enformer
+
+        model = create_enformer(target_names=["a"], input_length=2048, output_bins=17, **TINY_ENFORMER).eval()
+        with pytest.raises(ValueError, match="produces 16 bins before the crop, fewer than output_bins=17"):
+            model(torch.randint(0, NUM_BASES, (1, 2048)))
+
+    def test_zero_output_bins_fails_before_building(self) -> None:
+        from regrex.models.enformer import ExactOutputCrop
+
+        with pytest.raises(ValueError, match="output_bins must be at least 1"):
+            ExactOutputCrop(0)
 
     def test_matching_target_length_is_accepted(self) -> None:
         from regrex.models.enformer import create_enformer
@@ -762,13 +812,14 @@ class TestOutputBinsSetTheCrop:
                 create_enformer(target_names=["a"], input_length=2048, output_bins=8, target_length=896)
         build.assert_not_called()
 
-    def test_from_pretrained_crops_to_output_bins(self, tmp_path) -> None:
+    @pytest.mark.parametrize("output_bins", [8, 7, 1])
+    def test_from_pretrained_crops_to_output_bins(self, tmp_path, output_bins: int) -> None:
         from enformer_pytorch import Enformer
 
         torch.manual_seed(0)
         upstream = Enformer.from_hparams(output_heads={"human": 3}, **TINY_ENFORMER)  # default 896-bin crop
         with patch("enformer_pytorch.modeling_enformer.from_pretrained", return_value=upstream):
-            model = EnformerWrapper.from_pretrained(targets_dir=tmp_path, input_length=2048, output_bins=8)
+            model = EnformerWrapper.from_pretrained(targets_dir=tmp_path, input_length=2048, output_bins=output_bins)
         with torch.no_grad():
             out = model(torch.randint(0, NUM_BASES, (1, 2048)))
-        assert out.shape == (1, 8, 3) and model.output_bins == 8
+        assert out.shape == (1, output_bins, 3) and model.output_bins == output_bins

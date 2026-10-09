@@ -67,6 +67,54 @@ def load_pretrained_target_names(
     return target_names
 
 
+class ExactOutputCrop(nn.Module):
+    """Keep exactly ``output_bins`` central bins of a ``(B, bins, embedding_dim)`` trunk output.
+
+    Replaces the upstream ``TargetLengthCrop``, which trims both ends equally and so returns one
+    bin fewer than requested whenever ``bins - output_bins`` is odd (and nothing at all for
+    ``output_bins=1`` with an even ``bins``). When the difference is odd, the extra bin comes off
+    the end. For an even difference the kept bins are the ones upstream keeps.
+    """
+
+    def __init__(self, output_bins: int) -> None:
+        super().__init__()
+        if output_bins < 1:
+            msg = f"output_bins must be at least 1, got {output_bins}."
+            logger.error(msg)
+            raise ValueError(msg)
+        self.output_bins = output_bins
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        bins = x.shape[-2]
+        if bins < self.output_bins:
+            msg = (
+                f"Enformer produces {bins} bins before the crop, fewer than output_bins={self.output_bins}: "
+                "reduce output_bins to at most input_length // bin_size."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        start = (bins - self.output_bins) // 2
+        return x[:, start : start + self.output_bins]
+
+
+def _set_output_crop(enformer: Enformer, output_bins: int) -> None:
+    """Make *enformer* return exactly ``output_bins`` bins, in place of its upstream crop."""
+    from enformer_pytorch.modeling_enformer import TargetLengthCrop
+
+    trunk = enformer._trunk
+    if not isinstance(trunk[-2], TargetLengthCrop):
+        msg = (
+            f"Expected the upstream Enformer crop at _trunk[-2], found {type(trunk[-2]).__name__}; "
+            "the installed enformer-pytorch layout changed."
+        )
+        logger.error(msg)
+        raise TypeError(msg)
+    crop = ExactOutputCrop(output_bins)
+    trunk[-2] = crop
+    enformer.crop_final = crop
+    enformer.target_length = output_bins
+
+
 def _check_target_length(target_length: int | None, output_bins: int) -> None:
     """Reject an upstream ``target_length`` that contradicts ``output_bins`` (the crop length)."""
     if target_length is not None and target_length != output_bins:
@@ -112,7 +160,8 @@ class EnformerWrapper(BaseModel):
             use_checkpointing: Enable gradient checkpointing to save memory.
             input_length: Input sequence length in base pairs.
             bin_size: Base pairs per output bin.
-            output_bins: Number of output bins; the upstream ``target_length`` crop is set to it.
+            output_bins: Number of output bins; the trunk output is cropped to exactly this many
+                (:class:`ExactOutputCrop`).
             dim: Model hidden dimension.
             **enformer_kwargs (Any): Extra kwargs forwarded to ``Enformer.from_hparams``. A
                 ``target_length`` must equal ``output_bins``; omit it.
@@ -141,6 +190,7 @@ class EnformerWrapper(BaseModel):
             target_length=output_bins,
             **enformer_kwargs,
         )
+        _set_output_crop(self.model, output_bins)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor | dict[str, torch.Tensor]:  # type: ignore[override]
         """
@@ -393,7 +443,8 @@ class EnformerWrapper(BaseModel):
             use_tf_gamma: Whether to use TensorFlow gamma positions
             input_length: Input sequence length in base pairs
             bin_size: Base pairs per output bin
-            output_bins: Number of output bins; the pretrained model's crop is set to it.
+            output_bins: Number of output bins; the pretrained model's crop is replaced to return
+                exactly this many (:class:`ExactOutputCrop`).
 
         Returns:
             EnformerWrapper: Instance with loaded pretrained weights.
@@ -408,7 +459,7 @@ class EnformerWrapper(BaseModel):
         # Load pretrained Enformer
         logger.info(f"Loading pretrained Enformer model: {model_name}")
         enformer_model = enformer_from_pretrained(model_name, use_tf_gamma=use_tf_gamma, token=token)
-        enformer_model.set_target_length(output_bins)
+        _set_output_crop(enformer_model, output_bins)
         enformer_model.eval()
 
         # Determine targets directory
