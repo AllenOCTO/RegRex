@@ -1,21 +1,19 @@
 # Python API contracts (contract-only scaffold)
 
-**Status: mostly contracts, not an executable workflow.** `Data`, `Model`, `Task`,
-`TrainingExperiment`, `TrainingResult`, `TrainingStageResult` and `TargetMetadata`
-are importable from `regrex`, alongside `set_config_dirs`. The value records,
+**Status: contracts, with the runnable surface in `regrex.experiments`.** `Data`, `Model`, `Task`,
+`TrainingResult`, `TrainingStageResult` and `TargetMetadata` are importable from `regrex`,
+alongside `set_config_dirs`; `regrex.experiments.Training` runs training
+([Training declaration and preview](#training-declaration-and-preview)). The value records,
 [stored Data access](#stored-data-access), [in-memory Data](#in-memory-data),
 [Model declarations](#model-declarations) and [Task declarations](#task-declarations)
 are implemented. `set_config_dirs` stores validated global defaults, which `Data(config=...)`, `Model` and
 `Task` declarations consume. Every other constructor, factory, operation and property on
-`Data`, `Model` and `TrainingExperiment` logs and raises `NotImplementedError`, as does
-filtered `Task.list`. `regrex.experiments` adds typed recipes and
-[`Training`](#training-declaration-and-preview), which composes, previews and exports a
-training run but does not run it yet; the root `TrainingExperiment` stays a contract-only
-scaffold. Apart from Data, Model, Task and Training, they do not compose Hydra, read
-checkpoints or build models; nothing trains or creates directories, only `Task` and
-`Training` export YAML, and only Data reads stored or supplied values. The existing
-CLI/runtime is unchanged; this page describes the approved target behavior for future
-runtime work.
+`Data` and `Model` logs and raises `NotImplementedError`, as does
+filtered `Task.list`. Apart from Data, Model, Task and `Training`, they do not compose
+Hydra, read checkpoints or build models; only `Training.run` trains or creates
+directories, only `Task` and `Training` export YAML, and only Data and `Training.run`
+read stored or supplied values. The existing CLI/runtime is unchanged; this page
+describes the approved target behavior for future runtime work.
 
 Root API declarations and module exports (`evaluation`, `generating`, `hub`, `models`,
 `training`, `utils`) import on access. Plain `import regrex` does not load the API
@@ -52,7 +50,7 @@ directories. Each entry must be an existing local directory; relative paths reso
 against the working directory when the defaults are set, and later `cwd` changes do
 not move them. `None`, a single path rather than a sequence, URIs and missing
 directories fail with a logged error. The `Data`, `Model`, `Task` and
-`TrainingExperiment` constructors, and `Task.list`, accept keyword-only
+`regrex.experiments.Training` constructors, and `Task.list`, accept keyword-only
 `config_dirs: Sequence[str | Path] | _Omitted = <omitted>`.
 Omitting it snapshots the current global defaults for that declaration or
 discovery call. An explicit sequence replaces those defaults, never appends to
@@ -64,8 +62,8 @@ collision; the zoo index stays bundled-only. They are exported as
 `hydra.searchpath` entries of the form `file://<absolute directory>`. The
 path-based YAML factories restore recorded configuration and search directories, rather than reinterpreting an export using new global
 defaults. The global setting and internal capture/composition are implemented;
-`Data(config=...)`, `Model`, `Task`, `Task.list` and the Task YAML factories use them, while the other
-constructors and `TrainingExperiment.from_yaml` do not yet. An explicit
+`Data(config=...)`, `Model`, `Task`, `Task.list`, `Training` and the YAML factories use them, while the other
+constructors do not yet. An explicit
 capture and a `hydra.searchpath` specification in the same composition fail rather
 than silently combining.
 
@@ -972,38 +970,34 @@ Each metadata property is `None` when that saved metadata is unavailable.
 Older checkpoints remain loadable, but experiments must receive any missing
 configuration or provenance inputs explicitly.
 
-## Approved target usage (not executable)
+## Usage
 
-These examples describe the approved interface of the root `TrainingExperiment`
-scaffold; they currently raise `NotImplementedError` and do not demonstrate completed
-training. The implemented composition is
-[`regrex.experiments.Training`](#training-declaration-and-preview).
+The approved interface, as it runs today (single stage; see
+[Running](#running) for what `run()` checks and restores):
 
 ```python
-from regrex import Data, Model, Task, TrainingExperiment
+import regrex as rr
+import regrex.experiments as rexp
 
-data = Data("crested.zarr").select(tracks=["hepatocyte"])
-model = Model("crested", data=data, num_filters=512)
-task = Task("peak_regression")
-available = Task.list(model=model, data=data)
-experiment = TrainingExperiment(
-    model=model, data=data, task=task, split="fold_0", max_epochs=5,
-    batch_size=32, learning_rate=1e-4, seed=7, name="crested_example",
+data = rr.Data("crested.zarr").split("fold_0")
+model = rr.Model("dilated_cnn", data=data)
+training = rexp.Training(
+    model=model, data=data, task="peak_regression", max_epochs=5,
+    batch_size=32, learning_rate=1e-4, seed=7, output_dir="runs/crested_example",
 )
-description = experiment.preview()
-yaml_path = experiment.to_yaml("configs/crested_example.yaml")
-result = experiment.run()
-best = result.model
-last_saved = result.load_model("last")
-next_run = TrainingExperiment(model=result.model, data=data, task=task, config="default")
-saved_model = Model.from_checkpoint(result.best_checkpoint)
-replayable = TrainingExperiment(
-    model=saved_model, data=data, task=task, config="default",
+description = training.preview()
+yaml_path = training.to_yaml("configs/crested_example.yaml")  # replay: python -m regrex.train --config-dir configs --config-name crested_example
+result = training.run()
+best = result.model                       # the same Model, now holding and described by result.best_checkpoint
+last_saved = result.load_model("last")    # a new Model from a written checkpoint
+continued = rexp.Training(model=result.model, data=data, task="peak_regression", output_dir="runs/continued")
+from_file = rexp.Training(
+    model=rr.Model.from_checkpoint(result.best_checkpoint), data=data, task="peak_regression", output_dir="runs/from_file",
 )
 ```
 
-For staged runs, `result.stages["probe"].load_model()` selects that stage's best
-checkpoint rather than the final stage's best.
+`result.stages` holds the one `train` stage until staged runs (`stages`, `resume="auto"`) land;
+`result.stages["train"].load_model()` then selects that stage's best checkpoint.
 
 For small MPRA/classification inputs, the approved target is
 `Data.from_arrays(seq, targets, tracks=track_table, sequences=sequence_table,

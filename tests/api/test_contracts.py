@@ -23,17 +23,16 @@ from regrex import (
     Model,
     TargetMetadata,
     Task,
-    TrainingExperiment,
     TrainingResult,
     TrainingStageResult,
 )
+from regrex.experiments import Training
 
 PUBLIC_EXPORTS = (
     "Data",
     "TargetMetadata",
     "Model",
     "Task",
-    "TrainingExperiment",
     "TrainingResult",
     "TrainingStageResult",
     "set_config_dirs",
@@ -165,7 +164,7 @@ def test_component_constructor_signatures(
         assert parameter.kind is expected
         assert parameter.annotation is not inspect.Parameter.empty
         if name == "config_dirs":
-            assert parameter.default is inspect.signature(TrainingExperiment).parameters["config"].default
+            assert parameter.default is inspect.signature(Training).parameters["config"].default
         elif name == "checkpoint_source":
             assert parameter.default == "auto"
         elif name != "config_params":
@@ -173,7 +172,7 @@ def test_component_constructor_signatures(
 
 
 def test_training_signature_requires_task_and_preserves_omission() -> None:
-    signature = inspect.signature(TrainingExperiment)
+    signature = inspect.signature(Training)
     parameters = signature.parameters
     assert tuple(parameters) == (
         "model",
@@ -181,15 +180,15 @@ def test_training_signature_requires_task_and_preserves_omission() -> None:
         "task",
         "config",
         "config_dirs",
-        "split",
         "max_epochs",
         "batch_size",
         "learning_rate",
         "num_workers",
         "augment",
         "seed",
-        "name",
         "output_dir",
+        "freezing",
+        "two_stage",
         "resume",
         "overrides",
     )
@@ -199,37 +198,35 @@ def test_training_signature_requires_task_and_preserves_omission() -> None:
         assert parameters[name].default is inspect.Parameter.empty
     assert parameters["model"].annotation == "Model"
     assert parameters["data"].annotation == "Data"
-    assert parameters["task"].annotation == "Task | str"
-    assert parameters["resume"].annotation == "Literal['auto'] | Literal[False] | str | Path"
-    assert parameters["resume"].default == "auto"
+    assert parameters["task"].annotation == "TrainingTask | str"
     assert parameters["overrides"].default == ()
     omitted = parameters["config"].default
     assert omitted is not None
     assert repr(omitted) == "<omitted>"
-    for name in tuple(parameters)[3:-2]:
+    for name in tuple(parameters)[3:-1]:  # every control, including the reserved two_stage and resume
         assert parameters[name].default is omitted
 
     omitted_binding = signature.bind(model=object(), data=object(), task="example")
-    null_binding = signature.bind(model=object(), data=object(), task="example", split=None, seed=None)
+    null_binding = signature.bind(model=object(), data=object(), task="example", augment=None, freezing=None)
     omitted_binding.apply_defaults()
     null_binding.apply_defaults()
-    assert omitted_binding.arguments["split"] is omitted
-    assert omitted_binding.arguments["seed"] is omitted
-    assert null_binding.arguments["split"] is None
-    assert null_binding.arguments["seed"] is None
+    assert omitted_binding.arguments["augment"] is omitted
+    assert omitted_binding.arguments["freezing"] is omitted
+    assert null_binding.arguments["augment"] is None
+    assert null_binding.arguments["freezing"] is None
     with pytest.raises(TypeError, match="task"):
-        TrainingExperiment(model=object.__new__(Model), data=object.__new__(Data))
+        Training(model=object.__new__(Model), data=object.__new__(Data))
 
 
 @pytest.mark.parametrize("transform", (copy, deepcopy, lambda value: pickle.loads(pickle.dumps(value))))
 def test_omission_survives_copy_and_pickle(transform: Callable[[object], object]) -> None:
-    omitted = inspect.signature(TrainingExperiment).parameters["max_epochs"].default
+    omitted = inspect.signature(Training).parameters["max_epochs"].default
     assert transform(omitted) is omitted
     assert transform({"max_epochs": omitted, "seed": None}) == {"max_epochs": omitted, "seed": None}
 
 
 def test_omission_is_falsey_but_distinct_from_none() -> None:
-    omitted = inspect.signature(TrainingExperiment).parameters["max_epochs"].default
+    omitted = inspect.signature(Training).parameters["max_epochs"].default
     assert not omitted
     assert omitted is not None
 
@@ -250,14 +247,14 @@ def test_config_directory_setter_signature() -> None:
         (Data, None),
         (Model, None),
         (Task, None),
-        (TrainingExperiment, None),
+        (Training, None),
         (Task, "list"),
     ],
 )
 def test_config_directory_overrides_preserve_omission_and_explicit_order(owner: type, method: str | None) -> None:
     signature = inspect.signature(owner if method is None else getattr(owner, method))
     parameter = signature.parameters["config_dirs"]
-    omitted = inspect.signature(TrainingExperiment).parameters["config"].default
+    omitted = inspect.signature(Training).parameters["config"].default
     assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
     assert parameter.default is omitted
     assert parameter.annotation == "Sequence[str | Path] | _Omitted"
@@ -379,10 +376,10 @@ def test_load_model_signatures_preserve_default_selection() -> None:
         (Task.list, ("model", "data", "config_dirs"), "list[Task]"),
         (Task.preview, ("self",), "Mapping[str, object]"),
         (Task.to_yaml, ("self", "path"), "Path"),
-        (TrainingExperiment.from_yaml, ("path",), "TrainingExperiment"),
-        (TrainingExperiment.preview, ("self",), "Mapping[str, object]"),
-        (TrainingExperiment.to_yaml, ("self", "path"), "Path"),
-        (TrainingExperiment.run, ("self",), "TrainingResult"),
+        (Training.from_yaml, ("path",), "Training"),
+        (Training.preview, ("self",), "Mapping[str, object]"),
+        (Training.to_yaml, ("self", "path"), "Path"),
+        (Training.run, ("self",), "TrainingResult"),
         (TrainingStageResult.load_model, ("self", "checkpoint"), "Model"),
         (TrainingResult.load_model, ("self", "checkpoint"), "Model"),
     ],
@@ -432,19 +429,11 @@ def test_unsupported_operations_are_logged_and_do_not_write(
     path = tmp_path / "never-created" / "output.yaml"
     # Bypass failing constructors solely to check the unsupported method contracts.
     data = object.__new__(Data)
-    model = object.__new__(Model)
-    experiment = object.__new__(TrainingExperiment)
     operations = (
-        lambda: TrainingExperiment(model=model, data=data, task="example"),
-        lambda: TrainingExperiment.from_yaml(path),
         lambda: data.load(),
         lambda: data.to_zarr(path),
         lambda: data.to_xarray(),
         lambda: data.describe(),
-        lambda: experiment.preview(),
-        lambda: experiment.to_yaml(path),
-        lambda: experiment.output_dir,
-        lambda: experiment.run(),
     )
     for operation in operations:
         caplog.clear()

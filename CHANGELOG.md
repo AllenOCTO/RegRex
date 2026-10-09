@@ -4,6 +4,10 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **api:** `regrex.TrainingExperiment`, the contract-only scaffold whose every method raised
+  `NotImplementedError`, is removed. `regrex.experiments.Training` is the one training entry point:
+  it composes, previews, exports and runs a training. `TrainingResult` and `TrainingStageResult` stay in `regrex`.
+
 * **models:** DilatedCNN geometry now uses the same names as every other model:
   `input_length` and `output_bins`. The `create_dilated_cnn` factory, the `DilatedCNN`
   constructor and `conf/model/{dilated_cnn,crested}.yaml` use these names.

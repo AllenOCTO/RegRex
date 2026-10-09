@@ -3,9 +3,9 @@
 Auto-generated from source docstrings.
 
 The [Python API contracts](python-contracts.md) document the approved
-`Data -> Model -> Task -> TrainingExperiment -> TrainingResult` interface.
-They are mostly contract-only scaffolding, not an executable replacement for
-the CLI; stored `Data(path)` selection, metadata and value access is the implemented part.
+`Data -> Model -> TrainingTask -> Training -> TrainingResult` interface.
+`regrex.experiments.Training` composes, previews, exports and runs single-stage training
+on the CLI's core path; the contracts mark what is still pending.
 
 ## Modules
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -13,14 +13,8 @@ import torch
 
 from regrex.utils.logger import setup_logger
 
-from ._contracts import _OMITTED, _Omitted, _unsupported
-
 if TYPE_CHECKING:
-    from regrex.data.augmentations import Augmentation
-
-    from .data import Data
     from .model import Model
-    from .task import Task
 
 
 logger = setup_logger(__name__)
@@ -190,92 +184,3 @@ class TrainingResult:
         earlier candidates. A selector with no recorded checkpoint fails.
         """
         return _load_recorded(self, checkpoint, "TrainingResult")
-
-
-class TrainingExperiment:
-    """Declare training through the same future runner/configuration as the CLI.
-
-    Omitted config means ``default`` unless the Model supplies a checkpoint,
-    which requires an explicit training setup. A private ``<omitted>`` default
-    preserves omission versus explicit null for named overrides. Null is never
-    silently treated as omission or stringified; invalid nulls must fail during
-    future composition. ``max_epochs=None`` passes null to Lightning: normally
-    a 1000-epoch limit, or no epoch limit when max_steps or a Timer limits the run.
-    Wrappers should forward only supplied keys via ``**kwargs``, not fill absent
-    keys with None. The falsey private sentinel survives copy/deepcopy/pickle.
-    ``config_dirs`` captures search directories using ``set_config_dirs``
-    semantics; replay records them in ``hydra.searchpath``.
-    All operations currently raise NotImplementedError.
-    """
-
-    def __init__(
-        self,
-        *,
-        model: Model,
-        data: Data,
-        task: Task | str,
-        config: str | _Omitted = _OMITTED,
-        config_dirs: Sequence[str | Path] | _Omitted = _OMITTED,
-        split: str | None | _Omitted = _OMITTED,
-        max_epochs: int | None | _Omitted = _OMITTED,
-        batch_size: int | None | _Omitted = _OMITTED,
-        learning_rate: float | None | _Omitted = _OMITTED,
-        num_workers: int | None | _Omitted = _OMITTED,
-        augment: Sequence[str | Mapping[str, object] | Augmentation] | None | _Omitted = _OMITTED,
-        seed: int | None | _Omitted = _OMITTED,
-        name: str | None | _Omitted = _OMITTED,
-        output_dir: str | Path | None | _Omitted = _OMITTED,
-        resume: Literal["auto"] | Literal[False] | str | Path = "auto",
-        overrides: Sequence[str] = (),
-    ) -> None:
-        """Declare required components, ordered config overrides and resume policy.
-
-        Precedence is group defaults, component configs, named arguments, then
-        Hydra overrides; conflicting explicit values must fail. Omitted split
-        may resolve only when data exposes exactly one split option. Preview and
-        construction neither build objects nor create output directories.
-        """
-        _unsupported("TrainingExperiment")
-
-    @classmethod
-    def from_yaml(cls, path: str | Path) -> TrainingExperiment:
-        """Declare an experiment from complete exported config, including its captured search directories."""
-        _unsupported("TrainingExperiment.from_yaml")
-
-    def preview(self) -> Mapping[str, object]:
-        """Return an explicitly keyed description without runtime side effects.
-
-        Keys: ``config`` (complete resolved mapping), ``origins`` (explicit
-        value sources), ``compatibility`` (checks and explanations), ``components``
-        (live/config origin and exportability by component), ``exportable``
-        (bool), ``seed`` (int), ``output_dir`` (Path), and ``stages`` (ordered
-        stage descriptions). No objects are built, moved, adapted or seeded here.
-        """
-        _unsupported("TrainingExperiment.preview")
-
-    def to_yaml(self, path: str | Path) -> Path:
-        """Write complete replayable YAML with captured search directories, rejecting live components."""
-        _unsupported("TrainingExperiment.to_yaml")
-
-    def run(self) -> TrainingResult:
-        """Seed before construction, run shared training and return the selected best model.
-
-        Auto resume requires matching result-affecting config/input identity;
-        False rejects an existing run. Explicit paths resume training state
-        from exactly that checkpoint, preserving same-root W&B identity or
-        recording parent lineage with a new identity in a new root.
-        Finalization captures terminal training state before restoring the final
-        stage's best weights, records the selected checkpoint, and fails clearly
-        if no best checkpoint exists. Property access does not load checkpoints.
-        Only from_module inputs train in place; checkpoint-backed inputs rebuild
-        per run. The returned best model is checkpoint-backed and exportable when
-        unchanged. Every runner-written checkpoint, including stage checkpoints,
-        embeds the complete resolved run config and small provenance block
-        (including data digest and versions), not just a stage-local config.
-        """
-        _unsupported("TrainingExperiment.run")
-
-    @property
-    def output_dir(self) -> Path:
-        """Return explicit output_dir or deterministic hydraruns/name, shared by preview/run."""
-        _unsupported("TrainingExperiment.output_dir")
