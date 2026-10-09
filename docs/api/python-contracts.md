@@ -375,8 +375,9 @@ folds.stranded                # any selected track is + or -
   `TypeError`. The ID column, coordinates and unknown columns cannot take a role. A column
   named `split` or `fold` stays a plain annotation unless declared. `split_options` and
   `stranded` then behave exactly as for stored Data.
-- The loader-reserved geometry names `left_pad`, `right_pad`, `tgt_n_left_invalid` and
-  `tgt_n_right_invalid` are rejected in `sequences`, so `has_target_mask` is `False`.
+- The loader-reserved geometry names `left_pad`, `right_pad`, `wide_left_pad`, `wide_right_pad`,
+  `tgt_n_left_invalid` and `tgt_n_right_invalid` are rejected in `sequences`, so
+  `has_target_mask` is `False`.
   `preview()` reports `source: "memory"` and `path: None`.
 - `target_metadata` must describe exactly the supplied arrays. `class_order` is required
   for, and only accepted on, categorical targets. No one-hot or class-index meaning is

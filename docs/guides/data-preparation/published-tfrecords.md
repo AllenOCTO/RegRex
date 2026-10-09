@@ -46,8 +46,11 @@ Output: `gs://s2f-data/datasets/multi-species/{enformer_barnyard,borzoi_paper}/d
   `track_clip`/`track_clip_soft`/`track_scale`/`track_sum_stat`/`track_strand_pair` attrs needed
   to invert the squashed-scale transform (see [Target space](#target-space)).
 - `tracks` annotation: `track_id`, `description`.
-- `sequences` annotation: `chromosome, start, end, id, left_pad, right_pad, tgt_n_left_invalid,
-  tgt_n_right_invalid, fold, split`.
+- `sequences` annotation: `chromosome, start, end, id, left_pad, right_pad, wide_left_pad,
+  wide_right_pad, tgt_n_left_invalid, tgt_n_right_invalid, fold, split`. `left_pad`/`right_pad`
+  count contig-end fill in the central model-input window; `wide_left_pad`/`wide_right_pad` count
+  it over the whole stored row, including any `shift_pad` flank (equal to the central pads when
+  `shift_pad` is 0).
 
 ## Target space
 

@@ -27,6 +27,7 @@ from regrex.data.zarr_build import (
     translate_chromosome_name,
     write_species,
 )
+from regrex.utils.sequence_encoding import PADDING_INDEX
 
 
 @pytest.fixture
@@ -374,7 +375,13 @@ class TestWriteSpeciesIntegration:
         # Verify sequence annotation
         coords = resolve(str(zarr_path), "test", "sequences").read()
         assert len(coords) == 2
-        assert all(col in coords.columns for col in ["chromosome", "start", "end", "left_pad", "right_pad"])
+        assert all(
+            col in coords.columns
+            for col in ["chromosome", "start", "end", "left_pad", "right_pad", "wide_left_pad", "wide_right_pad"]
+        )
+        # Without a shift_pad flank the stored-window padding equals the central padding.
+        assert coords["wide_left_pad"].tolist() == coords["left_pad"].tolist()
+        assert coords["wide_right_pad"].tolist() == coords["right_pad"].tolist()
 
     def test_multiple_cell_types(self, temp_dir, test_files):
         """Test with multiple cell types"""
@@ -1490,3 +1497,52 @@ class TestBuildFromCfgMultiSpeciesInventory:
             "(a stale root handle re-stamping schema_version wiped earlier registrations)"
         )
         assert registered_tracks == set(species)
+
+
+class TestStoredWindowPadding:
+    """The stored row is the central window plus shift_pad on each side; its fill is published."""
+
+    def test_wide_window_is_derived_from_the_central_window_at_a_contig_start(self, temp_dir):
+        fasta_path = temp_dir / "s.fa"
+        with open(fasta_path, "w") as f:
+            f.write(">chr1\n" + "ACGT" * 1000 + "\n")
+        Fasta(str(fasta_path)).close()
+        bed_path = temp_dir / "s.bed"
+        with open(bed_path, "w") as f:
+            f.write("chr1\t0\t100\n")  # at the contig start: the left flank runs off the contig
+            f.write("chr1\t1000\t1100\n")  # interior: no fill anywhere
+        bw_path = temp_dir / "s.bw"
+        bw = pyBigWig.open(str(bw_path), "w")
+        bw.addHeader([("chr1", 4000)])
+        bw.addEntries(["chr1"], [0], ends=[4000], values=[1.0])
+        bw.close()
+
+        zarr_path = temp_dir / "s.zarr"
+        root = zarr.open_group(str(zarr_path), mode="w")
+        write_species(
+            root=root,
+            name="test",
+            fasta_path=str(fasta_path),
+            bed_path=str(bed_path),
+            bigwigs={"ct": str(bw_path)},
+            L=100,
+            bin_size=10,
+            B=2,
+            agg_name="mean",
+            store_seq_onehot=False,
+            shift_pad=8,
+        )
+        coords = resolve(str(zarr_path), "test", "sequences").read()
+        assert coords["left_pad"].tolist() == [0, 0]
+        assert coords["wide_left_pad"].tolist() == [8, 0]
+        assert coords["wide_right_pad"].tolist() == [0, 0]
+        seq = root["test"]["seq"]
+        assert seq.attrs["shift_pad"] == 8 and seq.shape == (2, 116)
+        stored = seq[0]
+        # Fill occupies exactly the published stored-window padding; genome bp 0 follows it,
+        # and the central L window [8, 108) is genome [0, 100).
+        assert set(stored[:8].tolist()) == {PADDING_INDEX}  # '.' fill
+        np.testing.assert_array_equal(stored[8:108], seq_to_indices("ACGT" * 25))
+        np.testing.assert_array_equal(stored[108:116], seq_to_indices(("ACGT" * 1000)[100:108]))
+        # Interior window: the flank is real sequence on both sides.
+        np.testing.assert_array_equal(seq[1], seq_to_indices(("ACGT" * 1000)[992:1108]))

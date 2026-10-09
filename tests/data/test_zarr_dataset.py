@@ -28,7 +28,7 @@ from regrex.data.zarr_dataset import (
     build_celltype_union_mapping,
     collate_multispecies_random,
 )
-from regrex.utils.sequence_encoding import NUM_BASES
+from regrex.utils.sequence_encoding import NUM_BASES, PADDING_INDEX
 from tests.data.store_helpers import make_store, publish_annotations
 
 
@@ -423,12 +423,123 @@ def shift_zarr_data(tmp_path):
             "end": (np.arange(n) + 1) * 1000,
             "left_pad": np.zeros(n, dtype=int),
             "right_pad": np.zeros(n, dtype=int),
+            "wide_left_pad": np.zeros(n, dtype=int),
+            "wide_right_pad": np.zeros(n, dtype=int),
         }
     )
     _publish(zarr_root, "human", coords_df, track_ids)
 
     split_config = {"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []}
     return {"zarr_root": zarr_root, "split_config": split_config, "shift_pad": shift_pad, "L": L}
+
+
+def _padded_shift_store(
+    tmp_path, *, shift_pad: int, wide_pads: tuple[int, int] | None, central_pads=None, include_central: bool = True
+):
+    """One-row store whose stored row is ``'.'`` padding at both ends, with position-labelled bases between.
+
+    Row layout (L=8, shift_pad=3, L_wide=14): fill at [0, 4) and [12, 14); bases 0..7 (A,C,G,T cycling)
+    occupy [4, 12). The central model-input window [3, 11) therefore starts with one fill base.
+    """
+    zarr_root = tmp_path / "padded.zarr"
+    root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
+    L_wide = 8 + 2 * shift_pad
+    wide_left, wide_right = 4, 2
+    row = np.full(L_wide, PADDING_INDEX, dtype=np.int8)
+    row[wide_left : L_wide - wide_right] = np.arange(L_wide - wide_left - wide_right) % NUM_BASES
+    grp = root.create_group("human")
+    seq_arr = grp.create_array("seq", data=row[None, :])
+    seq_arr.attrs["shift_pad"] = shift_pad
+    grp.create_array("target", data=np.ones((1, 4, 1), dtype=np.float32))
+    grp.create_array("id", data=np.array(["chr1_0_8"]))
+    if central_pads is None:
+        central_pads = (max(wide_left - shift_pad, 0), max(wide_right - shift_pad, 0))
+    coords = {"id": ["chr1_0_8"], "chromosome": ["chr1"], "start": [0], "end": [8]}
+    if include_central:
+        coords["left_pad"], coords["right_pad"] = [central_pads[0]], [central_pads[1]]
+    if wide_pads is not None:
+        coords["wide_left_pad"], coords["wide_right_pad"] = [wide_pads[0]], [wide_pads[1]]
+    _publish(zarr_root, "human", pd.DataFrame(coords), ["ct_0"])
+    return zarr_root, row
+
+
+class TestStoredFlankPadding:
+    """Fill inside the shift_pad flanks is masked for every served crop; missing geometry is an error."""
+
+    split_config = {"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []}
+
+    def test_every_shift_masks_exactly_the_fill(self, tmp_path):
+        zarr_root, row = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=(4, 2))
+        dataset = SingleSpecieDataset(
+            zarr_root, "train", "human", self.split_config, augmentations=[StochasticShift(max_shift=3)]
+        )
+        seen = set()
+        for _ in range(60):
+            sample = dataset[0]
+            shift = sample["shift"]
+            seen.add(shift)
+            start = 3 + shift
+            expected_seq = torch.from_numpy(row[start : start + 8].astype(np.int64))
+            assert torch.equal(sample["seq"], expected_seq)
+            # The mask is derived from stored padding geometry; the fixture's fill happens to be
+            # PADDING_INDEX, which is the oracle for its position here.
+            assert torch.equal(sample["content_mask"], expected_seq != PADDING_INDEX)
+        assert seen == {-3, -2, -1, 0, 1, 2, 3}
+
+    def test_center_crop_masks_the_fill_the_central_window_sees(self, tmp_path):
+        zarr_root, row = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=(4, 2))
+        dataset = SingleSpecieDataset(
+            zarr_root, "val", "human", self.split_config | {"val_chroms": ["chr1"], "train_chroms": []}
+        )
+        sample = dataset[0]
+        assert sample["content_mask"].tolist() == [False] + [True] * 7
+        assert torch.equal(sample["seq"], torch.from_numpy(row[3:11].astype(np.int64)))
+
+    def test_reverse_complement_flips_mask_with_sequence(self, tmp_path):
+        zarr_root, row = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=(4, 2))
+        dataset = SingleSpecieDataset(
+            zarr_root,
+            "train",
+            "human",
+            self.split_config,
+            augmentations=[StochasticShift(max_shift=3, p_no_shift=1.0), ReverseComplement(p=1.0)],
+        )
+        sample = dataset[0]
+        assert sample["reverse_complemented"] is True
+        assert sample["content_mask"].tolist() == [True] * 7 + [False]
+        assert sample["seq"][-1].item() == PADDING_INDEX
+
+    def test_missing_stored_padding_with_flank_is_rejected(self, tmp_path):
+        zarr_root, _ = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=None)
+        with pytest.raises(InvalidAnnotationError, match="lacks 'wide_left_pad'/'wide_right_pad'"):
+            SingleSpecieDataset(zarr_root, "train", "human", self.split_config)
+
+    def test_missing_all_padding_with_flank_is_rejected(self, tmp_path):
+        zarr_root, _ = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=None, include_central=False)
+        with pytest.raises(InvalidAnnotationError, match="has no padding metadata"):
+            SingleSpecieDataset(zarr_root, "train", "human", self.split_config)
+
+    def test_stored_padding_without_central_padding_is_rejected(self, tmp_path):
+        zarr_root, _ = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=(4, 2), include_central=False)
+        with pytest.raises(InvalidAnnotationError, match="requires 'left_pad'/'right_pad'"):
+            SingleSpecieDataset(zarr_root, "train", "human", self.split_config)
+
+    def test_without_flank_central_padding_is_enough(self, tmp_path):
+        zarr_root, row = _padded_shift_store(tmp_path, shift_pad=0, wide_pads=None)
+        dataset = SingleSpecieDataset(zarr_root, "train", "human", self.split_config)
+        sample = dataset[0]
+        assert torch.equal(sample["content_mask"], torch.from_numpy(row != PADDING_INDEX))
+
+    def test_inconsistent_stored_padding_is_rejected(self, tmp_path):
+        zarr_root, _ = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=(4, 2), central_pads=(0, 0))
+        with pytest.raises(InvalidAnnotationError, match="disagrees with the central padding"):
+            SingleSpecieDataset(zarr_root, "train", "human", self.split_config)
+
+    def test_stored_padding_wider_than_the_row_is_rejected(self, tmp_path):
+        zarr_root, _ = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=(10, 5))
+        with pytest.raises(InvalidAnnotationError, match="exceeds the stored width"):
+            SingleSpecieDataset(zarr_root, "train", "human", self.split_config)
 
 
 def test_no_augmentations_is_centered_crop_noop(shift_zarr_data):

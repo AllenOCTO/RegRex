@@ -275,3 +275,26 @@ def test_assign_dataset_splits_from_folds_rewrites_split_variable(tmp_path):
     assert ds["split"].attrs["role"] == "split"
     assert ds["split"].attrs["description"]
     assert ds["fold"].attrs.get("role") is None
+
+
+def test_stored_seq_and_pads_reports_flank_fill_at_a_contig_start(tmp_path):
+    """The stored row is the central window extended by shift_pad; only the flank beyond the contig is fill."""
+    from regrex.data.tfr_to_zarr import SOURCE_SPECS, _stored_seq_and_pads
+
+    fasta = tmp_path / "g.fa"
+    fasta.write_text(">chr1\n" + "ACGT" * 500 + "\n")
+    fa = Fasta(str(fasta))
+    spec = SOURCE_SPECS["borzoi"]
+    stored, left_pad, right_pad, wide_left, wide_right = _stored_seq_and_pads(
+        fa, spec, b"", "chr1", 0, 100, 100, 100, 8
+    )
+    assert (left_pad, right_pad, wide_left, wide_right) == (0, 0, 8, 0)
+    assert stored.shape == (116,)
+    np.testing.assert_array_equal(stored[8:108], seq_to_indices("ACGT" * 25))
+    # Interior record: no fill, flank is genomic sequence.
+    stored, left_pad, right_pad, wide_left, wide_right = _stored_seq_and_pads(
+        fa, spec, b"", "chr1", 1000, 1100, 100, 100, 8
+    )
+    assert (left_pad, right_pad, wide_left, wide_right) == (0, 0, 0, 0)
+    np.testing.assert_array_equal(stored, seq_to_indices(("ACGT" * 500)[992:1108]))
+    fa.close()

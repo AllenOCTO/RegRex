@@ -177,6 +177,18 @@ train.celltype_names       # from the tracks annotation
 train[0].keys()            # seq, target, content_mask, index, reverse_complemented, shift
 ```
 
+`content_mask` marks biological bases `True` and chromosome-end fill `False`. It is built from
+the padding geometry published in the sequence annotation (`left_pad`/`right_pad` for the central
+model-input window, `wide_left_pad`/`wide_right_pad` for the whole stored row including any
+`shift_pad` flank), never from nucleotide values, and the cropper applies the same crop or shift
+to `seq` and `content_mask`. A store built with `shift_pad > 0` must carry
+`wide_left_pad`/`wide_right_pad`; without them the dataset raises rather than treat flank fill
+as sequence. Rebuild such stores, or publish the two variables with
+`regrex.data.annotation_access.set_annotation_variables`.
+
+```python
+```
+
 ```yaml
 # conf/data/<name>.yaml
 zarr_root: ???

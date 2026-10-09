@@ -252,6 +252,15 @@
   ends, and `crop_to_regions` centres the crop on the region's actual input position
   (`chr1:0-20` in a 100 bp window now crops `[0, 20)`, not `[40, 60)`), for regions shorter and longer
   than the window. A chromosome shorter than `input_length` is now skipped with a logged reason.
+* **data:** stochastic-shift crops no longer mark chromosome-end fill inside the stored `shift_pad`
+  flanks as biological content. `zarr_build.write_species` and `tfr_to_zarr` publish
+  `wide_left_pad`/`wide_right_pad` (fill over the whole stored row) next to `left_pad`/`right_pad`
+  (fill in the central model-input window), derive the stored row from the central window instead of
+  re-centring it, and `SingleSpecieDataset` builds `content_mask` from the stored-row padding before the
+  cropper applies the identical crop or shift to `seq` and `content_mask`. Stores with `shift_pad > 0`
+  built before this change lack the new variables and now fail to open with a message naming them;
+  rebuild them or publish the variables with `annotation_access.set_annotation_variables`. Stores with
+  `shift_pad == 0` are unaffected. The new names are loader-reserved and rejected by `Data.from_arrays`.
 
 ## [0.4.2](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.4.1...regrex-bio-v0.4.2) (2026-08-15)
 
