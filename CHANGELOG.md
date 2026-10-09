@@ -222,6 +222,11 @@
   `adapter`) to keep those learned outputs, so CLI runs and checkpoint reloads rebuild the selection.
   `DilatedCNNAdapter` gains `dense_bias` (default `true`) so a bias-free readout can be rebuilt.
 
+* **data:** `regrex.data.mpra_preparation.prepare_mpra_store` and `scripts/mpra/prepare_lentimpra_store.py`
+  write a prepared lentiMPRA CSV to a new persistent store that `regrex.Data(path)` opens. Constructs, row
+  order, IDs and splits are kept as supplied, folds are checked against the declared mapping, and an existing
+  output path is never overwritten. See the [MPRA preparation guide](docs/guides/data-preparation/mpra.md).
+
 ### Bug Fixes
 
 * **training:** composition replaces setup-provided checkpoint, adapter and output-selection settings
