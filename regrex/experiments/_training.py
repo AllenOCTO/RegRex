@@ -187,10 +187,12 @@ class Training:
 
         An unbuilt Model is built once under the run ``seed``; a loaded or borrowed one starts
         from its current weights. The run writes Lightning checkpoints under ``output_dir``
-        (which must hold none yet), then restores the selected best checkpoint into the Model,
+        (which must hold none yet), then restores the selected best checkpoint into the Model and
         returns its modules to the train/eval modes and device they had before the run. The
         caller's random generators and matmul precision are restored. ``to_yaml`` keeps
-        describing this run's inputs afterwards. A second run needs a fresh Model.
+        describing this run's inputs afterwards. The Model is described by that best checkpoint
+        from then on, so a later Training continuing from it (with a new ``output_dir``)
+        exports and replays from the file; a borrowed ``Model.from_module`` stays borrowed.
 
         Raises:
             ValueError: The preview has failures or missing declarations, the built model does

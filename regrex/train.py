@@ -155,7 +155,8 @@ def fit(
             :class:`~regrex.models.lightning_module.BaseLightningModule`. A two-stage Stage 2
             reloads a new module from the Stage-1 checkpoint, so it does not train *network*.
         resume: Resume from ``resume_from_checkpoint`` or ``<run_dir>/checkpoints/last.ckpt``
-            when present (:func:`resolve_ckpt_path`); ``False`` always starts fresh.
+            when present (:func:`resolve_ckpt_path`) and continue the W&B run whose ID
+            ``<run_dir>/wandb_run_id.txt`` saved; ``False`` starts a fresh run and a fresh W&B run.
         callbacks: Callbacks added to the configured ones.
         loss: Live loss to train with instead of instantiating ``cfg.loss``.
         model_choice: Model preset name, for logging only.
@@ -242,7 +243,7 @@ def fit(
     configured = [*_instantiate_callbacks(cfg), *callbacks]
 
     # Instantiate logger (with W&B run continuity when a previous run_id exists)
-    lightning_logger = setup_logger_with_wandb_resume(cfg, run_dir)
+    lightning_logger = setup_logger_with_wandb_resume(cfg, run_dir, resume=resume)
 
     # Instantiate trainer
     logger.info("Initializing trainer...")

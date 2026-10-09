@@ -799,14 +799,18 @@ the runner cannot check yet stops the run before it starts: a Data `selection`, 
 (`Data.from_arrays`), and the classification label checks. The caller's random generators,
 Lightning seed variables and matmul precision are restored afterwards.
 
-`result.model` is the supplied Model. `metrics` are the trainer's final logged values;
+`result.model` is the supplied Model, holding the best checkpoint's weights and described by
+that checkpoint from then on (its `config` names the file, as after `Model.from_checkpoint`),
+so a later Training continuing from it exports and replays from the file; a borrowed
+`Model.from_module` stays borrowed. `metrics` are the trainer's final logged values;
 `artifacts` maps each written checkpoint, by its path within the checkpoint directory, to its path; `config` is
 the resolved run config; `provenance` records package versions, seed, accelerator, devices,
 precision, the Model, the Data path and the selected checkpoint. `load_model("best")`,
 `load_model("last")` or `load_model(path)` loads a checkpoint as a new Model with
 `Model.from_checkpoint`; for a borrowed `Model.from_module` it fails, since its checkpoints
-record no architecture, while `result.model` still holds the best weights. A second run needs a fresh Model (or one deliberately continued from
-these weights) and a new `output_dir`. The composed setup's `logger` (W&B by default) and
+record no architecture, while `result.model` still holds the best weights. A second run needs a
+fresh Model, or this one deliberately continued, and a new `output_dir`; nothing auto-resumes,
+including the W&B run. The composed setup's `logger` (W&B by default) and
 trainer settings apply unchanged; pass `overrides` such as `"~logger"` or
 `"trainer.accelerator=cpu"` to change them. The `visualize_tracks` and `correlation_heatmap`
 callbacks log images to W&B; set them to `null` when running without it. `"~scheduler"` trains
@@ -944,12 +948,13 @@ these selections within the final stage, while a stage result resolves them
 within its own stage. Unavailable selections must fail clearly. Eligibility of
 other explicit paths is not specified by this contract. Loading materializes a model
 without resuming optimizer/trainer state or mutating `result.model` or prior
-loaded candidates. These methods are logged unsupported scaffolds here; future
-runtime loading delegates to the same checkpoint construction machinery as
-`Model.from_checkpoint`.
+loaded candidates. Loading delegates to the same checkpoint construction machinery as
+`Model.from_checkpoint` (local files); a run of a borrowed `Model.from_module` fails here,
+since its checkpoints record no architecture.
 
-The selected `result.model` is checkpoint-backed and exportable when unchanged;
-chaining rebuilds from that checkpoint without mutating the earlier result.
+`result.model` is the supplied live Model, backed by the selected checkpoint and exportable
+while its weights stay unchanged; chaining from it replays from that checkpoint without
+mutating the earlier result. A borrowed module stays borrowed and non-exportable.
 Config/checkpoint/store-backed components are exportable; unsaved array data and
 borrowed live components are not, and YAML export
 must name the blocking component. Provenance is not a promise of replayability.

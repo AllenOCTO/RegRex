@@ -99,11 +99,14 @@ def get_wandb_run_id(run_dir: Path | str) -> str | None:
     return None
 
 
-def setup_logger_with_wandb_resume(cfg: DictConfig, run_dir: Path | None = None) -> object | None:
+def setup_logger_with_wandb_resume(
+    cfg: DictConfig, run_dir: Path | None = None, *, resume: bool = True
+) -> object | None:
     """Instantiate the Lightning logger with W&B run continuity support.
 
-    If ``<hydra_output_dir>/wandb_run_id.txt`` exists, the same W&B run is
-    continued (``id=<saved_id>``, ``resume="allow"``).  After creating the
+    If ``<run_dir>/wandb_run_id.txt`` exists and *resume* is true, the same W&B run is
+    continued (``id=<saved_id>``, ``resume="allow"``); a fresh run (``resume=False``)
+    ignores a saved ID and starts a new W&B run.  After creating the
     logger, the run ID is written to the file so that the next restart can
     pick it up.
 
@@ -113,6 +116,7 @@ def setup_logger_with_wandb_resume(cfg: DictConfig, run_dir: Path | None = None)
         cfg: Hydra config with ``logger`` and any other keys that should be
             logged as hyperparameters.
         run_dir: Run output directory; defaults to Hydra's runtime output directory.
+        resume: Whether a saved W&B run ID continues that run.
 
     Returns:
         Instantiated Lightning logger, or ``None`` when ``cfg.logger`` is not
@@ -128,7 +132,7 @@ def setup_logger_with_wandb_resume(cfg: DictConfig, run_dir: Path | None = None)
     is_wandb = cfg.logger.get("_target_") == "lightning.pytorch.loggers.WandbLogger"
 
     if is_wandb:
-        existing_run_id = get_wandb_run_id(run_dir)
+        existing_run_id = get_wandb_run_id(run_dir) if resume else None
         if existing_run_id:
             log.info(f"Resuming W&B run: {existing_run_id}")
             lightning_logger = hydra.utils.instantiate(

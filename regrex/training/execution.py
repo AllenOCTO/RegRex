@@ -1,7 +1,8 @@
 """Execute a :class:`~regrex.training.composition.TrainingComposition` on the core training path.
 
 :func:`execute` builds (or takes) the caller's model, trains it with :func:`regrex.train.fit`,
-the same path as ``python -m regrex.train``, and restores the selected best checkpoint into it.
+the same path as ``python -m regrex.train``, restores the selected best checkpoint into it and
+describes the Model by that checkpoint from then on (a borrowed module stays borrowed).
 Execution checks the composition could not perform are enforced here: built-model facts are
 bound again, each target and prediction obligation is checked on every batch, and an
 obligation this runner cannot check stops the run before it starts. The caller's random
@@ -140,6 +141,8 @@ def execute(composition: TrainingComposition) -> TrainingRun:
     network.load_state_dict(
         {key.removeprefix("model."): value for key, value in saved.items() if key.startswith("model.")}
     )
+    provenance = _provenance(composition, outcome.trainer, best)  # records what the run started from
+    state.adopt_checkpoint(best)  # the Model is now the best checkpoint; a next Training replays from it
     last = Path(callback.last_model_path) if callback is not None and callback.last_model_path else None
     written = Path(callback.dirpath) if callback is not None and callback.dirpath else checkpoint_dir
     artifacts = {str(path.relative_to(written)): path for path in sorted(written.rglob("*.ckpt")) if path.is_file()}
@@ -148,7 +151,7 @@ def execute(composition: TrainingComposition) -> TrainingRun:
         network=network,
         metrics=metrics,
         config=OmegaConf.to_container(cfg, resolve=True),  # type: ignore[arg-type]
-        provenance=_provenance(composition, outcome.trainer, best),
+        provenance=provenance,
         artifacts=artifacts,
         best_checkpoint=best,
         last_checkpoint=last if last is not None and last.is_file() else None,

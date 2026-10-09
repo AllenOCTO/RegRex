@@ -363,6 +363,21 @@ def test_setup_logger_resumes_wandb_run(run_dir):
     assert result is mock_logger
 
 
+def test_setup_logger_fresh_run_ignores_saved_run_id(run_dir):
+    """``resume=False`` starts a new W&B run even when wandb_run_id.txt exists."""
+    save_wandb_run_id(run_dir, "existing_run_42")
+    cfg = OmegaConf.create({"logger": {"_target_": "lightning.pytorch.loggers.WandbLogger"}})
+    mock_logger = MagicMock()
+    mock_logger.experiment.id = "fresh_run_7"
+
+    with patch("regrex.training.checkpoint_utils.hydra.utils.instantiate", return_value=mock_logger) as mock_inst:
+        result = setup_logger_with_wandb_resume(cfg, resume=False)
+
+    assert "id" not in mock_inst.call_args.kwargs and "resume" not in mock_inst.call_args.kwargs
+    assert result is mock_logger
+    assert get_wandb_run_id(run_dir) == "fresh_run_7"  # the new run's ID replaces the stale one
+
+
 def test_setup_logger_saves_run_id_for_new_run(run_dir):
     """For a fresh W&B run, the run ID is persisted to wandb_run_id.txt."""
     cfg = OmegaConf.create(

@@ -13,6 +13,7 @@ import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -287,6 +288,49 @@ def test_borrowed_module_and_live_loss_train_in_place(scratch):
     assert _changed(start, _state(module))
     with pytest.raises(ValueError, match="borrowed module"):
         result.load_model("best")
+    with pytest.raises(ValueError, match="borrows a live module"):  # still borrowed: nothing rebuilds it
+        _ = result.model.config
+
+
+def test_result_model_is_backed_by_its_best_checkpoint(scratch):
+    """The trained Model is described by the best checkpoint, so a continuation exports and replays from it."""
+    result, family = scratch.result, scratch.family
+    assert result.model.config["checkpoint"]["reference"] == str(result.best_checkpoint)
+    assert result.provenance["model"]["origin"] == "declaration"  # what the run started from
+    continued = _training(result.model, scratch.data, family, scratch.conf, scratch.root / "continued")
+    preview = continued.preview()
+    assert preview["exportable"], preview["blockers"]
+    exported = yaml.safe_load(continued.to_yaml(scratch.root / "continued.yaml").read_text())
+    pretrained = exported["finetuning"]["pretrained_model"]
+    assert pretrained["name"] == str(result.best_checkpoint) and pretrained["checkpoint_source"] == "local"
+    rebuilt = rr.Model.from_checkpoint(result.best_checkpoint, checkpoint_source="local").module.eval()
+    seq = torch.as_tensor(scratch.data.seq()[:4])
+    module, was_training = result.model.module, result.model.module.training
+    with torch.no_grad():
+        torch.testing.assert_close(rebuilt(seq), module.eval()(seq))
+    module.train(was_training)
+
+
+def test_run_starts_a_fresh_wandb_run(tmp_path):
+    """A saved W&B run ID in ``output_dir`` is not continued: ``run()`` never resumes anything."""
+    import regrex.train as train_module
+
+    family = FAMILIES["dilated_cnn"]
+    conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
+    out = tmp_path / "run"
+    out.mkdir()
+    (out / "wandb_run_id.txt").write_text("stale_run_id")
+    calls: list[bool] = []
+    real = train_module.setup_logger_with_wandb_resume
+
+    def recording(cfg, run_dir=None, *, resume=True):
+        calls.append(resume)
+        return real(cfg, run_dir, resume=resume)
+
+    model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
+    with patch.object(train_module, "setup_logger_with_wandb_resume", recording):
+        _training(model, data, family, conf, out).run()
+    assert calls == [False]
 
 
 class _CountingPoisson(torch.nn.Module):

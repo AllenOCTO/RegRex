@@ -196,6 +196,25 @@ class _ModelState:
             self._module, self._seed, self.declaration = module, seed, declaration
         return self._module
 
+    def adopt_checkpoint(self, path: Path) -> None:
+        """Describe the live module by the local RegRex checkpoint at *path* that holds its weights now.
+
+        After a run restores its best checkpoint into the module, that file (not the
+        config and seed, or the checkpoint the run started from) is what reproduces the
+        module: the state becomes a loaded checkpoint, as ``Model.from_checkpoint(path)``
+        would be, without loading another module. A borrowed module stays borrowed, since
+        its checkpoints record no architecture.
+        """
+        if self.origin == "module":
+            return
+        module = self.module()
+        resolved = _resolve_checkpoint_reference(str(path), self.context, checkpoint_source="local")
+        self.origin = "checkpoint"
+        self.declaration = None
+        self._checkpoint = {"reference": resolved.location, "kind": resolved.kind, "checkpoint_source": "local"}
+        self._seed = None
+        self._digest = _state_digest(module)
+
     # ------------------------------------------------------------------
     # Introspection
     # ------------------------------------------------------------------
