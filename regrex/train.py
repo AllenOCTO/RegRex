@@ -234,7 +234,7 @@ def fit(
         model_config=model_config,
         optimizer_config=cfg.optimizer,
         scheduler_config=cfg.get("scheduler"),
-        loss_fn_config=cfg.get("loss"),
+        loss_fn_config=None if loss is not None else cfg.get("loss"),  # a live loss is not rebuilt on reload
         learning_rate=cfg.learning_rate,
         train_metrics_config=cfg.metrics.train_metrics,
         val_metrics_config=cfg.metrics.val_metrics,

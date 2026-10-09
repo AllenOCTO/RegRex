@@ -953,8 +953,10 @@ loaded candidates. Loading delegates to the same checkpoint construction machine
 since its checkpoints record no architecture.
 
 `result.model` is the supplied live Model, backed by the selected checkpoint and exportable
-while its weights stay unchanged; chaining from it replays from that checkpoint without
-mutating the earlier result. A borrowed module stays borrowed and non-exportable.
+while its weights stay unchanged. A continuation `Training(model=result.model, ...)` replays
+from that checkpoint, and running it trains that same Model further, so the earlier result's
+`model` changes with it; use `result.load_model("best")` for an independent Model. A borrowed
+module stays borrowed and non-exportable.
 Config/checkpoint/store-backed components are exportable; unsaved array data and
 borrowed live components are not, and YAML export
 must name the blocking component. Provenance is not a promise of replayability.
@@ -1000,6 +1002,7 @@ result = training.run()
 best = result.model                       # the same Model, now holding and described by result.best_checkpoint
 last_saved = result.load_model("last")    # a new Model from a written checkpoint
 continued = rexp.Training(model=result.model, data=data, task="peak_regression", output_dir="runs/continued")
+# continued.run() trains the same Model further (result.model changes with it); last_saved stays independent
 from_file = rexp.Training(
     model=rr.Model.from_checkpoint(result.best_checkpoint), data=data, task="peak_regression", output_dir="runs/from_file",
 )

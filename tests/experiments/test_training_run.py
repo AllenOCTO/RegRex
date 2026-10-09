@@ -327,6 +327,10 @@ def test_checkpoints_carry_the_run_config_and_provenance(scratch, tmp_path):
     assert dict(result.model.provenance) == {k: v for k, v in saved.items() if k != "selected_checkpoint"}
     with pytest.raises(TypeError):
         result.model.training_config["seed"] = 0  # read-only view
+    result.model.training_config["data"]["species"] = "edited"  # a copy: nested edits do not reach the record
+    result.model.provenance["data"]["digest"] = "edited"
+    assert result.model.training_config["data"]["species"] == saved["data"]["species"]
+    assert result.model.provenance["data"]["digest"] == saved["data"]["digest"]
 
     loaded = rr.Model.from_checkpoint(result.best_checkpoint, checkpoint_source="local")
     assert loaded.training_config == result.model.training_config
@@ -364,7 +368,7 @@ def test_run_starts_a_fresh_wandb_run(tmp_path):
 class _CountingPoisson(torch.nn.Module):
     """A stateful live loss: a buffer, as a weighted loss would hold, and a call count."""
 
-    def __init__(self) -> None:
+    def __init__(self, **_: object) -> None:  # accepts a loss config's keyword arguments when configured
         super().__init__()
         self.register_buffer("scale", torch.tensor(2.0))
         self.calls = 0
@@ -402,6 +406,32 @@ def test_checkpoint_directory_override_keeps_runs_isolated(scratch, tmp_path):
     assert result.best_checkpoint.parent == checkpoints
     with pytest.raises(FileExistsError, match="already holds checkpoints"):
         training("b").run()
+
+
+@pytest.mark.parametrize("scratch", ["dilated_cnn"], indirect=True)
+def test_live_loss_replacing_a_stateful_configured_loss_reloads(scratch):
+    """A finetuning checkpoint records no loss config for a live loss, so the generic reload does not rebuild
+    the configured (buffered) loss and look for its state, which the checkpoint deliberately omits."""
+    family, live = scratch.family, _CountingPoisson()
+    model = rr.Model.from_checkpoint(scratch.result.best_checkpoint, checkpoint_source="local")
+    configured = f"+loss._target_={_CountingPoisson.__module__}.{_CountingPoisson.__qualname__}"
+    task = rexp.TrainingTask(family.task, loss=live)
+    training = _training(
+        model,
+        scratch.data,
+        family,
+        scratch.conf,
+        scratch.root / "live_over_buffered",
+        task=task,
+        overrides=[*OVERRIDES, configured],
+    )
+    assert training.preview()["config"]["loss"]["_target_"].endswith("_CountingPoisson")  # the configured loss
+    result = training.run()
+    assert live.calls > 0
+    saved = torch.load(result.best_checkpoint, map_location="cpu", weights_only=False)
+    assert saved["hyper_parameters"]["loss_fn_config"] is None
+    assert not [key for key in saved["state_dict"] if key.startswith("loss_fn.")]
+    _assert_reloads(result, scratch.data, TRACKS, family)  # generic Lightning reconstruction of a finetuning checkpoint
 
 
 def _replay_in_cli(exported: Path, out: Path) -> dict:

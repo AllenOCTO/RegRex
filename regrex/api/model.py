@@ -175,7 +175,8 @@ class Model:
         Every checkpoint the training runner writes carries it (see
         :mod:`regrex.training.run_metadata`); it is read when the checkpoint is loaded, and a
         Model that ``Training.run`` trained holds its best checkpoint's. ``None`` for
-        declarations, borrowed modules and checkpoints written without it. Read-only view.
+        declarations, borrowed modules and checkpoints written without it. Each read returns a
+        read-only copy: editing it does not change what later reads report.
         """
         saved = self._state.run_metadata
         return None if saved is None else MappingProxyType(dict(saved["training_config"]))

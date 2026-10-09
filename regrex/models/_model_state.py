@@ -226,8 +226,8 @@ class _ModelState:
 
     @property
     def run_metadata(self) -> Mapping[str, Any] | None:
-        """The run metadata block saved with a loaded checkpoint, or ``None``."""
-        return None if self._run_metadata is None else MappingProxyType(self._run_metadata)
+        """The run metadata block saved with a loaded checkpoint, or ``None``; a read-only deep copy."""
+        return None if self._run_metadata is None else MappingProxyType(copy.deepcopy(self._run_metadata))
 
     # ------------------------------------------------------------------
     # Introspection
