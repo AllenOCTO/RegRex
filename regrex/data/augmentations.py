@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, cast
 import torch
 from omegaconf import OmegaConf
 
+from regrex.utils.crop_geometry import center_crop_bins_to_bp
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import reverse_complement
 
@@ -105,7 +106,7 @@ class CenterCrop(Cropper):
 
 @register_augmentation
 class ReverseComplement(Augmentation):
-    """Randomly reverse-complement sequence and target bins, swapping stranded tracks."""
+    """Reverse-complement sequence and target bins, requiring a symmetric binned target span."""
 
     name = "reverse_complement"
 
@@ -138,8 +139,23 @@ class ReverseComplement(Augmentation):
         return None
 
     def validate(self, dataset: "SingleSpecieDataset") -> None:
-        """Cache and validate optional target track-pairing metadata, falling back to source/group."""
+        """Reject asymmetric target spans and cache optional track-pairing metadata."""
         targets = dataset.targets
+        # Derived targets can omit geometry attrs; their source defines the bin grid.
+        source = dataset.specie_group.get("target", targets)
+        bin_size = targets.attrs.get("bin_size", source.attrs.get("bin_size"))
+        target_mode = targets.attrs.get("target_mode", source.attrs.get("target_mode"))
+        if self.p > 0 and bin_size is not None and target_mode != "bed_region":
+            start, end = center_crop_bins_to_bp(dataset.input_length, bin_size, targets.shape[1])
+            if start != dataset.input_length - end:
+                msg = (
+                    f"ReverseComplement cannot align an asymmetric central target span [{start}, {end}) "
+                    f"within input_length={dataset.input_length}. Reversing the stored bins would misalign "
+                    "labels and target_mask. Disable reverse_complement (or set p=0), or rebuild with "
+                    "equal left/right target margins; extra reverse-strand target bins are not stored."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
         raw_strand_pair = self._lookup_strand_pair(dataset)
         if raw_strand_pair is None:
             self.strand_pair = None

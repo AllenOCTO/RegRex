@@ -489,7 +489,7 @@ class TestEdgeCases:
 
     def test_large_target_crop(self, single_model, poisson_loss, device):
         """Test with very large target that needs significant cropping."""
-        batch = create_batch(target_length=2000)
+        batch = create_batch(target_length=1536)  # Full 196608 bp input at 128 bp/bin.
 
         loss, output, target, mask = process_single_batch(batch, single_model, poisson_loss, device)
 
@@ -626,7 +626,8 @@ class TestProcessFinetuneBatch:
         assert mask.shape == (2, 896, 3)
         assert mask.dtype == torch.float32
 
-    def test_process_finetune_batch_with_padding(self, finetune_model, finetune_loss, device):
+    @pytest.mark.parametrize("padding_reaches_target", [False, True])
+    def test_process_finetune_batch_with_padding(self, finetune_model, finetune_loss, device, padding_reaches_target):
         """Test process_finetune_batch with sequence padding."""
         from regrex.training.batch_utils import process_finetune_batch
 
@@ -636,14 +637,15 @@ class TestProcessFinetuneBatch:
             "seq": torch.randint(0, 5, (B, 196608)),
             "target": torch.randn(B, 896, 3).abs() * 10,
         }
-        # Add padding to last 1000 positions
-        batch["seq"][:, -1000:] = -1
+        # The right crop margin is 40960 bp; only padding beyond it reaches targets.
+        right_pad = 40960 + 1000 if padding_reaches_target else 1000
+        batch["seq"][:, -right_pad:] = PADDING_INDEX
 
         loss, output, target, mask = process_finetune_batch(batch, finetune_model, finetune_loss, device)
 
         # Check that mask reflects padding
         # Last bins should have lower mask values
-        assert torch.any(mask < 1.0), "Expected some masked positions due to padding"
+        assert bool(torch.any(mask < 1.0)) == padding_reaches_target
 
         # Check that valid positions have mask=1
         # First bins should be fully unmasked
@@ -669,7 +671,7 @@ class TestProcessFinetuneBatch:
         B = 2
         batch = {
             "seq": torch.randint(0, 5, (B, 196608)),
-            "target": torch.randn(B, 2000, 3).abs() * 10,  # Large target
+            "target": torch.randn(B, 1536, 3).abs() * 10,  # Full input bin grid.
         }
 
         loss, output, target, mask = process_finetune_batch(batch, finetune_model, finetune_loss, device)
@@ -1327,6 +1329,85 @@ class TestCentralWindowTargetMask:
 class TestCropGeometryAgreement:
     """Targets, masks and predictions select the same positions."""
 
+    @pytest.mark.parametrize("input_bins, stored_bins, output_bins", [(16, 7, 4), (15, 8, 3), (16, 8, 4), (16, 7, 1)])
+    @pytest.mark.parametrize("mask_ndim", [2, 3])
+    def test_already_cropped_targets_use_input_relative_origins(self, input_bins, stored_bins, output_bins, mask_ndim):
+        from regrex.models.output_crop import ExactOutputCrop
+
+        full = torch.arange(input_bins, dtype=torch.float32).view(1, input_bins, 1)
+        stored = ExactOutputCrop(stored_bins)(full)
+        mask = stored.squeeze(-1) if mask_ndim == 2 else stored.clone()
+        target, cropped_mask = center_crop_target(stored, mask, output_bins, input_bins=input_bins)
+        expected = ExactOutputCrop(output_bins)(full)
+        torch.testing.assert_close(target, expected)
+        torch.testing.assert_close(cropped_mask, expected.squeeze(-1) if mask_ndim == 2 else expected)
+
+    @pytest.mark.parametrize("mode", ["single", "multi", "finetune", "plot_single", "plot_multi"])
+    def test_processors_align_already_cropped_target_and_mask(self, mode):
+        from regrex.training.batch_utils import process_finetune_batch
+        from regrex.training.callbacks.visualize_tracks import VisualizeTracksCallback
+
+        class FourBinModel(torch.nn.Module):
+            bin_size = 128
+
+            def __init__(self):
+                super().__init__()
+                self.scale = torch.nn.Parameter(torch.ones(()))
+                self.loss_target = None
+
+            def forward(self, seq, target=None):
+                output = torch.arange(6, 10, dtype=torch.float32).view(1, 4, 1) * self.scale
+                if target is not None:
+                    self.loss_target = target
+                    return torch.nn.functional.mse_loss(output, target)
+                return {"human": output} if mode in ("multi", "plot_multi") else output
+
+        # Stored bins [4, 11); model bins [6, 10). Bin 6 alone is invalid.
+        batch = {
+            "seq": torch.zeros(1, 2048, dtype=torch.long),
+            "content_mask": torch.ones(1, 2048, dtype=torch.bool),
+            "target": torch.arange(4, 11, dtype=torch.float32).view(1, 7, 1),
+            "target_mask": torch.tensor([[True, True, False, True, True, True, True]]),
+        }
+        model = FourBinModel()
+        device = torch.device("cpu")
+        if mode.startswith("plot"):
+            callback = VisualizeTracksCallback(n_samples=1)
+            callback.sample_data = {"human": []} if mode == "plot_multi" else []
+            callback.batches_seen = 1
+
+            class PlotModule:
+                def __init__(self):
+                    self.model = model
+                    self.device = device
+                    self.species = ["human"]
+
+                def __call__(self, seq):
+                    return self.model(seq)
+
+            module = PlotModule()
+            if mode == "plot_multi":
+                callback._process_multi_species_batch(module, {"human": batch})
+                item = callback.sample_data["human"][0]
+            else:
+                callback._process_single_species_batch(module, batch)
+                item = callback.sample_data[0]
+            assert item["target"].flatten().tolist() == [6, 7, 8, 9]
+            return
+        if mode == "multi":
+            results = process_multi_batch({"human": batch}, model, torch.nn.MSELoss(), device, ["human"])
+            loss, output, target, mask = (result["human"] for result in results)
+        else:
+            processor = process_finetune_batch if mode == "finetune" else process_single_batch
+            loss, output, target, mask = processor(batch, model, torch.nn.MSELoss(), device)
+        torch.testing.assert_close(target, torch.arange(6, 10, dtype=torch.float32).view(1, 4, 1))
+        assert mask.flatten().tolist() == [False, True, True, True]
+        torch.testing.assert_close(loss, torch.zeros(()))
+        loss.backward()
+        assert model.scale.grad is not None
+        if mode == "finetune":
+            torch.testing.assert_close(model.loss_target, target)
+
     def test_target_crop_matches_the_model_output_crop(self):
         from regrex.models.output_crop import ExactOutputCrop
 
@@ -1348,6 +1429,10 @@ class TestCropGeometryAgreement:
     def test_target_crop_rejects_more_bins_than_stored(self):
         with pytest.raises(ValueError, match="exceeds the source"):
             center_crop_target(torch.zeros(1, 8, 1), None, 16)
+
+    def test_target_crop_rejects_more_stored_bins_than_input(self):
+        with pytest.raises(ValueError, match="exceeds the source"):
+            center_crop_target(torch.zeros(1, 17, 1), None, 4, input_bins=16)
 
     def test_content_mask_is_cropped_on_the_bin_grid(self):
         from regrex.training.batch_utils import content_mask_for_output

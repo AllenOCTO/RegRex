@@ -86,20 +86,30 @@ def _resolve_and_check_content_mask(batch: dict[str, torch.Tensor], seq: torch.T
 
 
 def center_crop_target(
-    target: torch.Tensor, mask: torch.Tensor | None, output_length: int
+    target: torch.Tensor, mask: torch.Tensor | None, output_length: int, *, input_bins: int | None = None
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
-    """Center crop target and optionally mask to match output length.
+    """Select the model's input-relative central bins from a target and optional mask.
+
+    A crop of a crop is not generally a direct centre crop. With ``input_bins=16``,
+    a stored 7-bin target starts at input bin 4, while 4 model bins start at bin 6:
+    keep target indices ``[2, 6)``, not the independently centred ``[1, 5)``.
 
     Args:
         target: Target tensor ``(B, L, C)``.
         mask: Optional mask tensor ``(B, L)`` or ``(B, L, C)``.
         output_length: Desired temporal length after cropping.
+        input_bins: Original model-input bin count. Both the stored target and model
+            output are centred on this grid. If omitted, the target is the full grid.
 
     Returns:
         Tuple of (cropped_target, cropped_mask). Mask is ``None`` if input mask was ``None``.
         Mask shape is preserved: 2-D input returns 2-D, 3-D returns 3-D.
     """
     start, end = center_crop_bounds(target.size(1), output_length)
+    if input_bins is not None:
+        stored_start, _ = center_crop_bounds(input_bins, target.size(1))
+        model_start, model_end = center_crop_bounds(input_bins, output_length)
+        start, end = model_start - stored_start, model_end - stored_start
     cropped_target = target.narrow(1, start, end - start)
     if mask is None:
         return cropped_target, None
@@ -330,19 +340,18 @@ def process_single_batch(
         getattr(model, "output_bins", "NOT FOUND"),
     )
 
-    # Center crop target if needed FIRST
+    bin_size = getattr(model, "bin_size", 128)
+    # Align both crops on the original input grid, not on the stored target alone.
     if output.size(1) < target.size(1):
         target, target_mask_from_item = center_crop_target(
             target=target,
             mask=batch.get("target_mask"),
             output_length=output.size(1),
+            input_bins=seq.size(1) // bin_size,
         )
         logger.debug("Target shape after cropping: %s", target.shape)
     else:
         target_mask_from_item = batch.get("target_mask")
-
-    # Get bin_size from model if available, default to 128
-    bin_size = getattr(model, "bin_size", 128)
 
     # Build the bin-level loss mask from explicit target_mask when available.
     # When absent (legacy or unpadded batches), derive it from content_mask.
@@ -423,16 +432,17 @@ def process_multi_batch(
         else:
             output = model(seq)[species]
 
-        # Center crop target if needed FIRST
+        bin_size = getattr(model, "bin_size", 128)
+        # Align both crops on the original input grid.
         if output.size(1) < target.size(1):
             target, target_mask_from_item = center_crop_target(
-                target=target, mask=batch.get("target_mask"), output_length=output.size(1)
+                target=target,
+                mask=batch.get("target_mask"),
+                output_length=output.size(1),
+                input_bins=seq.size(1) // bin_size,
             )
         else:
             target_mask_from_item = batch.get("target_mask")
-
-        # Get bin_size from model if available, default to 128
-        bin_size = getattr(model, "bin_size", 128)
 
         # Build the bin-level loss mask; prefer explicit target_mask, else derive
         # from content_mask cropped to the central output region (see process_single_batch).
@@ -540,23 +550,26 @@ def process_finetune_batch(
     # Convert to one-hot encoding using the project's canonical encoding
     seq_one_hot = indices_to_onehot(seq)  # (B, L, 4)
 
-    # HeadAdapterWrapper returns loss when target is provided
-    loss = model(seq_one_hot, target=target)
-
-    # Ensure scalar loss
-    if isinstance(loss, torch.Tensor) and loss.dim() > 0:
-        loss = loss.mean()
-
-    # Get predictions for metrics (forward without target)
+    # Resolve actual output geometry before passing supervision to the internal loss.
     with torch.no_grad():
         output = model(seq_one_hot, target=None)
 
-    # Center crop target if needed
+    bin_size = getattr(model, "bin_size", 128)
+    target_mask_from_item = batch.get("target_mask")
     if output.size(1) < target.size(1):
-        target, _ = center_crop_target(target, None, output.size(1))
+        target, target_mask_from_item = center_crop_target(
+            target, target_mask_from_item, output.size(1), input_bins=seq.size(1) // bin_size
+        )
 
-    # Create bin-level mask from the resolved content mask
-    # Note: HeadAdapterWrapper uses standard Enformer bin_size=128
-    mask = bin_mask_from_content_mask(content_mask, output.size(1), output.size(2), bin_size=128)
+    # HeadAdapterWrapper returns loss when given the already aligned target.
+    loss = model(seq_one_hot, target=target)
+    if isinstance(loss, torch.Tensor) and loss.dim() > 0:
+        loss = loss.mean()
+
+    if target_mask_from_item is not None:
+        mask = target_mask_from_item.to(device, non_blocking=True).bool().unsqueeze(-1).expand_as(output)
+    else:
+        content_mask_for_target = content_mask_for_output(content_mask, output.size(1), bin_size)
+        mask = bin_mask_from_content_mask(content_mask_for_target, output.size(1), output.size(2), bin_size)
 
     return loss, output, target, mask

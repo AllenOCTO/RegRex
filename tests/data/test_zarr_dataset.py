@@ -41,6 +41,41 @@ def test_track_union_rejects_tampered_ids(tmp_path):
         build_celltype_union_mapping(store, ["human"])
 
 
+@pytest.mark.parametrize("input_length, output_bins", [(2048, 7), (1920, 8), (2050, 8), (2048, 1)])
+def test_reverse_complement_rejects_asymmetric_target_span(tmp_path, input_length, output_bins):
+    store = make_store(tmp_path / "ds.zarr", input_length=input_length, output_bins=output_bins)
+    group = zarr.open_group(store, mode="a")["human"]
+    group["target"].attrs.update({"bin_size": 128, "target_mode": "central_window"})
+    kwargs = {
+        "zarr_root": store,
+        "species": "human",
+        "split": "train",
+        "split_config": {"method": "chromosome", "train_chroms": ["chr1"]},
+    }
+    # Without RC (or when disabled), the asymmetric forward crop is valid.
+    assert len(SingleSpecieDataset(**kwargs)) > 0
+    assert len(SingleSpecieDataset(**kwargs, augmentations=[ReverseComplement(p=0)])) > 0
+    with pytest.raises(ValueError, match="asymmetric.*target.*span"):
+        SingleSpecieDataset(**kwargs, augmentations=[ReverseComplement(p=1)])
+
+
+def test_reverse_complement_preserves_symmetric_target_positions(tmp_path):
+    store = make_store(tmp_path / "ds.zarr", input_length=2048, output_bins=8)
+    group = zarr.open_group(store, mode="a")["human"]
+    group["target"].attrs.update({"bin_size": 128, "target_mode": "central_window"})
+    # Target values label the original input bins, independently of nucleotide values.
+    group["target"][0] = np.arange(4, 12, dtype=np.float32)[:, None]
+    sample = SingleSpecieDataset(
+        zarr_root=store,
+        species="human",
+        split="train",
+        split_config={"method": "chromosome", "train_chroms": ["chr1"]},
+        augmentations=[ReverseComplement(p=1)],
+    )[0]
+    expected = torch.arange(16).flip(0)[4:12].float()
+    torch.testing.assert_close(sample["target"][:, 0], expected)
+
+
 def test_track_union_preserves_order_and_species_masks(tmp_path):
     store = make_store(tmp_path / "ds.zarr", track_ids=["shared", "human-only"])
     make_store(store, species="mouse", track_ids=["mouse-only", "shared"])

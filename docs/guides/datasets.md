@@ -186,6 +186,18 @@ to `seq` and `content_mask`. A store built with `shift_pad > 0` must carry
 as sequence. Rebuild such stores, or publish the two variables with
 `regrex.data.annotation_access.set_annotation_variables`.
 
+For binned central-window targets, `reverse_complement` requires equal left/right target
+margins within the model input. For example, 16 input bins cropped to 7 target bins have
+margins of 4 and 5 bins: flipping the stored labels cannot supply the extra bin needed
+after reversing the input. Dataset initialization rejects this geometry when RC is enabled.
+Disable `reverse_complement` (or set `p: 0`), or rebuild with a symmetric target span.
+This restriction does not apply to BED-region scalar targets.
+
+When the model predicts fewer bins than the store contains, training crops targets and
+their explicit masks using both spans' origins on the input grid. For 16 input bins,
+7 stored bins and 4 output bins, it selects stored indices `[2, 6)` (input bins `[6, 10)`),
+not a second independent centre crop of the stored target.
+
 ```python
 ```
 
