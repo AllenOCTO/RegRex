@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import os
 import shutil
 from collections.abc import Mapping, Sequence
@@ -72,7 +73,6 @@ PRODUCED_BY = "regrex.data.mpra_preparation.prepare_mpra_store"
 _GENERATED_ID_DIGEST_CHARS = 12
 _CONSTRUCT_PATTERN = f"[{''.join(NUC_TO_IDX)}]+"
 _FOLD_PATTERN = r"[+-]?\d+"
-_HASH_CHUNK_BYTES = 1 << 20
 _EXAMPLES = 3
 
 _GEOMETRY_DESCRIPTIONS = {
@@ -114,14 +114,6 @@ class MpraPreparation:
 def _row(index: int) -> str:
     """Name a 0-based data row with its 1-based file line (the header is line 1)."""
     return f"row {index} (line {index + 2})"
-
-
-def _sha256(path: Path) -> str:
-    hasher = hashlib.sha256()
-    with path.open("rb") as handle:
-        while chunk := handle.read(_HASH_CHUNK_BYTES):
-            hasher.update(chunk)
-    return hasher.hexdigest()
 
 
 def _check_columns(
@@ -313,7 +305,7 @@ def prepare_mpra_store(
     construct, split and ID policies. Duplicate sequences are kept (policy ``allow``).
 
     Args:
-        table_path: Comma-separated table with a header row. Every cell is read as text.
+        table_path: UTF-8 comma-separated table with a header row. Every cell is read as text.
         output_path: New local store path, for example ``HepG2.zarr``; must not exist.
         species: Species group name, for example ``"Homo_sapiens"``.
         sequence_column: Full construct sequences: uppercase ``ACGTN``, each ``construct_length`` bp.
@@ -357,13 +349,15 @@ def prepare_mpra_store(
         _fail(ValueError, f"{label}: construct_length must be positive; got {construct_length}.")
 
     test_folds, val_folds = [int(fold) for fold in test_folds], [int(fold) for fold in val_folds]
-    source_sha256 = _sha256(table_path)
-    with table_path.open(newline="") as handle:
-        header = next(csv.reader(handle), [])
+    # Fingerprint and parse the same bytes, so the recorded identity is exactly what was read.
+    source = table_path.read_bytes()
+    source_sha256 = hashlib.sha256(source).hexdigest()
+    text = source.decode("utf-8")
+    header = next(csv.reader(io.StringIO(text)), [])
     repeated = sorted({name for name in header if header.count(name) > 1})
     if repeated:
         _fail(ValueError, f"{label}: the header repeats column name(s) {repeated}; each column needs one name.")
-    table = pd.read_csv(table_path, dtype=str, keep_default_na=False)
+    table = pd.read_csv(io.StringIO(text), dtype=str, keep_default_na=False)
     if table.empty:
         _fail(ValueError, f"{label}: the table has no data rows.")
     columns = {
@@ -404,7 +398,7 @@ def prepare_mpra_store(
     duplicate_rows, cross_split = _duplicates(table[sequence_column], splits, ids, label=label)
     split_counts = {name: int((splits == name).sum()) for name in SPLIT_NAMES}
     provenance: dict[str, Any] = {
-        "source": {"name": table_path.name, "sha256": source_sha256, "bytes": table_path.stat().st_size},
+        "source": {"name": table_path.name, "sha256": source_sha256, "bytes": len(source)},
         "columns": columns,
         "construct": {"policy": "as_supplied", "length": construct_length},
         "split": {
