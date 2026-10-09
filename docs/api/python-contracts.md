@@ -550,9 +550,9 @@ configuration properties return copies; mutating those copies or the caller's in
 does not change the declaration. A borrowed live loss is the one exception: `task.loss`
 and `preview()["config"]["loss"]` are that same module by identity, so changing it in
 place changes the declared loss. Task never clones or detaches a live loss.
-Five bundled tasks do not declare requirements yet: their `.requires` raises
-`LookupError` and `preview()["requires"]` is `None`, which reports absence rather
-than an empty, permissive requirement set.
+A task without `requires`, such as an inline task that does not pass it, raises
+`LookupError` from `.requires` and reports `preview()["requires"]` as `None`: absence,
+not an empty, permissive requirement set.
 
 `to_yaml` writes the composed config plus the captured `hydra.searchpath`; it does
 not create parent directories and fails before writing for a borrowed live loss.
@@ -561,11 +561,100 @@ exactly as captured, never the current global defaults or working directory.
 
 `Task.list()` returns a declaration for every `task/` config on its captured search
 path, including nested configs such as `task/lab/custom.yaml` as `lab/custom`, and
-raises rather than skipping a config that cannot be declared. It does not
-check compatibility. Passing `model` or `data` raises `NotImplementedError` before
-discovery: filtering needs the remaining task requirements and Data metadata contracts.
-`Task.list` is the sole discovery/filter interface: no `compatible`, `describe`,
-`registry` or `register`.
+raises rather than skipping a config that cannot be declared. `Task.list` is the sole
+discovery/filter interface: no `compatible`, `describe`, `registry` or `register`.
+
+#### Task requirements
+
+Every bundled task declares `task.requires` in a closed grammar. All three sections
+are required; a key omitted inside a section is unconstrained, and an unknown
+section, key or value fails at declaration.
+
+```yaml
+# conf/task/sequence_classification.yaml (task node excerpt)
+requires:
+  data:                               # targets[task.target_array], per selected species
+    target_kind: [categorical]        # any of: counts | continuous | binary | categorical
+    output_bins: 1                    # exact, or {min: 2}
+    num_tracks: {min: 2}              # lower bound on selected tracks
+    class_axis: tracks                # class_order equals the selected track IDs, in order
+  model:
+    output: scalar                    # scalar | profile
+  augment:
+    reverse_complement:               # false forbids it; a mapping allows it for the listed
+      stranded: false                 # strandedness, e.g. {stranded: [false, true]}
+```
+
+`class_axis` is valid only with `target_kind: [categorical]`.
+
+| Task | `target_kind` | `output_bins` | Other data rules | Model | Reverse complement |
+|---|---|---|---|---|---|
+| `peak_regression` | continuous, counts | 1 | | scalar | unstranded only |
+| `peak_regression_poisson` | counts, continuous | 1 | | scalar | unstranded only |
+| `profile_regression`, `profile_regression_multinomial` | counts, continuous | ≥ 2 | | profile | unstranded or stranded |
+| `mpra_regression` | continuous | 1 | | scalar | forbidden |
+| `sequence_classification` | categorical | 1 | ≥ 2 tracks; class tracks in `class_order` | scalar | unstranded only |
+
+`class_axis: tracks` means each class is one track holding one-hot targets, so a
+class subset or reordering fails rather than silently remapping classes.
+
+`Task.list(model=..., data=...)` keeps a task only if every rule on the supplied sides
+passes. Each rule is `PASS`, `FAIL` (a known mismatch) or `UNKNOWN`, and both `FAIL`
+and `UNKNOWN` exclude the task; each exclusion is logged with its reasons and fixes.
+`UNKNOWN` distinguishes an undeclared fact (for example a target kind never declared
+with `publish_target_metadata`) from one known only after loading a checkpoint.
+Facts come from `Model` and `Data.preview()` metadata and the selected track IDs:
+nothing is built, no weights are loaded and no sequence or target values are read.
+A model-only query checks only model rules, a data-only query only data rules.
+Model↔Data binding, augmentation and callbacks are checked when an operation binds
+them, so a listed task is feasible, not proof that a run is executable.
+
+Checks that need values run during execution, never at discovery: Poisson-family
+losses need finite, non-negative targets. `PoissonNLLLoss(log_input=False)` and
+`PoissonMultinomial` also need non-negative predictions; `PoissonNLLLoss` with
+`log_input=True` (the PyTorch default) accepts negative log-rates. These obligations
+follow the configured or borrowed loss, including subclasses of a borrowed loss; the bundled `poisson` preset uses
+`log_input: false`. `counts` targets are integers. Classification targets are one-hot
+rows containing only 0 or 1 with exactly one entry equal to 1, not soft-label
+distributions. Their labels agree with `class_order`, with no invalid scalar bins
+until classification metrics consume the target mask.
+
+#### Typed recipes
+
+`regrex.experiments` holds the typed recipes. `TrainingTask` is the same declaration
+as `Task`, from `task/` presets or inline pieces. `InferenceTask` declares an
+inference recipe from a `method/` preset whose bundled runner declares
+`recipe.family: inference`; interpretation and other CLI methods in that group are
+not inference recipes. Task-specific options belong on the recipe.
+
+```python
+import regrex.experiments as rexp
+
+training_task = rexp.TrainingTask("peak_regression")
+prediction_task = rexp.InferenceTask("predict")
+embedding_task = rexp.InferenceTask("dilated_cnn_embeddings", pooling="mean")
+rexp.InferenceTask.list()  # [InferenceTask('dilated_cnn_embeddings'), InferenceTask('predict')]
+```
+
+| Recipe | Output | Requirements |
+|---|---|---|
+| `predict` | the model's predictions per input sequence | none; measured targets are never read |
+| `dilated_cnn_embeddings` | one embedding row per input sequence | a DilatedCNN: a config whose `_target_` is `create_dilated_cnn` or `DilatedCNN`, or a live module that is a `DilatedCNN` or subclass |
+
+The `dilated_cnn_embeddings` representation is the DilatedCNN backbone output
+immediately before its output head, not the output logits. `pooling="mean"` averages
+it once over each sequence's biological content positions, as marked by the content
+mask; other pooling values fail. Options of another recipe and the preset's `recipe`
+metadata are rejected. An external preset may reuse a bundled runner (`name:
+dilated_cnn_embeddings`) with other values; the bundled preset supplies omitted keys
+and fixes the capability metadata, which no external preset may declare or change.
+`InferenceTask.list`, `preview`, `requires`, `to_yaml` and `from_yaml` follow `Task`;
+loading YAML of the other recipe family fails and names the right class.
+
+Declaring an inference recipe runs nothing. These recipes have no CLI entrypoint
+yet: `regrex-inference` and `regrex-interpret` reject `method=predict` and
+`method=dilated_cnn_embeddings` before loading a model. The operations that bind
+recipes to a Model and Data are not part of `regrex.experiments` yet.
 
 ## Training declaration and preview
 

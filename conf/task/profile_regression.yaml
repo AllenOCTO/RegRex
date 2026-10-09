@@ -9,3 +9,12 @@ defaults:
 task:
   name: profile_regression
   target_array: target
+  requires:
+    data:
+      target_kind: [counts, continuous]
+      output_bins: {min: 2}
+    model:
+      output: profile
+    augment:
+      reverse_complement:
+        stranded: [false, true]

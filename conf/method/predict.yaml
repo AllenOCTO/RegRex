@@ -1,0 +1,10 @@
+# @package method
+# Inference recipe: model predictions for each input sequence; no measured targets are read.
+# Declared for regrex.experiments.InferenceTask; no CLI entrypoint runs it yet.
+name: predict
+recipe:                   # capability metadata, fixed by this canonical preset
+  family: inference
+  output: predictions
+  requires:
+    data: {}
+    model: {}
