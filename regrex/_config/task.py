@@ -15,6 +15,7 @@ from omegaconf import DictConfig, ListConfig, OmegaConf
 from omegaconf.errors import InterpolationResolutionError
 
 from .hydra import _compose_config, _config_error, _ConfigContext
+from .requirements import validate_training_requires
 
 # Root-level components owned by a task; the rest live under the ``task`` node.
 _COMPONENT_KEYS = ("loss", "metrics", "callbacks")
@@ -232,3 +233,16 @@ def _validate_task_config(base: Mapping[str, Any], config: DictConfig, *, has_li
         if not (isinstance(value, expected) and value != ""):
             kind = "a mapping" if expected is DictConfig else "a non-empty string"
             raise _config_error(TypeError, f"{source}: task.{key} must be {kind}, got {task_node[key]!r}.")
+        if key == "requires":
+            validate_training_requires(_requires(config, source), source)
+
+
+def _requires(config: DictConfig, source: str) -> dict[str, Any] | None:
+    """Return the resolved plain ``task.requires`` of a validated *config*, or ``None`` when undeclared."""
+    node = OmegaConf.select(config, "task.requires")
+    if node is None:
+        return None
+    try:
+        return cast(dict[str, Any], OmegaConf.to_container(node, resolve=True))
+    except InterpolationResolutionError as exc:
+        raise _config_error(ValueError, f"{source}: task.requires must resolve within the task config; {exc}") from exc

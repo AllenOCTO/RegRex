@@ -29,6 +29,21 @@ CALLERS = {
     "config_finetune_classification_dilated_cnn": "sequence_classification",
 }
 DIAGNOSTICS = ["correlation_heatmap", "visualize_tracks"]
+SCALAR = {"output_bins": 1}
+PROFILE = {"target_kind": ["counts", "continuous"], "output_bins": {"min": 2}}
+UNSTRANDED_RC = {"reverse_complement": {"stranded": False}}
+REQUIRES = {
+    "peak_regression": ({"target_kind": ["continuous", "counts"], **SCALAR}, "scalar", UNSTRANDED_RC),
+    "peak_regression_poisson": ({"target_kind": ["counts", "continuous"], **SCALAR}, "scalar", UNSTRANDED_RC),
+    "profile_regression": (PROFILE, "profile", {"reverse_complement": {"stranded": [False, True]}}),
+    "profile_regression_multinomial": (PROFILE, "profile", {"reverse_complement": {"stranded": [False, True]}}),
+    "mpra_regression": ({"target_kind": ["continuous"], **SCALAR}, "scalar", {"reverse_complement": False}),
+    "sequence_classification": (
+        {"target_kind": ["categorical"], **SCALAR, "num_tracks": {"min": 2}, "class_axis": "tracks"},
+        "scalar",
+        UNSTRANDED_RC,
+    ),
+}
 
 
 @pytest.mark.parametrize("task", TASKS)
@@ -41,14 +56,9 @@ def test_task_discovery_and_bindings(task: str) -> None:
     assert cfg.metrics == OmegaConf.load(CONF / "metrics" / f"{metrics}.yaml")
     assert cfg.task.name == task
     assert cfg.task.target_array == "target"
-    if task == "peak_regression":
-        assert cfg.task.requires == {
-            "data": {"target_kind": ["continuous", "counts"], "output_bins": 1},
-            "model": {"output": "scalar"},
-            "augment": {"reverse_complement": {"stranded": False}},
-        }
-    else:
-        assert set(cfg.task) == {"name", "target_array"}
+    data, output, augment = REQUIRES[task]
+    assert set(cfg.task) == {"name", "target_array", "requires"}
+    assert cfg.task.requires == {"data": data, "model": {"output": output}, "augment": augment}
     if task in ("mpra_regression", "sequence_classification"):
         assert "callbacks" not in cfg
     else:

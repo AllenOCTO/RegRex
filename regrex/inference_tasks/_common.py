@@ -2,9 +2,9 @@
 
 from collections.abc import Collection
 
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
 
-from regrex._config import _config_root
+from regrex._config.recipes import _canonical_method
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -23,8 +23,7 @@ def _get_method_name(cfg: DictConfig, supported_methods: Collection[str]) -> str
         logger.error(msg)
         raise ValueError(msg)
 
-    canonical = OmegaConf.create(_config_root().joinpath("method", f"{name}.yaml").read_text(encoding="utf-8"))
-    valid_keys = set(canonical)
+    valid_keys = set(_canonical_method(name) or ())
     unknown_keys = sorted(str(key) for key in method_cfg if key not in valid_keys)
     if unknown_keys:
         msg = (

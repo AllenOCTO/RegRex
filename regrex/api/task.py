@@ -2,21 +2,25 @@
 
 A declaration records composed, uninstantiated configuration: the task-owned
 ``loss``, ``metrics`` and ``callbacks`` at the config root, and ``task`` settings
-such as ``target_array`` and ``requires``. Model/Data compatibility filtering is
-not implemented.
+such as ``target_array`` and ``requires``. Discovery can filter tasks by Model or
+Data metadata; ``regrex.experiments.TrainingTask`` is this same declaration.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import torch
 from omegaconf import DictConfig, OmegaConf
 
 from regrex._config import _config_error, _ConfigContext, _group_options
-from regrex._config.task import _compose_task_config, _mapping, _merge_task_config
+from regrex._config.facts import data_facts, model_facts
+from regrex._config.obligations import Obligation
+from regrex._config.recipes import Family, _compose_training, _evaluate, _export, _load, _obligations, _report
+from regrex._config.requirements import overall
+from regrex._config.task import _mapping, _merge_task_config
 from regrex.utils.logger import setup_logger
 
 from ._config_context import _capture_config_context
@@ -39,8 +43,8 @@ class Task:
     exportable; a borrowed live loss module is kept by identity and makes the
     task non-exportable. Metrics accept only config names or recipe mappings,
     never live objects. Each run builds fresh metrics per phase and species
-    rather than sharing accumulated state. Compatibility with a Model or Data is
-    not checked here.
+    rather than sharing accumulated state. Declaring a task does not check its
+    compatibility with a Model or Data; filtered ``list`` does, from metadata.
     """
 
     _context: _ConfigContext
@@ -70,7 +74,7 @@ class Task:
         self._declare(_capture_config_context(config_dirs), config, config_params)
 
     def _declare(self, context: _ConfigContext, config: str | None, params: Mapping[str, object]) -> None:
-        base = _compose_task_config(config, context)
+        base = _compose_training(config, context)
         self._set(context, base, params, source=f"task config {config!r}" if config else "inline task")
 
     def _set(self, context: _ConfigContext, base: dict[str, Any], params: Mapping[str, object], source: str) -> None:
@@ -95,25 +99,23 @@ class Task:
         """List task configs using this call's captured config directories.
 
         Every ``task/`` config on that search path is listed, including nested
-        ones such as ``task/lab/custom.yaml`` as ``lab/custom``. Filtering by
-        ``model`` or ``data`` is not implemented and fails before any discovery.
-        Unfiltered results are declarations, not compatibility checks; a task
-        config that cannot be declared raises.
+        ones such as ``task/lab/custom.yaml`` as ``lab/custom``; a task config
+        that cannot be declared raises. With ``model`` and/or ``data``, a task is
+        kept only if every rule of its ``requires`` on the supplied sides passes,
+        from metadata only: no component is built, no weights are loaded and no
+        sequence or target values are read. ``FAIL`` and ``UNKNOWN`` exclude a
+        task, and each exclusion is logged with its reasons and fixes. Filtering
+        is not proof that a run binding them, with its augmentations and
+        callbacks, is executable.
         """
-        if model is not None or data is not None:
-            message = (
-                "Task.list(model=..., data=...) filtering is not implemented: task requirements and Data "
-                "metadata contracts are incomplete. Call Task.list() without filters for unfiltered discovery."
-            )
-            logger.error(message)
-            raise NotImplementedError(message)
+        facts = _recipe_facts(model=model, data=data)
         context = _capture_config_context(config_dirs)
         tasks = []
         for name in _group_options("task", context, nested=True):
             task = cls.__new__(cls)
             task._declare(context, name, {})
             tasks.append(task)
-        return tasks
+        return _filtered("training", tasks, facts)
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> Task:
@@ -122,17 +124,9 @@ class Task:
         The file's ``hydra.searchpath`` is the only config-directory source;
         current global defaults and the working directory are not consulted.
         """
-        loaded = OmegaConf.load(path)
-        content = _mapping(loaded) if isinstance(loaded, DictConfig) else None
-        hydra = content.pop("hydra", None) if content is not None else None
-        if not isinstance(hydra, dict) or set(hydra) != {"searchpath"}:
-            raise _config_error(
-                ValueError,
-                f"{path} is not exported task YAML: it must be a mapping whose 'hydra' entry records only "
-                "'searchpath' (use [] for packaged configs). Write it with Task.to_yaml(path).",
-            )
+        context, content = _load(path, "training")
         task = cls.__new__(cls)
-        task._set(_ConfigContext.from_searchpath(hydra["searchpath"]), content, {}, source=f"task YAML {str(path)!r}")
+        task._set(context, content, {}, source=f"task YAML {str(path)!r}")
         return task
 
     def preview(self) -> Mapping[str, object]:
@@ -160,10 +154,7 @@ class Task:
                 f"This task borrows a live {type(self._live_loss).__name__} loss and is not exportable; "
                 "declare the loss by config name or recipe mapping to write task YAML.",
             )
-        export = OmegaConf.create({"hydra": {"searchpath": self._context.searchpath()}, **_mapping(self._config)})
-        path = Path(path)
-        OmegaConf.save(export, path, resolve=False)
-        return path
+        return _export(self._config, self._context, path)
 
     @property
     def loss(self) -> str | Mapping[str, object] | torch.nn.Module:
@@ -202,6 +193,53 @@ class Task:
             )
         return _mapping(requires)
 
+    def _obligations(self) -> tuple[Obligation, ...]:
+        """Return the value- and weight-dependent checks that executing this task must perform."""
+        return _obligations("training", self._config, live_loss=self._live_loss)
+
     def __repr__(self) -> str:
         name = OmegaConf.select(self._config, "task.name")
-        return f"Task({name!r})" if name is not None else "Task(<inline>)"
+        kind = type(self).__name__
+        return f"{kind}({name!r})" if name is not None else f"{kind}(<inline>)"
+
+
+def _recipe_facts(*, model: object, data: object) -> dict[str, Any]:
+    """Project the supplied Model and Data into plain metadata facts for recipe discovery.
+
+    Uses ``Model._preview()`` (and the class of an existing live module), ``Data.preview()``
+    and each species' verified track IDs; never builds a model, loads weights or reads
+    sequence or target values.
+    """
+    facts: dict[str, Any] = {}
+    if model is not None:
+        from .model import Model
+
+        if not isinstance(model, Model):
+            raise _config_error(TypeError, f"model must be a regrex.Model, got {type(model).__name__}.")
+        preview = model._preview()
+        module_type = type(model.module) if preview["live"] else None
+        facts["model"] = model_facts(preview, module_type=module_type)
+    if data is not None:
+        from .data import Data
+
+        if not isinstance(data, Data):
+            raise _config_error(TypeError, f"data must be a regrex.Data, got {type(data).__name__}.")
+        data_preview = data.preview()
+        species = cast(Mapping[str, object], data_preview["species"])
+        track_ids = {name: tuple(data.select(species=name).tracks["track_id"]) for name in species}
+        facts["data"] = data_facts(data_preview, track_ids)
+    return facts
+
+
+def _filtered(family: Family, recipes: list[Any], facts: Mapping[str, Any]) -> list[Any]:
+    """Keep the *recipes* whose rules on the supplied *facts* all pass; log each exclusion."""
+    if not facts:
+        return recipes
+    kept = []
+    for recipe in recipes:
+        results = _evaluate(family, recipe._config, **facts)
+        if overall(results) == "PASS":
+            kept.append(recipe)
+        else:
+            logger.info(_report(repr(recipe), results))
+    return kept
