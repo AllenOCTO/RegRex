@@ -5,7 +5,7 @@ import torch
 from omegaconf import OmegaConf
 
 import regrex as rr
-from regrex._config import _config_path
+from regrex._config import _config_root
 from regrex.models.enformer import EnformerWrapper
 
 SMALL = {"dim": 48, "dim_divisible_by": 8, "depth": 1, "heads": 2, "attn_dim_key": 8}
@@ -17,7 +17,7 @@ def test_public_model_accepts_dim_divisible_by():
 
 
 def test_default_matches_upstream_and_a_reduced_width_builds():
-    config = OmegaConf.load(f"{_config_path()}/model/enformer.yaml")
+    config = OmegaConf.create(_config_root().joinpath("model", "enformer.yaml").read_text())
     assert config.dim_divisible_by == 128  # enformer-pytorch's default: unchanged full-size model
 
     small = OmegaConf.to_container(OmegaConf.merge(config, SMALL))
