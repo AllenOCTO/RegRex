@@ -694,13 +694,13 @@ defaults as `python -m regrex.train`. Values apply in increasing precedence:
 | --- | --- |
 | Primary config and setup | `trainer`, `optimizer`, `scheduler`, setup callbacks, `learning_rate`, `finetuning.freezing`, `logger`, loading defaults (`datamodule`), default `seed` |
 | Task | `loss`, `metrics`, `task`, task callbacks (a task callback replaces, or with `None` disables, a setup callback of the same name) |
-| Model and Data | `model` and `finetuning.pretrained_model`/`adapter`; the Data view (`zarr_root`, `mode`, `species`, `split_config`, `selection`) and the task's `target_array` under `data` |
+| Model and Data | `model` and `finetuning.pretrained_model`/`adapter`/`output_tracks`; the Data view (`zarr_root`, `mode`, `species`, `split_config`, `selection`) and the task's `target_array` under `data` |
 | Named arguments | `trainer.max_epochs`, `data.batch_size`, `learning_rate`, `data.num_workers`, `data.augmentations`, `seed`, `finetuning.freezing`; `output_dir` becomes `hydra.run.dir` |
 | `overrides` | Hydra override strings: group overrides (`optimizer=adam`, `datamodule=scalar`) select presets; value overrides (`trainer.precision=32`) apply last |
 
 An override of a value that a named argument also sets fails, as does an override of a value
-the Model, Data or task owns (`model`, the Data view, `task`, `hydra`); change that input
-instead. Omitted arguments keep the configured value. `None` is a supplied null, valid only
+the Model, Data or task owns (`model`, the Model's `finetuning` keys, the Data view, `task`,
+`hydra`); change that input instead. Omitted arguments keep the configured value. `None` is a supplied null, valid only
 for `max_epochs` (Lightning's default limit), `augment` (no augmentation) and `freezing`
 (no freezing); elsewhere it fails. `augment` takes registered names or `{name: params}`
 mappings; live `Augmentation` objects are not supported yet. `freezing` takes

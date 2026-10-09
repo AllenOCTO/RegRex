@@ -801,3 +801,24 @@ def test_output_selection_that_disagrees_with_the_data_fails_binding(tmp_path: P
     model = Model("dilated_cnn", checkpoint=checkpoint, output_tracks=["C", "A"])
     failure = _rules(_training(model, data).preview(), "failures")["binding.model"]
     assert "output_tracks" in failure["reason"]
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        "+finetuning.output_tracks=[C,A,B]",
+        "finetuning.adapter={_target_:x}",
+        "finetuning.pretrained_model.name=other.ckpt",
+        "finetuning=null",
+        "data.selection=null",
+    ],
+)
+def test_overrides_cannot_change_what_the_model_or_data_sets(tmp_path: Path, override: str) -> None:
+    # Export writes these from the Model and Data, so an accepted override would change the
+    # composed run but not the YAML, and a run's saved hyperparameters but not its weights.
+    from tests.api import test_model_output_adaptation as adaptation
+
+    checkpoint = adaptation._save_bare(tmp_path / "bare.ckpt")
+    data = _data(tmp_path / "abc.zarr", tracks=("A", "B", "C"))
+    with pytest.raises(ValueError, match="which the Model, Data or task sets"):
+        _training(Model("dilated_cnn", checkpoint=checkpoint), data, overrides=[override])

@@ -64,16 +64,15 @@ CONTROL_PATHS = {
     "freezing": "finetuning.freezing",
     "output_dir": "hydra.run.dir",
 }
+# The Model's keys under ``finetuning`` and the Data view's keys under ``data``: the composition
+# writes them from its inputs, and YAML replay reads them back.
+_MODEL_FINETUNING_KEYS = ("pretrained_model", "adapter", "output_tracks")
+_DATA_VIEW_KEYS = ("zarr_root", "mode", "species", "split_config", "selection")
 # Values the Model, Data and task own; an override would describe objects other than the run's.
 _OWNED_PATHS = (
     "model",
-    "finetuning.pretrained_model",
-    "finetuning.adapter",
-    "data.zarr_root",
-    "data.mode",
-    "data.species",
-    "data.split_config",
-    "data.selection",
+    *(f"finetuning.{key}" for key in _MODEL_FINETUNING_KEYS),
+    *(f"data.{key}" for key in _DATA_VIEW_KEYS),
     "data.target_array",
     "task",
     "mode",
@@ -897,8 +896,6 @@ def _resolve_node(node: DictConfig | ListConfig) -> object:
 # ---------------------------------------------------------------------------
 # Composition from exported YAML
 # ---------------------------------------------------------------------------
-_DATA_VIEW_KEYS = ("zarr_root", "mode", "species", "split_config", "selection")
-_MODEL_FINETUNING_KEYS = ("pretrained_model", "adapter", "output_tracks")
 _TASK_ROOT_KEYS = ("loss", "metrics", "task")
 
 
