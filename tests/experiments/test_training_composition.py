@@ -22,7 +22,7 @@ from omegaconf import OmegaConf
 
 import regrex.api._config_context as config_context
 import regrex.experiments as rexp
-from regrex import Data, Model
+from regrex import Data, Model, Task
 from regrex._config import _ConfigContext
 from regrex.data.annotation_access import add_annotation_variable, add_split
 from regrex.data.target_storage import publish_target_metadata
@@ -187,8 +187,10 @@ def test_task_string_and_typed_recipe_compose_identical_runs(data: Data, tmp_pat
     model = _tiny()
     typed = _training(model, data, rexp.TrainingTask("peak_regression"), output_dir=tmp_path / "run")
     named = _training(model, data, "peak_regression", output_dir=tmp_path / "run")
+    plain = _training(model, data, Task("peak_regression"), output_dir=tmp_path / "run")
     assert typed.to_yaml(tmp_path / "typed.yaml").read_text() == named.to_yaml(tmp_path / "named.yaml").read_text()
-    assert typed.preview()["config"] == named.preview()["config"]
+    assert plain.to_yaml(tmp_path / "plain.yaml").read_text() == named.to_yaml(tmp_path / "named.yaml").read_text()
+    assert typed.preview()["config"] == named.preview()["config"] == plain.preview()["config"]
 
 
 def test_equal_size_but_differently_ordered_identities_fail(tmp_path: Path) -> None:

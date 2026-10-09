@@ -30,6 +30,7 @@ from ._recipes import TrainingTask, _as_recipe
 if TYPE_CHECKING:
     from regrex.api.data import Data
     from regrex.api.model import Model
+    from regrex.api.task import Task
 
 # Data(config=...) preset whose keys a written Data view replaces in full (packaged configs only).
 _VIEW_PRESET = "single_species"
@@ -57,7 +58,7 @@ class Training:
         *,
         model: Model,
         data: Data,
-        task: TrainingTask | str,
+        task: Task | str,
         config: str | _Omitted = _OMITTED,
         config_dirs: Sequence[str | Path] | _Omitted = _OMITTED,
         max_epochs: int | None | _Omitted = _OMITTED,
@@ -76,8 +77,8 @@ class Training:
 
         ``config`` names a ``training/`` setup. Omitted, it is ``finetune`` for a Model that
         starts from a checkpoint and ``default`` for a declaration without weights; a borrowed
-        module (``Model.from_module``) needs it explicitly. ``task`` is a ``TrainingTask`` or a
-        ``task/`` preset name, looked up with ``config_dirs`` (captured as by ``set_config_dirs``). ``max_epochs``, ``batch_size``, ``learning_rate``,
+        module (``Model.from_module``) needs it explicitly. ``task`` is a ``Task`` (``TrainingTask``
+        is the same declaration) or a ``task/`` preset name, looked up with ``config_dirs`` (captured as by ``set_config_dirs``). ``max_epochs``, ``batch_size``, ``learning_rate``,
         ``num_workers``, ``augment`` (names or ``{name: params}`` mappings), ``seed`` and
         ``freezing`` (``freeze_groups`` or ``unfreeze_groups``) set the matching config values;
         omitted ones keep the setup's. ``None`` is a supplied null, valid only for

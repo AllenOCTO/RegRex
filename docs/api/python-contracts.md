@@ -8,11 +8,14 @@ are importable from `regrex`, alongside `set_config_dirs`. The value records,
 are implemented. `set_config_dirs` stores validated global defaults, which `Data(config=...)`, `Model` and
 `Task` declarations consume. Every other constructor, factory, operation and property on
 `Data`, `Model` and `TrainingExperiment` logs and raises `NotImplementedError`, as does
-filtered `Task.list`. Apart from Data, Model and Task, they do not compose Hydra,
-read checkpoints or build models; nothing trains or creates directories, only `Task`
-exports YAML, and only Data reads stored or supplied values. The existing CLI/runtime is
-unchanged;
-this page describes the approved target behavior for future runtime work.
+filtered `Task.list`. `regrex.experiments` adds typed recipes and
+[`Training`](#training-declaration-and-preview), which composes, previews and exports a
+training run but does not run it yet; the root `TrainingExperiment` stays a contract-only
+scaffold. Apart from Data, Model, Task and Training, they do not compose Hydra, read
+checkpoints or build models; nothing trains or creates directories, only `Task` and
+`Training` export YAML, and only Data reads stored or supplied values. The existing
+CLI/runtime is unchanged; this page describes the approved target behavior for future
+runtime work.
 
 Root API declarations and module exports (`evaluation`, `generating`, `hub`, `models`,
 `training`, `utils`) import on access. Plain `import regrex` does not load the API
@@ -661,12 +664,12 @@ recipes to a Model and Data are not part of `regrex.experiments` yet.
 ## Training declaration and preview
 
 **Status: composition only.** `regrex.experiments.Training` binds a `Model`, `Data` and a
-`TrainingTask` into one run on the CLI's training configuration. It composes, previews and
+`Task` into one run on the CLI's training configuration. It composes, previews and
 exports YAML. `run()` raises `NotImplementedError`; execution is a later release.
 
 ```text
 Training(
-    *, model: Model, data: Data, task: TrainingTask | str,
+    *, model: Model, data: Data, task: Task | str,
     config=<omitted>, config_dirs=<omitted>, max_epochs=<omitted>, batch_size=<omitted>,
     learning_rate=<omitted>, num_workers=<omitted>, augment=<omitted>, seed=<omitted>,
     output_dir=<omitted>, freezing=<omitted>, overrides=(),
@@ -676,7 +679,8 @@ training.preview() -> Mapping[str, object]
 training.to_yaml(path) -> Path
 ```
 
-`task` is a `TrainingTask` or a `task/` preset name; both compose the same run. `config`
+`task` is a `Task`, a `TrainingTask` (the same declaration) or a `task/` preset name; all
+compose the same run. `config`
 names a `training/` setup. Omitted, it is `finetune` for a Model that starts from a
 checkpoint (`Model(..., checkpoint=...)` or `Model.from_checkpoint`) and `default` for a
 declaration without weights; preview records which. A borrowed `Model.from_module` gives no
@@ -909,8 +913,10 @@ configuration or provenance inputs explicitly.
 
 ## Approved target usage (not executable)
 
-These examples describe the approved interface; they currently raise
-`NotImplementedError` and do not demonstrate completed training.
+These examples describe the approved interface of the root `TrainingExperiment`
+scaffold; they currently raise `NotImplementedError` and do not demonstrate completed
+training. The implemented composition is
+[`regrex.experiments.Training`](#training-declaration-and-preview).
 
 ```python
 from regrex import Data, Model, Task, TrainingExperiment
