@@ -776,6 +776,7 @@ containing `${...}`, are escaped and stay literal; interpolations from configs s
 | Unbuilt declaration | Yes: model config and run `seed` |
 | Built declaration, weights unchanged | Only when built under the run `seed` |
 | Checkpoint declaration or `Model.from_checkpoint`, weights unchanged | Yes: the checkpoint reference (`model_zoo.load_model`, or the `checkpoint/` config) |
+| Checkpoint declaration with `output_tracks` | Yes: the reference plus `finetuning.output_tracks`, which every build and reload reapplies to keep those learned outputs |
 | Weights edited since they were built or loaded | No |
 | `Model.from_module`, a task with a live loss, `Data.from_arrays` | No; preview still works |
 

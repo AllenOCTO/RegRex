@@ -153,6 +153,7 @@ def _bound_declaration(declaration: _Declaration, data: _DataFacts, results: lis
             checkpoint=None if checkpoint is None else _checkpoint_argument(checkpoint),
             checkpoint_source="auto" if checkpoint is None else checkpoint.source,
             head=None if declaration.head is None else copy.deepcopy(dict(declaration.head)),
+            output_tracks=None if declaration.output_tracks is None else list(declaration.output_tracks),
             context=declaration.context,
             config_params={key: copy.deepcopy(declaration.model_config[key]) for key in declaration.explicit},
         )
@@ -357,6 +358,11 @@ def model_config(bound: BoundModel, context: _ConfigContext) -> ModelConfig:
     described = _finetuning(declaration.checkpoint, declaration.head, None, context)
     nodes = {"model": _literal(declaration.model_config), **described.nodes}
     written = {"model": geometry, **described.written}
+    if declaration.output_tracks is not None:
+        # Kept learned outputs, reapplied to the source checkpoint by every build and reload.
+        selection = {"output_tracks": escape_config_literals(list(declaration.output_tracks))}
+        nodes["finetuning"] = {**nodes["finetuning"], **selection}
+        written["finetuning"] = {**written.get("finetuning", {}), **copy.deepcopy(selection)}
     return ModelConfig(nodes, written, ({_MODEL_DEFAULT: declaration.name}, *described.defaults), reason)
 
 
@@ -444,6 +450,7 @@ def declaration_from_config(
     """
     pretrained = None if finetuning is None else finetuning.get("pretrained_model")
     head = None if finetuning is None else finetuning.get("adapter")
+    output_tracks = None if finetuning is None else finetuning.get("output_tracks")
     if checkpoint_name is not None:
         checkpoint: str | Path | Mapping[str, Any] | None = checkpoint_name
         source = "config"
@@ -456,7 +463,7 @@ def declaration_from_config(
     else:
         _fail(ValueError, f"finetuning.pretrained_model must be a loader mapping, got {pretrained!r}.")
     if model_name is None:
-        if checkpoint is None or head is not None or model:
+        if checkpoint is None or head is not None or output_tracks is not None or model:
             _fail(
                 ValueError,
                 "The training config names no model config; only a checkpoint loaded as a whole "
@@ -490,6 +497,7 @@ def declaration_from_config(
         checkpoint=checkpoint,
         checkpoint_source=cast(Any, source),
         head=head,
+        output_tracks=output_tracks,
         context=context,
         config_params=params,
     )

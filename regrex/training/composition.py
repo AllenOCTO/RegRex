@@ -261,8 +261,8 @@ class TrainingComposition:
         content.pop("model", None)
         finetuning = content.get("finetuning")
         if isinstance(finetuning, dict):
-            finetuning.pop("pretrained_model", None)
-            finetuning.pop("adapter", None)
+            for key in _MODEL_FINETUNING_KEYS:
+                finetuning.pop(key, None)
         for key, node in self.model_config.written.items():
             if key == "finetuning":
                 content.setdefault("finetuning", {}).update(copy.deepcopy(node))
@@ -898,7 +898,7 @@ def _resolve_node(node: DictConfig | ListConfig) -> object:
 # Composition from exported YAML
 # ---------------------------------------------------------------------------
 _DATA_VIEW_KEYS = ("zarr_root", "mode", "species", "split_config", "selection")
-_MODEL_FINETUNING_KEYS = ("pretrained_model", "adapter")
+_MODEL_FINETUNING_KEYS = ("pretrained_model", "adapter", "output_tracks")
 _TASK_ROOT_KEYS = ("loss", "metrics", "task")
 
 

@@ -740,3 +740,64 @@ def test_input_shorter_than_the_receptive_field_fails_from_metadata(data: Data, 
     assert _rules(_training(_tiny(), data).preview(), "passed")["binding.min_input_length"]["reason"] == (
         "input_length=32 >= the model's minimum 5 bp"
     )
+
+
+# ---------------------------------------------------------------------------
+# Kept learned outputs (output_tracks)
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("source", ["bare", "headed", "unbiased"])
+def test_output_selection_survives_binding_export_and_the_cli_module(tmp_path: Path, source: str) -> None:
+    from regrex.models.lightning_module import BaseLightningModule
+    from tests.api import test_model_output_adaptation as adaptation
+
+    bare = adaptation._save_bare(tmp_path / "bare.ckpt")
+    checkpoint = {
+        "bare": bare,
+        "headed": adaptation._save_headed(tmp_path / "headed.ckpt", bare),
+        "unbiased": adaptation._save_bare(tmp_path / "unbiased.ckpt", dense_bias=False),
+    }[source]
+    names = ["C", "A", "B"]  # a full permutation
+    data = _data(tmp_path / "abc.zarr", tracks=tuple(names))
+    model = Model("dilated_cnn", checkpoint=checkpoint, output_tracks=names)
+    training = _training(model, data, output_dir=tmp_path / "run")
+    preview = training.preview()
+    assert "binding.model" not in _rules(preview, "failures")
+    assert preview["config"]["finetuning"]["output_tracks"] == names
+    assert "adapter" not in preview["config"]["finetuning"]
+
+    path = training.to_yaml(tmp_path / "selected.yaml")
+    assert yaml.safe_load(path.read_text())["finetuning"]["output_tracks"] == names
+    replayed = rexp.Training.from_yaml(path)
+    assert replayed._model._state.declaration.output_tracks == tuple(names)
+    assert replayed.to_yaml(tmp_path / "again.yaml").read_text() == path.read_text()
+
+    # The CLI's module rebuilds the same learned rows from the canonical finetuning config.
+    finetuning = OmegaConf.to_container(training._composition.config.finetuning, resolve=True)
+    cli = BaseLightningModule(
+        mode="single-species",
+        species="human",
+        target_names=names,
+        model_config={},
+        finetuning_config={key: value for key, value in finetuning.items() if key != "freezing"},
+        optimizer_config={"_target_": "torch.optim.Adam", "_partial_": True},
+        scheduler_config={},
+        loss_fn_config={"_target_": "torch.nn.MSELoss"},
+        learning_rate=1e-3,
+        train_metrics_config=[],
+        val_metrics_config=[],
+        input_length=LENGTH,
+    ).model.eval()
+    expected = model._build(seed=0).eval()
+    sequences = torch.randint(0, 4, (3, LENGTH), generator=torch.Generator().manual_seed(1))
+    torch.testing.assert_close(cli(sequences), expected(sequences))
+    assert cli.target_names == names
+
+
+def test_output_selection_that_disagrees_with_the_data_fails_binding(tmp_path: Path) -> None:
+    from tests.api import test_model_output_adaptation as adaptation
+
+    checkpoint = adaptation._save_bare(tmp_path / "bare.ckpt")
+    data = _data(tmp_path / "ac.zarr", tracks=("A", "C"))
+    model = Model("dilated_cnn", checkpoint=checkpoint, output_tracks=["C", "A"])
+    failure = _rules(_training(model, data).preview(), "failures")["binding.model"]
+    assert "output_tracks" in failure["reason"]
