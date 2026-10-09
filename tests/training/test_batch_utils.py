@@ -1322,3 +1322,96 @@ class TestCentralWindowTargetMask:
         # the padding ends.  The central window [200, 600) has no padding, so all
         # 4 target bins should be valid.
         assert mask.all(), "All target bins must be valid when padding is outside the target window"
+
+
+class TestCropGeometryAgreement:
+    """Targets, masks and predictions select the same positions."""
+
+    def test_target_crop_matches_the_model_output_crop(self):
+        from regrex.models.output_crop import ExactOutputCrop
+
+        bins = torch.arange(16, dtype=torch.float32).view(1, 16, 1)
+        mask = torch.arange(16).view(1, 16)
+        for output_bins in (7, 8, 1, 16):
+            predictions = ExactOutputCrop(output_bins)(bins)
+            targets, cropped_mask = center_crop_target(bins, mask, output_bins)
+            assert targets.flatten().tolist() == predictions.flatten().tolist()
+            assert cropped_mask.flatten().tolist() == predictions.flatten().tolist()
+
+    def test_target_crop_keeps_3d_mask_layout(self):
+        target = torch.arange(16, dtype=torch.float32).view(1, 16, 1).expand(1, 16, 3).clone()
+        mask = torch.ones(1, 16, 3, dtype=torch.bool)
+        cropped, cropped_mask = center_crop_target(target, mask, 7)
+        assert cropped.shape == (1, 7, 3) and cropped_mask.shape == (1, 7, 3)
+        assert cropped[0, :, 2].tolist() == list(range(4, 11))
+
+    def test_target_crop_rejects_more_bins_than_stored(self):
+        with pytest.raises(ValueError, match="exceeds the source"):
+            center_crop_target(torch.zeros(1, 8, 1), None, 16)
+
+    def test_content_mask_is_cropped_on_the_bin_grid(self):
+        from regrex.training.batch_utils import content_mask_for_output
+
+        positions = torch.arange(2048).view(1, 2048)
+        cropped = content_mask_for_output(positions, output_bins=7, bin_size=128)
+        assert cropped.shape == (1, 896)
+        assert cropped[0, 0].item() == 512  # bins [4, 11) of 16; a bp-centred crop would start at 576
+        assert cropped[0, -1].item() == 1407
+
+    def test_content_mask_covering_the_output_is_unchanged(self):
+        from regrex.training.batch_utils import content_mask_for_output
+
+        mask = torch.ones(1, 896, dtype=torch.bool)
+        assert content_mask_for_output(mask, output_bins=7, bin_size=128) is mask
+
+    def test_derived_mask_follows_a_real_enformer_bin_grid(self):
+        """Padding up to bp 550 masks exactly the first output bin (bp 512-640), not the first two."""
+        from regrex.models.enformer import create_enformer
+        from regrex.training.batch_utils import bin_mask_from_content_mask
+
+        torch.manual_seed(0)
+        model = create_enformer(
+            target_names=["a"],
+            input_length=2048,
+            output_bins=7,
+            dim=48,
+            dim_divisible_by=8,
+            depth=1,
+            heads=2,
+            attn_dim_key=8,
+        ).eval()
+        content_mask = torch.ones(1, 2048, dtype=torch.bool)
+        content_mask[:, :550] = False
+        batch = {
+            "seq": torch.randint(0, NUM_BASES, (1, 2048)),
+            "target": torch.ones(1, 7, 1),
+            "content_mask": content_mask,
+        }
+        with torch.no_grad():
+            _, _, _, mask = process_single_batch(batch, model, torch.nn.MSELoss(), torch.device("cpu"))
+        expected = bin_mask_from_content_mask(content_mask[:, 512 : 512 + 896], 7, 1, 128)
+        assert mask.flatten().tolist() == expected.flatten().tolist() == [False] + [True] * 6
+
+    def test_explicit_target_mask_is_cropped_with_the_target(self):
+        """A stored 16-bin target and mask are cropped to the same 7 bins the model predicts."""
+
+        class SevenBinModel(torch.nn.Module):
+            bin_size = 128
+
+            def __init__(self):
+                super().__init__()
+                self.dummy = torch.nn.Parameter(torch.ones(1))
+
+            def forward(self, seq):
+                return torch.ones(seq.size(0), 7, 1) * self.dummy
+
+        target = torch.arange(16, dtype=torch.float32).view(1, 16, 1)
+        target_mask = torch.zeros(1, 16, dtype=torch.bool)
+        target_mask[:, 4:11] = True
+        target_mask[:, 4] = False  # only bin 4 (first kept bin) is invalid
+        batch = {"seq": torch.zeros(1, 2048, dtype=torch.long), "target": target, "target_mask": target_mask}
+        _, _, cropped_target, mask = process_single_batch(
+            batch, SevenBinModel(), torch.nn.MSELoss(), torch.device("cpu")
+        )
+        assert cropped_target.flatten().tolist() == list(range(4, 11))
+        assert mask.flatten().tolist() == [False] + [True] * 6

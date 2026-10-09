@@ -4,6 +4,7 @@ Training utilities for batch processing and logging.
 
 import torch
 
+from regrex.utils.crop_geometry import center_crop_bins_to_bp, center_crop_bounds
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
 
@@ -98,15 +99,31 @@ def center_crop_target(
         Tuple of (cropped_target, cropped_mask). Mask is ``None`` if input mask was ``None``.
         Mask shape is preserved: 2-D input returns 2-D, 3-D returns 3-D.
     """
-    target_center = target.size(1) // 2
-    start = target_center - output_length // 2
-    end = start + output_length
+    start, end = center_crop_bounds(target.size(1), output_length)
+    cropped_target = target.narrow(1, start, end - start)
+    if mask is None:
+        return cropped_target, None
+    return cropped_target, mask.narrow(1, start, end - start)
 
-    if mask is not None:
-        cropped_mask = mask[:, start:end] if mask.dim() == 2 else mask[:, start:end, :]
-        return target[:, start:end, :], cropped_mask
-    else:
-        return target[:, start:end, :], None
+
+def content_mask_for_output(content_mask: torch.Tensor, output_bins: int, bin_size: int) -> torch.Tensor:
+    """Crop a ``(B, L)`` content mask to the bp span the model's ``output_bins`` cover.
+
+    The model crops its binned output on the bin grid, so the span is
+    :func:`~regrex.utils.crop_geometry.center_crop_bins_to_bp` of the ``L // bin_size`` input
+    bins, not a bp-centred crop (for ``L=2048``, ``bin_size=128``, ``output_bins=7`` the span
+    starts at bp ``512``, not ``576``). Masks that already cover ``output_bins * bin_size`` or
+    fewer bp are returned unchanged.
+
+    Raises:
+        ValueError: ``L`` is not a multiple of ``bin_size`` while a crop is needed, or
+            ``output_bins`` exceeds the input bins.
+    """
+    seq_len = content_mask.size(1)
+    if seq_len <= output_bins * bin_size:
+        return content_mask
+    bp_start, bp_end = center_crop_bins_to_bp(seq_len, bin_size, output_bins)
+    return content_mask.narrow(1, bp_start, bp_end - bp_start)
 
 
 # A multi-bin bin is supervised only if this fraction of its base pairs is real
@@ -329,24 +346,16 @@ def process_single_batch(
 
     # Build the bin-level loss mask from explicit target_mask when available.
     # When absent (legacy or unpadded batches), derive it from content_mask.
-    # IMPORTANT: for models whose input window is wider than the scored target
-    # window (e.g. Enformer 196 kbp input / 114 kbp target, Borzoi 524 kbp / 197 kbp),
-    # pooling the full-input content_mask to target bins produces incorrect results
-    # because the outer-input padding falls outside the target window.  Always crop
-    # content_mask to the central output_bins * bin_size region before pooling.
+    # For models whose input window is wider than the scored target window (e.g.
+    # Enformer 196 kbp input / 114 kbp target, Borzoi 524 kbp / 197 kbp), crop the
+    # content_mask to the bp span of the model's central output bins before pooling
+    # (content_mask_for_output); pooling the full-input mask would misplace the padding.
     if target_mask_from_item is not None:
         target_mask_t = target_mask_from_item.to(device, non_blocking=True).bool()
         # Expand to (B, output_bins, C)
         mask = target_mask_t.unsqueeze(-1).expand(output.size(0), output.size(1), output.size(2))
     else:
-        output_coverage = output.size(1) * bin_size
-        seq_len = content_mask.size(1)
-        if seq_len > output_coverage:
-            # Crop to the central output_coverage bases; matches the model's scored region.
-            cm_start = (seq_len - output_coverage) // 2
-            content_mask_for_target = content_mask[:, cm_start : cm_start + output_coverage]
-        else:
-            content_mask_for_target = content_mask
+        content_mask_for_target = content_mask_for_output(content_mask, output.size(1), bin_size)
         mask = bin_mask_from_content_mask(content_mask_for_target, output.size(1), output.size(2), bin_size)
     logger.debug(
         "Mask shape: %s, created with n_bins=%s, n_channels=%s, bin_size=%s",
@@ -431,13 +440,7 @@ def process_multi_batch(
             target_mask_t = target_mask_from_item.to(device, non_blocking=True).bool()
             mask = target_mask_t.unsqueeze(-1).expand(output.size(0), output.size(1), output.size(2))
         else:
-            output_coverage = output.size(1) * bin_size
-            seq_len = content_mask.size(1)
-            if seq_len > output_coverage:
-                cm_start = (seq_len - output_coverage) // 2
-                content_mask_for_target = content_mask[:, cm_start : cm_start + output_coverage]
-            else:
-                content_mask_for_target = content_mask
+            content_mask_for_target = content_mask_for_output(content_mask, output.size(1), bin_size)
             mask = bin_mask_from_content_mask(content_mask_for_target, output.size(1), output.size(2), bin_size)
 
         # Apply mask to exclude padded regions from loss, preserving the track

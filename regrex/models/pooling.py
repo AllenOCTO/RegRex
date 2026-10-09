@@ -10,6 +10,7 @@ from typing import Any, ClassVar
 import torch
 from torch import nn
 
+from regrex.utils.crop_geometry import center_crop_bounds
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -227,8 +228,8 @@ class CenterCropPool(PoolingStrategy):
         batch, length, channels = x.shape
         self.check_input_bins(length)
         x = _apply_bin_mask(x, bin_mask)
-        start = (length - self.n_bins) // 2
-        x = x[:, start : start + self.n_bins, :]
+        start, end = center_crop_bounds(length, self.n_bins)
+        x = x.narrow(1, start, end - start)
         return x.reshape(batch, self.n_bins * channels)
 
 

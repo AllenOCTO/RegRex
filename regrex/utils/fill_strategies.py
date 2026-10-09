@@ -38,6 +38,7 @@ import torch
 import torch.nn.functional as F
 from pyfaidx import Fasta
 
+from regrex.utils.crop_geometry import output_bins_covering_span
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import (
     CONTENT_MASK_CONTENT,
@@ -114,22 +115,33 @@ class PlacementGeometry:
         """Number of complete output bins covering the adjusted insert region."""
         return self.adjusted_design_length // self.bin_size
 
+    @property
+    def adjusted_insert_end(self) -> int:
+        """Base-pair offset (exclusive) where the bin-aligned insert region ends."""
+        return self.left_pad + self.adjusted_design_length
+
     def output_bin_slice(self, output_bins: int, placement: str) -> tuple[int, int]:
-        """Return the output-bin interval corresponding to the adjusted insert region."""
-        if placement == PLACEMENT_CENTER:
-            bin_start = (output_bins - self.design_bins) // 2
-        else:
-            if output_bins * self.bin_size != self.target_length:
-                msg = (
-                    f"placement='{placement}' requires the model output to span the full input "
-                    f"(output_bins*bin_size == input_length); "
-                    f"{output_bins}*{self.bin_size} != {self.target_length}. "
-                    "Use placement='center' for this model."
-                )
-                logger.error(msg)
-                raise ValueError(msg)
-            bin_start = self.left_pad // self.bin_size
-        return bin_start, bin_start + self.design_bins
+        """Return the output-bin interval covering the adjusted insert region.
+
+        The interval is translated from the recorded insert position (``left_pad``) through the
+        model's bin-grid centre crop (:func:`~regrex.utils.crop_geometry.output_bins_covering_span`),
+        not re-centred in the output: for a 256 bp insert centred in a 2048 bp / 128 bp / 7-bin
+        model the insert sits at input bins ``[7, 9)`` and the output keeps bins ``[4, 11)``, so the
+        insert maps to output bins ``[3, 5)``. The interval is not clipped; the caller validates
+        it against ``output_bins``.
+        """
+        if placement != PLACEMENT_CENTER and output_bins * self.bin_size != self.target_length:
+            msg = (
+                f"placement='{placement}' requires the model output to span the full input "
+                f"(output_bins*bin_size == input_length); "
+                f"{output_bins}*{self.bin_size} != {self.target_length}. "
+                "Use placement='center' for this model."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        return output_bins_covering_span(
+            self.left_pad, self.adjusted_insert_end, self.bin_size, self.target_length, output_bins
+        )
 
 
 @dataclass

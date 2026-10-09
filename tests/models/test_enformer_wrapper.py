@@ -788,13 +788,13 @@ class TestOutputBinsSetTheCrop:
         from regrex.models.enformer import create_enformer
 
         model = create_enformer(target_names=["a"], input_length=2048, output_bins=17, **TINY_ENFORMER).eval()
-        with pytest.raises(ValueError, match="produces 16 bins before the crop, fewer than output_bins=17"):
+        with pytest.raises(ValueError, match="produces 16 bins before the crop, fewer than the requested 17"):
             model(torch.randint(0, NUM_BASES, (1, 2048)))
 
     def test_zero_output_bins_fails_before_building(self) -> None:
         from regrex.models.enformer import ExactOutputCrop
 
-        with pytest.raises(ValueError, match="output_bins must be at least 1"):
+        with pytest.raises(ValueError, match="target_length must be at least 1"):
             ExactOutputCrop(0)
 
     def test_matching_target_length_is_accepted(self) -> None:
@@ -823,3 +823,63 @@ class TestOutputBinsSetTheCrop:
         with torch.no_grad():
             out = model(torch.randint(0, NUM_BASES, (1, 2048)))
         assert out.shape == (1, output_bins, 3) and model.output_bins == output_bins
+
+
+class TestOutputCropState:
+    """The shared crop keeps the wrapper's geometry and the adapter's runtime target length consistent."""
+
+    def test_trunk_and_checkpoint_paths_share_one_crop_instance(self) -> None:
+        from regrex.models.enformer import create_enformer
+        from regrex.models.output_crop import ExactOutputCrop
+
+        model = create_enformer(target_names=["a"], input_length=2048, output_bins=7, **TINY_ENFORMER)
+        crop = model.model.crop_final
+        assert isinstance(crop, ExactOutputCrop)
+        assert model.model._trunk[-2] is crop
+        assert crop.target_length == 7
+
+    def test_checkpointed_forward_onehot_keeps_exact_crop_and_gradients(self) -> None:
+        from regrex.models.enformer import create_enformer
+        from regrex.utils.sequence_encoding import indices_to_onehot
+
+        torch.manual_seed(0)
+        model = create_enformer(
+            target_names=["a"], input_length=2048, output_bins=7, use_checkpointing=True, **TINY_ENFORMER
+        ).eval()
+        onehot = indices_to_onehot(torch.randint(0, NUM_BASES, (1, 2048))).requires_grad_()
+        out = model.forward_onehot(onehot)
+        assert out.shape == (1, 7, 1)
+        out.sum().backward()
+        assert onehot.grad is not None and torch.isfinite(onehot.grad).all()
+
+    def test_finetuning_adapter_sets_a_shorter_exact_target_length(self) -> None:
+        """An eight-bin model trained through the adapter with four-bin targets gets four bins exactly."""
+        from regrex.models.enformer import create_enformer
+
+        torch.manual_seed(0)
+        model = create_enformer(target_names=["a"], input_length=2048, output_bins=8, **TINY_ENFORMER).eval()
+        adapter = model.get_finetuning_wrapper(num_tracks=1).eval()
+        x = torch.randint(0, NUM_BASES, (1, 2048))
+        with torch.no_grad():
+            preds = adapter(x, target=None)
+            assert preds.shape == (1, 8, 1)
+            loss = adapter(x, target=torch.ones(1, 4, 1))
+            assert torch.isfinite(loss)
+            assert model.model.crop_final.target_length == 4
+            # The adapter's prediction for one-bin targets really is one bin (no silent broadcast).
+            adapter.auto_set_target_length = True
+            model.model.set_target_length(1)
+            assert adapter(x).shape == (1, 1, 1)
+
+    def test_wrapper_forward_reasserts_output_bins_after_adapter_use(self) -> None:
+        from regrex.models.enformer import create_enformer
+
+        torch.manual_seed(0)
+        model = create_enformer(target_names=["a"], input_length=2048, output_bins=8, **TINY_ENFORMER).eval()
+        adapter = model.get_finetuning_wrapper(num_tracks=1).eval()
+        x = torch.randint(0, NUM_BASES, (1, 2048))
+        with torch.no_grad():
+            adapter(x, target=torch.ones(1, 4, 1))
+            assert model.model.crop_final.target_length == 4
+            assert model(x).shape == (1, 8, 1)
+            assert model.model.crop_final.target_length == model.output_bins == 8

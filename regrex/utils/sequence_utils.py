@@ -10,6 +10,7 @@ import numpy as np
 import torch
 from pyfaidx import Fasta
 
+from regrex.utils.crop_geometry import output_bins_covering_span
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_indices
 
@@ -619,9 +620,9 @@ def compute_output_bin_mapping(
     left_pad = metadata.get("left_pad", 0)
     original_length = metadata["original_length"]
 
-    crop_offset = max((input_length // bin_size - model_output_bins) // 2, 0)
-    bin_start = left_pad // bin_size - crop_offset
-    bin_end = (left_pad + original_length + bin_size - 1) // bin_size - crop_offset
+    bin_start, bin_end = output_bins_covering_span(
+        left_pad, left_pad + original_length, bin_size, input_length, model_output_bins
+    )
 
     return {
         "design_bin_start": bin_start,

@@ -362,6 +362,8 @@ class AttachedHeadModel(BaseAdapter):
             msg = "content_mask must contain a non-empty valid span for every sample."
             logger.error(msg)
             raise ValueError(msg)
+        # A centred content span is the centre-pad inverse of a centre crop (see
+        # regrex.utils.crop_geometry): start = (L - valid) // 2, computed per sample.
         bp_start = (input_shape[1] - valid_bp) // 2
         bp_positions = torch.arange(input_shape[1], device=content_mask.device).unsqueeze(0)
         expected_mask = (bp_positions >= bp_start.unsqueeze(1)) & (bp_positions < (bp_start + valid_bp).unsqueeze(1))
