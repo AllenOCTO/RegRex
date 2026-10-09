@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
 from ._config_context import _capture_config_context
@@ -169,17 +170,26 @@ class Model:
 
     @property
     def training_config(self) -> Mapping[str, object] | None:
-        """Return the complete run config saved with the checkpoint, or None if none was saved.
+        """Return the complete resolved run config saved with the checkpoint, or None if none was saved.
 
-        ``None`` for declarations, borrowed modules and checkpoints without saved run
-        metadata, which no current checkpoint format stores.
+        Every checkpoint the training runner writes carries it (see
+        :mod:`regrex.training.run_metadata`); it is read when the checkpoint is loaded, and a
+        Model that ``Training.run`` trained holds its best checkpoint's. ``None`` for
+        declarations, borrowed modules and checkpoints written without it. Read-only view.
         """
-        return None
+        saved = self._state.run_metadata
+        return None if saved is None else MappingProxyType(dict(saved["training_config"]))
 
     @property
     def provenance(self) -> Mapping[str, object] | None:
-        """Return provenance saved with the checkpoint, or None if none was saved (see ``training_config``)."""
-        return None
+        """Return the provenance saved with the checkpoint, or None if none was saved (see ``training_config``).
+
+        Versions (regrex, torch, lightning, git commit), seed, accelerator, devices, precision
+        and the data identity (store path, species and its digest), plus what the run started
+        from when the API wrote it.
+        """
+        saved = self._state.run_metadata
+        return None if saved is None else MappingProxyType(dict(saved["provenance"]))
 
     @property
     def target_names(self) -> list[str] | dict[str, list[str]]:

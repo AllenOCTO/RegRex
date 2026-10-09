@@ -22,7 +22,6 @@ import torch
 from lightning.pytorch.callbacks import ModelCheckpoint
 from omegaconf import OmegaConf
 
-import regrex
 from regrex._config import _config_error
 from regrex.models.base import BaseModel
 from regrex.training.composition import TrainingComposition
@@ -121,6 +120,7 @@ def execute(composition: TrainingComposition) -> TrainingRun:
                 resume=False,
                 callbacks=[checks],
                 loss=composition.task.live_loss,  # type: ignore[arg-type]
+                provenance=_run_provenance(composition),
             )
         finally:  # the caller's modes and device, also when the run fails
             for module, training in modes.items():
@@ -141,8 +141,10 @@ def execute(composition: TrainingComposition) -> TrainingRun:
     network.load_state_dict(
         {key.removeprefix("model."): value for key, value in saved.items() if key.startswith("model.")}
     )
-    provenance = _provenance(composition, outcome.trainer, best)  # records what the run started from
-    state.adopt_checkpoint(best)  # the Model is now the best checkpoint; a next Training replays from it
+    block = outcome.metadata.block  # what every checkpoint of this run carries
+    provenance = {**block["provenance"], "selected_checkpoint": best}
+    # The Model is now the best checkpoint, with its saved run metadata; a next Training replays from it.
+    state.adopt_checkpoint(best, metadata=block)
     last = Path(callback.last_model_path) if callback is not None and callback.last_model_path else None
     written = Path(callback.dirpath) if callback is not None and callback.dirpath else checkpoint_dir
     artifacts = {str(path.relative_to(written)): path for path in sorted(written.rglob("*.ckpt")) if path.is_file()}
@@ -150,7 +152,7 @@ def execute(composition: TrainingComposition) -> TrainingRun:
         composition=frozen,
         network=network,
         metrics=metrics,
-        config=OmegaConf.to_container(cfg, resolve=True),  # type: ignore[arg-type]
+        config=block["training_config"],  # the same resolved config every checkpoint carries
         provenance=provenance,
         artifacts=artifacts,
         best_checkpoint=best,
@@ -281,17 +283,11 @@ def _captured(value: torch.Tensor | float) -> float | torch.Tensor:
     return float(value)
 
 
-def _provenance(composition: TrainingComposition, trainer: L.Trainer, best: Path) -> dict[str, Any]:
+def _run_provenance(composition: TrainingComposition) -> dict[str, Any]:
+    """Provenance entries the API adds to the run's checkpoints: what the run started from."""
     state = composition.model.state
     return {
-        "versions": {"regrex": regrex.__version__, "torch": torch.__version__, "lightning": L.__version__},
-        "seed": composition.seed,
-        "accelerator": type(trainer.accelerator).__name__,
-        "devices": trainer.num_devices,
-        "precision": str(trainer.precision),
         "model": {"origin": state.origin, "description": state.describe(), "module_id": id(state.module())},
-        "data": {"path": composition.data.preview["path"], "species": composition.species},
         "task": composition.task.label,
-        "selected_checkpoint": best,
         "results": [asdict(result) for result in composition.results],
     }

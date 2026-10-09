@@ -211,6 +211,11 @@
 
 ### Features
 
+* **training:** every checkpoint the runner writes carries the complete resolved run config and a
+  provenance block (versions, git commit, seed, accelerator, devices, precision, data path, species
+  and digest) under the `regrex` key. `Model.from_checkpoint` reads it; `Model.training_config` and
+  `Model.provenance` expose it, and a Model trained by `Training.run` holds its best checkpoint's.
+
 * **models:** `Model(..., checkpoint=..., output_tracks=[...])` selects and orders learned DilatedCNN outputs by
   name; `head="dilated_cnn_logits"` now also replaces the readout of an already-headed DilatedCNN checkpoint.
   `Model.config` gains an `output_tracks` key, and finetuning configs accept `output_tracks` (in place of

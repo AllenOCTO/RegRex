@@ -37,9 +37,10 @@ model is trained for ``second_stage_epochs`` at ``second_stage_lr`` (see
       unfreeze_groups: [encoder]
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import hydra
 import lightning as L
@@ -52,6 +53,7 @@ from regrex._config import _config_path
 from regrex.models.base import BaseModel
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
+from regrex.training.run_metadata import RunMetadata
 from regrex.training.two_stage import run_second_stage
 from regrex.utils.logger import setup_logger
 
@@ -134,6 +136,7 @@ class FitOutcome:
     module: BaseLightningModule
     trainer: L.Trainer
     datamodule: L.LightningDataModule
+    metadata: RunMetadata  # the run metadata block every written checkpoint carries
 
 
 def fit(
@@ -145,6 +148,7 @@ def fit(
     callbacks: Sequence[L.Callback] = (),
     loss: torch.nn.Module | None = None,
     model_choice: str | None = None,
+    provenance: Mapping[str, Any] | None = None,
 ) -> FitOutcome:
     """Train and validate one composed training config; the core path behind the CLI and ``Training.run``.
 
@@ -160,6 +164,8 @@ def fit(
         callbacks: Callbacks added to the configured ones.
         loss: Live loss to train with instead of instantiating ``cfg.loss``.
         model_choice: Model preset name, for logging only.
+        provenance: Caller-owned entries added to the provenance block that every written
+            checkpoint carries with the resolved run config (:class:`RunMetadata`).
     """
     is_finetuning = cfg.get("finetuning") is not None
 
@@ -240,6 +246,8 @@ def fit(
 
     # Instantiate callbacks
     logger.info("Setting up callbacks...")
+    metadata = RunMetadata(cfg, extra=provenance)
+    callbacks = [metadata, *callbacks]
     configured = [*_instantiate_callbacks(cfg), *callbacks]
 
     # Instantiate logger (with W&B run continuity when a previous run_id exists)
@@ -320,7 +328,7 @@ def fit(
     if trainer.checkpoint_callback:
         logger.info(f"Best model checkpoint: {trainer.checkpoint_callback.best_model_path}")
         logger.info(f"Last checkpoint: {trainer.checkpoint_callback.last_model_path}")
-    return FitOutcome(model, trainer, datamodule)
+    return FitOutcome(model, trainer, datamodule, metadata)
 
 
 @hydra.main(version_base=None, config_path=_config_path(), config_name="config_train")

@@ -802,8 +802,10 @@ that checkpoint from then on (its `config` names the file, as after `Model.from_
 so a later Training continuing from it exports and replays from the file; a borrowed
 `Model.from_module` stays borrowed. `metrics` are the trainer's final logged values;
 `artifacts` maps each written checkpoint, by its path within the checkpoint directory, to its path; `config` is
-the resolved run config; `provenance` records package versions, seed, accelerator, devices,
-precision, the Model, the Data path and the selected checkpoint. `load_model("best")`,
+the resolved run config; `provenance` records package and git versions, seed, accelerator,
+devices, precision, the Model, the Data path, species and digest, and the selected checkpoint;
+every written checkpoint carries the same config and provenance
+([Results, ownership and replay](#results-ownership-and-replay)). `load_model("best")`,
 `load_model("last")` or `load_model(path)` loads a checkpoint as a new Model with
 `Model.from_checkpoint`; for a borrowed `Model.from_module` it fails, since its checkpoints
 record no architecture, while `result.model` still holds the best weights. A second run needs a
@@ -958,17 +960,24 @@ borrowed live components are not, and YAML export
 must name the blocking component. Provenance is not a promise of replayability.
 Full-state training resume is separate from explicit model loading.
 
-Every checkpoint written by the runner, including per-stage checkpoints, must
-embed the **complete resolved run config** (the same full configuration as
-`result.config`) and a small provenance block including the data digest and
-versions. `Model.from_checkpoint` and `result.model` must make that saved metadata
-available through read-only properties:
+Every checkpoint the runner writes, on the API and the CLI alike, embeds under the
+`regrex` key the **complete resolved run config** (the same configuration as
+`result.config`) and a provenance block: package versions (regrex, torch, lightning), the
+git commit and whether the tree was dirty, the seed, the accelerator, device count and
+precision, and the data identity (store path, species and a `digest`). The digest is the
+SHA-256 of the canonical JSON of the `data` node's identity keys (`zarr_root`, `mode`,
+`species`, `split_config`, `selection`, `target_array`), so loader settings such as batch
+size do not change it while a different split or selection does. API-written checkpoints
+add what the run started from (`model` origin and description, `task`, compatibility
+`results`). `Model.from_checkpoint` reads the block when it loads, and `result.model`
+holds its best checkpoint's; both expose it through read-only properties
 `Model.training_config -> Mapping[str, object] | None` and
 `Model.provenance -> Mapping[str, object] | None`.
 `Model.config` remains the model declaration, not the saved run configuration.
-Each metadata property is `None` when that saved metadata is unavailable.
-Older checkpoints remain loadable, but experiments must receive any missing
-configuration or provenance inputs explicitly.
+Each property is `None` for a declaration, a borrowed module and a checkpoint written
+without the block; such checkpoints remain loadable, and experiments must receive any
+missing configuration or provenance inputs explicitly. The block holds plain values only,
+so checkpoints still load with `weights_only=True`.
 
 ## Usage
 

@@ -37,6 +37,7 @@ from regrex.models.borzoi import BorzoiWrapper
 from regrex.models.dilated_cnn import DilatedCNN
 from regrex.models.enformer import EnformerWrapper
 from regrex.models.head_adapters import AlphaGenomeAdapter, BorzoiAdapter, DilatedCNNAdapter, EnformerAdapter
+from regrex.training.run_metadata import RUN_METADATA_KEY, data_digest
 from regrex.utils.global_state import preserved_global_state
 from tests.data.store_helpers import make_store
 
@@ -290,6 +291,7 @@ def test_borrowed_module_and_live_loss_train_in_place(scratch):
         result.load_model("best")
     with pytest.raises(ValueError, match="borrows a live module"):  # still borrowed: nothing rebuilds it
         _ = result.model.config
+    assert result.model.training_config is None and result.model.provenance is None
 
 
 def test_result_model_is_backed_by_its_best_checkpoint(scratch):
@@ -309,6 +311,32 @@ def test_result_model_is_backed_by_its_best_checkpoint(scratch):
     with torch.no_grad():
         torch.testing.assert_close(rebuilt(seq), module.eval()(seq))
     module.train(was_training)
+
+
+def test_checkpoints_carry_the_run_config_and_provenance(scratch, tmp_path):
+    """Every written checkpoint embeds the resolved run config and provenance; Models expose them."""
+    result = scratch.result
+    assert rr.Model(f"tiny_{scratch.name}", config_dirs=[scratch.conf]).training_config is None
+    for path in result.artifacts.values():
+        block = torch.load(path, map_location="cpu", weights_only=True)[RUN_METADATA_KEY]
+        assert block["version"] == 1 and block["training_config"] == dict(result.config)
+    saved, data = result.provenance, result.config["data"]
+    assert saved["data"] == {"path": data["zarr_root"], "species": data["species"], "digest": data_digest(data)}
+    assert saved["model"]["origin"] == "declaration" and saved["task"] == scratch.family.task
+    assert result.model.training_config == dict(result.config)  # the trained Model holds its best checkpoint's
+    assert dict(result.model.provenance) == {k: v for k, v in saved.items() if k != "selected_checkpoint"}
+    with pytest.raises(TypeError):
+        result.model.training_config["seed"] = 0  # read-only view
+
+    loaded = rr.Model.from_checkpoint(result.best_checkpoint, checkpoint_source="local")
+    assert loaded.training_config == result.model.training_config
+    assert loaded.provenance == result.model.provenance
+
+    without = torch.load(result.best_checkpoint, map_location="cpu", weights_only=False)
+    del without[RUN_METADATA_KEY]
+    torch.save(without, tmp_path / "without.ckpt")  # a checkpoint written without the block still loads
+    legacy = rr.Model.from_checkpoint(tmp_path / "without.ckpt", checkpoint_source="local")
+    assert legacy.training_config is None and legacy.provenance is None
 
 
 def test_run_starts_a_fresh_wandb_run(tmp_path):
@@ -422,6 +450,12 @@ def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start):
     cli = _replay_in_cli(exported, tmp_path / "cli")
     last = torch.load(api.last_checkpoint, map_location="cpu", weights_only=False)
     assert cli["global_step"] == last["global_step"] > 0
+    # Both paths embed the run metadata; the data identity is the same experiment's.
+    assert cli[RUN_METADATA_KEY]["version"] == last[RUN_METADATA_KEY]["version"] == 1
+    assert (
+        cli[RUN_METADATA_KEY]["provenance"]["data"]["digest"] == last[RUN_METADATA_KEY]["provenance"]["data"]["digest"]
+    )
+    assert cli[RUN_METADATA_KEY]["training_config"]["seed"] == last[RUN_METADATA_KEY]["training_config"]["seed"]
     assert cli["state_dict"].keys() == last["state_dict"].keys()
     for name, value in last["state_dict"].items():
         torch.testing.assert_close(cli["state_dict"][name], value, rtol=0, atol=0, msg=name)

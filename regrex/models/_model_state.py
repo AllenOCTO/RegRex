@@ -26,6 +26,7 @@ import hashlib
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Literal, cast
 
 import torch
@@ -106,6 +107,8 @@ class _ModelState:
         self._checkpoint = checkpoint
         self._seed: int | None = None
         self._digest: dict[str, str] | None = None
+        # The run metadata of the checkpoint a loaded module came from (``BaseModel.run_metadata``).
+        self._run_metadata: dict[str, Any] | None = None
 
     @classmethod
     def declared(cls, declaration: _Declaration) -> _ModelState:
@@ -141,6 +144,8 @@ class _ModelState:
         record = {"reference": resolved.location, "kind": resolved.kind, "checkpoint_source": checkpoint_source}
         state = cls("checkpoint", module=module, checkpoint=record, context=context)
         state._digest = _state_digest(module)
+        saved = module.run_metadata
+        state._run_metadata = None if saved is None else copy.deepcopy(dict(saved))
         return state
 
     @classmethod
@@ -196,14 +201,16 @@ class _ModelState:
             self._module, self._seed, self.declaration = module, seed, declaration
         return self._module
 
-    def adopt_checkpoint(self, path: Path) -> None:
+    def adopt_checkpoint(self, path: Path, *, metadata: Mapping[str, Any] | None) -> None:
         """Describe the live module by the local RegRex checkpoint at *path* that holds its weights now.
 
         After a run restores its best checkpoint into the module, that file (not the
         config and seed, or the checkpoint the run started from) is what reproduces the
         module: the state becomes a loaded checkpoint, as ``Model.from_checkpoint(path)``
-        would be, without loading another module. A borrowed module stays borrowed, since
-        its checkpoints record no architecture.
+        would be, without loading another module. *metadata* is the run metadata block the
+        file carries (``None`` when it carries none); it becomes the module's
+        ``run_metadata`` too. A borrowed module stays borrowed, since its checkpoints record
+        no architecture.
         """
         if self.origin == "module":
             return
@@ -214,6 +221,13 @@ class _ModelState:
         self._checkpoint = {"reference": resolved.location, "kind": resolved.kind, "checkpoint_source": "local"}
         self._seed = None
         self._digest = _state_digest(module)
+        self._run_metadata = None if metadata is None else copy.deepcopy(dict(metadata))
+        module.run_metadata = None if metadata is None else copy.deepcopy(dict(metadata))
+
+    @property
+    def run_metadata(self) -> Mapping[str, Any] | None:
+        """The run metadata block saved with a loaded checkpoint, or ``None``."""
+        return None if self._run_metadata is None else MappingProxyType(self._run_metadata)
 
     # ------------------------------------------------------------------
     # Introspection
