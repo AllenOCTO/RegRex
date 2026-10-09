@@ -900,7 +900,7 @@ preview["components"]["model"]["values"]["input_length"]  # {'value': 1024, 'sou
 path = training.to_yaml(root / "toy_training.yaml")
 assert rexp.Training.from_yaml(path).preview()["config"] == preview["config"]
 result = training.run()  # trains, validates, and restores the best checkpoint into the Model
-result.best_checkpoint.name  # e.g. 'epoch=00-val__loss=1.94.ckpt'
+result.best_checkpoint.name  # e.g. 'epoch=00-val__loss=0.69.ckpt'
 result.model.module.target_names  # ['t0', 't1']
 ```
 
