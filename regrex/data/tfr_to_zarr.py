@@ -345,9 +345,10 @@ def _target_invalid_counts(
         logger.error(msg)
         raise ValueError(msg)
 
-    target_offset, _ = center_crop_bins_to_bp(input_length, bin_size, target_bins)
-    target_left_pad = max(0, left_pad - target_offset)
-    target_right_pad = max(0, right_pad - target_offset)
+    target_start, target_end = center_crop_bins_to_bp(input_length, bin_size, target_bins)
+    # Odd bin-count differences leave a larger crop margin on the right.
+    target_left_pad = max(0, left_pad - target_start)
+    target_right_pad = max(0, right_pad - (input_length - target_end))
     n_left_invalid = min(target_bins, (target_left_pad + bin_size - 1) // bin_size)
     n_right_invalid = min(target_bins, (target_right_pad + bin_size - 1) // bin_size)
     return n_left_invalid, n_right_invalid
@@ -765,6 +766,8 @@ def convert_species(
             "id",
             "left_pad",
             "right_pad",
+            "wide_left_pad",
+            "wide_right_pad",
             "tgt_n_left_invalid",
             "tgt_n_right_invalid",
             "fold",
