@@ -184,7 +184,7 @@ def test_accepted_example_binds_a_bare_declaration_from_metadata_only(
 
 
 def test_task_string_and_typed_recipe_compose_identical_runs(data: Data, tmp_path: Path) -> None:
-    model = Model("dilated_cnn")
+    model = _tiny()
     typed = _training(model, data, rexp.TrainingTask("peak_regression"), output_dir=tmp_path / "run")
     named = _training(model, data, "peak_regression", output_dir=tmp_path / "run")
     assert typed.to_yaml(tmp_path / "typed.yaml").read_text() == named.to_yaml(tmp_path / "named.yaml").read_text()
@@ -729,10 +729,9 @@ def test_input_shorter_than_the_receptive_field_fails_from_metadata(data: Data, 
     )
     guarded()
     declared = _training(Model("dilated_cnn"), data).preview()
-    failure = _rules(declared, "failures")["binding.min_input_length"]
-    assert failure["reason"] == (
-        f"Model('dilated_cnn') needs input_length >= {FULL_MINIMUM} bp, its receptive field; Data.input_length is 32"
-    )
+    # A declaration's own geometry rules report it, as Model(..., data=) would raise.
+    failure = _rules(declared, "failures")["binding.model"]
+    assert f"input_length={LENGTH} bp is below the architectural minimum {FULL_MINIMUM} bp" in failure["reason"]
     assert declared["compatibility"]["status"] == "incompatible"
 
     live = _training(Model.from_module(module), data, config="finetune").preview()

@@ -51,6 +51,15 @@ def data32(tmp_path: Path) -> Data:
     return _data(tmp_path, "d32", input_length=32)
 
 
+# Long enough for the packaged DilatedCNN's receptive field (1,021 bp).
+PACKAGED_LENGTH = 1024
+
+
+@pytest.fixture()
+def data_packaged(tmp_path: Path) -> Data:
+    return _data(tmp_path, "d1024", input_length=PACKAGED_LENGTH)
+
+
 # TINY plus a batch norm, so the model has persistent buffers.
 TINY_BN = {**TINY, "first_conv_normalization": {"_target_": "torch.nn.BatchNorm1d"}}
 # The remaining DilatedCNN arguments, for building one directly or saving a checkpoint.
@@ -226,15 +235,15 @@ def not_a_model_factory(**params):  # noqa: ANN003, ANN201
 # 1. Offline declaration and preview (paper case 1)
 # ---------------------------------------------------------------------------
 def test_config_only_declaration_is_offline_and_filled_from_data(
-    data32: Data, offline: list[MagicMock], monkeypatch: pytest.MonkeyPatch
+    data_packaged: Data, offline: list[MagicMock], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     factory = _forbid_factory(monkeypatch, "regrex.models.dilated_cnn", "create_dilated_cnn")
     instantiate = _forbid(monkeypatch, "hydra.utils.instantiate")
 
-    model = Model("crested", data=data32)
+    model = Model("crested", data=data_packaged)
     _read_everything(model)
 
-    assert (model.input_length, model.bin_size, model.output_bins) == (32, 1, 1)
+    assert (model.input_length, model.bin_size, model.output_bins) == (PACKAGED_LENGTH, 1, 1)
     assert model.output_geometry == "scalar"
     assert model.input_length_fixed is False
     assert model.target_names == ["t0", "t1"]
@@ -242,16 +251,16 @@ def test_config_only_declaration_is_offline_and_filled_from_data(
     config = model.config
     assert set(config) == {"model", "checkpoint", "head", "output_tracks"}
     assert config["checkpoint"] is None and config["head"] is None
-    assert config["model"]["input_length"] == 32
+    assert config["model"]["input_length"] == PACKAGED_LENGTH
     assert config["model"]["target_names"] == ["t0", "t1"]
-    assert model._preview()["values"]["input_length"] == {"value": 32, "source": "data", "reason": None}
+    assert model._preview()["values"]["input_length"] == {"value": PACKAGED_LENGTH, "source": "data", "reason": None}
     with pytest.raises(RuntimeError, match="declaration with no live module"):
         _ = model.module
     assert factory.call_count == instantiate.call_count == 0
 
 
-def test_config_is_a_copy(data32: Data) -> None:
-    model = Model("crested", data=data32)
+def test_config_is_a_copy(data_packaged: Data) -> None:
+    model = Model("crested", data=data_packaged)
     model.config["model"]["target_names"].append("edited")
     assert model.config["model"]["target_names"] == ["t0", "t1"]
 
@@ -305,22 +314,31 @@ def test_explicit_none_for_geometry_or_data_value_is_a_type_error(key: str, data
         Model("crested", data=data32, **{key: None})
 
 
-def test_omission_and_meaningful_nulls_keep_their_contracts(data32: Data) -> None:
+def test_omission_and_meaningful_nulls_keep_their_contracts(data_packaged: Data) -> None:
     assert Model("crested").input_length == 2114  # omitted: the configured default
-    model = Model("crested", data=data32, checkpoint=None, head=None)  # None: no checkpoint, no head
+    model = Model("crested", data=data_packaged, checkpoint=None, head=None)  # None: no checkpoint, no head
     assert model.config["checkpoint"] is None and model.config["head"] is None
-    assert model.input_length == 32
+    assert model.input_length == PACKAGED_LENGTH
     with pytest.raises(ValueError, match="explicit input_length=2114 conflicts"):  # a real value error stays one
-        Model("crested", data=data32, input_length=2114)
+        Model("crested", data=data_packaged, input_length=2114)
 
 
 # ---------------------------------------------------------------------------
 # 2. Data/explicit length conflicts and one combined constraint message
 # ---------------------------------------------------------------------------
-def test_explicit_length_conflicting_with_data_raises(data32: Data) -> None:
-    with pytest.raises(ValueError, match="explicit input_length=2114 conflicts with Data.input_length=32"):
-        Model("crested", data=data32, input_length=2114)
-    assert Model("crested", data=data32, input_length=32).input_length == 32
+def test_explicit_length_conflicting_with_data_raises(data_packaged: Data) -> None:
+    with pytest.raises(ValueError, match="explicit input_length=2114 conflicts with Data.input_length=1024"):
+        Model("crested", data=data_packaged, input_length=2114)
+    assert Model("crested", data=data_packaged, input_length=PACKAGED_LENGTH).input_length == PACKAGED_LENGTH
+
+
+def test_declaration_below_the_receptive_field_raises(data32: Data) -> None:
+    # The minimum follows the configured layers, so the failure names it before any build.
+    with pytest.raises(ValueError, match="input_length=32 bp is below the architectural minimum 1021 bp"):
+        Model("crested", input_length=32)
+    with pytest.raises(ValueError, match="input_length=32 bp is below the architectural minimum 1021 bp"):
+        Model("crested", data=data32)
+    assert Model("dilated_cnn", data=data32, **TINY).input_length == 32  # one dilated layer needs 5 bp
 
 
 def test_enformer_crop_rule_and_length_conflict_share_one_message(tmp_path: Path) -> None:
@@ -743,8 +761,8 @@ def test_encoder_head_takes_data_length_after_attachment(tmp_path: Path) -> None
 # ---------------------------------------------------------------------------
 def test_multi_species_data_raises_the_species_error(tmp_path: Path) -> None:
     path = tmp_path / "multi.zarr"
-    make_store(path, species="human", track_ids=("t0",))
-    make_store(path, species="mouse", track_ids=("m0",), seed=1)
+    make_store(path, species="human", input_length=PACKAGED_LENGTH, track_ids=("t0",))
+    make_store(path, species="mouse", input_length=PACKAGED_LENGTH, track_ids=("m0",), seed=1)
     with pytest.raises(ValueError, match=r"Model supports one species for now.*data.select\(species='human'\)"):
         Model("crested", data=Data(path))
     assert Model("crested", data=Data(path).select(species="mouse")).target_names == ["m0"]

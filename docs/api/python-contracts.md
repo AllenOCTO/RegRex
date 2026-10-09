@@ -402,11 +402,11 @@ species-to-list representation. There are three ways to get a Model:
 | `Model.from_module(module)` | the caller's module, borrowed | raises `ValueError` |
 
 ```python
-data = Data("peaks_1000bp.zarr")                  # one species, 1000 bp, 19 tracks
+data = Data("peaks_1024bp.zarr")                  # one species, 1024 bp, 19 tracks
 model = Model("crested", data=data)
-model.input_length, model.bin_size, model.output_bins   # (1000, 1, 1)
+model.input_length, model.bin_size, model.output_bins   # (1024, 1, 1)
 model.supported_heads                             # ("dilated_cnn", "dilated_cnn_logits")
-Model("crested", data=data, input_length=2114)    # ValueError: conflicts with Data.input_length=1000
+Model("crested", data=data, input_length=2114)    # ValueError: conflicts with Data.input_length=1024
 Model("crested").target_names                     # ValueError: filled from Data; pass data=
 ```
 
@@ -420,8 +420,9 @@ Model("crested").target_names                     # ValueError: filled from Data
   Data, the configured values are defaults and Data-filled values raise with guidance.
 - **Geometry rules are checked before anything is built,** in one `ValueError` listing
   every problem: the architecture's constraints (for example Enformer's
-  `output_bins <= input_length // bin_size`), or, for a head at a cut point, the cut
-  point's and the head's rules. A model whose factory declares no BaseModel return
+  `output_bins <= input_length // bin_size`, or DilatedCNN's receptive field, 1,021 bp
+  with the packaged layers, from `BaseModel.geometry_constraints`), or, for a head at a
+  cut point, the cut point's and the head's rules. A model whose factory declares no BaseModel return
   class gets no pre-build checks, only the checks after building, and cannot take a
   checkpoint (its architecture could not be checked). Data fills only parameters the
   config's target accepts; a config that loads saved weights raises `TypeError` with
