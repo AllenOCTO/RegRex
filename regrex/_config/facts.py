@@ -8,6 +8,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, NotRequired, TypedDict
 
+from .hydra import _config_error
+
 OutputGeometry = Literal["scalar", "profile"]
 
 
@@ -21,10 +23,16 @@ class TargetFacts(TypedDict):
 
 
 class SpeciesFacts(TypedDict):
-    """One selected species: its target arrays, ordered track IDs and strandedness (``None``: undeclared)."""
+    """One selected species: its target arrays, ordered track IDs and strandedness (``None``: undeclared).
 
+    A ``sequence_only`` species has no measured targets: ``targets`` is empty and
+    ``track_ids`` and ``stranded`` are ``None`` because it has no track axis, which is
+    distinct from an empty track selection.
+    """
+
+    sequence_only: bool
     targets: dict[str, TargetFacts]
-    track_ids: tuple[str, ...]
+    track_ids: tuple[str, ...] | None
     stranded: bool | None
 
 
@@ -59,9 +67,23 @@ def class_paths(cls: type) -> tuple[str, ...]:
 
 
 def data_facts(preview: Mapping[str, Any], track_ids: Mapping[str, Sequence[str]]) -> dict[str, SpeciesFacts]:
-    """Project a ``Data.preview()`` mapping and per-species selected track IDs into data facts."""
+    """Project a ``Data.preview()`` mapping and per-species selected track IDs into data facts.
+
+    *track_ids* has an entry for exactly the species with measured targets; a
+    sequence-only species has no track axis to select from.
+    """
+    supervised = {species for species, entry in preview["species"].items() if not entry["sequence_only"]}
+    if set(track_ids) != supervised:
+        raise _config_error(
+            ValueError,
+            f"track_ids must cover exactly the species with measured targets {sorted(supervised)}, "
+            f"got {sorted(track_ids)}.",
+        )
     facts: dict[str, SpeciesFacts] = {}
     for species, entry in preview["species"].items():
+        if entry["sequence_only"]:
+            facts[species] = {"sequence_only": True, "targets": {}, "track_ids": None, "stranded": None}
+            continue
         targets: dict[str, TargetFacts] = {}
         for name, target in entry["target_metadata"].items():
             targets[name] = {
@@ -71,7 +93,12 @@ def data_facts(preview: Mapping[str, Any], track_ids: Mapping[str, Sequence[str]
             }
             if "class_order" in target:
                 targets[name]["class_order"] = list(target["class_order"])
-        facts[species] = {"targets": targets, "track_ids": tuple(track_ids[species]), "stranded": entry["stranded"]}
+        facts[species] = {
+            "sequence_only": False,
+            "targets": targets,
+            "track_ids": tuple(track_ids[species]),
+            "stranded": entry["stranded"],
+        }
     return facts
 
 

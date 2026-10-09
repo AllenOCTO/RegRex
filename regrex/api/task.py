@@ -207,8 +207,8 @@ def _recipe_facts(*, model: object, data: object) -> dict[str, Any]:
     """Project the supplied Model and Data into plain metadata facts for recipe discovery.
 
     Uses ``Model._preview()`` (and the class of an existing live module), ``Data.preview()``
-    and each species' verified track IDs; never builds a model, loads weights or reads
-    sequence or target values.
+    and the verified track IDs of each species with measured targets; never builds a model,
+    loads weights or reads sequence or target values.
     """
     facts: dict[str, Any] = {}
     if model is not None:
@@ -225,8 +225,13 @@ def _recipe_facts(*, model: object, data: object) -> dict[str, Any]:
         if not isinstance(data, Data):
             raise _config_error(TypeError, f"data must be a regrex.Data, got {type(data).__name__}.")
         data_preview = data.preview()
-        species = cast(Mapping[str, object], data_preview["species"])
-        track_ids = {name: tuple(data.select(species=name).tracks["track_id"]) for name in species}
+        species = cast(Mapping[str, Mapping[str, Any]], data_preview["species"])
+        # A sequence-only species has no track axis to read; its facts say so instead.
+        track_ids = {
+            name: tuple(data.select(species=name).tracks["track_id"])
+            for name, entry in species.items()
+            if not entry["sequence_only"]
+        }
         facts["data"] = data_facts(data_preview, track_ids)
     return facts
 

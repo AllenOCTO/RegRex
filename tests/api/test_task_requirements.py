@@ -46,7 +46,7 @@ def _species(
     entry: dict[str, Any] = {"kind": kind, "output_bins": bins, "num_tracks": len(track_ids)}
     if class_order is not None:
         entry["class_order"] = list(class_order)
-    return {"targets": {array: entry}, "track_ids": track_ids, "stranded": stranded}
+    return {"sequence_only": False, "targets": {array: entry}, "track_ids": track_ids, "stranded": stranded}
 
 
 def _model(geometry: str | None, *, deferred: bool = False) -> dict[str, Any]:
@@ -345,7 +345,7 @@ def test_one_hot_obligation_excludes_soft_label_distributions() -> None:
 
 def test_inference_rules_never_require_measured_targets() -> None:
     requires = {"data": {}, "model": {"target": [DILATED_CNN, "regrex.models.dilated_cnn.DilatedCNN"]}}
-    sequence_only = {"h": {"targets": {}, "track_ids": (), "stranded": None}}
+    sequence_only = {"h": {"sequence_only": True, "targets": {}, "track_ids": None, "stranded": None}}
     assert evaluate_inference({"data": {}, "model": {}}, data=sequence_only, model=_model(None)) == ()
     [rule] = evaluate_inference(requires, data=sequence_only, model=_model("scalar"))
     assert (rule.rule, rule.outcome) == ("recipe.requires.model.target", "PASS")
@@ -364,10 +364,16 @@ def test_inference_rules_never_require_measured_targets() -> None:
     live = model_facts(live_preview, module_type=LabDilatedCNN)
     assert "regrex.models.dilated_cnn.DilatedCNN" in live["architectures"]
     assert overall(evaluate_inference(requires, model=live)) == "PASS"
-    # The training evaluator still fails the same target-free facts.
-    assert overall(evaluate_training(Task("peak_regression").requires, target_array="target", data=sequence_only)) == (
-        "FAIL"
-    )
+    # The training evaluator fails the same target-free facts once, as sequence-only, even with
+    # augmentation and no target array, and does not report strand as undeclared.
+    for target_array in ("target", None):
+        results = evaluate_training(
+            Task("profile_regression").requires, target_array=target_array, data=sequence_only, augment=RC
+        )
+        failed = [(r.rule, r.species) for r in results if r.outcome == "FAIL"]
+        assert failed == [("task.target_array", "h")]
+        assert "sequence-only" in next(r.reason for r in results if r.outcome == "FAIL")
+        assert not any(r.rule.startswith("requires.augment") for r in results)
 
 
 def test_fact_projection_from_previews() -> None:
@@ -392,20 +398,28 @@ def test_fact_projection_from_previews() -> None:
                 "stranded": None,
                 "has_target_mask": False,
                 "undeclared": ("stranded",),
-            }
+                "sequence_only": False,
+            },
+            "mouse": {"sequence_only": True, "num_tracks": None, "target_metadata": {}, "stranded": None},
         },
     }
     # Only the fact schema is projected; other descriptor keys such as processing are dropped.
+    # A sequence-only species has no track axis, which differs from an empty selection.
     assert data_facts(preview, {"human": ["a", "b"]}) == {
+        "mouse": {"sequence_only": True, "targets": {}, "track_ids": None, "stranded": None},
         "human": {
+            "sequence_only": False,
             "targets": {
                 "target": {"kind": "counts", "output_bins": 4, "num_tracks": 2},
                 "target__class": {"kind": "categorical", "output_bins": 1, "num_tracks": 2, "class_order": ["a", "b"]},
             },
             "track_ids": ("a", "b"),
             "stranded": None,
-        }
+        },
     }
+    for track_ids in ({}, {"human": ["a"], "mouse": []}):
+        with pytest.raises(ValueError, match=r"track_ids must cover exactly .*\['human'\]"):
+            data_facts(preview, track_ids)
     unresolved = {"value": None, "source": "unresolved", "reason": "prose is never parsed"}
     model_preview = {
         "config": {"model": {}},

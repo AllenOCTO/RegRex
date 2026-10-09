@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import hydra.utils
+import numpy as np
 import pandas as pd
 import pytest
 import torch
@@ -21,7 +22,7 @@ from regrex.data.annotation_access import add_annotation_variable
 from regrex.data.target_storage import publish_target_metadata
 from regrex.experiments import InferenceTask, TrainingTask
 from regrex.experiments._recipes import _as_recipe
-from tests.data.store_helpers import make_store
+from tests.data.store_helpers import make_sequence_only_store, make_store
 
 TRAINING = [
     "mpra_regression",
@@ -32,6 +33,7 @@ TRAINING = [
     "sequence_classification",
 ]
 INFERENCE = ["dilated_cnn_embeddings", "predict"]
+INFERENCE_REPRS = [f"InferenceTask({name!r})" for name in INFERENCE]
 INTERPRETATION = [
     "contributions",
     "embeddings",
@@ -336,6 +338,49 @@ def test_filtered_inference_discovery_needs_no_targets(tmp_path: Path, no_values
         "InferenceTask('predict')",
     ]
     assert [repr(r) for r in InferenceTask.list(model=enformer)] == ["InferenceTask('predict')"]
+
+
+def test_sequence_only_discovery_lists_inference_and_excludes_training(
+    tmp_path: Path, no_values_or_builds: Callable[[], None], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Data without measured targets keeps inference recipes; supervised ones are excluded, not crashed."""
+    seq = np.array([[0, 1, 2, 3], [3, 2, 1, 0]], dtype=np.int8)
+    sequences = pd.DataFrame({"id": ["s0", "s1"]})
+    stored = Data(make_sequence_only_store(tmp_path / "seq.zarr", seq=seq, sequences=sequences))
+    memory = Data.from_arrays(seq, sequences=sequences, species="human")
+    no_values_or_builds()
+    for data in (stored, memory):
+        assert [repr(r) for r in InferenceTask.list(data=data)] == INFERENCE_REPRS
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            assert TrainingTask.list(data=data) == []
+        report = next(m for m in caplog.messages if m.startswith("TrainingTask('peak_regression'): excluded"))
+        assert "FAIL task.target_array [human]" in report
+        assert "sequence-only" in report
+        # Strand is not applicable without tracks, so it is never reported as undeclared.
+        assert "reverse_complement" not in report
+
+
+def test_mixed_species_discovery_fails_only_the_sequence_only_species(
+    tmp_path: Path, no_values_or_builds: Callable[[], None], caplog: pytest.LogCaptureFixture
+) -> None:
+    path = _store(tmp_path, kind="counts", output_bins=4)
+    make_sequence_only_store(path, species="mouse")
+    mixed, profile = Data(path), Model("enformer")
+    no_values_or_builds()
+    assert [repr(r) for r in InferenceTask.list(data=mixed)] == INFERENCE_REPRS
+    with caplog.at_level(logging.INFO):
+        assert TrainingTask.list(data=mixed, model=profile) == []
+    report = next(m for m in caplog.messages if m.startswith("TrainingTask('profile_regression'): excluded"))
+    assert "FAIL task.target_array [mouse]" in report
+    assert "[human]" not in report
+    # The supervised species alone keeps its recipes; the absent axis still raises on access.
+    assert [repr(t) for t in TrainingTask.list(data=mixed.select(species="human"), model=profile)] == [
+        "TrainingTask('profile_regression')",
+        "TrainingTask('profile_regression_multinomial')",
+    ]
+    with pytest.raises(ValueError, match=r"\[mouse\] is sequence-only"):
+        _ = mixed.select(species="mouse").tracks
 
 
 def test_borrowed_live_module_is_identified_by_its_class(no_values_or_builds: Callable[[], None]) -> None:

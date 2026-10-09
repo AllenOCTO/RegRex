@@ -259,6 +259,7 @@ def _data_rules(
         )
     if "class_axis" in data and kind in (None, "categorical"):
         order, track_ids = entry.get("class_order"), species_facts["track_ids"]
+        assert track_ids is not None, "a species with a target array has a track axis"
         if order is None:
             yield result(
                 "class_axis", "UNKNOWN", f"the class_order of {target_array!r} is undeclared", backfill, "undeclared"
@@ -344,7 +345,9 @@ def evaluate_training(
     """Evaluate a validated training ``requires`` against the supplied fact sides only.
 
     Data rules run per species, model rules once and augmentation rules (which need
-    data facts) per species. Cross-object Model↔Data binding is not a task rule.
+    data facts) per species. A sequence-only species fails once, because supervised
+    training needs measured targets; its other data and augmentation rules do not apply.
+    Cross-object Model↔Data binding is not a task rule.
     """
     if augment is not None and data is None:
         raise _config_error(TypeError, "Augmentation rules need data facts for strandedness.")
@@ -363,6 +366,19 @@ def evaluate_training(
                 )
             )
         for species, facts in data.items():
+            if facts["sequence_only"]:
+                results.append(
+                    RuleResult(
+                        "task.target_array",
+                        "FAIL",
+                        "the species is sequence-only: training needs measured targets, and it has no "
+                        "target arrays or tracks",
+                        "train on Data that stores measured targets for this species; sequence-only Data "
+                        "suits inference recipes",
+                        species,
+                    )
+                )
+                continue
             if target_array is not None:
                 results.extend(_data_rules(requires["data"], target_array, facts, species))
             if augment is not None and "reverse_complement" in requires["augment"]:
