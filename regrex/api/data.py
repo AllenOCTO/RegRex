@@ -414,7 +414,7 @@ class Data:
                 arrays of that shape. Target kind must be declared, not inferred. Omit it, or pass
                 ``None``, to build sequence-only Data; an empty mapping is malformed, not a synonym.
             tracks: Track annotations with explicit ``track_id`` values for the C tracks. Required
-                with targets; must be omitted without them.
+                with targets; without them, omit it or pass ``None``.
             sequences: Annotations for N rows with unique row IDs and, optionally, real
                 chromosome/start/end coordinates. The loader-reserved geometry names
                 ``left_pad``, ``right_pad``, ``tgt_n_left_invalid`` and
@@ -422,7 +422,7 @@ class Data:
             species: Species label for this group of arrays and annotations.
             target_metadata: Metadata keyed by target array name. An unnamed target
                 array uses ``"target"``; categorical targets require ``class_order``. Required
-                with targets; must be omitted without them.
+                with targets; without them, omit it or pass ``None``.
             duplicate_sequence_policy: DNA duplicate policy. ``"auto"`` permits
                 equal DNA only when every duplicate row has a complete real and
                 distinct chromosome/start/end coordinate tuple, since short
@@ -775,14 +775,15 @@ class Data:
 
     @property
     def stranded(self) -> bool:
-        """Report whether any selected track declares strand ``+`` or ``-``; no tracks means ``False``.
+        """Report whether any selected track declares strand ``+`` or ``-``.
 
         Reads the verified tracks annotation's ``strand``-role variable (``track_roles`` for
-        ``from_arrays``).
+        ``from_arrays``). An empty track selection reports ``False``; a sequence-only species
+        has no track axis at all and raises instead.
 
         Raises:
-            ValueError: No strand role is declared; the message names the call that declares it.
-                Also raised for a sequence-only species, which has no tracks.
+            ValueError: No strand role is declared (the message names the call that declares
+                it), or the species is sequence-only.
         """
         return self._stranded("stranded")
 
