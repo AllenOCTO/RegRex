@@ -45,6 +45,7 @@ from zarr.codecs import Blosc
 from regrex.data.annotation_access import publish_frame, set_annotation_variables
 from regrex.data.annotations import ROLE_SPLIT, AnnotationVariable, VariableInfo, split_info
 from regrex.data.dataset_store import resolve, stamp_schema_version
+from regrex.utils.crop_geometry import center_crop_bins_to_bp
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import rglob as _glob
 from regrex.utils.remote_paths import rjoin as _join
@@ -303,15 +304,18 @@ def _target_invalid_counts(
     target_bins: int,
     bin_size: int,
 ) -> tuple[int, int]:
-    """Return leading/trailing invalid target bins for a centered target window."""
-    target_length = target_bins * bin_size
-    outer_bases = input_length - target_length
-    if outer_bases < 0 or outer_bases % 2 != 0:
-        msg = f"Centered target length {target_length} is incompatible with input_length={input_length}"
+    """Return leading/trailing invalid target bins for a centred target window.
+
+    The target window is the central ``target_bins`` of the ``input_length // bin_size`` input
+    bins (:func:`~regrex.utils.crop_geometry.center_crop_bins_to_bp`), the bins a model that
+    crops its binned output predicts.
+    """
+    if target_bins * bin_size > input_length:
+        msg = f"Centered target length {target_bins * bin_size} is incompatible with input_length={input_length}"
         logger.error(msg)
         raise ValueError(msg)
 
-    target_offset = outer_bases // 2
+    target_offset, _ = center_crop_bins_to_bp(input_length, bin_size, target_bins)
     target_left_pad = max(0, left_pad - target_offset)
     target_right_pad = max(0, right_pad - target_offset)
     n_left_invalid = min(target_bins, (target_left_pad + bin_size - 1) // bin_size)

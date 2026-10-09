@@ -234,6 +234,24 @@
   actually occupies, translated from its recorded input position through the bin-grid crop, instead of
   re-centring the insert in the output (a 256 bp insert in the model above maps to bins `[3, 5)`, not
   `[2, 4)`). The mapping is shared with `compute_output_bin_mapping` / `extract_sequence_signal`.
+* **data:** genomic windows and sequence padding share one centring rule. `adjust_sequence_to_length`
+  (used by `zarr_build`, `tfr_to_zarr` and the sequence providers) and the genomic-region inference task
+  now centre a window at `start + (region_length - window_length) // 2`, the positions
+  `center_pad_or_crop` keeps (`chr1:0-16` to 7 bp is `[4, 11)`, previously `[5, 12)`). Only windows whose
+  length difference is odd move, by one base; existing zarr stores keep the coordinates and pads they
+  were built with, so they stay self-consistent, while rebuilt stores may differ by one base for such
+  windows.
+* **data:** dataset target windows are placed on the model's bin grid. `zarr_build.compute_target_window`
+  (new required `bin_size` argument) and `tfr_to_zarr`'s target-validity counts locate the central
+  target bins the way the model crops its output; before, a 2048 bp window with a 896 bp / 7-bin target
+  stored the target 64 bp (half a bin) off the predicted bins. Stores where `(L - target_length) / 2` is
+  not a multiple of `bin_size` should be rebuilt; the standard Enformer geometry (196,608 bp to 114,688 bp)
+  is unchanged.
+* **data:** `GenomicData` records where each fetched window really starts. `metadata()` gains
+  `window_start`/`window_end`, its `left_pad`/`right_pad` follow the real window origin at chromosome
+  ends, and `crop_to_regions` centres the crop on the region's actual input position
+  (`chr1:0-20` in a 100 bp window now crops `[0, 20)`, not `[40, 60)`), for regions shorter and longer
+  than the window. A chromosome shorter than `input_length` is now skipped with a logged reason.
 
 ## [0.4.2](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.4.1...regrex-bio-v0.4.2) (2026-08-15)
 

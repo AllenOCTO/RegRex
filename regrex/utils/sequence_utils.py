@@ -10,7 +10,13 @@ import numpy as np
 import torch
 from pyfaidx import Fasta
 
-from regrex.utils.crop_geometry import output_bins_covering_span
+from regrex.utils.crop_geometry import (
+    center_crop_bounds,
+    center_pad_offsets,
+    centered_window_start,
+    clip_window_to_chromosome,
+    output_bins_covering_span,
+)
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_indices
 
@@ -115,10 +121,9 @@ def calculate_padding(
         logger.error(msg)
         raise ValueError(msg)
 
-    # Calculate symmetric padding
+    # Centre the adjusted sequence (shared convention: extra fill position on the right).
     total_pad = target_length - adjusted_sequence_length
-    left_pad = total_pad // 2
-    right_pad = total_pad - left_pad
+    left_pad, right_pad = center_pad_offsets(adjusted_sequence_length, target_length)
 
     # Adjust padding to align with bin boundaries if requested
     if align_to_bins and bin_size > 1:
@@ -328,13 +333,22 @@ def adjust_sequence_to_length(
         target_length: Required length
         chrom_length: Total chromosome length
 
+    The window is centred with the shared convention of :mod:`regrex.utils.crop_geometry`
+    (:func:`~regrex.utils.crop_geometry.centered_window_start`): it starts at
+    ``start + (current_length - target_length) // 2`` when cropping and at
+    ``start - (target_length - current_length) // 2`` when extending, so the extra position of an
+    odd difference is always on the right. ``chr1:0-16`` cropped to 7 bp is ``[4, 11)``, the same
+    positions :func:`center_pad_or_crop` keeps from the fetched sequence. Chromosome ends never
+    shift the window; the overhang is reported as padding
+    (:func:`~regrex.utils.crop_geometry.clip_window_to_chromosome`).
+
     Returns:
         Tuple of (new_start, new_end, left_pad, right_pad, success)
             - new_start: Adjusted start position
             - new_end: Adjusted end position
             - left_pad: Number of bases to pad on left (if needed)
             - right_pad: Number of bases to pad on right (if needed)
-            - success: False if window cannot be properly created
+            - success: False if the window lies entirely outside the chromosome
     """
     current_length = end - start
 
@@ -342,78 +356,15 @@ def adjust_sequence_to_length(
     if current_length == target_length:
         return start, end, 0, 0, True
 
-    # Calculate center of current window
-    center = (start + end) // 2
-
-    # Calculate desired start and end centered on current window
-    half_L = target_length // 2
-    new_start = center - half_L
-    new_end = new_start + target_length
-
-    left_pad = 0
-    right_pad = 0
-
-    # Check if we go beyond chromosome boundaries
-    if new_start < 0:
-        # Need left padding
-        left_pad = -new_start
-        new_start = 0
-
-        # Adjust end to ensure we have exactly target_length positions
-        available_bases = chrom_length - new_start
-        if available_bases < target_length - left_pad:
-            right_pad = target_length - left_pad - available_bases
-            new_end = chrom_length
-        else:
-            new_end = new_start + (target_length - left_pad)
-
-    elif new_end > chrom_length:
-        # Need right padding
-        right_pad = new_end - chrom_length
-        new_end = chrom_length
-
-        # Adjust start to ensure we have exactly target_length positions
-        available_bases = new_end - 0
-        if available_bases < target_length - right_pad:
-            left_pad = target_length - right_pad - available_bases
-            new_start = 0
-        else:
-            new_start = new_end - (target_length - right_pad)
-
-    # Final validation
-    actual_length = (new_end - new_start) + left_pad + right_pad
-    if actual_length != target_length:
-        logger.warning(
-            f"Window {chrom}:{start}-{end} adjustment failed: got length {actual_length}, expected {target_length}"
+    window_start = centered_window_start(start, current_length, target_length)
+    try:
+        new_start, new_end, left_pad, right_pad = clip_window_to_chromosome(
+            window_start, window_start + target_length, chrom_length
         )
+    except ValueError as exc:
+        logger.warning(f"Window {chrom}:{start}-{end} cannot be adjusted to {target_length} bp: {exc}")
         return start, end, 0, 0, False
-
     return new_start, new_end, left_pad, right_pad, True
-
-
-def _center_pad_crop_geometry(seq_len: int, target_length: int) -> tuple[int, int]:
-    """Return ``(pad_left, content_len)`` for a centre pad/crop to *target_length*.
-
-    Single source of truth for the centering arithmetic shared by
-    :func:`center_pad_or_crop` and :func:`content_mask_for_length`.
-
-    - ``pad_left`` is the number of fill positions before the content (``0`` when
-      cropping, since a crop never left-pads).
-    - ``content_len`` is the number of real-content positions that land inside the
-      target window (the whole target when cropping, else the original length).
-
-    Args:
-        seq_len: Length (bp) of the sequence before padding/cropping.
-        target_length: Target length after padding/cropping.
-
-    Returns:
-        Tuple ``(pad_left, content_len)``.
-    """
-    if seq_len >= target_length:
-        # Cropping (or exact fit): content fills the whole target, no left pad.
-        return 0, target_length
-    pad_total = target_length - seq_len
-    return pad_total // 2, seq_len
 
 
 def center_pad_or_crop(indices: np.ndarray, target_length: int, pad_value: int | None = None) -> np.ndarray:
@@ -462,10 +413,9 @@ def center_pad_or_crop(indices: np.ndarray, target_length: int, pad_value: int |
     if seq_len == target_length:
         return indices
     if seq_len > target_length:
-        start = (seq_len - target_length) // 2
-        return indices[start : start + target_length]
-    pad_left, content_len = _center_pad_crop_geometry(seq_len, target_length)
-    pad_right = target_length - pad_left - content_len
+        start, end = center_crop_bounds(seq_len, target_length)
+        return indices[start:end]
+    pad_left, pad_right = center_pad_offsets(seq_len, target_length)
     return np.concatenate(
         [
             np.full(pad_left, pad_value, dtype=np.int64),
@@ -481,9 +431,10 @@ def content_mask_for_length(original_length: int, target_length: int) -> np.ndar
     Polarity (see :mod:`regrex.utils.sequence_encoding`): ``True`` marks a real
     biological base, ``False`` marks a fill/padding position.
 
-    The content span is computed by :func:`_center_pad_crop_geometry`, the same
-    centering arithmetic :func:`center_pad_or_crop` uses to place the sequence, so the
-    mask stays aligned with the padded sequence for any ``pad_value``.  In particular it
+    The content span is :func:`~regrex.utils.crop_geometry.center_crop_bounds` of the
+    target (centre pad and centre crop are inverses), the same arithmetic
+    :func:`center_pad_or_crop` uses to place the sequence, so the mask stays aligned with
+    the padded sequence for any ``pad_value``.  In particular it
     is correct for ``N`` fill, where ``seq != pad_value`` would wrongly flag real ``N``
     bases as padding.  There is deliberately no ``pad_value`` parameter: the mask fill is
     *always* ``False`` regardless of the sequence's pad value, which is exactly the
@@ -496,9 +447,9 @@ def content_mask_for_length(original_length: int, target_length: int) -> np.ndar
     Returns:
         1-D boolean array of length ``target_length``; ``True`` at content positions.
     """
-    pad_left, content_len = _center_pad_crop_geometry(original_length, target_length)
+    start, end = center_crop_bounds(target_length, min(original_length, target_length))
     mask = np.zeros(target_length, dtype=bool)
-    mask[pad_left : pad_left + content_len] = True
+    mask[start:end] = True
     return mask
 
 

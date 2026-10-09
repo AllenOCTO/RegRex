@@ -29,6 +29,7 @@ import torch
 from pyfaidx import Fasta
 
 from regrex.data.base import BaseSequenceData
+from regrex.utils.crop_geometry import centered_window_start
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_utils import fetch_sequence, parse_region
 
@@ -45,7 +46,7 @@ def _centre_and_fetch(
     start: int,
     end: int,
     target_length: int,
-) -> np.ndarray:
+) -> tuple[np.ndarray, int]:
     """Centre a region within *target_length* and fetch from genome.
 
     The region is centred within a window of *target_length* bp. Regions
@@ -69,20 +70,21 @@ def _centre_and_fetch(
 
     Returns
     -------
-    numpy.ndarray
-        Integer-encoded sequence of shape ``(target_length,)``.
+    tuple[numpy.ndarray, int]
+        Integer-encoded sequence of shape ``(target_length,)`` and the 0-based genomic
+        coordinate of its first position.
     """
-    region_length = end - start
-    pad_total = target_length - region_length
-    left_pad = pad_total // 2
-    new_start = max(start - left_pad, 0)
-    new_end = new_start + target_length
-    # Clamp to chromosome length
+    window_start = centered_window_start(start, end - start, target_length)
+    # Chromosome-boundary policy for inference windows: shift the window inside the
+    # chromosome so it holds real flanking sequence (no synthetic fill). The returned
+    # ``window_start`` records where the fetched window actually begins.
     chrom_len = len(genome[chrom])
-    if new_end > chrom_len:
-        new_end = chrom_len
-        new_start = new_end - target_length
-    return fetch_sequence(genome, chrom, new_start, new_end)
+    if chrom_len < target_length:
+        msg = f"Chromosome {chrom} ({chrom_len} bp) is shorter than input_length {target_length} bp."
+        logger.error(msg)
+        raise ValueError(msg)
+    window_start = min(max(window_start, 0), chrom_len - target_length)
+    return fetch_sequence(genome, chrom, window_start, window_start + target_length), window_start
 
 
 class GenomicData(BaseSequenceData):
@@ -305,16 +307,23 @@ class GenomicData(BaseSequenceData):
         """Per-sequence metadata dictionaries.
 
         Each dict contains ``original_length``, ``target_length``,
-        ``left_pad``, ``right_pad``, ``chrom``, ``start``, ``end``, and
-        any extra columns from the input DataFrame.  Columns whose
-        names overlap with the reserved keys are skipped (with a
-        warning).
+        ``left_pad``, ``right_pad``, ``window_start``, ``window_end``, ``chrom``,
+        ``start``, ``end``, and any extra columns from the input DataFrame.  Columns
+        whose names overlap with the reserved keys are skipped (with a warning).
+
+        ``window_start``/``window_end`` are the genomic coordinates of the fetched
+        input window. ``left_pad``/``right_pad`` count the flanking genomic bases
+        before and after the original region inside that window (``0`` for a region
+        longer than the window); they are real sequence, not synthetic fill, and
+        reflect any shift applied at a chromosome end.
         """
         reserved = {
             "original_length",
             "target_length",
             "left_pad",
             "right_pad",
+            "window_start",
+            "window_end",
             "chrom",
             "start",
             "end",
@@ -322,23 +331,26 @@ class GenomicData(BaseSequenceData):
             "_chrom",
             "_start",
             "_end",
+            "_window_start",
         }
         result = []
         tl = self._input_length
         for i in range(len(self)):
             row = self._metadata_df.iloc[i]
             orig = int(row["_original_length"])
-            pad_total = tl - orig
-            left_pad = max(pad_total // 2, 0)
-            right_pad = max(pad_total - left_pad, 0)
+            start = int(row["_start"])
+            end = int(row["_end"])
+            window_start = int(row["_window_start"])
             entry: dict = {
                 "original_length": orig,
                 "target_length": tl,
-                "left_pad": left_pad,
-                "right_pad": right_pad,
+                "left_pad": max(start - window_start, 0),
+                "right_pad": max(window_start + tl - end, 0),
+                "window_start": window_start,
+                "window_end": window_start + tl,
                 "chrom": row["_chrom"],
-                "start": row["_start"],
-                "end": row["_end"],
+                "start": start,
+                "end": end,
             }
             self._merge_extra_metadata(entry, i, reserved)
             result.append(entry)
@@ -366,7 +378,12 @@ class GenomicData(BaseSequenceData):
         crop_size: int,
         indices: list[int] | None = None,
     ) -> list[tuple[int, int]]:
-        """Return (start, end) slices that centre a crop on each original region.
+        """Return (start, end) input slices that centre a crop on each original region.
+
+        The crop is centred on the original region's position inside the fetched window
+        (shared convention, see :mod:`regrex.utils.crop_geometry`) and then clamped to the
+        window. For ``chr1:0-20`` fetched into a 100 bp window at a chromosome start the
+        region occupies input positions ``[0, 20)``, so ``crop_to_regions(20)`` is ``(0, 20)``.
 
         Parameters
         ----------
@@ -400,15 +417,15 @@ class GenomicData(BaseSequenceData):
         tl = self._input_length
         crops: list[tuple[int, int]] = []
         for i in indices:
-            original_length = self._metadata_df.iloc[i]["_original_length"]
-            pad_total = tl - original_length
-            left_pad = pad_total // 2
-            centre = left_pad + original_length // 2
-
-            crop_start = max(centre - crop_size // 2, 0)
-            crop_end = min(crop_start + crop_size, tl)
-            crop_start = crop_end - crop_size
-            crops.append((crop_start, crop_end))
+            row = self._metadata_df.iloc[i]
+            original_length = int(row["_original_length"])
+            # Where the original region sits inside the fetched window (negative when the
+            # region is longer than the window and was cropped). This uses the recorded
+            # window origin, so chromosome-end shifts are honoured.
+            region_start = int(row["_start"]) - int(row["_window_start"])
+            crop_start = centered_window_start(region_start, original_length, crop_size)
+            crop_start = min(max(crop_start, 0), tl - crop_size)
+            crops.append((crop_start, crop_start + crop_size))
         return crops
 
     # ------------------------------------------------------------------ #
@@ -433,6 +450,7 @@ class GenomicData(BaseSequenceData):
         starts: list[int] = []
         ends: list[int] = []
         original_lengths: list[int] = []
+        window_starts: list[int] = []
         target_length = self._input_length
         warned_padded = False
         warned_cropped = False
@@ -484,7 +502,7 @@ class GenomicData(BaseSequenceData):
                 warned_cropped = True
 
             try:
-                seq = _centre_and_fetch(genome, chrom, start, end, target_length)
+                seq, window_start = _centre_and_fetch(genome, chrom, start, end, target_length)
             except (KeyError, ValueError) as exc:
                 logger.warning(f"Skipping row {i}: {exc}")
                 continue
@@ -499,6 +517,7 @@ class GenomicData(BaseSequenceData):
             starts.append(start)
             ends.append(end)
             original_lengths.append(region_length)
+            window_starts.append(window_start)
 
         if not encoded_sequences:
             msg = "No valid sequences could be fetched from the provided regions."
@@ -512,6 +531,7 @@ class GenomicData(BaseSequenceData):
         meta["_chrom"] = chroms
         meta["_start"] = starts
         meta["_end"] = ends
+        meta["_window_start"] = window_starts
 
         sequences = torch.stack(encoded_sequences)
         logger.info(f"Fetched {len(sequences)} sequences, shape {sequences.shape}")

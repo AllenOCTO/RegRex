@@ -137,6 +137,14 @@ def test_target_invalid_counts_use_centered_target_geometry():
     assert _target_invalid_counts(163_841, 163_872, input_length, target_bins, bin_size) == (1, 1)
 
 
+def test_target_invalid_counts_follow_the_bin_grid():
+    """16 input bins -> 7 target bins: the target starts at bp 512, so 550 bp of padding reaches its first bin."""
+    assert _target_invalid_counts(550, 0, 2048, 7, 128) == (1, 0)
+    assert _target_invalid_counts(512, 0, 2048, 7, 128) == (0, 0)
+    with pytest.raises(ValueError, match="incompatible"):
+        _target_invalid_counts(0, 0, 2048, 17, 128)
+
+
 def test_build_fold_split_map_cross_validation():
     labels = [f"fold{i}" for i in range(8)]
     m = _build_fold_split_map(labels, val_folds=[4], test_folds=[3])

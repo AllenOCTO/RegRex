@@ -10,6 +10,7 @@ from omegaconf import DictConfig
 from regrex.data.base import BaseSequenceData
 from regrex.inference_tasks._common import resolve_target_track
 from regrex.models.base import BaseModel
+from regrex.utils.crop_geometry import centered_window_start
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -168,8 +169,7 @@ def _load_sequence(region_cfg, chrom, start, end, model, sequences, i, device) -
 
         region_len = end - start
         if region_len != model.input_length:
-            centre = (start + end) // 2
-            start = centre - model.input_length // 2
+            start = centered_window_start(start, region_len, model.input_length)
             end = start + model.input_length
             logger.info(
                 "Region resized from %d bp to %d bp (model input_length); centred window: %s:%d-%d",

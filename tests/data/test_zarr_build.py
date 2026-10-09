@@ -853,22 +853,36 @@ class TestComputeTargetWindow:
 
     def test_full_window_is_identity(self):
         """target_length == seq_length returns the unchanged full window."""
-        assert compute_target_window(1000, 2000, 0, 0, 1000, 1000) == (1000, 2000, 0, 0)
+        assert compute_target_window(1000, 2000, 0, 0, 1000, 1000, 100) == (1000, 2000, 0, 0)
 
     def test_full_window_identity_with_padding(self):
         """Even with edge padding, target_length == L round-trips the window."""
-        assert compute_target_window(0, 100, 400, 0, 500, 500) == (0, 100, 400, 0)
+        assert compute_target_window(0, 100, 400, 0, 500, 500, 100) == (0, 100, 400, 0)
 
     def test_central_slice_interior(self):
         """A central slice of an interior window is symmetric about the center."""
-        assert compute_target_window(1000, 2000, 0, 0, 1000, 200) == (1400, 1600, 0, 0)
+        assert compute_target_window(1000, 2000, 0, 0, 1000, 200, 100) == (1400, 1600, 0, 0)
 
     def test_central_slice_clamps_to_real_bases(self):
         """The slice is clamped to real bases and reports the padded remainder."""
         # Left-padded window: real bases [0, 800), 200 bp of left padding.
-        tgt_start, tgt_end, lpad, rpad = compute_target_window(0, 800, 200, 0, 1000, 200)
+        tgt_start, tgt_end, lpad, rpad = compute_target_window(0, 800, 200, 0, 1000, 200, 100)
         assert tgt_start >= 0 and tgt_end <= 800
         assert lpad == 0 and rpad == 0
+
+    def test_target_window_is_cropped_on_the_bin_grid(self):
+        """16 input bins -> 7 target bins keeps bins [4, 11): the window starts 512 bp in, not 576."""
+        assert compute_target_window(10_000, 12_048, 0, 0, 2048, 896, 128) == (10_512, 11_408, 0, 0)
+
+    def test_target_window_padding_follows_the_bin_grid(self):
+        """Left padding up to the grid-aligned target start reaches the target by its true overlap."""
+        # Real bases [0, 1498), 550 bp of left padding: the target starts at stored index 512,
+        # so 38 bp of its first bin are padding.
+        assert compute_target_window(0, 1498, 550, 0, 2048, 896, 128) == (0, 896 - 38, 38, 0)
+
+    def test_target_length_must_be_a_bin_multiple(self):
+        with pytest.raises(ValueError, match="not a multiple of bin_size"):
+            compute_target_window(0, 2048, 0, 0, 2048, 900, 128)
 
 
 class TestTargetLengthBinning:
