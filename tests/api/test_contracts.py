@@ -198,7 +198,7 @@ def test_training_signature_requires_task_and_preserves_omission() -> None:
         assert parameters[name].default is inspect.Parameter.empty
     assert parameters["model"].annotation == "Model"
     assert parameters["data"].annotation == "Data"
-    assert parameters["task"].annotation == "TrainingTask | str"
+    assert parameters["task"].annotation == "Task | str"
     assert parameters["overrides"].default == ()
     omitted = parameters["config"].default
     assert omitted is not None
