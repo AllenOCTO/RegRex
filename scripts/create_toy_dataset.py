@@ -30,6 +30,14 @@ Train on the narrow store with the matching Hydra presets:
         model=dilated_cnn task=peak_regression name=toy \
         data.zarr_root=/path/to/output/narrow/narrow.zarr
 
+Signal type: bigWig values are continuous by default; ``--signal-type count`` Poisson-samples
+integer counts. Peak locations/widths are shared across tracks and magnitudes differ per track.
+The Hydra presets are tuned for continuous targets: ``loss=cosinemselogloss`` uses
+``log(1 + multiplier * x)`` with ``multiplier=1000`` (CREsted continuous setup) and the
+``ZeroPenaltyMetric`` threshold (0.2) is on a continuous scale, so with counts consider
+``loss.multiplier=1``. ``task.requires.data.target_kind`` is declared in the task YAML but nothing
+enforces it: counts run through the narrow preset without any error or warning.
+
 This dataset will eventually be hosted on S3; the defaults below are intended to
 be reasonable for local development while staying well under a few hundred MB.
 """
