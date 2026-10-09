@@ -780,10 +780,11 @@ behind the CLI, and returns a `TrainingResult` with one stage, `train`:
    bound to the Data again, so checks deferred until loading run now.
 3. Lightning fits with validation and writes checkpoints where the `model_checkpoint` callback
    points (`output_dir/checkpoints` unless overridden), which must hold none yet; nothing
-   auto-resumes. Each run applies its own `freezing` to every parameter, so a Model frozen by
-   an earlier run trains fully under `freezing=None`. Frozen modules stay in eval mode, so
-   their BatchNorm statistics stay fixed, while trainable modules train. A task's live loss
-   is the object the run calls.
+   auto-resumes. Each run applies its own `freezing` to every parameter, on the API and the
+   CLI alike, so a Model or checkpoint frozen by an earlier run trains fully under
+   `freezing=None`. Frozen modules stay in eval mode, so their BatchNorm statistics stay fixed,
+   while trainable modules train. A task's live loss is the object the run calls; its
+   parameters and buffers are not saved in checkpoints, which reload without it.
 4. Training draws its random stream from the run `seed` after the model exists, as the CLI
    does, so `to_yaml` replayed with `python -m regrex.train` repeats the same experiment.
 5. The selected best checkpoint is restored into the Model, whose modules return to the

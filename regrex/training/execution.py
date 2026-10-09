@@ -136,7 +136,10 @@ def execute(composition: TrainingComposition) -> TrainingRun:
             "Keep the model_checkpoint callback and a validation split that logs its monitored metric.",
         )
     metrics = {name: _captured(value) for name, value in outcome.trainer.callback_metrics.items()}
-    outcome.module.load_state_dict(torch.load(best, map_location="cpu", weights_only=False)["state_dict"])
+    saved = torch.load(best, map_location="cpu", weights_only=False)["state_dict"]
+    network.load_state_dict(
+        {key.removeprefix("model."): value for key, value in saved.items() if key.startswith("model.")}
+    )
     last = Path(callback.last_model_path) if callback is not None and callback.last_model_path else None
     written = Path(callback.dirpath) if callback is not None and callback.dirpath else checkpoint_dir
     artifacts = {str(path.relative_to(written)): path for path in sorted(written.rglob("*.ckpt")) if path.is_file()}

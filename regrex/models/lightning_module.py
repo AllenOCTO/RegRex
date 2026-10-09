@@ -164,6 +164,7 @@ class BaseLightningModule(L.LightningModule):
 
         # Instantiate loss function, unless a live one is supplied
         self.loss_fn = loss_fn if loss_fn is not None else hydra.utils.instantiate(loss_fn_config)
+        self._live_loss = loss_fn is not None
 
         # Instantiate metrics — all share the same update(preds, target, mask)
         # signature with (B, L, C) tensors, making them interchangeable.
@@ -181,6 +182,12 @@ class BaseLightningModule(L.LightningModule):
 
         # A loaded checkpoint arrives in eval mode, and Lightning keeps submodule modes.
         self.train()
+
+    def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        """Leave a live loss's parameters and buffers out: no config rebuilds that loss on reload."""
+        if self._live_loss:
+            state = checkpoint["state_dict"]
+            checkpoint["state_dict"] = type(state)((k, v) for k, v in state.items() if not k.startswith("loss_fn."))
 
     def train(self, mode: bool = True) -> "BaseLightningModule":
         """Set the training mode; in training, frozen submodules stay in eval.
@@ -200,11 +207,7 @@ class BaseLightningModule(L.LightningModule):
         input_length: int | None,
         freezing_config: dict | None,
     ) -> BaseModel:
-        """Check that *network* already fits the data, then apply this run's *freezing_config* to it.
-
-        Every parameter is made trainable first, so a module frozen by an earlier run follows
-        this run's freezing alone.
-        """
+        """Check that *network* already fits the data, then apply this run's *freezing_config* to it."""
         problems = []
         if _to_plain(network.target_names) != _to_plain(target_names):
             problems.append(f"target_names {_to_plain(network.target_names)} != data {_to_plain(target_names)}")
@@ -214,11 +217,9 @@ class BaseLightningModule(L.LightningModule):
             msg = f"The supplied {type(network).__name__} does not fit the training data: {'; '.join(problems)}."
             logger.error(msg)
             raise ValueError(msg)
-        from regrex.training.freezing import apply_freezing_config, unfreeze_params
+        from regrex.training.freezing import apply_run_freezing
 
-        unfreeze_params(network)
-        if freezing_config:
-            apply_freezing_config(network, freezing_config)
+        apply_run_freezing(network, freezing_config)
         return network
 
     def _build_finetuning_model(
@@ -259,7 +260,7 @@ class BaseLightningModule(L.LightningModule):
                 attaches at a cut point).
         """
         from regrex.models.head_builder import attach_head, select_outputs
-        from regrex.training.freezing import apply_freezing_config
+        from regrex.training.freezing import apply_run_freezing
 
         logger.info("Building model for finetuning mode")
 
@@ -358,13 +359,8 @@ class BaseLightningModule(L.LightningModule):
             logger.error(msg)
             raise ValueError(msg)
 
-        # 4. Apply freezing
-        freezing_config = finetuning_config.get("freezing")
-        if freezing_config:
-            apply_freezing_config(finetuning_model, freezing_config)
-        else:
-            logger.warning("No freezing config provided - all parameters will be trainable")
-
+        # 4. Apply this run's freezing, not the flags the loaded checkpoint was saved with
+        apply_run_freezing(finetuning_model, finetuning_config.get("freezing"))
         return finetuning_model
 
     def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:

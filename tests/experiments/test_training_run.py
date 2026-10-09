@@ -290,13 +290,29 @@ def test_borrowed_module_and_live_loss_train_in_place(scratch):
 
 
 class _CountingPoisson(torch.nn.Module):
+    """A stateful live loss: a buffer, as a weighted loss would hold, and a call count."""
+
     def __init__(self) -> None:
         super().__init__()
+        self.register_buffer("scale", torch.tensor(2.0))
         self.calls = 0
 
     def forward(self, prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
         self.calls += 1
-        return torch.nn.functional.poisson_nll_loss(prediction, target, log_input=False)
+        return self.scale * torch.nn.functional.poisson_nll_loss(prediction, target, log_input=False)
+
+
+@pytest.mark.parametrize("scratch", ["dilated_cnn"], indirect=True)
+def test_live_loss_state_stays_out_of_reloadable_checkpoints(scratch):
+    """A declared Model trained with a stateful live loss reloads from its checkpoints without that loss."""
+    family, loss = scratch.family, _CountingPoisson()
+    model = rr.Model("tiny_dilated_cnn", config_dirs=[scratch.conf])
+    task = rexp.TrainingTask(family.task, loss=loss)
+    result = _training(model, scratch.data, family, scratch.conf, scratch.root / "live_loss", task=task).run()
+    assert loss.calls > 0
+    saved = torch.load(result.best_checkpoint, map_location="cpu", weights_only=False)["state_dict"]
+    assert not [key for key in saved if key.startswith("loss_fn.")]
+    _assert_reloads(result, scratch.data, TRACKS, family)
 
 
 @pytest.mark.parametrize("scratch", ["dilated_cnn"], indirect=True)
@@ -316,37 +332,53 @@ def test_checkpoint_directory_override_keeps_runs_isolated(scratch, tmp_path):
         training("b").run()
 
 
-def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path):
-    """Same seed, same experiment: the API run and the CLI run of its YAML end with equal weights.
-
-    The scheduler is removed (``~scheduler``) for a constant learning rate on both paths.
-    """
-    family = FAMILIES["dilated_cnn"]
-    conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
-    model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
-    training = _training(
-        model, data, family, conf, tmp_path / "api", max_epochs=2, overrides=[*OVERRIDES, "~scheduler"]
-    )
-    exported = training.to_yaml(tmp_path / "replay.yaml")
-    api = training.run()
-    assert "scheduler" not in api.config
-
-    # As `python -m regrex.train --config-dir <tmp> --config-name replay`: the packaged root plus the file's path.
+def _replay_in_cli(exported: Path, out: Path) -> dict:
+    """Run ``regrex.train.main`` on an exported YAML, composed as ``python -m regrex.train --config-dir`` does."""
     searchpath = [*yaml.safe_load(exported.read_text())["hydra"]["searchpath"], f"file://{_config_path()}"]
-    overrides = [f"hydra.searchpath=[{','.join(searchpath)}]", f"hydra.run.dir={tmp_path / 'cli'}"]
-    with initialize_config_dir(config_dir=str(tmp_path), version_base=None):
-        cfg = compose("replay", overrides=overrides, return_hydra_config=True)
+    overrides = [f"hydra.searchpath=[{','.join(searchpath)}]", f"hydra.run.dir={out}"]
+    with initialize_config_dir(config_dir=str(exported.parent), version_base=None):
+        cfg = compose(exported.stem, overrides=overrides, return_hydra_config=True)
     with open_dict(cfg):
-        cfg.hydra.runtime.output_dir = str(tmp_path / "cli")
+        cfg.hydra.runtime.output_dir = str(out)
     with preserved_global_state():
         HydraConfig.instance().set_config(cfg)
         try:
             train_module.main(cfg)
         finally:
             HydraConfig.instance().cfg = None
-    cli = torch.load(tmp_path / "cli" / "checkpoints" / "last.ckpt", map_location="cpu", weights_only=False)
+    return torch.load(out / "checkpoints" / "last.ckpt", map_location="cpu", weights_only=False)
+
+
+@pytest.mark.parametrize("start", ["declaration", "head_only_checkpoint"])
+def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start):
+    """Same seed, same experiment: the API run and the CLI run of its YAML end with equal weights.
+
+    ``head_only_checkpoint`` starts a full run (``freezing=None``) from a checkpoint saved by a
+    head-only run, whose saved freezing must not leak into either path. The scheduler is removed
+    (``~scheduler``) for a constant learning rate on both paths.
+    """
+    family = FAMILIES["dilated_cnn"]
+    conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
+    overrides = [*OVERRIDES, "~scheduler"]
+    model, freezing = rr.Model("tiny_dilated_cnn", config_dirs=[conf]), {}
+    if start == "head_only_checkpoint":
+        scratch = _training(model, data, family, conf, tmp_path / "scratch").run()
+        head = rr.Model.from_checkpoint(scratch.best_checkpoint, checkpoint_source="local")
+        frozen = _training(head, data, family, conf, tmp_path / "head", freezing={"unfreeze_groups": ["head"]}).run()
+        model, freezing = (
+            rr.Model.from_checkpoint(frozen.best_checkpoint, checkpoint_source="local"),
+            {"freezing": None},
+        )
+    training = _training(model, data, family, conf, tmp_path / "api", max_epochs=2, overrides=overrides, **freezing)
+    exported = training.to_yaml(tmp_path / "replay.yaml")
+    api = training.run()
+    assert "scheduler" not in api.config
+    assert all(p.requires_grad for p in model.module.parameters())
+
+    cli = _replay_in_cli(exported, tmp_path / "cli")
     last = torch.load(api.last_checkpoint, map_location="cpu", weights_only=False)
     assert cli["global_step"] == last["global_step"] > 0
+    assert cli["state_dict"].keys() == last["state_dict"].keys()
     for name, value in last["state_dict"].items():
         torch.testing.assert_close(cli["state_dict"][name], value, rtol=0, atol=0, msg=name)
 
