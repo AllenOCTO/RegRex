@@ -84,12 +84,20 @@ STRAND_VALUES = ("+", "-", UNSTRANDED)
 """BED strand values a strand variable may hold."""
 
 PADDING_VARIABLES = ("left_pad", "right_pad")
-"""Sequence variables giving the fill length on each side of the biological content."""
+"""Sequence variables giving the fill length on each side of the model-input window's content."""
+
+STORED_PADDING_VARIABLES = ("wide_left_pad", "wide_right_pad")
+"""Sequence variables giving the fill length on each side of the full stored window.
+
+The stored ``seq`` row is ``input_length + 2 * shift_pad`` wide; these count the synthetic fill
+at either end of that whole row, so a crop at any shift can mark fill in the flanks. They are
+required when ``shift_pad > 0`` and equal :data:`PADDING_VARIABLES` when ``shift_pad == 0``.
+"""
 
 TARGET_INVALIDITY_VARIABLES = ("tgt_n_left_invalid", "tgt_n_right_invalid")
 """Sequence variables counting target bins outside the real genomic span on each side."""
 
-GEOMETRY_VARIABLES = PADDING_VARIABLES + TARGET_INVALIDITY_VARIABLES
+GEOMETRY_VARIABLES = PADDING_VARIABLES + STORED_PADDING_VARIABLES + TARGET_INVALIDITY_VARIABLES
 """Sequence variable names the loader reads as padding and target-invalidity geometry."""
 
 PROVENANCE_ATTR = "regrex_provenance"
@@ -323,16 +331,22 @@ def strand_variable(roles: Mapping[str, object], axis: AnnotationAxis, *, label:
 def declared_target_invalidity(names: Sequence[str], *, label: str) -> bool:
     """Whether sequence variable ``names`` declare geometric target invalidity, from names only.
 
-    Follows the loader's name rules: padding and target-invalidity variables come in pairs, and
-    target invalidity requires padding. True only when all four geometry variables are present,
-    which is when the loader emits a per-row ``target_mask``. Count ranges need values and stay
-    with the loader.
+    Follows the loader's name rules: padding, stored-window padding and target-invalidity
+    variables come in pairs, and both target invalidity and stored-window padding require the
+    central padding. True only when the padding and target-invalidity pairs are present, which is
+    when the loader emits a per-row ``target_mask``. Count ranges and the ``shift_pad`` rule (stored
+    padding is required when the store carries a flank) need values and stay with the loader.
 
     Raises:
-        InvalidAnnotationError: A pair is incomplete, or target invalidity lacks padding.
+        InvalidAnnotationError: A pair is incomplete, or target invalidity or stored-window padding
+            lacks the central padding.
     """
     present = set(names)
-    for group, kind in ((PADDING_VARIABLES, "padding"), (TARGET_INVALIDITY_VARIABLES, "target-invalidity")):
+    for group, kind in (
+        (PADDING_VARIABLES, "padding"),
+        (STORED_PADDING_VARIABLES, "stored-window padding"),
+        (TARGET_INVALIDITY_VARIABLES, "target-invalidity"),
+    ):
         found = present.intersection(group)
         if found and len(found) != len(group):
             missing = sorted(set(group) - found)
@@ -342,6 +356,12 @@ def declared_target_invalidity(names: Sequence[str], *, label: str) -> bool:
             )
     has_padding = present.issuperset(PADDING_VARIABLES)
     has_invalidity = present.issuperset(TARGET_INVALIDITY_VARIABLES)
+    if present.issuperset(STORED_PADDING_VARIABLES) and not has_padding:
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: stored-window padding ('wide_left_pad'/'wide_right_pad') requires "
+            "'left_pad'/'right_pad' for the central model-input window.",
+        )
     if has_invalidity and not has_padding:
         _fail(
             InvalidAnnotationError,

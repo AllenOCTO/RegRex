@@ -72,7 +72,12 @@ class VisualizeTracksCallback(L.Callback):
 
             # Center crop targets to match prediction length
             if predictions.size(1) < targets.size(1):
-                targets, _ = center_crop_target(target=targets, mask=None, output_length=predictions.size(1))
+                targets, _ = center_crop_target(
+                    target=targets,
+                    mask=None,
+                    output_length=predictions.size(1),
+                    input_bins=batch["seq"].size(1) // pl_module.model.bin_size,
+                )
             for i in range(batch_size):
                 if len(self.sample_data) < self.n_samples:
                     # Fill up to n_samples
@@ -113,7 +118,12 @@ class VisualizeTracksCallback(L.Callback):
 
                 # Center crop targets to match prediction length
                 if predictions.size(1) < targets.size(1):
-                    targets, _ = center_crop_target(target=targets, mask=None, output_length=predictions.size(1))
+                    targets, _ = center_crop_target(
+                        target=targets,
+                        mask=None,
+                        output_length=predictions.size(1),
+                        input_bins=species_batch["seq"].size(1) // pl_module.model.bin_size,
+                    )
 
                 for i in range(batch_size):
                     if len(self.sample_data[species]) < self.n_samples:

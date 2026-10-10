@@ -162,7 +162,7 @@ model into another with a different `input_length`, `bin_size`, or device.
 | `metadata_df` | The optional per-sequence `pandas.DataFrame` (one row per sequence). |
 | `names` | The DataFrame index as a list of strings, or `None`. |
 | `original_lengths` | List of pre-padding sequence lengths in bp. |
-| `metadata()` | List of per-sequence dicts. `GenomicData` includes `chrom`, `start`, `end`, `left_pad`, `right_pad`, `original_length`, `target_length` plus any extra columns you supplied. |
+| `metadata()` | List of per-sequence dicts. `GenomicData` includes `chrom`, `start`, `end`, `window_start`, `window_end`, `left_pad`, `right_pad`, `original_length`, `target_length` plus any extra columns you supplied. `window_start`/`window_end` are the fetched window's genomic coordinates (shifted inside the chromosome at its ends); `left_pad`/`right_pad` count the flanking genomic bases before and after the region inside that window. |
 
 User columns whose names collide with reserved metadata keys are skipped
 with a warning; rename them in your input DataFrame to keep them.

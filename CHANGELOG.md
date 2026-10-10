@@ -205,6 +205,16 @@
   its 2048 bp minimum applies to the full model only. Pooling strategies own
   `check_input_bins`, shared by `forward` and the head builder.
 
+### Bug Fixes
+
+* **models:** `EnformerWrapper` now crops its output to exactly `output_bins`, in `create_enformer`,
+  checkpoint reloads and `from_pretrained`. Before, the crop stayed at 896 bins whatever `output_bins`
+  said, so the declared and actual output shapes disagreed, or shorter inputs failed at the first forward
+  pass. The upstream crop is replaced by `ExactOutputCrop`: it keeps the same central bins for an even
+  difference and, for an odd difference (where upstream returned one bin too few, or nothing for
+  `output_bins=1`), drops the extra bin from the end. An explicit `target_length` must equal
+  `output_bins`; drop it and set `output_bins` instead.
+
 ## [0.4.2](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.4.1...regrex-bio-v0.4.2) (2026-08-15)
 
 

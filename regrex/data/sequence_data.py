@@ -22,6 +22,7 @@ import pandas as pd
 import torch
 
 from regrex.data.base import BaseSequenceData
+from regrex.utils.crop_geometry import center_pad_offsets
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import (
     PADDING_INDEX,
@@ -390,9 +391,7 @@ class SequenceData(BaseSequenceData):
                 left_pad = 0
                 right_pad = 0
             else:
-                pad_total = tl - orig
-                left_pad = pad_total // 2
-                right_pad = pad_total - left_pad
+                left_pad, right_pad = center_pad_offsets(orig, tl)
             entry: dict = {
                 "original_length": orig,
                 "target_length": tl,

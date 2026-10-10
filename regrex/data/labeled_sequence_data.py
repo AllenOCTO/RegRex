@@ -15,6 +15,7 @@ import pandas as pd
 import torch
 
 from regrex.data.sequence_data import SequenceData
+from regrex.utils.crop_geometry import center_pad_offsets
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX
 
@@ -102,10 +103,9 @@ class LabeledSequenceData(SequenceData):
         for i, orig in enumerate(self.original_lengths):
             if orig >= length:
                 continue
-            pad_total = length - orig
-            left = pad_total // 2
+            left, right = center_pad_offsets(orig, length)
             mask[i, :left] = True
-            mask[i, length - (pad_total - left) :] = True
+            mask[i, length - right :] = True
         return mask
 
     def one_hot_targets(self) -> torch.Tensor:

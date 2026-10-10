@@ -16,6 +16,7 @@ import torch
 from Bio import SeqIO
 
 from regrex.models.enformer import ENFORMER_DEFAULT_INPUT_LENGTH
+from regrex.utils.crop_geometry import center_pad_offsets
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import (
     create_random_one_hot_torch,
@@ -86,10 +87,8 @@ class RandomSequenceProvider(SequenceProvider):
 
         seq_len = sequence.shape[-1]
 
-        # Figure out how much padding to add on either side
-        pad_total = target_len - seq_len
-        pad_left = pad_total // 2
-        pad_right = pad_total - pad_left
+        # Centre the sequence (shared convention: extra fill position on the right)
+        pad_left, pad_right = center_pad_offsets(seq_len, target_len)
 
         # Pad with N's, using the canonical ONEHOT_N from sequence_encoding.py
         from regrex.utils.sequence_encoding import NUM_BASES, ONEHOT_N
@@ -428,17 +427,14 @@ class GenomicRegionProvider(SequenceProvider):
         else:
             # No bin alignment - just center the sequence
             adjusted_length = original_length
-            left_pad = (target_length - original_length) // 2
-            right_pad = target_length - original_length - left_pad
+            left_pad, right_pad = center_pad_offsets(original_length, target_length)
 
         expanded_start = start
         expanded_end = end
 
         # If adjusted_length > original_length, pad the analyzed region to whole bins first.
         if adjusted_length > original_length:
-            seq_pad_total = adjusted_length - original_length
-            seq_left_pad = seq_pad_total // 2
-            seq_right_pad = seq_pad_total - seq_left_pad
+            seq_left_pad, seq_right_pad = center_pad_offsets(original_length, adjusted_length)
 
             seq_tensor = pad_sequence(
                 seq_tensor,

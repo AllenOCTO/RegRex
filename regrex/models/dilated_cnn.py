@@ -24,6 +24,7 @@ from omegaconf import DictConfig
 
 from regrex.models.base import BaseModel, ModelConstraints
 from regrex.models.pooling import masked_mean
+from regrex.utils.crop_geometry import center_crop_bounds
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_onehot
 
@@ -450,14 +451,16 @@ class DilatedCNN(BaseModel):
             if "activation" in layer_dict:
                 conv_x = layer_dict["activation"](conv_x)
 
-            # Symmetric crop for residual connection
+            # Symmetric crop for residual connection. The receptive field grows by the same
+            # amount on both sides, so the difference must be even; the centre crop is then
+            # exactly symmetric.
             x_len = x.size(2)
             conv_x_len = conv_x.size(2)
             assert (x_len - conv_x_len) % 2 == 0, "Cropping amount is not even."
-            crop = (x_len - conv_x_len) // 2
-            x = x[:, :, crop : crop + conv_x_len]
+            crop, crop_end = center_crop_bounds(x_len, conv_x_len)
+            x = x.narrow(2, crop, crop_end - crop)
             if mask is not None:
-                mask = mask[:, :, crop : crop + conv_x_len]
+                mask = mask.narrow(2, crop, crop_end - crop)
 
             x = conv_x + x  # residual
 

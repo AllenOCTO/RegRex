@@ -45,11 +45,16 @@ from zarr.codecs import Blosc
 from regrex.data.annotation_access import publish_frame, set_annotation_variables
 from regrex.data.annotations import ROLE_SPLIT, AnnotationVariable, VariableInfo, split_info
 from regrex.data.dataset_store import resolve, stamp_schema_version
+from regrex.utils.crop_geometry import (
+    center_crop_bins_to_bp,
+    center_pad_offsets,
+    centered_window_start,
+    clip_window_to_chromosome,
+)
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import rglob as _glob
 from regrex.utils.remote_paths import rjoin as _join
 from regrex.utils.sequence_encoding import N_INDEX, NUM_BASES, seq_to_indices
-from regrex.utils.sequence_utils import adjust_sequence_to_length
 
 logger = setup_logger(__name__)
 
@@ -60,8 +65,10 @@ TARGET_FEATURE = "target"
 MAX_ID_LEN = 100
 
 SEQUENCE_VARIABLES: dict[str, str | VariableInfo] = {
-    "left_pad": "Synthetic padding bases added on the left of the stored window (bp).",
-    "right_pad": "Synthetic padding bases added on the right of the stored window (bp).",
+    "left_pad": "Synthetic padding bases on the left of the central model-input window (bp).",
+    "right_pad": "Synthetic padding bases on the right of the central model-input window (bp).",
+    "wide_left_pad": "Synthetic padding bases on the left of the full stored window, including the shift_pad flank (bp).",
+    "wide_right_pad": "Synthetic padding bases on the right of the full stored window, including the shift_pad flank (bp).",
     "tgt_n_left_invalid": "Number of target bins invalid on the left edge due to target-window padding.",
     "tgt_n_right_invalid": "Number of target bins invalid on the right edge due to target-window padding.",
     "fold": (
@@ -215,8 +222,9 @@ def extract_padded_indices(fa: Fasta, chrom: str, start: int, end: int, length: 
     """Extract ``length`` bp centered on ``[start, end)`` and return integer indices.
 
     Mirrors :func:`regrex.data.zarr_build.write_species` chromosome-end handling: the window
-    is centered and extended/cropped to exactly ``length`` bp via
-    :func:`adjust_sequence_to_length`; positions beyond a contig end are filled with ``N``
+    is centred with the shared convention
+    (:func:`~regrex.utils.crop_geometry.centered_window_start`) and fetched with
+    :func:`fetch_padded_window`, so positions beyond a contig end are filled with ``N``
     (when the whole contig is spanned) or ``'.'`` padding otherwise.
 
     Args:
@@ -231,19 +239,36 @@ def extract_padded_indices(fa: Fasta, chrom: str, start: int, end: int, length: 
         ``(length,)`` (A=0,C=1,G=2,T=3,N=4, '.'=-1) and the pads count contig-end fill bases.
     """
     name, chrom_len = _chrom_length(fa, chrom)
-    new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length(name, start, end, length, chrom_len)
-    if not success:
-        msg = f"cannot adjust {name}:{start}-{end} to length {length} (chrom_len={chrom_len})"
-        logger.error(msg)
-        raise ValueError(msg)
+    window_start = centered_window_start(start, end - start, length)
+    return fetch_padded_window(fa, name, window_start, window_start + length)
 
-    seq = str(fa[name][new_start:new_end].seq)
+
+def fetch_padded_window(fa: Fasta, chrom: str, window_start: int, window_end: int) -> tuple[np.ndarray, int, int]:
+    """Fetch the explicit genomic window ``[window_start, window_end)`` as integer indices, padded at contig ends.
+
+    The window is never shifted (:func:`~regrex.utils.crop_geometry.clip_window_to_chromosome`):
+    positions beyond a contig end are filled with ``N`` when the whole contig is spanned, or ``'.'``
+    padding otherwise, and counted in the returned ``(left_pad, right_pad)``.
+
+    Args:
+        fa: Open ``pyfaidx.Fasta`` handle.
+        chrom: Resolved chromosome name (present in ``fa``).
+        window_start: 0-based window start; may be negative.
+        window_end: 0-based exclusive window end; may exceed the contig length.
+
+    Returns:
+        ``(indices, left_pad, right_pad)`` with ``indices`` of shape ``(window_end - window_start,)``.
+    """
+    chrom_len = len(fa[chrom])
+    new_start, new_end, left_pad, right_pad = clip_window_to_chromosome(window_start, window_end, chrom_len)
+    seq = str(fa[chrom][new_start:new_end].seq)
     use_n_padding = new_start == 0 and new_end == chrom_len and (left_pad > 0 or right_pad > 0)
     pad_char = "N" if use_n_padding else "."
     if left_pad or right_pad:
         seq = pad_char * left_pad + seq + pad_char * right_pad
+    length = window_end - window_start
     if len(seq) != length:
-        msg = f"extracted {len(seq)} bp for {name}:{new_start}-{new_end}, expected {length}"
+        msg = f"extracted {len(seq)} bp for {chrom}:{new_start}-{new_end}, expected {length}"
         logger.error(msg)
         raise ValueError(msg)
     return seq_to_indices(seq), left_pad, right_pad
@@ -259,41 +284,47 @@ def _stored_seq_and_pads(
     input_length: int,
     tfr_seq_length: int,
     shift_pad: int,
-) -> tuple[np.ndarray, int, int]:
-    """Build the stored sequence for one record, plus the central window's pad counts.
+) -> tuple[np.ndarray, int, int, int, int]:
+    """Build the stored sequence for one record, plus its central and stored-window pad counts.
 
     The stored sequence spans ``input_length + 2 * shift_pad`` bp (the model input plus the flank
-    the dataset-side stochastic shift crops within), while the returned ``(left_pad, right_pad)``
-    describe the **central** ``input_length`` window -- the geometry coords and target validity are
-    defined on. This mirrors :func:`regrex.data.zarr_build.write_species`, where both windows share
-    the same midpoint so the central ``input_length`` slice of the stored array is exactly the
-    unshifted model input.
+    the dataset-side stochastic shift crops within). It is derived from the central
+    ``input_length`` window by extending ``shift_pad`` bases on each side (not re-centred), as in
+    :func:`regrex.data.zarr_build.write_species`, so the central ``input_length`` slice of the stored
+    array is exactly the unshifted model input. ``(left_pad, right_pad)`` describe that central
+    window (the geometry coords and target validity are defined on);
+    ``(wide_left_pad, wide_right_pad)`` describe the full stored row, so a crop at any shift can
+    mark contig-end fill in the flanks.
 
     The record's own sequence can only be used when it already spans the full stored width, i.e.
     an ``index``-encoded source at ``input_length == tfr_seq_length`` with ``shift_pad == 0``;
     otherwise the sequence is re-extracted from the genome FASTA.
+
+    Returns:
+        ``(stored_idx, left_pad, right_pad, wide_left_pad, wide_right_pad)``.
     """
     l_wide = input_length + 2 * shift_pad
     needs_extraction = spec.seq_encoding == "onehot" or input_length != tfr_seq_length or shift_pad > 0
-    if needs_extraction:
-        if fa is None:
+    if fa is None:
+        if needs_extraction:
             msg = f"FASTA required to build a {l_wide} bp stored sequence (input {input_length}, shift_pad {shift_pad})"
             logger.error(msg)
             raise ValueError(msg)
-        stored_idx, _, _ = extract_padded_indices(fa, chrom, start, end, l_wide)
-    else:
-        stored_idx = decode_sequence(seq_raw, spec.seq_encoding, tfr_seq_length)
-
-    # Pads for the central input_length window: pure geometry, so this stays cheap even when the
-    # sequence itself came from the record (no need to read/encode the FASTA slice again).
-    if fa is not None:
-        name, chrom_len = _chrom_length(fa, chrom)
-        _, _, left_pad, right_pad, _ = adjust_sequence_to_length(name, start, end, input_length, chrom_len)
-    else:
         # No FASTA: cannot tell whether the window crosses a contig boundary. Conservative choice
         # (treat every base as real); pass fasta_path to get correct pads for boundary windows.
-        left_pad = right_pad = 0
-    return stored_idx, left_pad, right_pad
+        return decode_sequence(seq_raw, spec.seq_encoding, tfr_seq_length), 0, 0, 0, 0
+
+    name, chrom_len = _chrom_length(fa, chrom)
+    full_start = centered_window_start(start, end - start, input_length)
+    _, _, left_pad, right_pad = clip_window_to_chromosome(full_start, full_start + input_length, chrom_len)
+    if needs_extraction:
+        stored_idx, wide_left_pad, wide_right_pad = fetch_padded_window(
+            fa, name, full_start - shift_pad, full_start + input_length + shift_pad
+        )
+    else:
+        stored_idx = decode_sequence(seq_raw, spec.seq_encoding, tfr_seq_length)
+        wide_left_pad, wide_right_pad = left_pad, right_pad
+    return stored_idx, left_pad, right_pad, wide_left_pad, wide_right_pad
 
 
 def _target_invalid_counts(
@@ -303,17 +334,21 @@ def _target_invalid_counts(
     target_bins: int,
     bin_size: int,
 ) -> tuple[int, int]:
-    """Return leading/trailing invalid target bins for a centered target window."""
-    target_length = target_bins * bin_size
-    outer_bases = input_length - target_length
-    if outer_bases < 0 or outer_bases % 2 != 0:
-        msg = f"Centered target length {target_length} is incompatible with input_length={input_length}"
+    """Return leading/trailing invalid target bins for a centred target window.
+
+    The target window is the central ``target_bins`` of the ``input_length // bin_size`` input
+    bins (:func:`~regrex.utils.crop_geometry.center_crop_bins_to_bp`), the bins a model that
+    crops its binned output predicts.
+    """
+    if target_bins * bin_size > input_length:
+        msg = f"Centered target length {target_bins * bin_size} is incompatible with input_length={input_length}"
         logger.error(msg)
         raise ValueError(msg)
 
-    target_offset = outer_bases // 2
-    target_left_pad = max(0, left_pad - target_offset)
-    target_right_pad = max(0, right_pad - target_offset)
+    target_start, target_end = center_crop_bins_to_bp(input_length, bin_size, target_bins)
+    # Odd bin-count differences leave a larger crop margin on the right.
+    target_left_pad = max(0, left_pad - target_start)
+    target_right_pad = max(0, right_pad - (input_length - target_end))
     n_left_invalid = min(target_bins, (target_left_pad + bin_size - 1) // bin_size)
     n_right_invalid = min(target_bins, (target_right_pad + bin_size - 1) // bin_size)
     return n_left_invalid, n_right_invalid
@@ -657,7 +692,7 @@ def convert_species(
                 chrom, start, end = str(row.chrom), int(row.start), int(row.end)
                 target = decode_target(tgt_raw, target_bins, num_targets)
 
-                stored_idx, left_pad, right_pad = _stored_seq_and_pads(
+                stored_idx, left_pad, right_pad, wide_left_pad, wide_right_pad = _stored_seq_and_pads(
                     fa, spec, seq_raw, chrom, start, end, input_length, tfr_seq_length, shift_pad
                 )
 
@@ -678,6 +713,8 @@ def convert_species(
                         "id": f"{chrom}_{start}_{end}",
                         "left_pad": left_pad,
                         "right_pad": right_pad,
+                        "wide_left_pad": wide_left_pad,
+                        "wide_right_pad": wide_right_pad,
                         "tgt_n_left_invalid": n_left_invalid,
                         "tgt_n_right_invalid": n_right_invalid,
                         "fold": label,
@@ -729,6 +766,8 @@ def convert_species(
             "id",
             "left_pad",
             "right_pad",
+            "wide_left_pad",
+            "wide_right_pad",
             "tgt_n_left_invalid",
             "tgt_n_right_invalid",
             "fold",
@@ -804,7 +843,7 @@ def _verify_record(
     """
     tfr_idx = decode_sequence(seq_raw, spec.seq_encoding, tfr_seq_length)
     fasta_idx, _, _ = extract_padded_indices(fa, chrom, start, end, input_length)
-    off = (input_length - tfr_seq_length) // 2
+    off, _ = center_pad_offsets(tfr_seq_length, input_length)
     central = fasta_idx[off : off + tfr_seq_length]
     # One-hot N (all-zero) decodes to N_INDEX; FASTA N also encodes to N_INDEX, so compare directly.
     if not np.array_equal(central, tfr_idx):
@@ -848,7 +887,7 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
     for seq_raw, tgt_raw in examples:
         chrom, start, end = str(chroms[n]), int(starts[n]), int(ends[n])
         target = decode_target(tgt_raw, target_bins, num_targets)
-        stored_idx, lp, rp = _stored_seq_and_pads(
+        stored_idx, lp, rp, wlp, wrp = _stored_seq_and_pads(
             fa, spec, seq_raw, chrom, start, end, input_length, tfr_seq_length, cfg["shift_pad"]
         )
         n_left_invalid, n_right_invalid = _target_invalid_counts(lp, rp, input_length, target_bins, bin_size)
@@ -866,6 +905,8 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
                 "id": f"{chrom}_{start}_{end}",
                 "left_pad": int(lp),
                 "right_pad": int(rp),
+                "wide_left_pad": int(wlp),
+                "wide_right_pad": int(wrp),
                 "tgt_n_left_invalid": n_left_invalid,
                 "tgt_n_right_invalid": n_right_invalid,
                 "fold": fold_label,

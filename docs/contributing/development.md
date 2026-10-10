@@ -332,3 +332,35 @@ All tensor-manipulating code must follow the encoding defined in `regrex.utils.s
 | One-hot | `[1,0,0,0]` | `[0,1,0,0]` | `[0,0,1,0]` | `[0,0,0,1]` | `[0,0,0,0]` | `[.25,.25,.25,.25]` |
 
 Key functions: `seq_to_indices()`, `indices_to_onehot()`, `seq_to_one_hot_torch()`.
+
+## Centre-crop and centre-pad conventions
+
+Every window centred on another window uses the geometry in `regrex.utils.crop_geometry`;
+do not write `// 2` crop or pad arithmetic inline.
+
+- A crop of `n` positions from `L` keeps the half-open span `[(L - n) // 2, (L - n) // 2 + n)`.
+  For an odd difference the extra position is dropped at the **end**: `16 -> 7` keeps `[4, 11)`.
+- A pad of `n` positions into `L` places the content at the same span, so the extra fill
+  position is at the end as well. Crop and pad are exact inverses.
+- Model outputs are cropped on the **bin grid** and converted to base pairs afterwards
+  (`center_crop_bins_to_bp`). For a 2048 bp input, 128 bp bins and 7 output bins the
+  predicted span starts at bp 512 (bins `[4, 11)`), not at `(2048 - 896) / 2 = 576`.
+- An input span (for example an inserted design) maps to output bins by translating its
+  recorded input position through that crop (`output_bins_covering_span`), never by
+  re-centring it in the output.
+- Crops are strict: they never pad, and pads never truncate. An impossible request raises.
+- Dataset windows (`zarr_build`, `tfr_to_zarr`, `adjust_sequence_to_length`) are never shifted
+  at a chromosome boundary; the overhang is recorded as padding (`clip_window_to_chromosome`)
+  so stored coordinates and masks stay anchored on the requested region. Inference windows
+  fetched by `GenomicData` are the documented exception: they are shifted inside the
+  chromosome to keep real flanking sequence, and the fetched origin is recorded in
+  `metadata()` as `window_start`/`window_end` so crops and extraction still map positions.
+  Keep both policies explicit; do not unify them.
+
+Key functions: `center_crop_bounds()`, `center_pad_offsets()`, `centered_window_start()`,
+`center_crop_bins_to_bp()`, `output_bins_covering_span()`. Models crop their binned output
+with `regrex.models.output_crop.ExactOutputCrop`, which exposes the upstream mutable
+`target_length` attribute.
+
+Point-anchored windows (a variant or a motif insertion site placed at index
+`input_length // 2`) are a different contract and keep their own arithmetic.

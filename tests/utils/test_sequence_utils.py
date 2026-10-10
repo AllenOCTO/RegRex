@@ -286,9 +286,9 @@ class TestIntegration:
 
     def test_full_padding_and_extraction_pipeline(self):
         """Test complete workflow from padding calculation to signal extraction."""
-        # Setup: 200bp sequence, need to pad to 1000bp with 128bp bins
+        # Setup: 200bp sequence, need to pad to 1024bp (eight 128bp bins)
         sequence_length = 200
-        target_length = 1000
+        target_length = 1024
         bin_size = 128
 
         # Step 1: Calculate padding
@@ -871,3 +871,46 @@ class TestContentMaskForLength:
         original = np.arange(3, dtype=np.int64)  # values 0, 1, 2 (all real)
         padded = center_pad_or_crop(original, 7, pad_value=PADDING_INDEX)
         assert content_mask_for_length(3, 7).tolist() == (padded != PADDING_INDEX).tolist()
+
+
+class TestSharedCentering:
+    """Sequence and genomic-window centring select the same positions."""
+
+    def test_genomic_crop_matches_sequence_crop(self):
+        from regrex.utils.sequence_utils import adjust_sequence_to_length
+
+        values = np.arange(16)
+        new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length("chr1", 0, 16, 7, 100)
+        assert (new_start, new_end, left_pad, right_pad, success) == (4, 11, 0, 0, True)
+        assert center_pad_or_crop(values, 7).tolist() == values[new_start:new_end].tolist() == list(range(4, 11))
+
+    def test_genomic_extension_matches_sequence_padding(self):
+        from regrex.utils.sequence_utils import adjust_sequence_to_length
+
+        # Extending chr1:10-17 (7 bp) to 16 bp puts the region at window offset 4, as centre padding does.
+        new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length("chr1", 10, 17, 16, 100)
+        assert (new_start, new_end, left_pad, right_pad, success) == (6, 22, 0, 0, True)
+        assert 10 - new_start == calculate_padding(7, 16, 1, align_to_bins=False)[1] == 4
+        assert content_mask_for_length(7, 16).nonzero()[0].tolist() == list(range(4, 11))
+
+    def test_extension_over_the_chromosome_start_pads_instead_of_shifting(self):
+        from regrex.utils.sequence_utils import adjust_sequence_to_length
+
+        assert adjust_sequence_to_length("chr1", 0, 7, 16, 100) == (0, 12, 4, 0, True)
+
+    def test_extension_over_both_ends_of_a_short_chromosome(self):
+        from regrex.utils.sequence_utils import adjust_sequence_to_length
+
+        assert adjust_sequence_to_length("chr1", 20, 30, 100, 50) == (0, 50, 25, 25, True)
+
+    def test_window_outside_the_chromosome_fails_softly(self, caplog):
+        from regrex.utils.sequence_utils import adjust_sequence_to_length
+
+        assert adjust_sequence_to_length("chr1", 500, 510, 20, 100) == (500, 510, 0, 0, False)
+        assert "cannot be adjusted" in caplog.text
+
+    def test_pad_and_crop_round_trip_keeps_positions(self):
+        values = np.arange(7)
+        padded = center_pad_or_crop(values, 16)
+        assert padded[4:11].tolist() == values.tolist()
+        assert center_pad_or_crop(np.arange(16), 7).tolist() == list(range(4, 11))

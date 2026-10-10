@@ -19,13 +19,22 @@ from regrex.models.enformer import EnformerWrapper
 from regrex.utils.sequence_encoding import NUM_BASES
 
 
+def _mock_upstream_enformer() -> Mock:
+    """A Mock upstream Enformer with the trunk layout the wrapper replaces the crop in."""
+    from enformer_pytorch.modeling_enformer import TargetLengthCrop
+
+    mock_model = Mock()
+    mock_model.use_checkpointing = False
+    mock_model._trunk = torch.nn.Sequential(torch.nn.Identity(), TargetLengthCrop(896), torch.nn.Identity())
+    return mock_model
+
+
 @pytest.fixture
 def mock_enformer_from_hparams():
     """Mock Enformer.from_hparams to avoid loading actual model."""
     with patch("regrex.models.enformer.Enformer.from_hparams") as mock:
         # Create a mock model that returns predictable outputs
-        mock_model = Mock()
-        mock_model.use_checkpointing = False
+        mock_model = _mock_upstream_enformer()
 
         # Make the mock callable and return a dict
         mock_model.side_effect = lambda seq: {"human": torch.randn(seq.shape[0], 896, 5313)}
@@ -38,8 +47,7 @@ def mock_enformer_from_hparams():
 def mock_enformer_multi_species():
     """Mock Enformer for multi-species models."""
     with patch("regrex.models.enformer.Enformer.from_hparams") as mock:
-        mock_model = Mock()
-        mock_model.use_checkpointing = False
+        mock_model = _mock_upstream_enformer()
 
         # Make the mock callable and return multi-species dict
         mock_model.side_effect = lambda seq: {
@@ -725,3 +733,181 @@ class TestFreezingStructure:
                 assert any(name == pattern or name.startswith(pattern + ".") for name in named), (
                     f"freezing_structure group '{group}' pattern '{pattern}' matches no submodule"
                 )
+
+
+# A real (tiny) upstream Enformer, so the crop is exercised rather than mocked.
+TINY_ENFORMER = {"dim": 48, "dim_divisible_by": 8, "depth": 1, "heads": 2, "attn_dim_key": 8}
+
+
+class TestOutputBinsSetTheCrop:
+    """``output_bins`` is the upstream ``target_length`` crop: the forward output has that many bins."""
+
+    # 2048 bp / 128 bp = 16 bins before the crop; odd counts and 1 differ in parity from 16.
+    @pytest.mark.parametrize("output_bins", [16, 15, 8, 7, 4, 1])
+    def test_forward_output_has_the_declared_bins(self, output_bins: int) -> None:
+        from regrex.models.enformer import create_enformer
+
+        torch.manual_seed(0)
+        model = create_enformer(
+            target_names=["a", "b"], input_length=2048, output_bins=output_bins, **TINY_ENFORMER
+        ).eval()
+        x = torch.randint(0, NUM_BASES, (2, 2048))
+        onehot = torch.nn.functional.one_hot(x, NUM_BASES).float()
+        with torch.no_grad():
+            out = model(x)
+            assert out.shape == (2, model.output_bins, 2) == (2, output_bins, 2)
+            assert model.forward_onehot(onehot).shape == (2, output_bins, 2)
+
+    def test_forward_onehot_keeps_gradients_through_the_crop(self) -> None:
+        from regrex.models.enformer import create_enformer
+
+        torch.manual_seed(0)
+        model = create_enformer(target_names=["a"], input_length=2048, output_bins=1, **TINY_ENFORMER).eval()
+        onehot = torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 2048)), NUM_BASES).float()
+        onehot.requires_grad_(True)
+        model.forward_onehot(onehot).sum().backward()
+        assert onehot.grad is not None and torch.isfinite(onehot.grad).all()
+
+    def test_crop_keeps_the_central_bins(self) -> None:
+        """The cropped output equals the central slice of the uncropped one; an odd difference drops the last bin."""
+        from regrex.models.enformer import create_enformer
+
+        torch.manual_seed(0)
+        full = create_enformer(target_names=["a", "b"], input_length=2048, output_bins=16, **TINY_ENFORMER).eval()
+        x = torch.randint(0, NUM_BASES, (2, 2048))
+        with torch.no_grad():
+            reference = full(x)
+            for output_bins, start in [(8, 4), (7, 4), (1, 7)]:
+                torch.manual_seed(0)
+                model = create_enformer(
+                    target_names=["a", "b"], input_length=2048, output_bins=output_bins, **TINY_ENFORMER
+                ).eval()
+                torch.testing.assert_close(model(x), reference[:, start : start + output_bins])
+
+    def test_more_bins_than_the_trunk_produces_fails_with_geometry(self) -> None:
+        from regrex.models.enformer import create_enformer
+
+        with pytest.raises(ValueError, match="output_bins=17 exceeds input_length // bin_size = 16"):
+            create_enformer(target_names=["a"], input_length=2048, output_bins=17, **TINY_ENFORMER)
+
+    def test_zero_output_bins_fails_before_building(self) -> None:
+        from regrex.models.enformer import ExactOutputCrop
+
+        with pytest.raises(ValueError, match="target_length must be at least 1"):
+            ExactOutputCrop(0)
+
+    def test_matching_target_length_is_accepted(self) -> None:
+        from regrex.models.enformer import create_enformer
+
+        model = create_enformer(target_names=["a"], input_length=2048, output_bins=8, target_length=8, **TINY_ENFORMER)
+        with torch.no_grad():
+            assert model(torch.randint(0, NUM_BASES, (1, 2048))).shape == (1, 8, 1)
+
+    def test_contradicting_target_length_fails_before_building(self) -> None:
+        from regrex.models.enformer import create_enformer
+
+        with patch("regrex.models.enformer.Enformer.from_hparams") as build:
+            with pytest.raises(ValueError, match="target_length=896 contradicts output_bins=8"):
+                create_enformer(target_names=["a"], input_length=2048, output_bins=8, target_length=896)
+        build.assert_not_called()
+
+    @pytest.mark.parametrize("output_bins", [8, 7, 1])
+    def test_from_pretrained_crops_to_output_bins(self, tmp_path, output_bins: int) -> None:
+        from enformer_pytorch import Enformer
+
+        torch.manual_seed(0)
+        upstream = Enformer.from_hparams(output_heads={"human": 3}, **TINY_ENFORMER)  # default 896-bin crop
+        with patch("enformer_pytorch.modeling_enformer.from_pretrained", return_value=upstream):
+            model = EnformerWrapper.from_pretrained(targets_dir=tmp_path, input_length=2048, output_bins=output_bins)
+        with torch.no_grad():
+            out = model(torch.randint(0, NUM_BASES, (1, 2048)))
+        assert out.shape == (1, output_bins, 3) and model.output_bins == output_bins
+
+
+class TestOutputCropState:
+    """The shared crop keeps the wrapper's geometry and the adapter's runtime target length consistent."""
+
+    def test_trunk_and_checkpoint_paths_share_one_crop_instance(self) -> None:
+        from regrex.models.enformer import create_enformer
+        from regrex.models.output_crop import ExactOutputCrop
+
+        model = create_enformer(target_names=["a"], input_length=2048, output_bins=7, **TINY_ENFORMER)
+        crop = model.model.crop_final
+        assert isinstance(crop, ExactOutputCrop)
+        assert model.model._trunk[-2] is crop
+        assert crop.target_length == 7
+
+    def test_checkpointed_forward_onehot_keeps_exact_crop_and_gradients(self) -> None:
+        from regrex.models.enformer import create_enformer
+        from regrex.utils.sequence_encoding import indices_to_onehot
+
+        torch.manual_seed(0)
+        model = create_enformer(
+            target_names=["a"], input_length=2048, output_bins=7, use_checkpointing=True, **TINY_ENFORMER
+        ).eval()
+        onehot = indices_to_onehot(torch.randint(0, NUM_BASES, (1, 2048))).requires_grad_()
+        out = model.forward_onehot(onehot)
+        assert out.shape == (1, 7, 1)
+        out.sum().backward()
+        assert onehot.grad is not None and torch.isfinite(onehot.grad).all()
+
+    def test_finetuning_adapter_sets_a_shorter_exact_target_length(self) -> None:
+        """An eight-bin model trained through the adapter with four-bin targets gets four bins exactly."""
+        from regrex.models.enformer import create_enformer
+
+        torch.manual_seed(0)
+        model = create_enformer(target_names=["a"], input_length=2048, output_bins=8, **TINY_ENFORMER).eval()
+        adapter = model.get_finetuning_wrapper(num_tracks=1).eval()
+        x = torch.randint(0, NUM_BASES, (1, 2048))
+        with torch.no_grad():
+            preds = adapter(x, target=None)
+            assert preds.shape == (1, 8, 1)
+            loss = adapter(x, target=torch.ones(1, 4, 1))
+            assert torch.isfinite(loss)
+            assert model.model.crop_final.target_length == 4
+            # The adapter's prediction for one-bin targets really is one bin (no silent broadcast).
+            adapter.auto_set_target_length = True
+            model.model.set_target_length(1)
+            assert adapter(x).shape == (1, 1, 1)
+
+    def test_wrapper_forward_reasserts_output_bins_after_adapter_use(self) -> None:
+        from regrex.models.enformer import create_enformer
+
+        torch.manual_seed(0)
+        model = create_enformer(target_names=["a"], input_length=2048, output_bins=8, **TINY_ENFORMER).eval()
+        adapter = model.get_finetuning_wrapper(num_tracks=1).eval()
+        x = torch.randint(0, NUM_BASES, (1, 2048))
+        with torch.no_grad():
+            adapter(x, target=torch.ones(1, 4, 1))
+            assert model.model.crop_final.target_length == 4
+            assert model(x).shape == (1, 8, 1)
+            assert model.model.crop_final.target_length == model.output_bins == 8
+
+
+class TestInputLengthContract:
+    """A profile model's input must cover whole bins; a partial trailing bin has no shared grid."""
+
+    @pytest.mark.parametrize("input_length", [2047, 2049])
+    def test_input_not_covering_whole_bins_fails_before_building(self, input_length: int) -> None:
+        from regrex.models.enformer import create_enformer
+
+        with pytest.raises(ValueError, match="not a multiple of bin_size=128"):
+            create_enformer(target_names=["a"], input_length=input_length, output_bins=7, **TINY_ENFORMER)
+
+    def test_whole_bin_input_builds_and_matches_the_shared_grid(self) -> None:
+        """2048 bp gives 16 trunk bins; the model's 7 kept bins start where the shared helper says (bp 512)."""
+        from regrex.models.enformer import create_enformer
+        from regrex.utils.crop_geometry import center_crop_bins_to_bp
+
+        torch.manual_seed(0)
+        full = create_enformer(target_names=["a"], input_length=2048, output_bins=16, **TINY_ENFORMER).eval()
+        torch.manual_seed(0)
+        cropped = create_enformer(target_names=["a"], input_length=2048, output_bins=7, **TINY_ENFORMER).eval()
+        x = torch.randint(0, NUM_BASES, (1, 2048))
+        bp_start, bp_end = center_crop_bins_to_bp(2048, 128, 7)
+        with torch.no_grad():
+            torch.testing.assert_close(cropped(x), full(x)[:, bp_start // 128 : bp_end // 128])
+
+    def test_pretrained_loader_checks_the_contract_first(self) -> None:
+        with pytest.raises(ValueError, match="not a multiple of bin_size=128"):
+            EnformerWrapper.from_pretrained(input_length=196609, bin_size=128, output_bins=896)
