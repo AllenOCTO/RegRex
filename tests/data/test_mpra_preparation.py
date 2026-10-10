@@ -266,6 +266,28 @@ def test_missing_fold_column_must_be_declared_absent(tmp_path: Path) -> None:
         prepare_mpra_store(table_path, tmp_path / "bad.zarr", species=SPECIES)
 
 
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("seq", lambda seq: seq + "\x00INVALID"),
+        ("mean_value", lambda _: "-1.5\x00not-a-number"),
+        ("name", lambda _: "construct\x00suffix"),
+    ],
+)
+def test_nul_bytes_are_rejected_instead_of_truncating_the_field(tmp_path: Path, column: str, value) -> None:
+    table_path = tmp_path / "table.csv"
+    table = write_lentimpra_table(table_path)
+    table["name"] = [f"construct_{row}" for row in range(len(table))]
+    _corrupt(table, column, 3, value(str(table.loc[3, column]))).to_csv(table_path, index=False)
+    out = tmp_path / "bad.zarr"
+
+    with pytest.raises(ValueError, match=rf"row 3 \(line 5\) column '{column}' contains a NUL byte"):
+        prepare_mpra_store(table_path, out, species=SPECIES, id_column="name")
+
+    assert not out.exists()
+    assert _leftovers(tmp_path) == []
+
+
 def test_repeated_header_names_are_rejected(tmp_path: Path) -> None:
     table_path = tmp_path / "table.csv"
     table = write_lentimpra_table(table_path)

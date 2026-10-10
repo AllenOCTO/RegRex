@@ -116,6 +116,28 @@ def _row(index: int) -> str:
     return f"row {index} (line {index + 2})"
 
 
+def _reject_nul(text: str, header: Sequence[str], *, label: str) -> NoReturn:
+    """Name the first field holding a NUL byte; the pandas parser would silently truncate it there."""
+    reader = csv.reader(io.StringIO(text))
+    count, first = 0, None
+    data_row = -1  # pandas skips blank lines, so only non-empty records count as data rows
+    for record in reader:
+        if record and reader.line_num > 1:
+            data_row += 1
+        for position, field in enumerate(record):
+            if "\x00" in field:
+                count += 1
+                if first is None:
+                    column = header[position] if position < len(header) else f"#{position}"
+                    where = "the header" if data_row < 0 else f"row {data_row} (line {reader.line_num})"
+                    first = f"{where} column {column!r}"
+    _fail(
+        ValueError,
+        f"{label}: {first} contains a NUL byte ({count} field(s)). NUL is not valid in a construct, activity, "
+        "split, fold or ID, and fields are never truncated; fix the table.",
+    )
+
+
 def _check_columns(
     table: pd.DataFrame,
     columns: Mapping[str, str | None],
@@ -357,6 +379,8 @@ def prepare_mpra_store(
     repeated = sorted({name for name in header if header.count(name) > 1})
     if repeated:
         _fail(ValueError, f"{label}: the header repeats column name(s) {repeated}; each column needs one name.")
+    if "\x00" in text:
+        _reject_nul(text, header, label=label)
     table = pd.read_csv(io.StringIO(text), dtype=str, keep_default_na=False)
     if table.empty:
         _fail(ValueError, f"{label}: the table has no data rows.")
