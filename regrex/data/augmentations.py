@@ -146,6 +146,15 @@ class ReverseComplement(Augmentation):
         source = group["target"] if "target" in group else targets
         bin_size = targets.attrs.get("bin_size", source.attrs.get("bin_size"))
         target_mode = targets.attrs.get("target_mode", source.attrs.get("target_mode"))
+        if self.p > 0 and bin_size is None and target_mode != "bed_region":
+            logger.warning(
+                "[%s] target array declares no 'bin_size', so ReverseComplement cannot verify that the target "
+                "span is symmetric within input_length=%d; assuming the %d target bins span the whole input. "
+                "Publish 'bin_size'/'target_mode' on the target array to make this check explicit.",
+                getattr(dataset, "species", "?"),
+                dataset.input_length,
+                targets.shape[1],
+            )
         if self.p > 0 and bin_size is not None and target_mode != "bed_region":
             if isinstance(bin_size, bool) or not isinstance(bin_size, int) or bin_size < 1:
                 msg = f"ReverseComplement requires a positive integer target bin_size, got {bin_size!r}."

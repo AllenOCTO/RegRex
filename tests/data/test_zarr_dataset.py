@@ -59,6 +59,20 @@ def test_reverse_complement_rejects_asymmetric_target_span(tmp_path, input_lengt
         SingleSpecieDataset(**kwargs, augmentations=[ReverseComplement(p=1)])
 
 
+def test_reverse_complement_without_bin_size_metadata_warns(tmp_path, caplog):
+    """A store without target geometry attrs cannot be checked; the assumption is logged, not silent."""
+    store = make_store(tmp_path / "ds.zarr", input_length=2048, output_bins=8)
+    kwargs = {
+        "zarr_root": store,
+        "species": "human",
+        "split": "train",
+        "split_config": {"method": "chromosome", "train_chroms": ["chr1"]},
+    }
+    with caplog.at_level("WARNING"):
+        SingleSpecieDataset(**kwargs, augmentations=[ReverseComplement(p=1)])
+    assert "cannot verify that the target span is symmetric" in caplog.text
+
+
 def test_reverse_complement_preserves_symmetric_target_positions(tmp_path):
     store = make_store(tmp_path / "ds.zarr", input_length=2048, output_bins=8)
     group = zarr.open_group(store, mode="a")["human"]
