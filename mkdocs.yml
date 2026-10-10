@@ -138,7 +138,7 @@ nav:
           - Single-Species: guides/data-preparation/single-species.md
           - Multi-Species: guides/data-preparation/multi-species.md
           - Published TFRecords (Enformer/Borzoi): guides/data-preparation/published-tfrecords.md
-          - MPRA Constructs: guides/data-preparation/mpra.md
+          - Supervised Sequence Tables: guides/data-preparation/tables.md
   - Infrastructure:
       - infrastructure/index.md
       - Docker: infrastructure/docker.md

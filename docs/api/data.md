@@ -77,7 +77,17 @@ usage patterns.
       show_source: true
       members_order: source
 
-## MPRA preparation
+## Table preparation
+
+::: regrex.data.table_preparation
+    options:
+      show_source: true
+      members_order: source
+
+::: regrex.data.store_assembly
+    options:
+      show_source: true
+      members_order: source
 
 ::: regrex.data.mpra_preparation
     options:

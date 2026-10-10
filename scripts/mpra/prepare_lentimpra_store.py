@@ -3,7 +3,7 @@
 Takes the CSV written by ``scripts/mpra/prepare_lentimpra.py`` (281 bp constructs with ``seq``,
 ``mean_value``, ``split`` and ``fold`` columns) and writes a new Zarr store. Constructs, row order
 and splits are kept as supplied; see ``regrex.data.mpra_preparation.prepare_mpra_store`` and
-``docs/guides/data-preparation/mpra.md``.
+``docs/guides/data-preparation/tables.md``.
 
 Example:
     uv run python scripts/mpra/prepare_lentimpra_store.py \\
