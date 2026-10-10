@@ -1,17 +1,156 @@
 """Unit tests for checkpoint path resolution and W&B run continuity."""
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import lightning as L
 import pytest
+import torch
 from omegaconf import OmegaConf
+from torch.utils.data import DataLoader
 
+from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.checkpoint_utils import (
     get_wandb_run_id,
     resolve_ckpt_path,
     save_wandb_run_id,
     setup_logger_with_wandb_resume,
 )
+
+
+def _selected_module(names):
+    """Small real frozen-backbone probe with selectable learned output rows."""
+    source_config = {
+        "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
+        "target_names": ["A", "B", "C"],
+        "input_length": 16,
+        "output_bins": 1,
+        "first_conv_filters": 4,
+        "first_conv_filter_size": 3,
+        "first_conv_pool": None,
+        "first_conv_activation": None,
+        "first_conv_normalization": None,
+        "first_conv_dropout": None,
+        "n_dil_layers": 0,
+        "num_filters": 4,
+        "filter_size": 3,
+        "activation": None,
+        "normalization": None,
+        "dropout": None,
+        "output_activation": None,
+        "dense_bias": True,
+    }
+    return BaseLightningModule(
+        mode="single-species",
+        species="human",
+        target_names=names,
+        model_config={},
+        optimizer_config={"_target_": "torch.optim.Adam"},
+        scheduler_config={"_target_": "torch.optim.lr_scheduler.StepLR", "step_size": 10},
+        loss_fn_config={"_target_": "torch.nn.MSELoss"},
+        learning_rate=1e-3,
+        train_metrics_config=[],
+        val_metrics_config=[],
+        finetuning_config={
+            "pretrained_model": source_config,
+            "output_tracks": names,
+            "freezing": {"unfreeze_groups": ["head"]},
+        },
+        input_length=16,
+    )
+
+
+def _resume_trainer():
+    return L.Trainer(
+        accelerator="cpu",
+        devices=1,
+        max_epochs=1,
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+        num_sanity_val_steps=0,
+    )
+
+
+@pytest.fixture
+def selected_checkpoint(tmp_path):
+    module = _selected_module(["C", "A"])
+    loader = DataLoader(
+        [
+            {
+                "seq": torch.zeros(16, dtype=torch.long),
+                "target": torch.ones(1, 2),
+                "content_mask": torch.ones(16, dtype=torch.bool),
+            }
+        ],
+        batch_size=1,
+    )
+    trainer = _resume_trainer()
+    trainer.fit(module, train_dataloaders=loader)
+    path = tmp_path / "last.ckpt"
+    trainer.save_checkpoint(path)
+    return path, module, loader, trainer.optimizers[0].state_dict()
+
+
+@pytest.mark.parametrize("names", [["A", "C"], ["B", "A"]])
+def test_trainer_resume_rejects_changed_output_identities(selected_checkpoint, names):
+    path, _, loader, _ = selected_checkpoint
+    module = _selected_module(names)
+    before = {key: value.clone() for key, value in module.state_dict().items()}
+    with patch.object(module, "load_state_dict", wraps=module.load_state_dict) as load_weights:
+        with patch.object(torch.optim.Adam, "load_state_dict") as load_optimizer:
+            with pytest.raises(ValueError, match="target_names.*same order"):
+                _resume_trainer().fit(module, train_dataloaders=loader, ckpt_path=path)
+            load_weights.assert_not_called()
+            load_optimizer.assert_not_called()
+    for key, value in module.state_dict().items():
+        torch.testing.assert_close(value, before[key])
+
+
+def test_trainer_resume_preserves_matching_outputs_and_adam_state(selected_checkpoint):
+    path, saved_module, loader, saved_optimizer = selected_checkpoint
+    module = _selected_module(["C", "A"])
+    trainer = _resume_trainer()
+    trainer.fit(module, train_dataloaders=loader, ckpt_path=path)
+    assert trainer.global_step == 1
+    assert module.model.target_names == ["C", "A"]
+    for key, value in module.state_dict().items():
+        torch.testing.assert_close(value, saved_module.state_dict()[key])
+    restored_optimizer = trainer.optimizers[0].state_dict()
+    assert saved_optimizer["state"]
+    for param, state in saved_optimizer["state"].items():
+        for key, value in state.items():
+            torch.testing.assert_close(restored_optimizer["state"][param][key], value)
+
+
+def test_selected_checkpoint_reloads_for_explicit_adaptation(selected_checkpoint):
+    from regrex.models.head_builder import select_outputs
+
+    path, saved_module, _, _ = selected_checkpoint
+    loaded = BaseLightningModule.load_from_checkpoint(path)
+    adapted, _ = select_outputs(loaded.model, ["A", "C"])
+    seq = torch.zeros(1, 16, dtype=torch.long)
+    torch.testing.assert_close(adapted(seq), saved_module(seq)[..., [1, 0]])
+    assert not loaded.configure_optimizers()["optimizer"].state
+
+
+@pytest.mark.parametrize(
+    "saved_names",
+    [None, {"human": ["A", "C"], "mouse": ["M"]}, {"human": ["C", "A"]}],
+)
+def test_checkpoint_names_require_metadata_and_matching_species(saved_names):
+    module = SimpleNamespace(model=SimpleNamespace(target_names={"human": ["C", "A"], "mouse": ["M"]}))
+    with pytest.raises(ValueError, match="target_names.*same order"):
+        BaseLightningModule.on_load_checkpoint(module, {"hyper_parameters": {"target_names": saved_names}})
+
+
+def test_checkpoint_names_allow_matching_species_regardless_of_mapping_order():
+    module = SimpleNamespace(model=SimpleNamespace(target_names={"human": ["C", "A"], "mouse": ["M"]}))
+    BaseLightningModule.on_load_checkpoint(
+        module, {"hyper_parameters": {"target_names": {"mouse": ["M"], "human": ["C", "A"]}}}
+    )
 
 
 @pytest.fixture

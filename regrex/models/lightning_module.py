@@ -304,6 +304,25 @@ class BaseLightningModule(L.LightningModule):
 
         return finetuning_model
 
+    def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        """Reject relabelled outputs before Lightning restores weights or optimizer state.
+
+        Full-state resume must preserve each output's identity and order (per species
+        for multi-species models). Output adaptation belongs to explicit pretrained
+        model loading followed by a fresh optimizer, not training-state resume.
+        """
+        saved_names = _to_plain(checkpoint.get("hyper_parameters", {}).get("target_names"))
+        live_names = _to_plain(self.model.target_names)
+        if saved_names is None or saved_names != live_names:
+            msg = (
+                "Cannot restore checkpoint: saved target_names must match the live model's target_names "
+                "in the same order for every species. Restore the original selection to resume, or "
+                "adapt the checkpoint explicitly in a new run with a fresh optimizer. "
+                "Checkpoints without target_names cannot be safely resumed."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
     # ------------------------------------------------------------------
     # Forward
     # ------------------------------------------------------------------

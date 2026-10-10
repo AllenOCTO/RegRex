@@ -71,6 +71,44 @@ def test_gradients_flow_through_values():
     torch.testing.assert_close(x.grad, torch.tensor([[0.5, 0.5, 0.0, 0.0]]))
 
 
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+@pytest.mark.parametrize(("length", "value"), [(1024, 100.0), (131072, 1.0)])
+def test_reduced_precision_sums_and_counts_do_not_overflow(dtype, length, value):
+    x = torch.full((1, 2, length), value, dtype=dtype, requires_grad=True)
+    mask = torch.ones(1, 1, length, dtype=torch.bool)
+    result = masked_mean(x, mask, dim=-1, keepdim=True)
+    assert result.dtype == dtype
+    assert torch.isfinite(result).all()
+    torch.testing.assert_close(result, torch.full((1, 2, 1), value, dtype=dtype))
+    result.sum().backward()
+    assert torch.isfinite(x.grad).all()
+    torch.testing.assert_close(x.grad, torch.full_like(x, 1 / length))
+
+
+@pytest.mark.parametrize(
+    "device",
+    ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable"))],
+)
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+@pytest.mark.parametrize("valid_length", [1024, 768, 0])
+def test_masked_mean_under_autocast_matches_fp32_reference(device, dtype, valid_length):
+    x = torch.full((1, 1024, 1), 100.0, device=device, requires_grad=True)
+    weight = torch.ones(1, 1, device=device, requires_grad=True)
+    mask = torch.arange(1024, device=device).view(1, 1024, 1) < valid_length
+    with torch.autocast(device_type=device, dtype=dtype):
+        features = torch.nn.functional.linear(x, weight)
+        assert features.dtype == dtype
+        result = masked_mean(features, mask, dim=1)
+    reference = (features.float() * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1)
+    torch.testing.assert_close(result, reference.to(dtype))
+    assert torch.isfinite(result).all()
+    result.sum().backward()
+    assert torch.isfinite(x.grad).all()
+    assert torch.isfinite(weight.grad).all()
+    expected_grad = mask.expand_as(x).float() / max(valid_length, 1)
+    torch.testing.assert_close(x.grad, expected_grad, rtol=1e-2, atol=1e-6)
+
+
 def test_out_of_range_dim_raises_value_error():
     x = torch.randn(2, 3)
     mask = torch.ones(2, 3, dtype=torch.bool)

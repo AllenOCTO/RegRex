@@ -217,9 +217,25 @@
 
 * **models:** `DilatedCNNAdapter` now passes `content_mask` to the DilatedCNN pooling and reports
   `consumes_content_mask=True`, so a finetuned DilatedCNN averages over real sequence only, like the bare
-  model, instead of letting padding dilute its predictions. Fixed-length data is unaffected (the mask is all
-  real). A DilatedCNN finetuned through the adapter before this fix learned with padding included, so its
+    model, instead of letting padding dilute its predictions. All-real masks preserve the mathematical mean
+    for fixed-length data, but reduced-precision rounding may differ. A DilatedCNN finetuned through the
+    adapter before this fix learned with padding included, so its
   predictions on padded inputs change; retrain it if it is used with variable-length, padded data.
+
+* **training:** checkpoint restoration checks saved `target_names` against the live model in order,
+    including each species, before restoring weights or optimizer state. Same-width reordered or renamed
+    outputs now fail instead of silently inheriting another output's learned parameters and Adam state.
+    Restore the original selection to resume; to adapt outputs, load the pretrained checkpoint explicitly
+    and start a new run with a fresh optimizer. Checkpoints without target-name metadata are rejected;
+    recover the verified original names from the training configuration before restoring them.
+
+* **models:** masked pooling promotes FP16/BF16 values and masks to FP32 for products, sums, counts
+    and division, then casts the mean back to the feature dtype. Representable means no longer overflow
+    just because their intermediate sums or counts exceed FP16 range.
+
+* **training:** validation track plots use the same sequence normalization, content-mask resolution
+    and mask-aware model forwarding as validation loss and metrics, including multi-species batches.
+    Collected plot predictions are converted to FP32 for NumPy compatibility under BF16 autocast.
 
 * **models:** `EnformerWrapper` now crops its output to exactly `output_bins`, in `create_enformer`,
   checkpoint reloads and `from_pretrained`. Before, the crop stayed at 896 bins whatever `output_bins`

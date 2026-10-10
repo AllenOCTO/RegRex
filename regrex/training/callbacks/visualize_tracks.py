@@ -10,7 +10,7 @@ import lightning as L
 import numpy as np
 import torch
 
-from regrex.training.batch_utils import center_crop_target
+from regrex.training.batch_utils import center_crop_target, forward_batch
 from regrex.training.callbacks._figure_logging import log_figure
 from regrex.utils.visualize_tracks import create_track_plot
 
@@ -65,7 +65,7 @@ class VisualizeTracksCallback(L.Callback):
         batch_size = batch["seq"].shape[0]
 
         with torch.no_grad():
-            predictions = pl_module(batch["seq"].to(pl_module.device))
+            predictions, _ = forward_batch(batch, pl_module.model, pl_module.device)
 
             # Get targets
             targets = batch["target"]
@@ -83,7 +83,7 @@ class VisualizeTracksCallback(L.Callback):
                     # Fill up to n_samples
                     self.sample_data.append(
                         {
-                            "output": predictions[i].detach().cpu().numpy(),
+                            "output": predictions[i].detach().float().cpu().numpy(),
                             "target": targets[i].cpu().numpy(),
                         }
                     )
@@ -92,7 +92,7 @@ class VisualizeTracksCallback(L.Callback):
                     j = self.rng.randint(0, self.batches_seen * batch_size)
                     if j < self.n_samples:
                         self.sample_data[j] = {
-                            "output": predictions[i].detach().cpu().numpy(),
+                            "output": predictions[i].detach().float().cpu().numpy(),
                             "target": targets[i].cpu().numpy(),
                         }
 
@@ -111,7 +111,8 @@ class VisualizeTracksCallback(L.Callback):
                 batch_size = species_batch["seq"].shape[0]
 
                 # Get predictions for this species
-                predictions = pl_module(species_batch["seq"].to(pl_module.device))[species]
+                predictions_by_species, _ = forward_batch(species_batch, pl_module.model, pl_module.device)
+                predictions = predictions_by_species[species]
 
                 # Get targets
                 targets = species_batch["target"]
@@ -130,7 +131,7 @@ class VisualizeTracksCallback(L.Callback):
                         # Fill up to n_samples
                         self.sample_data[species].append(
                             {
-                                "output": predictions[i].detach().cpu().numpy(),
+                                "output": predictions[i].detach().float().cpu().numpy(),
                                 "target": targets[i].cpu().numpy(),
                             }
                         )
@@ -139,7 +140,7 @@ class VisualizeTracksCallback(L.Callback):
                         j = self.rng.randint(0, self.batches_seen * batch_size)
                         if j < self.n_samples:
                             self.sample_data[species][j] = {
-                                "output": predictions[i].detach().cpu().numpy(),
+                                "output": predictions[i].detach().float().cpu().numpy(),
                                 "target": targets[i].cpu().numpy(),
                             }
 

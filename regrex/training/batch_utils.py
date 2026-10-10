@@ -296,6 +296,33 @@ def compute_masked_loss(
     return loss_fn(output_valid, target_valid)
 
 
+def forward_batch(
+    batch: dict[str, torch.Tensor], model: torch.nn.Module, device: torch.device
+) -> tuple[torch.Tensor | dict[str, torch.Tensor], torch.Tensor]:
+    """Predict from a batch using the shared sequence and content-mask contract.
+
+    Used by loss/metric processing and prediction visualization. Move sequences to
+    ``device``, normalize invalid indices, resolve and check the explicit/fallback
+    ``(B, L)`` content mask, and forward it only to models that consume it.
+    Returns predictions (a tensor or species-keyed mapping) and the resolved mask.
+    No loss is computed and autograd/precision contexts are left to the caller.
+    """
+    seq = batch["seq"].to(device, non_blocking=True)
+    if seq.max() > N_INDEX:
+        logger.warning(
+            "Sequence tensor contains values > %d; replacing them with %d for padding.",
+            N_INDEX,
+            PADDING_INDEX,
+        )
+        seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)
+    content_mask = _resolve_and_check_content_mask(batch, seq)
+    if getattr(model, "consumes_content_mask", False):
+        output = model(seq, content_mask=content_mask)
+    else:
+        output = model(seq)
+    return output, content_mask
+
+
 def process_single_batch(
     batch: dict[str, torch.Tensor],
     model: torch.nn.Module,
@@ -313,23 +340,9 @@ def process_single_batch(
     Returns:
         Tuple of ``(loss, output, target, mask)``.
     """
-    seq = batch["seq"].to(device, non_blocking=True)  # B (batch), L (seq len)
-    if seq.max() > N_INDEX:
-        logger.warning(
-            "Sequence tensor contains values > %d; replacing them with %d for padding.",
-            N_INDEX,
-            PADDING_INDEX,
-        )
-        seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)  # replace invalid indices with padding
-    content_mask = _resolve_and_check_content_mask(batch, seq)
+    output, content_mask = forward_batch(batch, model, device)
+    assert isinstance(output, torch.Tensor), "Single-species model must return a tensor"
     target = batch["target"].to(device, non_blocking=True)  # B, bins, C
-
-    # Pass the content mask only to models that consume it (length-pooling models
-    # exclude fill from the GAP); others keep the unchanged single-arg call.
-    if getattr(model, "consumes_content_mask", False):
-        output = model(seq, content_mask=content_mask)  # B, bins, C
-    else:
-        output = model(seq)  # B, bins, C
 
     # Debug logging
     logger.debug("Output shape after model forward: %s", output.shape)
@@ -347,7 +360,7 @@ def process_single_batch(
             target=target,
             mask=batch.get("target_mask"),
             output_length=output.size(1),
-            input_bins=seq.size(1) // bin_size,
+            input_bins=content_mask.size(1) // bin_size,
         )
         logger.debug("Target shape after cropping: %s", target.shape)
     else:
@@ -415,22 +428,10 @@ def process_multi_batch(
             continue
 
         batch = batch_dict[species]
-        seq = batch["seq"].to(device, non_blocking=True)
-        if seq.max() > N_INDEX:
-            logger.warning(
-                "Sequence tensor contains values > %d; replacing them with %d for padding.",
-                N_INDEX,
-                PADDING_INDEX,
-            )
-            seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)  # Replace invalid indices with padding
-        content_mask = _resolve_and_check_content_mask(batch, seq)
+        predictions, content_mask = forward_batch(batch, model, device)
+        assert isinstance(predictions, dict), "Multi-species model must return a species-keyed mapping"
+        output = predictions[species]
         target = batch["target"].to(device, non_blocking=True)
-
-        # Pass the content mask only to models that consume it (see process_single_batch).
-        if getattr(model, "consumes_content_mask", False):
-            output = model(seq, content_mask=content_mask)[species]
-        else:
-            output = model(seq)[species]
 
         bin_size = getattr(model, "bin_size", 128)
         # Align both crops on the original input grid.
@@ -439,7 +440,7 @@ def process_multi_batch(
                 target=target,
                 mask=batch.get("target_mask"),
                 output_length=output.size(1),
-                input_bins=seq.size(1) // bin_size,
+                input_bins=content_mask.size(1) // bin_size,
             )
         else:
             target_mask_from_item = batch.get("target_mask")

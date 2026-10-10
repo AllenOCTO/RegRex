@@ -27,8 +27,10 @@ def masked_mean(x: torch.Tensor, mask: torch.Tensor, dim: int, keepdim: bool = F
     Shape contract: ``mask`` must broadcast to ``x``'s shape. A per-position content mask
     of shape ``(B, L)`` reducing features ``(B, C, L)`` over ``dim=-1`` must first be
     unsqueezed to ``(B, 1, L)`` by the caller so it broadcasts across channels. ``mask`` is
-    moved to ``x``'s device and cast to ``x.dtype`` for the multiply, so a boolean content
-    mask (``True`` = keep), including one on a different device, works directly.
+    moved to ``x``'s device, so a boolean content mask (``True`` = keep), including one
+    on a different device, works directly. FP16/BF16 values and masks are promoted to
+    FP32 for multiplication, sums, counts and division; the result is cast back to the
+    feature dtype. This avoids overflowing an intermediate sum when the mean is finite.
 
     Empty-mask behaviour: if every position selected by ``dim`` is masked out, the
     denominator is clamped to 1 and the slice returns ``0`` rather than ``NaN``. A real
@@ -47,16 +49,19 @@ def masked_mean(x: torch.Tensor, mask: torch.Tensor, dim: int, keepdim: bool = F
         msg = f"dim {dim} out of range for tensor of rank {x.dim()}"
         logger.error(msg)
         raise ValueError(msg)
-    mask = mask.to(device=x.device, dtype=x.dtype)
+    reduced_precision = x.dtype in (torch.float16, torch.bfloat16)
+    accumulation_dtype = torch.float32 if reduced_precision else x.dtype
+    mask = mask.to(device=x.device, dtype=accumulation_dtype)
     try:
         mask = torch.broadcast_to(mask, x.shape)
     except RuntimeError as error:
         msg = f"mask shape {tuple(mask.shape)} cannot broadcast to x shape {tuple(x.shape)}"
         logger.error(msg)
         raise ValueError(msg) from error
-    numerator = (x * mask).sum(dim=dim, keepdim=keepdim)
+    numerator = (x.to(accumulation_dtype) * mask).sum(dim=dim, keepdim=keepdim)
     denominator = mask.sum(dim=dim, keepdim=keepdim).clamp(min=1)
-    return numerator / denominator
+    result = numerator / denominator
+    return result.to(x.dtype) if reduced_precision else result
 
 
 def _apply_bin_mask(x: torch.Tensor, bin_mask: torch.Tensor | None) -> torch.Tensor:
