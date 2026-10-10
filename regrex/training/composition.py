@@ -200,10 +200,26 @@ class TrainingComposition:
         """Return every reason YAML cannot replay this run, reading live weights once to detect edits."""
         blockers = list(self.blockers)
         if self.model_config.reason is None and not self.weights_checked:
-            reason = replay_reason(self.model.state, self.seed)
+            reason = self.model_recipe_reason() or replay_reason(self.model.state, self.seed)
             if reason is not None:
                 blockers.append(reason)
         return blockers
+
+    def model_recipe_reason(self) -> str | None:
+        """Compare the live state's recipe with this composition's captured, Data-bound recipe.
+
+        A matching weight digest only proves the state's *current* recipe. Another run
+        can adopt a new checkpoint and reset that digest without updating this composition.
+        Compare the CLI descriptions first; an unbuilt declaration and its Data-bound
+        materialization have the same description, but a newly adopted checkpoint does not.
+        """
+        if self.model_config.reason is None and model_config(self.rebind(), self.context) != self.model_config:
+            return (
+                "The model recipe has changed since this Training was constructed (for example, another "
+                "Training used the shared Model). Construct a new Training with the current Model, or use "
+                "a separate Model for the original recipe."
+            )
+        return None
 
     def for_run(self) -> TrainingComposition:
         """Return this composition with its export blockers fixed now, before a run trains the Model.
@@ -215,6 +231,15 @@ class TrainingComposition:
     def rebind(self) -> BoundModel:
         """Bind the Model to the Data again; after it is built or loaded, its actual facts are compared."""
         return _bind(self.model.state, self.data, self.species, OmegaConf.select(self.config, "data.target_array"))
+
+    def recheck(self) -> tuple[RuleResult, ...]:
+        """Re-evaluate binding, task and freezing requirements using the materialized Model's facts."""
+        bound = self.rebind()
+        return (
+            *bound.results,
+            *_task_results(self.config, self.task, self.data, bound),
+            *_freezing_results(self.config, bound),
+        )
 
     def run_config(self) -> DictConfig:
         """Return a new, writable config to execute, with ``${hydra:runtime.output_dir}`` filled in."""

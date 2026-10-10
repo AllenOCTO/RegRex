@@ -29,7 +29,7 @@ import regrex as rr
 import regrex.experiments as rexp
 import regrex.train as train_module
 from regrex._config import _config_path
-from regrex.data.annotation_access import add_split
+from regrex.data.annotation_access import add_annotation_variable, add_split
 from regrex.data.target_storage import publish_target_metadata
 from regrex.models._model_state import _ModelState
 from regrex.models.alphagenome import AlphaGenomeWrapper
@@ -517,8 +517,9 @@ assert torch.equal(torch.get_rng_state(), before[2]), "torch"
     assert completed.returncode == 0, completed.stderr[-2000:]
 
 
+@pytest.mark.parametrize("mask_source", ["target", "content"])
 @pytest.mark.parametrize(("value", "error"), [(float("nan"), None), (-1.0, "targets.finite_nonnegative")])
-def test_run_checks_every_unmasked_target(tmp_path, value, error):
+def test_run_checks_every_unmasked_target(tmp_path, value, error, mask_source):
     """A NaN in a masked edge bin is allowed; a negative count in a used bin stops the run."""
     family = FAMILIES["enformer"]
     conf = _config_dir(tmp_path, "enformer", family)
@@ -535,6 +536,13 @@ def test_run_checks_every_unmasked_target(tmp_path, value, error):
             "tgt_n_right_invalid": np.zeros(n, dtype=np.int64),
         }
     )
+    if mask_source == "content":
+        # No target invalidity columns: the loader must omit target_mask and let
+        # the loss/validator derive it from content in the central scored window.
+        model = rr.Model("tiny_enformer", config_dirs=[conf])
+        scored_length = family.output_bins * model.bin_size
+        sequences["left_pad"] = (family.input_length - scored_length) // 2 + model.bin_size
+        sequences = sequences.drop(columns=["tgt_n_left_invalid", "tgt_n_right_invalid"])
     store = make_store(
         tmp_path / "s.zarr", species="human", input_length=family.input_length, output_bins=8, sequences=sequences
     )
@@ -613,3 +621,63 @@ def test_run_refuses_requirements_it_cannot_check(tmp_path):
     with pytest.raises(NotImplementedError, match="loader.memory_store"):
         training.run()
     assert not (tmp_path / "run").exists()
+
+
+@pytest.mark.parametrize("pairing", [None, [1, 2, 0], [1, 0, 2]])
+def test_stranded_reverse_complement_requires_verified_pairing(tmp_path, pairing):
+    family = FAMILIES["dilated_cnn"]
+    conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
+    store = data.config["zarr_root"]
+    add_annotation_variable(store, "human", "tracks", "strand", ["+", "-", "."], description="Strand", role="strand")
+    if pairing is not None:
+        zarr.open_group(store)["human"]["target"].attrs["track_strand_pair"] = pairing
+    data = rr.Data(store).select(species="human").split("fold_0")
+    task = rexp.TrainingTask(
+        family.task,
+        requires={
+            "data": {"target_kind": ["continuous"]},
+            "model": {"output": "scalar"},
+            "augment": {"reverse_complement": {"stranded": [False, True]}},
+        },
+    )
+    training = rexp.Training(
+        model=rr.Model("tiny_dilated_cnn", config_dirs=[conf]),
+        data=data,
+        task=task,
+        max_epochs=1,
+        batch_size=4,
+        num_workers=0,
+        augment=[{"reverse_complement": {"p": 1.0}}],
+        output_dir=tmp_path / "run",
+        config_dirs=[conf],
+        overrides=OVERRIDES,
+    )
+    assert any(
+        r["rule"] == "requires.augment.reverse_complement" for r in training.preview()["compatibility"]["deferred"]
+    )
+    if pairing == [1, 0, 2]:
+        assert np.isfinite(training.run().metrics["val__loss"])
+    else:
+        with pytest.raises(ValueError, match="track_strand_pair"):
+            training.run()
+        assert not list((tmp_path / "run").rglob("*.ckpt"))
+
+
+def test_preconstructed_training_rejects_changed_shared_model_recipe(tmp_path):
+    family = FAMILIES["dilated_cnn"]
+    conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
+    model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
+    first = _training(model, data, family, conf, tmp_path / "first")
+    second = _training(model, data, family, conf, tmp_path / "second")
+    assert second.preview()["exportable"]
+    first.run()
+    assert not second.preview()["exportable"]
+    with pytest.raises(ValueError, match="model recipe.*changed"):
+        second.to_yaml(tmp_path / "stale.yaml")
+    with pytest.raises(ValueError, match="model recipe.*changed"):
+        second.run()
+    assert not (tmp_path / "second").exists()
+    # The finished run keeps its original, frozen scratch recipe for replay.
+    first.to_yaml(tmp_path / "first.yaml")
+    continued = _training(model, data, family, conf, tmp_path / "continued")
+    assert continued.preview()["exportable"]

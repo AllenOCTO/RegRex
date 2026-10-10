@@ -23,7 +23,9 @@ from lightning.pytorch.callbacks import ModelCheckpoint
 from omegaconf import OmegaConf
 
 from regrex._config import _config_error
+from regrex.data.augmentations import ReverseComplement
 from regrex.models.base import BaseModel
+from regrex.training.batch_utils import _resolve_and_check_content_mask, prepare_targets
 from regrex.training.composition import TrainingComposition
 from regrex.utils.global_state import preserved_global_state
 from regrex.utils.logger import setup_logger
@@ -66,6 +68,13 @@ _PREDICTION_CHECKS: dict[str, _Check] = {"predictions.nonnegative": _nonnegative
 # Obligations the run itself enforces: apply_freezing_config rejects unknown groups, and
 # _BatchContract.on_fit_start requires train and validation rows.
 _ENFORCED_BY_RUN = frozenset({"freezing.groups", "partitions.membership"})
+# Deferred metadata rules must have a named execution-time validator. Built rules
+# are re-evaluated after materialization; strand pairing is checked on the actual
+# training dataset before Lightning reads even its first sanity-validation batch.
+_BUILT_RULES = frozenset(
+    {"binding.input_length", "binding.target_names", "binding.output_bins", "requires.model.output"}
+)
+_STRAND_PAIRING_RULE = "requires.augment.reverse_complement"
 
 
 @dataclass(frozen=True)
@@ -103,6 +112,9 @@ def execute(composition: TrainingComposition) -> TrainingRun:
             f"Training.run: {checkpoint_dir} already holds checkpoints. Choose a new output_dir (or "
             "checkpoint dirpath); resuming a run is not supported yet.",
         )
+    stale_recipe = composition.model_recipe_reason()
+    if stale_recipe is not None:
+        raise _config_error(ValueError, f"Training.run: {stale_recipe}")
     frozen = composition.for_run()
     state = composition.model.state
     with preserved_global_state():
@@ -186,18 +198,22 @@ def _require_ready(composition: TrainingComposition) -> None:
 
 
 def _require_built_fit(composition: TrainingComposition) -> None:
-    """Bind the built or loaded model to the Data again, now that its saved facts are known."""
+    """Re-evaluate all Model-dependent requirements, not just the Model/Data binding."""
     problems = [
-        f"{result.rule}: {result.reason}" for result in composition.rebind().results if result.outcome != "PASS"
+        f"{result.rule}: {result.reason}"
+        for result in composition.recheck()
+        if result.outcome != "PASS"
+        and not (result.outcome == "UNKNOWN" and result.cause == "deferred" and result.rule == _STRAND_PAIRING_RULE)
     ]
     if problems:
         raise _config_error(
             ValueError,
-            "Training.run: the built model does not fit the Data:\n" + "\n".join(f"  - {p}" for p in problems),
+            "Training.run: the built model does not fit the Data or task:\n" + "\n".join(f"  - {p}" for p in problems),
         )
 
 
 def _batch_checks(composition: TrainingComposition) -> _BatchContract:
+    deferred = [r for r in composition.results if r.outcome == "UNKNOWN" and r.cause == "deferred"]
     unsupported = [
         f"{obligation.check}: {obligation.reason}"
         for obligation in composition.obligations
@@ -205,6 +221,11 @@ def _batch_checks(composition: TrainingComposition) -> _BatchContract:
         and obligation.check not in _PREDICTION_CHECKS
         and obligation.check not in _ENFORCED_BY_RUN
     ]
+    unsupported.extend(
+        f"{result.rule}: {result.reason}"
+        for result in deferred
+        if result.rule not in _BUILT_RULES and result.rule != _STRAND_PAIRING_RULE
+    )
     if unsupported:
         raise _config_error(
             NotImplementedError,
@@ -217,6 +238,7 @@ def _batch_checks(composition: TrainingComposition) -> _BatchContract:
     return _BatchContract(
         {**_ALWAYS, **{name: check for name, check in _TARGET_CHECKS.items() if name in checks}},
         {name: check for name, check in _PREDICTION_CHECKS.items() if name in checks},
+        strand_pairing=any(result.rule == _STRAND_PAIRING_RULE for result in deferred),
     )
 
 
@@ -229,8 +251,11 @@ def _target_kind(composition: TrainingComposition) -> object:
 class _BatchContract(L.Callback):
     """Check target and prediction obligations on every training and validation batch."""
 
-    def __init__(self, targets: Mapping[str, _Check], predictions: Mapping[str, _Check]) -> None:
+    def __init__(
+        self, targets: Mapping[str, _Check], predictions: Mapping[str, _Check], *, strand_pairing: bool = False
+    ) -> None:
         self.targets, self.predictions = dict(targets), dict(predictions)
+        self.strand_pairing = strand_pairing
         self._hook: Any = None
 
     def on_fit_start(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
@@ -239,6 +264,19 @@ class _BatchContract(L.Callback):
             dataset = getattr(datamodule, f"{split}_dataset", None)
             if dataset is None or len(dataset) == 0:
                 raise _config_error(ValueError, f"Training.run: the Data split selects no {split} rows.")
+        if self.strand_pairing:
+            dataset = datamodule.train_dataset
+            augmentations = [aug for aug in dataset.augmentations if isinstance(aug, ReverseComplement)]
+            if not augmentations:
+                raise _config_error(ValueError, "Training.run: the required reverse-complement augmentation is absent.")
+            for augmentation in augmentations:
+                augmentation.validate(dataset)
+                if augmentation.strand_pair is None:
+                    raise _config_error(
+                        ValueError,
+                        "Training.run: stranded reverse complement requires track_strand_pair metadata. "
+                        "Provide one reciprocal partner index per track before training.",
+                    )
         if self.predictions:
             network = cast(torch.nn.Module, pl_module.model)
             self._hook = network.register_forward_hook(self._check_predictions)
@@ -252,12 +290,12 @@ class _BatchContract(L.Callback):
         self.on_fit_end(trainer, pl_module)
 
     def on_train_batch_start(self, trainer: L.Trainer, pl_module: L.LightningModule, batch: Any, batch_idx: int):
-        self._check(self.targets, _unmasked_targets(batch), "target")
+        self._check(self.targets, _unmasked_targets(batch, pl_module.model), "target")
 
     def on_validation_batch_start(
         self, trainer: L.Trainer, pl_module: L.LightningModule, batch: Any, batch_idx: int, dataloader_idx: int = 0
     ):
-        self._check(self.targets, _unmasked_targets(batch), "target")
+        self._check(self.targets, _unmasked_targets(batch, pl_module.model), "target")
 
     def _check_predictions(self, _module: torch.nn.Module, _inputs: Any, output: torch.Tensor) -> None:
         self._check(self.predictions, output.detach(), "prediction")
@@ -270,10 +308,16 @@ class _BatchContract(L.Callback):
                 raise _config_error(ValueError, f"Training.run: a {label} batch breaks {name}: it holds {problem}.")
 
 
-def _unmasked_targets(batch: Mapping[str, torch.Tensor]) -> torch.Tensor:
-    """Targets ``(B, output_bins, C)`` without the bins ``target_mask`` ``(B, output_bins)`` marks invalid."""
-    mask = batch.get("target_mask")
-    return batch["target"] if mask is None else batch["target"][mask.bool()]
+def _unmasked_targets(batch: dict[str, torch.Tensor], model: BaseModel) -> torch.Tensor:
+    """Select exactly the supervised bins used by the core loss, preserving the track axis."""
+    target, mask = prepare_targets(
+        batch["target"],
+        batch.get("target_mask"),
+        _resolve_and_check_content_mask(batch, batch["seq"]),
+        output_bins=model.output_bins,
+        bin_size=model.bin_size,
+    )
+    return target[mask.all(dim=-1)]
 
 
 def _captured(value: torch.Tensor | float) -> float | torch.Tensor:
