@@ -60,9 +60,9 @@ geometry of intact sequences:
 | `target` | `float32` `(N, 1, C)`; `C` continuous columns, or one-hot over `C` classes; kind (and `class_order`) declared through target metadata |
 | `id` | `(N,)` IDs in row order |
 | `tracks` annotation | `track_id` = target column names, or the class order |
-| `sequences` annotation | `id`, the split column (role `split`), `source_row`, requested annotations, and zero `left_pad`/`right_pad`/`tgt_n_left_invalid`/`tgt_n_right_invalid` |
+| `sequences` annotation | `id`, the split column (role `split`), `source_row`, requested annotations, and every loader geometry count (`left_pad`, `right_pad`, `tgt_n_left_invalid`, `tgt_n_right_invalid`, plus stored-window padding where the loader defines it) set to zero |
 
-The zero padding and target-invalidity counts give the loader explicit masks: every batch
+Prepared sequences are stored intact, so every geometry count is zero and the loader gets explicit masks: every batch
 has an all-`True` `content_mask` `(B, sequence_length)` and `target_mask` `(B, 1)`, with
 `seq` `(B, sequence_length)` and `target` `(B, 1, C)`.
 

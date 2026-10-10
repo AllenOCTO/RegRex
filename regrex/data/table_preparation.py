@@ -60,12 +60,16 @@ _CONSTRUCT_PATTERN = f"[{''.join(NUC_TO_IDX)}]+"
 _INTEGER_PATTERN = r"[+-]?\d+"
 _EXAMPLES = 3
 
-_GEOMETRY_DESCRIPTIONS = {
-    "left_pad": "Fill bases added on the left of the sequence (bp); prepared sequences are stored unpadded.",
-    "right_pad": "Fill bases added on the right of the sequence (bp); prepared sequences are stored unpadded.",
-    "tgt_n_left_invalid": "Target bins invalid on the left edge; a table target covers the whole sequence.",
-    "tgt_n_right_invalid": "Target bins invalid on the right edge; a table target covers the whole sequence.",
-}
+
+def _geometry_description(name: str) -> str:
+    """Describe one loader geometry count; every count is 0 for an intact prepared sequence.
+
+    The names come from :data:`~regrex.data.annotations.GEOMETRY_VARIABLES`, so a store written here
+    carries whatever padding, stored-window padding and target-invalidity variables the loader
+    defines, all zero: no fill, no shift flank, and every target bin covers the sequence.
+    """
+    return f"Loader geometry count {name!r}: 0, because prepared sequences are stored intact without fill or flank."
+
 
 RowLabel = Callable[[int], str]
 """Names one 0-based row of a frame in an error message."""
@@ -744,7 +748,7 @@ def prepare_table_store(
     variables[SOURCE_ROW_VARIABLE] = "0-based data row of the sequence in the source table."
     for name in GEOMETRY_VARIABLES:
         sequences[name] = np.zeros(n_rows, dtype=np.int32)
-        variables[name] = _GEOMETRY_DESCRIPTIONS[name]
+        variables[name] = _geometry_description(name)
 
     duplicate_rows, cross_split = _duplicates(frame[sequence_column], splits, ids, label=label)
     split_counts = {name: int((splits == name).sum()) for name in SPLIT_NAMES}
