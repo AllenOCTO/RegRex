@@ -324,6 +324,19 @@ uv run python -m regrex.data.zarr_build preprocess=toy_single_species
 
 See `tests/fixtures/toy_dataset/` for the complete example.
 
+To build a toy dataset without a reference genome, generate one from synthetic sequence.
+`scripts/create_toy_dataset.py` writes a random FASTA, two bigWig tracks and tiled BED windows,
+then builds a narrow scalar store and a wide binned store:
+
+```bash
+uv run python scripts/create_toy_dataset.py --output-dir toy_dataset
+uv run python regrex/train.py data=synthetic_toy_narrow datamodule=synthetic_toy \
+    model=dilated_cnn task=peak_regression name=toy \
+    data.zarr_root=toy_dataset/narrow/narrow.zarr
+```
+
+Use `data=synthetic_toy_wide` with `data.zarr_root=toy_dataset/wide/wide.zarr` for the binned store.
+
 ### Sanity Check (Optional)
 
 First, generate window-level summaries by aggregating the bigWig signal over the windows:

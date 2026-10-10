@@ -145,6 +145,8 @@ such as `data.batch_size=4` and `data.zarr_root=/path/to/dataset.zarr` apply the
 | `data=single_species_specific datamodule=scalar_specific` | Mouse specificity-filtered chromosome splits, no augmentation |
 | `data=single_species_toy datamodule=toy` | Profile toy store, chr20/21/22 splits |
 | `data=single_species_toy_scalar_output datamodule=toy` | Scalar toy store, chr20/21/22 splits |
+| `data=synthetic_toy_narrow datamodule=synthetic_toy` | Synthetic scalar store (2,114 bp), chrA/B/C splits |
+| `data=synthetic_toy_wide datamodule=synthetic_toy` | Synthetic binned store (16,384 bp, 128 bins), chrA/B/C splits |
 | `data=multi_species_toy datamodule=multi_species_toy` | Primate dataset, annotation splits |
 | `data=basenji_barnyard_131k datamodule=published` | Basenji2 windows, annotation splits and shift augmentation |
 | `data=enformer_barnyard datamodule=published` | Enformer windows, annotation splits and shift augmentation |

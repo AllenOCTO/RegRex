@@ -1,0 +1,5 @@
+# Wide synthetic toy store from scripts/create_toy_dataset.py (binned output, output_bins=128).
+# Pair with datamodule=synthetic_toy; point zarr_root at <output_dir>/wide/wide.zarr.
+zarr_root: ???
+mode: single-species
+species: toy
