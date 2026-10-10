@@ -1,6 +1,17 @@
 # RegRex
 
-RegRex is a modular framework for training sequence-to-function models and designing cell-type-specific enhancer sequences.
+![RegRex logo: a T. rex in a lab coat playing a DNA double helix like a guitar](assets/regrex-logo.png){ align=right width="200" }
+
+**Decoding the regex of regulatory DNA.**
+
+RegRex is a modular framework for regulatory genomics: train and evaluate sequence-to-function models
+(Enformer, Borzoi, AlphaGenome, DilatedCNN and others), interpret their predictions (attribution,
+in silico mutagenesis, motif analysis), design synthetic cell-type-specific enhancers, and predict the
+effects of non-coding variants.
+
+**Why RegRex?** Regex is short for *regular expression*, a pattern that matches text.
+RegRex is the *regulatory regex*, mapping nature's regular expressions: the transcription factor
+binding motifs written into regulatory DNA. The T. rex is our mascot, here jamming on a DNA guitar.
 
 !!! warning "Work in progress (beta)"
     This codebase is actively evolving.

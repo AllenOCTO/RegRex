@@ -1,8 +1,16 @@
-# RegRex
+<p align="center">
+  <img src="docs/assets/regrex-logo.png" alt="RegRex logo: a T. rex in a lab coat playing a DNA double helix like a guitar" width="240">
+</p>
+
+<h1 align="center">RegRex</h1>
+
+<p align="center"><strong>Decoding the regex of regulatory DNA.</strong></p>
 
 [![Tests](https://github.com/AllenOCTO/RegRex/actions/workflows/tests.yaml/badge.svg)](https://github.com/AllenOCTO/RegRex/actions/workflows/tests.yaml) [![Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/kzkedzierska/dd884a31d816f6ae1bf64e411ca2ae7b/raw/coverage.json)](https://github.com/AllenOCTO/RegRex/actions/workflows/tests.yaml) [![Pre-commit checks](https://github.com/AllenOCTO/RegRex/actions/workflows/style_and_format_checks.yaml/badge.svg)](https://github.com/AllenOCTO/RegRex/actions/workflows/style_and_format_checks.yaml)
 
-Decoding the regex of regulatory DNA. A modular framework for regulatory genomics: train and evaluate sequence-to-function models (Enformer, Borzoi, AlphaGenome, DilatedCNN), interpret their predictions (attribution, in silico mutagenesis, motif analysis), design synthetic cell-type-specific enhancers via gradient-based optimization, and predict the effects of non-coding variants.
+A modular framework for regulatory genomics: train and evaluate sequence-to-function models (Enformer, Borzoi, AlphaGenome, DilatedCNN and others), interpret their predictions (attribution, in silico mutagenesis, motif analysis), design synthetic cell-type-specific enhancers, and predict the effects of non-coding variants.
+
+**Why RegRex?** Regex is short for *regular expression*, a pattern that matches text. RegRex is the *regulatory regex*, mapping nature's regular expressions: the transcription factor binding motifs written into regulatory DNA. The T. rex is our mascot, here jamming on a DNA guitar.
 
 > [!WARNING]
 > This project is in beta and under active development. Expect potential breaking changes between versions.

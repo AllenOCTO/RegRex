@@ -8,6 +8,8 @@ edit_uri: !ENV [DOCS_EDIT_URI, edit/main/docs/]
 theme:
   name: material
   custom_dir: docs/overrides
+  logo: assets/regrex-logo.png
+  favicon: assets/favicon.png
   palette:
     - scheme: slate
       primary: deep purple
