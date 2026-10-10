@@ -33,6 +33,7 @@ from torch.utils.data import DataLoader, Dataset
 
 from regrex.data.sequence_data import SequenceData
 from regrex.data.splitters import SplitIndices, Splitter
+from regrex.data.table_preparation import read_table, require_columns
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -176,25 +177,22 @@ class SequenceTableDataModule(L.LightningDataModule):
     # Shared implementation
     # ------------------------------------------------------------------
     def _load_table(self) -> pd.DataFrame:
-        """Read the table; strip whitespace and drop rows with a blank sequence/target."""
-        if not self.table_path.exists():
-            msg = f"table_path does not exist: {self.table_path}"
-            logger.error(msg)
-            raise FileNotFoundError(msg)
-        sep = "\t" if self.table_path.suffix.lower() in (".tsv", ".tab") else ","
-        # keep_default_na=False so literal values (e.g. label "None") stay strings and
-        # empty cells stay "" for the blank filter below.
-        df = pd.read_csv(self.table_path, sep=sep, keep_default_na=False, dtype=str)
+        """Read the table losslessly, then apply this datamodule's normalization.
 
+        Reading is shared with stored preparation (:func:`~regrex.data.table_preparation.read_table`):
+        every cell is text, and NUL bytes or repeated header names fail instead of silently
+        truncating or renaming fields. The normalization here is this in-memory path's explicit
+        policy, not part of the shared reader: unselected columns are dropped, sequences lose
+        all whitespace, target cells are trimmed at the edges, rows with a blank sequence or
+        target are dropped, and row positions are reset.
+        """
+        source = read_table(self.table_path)
+        df = source.frame
         target_cols = self._target_columns()
         # Dedupe while preserving order: a splitter may name a column that is also the
         # sequence or a target column, which would otherwise yield duplicate df columns.
         keep = list(dict.fromkeys([self.sequence_column, *target_cols, *self.splitter.extra_columns()]))
-        for col in keep:
-            if col not in df.columns:
-                msg = f"Column '{col}' not found in {self.table_path}; have {list(df.columns)}"
-                logger.error(msg)
-                raise ValueError(msg)
+        require_columns(source, dict(zip(keep, keep, strict=True)))
         df = df[keep].copy()
 
         # Sequences drop *all* whitespace (wrapped/copy-pasted newlines are not

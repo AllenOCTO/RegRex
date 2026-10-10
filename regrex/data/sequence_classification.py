@@ -36,7 +36,8 @@ import pandas as pd
 
 from regrex.data.labeled_sequence_data import LabeledSequenceData
 from regrex.data.sequence_table import SequenceItemDataset, SequenceTableDataModule
-from regrex.data.splitters import KFoldSplitter, Splitter
+from regrex.data.splitters import Splitter
+from regrex.data.table_preparation import categorical_labels, check_stratified_folds
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX
 
@@ -127,32 +128,20 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
 
     def _prepare(self, df: pd.DataFrame) -> None:
         """Resolve/validate classes and compute integer labels for stratification."""
-        raw_labels = df[self.label_column].tolist()
-        class_names = self.class_names if self.class_names is not None else sorted(set(raw_labels))
-        unknown = sorted(set(raw_labels) - set(class_names))
-        if unknown:
-            msg = f"Labels not in class_names {class_names}: {unknown}"
-            logger.error(msg)
-            raise ValueError(msg)
-        self._resolved_class_names = class_names
-        self._name_to_idx = {name: i for i, name in enumerate(class_names)}
-        self._labels = np.array([self._name_to_idx[label] for label in raw_labels])
-
-        if isinstance(self.splitter, KFoldSplitter):
-            min_count = np.bincount(self._labels, minlength=len(class_names)).min()
-            if min_count < self.splitter.n_splits:
-                msg = (
-                    f"Smallest class has {min_count} samples < n_splits={self.splitter.n_splits}; "
-                    "stratified K-fold needs at least n_splits samples per class."
-                )
-                logger.error(msg)
-                raise ValueError(msg)
+        label = f"{type(self).__name__} {self.table_path.name}"
+        self._labels, self._resolved_class_names = categorical_labels(
+            df, self.label_column, self.class_names, label=label
+        )
+        self._name_to_idx = {name: i for i, name in enumerate(self._resolved_class_names)}
+        check_stratified_folds(self._labels, len(self._resolved_class_names), self.splitter, label=label)
 
     def _stratify_labels(self) -> np.ndarray | None:
         return self._labels
 
     def _build_dataset(self, df: pd.DataFrame) -> SequenceClassificationDataset:
-        labels = np.array([self._name_to_idx[label] for label in df[self.label_column].tolist()])
+        labels, _ = categorical_labels(
+            df, self.label_column, self._resolved_class_names, label=f"{type(self).__name__} {self.table_path.name}"
+        )
         data = LabeledSequenceData(
             sequences=df[self.sequence_column].tolist(),
             labels=labels,

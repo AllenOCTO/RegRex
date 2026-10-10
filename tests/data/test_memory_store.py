@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data import memory_store
+from regrex.data import memory_store, store_assembly
 from regrex.data.dataset import open_dataset
 from regrex.data.dataset_store import read_seq, read_target, resolve
 from regrex.utils import memory
@@ -54,7 +54,7 @@ def test_build_memory_store_removes_partial_writes_immediately(
     monkeypatch: pytest.MonkeyPatch,
     operation: str,
 ) -> None:
-    original = getattr(memory_store, operation)
+    original = getattr(store_assembly, operation)
     written: list[str] = []
     filesystem = fsspec.filesystem("memory")
 
@@ -65,7 +65,7 @@ def test_build_memory_store_removes_partial_writes_immediately(
         written.append(url)
         raise OSError("injected publication failure")
 
-    monkeypatch.setattr(memory_store, operation, fail_after_write)
+    monkeypatch.setattr(store_assembly, operation, fail_after_write)
     with pytest.raises(OSError, match="injected publication failure") as error:
         memory_store.build_memory_store(**_inputs())  # type: ignore[arg-type]
     # Retain the exception/traceback: cleanup must not depend on garbage collection.

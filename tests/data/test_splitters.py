@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from regrex.data.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter, SplitIndices
+from regrex.data.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter, SplitIndices, split_assignments
 
 N = 50  # dataset size used across parametric tests
 
@@ -207,3 +207,48 @@ class TestColumnSplitter:
 
     def test_describe(self) -> None:
         assert ColumnSplitter(split_column="fold").describe() == "column split_column='fold'"
+
+
+class TestColumnSplitterStrict:
+    """``strict=True`` matches values exactly and fails on unknown values instead of dropping rows."""
+
+    def test_exact_match_keeps_every_row(self):
+        df = pd.DataFrame({"split": ["train", "val", "test", "train"]})
+        split = ColumnSplitter("split", strict=True).split(df, stratify_labels=None, seed=0)
+        assert split.train.tolist() == [0, 3] and split.val.tolist() == [1] and split.test.tolist() == [2]
+
+    def test_case_and_whitespace_are_not_normalized(self):
+        df = pd.DataFrame({"split": ["train", "Val", "test"]})
+        with pytest.raises(ValueError, match=r"row 1 has 'split' = 'Val', which is not one of"):
+            ColumnSplitter("split", strict=True).split(df, stratify_labels=None, seed=0)
+
+    def test_legacy_default_still_normalizes_and_warns(self, caplog):
+        df = pd.DataFrame({"split": ["train", " Val", "test", "validation"]})
+        with caplog.at_level(logging.WARNING):
+            split = ColumnSplitter("split").split(df, stratify_labels=None, seed=0)
+        assert split.val.tolist() == [1] and "unrecognized" in caplog.text
+
+    def test_describe_marks_strict(self):
+        assert ColumnSplitter("split", strict=True).describe() == "column split_column='split' strict"
+
+
+class TestSplitAssignments:
+    def test_full_coverage_in_source_order(self):
+        split = SplitIndices(np.array([3, 0]), np.array([1]), np.array([2]))
+        assert split_assignments(split, 4, label="t").tolist() == ["train", "val", "test", "train"]
+
+    def test_missing_test_split_is_fine_when_rows_are_covered(self):
+        split = SplitIndices(np.array([0, 2]), np.array([1]), None)
+        assert split_assignments(split, 3, label="t").tolist() == ["train", "val", "train"]
+
+    @pytest.mark.parametrize(
+        ("split", "match"),
+        [
+            (SplitIndices(np.array([0, 1]), np.array([1]), None), r"row 1 is assigned to both 'train' and 'val'"),
+            (SplitIndices(np.array([0]), np.array([1]), None), r"1 row\(s\) are in no split \(first: row 2\)"),
+            (SplitIndices(np.array([0, 3]), np.array([1, 2]), None), r"outside \[0, 3\)"),
+        ],
+    )
+    def test_overlap_gaps_and_bounds_fail(self, split, match):
+        with pytest.raises(ValueError, match=match):
+            split_assignments(split, 3, label="t")

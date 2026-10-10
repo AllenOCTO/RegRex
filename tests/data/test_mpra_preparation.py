@@ -15,11 +15,12 @@ import torch
 import zarr
 
 import regrex
-from regrex.data import mpra_preparation
+from regrex.data import store_assembly
 from regrex.data.annotations import PROVENANCE_ATTR
 from regrex.data.dataset_store import read_inventory, resolve
 from regrex.data.lightning_datamodule import ZarrDataModule
-from regrex.data.mpra_preparation import SOURCE_ROW_VARIABLE, prepare_mpra_store
+from regrex.data.mpra_preparation import prepare_mpra_store
+from regrex.data.table_preparation import SOURCE_ROW_VARIABLE
 from tests.data.mpra_fixtures import write_lentimpra_table
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -99,16 +100,29 @@ def test_provenance_records_source_and_policies(table_path: Path, tmp_path: Path
         "name": table_path.name,
         "sha256": hashlib.sha256(table_path.read_bytes()).hexdigest(),
         "bytes": table_path.stat().st_size,
+        "delimiter": ",",
     }
     assert provenance["columns"] == {
         "sequence": "seq",
-        "target": "mean_value",
-        "split": "split",
-        "fold": "fold",
+        "target[0]": "mean_value",
         "id": None,
+        "split": "split",
+        "annotation[fold]": "fold",
     }
-    assert provenance["construct"] == {"policy": "as_supplied", "length": 281}
-    assert provenance["split"]["fold_mapping"] == {"test": [10], "val": [1], "train": "other folds"}
+    assert provenance["sequence"] == {"policy": "as_supplied", "length": 281}
+    assert provenance["target"] == {"kind": "continuous", "columns": ["mean_value"]}
+    assert provenance["split"] == {
+        "column": "split",
+        "policy": "supplied",
+        "strategy": "ColumnSplitter",
+        "parameters": {"split_column": "split", "split_labels": ["train", "val", "test"], "strict": True},
+        "describe": "column split_column='split' strict",
+    }
+    assert provenance["recipe"] == {
+        "assay": "lentiMPRA",
+        "construct": {"policy": "as_supplied", "length": 281},
+        "fold_mapping": {"test": [10], "val": [1], "train": "other folds"},
+    }
     assert provenance["ids"]["policy"] == "generated_row_position"
     assert provenance["duplicates"] == {"policy": "allow", "duplicate_rows": 0, "cross_split_sequences": 0}
 
@@ -127,7 +141,7 @@ def test_supplied_ids_are_kept_without_folds(tmp_path: Path) -> None:
     assert "fold" not in data.sequences.columns
     provenance = resolve(out, SPECIES, "sequences").dataset().attrs[PROVENANCE_ATTR]
     assert provenance["ids"] == {"policy": "supplied", "column": "name"}
-    assert provenance["split"]["fold_mapping"] is None
+    assert provenance["recipe"]["fold_mapping"] is None
 
 
 def test_duplicate_constructs_stay_distinct_and_cross_split_ones_are_reported(tmp_path: Path) -> None:
@@ -211,8 +225,8 @@ def _corrupt(table: pd.DataFrame, column: str, row: int, value: object) -> pd.Da
         ("mean_value", 0, lambda _: "nan", r"row 0 \(line 2\) column 'mean_value' = 'nan'"),
         ("mean_value", 6, lambda _: "inf", r"row 6 \(line 8\) column 'mean_value' = 'inf'"),
         ("mean_value", 7, lambda _: "1e39", r"row 7 \(line 9\) column 'mean_value' = '1e39'"),
-        ("split", 2, lambda _: "valid", r"row 2 \(line 4\) column 'split' = 'valid' is not one of"),
-        ("fold", 1, lambda _: "1.5", r"row 1 \(line 3\) column 'fold' = '1.5' is not an integer fold"),
+        ("split", 2, lambda _: "valid", r"row 2 \(line 4\) has 'fold' = \d+ but 'split' = 'valid'"),
+        ("fold", 1, lambda _: "1.5", r"row 1 \(line 3\) column 'fold' = '1.5' is not an integer"),
     ],
 )
 def test_invalid_rows_fail_with_row_and_column_and_write_nothing(
@@ -228,6 +242,19 @@ def test_invalid_rows_fail_with_row_and_column_and_write_nothing(
 
     assert not out.exists()
     assert _leftovers(tmp_path) == []
+
+
+def test_invalid_split_value_without_folds_is_rejected_exactly(tmp_path: Path) -> None:
+    table_path = tmp_path / "table.csv"
+    table = write_lentimpra_table(table_path).drop(columns="fold")
+    table.loc[2, "split"] = "Train"  # case is never normalized in stored preparation
+    table.to_csv(table_path, index=False)
+
+    with pytest.raises(
+        ValueError, match=r"row 2 has 'split' = 'Train', which is not one of \['train', 'val', 'test'\]"
+    ):
+        prepare_mpra_store(table_path, tmp_path / "bad.zarr", species=SPECIES, fold_column=None)
+    assert not (tmp_path / "bad.zarr").exists()
 
 
 def test_fold_that_disagrees_with_its_split_is_rejected(tmp_path: Path) -> None:
@@ -262,7 +289,7 @@ def test_missing_fold_column_must_be_declared_absent(tmp_path: Path) -> None:
     table_path = tmp_path / "table.csv"
     write_lentimpra_table(table_path).drop(columns="fold").to_csv(table_path, index=False)
 
-    with pytest.raises(ValueError, match=r"missing declared column\(s\) \{'fold': 'fold'\}.*fold_column=None"):
+    with pytest.raises(ValueError, match=r"fold column 'fold' not found.*fold_column=None"):
         prepare_mpra_store(table_path, tmp_path / "bad.zarr", species=SPECIES)
 
 
@@ -320,7 +347,7 @@ def test_failed_write_leaves_no_store_or_partial_directory(
     def fail(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("simulated failure after annotations")
 
-    monkeypatch.setattr(mpra_preparation, "publish_target_metadata", fail)
+    monkeypatch.setattr(store_assembly, "publish_target_metadata", fail)
     out = tmp_path / "HepG2.zarr"
 
     with pytest.raises(RuntimeError, match="simulated failure"):

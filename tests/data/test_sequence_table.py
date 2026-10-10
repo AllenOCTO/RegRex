@@ -196,3 +196,36 @@ def test_blank_sequence_row_dropped(tmp_path):
     dm = _TableDM(_write(tmp_path, rows), splitter=ColumnSplitter("split"), batch_size=2)
     dm.setup()
     assert len(dm.train_dataset) == 1  # blank-sequence row dropped
+
+
+# ---------------------------------------------------------------------------
+# Shared lossless reading: the in-memory path now rejects what pandas would silently alter
+# ---------------------------------------------------------------------------
+
+
+def test_nul_byte_in_a_field_is_rejected_not_truncated(tmp_path):
+    path = tmp_path / "table.csv"
+    path.write_text("seq,y,split\nACGTACGT,1.0,train\nACGT\x00ACGT,2.0,train\nACGTACGT,3.0,val\n")
+    dm = _TableDM(str(path), splitter=ColumnSplitter("split"), batch_size=2)
+    with pytest.raises(ValueError, match=r"row 1 \(line 3\) column 'seq' contains a NUL byte"):
+        dm.setup()
+
+
+def test_repeated_header_names_are_rejected_not_renamed(tmp_path):
+    path = tmp_path / "table.csv"
+    path.write_text("seq,y,y,split\nACGTACGT,1.0,2.0,train\n")
+    dm = _TableDM(str(path), splitter=ColumnSplitter("split"), batch_size=2)
+    with pytest.raises(ValueError, match=r"header repeats column name\(s\) \['y'\]"):
+        dm.setup()
+
+
+def test_legacy_normalization_is_preserved_after_shared_reading(tmp_path, caplog):
+    """Whitespace in sequences, trimmed targets and blank-row dropping still apply on this path."""
+    path = tmp_path / "table.tsv"
+    path.write_text("seq\ty\tsplit\nACGT ACGT\t 1.0 \ttrain\n\t2.0\ttrain\nACGTACGT\t3.0\tval\n")
+    dm = _TableDM(str(path), splitter=ColumnSplitter("split"), batch_size=2)
+    with caplog.at_level(logging.WARNING):
+        dm.setup()
+    assert len(dm.train_dataset) == 1 and len(dm.val_dataset) == 1
+    assert dm.train_dataset.seqs == ["ACGTACGT"] and dm.train_dataset.tgts == [1.0]
+    assert "Removed internal whitespace" in caplog.text

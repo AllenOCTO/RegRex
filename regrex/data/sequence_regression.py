@@ -23,12 +23,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from regrex.data.regression_sequence_data import RegressionSequenceData
 from regrex.data.sequence_table import SequenceItemDataset, SequenceTableDataModule
 from regrex.data.splitters import Splitter
+from regrex.data.table_preparation import continuous_targets
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX
 
@@ -112,17 +112,7 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
         return self.target_columns
 
     def _build_dataset(self, df: pd.DataFrame) -> SequenceRegressionDataset:
-        try:
-            targets = df[self.target_columns].astype(np.float32).to_numpy()
-        except ValueError as exc:
-            msg = f"target column(s) {self.target_columns} must be numeric: {exc}"
-            logger.error(msg)
-            raise ValueError(msg) from exc
-        if not np.isfinite(targets).all():
-            n_bad = int((~np.isfinite(targets)).any(axis=1).sum())
-            msg = f"{n_bad} row(s) have a non-finite (NaN/inf) value in target column(s) {self.target_columns}"
-            logger.error(msg)
-            raise ValueError(msg)
+        targets = continuous_targets(df, self.target_columns, label=f"{type(self).__name__} {self.table_path.name}")
         data = RegressionSequenceData(
             sequences=df[self.sequence_column].tolist(),
             targets=targets,

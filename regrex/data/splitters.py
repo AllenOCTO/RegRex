@@ -170,10 +170,16 @@ class ColumnSplitter(Splitter):
     ``split_column`` is a required field — constructing ``ColumnSplitter`` without it
     is a ``TypeError``, so the "split_column set but wrong mode" footgun from the
     flat-params API is structurally impossible.
+
+    By default values are matched after trimming whitespace and ignoring case, and rows
+    whose value matches no label are dropped from every split with a warning (the
+    in-memory datamodules' behavior). ``strict=True`` matches values exactly and fails on
+    the first unknown value, so a stored split keeps every row and its literal label.
     """
 
     split_column: str
     split_labels: tuple[str, str, str] = ("train", "val", "test")
+    strict: bool = False
 
     def __post_init__(self) -> None:
         if not self.split_column:
@@ -185,15 +191,29 @@ class ColumnSplitter(Splitter):
         return [self.split_column]
 
     def split(self, df: pd.DataFrame, *, stratify_labels: np.ndarray | None, seed: int) -> SplitIndices:
-        col = df[self.split_column].astype(str).str.strip().str.lower()
-        train_label, val_label, test_label = (s.lower() for s in self.split_labels)
+        raw = df[self.split_column].astype(str)
+        if self.strict:
+            col, labels = raw, tuple(self.split_labels)
+        else:
+            col, labels = raw.str.strip().str.lower(), tuple(s.lower() for s in self.split_labels)
+        train_label, val_label, test_label = labels
         train_idx = np.where(col.values == train_label)[0]
         val_idx = np.where(col.values == val_label)[0]
         test_idx = np.where(col.values == test_label)[0]
         matched = len(train_idx) + len(val_idx) + len(test_idx)
         if matched < len(df):
-            unknown = sorted(set(col.unique()) - {train_label, val_label, test_label})
+            unknown = sorted(set(col.unique()) - set(labels))
             unknown_preview = unknown[:10]
+            if self.strict:
+                bad = np.flatnonzero(~col.isin(labels).to_numpy())
+                msg = (
+                    f"ColumnSplitter(strict=True): row {int(bad[0])} has {self.split_column!r} = "
+                    f"{raw.iloc[int(bad[0])]!r}, which is not one of {list(labels)} "
+                    f"({len(bad)} row(s); unknown values: {unknown_preview}). Values are matched exactly "
+                    "and never dropped; fix the table or declare the labels it uses."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
             logger.warning(
                 "%d row(s) had an unrecognized %r value and were dropped from all splits. "
                 "Unknown values (showing %d/%d): %s",
@@ -206,4 +226,42 @@ class ColumnSplitter(Splitter):
         return SplitIndices(train_idx, val_idx, test_idx if len(test_idx) else None)
 
     def describe(self) -> str:
-        return f"column split_column={self.split_column!r}"
+        return f"column split_column={self.split_column!r}" + (" strict" if self.strict else "")
+
+
+def split_assignments(split: SplitIndices, n_rows: int, *, label: str) -> np.ndarray:
+    """Per-row ``train``/``val``/``test`` assignments in source order from a strategy's indices.
+
+    Verifies that every index is in ``[0, n_rows)``, that no row is assigned twice and that
+    every row is assigned, so a stored split keeps each source row exactly once.
+
+    Returns:
+        A ``str`` object array of shape ``(n_rows,)``.
+
+    Raises:
+        ValueError: An index is out of bounds, a row appears in two splits, or a row is unassigned.
+    """
+    assignments = np.full(n_rows, "", dtype=object)
+    for name, indices in (("train", split.train), ("val", split.val), ("test", split.test)):
+        if indices is None:
+            continue
+        rows = np.asarray(indices, dtype=np.int64).ravel()
+        if rows.size and (rows.min() < 0 or rows.max() >= n_rows):
+            msg = f"{label}: {name} indices fall outside [0, {n_rows}): range [{rows.min()}, {rows.max()}]."
+            logger.error(msg)
+            raise ValueError(msg)
+        taken = rows[assignments[rows] != ""]
+        if taken.size:
+            msg = f"{label}: row {int(taken[0])} is assigned to both {assignments[taken[0]]!r} and {name!r}."
+            logger.error(msg)
+            raise ValueError(msg)
+        assignments[rows] = name
+    unassigned = np.flatnonzero(assignments == "")
+    if unassigned.size:
+        msg = (
+            f"{label}: {unassigned.size} row(s) are in no split (first: row {int(unassigned[0])}); a stored "
+            "split must assign every row."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    return assignments
