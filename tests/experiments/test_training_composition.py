@@ -88,9 +88,10 @@ def _rules(preview: Any, section: str) -> dict[str, dict[str, Any]]:
     return {result["rule"]: result for result in preview["compatibility"][section]}
 
 
-def _write(root: Path, group: str, name: str, content: dict[str, Any]) -> Path:
+def _write(root: Path, group: str, name: str, content: dict[str, Any], *, package: str | None = None) -> Path:
     (root / group).mkdir(parents=True, exist_ok=True)
-    (root / group / f"{name}.yaml").write_text(yaml.safe_dump(content))
+    header = "" if package is None else f"# @package {package}\n"
+    (root / group / f"{name}.yaml").write_text(header + yaml.safe_dump(content))
     return root
 
 
@@ -706,6 +707,108 @@ def test_multi_species_data_and_wrong_inputs_fail(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 # Review regressions
 # ---------------------------------------------------------------------------
+@pytest.mark.parametrize("model_adaptation", [None, "head", "output_tracks"])
+@pytest.mark.parametrize("setup_adaptation", ["adapter", "output_tracks", "both"])
+def test_model_replaces_setup_provided_model_declarations(
+    data: Data, tmp_path: Path, guarded: Callable[[], None], model_adaptation: str | None, setup_adaptation: str
+) -> None:
+    checkpoint = tmp_path / "unloaded.ckpt"
+    checkpoint.write_bytes(b"never read")
+    setup_finetuning: dict[str, Any] = {
+        "freezing": {"freeze_groups": ["backbone"]},
+        "pretrained_model": "${setup_checkpoint}",
+    }
+    if setup_adaptation in ("adapter", "both"):
+        setup_finetuning["adapter"] = {"_target_": "regrex.models.head_adapters.GenericHeadAdapter"}
+    if setup_adaptation in ("output_tracks", "both"):
+        setup_finetuning["output_tracks"] = ["setup_only"]
+    lab = _write(
+        tmp_path / "lab",
+        "training",
+        "custom",
+        {
+            "defaults": [{"/trainer": "default"}, {"/optimizer": "adam"}, {"/scheduler": "warmup"}, "_self_"],
+            "finetuning": setup_finetuning,
+        },
+        package="_global_",
+    )
+    model_params = (
+        {}
+        if model_adaptation is None
+        else {model_adaptation: "dilated_cnn_logits" if model_adaptation == "head" else list(TRACKS)}
+    )
+    model = Model("dilated_cnn", checkpoint=checkpoint, **model_params)
+    guarded()
+    training = _training(model, data, config="custom", config_dirs=[lab], output_dir=tmp_path / "run")
+    preview = training.preview()
+    finetuning = preview["config"]["finetuning"]
+    assert finetuning["freezing"] == {"freeze_groups": ["backbone"]}
+    assert finetuning["pretrained_model"]["name"] == str(checkpoint)
+    if model_adaptation == "head":
+        assert finetuning["adapter"]["_target_"] == "regrex.models.head_adapters.DilatedCNNAdapter"
+    else:
+        assert "adapter" not in finetuning
+    if model_adaptation == "output_tracks":
+        assert finetuning["output_tracks"] == list(TRACKS)
+    else:
+        assert "output_tracks" not in finetuning
+    path = training.to_yaml(tmp_path / "training.yaml")
+    replayed = rexp.Training.from_yaml(path)
+    assert replayed.preview()["config"] == preview["config"]
+    assert replayed.to_yaml(tmp_path / "again.yaml").read_text() == path.read_text()
+
+
+@pytest.mark.parametrize("reference", ["loss", "metrics", "name", "target_array", "requires", "all"])
+def test_exported_task_retains_root_interpolation_dependencies(
+    data: Data, tmp_path: Path, guarded: Callable[[], None], reference: str
+) -> None:
+    loss = {"_target_": "torch.nn.MSELoss"}
+    metrics = {"train_metrics": [], "val_metrics": []}
+    metadata = {"name": "external", "target_array": "target", "requires": {"data": {}, "model": {}, "augment": {}}}
+    task_metadata = {
+        key: f"${{metadata.{key}}}" if reference in (key, "all") else value for key, value in metadata.items()
+    }
+    lab = _write(
+        tmp_path / "lab",
+        "task",
+        "references",
+        {
+            "loss_recipe": loss,
+            "metric_recipe": metrics,
+            "metadata": metadata,
+            "loss": "${loss_recipe}" if reference in ("loss", "all") else loss,
+            "metrics": "${metric_recipe}" if reference in ("metrics", "all") else metrics,
+            "task": {**task_metadata, "trainer": "task-only metadata"},
+        },
+        package="_global_",
+    )
+    task = Task("references", config_dirs=[lab])
+    guarded()
+    training = _training(_tiny(), data, task, config_dirs=[lab], output_dir=tmp_path / "run")
+    path = training.to_yaml(tmp_path / "references.yaml")
+    written = yaml.safe_load(path.read_text())
+    assert written["loss"] == ("${loss_recipe}" if reference in ("loss", "all") else loss)
+    assert written["metrics"] == ("${metric_recipe}" if reference in ("metrics", "all") else metrics)
+    assert written["task"] == {**task_metadata, "trainer": "task-only metadata"}
+    replayed = rexp.Training.from_yaml(path)
+    before, after = training.preview(), replayed.preview()
+    assert after["config"] == before["config"]
+    assert after["components"]["task"] == before["components"]["task"]
+    # Model binding provenance can change on replay; task checks must not.
+    for section in ("failures", "missing", "deferred", "pending"):
+        assert after["compatibility"][section] == before["compatibility"][section]
+    assert replayed.to_yaml(tmp_path / "again.yaml").read_text() == path.read_text()
+
+    # Keeping resolution context must not hide invalid references in edited exports.
+    dependency = (
+        "loss_recipe" if reference in ("loss", "all") else "metric_recipe" if reference == "metrics" else "metadata"
+    )
+    del written[dependency]
+    path.write_text(yaml.safe_dump(written))
+    with pytest.raises(ValueError, match="must resolve within the task config"):
+        rexp.Training.from_yaml(path)
+
+
 def _loader_config(root: Path, checkpoint: Path) -> Path:
     return _write(
         root,

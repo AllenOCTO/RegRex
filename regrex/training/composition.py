@@ -36,7 +36,7 @@ from regrex._config.hydra import _apply_value_overrides, _split_overrides
 from regrex._config.obligations import Obligation
 from regrex._config.recipes import _obligations
 from regrex._config.requirements import RuleResult, evaluate_training
-from regrex._config.task import _mapping, _merge_task_config, _requires
+from regrex._config.task import _mapping, _requires, _task_keys, _validate_task_config
 from regrex.data.data_view import escape_config_literals
 from regrex.models._model_binding import BoundModel, ModelConfig, bind_model, model_config, replay_reason
 from regrex.models._model_state import _ModelState
@@ -144,7 +144,11 @@ def training_data(
 
 @dataclass(frozen=True)
 class TrainingTask:
-    """A declared training task: its read-only config, a borrowed live loss and a label for names."""
+    """A task's read-only resolution context, borrowed live loss and label for names.
+
+    On YAML replay the context is the exported config: custom root values remain
+    available to task interpolations, but training settings are not task parameters.
+    """
 
     config: DictConfig
     live_loss: object | None = None
@@ -624,6 +628,14 @@ def _apply_task(config: DictConfig, task: TrainingTask, origins: dict[str, str])
 
 
 def _apply_model(config: DictConfig, described: ModelConfig, origins: dict[str, str]) -> None:
+    # Absence is part of the Model declaration too: a setup must not supply a head
+    # or output selection the Model does not own. Keep setup-owned options (freezing).
+    finetuning = config.get("finetuning")
+    if isinstance(finetuning, DictConfig):
+        for name in _MODEL_FINETUNING_KEYS:
+            if name in finetuning.keys():
+                del finetuning[name]
+            origins.pop(f"finetuning.{name}", None)
     for key, node in described.nodes.items():
         if key == "finetuning":
             if config.get("finetuning") is None:
@@ -1011,9 +1023,14 @@ def compose_loaded(loaded: LoadedTraining, *, model: _ModelState, data: Training
     """
     source = f"training YAML {str(loaded.path)!r}"
     content = copy.deepcopy(dict(loaded.content))
-    task_config = _merge_task_config(
-        {key: content[key] for key in _TASK_ROOT_KEYS if key in content}, {}, loaded.context, source
-    )
+    # Validate only task-owned fields, but resolve references against the complete
+    # exported context. Passing all training settings through task-parameter merging
+    # would invent ambiguous parameters (e.g. root trainer versus task.trainer).
+    task_fields = {key: content[key] for key in _TASK_ROOT_KEYS if key in content}
+    _task_keys(task_fields, {}, source)
+    task_config = OmegaConf.create(content)
+    OmegaConf.set_readonly(task_config, True)
+    _validate_task_config(task_fields, task_config, has_live_loss=False, source=source)
     task = TrainingTask(task_config, None, str(OmegaConf.select(task_config, "task.name") or "task"))
     species = _single_species(data)
     target_array = OmegaConf.select(task_config, "task.target_array")
