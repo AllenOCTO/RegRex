@@ -120,6 +120,9 @@ class BorzoiWrapper(BaseModel):
         self._input_length = input_length
         self._bin_size = bin_size
         self._output_bins = output_bins
+        self.constraints.check(
+            input_length=input_length, bin_size=bin_size, output_bins=output_bins, subject="BorzoiWrapper"
+        )
 
         # Enable mouse head if it's in output_heads
         enable_mouse_head = "mouse" in output_heads
@@ -465,6 +468,9 @@ class BorzoiWrapper(BaseModel):
                 f"Pretrained model crops to {actual_output_bins} center bins, overriding output_bins={output_bins}."
             )
         _set_output_crop(borzoi_model, actual_output_bins)
+        cls.constraints.check(
+            input_length=input_length, bin_size=bin_size, output_bins=actual_output_bins, subject="BorzoiWrapper"
+        )
 
         wrapper._input_length = input_length
         wrapper._bin_size = bin_size

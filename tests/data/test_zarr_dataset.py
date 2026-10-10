@@ -41,7 +41,7 @@ def test_track_union_rejects_tampered_ids(tmp_path):
         build_celltype_union_mapping(store, ["human"])
 
 
-@pytest.mark.parametrize("input_length, output_bins", [(2048, 7), (1920, 8), (2050, 8), (2048, 1)])
+@pytest.mark.parametrize("input_length, output_bins", [(2048, 7), (1920, 8), (2176, 8), (2048, 1)])
 def test_reverse_complement_rejects_asymmetric_target_span(tmp_path, input_length, output_bins):
     store = make_store(tmp_path / "ds.zarr", input_length=input_length, output_bins=output_bins)
     group = zarr.open_group(store, mode="a")["human"]
@@ -504,23 +504,29 @@ class TestStoredFlankPadding:
 
     split_config = {"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []}
 
-    def test_every_shift_masks_exactly_the_fill(self, tmp_path):
+    @pytest.mark.parametrize("shift", range(-3, 4))
+    def test_every_shift_masks_exactly_the_fill(self, tmp_path, monkeypatch, shift):
+        """Each offset the shift can draw crops seq and content_mask identically; forced, not sampled."""
         zarr_root, row = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=(4, 2))
+        augmentation = StochasticShift(max_shift=3)
+        dataset = SingleSpecieDataset(zarr_root, "train", "human", self.split_config, augmentations=[augmentation])
+        monkeypatch.setattr(augmentation, "_sample_shift", lambda: shift)
+        sample = dataset[0]
+        assert sample["shift"] == shift
+        start = 3 + shift
+        expected_seq = torch.from_numpy(row[start : start + 8].astype(np.int64))
+        assert torch.equal(sample["seq"], expected_seq)
+        # The mask is derived from stored padding geometry; the fixture's fill happens to be
+        # PADDING_INDEX, which is the oracle for its position here.
+        assert torch.equal(sample["content_mask"], expected_seq != PADDING_INDEX)
+
+    def test_sampled_shifts_stay_within_max_shift(self, tmp_path):
+        zarr_root, _ = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=(4, 2))
         dataset = SingleSpecieDataset(
             zarr_root, "train", "human", self.split_config, augmentations=[StochasticShift(max_shift=3)]
         )
-        seen = set()
-        for _ in range(60):
-            sample = dataset[0]
-            shift = sample["shift"]
-            seen.add(shift)
-            start = 3 + shift
-            expected_seq = torch.from_numpy(row[start : start + 8].astype(np.int64))
-            assert torch.equal(sample["seq"], expected_seq)
-            # The mask is derived from stored padding geometry; the fixture's fill happens to be
-            # PADDING_INDEX, which is the oracle for its position here.
-            assert torch.equal(sample["content_mask"], expected_seq != PADDING_INDEX)
-        assert seen == {-3, -2, -1, 0, 1, 2, 3}
+        torch.manual_seed(0)
+        assert {dataset[0]["shift"] for _ in range(40)} <= set(range(-3, 4))
 
     def test_center_crop_masks_the_fill_the_central_window_sees(self, tmp_path):
         zarr_root, row = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=(4, 2))

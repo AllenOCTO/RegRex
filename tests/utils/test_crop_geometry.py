@@ -93,8 +93,10 @@ class TestBinGrid:
     def test_even_difference_matches_bp_centering(self) -> None:
         assert center_crop_bins_to_bp(196608, 128, 896) == (40960, 155648)
 
-    def test_trailing_partial_bin_is_not_covered(self) -> None:
-        assert center_crop_bins_to_bp(1000, 128, 7) == (0, 896)
+    def test_rejects_an_input_that_does_not_cover_whole_bins(self) -> None:
+        # Models pad or drop a partial trailing bin in model-specific ways; no shared grid applies.
+        with pytest.raises(ValueError, match="not a multiple of bin_size"):
+            center_crop_bins_to_bp(2049, 128, 7)
 
     def test_rejects_more_bins_than_the_input_holds(self) -> None:
         with pytest.raises(ValueError, match="exceeds the source"):

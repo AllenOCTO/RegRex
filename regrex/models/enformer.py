@@ -163,6 +163,9 @@ class EnformerWrapper(BaseModel):
         self._input_length = input_length
         self._bin_size = bin_size
         self._output_bins = output_bins
+        self.constraints.check(
+            input_length=input_length, bin_size=bin_size, output_bins=output_bins, subject="EnformerWrapper"
+        )
 
         self.model = Enformer.from_hparams(
             dim=dim,
@@ -460,6 +463,9 @@ class EnformerWrapper(BaseModel):
 
         # Load pretrained Enformer
         logger.info(f"Loading pretrained Enformer model: {model_name}")
+        cls.constraints.check(
+            input_length=input_length, bin_size=bin_size, output_bins=output_bins, subject="EnformerWrapper"
+        )
         enformer_model = enformer_from_pretrained(model_name, use_tf_gamma=use_tf_gamma, token=token)
         _set_output_crop(enformer_model, output_bins)
         enformer_model.eval()

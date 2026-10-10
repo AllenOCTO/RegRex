@@ -78,35 +78,35 @@ class TestModelProperties:
 
     def test_input_length_property(self, mock_borzoi_from_hparams):
         """Test input_length property."""
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
-        assert wrapper.input_length == 128
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=256, bin_size=32, output_bins=8)
+        assert wrapper.input_length == 256
 
     def test_bin_size_property(self, mock_borzoi_from_hparams):
         """Test bin_size property."""
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=256, bin_size=32, output_bins=8)
         assert wrapper.bin_size == 32
 
     def test_output_bins_property(self, mock_borzoi_from_hparams):
         """Test output_bins property."""
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=256, bin_size=32, output_bins=8)
         assert wrapper.output_bins == 8
 
     def test_output_length_bp_property(self, mock_borzoi_from_hparams):
         """Test output_length_bp computed property."""
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=256, bin_size=32, output_bins=8)
         # output_bins * bin_size
         assert wrapper.output_length_bp == 8 * 32
         assert wrapper.output_length_bp == 256
 
     def test_receptive_field_property(self, mock_borzoi_from_hparams):
         """Test receptive_field property."""
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=256, bin_size=32, output_bins=8)
         # Should equal input_length for Borzoi
-        assert wrapper.receptive_field == 128
+        assert wrapper.receptive_field == 256
 
     def test_default_bin_size(self, mock_borzoi_from_hparams):
         """Test default bin_size when not specified."""
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, output_bins=8)
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=256, output_bins=8)
         assert wrapper.bin_size == 32  # Default
 
     def test_default_output_bins(self, mock_borzoi_from_hparams):
@@ -128,9 +128,9 @@ class TestForwardPass:
 
     def test_basic_forward_pass(self, mock_borzoi_from_hparams):
         """Test basic forward pass with correct input size."""
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=256, bin_size=32, output_bins=8)
 
-        seq = torch.randn(2, 128, NUM_BASES)  # [B, L, NUM_BASES]
+        seq = torch.randn(2, 256, NUM_BASES)  # [B, L, NUM_BASES]
         output = wrapper.forward(seq)
 
         # Should return single-species output (not dict)
@@ -141,12 +141,12 @@ class TestForwardPass:
         """Test forward pass with multi-species output."""
         wrapper = BorzoiWrapper(
             output_heads={"human": 4, "mouse": 4},  # Multi-species output_heads
-            input_length=128,
+            input_length=256,
             bin_size=32,
             output_bins=8,
         )
 
-        seq = torch.randn(2, 128, NUM_BASES)
+        seq = torch.randn(2, 256, NUM_BASES)
         output = wrapper.forward(seq)
 
         # Should return dict for multi-species
@@ -158,7 +158,7 @@ class TestForwardPass:
 
     def test_input_length_validation(self, mock_borzoi_from_hparams):
         """Test input length validation."""
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=256, bin_size=32, output_bins=8)
 
         # Wrong input length
         seq = torch.randn(2, 50, NUM_BASES)
@@ -168,19 +168,19 @@ class TestForwardPass:
 
     def test_forward_with_correct_input(self, mock_borzoi_from_hparams):
         """Test that correct input length passes validation."""
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=256, bin_size=32, output_bins=8)
 
-        seq = torch.randn(1, 128, NUM_BASES)
+        seq = torch.randn(1, 256, NUM_BASES)
         output = wrapper.forward(seq)
 
         assert output.shape == (1, 8, 4)
 
     def test_integer_input_conversion(self, mock_borzoi_from_hparams):
         """Test that integer-encoded input is converted to one-hot."""
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=256, bin_size=32, output_bins=8)
 
         # Integer-encoded input [B, L]
-        seq = torch.randint(0, NUM_BASES, (2, 128))
+        seq = torch.randint(0, NUM_BASES, (2, 256))
         output = wrapper.forward(seq)
 
         assert output.shape == (2, 8, 4)
@@ -414,9 +414,9 @@ class TestForwardOnehot:
 
     def test_forward_onehot_single_species(self, mock_borzoi_from_hparams):
         """Test forward_onehot for single-species model."""
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=256, bin_size=32, output_bins=8)
 
-        seq = torch.randn(2, 128, 4, requires_grad=True)
+        seq = torch.randn(2, 256, 4, requires_grad=True)
         output = wrapper.forward_onehot(seq)
 
         assert output.shape == (2, 8, 4)
@@ -426,12 +426,12 @@ class TestForwardOnehot:
         """Test forward_onehot for multi-species model."""
         wrapper = BorzoiWrapper(
             output_heads={"human": 4, "mouse": 4},
-            input_length=128,
+            input_length=512,
             bin_size=32,
             output_bins=8,
         )
 
-        seq = torch.randn(2, 128, 4, requires_grad=True)
+        seq = torch.randn(2, 512, 4, requires_grad=True)
         output = wrapper.forward_onehot(seq, species="human")
 
         assert output.shape == (2, 8, 4)
@@ -441,12 +441,12 @@ class TestForwardOnehot:
         """Test that forward_onehot raises error when species not specified for multi-species."""
         wrapper = BorzoiWrapper(
             output_heads={"human": 4, "mouse": 4},
-            input_length=128,
+            input_length=512,
             bin_size=32,
             output_bins=8,
         )
 
-        seq = torch.randn(2, 128, NUM_BASES)
+        seq = torch.randn(2, 512, NUM_BASES)
 
         with pytest.raises(ValueError, match="Multi-species model requires 'species' argument"):
             wrapper.forward_onehot(seq)
@@ -455,12 +455,12 @@ class TestForwardOnehot:
         """Test error when specifying invalid species."""
         wrapper = BorzoiWrapper(
             output_heads={"human": 4, "mouse": 4},
-            input_length=128,
+            input_length=512,
             bin_size=32,
             output_bins=8,
         )
 
-        seq = torch.randn(2, 128, NUM_BASES)
+        seq = torch.randn(2, 512, NUM_BASES)
 
         with pytest.raises(ValueError, match="Species .* not in model outputs"):
             wrapper.forward_onehot(seq, species="dog")
@@ -471,7 +471,7 @@ class TestTargetNames:
 
     def test_target_names_single_species(self, mock_borzoi_from_hparams):
         """Test target_names for single-species model."""
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=256, bin_size=32, output_bins=8)
 
         target_names = ["track1", "track2", "track3"]
         wrapper.target_names = target_names
@@ -483,7 +483,7 @@ class TestTargetNames:
         """Test target_names for multi-species model."""
         wrapper = BorzoiWrapper(
             output_heads={"human": 4, "mouse": 4},
-            input_length=128,
+            input_length=512,
             bin_size=32,
             output_bins=8,
         )
@@ -505,13 +505,13 @@ class TestInheritance:
 
     def test_inherits_from_base_model(self, mock_borzoi_from_hparams):
         """Test that BorzoiWrapper inherits from BaseModel."""
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=256, bin_size=32, output_bins=8)
 
         assert isinstance(wrapper, BaseModel)
 
     def test_required_properties_exist(self, mock_borzoi_from_hparams):
         """Test that all required BaseModel properties are implemented."""
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=256, bin_size=32, output_bins=8)
 
         # All these properties should exist and be accessible
         assert hasattr(wrapper, "input_length")
@@ -521,10 +521,10 @@ class TestInheritance:
         assert hasattr(wrapper, "receptive_field")
 
         # Test they return valid values
-        assert wrapper.input_length == 128
+        assert wrapper.input_length == 256
         assert wrapper.bin_size == 32
         assert wrapper.output_bins == 8
-        assert wrapper.receptive_field == 128
+        assert wrapper.receptive_field == 256
 
 
 class TestCreateBorzoi:
@@ -537,7 +537,7 @@ class TestCreateBorzoi:
         target_names = ["track1", "track2", "track3"]
         wrapper = create_borzoi(
             target_names=target_names,
-            input_length=128,
+            input_length=512,
             bin_size=32,
             output_bins=8,
         )
@@ -557,7 +557,7 @@ class TestCreateBorzoi:
         wrapper = create_borzoi(
             target_names=target_names,
             species_list=["human", "mouse"],
-            input_length=128,
+            input_length=512,
             bin_size=32,
             output_bins=8,
         )
@@ -576,7 +576,7 @@ class TestCreateBorzoi:
         }
         wrapper = create_borzoi(
             target_names=target_names,
-            input_length=128,
+            input_length=512,
             bin_size=32,
             output_bins=8,
         )
@@ -591,7 +591,7 @@ class TestModelDimParameter:
         """Test that dim defaults to 1536 when not specified."""
         _wrapper = BorzoiWrapper(
             output_heads={"head": 4},
-            input_length=128,
+            input_length=512,
             bin_size=32,
             output_bins=16,
         )
@@ -605,7 +605,7 @@ class TestModelDimParameter:
         _wrapper = BorzoiWrapper(
             output_heads={"head": 4},
             dim=2048,  # Explicit feature dimension
-            input_length=128,
+            input_length=512,
             bin_size=32,
             output_bins=16,
         )
@@ -619,7 +619,7 @@ class TestModelDimParameter:
         _wrapper = BorzoiWrapper(
             output_heads={"head": 4},
             dim=2048,
-            input_length=128,
+            input_length=512,
             bin_size=32,
             output_bins=16,
         )
@@ -649,7 +649,7 @@ class TestModelDimParameter:
         _wrapper = BorzoiWrapper(
             output_heads={"head": 4},
             dim=16384,
-            input_length=128,
+            input_length=512,
             bin_size=32,
             output_bins=16,
         )
@@ -663,7 +663,7 @@ class TestFlashAttention:
 
     def test_disabled_by_default(self, mock_borzoi_from_hparams):
         """flashed kwarg should not be passed when use_flash_attention is False."""
-        BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=8)
+        BorzoiWrapper(output_heads={"human": 4}, input_length=256, bin_size=32, output_bins=8)
 
         call_kwargs = mock_borzoi_from_hparams.call_args[1]
         assert "flashed" not in call_kwargs
@@ -674,7 +674,7 @@ class TestFlashAttention:
             with caplog.at_level("WARNING"):
                 BorzoiWrapper(
                     output_heads={"human": 4},
-                    input_length=128,
+                    input_length=512,
                     bin_size=32,
                     output_bins=8,
                     use_flash_attention=True,
@@ -692,7 +692,7 @@ class TestFlashAttention:
         ):
             BorzoiWrapper(
                 output_heads={"human": 4},
-                input_length=128,
+                input_length=512,
                 bin_size=32,
                 output_bins=8,
                 use_flash_attention=True,
@@ -710,7 +710,7 @@ class TestFlashAttention:
         ):
             BorzoiWrapper(
                 output_heads={"human": 4},
-                input_length=128,
+                input_length=512,
                 bin_size=32,
                 output_bins=8,
                 use_flash_attention=True,
@@ -755,7 +755,7 @@ class TestPredictOnDesign:
         short design sequences. Now we fail loudly.
         """
         # Mock returns 8 bins, but we claim 16 — simulates the mismatch
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=16)
+        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=512, bin_size=32, output_bins=16)
         wrapper.eval()
 
         x = (

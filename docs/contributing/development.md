@@ -349,8 +349,13 @@ do not write `// 2` crop or pad arithmetic inline.
   recorded input position through that crop (`output_bins_covering_span`), never by
   re-centring it in the output.
 - Crops are strict: they never pad, and pads never truncate. An impossible request raises.
-- Chromosome boundaries never shift a window; the overhang is recorded as padding
-  (`clip_window_to_chromosome`).
+- Dataset windows (`zarr_build`, `tfr_to_zarr`, `adjust_sequence_to_length`) are never shifted
+  at a chromosome boundary; the overhang is recorded as padding (`clip_window_to_chromosome`)
+  so stored coordinates and masks stay anchored on the requested region. Inference windows
+  fetched by `GenomicData` are the documented exception: they are shifted inside the
+  chromosome to keep real flanking sequence, and the fetched origin is recorded in
+  `metadata()` as `window_start`/`window_end` so crops and extraction still map positions.
+  Keep both policies explicit; do not unify them.
 
 Key functions: `center_crop_bounds()`, `center_pad_offsets()`, `centered_window_start()`,
 `center_crop_bins_to_bp()`, `output_bins_covering_span()`. Models crop their binned output

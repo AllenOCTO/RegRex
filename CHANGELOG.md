@@ -210,57 +210,10 @@
 * **models:** `EnformerWrapper` now crops its output to exactly `output_bins`, in `create_enformer`,
   checkpoint reloads and `from_pretrained`. Before, the crop stayed at 896 bins whatever `output_bins`
   said, so the declared and actual output shapes disagreed, or shorter inputs failed at the first forward
-  pass. The upstream crop is replaced by `ExactOutputCrop` (`regrex.models.output_crop`): it keeps the
-  same central bins for an even difference and, for an odd difference (where upstream returned one bin
-  too few, or nothing for `output_bins=1`), drops the extra bin from the end. An explicit
-  `target_length` must equal `output_bins`; drop it and set `output_bins` instead.
-* **models:** `BorzoiWrapper` uses the same exact crop. The upstream Borzoi crop returned six bins when
-  seven were requested from sixteen and none when one was requested; `from_pretrained` now declares the
-  bins the loaded model actually crops to.
-* **models:** `ExactOutputCrop` keeps the upstream mutable `target_length` interface, so Enformer's
-  fine-tuning adapter (`get_finetuning_wrapper`) can train an eight-bin model on four-bin targets and gets
-  exactly four bins. Calls through the wrapper re-apply its own `output_bins` first, so adapter use never
-  changes the wrapper's output shape.
-* **training:** every centre crop now selects the same positions, defined once in
-  `regrex.utils.crop_geometry`: a crop of `n` from `L` keeps `[(L - n) // 2, (L - n) // 2 + n)`, so for an
-  odd difference the extra position is dropped at the end. Before, `center_crop_target` kept
-  `[5, 12)` of 16 bins where the model predicted `[4, 11)`, so training, evaluation and track plots
-  compared predictions with targets one bin apart whenever `stored bins - output_bins` was odd.
-* **training:** the loss mask derived from `content_mask` and the genomic plot coordinates are now
-  computed on the model's bin grid and then converted to base pairs. For a 2048 bp / 128 bp / 7-bin
-  Enformer the predicted span starts at bp 512 (bins `[4, 11)`); halving the base-pair difference gave 576,
-  half a bin off.
-* **design:** `predict_on_design` and the wrapper prediction helpers extract the output bins the insert
-  actually occupies, translated from its recorded input position through the bin-grid crop, instead of
-  re-centring the insert in the output (a 256 bp insert in the model above maps to bins `[3, 5)`, not
-  `[2, 4)`). The mapping is shared with `compute_output_bin_mapping` / `extract_sequence_signal`.
-* **data:** genomic windows and sequence padding share one centring rule. `adjust_sequence_to_length`
-  (used by `zarr_build`, `tfr_to_zarr` and the sequence providers) and the genomic-region inference task
-  now centre a window at `start + (region_length - window_length) // 2`, the positions
-  `center_pad_or_crop` keeps (`chr1:0-16` to 7 bp is `[4, 11)`, previously `[5, 12)`). Only windows whose
-  length difference is odd move, by one base; existing zarr stores keep the coordinates and pads they
-  were built with, so they stay self-consistent, while rebuilt stores may differ by one base for such
-  windows.
-* **data:** dataset target windows are placed on the model's bin grid. `zarr_build.compute_target_window`
-  (new required `bin_size` argument) and `tfr_to_zarr`'s target-validity counts locate the central
-  target bins the way the model crops its output; before, a 2048 bp window with a 896 bp / 7-bin target
-  stored the target 64 bp (half a bin) off the predicted bins. Stores where `(L - target_length) / 2` is
-  not a multiple of `bin_size` should be rebuilt; the standard Enformer geometry (196,608 bp to 114,688 bp)
-  is unchanged.
-* **data:** `GenomicData` records where each fetched window really starts. `metadata()` gains
-  `window_start`/`window_end`, its `left_pad`/`right_pad` follow the real window origin at chromosome
-  ends, and `crop_to_regions` centres the crop on the region's actual input position
-  (`chr1:0-20` in a 100 bp window now crops `[0, 20)`, not `[40, 60)`), for regions shorter and longer
-  than the window. A chromosome shorter than `input_length` is now skipped with a logged reason.
-* **data:** stochastic-shift crops no longer mark chromosome-end fill inside the stored `shift_pad`
-  flanks as biological content. `zarr_build.write_species` and `tfr_to_zarr` publish
-  `wide_left_pad`/`wide_right_pad` (fill over the whole stored row) next to `left_pad`/`right_pad`
-  (fill in the central model-input window), derive the stored row from the central window instead of
-  re-centring it, and `SingleSpecieDataset` builds `content_mask` from the stored-row padding before the
-  cropper applies the identical crop or shift to `seq` and `content_mask`. Stores with `shift_pad > 0`
-  built before this change lack the new variables and now fail to open with a message naming them;
-  rebuild them or publish the variables with `annotation_access.set_annotation_variables`. Stores with
-  `shift_pad == 0` are unaffected. The new names are loader-reserved and rejected by `Data.from_arrays`.
+  pass. The upstream crop is replaced by `ExactOutputCrop`: it keeps the same central bins for an even
+  difference and, for an odd difference (where upstream returned one bin too few, or nothing for
+  `output_bins=1`), drops the extra bin from the end. An explicit `target_length` must equal
+  `output_bins`; drop it and set `output_bins` instead.
 
 ## [0.4.2](https://github.com/AllenOCTO/RegRex/compare/regrex-bio-v0.4.1...regrex-bio-v0.4.2) (2026-08-15)
 

@@ -286,9 +286,9 @@ class TestIntegration:
 
     def test_full_padding_and_extraction_pipeline(self):
         """Test complete workflow from padding calculation to signal extraction."""
-        # Setup: 200bp sequence, need to pad to 1000bp with 128bp bins
+        # Setup: 200bp sequence, need to pad to 1024bp (eight 128bp bins)
         sequence_length = 200
-        target_length = 1000
+        target_length = 1024
         bin_size = 128
 
         # Step 1: Calculate padding

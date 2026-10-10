@@ -787,9 +787,8 @@ class TestOutputBinsSetTheCrop:
     def test_more_bins_than_the_trunk_produces_fails_with_geometry(self) -> None:
         from regrex.models.enformer import create_enformer
 
-        model = create_enformer(target_names=["a"], input_length=2048, output_bins=17, **TINY_ENFORMER).eval()
-        with pytest.raises(ValueError, match="produces 16 bins before the crop, fewer than the requested 17"):
-            model(torch.randint(0, NUM_BASES, (1, 2048)))
+        with pytest.raises(ValueError, match="output_bins=17 exceeds input_length // bin_size = 16"):
+            create_enformer(target_names=["a"], input_length=2048, output_bins=17, **TINY_ENFORMER)
 
     def test_zero_output_bins_fails_before_building(self) -> None:
         from regrex.models.enformer import ExactOutputCrop
@@ -883,3 +882,32 @@ class TestOutputCropState:
             assert model.model.crop_final.target_length == 4
             assert model(x).shape == (1, 8, 1)
             assert model.model.crop_final.target_length == model.output_bins == 8
+
+
+class TestInputLengthContract:
+    """A profile model's input must cover whole bins; a partial trailing bin has no shared grid."""
+
+    @pytest.mark.parametrize("input_length", [2047, 2049])
+    def test_input_not_covering_whole_bins_fails_before_building(self, input_length: int) -> None:
+        from regrex.models.enformer import create_enformer
+
+        with pytest.raises(ValueError, match="not a multiple of bin_size=128"):
+            create_enformer(target_names=["a"], input_length=input_length, output_bins=7, **TINY_ENFORMER)
+
+    def test_whole_bin_input_builds_and_matches_the_shared_grid(self) -> None:
+        """2048 bp gives 16 trunk bins; the model's 7 kept bins start where the shared helper says (bp 512)."""
+        from regrex.models.enformer import create_enformer
+        from regrex.utils.crop_geometry import center_crop_bins_to_bp
+
+        torch.manual_seed(0)
+        full = create_enformer(target_names=["a"], input_length=2048, output_bins=16, **TINY_ENFORMER).eval()
+        torch.manual_seed(0)
+        cropped = create_enformer(target_names=["a"], input_length=2048, output_bins=7, **TINY_ENFORMER).eval()
+        x = torch.randint(0, NUM_BASES, (1, 2048))
+        bp_start, bp_end = center_crop_bins_to_bp(2048, 128, 7)
+        with torch.no_grad():
+            torch.testing.assert_close(cropped(x), full(x)[:, bp_start // 128 : bp_end // 128])
+
+    def test_pretrained_loader_checks_the_contract_first(self) -> None:
+        with pytest.raises(ValueError, match="not a multiple of bin_size=128"):
+            EnformerWrapper.from_pretrained(input_length=196609, bin_size=128, output_bins=896)

@@ -550,21 +550,44 @@ def process_finetune_batch(
     # Convert to one-hot encoding using the project's canonical encoding
     seq_one_hot = indices_to_onehot(seq)  # (B, L, 4)
 
-    # Resolve actual output geometry before passing supervision to the internal loss.
-    with torch.no_grad():
-        output = model(seq_one_hot, target=None)
-
+    # Settle the output grid before anything is collected. With auto_set_target_length (the
+    # upstream default) the adapter crops its output to the supplied target's bin count on the
+    # loss call, so the target defines the grid and both are centred on the input bins. With a
+    # fixed crop the model defines the grid and the stored target is mapped onto it.
     bin_size = getattr(model, "bin_size", 128)
+    input_bins = seq.size(1) // bin_size
     target_mask_from_item = batch.get("target_mask")
-    if output.size(1) < target.size(1):
-        target, target_mask_from_item = center_crop_target(
-            target, target_mask_from_item, output.size(1), input_bins=seq.size(1) // bin_size
-        )
+    if not getattr(model, "auto_set_target_length", False):
+        with torch.no_grad():
+            fixed_bins = model(seq_one_hot, target=None).size(1)
+        if fixed_bins > target.size(1):
+            msg = (
+                f"The fine-tuning model keeps {fixed_bins} output bins but the batch supplies {target.size(1)} "
+                "target bins; a fixed crop cannot be supervised by fewer bins. Store targets covering the "
+                "output or enable auto_set_target_length."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        if fixed_bins < target.size(1):
+            target, target_mask_from_item = center_crop_target(
+                target, target_mask_from_item, fixed_bins, input_bins=input_bins
+            )
 
-    # HeadAdapterWrapper returns loss when given the already aligned target.
+    # HeadAdapterWrapper returns loss when given the target; it may update its crop first.
     loss = model(seq_one_hot, target=target)
     if isinstance(loss, torch.Tensor) and loss.dim() > 0:
         loss = loss.mean()
+
+    # Predictions on the grid the loss just used.
+    with torch.no_grad():
+        output = model(seq_one_hot, target=None)
+    if output.size(1) != target.size(1):
+        msg = (
+            f"Fine-tuning predictions have {output.size(1)} bins but the aligned target has {target.size(1)}; "
+            "the adapter's crop did not settle on the target grid."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
 
     if target_mask_from_item is not None:
         mask = target_mask_from_item.to(device, non_blocking=True).bool().unsqueeze(-1).expand_as(output)

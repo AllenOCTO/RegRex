@@ -106,17 +106,27 @@ def centered_window_start(anchor_start: int, anchor_length: int, window_length: 
 def center_crop_bins_to_bp(input_length: int, bin_size: int, output_bins: int) -> tuple[int, int]:
     """Base-pair bounds of the ``output_bins`` central bins of an ``input_length`` window.
 
-    The crop is computed on the bin grid (``input_length // bin_size`` whole bins, counted
-    from position 0; a trailing partial bin is not covered) and then scaled, so it matches a
-    model that crops its binned output. For ``input_length=2048``, ``bin_size=128``,
-    ``output_bins=7`` the bins are ``[4, 11)`` and the bp span is ``[512, 1408)``; cropping in
-    bp would give ``576``, half a bin off the model grid.
+    The crop is computed on the bin grid (``input_length // bin_size`` bins) and then scaled,
+    so it matches a model that crops its binned output. For ``input_length=2048``,
+    ``bin_size=128``, ``output_bins=7`` the bins are ``[4, 11)`` and the bp span is
+    ``[512, 1408)``; cropping in bp would give ``576``, half a bin off the model grid.
+
+    ``input_length`` must cover whole bins. Models handle a partial trailing bin in
+    model-specific ways (Enformer's pooling pads an odd length to one more bin), so no single
+    grid can be assumed for it; profile models reject such inputs through
+    :class:`~regrex.models.base.ModelConstraints`.
 
     Raises:
-        ValueError: ``bin_size`` is below 1 or ``output_bins`` is outside ``1..input_bins``.
+        ValueError: ``bin_size`` is below 1, ``input_length`` is not a multiple of ``bin_size``,
+            or ``output_bins`` is outside ``1..input_bins``.
     """
     if bin_size < 1:
         raise _fail(f"bin_size must be at least 1, got {bin_size}.")
+    if input_length % bin_size:
+        raise _fail(
+            f"input_length={input_length} is not a multiple of bin_size={bin_size}; the output crop is defined "
+            "on whole bins, so the input must be a multiple of bin_size."
+        )
     bin_start, bin_end = center_crop_bounds(input_length // bin_size, output_bins)
     return bin_start * bin_size, bin_end * bin_size
 

@@ -1500,3 +1500,65 @@ class TestCropGeometryAgreement:
         )
         assert cropped_target.flatten().tolist() == list(range(4, 11))
         assert mask.flatten().tolist() == [False] + [True] * 6
+
+
+class TestFinetuneBatchWithRealAdapter:
+    """The adapter's target-driven crop is settled before predictions and masks are collected."""
+
+    TINY = {"dim": 48, "dim_divisible_by": 8, "depth": 1, "heads": 2, "attn_dim_key": 8}
+
+    def _adapter(self, output_bins: int, **kwargs):
+        from regrex.models.enformer import create_enformer
+
+        torch.manual_seed(0)
+        model = create_enformer(target_names=["a"], input_length=2048, output_bins=output_bins, **self.TINY).eval()
+        return model, model.get_finetuning_wrapper(num_tracks=1, **kwargs).eval()
+
+    @pytest.mark.parametrize("explicit_mask", [False, True])
+    def test_target_bin_counts_can_change_between_steps(self, explicit_mask):
+        from regrex.training.batch_utils import process_finetune_batch
+
+        model, adapter = self._adapter(8)
+        seq = torch.randint(0, NUM_BASES, (2, 2048))
+        for bins in (4, 1, 8, 4):
+            target = torch.arange(bins, dtype=torch.float32).view(1, bins, 1).expand(2, bins, 1).clone()
+            batch = {"seq": seq, "target": target, "content_mask": torch.ones(2, 2048, dtype=torch.bool)}
+            if explicit_mask:
+                target_mask = torch.ones(2, bins, dtype=torch.bool)
+                target_mask[:, 0] = False
+                batch["target_mask"] = target_mask
+            loss, output, aligned, mask = process_finetune_batch(batch, adapter, None, torch.device("cpu"))
+            assert torch.isfinite(loss)
+            assert output.shape == aligned.shape == mask.shape == (2, bins, 1)
+            assert aligned[0, :, 0].tolist() == list(range(bins))
+            assert model.model.crop_final.target_length == bins
+            if explicit_mask:
+                assert mask[0, :, 0].tolist() == [False] + [True] * (bins - 1)
+            else:
+                assert mask.all()
+
+    def test_fixed_crop_maps_a_wider_stored_target_onto_the_model_grid(self):
+        from regrex.training.batch_utils import process_finetune_batch
+
+        _, adapter = self._adapter(4, auto_set_target_length=False)
+        labels = torch.arange(16, dtype=torch.float32).view(1, 16, 1).expand(2, 16, 1).clone()
+        target_mask = torch.ones(2, 16, dtype=torch.bool)
+        target_mask[:, 6] = False  # input bin 6 is the first kept bin
+        batch = {
+            "seq": torch.randint(0, NUM_BASES, (2, 2048)),
+            "target": labels,
+            "target_mask": target_mask,
+            "content_mask": torch.ones(2, 2048, dtype=torch.bool),
+        }
+        _, output, aligned, mask = process_finetune_batch(batch, adapter, None, torch.device("cpu"))
+        assert output.shape == aligned.shape == (2, 4, 1)
+        assert aligned[0, :, 0].tolist() == [6.0, 7.0, 8.0, 9.0]
+        assert mask[0, :, 0].tolist() == [False, True, True, True]
+
+    def test_fixed_crop_rejects_a_narrower_target(self):
+        from regrex.training.batch_utils import process_finetune_batch
+
+        _, adapter = self._adapter(8, auto_set_target_length=False)
+        batch = {"seq": torch.randint(0, NUM_BASES, (1, 2048)), "target": torch.ones(1, 4, 1)}
+        with pytest.raises(ValueError, match="fixed crop cannot be supervised by fewer bins"):
+            process_finetune_batch(batch, adapter, None, torch.device("cpu"))
