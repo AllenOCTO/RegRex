@@ -1,4 +1,4 @@
-"""Callback that logs a per-cell-type correlation heatmap to W&B."""
+"""Callback that logs a per-cell-type correlation heatmap (W&B, or PNG files without W&B)."""
 
 import os
 
@@ -9,12 +9,14 @@ import lightning as L
 import matplotlib.pyplot as plt
 import numpy as np
 import seaborn as sns
-import wandb
+
+from regrex.training.callbacks._figure_logging import log_figure
 
 
 class CorrelationHeatmapCallback(L.Callback):
-    """Log a heatmap of per-cell-type Pearson correlations to W&B at the end of validation.
+    """Log a heatmap of per-cell-type Pearson correlations at the end of validation.
 
+    Figures go to W&B, or to PNG files when the run has no W&B logger (see ``log_figure``).
     Supports both single-species and multi-species modes.
 
     Args:
@@ -60,13 +62,7 @@ class CorrelationHeatmapCallback(L.Callback):
         else:
             return
 
-        # Log to wandb
-        if trainer.logger:
-            trainer.logger.experiment.log(  # type: ignore[attr-defined]
-                {"val__correlation_heatmap": wandb.Image(fig), "epoch": trainer.current_epoch}
-            )
-
-        plt.close(fig)
+        log_figure(trainer, "val__correlation_heatmap", fig, epoch=trainer.current_epoch)
 
     @staticmethod
     def _validate_species_vocab(species_list: list[str]) -> None:

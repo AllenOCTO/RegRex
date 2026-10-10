@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, cast
 import torch
 from omegaconf import OmegaConf
 
+from regrex.utils.crop_geometry import center_crop_bins_to_bp
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import reverse_complement
 
@@ -105,7 +106,7 @@ class CenterCrop(Cropper):
 
 @register_augmentation
 class ReverseComplement(Augmentation):
-    """Randomly reverse-complement sequence and target bins, swapping stranded tracks."""
+    """Reverse-complement sequence and target bins, requiring a symmetric binned target span."""
 
     name = "reverse_complement"
 
@@ -138,8 +139,37 @@ class ReverseComplement(Augmentation):
         return None
 
     def validate(self, dataset: "SingleSpecieDataset") -> None:
-        """Cache and validate optional target track-pairing metadata, falling back to source/group."""
+        """Reject asymmetric target spans and cache optional track-pairing metadata."""
         targets = dataset.targets
+        # Derived targets can omit geometry attrs; their source defines the bin grid.
+        group = cast("zarr.Group", dataset.specie_group)
+        source = group["target"] if "target" in group else targets
+        bin_size = targets.attrs.get("bin_size", source.attrs.get("bin_size"))
+        target_mode = targets.attrs.get("target_mode", source.attrs.get("target_mode"))
+        if self.p > 0 and bin_size is None and target_mode != "bed_region":
+            logger.warning(
+                "[%s] target array declares no 'bin_size', so ReverseComplement cannot verify that the target "
+                "span is symmetric within input_length=%d; assuming the %d target bins span the whole input. "
+                "Publish 'bin_size'/'target_mode' on the target array to make this check explicit.",
+                getattr(dataset, "species", "?"),
+                dataset.input_length,
+                targets.shape[1],
+            )
+        if self.p > 0 and bin_size is not None and target_mode != "bed_region":
+            if isinstance(bin_size, bool) or not isinstance(bin_size, int) or bin_size < 1:
+                msg = f"ReverseComplement requires a positive integer target bin_size, got {bin_size!r}."
+                logger.error(msg)
+                raise ValueError(msg)
+            start, end = center_crop_bins_to_bp(dataset.input_length, bin_size, targets.shape[1])
+            if start != dataset.input_length - end:
+                msg = (
+                    f"ReverseComplement cannot align an asymmetric central target span [{start}, {end}) "
+                    f"within input_length={dataset.input_length}. Reversing the stored bins would misalign "
+                    "labels and target_mask. Disable reverse_complement (or set p=0), or rebuild with "
+                    "equal left/right target margins; extra reverse-strand target bins are not stored."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
         raw_strand_pair = self._lookup_strand_pair(dataset)
         if raw_strand_pair is None:
             self.strand_pair = None

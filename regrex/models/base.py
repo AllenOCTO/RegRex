@@ -123,6 +123,15 @@ class ModelConstraints:
                 f"bin_size={bin_size} is fixed at {self.bin_size} by the architecture; set bin_size={self.bin_size}."
             )
         if output_bins is not None:
+            if self.output_geometry == "profile" and bin_size > 0 and input_length % bin_size:
+                # A cropped binned output is defined on whole input bins; a partial trailing bin
+                # is handled model-specifically (Enformer pads it to a bin), so no shared grid
+                # exists for it. Cut points (output_bins=None) derive their bins by ceil instead.
+                problems.append(
+                    f"input_length={input_length} bp is not a multiple of bin_size={bin_size}: a profile model "
+                    "crops its output on the bin grid, so the input must cover whole bins; use a multiple of "
+                    "bin_size."
+                )
             if self.output_geometry == "scalar" and output_bins != 1:
                 problems.append(f"output_bins={output_bins} must be 1 for a scalar output; set output_bins=1.")
             if self.output_geometry == "profile" and bin_size > 0 and output_bins > input_length // bin_size:

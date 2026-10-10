@@ -177,6 +177,30 @@ train.celltype_names       # from the tracks annotation
 train[0].keys()            # seq, target, content_mask, index, reverse_complemented, shift
 ```
 
+`content_mask` marks biological bases `True` and chromosome-end fill `False`. It is built from
+the padding geometry published in the sequence annotation (`left_pad`/`right_pad` for the central
+model-input window, `wide_left_pad`/`wide_right_pad` for the whole stored row including any
+`shift_pad` flank), never from nucleotide values, and the cropper applies the same crop or shift
+to `seq` and `content_mask`. A store built with `shift_pad > 0` must carry
+`wide_left_pad`/`wide_right_pad`; without them the dataset raises rather than treat flank fill
+as sequence. Rebuild such stores, or publish the two variables with
+`regrex.data.annotation_access.set_annotation_variables`.
+
+For binned central-window targets, `reverse_complement` requires equal left/right target
+margins within the model input. For example, 16 input bins cropped to 7 target bins have
+margins of 4 and 5 bins: flipping the stored labels cannot supply the extra bin needed
+after reversing the input. Dataset initialization rejects this geometry when RC is enabled.
+Disable `reverse_complement` (or set `p: 0`), or rebuild with a symmetric target span.
+This restriction does not apply to BED-region scalar targets.
+
+When the model predicts fewer bins than the store contains, training crops targets and
+their explicit masks using both spans' origins on the input grid. For 16 input bins,
+7 stored bins and 4 output bins, it selects stored indices `[2, 6)` (input bins `[6, 10)`),
+not a second independent centre crop of the stored target.
+
+```python
+```
+
 ```yaml
 # conf/data/<name>.yaml
 zarr_root: ???

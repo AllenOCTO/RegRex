@@ -51,3 +51,11 @@ def test_plot_genomic_region_accepts_direct_settings(
     vertices = figure.axes[0].collections[0].get_paths()[0].vertices
     np.testing.assert_allclose(np.unique(vertices[:, 0]), start + np.array([2.5, 3.5, 4.5, 5.5]) * expected_bin_size)
     np.testing.assert_allclose(figure.get_size_inches(), [viz_cfg.figsize_width, viz_cfg.figsize_per_track])
+
+
+def test_compute_coordinates_follow_the_model_bin_grid() -> None:
+    """2048 bp / 128 bp with 7 predicted bins: output bins [4, 11) start at bp 512, not 576."""
+    coords = visualization._compute_coordinates(1000, 3048, 128, np.ones(7), None)
+    assert coords["pred_start"] == 1512
+    assert coords["pred_end"] == 1512 + 7 * 128
+    np.testing.assert_allclose(coords["pred_bin_centers"][0], 1512 + 64)

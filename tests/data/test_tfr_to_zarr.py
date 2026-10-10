@@ -5,8 +5,10 @@ import json
 import numpy as np
 import pandas as pd
 import pytest
+import torch
 import zarr
 from pyfaidx import Fasta
+from torch.utils.data import DataLoader
 
 from regrex.data.dataset_store import UnsupportedDatasetError, resolve
 from regrex.data.tfr_to_zarr import (
@@ -19,6 +21,7 @@ from regrex.data.tfr_to_zarr import (
     decode_target,
     extract_padded_indices,
 )
+from regrex.data.zarr_dataset import SingleSpecieDataset
 from regrex.utils.remote_paths import is_remote
 from regrex.utils.sequence_encoding import N_INDEX, seq_to_indices
 from tests.data.store_helpers import make_store
@@ -135,6 +138,105 @@ def test_target_invalid_counts_use_centered_target_geometry():
 
     assert _target_invalid_counts(153_840, 0, input_length, target_bins, bin_size) == (0, 0)
     assert _target_invalid_counts(163_841, 163_872, input_length, target_bins, bin_size) == (1, 1)
+
+
+def test_target_invalid_counts_follow_the_bin_grid():
+    """16 input bins -> 7 target bins: the target starts at bp 512, so 550 bp of padding reaches its first bin."""
+    assert _target_invalid_counts(550, 0, 2048, 7, 128) == (1, 0)
+    assert _target_invalid_counts(512, 0, 2048, 7, 128) == (0, 0)
+    with pytest.raises(ValueError, match="incompatible"):
+        _target_invalid_counts(0, 0, 2048, 17, 128)
+
+
+@pytest.mark.parametrize("right_pad, expected", [(600, 0), (640, 0), (641, 1)])
+def test_target_invalid_counts_use_the_right_crop_margin(right_pad, expected):
+    """The target ends at bp 1408, leaving a 640 bp right margin, not 512 bp."""
+    assert _target_invalid_counts(0, right_pad, 2048, 7, 128) == (0, expected)
+
+
+@pytest.mark.parametrize("n_workers", [1, 2], ids=["serial", "parallel"])
+@pytest.mark.parametrize("shift_pad", [0, 3])
+def test_conversion_to_loader_preserves_padding(tmp_path, monkeypatch, n_workers, shift_pad):
+    """Publish real TFRecords and load edge/interior rows, including a biological N."""
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "-1")
+    monkeypatch.setenv("TF_NUM_INTRAOP_THREADS", "1")
+    monkeypatch.setenv("TF_NUM_INTEROP_THREADS", "1")
+    tf = pytest.importorskip("tensorflow")
+    source = tmp_path / "source"
+    shards = source / "tfrecords"
+    shards.mkdir(parents=True)
+    (source / "statistics.json").write_text(
+        json.dumps({"seq_length": 4, "num_targets": 2, "target_length": 3, "pool_width": 2})
+    )
+    (source / "targets.txt").write_text("identifier\tdescription\ntrack-a\tTrack A\ntrack-b\tTrack B\n")
+    (source / "sequences.bed").write_text("chr1\t0\t4\ttrain\nchr1\t6\t10\ttrain\nchr1\t12\t16\ttrain\n")
+    genome = "ACGTNACGTACGTACG"
+    fasta = _write_fasta(tmp_path, genome)
+    sequences = np.stack(
+        [seq_to_indices(".." + genome[:6]), seq_to_indices(genome[4:12]), seq_to_indices(genome[10:] + "..")]
+    )
+    targets = np.arange(18, dtype=np.float16).reshape(3, 3, 2)
+    # Two shards exercise global row ordering and a short final shard in the process pool.
+    for shard_index, rows in enumerate(((0, 1), (2,))):
+        with tf.io.TFRecordWriter(str(shards / f"train-0-{shard_index}.tfr"), options="ZLIB") as writer:
+            for row in rows:
+                example = tf.train.Example(
+                    features=tf.train.Features(
+                        feature={
+                            "sequence": tf.train.Feature(
+                                bytes_list=tf.train.BytesList(value=[_onehot_bytes(sequences[row, 2:6])])
+                            ),
+                            "target": tf.train.Feature(bytes_list=tf.train.BytesList(value=[targets[row].tobytes()])),
+                        }
+                    )
+                )
+                writer.write(example.SerializeToString())
+
+    store = tmp_path / "converted.zarr"
+    summary = convert_species(
+        source,
+        "human",
+        0,
+        store,
+        source="enformer",
+        input_length=8,
+        bin_size=2,
+        fasta_path=fasta,
+        shift_pad=shift_pad,
+        chunk_size=1,
+        verify_every=1,
+        n_workers=n_workers,
+    )
+    assert summary["n_records"] == 3
+    assert summary["verified_mismatches"] == 0
+    assert summary["per_split"] == {"train": 3}
+    annotation = resolve(store, "human", "sequences")
+    frame = annotation.read()
+    assert frame["id"].tolist() == ["chr1_0_4", "chr1_6_10", "chr1_12_16"]
+    assert "gidx" not in frame
+    assert frame["left_pad"].tolist() == [2, 0, 0]
+    assert frame["right_pad"].tolist() == [0, 0, 2]
+    assert frame["wide_left_pad"].tolist() == [2 + shift_pad, 0, 0]
+    assert frame["wide_right_pad"].tolist() == [0, 0, 2 + shift_pad]
+    assert frame["tgt_n_left_invalid"].tolist() == [1, 0, 0]
+    assert frame["tgt_n_right_invalid"].tolist() == [0, 0, 0]
+    for column in ("wide_left_pad", "wide_right_pad"):
+        assert annotation.dataset()[column].attrs["description"]
+    assert resolve(store, "human", "tracks").read()["track_id"].tolist() == ["track-a", "track-b"]
+
+    dataset = SingleSpecieDataset(
+        zarr_root=store, species="human", split="train", split_config={"method": "annotation"}
+    )
+    batch = next(iter(DataLoader(dataset, batch_size=3)))
+    torch.testing.assert_close(batch["seq"], torch.from_numpy(sequences.astype(np.int64)))
+    torch.testing.assert_close(batch["target"], torch.from_numpy(targets))
+    content_mask = torch.ones((3, 8), dtype=torch.bool)
+    content_mask[0, :2] = False
+    content_mask[2, -2:] = False
+    torch.testing.assert_close(batch["content_mask"], content_mask)
+    target_mask = torch.ones((3, 3), dtype=torch.bool)
+    target_mask[0, 0] = False
+    torch.testing.assert_close(batch["target_mask"], target_mask)
 
 
 def test_build_fold_split_map_cross_validation():
@@ -267,3 +369,26 @@ def test_assign_dataset_splits_from_folds_rewrites_split_variable(tmp_path):
     assert ds["split"].attrs["role"] == "split"
     assert ds["split"].attrs["description"]
     assert ds["fold"].attrs.get("role") is None
+
+
+def test_stored_seq_and_pads_reports_flank_fill_at_a_contig_start(tmp_path):
+    """The stored row is the central window extended by shift_pad; only the flank beyond the contig is fill."""
+    from regrex.data.tfr_to_zarr import SOURCE_SPECS, _stored_seq_and_pads
+
+    fasta = tmp_path / "g.fa"
+    fasta.write_text(">chr1\n" + "ACGT" * 500 + "\n")
+    fa = Fasta(str(fasta))
+    spec = SOURCE_SPECS["borzoi"]
+    stored, left_pad, right_pad, wide_left, wide_right = _stored_seq_and_pads(
+        fa, spec, b"", "chr1", 0, 100, 100, 100, 8
+    )
+    assert (left_pad, right_pad, wide_left, wide_right) == (0, 0, 8, 0)
+    assert stored.shape == (116,)
+    np.testing.assert_array_equal(stored[8:108], seq_to_indices("ACGT" * 25))
+    # Interior record: no fill, flank is genomic sequence.
+    stored, left_pad, right_pad, wide_left, wide_right = _stored_seq_and_pads(
+        fa, spec, b"", "chr1", 1000, 1100, 100, 100, 8
+    )
+    assert (left_pad, right_pad, wide_left, wide_right) == (0, 0, 0, 0)
+    np.testing.assert_array_equal(stored, seq_to_indices(("ACGT" * 500)[992:1108]))
+    fa.close()

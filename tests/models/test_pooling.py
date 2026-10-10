@@ -311,3 +311,9 @@ class TestCheckInputBins:
     def test_only_flatten_declares_auto_bins(self):
         assert FlattenPool.auto_params == ("n_bins",)
         assert MeanPool.auto_params == CenterCropPool.auto_params == AdaptiveAvgPoolFlatten.auto_params == ()
+
+
+def test_center_crop_pool_keeps_the_central_bins_for_odd_differences() -> None:
+    x = torch.arange(16, dtype=torch.float32).view(1, 16, 1).expand(1, 16, 2).clone()
+    assert CenterCropPool(7)(x).view(7, 2)[:, 0].tolist() == list(range(4, 11))
+    assert CenterCropPool(1)(x).view(1, 2)[:, 0].tolist() == [7.0]

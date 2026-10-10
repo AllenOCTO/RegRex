@@ -18,6 +18,7 @@ from zarr.codecs import Blosc
 from regrex.data.annotation_access import publish_frame
 from regrex.data.bigwig_signal import bigwig_bins_intervals
 from regrex.data.dataset_store import stamp_schema_version, store_path_of
+from regrex.utils.crop_geometry import center_crop_bins_to_bp, clip_window_to_chromosome
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
 from regrex.utils.sequence_utils import adjust_sequence_to_length
@@ -40,8 +41,10 @@ __all__ = [
 ]
 
 SEQUENCE_VARIABLE_DESCRIPTIONS: dict[str, str] = {
-    "left_pad": "Synthetic padding bases added on the left of the stored window (bp).",
-    "right_pad": "Synthetic padding bases added on the right of the stored window (bp).",
+    "left_pad": "Synthetic padding bases on the left of the central model-input window (bp).",
+    "right_pad": "Synthetic padding bases on the right of the central model-input window (bp).",
+    "wide_left_pad": "Synthetic padding bases on the left of the full stored window, including the shift_pad flank (bp).",
+    "wide_right_pad": "Synthetic padding bases on the right of the full stored window, including the shift_pad flank (bp).",
     "tgt_n_left_invalid": (
         "Number of target bins invalid on the left edge because their conceptual span falls "
         "partly or fully outside the real genomic region (due to target-window padding)."
@@ -131,8 +134,9 @@ def compute_target_window(
     right_pad: int,
     seq_length: int,
     target_length: int,
+    bin_size: int,
 ) -> tuple[int, int, int, int]:
-    """Central ``target_length`` sub-window of a padded ``seq_length`` window.
+    """Central ``target_length`` sub-window of a padded ``seq_length`` window, on the bin grid.
 
     The stored sequence spans ``seq_length`` bases centered on the original
     window, where ``left_pad``/``right_pad`` are synthetic padding beyond the
@@ -151,7 +155,13 @@ def compute_target_window(
         left_pad: Synthetic padding bases on the left.
         right_pad: Synthetic padding bases on the right.
         seq_length: Full stored sequence length (``new_end - new_start + pads``).
-        target_length: Width of the central region to score (``<= seq_length``).
+        target_length: Width of the central region to score (``<= seq_length``), a multiple
+            of ``bin_size``.
+        bin_size: Target bin width (bp). The target window is the central
+            ``target_length // bin_size`` bins of the ``seq_length // bin_size`` input bins
+            (:func:`~regrex.utils.crop_geometry.center_crop_bins_to_bp`), which is where a
+            model that crops its binned output predicts. For a 2048 bp window, 128 bp bins and
+            a 896 bp target the window starts 512 bp in, not ``(2048 - 896) / 2 = 576``.
 
     Returns:
         ``(tgt_start, tgt_end, tgt_left_pad, tgt_right_pad)``.
@@ -162,8 +172,12 @@ def compute_target_window(
         f"Inconsistent window geometry: full_start({full_start}) + seq_length({seq_length}) "
         f"!= new_end({new_end}) + right_pad({right_pad})"
     )
-    center = (full_start + full_end) // 2
-    t0 = center - target_length // 2
+    if target_length % bin_size != 0:
+        msg = f"target_length={target_length} is not a multiple of bin_size={bin_size}"
+        logger.error(msg)
+        raise ValueError(msg)
+    offset, _ = center_crop_bins_to_bp(seq_length, bin_size, target_length // bin_size)
+    t0 = full_start + offset
     t1 = t0 + target_length
     tgt_start = max(t0, new_start)
     tgt_end = min(t1, new_end)
@@ -412,19 +426,16 @@ def write_species(
             filtered_count += 1
             continue
 
-        # Adjust the same raw interval to the wider L_wide window. Both calls
-        # center on the same (start, end) midpoint, so when shift_pad > 0 this
-        # is exactly the L window plus shift_pad flanking bases on each side
-        # (or the existing chromosome-end pad fill, when that flank runs off
-        # the contig). This is the window actually stored in "seq"; coords
-        # keep describing the central L window above.
-        wide_start, wide_end, wide_left_pad, wide_right_pad, wide_success = adjust_sequence_to_length(
-            actual_chrom, start, end, L_wide, chrom_len
+        # The stored "seq" row is the L window plus shift_pad flanking bases on each
+        # side, derived from the L window (not re-centred on the raw interval) so the
+        # central L slice of the stored row is exactly the unshifted model input. Where
+        # a flank runs off the contig it is padding, counted in wide_left_pad/wide_right_pad
+        # (which equal left_pad/right_pad when shift_pad == 0). coords keep describing the
+        # central L window above.
+        full_start = new_start - left_pad  # genomic coord of the L window's first position
+        wide_start, wide_end, wide_left_pad, wide_right_pad = clip_window_to_chromosome(
+            full_start - shift_pad, full_start + L + shift_pad, chrom_len
         )
-
-        if not wide_success:
-            filtered_count += 1
-            continue
 
         adjusted_windows.append(
             {
@@ -478,7 +489,7 @@ def write_species(
         # target_length == L these equal the full-window coords, leaving the
         # default binning unchanged.
         tgt_coords = [
-            compute_target_window(s, e, lp, rp, L, target_length)
+            compute_target_window(s, e, lp, rp, L, target_length, bin_size)
             for s, e, lp, rp in zip(starts, ends, left_pads, right_pads, strict=True)
         ]
         tgt_starts = np.array([c[0] for c in tgt_coords])
@@ -698,6 +709,8 @@ def write_species(
             "id": id_list,
             "left_pad": left_pads,
             "right_pad": right_pads,
+            "wide_left_pad": wide_left_pads,
+            "wide_right_pad": wide_right_pads,
             # Number of edge-bins invalid due to target-window padding.
             # A bin is invalid if its conceptual span falls partly or fully outside
             # the real genomic region.  All-valid datasets have these as zero.

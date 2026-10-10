@@ -388,7 +388,9 @@ def test_at_most_one_tracks_column_declares_strand() -> None:
         _data(tracks=tracks, track_roles={"strand": "strand", "orientation": "strand"})
 
 
-@pytest.mark.parametrize("name", ["left_pad", "right_pad", "tgt_n_left_invalid", "tgt_n_right_invalid"])
+@pytest.mark.parametrize(
+    "name", ["left_pad", "right_pad", "wide_left_pad", "wide_right_pad", "tgt_n_left_invalid", "tgt_n_right_invalid"]
+)
 def test_loader_reserved_geometry_names_are_rejected(name: str) -> None:
     with pytest.raises(ValueError, match=rf"\['{name}'\] use names reserved for stored loader geometry"):
         _data(sequences=_sequences().assign(**{name: 0}))

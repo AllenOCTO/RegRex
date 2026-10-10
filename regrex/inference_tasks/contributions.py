@@ -11,6 +11,7 @@ from tqdm import tqdm
 
 from regrex.data.base import BaseSequenceData
 from regrex.models.base import BaseModel
+from regrex.utils.crop_geometry import center_pad_offsets
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -101,8 +102,8 @@ def run_contributions(
             else:
                 raw_len = input_len
 
-            pad_total = input_len - raw_len
-            left_pad = max(pad_total // 2, 0)
+            raw_len = min(raw_len, input_len)
+            left_pad, _ = center_pad_offsets(raw_len, input_len)
             scores_crop = scores_np[left_pad : left_pad + raw_len]
             seq_crop = integer_encoded[i].cpu().numpy()[left_pad : left_pad + raw_len]
 

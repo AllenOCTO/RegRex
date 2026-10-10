@@ -1,13 +1,14 @@
-"""Callback that runs the LR finder and logs the curve to W&B."""
+"""Callback that runs the LR finder and logs the curve (W&B, or a PNG file without W&B)."""
 
 import matplotlib.pyplot as plt
 import seaborn as sns
-import wandb
 from lightning.pytorch.callbacks import LearningRateFinder
+
+from regrex.training.callbacks._figure_logging import log_figure
 
 
 class LearningRateFinderWithPlot(LearningRateFinder):
-    """Run Lightning's LR finder at fit start and log the loss-vs-LR curve to W&B."""
+    """Run Lightning's LR finder at fit start and log the loss-vs-LR curve with ``log_figure``."""
 
     def on_fit_start(self, trainer, pl_module):
         """Execute LR range test and log the resulting plot."""
@@ -62,8 +63,4 @@ class LearningRateFinderWithPlot(LearningRateFinder):
 
             plt.tight_layout()
 
-            # Log to wandb
-            if trainer.logger is not None:
-                trainer.logger.experiment.log({"lr_finder_curve": wandb.Image(fig)})
-
-            plt.close(fig)
+            log_figure(trainer, "lr_finder_curve", fig)

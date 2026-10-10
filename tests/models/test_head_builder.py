@@ -244,8 +244,14 @@ class TestModelConstraints:
     def test_profile_crop_rule(self):
         profile = ModelConstraints("profile")
         assert profile.violations(input_length=1024, bin_size=128, output_bins=8) == []
-        (problem,) = profile.violations(input_length=1000, bin_size=128, output_bins=8)
+        (problem,) = profile.violations(input_length=896, bin_size=128, output_bins=8)
         assert "exceeds input_length // bin_size = 7" in problem
+
+    def test_profile_output_needs_whole_input_bins(self):
+        """A cropped binned output has no shared grid over a partial trailing bin (Enformer pads 2049 bp to 17 bins)."""
+        (problem,) = ModelConstraints("profile").violations(input_length=2049, bin_size=128, output_bins=7)
+        assert "not a multiple of bin_size=128" in problem
+        assert ModelConstraints("profile").violations(input_length=2049, bin_size=128, output_bins=None) == []
 
     def test_derived_bins_skip_output_rules(self):
         assert ModelConstraints("profile").violations(input_length=281, bin_size=128, output_bins=None) == []

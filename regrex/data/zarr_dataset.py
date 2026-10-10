@@ -194,7 +194,8 @@ class SingleSpecieDataset(Dataset):
         # Load per-window padding from the (already loaded) sequence annotation so
         # __getitem__ can produce a geometric content_mask (and target_mask) without
         # reading the full sequence array.
-        self._padding: np.ndarray | None = None  # (N, 4) int32: [left_pad, right_pad, n_left_inv, n_right_inv]
+        # (N, 6) int32: [left_pad, right_pad, n_left_inv, n_right_inv, wide_left_pad, wide_right_pad]
+        self._padding: np.ndarray | None = None
         self._has_target_invalidity = False
         sequences = self._sequences
         padding_columns = {"left_pad", "right_pad"}
@@ -202,6 +203,20 @@ class SingleSpecieDataset(Dataset):
         if present_padding and present_padding != padding_columns:
             missing = sorted(padding_columns - present_padding)
             msg = f"[{species}] sequence annotation has incomplete padding metadata; missing {missing}."
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        stored_padding_columns = {"wide_left_pad", "wide_right_pad"}
+        present_stored_padding = stored_padding_columns & set(sequences.columns)
+        if present_stored_padding and present_stored_padding != stored_padding_columns:
+            missing = sorted(stored_padding_columns - present_stored_padding)
+            msg = f"[{species}] sequence annotation has incomplete stored-window padding metadata; missing {missing}."
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        if present_stored_padding and not present_padding:
+            msg = (
+                f"[{species}] stored-window padding ('wide_left_pad'/'wide_right_pad') requires "
+                "'left_pad'/'right_pad' for the central model-input window."
+            )
             logger.error(msg)
             raise InvalidAnnotationError(msg)
         target_invalidity_columns = {"tgt_n_left_invalid", "tgt_n_right_invalid"}
@@ -257,8 +272,19 @@ class SingleSpecieDataset(Dataset):
                 if validated_target_invalidity is not None
                 else (np.zeros(len(sequences), dtype=np.int32), np.zeros(len(sequences), dtype=np.int32))
             )
-            self._padding = np.stack([lp, rp, nl, nr], axis=1)
+            wlp, wrp = self._stored_window_padding(sequences, lp, rp)
+            self._padding = np.stack([lp, rp, nl, nr, wlp, wrp], axis=1)
         else:
+            if self.shift_pad > 0:
+                msg = (
+                    f"[{species}] the stored window carries a shift_pad={self.shift_pad} flank but the sequence "
+                    "annotation has no padding metadata ('left_pad'/'right_pad' and "
+                    "'wide_left_pad'/'wide_right_pad'); a shifted crop could not tell flank fill from "
+                    "sequence. Rebuild the store, or publish the variables with "
+                    "regrex.data.annotation_access.set_annotation_variables."
+                )
+                logger.error(msg)
+                raise InvalidAnnotationError(msg)
             logger.warning(
                 "[%s] sequence annotation lacks 'left_pad'/'right_pad' variables; "
                 "content_mask will be all-valid and 'target_mask' will be omitted.",
@@ -609,6 +635,56 @@ class SingleSpecieDataset(Dataset):
             raise InvalidAnnotationError(msg)
         return values.astype(np.int32)
 
+    def _stored_window_padding(
+        self, sequences: pd.DataFrame, left_pad: np.ndarray, right_pad: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Padding of the full stored (``shift_pad``-widened) row, validated against the central pads.
+
+        With ``shift_pad == 0`` the stored row is the model-input window, so the central pads
+        apply when the store predates ``wide_left_pad``/``wide_right_pad``. With ``shift_pad > 0``
+        the variables are required: the flanks may hold chromosome-end fill that the central pads
+        do not describe, and inventing content there would mark padding as biological.
+        """
+        species = self.species
+        l_wide = self.input_length + 2 * self.shift_pad
+        if not {"wide_left_pad", "wide_right_pad"} <= set(sequences.columns):
+            if self.shift_pad > 0:
+                msg = (
+                    f"[{species}] the stored window carries a shift_pad={self.shift_pad} flank but the sequence "
+                    "annotation lacks 'wide_left_pad'/'wide_right_pad'; a shifted crop could not tell flank fill "
+                    "from sequence. Rebuild the store, or publish the variables with "
+                    "regrex.data.annotation_access.set_annotation_variables."
+                )
+                logger.error(msg)
+                raise InvalidAnnotationError(msg)
+            return left_pad.copy(), right_pad.copy()
+        wide_left = self._validated_counts(sequences, "wide_left_pad", l_wide)
+        wide_right = self._validated_counts(sequences, "wide_right_pad", l_wide)
+        too_wide = np.flatnonzero(wide_left.astype(np.int64) + wide_right.astype(np.int64) > l_wide)
+        if too_wide.size:
+            i = int(too_wide[0])
+            msg = (
+                f"[{species}] wide_left_pad + wide_right_pad exceeds the stored width {l_wide} "
+                f"at row {i} ({wide_left[i]} + {wide_right[i]})."
+            )
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        # The central window is stored_row[shift_pad : shift_pad + input_length], so its padding
+        # is the stored padding minus the flank it does not see.
+        expected_left = np.maximum(wide_left.astype(np.int64) - self.shift_pad, 0)
+        expected_right = np.maximum(wide_right.astype(np.int64) - self.shift_pad, 0)
+        mismatch = np.flatnonzero((expected_left != left_pad) | (expected_right != right_pad))
+        if mismatch.size:
+            i = int(mismatch[0])
+            msg = (
+                f"[{species}] stored-window padding disagrees with the central padding at row {i}: "
+                f"wide ({wide_left[i]}, {wide_right[i]}) with shift_pad={self.shift_pad} implies central "
+                f"({expected_left[i]}, {expected_right[i]}), annotation has ({left_pad[i]}, {right_pad[i]})."
+            )
+            logger.error(msg)
+            raise InvalidAnnotationError(msg)
+        return wide_left, wide_right
+
     def target_transform_params(self) -> SoftClipParams | None:
         """Per-track soft-clip params describing the stored target space, if recorded.
 
@@ -646,27 +722,24 @@ class SingleSpecieDataset(Dataset):
         T = target.shape[0]
 
         if self._padding is not None:
-            left_pad, right_pad, n_left_inv, n_right_inv = (
-                int(self._padding[zarr_idx, 0]),
-                int(self._padding[zarr_idx, 1]),
+            n_left_inv, n_right_inv, wide_left_pad, wide_right_pad = (
                 int(self._padding[zarr_idx, 2]),
                 int(self._padding[zarr_idx, 3]),
+                int(self._padding[zarr_idx, 4]),
+                int(self._padding[zarr_idx, 5]),
             )
         else:
-            left_pad = right_pad = n_left_inv = n_right_inv = 0
+            n_left_inv = n_right_inv = wide_left_pad = wide_right_pad = 0
 
-        # content_mask over the full stored L_wide window.
-        # Padding from chromosome ends falls at [shift_pad, shift_pad + left_pad) on
-        # the left and [shift_pad + input_length - right_pad, shift_pad + input_length)
-        # on the right. At contig boundaries, the shift_pad flanks can also contain
-        # synthetic fill, but wide-window padding is not stored separately, so those
-        # positions are currently treated as real. Storing wide_left_pad/wide_right_pad
-        # would close this gap.
+        # content_mask over the full stored L_wide window, from the stored-window padding:
+        # chromosome-end fill occupies [0, wide_left_pad) and [L_wide - wide_right_pad, L_wide),
+        # including any fill inside the shift_pad flanks. The cropper then applies the same
+        # crop/shift to seq and content_mask, so every served window masks exactly its fill.
         content_mask = torch.ones(L_wide, dtype=torch.bool)
-        if left_pad > 0:
-            content_mask[self.shift_pad : self.shift_pad + left_pad] = False
-        if right_pad > 0:
-            content_mask[self.shift_pad + self.input_length - right_pad : self.shift_pad + self.input_length] = False
+        if wide_left_pad > 0:
+            content_mask[:wide_left_pad] = False
+        if wide_right_pad > 0:
+            content_mask[L_wide - wide_right_pad :] = False
 
         sample: dict[str, Any] = {
             "seq": stored_seq,
