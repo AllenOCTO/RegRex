@@ -66,6 +66,7 @@ class VisualizeTracksCallback(L.Callback):
 
         with torch.no_grad():
             predictions, _ = forward_batch(batch, pl_module.model, pl_module.device)
+            assert isinstance(predictions, torch.Tensor), "Single-species model must return a tensor"
 
             # Get targets
             targets = batch["target"]
@@ -112,6 +113,9 @@ class VisualizeTracksCallback(L.Callback):
 
                 # Get predictions for this species
                 predictions_by_species, _ = forward_batch(species_batch, pl_module.model, pl_module.device)
+                assert isinstance(predictions_by_species, dict), (
+                    "Multi-species model must return a species-keyed mapping"
+                )
                 predictions = predictions_by_species[species]
 
                 # Get targets

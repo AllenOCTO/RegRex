@@ -117,3 +117,27 @@ def test_plot_and_validation_reject_invalid_mask_shape():
         process_single_batch(batch, module.model, module.loss_fn, module.device)
     with pytest.raises(ValueError, match="content_mask shape"):
         callback.on_validation_batch_end(trainer, module, None, batch, 0)
+
+
+@pytest.mark.parametrize("mode", ["single-species", "multi-species"])
+def test_plot_rejects_output_type_inconsistent_with_species_mode(mode: str) -> None:
+    module = SimpleNamespace(
+        mode=mode,
+        species=["human"],
+        device=torch.device("cpu"),
+        model=_SpeciesModel() if mode == "single-species" else torch.nn.Identity(),
+    )
+    batch = {
+        "seq": torch.zeros(1, 4, dtype=torch.long),
+        "target": torch.ones(1, 1, 1),
+        "content_mask": torch.ones(1, 4, dtype=torch.bool),
+    }
+    trainer = SimpleNamespace(current_epoch=0)
+    callback = VisualizeTracksCallback(n_samples=1)
+    callback.on_validation_epoch_start(trainer, module)
+    if mode == "single-species":
+        with pytest.raises(AssertionError, match="Single-species model must return a tensor"):
+            callback.on_validation_batch_end(trainer, module, None, batch, 0)
+    else:
+        with pytest.raises(AssertionError, match="Multi-species model must return a species-keyed mapping"):
+            callback.on_validation_batch_end(trainer, module, None, {"human": batch}, 0)
