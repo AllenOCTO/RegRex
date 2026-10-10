@@ -130,6 +130,45 @@ class BaseAdapter(BaseModel):
         return {}
 
 
+class _DelegatingAdapter(BaseAdapter):
+    """Keep adapter metadata while the backbone owns both prediction entry points.
+
+    This wrapper does not replace a readout. Construction-time operations do that;
+    shared delegation forwards optional model arguments without reimplementing pooling,
+    sequence conversion, or other architecture-specific prediction behavior.
+    """
+
+    @property
+    def consumes_content_mask(self) -> bool:
+        return self.base_model.consumes_content_mask
+
+    def forward(self, x: torch.Tensor, content_mask: torch.Tensor | None = None, **kwargs: Any) -> torch.Tensor:
+        """Delegate integer ``(B, L)`` input and optional arguments to the backbone."""
+        if content_mask is not None:
+            kwargs["content_mask"] = content_mask
+        return self.base_model(x, **kwargs)
+
+    def forward_onehot(
+        self,
+        x: torch.Tensor,
+        species: str | None = None,
+        content_mask: torch.Tensor | None = None,
+        **kwargs: Any,
+    ) -> torch.Tensor:
+        """Delegate one-hot ``(B, L, 4)`` input without interrupting gradients."""
+        if content_mask is not None:
+            kwargs["content_mask"] = content_mask
+        return self.base_model.forward_onehot(x, species=species, **kwargs)
+
+    @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """Expose the backbone's groups under its registered module path."""
+        return {
+            group: [f"base_model.{path}" for path in paths]
+            for group, paths in self.base_model.freezing_structure.items()
+        }
+
+
 class EnformerAdapter(BaseAdapter):
     """
     Adapter for Enformer models using enformer_pytorch.HeadAdapterWrapper.
@@ -564,7 +603,7 @@ class AlphaGenomeAdapter(BaseAdapter):
         }
 
 
-class DilatedCNNAdapter(BaseAdapter):
+class DilatedCNNAdapter(_DelegatingAdapter):
     """
     Adapter for DilatedCNN models.
 
@@ -572,11 +611,11 @@ class DilatedCNNAdapter(BaseAdapter):
     randomly-initialized linear layer for ``num_tracks`` output tracks, while
     preserving the pretrained convolutional backbone.
 
-    This is a thin convenience wrapper around :class:`GenericHeadAdapter` that
-    hardcodes ``head_attr_name="output_linear"`` so users don't have to specify it
-    in the config. It forwards ``head_factory`` to the same underlying adapter,
-    so a custom replacement head (e.g. a deeper MLP classifier) is available
-    through this wrapper without diverging from the generic implementation.
+    Readout replacement happens only at construction, using the same helper as
+    :class:`GenericHeadAdapter` with ``head_attr_name="output_linear"``. Both adapters
+    inherit their prediction entry points from one delegating wrapper; DilatedCNN
+    itself owns sequence conversion, pooling, and content-mask handling. The adapter
+    and its registered module paths remain for checkpoint compatibility.
 
     Example:
         >>> from regrex.models.dilated_cnn import DilatedCNN
@@ -608,7 +647,7 @@ class DilatedCNNAdapter(BaseAdapter):
             model: Pretrained DilatedCNN model
             num_tracks: Number of output tracks for the new head
             head_factory: Optional ``(in_features, num_tracks) -> nn.Module`` callable
-                          forwarded to :class:`GenericHeadAdapter`. When ``None``
+                          used by the shared readout replacement helper. When ``None``
                           (default), the ``output_linear`` layer is replaced by a
                           fresh ``nn.Linear`` (legacy behavior).
             disable_output_activation: Replace the base model's ``output_activation``
@@ -635,46 +674,14 @@ class DilatedCNNAdapter(BaseAdapter):
                 logger.error(msg)
                 raise ValueError(msg)
             head_factory = _unbiased_linear
-        self._inner = GenericHeadAdapter(model, num_tracks, head_attr_name="output_linear", head_factory=head_factory)
-
-    @property
-    def consumes_content_mask(self) -> bool:
-        """Whether the wrapped DilatedCNN excludes fill from its pooling: always ``True``."""
-        return self.base_model.consumes_content_mask
-
-    def forward(self, x: torch.Tensor, content_mask: torch.Tensor | None = None) -> torch.Tensor:
-        """Integer-encoded ``(B, L)`` input -> ``(B, 1, C)``; ``content_mask`` ``(B, L)`` goes to the pooling."""
-        if content_mask is None:
-            return self.base_model(x)
-        return self.base_model(x, content_mask=content_mask)
-
-    def forward_onehot(
-        self, x: torch.Tensor, species: str | None = None, content_mask: torch.Tensor | None = None
-    ) -> torch.Tensor:
-        """One-hot ``(B, L, 4)`` input -> ``(B, 1, C)`` with gradients; ``content_mask`` as in :meth:`forward`."""
-        if content_mask is None:
-            return self.base_model.forward_onehot(x, species=species)
-        return self.base_model.forward_onehot(x, species=species, content_mask=content_mask)
+        _replace_prediction_head(model, num_tracks, "output_linear", head_factory)
+        # Preserve _inner.base_model.* checkpoint keys as aliases of the same backbone.
+        # This wrapper neither replaces another head nor participates in prediction.
+        self._inner = _DelegatingAdapter(model, num_tracks)
 
     def regularization_loss(self) -> torch.Tensor:
         """Return the base DilatedCNN kernel regularization loss."""
         return self.base_model.regularization_loss()
-
-    @property
-    def freezing_structure(self) -> dict[str, list[str]]:
-        """
-        Freezing structure for DilatedCNNAdapter.
-
-        Delegates to :class:`GenericHeadAdapter`, which prefixes the base
-        model's named groups with ``"base_model."``::
-
-            {
-                "backbone":    ["base_model.first_conv", "base_model.dil_layers"],
-                "conv_blocks": ["base_model.dil_layers"],
-                "head":        ["base_model.output_linear"],
-            }
-        """
-        return self._inner.freezing_structure
 
 
 def _unbiased_linear(in_features: int, num_tracks: int) -> nn.Linear:
@@ -860,7 +867,65 @@ def build_replacement_head(
     return new_head
 
 
-class GenericHeadAdapter(BaseAdapter):
+def _replace_prediction_head(
+    model: BaseModel,
+    num_tracks: int,
+    head_attr_name: str,
+    head_factory: Callable[[int, int], nn.Module] | None = None,
+) -> None:
+    """Replace a model's readout in place at construction, without wrapping the model.
+
+    Mirror a Linear/Conv1d readout by default, or use ``head_factory``. Prediction
+    execution remains the model's responsibility; no forwarding methods are changed.
+    """
+    if not hasattr(model, head_attr_name):
+        msg = (
+            f"Model does not have attribute '{head_attr_name}'. "
+            f"Available attributes: {[name for name, _ in model.named_children()]}"
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+    old_head = getattr(model, head_attr_name)
+    if isinstance(old_head, nn.Linear):
+        in_features = old_head.in_features
+    elif isinstance(old_head, nn.Conv1d):
+        in_features = old_head.in_channels
+    elif isinstance(old_head, nn.Sequential):
+        # Keep the existing Sequential fallback; custom heads can use head_factory.
+        for layer in reversed(list(old_head.modules())):
+            if isinstance(layer, nn.Linear):
+                in_features = layer.in_features
+                break
+            elif isinstance(layer, nn.Conv1d):
+                in_features = layer.in_channels
+                break
+        else:
+            msg = f"Could not determine input features from head: {old_head}"
+            logger.error(msg)
+            raise ValueError(msg)
+    else:
+        msg = f"Unsupported head type: {type(old_head)}. Use a model-specific adapter instead."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    def _default_head() -> nn.Module:
+        if isinstance(old_head, nn.Conv1d):
+            return nn.Conv1d(
+                in_features,
+                num_tracks,
+                kernel_size=old_head.kernel_size[0],
+                stride=old_head.stride[0],
+                padding=old_head.padding if isinstance(old_head.padding, str) else old_head.padding[0],
+            )
+        return nn.Linear(in_features, num_tracks)
+
+    new_head = build_replacement_head(in_features, num_tracks, _default_head, head_factory)
+    setattr(model, head_attr_name, new_head)
+    logger.info(f"Replaced '{head_attr_name}' with {type(new_head).__name__}(in={in_features}, out={num_tracks})")
+
+
+class GenericHeadAdapter(_DelegatingAdapter):
     """
     Generic adapter that replaces the final prediction head.
 
@@ -868,6 +933,8 @@ class GenericHeadAdapter(BaseAdapter):
     with a new output width. For classifier finetuning or other cases where the
     replacement head needs a different architecture than the pretrained
     regression head, pass ``head_factory`` to build the head explicitly.
+    Replacement is a construction-time operation; prediction entry points and
+    content-mask support are inherited from the shared delegating wrapper.
 
     Example:
         >>> from regrex.models.dilated_cnn import DilatedCNN
@@ -910,74 +977,4 @@ class GenericHeadAdapter(BaseAdapter):
         """
         super().__init__(model, num_tracks)
         self._head_attr_name = head_attr_name
-
-        # Try to find and replace the final layer
-        if not hasattr(model, head_attr_name):
-            raise ValueError(
-                f"Model does not have attribute '{head_attr_name}'. "
-                f"Available attributes: {[name for name, _ in model.named_children()]}"
-            )
-
-        old_head = getattr(model, head_attr_name)
-
-        # Determine input features from old head
-        if isinstance(old_head, nn.Linear):
-            in_features = old_head.in_features
-        elif isinstance(old_head, nn.Conv1d):
-            in_features = old_head.in_channels
-        elif isinstance(old_head, nn.Sequential):
-            # Find the last Linear or Conv1d in the sequential
-            for layer in reversed(list(old_head.modules())):
-                if isinstance(layer, nn.Linear):
-                    in_features = layer.in_features
-                    break
-                elif isinstance(layer, nn.Conv1d):
-                    in_features = layer.in_channels
-                    break
-            else:
-                raise ValueError(f"Could not determine input features from head: {old_head}")
-        else:
-            raise ValueError(f"Unsupported head type: {type(old_head)}. Use a model-specific adapter instead.")
-
-        def _default_head() -> nn.Module:
-            # Mirror the old head's type; model-specific adapters (or head_factory) can
-            # do better for complex heads.
-            if isinstance(old_head, nn.Conv1d):
-                return nn.Conv1d(
-                    in_features,
-                    num_tracks,
-                    kernel_size=old_head.kernel_size[0],
-                    stride=old_head.stride[0],
-                    padding=old_head.padding if isinstance(old_head.padding, str) else old_head.padding[0],
-                )
-            # Linear old head, or Sequential fallback: a plain Linear replacement.
-            return nn.Linear(in_features, num_tracks)
-
-        new_head = build_replacement_head(in_features, num_tracks, _default_head, head_factory)
-
-        # Replace the head
-        setattr(model, head_attr_name, new_head)
-
-        logger.info(
-            f"Created GenericHeadAdapter: replaced '{head_attr_name}' "
-            f"with {type(new_head).__name__}(in={in_features}, out={num_tracks})"
-        )
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Forward pass delegates to base model."""
-        return self.base_model(x)
-
-    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
-        """Forward pass delegates to base model."""
-        return self.base_model.forward_onehot(x, species=species)
-
-    @property
-    def freezing_structure(self) -> dict[str, list[str]]:
-        """
-        Freezing structure for GenericHeadAdapter.
-
-        Delegates to the wrapped base model's freezing_structure and prefixes all
-        paths with "base_model." to account for the adapter wrapper.
-        """
-        base_structure = self.base_model.freezing_structure
-        return {group: [f"base_model.{p}" for p in patterns] for group, patterns in base_structure.items()}
+        _replace_prediction_head(model, num_tracks, head_attr_name, head_factory)

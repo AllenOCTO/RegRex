@@ -401,6 +401,58 @@ def test_content_mask_and_gradients_survive_selection(bare: Path) -> None:
     assert onehot.grad is not None and onehot.grad.abs().sum() > 0
 
 
+@pytest.mark.parametrize("adapter_cls", [DilatedCNNAdapter, GenericHeadAdapter])
+@pytest.mark.parametrize("mask_kind", ["none", "all", "partial"])
+def test_replaced_readout_delegates_masked_forward_and_gradients(bare: Path, adapter_cls, mask_kind: str) -> None:
+    """Both wrappers use the backbone's entry points, including its optional mask."""
+    from regrex.training.batch_utils import process_single_batch
+
+    backbone = _original(bare)
+    kwargs = {"head_attr_name": "output_linear"} if adapter_cls is GenericHeadAdapter else {}
+    adapter = adapter_cls(backbone, num_tracks=2, **kwargs).eval()
+    assert adapter.consumes_content_mask == backbone.consumes_content_mask
+    seq = _sequences()
+    mask = torch.ones_like(seq, dtype=torch.bool)
+    if mask_kind == "partial":
+        mask[:, :6] = False
+        mask[:, -6:] = False
+    forward_kwargs = {} if mask_kind == "none" else {"content_mask": mask}
+    torch.testing.assert_close(adapter(seq, **forward_kwargs), backbone(seq, **forward_kwargs))
+
+    onehot = indices_to_onehot(seq).requires_grad_(True)
+    actual = adapter.forward_onehot(onehot, **forward_kwargs)
+    expected = backbone.forward_onehot(onehot, **forward_kwargs)
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual.sum(), onehot)[0], torch.autograd.grad(expected.sum(), onehot)[0]
+    )
+    if mask_kind != "none":
+        batch = {"seq": seq, "content_mask": mask, "target": torch.ones(seq.size(0), 1, 2)}
+        _, predictions, _, _ = process_single_batch(batch, adapter, torch.nn.MSELoss(), torch.device("cpu"))
+        torch.testing.assert_close(predictions, backbone(seq, content_mask=mask))
+        if mask_kind == "partial":
+            assert not torch.equal(predictions, backbone(seq))
+
+
+def test_dilated_adapter_preserves_checkpoint_paths_and_parameter_order(bare: Path) -> None:
+    """The shared delegation must not change state keys or optimizer parameter order."""
+    backbone = _original(bare)
+    adapter = DilatedCNNAdapter(backbone, num_tracks=2).eval()
+    saved_state = {
+        f"{prefix}.{key}": value.clone()
+        for prefix in ("base_model", "_inner.base_model")
+        for key, value in backbone.state_dict().items()
+    }
+    assert set(adapter.state_dict()) == set(saved_state)
+    assert list(adapter.named_parameters()) == [
+        (f"base_model.{key}", value) for key, value in backbone.named_parameters()
+    ]
+    expected = adapter(_sequences()).detach()
+    rebuilt = DilatedCNNAdapter(_original(bare), num_tracks=2).eval()
+    rebuilt.load_state_dict(saved_state, strict=True)
+    torch.testing.assert_close(rebuilt(_sequences()), expected)
+
+
 # ---------------------------------------------------------------------------
 # 5. Offline declaration; exactly one adaptation; live edits survive
 # ---------------------------------------------------------------------------
