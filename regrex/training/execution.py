@@ -290,12 +290,12 @@ class _BatchContract(L.Callback):
         self.on_fit_end(trainer, pl_module)
 
     def on_train_batch_start(self, trainer: L.Trainer, pl_module: L.LightningModule, batch: Any, batch_idx: int):
-        self._check(self.targets, _unmasked_targets(batch, pl_module.model), "target")
+        self._check(self.targets, _unmasked_targets(batch, cast(BaseModel, pl_module.model)), "target")
 
     def on_validation_batch_start(
         self, trainer: L.Trainer, pl_module: L.LightningModule, batch: Any, batch_idx: int, dataloader_idx: int = 0
     ):
-        self._check(self.targets, _unmasked_targets(batch, pl_module.model), "target")
+        self._check(self.targets, _unmasked_targets(batch, cast(BaseModel, pl_module.model)), "target")
 
     def _check_predictions(self, _module: torch.nn.Module, _inputs: Any, output: torch.Tensor) -> None:
         self._check(self.predictions, output.detach(), "prediction")
