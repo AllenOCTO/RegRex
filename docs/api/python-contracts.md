@@ -838,8 +838,10 @@ forward pass; the declared `class_order` against each loaded split's track axis
 (`targets.class_order_labels`) and train and validation rows on the split, before the first
 batch; and `freezing` groups when they are applied. A requirement the runner cannot check yet
 stops the run before it starts: a Data `selection` and in-memory Data (`Data.from_arrays`).
-The caller's random generators, Lightning seed variables and matmul precision are restored
-afterwards.
+So does a Model that attaches a `head=` to an untrained architecture, before the Model is
+built or anything is written: train an architecture whose config emits the task's outputs
+itself, or attach the head to a checkpoint. The caller's random generators, Lightning seed
+variables and matmul precision are restored afterwards.
 
 `result.model` is the supplied Model, holding the best checkpoint's weights and described by
 that checkpoint from then on (its `config` names the file, as after `Model.from_checkpoint`),

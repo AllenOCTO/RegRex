@@ -298,12 +298,15 @@ class ModelConfig:
     from ``defaults`` (the model config, and a ``checkpoint/`` config reference), so external
     configs replay through the captured search path. ``reason`` says why this model has no
     such description; then the nodes are placeholders and nothing may be written.
+    ``runnable`` is ``False`` when the core training path cannot run the nodes even with the
+    built module supplied (an untrained architecture with a head); ``reason`` then says so.
     """
 
     nodes: dict[str, Any]
     written: dict[str, Any]
     defaults: tuple[dict[str, str], ...]
     reason: str | None = None
+    runnable: bool = True
 
 
 def model_config(bound: BoundModel, context: _ConfigContext) -> ModelConfig:
@@ -349,7 +352,10 @@ def model_config(bound: BoundModel, context: _ConfigContext) -> ModelConfig:
                 {},
                 (),
                 f"{declaration.describe()} attaches a head to an untrained architecture, which the CLI training "
-                "config cannot describe yet; train the architecture without a head, or start from a checkpoint.",
+                "config cannot describe or run yet. Use a model config whose architecture emits the task's "
+                "outputs itself (for DilatedCNN logits, output_activation: null), or start from a checkpoint: "
+                "Model(<config>, checkpoint=..., head=...).",
+                runnable=False,
             )
         node = _literal(declaration.model_config)
         defaults = ({_MODEL_DEFAULT: declaration.name},)

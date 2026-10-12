@@ -103,11 +103,14 @@ def execute(composition: TrainingComposition) -> TrainingRun:
         ValueError: The composition has failures or missing declarations, the built model
             does not fit the Data, or a batch breaks a target or prediction obligation.
         NotImplementedError: An obligation this runner cannot check yet, such as a Data
-            ``selection`` or an in-memory Data.
+            ``selection`` or an in-memory Data, or a Model recipe the core training path cannot
+            run yet (an untrained architecture with a head).
         FileExistsError: The output directory already holds checkpoints.
         RuntimeError: The run selected no best checkpoint.
     """
     _require_ready(composition)
+    if not composition.model_config.runnable:  # before the Model is built or anything is written
+        raise _config_error(NotImplementedError, f"Training.run: {composition.model_config.reason}")
     checks = _batch_checks(composition)
     cfg = composition.run_config()
     checkpoint_dir = _checkpoint_dir(cfg)

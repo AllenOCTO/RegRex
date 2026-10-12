@@ -336,3 +336,13 @@ def test_requirements_the_runner_cannot_check_still_stop_classification(setup, t
     with pytest.raises(NotImplementedError, match="loader.selection"):
         training.run()
     assert not (tmp_path / "run").exists()
+
+
+def test_scratch_architecture_with_a_head_is_refused_before_anything_changes(setup, tmp_path):
+    model = rr.Model("tiny_logits", config_dirs=[setup.conf], head="dilated_cnn_logits")
+    training = _training(model, setup.data, setup.conf, tmp_path / "run")
+    assert training.preview()["compatibility"]["status"] == "pending"
+    with pytest.raises(NotImplementedError, match=r"untrained architecture.*output_activation: null.*checkpoint="):
+        training.run()
+    assert not training.preview()["components"]["model"]["live"]  # the Model was never built
+    assert not (tmp_path / "run").exists()
