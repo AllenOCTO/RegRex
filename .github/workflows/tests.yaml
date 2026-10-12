@@ -35,16 +35,21 @@ jobs:
         uv sync --group dev --group s3
 
     - name: Run tests
+      # tests/test_resource_policy.py runs this script for each branch context.
       run: |
-        # Quick suite on every PR/branch; full suite (slow + integration) only
-        # when landing on main (PR targeting main, or push to main itself).
+        # Marker selection by branch context. The resource opt-in `--run-heavy` is
+        # never passed here: tests marked `heavy` (full-width models, pretrained
+        # downloads) are skipped on every hosted runner. See tests/conftest.py and
+        # docs/guides/training_acceptance.md.
         PYTEST_ARGS=(tests/)
 
-        if [[ "${{ github.ref }}" == "refs/heads/main" || "${{ github.base_ref }}" == "main" ]]; then
-          echo "Landing on main: running full suite including slow and integration tests."
+        if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == "refs/heads/main" ]]; then
+          echo "Push to main: slow and integration tests included; heavy tests skipped."
+        elif [[ "${{ github.event_name }}" == "pull_request" && "${{ github.base_ref }}" == "main" ]]; then
+          echo "PR targeting main: slow and integration tests included; heavy tests skipped."
         else
           # Quick suite is a subset, so don't enforce the global coverage floor here.
-          echo "Running quick suite (excluding slow and integration tests)."
+          echo "PR targeting ${{ github.base_ref }}: quick suite, excluding slow and integration tests."
           PYTEST_ARGS+=(-m "not slow and not integration" --cov-fail-under=0)
         fi
 
