@@ -657,8 +657,11 @@ losses need finite, non-negative targets. `PoissonNLLLoss(log_input=False)` and
 follow the configured or borrowed loss, including subclasses of a borrowed loss; the bundled `poisson` preset uses
 `log_input: false`. `counts` targets are integers. Classification targets are one-hot
 rows containing only 0 or 1 with exactly one entry equal to 1, not soft-label
-distributions. Their labels agree with `class_order`, with no invalid scalar bins
-until classification metrics consume the target mask.
+distributions. Before the first batch, the declared `class_order` must equal each
+loaded split's track axis, in order; this checks the declared order, not whether
+classes were relabelled consistently before the store was written. Every training
+and validation row must be supervised, with no scalar bin invalid in `target_mask`
+or, without one, the content mask, until classification metrics consume the mask.
 
 #### Typed recipes
 
@@ -828,12 +831,15 @@ behind the CLI, and returns a `TrainingResult` with one stage, `train`:
 
 Every unmasked target must be finite (`targets.finite`), for any task. Execution checks from
 preview's `pending` list are enforced too: target requirements (`targets.finite_nonnegative`,
-`targets.integer_counts` for counts targets, `targets.one_hot`) on every training and
-validation batch, `predictions.nonnegative` on every forward pass, train
-and validation rows on the split, and `freezing` groups when they are applied. A requirement
-the runner cannot check yet stops the run before it starts: a Data `selection`, in-memory Data
-(`Data.from_arrays`), and the classification label checks. The caller's random generators,
-Lightning seed variables and matmul precision are restored afterwards.
+`targets.integer_counts` for counts targets, `targets.one_hot`) and every scalar target bin
+being supervised (`target_mask.valid_scalar_bins`) on every training and validation batch,
+before it reaches the loss, an optimizer step or a metric; `predictions.nonnegative` on every
+forward pass; the declared `class_order` against each loaded split's track axis
+(`targets.class_order_labels`) and train and validation rows on the split, before the first
+batch; and `freezing` groups when they are applied. A requirement the runner cannot check yet
+stops the run before it starts: a Data `selection` and in-memory Data (`Data.from_arrays`).
+The caller's random generators, Lightning seed variables and matmul precision are restored
+afterwards.
 
 `result.model` is the supplied Model, holding the best checkpoint's weights and described by
 that checkpoint from then on (its `config` names the file, as after `Model.from_checkpoint`),

@@ -221,6 +221,49 @@ def publish_target_metadata(
     return MappingProxyType(dict(sorted(merged.items())))
 
 
+def class_order_mismatch(class_order: Sequence[str], track_ids: Sequence[str]) -> str | None:
+    """Say why ``class_order`` is not the track axis ``track_ids``; ``None`` when they are equal, in order.
+
+    A categorical target holds one-hot rows over its track axis, so its declared class order
+    must name the tracks in order. Nothing is reordered or inferred from labels or dimensions.
+    """
+    if list(class_order) == list(track_ids):
+        return None
+    return f"class_order {list(class_order)} differs from the selected track IDs {list(track_ids)}"
+
+
+def check_class_axis(group: zarr.Group, array_name: str, track_ids: Sequence[str], *, label: str) -> tuple[str, ...]:
+    """Check that a loaded categorical target's track axis is its declared class order; return the order.
+
+    Reads declared metadata and the array's shape, never values. ``array_name`` must be declared
+    ``categorical``; its ``class_order`` must equal ``track_ids`` (the order the loader emits
+    tracks: the tracks annotation's ``track_id``) and the array's track axis must have that width.
+    One-hot row values are checked separately as they load. Only the declared order is checked:
+    no stored record shows whether the classes themselves were relabelled consistently.
+
+    Raises:
+        ValueError: The array is not declared categorical, or its class order or track width
+            differs from ``track_ids``.
+        KeyError: ``array_name`` is not a stored target array.
+    """
+    entry = read_target_metadata(group, label=label).get(array_name)
+    kind = None if entry is None else entry["kind"]
+    if entry is None or kind != "categorical":
+        _fail(
+            ValueError,
+            f"{label}: target array {array_name!r} is declared {kind!r}, not categorical with a class_order; "
+            "declare it with publish_target_metadata before training a classifier on it.",
+        )
+    order = cast("tuple[str, ...]", entry["class_order"])
+    problem = class_order_mismatch(order, track_ids)
+    if problem is not None:
+        _fail(ValueError, f"{label}: {array_name!r} {problem}. Each one-hot column must be the class of that track.")
+    width = int(target_array(group, array_name, label=label).shape[-1])
+    if width != len(order):
+        _fail(ValueError, f"{label}: {array_name!r} has {width} tracks but class_order names {len(order)} classes.")
+    return order
+
+
 class TargetMaterializationData(TypedDict):
     """Canonical serialized schema for a published target materialization."""
 

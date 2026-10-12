@@ -24,6 +24,7 @@ from omegaconf import OmegaConf
 
 from regrex._config import _config_error
 from regrex.data.loading.augmentations import ReverseComplement
+from regrex.data.storage.target_storage import check_class_axis
 from regrex.models.base import BaseModel, model_output_geometry
 from regrex.training.batch_utils import _resolve_and_check_content_mask, prepare_targets
 from regrex.training.composition import TrainingComposition
@@ -68,6 +69,10 @@ _PREDICTION_CHECKS: dict[str, _Check] = {"predictions.nonnegative": _nonnegative
 # Obligations the run itself enforces: apply_freezing_config rejects unknown groups, and
 # _BatchContract.on_fit_start requires train and validation rows.
 _ENFORCED_BY_RUN = frozenset({"freezing.groups", "partitions.membership"})
+# Checked by _BatchContract outside the per-value tables: the loaded track axis against the
+# declared class order before the first batch, and the effective mask of every batch.
+_CLASS_ORDER = "targets.class_order_labels"
+_VALID_SCALAR_BINS = "target_mask.valid_scalar_bins"
 # Deferred metadata rules must have a named execution-time validator. Built rules
 # are re-evaluated after materialization; strand pairing is checked on the actual
 # training dataset before Lightning reads even its first sanity-validation batch.
@@ -220,6 +225,7 @@ def _batch_checks(composition: TrainingComposition) -> _BatchContract:
         if obligation.check not in _TARGET_CHECKS
         and obligation.check not in _PREDICTION_CHECKS
         and obligation.check not in _ENFORCED_BY_RUN
+        and obligation.check not in (_CLASS_ORDER, _VALID_SCALAR_BINS)
     ]
     unsupported.extend(
         f"{result.rule}: {result.reason}"
@@ -239,6 +245,8 @@ def _batch_checks(composition: TrainingComposition) -> _BatchContract:
         {**_ALWAYS, **{name: check for name, check in _TARGET_CHECKS.items() if name in checks}},
         {name: check for name, check in _PREDICTION_CHECKS.items() if name in checks},
         strand_pairing=any(result.rule == _STRAND_PAIRING_RULE for result in deferred),
+        class_order=_CLASS_ORDER in checks,
+        valid_bins=_VALID_SCALAR_BINS in checks,
     )
 
 
@@ -249,13 +257,25 @@ def _target_kind(composition: TrainingComposition) -> object:
 
 
 class _BatchContract(L.Callback):
-    """Check target and prediction obligations on every training and validation batch."""
+    """Check target and prediction obligations on every training and validation batch.
+
+    Batch checks run at batch start, before the batch reaches the loss, an optimizer step or a
+    metric. ``class_order`` checks each loaded split's track axis against its declared class
+    order before the first batch; ``valid_bins`` requires every target bin to be supervised
+    under the loss's effective mask (an explicit ``target_mask``, else the ``content_mask``).
+    """
 
     def __init__(
-        self, targets: Mapping[str, _Check], predictions: Mapping[str, _Check], *, strand_pairing: bool = False
+        self,
+        targets: Mapping[str, _Check],
+        predictions: Mapping[str, _Check],
+        *,
+        strand_pairing: bool = False,
+        class_order: bool = False,
+        valid_bins: bool = False,
     ) -> None:
         self.targets, self.predictions = dict(targets), dict(predictions)
-        self.strand_pairing = strand_pairing
+        self.strand_pairing, self.class_order, self.valid_bins = strand_pairing, class_order, valid_bins
         self._hook: Any = None
 
     def on_fit_start(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
@@ -264,6 +284,13 @@ class _BatchContract(L.Callback):
             dataset = getattr(datamodule, f"{split}_dataset", None)
             if dataset is None or len(dataset) == 0:
                 raise _config_error(ValueError, f"Training.run: the Data split selects no {split} rows.")
+            if self.class_order:
+                check_class_axis(
+                    dataset.specie_group,
+                    dataset.target_array,
+                    dataset.celltype_names,
+                    label=f"Training.run [{dataset.species}] {split} rows",
+                )
         if self.strand_pairing:
             dataset = datamodule.train_dataset
             augmentations = [aug for aug in dataset.augmentations if isinstance(aug, ReverseComplement)]
@@ -290,12 +317,26 @@ class _BatchContract(L.Callback):
         self.on_fit_end(trainer, pl_module)
 
     def on_train_batch_start(self, trainer: L.Trainer, pl_module: L.LightningModule, batch: Any, batch_idx: int):
-        self._check(self.targets, _unmasked_targets(batch, cast(BaseModel, pl_module.model)), "target")
+        self._check_batch(batch, cast(BaseModel, pl_module.model))
 
     def on_validation_batch_start(
         self, trainer: L.Trainer, pl_module: L.LightningModule, batch: Any, batch_idx: int, dataloader_idx: int = 0
     ):
-        self._check(self.targets, _unmasked_targets(batch, cast(BaseModel, pl_module.model)), "target")
+        self._check_batch(batch, cast(BaseModel, pl_module.model))
+
+    def _check_batch(self, batch: dict[str, torch.Tensor], model: BaseModel) -> None:
+        target, mask = _effective_targets(batch, model)
+        supervised = mask.all(dim=-1)  # (B, output_bins), as select_valid_bins keeps bins
+        if self.valid_bins and not bool(supervised.all()):
+            source = "target_mask" if batch.get("target_mask") is not None else "content_mask (no target_mask)"
+            raise _config_error(
+                ValueError,
+                f"Training.run: a target batch breaks {_VALID_SCALAR_BINS}: {int((~supervised).sum())} target "
+                f"bin(s) are invalid in its {source}. Classification metrics do not apply masks yet, so every "
+                "row must be supervised; exclude these rows from the split or correct their padding or "
+                "target-invalidity annotation.",
+            )
+        self._check(self.targets, target[supervised], "target")
 
     def _check_predictions(self, _module: torch.nn.Module, _inputs: Any, output: torch.Tensor) -> None:
         self._check(self.predictions, output.detach(), "prediction")
@@ -308,9 +349,9 @@ class _BatchContract(L.Callback):
                 raise _config_error(ValueError, f"Training.run: a {label} batch breaks {name}: it holds {problem}.")
 
 
-def _unmasked_targets(batch: dict[str, torch.Tensor], model: BaseModel) -> torch.Tensor:
-    """Select exactly the supervised bins used by the core loss, preserving the track axis."""
-    target, mask = prepare_targets(
+def _effective_targets(batch: dict[str, torch.Tensor], model: BaseModel) -> tuple[torch.Tensor, torch.Tensor]:
+    """Crop targets ``(B, output_bins, C)`` and resolve their mask exactly as the core loss does."""
+    return prepare_targets(
         batch["target"],
         batch.get("target_mask"),
         _resolve_and_check_content_mask(batch, batch["seq"]),
@@ -319,7 +360,6 @@ def _unmasked_targets(batch: dict[str, torch.Tensor], model: BaseModel) -> torch
         target_coordinates=batch.get("target_coordinates"),
         output_geometry=model_output_geometry(model),
     )
-    return target[mask.all(dim=-1)]
 
 
 def _captured(value: torch.Tensor | float) -> float | torch.Tensor:
