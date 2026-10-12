@@ -725,6 +725,7 @@ class TestFreezingStructure:
     """Validate that freezing_structure paths match actual submodule names."""
 
     @pytest.mark.slow
+    @pytest.mark.heavy("downloads the pretrained Enformer weights from the Hugging Face Hub")
     def test_freezing_structure_names_are_valid(self):
         wrapper = EnformerWrapper.from_pretrained()
         named = dict(wrapper.named_modules())

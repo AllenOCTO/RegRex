@@ -813,6 +813,7 @@ class TestFreezingStructure:
     """Validate that freezing_structure paths match actual submodule names."""
 
     @pytest.mark.slow
+    @pytest.mark.heavy("downloads the pretrained Borzoi weights from the Hugging Face Hub")
     def test_freezing_structure_names_are_valid(self):
         wrapper = BorzoiWrapper.from_pretrained()
         named = dict(wrapper.named_modules())

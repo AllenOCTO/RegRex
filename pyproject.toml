@@ -171,6 +171,7 @@ addopts = [
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "integration: marks tests as integration tests",
+    "heavy(resources): builds a full-width model or downloads pretrained weights; skipped unless --run-heavy (tests/conftest.py)",
 ]
 
 [tool.coverage.run]

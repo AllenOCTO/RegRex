@@ -2,7 +2,8 @@
 
 Each family's model config is the packaged one at reduced width (written to a temporary
 ``model/`` directory), trained on a small synthetic store on the CPU. AlphaGenome has no size
-options, so its cases build the full ~450M-parameter architecture and are ``slow``. The
+options, so its cases build the full ~450M-parameter architecture and are ``slow`` and
+``heavy``: they run only with ``--run-heavy`` (see ``tests/conftest.py``). The
 oracle for "the run trained these weights" is the same declaration built under the run seed,
 which reproduces the run's initial weights exactly.
 """
@@ -100,7 +101,11 @@ FAMILIES = {
     # Its RMSBatchNorm always normalizes with the stored running_var.
     "alphagenome": Family(AlphaGenomeWrapper, AlphaGenomeAdapter, "profile_regression", 2048, 16, {}, 1e-6, False),
 }
-FAMILY_PARAMS = [pytest.param(name, marks=[pytest.mark.slow] if name == "alphagenome" else []) for name in FAMILIES]
+_HEAVY = {"alphagenome": "full-width AlphaGenome (~450M parameters): tens of GB of RAM, GBs of temporary checkpoints"}
+FAMILY_PARAMS = [
+    pytest.param(name, marks=[pytest.mark.slow, pytest.mark.heavy(_HEAVY[name])] if name in _HEAVY else [])
+    for name in FAMILIES
+]
 
 
 def _data(root: Path, family: Family, tracks: tuple[str, ...], name: str) -> rr.Data:
