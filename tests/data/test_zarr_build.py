@@ -888,7 +888,7 @@ class TestComputeTargetWindow:
         assert compute_target_window(0, 1498, 550, 0, 2048, 896, 128) == (0, 896 - 38, 38, 0)
 
     def test_target_length_must_be_a_bin_multiple(self):
-        with pytest.raises(ValueError, match="not a multiple of bin_size"):
+        with pytest.raises(ValueError, match="not divisible by bin_size"):
             compute_target_window(0, 2048, 0, 0, 2048, 900, 128)
 
 
@@ -1015,6 +1015,7 @@ class TestBedRegionMode:
         assert grp["target"].attrs["target_mode"] == "bed_region"
         assert grp["target"].attrs["target_length"] is None
         assert grp["target"].attrs["bin_size"] is None
+        assert grp["target"].attrs["target_alignment"] is None
 
     def test_sum_aggregation_over_region(self, temp_dir, variable_region_files):
         """Sum aggregation returns area (value * region width)."""
@@ -1215,6 +1216,7 @@ class TestShiftPad:
 
         build_from_cfg(cfg)
         assert captured_kwargs["shift_pad"] == 0
+        assert captured_kwargs["target_alignment"] == "bin_grid"
 
     def test_build_from_cfg_respects_explicit_shift_pad(self, monkeypatch, temp_dir):
         """Provided shift_pad in config should be forwarded to write_species."""

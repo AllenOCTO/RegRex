@@ -18,7 +18,7 @@ from zarr.codecs import Blosc
 from regrex.data.annotation_access import publish_frame
 from regrex.data.bigwig_signal import bigwig_bins_intervals
 from regrex.data.dataset_store import stamp_schema_version, store_path_of
-from regrex.utils.crop_geometry import center_crop_bins_to_bp, clip_window_to_chromosome
+from regrex.utils.crop_geometry import center_crop_bins_to_bp, center_crop_bounds, clip_window_to_chromosome
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
 from regrex.utils.sequence_utils import adjust_sequence_to_length
@@ -127,6 +127,31 @@ def translate_chromosome_name(chrom: str, mapping: dict, try_variants: bool = Tr
     return chrom
 
 
+TargetAlignment = Literal["bin_grid", "bp_centered"]
+
+
+def _target_bounds(
+    seq_length: int, target_length: int, bin_size: int, target_alignment: TargetAlignment
+) -> tuple[int, int]:
+    """Validate aggregation geometry and select an explicit target coordinate system."""
+    if target_alignment not in ("bin_grid", "bp_centered"):
+        msg = f"Invalid target_alignment={target_alignment!r}; choose 'bin_grid' or 'bp_centered'."
+        logger.error(msg)
+        raise ValueError(msg)
+    if bin_size < 1:
+        msg = f"bin_size must be at least 1, got {bin_size}."
+        logger.error(msg)
+        raise ValueError(msg)
+    bounds = center_crop_bounds(seq_length, target_length)
+    if target_length % bin_size:
+        msg = f"target_length={target_length} is not divisible by bin_size={bin_size}"
+        logger.error(msg)
+        raise ValueError(msg)
+    if target_alignment == "bp_centered":
+        return bounds
+    return center_crop_bins_to_bp(seq_length, bin_size, target_length // bin_size)
+
+
 def compute_target_window(
     new_start: int,
     new_end: int,
@@ -135,8 +160,9 @@ def compute_target_window(
     seq_length: int,
     target_length: int,
     bin_size: int,
+    target_alignment: TargetAlignment = "bin_grid",
 ) -> tuple[int, int, int, int]:
-    """Central ``target_length`` sub-window of a padded ``seq_length`` window, on the bin grid.
+    """Central ``target_length`` sub-window of a padded ``seq_length`` window, on the bin grid by default.
 
     The stored sequence spans ``seq_length`` bases centered on the original
     window, where ``left_pad``/``right_pad`` are synthetic padding beyond the
@@ -157,11 +183,14 @@ def compute_target_window(
         seq_length: Full stored sequence length (``new_end - new_start + pads``).
         target_length: Width of the central region to score (``<= seq_length``), a multiple
             of ``bin_size``.
-        bin_size: Target bin width (bp). The target window is the central
+        bin_size: Target bin width (bp). With ``bin_grid`` alignment the target window is the central
             ``target_length // bin_size`` bins of the ``seq_length // bin_size`` input bins
             (:func:`~regrex.utils.crop_geometry.center_crop_bins_to_bp`), which is where a
             model that crops its binned output predicts. For a 2048 bp window, 128 bp bins and
             a 896 bp target the window starts 512 bp in, not ``(2048 - 896) / 2 = 576``.
+        target_alignment: ``bin_grid`` crops whole model-output bins and also requires
+            ``seq_length`` divisible by ``bin_size``. ``bp_centered`` centres the
+            measurement in base pairs independently of the model's output grid.
 
     Returns:
         ``(tgt_start, tgt_end, tgt_left_pad, tgt_right_pad)``.
@@ -172,11 +201,7 @@ def compute_target_window(
         f"Inconsistent window geometry: full_start({full_start}) + seq_length({seq_length}) "
         f"!= new_end({new_end}) + right_pad({right_pad})"
     )
-    if target_length % bin_size != 0:
-        msg = f"target_length={target_length} is not a multiple of bin_size={bin_size}"
-        logger.error(msg)
-        raise ValueError(msg)
-    offset, _ = center_crop_bins_to_bp(seq_length, bin_size, target_length // bin_size)
+    offset, _ = _target_bounds(seq_length, target_length, bin_size, target_alignment)
     t0 = full_start + offset
     t1 = t0 + target_length
     tgt_start = max(t0, new_start)
@@ -339,6 +364,7 @@ def write_species(
     alignment_dir: Path | None = None,
     other_species: list[str] | None = None,
     shift_pad: int = 0,  # flank bases stored on each side of L, for Dataset-side stochastic shift
+    target_alignment: TargetAlignment = "bin_grid",
 ):
     logger.debug(f"[{name}] loading BED: {bed_path}")
     # use only first 3 columns
@@ -369,6 +395,10 @@ def write_species(
     #      (target_length defaults to L), unchanged from before.
     #   3. both given -> central target_length sub-window binned at bin_size.
     bed_region_mode = bin_size is None and target_length is None
+    if target_alignment not in ("bin_grid", "bp_centered"):
+        msg = f"Invalid target_alignment={target_alignment!r}; choose 'bin_grid' or 'bp_centered'."
+        logger.error(msg)
+        raise ValueError(msg)
     if bed_region_mode:
         T = 1
         logger.info(f"[{name}] No bin_size/target_length given - scoring accessibility per BED region (T=1)")
@@ -383,10 +413,7 @@ def write_species(
             msg = f"[{name}] target_length={target_length} must satisfy 0 < target_length <= L={L}"
             logger.error(msg)
             raise ValueError(msg)
-        if target_length % bin_size != 0:
-            msg = f"[{name}] target_length={target_length} is not divisible by bin_size={bin_size}"
-            logger.error(msg)
-            raise ValueError(msg)
+        _target_bounds(L, target_length, bin_size, target_alignment)
         T = target_length // bin_size
 
     chunk_size = 8 if chunk_size is None else chunk_size
@@ -489,7 +516,7 @@ def write_species(
         # target_length == L these equal the full-window coords, leaving the
         # default binning unchanged.
         tgt_coords = [
-            compute_target_window(s, e, lp, rp, L, target_length, bin_size)
+            compute_target_window(s, e, lp, rp, L, target_length, bin_size, target_alignment)
             for s, e, lp, rp in zip(starts, ends, left_pads, right_pads, strict=True)
         ]
         tgt_starts = np.array([c[0] for c in tgt_coords])
@@ -553,6 +580,8 @@ def write_species(
     tgt_arr.attrs["target_mode"] = "bed_region" if bed_region_mode else "central_window"
     tgt_arr.attrs["target_length"] = target_length  # None in BED-region mode (per-region widths)
     tgt_arr.attrs["bin_size"] = bin_size  # None in BED-region mode (one bin per region)
+    tgt_arr.attrs["target_alignment"] = None if bed_region_mode else target_alignment
+    tgt_arr.attrs["sequence_length"] = L  # nominal input, excluding shift_pad flanks
 
     # Counts (N,) that accumulate as batches are processed. Stored in coords to
     # let the dataset reconstruct target_mask without reading back the full target array.
@@ -747,6 +776,8 @@ def write_species(
             "sequence_length": L,
             "bin_size": bin_size,
             "target_length": target_length,
+            "target_alignment": None if bed_region_mode else target_alignment,
+            "shift_pad": shift_pad,
             "aggregation_method": agg_name,
         },
     )
@@ -881,6 +912,7 @@ def build_from_cfg(cfg: dict):
             n_workers=n_workers,
             chrom_mapping=chrom_mapping,
             shift_pad=shift_pad,
+            target_alignment=cfg.get("target_alignment", "bin_grid"),
         )
 
 

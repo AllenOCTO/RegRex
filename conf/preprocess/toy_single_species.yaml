@@ -1,5 +1,6 @@
 sequence_length: 196608
 bin_size: 128
+target_alignment: bin_grid  # Profile targets follow the model-output bin grid.
 batch_size: 8
 n_workers: 1
 aggregation_method: mean

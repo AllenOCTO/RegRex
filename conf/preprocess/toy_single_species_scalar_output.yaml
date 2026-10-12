@@ -1,5 +1,6 @@
 sequence_length: 2114
 bin_size: 2114
+target_alignment: bp_centered  # Experimental aggregation width, not model bin_size=1.
 batch_size: 8
 n_workers: 16
 aggregation_method: mean

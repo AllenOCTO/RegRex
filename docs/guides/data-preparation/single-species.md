@@ -29,6 +29,76 @@ You will need the following input files:
 
 ## Step-by-Step Guide
 
+### Choose target-window alignment
+
+`sequence_length` is the nominal DNA input width. `target_length` is the measured
+region's width, and preprocessing `bin_size` is its signal aggregation width.
+Choose `target_alignment` explicitly when preparing cropped targets:
+
+- **`bin_grid` (default):** crop on the model-output bin grid. Both input and
+  target lengths must be divisible by `bin_size`. For 2048 bp of input, 128-bp
+  bins and seven output bins, the target span is `[512, 1408)`, not the
+  bp-centred `[576, 1472)`.
+- **`bp_centered`:** centre the measurement in base pairs with
+  `start = (sequence_length - target_length) // 2`. Only the target length must
+  be divisible by `bin_size`; the input need not cover whole aggregation bins.
+  An odd excess base is dropped on the right. This is appropriate for scalar
+  measurements such as a central peak mean, not a substitute for profile alignment.
+
+For M1 DilatedCNN, add these fields to your preprocessing preset alongside the
+FASTA, BED, BigWig and output paths:
+
+```yaml
+sequence_length: 2114
+target_length: 500
+bin_size: 500
+target_alignment: bp_centered
+aggregation_method: mean
+shift_pad: 3
+```
+
+This scores exactly `[807, 1307)` relative to the nominal input start and produces
+targets shaped `(N, 1, C)`. The stored sequence contains 2120 bases; the loader
+serves the nominal 2114-bp crop. `shift_pad` does not move the target interval.
+DilatedCNN's model-interface `bin_size=1` describes its scalar output contract,
+not the experimental aggregation width: keep preprocessing `bin_size=500`.
+Target bins overlapping chromosome padding remain invalid and are masked.
+
+If `target_length` is omitted, it defaults to `sequence_length`. If **both**
+`bin_size` and `target_length` are omitted, the existing BED-region mode scores
+each original BED interval as one value; alignment is not applicable.
+
+New stores record `target_alignment` (`null` for BED-region mode), nominal
+`sequence_length`, `target_length`, and `bin_size` on the target array. Sequence
+annotation provenance records alignment and `shift_pad` as well. These fields
+allow the nominal target span to be reconstructed independently of storage
+flanks. Stores without alignment metadata must not be assumed to be bp-centred;
+consult their producing configuration/revision or rebuild them. Never switch
+to bp centering automatically when a profile configuration fails divisibility.
+
+??? note "Stacked-branch integration and compatibility"
+
+  This fix is based on `feat/mpra-stored-preparation` at `efc2cf02`, as a
+  separate change from [#539](https://github.com/AllenOCTO/RegRex/pull/539).
+  It does not depend on #539. That base predates the shared crop helpers and
+  the unconditional bin-grid target placement: the latter first appears in
+  `0932b801` on `fix/enformer-output-bins`, integrated by
+  [#541](https://github.com/AllenOCTO/RegRex/pull/541) as `f8720a7b`.
+  Reproducing the failure on #539's head does not attribute its introduction
+  to #539.
+
+  Only `center_crop_bounds` and `center_crop_bins_to_bp` are brought onto this
+  base, with the shared helpers' validation and tie-break semantics. When
+  integrating with #541 or a descendant, retain its complete crop helper
+  module and other geometry fixes, and preserve this explicit alignment
+  choice in the builder. Do not restore the unconditional bin-grid call.
+
+  Relative to this older base, cropped profile targets now use the strict
+  bin-grid contract; full-window and BED-region behavior is unchanged.
+  Experimental bp-centred presets must explicitly opt into `bp_centered`.
+  Existing stored values are not moved or rewritten: rebuild cropped stores
+  with the intended mode rather than merely relabelling their metadata.
+
 ### 1. Index the FASTA File
 
 Before processing, ensure your FASTA file is indexed:
