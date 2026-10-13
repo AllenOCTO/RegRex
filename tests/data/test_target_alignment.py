@@ -1,5 +1,7 @@
 """Synthetic target geometry, provenance and scalar training regressions."""
 
+from pathlib import Path
+
 import numpy as np
 import pyBigWig
 import pytest
@@ -8,13 +10,14 @@ import zarr
 from torch.utils.data import DataLoader
 
 from regrex.data.annotations import PROVENANCE_ATTR
+from regrex.data.augmentations import ReverseComplement, StochasticShift
 from regrex.data.dataset_store import resolve
 from regrex.data.zarr_build import build_from_cfg, compute_target_window
 from regrex.data.zarr_dataset import SingleSpecieDataset
 from regrex.models.dilated_cnn import DilatedCNN
 from regrex.training.batch_utils import process_single_batch
 from regrex.utils.crop_geometry import center_crop_bins_to_bp, center_crop_bounds
-from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
+from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX, reverse_complement
 
 
 @pytest.fixture
@@ -117,11 +120,55 @@ def test_m1_values_coordinates_padding_and_provenance(signal_config, shift_pad):
     np.testing.assert_array_equal(starts, [1807, -150, 4650, 250, 4250, -150])
     np.testing.assert_array_equal(coords["left_pad"], [0, 957, 0, 557, 0, 957])
     np.testing.assert_array_equal(coords["right_pad"], [0, 0, 957, 0, 557, 957])
+    np.testing.assert_array_equal(coords["wide_left_pad"], [0, 957 + shift_pad, 0, 557 + shift_pad, 0, 957 + shift_pad])
+    np.testing.assert_array_equal(
+        coords["wide_right_pad"], [0, 0, 957 + shift_pad, 0, 557 + shift_pad, 957 + shift_pad]
+    )
     invalid = coords["tgt_n_left_invalid"] + coords["tgt_n_right_invalid"]
     np.testing.assert_array_equal(invalid, [0, 1, 1, 0, 0, 1])
     assert (group["seq"][1, : 957 + shift_pad] == PADDING_INDEX).all()
     assert (group["seq"][2, -(957 + shift_pad) :] == PADDING_INDEX).all()
     assert (group["seq"][5, : 957 + shift_pad] == N_INDEX).all()
+
+
+@pytest.mark.parametrize("shift", [-3, 0, 3])
+@pytest.mark.parametrize("onehot", [False, True])
+@pytest.mark.parametrize("rc", [False, True])
+def test_shifted_boundary_content_masks(signal_config, monkeypatch, shift, onehot, rc):
+    """Crop and RC must preserve geometric fill masks, including flank-only padding and real N."""
+    Path(signal_config["species"]["human"]["fasta"]).write_text(
+        ">chr1\n" + "N" * 5000 + "\n>short\n" + "N" * 200 + "\n"
+    )
+    bed = Path(signal_config["species"]["human"]["bed"])
+    bed.write_text(bed.read_text() + "chr1\t0\t2114\nchr1\t2886\t5000\n")
+    signal_config.update(shift_pad=3, store_seq_onehot=onehot)
+    build_from_cfg(signal_config)
+    cropper = StochasticShift(max_shift=3)
+    monkeypatch.setattr(cropper, "_sample_shift", lambda: shift)
+    dataset = SingleSpecieDataset(
+        zarr_root=signal_config["out_zarr"],
+        species="human",
+        split="train",
+        split_config={"method": "chromosome", "train_chroms": ["chr1", "short"]},
+        augmentations=[cropper, ReverseComplement(p=float(rc))],
+    )
+    coords = resolve(signal_config["out_zarr"], "human", "sequences").read()
+    np.testing.assert_array_equal(coords["wide_left_pad"].iloc[-2:], [3, 0])
+    np.testing.assert_array_equal(coords["wide_right_pad"].iloc[-2:], [0, 3])
+    for i, row in coords.iterrows():
+        sample = dataset[i]
+        positions = torch.arange(2114) + int(row["start"] - row["left_pad"]) + shift
+        expected_mask = (positions >= 0) & (positions < (200 if row["chromosome"] == "short" else 5000))
+        stored = torch.as_tensor(dataset.sequences[i])
+        expected_seq = stored[3 + shift : 3 + shift + 2114]
+        if rc:
+            expected_mask = expected_mask.flip(0)
+            expected_seq = reverse_complement(expected_seq)
+        torch.testing.assert_close(sample["content_mask"], expected_mask)
+        torch.testing.assert_close(sample["seq"], expected_seq.to(sample["seq"].dtype))
+        assert sample["shift"] == shift
+        invalid = bool(row["tgt_n_left_invalid"] + row["tgt_n_right_invalid"])
+        torch.testing.assert_close(sample["target_mask"], torch.tensor([not invalid]))
 
 
 def test_shift_pad_does_not_move_targets(signal_config, tmp_path):

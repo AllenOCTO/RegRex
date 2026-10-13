@@ -64,6 +64,15 @@ DilatedCNN's model-interface `bin_size=1` describes its scalar output contract,
 not the experimental aggregation width: keep preprocessing `bin_size=500`.
 Target bins overlapping chromosome padding remain invalid and are masked.
 
+The sequence annotation records `left_pad`/`right_pad` for the nominal input
+and `wide_left_pad`/`wide_right_pad` for the full stored window, including shift
+flanks. The loader masks the full window before cropping and reverse complement,
+so synthetic flank bases remain invalid even when shifted into the model input.
+Real genomic `N` bases remain valid content. A store with a `shift_pad` flank
+requires both wide-padding variables for every crop, centered or shifted; without
+them, rebuild the dataset or publish the variables with
+`regrex.data.annotation_access.set_annotation_variables`.
+
 If `target_length` is omitted, it defaults to `sequence_length`. If **both**
 `bin_size` and `target_length` are omitted, the existing BED-region mode scores
 each original BED interval as one value; alignment is not applicable.
@@ -75,29 +84,6 @@ allow the nominal target span to be reconstructed independently of storage
 flanks. Stores without alignment metadata must not be assumed to be bp-centred;
 consult their producing configuration/revision or rebuild them. Never switch
 to bp centering automatically when a profile configuration fails divisibility.
-
-??? note "Stacked-branch integration and compatibility"
-
-  This fix is based on `feat/mpra-stored-preparation` at `efc2cf02`, as a
-  separate change from [#539](https://github.com/AllenOCTO/RegRex/pull/539).
-  It does not depend on #539. That base predates the shared crop helpers and
-  the unconditional bin-grid target placement: the latter first appears in
-  `0932b801` on `fix/enformer-output-bins`, integrated by
-  [#541](https://github.com/AllenOCTO/RegRex/pull/541) as `f8720a7b`.
-  Reproducing the failure on #539's head does not attribute its introduction
-  to #539.
-
-  Only `center_crop_bounds` and `center_crop_bins_to_bp` are brought onto this
-  base, with the shared helpers' validation and tie-break semantics. When
-  integrating with #541 or a descendant, retain its complete crop helper
-  module and other geometry fixes, and preserve this explicit alignment
-  choice in the builder. Do not restore the unconditional bin-grid call.
-
-  Relative to this older base, cropped profile targets now use the strict
-  bin-grid contract; full-window and BED-region behavior is unchanged.
-  Experimental bp-centred presets must explicitly opt into `bp_centered`.
-  Existing stored values are not moved or rewritten: rebuild cropped stores
-  with the intended mode rather than merely relabelling their metadata.
 
 ### 1. Index the FASTA File
 
