@@ -15,7 +15,7 @@ import pandas as pd
 import torch
 
 from regrex.data.sequence_data import SequenceData
-from regrex.data.table_preparation import one_hot_targets
+from regrex.data.table_source import one_hot_targets
 from regrex.utils.crop_geometry import center_pad_offsets
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX

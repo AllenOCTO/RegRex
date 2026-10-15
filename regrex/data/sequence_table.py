@@ -33,7 +33,7 @@ from torch.utils.data import DataLoader, Dataset
 
 from regrex.data.sequence_data import SequenceData
 from regrex.data.splitters import SplitIndices, Splitter
-from regrex.data.table_preparation import read_table, require_columns
+from regrex.data.table_source import read_table, require_columns
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
