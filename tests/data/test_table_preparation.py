@@ -16,17 +16,10 @@ from regrex.data.annotations import PROVENANCE_ATTR
 from regrex.data.dataset_store import resolve
 from regrex.data.lightning_datamodule import ZarrDataModule
 from regrex.data.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter
-from regrex.data.table_preparation import (
-    SOURCE_ROW_VARIABLE,
-    AnnotationColumn,
-    CategoricalTarget,
-    ContinuousTargets,
-    categorical_labels,
-    continuous_targets,
-    one_hot_targets,
-    prepare_table_store,
-    read_table,
-)
+from regrex.data.table_export import SOURCE_ROW_VARIABLE, AnnotationColumn, prepare_table_store
+from regrex.data.table_preparation import CategoricalTarget, ContinuousTargets
+from regrex.data.table_source import read_table
+from regrex.data.target_conversion import categorical_labels, continuous_targets, one_hot_targets
 
 SPECIES = "Homo_sapiens"
 LENGTH = 24

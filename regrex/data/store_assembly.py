@@ -7,7 +7,7 @@ annotations, then :func:`~regrex.data.target_storage.publish_target_metadata`. T
 that sequence once. :func:`publish_new_store` adds the lifecycle of a new on-disk store: a
 :class:`SpeciesPublication` is written into a hidden sibling directory that is renamed into place
 only after every write succeeds, so a failed run leaves nothing at the destination. Table export
-(:mod:`regrex.data.table_preparation`) and ``Data.to_zarr`` publish through it; the in-memory store
+(:mod:`regrex.data.table_export`) and ``Data.to_zarr`` publish through it; the in-memory store
 keeps its own finalizer (:mod:`regrex.data.memory_store`). Streaming genomic builders write arrays
 in batches and are not callers.
 """

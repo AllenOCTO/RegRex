@@ -4,7 +4,7 @@ The input is the prepared lentiMPRA CSV written by ``scripts/mpra/prepare_lentim
 row per 281 bp construct (CRE + minimal promoter + barcode, assembled once there), the scalar
 ``mean_value`` activity, the ``train``/``val``/``test`` split and the source cross-validation
 ``fold``. This module adds only the assay's defaults and policies on top of
-:func:`regrex.data.table_preparation.prepare_table_store`: the expected construct length, the
+:func:`regrex.data.table_export.prepare_table_store`: the expected construct length, the
 fold-to-split mapping (fold 10 test, fold 1 val, others train) that every row's supplied split
 must agree with, the duplicate policy (constructs are retained as distinct observations and
 cross-split duplicates are reported) and the assay provenance. Constructs, order, splits and
@@ -20,17 +20,9 @@ from typing import NoReturn
 import numpy as np
 
 from regrex.data.splitters import ColumnSplitter
-from regrex.data.table_preparation import (
-    AnnotationColumn,
-    ContinuousTargets,
-    TablePreparation,
-    TablePreparationMode,
-    TableSource,
-    integer_column,
-    prepare_table_store,
-    read_table,
-    require_columns,
-)
+from regrex.data.table_export import AnnotationColumn, TablePreparation, prepare_table_store
+from regrex.data.table_preparation import ContinuousTargets, TablePreparationMode
+from regrex.data.table_source import TableSource, integer_column, read_table, require_columns
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -107,7 +99,7 @@ def prepare_mpra_store(
     extended again. The supplied split column is stored as is and, when ``fold_column`` is given,
     checked against the fold mapping; the fold is stored as an integer annotation. Duplicate
     constructs stay distinct observations (policy ``allow``) and cross-split duplicates are
-    reported. Everything else follows :func:`~regrex.data.table_preparation.prepare_table_store`.
+    reported. Everything else follows :func:`~regrex.data.table_export.prepare_table_store`.
 
     Args:
         table_path: Comma-separated table with a header row.

@@ -17,11 +17,8 @@ from regrex.data.mpra_preparation import prepare_mpra_store
 from regrex.data.sequence_classification import SequenceClassificationDataModule
 from regrex.data.sequence_regression import SequenceRegressionDataModule
 from regrex.data.splitters import ColumnSplitter, KFoldSplitter
-from regrex.data.table_preparation import (
-    SOURCE_ROW_VARIABLE,
-    ContinuousTargets,
-    prepare_table_store,
-)
+from regrex.data.table_export import SOURCE_ROW_VARIABLE, prepare_table_store
+from regrex.data.table_preparation import ContinuousTargets
 from regrex.utils.sequence_encoding import N_INDEX
 from tests.data.mpra_fixtures import write_lentimpra_table
 

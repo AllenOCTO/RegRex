@@ -17,7 +17,8 @@ from regrex.data.annotations import PROVENANCE_ATTR
 from regrex.data.dataset_store import resolve
 from regrex.data.lightning_datamodule import ZarrDataModule
 from regrex.data.splitters import ColumnSplitter
-from regrex.data.table_preparation import CategoricalTarget, prepare_table_store
+from regrex.data.table_export import prepare_table_store
+from regrex.data.table_preparation import CategoricalTarget
 from regrex.data.target_storage import publish_target_metadata
 from tests.data.store_helpers import make_store
 from tests.data.test_table_export import LENGTH, SPECIES, messy_table, regression_dm, stored_masks

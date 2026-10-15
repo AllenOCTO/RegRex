@@ -275,7 +275,7 @@ batch["content_mask"].sum(dim=1)  # biological positions per row; 48 means no pa
 #
 # - [Supervised sequence tables](../../../guides/data-preparation/tables/) documents both
 #   policies, the store layout and the recorded provenance.
-# - `prepare_table_store` in `regrex.data.table_preparation` runs the same operation without a
+# - `prepare_table_store` in `regrex.data.table_export` runs the same operation without a
 #   Lightning datamodule, and the lentiMPRA recipe in `regrex.data.mpra_preparation` adds the
 #   assay's defaults.
 # - [Training](../../../guides/training/) takes the saved store from here.

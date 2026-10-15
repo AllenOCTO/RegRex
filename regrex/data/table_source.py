@@ -1,17 +1,14 @@
-"""Lossless reading and column conversion of supervised sequence tables.
+"""Lossless reading of supervised sequence tables and literal column parsing.
 
-A supervised sequence table is a CSV/TSV with one row per sequence, a DNA column and target
-column(s). This module is the lowest layer of table handling and imports no sequence container
-or storage code, so both the in-memory containers and the preparation/export layer
-(:mod:`regrex.data.table_preparation`) can build on it:
-
-* :func:`read_table` fingerprints and parses the same bytes, rejects NUL bytes before the parser
-  could truncate a field, and rejects repeated header names before pandas renames them; the
-  returned :class:`TableSource` names rows by their file line.
-* :func:`continuous_targets`, :func:`categorical_labels` and :func:`one_hot_targets` are the one
-  implementation of the ``(N, 1, C)`` continuous and one-hot conventions.
-* :func:`exact_sequences`, :func:`integer_column`, :func:`float_column`, :func:`supplied_ids` and
-  :func:`generated_ids` convert single columns under the stored contract.
+This is the lowest layer of table handling: it knows CSV/TSV structure, source identity and row
+locations, but nothing about DNA, targets, splits or stores. :func:`read_table` fingerprints and
+parses the same bytes, rejects NUL bytes before the parser could truncate a field, rejects
+repeated header names before pandas renames them, and rejects records whose width differs from
+the header before pandas could turn a field into an index. The returned :class:`TableSource` is a
+parsed snapshot: its frame is borrowed read-only by every consumer, and its content digest lets
+preparation detect a frame that was modified after reading. :func:`integer_column` and
+:func:`float_column` parse single scalar columns under the stored contract and are shared by
+assay checks and export annotations.
 """
 
 from __future__ import annotations
@@ -19,7 +16,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn
@@ -28,17 +25,13 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from regrex.data.splitters import KFoldSplitter, Splitter
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import NUC_TO_IDX, seq_to_indices
 
 logger = setup_logger(__name__)
 
 TAB_SUFFIXES = (".tsv", ".tab")
 """File suffixes read with a tab delimiter when none is declared; everything else is comma-separated."""
 
-_GENERATED_ID_DIGEST_CHARS = 12
-_CONSTRUCT_PATTERN = f"[{''.join(NUC_TO_IDX)}]+"
 _INTEGER_PATTERN = r"[+-]?\d+"
 
 RowLabel = Callable[[int], str]
@@ -53,11 +46,6 @@ def _fail(exc_type: type[Exception], message: str) -> NoReturn:
 def plain_row(index: int) -> str:
     """Name a frame row by its 0-based position (used by the in-memory datamodules after filtering)."""
     return f"row {index}"
-
-
-# --------------------------------------------------------------------------- #
-# Lossless reading
-# --------------------------------------------------------------------------- #
 
 
 @dataclass(frozen=True)
@@ -196,158 +184,6 @@ def require_columns(source: TableSource, columns: Mapping[str, str | None]) -> N
         )
 
 
-# --------------------------------------------------------------------------- #
-# Target conversion
-# --------------------------------------------------------------------------- #
-
-
-def continuous_targets(
-    frame: pd.DataFrame,
-    columns: Sequence[str],
-    *,
-    label: str,
-    row: RowLabel = plain_row,
-) -> npt.NDArray[np.float32]:
-    """Convert ordered target columns to finite ``float32`` ``(N, C)``; negative and zero values are valid.
-
-    Raises:
-        ValueError: ``columns`` is empty, or a cell is missing, non-numeric, NaN, infinite or
-            overflows ``float32``. The message names the first bad row and column.
-    """
-    if not columns:
-        _fail(ValueError, f"{label}: target columns must be non-empty.")
-    stored = np.empty((len(frame), len(columns)), dtype=np.float32)
-    for position, column in enumerate(columns):
-        text = frame[column].astype(str)
-        parsed = pd.to_numeric(text.str.strip(), errors="coerce").to_numpy(dtype=np.float64)
-        with np.errstate(over="ignore"):
-            values = parsed.astype(np.float32)
-        bad = np.flatnonzero(~np.isfinite(values))
-        if bad.size:
-            index = int(bad[0])
-            _fail(
-                ValueError,
-                f"{label}: {row(index)} column {column!r} = {text.iloc[index]!r} is not a finite float32 target "
-                f"({bad.size} row(s)); target columns must be numeric and finite, so missing, non-numeric, "
-                "non-finite (NaN/inf) and float32-overflowing values are rejected, not imputed or dropped.",
-            )
-        stored[:, position] = values
-    return stored
-
-
-def categorical_labels(
-    frame: pd.DataFrame,
-    column: str,
-    class_order: Sequence[str] | None,
-    *,
-    label: str,
-    row: RowLabel = plain_row,
-) -> tuple[npt.NDArray[np.int64], list[str]]:
-    """Resolve the class order and convert a label column to class indices ``(N,)``.
-
-    ``class_order=None`` resolves the sorted distinct labels (the named default of the
-    classification datamodule); a supplied order is kept exactly, including a non-alphabetical one.
-
-    Raises:
-        ValueError: The supplied order is empty, repeats a name or holds an empty name, or a label
-            is not in the order. The message names the first unknown row and lists the unknown labels.
-    """
-    raw = frame[column].astype(str)
-    if class_order is None:
-        order = sorted(set(raw.tolist()))
-    else:
-        order = [str(name) for name in class_order]
-        if not order or any(not name.strip() for name in order) or len(set(order)) != len(order):
-            _fail(ValueError, f"{label}: class_names must be distinct non-empty names; got {list(class_order)}.")
-    index_of = {name: i for i, name in enumerate(order)}
-    unknown_rows = np.flatnonzero(~raw.isin(index_of).to_numpy())
-    if unknown_rows.size:
-        first = int(unknown_rows[0])
-        unknown = sorted(set(raw.iloc[unknown_rows].tolist()))
-        _fail(
-            ValueError,
-            f"{label}: {row(first)} column {column!r} = {raw.iloc[first]!r} is not in class_names {order} "
-            f"({unknown_rows.size} row(s); labels not in class_names: {unknown}).",
-        )
-    return raw.map(index_of).to_numpy().astype(np.int64), order
-
-
-def one_hot_targets(labels: npt.ArrayLike, num_classes: int) -> npt.NDArray[np.float32]:
-    """One-hot class targets ``(N, 1, C)`` as ``float32`` from class indices ``(N,)``.
-
-    The singleton bin axis lines up with a scalar model's ``(B, 1, C)`` output in the
-    cross-entropy path; it is the stored and in-memory categorical target layout.
-
-    Raises:
-        ValueError: ``labels`` is not 1-D or holds an index outside ``[0, num_classes)``.
-    """
-    indices = np.asarray(labels, dtype=np.int64)
-    if indices.ndim != 1:
-        _fail(ValueError, f"labels must be 1-D class indices; got shape {indices.shape}.")
-    if indices.size and (indices.min() < 0 or indices.max() >= num_classes):
-        _fail(ValueError, f"labels must be in [0, {num_classes}); got range [{indices.min()}, {indices.max()}].")
-    targets = np.zeros((indices.size, 1, num_classes), dtype=np.float32)
-    targets[np.arange(indices.size), 0, indices] = 1.0
-    return targets
-
-
-def check_stratified_folds(labels: npt.NDArray[np.int64], num_classes: int, splitter: Splitter, *, label: str) -> None:
-    """Reject a stratified K-fold split that some class is too small to fill.
-
-    Raises:
-        ValueError: ``splitter`` is a :class:`~regrex.data.splitters.KFoldSplitter` and the smallest
-            class has fewer samples than ``n_splits``.
-    """
-    if not isinstance(splitter, KFoldSplitter):
-        return
-    min_count = int(np.bincount(labels, minlength=num_classes).min()) if num_classes else 0
-    if min_count < splitter.n_splits:
-        _fail(
-            ValueError,
-            f"{label}: smallest class has {min_count} samples < n_splits={splitter.n_splits}; "
-            "stratified K-fold needs at least n_splits samples per class.",
-        )
-
-
-# --------------------------------------------------------------------------- #
-# Strict column conversion for stored preparation
-# --------------------------------------------------------------------------- #
-
-
-def exact_sequences(
-    frame: pd.DataFrame, column: str, length: int, *, label: str, row: RowLabel
-) -> npt.NDArray[np.int8]:
-    """Validate exact uppercase ``ACGTN`` strings of ``length`` bp and encode them as ``(N, length)``.
-
-    Nothing is trimmed, case-folded, cropped or padded.
-
-    Raises:
-        ValueError: A cell is empty, holds another character, or has another length.
-    """
-    values = frame[column].astype(str)
-    malformed = np.flatnonzero(~values.str.fullmatch(_CONSTRUCT_PATTERN).to_numpy(dtype=bool))
-    if malformed.size:
-        index = int(malformed[0])
-        value = values.iloc[index]
-        detail = "is empty" if not value else f"has character(s) {sorted(set(value) - set(NUC_TO_IDX))}"
-        _fail(
-            ValueError,
-            f"{label}: {row(index)} column {column!r} {detail}; sequences must be uppercase "
-            f"{''.join(NUC_TO_IDX)} ({malformed.size} malformed row(s)). Sequences are not case-folded or cleaned.",
-        )
-    lengths = values.str.len().to_numpy()
-    wrong = np.flatnonzero(lengths != length)
-    if wrong.size:
-        index = int(wrong[0])
-        _fail(
-            ValueError,
-            f"{label}: {row(index)} column {column!r} is {int(lengths[index])} bp, not the declared sequence "
-            f"length {length} ({wrong.size} row(s) differ). Sequences are stored as supplied: nothing is "
-            "appended, cropped or padded.",
-        )
-    return seq_to_indices("".join(values.tolist())).reshape(len(values), length)
-
-
 def integer_column(frame: pd.DataFrame, column: str, *, label: str, row: RowLabel) -> npt.NDArray[np.int64]:
     """Parse a text column as integers (optional sign, digits only).
 
@@ -382,44 +218,3 @@ def float_column(frame: pd.DataFrame, column: str, *, label: str, row: RowLabel)
             f"{label}: {row(index)} column {column!r} = {values.iloc[index]!r} is not a number ({bad.size} row(s)).",
         )
     return parsed
-
-
-def supplied_ids(frame: pd.DataFrame, column: str, *, label: str, row: RowLabel) -> list[str]:
-    """Return supplied IDs exactly, requiring them to be non-blank and unique.
-
-    Raises:
-        ValueError: An ID is blank or repeated (the message lists the rows sharing it).
-    """
-    values = frame[column].astype(str)
-    empty = np.flatnonzero((values.str.strip() == "").to_numpy())
-    if empty.size:
-        index = int(empty[0])
-        _fail(ValueError, f"{label}: {row(index)} column {column!r} is empty ({empty.size} row(s)).")
-    repeated = values.duplicated(keep=False).to_numpy()
-    if repeated.any():
-        first = values[repeated].iloc[0]
-        rows = np.flatnonzero((values == first).to_numpy()).tolist()
-        _fail(
-            ValueError,
-            f"{label}: column {column!r} repeats ID {first!r} at rows {rows} "
-            f"({int(repeated.sum())} row(s) share an ID). Supplied IDs must be unique.",
-        )
-    return values.tolist()
-
-
-def generated_ids(source_rows: npt.ArrayLike, n_source_rows: int, source_sha256: str) -> list[str]:
-    """Deterministic row IDs naming the original source row: :data:`GENERATED_ID_FORMAT`.
-
-    Args:
-        source_rows: 0-based data row in the source table of each retained row, in order.
-        n_source_rows: Data rows in the source table; sets the zero padding width, so IDs are the
-            same whether or not rows were filtered.
-        source_sha256: SHA-256 of the source table's bytes.
-    """
-    rows = np.asarray(source_rows, dtype=np.int64).ravel()
-    width = len(str(max(n_source_rows - 1, 0)))
-    prefix = source_sha256[:_GENERATED_ID_DIGEST_CHARS]
-    return [f"{prefix}-{int(index):0{width}d}" for index in rows]
-
-
-GENERATED_ID_FORMAT = f"<first {_GENERATED_ID_DIGEST_CHARS} hex digits of source sha256>-<0-based source row>"

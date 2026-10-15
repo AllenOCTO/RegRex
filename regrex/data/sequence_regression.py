@@ -28,7 +28,8 @@ import pandas as pd
 from regrex.data.regression_sequence_data import RegressionSequenceData
 from regrex.data.sequence_table import SequenceItemDataset, SequenceTableDataModule
 from regrex.data.splitters import Splitter
-from regrex.data.table_preparation import ContinuousTargets, continuous_targets
+from regrex.data.table_preparation import ContinuousTargets
+from regrex.data.target_conversion import continuous_targets
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX
 

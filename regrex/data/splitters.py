@@ -12,15 +12,21 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import NamedTuple, NoReturn
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 from sklearn.model_selection import KFold, ShuffleSplit, StratifiedKFold, StratifiedShuffleSplit
 
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+
+def _fail(exc_type: type[Exception], message: str) -> NoReturn:
+    logger.error(message)
+    raise exc_type(message)
 
 
 class SplitIndices(NamedTuple):
@@ -268,3 +274,21 @@ def split_assignments(split: SplitIndices, n_rows: int, *, label: str, allow_una
         logger.error(msg)
         raise ValueError(msg)
     return assignments
+
+
+def check_stratified_folds(labels: npt.NDArray[np.int64], num_classes: int, splitter: Splitter, *, label: str) -> None:
+    """Reject a stratified K-fold split that some class is too small to fill.
+
+    Raises:
+        ValueError: ``splitter`` is a :class:`~regrex.data.splitters.KFoldSplitter` and the smallest
+            class has fewer samples than ``n_splits``.
+    """
+    if not isinstance(splitter, KFoldSplitter):
+        return
+    min_count = int(np.bincount(labels, minlength=num_classes).min()) if num_classes else 0
+    if min_count < splitter.n_splits:
+        _fail(
+            ValueError,
+            f"{label}: smallest class has {min_count} samples < n_splits={splitter.n_splits}; "
+            "stratified K-fold needs at least n_splits samples per class.",
+        )

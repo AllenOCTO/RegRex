@@ -20,7 +20,7 @@ from regrex.data.annotations import PROVENANCE_ATTR
 from regrex.data.dataset_store import read_inventory, resolve
 from regrex.data.lightning_datamodule import ZarrDataModule
 from regrex.data.mpra_preparation import prepare_mpra_store
-from regrex.data.table_preparation import SOURCE_ROW_VARIABLE
+from regrex.data.table_export import SOURCE_ROW_VARIABLE
 from tests.data.mpra_fixtures import write_lentimpra_table
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

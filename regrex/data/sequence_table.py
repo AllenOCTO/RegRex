@@ -35,17 +35,15 @@ from torch.utils.data import DataLoader, Dataset
 from regrex.data.dataset_store import DuplicateSequencePolicy
 from regrex.data.sequence_data import SequenceData
 from regrex.data.splitters import Splitter
+from regrex.data.table_export import AnnotationColumn, TablePreparation, export_table
 from regrex.data.table_preparation import (
-    AnnotationColumn,
     PreparedTable,
-    TablePreparation,
     TablePreparationMode,
     TableSpecification,
     TargetRecipe,
-    export_table,
     prepare_table,
-    read_table,
 )
+from regrex.data.table_source import read_table
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -265,7 +263,7 @@ class SequenceTableDataModule(L.LightningDataModule):
         would clean, drop, crop or pad; ``preparation="configured"`` stores what ``setup()`` would
         serve (the same cleaning, crop/pad geometry, class order and split membership), with the
         fill marked in the stored geometry so ``content_mask`` is ``True`` only at biological
-        positions. See :func:`~regrex.data.table_preparation.prepare_table_store` for the policies,
+        positions. See :func:`~regrex.data.table_export.prepare_table_store` for the policies,
         the store layout and the recorded provenance.
 
         Args:

@@ -36,7 +36,8 @@ import pandas as pd
 from regrex.data.labeled_sequence_data import LabeledSequenceData
 from regrex.data.sequence_table import SequenceItemDataset, SequenceTableDataModule
 from regrex.data.splitters import Splitter
-from regrex.data.table_preparation import CategoricalTarget, PreparedTable, categorical_labels
+from regrex.data.table_preparation import CategoricalTarget, PreparedTable
+from regrex.data.target_conversion import categorical_labels
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX
 

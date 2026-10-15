@@ -14,7 +14,7 @@ prepare the table once and reuse the store. Two entry points run one shared oper
 | Entry point | When |
 | --- | --- |
 | `SequenceRegressionDataModule.to_store` / `SequenceClassificationDataModule.to_store` | You already describe the table through a datamodule; the sequence column, input length, targets, species, splitter and seed come from it. |
-| `regrex.data.table_preparation.prepare_table_store` | The same operation with flat arguments and no Lightning. The lentiMPRA recipe (`regrex.data.mpra_preparation.prepare_mpra_store`) wraps it with the assay's defaults. |
+| `regrex.data.table_export.prepare_table_store` | The same operation with flat arguments and no Lightning. The lentiMPRA recipe (`regrex.data.mpra_preparation.prepare_mpra_store`) wraps it with the assay's defaults. |
 
 Both take an explicit **preparation policy**:
 
@@ -212,7 +212,8 @@ required exact length under `strict` and the crop/pad length under `configured`.
 
 ```python
 from regrex.data.splitters import ColumnSplitter
-from regrex.data.table_preparation import AnnotationColumn, ContinuousTargets, prepare_table_store
+from regrex.data.table_export import AnnotationColumn, prepare_table_store
+from regrex.data.table_preparation import ContinuousTargets
 
 report = prepare_table_store(
     "constructs.tsv",
