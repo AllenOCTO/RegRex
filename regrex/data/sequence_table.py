@@ -220,7 +220,8 @@ class SequenceTableDataModule(L.LightningDataModule):
     def setup(self, stage: str | None = None) -> None:
         """Load the table, prepare and split it, and build the train/val/(test) datasets.
 
-        Each dataset is a view of the prepared arrays for its split, in the splitter's order; no
+        Each dataset holds the prepared rows of its split (tensor subsets materialized by indexing, in
+        the splitter's order); no
         sequence is encoded, cropped or padded again and no target is converted again.
         """
         prepared = self._prepare()

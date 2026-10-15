@@ -71,7 +71,8 @@ the field or rename the column.
   `train`/`val`/`test` is stored and, when any retained value was normalized, the original
   text is kept in `<column>_source`, so a normalized value is never presented as the
   original. A requested annotation may not take the split column's name, `<column>_source`,
-  `id`, `source_row` or a geometry name under either policy; the export fails before writing. A generating strategy (`KFoldSplitter`, `RandomSplitter`) runs on the retained
+  `id`, `source_row` or a geometry name under either policy, and neither may the split column
+  or `split_name` itself; the export fails before writing. A generating strategy (`KFoldSplitter`, `RandomSplitter`) runs on the retained
   rows from the `seed` you pass, stratified by class for a categorical target, and its type,
   parameters and seed are recorded. Every stored row is in exactly one split.
 - **Coordinates.** `chromosome`/`start`/`end` annotations keep their source values. Under
@@ -299,7 +300,7 @@ the selection before writing.
 The Hydra presets `conf/data/lentimpra.yaml` and `conf/data/sequence_classification.yaml`
 still build in-memory datasets straight from the CSV for the CLI. Their `setup()` runs the
 same `configured` preparation that `to_store(preparation="configured")` stores and serves the
-prepared arrays directly (each split's dataset is a view of them, in the splitter's order),
+prepared arrays directly (each split's dataset is a materialized subset of them, in the splitter's order),
 so the datasets served and the store written agree row for row. The public `Training` API
 takes persisted Data, so prepare a store for it as above.
 

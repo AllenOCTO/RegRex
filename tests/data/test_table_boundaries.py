@@ -229,3 +229,138 @@ def test_custom_splitter_extra_columns_must_exist_and_may_name_declared_columns(
     dm = _dm(path, splitter=_Returns(np.array([0]), np.array([1]), columns=["activity"]))  # a target column is fine
     dm.setup()
     assert len(dm.train_dataset) == 1 and len(dm.val_dataset) == 1
+
+
+# --------------------------------------------------------------------------- #
+# Round 3: generated-name collisions, post-preparation snapshot edits, coordinate roles
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("preparation", ["strict", "configured"])
+@pytest.mark.parametrize("split_name", ["source_row", "left_pad", "id", "partition_source"])
+def test_a_generated_split_name_cannot_take_another_generated_name(
+    tmp_path: Path, preparation: str, split_name: str
+) -> None:
+    rows = [("a", "ACGTACGTAC", "1.0", "x"), ("b", "ACGTACGTAC", "2.0", "y"), ("c", "ACGTACGTAC", "3.0", "z")]
+    dm = _dm(_write(tmp_path / "t.tsv", rows), splitter=KFoldSplitter(n_splits=3, fold=0))
+    if split_name == "partition_source":
+        pytest.skip("no supplied split column, so no companion name is generated")
+    with pytest.raises(ValueError, match="the preparation writes itself"):
+        dm.to_store(
+            tmp_path / "out.zarr", preparation=preparation, duplicate_sequence_policy="allow", split_name=split_name
+        )
+    assert not (tmp_path / "out.zarr").exists() and not list(tmp_path.glob(".out.zarr.partial-*"))
+
+
+@pytest.mark.parametrize("preparation", ["strict", "configured"])
+def test_a_supplied_split_column_cannot_take_a_generated_name(tmp_path: Path, preparation: str) -> None:
+    frame = pd.DataFrame(
+        {"id": ["a", "b"], "dna": ["ACGTACGTAC"] * 2, "activity": ["1.0", "2.0"], "source_row": ["train", "val"]}
+    )
+    frame.to_csv(tmp_path / "t.tsv", sep="\t", index=False)
+    dm = _dm(tmp_path / "t.tsv", splitter=ColumnSplitter("source_row"))
+    with pytest.raises(ValueError, match="the preparation writes itself"):
+        dm.to_store(tmp_path / "out.zarr", preparation=preparation, duplicate_sequence_policy="allow")
+    assert not (tmp_path / "out.zarr").exists()
+
+
+def test_a_schema_adapter_refuses_a_colliding_specification_when_called_directly(tmp_path: Path) -> None:
+    import dataclasses
+
+    from regrex.data.table_export import publication_from_prepared_table
+
+    rows = [("a", "ACGTACGTAC", "1.0", "x"), ("b", "ACGTACGTAC", "2.0", "y"), ("c", "ACGTACGTAC", "3.0", "z")]
+    path = _write(tmp_path / "t.tsv", rows)
+    specification = dataclasses.replace(
+        _dm(path, splitter=KFoldSplitter(n_splits=3, fold=0))._specification(), split_name="left_pad"
+    )
+    prepared = prepare_table(read_table(path), specification, preparation="configured")
+    with pytest.raises(ValueError, match="left_pad"):
+        publication_from_prepared_table(
+            prepared,
+            species=SPECIES,
+            duplicate_sequence_policy="allow",
+            id_column=None,
+            annotations={},
+            description=None,
+            produced_by="test",
+            recipe=None,
+        )
+
+
+def test_b_source_edits_after_preparation_are_rejected_at_publication(tmp_path: Path) -> None:
+    from regrex.data.store_assembly import publish_new_store
+    from regrex.data.table_export import publication_from_prepared_table
+
+    frame = pd.DataFrame(fx.STRICT_ROWS, columns=fx.COLUMNS)
+    frame.to_csv(tmp_path / "t.tsv", sep="\t", index=False)
+    specification = _dm(tmp_path / "t.tsv")._specification()
+    settings = {
+        "species": SPECIES,
+        "duplicate_sequence_policy": "allow",
+        "id_column": "construct_id",
+        "annotations": {"note": AnnotationColumn(description="User note")},
+        "description": None,
+        "produced_by": "test",
+        "recipe": None,
+    }
+    source = read_table(tmp_path / "t.tsv")
+    prepared = prepare_table(source, specification, preparation="strict")
+    source.frame.loc[0, "construct_id"] = "edited-after-preparation"
+    source.frame.loc[0, "note"] = "edited-note"
+    with pytest.raises(ValueError, match="modified after it was read"):
+        publication_from_prepared_table(prepared, **settings)
+
+    # An unchanged prepared result still publishes, without rereading the file.
+    source = read_table(tmp_path / "t.tsv")
+    prepared = prepare_table(source, specification, preparation="strict")
+    (tmp_path / "t.tsv").unlink()
+    publication, _ = publication_from_prepared_table(prepared, **settings)
+    publish_new_store(tmp_path / "ok.zarr", publication, label="test")
+    data = regrex.Data(tmp_path / "ok.zarr")
+    assert data.sequences["id"].tolist() == ["c0", "c8", "c9"]
+    assert data.sequences["note"].tolist() == [row[4] for row in fx.STRICT_ROWS]
+
+
+@pytest.mark.parametrize(("preparation", "length"), [("strict", 10), ("configured", 10), ("configured", 14)])
+def test_c_coordinate_annotations_keep_their_role_under_both_policies(
+    tmp_path: Path, preparation: str, length: int
+) -> None:
+    frame = pd.DataFrame(
+        {
+            "id": ["a", "b"],
+            "dna": ["ACGTACGTAC", "GGGGCCCCAA"],
+            "activity": ["1.0", "2.0"],
+            "partition": ["train", "val"],
+            "chromosome": ["chr1", "chr2"],
+            "start": ["100", "5000"],
+            "end": ["110", "5010"],
+        }
+    )
+    frame.to_csv(tmp_path / "t.tsv", sep="\t", index=False)
+    dm = SequenceRegressionDataModule(
+        tmp_path / "t.tsv", "dna", ["activity"], length, ColumnSplitter("partition"), species=SPECIES
+    )
+    report = dm.to_store(
+        tmp_path / "out.zarr",
+        preparation=preparation,
+        duplicate_sequence_policy="auto",
+        id_column="id",
+        annotations={
+            "chromosome": AnnotationColumn(),
+            "start": AnnotationColumn("int"),
+            "end": AnnotationColumn("int"),
+        },
+    )
+    data = regrex.Data(report.store_path)
+    assert data.split_options == ("chromosome", "partition")
+    assert data.sequences["chromosome"].tolist() == ["chr1", "chr2"]
+    assert data.sequences["start"].tolist() == [100, 5000] and data.sequences["end"].tolist() == [110, 5010]
+    assert data.sequences["left_pad"].tolist() == ([0, 0] if length == 10 else [2, 2])
+    from regrex.data.annotations import ROLE_ATTR, ROLE_COORDINATE
+    from regrex.data.dataset_store import resolve
+
+    ds = resolve(report.store_path, SPECIES, "sequences").dataset()
+    assert all(ds[name].attrs[ROLE_ATTR] == ROLE_COORDINATE for name in ("chromosome", "start", "end"))
+    if preparation == "configured":
+        assert "source sequence before the centre crop/pad" in ds["start"].attrs["description"]
