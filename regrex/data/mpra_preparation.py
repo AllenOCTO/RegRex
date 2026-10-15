@@ -24,6 +24,7 @@ from regrex.data.table_preparation import (
     AnnotationColumn,
     ContinuousTargets,
     TablePreparation,
+    TablePreparationMode,
     TableSource,
     integer_column,
     prepare_table_store,
@@ -96,6 +97,7 @@ def prepare_mpra_store(
     val_folds: Sequence[int] = LENTIMPRA_VAL_FOLDS,
     id_column: str | None = None,
     construct_length: int = LENTIMPRA_CONSTRUCT_LENGTH,
+    preparation: TablePreparationMode = "strict",
 ) -> TablePreparation:
     """Write a prepared lentiMPRA CSV to a new single-species store for ``regrex.Data(output_path)``.
 
@@ -119,6 +121,9 @@ def prepare_mpra_store(
         val_folds: Folds whose rows must be ``val``.
         id_column: Unique construct IDs; ``None`` generates row IDs.
         construct_length: Required length of every construct (bp).
+        preparation: ``"strict"`` (the assay default: constructs are stored exactly) or
+            ``"configured"`` (the table datamodules' cleaning and centre crop/pad to
+            ``construct_length``); see :data:`~regrex.data.table_preparation.PREPARATION_MODES`.
 
     Raises:
         FileExistsError: ``output_path`` already exists.
@@ -156,13 +161,17 @@ def prepare_mpra_store(
         target=ContinuousTargets([target_column]),
         splitter=ColumnSplitter(split_column, strict=True),
         duplicate_sequence_policy="allow",
+        preparation=preparation,
         id_column=id_column,
         annotations=annotations,
         description=f"MPRA constructs ({construct_length} bp) from a prepared table, in source row order.",
         produced_by=PRODUCED_BY,
         recipe={
             "assay": "lentiMPRA",
-            "construct": {"policy": "as_supplied", "length": construct_length},
+            "construct": {
+                "policy": "as_supplied" if preparation == "strict" else "configured",
+                "length": construct_length,
+            },
             "fold_mapping": fold_mapping,
         },
     )

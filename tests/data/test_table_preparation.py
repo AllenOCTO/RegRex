@@ -351,23 +351,37 @@ def test_unknown_label_and_small_class_fail(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_supplied_split_must_be_strict_and_cover_every_row(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="needs ColumnSplitter\\(..., strict=True\\)"):
-        _prepare_peaks(tmp_path, splitter=ColumnSplitter("partition"))
-    frame = peak_table()
-    frame.loc[0, "partition"] = "unassigned"
-    _write(tmp_path / "peaks.csv", frame)
-    with pytest.raises(ValueError, match=r"row 0 has 'partition' = 'unassigned', which is not one of"):
+def test_strict_split_values_must_be_canonical_and_a_tolerant_splitter_is_accepted(tmp_path: Path) -> None:
+    """Strict export validates the supplied values themselves; the splitter object is never replaced."""
+    table, report = _prepare_peaks(tmp_path, splitter=ColumnSplitter("partition"))  # tolerant, canonical values
+    assert report.split_counts == {"train": 8, "val": 2, "test": 2}
+    provenance = resolve(report.store_path, SPECIES, "sequences").dataset().attrs[PROVENANCE_ATTR]
+    assert provenance["split"]["policy"] == "supplied" and provenance["split"]["parameters"]["strict"] is False
+    assert regrex.Data(report.store_path).sequences["partition"].tolist() == table["partition"].tolist()
+
+    def attempt(frame: pd.DataFrame, splitter: ColumnSplitter) -> None:
+        _write(tmp_path / "bad.csv", frame)
         prepare_table_store(
-            tmp_path / "peaks.csv",
+            tmp_path / "bad.csv",
             tmp_path / "bad.zarr",
             species=SPECIES,
             sequence_column="dna",
             sequence_length=LENGTH,
             target=ContinuousTargets(["signal_a"]),
-            splitter=ColumnSplitter("partition", strict=True),
+            splitter=splitter,
             duplicate_sequence_policy="reject",
         )
+
+    frame = peak_table()
+    frame.loc[0, "partition"] = "unassigned"
+    with pytest.raises(ValueError, match=r"row 0 \(line 2\) column 'partition' = 'unassigned' is not exactly one of"):
+        attempt(frame, ColumnSplitter("partition", strict=True))
+    frame.loc[0, "partition"] = " Train"  # the tolerant splitter would normalize it; strict export refuses
+    with pytest.raises(ValueError, match=r"' Train' is not exactly one of .* use preparation='configured'"):
+        attempt(frame, ColumnSplitter("partition"))
+    with pytest.raises(ValueError, match=r"must use the values \['train', 'val', 'test'\]; the splitter maps"):
+        attempt(peak_table(), ColumnSplitter("partition", split_labels=("tr", "va", "te")))
+    assert not (tmp_path / "bad.zarr").exists()
 
 
 def test_annotation_names_cannot_shadow_written_variables(tmp_path: Path) -> None:

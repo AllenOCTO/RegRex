@@ -31,13 +31,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from regrex.data.labeled_sequence_data import LabeledSequenceData
 from regrex.data.sequence_table import SequenceItemDataset, SequenceTableDataModule
 from regrex.data.splitters import Splitter
-from regrex.data.table_preparation import categorical_labels, check_stratified_folds
+from regrex.data.table_preparation import CategoricalTarget, PreparedTable, categorical_labels
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX
 
@@ -121,22 +120,14 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
         self.class_names = list(class_names) if class_names is not None else None
         self._resolved_class_names: list[str] = []
         self._name_to_idx: dict[str, int] = {}
-        self._labels: np.ndarray | None = None
 
-    def _target_columns(self) -> list[str]:
-        return [self.label_column]
+    def _target_recipe(self) -> CategoricalTarget:
+        return CategoricalTarget(self.label_column, self.class_names)
 
-    def _prepare(self, df: pd.DataFrame) -> None:
-        """Resolve/validate classes and compute integer labels for stratification."""
-        label = f"{type(self).__name__} {self.table_path.name}"
-        self._labels, self._resolved_class_names = categorical_labels(
-            df, self.label_column, self.class_names, label=label
-        )
+    def _install(self, prepared: PreparedTable) -> None:
+        """Record the class order the shared preparation resolved (supplied, or sorted labels)."""
+        self._resolved_class_names = list(prepared.track_ids)
         self._name_to_idx = {name: i for i, name in enumerate(self._resolved_class_names)}
-        check_stratified_folds(self._labels, len(self._resolved_class_names), self.splitter, label=label)
-
-    def _stratify_labels(self) -> np.ndarray | None:
-        return self._labels
 
     def _build_dataset(self, df: pd.DataFrame) -> SequenceClassificationDataset:
         labels, _ = categorical_labels(

@@ -229,17 +229,20 @@ class ColumnSplitter(Splitter):
         return f"column split_column={self.split_column!r}" + (" strict" if self.strict else "")
 
 
-def split_assignments(split: SplitIndices, n_rows: int, *, label: str) -> np.ndarray:
+def split_assignments(split: SplitIndices, n_rows: int, *, label: str, allow_unassigned: bool = False) -> np.ndarray:
     """Per-row ``train``/``val``/``test`` assignments in source order from a strategy's indices.
 
-    Verifies that every index is in ``[0, n_rows)``, that no row is assigned twice and that
-    every row is assigned, so a stored split keeps each source row exactly once.
+    Verifies that every index is in ``[0, n_rows)`` and that no row is assigned twice. By default
+    every row must be assigned, so a stored split keeps each source row exactly once; with
+    ``allow_unassigned`` a row no split claims (a tolerant :class:`ColumnSplitter` drops unknown
+    values) is returned as ``""`` for the caller to report and exclude.
 
     Returns:
         A ``str`` object array of shape ``(n_rows,)``.
 
     Raises:
-        ValueError: An index is out of bounds, a row appears in two splits, or a row is unassigned.
+        ValueError: An index is out of bounds, a row appears in two splits, or (unless
+            ``allow_unassigned``) a row is unassigned.
     """
     assignments = np.full(n_rows, "", dtype=object)
     for name, indices in (("train", split.train), ("val", split.val), ("test", split.test)):
@@ -257,7 +260,7 @@ def split_assignments(split: SplitIndices, n_rows: int, *, label: str) -> np.nda
             raise ValueError(msg)
         assignments[rows] = name
     unassigned = np.flatnonzero(assignments == "")
-    if unassigned.size:
+    if unassigned.size and not allow_unassigned:
         msg = (
             f"{label}: {unassigned.size} row(s) are in no split (first: row {int(unassigned[0])}); a stored "
             "split must assign every row."

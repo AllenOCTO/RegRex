@@ -27,6 +27,7 @@ import yaml
 import regrex as rr
 from regrex.data.lightning_datamodule import ZarrDataModule
 from regrex.data.mpra_preparation import prepare_mpra_store
+from regrex.data.sequence_regression import SequenceRegressionDataModule
 from regrex.data.splitters import ColumnSplitter, KFoldSplitter
 from regrex.data.table_preparation import AnnotationColumn, CategoricalTarget, ContinuousTargets, prepare_table_store
 from regrex.training.run_metadata import RUN_METADATA_KEY
@@ -324,3 +325,47 @@ def test_categorical_store_trains_with_the_logits_head_and_reloads(peak_run: Pea
         predictions = module(torch.as_tensor(data.seq()[:4]))
     assert predictions.shape == (4, 1, 3) and bool(torch.isfinite(predictions).all())
     assert bool((predictions < 0).any())  # logits, not softplus activations
+
+
+def test_configured_export_with_padding_trains_through_the_stored_loader(tmp_path: Path) -> None:
+    """A datamodule's configured export (short rows padded, long rows cropped) reopens, masks its fill and trains."""
+    n = 14
+    rng = np.random.default_rng(9)
+    lengths = [LENGTH - 20, LENGTH, LENGTH + 16, LENGTH - 1] * 4
+    table = pd.DataFrame(
+        {
+            "construct_id": [f"c{i:02d}" for i in range(n)],
+            "dna": ["".join(rng.choice(list("ACGT"), lengths[i])) for i in range(n)],
+            "activity": np.round(rng.normal(0, 1, n), 3),
+            "partition": ["train"] * 8 + ["Val"] * 4 + ["test"] * 2,  # tolerant split values
+        }
+    )
+    table.to_csv(tmp_path / "constructs.tsv", sep="\t", index=False)
+    dm = SequenceRegressionDataModule(
+        tmp_path / "constructs.tsv", "dna", ["activity"], LENGTH, ColumnSplitter("partition"), species=SPECIES, seed=1
+    )
+    report = dm.to_store(
+        tmp_path / "constructs.zarr",
+        preparation="configured",
+        duplicate_sequence_policy="allow",
+        id_column="construct_id",
+    )
+    assert report.n_rows == n and report.padded_rows == 7 and report.cropped_rows == 3
+
+    fresh = _reopen_in_fresh_process(report.store_path, "partition")
+    assert (
+        fresh["ids"] == table["construct_id"].tolist() and fresh["split"] == ["train"] * 8 + ["val"] * 4 + ["test"] * 2
+    )
+    assert fresh["seq_tail"] == table["dna"].iloc[-1]  # the last row is exactly LENGTH bp
+
+    data = rr.Data(report.store_path).split("partition")
+    datamodule = ZarrDataModule(**dict(data.config), batch_size=4, num_workers=0, pin_memory=False)
+    datamodule.setup("train")
+    batch = next(iter(datamodule.val_dataloader()))  # rows 8..11 with source lengths 108, 128, 144, 127
+    assert batch["content_mask"].shape == (4, LENGTH) and batch["target_mask"].shape == (4, 1)
+    assert batch["content_mask"].sum(dim=1).tolist() == [LENGTH - 20, LENGTH, LENGTH, LENGTH - 1]
+    assert not bool(batch["content_mask"][0, :10].any()) and bool(batch["content_mask"][0, 10:118].all())
+    assert bool(batch["target_mask"].all())
+
+    _, predictions, _ = _run_regression(tmp_path, data, length=LENGTH, tracks=("activity",))
+    assert predictions.shape == (4, 1, 1)

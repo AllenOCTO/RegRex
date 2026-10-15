@@ -407,11 +407,19 @@ def supplied_ids(frame: pd.DataFrame, column: str, *, label: str, row: RowLabel)
     return values.tolist()
 
 
-def generated_ids(n_rows: int, source_sha256: str) -> list[str]:
-    """Deterministic row IDs ``<first 12 hex digits of the source SHA-256>-<zero-padded 0-based row>``."""
-    width = len(str(max(n_rows - 1, 0)))
+def generated_ids(source_rows: npt.ArrayLike, n_source_rows: int, source_sha256: str) -> list[str]:
+    """Deterministic row IDs naming the original source row: :data:`GENERATED_ID_FORMAT`.
+
+    Args:
+        source_rows: 0-based data row in the source table of each retained row, in order.
+        n_source_rows: Data rows in the source table; sets the zero padding width, so IDs are the
+            same whether or not rows were filtered.
+        source_sha256: SHA-256 of the source table's bytes.
+    """
+    rows = np.asarray(source_rows, dtype=np.int64).ravel()
+    width = len(str(max(n_source_rows - 1, 0)))
     prefix = source_sha256[:_GENERATED_ID_DIGEST_CHARS]
-    return [f"{prefix}-{index:0{width}d}" for index in range(n_rows)]
+    return [f"{prefix}-{int(index):0{width}d}" for index in rows]
 
 
-GENERATED_ID_FORMAT = f"<first {_GENERATED_ID_DIGEST_CHARS} hex digits of source sha256>-<0-based row>"
+GENERATED_ID_FORMAT = f"<first {_GENERATED_ID_DIGEST_CHARS} hex digits of source sha256>-<0-based source row>"

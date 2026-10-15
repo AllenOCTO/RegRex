@@ -123,7 +123,7 @@ def test_provenance_records_source_and_policies(table_path: Path, tmp_path: Path
         "construct": {"policy": "as_supplied", "length": 281},
         "fold_mapping": {"test": [10], "val": [1], "train": "other folds"},
     }
-    assert provenance["ids"]["policy"] == "generated_row_position"
+    assert provenance["ids"]["policy"] == "generated_source_row"
     assert provenance["duplicates"] == {"policy": "allow", "duplicate_rows": 0, "cross_split_sequences": 0}
 
 
@@ -251,7 +251,7 @@ def test_invalid_split_value_without_folds_is_rejected_exactly(tmp_path: Path) -
     table.to_csv(table_path, index=False)
 
     with pytest.raises(
-        ValueError, match=r"row 2 has 'split' = 'Train', which is not one of \['train', 'val', 'test'\]"
+        ValueError, match=r"row 2 \(line 4\) column 'split' = 'Train' is not exactly one of \['train', 'val', 'test'\]"
     ):
         prepare_mpra_store(table_path, tmp_path / "bad.zarr", species=SPECIES, fold_column=None)
     assert not (tmp_path / "bad.zarr").exists()

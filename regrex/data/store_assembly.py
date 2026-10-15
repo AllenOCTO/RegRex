@@ -4,18 +4,23 @@ Every builder that assembles a species from in-memory arrays and tables runs the
 core writes: :func:`~regrex.data.dataset_store.write_species_arrays`, then
 :func:`~regrex.data.annotation_access.publish_frame` for the ``sequences`` and ``tracks``
 annotations, then :func:`~regrex.data.target_storage.publish_target_metadata`. This module holds
-that sequence once. Its callers own the store's lifecycle around it: the in-memory store keeps its
-finalizer (:mod:`regrex.data.memory_store`) and persistent preparation stages into a temporary
-directory and renames it (:mod:`regrex.data.table_preparation`). Streaming genomic builders write
-arrays in batches and are not callers.
+that sequence once. :func:`publish_new_store` adds the lifecycle of a new on-disk store: a
+:class:`SpeciesPublication` is written into a hidden sibling directory that is renamed into place
+only after every write succeeds, so a failed run leaves nothing at the destination. Table export
+(:mod:`regrex.data.table_preparation`) and ``Data.to_zarr`` publish through it; the in-memory store
+keeps its own finalizer (:mod:`regrex.data.memory_store`). Streaming genomic builders write arrays
+in batches and are not callers.
 """
 
 from __future__ import annotations
 
+import os
+import shutil
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
+from uuid import uuid4
 
 import numpy as np
 import numpy.typing as npt
@@ -25,6 +30,14 @@ from regrex.data.annotation_access import publish_frame
 from regrex.data.annotations import VariableInfo
 from regrex.data.dataset_store import DuplicateSequencePolicy, write_species_arrays
 from regrex.data.target_storage import TargetMetadata, publish_target_metadata
+from regrex.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+
+def _fail(exc_type: type[Exception], message: str) -> NoReturn:
+    logger.error(message)
+    raise exc_type(message)
 
 
 @dataclass(frozen=True)
@@ -90,3 +103,93 @@ def write_species_dataset(
         provenance=tracks.provenance,
     )
     publish_target_metadata(store_path, species, target_metadata)
+
+
+@dataclass(frozen=True)
+class SpeciesPublication:
+    """One complete species group ready to publish: the arguments of :func:`write_species_dataset`.
+
+    Attributes:
+        species: New species group name.
+        seq: Canonical integer DNA ``(N, L)``.
+        targets: ``target`` (required) and derived ``target__<name>`` arrays, ``(N, output_bins, C)``.
+        ids: The ``N`` sequence IDs in row order.
+        sequences: The sequences annotation, aligned to the ``N`` rows by its ``id`` column.
+        tracks: The tracks annotation, ``C`` rows with ``track_id``.
+        target_metadata: Declared kind (and class order) per target array.
+        produced_by: Component recorded as the annotations' producer.
+        duplicate_sequence_policy: Persisted duplicate handling for the sequences annotation.
+    """
+
+    species: str
+    seq: npt.NDArray[np.generic]
+    targets: Mapping[str, npt.NDArray[np.generic]]
+    ids: Sequence[str]
+    sequences: AnnotationTable
+    tracks: AnnotationTable
+    target_metadata: Mapping[str, TargetMetadata]
+    produced_by: str
+    duplicate_sequence_policy: DuplicateSequencePolicy
+
+
+def require_new_store_path(output_path: str | Path) -> Path:
+    """Return ``output_path`` as a local path that does not exist yet.
+
+    Raises:
+        ValueError: The path is a URL.
+        FileExistsError: Something already exists at the path (a store, directory, file or symlink).
+    """
+    if "://" in str(output_path):
+        _fail(ValueError, f"output_path must be a local filesystem path; got {str(output_path)!r}.")
+    path = Path(output_path)
+    if path.exists() or path.is_symlink():
+        _fail(
+            FileExistsError,
+            f"{path} already exists; refusing to overwrite it. Choose a new output path, or remove the "
+            "existing store yourself first.",
+        )
+    return path
+
+
+def publish_new_store(output_path: str | Path, publication: SpeciesPublication, *, label: str) -> Path:
+    """Write ``publication`` as a new single-species store at ``output_path``, all or nothing.
+
+    The store is written into a hidden sibling directory (``.<name>.partial-<random>``) and renamed
+    to ``output_path`` only after every write succeeds; a failure removes the partial directory and
+    leaves nothing at ``output_path``. The parent directory is created when absent.
+
+    Args:
+        output_path: New local store path; must not exist.
+        publication: The species group to write.
+        label: Names the operation in log messages.
+
+    Returns:
+        ``output_path`` as a :class:`~pathlib.Path`.
+
+    Raises:
+        FileExistsError: ``output_path`` exists.
+        ValueError: ``output_path`` is a URL, or the publication fails validation (see
+            :func:`write_species_dataset`).
+    """
+    path = require_new_store_path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staging = path.with_name(f".{path.name}.partial-{uuid4().hex}")
+    try:
+        write_species_dataset(
+            staging,
+            publication.species,
+            seq=publication.seq,
+            targets=publication.targets,
+            ids=publication.ids,
+            sequences=publication.sequences,
+            tracks=publication.tracks,
+            target_metadata=publication.target_metadata,
+            produced_by=publication.produced_by,
+            duplicate_sequence_policy=publication.duplicate_sequence_policy,
+        )
+        os.rename(staging, path)
+    except BaseException:
+        logger.error("%s: publication failed; removing the partial store %s.", label, staging)
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return path

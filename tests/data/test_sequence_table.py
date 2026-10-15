@@ -17,6 +17,7 @@ from torch.utils.data import Dataset
 
 from regrex.data.sequence_table import SequenceTableDataModule
 from regrex.data.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter
+from regrex.data.table_preparation import ContinuousTargets
 
 
 class _TinyDataset(Dataset):
@@ -43,8 +44,8 @@ class _TableDM(SequenceTableDataModule):
             **kwargs,
         )
 
-    def _target_columns(self) -> list[str]:
-        return ["y"]
+    def _target_recipe(self) -> ContinuousTargets:
+        return ContinuousTargets(["y"])
 
     def _build_dataset(self, df: pd.DataFrame) -> _TinyDataset:
         return _TinyDataset(df)
@@ -177,13 +178,11 @@ def test_random_mode_no_test_split(tmp_path):
 
 
 def test_split_column_overlapping_sequence_column(tmp_path):
-    """A split_column that collides with the sequence column must not crash on duplicate
-    df columns; the keep-list is deduped so cleaning runs and the clear domain error wins."""
+    """A split_column that collides with the sequence column is a clear role error, not a pandas
+    duplicate-columns failure: the shared preparation rejects one column serving two roles."""
     rows = [{"seq": "ACGTACGT", "y": 1.0}] * 4
     dm = _TableDM(_write(tmp_path, rows), splitter=ColumnSplitter("seq"))
-    # DNA values match no train/val/test label -> every row dropped -> clear empty-train error
-    # (not a pandas "duplicate columns" / .str-on-DataFrame failure).
-    with pytest.raises(ValueError, match="Training split is empty"):
+    with pytest.raises(ValueError, match=r"column\(s\) \['seq'\] are declared for more than one role"):
         dm.setup()
 
 

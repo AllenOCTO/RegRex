@@ -28,7 +28,7 @@ import pandas as pd
 from regrex.data.regression_sequence_data import RegressionSequenceData
 from regrex.data.sequence_table import SequenceItemDataset, SequenceTableDataModule
 from regrex.data.splitters import Splitter
-from regrex.data.table_preparation import continuous_targets
+from regrex.data.table_preparation import ContinuousTargets, continuous_targets
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX
 
@@ -108,8 +108,8 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
             logger.error(msg)
             raise ValueError(msg)
 
-    def _target_columns(self) -> list[str]:
-        return self.target_columns
+    def _target_recipe(self) -> ContinuousTargets:
+        return ContinuousTargets(self.target_columns)
 
     def _build_dataset(self, df: pd.DataFrame) -> SequenceRegressionDataset:
         targets = continuous_targets(df, self.target_columns, label=f"{type(self).__name__} {self.table_path.name}")
