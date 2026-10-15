@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+import torch
 import zarr
 
 import regrex
@@ -216,3 +217,78 @@ def test_persisted_view_is_a_regular_store_for_the_table_datamodule_free_trainin
     loader.setup("train")
     batch = next(iter(loader.train_dataloader()))
     assert batch["seq"].shape == (2, LENGTH) and batch["content_mask"].sum(dim=1).sort().values.tolist() == [7, 12]
+
+
+def _shifted_store(path: Path) -> str:
+    """A species whose stored rows carry a shift_pad=2 flank around an 8 bp model-input window."""
+    from regrex.data.annotations import split_info
+
+    n, width, flank = 4, 12, 2
+    sequences = pd.DataFrame(
+        {
+            "id": [f"w{i}" for i in range(n)],
+            "split": ["train", "train", "val", "val"],
+            "left_pad": [0, 1, 0, 2],
+            "right_pad": [0, 0, 3, 0],
+            "wide_left_pad": [0, 3, 0, 4],
+            "wide_right_pad": [0, 0, 5, 0],
+            "tgt_n_left_invalid": [0, 0, 0, 0],
+            "tgt_n_right_invalid": [0, 0, 0, 0],
+        }
+    )
+    store = make_store(
+        path,
+        species="human",
+        input_length=width,
+        output_bins=1,
+        track_ids=("t0",),
+        sequences=sequences,
+        variables={"split": split_info("Hand-written split.")},
+    )
+    group = zarr.open_group(store, mode="a")["human"]
+    group["seq"].attrs["shift_pad"] = flank
+    group["target"].attrs["bin_size"] = 8
+    publish_target_metadata(store, "human", {"target": {"kind": "continuous"}})
+    return store
+
+
+def _loader_batches(data: Data) -> dict[str, dict[str, torch.Tensor]]:
+    loader = ZarrDataModule(**dict(data.config), batch_size=8, num_workers=0, pin_memory=False)
+    loader.setup("train")
+    out = {}
+    for split in ("train", "val"):
+        batch = next(iter(getattr(loader, f"{split}_dataloader")()))
+        order = np.argsort(batch["index"].tolist())
+        out[split] = {key: value[order] for key, value in batch.items() if isinstance(value, torch.Tensor)}
+    return out
+
+
+def test_shifted_window_geometry_survives_view_persistence(tmp_path: Path) -> None:
+    source = Data(_shifted_store(tmp_path / "shifted.zarr")).split("split")
+    assert source.input_length == 8 and source.seq().shape == (4, 8)
+    view = source.isel(sequences=[3, 1, 2])  # reordered, mixed splits
+
+    saved = view.to_zarr(tmp_path / "saved.zarr")
+    reopened = Data(tmp_path / "saved.zarr").split("split")
+
+    for persisted in (saved, reopened):
+        assert persisted.input_length == 8 and persisted.seq().shape == (3, 8)
+        np.testing.assert_array_equal(persisted.seq(), source.seq()[[3, 1, 2]])
+        np.testing.assert_array_equal(persisted.target(), source.target()[[3, 1, 2]])
+        pd.testing.assert_frame_equal(persisted.sequences, view.sequences.reset_index(drop=True))
+        assert persisted.target_metadata == view.target_metadata
+    group = zarr.open_group(str(tmp_path / "saved.zarr"), mode="r")["human"]
+    assert group["seq"].attrs["shift_pad"] == 2 and group["seq"].shape == (3, 12)
+    assert group["target"].attrs["bin_size"] == 8
+
+    # The stored loader serves the same windows and masks for the same rows before and after.
+    before, after = _loader_batches(source), _loader_batches(reopened)
+    torch.testing.assert_close(after["train"]["seq"], before["train"]["seq"][[1]])  # saved row 1 is source row 1
+    torch.testing.assert_close(after["train"]["content_mask"], before["train"]["content_mask"][[1]])
+    # Saved val rows are positions 0 and 2 (source rows 3 and 2); source val rows are positions 2 and 3.
+    torch.testing.assert_close(after["val"]["seq"], before["val"]["seq"][[1, 0]])
+    torch.testing.assert_close(after["val"]["content_mask"], before["val"]["content_mask"][[1, 0]])
+    expected_val_masks = torch.tensor(
+        [[False] * 2 + [True] * 6, [True] * 5 + [False] * 3]
+    )  # hand-specified from the pads
+    torch.testing.assert_close(after["val"]["content_mask"], expected_val_masks)
