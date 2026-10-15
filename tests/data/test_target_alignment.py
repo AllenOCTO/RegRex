@@ -171,6 +171,28 @@ def test_shifted_boundary_content_masks(signal_config, monkeypatch, shift, oneho
         torch.testing.assert_close(sample["target_mask"], torch.tensor([not invalid]))
 
 
+@pytest.mark.parametrize(("target_length", "accepted"), [(500, True), (501, False)])
+def test_reverse_complement_checks_bp_centred_symmetry(signal_config, target_length, accepted):
+    """RC needs equal bp margins: 500 of 2114 leaves 807/807, 501 leaves 806/807."""
+    signal_config.update(target_length=target_length, bin_size=target_length)
+    build_from_cfg(signal_config)
+
+    def open_dataset():
+        return SingleSpecieDataset(
+            zarr_root=signal_config["out_zarr"],
+            species="human",
+            split="train",
+            split_config={"method": "chromosome", "train_chroms": ["chr1", "short"]},
+            augmentations=[ReverseComplement(p=1.0)],
+        )
+
+    if accepted:
+        open_dataset()
+    else:
+        with pytest.raises(ValueError, match="asymmetric central target span"):
+            open_dataset()
+
+
 def test_shift_pad_does_not_move_targets(signal_config, tmp_path):
     stores = []
     for pad in [0, 3]:
