@@ -44,7 +44,6 @@ from regrex.data.splitters import ColumnSplitter, SplitIndices, Splitter, split_
 from regrex.data.store_assembly import AnnotationTable, SpeciesPublication, publish_new_store, require_new_store_path
 from regrex.data.table_source import (
     GENERATED_ID_FORMAT,
-    TAB_SUFFIXES,
     RowLabel,
     TableSource,
     categorical_labels,
@@ -55,7 +54,6 @@ from regrex.data.table_source import (
     generated_ids,
     integer_column,
     one_hot_targets,
-    plain_row,
     read_table,
     require_columns,
     supplied_ids,
@@ -67,37 +65,21 @@ from regrex.utils.sequence_encoding import N_INDEX, NUC_TO_IDX, seq_to_indices
 from regrex.utils.sequence_utils import center_pad_or_crop
 
 __all__ = [
-    "GENERATED_ID_FORMAT",
     "PREPARATION_MODES",
     "PRODUCED_BY",
     "SOURCE_ROW_VARIABLE",
-    "TAB_SUFFIXES",
     "AnnotationColumn",
     "CategoricalTarget",
     "ContinuousTargets",
     "PreparedTable",
-    "RowLabel",
     "TablePreparation",
     "TablePreparationMode",
-    "TableSource",
     "TableSpecification",
     "TargetRecipe",
-    "categorical_labels",
-    "check_stratified_folds",
-    "continuous_targets",
-    "exact_sequences",
-    "float_column",
-    "generated_ids",
-    "integer_column",
-    "one_hot_targets",
     "export_table",
-    "plain_row",
     "prepare_table",
     "prepare_table_store",
     "publication_from_prepared_table",
-    "read_table",
-    "require_columns",
-    "supplied_ids",
 ]
 
 logger = setup_logger(__name__)
@@ -526,20 +508,7 @@ def prepare_table(
         sequence_provenance: dict[str, Any] = {"policy": "as_supplied", "length": length}
     else:
         seq, content_lengths = _configured_sequences(frame, specification.sequence_column, length, label=label, row=row)
-        source_lengths = frame[specification.sequence_column].str.len().to_numpy(dtype=np.int64)
-        sequence_provenance = {
-            "policy": "configured",
-            "length": length,
-            "cleaning": cleaning,
-            "crop_pad": {
-                "method": "center",
-                "fill": "N",
-                "padded_rows": int((source_lengths < length).sum()),
-                "cropped_rows": int((source_lengths > length).sum()),
-                "source_length_min": int(source_lengths.min()),
-                "source_length_max": int(source_lengths.max()),
-            },
-        }
+        sequence_provenance = {"policy": "configured", "length": length, "cleaning": cleaning}
 
     splitter = specification.splitter
     if strict and column_splitter is not None:
@@ -563,6 +532,18 @@ def prepare_table(
         indices = SplitIndices(
             _remapped(indices.train, kept), _remapped(indices.val, kept), _remapped(indices.test, kept)
         )
+
+    if not strict:
+        # Counted over the rows that are kept, after rows no split claims are left out.
+        source_lengths = frame[specification.sequence_column].str.len().to_numpy(dtype=np.int64)
+        sequence_provenance["crop_pad"] = {
+            "method": "center",
+            "fill": "N",
+            "padded_rows": int((source_lengths < length).sum()),
+            "cropped_rows": int((source_lengths > length).sum()),
+            "source_length_min": int(source_lengths.min()) if len(source_lengths) else 0,
+            "source_length_max": int(source_lengths.max()) if len(source_lengths) else 0,
+        }
 
     split_source_values: npt.NDArray[np.object_] | None = None
     if column_splitter is None:

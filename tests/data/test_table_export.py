@@ -36,7 +36,7 @@ MESSY_ROWS = [
     ("", "3.0", "1.0", "train"),  # 3: blank sequence -> dropped
     ("ACGTACGTAC", "", "1.0", "train"),  # 4: blank target -> dropped
     ("cgtacgtacgtta", "4.0", "2.0", "test"),  # 5: lowercase, 13 bp cropped to [0, 12)
-    ("ACGTACGTACGT", "5.0", "3.0", "holdout"),  # 6: unknown split value -> left out of every split
+    ("ACGTAC", "5.0", "3.0", "holdout"),  # 6: unknown split value -> left out, so it counts as neither padded nor kept
     ("GGGGCCCC", "6.0", "4.0", "val"),  # 7: 8 bp padded 2 / 2
     ("TTTT", "7.0", "5.0", "train"),  # 8: 4 bp padded 4 / 4
 ]

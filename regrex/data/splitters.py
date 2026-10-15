@@ -55,17 +55,17 @@ class Splitter(ABC):
         Args:
             df: The full (already-cleaned) table.  Strategies read only the columns
                 returned by :meth:`extra_columns` from it.
-            stratify_labels: Integer class labels from ``_stratify_labels()``
-                (classification); ``None`` for regression.  Strategies that do not
-                stratify ignore this argument.
+            stratify_labels: Integer class labels of the rows (classification);
+                ``None`` for regression.  Strategies that do not stratify ignore this
+                argument.
             seed: Global random seed forwarded from the datamodule.
         """
 
     def extra_columns(self) -> list[str]:
         """Table columns needed beyond the sequence and target columns.
 
-        The datamodule passes these to ``_load_table`` so they are retained in the
-        in-memory DataFrame.  Default: empty (kfold and random need no extra columns).
+        The shared table preparation requires these columns to be present.  Default:
+        empty (kfold and random need no extra columns).
         """
         return []
 
