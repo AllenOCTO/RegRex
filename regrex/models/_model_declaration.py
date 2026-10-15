@@ -502,9 +502,10 @@ def _classify_checkpoint(
 
 def _check_declared_geometry(declaration: _Declaration, problems: list[str]) -> None:
     """Raise one ``ValueError`` for Data conflicts and the backbone's known geometry rules."""
-    constraints = None if declaration.model_class is None else declaration.model_class.constraints
+    model = declaration.model_config
+    model_class = declaration.model_class
+    constraints = None if model_class is None else model_class.geometry_constraints(model)
     if declaration.checkpoint is None and not declaration.at_cut_point and constraints is not None:
-        model = declaration.model_config
         if isinstance(model.get("input_length"), int) and isinstance(model.get("output_bins"), int):
             problems = problems + constraints.violations(
                 input_length=model["input_length"],

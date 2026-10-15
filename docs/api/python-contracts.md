@@ -8,11 +8,14 @@ are importable from `regrex`, alongside `set_config_dirs`. The value records,
 are implemented. `set_config_dirs` stores validated global defaults, which `Data(config=...)`, `Model` and
 `Task` declarations consume. Every other constructor, factory, operation and property on
 `Data`, `Model` and `TrainingExperiment` logs and raises `NotImplementedError`, as does
-filtered `Task.list`. Apart from Data, Model and Task, they do not compose Hydra,
-read checkpoints or build models; nothing trains or creates directories, only `Task`
-exports YAML, and only Data reads stored or supplied values. The existing CLI/runtime is
-unchanged;
-this page describes the approved target behavior for future runtime work.
+filtered `Task.list`. `regrex.experiments` adds typed recipes and
+[`Training`](#training-declaration-and-preview), which composes, previews and exports a
+training run but does not run it yet; the root `TrainingExperiment` stays a contract-only
+scaffold. Apart from Data, Model, Task and Training, they do not compose Hydra, read
+checkpoints or build models; nothing trains or creates directories, only `Task` and
+`Training` export YAML, and only Data reads stored or supplied values. The existing
+CLI/runtime is unchanged; this page describes the approved target behavior for future
+runtime work.
 
 Root API declarations and module exports (`evaluation`, `generating`, `hub`, `models`,
 `training`, `utils`) import on access. Plain `import regrex` does not load the API
@@ -402,11 +405,11 @@ species-to-list representation. There are three ways to get a Model:
 | `Model.from_module(module)` | the caller's module, borrowed | raises `ValueError` |
 
 ```python
-data = Data("peaks_1000bp.zarr")                  # one species, 1000 bp, 19 tracks
+data = Data("peaks_1024bp.zarr")                  # one species, 1024 bp, 19 tracks
 model = Model("crested", data=data)
-model.input_length, model.bin_size, model.output_bins   # (1000, 1, 1)
+model.input_length, model.bin_size, model.output_bins   # (1024, 1, 1)
 model.supported_heads                             # ("dilated_cnn", "dilated_cnn_logits")
-Model("crested", data=data, input_length=2114)    # ValueError: conflicts with Data.input_length=1000
+Model("crested", data=data, input_length=2114)    # ValueError: conflicts with Data.input_length=1024
 Model("crested").target_names                     # ValueError: filled from Data; pass data=
 ```
 
@@ -420,8 +423,9 @@ Model("crested").target_names                     # ValueError: filled from Data
   Data, the configured values are defaults and Data-filled values raise with guidance.
 - **Geometry rules are checked before anything is built,** in one `ValueError` listing
   every problem: the architecture's constraints (for example Enformer's
-  `output_bins <= input_length // bin_size`), or, for a head at a cut point, the cut
-  point's and the head's rules. A model whose factory declares no BaseModel return
+  `output_bins <= input_length // bin_size`, or DilatedCNN's receptive field, 1,021 bp
+  with the packaged layers, from `BaseModel.geometry_constraints`), or, for a head at a
+  cut point, the cut point's and the head's rules. A model whose factory declares no BaseModel return
   class gets no pre-build checks, only the checks after building, and cannot take a
   checkpoint (its architecture could not be checked). Data fills only parameters the
   config's target accepts; a config that loads saved weights raises `TypeError` with
@@ -659,85 +663,194 @@ recipes to a Model and Data are not part of `regrex.experiments` yet.
 
 ## Training declaration and preview
 
-All constructor arguments are keyword-only; `task` is required:
+**Status: composition only.** `regrex.experiments.Training` binds a `Model`, `Data` and a
+`Task` into one run on the CLI's training configuration. It composes, previews and
+exports YAML. `run()` raises `NotImplementedError`; execution is a later release.
 
 ```text
-TrainingExperiment(
+Training(
     *, model: Model, data: Data, task: Task | str,
-    config=<omitted>, config_dirs=<omitted>, split=<omitted>, max_epochs=<omitted>,
-    batch_size=<omitted>, learning_rate=<omitted>, num_workers=<omitted>,
-    augment=<omitted>, seed=<omitted>, name=<omitted>, output_dir=<omitted>,
-    resume="auto", overrides=(),
+    config=<omitted>, config_dirs=<omitted>, max_epochs=<omitted>, batch_size=<omitted>,
+    learning_rate=<omitted>, num_workers=<omitted>, augment=<omitted>, seed=<omitted>,
+    output_dir=<omitted>, freezing=<omitted>, overrides=(),
 )
+Training.from_yaml(path) -> Training
+training.preview() -> Mapping[str, object]
+training.to_yaml(path) -> Path
 ```
 
-One private sentinel displays as `<omitted>`; it is falsey and preserves its
-identity through copy, deepcopy and pickle. It is not a public configuration
-value. Omitted config effectively means `"default"`, **except** that a Model
-supplying a checkpoint requires an explicit training setup. Omission preserves
-config defaults; explicit `None` is a supplied null, never omission or the string
-`"None"`. Future composition must reject `None` with a clear error wherever null
-is invalid; it must not silently restore the YAML default.
-`max_epochs=None` passes null to Lightning, which sets a **1000-epoch limit**
-when `max_steps` is unlimited and there is no Timer callback (including one
-created by `max_time`). Otherwise Lightning uses no epoch limit (`max_epochs=-1`)
-and the other stopping limits apply. Early stopping can still end a run sooner.
-An omitted split resolves automatically only when
-data exposes exactly one option; otherwise an actionable error lists the options.
-`augment` follows the existing ordered sequence of names, mappings or live
-`Augmentation` objects; `None` is explicit null. `overrides` is a sequence of Hydra
-strings. Precedence is group defaults, component configs, named arguments, then
-overrides, but conflicting explicit values fail rather than silently winning.
+`task` is a `Task`, a `TrainingTask` (the same declaration) or a `task/` preset name; all
+compose the same run. `config`
+names a `training/` setup. Omitted, it is `finetune` for a Model that starts from a
+checkpoint (`Model(..., checkpoint=...)` or `Model.from_checkpoint`) and `default` for a
+declaration without weights; preview records which. A borrowed `Model.from_module` gives no
+weight origin, so it needs `config=` explicitly. These rules apply to the final config, after
+overrides and when reading YAML: finetuning settings fail for a Model without weights, and
+`two_stage.enabled` fails until staged execution exists. `two_stage=` and `resume=` raise
+`NotImplementedError`.
 
-Wrappers should forward only caller-supplied keys instead of filling absent
-arguments with `None`:
+### Composition and precedence
 
-```python
-def make_experiment(model, data, task, **kwargs):
-    return TrainingExperiment(model=model, data=data, task=task, **kwargs)
+Training composes the CLI's own primary config (`config_train` without weights,
+`config_finetune` with them) under the captured `config_dirs`, so the run uses the same
+defaults as `python -m regrex.train`. Values apply in increasing precedence:
 
-experiment = make_experiment(model, data, task)  # Keeps configured max_epochs.
-experiment = make_experiment(model, data, task, max_epochs=None)  # Explicit null.
-```
+| Source | Sets |
+| --- | --- |
+| Primary config and setup | `trainer`, `optimizer`, `scheduler`, setup callbacks, `learning_rate`, `finetuning.freezing`, `logger`, loading defaults (`datamodule`), default `seed` |
+| Task | `loss`, `metrics`, `task`, task callbacks (a task callback replaces, or with `None` disables, a setup callback of the same name) |
+| Model and Data | `model` and `finetuning.pretrained_model`/`adapter`/`output_tracks`; the Data view (`zarr_root`, `mode`, `species`, `split_config`, `selection`) and the task's `target_array` under `data` |
+| Named arguments | `trainer.max_epochs`, `data.batch_size`, `learning_rate`, `data.num_workers`, `data.augmentations`, `seed`, `finetuning.freezing`; `output_dir` becomes `hydra.run.dir` |
+| `overrides` | Hydra override strings: group overrides (`optimizer=adam`, `datamodule=scalar`) select presets; value overrides (`trainer.precision=32`) apply last |
 
-`from_yaml(path) -> TrainingExperiment`, `to_yaml(path) -> Path` and
-`run() -> TrainingResult` are declared. `preview()` is a small mapping, not another
-public framework, with these keys:
+An override of a value that a named argument also sets fails, as does an override of a value
+the Model, Data or task owns (`model`, the Model's `finetuning` keys, the Data view, `task`,
+`hydra`); change that input instead. The run trains with `optimizer.lr`, and Training reports
+`learning_rate`, so `optimizer.lr` must be set and equal to it (normally `${learning_rate}`): an
+`optimizer.lr` override fails, as does a config or YAML whose `optimizer.lr` is absent or differs
+from `learning_rate`. Omitted arguments keep the configured value. `None` is a supplied null, valid only
+for `max_epochs` (Lightning's default limit), `augment` (no augmentation) and `freezing`
+(no freezing); elsewhere it fails. `augment` takes registered names or `{name: params}`
+mappings; live `Augmentation` objects are not supported yet. `freezing` takes
+`freeze_groups` or `unfreeze_groups` and applies only to a Model that starts from weights.
+Without a split, the Data view records `split_config: null` instead of the loading preset's
+split. An unset `name` becomes `<model>_<task>_<config hash>`, and an omitted `output_dir`
+is `hydraruns/<name>` under the working directory at construction.
+
+### Binding the Model to the Data
+
+Training supports one species. Values an unbuilt declaration leaves to the Data, such as
+`input_length` and `target_names` of `Model("dilated_cnn")`, are filled by the existing
+Model declaration rules; explicit or fixed values must agree. Training never builds,
+loads, copies, moves or changes the Model: it stays the object a run trains, and the bound
+declaration is held separately for the runner. Every Model must then agree with the Data:
+
+- `input_length` equals `Data.input_length`, and is at least the architecture's minimum: for
+  `Model("dilated_cnn")` its receptive field, 1,021 bp with the packaged layers, derived from
+  the configured layers (`BaseModel.geometry_constraints`) or the live module;
+- `target_names` equal the selected track IDs **in order**; the same names in another order
+  fail, because output channels are matched by position;
+- `output_bins` equals the selected target array's bins.
+
+A checkpoint declaration's saved values are known only after loading, so those checks are
+`deferred`, not passed. The task's metadata requirements (target kind, geometry, class order
+against the selected tracks, model output and reverse-complement augmentation) use the
+same evaluator as `TrainingTask.list`, applied to the final config after overrides; a loss
+override changes the execution checks too. Training also fails when the Data chooses no split, when the selected
+rows have no train or no validation rows under that split, when it selects no sequences or
+tracks, and when the task's `target_array` is a `target__*` array
+without a materialization record: `Data.target` reads such arrays, but the training loader
+needs the record for their track order (D37). With a live module, `freezing` groups are
+checked against its `freezing_structure`.
+
+### Preview
+
+`preview()` reads metadata only: no model is built, no weights are loaded, no sequence or
+target values are read, nothing is seeded or created, and Hydra's global state is untouched.
+The Data's track annotation is read for track IDs, and for a stored Data view its sequences
+annotation's split column (or `chromosome`) for the selected rows' partitions, without the
+sequence-hash verification. Its keys are:
 
 | Key | Meaning |
 | --- | --- |
-| `config` | Complete resolved config, not identity-filtered |
-| `origins` | Sources of explicitly supplied values |
-| `compatibility` | Checks and explanations for model/data/task/split/augmentation/callbacks |
-| `components`, `exportable` | Component origin/live status and exportability; overall boolean |
-| `seed`, `output_dir` | Configured integer seed and resolved `Path` |
-| `stages` | Ordered stage descriptions |
+| `config` | Composed config, resolved as the run resolves it (`${hydra:runtime.output_dir}` is `output_dir`); `???` is kept |
+| `origins` | Where set values came from: setup choice, primary config, task, model, data, argument or override |
+| `compatibility` | `status` and the checks, kept apart (below) |
+| `components` | Model origin, liveness and bound values with sources; Data source, path, split, target array and metadata; task name |
+| `exportable`, `export_blockers` | Whether `to_yaml` can replay the run, and every reason it cannot; reads a built or loaded Model's weights once to detect edits |
+| `setup`, `seed`, `output_dir`, `stages` | Setup name, integer seed, absolute output path, and the single stage's epochs, learning rate and freezing |
 
-Construction/preview build nothing, create no directories, do not seed or mutate
-objects, and do not leak Hydra state. The runner seeds before construction and is
-shared with the CLI. All writes stay under `.output_dir`: an explicit path wins,
-otherwise `hydraruns/<name>`. Default name is
-`<model>_<task>_<split>_<config hash>`, without timestamps. Preview/run resolve the
-same root. Identity distinguishes result-affecting config and inputs from
-provenance/artifacts; device topology is not casually excluded.
+`compatibility` lists `failures` (known incompatibilities), `missing` (undeclared metadata
+or mandatory `???` config values), `deferred` (facts a checkpoint fixes when it loads),
+`pending` (checks that need values or execution, such as count or one-hot targets, loader
+support for selections, partitions of in-memory Data and freezing groups of an unbuilt Model) and
+`passed`. `status` is `incompatible`, `incomplete` or `pending`; no status means training is
+safe to start. A preview with deferred and pending checks is usable; it is not a run.
 
-`resume` accepts `"auto"`, `False`, or a checkpoint `str`/`Path`. Auto starts fresh
-only without an existing run, otherwise resumes a matching run from `last.ckpt`
-with the same W&B identity; mismatches fail. False rejects an existing run.
-Explicit resume uses exactly that checkpoint's training state: a matching root
-can retain W&B identity; a new root records parent lineage with a new W&B identity,
-never inheriting an unrelated destination's identity. Model checkpoint
-initialization is separate from training-state resume.
+### Export and replay
 
-Stages inherit training defaults, initialize from the previous stage's best
-(default) or last checkpoint, and get fresh optimizers, schedulers and callbacks.
-Unfreezing is cumulative and preserves the trained head. Frozen subtrees keep
-BatchNorm statistics fixed and Dropout disabled; the runner reasserts policy
-across Lightning transitions and checkpoint restoration, not arbitrary external
-`.train()` calls. There is no new BatchNorm-adaptation API. This corrects legacy
-gradient-only behavior, not a promise of bit-identical legacy outputs.
-Checkpoints live in `checkpoints/<stage>/`; restart skips recorded completed stages
-and resumes the current one. Change data/task/head by chaining experiments.
+`to_yaml(path)` writes the CLI's primary config: the composed config, `hydra.searchpath`
+(the captured `config_dirs`), `hydra.run.dir` (the output directory) and `defaults` naming
+the model config and any `checkpoint/` config reference. Those names must resolve on the
+Training's `config_dirs` as they did on the Model's: a `checkpoint/` config that resolves
+differently is written inline as the loader the Model resolved, and a model config that
+does makes the Training unexportable. `python -m regrex.train
+--config-dir <dir> --config-name <name>` composes it; that shows the CLI reads the same
+configuration, not that execution matches. Strings from Python values, such as paths
+containing `${...}`, are escaped and stay literal; interpolations from configs stay live.
+
+| Model or Data | Exportable |
+| --- | --- |
+| Unbuilt declaration | Yes: model config and run `seed` |
+| Built declaration, weights unchanged | Only when built under the run `seed` |
+| Checkpoint declaration or `Model.from_checkpoint`, weights unchanged | Yes: the checkpoint reference (`model_zoo.load_model`, or the `checkpoint/` config) |
+| Checkpoint declaration with `output_tracks` | Yes: the reference plus `finetuning.output_tracks`, which every build and reload reapplies to keep those learned outputs |
+| Weights edited since they were built or loaded | No |
+| `Model.from_module`, a task with a live loss, `Data.from_arrays` | No; preview still works |
+
+Exportability compares the current weights with those built or loaded, so editing them after
+construction makes `to_yaml` fail rather than describe weights the YAML cannot reproduce.
+Training snapshots its composed config and input facts at construction: later changes to the
+caller's mappings, Model or Data do not change it. The runtime will freeze the run's inputs
+before training updates the Model.
+
+`Training.from_yaml(path)` uses only the file's search path. It reopens the written Data
+view from metadata, which must match, and declares the Model again, unbuilt; a checkpoint
+loads at the run. Exporting it again writes the same file. Unsupported data loading for
+`selection` and in-memory stores remains a `pending` runtime check.
+
+The example below is composition only, on a temporary synthetic store:
+
+```python
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import zarr
+
+import regrex as rr
+import regrex.experiments as rexp
+from regrex.data.annotation_access import add_split, publish_frame
+from regrex.data.dataset_store import stamp_schema_version
+from regrex.data.target_storage import publish_target_metadata
+
+# A stored dataset: 4 human sequences of 1,024 bp, 2 tracks with one scalar bin each.
+root = Path(tempfile.mkdtemp())
+store = root / "toy.zarr"
+group = zarr.open_group(store, mode="w")
+stamp_schema_version(group)
+human = group.create_group("human")
+rng = np.random.default_rng(0)
+ids = [f"seq{i}" for i in range(4)]
+human.create_array("seq", data=rng.integers(0, 4, size=(4, 1024), dtype=np.int8))
+human.create_array("target", data=rng.random((4, 1, 2), dtype=np.float32))
+human.create_array("id", shape=(4,), dtype=str)[:] = np.asarray(ids, dtype=object)
+publish_frame(store, "human", "sequences", pd.DataFrame({"id": ids}), description="Toy rows.", produced_by="docs")
+publish_frame(
+    store, "human", "tracks", pd.DataFrame({"track_id": ["t0", "t1"]}), description="Toy tracks.", produced_by="docs"
+)
+publish_target_metadata(store, "human", {"target": {"kind": "continuous"}})
+add_split(store, "human", "fold_0", ["train", "train", "val", "test"], description="Toy fold.")
+
+data = rr.Data(store).select(species="human").split("fold_0")
+training = rexp.Training(
+    model=rr.Model("dilated_cnn"),  # input_length and target_names come from the Data
+    data=data,
+    task="peak_regression",
+    max_epochs=5,
+    batch_size=2,
+    learning_rate=1e-4,
+    seed=42,
+    augment=[],
+    output_dir=root / "run",
+)
+preview = training.preview()
+preview["compatibility"]["status"]  # 'pending': execution checks remain
+preview["components"]["model"]["values"]["input_length"]  # {'value': 1024, 'source': 'data', 'reason': None}
+path = training.to_yaml(root / "toy_training.yaml")
+assert rexp.Training.from_yaml(path).preview()["config"] == preview["config"]
+```
 
 ## Results, ownership and replay
 
@@ -803,8 +916,10 @@ configuration or provenance inputs explicitly.
 
 ## Approved target usage (not executable)
 
-These examples describe the approved interface; they currently raise
-`NotImplementedError` and do not demonstrate completed training.
+These examples describe the approved interface of the root `TrainingExperiment`
+scaffold; they currently raise `NotImplementedError` and do not demonstrate completed
+training. The implemented composition is
+[`regrex.experiments.Training`](#training-declaration-and-preview).
 
 ```python
 from regrex import Data, Model, Task, TrainingExperiment

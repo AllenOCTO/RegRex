@@ -399,9 +399,9 @@ def test_method_names_and_return_contracts(method: Callable[..., object], names:
 def test_experiments_namespace_exports_only_implemented_recipes() -> None:
     import regrex.experiments as rexp
 
-    assert rexp.__all__ == ["InferenceTask", "TrainingTask"]
+    assert rexp.__all__ == ["InferenceTask", "Training", "TrainingTask"]
     assert regrex.experiments is rexp
-    for name in ("Training", "Inference", "UnfreezeStage", "Task"):
+    for name in ("Inference", "UnfreezeStage", "Task"):
         assert not hasattr(rexp, name)
     assert issubclass(rexp.TrainingTask, Task)
     signature = inspect.signature(rexp.InferenceTask)

@@ -224,11 +224,16 @@ def _recipe_facts(*, model: object, data: object) -> dict[str, Any]:
 
         if not isinstance(data, Data):
             raise _config_error(TypeError, f"data must be a regrex.Data, got {type(data).__name__}.")
-        data_preview = data.preview()
-        species = cast(Mapping[str, object], data_preview["species"])
-        track_ids = {name: tuple(data.select(species=name).tracks["track_id"]) for name in species}
-        facts["data"] = data_facts(data_preview, track_ids)
+        facts["data"] = data_facts(*_data_snapshot(data))
     return facts
+
+
+def _data_snapshot(data: Data) -> tuple[dict[str, Any], dict[str, tuple[str, ...]]]:
+    """Return ``Data.preview()`` and each species' selected track IDs, from metadata only."""
+    preview = cast(dict[str, Any], data.preview())
+    species = cast(Mapping[str, object], preview["species"])
+    track_ids = {name: tuple(str(track) for track in data.select(species=name).tracks["track_id"]) for name in species}
+    return preview, track_ids
 
 
 def _filtered(family: Family, recipes: list[Any], facts: Mapping[str, Any]) -> list[Any]:

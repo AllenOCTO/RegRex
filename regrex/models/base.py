@@ -9,7 +9,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TYPE_CHECKING, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import torch
 import torch.nn as nn
@@ -336,6 +336,17 @@ class BaseModel(ABC, nn.Module):
     def output_length_bp(self) -> int:
         """Output region length in base pairs."""
         return self.output_bins * self.bin_size
+
+    @classmethod
+    def geometry_constraints(cls, config: Mapping[str, Any]) -> ModelConstraints | None:
+        """Return the geometry rules a model built from resolved model *config* must satisfy.
+
+        Read from the config alone, so declarations can be checked without building.
+        Defaults to the class ``constraints``; architectures override it for rules that
+        depend on configured hyperparameters, such as a receptive-field minimum.
+        """
+        del config
+        return cls.constraints
 
     @property
     def min_input_length(self) -> int:

@@ -215,6 +215,11 @@
 
 ### Bug Fixes
 
+* **training:** composition replaces setup-provided checkpoint, adapter and output-selection settings
+    with the Model declaration, including absent adaptations, while preserving setup-owned freezing.
+    YAML replay keeps custom root interpolation dependencies for loss, metrics and task metadata without
+    treating unrelated training settings as Task parameters.
+
 * **models:** `DilatedCNNAdapter` now passes `content_mask` to the DilatedCNN pooling and reports
   `consumes_content_mask=True`, so a finetuned DilatedCNN averages over real sequence only, like the bare
     model, instead of letting padding dilute its predictions. All-real masks preserve the mathematical mean
