@@ -76,13 +76,15 @@ class BaseLightningModule(L.LightningModule):
         target_names: list[str] | dict[str, list[str]],
         model_config: dict,
         optimizer_config: dict,
-        scheduler_config: dict,
-        loss_fn_config: dict,
+        scheduler_config: dict | None,
+        loss_fn_config: dict | None,
         learning_rate: float,
         train_metrics_config: list[dict],
         val_metrics_config: list[dict],
         finetuning_config: dict | None = None,
         input_length: int | None = None,
+        network: BaseModel | None = None,
+        loss_fn: nn.Module | None = None,
     ):
         """
         Args:
@@ -90,6 +92,13 @@ class BaseLightningModule(L.LightningModule):
                 the hyperparameters; a finetuning head at a cut point is built for it,
                 and a finetuned model must match it. ``None`` when unknown (e.g. a
                 checkpoint saved before this argument existed).
+            network: A live model to train as is, instead of building one from
+                ``model_config`` or loading and adapting ``finetuning_config``. It must
+                already predict ``target_names`` in order at ``input_length``;
+                ``finetuning_config.freezing`` still applies. The configs are saved
+                unchanged, so a checkpoint reloads without it.
+            loss_fn: A live loss to train with as is, instead of instantiating
+                ``loss_fn_config`` (then ``None``); it is not saved in the hyperparameters.
         """
         super().__init__()
         self.save_hyperparameters(
@@ -103,6 +112,8 @@ class BaseLightningModule(L.LightningModule):
                 "finetuning_config",
                 "species",
                 "target_names",
+                "network",
+                "loss_fn",
             ]
         )
         # Save configs as plain Python dicts so torch.load(weights_only=True) can deserialize them.
@@ -124,9 +135,12 @@ class BaseLightningModule(L.LightningModule):
         self.mode = mode
         self.species = species if isinstance(species, (list, ListConfig)) else [species]
 
+        if network is not None:
+            freezing = (finetuning_config or {}).get("freezing")
+            self.model: BaseModel = self._adopt_network(network, target_names, input_length, freezing)
         # Finetuning mode: load pretrained model, optionally adapt it, apply freezing
-        if finetuning_config is not None:
-            self.model: BaseModel = self._build_finetuning_model(finetuning_config, target_names, input_length)
+        elif finetuning_config is not None:
+            self.model = self._build_finetuning_model(finetuning_config, target_names, input_length)
         else:
             # Training from scratch: build model via Hydra instantiate
             # The model_config must contain _target_ pointing to the factory.
@@ -148,8 +162,9 @@ class BaseLightningModule(L.LightningModule):
         self.optimizer_config = copy.deepcopy(optimizer_config)
         self.scheduler_config = copy.deepcopy(scheduler_config)
 
-        # Instantiate loss function
-        self.loss_fn = hydra.utils.instantiate(loss_fn_config)
+        # Instantiate loss function, unless a live one is supplied
+        self.loss_fn = loss_fn if loss_fn is not None else hydra.utils.instantiate(loss_fn_config)
+        self._live_loss = loss_fn is not None
 
         # Instantiate metrics — all share the same update(preds, target, mask)
         # signature with (B, L, C) tensors, making them interchangeable.
@@ -168,6 +183,12 @@ class BaseLightningModule(L.LightningModule):
         # A loaded checkpoint arrives in eval mode, and Lightning keeps submodule modes.
         self.train()
 
+    def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        """Leave a live loss's parameters and buffers out: no config rebuilds that loss on reload."""
+        if self._live_loss:
+            state = checkpoint["state_dict"]
+            checkpoint["state_dict"] = type(state)((k, v) for k, v in state.items() if not k.startswith("loss_fn."))
+
     def train(self, mode: bool = True) -> "BaseLightningModule":
         """Set the training mode; in training, frozen submodules stay in eval.
 
@@ -178,6 +199,28 @@ class BaseLightningModule(L.LightningModule):
         if mode:
             set_train_modes(self.model)
         return self
+
+    @staticmethod
+    def _adopt_network(
+        network: BaseModel,
+        target_names: list[str] | dict[str, list[str]],
+        input_length: int | None,
+        freezing_config: dict | None,
+    ) -> BaseModel:
+        """Check that *network* already fits the data, then apply this run's *freezing_config* to it."""
+        problems = []
+        if _to_plain(network.target_names) != _to_plain(target_names):
+            problems.append(f"target_names {_to_plain(network.target_names)} != data {_to_plain(target_names)}")
+        if input_length is not None and network.input_length != input_length:
+            problems.append(f"input_length {network.input_length} != data {input_length}")
+        if problems:
+            msg = f"The supplied {type(network).__name__} does not fit the training data: {'; '.join(problems)}."
+            logger.error(msg)
+            raise ValueError(msg)
+        from regrex.training.freezing import apply_run_freezing
+
+        apply_run_freezing(network, freezing_config)
+        return network
 
     def _build_finetuning_model(
         self,
@@ -217,14 +260,20 @@ class BaseLightningModule(L.LightningModule):
                 attaches at a cut point).
         """
         from regrex.models.head_builder import attach_head, select_outputs
-        from regrex.training.freezing import apply_freezing_config
+        from regrex.training.freezing import apply_run_freezing
 
         logger.info("Building model for finetuning mode")
 
         # 1. Load pretrained model
         pretrained_config = finetuning_config.get("pretrained_model", {})
         if not pretrained_config:
-            raise ValueError("finetuning_config must contain 'pretrained_model' section")
+            msg = (
+                "finetuning_config has no 'pretrained_model' to load. A model trained from a borrowed "
+                "module (Model.from_module) records no architecture, so its checkpoint cannot be rebuilt; "
+                "load the weights into a module of the same architecture with load_state_dict."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
 
         # Load via checkpoint utils
         pretrained_model = hydra.utils.instantiate(pretrained_config, _convert_="all")
@@ -310,13 +359,8 @@ class BaseLightningModule(L.LightningModule):
             logger.error(msg)
             raise ValueError(msg)
 
-        # 4. Apply freezing
-        freezing_config = finetuning_config.get("freezing")
-        if freezing_config:
-            apply_freezing_config(finetuning_model, freezing_config)
-        else:
-            logger.warning("No freezing config provided - all parameters will be trainable")
-
+        # 4. Apply this run's freezing, not the flags the loaded checkpoint was saved with
+        apply_run_freezing(finetuning_model, finetuning_config.get("freezing"))
         return finetuning_model
 
     def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:
@@ -632,6 +676,8 @@ class BaseLightningModule(L.LightningModule):
 
         trainable_params = [p for p in self.parameters() if p.requires_grad]
         optimizer = hydra.utils.instantiate(self.optimizer_config, params=trainable_params)
+        if not self.scheduler_config:  # no scheduler: a constant learning rate
+            return {"optimizer": optimizer}
         scheduler = hydra.utils.instantiate(self.scheduler_config, optimizer=optimizer)
 
         if isinstance(scheduler, ReduceLROnPlateau):

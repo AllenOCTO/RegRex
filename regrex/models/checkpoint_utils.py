@@ -315,10 +315,14 @@ def load_lightning_checkpoint(
 
     if detected is None:
         logger.info("Architecture not declared in checkpoint; using generic LightningModule reconstruction")
-        return _load_via_lightning_module(checkpoint_path)
+        model = _load_via_lightning_module(checkpoint_path)
+    else:
+        logger.info(f"Detected architecture: {detected}")
+        model = _build_from_architecture(detected, checkpoint_path, device)
+    from regrex.training.run_metadata import read_run_metadata
 
-    logger.info(f"Detected architecture: {detected}")
-    return _build_from_architecture(detected, checkpoint_path, device)
+    model.run_metadata = read_run_metadata(checkpoint)  # the run that wrote it, when recorded
+    return model
 
 
 def _load_checkpoint_source(

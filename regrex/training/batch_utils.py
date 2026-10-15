@@ -323,6 +323,44 @@ def forward_batch(
     return output, content_mask
 
 
+def prepare_targets(
+    target: torch.Tensor,
+    target_mask: torch.Tensor | None,
+    content_mask: torch.Tensor,
+    *,
+    output_bins: int,
+    bin_size: int,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Crop targets and resolve the effective supervision mask for loss and validation.
+
+    Targets are ``(B, output_bins, C)`` after central cropping. An explicit
+    ``target_mask`` ``(B, output_bins)`` takes precedence; otherwise reduce the
+    content mask over the scored region on the original input bin grid, not the
+    wider model input. Both target and content-mask crops use that grid so odd
+    bin counts stay aligned. The returned mask is boolean, contiguous and has
+    the same shape as the cropped targets, preserving the track axis.
+    """
+    if output_bins < target.size(1):
+        target, target_mask = center_crop_target(
+            target, target_mask, output_bins, input_bins=content_mask.size(1) // bin_size
+        )
+    if target.ndim != 3 or target.size(1) != output_bins:
+        msg = f"Expected targets (B, {output_bins}, C), got {tuple(target.shape)}"
+        logger.error(msg)
+        raise ValueError(msg)
+    if target_mask is not None:
+        if target_mask.shape != target.shape[:2]:
+            msg = f"target_mask shape {tuple(target_mask.shape)} does not match targets {tuple(target.shape[:2])}"
+            logger.error(msg)
+            raise ValueError(msg)
+        mask = target_mask.to(target.device, non_blocking=True).bool().unsqueeze(-1).expand_as(target)
+    else:
+        content_mask = content_mask_for_output(content_mask, output_bins, bin_size)
+        mask = bin_mask_from_content_mask(content_mask, output_bins, target.size(2), bin_size)
+    # expand() is non-contiguous; boolean indexing on it can fail on CUDA under DDP.
+    return target, mask.to(target.device, non_blocking=True).bool().contiguous()
+
+
 def process_single_batch(
     batch: dict[str, torch.Tensor],
     model: torch.nn.Module,
@@ -354,31 +392,9 @@ def process_single_batch(
     )
 
     bin_size = getattr(model, "bin_size", 128)
-    # Align both crops on the original input grid, not on the stored target alone.
-    if output.size(1) < target.size(1):
-        target, target_mask_from_item = center_crop_target(
-            target=target,
-            mask=batch.get("target_mask"),
-            output_length=output.size(1),
-            input_bins=content_mask.size(1) // bin_size,
-        )
-        logger.debug("Target shape after cropping: %s", target.shape)
-    else:
-        target_mask_from_item = batch.get("target_mask")
-
-    # Build the bin-level loss mask from explicit target_mask when available.
-    # When absent (legacy or unpadded batches), derive it from content_mask.
-    # For models whose input window is wider than the scored target window (e.g.
-    # Enformer 196 kbp input / 114 kbp target, Borzoi 524 kbp / 197 kbp), crop the
-    # content_mask to the bp span of the model's central output bins before pooling
-    # (content_mask_for_output); pooling the full-input mask would misplace the padding.
-    if target_mask_from_item is not None:
-        target_mask_t = target_mask_from_item.to(device, non_blocking=True).bool()
-        # Expand to (B, output_bins, C)
-        mask = target_mask_t.unsqueeze(-1).expand(output.size(0), output.size(1), output.size(2))
-    else:
-        content_mask_for_target = content_mask_for_output(content_mask, output.size(1), bin_size)
-        mask = bin_mask_from_content_mask(content_mask_for_target, output.size(1), output.size(2), bin_size)
+    target, mask = prepare_targets(
+        target, batch.get("target_mask"), content_mask, output_bins=output.size(1), bin_size=bin_size
+    )
     logger.debug(
         "Mask shape: %s, created with n_bins=%s, n_channels=%s, bin_size=%s",
         mask.shape,
@@ -387,11 +403,6 @@ def process_single_batch(
         bin_size,
     )
 
-    # Apply mask to exclude padded regions from loss, preserving the track
-    # axis so profile losses (CosineMSELogLoss) can compare across cell types.
-    # .contiguous() is required: expand() produces a non-contiguous tensor and
-    # boolean indexing on non-contiguous CUDA tensors causes illegal memory access under DDP
-    mask = mask.bool().contiguous()
     loss = compute_masked_loss(loss_fn, output, target, mask)
     regularization_loss = getattr(model, "regularization_loss", None)
     if regularization_loss is not None:
@@ -434,31 +445,9 @@ def process_multi_batch(
         target = batch["target"].to(device, non_blocking=True)
 
         bin_size = getattr(model, "bin_size", 128)
-        # Align both crops on the original input grid.
-        if output.size(1) < target.size(1):
-            target, target_mask_from_item = center_crop_target(
-                target=target,
-                mask=batch.get("target_mask"),
-                output_length=output.size(1),
-                input_bins=content_mask.size(1) // bin_size,
-            )
-        else:
-            target_mask_from_item = batch.get("target_mask")
-
-        # Build the bin-level loss mask; prefer explicit target_mask, else derive
-        # from content_mask cropped to the central output region (see process_single_batch).
-        if target_mask_from_item is not None:
-            target_mask_t = target_mask_from_item.to(device, non_blocking=True).bool()
-            mask = target_mask_t.unsqueeze(-1).expand(output.size(0), output.size(1), output.size(2))
-        else:
-            content_mask_for_target = content_mask_for_output(content_mask, output.size(1), bin_size)
-            mask = bin_mask_from_content_mask(content_mask_for_target, output.size(1), output.size(2), bin_size)
-
-        # Apply mask to exclude padded regions from loss, preserving the track
-        # axis so profile losses (CosineMSELogLoss) can compare across cell types.
-        # .contiguous() is required: expand() produces a non-contiguous tensor and
-        # boolean indexing on non-contiguous CUDA tensors causes illegal memory access under DDP
-        mask = mask.bool().contiguous()
+        target, mask = prepare_targets(
+            target, batch.get("target_mask"), content_mask, output_bins=output.size(1), bin_size=bin_size
+        )
         losses[species] = compute_masked_loss(loss_fn, output, target, mask)
         outputs[species] = output
         targets[species] = target

@@ -6,14 +6,13 @@ from ._config_context import set_config_dirs
 from .data import Data, TargetMetadata
 from .model import Model
 from .task import Task
-from .training import TrainingExperiment, TrainingResult, TrainingStageResult
+from .training import TrainingResult, TrainingStageResult
 
 __all__ = [
     "Data",
     "TargetMetadata",
     "Model",
     "Task",
-    "TrainingExperiment",
     "TrainingResult",
     "TrainingStageResult",
     "set_config_dirs",

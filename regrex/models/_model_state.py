@@ -26,6 +26,7 @@ import hashlib
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Literal, cast
 
 import torch
@@ -106,6 +107,8 @@ class _ModelState:
         self._checkpoint = checkpoint
         self._seed: int | None = None
         self._digest: dict[str, str] | None = None
+        # The run metadata of the checkpoint a loaded module came from (``BaseModel.run_metadata``).
+        self._run_metadata: dict[str, Any] | None = None
 
     @classmethod
     def declared(cls, declaration: _Declaration) -> _ModelState:
@@ -141,6 +144,8 @@ class _ModelState:
         record = {"reference": resolved.location, "kind": resolved.kind, "checkpoint_source": checkpoint_source}
         state = cls("checkpoint", module=module, checkpoint=record, context=context)
         state._digest = _state_digest(module)
+        saved = module.run_metadata
+        state._run_metadata = None if saved is None else copy.deepcopy(dict(saved))
         return state
 
     @classmethod
@@ -178,21 +183,51 @@ class _ModelState:
             )
         return self._module
 
-    def materialize(self, *, seed: int) -> BaseModel:
+    def materialize(self, *, seed: int, declaration: _Declaration | None = None) -> BaseModel:
         """Build an unbuilt declaration once under *seed*; otherwise return the current module unchanged.
 
         Only the first successful call on a declaration builds (and records *seed*).
         Later calls, and every call on a loaded or borrowed module, return the same
-        object with its current weights whatever *seed* is. A failed build leaves the
-        declaration unbuilt.
+        object with its current weights whatever *seed* and *declaration* are. A failed
+        build leaves the declaration unbuilt. *declaration* is this declaration bound to
+        Data (as Training binds it); when given, it is built and becomes this state's.
         """
         if isinstance(seed, bool) or not isinstance(seed, int):
             _fail(TypeError, f"seed must be an int, got {type(seed).__name__}.")
         if self._module is None:
-            module = _materialize(self.declaration, seed=seed)
+            declaration = declaration or self.declaration
+            module = _materialize(declaration, seed=seed)
             self._digest = _state_digest(module)
-            self._module, self._seed = module, seed
+            self._module, self._seed, self.declaration = module, seed, declaration
         return self._module
+
+    def adopt_checkpoint(self, path: Path, *, metadata: Mapping[str, Any] | None) -> None:
+        """Describe the live module by the local RegRex checkpoint at *path* that holds its weights now.
+
+        After a run restores its best checkpoint into the module, that file (not the
+        config and seed, or the checkpoint the run started from) is what reproduces the
+        module: the state becomes a loaded checkpoint, as ``Model.from_checkpoint(path)``
+        would be, without loading another module. *metadata* is the run metadata block the
+        file carries (``None`` when it carries none); it becomes the module's
+        ``run_metadata`` too. A borrowed module stays borrowed, since its checkpoints record
+        no architecture.
+        """
+        if self.origin == "module":
+            return
+        module = self.module()
+        resolved = _resolve_checkpoint_reference(str(path), self.context, checkpoint_source="local")
+        self.origin = "checkpoint"
+        self.declaration = None
+        self._checkpoint = {"reference": resolved.location, "kind": resolved.kind, "checkpoint_source": "local"}
+        self._seed = None
+        self._digest = _state_digest(module)
+        self._run_metadata = None if metadata is None else copy.deepcopy(dict(metadata))
+        module.run_metadata = None if metadata is None else copy.deepcopy(dict(metadata))
+
+    @property
+    def run_metadata(self) -> Mapping[str, Any] | None:
+        """The run metadata block saved with a loaded checkpoint, or ``None``; a read-only deep copy."""
+        return None if self._run_metadata is None else MappingProxyType(copy.deepcopy(self._run_metadata))
 
     # ------------------------------------------------------------------
     # Introspection

@@ -235,6 +235,10 @@ class BaseModel(ABC, nn.Module):
 
     constraints: ClassVar[ModelConstraints | None] = None
     cut_points: ClassVar[Mapping[str, CutPoint]] = MappingProxyType({})
+    #: The run metadata block of the checkpoint this module was loaded from (resolved run config
+    #: and provenance; see :mod:`regrex.training.run_metadata`). Checkpoint loaders set it;
+    #: ``None`` for a built or borrowed module and for checkpoints written without it.
+    run_metadata: Mapping[str, Any] | None = None
 
     @abstractmethod
     def forward(self, x: torch.Tensor) -> torch.Tensor:

@@ -4,6 +4,10 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **api:** `regrex.TrainingExperiment`, the contract-only scaffold whose every method raised
+  `NotImplementedError`, is removed. `regrex.experiments.Training` is the one training entry point:
+  it composes, previews, exports and runs a training. `TrainingResult` and `TrainingStageResult` stay in `regrex`.
+
 * **models:** DilatedCNN geometry now uses the same names as every other model:
   `input_length` and `output_bins`. The `create_dilated_cnn` factory, the `DilatedCNN`
   constructor and `conf/model/{dilated_cnn,crested}.yaml` use these names.
@@ -206,6 +210,11 @@
   `check_input_bins`, shared by `forward` and the head builder.
 
 ### Features
+
+* **training:** every checkpoint the runner writes carries the complete resolved run config and a
+  provenance block (versions, git commit, seed, accelerator, devices, precision, data path, species
+  and digest) under the `regrex` key. `Model.from_checkpoint` reads it; `Model.training_config` and
+  `Model.provenance` expose it, and a Model trained by `Training.run` holds its best checkpoint's.
 
 * **models:** `Model(..., checkpoint=..., output_tracks=[...])` selects and orders learned DilatedCNN outputs by
   name; `head="dilated_cnn_logits"` now also replaces the readout of an already-headed DilatedCNN checkpoint.
