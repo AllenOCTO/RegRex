@@ -1,0 +1,11 @@
+# Checkpoint-start alphagenome finetuning: new head for the data's tracks, head-only
+# training (finetuning.freezing from training/finetune). Set
+# finetuning.pretrained_model.name to a local .ckpt, e.g. from acceptance_alphagenome.
+defaults:
+  - config_finetune_alphagenome
+  - acceptance_runtime
+  - override checkpoint@finetuning.pretrained_model: acceptance_local
+  - _self_
+name: acceptance_alphagenome_finetune
+data:
+  batch_size: 2

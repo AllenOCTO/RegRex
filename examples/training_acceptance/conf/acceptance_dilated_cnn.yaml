@@ -1,0 +1,15 @@
+# Scratch DilatedCNN: 128 bp in, one scalar bin out (softplus, Poisson loss).
+defaults:
+  - config_train
+  - acceptance_runtime
+  - override model: dilated_cnn
+  - override datamodule: scalar
+  - override task: peak_regression_poisson
+  - _self_
+name: acceptance_dilated_cnn
+model:
+  input_length: 128
+  first_conv_filters: 8
+  first_conv_filter_size: 5
+  n_dil_layers: 2
+  num_filters: 8

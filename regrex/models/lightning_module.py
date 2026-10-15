@@ -46,6 +46,7 @@ from regrex.training.batch_utils import (
     process_multi_batch,
     process_single_batch,
 )
+from regrex.training.freezing import set_train_modes
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -163,6 +164,20 @@ class BaseLightningModule(L.LightningModule):
         else:
             self.train_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in train_metrics_config])
             self.val_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in val_metrics_config])
+
+        # A loaded checkpoint arrives in eval mode, and Lightning keeps submodule modes.
+        self.train()
+
+    def train(self, mode: bool = True) -> "BaseLightningModule":
+        """Set the training mode; in training, frozen submodules stay in eval.
+
+        See :func:`~regrex.training.freezing.set_train_modes`. Lightning restores these
+        per-module modes after each validation run.
+        """
+        super().train(mode)
+        if mode:
+            set_train_modes(self.model)
+        return self
 
     def _build_finetuning_model(
         self,

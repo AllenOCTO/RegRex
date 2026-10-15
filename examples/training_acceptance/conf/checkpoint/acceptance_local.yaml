@@ -1,0 +1,5 @@
+# A local Lightning checkpoint, loaded through the shared model loader without
+# contacting any hub: finetuning.pretrained_model.name=/path/to/run/checkpoints/<file>.ckpt
+_target_: regrex.models.load_model
+name: ???
+checkpoint_source: local

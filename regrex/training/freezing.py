@@ -205,6 +205,28 @@ def freeze_all_except_groups(
     unfreeze_named_groups(model, groups_to_keep, freezing_structure)
 
 
+def set_train_modes(model: nn.Module, inherited: bool = True) -> None:
+    """Put each submodule in train or eval mode according to whether it is trainable.
+
+    A module with parameters trains when any of them requires grad, so frozen BatchNorm
+    keeps its running statistics and frozen blocks run their Dropout as at inference.
+    A module without parameters (Dropout, activations, pooling) follows its parent when
+    the parent is wholly trainable or wholly frozen, and is put in eval under a partially
+    frozen parent, where it cannot be attributed to the trainable part. Call it after
+    changing ``requires_grad``; ``model.train()`` alone would put frozen modules back in
+    train mode.
+
+    Args:
+        model: Module to update in place.
+        inherited: Mode for a parameterless ``model``.
+    """
+    flags = {p.requires_grad for p in model.parameters()}
+    model.training = True in flags if flags else inherited
+    child_mode = model.training and flags != {True, False}
+    for child in model.children():
+        set_train_modes(child, child_mode)
+
+
 def apply_freezing_config(model: nn.Module, freezing_config: dict[str, Any]) -> None:
     """
     Apply freezing configuration to a model.
