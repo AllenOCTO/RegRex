@@ -249,6 +249,8 @@ def _shifted_store(path: Path) -> str:
     group = zarr.open_group(store, mode="a")["human"]
     group["seq"].attrs["shift_pad"] = flank
     group["target"].attrs["bin_size"] = 8
+    group["target"].attrs["celltype_names"] = ["t0"]
+    group["target"].attrs["custom_note"] = "kept only when every track is kept in order"
     publish_target_metadata(store, "human", {"target": {"kind": "continuous"}})
     return store
 
@@ -280,7 +282,13 @@ def test_shifted_window_geometry_survives_view_persistence(tmp_path: Path) -> No
         assert persisted.target_metadata == view.target_metadata
     group = zarr.open_group(str(tmp_path / "saved.zarr"), mode="r")["human"]
     assert group["seq"].attrs["shift_pad"] == 2 and group["seq"].shape == (3, 12)
-    assert group["target"].attrs["bin_size"] == 8
+    assert dict(group["target"].attrs) == {
+        "bin_size": 8,
+        "celltype_names": ["t0"],
+        "custom_note": "kept only when every track is kept in order",
+    }
+    # Selecting every track in stored order is not a narrowing; a reordering or subset would be.
+    assert source.select(tracks=["t0"]).to_zarr(tmp_path / "same-tracks.zarr").tracks["track_id"].tolist() == ["t0"]
 
     # The stored loader serves the same windows and masks for the same rows before and after.
     before, after = _loader_batches(source), _loader_batches(reopened)
@@ -293,3 +301,17 @@ def test_shifted_window_geometry_survives_view_persistence(tmp_path: Path) -> No
         [[False] * 2 + [True] * 6, [True] * 5 + [False] * 3]
     )  # hand-specified from the pads
     torch.testing.assert_close(after["val"]["content_mask"], expected_val_masks)
+
+
+def test_track_dependent_target_attrs_are_rejected_under_a_narrowed_selection(tmp_path: Path) -> None:
+    store = _continuous_store(tmp_path / "attrs.zarr", n_sequences=3, track_ids=("a", "b"))
+    group = zarr.open_group(store, mode="a")["human"]
+    group["target"].attrs["celltype_names"] = ["a", "b"]
+    group["target"].attrs["per_track_scale"] = [1.0, 2.0]
+    with pytest.raises(ValueError, match=r"carries attrs \['per_track_scale'\] whose meaning under a narrowed"):
+        Data(store).select(tracks=["b"]).to_zarr(tmp_path / "narrow.zarr")
+    assert not (tmp_path / "narrow.zarr").exists()
+    del group["target"].attrs["per_track_scale"]
+    saved = Data(store).select(tracks=["b"]).to_zarr(tmp_path / "narrow.zarr")
+    assert zarr.open_group(str(tmp_path / "narrow.zarr"), mode="r")["human"]["target"].attrs["celltype_names"] == ["b"]
+    assert saved.tracks["track_id"].tolist() == ["b"]

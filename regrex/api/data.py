@@ -536,8 +536,10 @@ class Data:
         The selected sequences and tracks are written in view order to a new store at ``path``
         with their IDs, annotation values and variable metadata (descriptions, roles, attrs), the
         loader geometry counts, the declared target metadata and the source's duplicate policy.
-        Nothing is prepared again: no split is generated, no ID renumbered, no padding
-        reclassified. The source store is only read and ``self`` is unchanged. The new store is
+        Stored ``seq`` rows are copied whole with their ``shift_pad`` attribute, so the model-input
+        window and its masks are the same as in the source; the target array keeps its bin-geometry
+        attrs and a track-aligned name list narrowed to the selection. Nothing is prepared again:
+        no split is generated, no ID renumbered, no padding reclassified. The source store is only read and ``self`` is unchanged. The new store is
         written into a hidden sibling directory and renamed into place after every write
         succeeds, so a failure leaves nothing at ``path``. The provenance of the new annotations
         names the source store, species, annotation digests and the selection counts, and
@@ -549,8 +551,9 @@ class Data:
         Raises:
             ValueError: The view has several species (select one first); ``path`` is a URL; the
                 species holds derived ``target__*`` arrays, whose materialization records cannot
-                be carried to a selection; the ``target`` kind is undeclared; or a categorical
-                ``target`` is exported with narrowed or reordered tracks.
+                be carried to a selection; the ``target`` kind is undeclared; a categorical
+                ``target`` is exported with narrowed or reordered tracks; or the target array
+                carries attrs whose meaning under a narrowed or reordered track selection is unknown.
             FileExistsError: ``path`` exists.
             MemoryError: The selected values do not fit in available memory; nothing is written.
         """

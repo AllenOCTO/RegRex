@@ -128,18 +128,20 @@ def _array_attrs(
     copied with a meaning that no longer matches the columns.
     """
     seq_attrs = {name: seq_array.attrs[name] for name in SEQ_GEOMETRY_ATTRS if name in seq_array.attrs}
+    n_tracks = int(target_array.shape[2])
+    narrowed = tracks is not None and not np.array_equal(tracks, np.arange(n_tracks))
     source = dict(target_array.attrs)
     target_attrs = {name: source.pop(name) for name in TARGET_GEOMETRY_ATTRS if name in source}
     names = source.pop(TRACK_ALIGNED_ATTR, None)
     if names is not None:
-        if not isinstance(names, list) or len(names) != int(target_array.shape[2]):
+        if not isinstance(names, list) or len(names) != n_tracks:
             _fail(
                 ValueError,
                 f"{label}: 'target' attr {TRACK_ALIGNED_ATTR!r} must list one name per track; got {names!r}.",
             )
         target_attrs[TRACK_ALIGNED_ATTR] = names if tracks is None else [names[int(i)] for i in tracks]
     if source:
-        if tracks is not None:
+        if narrowed:
             _fail(
                 ValueError,
                 f"{label}: 'target' carries attrs {sorted(source)} whose meaning under a narrowed or reordered track "
