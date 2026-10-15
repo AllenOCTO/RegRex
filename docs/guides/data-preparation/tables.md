@@ -21,7 +21,7 @@ Both take an explicit **preparation policy**:
 | `preparation` | Stores | Fails on |
 | --- | --- | --- |
 | `"strict"` (default) | The table exactly as written: source order, sequences as supplied, supplied split values. | Any row that would need cleaning, dropping, cropping or padding: another length or case, whitespace, a blank target, a label with surrounding whitespace, a split value that is not exactly `train`/`val`/`test`. |
-| `"configured"` | What the datamodule's `setup()` serves for the same arguments: whitespace removed from sequences, target cells trimmed, blank rows dropped, sequences centre cropped/padded to `input_length` with `N` fill, tolerant split matching, class order resolved on the retained rows. | Malformed sequences, non-numeric targets, unknown labels, infeasible folds. |
+| `"configured"` | What the datamodule's `setup()` serves for the same arguments, in this order: whitespace removed from sequences and target cells trimmed; blank rows dropped; the class order resolved over all remaining rows; the splitter run, with tolerant split matching; rows in no split excluded; then the retained rows' sequences validated and centre cropped/padded to `input_length` with `N` fill and their continuous targets parsed. | Malformed sequences or non-numeric targets on retained rows, unknown labels anywhere, infeasible folds. An invalid sequence or regression value on an excluded row is never examined. |
 
 The executed walkthrough is the tutorial
 [Saving a sequence table as a dataset store](../../generated/tutorials/supervised_table_export.ipynb).
@@ -70,9 +70,13 @@ the field or rename the column.
   `strict` its values are the literal ones. Under `configured` the resolved
   `train`/`val`/`test` is stored and, when any retained value was normalized, the original
   text is kept in `<column>_source`, so a normalized value is never presented as the
-  original. A generating strategy (`KFoldSplitter`, `RandomSplitter`) runs on the retained
+  original. A requested annotation may not take the split column's name, `<column>_source`,
+  `id`, `source_row` or a geometry name under either policy; the export fails before writing. A generating strategy (`KFoldSplitter`, `RandomSplitter`) runs on the retained
   rows from the `seed` you pass, stratified by class for a categorical target, and its type,
   parameters and seed are recorded. Every stored row is in exactly one split.
+- **Coordinates.** `chromosome`/`start`/`end` annotations keep their source values. Under
+  `configured` their description says they locate the source sequence before the crop/pad;
+  the stored window is never rewritten into genomic coordinates.
 - **Duplicates.** You declare the policy for the final stored sequences, cropping included:
   `"reject"`, `"allow"` (duplicates stay distinct observations; sequences shared between
   splits are logged and counted) or `"auto"` (allowed only at distinct complete coordinates).
@@ -160,8 +164,9 @@ per reason, and the padded/cropped counts.
 
 Ordinary table edits happen before export, with pandas; the edited file is the declared
 source. Read with `dtype=str` so text fields keep leading zeros. The appended sequence is
-biological content; crop/pad applies to the modified sequence, so give `input_length` room
-for it. Targets stay the labels you supplied.
+biological content; crop/pad applies to the modified sequence, so declare an `input_length`
+no shorter than the longest modified row (or filter longer rows first), otherwise the
+appended bases are what the centre crop removes. Targets stay the labels you supplied.
 
 ```python
 import pandas as pd
@@ -263,9 +268,12 @@ other lengths instead.
 
 `Data.to_zarr` writes the selected rows and tracks of a single-species view to a new store,
 in the view's order, with their IDs, annotations, split values, geometry counts, declared
-target metadata and duplicate policy. Nothing is prepared, split or renumbered again, padding
-is never reclassified, and the source store is only read. The returned `Data` opens the new
-store and keeps the view's split choice.
+target metadata and duplicate policy. The stored `seq` rows are copied whole together with
+their `shift_pad` attribute, so a store with a shifting flank keeps the same model-input
+window; the target array's bin-geometry attrs travel too, and a track-aligned name list is
+narrowed with the selection. Nothing is prepared, split or renumbered again, padding is never
+reclassified, and the source store is only read. The returned `Data` opens the new store and
+keeps the view's split choice.
 
 ```python
 import regrex
@@ -290,6 +298,13 @@ the selection before writing.
 
 The Hydra presets `conf/data/lentimpra.yaml` and `conf/data/sequence_classification.yaml`
 still build in-memory datasets straight from the CSV for the CLI. Their `setup()` runs the
-same `configured` preparation that `to_store(preparation="configured")` stores, so the
-datasets served and the store written agree row for row. The public `Training` API takes
-persisted Data, so prepare a store for it as above.
+same `configured` preparation that `to_store(preparation="configured")` stores and serves the
+prepared arrays directly (each split's dataset is a view of them, in the splitter's order),
+so the datasets served and the store written agree row for row. The public `Training` API
+takes persisted Data, so prepare a store for it as above.
+
+The modules are layered so that preparation never touches a store: `table_source` reads,
+`target_conversion` converts targets, `table_preparation` prepares, and `table_export` maps
+the prepared result into the stored schema and publishes it. Preparation borrows the read
+table read-only and refuses a frame that was modified after reading; write a modified table
+to a file and read it again.

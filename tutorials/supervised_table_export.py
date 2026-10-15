@@ -86,7 +86,9 @@ table.assign(length=table["dna"].str.len())
 
 # %%
 exact = table.loc[
-    (table["dna"].str.len() == INPUT_LENGTH) & table["partition"].isin(["train", "val", "test"]) & table["activity"].ne("")
+    (table["dna"].str.len() == INPUT_LENGTH)
+    & table["partition"].isin(["train", "val", "test"])
+    & table["activity"].ne("")
 ]
 exact.to_csv(workdir / "exact.tsv", sep="\t", index=False)
 
@@ -196,6 +198,8 @@ provenance = resolve(report.store_path, "Homo_sapiens", "sequences").dataset().a
 # Ordinary table edits happen before export, with pandas, and the edited table becomes the
 # declared source. Here the failed constructs are dropped and a short synthetic promoter is
 # appended to every sequence. Read the table with `dtype=str` so IDs with leading zeros survive.
+# Because the promoter must survive, the declared length is the longest modified construct: no
+# row is cropped, shorter rows are padded. (Cropping was demonstrated deliberately in section 2.)
 
 # %%
 PROMOTER = "ACGTACGT"  # illustrative; a real minimal promoter is longer
@@ -205,11 +209,15 @@ frame = frame.loc[frame["quality"].eq("pass")].copy()
 frame["dna"] = frame["dna"].str.replace(r"\s+", "", regex=True) + PROMOTER
 frame.to_csv(workdir / "selected-modified.tsv", sep="\t", index=False)
 
+MODIFIED_LENGTH = int(frame["dna"].str.len().max())  # 60 bp construct + 8 bp promoter = 68
+lengths_kept = sorted(int(n) for n in frame["dna"].str.len().unique())
+print(f"{len(frame)} constructs kept; lengths {lengths_kept}; export at {MODIFIED_LENGTH} bp")
+
 modified_dm = SequenceRegressionDataModule(
     table_path=workdir / "selected-modified.tsv",
     sequence_column="dna",
     target_columns=["activity"],
-    input_length=INPUT_LENGTH + len(PROMOTER),  # room for the promoter, so no construct is cropped away
+    input_length=MODIFIED_LENGTH,
     splitter=ColumnSplitter("partition"),
     species="Homo_sapiens",
     seed=17,
@@ -222,19 +230,23 @@ report = modified_dm.to_store(
 )
 modified = regrex.Data(report.store_path)
 print(f"{report.n_rows} rows; {report.padded_rows} padded, {report.cropped_rows} cropped")
+assert report.cropped_rows == 0
 
 # %% [markdown]
 # The appended promoter is biological content: the crop/pad applies to the modified sequence
-# as a whole, and the mask is `True` across it. The activity column is still the label you
-# supplied; appending a promoter does not recompute a measurement.
+# as a whole, and the mask is `True` across it. Every row's stored content ends with the
+# promoter. The activity column is still the label you supplied; appending a promoter does not
+# recompute a measurement.
 
 # %%
-row = modified.sequences.set_index("id").loc["c008"]
-sequence = modified.seq(["c008"], as_str=True)[0]
-content = slice(int(row["left_pad"]), len(sequence) - int(row["right_pad"]))
-print(sequence)
-print(" " * content.start + "^" * (content.stop - content.start))
-assert sequence[content].endswith(PROMOTER)
+geometry = modified.sequences.set_index("id")[["left_pad", "right_pad"]]
+for construct_id, sequence in zip(modified.sequences["id"], modified.seq(as_str=True), strict=True):
+    left, right = (int(v) for v in geometry.loc[construct_id])
+    content = sequence[left : len(sequence) - right]
+    assert content.endswith(PROMOTER), (construct_id, content[-len(PROMOTER) :])
+    if construct_id in ("c003", "c008", "c011"):  # a cropped-in-section-2 row, the shortest row, the longest row
+        print(construct_id, sequence)
+        print(" " * 5 + " " * left + "^" * len(content))
 
 # %% [markdown]
 # ## 4. Keep a subset of an existing store
@@ -249,7 +261,9 @@ subset = validated.select(sequences=validated.sequences["partition"].ne("test"))
 saved = subset.to_zarr(workdir / "train-val.zarr")
 
 reopened = regrex.Data(workdir / "train-val.zarr").split("partition")
-print(f"{len(reopened.sequences)} of {len(validated.sequences)} rows; split choice kept: {saved.config['split_config']}")
+print(
+    f"{len(reopened.sequences)} of {len(validated.sequences)} rows; split choice kept: {saved.config['split_config']}"
+)
 reopened.sequences[["id", "partition", "source_row", "left_pad", "right_pad"]].tail(3)
 
 # %% [markdown]
