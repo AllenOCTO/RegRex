@@ -22,6 +22,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from regrex.data.annotations import (
+    COORDINATE_DESCRIPTIONS,
     GEOMETRY_VARIABLES,
     PADDING_VARIABLES,
     SEQUENCES,
@@ -44,6 +45,7 @@ from regrex.data.table_preparation import (
     prepare_table,
 )
 from regrex.data.table_source import RowLabel, TableSource, float_column, integer_column, read_table, require_columns
+from regrex.data.target_storage import TargetMetadata
 from regrex.utils.logger import setup_logger
 
 __all__ = [
@@ -75,27 +77,27 @@ def _fail(exc_type: type[Exception], message: str) -> NoReturn:
     raise exc_type(message)
 
 
-def supplied_ids(frame: pd.DataFrame, column: str, *, label: str, row: RowLabel) -> list[str]:
+def supplied_ids(values: npt.ArrayLike, column: str, *, label: str, row: RowLabel) -> list[str]:
     """Return supplied IDs exactly, requiring them to be non-blank and unique.
 
     Raises:
         ValueError: An ID is blank or repeated (the message lists the rows sharing it).
     """
-    values = frame[column].astype(str)
-    empty = np.flatnonzero((values.str.strip() == "").to_numpy())
+    ids = pd.Series(np.asarray(values, dtype=object)).astype(str)
+    empty = np.flatnonzero((ids.str.strip() == "").to_numpy())
     if empty.size:
         index = int(empty[0])
         _fail(ValueError, f"{label}: {row(index)} column {column!r} is empty ({empty.size} row(s)).")
-    repeated = values.duplicated(keep=False).to_numpy()
+    repeated = ids.duplicated(keep=False).to_numpy()
     if repeated.any():
-        first = values[repeated].iloc[0]
-        rows = np.flatnonzero((values == first).to_numpy()).tolist()
+        first = ids[repeated].iloc[0]
+        rows = np.flatnonzero((ids == first).to_numpy()).tolist()
         _fail(
             ValueError,
             f"{label}: column {column!r} repeats ID {first!r} at rows {rows} "
             f"({int(repeated.sum())} row(s) share an ID). Supplied IDs must be unique.",
         )
-    return values.tolist()
+    return ids.tolist()
 
 
 def generated_ids(source_rows: npt.ArrayLike, n_source_rows: int, source_sha256: str) -> list[str]:
@@ -197,16 +199,30 @@ def _duplicates(
 
 
 def _annotation_values(
-    frame: pd.DataFrame, name: str, column: AnnotationColumn, *, label: str, row: RowLabel
+    prepared: PreparedTable, name: str, column: AnnotationColumn, *, label: str
 ) -> tuple[np.ndarray, str | VariableInfo | None]:
+    """The retained rows' values of annotation column ``name`` under its declared kind, and its description.
+
+    Coordinates keep their canonical meaning; under ``configured`` preparation the description
+    says they locate the source sequence before the centre crop/pad, because the stored window
+    is not rewritten into genomic coordinates.
+    """
     kind: VariableKind = SEQUENCES.coordinates.get(name, column.kind)
     if name in SEQUENCES.coordinates and column.kind != "str" and column.kind != kind:
         _fail(ValueError, f"{label}: coordinate column {name!r} is {kind}, not {column.kind}.")
+    values = prepared.column(name)
+    description = column.description
+    if name in SEQUENCES.coordinates and description is None and prepared.preparation == "configured":
+        description = (
+            f"{COORDINATE_DESCRIPTIONS[name]} Locates the source sequence before the centre crop/pad to "
+            f"{prepared.sequence_length} bp; the stored window is not rewritten into genomic coordinates."
+        )
+    frame = pd.DataFrame({name: values})
     if kind == "int":
-        return integer_column(frame, name, label=label, row=row), column.description
+        return integer_column(frame, name, label=label, row=prepared.row), description
     if kind == "float":
-        return float_column(frame, name, label=label, row=row), column.description
-    return frame[name].astype(str).to_numpy(dtype=object), column.description
+        return float_column(frame, name, label=label, row=prepared.row), description
+    return frame[name].astype(str).to_numpy(dtype=object), description
 
 
 def _geometry(prepared: PreparedTable) -> tuple[dict[str, npt.NDArray[np.int32]], dict[str, str]]:
@@ -263,21 +279,25 @@ def publication_from_prepared_table(
 ) -> tuple[SpeciesPublication, tuple[int, int]]:
     """Map a prepared table into the stored schema: arrays, annotations, geometry and provenance.
 
+    Sequences, targets and membership are taken from ``prepared`` as they are. The sequences
+    annotation is assembled from generated fields (ID, split, source-row mapping, geometry, the
+    split's original text when it was normalized) and the requested ``annotations``; the combined
+    schema is checked so no requested column replaces a generated one.
+
     Returns:
         The publication and ``(duplicate_rows, cross_split_sequences)`` among the final sequences.
 
     Raises:
-        ValueError: An ID is blank or repeated, an annotation value does not parse, or an
-            annotation lacks a description.
+        ValueError: An ID is blank or repeated, an annotation value does not parse, an annotation
+            lacks a description, or an annotation name collides with a generated field.
     """
     label = prepared.source.label
     source = prepared.source
-    frame = prepared.frame
     specification = prepared.specification
     length = specification.sequence_length
     split_column = specification.split_column
     ids = (
-        supplied_ids(frame, id_column, label=label, row=prepared.row)
+        supplied_ids(prepared.column(id_column), id_column, label=label, row=prepared.row)
         if id_column is not None
         else generated_ids(prepared.source_rows, len(source.frame), source.sha256)
     )
@@ -294,26 +314,35 @@ def publication_from_prepared_table(
             f"Split generated by {specification.splitter.describe()} with seed {specification.seed}, "
             "in source row order."
         )
-    sequences = pd.DataFrame({SEQUENCES.id_name: ids, split_column: prepared.splits})
+    generated: dict[str, np.ndarray] = {SEQUENCES.id_name: np.asarray(ids, dtype=object), split_column: prepared.splits}
     variables: dict[str, str | VariableInfo] = {
         split_column: split_info(split_description, strategy=type(specification.splitter).__name__)
     }
     if prepared.split_source_values is not None:
         name = _source_values_name(split_column)
-        sequences[name] = prepared.split_source_values
+        generated[name] = prepared.split_source_values
         variables[name] = f"Original text of split column {split_column!r} before matching."
+    generated[SOURCE_ROW_VARIABLE] = prepared.source_rows
+    variables[SOURCE_ROW_VARIABLE] = "0-based data row of the sequence in the source table."
+    geometry, descriptions = _geometry(prepared)
+    generated.update(geometry)
+    variables.update(descriptions)
+
+    requested: dict[str, np.ndarray] = {}
     for name, column in annotations.items():
-        sequences[name], info = _annotation_values(frame, name, column, label=label, row=prepared.row)
+        if name in generated:
+            _fail(
+                ValueError,
+                f"{label}: annotation column {name!r} would replace a field the export writes itself "
+                f"({sorted(generated)}); rename it in the table.",
+            )
+        requested[name], info = _annotation_values(prepared, name, column, label=label)
         if info is None and name not in SEQUENCES.coordinates:
             _fail(ValueError, f"{label}: annotation column {name!r} needs a description.")
         if info is not None:
             variables[name] = info
-    sequences[SOURCE_ROW_VARIABLE] = prepared.source_rows
-    variables[SOURCE_ROW_VARIABLE] = "0-based data row of the sequence in the source table."
-    geometry, descriptions = _geometry(prepared)
-    for name, values in geometry.items():
-        sequences[name] = values
-        variables[name] = descriptions[name]
+    sequences = pd.DataFrame({**generated, **requested})
+    assert list(sequences.columns) == [*generated, *requested], "generated fields must survive assembly"
 
     duplicate_rows, cross_split = _duplicates(prepared.seq, prepared.splits, ids, label=label)
     columns = {
@@ -341,7 +370,11 @@ def publication_from_prepared_table(
             if prepared.preparation == "strict"
             else f"Sequences centre cropped/padded to {length} bp from a cleaned table, in source row order."
         )
-    kind = prepared.target_metadata["kind"]
+    target_metadata: TargetMetadata = (
+        {"kind": "categorical", "class_order": list(prepared.track_ids)}
+        if prepared.target_kind == "categorical"
+        else {"kind": "continuous"}
+    )
     publication = SpeciesPublication(
         species=species,
         seq=prepared.seq,
@@ -350,10 +383,10 @@ def publication_from_prepared_table(
         sequences=AnnotationTable(sequences, description, variables=variables, provenance=provenance),
         tracks=AnnotationTable(
             pd.DataFrame({"track_id": list(prepared.track_ids)}),
-            f"{kind.capitalize()} target(s) from a table: {list(prepared.track_ids)}.",
+            f"{prepared.target_kind.capitalize()} target(s) from a table: {list(prepared.track_ids)}.",
             provenance={"source": provenance["source"], "target": prepared.provenance["target"]},
         ),
-        target_metadata={"target": prepared.target_metadata},
+        target_metadata={"target": target_metadata},
         produced_by=produced_by,
         duplicate_sequence_policy=duplicate_sequence_policy,
     )
@@ -362,6 +395,43 @@ def publication_from_prepared_table(
 
 def _source_values_name(split_column: str) -> str:
     return f"{split_column}_source"
+
+
+def _check_export_schema(
+    specification: TableSpecification,
+    preparation: TablePreparationMode,
+    *,
+    id_column: str | None,
+    annotations: Mapping[str, AnnotationColumn],
+    label: str,
+) -> None:
+    """Reject export settings that would collide in the sequences annotation, before any work is done.
+
+    The export writes the ID column, the split variable (supplied column or ``split_name``), its
+    original-text companion for a supplied split column, the source-row mapping and every loader
+    geometry count. A requested annotation may not take any of those names, and the sequence, target and ID
+    columns are not annotations. The assembled frame is checked again in
+    :func:`publication_from_prepared_table`.
+
+    Raises:
+        ValueError: A collision between separately specified options.
+    """
+    split_column = specification.split_column
+    written = [SEQUENCES.id_name, split_column, SOURCE_ROW_VARIABLE, *GEOMETRY_VARIABLES]
+    if specification.column_splitter is not None:
+        # Reserved under both policies, so the accepted schema does not depend on the policy.
+        written.append(_source_values_name(split_column))
+    clashing = sorted({*annotations} & {*written})
+    if clashing:
+        _fail(
+            ValueError,
+            f"{label}: annotation column(s) {clashing} use names the preparation writes itself {written}; rename "
+            "them in the table. The split column is stored with its resolved values and role; its original "
+            f"text is kept in {_source_values_name(split_column)!r} when any value was normalized.",
+        )
+    declared = sorted({specification.sequence_column, *specification.target_columns, id_column} & {*annotations})
+    if declared:
+        _fail(ValueError, f"{label}: annotation column(s) {declared} are already the sequence, target or ID column.")
 
 
 def export_table(
@@ -410,24 +480,7 @@ def export_table(
     for name in annotations:
         columns[f"annotation[{name}]"] = name
     require_columns(source, columns)
-    split_column = specification.split_column
-    supplied_split = specification.column_splitter is not None
-    stored_names = [split_column, SOURCE_ROW_VARIABLE, *GEOMETRY_VARIABLES, SEQUENCES.id_name]
-    if supplied_split and preparation == "configured":
-        stored_names.append(_source_values_name(split_column))
-    clashing = sorted({*annotations} & {*stored_names} - ({split_column} if supplied_split else set()))
-    if clashing:
-        _fail(
-            ValueError,
-            f"{label}: annotation column(s) {clashing} use names the preparation writes itself "
-            f"{stored_names}; rename them in the table.",
-        )
-    declared = {specification.sequence_column, *specification.target_columns, id_column} & {*annotations}
-    if declared:
-        _fail(
-            ValueError,
-            f"{label}: annotation column(s) {sorted(declared - {None})} are already the sequence, target or ID column.",
-        )
+    _check_export_schema(specification, preparation, id_column=id_column, annotations=annotations, label=label)
 
     prepared = prepare_table(source, specification, preparation=preparation)
     if prepared.n_rows == 0:
@@ -467,7 +520,7 @@ def export_table(
         dropped_rows=dict(prepared.dropped),
         padded_rows=int(crop_pad.get("padded_rows", 0)),
         cropped_rows=int(crop_pad.get("cropped_rows", 0)),
-        split_column=split_column,
+        split_column=specification.split_column,
         split_counts=split_counts,
         track_ids=prepared.track_ids,
         source_sha256=source.sha256,

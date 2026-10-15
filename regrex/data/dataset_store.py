@@ -563,6 +563,7 @@ def write_species_arrays(
     seq: npt.NDArray[np.generic],
     targets: Mapping[str, npt.NDArray[np.generic]],
     ids: Sequence[str],
+    array_attrs: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> None:
     """Create one new species group's core arrays, stamping the current schema on a new store.
 
@@ -577,23 +578,34 @@ def write_species_arrays(
         targets: Arrays named ``target`` (required) or ``target__<name>``, each integer or float
             with shape ``(N, output_bins, C)`` and the same ``C``; ``output_bins`` may differ.
         ids: The ``N`` sequence IDs, in row order.
+        array_attrs: Attrs to set per array name (``"seq"`` or a target name), for example the
+            ``shift_pad`` flank that marks the model-input window inside a wider stored row. The
+            ``seq`` attrs are validated as the loader reads them (:func:`stored_shift_pad`).
 
     Raises:
         TypeError: ``seq`` is not integer, or a target is not integer or float.
-        ValueError: ``species`` already exists, or a shape, name or DNA value is invalid.
+        ValueError: ``species`` already exists, a shape, name or DNA value is invalid, or
+            ``array_attrs`` names an array that is not written.
+        InvalidAnnotationError: The ``seq`` attrs declare an invalid ``shift_pad``.
     """
     label = f"[{species}]"
     n_rows = validate_sequence_input(seq, ids=ids, label=label)
     validate_target_inputs(targets, n_rows=n_rows, label=label)
+    attrs = {name: dict(values) for name, values in (array_attrs or {}).items()}
+    unknown = sorted(set(attrs) - {"seq", *targets})
+    if unknown:
+        _fail(ValueError, f"{label} array_attrs name arrays that are not written: {unknown}.")
 
     root = zarr.open_group(str(store_path), mode="a")
     stamp_schema_version(root)
     if species in root:
         _fail(ValueError, f"{label} species group already exists in {store_path}; refusing to overwrite it.")
     group = root.create_group(species)
-    group.create_array("seq", data=seq.astype(np.int8, copy=False))
+    seq_array = group.create_array("seq", data=seq.astype(np.int8, copy=False))
+    seq_array.attrs.update(attrs.get("seq", {}))
+    stored_shift_pad(seq_array, label=label)
     for name, array in sorted(targets.items()):
-        group.create_array(name, data=array)
+        group.create_array(name, data=array).attrs.update(attrs.get(name, {}))
     stored_ids = group.create_array("id", shape=(n_rows,), dtype=str)
     stored_ids[:] = np.asarray(list(ids), dtype=object)
     validate_species_arrays(group, label=label)

@@ -43,7 +43,12 @@ from regrex.data.dataset_store import (
     target_array_names,
 )
 from regrex.data.store_assembly import AnnotationTable, SpeciesPublication
-from regrex.data.target_storage import TargetMetadata, publish_target_metadata, read_target_metadata
+from regrex.data.target_storage import (
+    CELLTYPE_NAMES_ATTR,
+    TargetMetadata,
+    publish_target_metadata,
+    read_target_metadata,
+)
 from regrex.utils.logger import setup_logger
 from regrex.utils.memory import require_memory
 from regrex.utils.sequence_encoding import one_hot_to_indices
@@ -102,6 +107,48 @@ def _annotation_table(
     return AnnotationTable(frame, str(ds.attrs[DESCRIPTION_ATTR]), variables=variables, provenance=provenance)
 
 
+SEQ_GEOMETRY_ATTRS = ("shift_pad",)
+"""``seq`` attrs that define how the stored row is read; copied with the rows."""
+
+TARGET_GEOMETRY_ATTRS = ("target_mode", "target_length", "bin_size")
+"""``target`` attrs describing the bin geometry; independent of the track selection, copied as is."""
+
+TRACK_ALIGNED_ATTR = CELLTYPE_NAMES_ATTR
+"""A ``target`` attr listing one name per track; selected along with the tracks."""
+
+
+def _array_attrs(
+    seq_array: zarr.Array, target_array: zarr.Array, tracks: Positions, *, label: str
+) -> dict[str, dict[str, Any]]:
+    """The array-level attrs the new store needs so the copied rows keep their meaning.
+
+    ``seq``: the geometry attrs. ``target``: the bin geometry attrs, the track-aligned name list
+    narrowed to the selected tracks, and, when every track is kept in order, any further attrs
+    verbatim. Other attrs under a narrowed or reordered track selection are rejected rather than
+    copied with a meaning that no longer matches the columns.
+    """
+    seq_attrs = {name: seq_array.attrs[name] for name in SEQ_GEOMETRY_ATTRS if name in seq_array.attrs}
+    source = dict(target_array.attrs)
+    target_attrs = {name: source.pop(name) for name in TARGET_GEOMETRY_ATTRS if name in source}
+    names = source.pop(TRACK_ALIGNED_ATTR, None)
+    if names is not None:
+        if not isinstance(names, list) or len(names) != int(target_array.shape[2]):
+            _fail(
+                ValueError,
+                f"{label}: 'target' attr {TRACK_ALIGNED_ATTR!r} must list one name per track; got {names!r}.",
+            )
+        target_attrs[TRACK_ALIGNED_ATTR] = names if tracks is None else [names[int(i)] for i in tracks]
+    if source:
+        if tracks is not None:
+            _fail(
+                ValueError,
+                f"{label}: 'target' carries attrs {sorted(source)} whose meaning under a narrowed or reordered track "
+                "selection is unknown; persist every track in stored order, or remove the attrs from the source.",
+            )
+        target_attrs.update(source)
+    return {"seq": seq_attrs, "target": target_attrs}
+
+
 def publication_from_store_view(
     store_path: str,
     species: str,
@@ -120,10 +167,10 @@ def publication_from_store_view(
         label: Names the operation in messages.
 
     Returns:
-        The publication: full stored ``seq`` rows (any ``shift_pad`` flank included, so the copied
-        geometry stays valid), ``target[:, :, tracks]``, the IDs, both annotations for the selected
-        positions with their variable metadata, the declared target metadata and the source's
-        duplicate policy.
+        The publication: full stored ``seq`` rows with the ``seq`` geometry attrs (a ``shift_pad``
+        flank keeps marking the model-input window), ``target[:, :, tracks]`` with its bin-geometry
+        attrs, the IDs, both annotations for the selected positions with their variable metadata,
+        the declared target metadata and the source's duplicate policy.
 
     Raises:
         ValueError: The species holds derived ``target__*`` arrays, whose materialization records
@@ -174,6 +221,7 @@ def publication_from_store_view(
         what=f"{label} reading {n_rows} sequences and {n_tracks} tracks of {store_path} [{species}]",
         remedy="select fewer sequences or tracks",
     )
+    array_attrs = _array_attrs(seq_array, target_array, tracks, label=label)
     rows = _rows(sequences)
     seq = np.asarray(seq_array.oindex[(rows, *([slice(None)] * (seq_array.ndim - 1)))])
     if seq.ndim == 3:
@@ -216,4 +264,5 @@ def publication_from_store_view(
         target_metadata={"target": metadata},
         produced_by=PRODUCED_BY,
         duplicate_sequence_policy=cast(DuplicateSequencePolicy, policy),
+        array_attrs=array_attrs,
     )

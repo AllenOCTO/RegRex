@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 import shutil
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
 from uuid import uuid4
@@ -62,11 +62,12 @@ def write_species_dataset(
     target_metadata: Mapping[str, TargetMetadata],
     produced_by: str,
     duplicate_sequence_policy: DuplicateSequencePolicy,
+    array_attrs: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> None:
     """Write a new species group's arrays, publish its annotations and declare its target metadata.
 
-    Each step applies its own validation (see the core writers). A failure leaves whatever the
-    failed step wrote; the caller removes or discards the store.
+    Each step applies its own validation (see the core writers), whatever produced the payload. A
+    failure leaves whatever the failed step wrote; the caller removes or discards the store.
 
     Args:
         store_path: Dataset store; created when absent.
@@ -79,8 +80,10 @@ def write_species_dataset(
         target_metadata: Declared kind (and class order) per target array.
         produced_by: Component recorded as the annotations' producer.
         duplicate_sequence_policy: Persisted duplicate handling for the sequences annotation.
+        array_attrs: Attrs per core array name, for example ``{"seq": {"shift_pad": 2}}``; see
+            :func:`~regrex.data.dataset_store.write_species_arrays`.
     """
-    write_species_arrays(store_path, species, seq=seq, targets=targets, ids=ids)
+    write_species_arrays(store_path, species, seq=seq, targets=targets, ids=ids, array_attrs=array_attrs)
     publish_frame(
         store_path,
         species,
@@ -119,6 +122,8 @@ class SpeciesPublication:
         target_metadata: Declared kind (and class order) per target array.
         produced_by: Component recorded as the annotations' producer.
         duplicate_sequence_policy: Persisted duplicate handling for the sequences annotation.
+        array_attrs: Attrs per core array name that are part of the stored geometry contract, such
+            as the ``seq`` ``shift_pad`` flank; empty for arrays without one.
     """
 
     species: str
@@ -130,6 +135,7 @@ class SpeciesPublication:
     target_metadata: Mapping[str, TargetMetadata]
     produced_by: str
     duplicate_sequence_policy: DuplicateSequencePolicy
+    array_attrs: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
 
 def require_new_store_path(output_path: str | Path) -> Path:
@@ -156,7 +162,9 @@ def publish_new_store(output_path: str | Path, publication: SpeciesPublication, 
 
     The store is written into a hidden sibling directory (``.<name>.partial-<random>``) and renamed
     to ``output_path`` only after every write succeeds; a failure removes the partial directory and
-    leaves nothing at ``output_path``. The parent directory is created when absent.
+    leaves nothing at ``output_path``. The parent directory is created when absent. This follows the
+    store's one-writer contract: the destination is checked before writing and the rename is not a
+    lock, so two concurrent exports to the same path are not protected against each other.
 
     Args:
         output_path: New local store path; must not exist.
@@ -186,6 +194,7 @@ def publish_new_store(output_path: str | Path, publication: SpeciesPublication, 
             target_metadata=publication.target_metadata,
             produced_by=publication.produced_by,
             duplicate_sequence_policy=publication.duplicate_sequence_policy,
+            array_attrs=publication.array_attrs,
         )
         os.rename(staging, path)
     except BaseException:
