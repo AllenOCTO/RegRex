@@ -42,6 +42,7 @@ class Model:
         checkpoint: str | Path | Mapping[str, object] | None = None,
         checkpoint_source: CheckpointSource = "auto",
         head: str | Mapping[str, object] | None = None,
+        output_tracks: Sequence[str] | None = None,
         config_dirs: Sequence[str | Path] | _Omitted = _OMITTED,
         **config_params: object,
     ) -> None:
@@ -62,11 +63,21 @@ class Model:
         ``"local"`` never contacts the Hub. A ``Path`` is always a local file and a
         mapping is an inline ``conf/checkpoint/`` loader descriptor. With a
         checkpoint, only geometry parameters are accepted. ``head`` names a
-        ``conf/head/`` config or gives one inline; it is sized from the Data.
+        ``conf/head/`` config or gives one inline; it is sized from the Data and
+        initializes new output parameters while keeping the checkpoint's backbone
+        (``"dilated_cnn_logits"`` for raw logits, also over an already-headed DilatedCNN
+        checkpoint). ``output_tracks`` instead keeps learned outputs: an ordered list of
+        names the checkpoint saved, whose weight rows and biases are copied in that order,
+        keeping the output activation. It needs a DilatedCNN checkpoint with a linear
+        output, saved track names and an element-wise output activation (``Softmax`` is
+        rejected), excludes ``head`` and, with Data, must equal the Data's tracks. The
+        names are checked when the checkpoint is loaded, never inferred from Data.
 
         Raises:
             ValueError: Unknown config/head name, Data conflict, multi-species Data,
-                a geometry rule violation, a checkpoint with a model config that
+                a geometry rule violation, ``output_tracks`` without a checkpoint, with
+                ``head``, empty, repeated or unlike the Data's tracks, or not for a
+                DilatedCNN, a checkpoint with a model config that
                 declares no model class, an unknown ``checkpoint_source``, or one
                 that the checkpoint does not fit or that contradicts a ``Path`` or
                 mapping checkpoint.
@@ -74,7 +85,8 @@ class Model:
                 value its target has no parameter for, an explicit ``None`` for a
                 geometry or Data-filled parameter (omit it to keep the config value),
                 a non-geometry parameter with a checkpoint, or ``checkpoint_source``
-                without a checkpoint.
+                without a checkpoint, or ``output_tracks`` that is not an ordered list of
+                names.
             FileNotFoundError: An explicit local checkpoint path does not exist.
         """
         from regrex.models._model_declaration import _declare
@@ -87,6 +99,7 @@ class Model:
                 checkpoint=checkpoint,
                 checkpoint_source=checkpoint_source,
                 head=head,
+                output_tracks=output_tracks,
                 context=_capture_config_context(config_dirs),
                 config_params=config_params,
             )
@@ -140,13 +153,13 @@ class Model:
 
     @property
     def config(self) -> Mapping[str, object]:
-        """Return ``{"model", "checkpoint", "head"}`` with filled and resolved values, as a copy.
+        """Return ``{"model", "checkpoint", "head", "output_tracks"}`` with filled and resolved values, as a copy.
 
         ``model`` records Data-filled values for a config-only model; with a checkpoint
         it names the architecture plus explicit geometry, and it is ``None`` for
         ``from_checkpoint``. ``checkpoint`` is ``{"reference", "kind",
         "checkpoint_source"}`` or ``None``; ``head`` has ``auto`` values resolved once
-        the length is known, or is ``None``. A config describes the declaration or
+        the length is known, or is ``None``; ``output_tracks`` is the requested list or ``None``. A config describes the declaration or
         checkpoint, not edits made to the live module since.
 
         Raises:
@@ -172,9 +185,11 @@ class Model:
     def target_names(self) -> list[str] | dict[str, list[str]]:
         """Return output track names using the BaseModel single/multi-species convention.
 
+        Requested ``output_tracks`` are reported before loading; the checkpoint confirms them.
+
         Raises:
             ValueError: Filled from Data that was not given, or saved in a checkpoint
-                used without a head (known after loading).
+                used without a head or ``output_tracks`` (known after loading).
         """
         return self._state.get("target_names")
 

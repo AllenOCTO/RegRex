@@ -240,7 +240,7 @@ def test_config_only_declaration_is_offline_and_filled_from_data(
     assert model.target_names == ["t0", "t1"]
     assert model.supported_heads == ("dilated_cnn", "dilated_cnn_logits")
     config = model.config
-    assert set(config) == {"model", "checkpoint", "head"}
+    assert set(config) == {"model", "checkpoint", "head", "output_tracks"}
     assert config["checkpoint"] is None and config["head"] is None
     assert config["model"]["input_length"] == 32
     assert config["model"]["target_names"] == ["t0", "t1"]
@@ -811,6 +811,7 @@ def test_from_checkpoint_loads_distinct_models_with_saved_weights(
         "model": None,
         "checkpoint": {"reference": str(bn_checkpoint), "kind": "local", "checkpoint_source": "auto"},
         "head": None,
+        "output_tracks": None,
     }
     assert first.training_config is None and first.provenance is None
     assert (first.input_length, first.output_bins, first.target_names) == (32, 1, ["t0", "t1"])

@@ -174,14 +174,20 @@ class BaseLightningModule(L.LightningModule):
         Build model for finetuning mode.
 
         Loads a pretrained model, optionally attaches a new head through the shared
-        head builder (:func:`~regrex.models.head_builder.attach_head`), and applies
-        freezing. The resolved head config (``auto`` values filled) replaces
-        ``hparams["finetuning_config"]["adapter"]`` so a checkpoint reloads without data.
+        head builder (:func:`~regrex.models.head_builder.attach_head`) or keeps only the
+        learned outputs named in ``output_tracks``
+        (:func:`~regrex.models.head_builder.select_outputs`), and applies freezing. The
+        resolved head config (``auto`` values filled) replaces
+        ``hparams["finetuning_config"]["adapter"]`` so a checkpoint reloads without data;
+        ``output_tracks`` is kept as is and reapplied to the same source checkpoint on
+        reload, before the saved weights replace the selected rows.
 
         Args:
             finetuning_config: Dict with keys:
                 - pretrained_model: config for loading pretrained model
                 - adapter: optional head config (``_target_``, optional ``attach``)
+                - output_tracks: optional names of the pretrained model's learned outputs
+                  to keep, in order; must equal ``target_names``; excludes ``adapter``
                 - freezing: config for freezing (freeze_groups or unfreeze_groups)
             target_names: Target names for the new head
             input_length: Effective input length in bp from the data, or ``None``
@@ -190,11 +196,12 @@ class BaseLightningModule(L.LightningModule):
             Model ready for finetuning
 
         Raises:
-            ValueError: If the finetuned model's ``input_length`` differs from
+            ValueError: If ``output_tracks`` is combined with ``adapter`` or differs from
+                ``target_names``, if the finetuned model's ``input_length`` differs from
                 ``input_length`` (a checkpoint's length is kept unless the head
                 attaches at a cut point).
         """
-        from regrex.models.head_builder import attach_head
+        from regrex.models.head_builder import attach_head, select_outputs
         from regrex.training.freezing import apply_freezing_config
 
         logger.info("Building model for finetuning mode")
@@ -227,7 +234,25 @@ class BaseLightningModule(L.LightningModule):
         # 3. Adapt only when the prediction interface needs to change. With no
         # adapter, preserve the loaded module and every pretrained parameter exactly.
         adapter_config = finetuning_config.get("adapter")
-        if adapter_config:
+        output_tracks = finetuning_config.get("output_tracks")
+        if output_tracks is not None:
+            if adapter_config:
+                msg = (
+                    "finetuning_config sets both 'adapter' (new outputs) and 'output_tracks' (keep learned "
+                    "outputs); use only one."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            if list(output_tracks) != list(target_names):
+                msg = (
+                    f"finetuning_config.output_tracks {list(output_tracks)[:10]} must equal the dataset targets "
+                    f"{list(target_names)[:10]} in the same order."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            finetuning_model, _ = select_outputs(pretrained_model, list(output_tracks))
+            logger.info(f"Kept {len(target_names)} learned outputs of the pretrained model: {list(target_names)[:10]}")
+        elif adapter_config:
             finetuning_model, resolved_head = attach_head(
                 pretrained_model,
                 adapter_config,
@@ -251,7 +276,7 @@ class BaseLightningModule(L.LightningModule):
                 msg = (
                     "Finetuning without an adapter requires the pretrained model and dataset "
                     "to have identical target names in the same order. Configure an adapter "
-                    "when the prediction interface changes."
+                    "for new outputs, or output_tracks to keep a subset of the learned ones."
                 )
                 logger.error(
                     f"{msg} Pretrained targets={pretrained_summary} (count={pretrained_length}); "
@@ -278,6 +303,25 @@ class BaseLightningModule(L.LightningModule):
             logger.warning("No freezing config provided - all parameters will be trainable")
 
         return finetuning_model
+
+    def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        """Reject relabelled outputs before Lightning restores weights or optimizer state.
+
+        Full-state resume must preserve each output's identity and order (per species
+        for multi-species models). Output adaptation belongs to explicit pretrained
+        model loading followed by a fresh optimizer, not training-state resume.
+        """
+        saved_names = _to_plain(checkpoint.get("hyper_parameters", {}).get("target_names"))
+        live_names = _to_plain(self.model.target_names)
+        if saved_names is None or saved_names != live_names:
+            msg = (
+                "Cannot restore checkpoint: saved target_names must match the live model's target_names "
+                "in the same order for every species. Restore the original selection to resume, or "
+                "adapt the checkpoint explicitly in a new run with a fresh optimizer. "
+                "Checkpoints without target_names cannot be safely resumed."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
 
     # ------------------------------------------------------------------
     # Forward

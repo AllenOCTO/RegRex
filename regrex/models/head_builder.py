@@ -23,7 +23,7 @@ geometry and its ``constraints``; a head at a cut point takes the data length un
 cut point's and the head's own constraints instead.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 import hydra
@@ -32,7 +32,12 @@ import torch.nn as nn
 from omegaconf import OmegaConf
 
 from regrex.models.base import BaseModel, CutPoint, ModelConstraints, raise_constraint_violations
-from regrex.models.head_adapters import BaseAdapter
+from regrex.models.head_adapters import (
+    BaseAdapter,
+    DilatedCNNAdapter,
+    dilated_cnn_output_rows,
+    dilated_cnn_with_linear_output,
+)
 from regrex.models.pooling import AdaptiveAvgPoolFlatten
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_onehot
@@ -235,6 +240,21 @@ def check_model_geometry(model: BaseModel) -> None:
     )
 
 
+def replaces_saved_head(backbone: BaseModel, head_config: Mapping[str, Any]) -> bool:
+    """Whether *head_config* may replace the head *backbone* already carries.
+
+    Only a :class:`~regrex.models.head_adapters.DilatedCNNAdapter` replaced by another
+    ``DilatedCNNAdapter`` at ``output`` is supported: the saved readout is discarded and
+    the backbone is kept. Other saved heads (and any head at a cut point) are not.
+    """
+    config = _plain_copy(head_config)
+    return (
+        isinstance(backbone, DilatedCNNAdapter)
+        and config.get("attach", OUTPUT_CUT_POINT) == OUTPUT_CUT_POINT
+        and issubclass(_head_class(config), DilatedCNNAdapter)
+    )
+
+
 def attach_head(
     backbone: BaseModel,
     head_config: Mapping[str, Any],
@@ -246,6 +266,8 @@ def attach_head(
 
     Args:
         backbone: Loaded backbone; a head at ``output`` replaces its prediction head in place.
+            A saved ``DilatedCNNAdapter`` is unwrapped first when the new head is also one
+            (see :func:`replaces_saved_head`).
         head_config: Head block; see the module docstring.
         num_tracks: Output track count ``C`` of the new head.
         input_length: Effective input length in bp from the data. Required for a head at
@@ -255,6 +277,9 @@ def attach_head(
     Returns:
         ``(model, resolved_head_config)``; save the resolved config for reconstruction.
     """
+    if replaces_saved_head(backbone, head_config):
+        # Reuse the backbone; the saved readout is replaced below, so adapters never nest.
+        backbone = dilated_cnn_with_linear_output(backbone, action="replace the head of")
     resolved = resolve_head_config(head_config, type(backbone), input_length=input_length)
     head_cls = _head_class(resolved)
     attach = resolved.get("attach", OUTPUT_CUT_POINT)
@@ -279,6 +304,55 @@ def attach_head(
         f"with {num_tracks} tracks"
     )
     return model, resolved
+
+
+def select_outputs(model: BaseModel, names: Sequence[str]) -> tuple[BaseAdapter, dict[str, Any]]:
+    """Keep only the learned outputs called *names*, in that order, rebuilt by :func:`attach_head`.
+
+    Supports a DilatedCNN, or a saved DilatedCNNAdapter over one, with a plain linear
+    readout, saved distinct track names and an element-wise output activation
+    (:func:`~regrex.models.head_adapters.dilated_cnn_output_rows` checks all of it before
+    anything changes). The head config that rebuilds this readout over the same
+    checkpoint (``DilatedCNNAdapter`` with the saved ``dense_bias``) is attached like any
+    head, then every new readout parameter is overwritten with the saved rows of *names*.
+    So the result keeps the learned weights, biases (or their absence) and activation, the
+    global RNG is untouched, and that config plus the saved weights reload it exactly.
+
+    *model*'s backbone is reused and its ``output_linear`` replaced, as with any head.
+
+    Returns:
+        ``(model, resolved_head_config)``, as :func:`attach_head`; save the config for
+        reconstruction together with ``target_names == list(names)``.
+
+    Raises:
+        ValueError: See :func:`~regrex.models.head_adapters.dilated_cnn_output_rows`.
+    """
+    rows = dilated_cnn_output_rows(model, names)
+    saved = dilated_cnn_with_linear_output(model, action="select outputs of").output_linear
+    weight = saved.weight.detach()[rows].clone()
+    bias = None if saved.bias is None else saved.bias.detach()[rows].clone()
+    head_config: dict[str, Any] = {
+        "_target_": f"{DilatedCNNAdapter.__module__}.{DilatedCNNAdapter.__qualname__}",
+        "dense_bias": bias is not None,
+    }
+    with torch.random.fork_rng(devices=[]):  # its initial values are all overwritten below
+        adapter, resolved = attach_head(model, head_config, num_tracks=len(names), input_length=None)
+    readout = cast(nn.Linear, adapter.base_model.output_linear).to(device=weight.device, dtype=weight.dtype)
+    if readout.weight.shape != weight.shape or (readout.bias is None) != (bias is None):
+        msg = (
+            f"Selected readout {readout} does not match the saved rows {tuple(weight.shape)} (bias={bias is not None})."
+        )
+        logger.error(msg)
+        raise RuntimeError(msg)
+    with torch.no_grad():
+        readout.weight.copy_(weight)
+        if bias is not None:
+            readout.bias.copy_(bias)
+    readout.weight.requires_grad_(saved.weight.requires_grad)
+    if bias is not None:
+        readout.bias.requires_grad_(cast(torch.Tensor, saved.bias).requires_grad)
+    adapter.target_names = list(names)
+    return adapter, resolved
 
 
 class AttachedHeadModel(BaseAdapter):

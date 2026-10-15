@@ -354,7 +354,7 @@ class TestGenericHeadFactory:
         assert resolved["head_factory"] == head_factory  # the saved config stays a config
 
     def test_dilated_cnn_adapter_forwards_head_factory(self):
-        """DilatedCNNAdapter forwards head_factory to its inner GenericHeadAdapter."""
+        """DilatedCNNAdapter uses head_factory for construction-time readout replacement."""
         from regrex.models.head_adapters import DilatedCNNAdapter
 
         def mlp_head(in_features: int, num_tracks: int) -> nn.Module:

@@ -17,7 +17,12 @@ sys.modules[SPEC.name] = tutorial_docs
 SPEC.loader.exec_module(tutorial_docs)
 
 
-def _write_tutorial(tmp_path: Path, code: str = "value = 1 + 1\nvalue") -> Path:
+def _write_tutorial(
+    tmp_path: Path,
+    code: str = "value = 1 + 1\nvalue",
+    *,
+    timeout_minutes: int = 1,
+) -> Path:
     tutorial_dir = tmp_path / "tutorials"
     tutorial_dir.mkdir()
     source = tutorial_dir / "example.py"
@@ -32,7 +37,7 @@ def _write_tutorial(tmp_path: Path, code: str = "value = 1 + 1\nvalue") -> Path:
         "version: 1\n"
         "defaults:\n"
         "  kernel: python3\n"
-        "  timeout_minutes: 1\n"
+        f"  timeout_minutes: {timeout_minutes}\n"
         "tutorials:\n"
         "  - name: example\n"
         "    title: Example\n"
@@ -178,6 +183,8 @@ def test_execute_tutorials_captures_inline_figures(
     manifest = _write_tutorial(
         tmp_path,
         "import matplotlib.pyplot as plt\nfrom regrex.models import load_model\nplt.plot([0, 1], [0, 1])\nplt.show()",
+        # Cold model imports can exceed a minute when pytest workers compete for resources.
+        timeout_minutes=5,
     )
     manifest.write_text(
         manifest.read_text().replace("    execution: cpu\n", "    execution: cpu\n    minimum_figures: 1\n")

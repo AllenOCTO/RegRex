@@ -136,7 +136,16 @@ def test_lazy_exports_do_not_hide_missing_dependencies(name: str, monkeypatch: p
         (Data, ("path", "config", "config_dirs", "config_params"), ("path",)),
         (
             Model,
-            ("config", "data", "checkpoint", "checkpoint_source", "head", "config_dirs", "config_params"),
+            (
+                "config",
+                "data",
+                "checkpoint",
+                "checkpoint_source",
+                "head",
+                "output_tracks",
+                "config_dirs",
+                "config_params",
+            ),
             ("config",),
         ),
         (Task, ("config", "config_dirs", "config_params"), ("config",)),

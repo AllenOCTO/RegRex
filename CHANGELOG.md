@@ -205,7 +205,37 @@
   its 2048 bp minimum applies to the full model only. Pooling strategies own
   `check_input_bins`, shared by `forward` and the head builder.
 
+### Features
+
+* **models:** `Model(..., checkpoint=..., output_tracks=[...])` selects and orders learned DilatedCNN outputs by
+  name; `head="dilated_cnn_logits"` now also replaces the readout of an already-headed DilatedCNN checkpoint.
+  `Model.config` gains an `output_tracks` key, and finetuning configs accept `output_tracks` (in place of
+  `adapter`) to keep those learned outputs, so CLI runs and checkpoint reloads rebuild the selection.
+  `DilatedCNNAdapter` gains `dense_bias` (default `true`) so a bias-free readout can be rebuilt.
+
 ### Bug Fixes
+
+* **models:** `DilatedCNNAdapter` now passes `content_mask` to the DilatedCNN pooling and reports
+  `consumes_content_mask=True`, so a finetuned DilatedCNN averages over real sequence only, like the bare
+    model, instead of letting padding dilute its predictions. All-real masks preserve the mathematical mean
+    for fixed-length data, but reduced-precision rounding may differ. A DilatedCNN finetuned through the
+    adapter before this fix learned with padding included, so its
+  predictions on padded inputs change; retrain it if it is used with variable-length, padded data.
+
+* **training:** checkpoint restoration checks saved `target_names` against the live model in order,
+    including each species, before restoring weights or optimizer state. Same-width reordered or renamed
+    outputs now fail instead of silently inheriting another output's learned parameters and Adam state.
+    Restore the original selection to resume; to adapt outputs, load the pretrained checkpoint explicitly
+    and start a new run with a fresh optimizer. Checkpoints without target-name metadata are rejected;
+    recover the verified original names from the training configuration before restoring them.
+
+* **models:** masked pooling promotes FP16/BF16 values and masks to FP32 for products, sums, counts
+    and division, then casts the mean back to the feature dtype. Representable means no longer overflow
+    just because their intermediate sums or counts exceed FP16 range.
+
+* **training:** validation track plots use the same sequence normalization, content-mask resolution
+    and mask-aware model forwarding as validation loss and metrics, including multi-species batches.
+    Collected plot predictions are converted to FP32 for NumPy compatibility under BF16 autocast.
 
 * **models:** `EnformerWrapper` now crops its output to exactly `output_bins`, in `create_enformer`,
   checkpoint reloads and `from_pretrained`. Before, the crop stayed at 896 bins whatever `output_bins`

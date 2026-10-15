@@ -29,7 +29,7 @@ Data.from_arrays(
     seq, targets, *, tracks, sequences, species, target_metadata,
     duplicate_sequence_policy="auto", sequence_roles=<omitted>, track_roles=<omitted>
 ) -> Data
-Model(config, *, data=None, checkpoint=None, head=None, config_dirs=<omitted>, **config_params)
+Model(config, *, data=None, checkpoint=None, head=None, output_tracks=None, config_dirs=<omitted>, **config_params)
 Model.from_checkpoint(path) -> Model
 Model.from_module(module: BaseModel) -> Model
 Task(config=None, *, config_dirs=<omitted>, **config_params)
@@ -398,7 +398,7 @@ species-to-list representation. There are three ways to get a Model:
 | Call | Live module | `config` |
 |---|---|---|
 | `Model(config, ...)` | none until an experiment first uses it; then built once | the declaration |
-| `Model.from_checkpoint(path)` | loaded now | `{"model": None, "checkpoint": {...}, "head": None}` |
+| `Model.from_checkpoint(path)` | loaded now | `{"model": None, "checkpoint": {...}, "head": None, "output_tracks": None}` |
 | `Model.from_module(module)` | the caller's module, borrowed | raises `ValueError` |
 
 ```python
@@ -460,12 +460,37 @@ Model("crested").target_names                     # ValueError: filled from Data
   never rebuilt, reloaded, reseeded, copied or moved. Training updates that module, so
   independent folds or replicates need separate Models; separate declarations with the
   same seed build separate, equal modules. Properties then read the live module.
-- `config` is `{"model", "checkpoint", "head"}` with filled and resolved values:
+- `config` is `{"model", "checkpoint", "head", "output_tracks"}` with filled and resolved values:
   `model` records Data-filled values (with a checkpoint, the architecture config and
   explicit geometry only; `None` after `from_checkpoint`), `checkpoint` is
   `{"reference", "kind", "checkpoint_source"}` or `None`, and `head` is the head config
-  or `None`. It describes the declaration or checkpoint, not later edits to the live
+  or `None`, and `output_tracks` the requested output list or `None`. It describes the declaration or checkpoint, not later edits to the live
   module, so reading it does not prove the Model can be exported.
+- **Output adaptation of a DilatedCNN checkpoint.** Two explicit, exclusive operations:
+
+  ```python
+  Model("dilated_cnn", checkpoint="best.ckpt", output_tracks=["C", "A"])  # keep learned outputs C then A
+  Model("dilated_cnn", checkpoint="best.ckpt", head="dilated_cnn_logits", data=data)  # new raw-logit head
+  ```
+
+  `output_tracks` keeps learned outputs. It needs a checkpoint, takes an ordered list of distinct names,
+  excludes `head`, and with `data=` must equal the Data's tracks (a selection is never inferred from Data).
+  It copies the readout rows saved under those names (by name, not position or size), with their biases or
+  none, and keeps the backbone and output activation. The activation must act on each output on its own
+  (for example `Softplus`, `Sigmoid` or none); `Softmax`-like or per-output-parameter activations are
+  rejected because selecting would change the kept outputs.
+
+  `head=` creates new outputs for the Data's tracks under the build seed and keeps the backbone, including
+  over an already-headed DilatedCNN checkpoint, whose saved readout is discarded. `dilated_cnn_logits`
+  removes the output activation; another DilatedCNN head keeps the activation the checkpoint loaded with.
+
+  Both apply once, when the Model is built: declaring reads no weights, and names are checked against the
+  checkpoint then. Supported checkpoints are a `DilatedCNN` or a `DilatedCNNAdapter` over one, with a plain
+  linear readout and saved, distinct track names; anything else fails. The result is a `DilatedCNNAdapter`.
+  In a finetuning checkpoint or CLI config, a selection is recorded as `finetuning.output_tracks` next to
+  `pretrained_model` (instead of `adapter`). Building from that config selects the same learned rows from the
+  source checkpoint; reloading then replaces them with the saved weights, so `Model.from_checkpoint` returns
+  the trained outputs, never the selection reapplied.
 - `training_config` and `provenance` return the run config and provenance saved with a
   checkpoint, and are `None` when none was saved. No current checkpoint format saves
   them, so they are `None` for every Model today.

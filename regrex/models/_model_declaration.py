@@ -44,7 +44,9 @@ from regrex.models.head_builder import (
     _head_class,
     attach_head,
     check_model_geometry,
+    replaces_saved_head,
     resolve_head_config,
+    select_outputs,
 )
 from regrex.utils.logger import setup_logger
 
@@ -104,6 +106,8 @@ class _Declaration:
     factory (no pre-build checks). ``head`` is the head config, with ``auto`` values
     resolved when ``length`` is known. ``length`` is the required input length: the
     Data length (``data_length``), else an explicit ``input_length``, else ``None``.
+    ``output_tracks`` are the checkpoint's learned outputs to keep, in this order, or
+    ``None``; they are looked up by name when the checkpoint is loaded.
     """
 
     name: str
@@ -116,6 +120,12 @@ class _Declaration:
     length: int | None
     data_length: int | None
     track_ids: tuple[str, ...] | None
+    output_tracks: tuple[str, ...] | None = None
+
+    @property
+    def keeps_saved_head(self) -> bool:
+        """Whether a checkpoint is used with its own outputs, names and order."""
+        return self.checkpoint is not None and self.head is None and self.output_tracks is None
 
     @property
     def attach(self) -> str | None:
@@ -134,6 +144,8 @@ class _Declaration:
             parts.append("checkpoint=...")
         if self.head is not None:
             parts.append("head=...")
+        if self.output_tracks is not None:
+            parts.append("output_tracks=...")
         return f"Model({', '.join(parts)})"
 
 
@@ -147,6 +159,7 @@ def _declare(
     checkpoint: str | Path | Mapping[str, object] | None,
     checkpoint_source: CheckpointSource,
     head: str | Mapping[str, object] | None,
+    output_tracks: Sequence[str] | None = None,
     context: _ConfigContext,
     config_params: Mapping[str, object],
 ) -> _Declaration:
@@ -161,6 +174,7 @@ def _declare(
         )
     species, track_ids, data_length = (None, None, None) if data is None else astuple(data)
     _check_params(config, config_params, checkpoint is not None)
+    selected = _check_output_tracks(output_tracks, checkpoint is not None, head is not None, track_ids)
 
     model_node = _compose_node(_MODEL_GROUP, config, context)
     model_config = cast(dict[str, Any], OmegaConf.to_container(model_node, resolve=False))
@@ -216,9 +230,70 @@ def _declare(
         length=length,
         data_length=data_length,
         track_ids=track_ids,
+        output_tracks=selected,
     )
+    _check_output_architecture(declaration)
     _check_declared_geometry(declaration, conflicts)
     return declaration
+
+
+def _check_output_tracks(
+    output_tracks: Sequence[str] | None, has_checkpoint: bool, has_head: bool, track_ids: tuple[str, ...] | None
+) -> tuple[str, ...] | None:
+    """Validate ``output_tracks`` offline: ordered distinct names, a checkpoint, no head, agreeing Data.
+
+    Whether the checkpoint has these outputs is checked when it is loaded.
+    """
+    if output_tracks is None:
+        return None
+    if isinstance(output_tracks, (str, bytes)) or not isinstance(output_tracks, Sequence):
+        _fail(
+            TypeError,
+            f"output_tracks must be an ordered list of track names, got {type(output_tracks).__name__}; "
+            "an unordered collection or a single string cannot define the output order.",
+        )
+    names = tuple(output_tracks)
+    if not names:
+        _fail(ValueError, "output_tracks is empty; name at least one checkpoint output to keep.")
+    bad = [name for name in names if not isinstance(name, str) or not name]
+    if bad:
+        _fail(TypeError, f"output_tracks must be non-empty strings, got {bad[:5]!r}.")
+    if len(set(names)) != len(names):
+        repeated = sorted({name for name in names if names.count(name) > 1})
+        _fail(ValueError, f"output_tracks must be distinct; repeated: {repeated}.")
+    if not has_checkpoint:
+        _fail(
+            ValueError,
+            "output_tracks selects learned outputs of a checkpoint, so it needs checkpoint=. A model built from "
+            "its config has no learned outputs; name its tracks with Data or target_names instead.",
+        )
+    if has_head:
+        _fail(
+            ValueError,
+            "output_tracks keeps learned outputs while head= creates new ones; use only one. Drop head= to keep "
+            "outputs, or drop output_tracks to replace them.",
+        )
+    if track_ids is not None and track_ids != names:
+        _fail(
+            ValueError,
+            f"output_tracks {list(names)[:10]} conflict with the Data tracks {list(track_ids)[:10]}; they must "
+            "match in order. Omit data= or make output_tracks the Data's tracks: a selection is never inferred "
+            "from the Data.",
+        )
+    return names
+
+
+def _check_output_architecture(declaration: _Declaration) -> None:
+    """Reject ``output_tracks`` for an architecture with no output-selection implementation."""
+    from regrex.models.dilated_cnn import DilatedCNN
+
+    model_class = declaration.model_class
+    if declaration.output_tracks is not None and not issubclass(model_class, DilatedCNN):
+        _fail(
+            ValueError,
+            f"output_tracks is supported for DilatedCNN checkpoints only; model config {declaration.name!r} "
+            f"builds {model_class.__name__}.",
+        )
 
 
 def _check_params(config: str, config_params: Mapping[str, object], has_checkpoint: bool) -> None:
@@ -450,7 +525,8 @@ PROPERTIES = ("input_length", "bin_size", "output_bins", "target_names", "output
 class _Value:
     """A property value and its source, or ``reason`` it is not known before a build.
 
-    ``source`` is ``"data"``, ``"parameter"``, ``"config"``, ``"constraints"``, ``"head"``
+    ``source`` is ``"data"``, ``"parameter"``, ``"config"``, ``"constraints"``, ``"head"``,
+    ``"output_tracks"`` (requested names, checked against the checkpoint when it is loaded)
     or ``"unresolved"`` (then ``value`` is ``None`` and ``reason`` is the error message).
     """
 
@@ -474,7 +550,9 @@ def _resolve(declaration: _Declaration, name: str) -> _Value:
     )
     constraints = None if declaration.model_class is None else declaration.model_class.constraints
     if name == "target_names":
-        if declaration.checkpoint is not None and declaration.head is None:
+        if declaration.output_tracks is not None:
+            return _Value(list(declaration.output_tracks), "output_tracks")
+        if declaration.keeps_saved_head:
             return after_loading
         if declaration.track_ids is not None:
             return _Value(list(declaration.track_ids), "data")
@@ -541,6 +619,7 @@ def _config(declaration: _Declaration) -> dict[str, Any]:
         "model": copy.deepcopy(dict(declaration.model_config)),
         "checkpoint": None if declaration.checkpoint is None else declaration.checkpoint.config(),
         "head": None if declaration.head is None else copy.deepcopy(dict(declaration.head)),
+        "output_tracks": None if declaration.output_tracks is None else list(declaration.output_tracks),
     }
 
 
@@ -576,8 +655,7 @@ def _materialize(declaration: _Declaration, *, seed: int) -> BaseModel:
     """
     if isinstance(seed, bool) or not isinstance(seed, int):
         _fail(TypeError, f"seed must be an int, got {type(seed).__name__}.")
-    keeps_saved_head = declaration.checkpoint is not None and declaration.head is None
-    target_names = None if keeps_saved_head else _get(declaration, "target_names")
+    target_names = None if declaration.keeps_saved_head else _get(declaration, "target_names")
     if declaration.at_cut_point:
         _get(declaration, "input_length")
 
@@ -590,17 +668,21 @@ def _materialize(declaration: _Declaration, *, seed: int) -> BaseModel:
             backbone = built
         else:
             backbone = _load_checkpoint(declaration)
-        if declaration.head is None:
+        module: BaseModel
+        if declaration.output_tracks is not None:
+            module, _ = select_outputs(backbone, declaration.output_tracks)
+        elif declaration.head is None:
             module = backbone
         else:
             names = cast(list[str], target_names)
-            module, _ = attach_head(
+            attached, _ = attach_head(
                 backbone,
                 declaration.head,
                 num_tracks=len(names),
                 input_length=declaration.length if declaration.at_cut_point else None,
             )
-            module.target_names = names
+            attached.target_names = names
+            module = attached
     _check_built(declaration, module, target_names)
     return module
 
@@ -630,11 +712,15 @@ def _load_checkpoint(declaration: _Declaration) -> BaseModel:
             f"{expected.__name__}, but the checkpoint holds {type(backbone).__name__}. "
             "Choose the model config for the checkpoint's architecture.",
         )
-    if declaration.head is not None and isinstance(loaded, BaseAdapter):
+    if (
+        declaration.head is not None
+        and isinstance(loaded, BaseAdapter)
+        and not replaces_saved_head(loaded, declaration.head)
+    ):
         _fail(
             NotImplementedError,
-            f"The checkpoint already carries a head ({type(loaded).__name__}); replacing a saved head "
-            "is not supported yet. Use head=None to keep it.",
+            f"The checkpoint already carries a head ({type(loaded).__name__}); only a DilatedCNNAdapter can be "
+            "replaced, by another DilatedCNNAdapter head at the output. Use head=None to keep it.",
         )
     return loaded
 
@@ -649,8 +735,7 @@ def _check_built(
     geometry; a config-built model or a head at a cut point must match its declaration.
     The built model's own constraints are checked last.
     """
-    keeps_saved_head = declaration.checkpoint is not None and declaration.head is None
-    if keeps_saved_head and declaration.track_ids is not None:
+    if declaration.keeps_saved_head and declaration.track_ids is not None:
         saved = module.target_names
         if isinstance(saved, dict) or list(saved) != list(declaration.track_ids):
             logger.error(
