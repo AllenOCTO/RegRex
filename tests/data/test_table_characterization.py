@@ -76,7 +76,7 @@ def test_exported_store_matches_the_fixture(table: Path, tmp_path: Path) -> None
 
     # The stored loader's masks, split by split, in stored order.
     loader = ZarrDataModule(**dict(data.config), batch_size=8, num_workers=0, pin_memory=False)
-    loader.setup("train")
+    loader.setup(None)  # train, val and test datasets
     for split, rows in fx.MEMBERSHIP.items():
         batch = next(iter(getattr(loader, f"{split}_dataloader")()))
         index = batch["index"].tolist()
@@ -120,3 +120,29 @@ def test_strict_rows_round_trip_exactly(tmp_path: Path) -> None:
     pd.testing.assert_frame_equal(
         data.sequences[["id", "source_row"]], pd.DataFrame({"id": ["c0", "c8", "c9"], "source_row": [0, 1, 2]})
     )
+
+
+def test_setup_prepares_each_retained_row_once_and_builds_no_container(
+    table: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The datasets are views of the prepared arrays: one crop/pad per retained row, no SequenceData."""
+    import regrex.data.sequence_data as sequence_data
+    import regrex.data.table_preparation as table_preparation
+
+    calls = {"crop_pad": 0, "containers": 0}
+    original = table_preparation.center_pad_or_crop
+
+    def counting(*args, **kwargs):
+        calls["crop_pad"] += 1
+        return original(*args, **kwargs)
+
+    def forbidden(self, *args, **kwargs):
+        calls["containers"] += 1
+        raise AssertionError("setup built a SequenceData container instead of serving prepared arrays")
+
+    monkeypatch.setattr(table_preparation, "center_pad_or_crop", counting)
+    monkeypatch.setattr(sequence_data.SequenceData, "__init__", forbidden)
+    dm = datamodule(table)
+    dm.setup()
+    assert calls == {"crop_pad": len(fx.RETAINED_SOURCE_ROWS), "containers": 0}
+    assert sum(len(getattr(dm, f"{s}_dataset")) for s in ("train", "val", "test")) == len(fx.RETAINED_SOURCE_ROWS)

@@ -58,8 +58,10 @@ class TableSource:
         n_bytes: Its size.
         delimiter: The field delimiter used.
         frame: One row per data record, all columns ``str``; the index is a ``RangeIndex``.
+            Borrowed read-only by every consumer; see :meth:`check_unchanged`.
         lines: 1-based file line on which each data record starts, so a quoted multi-line record
             is still named by its first line.
+        frame_digest: Content digest of ``frame`` at read time (:func:`frame_digest`).
     """
 
     path: Path
@@ -68,6 +70,24 @@ class TableSource:
     delimiter: str
     frame: pd.DataFrame
     lines: npt.NDArray[np.int64]
+    frame_digest: str
+
+    def check_unchanged(self) -> None:
+        """Fail unless ``frame`` still holds exactly the values parsed from the file.
+
+        Consumers borrow the frame read-only. A caller that edits it and then prepares or exports
+        it would otherwise get provenance naming the file and its SHA-256 for values that are not in
+        the file. Write the modified table and read it again instead.
+
+        Raises:
+            ValueError: The frame's columns or values differ from the parsed snapshot.
+        """
+        if frame_digest(self.frame) != self.frame_digest:
+            _fail(
+                ValueError,
+                f"{self.label}: the parsed frame was modified after it was read, so its provenance would misstate "
+                f"the source {self.path}. Write the modified table to a new file and read that instead.",
+            )
 
     @property
     def label(self) -> str:
@@ -82,17 +102,28 @@ class TableSource:
         return {"name": self.path.name, "sha256": self.sha256, "bytes": self.n_bytes, "delimiter": self.delimiter}
 
 
-def _scan_records(text: str, delimiter: str) -> tuple[list[str], list[int], tuple[int, int, str] | None]:
-    """Header, start line of each non-empty data record, and the first NUL-bearing field, if any.
+def frame_digest(frame: pd.DataFrame) -> str:
+    """Content digest of a text frame (column names and cell values, in order)."""
+    hasher = hashlib.sha256(repr([str(column) for column in frame.columns]).encode())
+    hasher.update(pd.util.hash_pandas_object(frame.astype(str), index=False).to_numpy().tobytes())
+    return hasher.hexdigest()
+
+
+def _scan_records(
+    text: str, delimiter: str
+) -> tuple[list[str], list[int], tuple[int, int, str] | None, tuple[int, int, int] | None]:
+    """Header, start line of each non-empty data record, the first NUL-bearing field and the first bad width.
 
     Blank lines are skipped as pandas skips them, so record positions match frame rows. The
     returned NUL location is ``(record_index, line, column_name)`` with ``record_index=-1`` for
-    the header.
+    the header; the width location is ``(record_index, line, n_fields)`` for the first data record
+    whose field count differs from the header's.
     """
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
     header: list[str] = []
     lines: list[int] = []
     nul: tuple[int, int, str] | None = None
+    width: tuple[int, int, int] | None = None
     line = 1
     for position, record in enumerate(reader):
         is_header = position == 0
@@ -100,6 +131,8 @@ def _scan_records(text: str, delimiter: str) -> tuple[list[str], list[int], tupl
             header = record
         elif record:
             lines.append(line)
+            if width is None and len(record) != len(header):
+                width = (len(lines) - 1, line, len(record))
         if nul is None:
             for column, value in enumerate(record):
                 if "\x00" in value:
@@ -107,7 +140,7 @@ def _scan_records(text: str, delimiter: str) -> tuple[list[str], list[int], tupl
                     nul = (-1 if is_header else len(lines) - 1, line, name)
                     break
         line = reader.line_num + 1
-    return header, lines, nul
+    return header, lines, nul, width
 
 
 def read_table(path: str | Path, *, delimiter: str | None = None) -> TableSource:
@@ -143,13 +176,21 @@ def read_table(path: str | Path, *, delimiter: str | None = None) -> TableSource
         text = source.decode("utf-8")
     except UnicodeDecodeError as exc:
         _fail(ValueError, f"{label}: not UTF-8 text at byte {exc.start}: {exc.reason}.")
-    header, lines, nul = _scan_records(text, delimiter)
+    header, lines, nul, width = _scan_records(text, delimiter)
     if nul is not None:
         record, line, column = nul
         where = "the header" if record < 0 else f"row {record} (line {line})"
         _fail(
             ValueError,
             f"{label}: {where} column {column!r} contains a NUL byte. Fields are never truncated; fix the table.",
+        )
+    if width is not None:
+        record, line, n_fields = width
+        _fail(
+            ValueError,
+            f"{label}: row {record} (line {line}) has {n_fields} field(s) but the header names {len(header)} "
+            f"column(s). Every record must have one field per header column (an empty field is written as "
+            "nothing between delimiters); fields are never dropped, filled or turned into an index.",
         )
     if not any(name.strip() for name in header):
         _fail(ValueError, f"{label}: the first line must be a header naming the columns.")
@@ -161,7 +202,9 @@ def read_table(path: str | Path, *, delimiter: str | None = None) -> TableSource
         _fail(ValueError, f"{label}: the table has no data rows.")
     if len(frame) != len(lines):
         _fail(ValueError, f"{label}: counted {len(lines)} records but parsed {len(frame)} rows; check quoting.")
-    return TableSource(path, sha256, len(source), delimiter, frame, np.asarray(lines, dtype=np.int64))
+    return TableSource(
+        path, sha256, len(source), delimiter, frame, np.asarray(lines, dtype=np.int64), frame_digest(frame)
+    )
 
 
 def require_columns(source: TableSource, columns: Mapping[str, str | None]) -> None:

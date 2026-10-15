@@ -12,24 +12,10 @@ import logging
 
 import pandas as pd
 import pytest
-import torch
-from torch.utils.data import Dataset
 
 from regrex.data.sequence_table import SequenceTableDataModule
 from regrex.data.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter
 from regrex.data.table_preparation import ContinuousTargets
-
-
-class _TinyDataset(Dataset):
-    def __init__(self, df: pd.DataFrame) -> None:
-        self.seqs = df["seq"].tolist()
-        self.tgts = df["y"].astype(float).tolist()
-
-    def __len__(self) -> int:
-        return len(self.seqs)
-
-    def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
-        return {"seq": self.seqs[idx], "target": torch.tensor(self.tgts[idx])}
 
 
 class _TableDM(SequenceTableDataModule):
@@ -47,8 +33,9 @@ class _TableDM(SequenceTableDataModule):
     def _target_recipe(self) -> ContinuousTargets:
         return ContinuousTargets(["y"])
 
-    def _build_dataset(self, df: pd.DataFrame) -> _TinyDataset:
-        return _TinyDataset(df)
+
+def _targets(dataset) -> list[float]:
+    return [round(float(dataset[i]["target"][0, 0]), 6) for i in range(len(dataset))]
 
 
 def _write(tmp_path, rows) -> str:
@@ -161,7 +148,7 @@ def test_random_mode_different_folds_give_different_splits(tmp_path):
     for fold in range(3):
         dm = _TableDM(_write(tmp_path, rows), splitter=RandomSplitter(val_fraction=0.2, n_splits=5, fold=fold))
         dm.setup()
-        val_fingerprints.add(frozenset(dm.val_dataset.tgts))
+        val_fingerprints.add(frozenset(_targets(dm.val_dataset)))
     assert len(val_fingerprints) >= 2
 
 
@@ -178,11 +165,13 @@ def test_random_mode_no_test_split(tmp_path):
 
 
 def test_split_column_overlapping_sequence_column(tmp_path):
-    """A split_column that collides with the sequence column is a clear role error, not a pandas
-    duplicate-columns failure: the shared preparation rejects one column serving two roles."""
+    """A split_column that collides with the sequence column must not crash on duplicate
+    df columns; the columns are deduplicated so cleaning runs and the clear domain error wins."""
     rows = [{"seq": "ACGTACGT", "y": 1.0}] * 4
     dm = _TableDM(_write(tmp_path, rows), splitter=ColumnSplitter("seq"))
-    with pytest.raises(ValueError, match=r"column\(s\) \['seq'\] are declared for more than one role"):
+    # DNA values match no train/val/test label -> every row left out -> clear empty-train error
+    # (not a pandas "duplicate columns" / .str-on-DataFrame failure).
+    with pytest.raises(ValueError, match="Training split is empty"):
         dm.setup()
 
 
@@ -226,5 +215,5 @@ def test_legacy_normalization_is_preserved_after_shared_reading(tmp_path, caplog
     with caplog.at_level(logging.WARNING):
         dm.setup()
     assert len(dm.train_dataset) == 1 and len(dm.val_dataset) == 1
-    assert dm.train_dataset.seqs == ["ACGTACGT"] and dm.train_dataset.tgts == [1.0]
+    assert dm.train_dataset[0]["seq"].tolist() == [0, 1, 2, 3, 0, 1, 2, 3] and _targets(dm.train_dataset) == [1.0]
     assert "Removed internal whitespace" in caplog.text

@@ -24,11 +24,10 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Mapping, Sized
 from pathlib import Path
-from typing import cast
+from typing import Self, cast
 
 import lightning as L
 import numpy as np
-import pandas as pd
 import torch
 from torch.utils.data import DataLoader, Dataset
 
@@ -50,12 +49,7 @@ logger = setup_logger(__name__)
 
 
 class SequenceItemDataset(Dataset):
-    """Shared per-item adapter serving ``{"seq", "target", "content_mask"}``.
-
-    Both the classification and regression datasets are the same thin adapter over a
-    :class:`~regrex.data.sequence_data.SequenceData` — only the target accessor differs.
-    Subclasses pass the precomputed ``(N, 1, C)`` target tensor and ``celltype_names``;
-    the integer-encoded sequences and content mask come from the shared ``SequenceData``.
+    """Per-item adapter over prepared arrays serving ``{"seq", "target", "content_mask"}``.
 
     ``__getitem__`` returns ``{"seq": LongTensor (input_length,), "target": FloatTensor (1, C),
     "content_mask": BoolTensor (input_length,)}``. ``content_mask`` is ``True`` at real
@@ -63,13 +57,37 @@ class SequenceItemDataset(Dataset):
     :data:`~regrex.utils.sequence_encoding.CONTENT_MASK_CONTENT`); it is carried through the
     batch for mask-aware pooling. ``celltype_names`` is the name ``train.py`` reads to size
     the finetuning head.
+
+    The tensors are the dataset's values; nothing is encoded, cropped, padded or converted here.
+    :func:`from_sequence_data` adapts an in-memory :class:`~regrex.data.sequence_data.SequenceData`
+    container, and the table datamodules pass the rows of a
+    :class:`~regrex.data.table_preparation.PreparedTable`.
     """
 
-    def __init__(self, data: SequenceData, targets: torch.Tensor, celltype_names: list[str]) -> None:
-        self._seqs = data.integer_encoded
+    def __init__(
+        self, seqs: torch.Tensor, targets: torch.Tensor, content_masks: torch.Tensor, celltype_names: list[str]
+    ) -> None:
+        if (
+            seqs.ndim != 2
+            or content_masks.shape != seqs.shape
+            or targets.ndim != 3
+            or targets.shape[0] != seqs.shape[0]
+        ):
+            msg = (
+                f"SequenceItemDataset needs seqs (N, L), content_masks (N, L) and targets (N, 1, C); got "
+                f"{tuple(seqs.shape)}, {tuple(content_masks.shape)} and {tuple(targets.shape)}."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        self._seqs = seqs
         self._targets = targets
-        self._content_masks = data.content_mask
+        self._content_masks = content_masks
         self._celltype_names = list(celltype_names)
+
+    @classmethod
+    def from_sequence_data(cls, data: SequenceData, targets: torch.Tensor, celltype_names: list[str]) -> Self:
+        """Adapt a sequence container: its integer encoding, its content mask and a precomputed ``(N, 1, C)`` target."""
+        return cls(data.integer_encoded, targets, data.content_mask, celltype_names)
 
     @property
     def celltype_names(self) -> list[str]:
@@ -87,12 +105,12 @@ class SequenceItemDataset(Dataset):
 
 
 class SequenceTableDataModule(L.LightningDataModule):
-    """Read a CSV/TSV of sequences + target(s), split, and serve dataloaders.
+    """Read a CSV/TSV of sequences + target(s), prepare it, split it and serve dataloaders.
 
-    Subclasses implement the target-specific hooks; everything else (table cleaning,
-    splitting, dataloaders) is shared.  The split strategy is an injected
-    :class:`~regrex.data.splitters.Splitter` — the datamodule has no split-specific
-    parameters of its own.
+    Subclasses name the target recipe; everything else (the ``configured`` preparation,
+    per-split datasets over the prepared arrays, dataloaders and :meth:`to_store`) is shared.
+    The split strategy is an injected :class:`~regrex.data.splitters.Splitter` — the datamodule
+    has no split-specific parameters of its own.
     """
 
     def __init__(
@@ -171,10 +189,6 @@ class SequenceTableDataModule(L.LightningDataModule):
     def _install(self, prepared: PreparedTable) -> None:
         """Record derived state from the prepared table before datasets are built (optional)."""
 
-    def _build_dataset(self, df: pd.DataFrame) -> Dataset:
-        """Build a ``Dataset`` from a split's subset (already row-sliced, index-reset)."""
-        raise NotImplementedError
-
     # ------------------------------------------------------------------
     # Shared implementation
     # ------------------------------------------------------------------
@@ -199,24 +213,30 @@ class SequenceTableDataModule(L.LightningDataModule):
         every cell is text, and NUL bytes or repeated header names fail instead of silently
         truncating or renaming fields. The ``configured`` policy
         (:data:`~regrex.data.table_preparation.PREPARATION_MODES`) is this datamodule's explicit
-        normalization: sequences lose all whitespace, target cells are trimmed at the edges, rows
-        with a blank sequence or target are dropped, sequences are centre cropped/padded to
-        ``input_length`` with ``N`` fill, and rows the splitter leaves unassigned are left out.
+        normalization, crop/pad and split handling; the prepared arrays are what the datasets serve.
         """
         return prepare_table(read_table(self.table_path), self._specification(), preparation="configured")
 
     def setup(self, stage: str | None = None) -> None:
-        """Load the table, prepare and split it, and build the train/val/(test) datasets."""
+        """Load the table, prepare and split it, and build the train/val/(test) datasets.
+
+        Each dataset is a view of the prepared arrays for its split, in the splitter's order; no
+        sequence is encoded, cropped or padded again and no target is converted again.
+        """
         prepared = self._prepare()
         self._install(prepared)
-        df = prepared.frame
-        split = prepared.split_indices
+        seqs = torch.from_numpy(prepared.seq.astype(np.int64))
+        masks = torch.from_numpy(prepared.content_masks())
+        targets = torch.from_numpy(prepared.target)
+        names = list(prepared.track_ids)
 
         def subset(idx: np.ndarray | None) -> Dataset | None:
             if idx is None or len(idx) == 0:
                 return None
-            return self._build_dataset(df.iloc[idx].reset_index(drop=True))
+            rows = torch.as_tensor(np.asarray(idx, dtype=np.int64))
+            return SequenceItemDataset(seqs[rows], targets[rows], masks[rows], names)
 
+        split = prepared.split_indices
         self.train_dataset = subset(split.train)
         self.val_dataset = subset(split.val)
         self.test_dataset = subset(split.test)

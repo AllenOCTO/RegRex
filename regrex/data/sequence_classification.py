@@ -31,28 +31,25 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pandas as pd
-
 from regrex.data.labeled_sequence_data import LabeledSequenceData
 from regrex.data.sequence_table import SequenceItemDataset, SequenceTableDataModule
 from regrex.data.splitters import Splitter
 from regrex.data.table_preparation import CategoricalTarget, PreparedTable
-from regrex.data.target_conversion import categorical_labels
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import N_INDEX
 
 logger = setup_logger(__name__)
 
 
 class SequenceClassificationDataset(SequenceItemDataset):
-    """Per-item adapter over a ``LabeledSequenceData`` with one-hot ``(1, C)`` targets.
+    """Per-item classification dataset over an in-memory :class:`~regrex.data.labeled_sequence_data.LabeledSequenceData`.
 
-    Serves ``{"seq", "target", "content_mask"}``; see :class:`SequenceItemDataset` for the
-    shared item contract. ``celltype_names`` here are the class names.
+    ``target`` is the one-hot class ``(1, C)`` float32 and ``celltype_names`` are the class names.
+    The table datamodule serves prepared arrays through :class:`SequenceItemDataset` directly; this
+    class adapts an independently built container.
     """
 
     def __init__(self, data: LabeledSequenceData) -> None:
-        super().__init__(data, data.one_hot_targets(), data.celltype_names)
+        super().__init__(data.integer_encoded, data.one_hot_targets(), data.content_mask, data.celltype_names)
 
 
 class SequenceClassificationDataModule(SequenceTableDataModule):
@@ -129,16 +126,3 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
         """Record the class order the shared preparation resolved (supplied, or sorted labels)."""
         self._resolved_class_names = list(prepared.track_ids)
         self._name_to_idx = {name: i for i, name in enumerate(self._resolved_class_names)}
-
-    def _build_dataset(self, df: pd.DataFrame) -> SequenceClassificationDataset:
-        labels, _ = categorical_labels(
-            df, self.label_column, self._resolved_class_names, label=f"{type(self).__name__} {self.table_path.name}"
-        )
-        data = LabeledSequenceData(
-            sequences=df[self.sequence_column].tolist(),
-            labels=labels,
-            class_names=self._resolved_class_names,
-            input_length=self.input_length,
-            pad_value=N_INDEX,
-        )
-        return SequenceClassificationDataset(data)

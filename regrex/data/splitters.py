@@ -58,6 +58,13 @@ class Splitter(ABC):
     def split(self, df: pd.DataFrame, *, stratify_labels: np.ndarray | None, seed: int) -> SplitIndices:
         """Return row indices for train/val/test splits.
 
+        Contract for every strategy, built in or custom: read ``df`` only (never mutate it or
+        the labels), be deterministic for ``seed``, and return 1-D integer arrays of distinct row
+        positions in ``[0, len(df))`` with no row in two splits. The order within an array is the
+        order a per-split dataset serves. A row in no array is left out by the configured
+        preparation and rejected by strict export. Returned membership is validated by
+        :func:`split_assignments`; the strategy need not re-validate it.
+
         Args:
             df: The full (already-cleaned) table.  Strategies read only the columns
                 returned by :meth:`extra_columns` from it.
@@ -254,9 +261,26 @@ def split_assignments(split: SplitIndices, n_rows: int, *, label: str, allow_una
     for name, indices in (("train", split.train), ("val", split.val), ("test", split.test)):
         if indices is None:
             continue
-        rows = np.asarray(indices, dtype=np.int64).ravel()
+        rows = np.asarray(indices)
+        if rows.ndim != 1:
+            msg = f"{label}: {name} indices must be a 1-D array of row positions; got shape {rows.shape}."
+            logger.error(msg)
+            raise ValueError(msg)
+        if rows.dtype.kind not in "iu":
+            msg = (
+                f"{label}: {name} indices must be integer row positions; got dtype {rows.dtype}. Boolean masks "
+                "and fractional positions are not row indices."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        rows = rows.astype(np.int64)
         if rows.size and (rows.min() < 0 or rows.max() >= n_rows):
             msg = f"{label}: {name} indices fall outside [0, {n_rows}): range [{rows.min()}, {rows.max()}]."
+            logger.error(msg)
+            raise ValueError(msg)
+        repeated = rows[pd.Index(rows).duplicated()]
+        if repeated.size:
+            msg = f"{label}: row {int(repeated[0])} appears more than once in {name!r}."
             logger.error(msg)
             raise ValueError(msg)
         taken = rows[assignments[rows] != ""]
