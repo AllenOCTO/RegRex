@@ -423,6 +423,59 @@ def test_d_exporting_a_prepared_result_does_not_interpret_the_source(
     assert report.preparation == preparation and report.n_rows == prepared.n_rows
 
 
+@pytest.mark.parametrize("preparation", ["strict", "configured"])
+def test_e_prepared_result_is_independent_of_caller_owned_configuration_and_metadata(
+    tmp_path: Path, preparation: str
+) -> None:
+    """Editing the specification's annotations, the splitter, a supplied VariableInfo (nested attrs
+    included) or the splitter's returned arrays after preparation changes neither the prepared
+    result nor the store exported from it."""
+    import dataclasses
+
+    from regrex.data.annotations import PROVENANCE_ATTR, VariableInfo
+    from regrex.data.dataset_store import resolve
+    from regrex.data.table_export import export_prepared_table
+
+    rows = fx.STRICT_ROWS if preparation == "strict" else fx.ROWS
+    fx.write_table(tmp_path / "t.tsv", rows)
+    path = tmp_path / "t.tsv"
+    info = VariableInfo("User note", attrs={"method": {"k": 1}})
+    annotations = {"note": AnnotationColumn(description=info)}
+    splitter = ColumnSplitter("partition", strict=preparation == "strict")
+    specification = dataclasses.replace(
+        _dm(path, splitter=splitter)._specification(), id_column="construct_id", annotations=annotations
+    )
+    prepared = prepare_table(read_table(path), specification, preparation=preparation)
+    assert not hasattr(prepared, "specification")
+    expected_splits = prepared.splits.tolist()
+
+    # Caller-side edits after preparation.
+    splitter.split_column = "renamed"
+    annotations["extra"] = AnnotationColumn(description="added later")
+    annotations["left_pad"] = AnnotationColumn(description="would collide")
+    info.attrs["method"]["k"] = 999
+    assert prepared.annotations["note"].info.attrs == {"method": {"k": 1}}
+    assert prepared.split_column == "partition" and "extra" not in prepared.annotations
+
+    report = export_prepared_table(prepared, tmp_path / "out.zarr", species=SPECIES, duplicate_sequence_policy="allow")
+    data = regrex.Data(report.store_path).split("partition")
+    frame = data.sequences
+    assert report.split_column == "partition" and frame["partition"].tolist() == expected_splits
+    assert "renamed" not in frame and "extra" not in frame and "left_pad" in frame  # left_pad is the geometry count
+    dataset = resolve(report.store_path, SPECIES, "sequences").dataset()
+    assert dataset.attrs[PROVENANCE_ATTR]["split"]["column"] == "partition"
+    assert dataset["note"].attrs["method"] == {"k": 1}
+
+
+def test_e_split_indices_are_copies_of_what_a_custom_splitter_returned(tmp_path: Path) -> None:
+    rows = [("a", "ACGTACGTAC", "1.0", "x"), ("b", "ACGTACGTAC", "2.0", "y"), ("c", "ACGTACGTAC", "3.0", "z")]
+    path = _write(tmp_path / "t.tsv", rows)
+    splitter = _Returns(np.array([2, 0]), np.array([1]))
+    prepared = prepare_table(read_table(path), _dm(path, splitter=splitter)._specification(), preparation="configured")
+    splitter.indices.train[:] = 0
+    assert prepared.split_indices.train.tolist() == [2, 0] and prepared.split_indices.val.tolist() == [1]
+
+
 @pytest.mark.parametrize(("preparation", "length"), [("strict", 10), ("configured", 10), ("configured", 14)])
 def test_c_coordinate_annotations_keep_their_role_under_both_policies(
     tmp_path: Path, preparation: str, length: int

@@ -13,13 +13,17 @@ Ownership: the source frame is read here and nowhere later. The result is self-c
 every array it holds (sequences, geometry, targets, membership, resolved IDs and parsed annotation
 values) and keeps only the source's frame-free :class:`~regrex.data.table_source.TableIdentity`,
 so a consumer can drop the source, or the file can change, without affecting what the result
-describes. The source and the specification are never mutated. Built-in splitters are
+describes. Neither the specification nor its splitter is retained: the names and settings the
+export needs (length, split column, strategy) are copied into the result, and annotation metadata
+is deep-copied, so editing the caller's objects after preparation changes nothing. The source and
+the specification are never mutated. Built-in splitters are
 deterministic for the explicit seed and do not mutate their input (see
 :class:`~regrex.data.splitters.Splitter`).
 """
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -187,7 +191,7 @@ class TableSpecification:
     The table datamodules build one from their constructor arguments; the standalone export builds
     one from its flat arguments. IDs and annotations are declared here because the prepared result
     carries them; the output location and the duplicate policy are export settings and are not part
-    of it. A specification is borrowed read-only by preparation.
+    of it. A specification is borrowed read-only by preparation and not retained by the result.
 
     Attributes:
         sequence_column: Column of DNA strings.
@@ -251,11 +255,18 @@ class PreparedTable:
     result is self-contained: every array is a new object owned by it, IDs are resolved and
     annotation values parsed, and only the source's frame-free identity is kept. Consumers take
     sequences, targets, membership, IDs and annotations from here and never read the source again.
+    The specification and its splitter are not retained; the settings below are copies.
 
     Attributes:
         source: The identity of the table that was read (path, fingerprint, size, delimiter, rows).
-        specification: The specification it was prepared under (borrowed, never mutated).
         preparation: The policy applied.
+        sequence_length: Stored sequence length ``L`` every row was prepared to.
+        split_column: The split variable's name: the supplied column, or the generated ``split_name``.
+        split_from_column: Whether the split was read from a supplied column (its original-text
+            companion name is then reserved).
+        split_strategy: The splitter's class name.
+        split_label: The splitter's one-line description.
+        seed: The seed a generating splitter ran from.
         source_rows: Original 0-based data row of each retained row, ``(N,)``.
         dropped: Rows removed per reason (``blank_sequence_or_target``, ``unassigned_split``).
         ids: Unique row IDs ``(N,)``: the declared column's text as written, or generated from the
@@ -279,8 +290,13 @@ class PreparedTable:
     """
 
     source: TableIdentity
-    specification: TableSpecification
     preparation: TablePreparationMode
+    sequence_length: int
+    split_column: str
+    split_from_column: bool
+    split_strategy: str
+    split_label: str
+    seed: int
     source_rows: npt.NDArray[np.int64]
     dropped: Mapping[str, int]
     ids: npt.NDArray[np.object_]
@@ -299,10 +315,6 @@ class PreparedTable:
     @property
     def n_rows(self) -> int:
         return int(len(self.source_rows))
-
-    @property
-    def sequence_length(self) -> int:
-        return self.specification.sequence_length
 
     def padding(self) -> tuple[npt.NDArray[np.int32], npt.NDArray[np.int32]]:
         """Left and right fill counts per row from the centre pad geometry."""
@@ -476,7 +488,9 @@ def _prepared_annotation(
 
     Coordinates keep their canonical meaning and role; under ``configured`` preparation the
     description says they locate the source sequence before the centre crop/pad, because the
-    stored window is not rewritten into genomic coordinates.
+    stored window is not rewritten into genomic coordinates. A supplied
+    :class:`~regrex.data.annotations.VariableInfo` is deep-copied (its ``attrs`` included), so the
+    caller's object is not shared with the result.
 
     Raises:
         ValueError: The declared kind contradicts a coordinate's schema kind, a value does not parse,
@@ -485,7 +499,7 @@ def _prepared_annotation(
     kind: VariableKind = SEQUENCES.coordinates.get(name, column.kind)
     if name in SEQUENCES.coordinates and column.kind != "str" and column.kind != kind:
         _fail(ValueError, f"{label}: coordinate column {name!r} is {kind}, not {column.kind}.")
-    description = column.description
+    description = copy.deepcopy(column.description)
     if name in SEQUENCES.coordinates:
         if description is None and preparation == "configured":
             description = (
@@ -642,6 +656,7 @@ def prepare_table(
     assignments = split_assignments(
         indices, len(frame), label=f"{label} {splitter.describe()}", allow_unassigned=not strict
     )
+    indices = SplitIndices(*(None if a is None else np.array(a, dtype=np.int64) for a in indices))  # owned copies
     kept = np.flatnonzero(assignments != "").astype(np.int64)
     if len(kept) != len(frame):
         dropped[_UNASSIGNED_ROWS] = len(frame) - len(kept)
@@ -720,8 +735,13 @@ def prepare_table(
     }
     return PreparedTable(
         source=source.identity,
-        specification=specification,
         preparation=preparation,
+        sequence_length=length,
+        split_column=specification.split_column,
+        split_from_column=column_splitter is not None,
+        split_strategy=type(splitter).__name__,
+        split_label=splitter.describe(),
+        seed=specification.seed,
         source_rows=source_rows,
         dropped=dropped,
         ids=ids,
