@@ -279,46 +279,148 @@ def test_a_schema_adapter_refuses_a_colliding_specification_when_called_directly
             prepared,
             species=SPECIES,
             duplicate_sequence_policy="allow",
-            id_column=None,
-            annotations={},
             description=None,
             produced_by="test",
             recipe=None,
         )
 
 
-def test_b_source_edits_after_preparation_are_rejected_at_publication(tmp_path: Path) -> None:
-    from regrex.data.store_assembly import publish_new_store
-    from regrex.data.table_export import publication_from_prepared_table
+def _export_specification(path: Path, **overrides):
+    import dataclasses
 
-    frame = pd.DataFrame(fx.STRICT_ROWS, columns=fx.COLUMNS)
-    frame.to_csv(tmp_path / "t.tsv", sep="\t", index=False)
-    specification = _dm(tmp_path / "t.tsv")._specification()
-    settings = {
-        "species": SPECIES,
-        "duplicate_sequence_policy": "allow",
-        "id_column": "construct_id",
-        "annotations": {"note": AnnotationColumn(description="User note")},
-        "description": None,
-        "produced_by": "test",
-        "recipe": None,
-    }
+    settings = {"id_column": "construct_id", "annotations": {"note": AnnotationColumn(description="User note")}}
+    return dataclasses.replace(_dm(path)._specification(), **{**settings, **overrides})
+
+
+def test_b_export_publishes_the_prepared_values_and_never_the_source_frame(tmp_path: Path) -> None:
+    from regrex.data.table_export import export_prepared_table
+
+    fx.write_table(tmp_path / "t.tsv", fx.STRICT_ROWS)
     source = read_table(tmp_path / "t.tsv")
-    prepared = prepare_table(source, specification, preparation="strict")
+    prepared = prepare_table(source, _export_specification(tmp_path / "t.tsv"), preparation="strict")
+    assert not any(isinstance(value, pd.DataFrame) for value in vars(prepared).values())
+    assert not hasattr(prepared.source, "frame") and prepared.source.sha256 == source.sha256
+
+    # Edits to the borrowed frame after preparation, and the file's disappearance, cannot reach the store.
     source.frame.loc[0, "construct_id"] = "edited-after-preparation"
     source.frame.loc[0, "note"] = "edited-note"
-    with pytest.raises(ValueError, match="modified after it was read"):
-        publication_from_prepared_table(prepared, **settings)
-
-    # An unchanged prepared result still publishes, without rereading the file.
-    source = read_table(tmp_path / "t.tsv")
-    prepared = prepare_table(source, specification, preparation="strict")
     (tmp_path / "t.tsv").unlink()
-    publication, _ = publication_from_prepared_table(prepared, **settings)
-    publish_new_store(tmp_path / "ok.zarr", publication, label="test")
-    data = regrex.Data(tmp_path / "ok.zarr")
-    assert data.sequences["id"].tolist() == ["c0", "c8", "c9"]
+    del source
+    report = export_prepared_table(prepared, tmp_path / "ok.zarr", species=SPECIES, duplicate_sequence_policy="allow")
+    data = regrex.Data(report.store_path)
+    assert data.sequences["id"].tolist() == ["c0", "c8", "c9"] == prepared.ids.tolist()
     assert data.sequences["note"].tolist() == [row[4] for row in fx.STRICT_ROWS]
+    assert data.sequences["note"].tolist() == prepared.annotations["note"].values.tolist()
+    assert report.n_source_rows == 3 and report.source_sha256 == prepared.source.sha256
+
+
+@pytest.mark.parametrize("preparation", ["strict", "configured"])
+def test_ids_and_annotations_are_resolved_and_validated_during_preparation(tmp_path: Path, preparation: str) -> None:
+    from regrex.data.table_preparation import GENERATED_ID_FORMAT, PreparedAnnotation
+
+    rows = fx.STRICT_ROWS if preparation == "strict" else fx.ROWS
+    expected_ids = ["c0", "c8", "c9"] if preparation == "strict" else fx.IDS
+    frame = fx.write_table(tmp_path / "t.tsv", rows)
+    path = tmp_path / "t.tsv"
+
+    prepared = prepare_table(read_table(path), _export_specification(path), preparation=preparation)
+    assert prepared.ids.tolist() == expected_ids and prepared.ids.dtype == object
+    note = prepared.annotations["note"]
+    assert isinstance(note, PreparedAnnotation) and note.info == "User note"
+    assert note.values.tolist() == frame["note"].iloc[prepared.source_rows].tolist()
+    assert prepared.provenance["ids"] == {"policy": "supplied", "column": "construct_id"}
+    assert prepared.provenance["columns"]["id"] == "construct_id"
+    assert prepared.provenance["columns"]["annotation[note]"] == "note"
+
+    generated = prepare_table(read_table(path), _export_specification(path, id_column=None), preparation=preparation)
+    assert generated.provenance["ids"] == {"policy": "generated_source_row", "format": GENERATED_ID_FORMAT}
+    assert generated.ids.tolist() == [f"{generated.source.sha256[:12]}-{row}" for row in prepared.source_rows]
+
+    # Every ID/annotation failure is a preparation failure; nothing reaches an export.
+    frame.loc[len(frame) - 1, "construct_id"] = expected_ids[0]
+    frame.to_csv(tmp_path / "dup.tsv", sep="\t", index=False)
+    with pytest.raises(ValueError, match="repeats ID"):
+        prepare_table(
+            read_table(tmp_path / "dup.tsv"), _export_specification(tmp_path / "dup.tsv"), preparation=preparation
+        )
+    with pytest.raises(ValueError, match="needs a description"):
+        prepare_table(
+            read_table(path),
+            _export_specification(path, annotations={"note": AnnotationColumn()}),
+            preparation=preparation,
+        )
+    with pytest.raises(ValueError, match="not a valid integer|integer"):
+        prepare_table(
+            read_table(path),
+            _export_specification(path, annotations={"note": AnnotationColumn("int", "n")}),
+            preparation=preparation,
+        )
+    with pytest.raises(ValueError, match="not found"):
+        prepare_table(read_table(path), _export_specification(path, id_column="absent"), preparation=preparation)
+    with pytest.raises(ValueError, match="already the sequence, target or ID"):
+        prepare_table(
+            read_table(path),
+            _export_specification(path, annotations={"dna": AnnotationColumn(description="x")}),
+            preparation=preparation,
+        )
+
+
+@pytest.mark.parametrize("preparation", ["strict", "configured"])
+def test_d_exporting_a_prepared_result_does_not_interpret_the_source(
+    tmp_path: Path, preparation: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exporting an already prepared result reads no source, resolves no IDs, parses no annotations,
+    encodes/crops no sequence, converts no target and splits nothing again."""
+    from regrex.data import splitters, table_export, table_preparation, table_source
+    from regrex.data.table_export import export_prepared_table
+
+    rows = fx.STRICT_ROWS if preparation == "strict" else fx.ROWS
+    fx.write_table(tmp_path / "t.tsv", rows)
+    path = tmp_path / "t.tsv"
+    prepared = prepare_table(read_table(path), _export_specification(path), preparation=preparation)
+    expected_ids, expected_notes = prepared.ids.tolist(), prepared.annotations["note"].values.tolist()
+    path.unlink()
+
+    def forbidden(name: str):
+        def _call(*args, **kwargs):
+            raise AssertionError(f"export of a prepared result called {name}")
+
+        return _call
+
+    boundaries = {
+        table_source: ["read_table", "frame_digest", "integer_column", "float_column", "require_columns"],
+        table_export: ["read_table", "prepare_table"],
+        table_preparation: [
+            "prepare_table",
+            "exact_sequences",
+            "_configured_rows",
+            "_configured_sequences",
+            "_prepared_annotation",
+            "supplied_ids",
+            "generated_ids",
+            "categorical_labels",
+            "continuous_targets",
+            "one_hot_targets",
+            "seq_to_indices",
+            "center_pad_or_crop",
+            "split_assignments",
+            "require_columns",
+        ],
+    }
+    for module, names in boundaries.items():
+        for name in names:
+            monkeypatch.setattr(module, name, forbidden(f"{module.__name__}.{name}"))
+    monkeypatch.setattr(table_source.TableSource, "check_unchanged", forbidden("TableSource.check_unchanged"))
+    monkeypatch.setattr(splitters.ColumnSplitter, "split", forbidden("ColumnSplitter.split"))
+    monkeypatch.setattr(pd, "read_csv", forbidden("pandas.read_csv"))
+
+    report = export_prepared_table(prepared, tmp_path / "out.zarr", species=SPECIES, duplicate_sequence_policy="allow")
+    data = regrex.Data(report.store_path).split(report.split_column)
+    assert data.sequences["id"].tolist() == expected_ids and data.sequences["note"].tolist() == expected_notes
+    assert data.seq(as_str=True) == ["".join("ACGTN"[i] for i in row) for row in prepared.seq]
+    assert data.sequences["partition"].tolist() == prepared.splits.tolist()
+    np.testing.assert_array_equal(data.target(), prepared.target)
+    assert report.preparation == preparation and report.n_rows == prepared.n_rows
 
 
 @pytest.mark.parametrize(("preparation", "length"), [("strict", 10), ("configured", 10), ("configured", 14)])

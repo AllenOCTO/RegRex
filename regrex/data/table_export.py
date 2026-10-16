@@ -1,18 +1,19 @@
 """Export a prepared supervised table to a new dataset store.
 
 The standalone export entry point (:func:`prepare_table_store`) and the datamodules'
-``to_store()`` both run :func:`export_table`: prepare the table with
-:func:`~regrex.data.table_preparation.prepare_table`, map the :class:`PreparedTable` into the
-stored schema with :func:`publication_from_prepared_table` (IDs, the split variable, requested
-annotations, the source-row mapping, the loader geometry counts and export provenance) and write
-it with :func:`~regrex.data.store_assembly.publish_new_store`. Nothing here reinterprets source
-text: sequences, targets and membership come from the prepared result, and the writer validates
-the storage contract independently of the preparation policy.
+``to_store()`` both run :func:`export_table`: read the table, prepare it with
+:func:`~regrex.data.table_preparation.prepare_table` and hand the self-contained
+:class:`PreparedTable` to :func:`export_prepared_table`, which maps it into the stored schema with
+:func:`publication_from_prepared_table` (IDs, the split variable, annotations, the source-row
+mapping, the loader geometry counts and export provenance) and writes it with
+:func:`~regrex.data.store_assembly.publish_new_store`. Nothing here reads the source table or
+reinterprets its text: sequences, targets, membership, IDs and annotation values come from the
+prepared result as they are, and the writer validates the storage contract independently of the
+preparation policy.
 """
 
 from __future__ import annotations
 
-import dataclasses
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,34 +24,28 @@ import numpy.typing as npt
 import pandas as pd
 
 from regrex.data.annotations import (
-    COORDINATE_DESCRIPTIONS,
     GEOMETRY_VARIABLES,
     PADDING_VARIABLES,
-    ROLE_COORDINATE,
     SEQUENCES,
     SPLIT_NAMES,
     STORED_PADDING_VARIABLES,
     TARGET_INVALIDITY_VARIABLES,
     VariableInfo,
-    VariableKind,
     split_info,
 )
 from regrex.data.dataset_store import DuplicateSequencePolicy
 from regrex.data.splitters import Splitter
 from regrex.data.store_assembly import AnnotationTable, SpeciesPublication, publish_new_store, require_new_store_path
 from regrex.data.table_preparation import (
-    GENERATED_ID_FORMAT,
     PREPARATION_MODES,
     AnnotationColumn,
     PreparedTable,
     TablePreparationMode,
     TableSpecification,
     TargetRecipe,
-    generated_ids,
     prepare_table,
-    supplied_ids,
 )
-from regrex.data.table_source import TableSource, float_column, integer_column, read_table, require_columns
+from regrex.data.table_source import TableSource, read_table
 from regrex.data.target_storage import TargetMetadata
 from regrex.utils.logger import setup_logger
 
@@ -58,6 +53,7 @@ __all__ = [
     "PRODUCED_BY",
     "SOURCE_ROW_VARIABLE",
     "TablePreparation",
+    "export_prepared_table",
     "export_table",
     "prepare_table_store",
     "publication_from_prepared_table",
@@ -143,38 +139,6 @@ def _duplicates(
     return int(repeated.sum()), len(shared)
 
 
-def _annotation_values(
-    prepared: PreparedTable, name: str, column: AnnotationColumn, *, label: str
-) -> tuple[np.ndarray, str | VariableInfo | None]:
-    """The retained rows' values of annotation column ``name`` under its declared kind, and its description.
-
-    Coordinates keep their canonical meaning; under ``configured`` preparation the description
-    says they locate the source sequence before the centre crop/pad, because the stored window
-    is not rewritten into genomic coordinates.
-    """
-    kind: VariableKind = SEQUENCES.coordinates.get(name, column.kind)
-    if name in SEQUENCES.coordinates and column.kind != "str" and column.kind != kind:
-        _fail(ValueError, f"{label}: coordinate column {name!r} is {kind}, not {column.kind}.")
-    values = prepared.column(name)
-    description = column.description
-    if name in SEQUENCES.coordinates:
-        if description is None and prepared.preparation == "configured":
-            description = (
-                f"{COORDINATE_DESCRIPTIONS[name]} Locates the source sequence before the centre crop/pad to "
-                f"{prepared.sequence_length} bp; the stored window is not rewritten into genomic coordinates."
-            )
-        if isinstance(description, str):
-            description = VariableInfo(description, role=ROLE_COORDINATE)
-        elif isinstance(description, VariableInfo) and description.role is None:
-            description = dataclasses.replace(description, role=ROLE_COORDINATE)
-    frame = pd.DataFrame({name: values})
-    if kind == "int":
-        return integer_column(frame, name, label=label, row=prepared.row), description
-    if kind == "float":
-        return float_column(frame, name, label=label, row=prepared.row), description
-    return frame[name].astype(str).to_numpy(dtype=object), description
-
-
 def _geometry(prepared: PreparedTable) -> tuple[dict[str, npt.NDArray[np.int32]], dict[str, str]]:
     """Values and descriptions of every loader geometry variable for the prepared rows.
 
@@ -221,43 +185,32 @@ def publication_from_prepared_table(
     *,
     species: str,
     duplicate_sequence_policy: DuplicateSequencePolicy,
-    id_column: str | None,
-    annotations: Mapping[str, AnnotationColumn],
     description: str | None,
     produced_by: str,
     recipe: Mapping[str, Any] | None,
 ) -> tuple[SpeciesPublication, tuple[int, int]]:
     """Map a prepared table into the stored schema: arrays, annotations, geometry and provenance.
 
-    Sequences, targets and membership are taken from ``prepared`` as they are. IDs and annotation
-    values are read from the borrowed source frame, so the source snapshot is checked again here:
-    an edit between preparation and publication is rejected rather than mixed with the prepared
-    values under the original file's provenance. The sequences annotation is assembled from
-    generated fields (ID, split, source-row mapping, geometry, the split's original text when it
-    was normalized) and the requested ``annotations``; generated names must be distinct and no
-    requested column may replace one, whether this function is reached through
-    :func:`export_table` or called directly.
+    Everything stored comes from ``prepared`` as it is: sequences, targets, membership, IDs and
+    annotation values. The source table is not consulted. The sequences annotation is assembled
+    from generated fields (ID, split, source-row mapping, geometry, the split's original text when
+    it was normalized) and the prepared annotations; generated names must be distinct and no
+    annotation may replace one, whether this function is reached through :func:`export_table` or
+    called directly.
 
     Returns:
         The publication and ``(duplicate_rows, cross_split_sequences)`` among the final sequences.
 
     Raises:
-        ValueError: The source frame was modified after reading; the split name is another generated
-            field; an ID is blank or repeated; an annotation value does not parse or lacks a
-            description; or an annotation name collides with a generated field.
+        ValueError: The split name is another generated field, or an annotation name collides with a
+            generated field.
     """
     label = prepared.source.label
-    source = prepared.source
-    source.check_unchanged()  # IDs and annotations are read from the borrowed source frame below
     specification = prepared.specification
     length = specification.sequence_length
     split_column = specification.split_column
     _check_generated_names(specification, label=label)
-    ids = (
-        supplied_ids(prepared.column(id_column), id_column, label=label, row=prepared.row)
-        if id_column is not None
-        else generated_ids(prepared.source_rows, len(source.frame), source.sha256)
-    )
+    ids = prepared.ids.tolist()
     split_policy = prepared.provenance["split"]["policy"]
     if split_policy == "supplied":
         split_description = f"Split assignment supplied in column {split_column!r} of the source table."
@@ -296,33 +249,22 @@ def publication_from_prepared_table(
         add(name, values, descriptions[name])
 
     requested: dict[str, np.ndarray] = {}
-    for name, column in annotations.items():
+    for name, annotation in prepared.annotations.items():
         if name in generated:
             _fail(
                 ValueError,
                 f"{label}: annotation column {name!r} would replace a field the export writes itself "
                 f"({sorted(generated)}); rename it in the table.",
             )
-        requested[name], info = _annotation_values(prepared, name, column, label=label)
-        if info is None and name not in SEQUENCES.coordinates:
-            _fail(ValueError, f"{label}: annotation column {name!r} needs a description.")
-        if info is not None:
-            variables[name] = info
+        requested[name] = annotation.values
+        if annotation.info is not None:
+            variables[name] = annotation.info
     sequences = pd.DataFrame({**generated, **requested})
     assert list(sequences.columns) == [*generated, *requested], "generated fields must survive assembly"
 
     duplicate_rows, cross_split = _duplicates(prepared.seq, prepared.splits, ids, label=label)
-    columns = {
-        **prepared.provenance["columns"],
-        "id": id_column,
-        **{f"annotation[{name}]": name for name in annotations},
-    }
     provenance: dict[str, Any] = {
         **prepared.provenance,
-        "columns": columns,
-        "ids": {"policy": "supplied", "column": id_column}
-        if id_column is not None
-        else {"policy": "generated_source_row", "format": GENERATED_ID_FORMAT},
         "duplicates": {
             "policy": duplicate_sequence_policy,
             "duplicate_rows": duplicate_rows,
@@ -391,21 +333,13 @@ def _check_generated_names(specification: TableSpecification, *, label: str) -> 
         )
 
 
-def _check_export_schema(
-    specification: TableSpecification,
-    preparation: TablePreparationMode,
-    *,
-    id_column: str | None,
-    annotations: Mapping[str, AnnotationColumn],
-    label: str,
-) -> None:
-    """Reject export settings that would collide in the sequences annotation, before any work is done.
+def _check_export_schema(specification: TableSpecification, *, label: str) -> None:
+    """Reject a specification whose names would collide in the sequences annotation, before any work is done.
 
     The export writes the ID column, the split variable (supplied column or ``split_name``), its
     original-text companion for a supplied split column, the source-row mapping and every loader
-    geometry count. Those names must be distinct from each other, a requested annotation may not
-    take any of them, and the sequence, target and ID columns are not annotations. The assembled
-    frame is checked again in :func:`publication_from_prepared_table`.
+    geometry count. Those names must be distinct from each other and a declared annotation may not
+    take any of them. The assembled frame is checked again in :func:`publication_from_prepared_table`.
 
     Raises:
         ValueError: A collision between separately specified options.
@@ -414,7 +348,7 @@ def _check_export_schema(
     _check_generated_names(specification, label=label)
     # Reserved under both policies, so the accepted schema does not depend on the policy.
     written = _generated_names(specification)
-    clashing = sorted({*annotations} & {*written})
+    clashing = sorted({*specification.annotations} & {*written})
     if clashing:
         _fail(
             ValueError,
@@ -422,44 +356,10 @@ def _check_export_schema(
             "them in the table. The split column is stored with its resolved values and role; its original "
             f"text is kept in {_source_values_name(split_column)!r} when any value was normalized.",
         )
-    declared = sorted({specification.sequence_column, *specification.target_columns, id_column} & {*annotations})
-    if declared:
-        _fail(ValueError, f"{label}: annotation column(s) {declared} are already the sequence, target or ID column.")
 
 
-def export_table(
-    source: str | Path | TableSource,
-    output_path: str | Path,
-    *,
-    species: str,
-    specification: TableSpecification,
-    preparation: TablePreparationMode,
-    duplicate_sequence_policy: DuplicateSequencePolicy,
-    id_column: str | None = None,
-    annotations: Mapping[str, AnnotationColumn] = _NO_ANNOTATIONS,
-    delimiter: str | None = None,
-    description: str | None = None,
-    produced_by: str = PRODUCED_BY,
-    recipe: Mapping[str, Any] | None = None,
-) -> TablePreparation:
-    """Prepare a table under ``preparation`` and publish it as a new single-species store.
-
-    The one operation behind :func:`prepare_table_store` and
-    :meth:`~regrex.data.sequence_table.SequenceTableDataModule.to_store`. It reads the declared
-    source now (a source changed between calls gives a different store), prepares it with
-    :func:`prepare_table`, maps the result into the stored schema with
-    :func:`publication_from_prepared_table` and writes it with
-    :func:`~regrex.data.store_assembly.publish_new_store`.
-
-    Raises:
-        FileExistsError: ``output_path`` exists.
-        FileNotFoundError: The table does not exist.
-        ValueError: See :func:`prepare_table_store`.
-    """
-    output = require_new_store_path(output_path)
-    if not isinstance(source, TableSource):
-        source = read_table(source, delimiter=delimiter)
-    label = source.label
+def _check_export_settings(species: str, duplicate_sequence_policy: str, *, label: str) -> None:
+    """Reject an unusable species name or duplicate policy before any work is done."""
     if not isinstance(species, str) or not species.strip():
         _fail(ValueError, f"{label}: species must be a non-empty name; got {species!r}.")
     if duplicate_sequence_policy not in ("auto", "allow", "reject"):
@@ -467,23 +367,43 @@ def export_table(
             ValueError,
             f"{label}: duplicate_sequence_policy must be auto, allow or reject; got {duplicate_sequence_policy!r}.",
         )
-    if preparation not in PREPARATION_MODES:
-        _fail(ValueError, f"{label}: preparation must be one of {list(PREPARATION_MODES)}; got {preparation!r}.")
-    columns: dict[str, str | None] = {"id": id_column}
-    for name in annotations:
-        columns[f"annotation[{name}]"] = name
-    require_columns(source, columns)
-    _check_export_schema(specification, preparation, id_column=id_column, annotations=annotations, label=label)
 
-    prepared = prepare_table(source, specification, preparation=preparation)
+
+def export_prepared_table(
+    prepared: PreparedTable,
+    output_path: str | Path,
+    *,
+    species: str,
+    duplicate_sequence_policy: DuplicateSequencePolicy,
+    description: str | None = None,
+    produced_by: str = PRODUCED_BY,
+    recipe: Mapping[str, Any] | None = None,
+) -> TablePreparation:
+    """Publish an already prepared table as a new single-species store.
+
+    The thin half of :func:`export_table`. Nothing is read, resolved, encoded, converted or split
+    here: ``prepared`` is mapped into the stored schema with :func:`publication_from_prepared_table`
+    and written with :func:`~regrex.data.store_assembly.publish_new_store`, which validates the
+    storage contract and applies ``duplicate_sequence_policy`` to the final stored sequences. The
+    source table is not consulted, so the same prepared result can be exported after the file
+    changed or disappeared; the store then describes the table as it was read.
+
+    Raises:
+        FileExistsError: ``output_path`` exists.
+        ValueError: ``species`` is blank; the duplicate policy is unknown; no row is left to export;
+            or a declared name collides with a field the export writes (see :func:`prepare_table_store`).
+    """
+    output = require_new_store_path(output_path)
+    label = prepared.source.label
+    specification = prepared.specification
+    _check_export_settings(species, duplicate_sequence_policy, label=label)
+    _check_export_schema(specification, label=label)
     if prepared.n_rows == 0:
         _fail(ValueError, f"{label}: no rows are left to export after preparation; dropped {dict(prepared.dropped)}.")
     publication, (duplicate_rows, cross_split) = publication_from_prepared_table(
         prepared,
         species=species,
         duplicate_sequence_policy=duplicate_sequence_policy,
-        id_column=id_column,
-        annotations=annotations,
         description=description,
         produced_by=produced_by,
         recipe=recipe,
@@ -496,9 +416,9 @@ def export_table(
         "%s: wrote %s (%s preparation; %d of %d source rows, %d bp, %d track(s), splits %s).",
         label,
         output,
-        preparation,
+        prepared.preparation,
         prepared.n_rows,
-        len(source.frame),
+        prepared.source.n_rows,
         specification.sequence_length,
         len(prepared.track_ids),
         split_counts,
@@ -506,9 +426,9 @@ def export_table(
     return TablePreparation(
         store_path=output,
         species=species,
-        preparation=preparation,
+        preparation=prepared.preparation,
         sequence_length=specification.sequence_length,
-        n_source_rows=len(source.frame),
+        n_source_rows=prepared.source.n_rows,
         n_rows=prepared.n_rows,
         dropped_rows=dict(prepared.dropped),
         padded_rows=int(crop_pad.get("padded_rows", 0)),
@@ -516,9 +436,56 @@ def export_table(
         split_column=specification.split_column,
         split_counts=split_counts,
         track_ids=prepared.track_ids,
-        source_sha256=source.sha256,
+        source_sha256=prepared.source.sha256,
         duplicate_sequence_rows=duplicate_rows,
         cross_split_sequences=cross_split,
+    )
+
+
+def export_table(
+    source: str | Path | TableSource,
+    output_path: str | Path,
+    *,
+    species: str,
+    specification: TableSpecification,
+    preparation: TablePreparationMode,
+    duplicate_sequence_policy: DuplicateSequencePolicy,
+    delimiter: str | None = None,
+    description: str | None = None,
+    produced_by: str = PRODUCED_BY,
+    recipe: Mapping[str, Any] | None = None,
+) -> TablePreparation:
+    """Read a table, prepare it under ``preparation`` and publish it as a new single-species store.
+
+    The one operation behind :func:`prepare_table_store` and
+    :meth:`~regrex.data.sequence_table.SequenceTableDataModule.to_store`. It reads the declared
+    source now (a source changed between calls gives a different store), prepares it once with
+    :func:`~regrex.data.table_preparation.prepare_table` (IDs and annotations included, as the
+    specification declares them) and exports that result with :func:`export_prepared_table`.
+    Settings that cannot work are rejected before the table is prepared.
+
+    Raises:
+        FileExistsError: ``output_path`` exists.
+        FileNotFoundError: The table does not exist.
+        ValueError: See :func:`prepare_table_store`.
+    """
+    require_new_store_path(output_path)
+    if not isinstance(source, TableSource):
+        source = read_table(source, delimiter=delimiter)
+    label = source.label
+    _check_export_settings(species, duplicate_sequence_policy, label=label)
+    if preparation not in PREPARATION_MODES:
+        _fail(ValueError, f"{label}: preparation must be one of {list(PREPARATION_MODES)}; got {preparation!r}.")
+    _check_export_schema(specification, label=label)
+    prepared = prepare_table(source, specification, preparation=preparation)
+    return export_prepared_table(
+        prepared,
+        output_path,
+        species=species,
+        duplicate_sequence_policy=duplicate_sequence_policy,
+        description=description,
+        produced_by=produced_by,
+        recipe=recipe,
     )
 
 
@@ -614,6 +581,8 @@ def prepare_table_store(
         splitter=splitter,
         seed=seed,
         split_name=split_name,
+        id_column=id_column,
+        annotations=dict(annotations),
     )
     return export_table(
         source,
@@ -622,8 +591,6 @@ def prepare_table_store(
         specification=specification,
         preparation=preparation,
         duplicate_sequence_policy=duplicate_sequence_policy,
-        id_column=id_column,
-        annotations=annotations,
         delimiter=delimiter,
         description=description,
         produced_by=produced_by,

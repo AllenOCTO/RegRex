@@ -106,6 +106,62 @@ def test_custom_reordering_splitter_keeps_its_order_in_datasets_and_source_order
     assert report.dropped_rows == {"blank_sequence_or_target": 1, "unassigned_split": 4}
 
 
+def test_prepared_ids_annotations_and_per_split_values_agree_with_the_store_under_a_custom_order(
+    table: Path, tmp_path: Path
+) -> None:
+    """One prepared result, three readers: the datamodule's datasets (splitter order), the reopened
+    store (source order) and the fixture's hand-specified values agree row for row, IDs and
+    annotations included. Rows are matched through the stored ``source_row``; no loader API is used
+    beyond the per-split datasets."""
+    import dataclasses
+
+    from regrex.data.table_preparation import AnnotationColumn, prepare_table
+    from regrex.data.table_source import read_table
+
+    dm = datamodule(table, fx.ReorderingSplitter())
+    annotations = {"note": AnnotationColumn(description="User note")}
+    report = dm.to_store(
+        tmp_path / "reordered.zarr",
+        preparation="configured",
+        duplicate_sequence_policy="allow",
+        id_column="construct_id",
+        annotations=annotations,
+    )
+    dm.setup()
+    specification = dataclasses.replace(dm._specification(), id_column="construct_id", annotations=annotations)
+    prepared = prepare_table(read_table(table), specification, preparation="configured")
+    data = regrex.Data(report.store_path).split(report.split_column)
+    frame = data.sequences
+
+    # Identity and annotations: prepared result == reopened store == fixture, in source order.
+    retained = fx.REORDERED_RETAINED_SOURCE_ROWS
+    assert frame["source_row"].tolist() == retained == prepared.source_rows.tolist()
+    assert frame["id"].tolist() == prepared.ids.tolist() == [fx.ROWS[r][0] for r in retained]
+    assert frame["note"].tolist() == prepared.annotations["note"].values.tolist() == [fx.ROWS[r][4] for r in retained]
+    assert frame["split"].tolist() == prepared.splits.tolist() == ["train", "val", "train"]
+
+    # Per split: dataset items keep the splitter's order; the store keeps source order.
+    stored_seq = torch.as_tensor(data.seq()).to(torch.int64)
+    stored_target = torch.as_tensor(data.target())
+    fixture_masks = torch.as_tensor(fx.masks())
+    expected_order = {"train": fx.REORDERED_TRAIN_SOURCE_ROWS, "val": [2]}
+    for split, source_rows in expected_order.items():
+        served = items(getattr(dm, f"{split}_dataset"))
+        assert len(served) == len(source_rows)
+        stored_rows = [retained.index(r) for r in source_rows]  # positions in the store, in dataset order
+        fixture_rows = [fx.RETAINED_SOURCE_ROWS.index(r) for r in source_rows]
+        seq = torch.stack([item["seq"] for item in served])
+        torch.testing.assert_close(seq, stored_seq[stored_rows])
+        torch.testing.assert_close(seq, expected_seq(fixture_rows))
+        mask = torch.stack([item["content_mask"] for item in served])
+        torch.testing.assert_close(mask, fixture_masks[fixture_rows])
+        target = torch.stack([item["target"] for item in served])
+        torch.testing.assert_close(target, stored_target[stored_rows])
+        torch.testing.assert_close(target[:, 0, 0], torch.tensor([fx.TARGETS[i] for i in fixture_rows]))
+        assert [frame["id"].iloc[i] for i in stored_rows] == [fx.ROWS[r][0] for r in source_rows]
+    assert dm.test_dataset is None and "test" not in set(frame["split"])
+
+
 def test_strict_rows_round_trip_exactly(tmp_path: Path) -> None:
     frame = fx.write_table(tmp_path / "strict.tsv", fx.STRICT_ROWS)
     dm = datamodule(tmp_path / "strict.tsv")

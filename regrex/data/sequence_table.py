@@ -276,10 +276,12 @@ class SequenceTableDataModule(L.LightningDataModule):
 
         The sequence column, input length, targets, species, splitter and seed come from this
         datamodule; only the destination and the export settings below are given here. The table
-        is read from ``table_path`` now, whether or not ``setup()`` has run, and nothing on the
-        datamodule changes: no datasets, no cached table, no splitter state. A table changed
-        between calls therefore gives a different store. Batching, shuffling, ``drop_last`` and
-        training augmentation play no part: the store holds rows in source order.
+        is read from ``table_path`` now and prepared once, whether or not ``setup()`` has run, and
+        nothing on the datamodule changes: no datasets, no cached table, no splitter state. A
+        table changed between calls therefore gives a different store; the same table gives the
+        rows ``setup()`` would serve (:func:`~regrex.data.table_preparation.prepare_table` is the
+        one preparation behind both). Batching, shuffling, ``drop_last`` and training augmentation
+        play no part: the store holds rows in source order.
 
         ``preparation="strict"`` stores the table exactly and fails on anything this datamodule
         would clean, drop, crop or pad; ``preparation="configured"`` stores what ``setup()`` would
@@ -306,15 +308,19 @@ class SequenceTableDataModule(L.LightningDataModule):
             FileExistsError: ``output_path`` exists.
             ValueError: The table is invalid under ``preparation``; see ``prepare_table_store``.
         """
+        specification = dataclasses.replace(
+            self._specification(),
+            split_name=split_name,
+            id_column=id_column,
+            annotations={} if annotations is None else dict(annotations),
+        )
         return export_table(
             self.table_path,
             output_path,
             species=self.species,
-            specification=dataclasses.replace(self._specification(), split_name=split_name),
+            specification=specification,
             preparation=preparation,
             duplicate_sequence_policy=duplicate_sequence_policy,
-            id_column=id_column,
-            annotations={} if annotations is None else annotations,
             description=description,
             produced_by=f"{type(self).__module__}.{type(self).__qualname__}.to_store",
         )
