@@ -16,7 +16,7 @@ import dataclasses
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, NoReturn
+from typing import Any, NoReturn
 
 import numpy as np
 import numpy.typing as npt
@@ -39,28 +39,28 @@ from regrex.data.dataset_store import DuplicateSequencePolicy
 from regrex.data.splitters import Splitter
 from regrex.data.store_assembly import AnnotationTable, SpeciesPublication, publish_new_store, require_new_store_path
 from regrex.data.table_preparation import (
+    GENERATED_ID_FORMAT,
     PREPARATION_MODES,
+    AnnotationColumn,
     PreparedTable,
     TablePreparationMode,
     TableSpecification,
     TargetRecipe,
+    generated_ids,
     prepare_table,
+    supplied_ids,
 )
-from regrex.data.table_source import RowLabel, TableSource, float_column, integer_column, read_table, require_columns
+from regrex.data.table_source import TableSource, float_column, integer_column, read_table, require_columns
 from regrex.data.target_storage import TargetMetadata
 from regrex.utils.logger import setup_logger
 
 __all__ = [
-    "GENERATED_ID_FORMAT",
     "PRODUCED_BY",
     "SOURCE_ROW_VARIABLE",
-    "AnnotationColumn",
     "TablePreparation",
     "export_table",
-    "generated_ids",
     "prepare_table_store",
     "publication_from_prepared_table",
-    "supplied_ids",
 ]
 
 logger = setup_logger(__name__)
@@ -70,69 +70,12 @@ SOURCE_ROW_VARIABLE = "source_row"
 
 PRODUCED_BY = "regrex.data.table_export.prepare_table_store"
 
-_GENERATED_ID_DIGEST_CHARS = 12
 _EXAMPLES = 3
 
 
 def _fail(exc_type: type[Exception], message: str) -> NoReturn:
     logger.error(message)
     raise exc_type(message)
-
-
-def supplied_ids(values: npt.ArrayLike, column: str, *, label: str, row: RowLabel) -> list[str]:
-    """Return supplied IDs exactly, requiring them to be non-blank and unique.
-
-    Raises:
-        ValueError: An ID is blank or repeated (the message lists the rows sharing it).
-    """
-    ids = pd.Series(np.asarray(values, dtype=object)).astype(str)
-    empty = np.flatnonzero((ids.str.strip() == "").to_numpy())
-    if empty.size:
-        index = int(empty[0])
-        _fail(ValueError, f"{label}: {row(index)} column {column!r} is empty ({empty.size} row(s)).")
-    repeated = ids.duplicated(keep=False).to_numpy()
-    if repeated.any():
-        first = ids[repeated].iloc[0]
-        rows = np.flatnonzero((ids == first).to_numpy()).tolist()
-        _fail(
-            ValueError,
-            f"{label}: column {column!r} repeats ID {first!r} at rows {rows} "
-            f"({int(repeated.sum())} row(s) share an ID). Supplied IDs must be unique.",
-        )
-    return ids.tolist()
-
-
-def generated_ids(source_rows: npt.ArrayLike, n_source_rows: int, source_sha256: str) -> list[str]:
-    """Deterministic row IDs naming the original source row: :data:`GENERATED_ID_FORMAT`.
-
-    Args:
-        source_rows: 0-based data row in the source table of each retained row, in order.
-        n_source_rows: Data rows in the source table; sets the zero padding width, so IDs are the
-            same whether or not rows were filtered.
-        source_sha256: SHA-256 of the source table's bytes.
-    """
-    rows = np.asarray(source_rows, dtype=np.int64).ravel()
-    width = len(str(max(n_source_rows - 1, 0)))
-    prefix = source_sha256[:_GENERATED_ID_DIGEST_CHARS]
-    return [f"{prefix}-{int(index):0{width}d}" for index in rows]
-
-
-GENERATED_ID_FORMAT = f"<first {_GENERATED_ID_DIGEST_CHARS} hex digits of source sha256>-<0-based source row>"
-
-
-@dataclass(frozen=True)
-class AnnotationColumn:
-    """A source column carried into the sequences annotation.
-
-    Attributes:
-        kind: ``"str"`` keeps the text; ``"int"`` and ``"float"`` parse it. A coordinate column
-            (``chromosome``, ``start``, ``end``) takes its kind from the annotation schema.
-        description: One line saying what the values mean; coordinates default to the canonical
-            descriptions. Pass a :class:`~regrex.data.annotations.VariableInfo` for attrs.
-    """
-
-    kind: Literal["str", "int", "float"] = "str"
-    description: str | VariableInfo | None = None
 
 
 @dataclass(frozen=True)

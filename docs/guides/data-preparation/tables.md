@@ -218,8 +218,8 @@ required exact length under `strict` and the crop/pad length under `configured`.
 
 ```python
 from regrex.data.splitters import ColumnSplitter
-from regrex.data.table_export import AnnotationColumn, prepare_table_store
-from regrex.data.table_preparation import ContinuousTargets
+from regrex.data.table_export import prepare_table_store
+from regrex.data.table_preparation import AnnotationColumn, ContinuousTargets
 
 report = prepare_table_store(
     "constructs.tsv",

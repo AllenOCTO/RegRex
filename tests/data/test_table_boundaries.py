@@ -12,8 +12,7 @@ import regrex
 from regrex.data.sequence_classification import SequenceClassificationDataModule
 from regrex.data.sequence_regression import SequenceRegressionDataModule
 from regrex.data.splitters import ColumnSplitter, KFoldSplitter, SplitIndices, Splitter, split_assignments
-from regrex.data.table_export import AnnotationColumn
-from regrex.data.table_preparation import prepare_table
+from regrex.data.table_preparation import AnnotationColumn, prepare_table
 from regrex.data.table_source import read_table
 from tests.data import table_fixtures as fx
 

@@ -49,6 +49,33 @@ def plain_row(index: int) -> str:
 
 
 @dataclass(frozen=True)
+class TableIdentity:
+    """What identifies a read table once its frame is no longer needed.
+
+    Attributes:
+        path: The file that was read.
+        sha256: SHA-256 of its bytes.
+        n_bytes: Its size.
+        delimiter: The field delimiter used.
+        n_rows: Data rows in the table.
+    """
+
+    path: Path
+    sha256: str
+    n_bytes: int
+    delimiter: str
+    n_rows: int
+
+    @property
+    def label(self) -> str:
+        return f"table {self.path.name}"
+
+    def provenance(self) -> dict[str, Any]:
+        """The source identity recorded in annotation provenance."""
+        return {"name": self.path.name, "sha256": self.sha256, "bytes": self.n_bytes, "delimiter": self.delimiter}
+
+
+@dataclass(frozen=True)
 class TableSource:
     """A table read losslessly: every cell is text, and the fingerprint is of the parsed bytes.
 
@@ -90,8 +117,13 @@ class TableSource:
             )
 
     @property
+    def identity(self) -> TableIdentity:
+        """The frame-free identity of this table (path, fingerprint, size, delimiter, row count)."""
+        return TableIdentity(self.path, self.sha256, self.n_bytes, self.delimiter, len(self.frame))
+
+    @property
     def label(self) -> str:
-        return f"table {self.path.name}"
+        return self.identity.label
 
     def row(self, index: int) -> str:
         """Name a data row with its 0-based position and the file line it starts on."""
@@ -99,7 +131,7 @@ class TableSource:
 
     def provenance(self) -> dict[str, Any]:
         """The source identity recorded in annotation provenance."""
-        return {"name": self.path.name, "sha256": self.sha256, "bytes": self.n_bytes, "delimiter": self.delimiter}
+        return self.identity.provenance()
 
 
 def frame_digest(frame: pd.DataFrame) -> str:

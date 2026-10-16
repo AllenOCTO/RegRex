@@ -34,8 +34,9 @@ from torch.utils.data import DataLoader, Dataset
 from regrex.data.dataset_store import DuplicateSequencePolicy
 from regrex.data.sequence_data import SequenceData
 from regrex.data.splitters import Splitter
-from regrex.data.table_export import AnnotationColumn, TablePreparation, export_table
+from regrex.data.table_export import TablePreparation, export_table
 from regrex.data.table_preparation import (
+    AnnotationColumn,
     PreparedTable,
     TablePreparationMode,
     TableSpecification,

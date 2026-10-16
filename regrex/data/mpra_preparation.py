@@ -20,8 +20,8 @@ from typing import NoReturn
 import numpy as np
 
 from regrex.data.splitters import ColumnSplitter
-from regrex.data.table_export import AnnotationColumn, TablePreparation, prepare_table_store
-from regrex.data.table_preparation import ContinuousTargets, TablePreparationMode
+from regrex.data.table_export import TablePreparation, prepare_table_store
+from regrex.data.table_preparation import AnnotationColumn, ContinuousTargets, TablePreparationMode
 from regrex.data.table_source import TableSource, integer_column, read_table, require_columns
 from regrex.utils.logger import setup_logger
 
