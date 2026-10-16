@@ -112,6 +112,7 @@ nav:
       - Installation: getting-started/installation.md
       - Quick Start: getting-started/quick-start.md
   - Tutorials:
+      - Saving a sequence table as a dataset store: generated/tutorials/supervised_table_export.ipynb
       - Dilated CNN finetuning: generated/tutorials/dilated_cnn_finetuning.ipynb
       - AlphaGenome lentiMPRA finetuning: generated/tutorials/alphagenome_mpra_finetuning.ipynb
       - Implement a new model: generated/tutorials/implement_new_model.ipynb
@@ -138,6 +139,7 @@ nav:
           - Single-Species: guides/data-preparation/single-species.md
           - Multi-Species: guides/data-preparation/multi-species.md
           - Published TFRecords (Enformer/Borzoi): guides/data-preparation/published-tfrecords.md
+          - Supervised Sequence Tables: guides/data-preparation/tables.md
   - Infrastructure:
       - infrastructure/index.md
       - Docker: infrastructure/docker.md

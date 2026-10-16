@@ -41,6 +41,8 @@ from regrex.data.dataset_store import (
     species_group,
 )
 from regrex.data.memory_store import MemoryStore, build_memory_store
+from regrex.data.store_assembly import publish_new_store, require_new_store_path
+from regrex.data.store_export import publication_from_store_view
 from regrex.data.target_storage import (  # TargetMetadata is re-exported as regrex.TargetMetadata.
     TargetMetadata,
     describe_targets,
@@ -159,7 +161,7 @@ class Data:
     declaration. Opening reads metadata only; selections and splits return new views.
 
     Implemented: ``Data(path)``, ``Data(config=...)``, ``Data.from_arrays``, ``species``,
-    ``select``, ``isel``, ``split``, ``config``, ``seq``, ``target``, ``preview`` and the
+    ``select``, ``isel``, ``split``, ``to_zarr``, ``config``, ``seq``, ``target``, ``preview`` and the
     per-species ``tracks``, ``sequences``,
     ``target_metadata``, ``split_options``, ``input_length``, ``stranded`` and
     ``has_target_mask``. Target kind and strand are declared, never inferred: undeclared
@@ -529,8 +531,47 @@ class Data:
         _unsupported("Data.load")
 
     def to_zarr(self, path: str | Path) -> Data:
-        """Persist the selection and return a new exportable Data, leaving self unchanged."""
-        _unsupported("Data.to_zarr")
+        """Persist this single-species view's rows and tracks as a new store; return a Data backed by it.
+
+        The selected sequences and tracks are written in view order to a new store at ``path``
+        with their IDs, annotation values and variable metadata (descriptions, roles, attrs), the
+        loader geometry counts, the declared target metadata and the source's duplicate policy.
+        Stored ``seq`` rows are copied whole with their ``shift_pad`` attribute, so the model-input
+        window and its masks are the same as in the source; the target array keeps its bin-geometry
+        attrs and a track-aligned name list narrowed to the selection. Nothing is prepared again:
+        no split is generated, no ID renumbered, no padding reclassified. The source store is only read and ``self`` is unchanged. The new store is
+        written into a hidden sibling directory and renamed into place after every write
+        succeeds, so a failure leaves nothing at ``path``. The provenance of the new annotations
+        names the source store, species, annotation digests and the selection counts, and
+        carries the source annotations' own provenance.
+
+        The returned Data opens the new store and keeps this view's split choice; reopen it later
+        with ``Data(path)``. Values are read into memory for the selection before writing.
+
+        Raises:
+            ValueError: The view has several species (select one first); ``path`` is a URL; the
+                species holds derived ``target__*`` arrays, whose materialization records cannot
+                be carried to a selection; the ``target`` kind is undeclared; a categorical
+                ``target`` is exported with narrowed or reordered tracks; or the target array
+                carries attrs whose meaning under a narrowed or reordered track selection is unknown.
+            FileExistsError: ``path`` exists.
+            MemoryError: The selected values do not fit in available memory; nothing is written.
+        """
+        info = self._single_species("to_zarr")
+        label = f"[{info.name}] Data.to_zarr"
+        require_new_store_path(path)  # before any value is read
+        publication = publication_from_store_view(
+            self._dataset.store_path,
+            info.name,
+            sequences=self._positions.get("sequences"),
+            tracks=self._positions.get("tracks"),
+            label=label,
+        )
+        publish_new_store(path, publication, label=label)
+        persisted = Data(path)
+        if self._split is None:
+            return persisted
+        return persisted._view(persisted._species_infos, persisted._positions, self._split)
 
     def seq(self, ids: Sequence[str] | None = None, as_str: bool = False) -> _Array | list[str]:
         """Read integer DNA ``(B, L)`` for selected IDs, or decoded strings when requested.

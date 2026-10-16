@@ -23,27 +23,25 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
-
 from regrex.data.regression_sequence_data import RegressionSequenceData
 from regrex.data.sequence_table import SequenceItemDataset, SequenceTableDataModule
 from regrex.data.splitters import Splitter
+from regrex.data.table_preparation import ContinuousTargets
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import N_INDEX
 
 logger = setup_logger(__name__)
 
 
 class SequenceRegressionDataset(SequenceItemDataset):
-    """Per-item adapter over a ``RegressionSequenceData`` with continuous ``(1, C)`` targets.
+    """Per-item regression dataset over an in-memory :class:`~regrex.data.regression_sequence_data.RegressionSequenceData`.
 
-    Serves ``{"seq", "target", "content_mask"}``; see :class:`SequenceItemDataset` for the
-    shared item contract. ``celltype_names`` here are the target/track names.
+    ``target`` is ``(1, C)`` float32 and ``celltype_names`` are the container's target names. The
+    table datamodule serves prepared arrays through :class:`SequenceItemDataset` directly; this
+    class adapts an independently built container.
     """
 
     def __init__(self, data: RegressionSequenceData) -> None:
-        super().__init__(data, data.regression_targets(), data.celltype_names)
+        super().__init__(data.integer_encoded, data.regression_targets(), data.content_mask, data.celltype_names)
 
 
 class SequenceRegressionDataModule(SequenceTableDataModule):
@@ -108,26 +106,5 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
             logger.error(msg)
             raise ValueError(msg)
 
-    def _target_columns(self) -> list[str]:
-        return self.target_columns
-
-    def _build_dataset(self, df: pd.DataFrame) -> SequenceRegressionDataset:
-        try:
-            targets = df[self.target_columns].astype(np.float32).to_numpy()
-        except ValueError as exc:
-            msg = f"target column(s) {self.target_columns} must be numeric: {exc}"
-            logger.error(msg)
-            raise ValueError(msg) from exc
-        if not np.isfinite(targets).all():
-            n_bad = int((~np.isfinite(targets)).any(axis=1).sum())
-            msg = f"{n_bad} row(s) have a non-finite (NaN/inf) value in target column(s) {self.target_columns}"
-            logger.error(msg)
-            raise ValueError(msg)
-        data = RegressionSequenceData(
-            sequences=df[self.sequence_column].tolist(),
-            targets=targets,
-            target_names=self.target_columns,
-            input_length=self.input_length,
-            pad_value=N_INDEX,
-        )
-        return SequenceRegressionDataset(data)
+    def _target_recipe(self) -> ContinuousTargets:
+        return ContinuousTargets(self.target_columns)

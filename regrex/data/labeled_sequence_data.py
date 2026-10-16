@@ -15,6 +15,7 @@ import pandas as pd
 import torch
 
 from regrex.data.sequence_data import SequenceData
+from regrex.data.target_conversion import one_hot_targets
 from regrex.utils.crop_geometry import center_pad_offsets
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX
@@ -114,9 +115,7 @@ class LabeledSequenceData(SequenceData):
         The singleton bin axis makes the target line up with a GAP model's
         ``(B, 1, C)`` output in the ``CrossEntropyLoss`` (class-probability) path.
         """
-        targets = torch.zeros(len(self), 1, self.num_classes, dtype=torch.float32)
-        targets[torch.arange(len(self)), 0, self.labels] = 1.0
-        return targets
+        return torch.from_numpy(one_hot_targets(self.labels.numpy(), self.num_classes))
 
     def __getitem__(self, key: int | slice | list[int] | torch.Tensor) -> LabeledSequenceData:
         """Return a new ``LabeledSequenceData`` with the selected rows and their labels.

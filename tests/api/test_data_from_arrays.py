@@ -299,9 +299,8 @@ def test_construction_and_reads_write_nothing_and_generate_no_split(
         "split": ["train", "val", "test", "train"],
     }
     assert data.split_options == ("chromosome",)
-    for operation in (data.load, lambda: data.to_zarr(tmp_path / "out.zarr")):
-        with pytest.raises(NotImplementedError, match="contract-only scaffolding"):
-            operation()
+    with pytest.raises(NotImplementedError, match="contract-only scaffolding"):
+        data.load()
     assert not list(tmp_path.iterdir())
 
 

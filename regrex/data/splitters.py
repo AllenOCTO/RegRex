@@ -12,15 +12,21 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import NamedTuple, NoReturn
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 from sklearn.model_selection import KFold, ShuffleSplit, StratifiedKFold, StratifiedShuffleSplit
 
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+
+def _fail(exc_type: type[Exception], message: str) -> NoReturn:
+    logger.error(message)
+    raise exc_type(message)
 
 
 class SplitIndices(NamedTuple):
@@ -52,20 +58,27 @@ class Splitter(ABC):
     def split(self, df: pd.DataFrame, *, stratify_labels: np.ndarray | None, seed: int) -> SplitIndices:
         """Return row indices for train/val/test splits.
 
+        Contract for every strategy, built in or custom: read ``df`` only (never mutate it or
+        the labels), be deterministic for ``seed``, and return 1-D integer arrays of distinct row
+        positions in ``[0, len(df))`` with no row in two splits. The order within an array is the
+        order a per-split dataset serves. A row in no array is left out by the configured
+        preparation and rejected by strict export. Returned membership is validated by
+        :func:`split_assignments`; the strategy need not re-validate it.
+
         Args:
             df: The full (already-cleaned) table.  Strategies read only the columns
                 returned by :meth:`extra_columns` from it.
-            stratify_labels: Integer class labels from ``_stratify_labels()``
-                (classification); ``None`` for regression.  Strategies that do not
-                stratify ignore this argument.
+            stratify_labels: Integer class labels of the rows (classification);
+                ``None`` for regression.  Strategies that do not stratify ignore this
+                argument.
             seed: Global random seed forwarded from the datamodule.
         """
 
     def extra_columns(self) -> list[str]:
         """Table columns needed beyond the sequence and target columns.
 
-        The datamodule passes these to ``_load_table`` so they are retained in the
-        in-memory DataFrame.  Default: empty (kfold and random need no extra columns).
+        The shared table preparation requires these columns to be present.  Default:
+        empty (kfold and random need no extra columns).
         """
         return []
 
@@ -170,10 +183,16 @@ class ColumnSplitter(Splitter):
     ``split_column`` is a required field — constructing ``ColumnSplitter`` without it
     is a ``TypeError``, so the "split_column set but wrong mode" footgun from the
     flat-params API is structurally impossible.
+
+    By default values are matched after trimming whitespace and ignoring case, and rows
+    whose value matches no label are dropped from every split with a warning (the
+    in-memory datamodules' behavior). ``strict=True`` matches values exactly and fails on
+    the first unknown value, so a stored split keeps every row and its literal label.
     """
 
     split_column: str
     split_labels: tuple[str, str, str] = ("train", "val", "test")
+    strict: bool = False
 
     def __post_init__(self) -> None:
         if not self.split_column:
@@ -185,15 +204,29 @@ class ColumnSplitter(Splitter):
         return [self.split_column]
 
     def split(self, df: pd.DataFrame, *, stratify_labels: np.ndarray | None, seed: int) -> SplitIndices:
-        col = df[self.split_column].astype(str).str.strip().str.lower()
-        train_label, val_label, test_label = (s.lower() for s in self.split_labels)
+        raw = df[self.split_column].astype(str)
+        if self.strict:
+            col, labels = raw, tuple(self.split_labels)
+        else:
+            col, labels = raw.str.strip().str.lower(), tuple(s.lower() for s in self.split_labels)
+        train_label, val_label, test_label = labels
         train_idx = np.where(col.values == train_label)[0]
         val_idx = np.where(col.values == val_label)[0]
         test_idx = np.where(col.values == test_label)[0]
         matched = len(train_idx) + len(val_idx) + len(test_idx)
         if matched < len(df):
-            unknown = sorted(set(col.unique()) - {train_label, val_label, test_label})
+            unknown = sorted(set(col.unique()) - set(labels))
             unknown_preview = unknown[:10]
+            if self.strict:
+                bad = np.flatnonzero(~col.isin(labels).to_numpy())
+                msg = (
+                    f"ColumnSplitter(strict=True): row {int(bad[0])} has {self.split_column!r} = "
+                    f"{raw.iloc[int(bad[0])]!r}, which is not one of {list(labels)} "
+                    f"({len(bad)} row(s); unknown values: {unknown_preview}). Values are matched exactly "
+                    "and never dropped; fix the table or declare the labels it uses."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
             logger.warning(
                 "%d row(s) had an unrecognized %r value and were dropped from all splits. "
                 "Unknown values (showing %d/%d): %s",
@@ -206,4 +239,80 @@ class ColumnSplitter(Splitter):
         return SplitIndices(train_idx, val_idx, test_idx if len(test_idx) else None)
 
     def describe(self) -> str:
-        return f"column split_column={self.split_column!r}"
+        return f"column split_column={self.split_column!r}" + (" strict" if self.strict else "")
+
+
+def split_assignments(split: SplitIndices, n_rows: int, *, label: str, allow_unassigned: bool = False) -> np.ndarray:
+    """Per-row ``train``/``val``/``test`` assignments in source order from a strategy's indices.
+
+    Verifies that every index is in ``[0, n_rows)`` and that no row is assigned twice. By default
+    every row must be assigned, so a stored split keeps each source row exactly once; with
+    ``allow_unassigned`` a row no split claims (a tolerant :class:`ColumnSplitter` drops unknown
+    values) is returned as ``""`` for the caller to report and exclude.
+
+    Returns:
+        A ``str`` object array of shape ``(n_rows,)``.
+
+    Raises:
+        ValueError: An index is out of bounds, a row appears in two splits, or (unless
+            ``allow_unassigned``) a row is unassigned.
+    """
+    assignments = np.full(n_rows, "", dtype=object)
+    for name, indices in (("train", split.train), ("val", split.val), ("test", split.test)):
+        if indices is None:
+            continue
+        rows = np.asarray(indices)
+        if rows.ndim != 1:
+            msg = f"{label}: {name} indices must be a 1-D array of row positions; got shape {rows.shape}."
+            logger.error(msg)
+            raise ValueError(msg)
+        if rows.dtype.kind not in "iu":
+            msg = (
+                f"{label}: {name} indices must be integer row positions; got dtype {rows.dtype}. Boolean masks "
+                "and fractional positions are not row indices."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        rows = rows.astype(np.int64)
+        if rows.size and (rows.min() < 0 or rows.max() >= n_rows):
+            msg = f"{label}: {name} indices fall outside [0, {n_rows}): range [{rows.min()}, {rows.max()}]."
+            logger.error(msg)
+            raise ValueError(msg)
+        repeated = rows[pd.Index(rows).duplicated()]
+        if repeated.size:
+            msg = f"{label}: row {int(repeated[0])} appears more than once in {name!r}."
+            logger.error(msg)
+            raise ValueError(msg)
+        taken = rows[assignments[rows] != ""]
+        if taken.size:
+            msg = f"{label}: row {int(taken[0])} is assigned to both {assignments[taken[0]]!r} and {name!r}."
+            logger.error(msg)
+            raise ValueError(msg)
+        assignments[rows] = name
+    unassigned = np.flatnonzero(assignments == "")
+    if unassigned.size and not allow_unassigned:
+        msg = (
+            f"{label}: {unassigned.size} row(s) are in no split (first: row {int(unassigned[0])}); a stored "
+            "split must assign every row."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    return assignments
+
+
+def check_stratified_folds(labels: npt.NDArray[np.int64], num_classes: int, splitter: Splitter, *, label: str) -> None:
+    """Reject a stratified K-fold split that some class is too small to fill.
+
+    Raises:
+        ValueError: ``splitter`` is a :class:`~regrex.data.splitters.KFoldSplitter` and the smallest
+            class has fewer samples than ``n_splits``.
+    """
+    if not isinstance(splitter, KFoldSplitter):
+        return
+    min_count = int(np.bincount(labels, minlength=num_classes).min()) if num_classes else 0
+    if min_count < splitter.n_splits:
+        _fail(
+            ValueError,
+            f"{label}: smallest class has {min_count} samples < n_splits={splitter.n_splits}; "
+            "stratified K-fold needs at least n_splits samples per class.",
+        )

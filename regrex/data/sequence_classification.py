@@ -31,27 +31,25 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
-
 from regrex.data.labeled_sequence_data import LabeledSequenceData
 from regrex.data.sequence_table import SequenceItemDataset, SequenceTableDataModule
-from regrex.data.splitters import KFoldSplitter, Splitter
+from regrex.data.splitters import Splitter
+from regrex.data.table_preparation import CategoricalTarget, PreparedTable
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import N_INDEX
 
 logger = setup_logger(__name__)
 
 
 class SequenceClassificationDataset(SequenceItemDataset):
-    """Per-item adapter over a ``LabeledSequenceData`` with one-hot ``(1, C)`` targets.
+    """Per-item classification dataset over an in-memory :class:`~regrex.data.labeled_sequence_data.LabeledSequenceData`.
 
-    Serves ``{"seq", "target", "content_mask"}``; see :class:`SequenceItemDataset` for the
-    shared item contract. ``celltype_names`` here are the class names.
+    ``target`` is the one-hot class ``(1, C)`` float32 and ``celltype_names`` are the class names.
+    The table datamodule serves prepared arrays through :class:`SequenceItemDataset` directly; this
+    class adapts an independently built container.
     """
 
     def __init__(self, data: LabeledSequenceData) -> None:
-        super().__init__(data, data.one_hot_targets(), data.celltype_names)
+        super().__init__(data.integer_encoded, data.one_hot_targets(), data.content_mask, data.celltype_names)
 
 
 class SequenceClassificationDataModule(SequenceTableDataModule):
@@ -120,44 +118,11 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
         self.class_names = list(class_names) if class_names is not None else None
         self._resolved_class_names: list[str] = []
         self._name_to_idx: dict[str, int] = {}
-        self._labels: np.ndarray | None = None
 
-    def _target_columns(self) -> list[str]:
-        return [self.label_column]
+    def _target_recipe(self) -> CategoricalTarget:
+        return CategoricalTarget(self.label_column, self.class_names)
 
-    def _prepare(self, df: pd.DataFrame) -> None:
-        """Resolve/validate classes and compute integer labels for stratification."""
-        raw_labels = df[self.label_column].tolist()
-        class_names = self.class_names if self.class_names is not None else sorted(set(raw_labels))
-        unknown = sorted(set(raw_labels) - set(class_names))
-        if unknown:
-            msg = f"Labels not in class_names {class_names}: {unknown}"
-            logger.error(msg)
-            raise ValueError(msg)
-        self._resolved_class_names = class_names
-        self._name_to_idx = {name: i for i, name in enumerate(class_names)}
-        self._labels = np.array([self._name_to_idx[label] for label in raw_labels])
-
-        if isinstance(self.splitter, KFoldSplitter):
-            min_count = np.bincount(self._labels, minlength=len(class_names)).min()
-            if min_count < self.splitter.n_splits:
-                msg = (
-                    f"Smallest class has {min_count} samples < n_splits={self.splitter.n_splits}; "
-                    "stratified K-fold needs at least n_splits samples per class."
-                )
-                logger.error(msg)
-                raise ValueError(msg)
-
-    def _stratify_labels(self) -> np.ndarray | None:
-        return self._labels
-
-    def _build_dataset(self, df: pd.DataFrame) -> SequenceClassificationDataset:
-        labels = np.array([self._name_to_idx[label] for label in df[self.label_column].tolist()])
-        data = LabeledSequenceData(
-            sequences=df[self.sequence_column].tolist(),
-            labels=labels,
-            class_names=self._resolved_class_names,
-            input_length=self.input_length,
-            pad_value=N_INDEX,
-        )
-        return SequenceClassificationDataset(data)
+    def _install(self, prepared: PreparedTable) -> None:
+        """Record the class order the shared preparation resolved (supplied, or sorted labels)."""
+        self._resolved_class_names = list(prepared.track_ids)
+        self._name_to_idx = {name: i for i, name in enumerate(self._resolved_class_names)}

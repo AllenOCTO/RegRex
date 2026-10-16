@@ -77,6 +77,43 @@ usage patterns.
       show_source: true
       members_order: source
 
+## Table preparation
+
+::: regrex.data.table_source
+    options:
+      show_source: true
+      members_order: source
+
+::: regrex.data.target_conversion
+    options:
+      show_source: true
+      members_order: source
+
+::: regrex.data.table_preparation
+    options:
+      show_source: true
+      members_order: source
+
+::: regrex.data.table_export
+    options:
+      show_source: true
+      members_order: source
+
+::: regrex.data.store_assembly
+    options:
+      show_source: true
+      members_order: source
+
+::: regrex.data.store_export
+    options:
+      show_source: true
+      members_order: source
+
+::: regrex.data.mpra_preparation
+    options:
+      show_source: true
+      members_order: source
+
 ## Sequence providers
 
 ::: regrex.data.sequences.SequenceProvider

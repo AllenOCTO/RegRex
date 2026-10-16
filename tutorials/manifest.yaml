@@ -5,6 +5,11 @@ defaults:
   timeout_minutes: 30
 
 tutorials:
+  - name: supervised_table_export
+    title: Saving a sequence table as a dataset store
+    execution: cpu
+    timeout_minutes: 10
+
   - name: dilated_cnn_finetuning
     title: Dilated CNN finetuning
     execution: cpu

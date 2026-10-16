@@ -5,7 +5,8 @@ reporter construct fed to the model (CRE + minimal promoter + barcode = 281 bp),
 writes a comma-separated file with a train/val/test ``split`` column derived from the
 cross-validation ``fold`` (fold 10 -> test, fold 1 -> val, else train). The output feeds
 ``regrex.data.sequence_regression.SequenceRegressionDataModule`` (columns: ``seq`` +
-``mean_value`` + ``split``).
+``mean_value`` + ``split``). ``scripts/mpra/prepare_lentimpra_store.py`` then writes this CSV to a
+persistent dataset store for ``regrex.Data``.
 
 Example:
     uv run python scripts/mpra/prepare_lentimpra.py --cell-type HepG2 --out HepG2_train.csv
@@ -17,6 +18,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from regrex.data.mpra_preparation import LENTIMPRA_TEST_FOLDS, LENTIMPRA_VAL_FOLDS
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -27,9 +29,6 @@ RAW_URL = "https://raw.githubusercontent.com/autosome-ru/human_legnet/main/datas
 # plus these two segments gives the 281 bp sequence the encoder actually scores.
 PROMOTER_SEQ = "TCCATTATATACCCTCTAGTGTCGGTTCACGCAATG"  # 36 bp minimal promoter
 BARCODE_SEQ = "AGAGACTGAGGCCAC"  # 15 bp barcode
-
-TEST_FOLD = 10
-VAL_FOLD = 1
 
 
 def download_table(cell_type: str, dest: Path) -> Path:
@@ -62,8 +61,8 @@ def build_training_csv(tsv_path: Path, out_path: Path, add_construct: bool = Tru
     if add_construct:
         df["seq"] = df["seq"] + PROMOTER_SEQ + BARCODE_SEQ  # 230 -> 281 bp
     df["split"] = "train"
-    df.loc[df["fold"] == VAL_FOLD, "split"] = "val"
-    df.loc[df["fold"] == TEST_FOLD, "split"] = "test"
+    df.loc[df["fold"].isin(LENTIMPRA_VAL_FOLDS), "split"] = "val"
+    df.loc[df["fold"].isin(LENTIMPRA_TEST_FOLDS), "split"] = "test"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(out_path, index=False)
     logger.info(

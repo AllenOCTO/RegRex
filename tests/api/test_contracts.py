@@ -426,12 +426,10 @@ def test_unsupported_operations_are_logged_and_do_not_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    path = tmp_path / "never-created" / "output.yaml"
     # Bypass failing constructors solely to check the unsupported method contracts.
     data = object.__new__(Data)
     operations = (
         lambda: data.load(),
-        lambda: data.to_zarr(path),
         lambda: data.to_xarray(),
         lambda: data.describe(),
     )

@@ -19,7 +19,6 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from regrex.data.annotation_access import publish_frame
 from regrex.data.annotations import (
     GEOMETRY_VARIABLES,
     ROLE_SPLIT,
@@ -34,13 +33,9 @@ from regrex.data.annotations import (
     get_axis,
     strand_variable,
 )
-from regrex.data.dataset_store import (
-    annotation_label,
-    validate_sequence_input,
-    validate_target_inputs,
-    write_species_arrays,
-)
-from regrex.data.target_storage import TargetMetadata, publish_target_metadata
+from regrex.data.dataset_store import annotation_label, validate_sequence_input, validate_target_inputs
+from regrex.data.store_assembly import AnnotationTable, write_species_dataset
+from regrex.data.target_storage import TargetMetadata
 from regrex.utils.logger import setup_logger
 from regrex.utils.memory import require_memory
 
@@ -214,19 +209,18 @@ def build_memory_store(
 
     store = MemoryStore()
     try:
-        write_species_arrays(store.url, species, seq=seq, targets=targets, ids=ids)
-        for axis, frame in tables.items():
-            publish_frame(
-                store.url,
-                species,
-                axis,
-                frame,
-                description=f"{axis.capitalize()} supplied to Data.from_arrays.",
-                variables=described[axis],
-                produced_by=_PRODUCED_BY,
-                duplicate_sequence_policy=duplicate_sequence_policy if axis == "sequences" else None,
-            )
-        publish_target_metadata(store.url, species, target_metadata)
+        write_species_dataset(
+            store.url,
+            species,
+            seq=seq,
+            targets=targets,
+            ids=ids,
+            sequences=AnnotationTable(sequences, "Sequences supplied to Data.from_arrays.", described["sequences"]),
+            tracks=AnnotationTable(tracks, "Tracks supplied to Data.from_arrays.", described["tracks"]),
+            target_metadata=target_metadata,
+            produced_by=_PRODUCED_BY,
+            duplicate_sequence_policy=duplicate_sequence_policy,
+        )
     except Exception:
         logger.error(f"{label}: the inputs were rejected while building the in-memory store {store.url}.")
         store.close()
