@@ -13,9 +13,11 @@ from regrex.data.annotations import PROVENANCE_ATTR
 from regrex.data.augmentations import ReverseComplement, StochasticShift
 from regrex.data.dataset_store import resolve
 from regrex.data.zarr_build import build_from_cfg, compute_target_window
-from regrex.data.zarr_dataset import SingleSpecieDataset
+from regrex.data.zarr_dataset import MultiSpecieRandomDataset, SingleSpecieDataset
+from regrex.models.base import ModelConstraints
 from regrex.models.dilated_cnn import DilatedCNN
-from regrex.training.batch_utils import process_single_batch
+from regrex.training.batch_utils import process_finetune_batch, process_multi_batch, process_single_batch
+from regrex.training.execution import _unmasked_targets
 from regrex.utils.crop_geometry import center_crop_bins_to_bp, center_crop_bounds
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX, reverse_complement
 
@@ -157,6 +159,7 @@ def test_shifted_boundary_content_masks(signal_config, monkeypatch, shift, oneho
     np.testing.assert_array_equal(coords["wide_right_pad"].iloc[-2:], [0, 3])
     for i, row in coords.iterrows():
         sample = dataset[i]
+        torch.testing.assert_close(sample["target_coordinates"], torch.tensor([2114, 807, 1307, 500]))
         positions = torch.arange(2114) + int(row["start"] - row["left_pad"]) + shift
         expected_mask = (positions >= 0) & (positions < (200 if row["chromosome"] == "short" else 5000))
         stored = torch.as_tensor(dataset.sequences[i])
@@ -225,6 +228,7 @@ def test_scalar_store_trains_with_model_bin_size_one(signal_config):
     )
     batch = next(iter(DataLoader(dataset, batch_size=6)))
     assert batch["seq"].shape == (6, 2114)
+    torch.testing.assert_close(batch["target_coordinates"], torch.tensor([[2114, 807, 1307, 500]]).expand(6, -1))
     model = DilatedCNN(
         input_length=2114,
         num_classes=2,
@@ -253,3 +257,152 @@ def test_scalar_store_trains_with_model_bin_size_one(signal_config):
     torch.testing.assert_close(loss, torch.nn.functional.mse_loss(output[mask], target[mask]))
     loss.backward()
     assert any(p.grad is not None and torch.isfinite(p.grad).all() for p in model.parameters())
+
+
+class ProfileStub(torch.nn.Module):
+    """A declared profile grid with position-varying predictions and no downloads."""
+
+    constraints = ModelConstraints("profile", bin_size=128)
+    bin_size = 128
+
+    def __init__(self, output_bins=7, multi=False, auto=False):
+        super().__init__()
+        self.output_bins = output_bins
+        self.multi = multi
+        self.auto_set_target_length = auto
+        self.scale = torch.nn.Parameter(torch.tensor(1.0))
+        self.loss_calls = 0
+
+    def forward(self, seq, target=None):
+        if target is not None and self.auto_set_target_length:
+            self.output_bins = target.size(1)
+        start, end = center_crop_bins_to_bp(seq.size(1), self.bin_size, self.output_bins)
+        positions = torch.arange(start, end, self.bin_size, device=seq.device)
+        predictions = (positions[None, :, None] + torch.arange(2, device=seq.device)) * self.scale
+        predictions = predictions.expand(seq.size(0), -1, -1)
+        if target is not None:
+            self.loss_calls += 1
+            return torch.nn.functional.mse_loss(predictions, target)
+        return {"human": predictions, "mouse": predictions} if self.multi else predictions
+
+
+def profile_batch(signal_config, tmp_path, stored_bins, alignment="bin_grid"):
+    cfg = {
+        **signal_config,
+        "out_zarr": str(tmp_path / f"{stored_bins}_{alignment}.zarr"),
+        "sequence_length": 2048,
+        "target_length": stored_bins * 128,
+        "bin_size": 128,
+        "target_alignment": alignment,
+    }
+    build_from_cfg(cfg)
+    dataset = SingleSpecieDataset(
+        cfg["out_zarr"],
+        "train",
+        "human",
+        {"method": "chromosome", "train_chroms": ["chr1", "short"]},
+    )
+    return next(iter(DataLoader(dataset, batch_size=6)))
+
+
+@pytest.mark.parametrize("output_bins", [7, 4])
+@pytest.mark.parametrize("multi", [False, True])
+def test_full_and_precropped_stores_select_identical_supervision(signal_config, tmp_path, output_bins, multi):
+    full = profile_batch(signal_config, tmp_path, 16)
+    cropped = profile_batch(signal_config, tmp_path, 7)
+    model = ProfileStub(output_bins, multi=multi)
+    loss_fn = torch.nn.MSELoss()
+    results = []
+    for batch in (full, cropped):
+        if multi:
+            result = process_multi_batch(
+                {"human": batch, "mouse": batch}, model, loss_fn, torch.device("cpu"), ["human", "mouse"]
+            )
+            for values in result:
+                torch.testing.assert_close(values["human"], values["mouse"])
+            result = tuple(values["human"] for values in result)
+        else:
+            result = process_single_batch(batch, model, loss_fn, torch.device("cpu"))
+            torch.testing.assert_close(_unmasked_targets(batch, model), result[2][result[3].all(dim=-1)])
+        results.append(result)
+    for actual, expected in zip(*results, strict=True):
+        torch.testing.assert_close(actual, expected)
+    start, end = center_crop_bins_to_bp(2048, 128, output_bins)
+    torch.testing.assert_close(results[0][2], full["target"][:, start // 128 : end // 128])
+    torch.testing.assert_close(results[0][3][:, :, 0], full["target_mask"][:, start // 128 : end // 128])
+    assert results[0][3].any() and not results[0][3].all()
+    results[0][0].backward()
+    assert torch.isfinite(model.scale.grad)
+
+
+@pytest.mark.parametrize("path", ["single", "multi", "preflight", "finetune_fixed", "finetune_auto"])
+def test_matching_shapes_with_shifted_bin_origins_are_rejected(signal_config, tmp_path, path):
+    batch = profile_batch(signal_config, tmp_path, 7, "bp_centered")
+    torch.testing.assert_close(batch["target_coordinates"][0], torch.tensor([2048, 576, 1472, 128]))
+    model = ProfileStub(multi=path == "multi", auto=path == "finetune_auto")
+    with pytest.raises(ValueError, match=r"bin origins.*\[512, 1408\)"):
+        if path == "multi":
+            process_multi_batch({"human": batch}, model, torch.nn.MSELoss(), torch.device("cpu"), ["human"])
+        elif path == "preflight":
+            _unmasked_targets(batch, model)
+        elif path.startswith("finetune"):
+            process_finetune_batch(batch, model, torch.nn.MSELoss(), torch.device("cpu"))
+        else:
+            process_single_batch(batch, model, torch.nn.MSELoss(), torch.device("cpu"))
+    assert model.loss_calls == 0
+
+
+@pytest.mark.parametrize("output_bins", [7, 4])
+def test_finetuning_aligns_targets_and_masks_before_adapter_loss(signal_config, tmp_path, output_bins):
+    batches = [profile_batch(signal_config, tmp_path, bins) for bins in (16, 7)]
+    results = [
+        process_finetune_batch(batch, ProfileStub(output_bins), torch.nn.MSELoss(), torch.device("cpu"))
+        for batch in batches
+    ]
+    for actual, expected in zip(*results, strict=True):
+        torch.testing.assert_close(actual, expected)
+    start, end = center_crop_bins_to_bp(2048, 128, output_bins)
+    torch.testing.assert_close(results[0][2], batches[0]["target"][:, start // 128 : end // 128])
+    torch.testing.assert_close(results[0][3][:, :, 0], batches[0]["target_mask"][:, start // 128 : end // 128])
+
+
+def test_multispecies_loader_carries_coordinates_to_loss(signal_config):
+    cfg = {
+        **signal_config,
+        "sequence_length": 2048,
+        "target_length": 896,
+        "bin_size": 128,
+        "target_alignment": "bin_grid",
+        "species": dict.fromkeys(("human", "mouse"), signal_config["species"]["human"]),
+    }
+    build_from_cfg(cfg)
+    dataset = MultiSpecieRandomDataset(
+        cfg["out_zarr"],
+        "train",
+        ["human", "mouse"],
+        {"method": "chromosome", "train_chroms": ["chr1", "short"]},
+    )
+    batch = next(iter(DataLoader(dataset, batch_size=6)))
+    for species in ("human", "mouse"):
+        torch.testing.assert_close(
+            batch[species]["target_coordinates"], torch.tensor([[2048, 512, 1408, 128]]).expand(6, -1)
+        )
+    losses, _, targets, masks = process_multi_batch(
+        batch, ProfileStub(multi=True), torch.nn.MSELoss(), torch.device("cpu"), ["human", "mouse"]
+    )
+    for species in losses:
+        assert torch.isfinite(losses[species])
+        torch.testing.assert_close(targets[species], batch[species]["target"])
+        torch.testing.assert_close(masks[species][:, :, 0], batch[species]["target_mask"])
+
+
+def test_finetune_auto_crop_accepts_aligned_measurement(signal_config, tmp_path):
+    batch = profile_batch(signal_config, tmp_path, 7)
+    model = ProfileStub(output_bins=4, auto=True)
+    loss, output, target, mask = process_finetune_batch(batch, model, torch.nn.MSELoss(), torch.device("cpu"))
+    assert model.loss_calls == 1 and model.output_bins == 7
+    torch.testing.assert_close(target, batch["target"])
+    torch.testing.assert_close(mask[:, :, 0], batch["target_mask"])
+    torch.testing.assert_close(loss, torch.nn.functional.mse_loss(output, target))
+    loss.backward()
+    assert torch.isfinite(model.scale.grad)

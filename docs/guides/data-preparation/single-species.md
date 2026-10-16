@@ -85,6 +85,52 @@ flanks. Stores without alignment metadata must not be assumed to be bp-centred;
 consult their producing configuration/revision or rebuild them. Never switch
 to bp centering automatically when a profile configuration fails divisibility.
 
+### Coordinate contract: preparation to loss and export
+
+The contract uses the existing crop helpers and model geometry, without renaming
+configuration keys or adding a second model grid:
+
+| Concept | Representation | Meaning |
+| --- | --- | --- |
+| Input length | `sequence_length` | Nominal model input in bp, excluding stored shift flanks. |
+| Measured region | `[start, end)` | Half-open bp interval relative to the nominal input. |
+| Aggregation width | Preprocessing `bin_size` | Experimental bp aggregated into each stored target bin. |
+| Placement | `target_alignment` | Explicit `bp_centered` measurement or `bin_grid` placement. |
+| Predictions | Model `output_geometry`, `bin_size`, `output_bins` | Scalar response or spatial bins on the existing model-output grid. |
+
+The loader resolves the measured region from `target_length`, `bin_size`,
+`target_alignment`, and `sequence_length` using the same helper as preparation.
+It emits `target_coordinates = [input_length, start, end, aggregation_width]`
+per sample (batched shape `(B, 4)`). No redundant coordinate attributes need to
+be persisted. Derived target arrays inherit source geometry; conflicting geometry
+is invalid, since target transformations do not move bins.
+
+For spatial outputs, training requires equal bin widths, compatible bin origins,
+and coverage of the entire prediction interval. Target and target-mask indices
+come from the same input-relative mapping, including crops of pre-cropped targets.
+A seven-bin `[576, 1472)` measurement is therefore rejected against predictions
+over `[512, 1408)`, despite identical shapes. Fine-tuning checks this **before**
+the adapter receives targets for its loss. Scalar outputs require one measured
+value but do not equate the model interface `bin_size=1` with experimental bp.
+Without an explicit target mask, scalar measurement validity is computed over
+the measured region, not a one-bp model-interface bin.
+
+Storage flanks do not change this nominal coordinate frame. Stochastic shifting
+remains input jitter with fixed labels, not a remeasurement or rebinning of signal;
+the served `shift` records that intentional perturbation. Reverse complement is
+allowed only for symmetric stored spans and flips targets and masks together.
+Existing full-window padding validation remains mandatory.
+
+**Incomplete metadata:** a store without explicit placement cannot establish this
+coordinate contract. The loader warns and retains the historical model-grid
+assumption for such stores; it does not write inferred placement back to disk.
+This compatibility path cannot detect an incorrectly placed legacy target. Verify
+the producing configuration/revision and publish the complete geometry, or rebuild,
+before relying on coordinate validation. An explicitly declared placement with
+missing or inconsistent companion fields is rejected. BED-region/table scalar
+responses have no fixed spatial grid and are not assigned an invented interval.
+Track selection, reordering, and export preserve geometry attributes unchanged.
+
 ### 1. Index the FASTA File
 
 Before processing, ensure your FASTA file is indexed:

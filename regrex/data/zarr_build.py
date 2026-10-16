@@ -18,7 +18,8 @@ from zarr.codecs import Blosc
 from regrex.data.annotation_access import publish_frame
 from regrex.data.bigwig_signal import bigwig_bins_intervals
 from regrex.data.dataset_store import stamp_schema_version, store_path_of
-from regrex.utils.crop_geometry import center_crop_bins_to_bp, center_crop_bounds, clip_window_to_chromosome
+from regrex.data.target_geometry import TargetAlignment, target_bounds
+from regrex.utils.crop_geometry import clip_window_to_chromosome
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
 from regrex.utils.sequence_utils import adjust_sequence_to_length
@@ -127,31 +128,6 @@ def translate_chromosome_name(chrom: str, mapping: dict, try_variants: bool = Tr
     return chrom
 
 
-TargetAlignment = Literal["bin_grid", "bp_centered"]
-
-
-def _target_bounds(
-    seq_length: int, target_length: int, bin_size: int, target_alignment: TargetAlignment
-) -> tuple[int, int]:
-    """Validate aggregation geometry and select an explicit target coordinate system."""
-    if target_alignment not in ("bin_grid", "bp_centered"):
-        msg = f"Invalid target_alignment={target_alignment!r}; choose 'bin_grid' or 'bp_centered'."
-        logger.error(msg)
-        raise ValueError(msg)
-    if bin_size < 1:
-        msg = f"bin_size must be at least 1, got {bin_size}."
-        logger.error(msg)
-        raise ValueError(msg)
-    bounds = center_crop_bounds(seq_length, target_length)
-    if target_length % bin_size:
-        msg = f"target_length={target_length} is not divisible by bin_size={bin_size}"
-        logger.error(msg)
-        raise ValueError(msg)
-    if target_alignment == "bp_centered":
-        return bounds
-    return center_crop_bins_to_bp(seq_length, bin_size, target_length // bin_size)
-
-
 def compute_target_window(
     new_start: int,
     new_end: int,
@@ -201,7 +177,7 @@ def compute_target_window(
         f"Inconsistent window geometry: full_start({full_start}) + seq_length({seq_length}) "
         f"!= new_end({new_end}) + right_pad({right_pad})"
     )
-    offset, _ = _target_bounds(seq_length, target_length, bin_size, target_alignment)
+    offset, _ = target_bounds(seq_length, target_length, bin_size, target_alignment)
     t0 = full_start + offset
     t1 = t0 + target_length
     tgt_start = max(t0, new_start)
@@ -413,7 +389,7 @@ def write_species(
             msg = f"[{name}] target_length={target_length} must satisfy 0 < target_length <= L={L}"
             logger.error(msg)
             raise ValueError(msg)
-        _target_bounds(L, target_length, bin_size, target_alignment)
+        target_bounds(L, target_length, bin_size, target_alignment)
         T = target_length // bin_size
 
     chunk_size = 8 if chunk_size is None else chunk_size
