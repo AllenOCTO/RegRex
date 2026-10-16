@@ -110,9 +110,10 @@ gives equal annotation digests.
 The output path must not exist; an existing store or directory is never overwritten. The
 store is written into a hidden sibling directory and renamed into place only after every
 write succeeds, so a failed run leaves nothing behind. To rebuild, delete the old store
-first. Export reads the table from disk each time, whether or not `setup()` has run, and
-leaves the datamodule unchanged; a table changed between calls gives a different store. A
-stored dataset is a training input, not a memory policy: loaders may still read it into RAM.
+first. Export reads the table from disk each time, whether or not `setup()` has run, prepares
+it once and leaves the datamodule unchanged; a table changed between calls gives a different
+store, and an unchanged table gives the rows `setup()` serves. A stored dataset is a training
+input, not a memory policy: loaders may still read it into RAM.
 
 ## Export from a datamodule
 
@@ -306,6 +307,10 @@ takes persisted Data, so prepare a store for it as above.
 
 The modules are layered so that preparation never touches a store: `table_source` reads,
 `target_conversion` converts targets, `table_preparation` prepares, and `table_export` maps
-the prepared result into the stored schema and publishes it. Preparation borrows the read
-table read-only and refuses a frame that was modified after reading; write a modified table
-to a file and read it again.
+the prepared result into the stored schema and publishes it. `prepare_table` reads the source
+frame exactly once and returns a self-contained `PreparedTable`: encoded sequences, content
+geometry, targets, split membership, resolved IDs and parsed annotations, plus the source's
+frame-free identity (path, SHA-256, size, row count). `setup()` and export both consume that
+result; `export_prepared_table` never reads the source again, so editing or deleting the table
+after preparation cannot change what is stored. Preparation refuses a frame that was modified
+after reading; write a modified table to a file and read it again.
