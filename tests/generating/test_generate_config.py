@@ -93,6 +93,13 @@ def test_detaching_without_resolving_first_loses_the_root(monkeypatch):
         OmegaConf.to_container(masked, resolve=True)
 
 
+def test_a_mandatory_value_left_unset_fails_with_its_key():
+    cfg = OmegaConf.create("generator:\n  ledidi_params:\n    output_loss: ???\n")
+
+    with pytest.raises(Exception, match="generator.ledidi_params.output_loss"):
+        _detached_generator_config(cfg)
+
+
 def test_multi_model_entries_resolve_root_references_and_build_once(tmp_path):
     """A root reference inside a model entry resolves, and each model is constructed exactly once."""
     _RecordingModel.built = []

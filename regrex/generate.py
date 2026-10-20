@@ -32,7 +32,9 @@ def _detached_generator_config(cfg: DictConfig) -> DictConfig:
     and passed to the generator as a keyword argument; leaving the configs in
     place would build every model a second time.
     """
-    resolved = OmegaConf.to_container(cfg.generator, resolve=True)
+    # throw_on_missing keeps a mandatory value a hard error here instead of handing
+    # the literal "???" to a constructor.
+    resolved = OmegaConf.to_container(cfg.generator, resolve=True, throw_on_missing=True)
     if not isinstance(resolved, dict):
         msg = f"generator config must be a mapping, got {type(resolved).__name__}"
         logger.error(msg)
