@@ -16,7 +16,7 @@ following structure::
 The ``>target names`` line lists every track the oracle model exposes. The
 ``>candidate order`` line says what the ``designed seq`` numbering means:
 ``rank`` when a generation objective scored and sorted the candidates, and
-``sample`` when they are unordered draws from the fitted distribution.
+``sample`` when nothing scored them and they keep the order they were produced in.
 Each designed sequence block begins with a ``>designed seq`` header
 (produced by :func:`~regrex.utils.track_utils.format_fasta_header`)
 followed by optional metadata lines (``>optimized_predictions``,
