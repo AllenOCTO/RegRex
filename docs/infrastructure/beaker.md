@@ -247,10 +247,13 @@ docker build -f Dockerfile.session --tag rr-session:cuda12.8-dev-ubuntu22.04-not
 beaker image create --name rr-session rr-session:cuda12.8-dev-ubuntu22.04-notorch --workspace <WORKSPACE_NAME>
 ```
 
-If updating an existing image, delete the old one first to avoid name conflicts:
+When replacing an image, upload and test a candidate before changing the stable name:
 
 ```bash
-beaker image delete <USERNAME>/rr-session
+beaker image create \
+  --name rr-session-candidate \
+  --workspace <WORKSPACE_NAME> \
+  rr-session:cuda12.8-dev-ubuntu22.04-notorch
 ```
 
 **Experiment image (`rr-experiment`):**
@@ -315,15 +318,27 @@ tasks inject `RR_GITHUB_TOKEN` as `GITHUB_TOKEN` when they fetch at runtime.
     `git checkout` aborts halfway through a run.
 
 ```bash
-export GITHUB_TOKEN="$(beaker secret read RR_GITHUB_TOKEN --workspace <WORKSPACE_NAME>)"
+beaker secret read RR_GITHUB_TOKEN --workspace <WORKSPACE_NAME> | \
+  docker build -f Dockerfile.experiment \
+    --secret id=github_token,src=/dev/stdin \
+    --tag rr-experiment-candidate:cuda12.8-dev-ubuntu22.04-notorch .
 
-docker build -f Dockerfile.experiment \
-  --secret id=github_token,env=GITHUB_TOKEN \
-  --tag rr-experiment:cuda12.8-dev-ubuntu22.04-notorch .
+beaker image create \
+  --name rr-experiment-candidate \
+  --workspace <WORKSPACE_NAME> \
+  rr-experiment-candidate:cuda12.8-dev-ubuntu22.04-notorch
+```
 
-unset GITHUB_TOKEN
+After the candidate passes local and Beaker smoke jobs, preserve the current image and
+promote the candidate. Delete the rollback only after the promoted image completes a real
+workload:
 
-beaker image create --name rr-experiment rr-experiment:cuda12.8-dev-ubuntu22.04-notorch --workspace <WORKSPACE_NAME>
+```bash
+beaker image rename <USERNAME>/rr-experiment rr-experiment-legacy-<YYYYMMDD>
+beaker image rename <USERNAME>/rr-experiment-candidate rr-experiment
+
+# Run a real workload with the promoted image before this step.
+beaker image delete <USERNAME>/rr-experiment-legacy-<YYYYMMDD>
 ```
 
 !!! warning
@@ -336,11 +351,17 @@ Walk through [Compose and submit, step by step](#compose-and-submit-step-by-step
 After rebuilding an image and before pushing it to Beaker, check that the working tree stays pristine across a branch switch — an experiment image is only useful if jobs can `git checkout` the branch they are meant to run:
 
 ```bash
-docker run --rm --entrypoint /bin/bash <IMAGE_TAG> -c '
+beaker secret read RR_GITHUB_TOKEN --workspace <WORKSPACE_NAME> | \
+  docker run --rm -i --entrypoint /bin/bash <IMAGE_TAG> -c '
+  IFS= read -r GITHUB_TOKEN
+  export GITHUB_TOKEN
   cd /work/RegRex
-  git status --porcelain          # must print nothing
-  git fetch origin && git checkout -B dev origin/dev
-  uv sync && git status --porcelain   # must still print nothing
-  uv run python -c "import regrex, torch; print(torch.__version__)"
+  test -z "$(git status --porcelain)"
+  git fetch origin dev
+  unset GITHUB_TOKEN
+  git checkout -B dev origin/dev
+  uv sync --frozen
+  test -z "$(git status --porcelain)"
+  uv run --no-sync python -c "import regrex, torch; print(torch.__version__)"
 '
 ```
