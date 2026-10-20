@@ -43,6 +43,7 @@ from regrex.data.dataset_store import (
     target_array_names,
 )
 from regrex.data.store_assembly import AnnotationTable, SpeciesPublication
+from regrex.data.target_geometry import TARGET_GEOMETRY_ATTRS
 from regrex.data.target_storage import (
     CELLTYPE_NAMES_ATTR,
     TargetMetadata,
@@ -109,9 +110,6 @@ def _annotation_table(
 
 SEQ_GEOMETRY_ATTRS = ("shift_pad",)
 """``seq`` attrs that define how the stored row is read; copied with the rows."""
-
-TARGET_GEOMETRY_ATTRS = ("target_mode", "target_length", "bin_size")
-"""``target`` attrs describing the bin geometry; independent of the track selection, copied as is."""
 
 TRACK_ALIGNED_ATTR = CELLTYPE_NAMES_ATTR
 """A ``target`` attr listing one name per track; selected along with the tracks."""

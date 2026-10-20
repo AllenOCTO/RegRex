@@ -1,5 +1,7 @@
 sequence_length: 2114
-bin_size: 2114
+target_length: 500             # Measure the central 500-bp region.
+bin_size: 500                  # Aggregate signal across 500 bp into one value.
+target_alignment: bp_centered  # Center that region within the input sequence.
 batch_size: 8
 n_workers: 16
 aggregation_method: mean

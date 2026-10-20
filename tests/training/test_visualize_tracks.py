@@ -9,6 +9,7 @@ import torch
 from regrex.training.batch_utils import process_multi_batch, process_single_batch
 from regrex.training.callbacks.visualize_tracks import VisualizeTracksCallback
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
+from tests.data.test_target_alignment import ProfileStub
 from tests.training.test_checkpoint_resume import _selected_module
 
 
@@ -51,6 +52,34 @@ class _RecordingMetric(torch.nn.Module):
     def update(self, predictions, targets, mask):
         self.predictions = predictions.detach().clone()
         self.targets = targets.detach().clone()
+
+
+@pytest.mark.parametrize("multi", [False, True])
+@pytest.mark.parametrize("aligned", [False, True])
+def test_plot_uses_training_coordinate_contract(multi, aligned):
+    model = ProfileStub(output_bins=4, multi=multi)
+    module = SimpleNamespace(
+        mode="multi-species" if multi else "single-species",
+        species=["human"],
+        device=torch.device("cpu"),
+        model=model,
+    )
+    batch = {
+        "seq": torch.zeros(1, 2048, dtype=torch.long),
+        "content_mask": torch.ones(1, 2048, dtype=torch.bool),
+        "target": torch.arange(14.0).reshape(1, 7, 2),
+        "target_coordinates": torch.tensor([[2048, 512, 1408, 128] if aligned else [2048, 576, 1472, 128]]),
+    }
+    trainer = SimpleNamespace(current_epoch=0)
+    callback = VisualizeTracksCallback(n_samples=1)
+    callback.on_validation_epoch_start(trainer, module)
+    if not aligned:
+        with pytest.raises(ValueError, match="bin origins"):
+            callback.on_validation_batch_end(trainer, module, None, {"human": batch} if multi else batch, 0)
+        return
+    callback.on_validation_batch_end(trainer, module, None, {"human": batch} if multi else batch, 0)
+    samples = callback.sample_data["human"] if multi else callback.sample_data
+    torch.testing.assert_close(torch.from_numpy(samples[0]["target"]), batch["target"][0, 2:6])
 
 
 class _SpeciesModel(torch.nn.Module):

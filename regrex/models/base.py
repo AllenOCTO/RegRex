@@ -42,6 +42,24 @@ OutputGeometry = Literal["scalar", "profile"]
 _OUTPUT_GEOMETRIES: tuple[OutputGeometry, ...] = ("scalar", "profile")
 
 
+def model_output_geometry(model: nn.Module) -> OutputGeometry | None:
+    """Resolve live output geometry through adapters, never from the number of bins."""
+    return resolve_output_geometry(model)[0]
+
+
+def resolve_output_geometry(model: nn.Module) -> tuple[OutputGeometry | None, str]:
+    """Return live geometry and its existing API provenance (module or constraints)."""
+    from regrex.models.head_adapters import BaseAdapter
+    from regrex.models.head_builder import AttachedHeadModel
+
+    while isinstance(model, BaseAdapter):
+        if isinstance(model, AttachedHeadModel):
+            return "scalar", "module"
+        model = model.base_model
+    constraints = getattr(model, "constraints", None)
+    return (None, "unresolved") if constraints is None else (constraints.output_geometry, "constraints")
+
+
 def raise_constraint_violations(subject: str, problems: list[str]) -> None:
     """Raise one ``ValueError`` listing every geometry problem found for ``subject``.
 

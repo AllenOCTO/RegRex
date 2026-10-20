@@ -24,7 +24,7 @@ from omegaconf import OmegaConf
 
 from regrex._config import _config_error
 from regrex.data.augmentations import ReverseComplement
-from regrex.models.base import BaseModel
+from regrex.models.base import BaseModel, model_output_geometry
 from regrex.training.batch_utils import _resolve_and_check_content_mask, prepare_targets
 from regrex.training.composition import TrainingComposition
 from regrex.utils.global_state import preserved_global_state
@@ -316,6 +316,8 @@ def _unmasked_targets(batch: dict[str, torch.Tensor], model: BaseModel) -> torch
         _resolve_and_check_content_mask(batch, batch["seq"]),
         output_bins=model.output_bins,
         bin_size=model.bin_size,
+        target_coordinates=batch.get("target_coordinates"),
+        output_geometry=model_output_geometry(model),
     )
     return target[mask.all(dim=-1)]
 

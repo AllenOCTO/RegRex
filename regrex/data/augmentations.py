@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, cast
 import torch
 from omegaconf import OmegaConf
 
-from regrex.utils.crop_geometry import center_crop_bins_to_bp
+from regrex.utils.crop_geometry import center_crop_bins_to_bp, center_crop_bounds
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import reverse_complement
 
@@ -146,6 +146,7 @@ class ReverseComplement(Augmentation):
         source = group["target"] if "target" in group else targets
         bin_size = targets.attrs.get("bin_size", source.attrs.get("bin_size"))
         target_mode = targets.attrs.get("target_mode", source.attrs.get("target_mode"))
+        target_alignment = targets.attrs.get("target_alignment", source.attrs.get("target_alignment"))
         if self.p > 0 and bin_size is None and target_mode != "bed_region":
             logger.warning(
                 "[%s] target array declares no 'bin_size', so ReverseComplement cannot verify that the target "
@@ -160,7 +161,10 @@ class ReverseComplement(Augmentation):
                 msg = f"ReverseComplement requires a positive integer target bin_size, got {bin_size!r}."
                 logger.error(msg)
                 raise ValueError(msg)
-            start, end = center_crop_bins_to_bp(dataset.input_length, bin_size, targets.shape[1])
+            if target_alignment == "bp_centered":
+                start, end = center_crop_bounds(dataset.input_length, bin_size * targets.shape[1])
+            else:
+                start, end = center_crop_bins_to_bp(dataset.input_length, bin_size, targets.shape[1])
             if start != dataset.input_length - end:
                 msg = (
                     f"ReverseComplement cannot align an asymmetric central target span [{start}, {end}) "

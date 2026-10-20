@@ -4,6 +4,7 @@ Training utilities for batch processing and logging.
 
 import torch
 
+from regrex.models.base import OutputGeometry, model_output_geometry
 from regrex.utils.crop_geometry import center_crop_bins_to_bp, center_crop_bounds
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
@@ -330,17 +331,34 @@ def prepare_targets(
     *,
     output_bins: int,
     bin_size: int,
+    target_coordinates: torch.Tensor | None = None,
+    output_geometry: OutputGeometry | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Crop targets and resolve the effective supervision mask for loss and validation.
 
-    Targets are ``(B, output_bins, C)`` after central cropping. An explicit
+    With ``target_coordinates (B, 4)``, validate the measured interval and select
+    supervision on the declared model geometry, never by tensor shape alone.
+    Without coordinates, retain the historical input-grid crop (unverified legacy
+    placement). Scalar geometry never treats interface ``bin_size=1`` as one bp.
+
+    Targets are ``(B, output_bins, C)`` after selection. An explicit
     ``target_mask`` ``(B, output_bins)`` takes precedence; otherwise reduce the
     content mask over the scored region on the original input bin grid, not the
     wider model input. Both target and content-mask crops use that grid so odd
     bin counts stay aligned. The returned mask is boolean, contiguous and has
     the same shape as the cropped targets, preserving the track axis.
     """
-    if output_bins < target.size(1):
+    if target_coordinates is not None:
+        target, target_mask, content_mask = _align_target_coordinates(
+            target,
+            target_mask,
+            content_mask,
+            target_coordinates,
+            output_bins=output_bins,
+            bin_size=bin_size,
+            output_geometry=output_geometry,
+        )
+    elif output_bins < target.size(1):
         target, target_mask = center_crop_target(
             target, target_mask, output_bins, input_bins=content_mask.size(1) // bin_size
         )
@@ -355,10 +373,71 @@ def prepare_targets(
             raise ValueError(msg)
         mask = target_mask.to(target.device, non_blocking=True).bool().unsqueeze(-1).expand_as(target)
     else:
-        content_mask = content_mask_for_output(content_mask, output_bins, bin_size)
-        mask = bin_mask_from_content_mask(content_mask, output_bins, target.size(2), bin_size)
+        if output_geometry != "scalar" and target_coordinates is None:
+            content_mask = content_mask_for_output(content_mask, output_bins, bin_size)
+        if output_geometry == "profile" and output_bins == 1:
+            # A single spatial bin is not GAP: it still requires essentially all bp.
+            mask = (content_mask.float().mean(dim=1) > _MULTI_BIN_CONTENT_THRESHOLD)[:, None, None].expand_as(target)
+        else:
+            mask = bin_mask_from_content_mask(content_mask, output_bins, target.size(2), bin_size)
     # expand() is non-contiguous; boolean indexing on it can fail on CUDA under DDP.
     return target, mask.to(target.device, non_blocking=True).bool().contiguous()
+
+
+def _align_target_coordinates(
+    target: torch.Tensor,
+    target_mask: torch.Tensor | None,
+    content_mask: torch.Tensor,
+    coordinates: torch.Tensor,
+    *,
+    output_bins: int,
+    bin_size: int,
+    output_geometry: OutputGeometry | None,
+) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor]:
+    """Map targets and masks together from nominal input bp to the prediction grid."""
+
+    def fail(message: str) -> None:
+        logger.error(message)
+        raise ValueError(message)
+
+    if output_geometry not in ("scalar", "profile"):
+        fail("Coordinate-aware targets require model ModelConstraints declaring scalar or profile output geometry.")
+    if target.ndim != 3 or coordinates.shape != (target.size(0), 4) or coordinates.dtype != torch.long:
+        fail("Expected targets (B, stored_bins, C) and integer target_coordinates (B, 4).")
+    if target_mask is not None and target_mask.shape != target.shape[:2]:
+        fail("target_mask must match the stored targets (B, stored_bins) before coordinate selection.")
+    coordinates = coordinates.to(target.device, non_blocking=True)
+    length, start, end, width = coordinates.unbind(dim=1)
+    if not torch.all(
+        (length == content_mask.size(1))
+        & (start >= 0)
+        & (end <= length)
+        & (width > 0)
+        & (end - start == target.size(1) * width)
+    ):
+        fail("Invalid target_coordinates: nominal input length, measured interval and aggregation width disagree.")
+    if output_geometry == "scalar":
+        if target.size(1) != 1 or output_bins != 1:
+            fail("Scalar supervision requires one measured value; aggregate during preparation, not by cropping bins.")
+        # Keep the full nominal mask but exclude bases outside each measured region.
+        positions = torch.arange(content_mask.size(1), device=target.device)
+        measured = (positions[None, :] >= start[:, None]) & (positions[None, :] < end[:, None])
+        return target, target_mask, content_mask.to(target.device) & measured
+
+    prediction_start, prediction_end = center_crop_bins_to_bp(content_mask.size(1), bin_size, output_bins)
+    if not torch.all(width == bin_size):
+        fail(f"Target aggregation width must equal profile model bin_size={bin_size}; rebuild compatible targets.")
+    if not torch.all((prediction_start - start) % bin_size == 0):
+        fail(
+            f"Target bin origins are incompatible with model prediction interval [{prediction_start}, {prediction_end})."
+        )
+    if not torch.all((start <= prediction_start) & (end >= prediction_end)):
+        fail(f"Stored target must cover model prediction interval [{prediction_start}, {prediction_end}).")
+    indices = (prediction_start - start[:, None]) // bin_size + torch.arange(output_bins, device=target.device)
+    target = target.gather(1, indices[:, :, None].expand(-1, -1, target.size(2)))
+    if target_mask is not None:
+        target_mask = target_mask.to(target.device, non_blocking=True).gather(1, indices)
+    return target, target_mask, content_mask[:, prediction_start:prediction_end]
 
 
 def process_single_batch(
@@ -393,7 +472,13 @@ def process_single_batch(
 
     bin_size = getattr(model, "bin_size", 128)
     target, mask = prepare_targets(
-        target, batch.get("target_mask"), content_mask, output_bins=output.size(1), bin_size=bin_size
+        target,
+        batch.get("target_mask"),
+        content_mask,
+        output_bins=output.size(1),
+        bin_size=bin_size,
+        target_coordinates=batch.get("target_coordinates"),
+        output_geometry=model_output_geometry(model),
     )
     logger.debug(
         "Mask shape: %s, created with n_bins=%s, n_channels=%s, bin_size=%s",
@@ -446,7 +531,13 @@ def process_multi_batch(
 
         bin_size = getattr(model, "bin_size", 128)
         target, mask = prepare_targets(
-            target, batch.get("target_mask"), content_mask, output_bins=output.size(1), bin_size=bin_size
+            target,
+            batch.get("target_mask"),
+            content_mask,
+            output_bins=output.size(1),
+            bin_size=bin_size,
+            target_coordinates=batch.get("target_coordinates"),
+            output_geometry=model_output_geometry(model),
         )
         losses[species] = compute_masked_loss(loss_fn, output, target, mask)
         outputs[species] = output
@@ -545,8 +636,7 @@ def process_finetune_batch(
     # loss call, so the target defines the grid and both are centred on the input bins. With a
     # fixed crop the model defines the grid and the stored target is mapped onto it.
     bin_size = getattr(model, "bin_size", 128)
-    input_bins = seq.size(1) // bin_size
-    target_mask_from_item = batch.get("target_mask")
+    fixed_bins = target.size(1)
     if not getattr(model, "auto_set_target_length", False):
         with torch.no_grad():
             fixed_bins = model(seq_one_hot, target=None).size(1)
@@ -558,10 +648,18 @@ def process_finetune_batch(
             )
             logger.error(msg)
             raise ValueError(msg)
-        if fixed_bins < target.size(1):
-            target, target_mask_from_item = center_crop_target(
-                target, target_mask_from_item, fixed_bins, input_bins=input_bins
-            )
+
+    # The adapter's auto crop still uses the model grid, not the stored placement.
+    # Validate before targets can reach its internal loss, including equal shapes.
+    target, mask = prepare_targets(
+        target,
+        batch.get("target_mask"),
+        content_mask,
+        output_bins=fixed_bins,
+        bin_size=bin_size,
+        target_coordinates=batch.get("target_coordinates"),
+        output_geometry="profile",
+    )
 
     # HeadAdapterWrapper returns loss when given the target; it may update its crop first.
     loss = model(seq_one_hot, target=target)
@@ -579,10 +677,8 @@ def process_finetune_batch(
         logger.error(msg)
         raise ValueError(msg)
 
-    if target_mask_from_item is not None:
-        mask = target_mask_from_item.to(device, non_blocking=True).bool().unsqueeze(-1).expand_as(output)
-    else:
-        content_mask_for_target = content_mask_for_output(content_mask, output.size(1), bin_size)
-        mask = bin_mask_from_content_mask(content_mask_for_target, output.size(1), output.size(2), bin_size)
+    if batch.get("target_mask") is None:
+        # Preserve the adapter processor's existing public mask dtype.
+        mask = mask.float()
 
     return loss, output, target, mask

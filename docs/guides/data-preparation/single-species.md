@@ -29,6 +29,108 @@ You will need the following input files:
 
 ## Step-by-Step Guide
 
+### Choose target-window alignment
+
+`sequence_length` is the nominal DNA input width. `target_length` is the measured
+region's width, and preprocessing `bin_size` is its signal aggregation width.
+Choose `target_alignment` explicitly when preparing cropped targets:
+
+- **`bin_grid` (default):** crop on the model-output bin grid. Both input and
+  target lengths must be divisible by `bin_size`. For 2048 bp of input, 128-bp
+  bins and seven output bins, the target span is `[512, 1408)`, not the
+  bp-centred `[576, 1472)`.
+- **`bp_centered`:** centre the measurement in base pairs with
+  `start = (sequence_length - target_length) // 2`. Only the target length must
+  be divisible by `bin_size`; the input need not cover whole aggregation bins.
+  An odd excess base is dropped on the right. This is appropriate for scalar
+  measurements such as a central peak mean, not a substitute for profile alignment.
+
+For M1 DilatedCNN, add these fields to your preprocessing preset alongside the
+FASTA, BED, BigWig and output paths:
+
+```yaml
+sequence_length: 2114
+target_length: 500
+bin_size: 500
+target_alignment: bp_centered
+aggregation_method: mean
+shift_pad: 3
+```
+
+This scores exactly `[807, 1307)` relative to the nominal input start and produces
+targets shaped `(N, 1, C)`. The stored sequence contains 2120 bases; the loader
+serves the nominal 2114-bp crop. `shift_pad` does not move the target interval.
+DilatedCNN's model-interface `bin_size=1` describes its scalar output contract,
+not the experimental aggregation width: keep preprocessing `bin_size=500`.
+Target bins overlapping chromosome padding remain invalid and are masked.
+
+The sequence annotation records `left_pad`/`right_pad` for the nominal input
+and `wide_left_pad`/`wide_right_pad` for the full stored window, including shift
+flanks. The loader masks the full window before cropping and reverse complement,
+so synthetic flank bases remain invalid even when shifted into the model input.
+Real genomic `N` bases remain valid content. A store with a `shift_pad` flank
+requires both wide-padding variables for every crop, centered or shifted; without
+them, rebuild the dataset or publish the variables with
+`regrex.data.annotation_access.set_annotation_variables`.
+
+If `target_length` is omitted, it defaults to `sequence_length`. If **both**
+`bin_size` and `target_length` are omitted, the existing BED-region mode scores
+each original BED interval as one value; alignment is not applicable.
+
+New stores record `target_alignment` (`null` for BED-region mode), nominal
+`sequence_length`, `target_length`, and `bin_size` on the target array. Sequence
+annotation provenance records alignment and `shift_pad` as well. These fields
+allow the nominal target span to be reconstructed independently of storage
+flanks. Stores without alignment metadata must not be assumed to be bp-centred;
+consult their producing configuration/revision or rebuild them. Never switch
+to bp centering automatically when a profile configuration fails divisibility.
+
+### Coordinate contract: preparation to loss and export
+
+The contract uses the existing crop helpers and model geometry, without renaming
+configuration keys or adding a second model grid:
+
+| Concept | Representation | Meaning |
+| --- | --- | --- |
+| Input length | `sequence_length` | Nominal model input in bp, excluding stored shift flanks. |
+| Measured region | `[start, end)` | Half-open bp interval relative to the nominal input. |
+| Aggregation width | Preprocessing `bin_size` | Experimental bp aggregated into each stored target bin. |
+| Placement | `target_alignment` | Explicit `bp_centered` measurement or `bin_grid` placement. |
+| Predictions | Model `output_geometry`, `bin_size`, `output_bins` | Scalar response or spatial bins on the existing model-output grid. |
+
+The loader resolves the measured region from `target_length`, `bin_size`,
+`target_alignment`, and `sequence_length` using the same helper as preparation.
+It emits `target_coordinates = [input_length, start, end, aggregation_width]`
+per sample (batched shape `(B, 4)`). No redundant coordinate attributes need to
+be persisted. Derived target arrays inherit source geometry; conflicting geometry
+is invalid, since target transformations do not move bins.
+
+For spatial outputs, training requires equal bin widths, compatible bin origins,
+and coverage of the entire prediction interval. Target and target-mask indices
+come from the same input-relative mapping, including crops of pre-cropped targets.
+A seven-bin `[576, 1472)` measurement is therefore rejected against predictions
+over `[512, 1408)`, despite identical shapes. Fine-tuning checks this **before**
+the adapter receives targets for its loss. Scalar outputs require one measured
+value but do not equate the model interface `bin_size=1` with experimental bp.
+Without an explicit target mask, scalar measurement validity is computed over
+the measured region, not a one-bp model-interface bin.
+
+Storage flanks do not change this nominal coordinate frame. Stochastic shifting
+remains input jitter with fixed labels, not a remeasurement or rebinning of signal;
+the served `shift` records that intentional perturbation. Reverse complement is
+allowed only for symmetric stored spans and flips targets and masks together.
+Existing full-window padding validation remains mandatory.
+
+**Incomplete metadata:** a store without explicit placement cannot establish this
+coordinate contract. The loader warns and retains the historical model-grid
+assumption for such stores; it does not write inferred placement back to disk.
+This compatibility path cannot detect an incorrectly placed legacy target. Verify
+the producing configuration/revision and publish the complete geometry, or rebuild,
+before relying on coordinate validation. An explicitly declared placement with
+missing or inconsistent companion fields is rejected. BED-region/table scalar
+responses have no fixed spatial grid and are not assigned an invented interval.
+Track selection, reordering, and export preserve geometry attributes unchanged.
+
 ### 1. Index the FASTA File
 
 Before processing, ensure your FASTA file is indexed:

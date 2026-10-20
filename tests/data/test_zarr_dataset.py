@@ -1609,10 +1609,24 @@ def test_specificity_filter_rejects_string_booleans(tmp_path):
         _open_runtime_metadata_store(store, specificity_filter=True)
 
 
+_NO_CENTRAL_PADDING = {"left_pad": [0, 0], "right_pad": [0, 0]}
+
+
 @pytest.mark.parametrize(
     ("metadata", "message"),
     [
         ({"left_pad": [0, 0]}, "incomplete padding metadata"),
+        ({"wide_left_pad": [0, 0]}, "incomplete stored-window padding metadata"),
+        ({"wide_right_pad": [0, 0]}, "incomplete stored-window padding metadata"),
+        ({**_NO_CENTRAL_PADDING, "wide_left_pad": [-1, 0], "wide_right_pad": [0, 0]}, "must be nonnegative"),
+        ({**_NO_CENTRAL_PADDING, "wide_left_pad": [0.5, 0.0], "wide_right_pad": [0, 0]}, "must contain integers"),
+        ({**_NO_CENTRAL_PADDING, "wide_left_pad": [True, False], "wide_right_pad": [0, 0]}, "must contain integers"),
+        ({**_NO_CENTRAL_PADDING, "wide_left_pad": [9, 0], "wide_right_pad": [0, 0]}, "exceeds its bound"),
+        ({**_NO_CENTRAL_PADDING, "wide_left_pad": [5, 0], "wide_right_pad": [4, 0]}, "exceeds the stored width"),
+        (
+            {**_NO_CENTRAL_PADDING, "wide_left_pad": [1, 0], "wide_right_pad": [0, 0]},
+            "disagrees with the central padding",
+        ),
         ({"left_pad": [0.5, 0.0], "right_pad": [0.0, 0.0]}, "must contain integers"),
         ({"left_pad": [True, False], "right_pad": [False, False]}, "must contain integers"),
         ({"left_pad": [-1, 0], "right_pad": [0, 0]}, "must be nonnegative"),
@@ -1649,6 +1663,29 @@ def test_runtime_count_metadata_fails_closed(tmp_path, metadata, message):
     store = _runtime_metadata_store(tmp_path, **metadata)
     with pytest.raises(InvalidAnnotationError, match=message):
         _open_runtime_metadata_store(store)
+
+
+@pytest.mark.parametrize(
+    "augmentations",
+    [
+        None,
+        [{"stochastic_shift": {"max_shift": 0}}],
+        [{"stochastic_shift": {"max_shift": 2, "p_no_shift": 1}}],
+        [StochasticShift(max_shift=2)],
+    ],
+)
+def test_shift_pad_flank_requires_wide_padding_for_every_cropper(tmp_path, augmentations):
+    """Nominal padding cannot describe fill inside a shift_pad flank, so even a centred crop needs wide padding."""
+    store = _runtime_metadata_store(tmp_path, left_pad=[1, 0], right_pad=[0, 1])
+    zarr.open_group(store, mode="a")["human"]["seq"].attrs["shift_pad"] = 2
+    with pytest.raises(InvalidAnnotationError, match="lacks 'wide_left_pad'/'wide_right_pad'"):
+        SingleSpecieDataset(
+            zarr_root=store,
+            split="train",
+            species="human",
+            split_config={"method": "chromosome", "train_chroms": ["chr1"]},
+            augmentations=augmentations,
+        )
 
 
 def test_sequences_row_count_must_match_zarr(tmp_path):

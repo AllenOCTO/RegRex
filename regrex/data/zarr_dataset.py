@@ -23,6 +23,7 @@ from regrex.data.dataset_store import (
     stored_shift_pad,
     validate_species_arrays,
 )
+from regrex.data.target_geometry import resolve_target_coordinates
 from regrex.data.target_storage import resolve_target_array
 from regrex.data.target_transforms import ZARR_ATTR_PREFIX, SoftClipParams
 from regrex.utils.logger import setup_logger
@@ -190,6 +191,13 @@ class SingleSpecieDataset(Dataset):
         # shift_pad is the flank (bases) stored on each side of the model-input window.
         self.shift_pad = stored_shift_pad(self.sequences, label=f"[{species}]")
         self.input_length = self.sequences.shape[1] - 2 * self.shift_pad
+        self.target_coordinates = resolve_target_coordinates(
+            dict(self.specie_group["target"].attrs),
+            dict(self.targets.attrs),
+            input_length=self.input_length,
+            stored_bins=self.targets.shape[1],
+            label=f"[{species}]",
+        )
 
         # Load per-window padding from the (already loaded) sequence annotation so
         # __getitem__ can produce a geometric content_mask (and target_mask) without
@@ -749,6 +757,8 @@ class SingleSpecieDataset(Dataset):
             "reverse_complemented": False,
             "shift": 0,
         }
+        if self.target_coordinates is not None:
+            sample["target_coordinates"] = torch.tensor(self.target_coordinates, dtype=torch.long)
         if self._has_target_invalidity:
             # target_mask over the T target bins; edge bins that fall outside the
             # real genomic span are invalid.
