@@ -375,10 +375,11 @@ def prepare_targets(
     else:
         if output_geometry != "scalar" and target_coordinates is None:
             content_mask = content_mask_for_output(content_mask, output_bins, bin_size)
-        mask = bin_mask_from_content_mask(content_mask, output_bins, target.size(2), bin_size)
         if output_geometry == "profile" and output_bins == 1:
             # A single spatial bin is not GAP: it still requires essentially all bp.
             mask = (content_mask.float().mean(dim=1) > _MULTI_BIN_CONTENT_THRESHOLD)[:, None, None].expand_as(target)
+        else:
+            mask = bin_mask_from_content_mask(content_mask, output_bins, target.size(2), bin_size)
     # expand() is non-contiguous; boolean indexing on it can fail on CUDA under DDP.
     return target, mask.to(target.device, non_blocking=True).bool().contiguous()
 

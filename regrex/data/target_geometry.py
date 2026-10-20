@@ -15,6 +15,9 @@ logger = setup_logger(__name__)
 
 TargetAlignment = Literal["bin_grid", "bp_centered"]
 
+TARGET_GEOMETRY_ATTRS = ("target_mode", "target_length", "bin_size", "target_alignment", "sequence_length")
+"""Target attributes describing bin geometry, independent of track selection."""
+
 
 def _fail(message: str) -> ValueError:
     logger.error(message)
@@ -52,9 +55,6 @@ def resolve_target_coordinates(
     metadata. Legacy stores are left unchanged and use the documented compatibility
     path; no bp interval is invented for BED-region responses.
     """
-    # Reuse the export registry: these are exactly the track-independent geometry attrs.
-    from regrex.data.store_export import TARGET_GEOMETRY_ATTRS
-
     for key in TARGET_GEOMETRY_ATTRS:
         if key in source and key in selected and source[key] != selected[key]:
             raise _fail(f"{label}: derived target geometry {key!r} differs from its source; bins cannot move.")
