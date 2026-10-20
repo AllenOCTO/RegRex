@@ -99,6 +99,14 @@ wandb_secret = BeakerEnvVar(name="WANDB_API_KEY", secret="<WANDB_SECRET_NAME>")
 github_secret = BeakerEnvVar(name="GITHUB_TOKEN", secret="RR_GITHUB_TOKEN")
 ```
 
+Copy a rotated token between workspaces through standard input. Do not use command
+substitution, which puts the token in the destination command's arguments:
+
+```bash
+beaker secret read RR_GITHUB_TOKEN --workspace SOURCE_WORKSPACE | \
+  beaker secret write RR_GITHUB_TOKEN --workspace DESTINATION_WORKSPACE
+```
+
 **4. Write the setup script** that runs before your command. Fetch a branch and check out the exact commit used for the run:
 
 ```python
@@ -108,10 +116,7 @@ cd /work/RegRex
 export HYDRA_FULL_ERROR=1
 export HYDRA_OUTPUT_DIR=/output
 
-git remote set-url origin https://github.com/AllenOCTO/RegRex.git
-git -c credential.helper= \
-  -c 'credential.helper=!f() { printf "%s\\n" username=x-access-token "password=$GITHUB_TOKEN"; }; f' \
-  fetch origin dev
+git fetch origin dev
 unset GITHUB_TOKEN
 git checkout --detach COMMIT_SHA
 uv sync --frozen
@@ -250,7 +255,10 @@ beaker image delete <USERNAME>/rr-session
 
 **Experiment image (`rr-experiment`):**
 
-The experiment image uses a BuildKit secret to clone the private repository. The clone URL and final Git configuration must remain credential free; tasks inject `RR_GITHUB_TOKEN` when they fetch at runtime.
+The experiment image uses a BuildKit secret to clone the private repository. It
+contains a credential helper that reads `GITHUB_TOKEN` from the environment, but
+contains no token. The clone URL and Git configuration remain credential free;
+tasks inject `RR_GITHUB_TOKEN` as `GITHUB_TOKEN` when they fetch at runtime.
 
 ??? note "Dockerfile.experiment"
     ```dockerfile
@@ -277,14 +285,24 @@ The experiment image uses a BuildKit secret to clone the private repository. The
     RUN ln -fs /usr/share/zoneinfo/$TZ /etc/localtime && \
       dpkg-reconfigure --frontend noninteractive tzdata
 
+    RUN printf '%s\n' \
+          '#!/bin/sh' \
+          'if [ "$1" = get ]; then' \
+          '  : "${GITHUB_TOKEN:?GITHUB_TOKEN is required for GitHub access}"' \
+          '  printf "%s\n" username=x-access-token "password=$GITHUB_TOKEN"' \
+          'fi' \
+          > /usr/local/bin/git-credential-github-token && \
+        chmod 0755 /usr/local/bin/git-credential-github-token && \
+        git config --system credential.https://github.com.helper \
+          /usr/local/bin/git-credential-github-token
+
+    RUN mkdir -p /work
+
     RUN --mount=type=secret,id=github_token \
-      export GITHUB_TOKEN="$(cat /run/secrets/github_token)" && \
-      mkdir -p /work && \
-      git -c credential.helper= \
-        -c 'credential.helper=!f() { printf "%s\n" username=x-access-token "password=$GITHUB_TOKEN"; }; f' \
-        clone https://github.com/AllenOCTO/RegRex.git /work/RegRex && \
-      unset GITHUB_TOKEN && \
-      cd /work/RegRex && \
+      GITHUB_TOKEN="$(cat /run/secrets/github_token)" \
+        git clone https://github.com/AllenOCTO/RegRex.git /work/RegRex
+
+    RUN cd /work/RegRex && \
       uv sync --frozen && \
       git diff --exit-code
 
