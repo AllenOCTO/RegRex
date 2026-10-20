@@ -841,20 +841,33 @@ class TestRealBorzoiCrop:
         assert wrapper.model.crop.target_length == wrapper.output_bins == 7
 
     def test_real_forward_returns_the_central_declared_bins(self) -> None:
-        """A real tiny Borzoi returns exactly 7 of its 16384 bins: the central ones, [8188, 8195)."""
+        """A real tiny Borzoi returns exactly 7 of its 256 bins: the central ones, [124, 131).
+
+        8192 bp gives the same odd bin difference as the 524288 bp default at 1/64 of the
+        CPU cost; the convolution tower's width does not shrink with the TINY options.
+
+        The bins are checked where the forward pass crops them. The random model's output is
+        nearly flat across bins, so comparing it with an uncropped run could not tell the
+        central bins from their neighbours.
+        """
         torch.manual_seed(0)
         wrapper = BorzoiWrapper(
-            output_heads={"human": 2}, input_length=524288, bin_size=32, output_bins=7, **self.TINY
+            output_heads={"human": 2}, input_length=8192, bin_size=32, output_bins=7, **self.TINY
         ).eval()
-        x = torch.randint(0, NUM_BASES, (1, 524288))
+        x = torch.randint(0, NUM_BASES, (1, 8192))
+        seen: dict[str, torch.Tensor] = {}
+        hook = wrapper.model.crop.register_forward_hook(
+            lambda _module, args, output: seen.update(bins=args[0], kept=output)
+        )
         with torch.no_grad():
             cropped = wrapper(x)
-            wrapper.model.crop.target_length = -1  # upstream "no crop" sentinel
-            full = wrapper(x)
+        hook.remove()
         assert cropped.shape == (1, 7, 2)
-        assert full.shape[1] == 16384
-        start = (16384 - 7) // 2
-        torch.testing.assert_close(cropped, full[:, start : start + 7])
+        assert seen["bins"].shape == (1, 256, self.TINY["dim"])
+        start = (256 - 7) // 2
+        central = seen["bins"][:, start : start + 7]
+        assert not torch.equal(central, seen["bins"][:, start + 1 : start + 8])  # a one-bin shift is visible
+        torch.testing.assert_close(seen["kept"], central, rtol=0, atol=0)
 
     def test_from_pretrained_declares_the_actual_crop(self) -> None:
         """``output_bins`` follows the crop the loaded model applies, and that crop becomes exact."""
