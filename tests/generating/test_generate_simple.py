@@ -64,6 +64,7 @@ class TestGenerateRealExecution:
         # Create configuration
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {
                     "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
                 },
@@ -101,6 +102,7 @@ class TestGenerateRealExecution:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {
                     "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
                 },
@@ -143,6 +145,7 @@ class TestGenerateRealExecution:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {
                     "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
                 },
@@ -180,6 +183,7 @@ class TestGenerateRealExecution:
         # ledidi_brain_multi-model.yaml pattern.
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "data": {
                     "_target_": "regrex.data.sequences.RandomSequenceProvider",
                     "length": 2048,

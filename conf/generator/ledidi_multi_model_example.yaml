@@ -67,4 +67,4 @@ ledidi_params:
 hard_edit_budget_fraction: null  # strict cumulative cap versus the natural sequence; null is unbound
 logging_config: {}
 log_all_predictions: false
-output_path: ${hydra:run.dir}/generated_sequences
+output_path: ${hydra:runtime.output_dir}/generated_sequences
