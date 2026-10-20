@@ -36,6 +36,13 @@ from regrex.utils.track_utils import (
 
 logger = setup_logger(__name__)
 
+#: How the returned candidates are ordered. ``"rank"`` means a generation objective
+#: scored every candidate and they are sorted best first; ``"sample"`` means they are
+#: independent draws from the fitted distribution in the order they were drawn, with
+#: no scientific criterion separating them.
+CANDIDATE_ORDER_RANK = "rank"
+CANDIDATE_ORDER_SAMPLE = "sample"
+
 _LOSS_DIAGNOSTIC_NAMES = (
     "edit_fraction",
     "normalized_output_loss",
@@ -566,6 +573,17 @@ def ledidi_with_callback(
     """
     Wrapper around ledidi that uses LedidiWithCallback for real-time logging.
 
+    Two different things can come back, and ``n_samples`` chooses between them:
+
+    - Without ``n_samples`` the result is the single best optimized candidate,
+      the one whose total loss ``fit_transform`` could not improve on.
+    - With ``n_samples`` the result is ``n_samples`` fresh draws from the fitted
+      distribution, taken *after* the best weights are restored. They are samples
+      around the optimum, not ranked candidates: only a generation objective can
+      order them (see :data:`CANDIDATE_ORDER_RANK`). Drawing consumes
+      ``ceil(n_samples / batch_size)`` batches from the global torch RNG, so a run
+      reproduces only under the same seed.
+
     Args:
         model: Oracle model.
         X: One-hot stage initialization ``B`` of shape ``(1, 4, L)``.
@@ -577,6 +595,9 @@ def ledidi_with_callback(
 
     Returns:
         Designed sequence(s), optionally with designers and/or histories.
+
+    Raises:
+        ValueError: If ``n_repeats`` or ``n_samples`` is not a positive integer.
     """
     return_designer = kwargs.pop("return_designer", False)
     return_history = kwargs.pop("return_history", False)
@@ -623,7 +644,9 @@ def ledidi_with_callback(
             designers[i].append(designer)
 
             if n_samples is not None:
-                n_iter = n_samples // designer.batch_size + 1
+                # The designer draws one batch per call from the restored best weights,
+                # so ceiling division asks for exactly as many batches as are needed.
+                n_iter = math.ceil(n_samples / designer.batch_size)
                 X_bar_ = torch.cat([designer(X) for _ in range(n_iter)], dim=0)[:n_samples]
 
             X_bar[i].append(X_bar_)
@@ -1270,6 +1293,11 @@ class LedidiGenerator:
 
         Returns:
             Dict with original/designed sequences, predictions, history, etc.
+            ``candidate_order`` says how ``designed_sequences`` is ordered:
+            :data:`CANDIDATE_ORDER_RANK` when ``generation_objective`` scored every
+            candidate and they are sorted best first, otherwise
+            :data:`CANDIDATE_ORDER_SAMPLE` for draws in the order they were taken.
+            The saved filenames and headers use the same word.
         """
         logger.info("Starting sequence generation workflow...")
 
@@ -1511,6 +1539,8 @@ class LedidiGenerator:
         objective_losses = None
         objective_component_losses = None
         candidate_loss_contributions = None
+        # Without an objective nothing scores the candidates, so they stay in draw order.
+        candidate_order = CANDIDATE_ORDER_SAMPLE
         if prepared_objective_loss is not None:
             objective_losses = prepared_objective_loss.per_sequence_loss(y_hat, y_bar)
             objective_component_losses = prepared_objective_loss.component_per_sequence_losses(y_hat, y_bar)
@@ -1527,6 +1557,7 @@ class LedidiGenerator:
                     "weighted_input_contribution": contributions.weighted_input_contribution,
                     "total_loss": contributions.total_loss,
                 }
+            candidate_order = CANDIDATE_ORDER_RANK
             ranking = torch.argsort(ranking_loss, stable=True)
             X_bar = X_bar.index_select(0, ranking.to(X_bar.device))
             y_hat = y_hat.index_select(0, ranking)
@@ -1548,11 +1579,12 @@ class LedidiGenerator:
                     retained_indices=hard_budget.retained_indices.index_select(0, ranking),
                 )
 
-        logger.info(f"Final predictions (best): {y_hat[0].squeeze().cpu().numpy()}")
+        leader = "best" if candidate_order == CANDIDATE_ORDER_RANK else f"{CANDIDATE_ORDER_SAMPLE} 1"
+        logger.info(f"Final predictions ({leader}): {y_hat[0].squeeze().cpu().numpy()}")
         if y_hat.shape[0] > 1:
-            logger.info(f"All {y_hat.shape[0]} final predictions:")
+            logger.info(f"All {y_hat.shape[0]} final predictions, ordered by {candidate_order}:")
             for i in range(y_hat.shape[0]):
-                logger.info(f"  Seq {i + 1}: {y_hat[i].cpu().numpy()}")
+                logger.info(f"  {candidate_order} {i + 1}: {y_hat[i].cpu().numpy()}")
 
         # Package results
         improvements = y_hat - y_orig
@@ -1621,6 +1653,7 @@ class LedidiGenerator:
             "original_sequences": X,
             "initialization_sequences": initialization,
             "designed_sequences": X_bar,
+            "candidate_order": candidate_order,
             "original_predictions": y_orig,
             "initialization_predictions": y_initial,
             "designed_predictions": y_hat,
@@ -1863,6 +1896,11 @@ class LedidiGenerator:
     ):
         """Save designed sequences to simple text files.
 
+        Candidate files are named for how they are ordered: ``designed_sequence_rank{i}.txt``
+        only when ``results["candidate_order"]`` is :data:`CANDIDATE_ORDER_RANK`, and
+        ``designed_sequence_sample{i}.txt`` otherwise. A single candidate keeps the plain
+        ``designed_sequence.txt`` name.
+
         Args:
             results: Results dictionary from generate()
         """
@@ -1876,6 +1914,9 @@ class LedidiGenerator:
         designed_seqs = self._one_hot_to_sequences(results["designed_sequences"])
         n_designed = len(designed_seqs)
         targets_derived_from_model = bool(results.get("targets_derived_from_model", False))
+        # Unranked is the honest default: only a generation objective can order candidates.
+        candidate_order = results.get("candidate_order", CANDIDATE_ORDER_SAMPLE)
+        order_label = candidate_order.capitalize()
 
         # Save original sequence
         original_path = self.output_path / "original_sequence.txt"
@@ -1889,7 +1930,7 @@ class LedidiGenerator:
         # Save designed sequences (one file per sequence if multiple)
         designed_paths = []
         for i, designed_seq in enumerate(designed_seqs):
-            suffix = "" if n_designed == 1 else f"_rank{i + 1}"
+            suffix = "" if n_designed == 1 else f"_{candidate_order}{i + 1}"
             designed_path = self.output_path / f"designed_sequence{suffix}.txt"
 
             with open(designed_path, "w") as f:
@@ -1904,7 +1945,7 @@ class LedidiGenerator:
                     else results["improvements"].squeeze().cpu().numpy()
                 )
 
-                f.write(f"# Designed Sequence (Rank {i + 1}/{n_designed})\n")
+                f.write(f"# Designed Sequence ({order_label} {i + 1}/{n_designed})\n")
                 f.write(f"# Prediction: {des_pred}\n")
                 if not targets_derived_from_model:
                     target_pred = results["target_predictions"].squeeze().cpu().numpy()
@@ -1913,7 +1954,7 @@ class LedidiGenerator:
                 f.write(designed_seq + "\n")
 
             designed_paths.append(designed_path)
-            logger.info(f"Saved designed sequence {i + 1}/{n_designed} to {designed_path}")
+            logger.info(f"Saved designed sequence ({order_label} {i + 1}/{n_designed}) to {designed_path}")
 
         # Save sequence evolution if snapshots available
         if results.get("sequence_snapshots"):
@@ -1962,6 +2003,9 @@ class LedidiGenerator:
             if all_track_names_flat:
                 label = "track names" if targets_derived_from_model else "target names"
                 f.write(f">{label}: {', '.join(all_track_names_flat)}\n")
+
+            # What "designed seq i" means for this file: a ranking or a draw order.
+            f.write(f">candidate order: {candidate_order}\n")
 
             # Original sequence
             f.write(">original sequence\n")
@@ -2022,8 +2066,8 @@ class LedidiGenerator:
                     improvements_vec = (
                         results["improvements"][i].cpu() if n_designed > 1 else results["improvements"].squeeze().cpu()
                     )
-                    rank_suffix = f" | rank={i + 1}/{n_designed}" if n_designed > 1 else ""
-                    header = f"designed{rank_suffix} | prediction={des_pred} | improvement={improvements_vec.numpy()}"
+                    order_suffix = f" | {candidate_order}={i + 1}/{n_designed}" if n_designed > 1 else ""
+                    header = f"designed{order_suffix} | prediction={des_pred} | improvement={improvements_vec.numpy()}"
                     f.write(f">{header}\n")
 
                 f.write(designed_seq + "\n")

@@ -345,14 +345,17 @@ def test_initialization_provider_conflicts_with_raw_weights() -> None:
         )
 
 
-def test_hydra_reuses_generation_fasta_provider_for_initialization() -> None:
+# A stage-1 run names its candidates for how they are ordered: "rank" only when a
+# generation objective scored them, "sample" otherwise. Stage 2 consumes either.
+@pytest.mark.parametrize("stage_one_file", ["designed_sequence_rank1.txt", "designed_sequence_sample1.txt"])
+def test_hydra_reuses_generation_fasta_provider_for_initialization(stage_one_file: str) -> None:
     config_dir = str(Path(__file__).parents[2] / "conf")
     with initialize_config_dir(config_dir=config_dir, version_base=None):
         cfg = compose(
             config_name="config_generate",
             overrides=[
                 "data@generator.initialization_sequence_provider=generate/fasta",
-                "generator.initialization_sequence_provider.file_path=/runs/stage1/designed_sequence_rank1.txt",
+                f"generator.initialization_sequence_provider.file_path=/runs/stage1/{stage_one_file}",
                 "generator.initialization_sequence_provider.file_format=txt",
             ],
         )
@@ -360,7 +363,7 @@ def test_hydra_reuses_generation_fasta_provider_for_initialization() -> None:
     provider = cfg.generator.initialization_sequence_provider
     assert provider._target_ == "regrex.data.sequences.FileSequenceProvider"
     assert provider.file_format == "txt"
-    assert provider.file_path.endswith("designed_sequence_rank1.txt")
+    assert provider.file_path.endswith(stage_one_file)
 
 
 def test_canonical_fit_keeps_history_schema_and_zero_initial_edits() -> None:

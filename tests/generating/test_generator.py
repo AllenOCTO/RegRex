@@ -2322,9 +2322,10 @@ class TestSaveSequences:
             output_path=str(tmp_path),
         )
         results = gen.generate()
-        assert (tmp_path / "designed_sequence_rank1.txt").exists()
-        assert (tmp_path / "designed_sequence_rank2.txt").exists()
-        assert (tmp_path / "designed_sequence_rank3.txt").exists()
+        # No generation_objective, so the candidates are unordered draws, not ranks.
+        assert (tmp_path / "designed_sequence_sample1.txt").exists()
+        assert (tmp_path / "designed_sequence_sample2.txt").exists()
+        assert (tmp_path / "designed_sequence_sample3.txt").exists()
         assert len(results["save_paths"]["designed"]) == 3
 
     @patch("regrex.generating.generator.ledidi_with_callback")

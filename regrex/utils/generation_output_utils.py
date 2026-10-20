@@ -4,6 +4,7 @@ The generator writes a FASTA-like file (``sequences.fasta``) with the
 following structure::
 
     >target names: DNASE:muscle, DNASE:prostate, H3K27ac:liver
+    >candidate order: rank
     >original sequence
     ACGTACGT...
     >designed seq 1 | targeted tracks: DNASE:muscle: 4.0, DNASE:prostate: 2.0 & sparsity otherwise
@@ -12,7 +13,10 @@ following structure::
     >edits: 15 (3.2% of 470 bp)
     ACGTACGT...
 
-The ``>target names`` line lists every track the oracle model exposes.
+The ``>target names`` line lists every track the oracle model exposes. The
+``>candidate order`` line says what the ``designed seq`` numbering means:
+``rank`` when a generation objective scored and sorted the candidates, and
+``sample`` when they are unordered draws from the fitted distribution.
 Each designed sequence block begins with a ``>designed seq`` header
 (produced by :func:`~regrex.utils.track_utils.format_fasta_header`)
 followed by optional metadata lines (``>optimized_predictions``,
@@ -196,7 +200,9 @@ def parse_design_fasta(
     Returns:
         DataFrame with one row per designed sequence.  Key columns:
 
-        - ``design_id`` – 1-based sequence rank.
+        - ``design_id`` – 1-based position in the file's candidate order.
+        - ``candidate_order`` – ``"rank"`` or ``"sample"``; ``None`` for files
+          written before the field existed.
         - ``target_tracks`` – dict of track name → target value.
         - ``sparsity_mode`` – ``"zero"`` or ``"ignore"``.
         - ``original_sequence`` / ``designed_sequence`` – nucleotide strings.
@@ -215,6 +221,7 @@ def parse_design_fasta(
         0          1  15 (3.2% of 470 bp)              3.81
     """
     target_names: list[str] = []
+    candidate_order: str | None = None
     original_sequence: str | None = None
     designs: list[DesignRecord] = []
 
@@ -235,6 +242,9 @@ def parse_design_fasta(
             if line.startswith((">target names:", ">track names:")):
                 names = line.split(":", 1)[1].strip()
                 target_names = [x.strip() for x in names.split(",") if x.strip()]
+
+            elif line.startswith(">candidate order:"):
+                candidate_order = line.split(":", 1)[1].strip()
 
             elif line.startswith(">original sequence"):
                 # Read the next non-blank line as the original nucleotide sequence.
@@ -293,6 +303,7 @@ def parse_design_fasta(
         rows.append(
             {
                 "target_names": ", ".join(target_names) if target_names_as_string else target_names,
+                "candidate_order": candidate_order,
                 "original_sequence": original_sequence,
                 **header_fields,
                 "design_header": d.header,

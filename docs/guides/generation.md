@@ -103,7 +103,7 @@ Target values are the desired model predictions for each track. Tracks not liste
 |-----------|-------------|---------|
 | `generator.ledidi_params.max_iter` | Max optimization steps | `2000` |
 | `generator.ledidi_params.lr` | Learning rate | `0.1` |
-| `generator.ledidi_params.n_samples` | Sequences sampled per repeat | `10` |
+| `generator.ledidi_params.n_samples` | Draws from the fitted best distribution, per repeat; `null` returns the single best optimized candidate | `10` |
 | `generator.ledidi_params.batch_size` | Batch size | `4` |
 | `generator.ledidi_params.early_stopping_iter` | Stop if no improvement for N steps | `500` |
 | `generator.ledidi_params.min_improvement` | Minimum loss improvement threshold | `1e-4` |
@@ -169,11 +169,55 @@ uv run python regrex/generate.py \
 
 ## Outputs
 
-Results are saved to `hydraruns/<name>/generated_sequences/`:
+Each run writes into its own Hydra job directory, so nothing from a previous run or a
+sibling sweep job is overwritten:
 
-- Designed sequences (FASTA format)
-- Optimization history (loss curves, sequence stats)
-- W&B logs (if logger is configured)
+```console
+hydraruns/<name>/<date>/<time>/
+├── .hydra/                      # the exact composed config for this run
+├── generate.log
+└── generated_sequences/
+    ├── original_sequence.txt
+    ├── designed_sequence_sample1.txt   # or _rank1 — see "Sample or rank" below
+    ├── designed_sequence_sample2.txt
+    ├── sequences.fasta                 # all candidates, with predictions and edits
+    └── sequence_evolution.txt          # only when W&B logging captured snapshots
+```
+
+Set `HYDRA_OUTPUT_DIR` to move `hydraruns/` elsewhere.
+
+### Sample or rank
+
+The candidate numbering says how the candidates were ordered, and the two cases mean
+different things:
+
+| `generation_objective` | Files | Meaning |
+|---|---|---|
+| not set (default) | `designed_sequence_sample{i}.txt` | Independent draws from the fitted distribution, in the order they were drawn. Nothing scores them, so `sample1` is **not** the best one. |
+| set | `designed_sequence_rank{i}.txt` | Scored by the objective and sorted best first, so `rank1` is the best candidate. |
+
+A single candidate is always written as plain `designed_sequence.txt`. `sequences.fasta`
+records the mode once as `>candidate order: sample|rank`, and `parse_design_fasta`
+returns it as a `candidate_order` column.
+
+`generator.ledidi_params.n_samples` means draws from the fitted best distribution,
+taken after the best weights are restored; it costs `ceil(n_samples / batch_size)`
+batches. Set it to `null` to get the single best optimized candidate instead of a
+sample. All sampling derives from the run's `seed`.
+
+### Sweeps
+
+A `--multirun` sweep gives every job its own directory under
+`hydraruns/<name>/<date>/<time>/job<N>/`:
+
+```bash
+uv run python regrex/generate.py --multirun \
+    generator=ledidi_example \
+    model=enformer_pretrained \
+    loss@generator.ledidi_params.output_loss=poisson \
+    seed=1,2,3 \
+    name=my_sweep
+```
 
 ## Normalized output/edit balance
 
@@ -227,6 +271,10 @@ uv run python regrex/generate.py \
     generator.hard_edit_budget_fraction=0.1
 ```
 
+Stage 1 here sets a `generation_objective`, so its candidates are ranked and `rank1`
+is the best one. Without an objective the stage-1 file to chain from is
+`designed_sequence_sample1.txt`, which is only the first draw.
+
 The objective baseline and its frozen scales are prepared from B. Ledidi also
 initializes from B, while differentiable edit pressure, trajectory edit counts,
 final ranking, and the hard cap remain cumulative from A. Change objective
@@ -257,7 +305,8 @@ df = parse_design_fasta("hydraruns/my_design/generated_sequences/sequences.fasta
 df[["design_id", "edits", "designed_sequence"]].head()
 ```
 
-Each row is one designed sequence. Optimized predictions are flattened into `opt_<track>` columns by default:
+Each row is one designed sequence, in the file's candidate order (`candidate_order`).
+Optimized predictions are flattened into `opt_<track>` columns by default:
 
 ```python
 # Per-track optimized predictions
