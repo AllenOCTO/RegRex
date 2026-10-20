@@ -36,6 +36,36 @@ uv run python regrex/generate.py \
     name=hepg2_high_hct116_low
 ```
 
+## Check the pipeline end to end
+
+`generator=ledidi_smoke` runs the whole pipeline on a small DilatedCNN defined inline
+in the config. It needs no checkpoint, no download and no GPU, and finishes in a few
+seconds on CPU:
+
+```bash
+uv run python regrex/generate.py \
+    generator=ledidi_smoke \
+    generation_objective@generator.generation_objective=composite_specificity \
+    data=generate/random data.length=128 \
+    name=generation_smoke
+```
+
+The oracle is randomly initialised, so the designed sequences carry no biological
+meaning — use this to check an environment, a config change or a sweep layout, not to
+design enhancers. What it does establish is that the pipeline works: the objective loss
+falls, `cellA` rises while `cellC` falls, both constraints hold (only the central 64 bp
+are edited, and at most 64 positions change), and the run writes a complete set of
+artifacts:
+
+```console
+hydraruns/generation_smoke/<date>/<time>/generated_sequences/
+├── original_sequence.txt
+├── designed_sequence_rank1.txt … designed_sequence_rank8.txt
+└── sequences.fasta
+```
+
+Adding `--multirun seed=1,2` puts each job under its own `job0/`, `job1/` directory.
+
 ## Single-model vs multi-model generation
 
 ### Single-model (default)

@@ -983,6 +983,12 @@ class LedidiGenerator:
         else:
             self.target_configs = [target_configs] * len(self.models)
 
+        # Keep Ledidi parameters in a plain dict. generate() puts live objects in here
+        # (the prepared objective loss, the loss composition), and assigning a dataclass
+        # such as NormalizedLossComposition into a DictConfig silently turns it back into
+        # a config node, which the designer then rejects.
+        if isinstance(ledidi_params, DictConfig):
+            ledidi_params = dict(ledidi_params)
         self.ledidi_params = ledidi_params or {}
         if initialization_sequence_provider is not None and self.ledidi_params.get("initial_weights") is not None:
             msg = "initialization_sequence_provider and ledidi_params.initial_weights cannot both be configured"
