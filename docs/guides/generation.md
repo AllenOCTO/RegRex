@@ -223,7 +223,7 @@ different things:
 
 | `generation_objective` | Files | Meaning |
 |---|---|---|
-| not set (default) | `designed_sequence_sample{i}.txt` | Independent draws from the fitted distribution, in the order they were drawn. Nothing scores them, so `sample1` is **not** the best one. |
+| not set (default) | `designed_sequence_sample{i}.txt` | Nothing scores the candidates, so they keep the order they were produced in: draws from the fitted distribution under `n_samples`, or one optimized result per `n_repeats` restart. `sample1` is the first, **not** the best. |
 | set | `designed_sequence_rank{i}.txt` | Scored by the objective and sorted best first, so `rank1` is the best candidate. |
 
 A single candidate is always written as plain `designed_sequence.txt`. `sequences.fasta`

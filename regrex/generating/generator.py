@@ -37,9 +37,10 @@ from regrex.utils.track_utils import (
 logger = setup_logger(__name__)
 
 #: How the returned candidates are ordered. ``"rank"`` means a generation objective
-#: scored every candidate and they are sorted best first; ``"sample"`` means they are
-#: independent draws from the fitted distribution in the order they were drawn, with
-#: no scientific criterion separating them.
+#: scored every candidate and they are sorted best first. ``"sample"`` means nothing
+#: scored them, so they keep the order they were produced in — draws from the fitted
+#: distribution under ``n_samples``, or one optimized result per ``n_repeats`` restart.
+#: Candidate 1 is then simply the first, not the best.
 CANDIDATE_ORDER_RANK = "rank"
 CANDIDATE_ORDER_SAMPLE = "sample"
 
