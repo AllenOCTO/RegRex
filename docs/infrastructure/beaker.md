@@ -20,7 +20,7 @@ We maintain two Docker images, both built on `ai1-fab/cuda12.8-dev-ubuntu22.04-n
 | `rr-experiment` | Experiments | Yes (`main` branch, `uv sync` pre-run) | Training runs, generation, evaluation |
 
 !!! note
-    `rr-session` is intentionally minimal — install your Python environment via `uv sync` inside the container and keep it persistent across sessions in your home directory. `rr-experiment` ships with the repo and dependencies pre-installed at `/work/RegRex`, and supports `git pull` out of the box (read-only PAT baked in).
+    `rr-session` is intentionally minimal — install your Python environment via `uv sync` inside the container and keep it persistent across sessions in your home directory. `rr-experiment` ships with the repo and dependencies pre-installed at `/work/RegRex`. The image contains no GitHub credential; inject `RR_GITHUB_TOKEN` into a task as `GITHUB_TOKEN` when fetching another commit.
 
 **Default configuration:**
 
@@ -95,25 +95,39 @@ beaker secret write <SECRET_NAME> --workspace <WORKSPACE_NAME> < wandb_key.txt
 ```
 
 ```python
-wandb_secret = BeakerEnvVar(name="WANDB_API_KEY", secret="<SECRET_NAME>")
+wandb_secret = BeakerEnvVar(name="WANDB_API_KEY", secret="<WANDB_SECRET_NAME>")
+github_secret = BeakerEnvVar(name="GITHUB_TOKEN", secret="RR_GITHUB_TOKEN")
 ```
 
-**4. Write the setup script** that runs before your command. Uncomment the `git checkout` line to pin a specific branch at runtime:
+**4. Write the setup script** that runs before your command. Fetch a branch and check out the exact commit used for the run:
 
 ```python
 setup_script = """\
+set -euo pipefail
 cd /work/RegRex
 export HYDRA_FULL_ERROR=1
 export HYDRA_OUTPUT_DIR=/output
 
-# Optionally update to a specific branch:
-# git fetch origin && git checkout -B my-branch origin/my-branch && uv sync
+git remote set-url origin https://github.com/AllenOCTO/RegRex.git
+git -c credential.helper= \
+  -c 'credential.helper=!f() { printf "%s\\n" username=x-access-token "password=$GITHUB_TOKEN"; }; f' \
+  fetch origin dev
+unset GITHUB_TOKEN
+git checkout --detach COMMIT_SHA
+uv sync --frozen
 
-echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
-echo "Commit: $(git rev-parse --short HEAD)"
-
-uv run wandb login --relogin ${WANDB_API_KEY}
+echo "Commit: $(git rev-parse HEAD)"
 """
+```
+
+After the authenticated fetch, use ordinary Git checkout commands:
+
+```bash
+# Reproducible experiment: run one exact revision.
+git checkout --detach COMMIT_SHA
+
+# Branch test: reset the local branch to the fetched remote branch.
+git checkout -B BRANCH_NAME origin/BRANCH_NAME
 ```
 
 **5. Build a task spec** — the unit of work that runs on one set of resources:
@@ -133,7 +147,7 @@ task = BeakerTaskSpec.new(
     priority=BeakerJobPriority.normal,
     command=["bash", "-c"],
     arguments=[setup_script + command],
-    env_vars=[wandb_secret],
+    env_vars=[wandb_secret, github_secret],
     resources={"gpuCount": 1},
     result_path="/output",
     preemptible=False,
@@ -236,7 +250,7 @@ beaker image delete <USERNAME>/rr-session
 
 **Experiment image (`rr-experiment`):**
 
-The experiment image needs a `GITHUB_TOKEN` (read-only PAT) baked in so that `git pull` works at runtime:
+The experiment image uses a BuildKit secret to clone the private repository. The clone URL and final Git configuration must remain credential free; tasks inject `RR_GITHUB_TOKEN` when they fetch at runtime.
 
 ??? note "Dockerfile.experiment"
     ```dockerfile
@@ -264,13 +278,12 @@ The experiment image needs a `GITHUB_TOKEN` (read-only PAT) baked in so that `gi
       dpkg-reconfigure --frontend noninteractive tzdata
 
     RUN --mount=type=secret,id=github_token \
-      git config --global credential.helper store && \
-      echo "https://$(cat /run/secrets/github_token)@github.com" > /root/.git-credentials && \
-      git config --global url."https://github.com/".insteadOf "git@github.com:"
-
-    RUN --mount=type=secret,id=github_token \
+      export GITHUB_TOKEN="$(cat /run/secrets/github_token)" && \
       mkdir -p /work && \
-      git clone "https://$(cat /run/secrets/github_token)@github.com/AllenOCTO/RegRex.git" /work/RegRex && \
+      git -c credential.helper= \
+        -c 'credential.helper=!f() { printf "%s\n" username=x-access-token "password=$GITHUB_TOKEN"; }; f' \
+        clone https://github.com/AllenOCTO/RegRex.git /work/RegRex && \
+      unset GITHUB_TOKEN && \
       cd /work/RegRex && \
       uv sync --frozen && \
       git diff --exit-code
@@ -284,11 +297,13 @@ The experiment image needs a `GITHUB_TOKEN` (read-only PAT) baked in so that `gi
     `git checkout` aborts halfway through a run.
 
 ```bash
-export GITHUB_TOKEN=$(beaker secret read ED_GITHUB_TOKEN --workspace ai1/RegRex)
+export GITHUB_TOKEN="$(beaker secret read RR_GITHUB_TOKEN --workspace <WORKSPACE_NAME>)"
 
 docker build -f Dockerfile.experiment \
   --secret id=github_token,env=GITHUB_TOKEN \
   --tag rr-experiment:cuda12.8-dev-ubuntu22.04-notorch .
+
+unset GITHUB_TOKEN
 
 beaker image create --name rr-experiment rr-experiment:cuda12.8-dev-ubuntu22.04-notorch --workspace <WORKSPACE_NAME>
 ```
