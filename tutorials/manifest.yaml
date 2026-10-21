@@ -10,6 +10,11 @@ tutorials:
     execution: cpu
     timeout_minutes: 10
 
+  - name: build_zarr_peak_regression
+    title: Building a peak-regression dataset store
+    execution: manual
+    reason: Requires the human M1 tutorial data (genome FASTA, merged-peaks BED and per-cell-type bigWigs) synced from s3://regrex-data/.
+
   - name: dilated_cnn_finetuning
     title: Dilated CNN finetuning
     execution: cpu
