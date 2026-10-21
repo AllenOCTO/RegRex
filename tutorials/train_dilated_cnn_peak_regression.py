@@ -62,7 +62,7 @@ data = rr.Data(
 )
 logger.info("Dataset summary:\n%s", pformat(data.preview(), sort_dicts=False))
 
-data.summary()
+data.preview()
 
 # %% [markdown]
 # ## Declare the model
