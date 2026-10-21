@@ -15,6 +15,11 @@ tutorials:
     execution: manual
     reason: Requires the human M1 tutorial data (genome FASTA, merged-peaks BED and per-cell-type bigWigs) synced from s3://regrex-data/.
 
+  - name: train_dilated_cnn_peak_regression
+    title: Training a Dilated CNN for peak regression
+    execution: manual
+    reason: Requires the human M1 Zarr store from the dataset-building tutorial, a CUDA GPU with BF16 support for a full 100-epoch training run, and W&B authentication to upload metrics and run configuration to the selected project.
+
   - name: dilated_cnn_finetuning
     title: Dilated CNN finetuning
     execution: cpu
