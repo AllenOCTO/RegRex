@@ -20,9 +20,9 @@
 # 2. A set of bigWig files (one per cell type).
 # 3. A genome FASTA file.
 #
-# RegRex reads these into a persistent Zarr dataset store that records for every region: the DNA, 
-# the signal, track metadata and annotations used during training. This tutorial showcases how to build 
-# a RegRex dataset from human motor cortex data published in Zemke et al. 2023, then opens it read-only 
+# RegRex reads these into a persistent Zarr dataset store that records for every region: the DNA,
+# the signal, track metadata and annotations used during training. This tutorial showcases how to build
+# a RegRex dataset from human motor cortex data published in Zemke et al. 2023, then opens it read-only
 # to inspect the stored DNA and signal arrays and score cell-type specificity.
 #
 # | Stage | Call | What it does |
@@ -61,7 +61,7 @@ zarr_root = str(out_dir.joinpath("M1_human"))  # path to the built .zarr store
 # %% [markdown]
 # ### Organize input files
 #
-# The genome FASTA, merged-peaks BED and the per cell-type bigWigs are input to the zarr dataset. 
+# The genome FASTA, merged-peaks BED and the per cell-type bigWigs are input to the zarr dataset.
 
 # %%
 fasta_file = genome_dir.joinpath("genome.fa")
@@ -76,7 +76,7 @@ print(f"{len(bigwigs)} tracks:", ", ".join(bigwigs))
 # %% [markdown]
 # ## Configure and build the Zarr dataset
 #
-# `build_from_cfg` builds the dataset from Python. We will walk through the config below, which 
+# `build_from_cfg` builds the dataset from Python. We will walk through the config below, which
 #  describes the shape of each training example:
 #
 # - Each example spans a `2114`-bp DNA window. The model reads the whole window but only predicts
@@ -129,7 +129,7 @@ print(data.tracks.to_string(index=False))
 # %% [markdown]
 # ### Exploring DNA and signal arrays
 #
-# `seq()` returns the DNA with stored shift flanks removed and no augmentation; 
+# `seq()` returns the DNA with stored shift flanks removed and no augmentation;
 # `target()` returns the aggregated signal with shape `(sequences, bins, tracks)`.
 
 # %%
@@ -146,7 +146,7 @@ print(targets)
 # %% [markdown]
 # ## Score cell-type specificity
 #
-# To enable finetuning of models `compute_specificity` flags regions whose signal is specific to one cell type. 
+# To enable finetuning of models `compute_specificity` flags regions whose signal is specific to one cell type.
 # Here we showcase the `proportion` score with the `std` rule one standard deviation above the mean to determine a cutoff.
 
 # %%
