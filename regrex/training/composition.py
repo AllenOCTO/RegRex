@@ -133,7 +133,7 @@ def training_data(
     preview = copy.deepcopy(dict(preview))
     defaults = {}
     for name, entry in preview["species"].items():
-        applied = {}
+        applied: dict[str, Any] = {}
         for array, metadata in entry["target_metadata"].items():
             if metadata["kind"] is None:
                 metadata["kind"] = "continuous"
