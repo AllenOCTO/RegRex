@@ -31,6 +31,7 @@ import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Literal, NoReturn, cast
 from uuid import uuid4
 
@@ -825,6 +826,21 @@ def check_entry(root: zarr.Group, entry: AnnotationEntry) -> AnnotationStatus:
     return AnnotationStatus(entry, "ok")
 
 
+@dataclass(frozen=True)
+class ValidationReport:
+    """Work and outcomes for one setup operation, not a reusable integrity certificate.
+
+    ``statuses`` records full checks only, never presence-only reads. ``completed``
+    means setup succeeded, not that an unverified setup performed full checks.
+    """
+
+    store_path: str
+    statuses: tuple[AnnotationStatus, ...]
+    cache_hits: int
+    elapsed_seconds: float
+    completed: bool
+
+
 class AnnotationRef:
     """A resolved, registered annotation. Content is loaded at most once per reference."""
 
@@ -862,6 +878,104 @@ class AnnotationRef:
             return self.entry.identity()
         digest = ann.annotation_digest(self.dataset(), self.axis)
         return {"axis": self.axis.name, "n_rows": digest.n_rows, "sha256": digest.sha256, "verified": False}
+
+
+class ValidationSession:
+    """Share verified annotations within one setup, with exclusive read access assumed.
+
+    Fresh handles detect inventory and array-metadata changes; they cannot detect arbitrary
+    in-place chunk writes. Concurrent writers are unsupported. Never retain this session
+    for another setup or send it to workers; datasets retain only resolved references.
+    """
+
+    def __init__(self, store_path: str, species: Sequence[str]) -> None:
+        self.store_path = store_path
+        self.root = open_store(store_path)
+        self.inventory = read_inventory(self.root)
+        self._species = tuple(species)
+        self._metadata = self._snapshot(self.root)
+        self._refs: dict[tuple[str, AxisName, bool], AnnotationRef] = {}
+        self._statuses: list[AnnotationStatus] = []
+        self._cache_hits = 0
+        self._started = perf_counter()
+        self._elapsed: float | None = None
+        self._active = True
+        self._completed = False
+
+    def _snapshot(self, root: zarr.Group) -> dict[str, object]:
+        snapshot: dict[str, object] = {}
+        for name in self._species:
+            group = species_group(root, name)
+            snapshot[name] = {
+                "attrs": dict(group.attrs),
+                "arrays": {key: array.metadata.to_dict() for key, array in group.arrays()},
+            }
+        return snapshot
+
+    def assert_current(self) -> None:
+        """Fail on observable changes rather than mixing annotation generations."""
+        if not self._active:
+            _fail(RuntimeError, "Validation session is closed; start a fresh setup.")
+        fresh = open_store(self.store_path)
+        if read_inventory(fresh) != self.inventory or self._snapshot(fresh) != self._metadata:
+            self.close()
+            _fail(InvalidAnnotationError, f"{self.store_path}: dataset changed during setup; retry without writers.")
+        for entry in self.inventory.entries:
+            if entry.species in self._species:
+                require_present(fresh, entry)
+
+    def resolve(self, species: str, axis: AxisName, *, verify: bool = True) -> AnnotationRef:
+        """Resolve through the existing full validator, reusing only this operation's successes."""
+        self.assert_current()
+        if species not in self._species:
+            _fail(ValueError, f"Species {species!r} is outside this validation session.")
+        key = (species, axis, verify)
+        if key in self._refs:
+            self._cache_hits += 1
+            return self._refs[key]
+        entry = self.inventory.entry_for(species, axis)
+        try:
+            ref = resolve(self.store_path, species, axis, root=self.root, inventory=self.inventory, verify=verify)
+        except (MissingAnnotationError, InvalidAnnotationError) as exc:
+            if verify and entry is not None:
+                state: Literal["missing", "invalid"] = (
+                    "missing" if isinstance(exc, MissingAnnotationError) else "invalid"
+                )
+                self._statuses.append(AnnotationStatus(entry, state, str(exc)))
+            self.close()
+            raise
+        except Exception:
+            self.close()
+            raise
+        self.assert_current()
+        if verify:
+            self._statuses.append(AnnotationStatus(ref.entry, "ok"))
+        self._refs[key] = ref
+        return ref
+
+    def finish(self) -> None:
+        """Check the final generation boundary before publishing constructed datasets."""
+        self.assert_current()
+        self._completed = True
+        self.close()
+
+    def close(self) -> None:
+        """Drop reusable results, including after any setup failure."""
+        self._refs.clear()
+        self._active = False
+        if self._elapsed is None:
+            self._elapsed = perf_counter() - self._started
+
+    @property
+    def report(self) -> ValidationReport:
+        """An immutable summary with no array handles or reusable verification state."""
+        return ValidationReport(
+            self.store_path,
+            tuple(self._statuses),
+            self._cache_hits,
+            self._elapsed if self._elapsed is not None else perf_counter() - self._started,
+            self._completed,
+        )
 
 
 def require_present(root: zarr.Group, entry: AnnotationEntry) -> zarr.Group:
@@ -1123,6 +1237,63 @@ def _write_annotation(ds: xr.Dataset, store: Any, group: str, axis: AnnotationAx
     chunks = (max(1, min(n_rows, ANNOTATION_CHUNK_ROWS)),)
     encoding = {str(name): {"chunks": chunks} for name in ds.variables}
     ds.to_zarr(store, group=group, mode="w-", consolidated=False, zarr_format=DATASET_ZARR_FORMAT, encoding=encoding)
+
+
+def _read_partition_column(
+    store_path: str | Path,
+    species: str,
+    column: str,
+    *,
+    rows: Sequence[int] | None = None,
+) -> pd.Series:
+    """Read a split or chromosome column for partition counts, without certifying integrity.
+
+    Only selected values are materialized (Zarr may decode their containing chunks).
+    IDs, other annotation variables and DNA are not read. Full readers still use
+    ``resolve``; this preview never populates a validation session. Concurrent writes
+    remain unsupported, even though observable generation changes are rejected.
+    """
+    axis = ann.SEQUENCES
+    label = annotation_label(species, axis.name)
+    ann.check_not_reserved([column], axis, label=label)
+    root = open_store(store_path)
+    entry = read_inventory(root).entry_for(species, axis.name)
+    if entry is None:
+        _fail(MissingAnnotationError, f"{label} is not registered in {store_path}; rebuild the dataset.")
+    group = require_present(root, entry)
+    if entry.n_rows < 0:
+        _fail(InvalidAnnotationError, f"{label}: registered row count must be non-negative.")
+    selection: np.ndarray | slice = slice(None)
+    if rows is not None:
+        positions = np.asarray(rows)
+        if positions.ndim != 1 or (positions.size and positions.dtype.kind not in "iu"):
+            _fail(ValueError, f"{label}: preview rows must be a one-dimensional sequence of integer positions.")
+        if np.any(positions >= entry.n_rows) or np.any(positions < -entry.n_rows):
+            _fail(IndexError, f"{label}: preview row positions are out of bounds for {entry.n_rows} rows.")
+        selection = positions.astype(np.intp)
+        selection = np.where(selection < 0, selection + entry.n_rows, selection)
+
+    array = group.get(column)
+    where = f"{label} {column!r}"
+    if not isinstance(array, zarr.Array):
+        _fail(InvalidAnnotationError, f"{where}: requested partition variable is missing or not a Zarr array.")
+    if array.shape != (entry.n_rows,) or getattr(array.metadata, "dimension_names", None) != (axis.dim,):
+        _fail(InvalidAnnotationError, f"{where}: expected dimension {axis.dim!r} and shape ({entry.n_rows},).")
+    role = ann.ROLE_COORDINATE if column == "chromosome" else ann.ROLE_SPLIT
+    if array.attrs.get(ann.ROLE_ATTR) != role:
+        _fail(InvalidAnnotationError, f"{where}: expected role {role!r}, got {array.attrs.get(ann.ROLE_ATTR)!r}.")
+    values = ann.normalize_values(where, array.oindex[selection], kind="str")
+    ann._check_variable_metadata(label, column, values, array.attrs, axis)
+    if column == "chromosome" and any(not value.strip() for value in values):
+        _fail(InvalidAnnotationError, f"{where}: chromosome must be non-empty.")
+    # Publication uses a separate handle; do not consult cached root attributes.
+    if read_inventory(open_store(store_path)).entry_for(species, axis.name) != entry:
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: annotation generation changed during preview; concurrent writes are unsupported. "
+            "Retry after the writer has finished.",
+        )
+    return pd.Series(values, name=column)
 
 
 def _read_annotation(store: Any, group: str, axis: AnnotationAxis, *, label: str) -> xr.Dataset:

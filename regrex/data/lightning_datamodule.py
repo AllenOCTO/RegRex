@@ -12,6 +12,8 @@ from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
 from regrex.data.augmentations import Augmentation
+from regrex.data.dataset import resolve_store_path
+from regrex.data.dataset_store import ValidationReport, ValidationSession
 from regrex.data.zarr_dataset import (
     MultiSpecieEpochSampler,
     MultiSpecieRandomDataset,
@@ -66,8 +68,8 @@ class ZarrDataModule(L.LightningDataModule):
                 (e.g. ``{"stochastic_shift": {"max_shift": 4, "p_no_shift": 0.25}}``).
                 See `regrex.data.augmentations` for the registry and
                 `SingleSpecieDataset` for how the list is applied.
-            verify_annotations: Verify the dataset's sequence and tracks annotations once
-                per dataset construction (see `SingleSpecieDataset`).
+            verify_annotations: Verify sequence and tracks annotations once per species
+                per setup operation, sharing verified annotations across splits.
         """
         super().__init__()
         self.save_hyperparameters(ignore=["split_config"])
@@ -107,8 +109,11 @@ class ZarrDataModule(L.LightningDataModule):
         self.train_dataset: SingleSpecieDataset | MultiSpecieRandomDataset | None = None
         self.val_dataset: SingleSpecieDataset | MultiSpecieRandomDataset | None = None
         self.test_dataset: SingleSpecieDataset | MultiSpecieRandomDataset | None = None
+        self.validation_report: ValidationReport | None = None
 
-    def _make_dataset(self, split: SplitName) -> SingleSpecieDataset | MultiSpecieRandomDataset:
+    def _make_dataset(
+        self, split: SplitName, validation: ValidationSession
+    ) -> SingleSpecieDataset | MultiSpecieRandomDataset:
         """Construct the dataset for one split, sharing kwargs across single/multi-species modes.
 
         Augmentations and (for multi-species) ``samples_per_specie`` apply only to the
@@ -124,6 +129,7 @@ class ZarrDataModule(L.LightningDataModule):
             "split_config": self.split_config,
             "target_array": self.target_array,
             "verify_annotations": self.verify_annotations,
+            "_validation": validation,
             "augmentations": self.augmentations if is_train else None,
         }
         if self.mode == "single-species":
@@ -142,25 +148,43 @@ class ZarrDataModule(L.LightningDataModule):
     def setup(self, stage: str | None = None) -> None:
         """Create datasets for each split.
 
-        Called on every GPU in distributed training.
+        Called on every GPU in distributed training. Each invocation checks afresh; no
+        verification is reused across calls or processes. Concurrent writes are unsupported.
 
         Args:
             stage: ``"train"``, ``"test"``, or ``None`` (both).
         """
-        if stage == "train" or stage is None:
-            self.train_dataset = self._make_dataset("train")
-            self.val_dataset = self._make_dataset("val")
-
-            if self.val_dataset is not None and len(self.val_dataset) == 0:
-                logger.info("Validation split is empty; skipping validation.")
-                self.val_dataset = None
-
-        if stage == "test" or stage is None:
-            self.test_dataset = self._make_dataset("test")
-
-            if self.test_dataset is not None and len(self.test_dataset) == 0:
-                logger.info("Test split is empty; skipping test.")
-                self.test_dataset = None
+        if stage not in ("train", "test", None):
+            return
+        self.validation_report = None
+        # Clear affected datasets first. Publish replacements only after the entire setup
+        # succeeds, so a failing validation cannot leave a partially usable training pair.
+        if stage in ("train", None):
+            self.train_dataset = self.val_dataset = None
+        if stage in ("test", None):
+            self.test_dataset = None
+        validation = ValidationSession(resolve_store_path(self.zarr_root), self.species)
+        try:
+            train = val = test = None
+            if stage in ("train", None):
+                train = self._make_dataset("train", validation)
+                val = self._make_dataset("val", validation)
+                if len(val) == 0:
+                    logger.info("Validation split is empty; skipping validation.")
+                    val = None
+            if stage in ("test", None):
+                test = self._make_dataset("test", validation)
+                if len(test) == 0:
+                    logger.info("Test split is empty; skipping test.")
+                    test = None
+            validation.finish()
+        finally:
+            validation.close()
+            self.validation_report = validation.report
+        if stage in ("train", None):
+            self.train_dataset, self.val_dataset = train, val
+        if stage in ("test", None):
+            self.test_dataset = test
 
     @property
     def input_length(self) -> int:

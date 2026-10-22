@@ -169,9 +169,10 @@ class Data:
     with the call that declares it, while invalid declarations fail at open. Every
     species in a store must register a tracks annotation. Per-species access on a
     multi-species view requires ``select(species=...)``. The first ``sequences`` access or
-    sequence selection applies the full annotation verification contract, which reads
+    sequence ID/boolean selection applies the full annotation verification contract, which reads
     stored ``seq`` values in row chunks to check sequence hashes; views derived for the same
-    species reuse tables their source already verified. Value reads touch only
+    species reuse tables their source already verified. Positional ``isel`` reads metadata
+    only and defers annotation verification until annotation or ID/boolean access. Value reads touch only
     the selected rows and tracks. All other construction, access and operations raise
     ``NotImplementedError``.
 
@@ -494,17 +495,39 @@ class Data:
 
         Positions count the rows of the current ``tracks``/``sequences`` tables, so ``0`` is the
         first row shown, whatever its row label or ID; they keep the requested order. Use
-        ``select`` for IDs or boolean Series. Sequence selection applies the full sequence
-        annotation verification on first use.
+        ``select`` for IDs or boolean Series. Bounds are checked against metadata counts or
+        the current selection, without reading annotations or stored values. Full sequence
+        annotation/DNA verification is deferred until ``sequences`` access or selection by
+        sequence IDs/boolean Series; ``isel(...).preview()`` does not trigger it.
 
         Raises:
             ValueError: The view has several species, or a position is repeated.
             IndexError: A position is negative or not below the current row count.
             TypeError: The positions are not a sequence of integers.
         """
-        self._single_species("isel(tracks=..., sequences=...)")
-        narrowed = self._select_axes(tracks, sequences, "isel", resolve=_positional_labels)
-        return narrowed if narrowed is not self else self._view(self._species_infos, self._positions)
+        info = self._single_species("isel(tracks=..., sequences=...)")
+        positions = dict(self._positions)
+        selectors: tuple[tuple[AxisName, _Positions | None], ...] = (("tracks", tracks), ("sequences", sequences))
+        for axis, selector in selectors:
+            if selector is None:
+                continue
+            count = self._count(axis)
+            rows = np.array(
+                check_positions(
+                    selector,
+                    count,
+                    axis=axis,
+                    label=f"[{info.name}] Data.isel",
+                    within=f"this view of {count} {axis}",
+                    hint=f"Use data.select({axis}=...) for IDs or a boolean Series.",
+                ),
+                dtype=np.intp,
+            )
+            current = self._positions.get(axis)
+            selected = rows if current is None else current[rows]
+            selected.flags.writeable = False
+            positions[axis] = selected
+        return self._view(self._species_infos, positions)
 
     def split(self, column: str) -> Data:
         """Return a new view that chooses the sequences column ``column`` as its partition.

@@ -17,6 +17,7 @@ from regrex.data.dataset import resolve_store_path
 from regrex.data.dataset_store import (
     AnnotationInventory,
     AnnotationRef,
+    ValidationSession,
     open_store,
     read_inventory,
     resolve,
@@ -105,6 +106,8 @@ class SingleSpecieDataset(Dataset):
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
         target_array: str = "target",
         verify_annotations: bool = True,
+        *,
+        _validation: ValidationSession | None = None,
     ):
         """
         Args:
@@ -137,9 +140,17 @@ class SingleSpecieDataset(Dataset):
 
         # Open the store and its annotation inventory once; both annotations below reuse this
         # single root and inventory.
-        self.zarr_group = open_store(str(self.zarr_root))
+        if _validation is not None:
+            if store_path != _validation.store_path:
+                message = "Validation session belongs to another store."
+                logger.error(message)
+                raise ValueError(message)
+            _validation.assert_current()
+        self.zarr_group = _validation.root if _validation is not None else open_store(str(self.zarr_root))
         self.specie_group = self.zarr_group[species]
-        self.inventory: AnnotationInventory = read_inventory(self.zarr_group)
+        self.inventory: AnnotationInventory = (
+            _validation.inventory if _validation is not None else read_inventory(self.zarr_group)
+        )
 
         # The core arrays always obey the same metadata-only contract.
         # ``verify_annotations=False`` skips annotation digest/alignment work only.
@@ -149,13 +160,17 @@ class SingleSpecieDataset(Dataset):
         # valid by design (see the module docstring in `regrex.data.annotations`).
         self._sequences_ref: AnnotationRef | None = None
         if self.inventory.entry_for(species, "sequences") is not None:
-            self._sequences_ref = resolve(
-                store_path,
-                species,
-                "sequences",
-                root=self.zarr_group,
-                inventory=self.inventory,
-                verify=verify_annotations,
+            self._sequences_ref = (
+                _validation.resolve(species, "sequences", verify=verify_annotations)
+                if _validation is not None
+                else resolve(
+                    store_path,
+                    species,
+                    "sequences",
+                    root=self.zarr_group,
+                    inventory=self.inventory,
+                    verify=verify_annotations,
+                )
             )
         # Read once (when present) and reuse for splitting, padding columns and the
         # specificity filter. Absent: an empty frame with no columns to look up.
@@ -173,8 +188,12 @@ class SingleSpecieDataset(Dataset):
             )
             logger.error(msg)
             raise MissingAnnotationError(msg)
-        self._tracks_ref: AnnotationRef = resolve(
-            store_path, species, "tracks", root=self.zarr_group, inventory=self.inventory, verify=verify_annotations
+        self._tracks_ref: AnnotationRef = (
+            _validation.resolve(species, "tracks", verify=verify_annotations)
+            if _validation is not None
+            else resolve(
+                store_path, species, "tracks", root=self.zarr_group, inventory=self.inventory, verify=verify_annotations
+            )
         )
         self.celltype_names = list(self._tracks_ref.read()["track_id"])
 
@@ -807,6 +826,8 @@ class MultiSpecieRandomDataset(Dataset):
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
         target_array: str = "target",
         verify_annotations: bool = True,
+        *,
+        _validation: ValidationSession | None = None,
     ):
         """
         Args:
@@ -846,6 +867,7 @@ class MultiSpecieRandomDataset(Dataset):
                 target_array=target_array,
                 augmentations=augmentations,
                 verify_annotations=verify_annotations,
+                _validation=_validation,
             )
 
             self.datasets[species] = dataset

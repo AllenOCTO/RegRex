@@ -26,7 +26,6 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
-import numpy as np
 from omegaconf import MISSING, DictConfig, ListConfig, OmegaConf, open_dict
 from omegaconf.errors import OmegaConfBaseException
 
@@ -120,8 +119,9 @@ def training_data(
     """Snapshot a Data view's metadata, counting its selected rows per split partition.
 
     For a persistent single-species view with a chosen split, reads only the split's sequences
-    annotation column (the split column, or ``chromosome``), without the sequence-hash
-    verification; no sequence or target values are read. Chromosome splits assign rows as the
+    annotation column (the split column, or ``chromosome``), selecting rows before reading
+    values. This unverified preview reads no IDs, sequence or target values and does not replace
+    full annotation validation at execution. Chromosome splits assign rows as the
     loader does: listed ``val_chroms``/``test_chroms``, then ``train_chroms`` or, for ``"auto"``,
     every other chromosome.
 
@@ -133,12 +133,11 @@ def training_data(
     species = list(preview["species"])
     split = preview["species"][species[0]]["split"] if len(species) == 1 else None
     if config is not None and split is not None:
-        from regrex.data.dataset_store import resolve
+        from regrex.data.dataset_store import _read_partition_column
 
         column = split["column"] if split["method"] == "annotation" else "chromosome"
-        values = resolve(preview["path"], species[0], "sequences", verify=False).read([column])[column]
         rows = (config.get("selection") or {}).get("sequences")
-        values = values if rows is None else values.iloc[np.asarray(rows, dtype=np.intp)]
+        values = _read_partition_column(preview["path"], species[0], column, rows=rows)
         if split["method"] == "annotation":
             partitions = {name: int((values == name).sum()) for name in _PARTITIONS}
         else:

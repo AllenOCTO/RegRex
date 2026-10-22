@@ -44,6 +44,91 @@ defaults. Source data is unchanged. See
 [repairing missing declarations](data-preparation/single-species.md#repair-missing-declarations-without-rebuilding)
 to annotate an existing store, then reconstruct the Data and Training objects.
 
+## Startup validation and opt-in benchmarking
+
+Measure an **existing** store from the repository environment; this does not build
+data or start training. Stop all writers before running it. Start with a small
+existing store, then explicitly opt into a representative store: the two training
+startup scenarios read and hash **all stored DNA rows** for the selected species.
+
+```bash
+uv run python scripts/benchmark_data_startup.py --help
+uv run python scripts/benchmark_data_startup.py \
+        --store /path/to/existing.zarr --species human \
+        --split-column split --preview-rows 100 --repeats 3
+```
+
+The split column must already have annotation role `split` and use the stored
+`train`/`val`/`test`/`unassigned` assignments. Training startup requires at least
+one train row; an empty validation split is allowed. `--preview-rows` defaults
+to 100 and must be between zero and the species row count. It limits only the
+preview/projection scenarios, **not** the training startup integrity checks.
+
+| Scenario (`--scenario`) | Work measured |
+|-------------------------|---------------|
+| `independent_train_val` | Two independent `SingleSpecieDataset` constructors, train then val, with full verification enabled and both datasets alive together; baseline without a shared session. |
+| `shared_setup_train` | Fresh `ZarrDataModule` construction plus `setup("train")`, sharing one `ValidationSession` across train and val; no test dataset or data-loader iteration. |
+| `positional_preview` | Fresh `Data(path).select(species=...).isel(sequences=range(k)).preview()`. No sequence values, IDs or sequence annotations are needed; a declared strand role can require verified tracks. |
+| `training_data_projection` | Fresh positional selection plus split choice, preview, verified track IDs, and `training_data(...)`; exact partition counts from the selected rows of the split column. No model construction. |
+
+All four run in table order by default. Isolate the baseline/shared comparison or
+request only lightweight previews:
+
+```bash
+uv run python scripts/benchmark_data_startup.py \
+        --store /path/to/existing.zarr --species human --split-column split \
+        --scenario independent_train_val shared_setup_train --repeats 3
+uv run python scripts/benchmark_data_startup.py \
+        --store /path/to/existing.zarr --species human --split-column split \
+        --preview-rows 10 --scenario positional_preview training_data_projection
+```
+
+### Reading the evidence
+
+Each operation emits one JSON line through `logger.info` to stdout; library logs
+remain on stderr. Records include elapsed `perf_counter` seconds,
+`peak_traced_python_bytes` from a fresh `tracemalloc` interval, counters, and a
+small result summary. **This is not RSS or overall peak memory:** tracing does
+not include all native allocations or pre-existing allocations. Imports, explicit
+garbage collection, patch installation and JSON logging are outside the timed
+operation; instrumentation/tracing overhead is inside. Disable pre-existing
+tracemalloc tracing when launching the script.
+
+Temporary wrappers count real `_stored_sequence_hashes` calls and returned hash
+rows, `_read_annotation` calls and successful loads, `annotation_digest` calls,
+and `check_store_alignment` calls. `alignment_id_rows` counts the already-loaded
+IDs passed to the sequence alignment check, not an extra read or an estimate from
+array shape. Projection counters record returned rows and values, not physical
+I/O: Zarr may decode full chunks. Call counters include failed attempts; hash-row,
+annotation-load and projection-row counters count successful returns only. On
+failure, the script logs a partial record and exits nonzero; patches are restored.
+
+The shared scenario also records `validation_report` (`statuses`, `cache_hits`,
+`elapsed_seconds`, `completed`). This describes that setup, not a reusable
+certificate; its elapsed interval differs from the outer benchmark interval.
+Compare actual counters before interpreting timings. Repeats create fresh objects
+and validation sessions but share process, OS and filesystem caches. Run scenarios
+in separate invocations or reverse their order to investigate order effects;
+neither provides a guaranteed cold-cache measurement. There are no CI timing
+thresholds or recorded performance claims here.
+
+### Phase 1 guarantees and limits
+
+- Full registered sequences and tracks annotations are still verified at training
+    startup, including annotation digests, ID alignment and stored DNA integrity.
+    Successful checks are shared only within one setup, not weakened or sampled.
+- Every setup invocation and every process starts a new validation session. There
+    is no global or persistent validation cache and no cross-process reuse.
+- Concurrent writers are unsupported. Metadata/generation checks are not a
+    snapshot or protection against arbitrary in-place chunk writes. Keep the store
+    unchanged throughout the benchmark and training reads.
+- Positional preview is **not certified**. It defers full sequence validation to
+    execution. Exact training partition counts still read the selected split-column
+    values (all rows when the full view is selected); they are not inferred from
+    inventory metadata. Full annotation verification remains required at execution.
+- The script only reads existing stores. It never builds, publishes, converts or
+    changes dataset layouts, and never starts workers or trains a model.
+
 ## Basic training
 
 ### Enformer (default)

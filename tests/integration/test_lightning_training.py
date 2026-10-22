@@ -77,6 +77,7 @@ class MockSingleSpecieDataset:
         augmentations=None,
         target_array="target",
         verify_annotations=True,
+        _validation=None,
     ):
         self.zarr_root = zarr_root
         self.split_config = split_config
@@ -108,6 +109,7 @@ class MockMultiSpecieRandomDataset:
         augmentations=None,
         target_array="target",
         verify_annotations=True,
+        _validation=None,
     ):
         self.zarr_root = zarr_root
         self.split_config = split_config
@@ -182,6 +184,10 @@ def temp_paths():
 
 @pytest.fixture(autouse=True)
 def mock_all_components(monkeypatch):
+    from unittest.mock import MagicMock
+
+    monkeypatch.setattr("regrex.data.lightning_datamodule.resolve_store_path", str)
+    monkeypatch.setattr("regrex.data.lightning_datamodule.ValidationSession", MagicMock())
     monkeypatch.setattr(
         "regrex.models.enformer.create_enformer",
         lambda target_names, species_list=None, **kwargs: MockEnformerModel(
