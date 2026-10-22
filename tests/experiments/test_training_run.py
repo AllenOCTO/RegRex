@@ -595,12 +595,16 @@ def test_missing_metadata_trains_and_records_defaults(tmp_path):
         config_dirs=[conf],
         overrides=OVERRIDES,
     )
+    exported = training.to_yaml(tmp_path / "undeclared-replay.yaml")
     result = training.run()
     assert np.isfinite(result.metrics["val__loss"])
     defaults = {"human": {"target_metadata": {"target": {"kind": "continuous"}}, "strand": "."}}
     assert result.provenance["defaults"] == defaults
     checkpoint = torch.load(result.best_checkpoint, map_location="cpu", weights_only=False)
     assert checkpoint[RUN_METADATA_KEY]["provenance"]["defaults"] == defaults
+    cli = _replay_in_cli(exported, tmp_path / "cli")
+    assert cli["global_step"] > 0
+    assert cli[RUN_METADATA_KEY]["provenance"]["defaults"] == defaults
     source = rr.Data(store).preview()["species"]["human"]
     assert source["stranded"] is None and source["target_metadata"]["target"]["kind"] is None
 

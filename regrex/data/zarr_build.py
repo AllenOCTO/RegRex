@@ -365,6 +365,8 @@ def _check_existing_declarations(
     track_strands: Mapping[str, str] | None,
 ) -> None:
     """Reject stale or conflicting declarations before replacing existing arrays."""
+    # Publication uses a separate handle; the caller's root may cache an older inventory.
+    root = zarr.open_group(store_path_of(root), mode="r")
     if name not in root:
         return
     existing = read_target_metadata(root[name], label=f"build [{name}]").get("target")

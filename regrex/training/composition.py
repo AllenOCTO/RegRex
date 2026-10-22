@@ -40,6 +40,7 @@ from regrex._config.task import _mapping, _requires, _task_keys, _validate_task_
 from regrex.data.data_view import escape_config_literals
 from regrex.models._model_binding import BoundModel, ModelConfig, bind_model, model_config, replay_reason
 from regrex.models._model_state import _ModelState
+from regrex.training.data_defaults import metadata_defaults
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -133,14 +134,14 @@ def training_data(
     preview = copy.deepcopy(dict(preview))
     defaults = {}
     for name, entry in preview["species"].items():
-        applied: dict[str, Any] = {}
-        for array, metadata in entry["target_metadata"].items():
-            if metadata["kind"] is None:
-                metadata["kind"] = "continuous"
-                applied.setdefault("target_metadata", {})[array] = {"kind": "continuous"}
-        if entry["stranded"] is None:
+        applied = metadata_defaults(
+            (array for array, metadata in entry["target_metadata"].items() if metadata["kind"] is None),
+            strand_declared=entry["stranded"] is not None,
+        )
+        for array, metadata in applied.get("target_metadata", {}).items():
+            entry["target_metadata"][array].update(metadata)
+        if "strand" in applied:
             entry["stranded"] = False
-            applied["strand"] = "."
         if applied:
             defaults[name] = applied
             logger.warning(

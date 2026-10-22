@@ -22,6 +22,9 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 
 import regrex
+from regrex.data.dataset import open_dataset
+from regrex.data.lightning_datamodule import ZarrDataModule
+from regrex.training.data_defaults import metadata_defaults
 from regrex.utils.logger import setup_logger
 from regrex.utils.versioning import get_git_info
 
@@ -87,6 +90,27 @@ class RunMetadata(L.Callback):
 
     def on_fit_start(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
         data = self.config.get("data") or {}
+        extra = copy.deepcopy(self._extra)
+        datamodule = getattr(trainer, "datamodule", None)
+        if isinstance(datamodule, ZarrDataModule):
+            # Inspect declarations only: no DNA, target or annotation value scans. Resolve
+            # at execution time so CLI replay never depends on an API-only provenance blob.
+            defaults = {}
+            for info in open_dataset(datamodule.zarr_root).species:
+                if info.name not in datamodule.species:
+                    continue
+                applied = metadata_defaults(
+                    (name for name in info.target_arrays if name not in info.target_metadata),
+                    strand_declared=info.strand_variable is not None,
+                )
+                if applied:
+                    defaults[info.name] = applied
+                    logger.warning(
+                        "Training [%s]: missing metadata; using defaults %s. Source data is unchanged.",
+                        info.name,
+                        applied,
+                    )
+            extra["defaults"] = defaults
         git = get_git_info()
         self.provenance = {
             "versions": {
@@ -101,7 +125,7 @@ class RunMetadata(L.Callback):
             "devices": trainer.num_devices,
             "precision": str(trainer.precision),
             "data": {"path": data.get("zarr_root"), "species": data.get("species"), "digest": data_digest(data)},
-            **self._extra,
+            **extra,
         }
 
     @property

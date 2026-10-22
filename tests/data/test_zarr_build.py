@@ -382,6 +382,31 @@ class TestWriteSpeciesIntegration:
             )
         assert "human" not in root
 
+    def test_direct_rebuild_with_shared_root_rejects_conflicting_strands(self, declared_cfg):
+        path = Path(declared_cfg["out_zarr"])
+        root = zarr.open_group(str(path), mode="w")
+        spec = declared_cfg["species"]["human"]
+        kwargs = {
+            "root": root,
+            "name": "human",
+            "fasta_path": spec["fasta"],
+            "bed_path": spec["bed"],
+            "bigwigs": spec["bigwigs"],
+            "L": declared_cfg["sequence_length"],
+            "target_length": declared_cfg["target_length"],
+            "bin_size": declared_cfg["bin_size"],
+            "target_alignment": declared_cfg["target_alignment"],
+            "B": 2,
+            "target_metadata": spec["target_metadata"],
+        }
+        write_species(**kwargs, track_strands=spec["track_strands"])
+        before = {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()}
+
+        with pytest.raises(ValueError, match="track_strands differs"):
+            write_species(**kwargs, track_strands={"A": "+", "B": "-"})
+
+        assert {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()} == before
+
     @pytest.mark.parametrize("field", ["target_metadata", "track_strands"])
     @pytest.mark.parametrize("omit", [False, True])
     def test_rebuild_rejects_changed_or_omitted_declarations(self, declared_cfg, field, omit):
