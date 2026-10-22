@@ -29,6 +29,32 @@ You will need the following input files:
 
 ## Step-by-Step Guide
 
+### Declare target kind and track strands
+
+Declare scientific meaning under each species, alongside its input paths:
+
+```yaml
+species:
+  human:
+    fasta: /path/to/genome.fa
+    bed: /path/to/peaks.bed
+    bigwigs:
+      Astro: /path/to/Astro.bw
+    target_metadata:
+      target: {kind: continuous}
+    track_strands:
+      Astro: "."
+```
+
+Use `continuous` for normalized M1 ATAC means, not as a default for all bigWigs.
+Kinds are `counts`, `continuous`, `binary`, or `categorical` (which also requires
+`class_order`). Strands must cover exactly the bigWig track IDs: `+`, `-`, or `.`
+(explicitly unstranded, not unknown). The builder validates and publishes these
+declarations; training reads them automatically. Omitted fields remain undeclared
+with a warning. In-place rebuilds must repeat existing declarations; use a new
+output path to change them. Strand declarations do not establish reverse-complement
+pairing for stranded tracks.
+
 ### Choose target-window alignment
 
 `sequence_length` is the nominal DNA input width. `target_length` is the measured

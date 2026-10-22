@@ -2,8 +2,9 @@ import collections
 import math
 import multiprocessing as mp
 import time
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NoReturn
 
 import hydra
 import numpy as np
@@ -16,9 +17,16 @@ from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
 from regrex.data.annotation_access import publish_frame
+from regrex.data.annotations import ROLE_ATTR, ROLE_STRAND, STRAND_VALUES, TRACKS, VariableInfo
 from regrex.data.bigwig_signal import bigwig_bins_intervals
-from regrex.data.dataset_store import stamp_schema_version, store_path_of
+from regrex.data.dataset_store import read_inventory, resolve, stamp_schema_version, store_path_of
 from regrex.data.target_geometry import TargetAlignment, target_bounds
+from regrex.data.target_storage import (
+    TargetMetadata,
+    publish_target_metadata,
+    read_target_metadata,
+    validate_target_metadata,
+)
 from regrex.utils.crop_geometry import clip_window_to_chromosome
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
@@ -322,6 +330,59 @@ def read_bigwig_for_windows(
     return targets, target_mask
 
 
+def _declaration_error(name: str, message: str) -> NoReturn:
+    message = f"[{name}] {message}"
+    logger.error(message)
+    raise ValueError(message)
+
+
+def _validate_declarations(
+    name: str,
+    bigwigs: Mapping[str, str],
+    target_metadata: Mapping[str, TargetMetadata] | None,
+    track_strands: Mapping[str, str] | None,
+) -> None:
+    """Validate explicit scientific declarations without reading inputs or writing output."""
+    if target_metadata is not None:
+        if not isinstance(target_metadata, Mapping) or set(target_metadata) != {"target"}:
+            _declaration_error(name, "target_metadata must declare exactly the 'target' array.")
+        validate_target_metadata("target", target_metadata["target"], label=f"build [{name}]")
+    if track_strands is not None:
+        if not isinstance(track_strands, Mapping) or set(track_strands) != set(bigwigs):
+            _declaration_error(name, "track_strands must map every bigwigs track ID, with no extra IDs.")
+        invalid = {key: value for key, value in track_strands.items() if value not in STRAND_VALUES}
+        if invalid:
+            _declaration_error(name, f"Invalid track_strands {invalid!r}; use '+', '-', or '.'.")
+
+
+def _check_existing_declarations(
+    root: zarr.Group,
+    name: str,
+    target_metadata: Mapping[str, TargetMetadata] | None,
+    track_strands: Mapping[str, str] | None,
+) -> None:
+    """Reject stale or conflicting declarations before replacing existing arrays."""
+    if name not in root:
+        return
+    existing = read_target_metadata(root[name], label=f"build [{name}]").get("target")
+    declared = (
+        validate_target_metadata("target", target_metadata["target"], label=f"build [{name}]")
+        if target_metadata is not None
+        else None
+    )
+    if existing is not None and existing != declared:
+        _declaration_error(name, "target_metadata differs from the existing declaration; choose a new output path.")
+    if read_inventory(root).entry_for(name, "tracks") is not None:
+        tracks = resolve(store_path_of(root), name, "tracks").dataset()
+        for column in tracks.data_vars:
+            if tracks[column].attrs.get(ROLE_ATTR) == ROLE_STRAND:
+                existing_strands = dict(zip(tracks[TRACKS.dim].values, tracks[column].values, strict=True))
+                if existing_strands != track_strands:
+                    _declaration_error(
+                        name, "track_strands differs from the existing declaration; choose a new output path."
+                    )
+
+
 def write_species(
     root: zarr.Group,
     name: str,
@@ -341,7 +402,23 @@ def write_species(
     other_species: list[str] | None = None,
     shift_pad: int = 0,  # flank bases stored on each side of L, for Dataset-side stochastic shift
     target_alignment: TargetAlignment = "bin_grid",
+    target_metadata: Mapping[str, TargetMetadata] | None = None,
+    track_strands: Mapping[str, str] | None = None,
 ):
+    """Build one species; omitted kind/strand declarations remain unknown, never inferred.
+
+    ``target_metadata`` declares the ``target`` array using the shared metadata schema.
+    ``track_strands`` maps every bigWig track ID to ``+``, ``-``, or ``.`` (unstranded).
+    Run with exclusive store access. Rebuilds must repeat any existing declarations.
+    """
+    _validate_declarations(name, bigwigs, target_metadata, track_strands)
+    _check_existing_declarations(root, name, target_metadata, track_strands)
+    if target_metadata is None or track_strands is None:
+        logger.warning(
+            "[%s] Missing target_metadata or track_strands remain undeclared; "
+            "set both in the species build configuration for training compatibility checks.",
+            name,
+        )
     logger.debug(f"[{name}] loading BED: {bed_path}")
     # use only first 3 columns
     windows = pd.read_csv(bed_path, sep="\t", header=None, usecols=[0, 1, 2], names=["chrom", "start", "end"])
@@ -759,12 +836,18 @@ def write_species(
     )
     logger.info(f"[{name}] published sequence annotation: {sequences_entry.path}")
 
+    tracks = pd.DataFrame({"track_id": celltype_names})
+    track_variables: dict[str, VariableInfo] = {}
+    if track_strands is not None:
+        tracks["strand"] = [track_strands[track_id] for track_id in celltype_names]
+        track_variables["strand"] = VariableInfo("Track strand declared by the build configuration.", role=ROLE_STRAND)
     tracks_entry = publish_frame(
         store_path,
         name,
         "tracks",
-        pd.DataFrame({"track_id": celltype_names}),
+        tracks,
         description=f"Tracks from {F} bigWig files.",
+        variables=track_variables,
         produced_by="regrex.data.zarr_build.write_species",
         provenance={
             "track_sources": [
@@ -773,6 +856,8 @@ def write_species(
         },
     )
     logger.info(f"[{name}] published tracks annotation: {tracks_entry.path}")
+    if target_metadata is not None:
+        publish_target_metadata(store_path, name, target_metadata)
 
     if alignment_dir and other_species:
         logger.info(f"[{name}] Adding cross-species similarity...")
@@ -837,12 +922,17 @@ def write_species(
 
 
 def build_from_cfg(cfg: dict):
+    # Preflight every species before creating the output or replacing any arrays.
+    for sp, spec in cfg["species"].items():
+        _validate_declarations(sp, spec["bigwigs"], spec.get("target_metadata"), spec.get("track_strands"))
     out_root = Path(cfg["out_zarr"])
     alignment_dir = cfg.get("alignment_dir", None)
     if alignment_dir:
         alignment_dir = Path(alignment_dir)
 
     root = zarr.open_group(str(out_root), mode="a")
+    for sp, spec in cfg["species"].items():
+        _check_existing_declarations(root, sp, spec.get("target_metadata"), spec.get("track_strands"))
     L = int(cfg["sequence_length"])  # TODO: add validation
     # bin_size and target_length are both optional. When neither is given, the
     # bigWig signal is scored as a single bin over each original BED region
@@ -889,6 +979,8 @@ def build_from_cfg(cfg: dict):
             chrom_mapping=chrom_mapping,
             shift_pad=shift_pad,
             target_alignment=cfg.get("target_alignment", "bin_grid"),
+            target_metadata=spec.get("target_metadata"),
+            track_strands=spec.get("track_strands"),
         )
 
 
