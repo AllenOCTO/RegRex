@@ -571,6 +571,40 @@ def test_default_regression_rejects_non_finite_targets(tmp_path, row, value):
         _training(model, data, family, conf, tmp_path / "run", task="peak_regression").run()
 
 
+def test_missing_metadata_trains_and_records_defaults(tmp_path):
+    family = FAMILIES["dilated_cnn"]
+    conf = _config_dir(tmp_path, "dilated_cnn", family)
+    store = make_store(
+        tmp_path / "undeclared.zarr",
+        n_sequences=12,
+        input_length=family.input_length,
+        output_bins=1,
+        track_ids=TRACKS,
+    )
+    add_split(store, "human", "fold_0", ["train"] * 8 + ["val"] * 4, description="Synthetic fold.")
+    data = rr.Data(store).select(species="human").split("fold_0")
+    training = rexp.Training(
+        model=rr.Model("tiny_dilated_cnn", config_dirs=[conf]),
+        data=data,
+        task="peak_regression",
+        max_epochs=1,
+        batch_size=4,
+        num_workers=0,
+        augment=["reverse_complement"],
+        output_dir=tmp_path / "run",
+        config_dirs=[conf],
+        overrides=OVERRIDES,
+    )
+    result = training.run()
+    assert np.isfinite(result.metrics["val__loss"])
+    defaults = {"human": {"target_metadata": {"target": {"kind": "continuous"}}, "strand": "."}}
+    assert result.provenance["defaults"] == defaults
+    checkpoint = torch.load(result.best_checkpoint, map_location="cpu", weights_only=False)
+    assert checkpoint[RUN_METADATA_KEY]["provenance"]["defaults"] == defaults
+    source = rr.Data(store).preview()["species"]["human"]
+    assert source["stranded"] is None and source["target_metadata"]["target"]["kind"] is None
+
+
 def test_null_config_group_points_to_removal(tmp_path):
     family = FAMILIES["dilated_cnn"]
     conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")

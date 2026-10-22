@@ -16,6 +16,17 @@
 
 All parameters come from `conf/config_train.yaml` and its referenced config groups.
 
+### Metadata defaults
+
+The Training API uses `continuous` for missing target kinds and `.` (unstranded)
+for missing track-strand declarations. Explicit dataset metadata takes precedence.
+Applied defaults are logged, shown under `components.data.defaults` in the training
+preview, and recorded under `defaults` in checkpoint provenance. They do not modify
+the source Data or Zarr store; YAML replay applies the same defaults when needed.
+Known task incompatibilities, stranded-track pairing requirements, and batch-value
+checks still apply. Declare counts, classification targets, and strand-specific
+tracks explicitly rather than relying on these defaults.
+
 ## Basic training
 
 ### Enformer (default)

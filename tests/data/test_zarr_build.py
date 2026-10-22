@@ -310,13 +310,17 @@ class TestWriteSpeciesIntegration:
             },
         }
 
-    @pytest.mark.parametrize("strands", [{"A": ".", "B": "."}, {"A": "-", "B": "+"}])
+    @pytest.mark.parametrize("strands", [None, {"A": ".", "B": "."}, {"A": "-", "B": "+"}])
     def test_build_declarations_reach_training(self, declared_cfg, strands):
         from regrex import Data
         from regrex._config.facts import data_facts
         from regrex._config.requirements import evaluate_training
 
         declared_cfg["species"]["human"]["track_strands"] = strands
+        if strands is None:
+            del declared_cfg["species"]["human"]["target_metadata"]
+            del declared_cfg["species"]["human"]["track_strands"]
+            strands = {"A": ".", "B": "."}
         build_from_cfg(declared_cfg)
         data = Data(declared_cfg["out_zarr"])
         assert data.target_metadata["target"]["kind"] == "continuous"
@@ -355,6 +359,8 @@ class TestWriteSpeciesIntegration:
         from regrex import Data
 
         build_from_cfg(declared_cfg)
+        del declared_cfg["species"]["human"]["target_metadata"]
+        del declared_cfg["species"]["human"]["track_strands"]
         build_from_cfg(declared_cfg)
         data = Data(declared_cfg["out_zarr"])
         assert data.target_metadata["target"]["kind"] == "continuous"
@@ -379,6 +385,10 @@ class TestWriteSpeciesIntegration:
     @pytest.mark.parametrize("field", ["target_metadata", "track_strands"])
     @pytest.mark.parametrize("omit", [False, True])
     def test_rebuild_rejects_changed_or_omitted_declarations(self, declared_cfg, field, omit):
+        if omit:
+            declared_cfg["species"]["human"][field] = (
+                {"target": {"kind": "counts"}} if field == "target_metadata" else {"A": "+", "B": "-"}
+            )
         build_from_cfg(declared_cfg)
         path = Path(declared_cfg["out_zarr"])
         before = {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()}
@@ -474,8 +484,8 @@ class TestWriteSpeciesIntegration:
         assert "celltype_names" not in test_group["target"].attrs
         tracks = resolve(str(zarr_path), "test", "tracks").read()
         assert tracks["track_id"].tolist() == ["Astrocyte"]
-        assert "strand" not in tracks
-        assert "regrex_target_metadata" not in test_group.attrs
+        assert tracks["strand"].tolist() == ["."]
+        assert test_group.attrs["regrex_target_metadata"] == {"target": {"kind": "continuous"}}
 
         # Verify sequence annotation
         coords = resolve(str(zarr_path), "test", "sequences").read()

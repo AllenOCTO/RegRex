@@ -105,6 +105,7 @@ class TrainingData:
     config: Mapping[str, Any] | None
     config_reason: str | None = None
     partitions: Mapping[str, int] | None = None
+    defaults: Mapping[str, Any] = field(default_factory=dict)
 
 
 _PARTITIONS = ("train", "val", "test")
@@ -124,7 +125,27 @@ def training_data(
     verification; no sequence or target values are read. Chromosome splits assign rows as the
     loader does: listed ``val_chroms``/``test_chroms``, then ``train_chroms`` or, for ``"auto"``,
     every other chromosome.
+
+    Missing target kinds default to continuous and missing strand declarations to unstranded
+    in this owned snapshot only. Applied defaults are logged and retained for run provenance;
+    the original Data and store are unchanged. Explicit declarations always take precedence.
     """
+    preview = copy.deepcopy(dict(preview))
+    defaults = {}
+    for name, entry in preview["species"].items():
+        applied = {}
+        for array, metadata in entry["target_metadata"].items():
+            if metadata["kind"] is None:
+                metadata["kind"] = "continuous"
+                applied.setdefault("target_metadata", {})[array] = {"kind": "continuous"}
+        if entry["stranded"] is None:
+            entry["stranded"] = False
+            applied["strand"] = "."
+        if applied:
+            defaults[name] = applied
+            logger.warning(
+                "Training [%s]: missing metadata; using defaults %s. Source data is unchanged.", name, applied
+            )
     partitions = None
     species = list(preview["species"])
     split = preview["species"][species[0]]["split"] if len(species) == 1 else None
@@ -139,7 +160,7 @@ def training_data(
             partitions = {name: int((values == name).sum()) for name in _PARTITIONS}
         else:
             partitions = {name: int(values.isin(_chromosomes(split, name, values)).sum()) for name in _PARTITIONS}
-    return TrainingData(copy.deepcopy(dict(preview)), dict(track_ids), copy.deepcopy(config), config_reason, partitions)
+    return TrainingData(preview, dict(track_ids), copy.deepcopy(config), config_reason, partitions, defaults)
 
 
 @dataclass(frozen=True)
@@ -276,6 +297,8 @@ class TrainingComposition:
                     "split": self.data.preview["species"][self.species]["split"],
                     "target_array": OmegaConf.select(self.task.config, "task.target_array"),
                     "target_metadata": copy.deepcopy(self.data.preview["species"][self.species]["target_metadata"]),
+                    "stranded": self.data.preview["species"][self.species]["stranded"],
+                    "defaults": copy.deepcopy(dict(self.data.defaults)),
                 },
                 "task": {"name": self.task.label, "live_loss": self.task.live_loss is not None},
             },

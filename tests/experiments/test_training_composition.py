@@ -53,6 +53,7 @@ def _store(
     class_order: list[str] | None = None,
     split: bool = True,
     input_length: int = LENGTH,
+    strands: str | tuple[str, ...] | None = ".",
 ) -> str:
     make_store(path, n_sequences=4, input_length=input_length, output_bins=output_bins, track_ids=tracks)
     if kind is not None:
@@ -60,7 +61,16 @@ def _store(
         if class_order is not None:
             metadata["class_order"] = class_order
         publish_target_metadata(str(path), "human", {"target": metadata})
-    add_annotation_variable(str(path), "human", "tracks", "strand", ["."] * len(tracks), description="s", role="strand")
+    if strands is not None:
+        add_annotation_variable(
+            str(path),
+            "human",
+            "tracks",
+            "strand",
+            [strands] * len(tracks) if isinstance(strands, str) else list(strands),
+            description="s",
+            role="strand",
+        )
     if split:
         add_split(str(path), "human", "fold_0", FOLD, description="Fold 0.")
     return str(path)
@@ -233,9 +243,39 @@ def test_fixed_geometry_and_scientific_semantics_fail_with_context(tmp_path: Pat
         in _rules(preview, "failures")["requires.data.target_kind"]["reason"]
     )
 
-    undeclared = _training(_tiny(), _data(tmp_path / "undeclared.zarr", kind=None)).preview()
-    assert undeclared["compatibility"]["status"] == "incomplete"
-    assert _rules(undeclared, "missing")["requires.data.target_kind"]["cause"] == "undeclared"
+
+def test_missing_metadata_uses_training_defaults_without_mutation(tmp_path: Path, caplog) -> None:
+    data = _data(tmp_path / "undeclared.zarr", kind=None, strands=None)
+    before = data.preview()
+    training = _training(_tiny(), data, augment=["reverse_complement"])
+    preview = training.preview()
+    assert preview["compatibility"]["status"] == "pending"
+    assert not preview["compatibility"]["missing"]
+    assert "requires.data.target_kind" in _rules(preview, "passed")
+    assert "requires.augment.reverse_complement" in _rules(preview, "passed")
+    assert preview["components"]["data"]["defaults"] == {
+        "human": {"target_metadata": {"target": {"kind": "continuous"}}, "strand": "."}
+    }
+    assert "missing metadata; using defaults" in caplog.text
+    assert data.preview() == before
+    assert Data(data.config["zarr_root"]).preview()["species"]["human"]["stranded"] is None
+    replayed = rexp.Training.from_yaml(training.to_yaml(tmp_path / "defaults.yaml"))
+    assert replayed.preview()["components"]["data"] == preview["components"]["data"]
+    assert replayed.preview()["compatibility"]["status"] == "pending"
+    for rule in ("requires.data.target_kind", "requires.augment.reverse_complement"):
+        assert _rules(replayed.preview(), "passed")[rule] == _rules(preview, "passed")[rule]
+
+
+def test_explicit_metadata_is_not_replaced_by_training_defaults(tmp_path: Path) -> None:
+    data = _data(tmp_path / "stranded.zarr", kind="binary", strands=("+", "-"))
+    training = _training(_tiny(), data, augment=["reverse_complement"])
+    preview = training.preview()
+    assert preview["components"]["data"]["target_metadata"]["target"]["kind"] == "binary"
+    assert preview["components"]["data"]["stranded"] is True
+    assert preview["components"]["data"]["defaults"] == {}
+    assert preview["compatibility"]["status"] == "incompatible"
+    with pytest.raises(ValueError, match="not runnable"):
+        training.run()
 
 
 def test_counts_task_keeps_value_checks_pending(tmp_path: Path) -> None:

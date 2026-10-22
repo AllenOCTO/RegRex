@@ -336,4 +336,5 @@ def _run_provenance(composition: TrainingComposition) -> dict[str, Any]:
         "model": {"origin": state.origin, "description": state.describe(), "module_id": id(state.module())},
         "task": composition.task.label,
         "results": [asdict(result) for result in composition.results],
+        "defaults": dict(composition.data.defaults),
     }

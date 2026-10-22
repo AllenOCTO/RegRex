@@ -46,13 +46,15 @@ species:
       Astro: "."
 ```
 
-Use `continuous` for normalized M1 ATAC means, not as a default for all bigWigs.
+Omitted or null declarations default to `continuous` and `.` (unstranded).
+Override these defaults for count, classification, or strand-specific data.
 Kinds are `counts`, `continuous`, `binary`, or `categorical` (which also requires
 `class_order`). Strands must cover exactly the bigWig track IDs: `+`, `-`, or `.`
 (explicitly unstranded, not unknown). The builder validates and publishes these
-declarations; training reads them automatically. Omitted fields remain undeclared
-with a warning. In-place rebuilds must repeat existing declarations; use a new
-output path to change them. Strand declarations do not establish reverse-complement
+declarations; training reads them automatically. In-place rebuilds must resolve to
+the same declarations as the existing store; use a new output path to change them.
+Explicit incomplete or invalid mappings are rejected rather than filled in.
+Strand declarations do not establish reverse-complement
 pairing for stranded tracks.
 
 ### Choose target-window alignment
