@@ -50,6 +50,10 @@ def test_benchmark_counts_real_scans_without_writing_store(tmp_path, certified):
     shared = measured["shared_setup_train"]
     assert (baseline.stored_sequence_hash_calls, baseline.stored_sequence_hash_rows) == (2, 8)
     assert (shared.stored_sequence_hash_calls, shared.stored_sequence_hash_rows) == ((0, 0) if certified else (1, 4))
+    assert baseline.stored_sequence_hash_batches == 2
+    assert baseline.stored_sequence_hash_peak_batch_rows == 4
+    assert shared.stored_sequence_hash_batches == (0 if certified else 1)
+    assert shared.stored_sequence_hash_peak_batch_rows == (0 if certified else 4)
     assert shared.file_fingerprint_calls > 0
     assert shared.file_fingerprint_seconds > 0
     assert (baseline.read_annotation_loads, shared.read_annotation_loads) == (4, 2)

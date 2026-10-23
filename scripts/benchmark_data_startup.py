@@ -44,6 +44,8 @@ class Counters:
 
     stored_sequence_hash_calls: int = 0
     stored_sequence_hash_rows: int = 0
+    stored_sequence_hash_batches: int = 0
+    stored_sequence_hash_peak_batch_rows: int = 0
     read_annotation_calls: int = 0
     read_annotation_loads: int = 0
     annotation_digest_calls: int = 0
@@ -65,7 +67,7 @@ class Counters:
 def _count_work() -> Iterator[Counters]:
     """Wrap real calls without retaining arrays or adding reads; restore even on failure."""
     counts = Counters()
-    hash_sequences = dataset_store._stored_sequence_hashes
+    hash_sequences = dataset_store._iter_stored_sequence_hashes
     read_annotation = dataset_store._read_annotation
     digest = annotations.annotation_digest
     validate_schema = annotations.validate
@@ -108,11 +110,13 @@ def _count_work() -> Iterator[Counters]:
         counts.annotation_presence_checks += 1
         return require_present(root, entry)
 
-    def hashed(group: zarr.Group, *, label: str) -> np.ndarray:
+    def hashed(group: zarr.Group, *, label: str) -> Iterator[tuple[int, np.ndarray]]:
         counts.stored_sequence_hash_calls += 1
-        result = hash_sequences(group, label=label)
-        counts.stored_sequence_hash_rows += len(result)
-        return result
+        for start, hashes in hash_sequences(group, label=label):
+            counts.stored_sequence_hash_rows += len(hashes)
+            counts.stored_sequence_hash_batches += 1
+            counts.stored_sequence_hash_peak_batch_rows = max(counts.stored_sequence_hash_peak_batch_rows, len(hashes))
+            yield start, hashes
 
     def loaded(
         store: object, group: str, axis: annotations.AnnotationAxis, *, label: str, schema_verified: bool = False
@@ -157,7 +161,7 @@ def _count_work() -> Iterator[Counters]:
         patch.object(zarr.Group, "group_keys", groups),
         patch.object(zarr.Group, "arrays", array_entries),
         patch.object(dataset_store, "require_present", present),
-        patch.object(dataset_store, "_stored_sequence_hashes", hashed),
+        patch.object(dataset_store, "_iter_stored_sequence_hashes", hashed),
         patch.object(dataset_store, "_read_annotation", loaded),
         patch.object(annotations, "annotation_digest", digested),
         patch.object(annotations, "validate", schema_checked),
@@ -236,7 +240,7 @@ def _measure(name: str, operation: Callable[[], dict[str, object]], repeat: int,
                 "%s",
                 json.dumps(
                     {
-                        "benchmark": "data_startup_phase2",
+                        "benchmark": "data_startup_phase3",
                         "scenario": name,
                         "repeat": repeat,
                         "store": args.store,

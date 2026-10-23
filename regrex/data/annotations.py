@@ -51,6 +51,7 @@ from typing import Any, Literal, NoReturn
 import numpy as np
 import pandas as pd
 import xarray as xr
+from tqdm.auto import tqdm
 
 from regrex.utils.logger import setup_logger
 
@@ -107,6 +108,7 @@ DUPLICATE_SEQUENCE_POLICY_ATTR = "duplicate_sequence_policy"
 """Sequence-annotation attr controlling duplicate stored-sequence handling."""
 
 _DIGEST_TAG = b"regrex-annotation-v2"
+ANNOTATION_HASH_BATCH_BYTES = 64 * 1024 * 1024
 
 
 class MissingAnnotationError(FileNotFoundError):
@@ -543,15 +545,17 @@ def _hash_values(hasher: Any, values: np.ndarray) -> None:
             hasher.update(len(encoded).to_bytes(8, "little"))
             hasher.update(encoded)
         return
-    if kind == "float":
-        # Canonicalize NaN payloads so every missing value hashes identically.
-        values = np.where(np.isnan(values), np.nan, values)
-    little = values.astype(values.dtype.newbyteorder("<"), copy=False)
-    hasher.update(np.ascontiguousarray(little).tobytes())
+    batch_rows = max(1, ANNOTATION_HASH_BATCH_BYTES // values.dtype.itemsize)
+    for start in range(0, len(values), batch_rows):
+        batch = values[start : start + batch_rows]
+        if kind == "float":
+            # Canonicalize NaN payloads so every missing value hashes identically.
+            batch = np.where(np.isnan(batch), np.nan, batch)
+        hasher.update(np.ascontiguousarray(batch, dtype=batch.dtype.newbyteorder("<")))
 
 
 def annotation_digest(ds: xr.Dataset, axis: AnnotationAxis) -> AnnotationDigest:
-    """Logical content digest of a validated annotation (see module docstring)."""
+    """Digest validated logical content, using bounded buffers for numeric columns."""
     hasher = hashlib.sha256(_DIGEST_TAG)
     n_rows = int(ds.sizes[axis.dim])
     hasher.update(f"{axis.name}\0{n_rows}\0".encode())
@@ -562,10 +566,12 @@ def annotation_digest(ds: xr.Dataset, axis: AnnotationAxis) -> AnnotationDigest:
     items += [
         (str(name), ds[name].values, ds[name].attrs.get(ROLE_ATTR) or "") for name in sorted(ds.data_vars, key=str)
     ]
-    for name, values, role in items:
-        dtype = "str" if _kind(values) == "str" else values.dtype.newbyteorder("<").str
-        hasher.update(f"{name}\0{dtype}\0{role}\0".encode())
-        _hash_values(hasher, values)
+    with tqdm(items, desc=f"Hashing {axis.name} annotations", unit="column", disable=None) as progress:
+        for name, values, role in progress:
+            progress.set_postfix_str(name, refresh=False)
+            dtype = "str" if _kind(values) == "str" else values.dtype.newbyteorder("<").str
+            hasher.update(f"{name}\0{dtype}\0{role}\0".encode())
+            _hash_values(hasher, values)
     return AnnotationDigest(n_rows=n_rows, sha256=hasher.hexdigest())
 
 

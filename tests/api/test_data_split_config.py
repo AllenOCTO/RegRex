@@ -65,7 +65,7 @@ def forbid_values(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
             raise AssertionError("metadata-only Data operation read stored values")
 
         monkeypatch.setattr(dataset_store, "_read_annotation", fail)
-        monkeypatch.setattr(dataset_store, "_stored_sequence_hashes", fail)
+        monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", fail)
         monkeypatch.setattr(AsyncArray, "_get_selection", fail)
 
     return install

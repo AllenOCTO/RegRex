@@ -28,7 +28,7 @@ the inventory update is a single atomic metadata-object replacement.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, NoReturn, cast
@@ -39,6 +39,7 @@ import numpy.typing as npt
 import pandas as pd
 import xarray as xr
 import zarr
+from tqdm.auto import tqdm
 from zarr.core.common import JSON
 from zarr.storage import FsspecStore, LocalStore
 
@@ -637,12 +638,20 @@ def check_store_alignment(ds: xr.Dataset, axis: AnnotationAxis, group: zarr.Grou
 
 
 def _stored_sequence_hashes(group: zarr.Group, *, label: str) -> np.ndarray:
-    """Return one deterministic SHA-256 digest per stored sequence row.
+    """Materialize per-row hashes for publication; verification consumes batches instead."""
+    sequence = cast(zarr.Array, group["seq"])
+    hashes = np.empty(int(sequence.shape[0]), dtype="<U64")
+    for start, batch in _iter_stored_sequence_hashes(group, label=label):
+        hashes[start : start + len(batch)] = batch
+    return hashes
+
+
+def _iter_stored_sequence_hashes(group: zarr.Group, *, label: str) -> Iterator[tuple[int, np.ndarray]]:
+    """Yield row offsets and deterministic SHA-256 hashes in bounded batches.
 
     The serialization is a version tag, little-endian NumPy dtype string, row shape, and
-    C-contiguous little-endian row bytes. Reading is chunked by rows, avoiding a full ``seq``
-    array load for large stores. Batches retain storage-row locality where possible and are
-    capped at :data:`SEQUENCE_HASH_BATCH_BYTES` of uncompressed sequence data.
+    C-contiguous little-endian row bytes. The budget includes requested sequence bytes
+    and hash output, with a minimum of one row. Zarr may decode larger physical chunks.
     """
     sequence = cast(zarr.Array, group["seq"])
     n_rows = int(sequence.shape[0])
@@ -651,18 +660,19 @@ def _stored_sequence_hashes(group: zarr.Group, *, label: str) -> np.ndarray:
     header = _SEQUENCE_HASH_TAG + f"{dtype.str}\0{','.join(map(str, row_shape))}\0".encode()
     row_bytes = max(1, int(np.prod(row_shape, dtype=np.int64)) * dtype.itemsize)
     storage_chunk_rows = int(sequence.chunks[0])
-    batch_rows = max(1, min(storage_chunk_rows, SEQUENCE_HASH_BATCH_BYTES // row_bytes))
-    hashes = np.empty(n_rows, dtype="<U64")
-    for start in range(0, n_rows, batch_rows):
-        stop = min(start + batch_rows, n_rows)
-        values = np.asarray(sequence[start:stop], dtype=dtype)
-        for index, row in enumerate(values, start=start):
-            hasher = hashlib.sha256(header)
-            hasher.update(np.ascontiguousarray(row).tobytes())
-            hashes[index] = hasher.hexdigest()
-    if hashes.size != n_rows:
-        _fail(InvalidAnnotationError, f"{label}: could not hash every stored sequence row.")
-    return hashes
+    bytes_per_row = row_bytes + np.dtype("<U64").itemsize
+    batch_rows = max(1, min(storage_chunk_rows, SEQUENCE_HASH_BATCH_BYTES // bytes_per_row))
+    with tqdm(total=n_rows, desc=f"Hashing DNA: {label}", unit="row", disable=None) as progress:
+        for start in range(0, n_rows, batch_rows):
+            stop = min(start + batch_rows, n_rows)
+            values = np.asarray(sequence[start:stop], dtype=dtype)
+            hashes = np.empty(stop - start, dtype="<U64")
+            for index, row in enumerate(values):
+                hasher = hashlib.sha256(header)
+                hasher.update(np.ascontiguousarray(row))
+                hashes[index] = hasher.hexdigest()
+            progress.update(stop - start)
+            yield start, hashes
 
 
 def _duplicate_sequence_policy(ds: xr.Dataset, *, label: str, required: bool) -> DuplicateSequencePolicy:
@@ -702,61 +712,61 @@ def _verify_sequence_integrity(
             )
         return
     hashes = np.asarray(ds[SEQUENCE_HASH_VARIABLE].values, dtype=object)
-    expected = _stored_sequence_hashes(group, label=label) if expected_hashes is None else expected_hashes
-    mismatches = np.flatnonzero(hashes != expected)
-    if mismatches.size:
-        index = int(mismatches[0])
-        identifier = str(ds[ann.SEQUENCES.dim].values[index])
+    if expected_hashes is None:
+        batches = _iter_stored_sequence_hashes(group, label=label)
+    else:
+        batch_rows = max(1, SEQUENCE_HASH_BATCH_BYTES // expected_hashes.dtype.itemsize)
+        batches = (
+            (start, expected_hashes[start : start + batch_rows]) for start in range(0, len(expected_hashes), batch_rows)
+        )
+    mismatch_count = 0
+    first_mismatch = None
+    for start, expected in batches:
+        mismatches = np.flatnonzero(hashes[start : start + len(expected)] != expected)
+        if mismatches.size and first_mismatch is None:
+            first_mismatch = start + int(mismatches[0])
+        mismatch_count += int(mismatches.size)
+    if first_mismatch is not None:
+        identifier = str(ds[ann.SEQUENCES.dim].values[first_mismatch])
         _fail(
             InvalidAnnotationError,
-            f"{label}: {SEQUENCE_HASH_VARIABLE!r} does not match stored seq at row {index} "
-            f"(id {identifier!r}; {mismatches.size} mismatch(es)). Republish the annotation after changing seq.",
+            f"{label}: {SEQUENCE_HASH_VARIABLE!r} does not match stored seq at row {first_mismatch} "
+            f"(id {identifier!r}; {mismatch_count} mismatch(es)). Republish the annotation after changing seq.",
         )
     policy = _duplicate_sequence_policy(ds, label=label, required=required)
     if policy == "allow":
         return
     ids = np.asarray(ds[ann.SEQUENCES.dim].values, dtype=object)
-    seen: dict[str, list[str]] = {}
-    for identifier, digest in zip(ids, hashes, strict=True):
-        seen.setdefault(str(digest), []).append(str(identifier))
-    if policy == "reject":
-        conflicts = next((identifiers for identifiers in seen.values() if len(identifiers) > 1), None)
-        if conflicts is None:
-            return
-        _fail(
-            InvalidAnnotationError,
-            f"{label}: duplicate stored sequence for IDs {conflicts!r} under policy='reject'. "
-            "Use duplicate_sequence_policy='auto' for distinct genomic loci, or 'allow' for intentional duplicates.",
-        )
     coordinates = ann.SEQUENCES.coordinates
-    if not all(name in ds.data_vars for name in coordinates):
-        conflicts = next((identifiers for identifiers in seen.values() if len(identifiers) > 1), None)
-        if conflicts is None:
+    if policy == "reject" or not all(name in ds.data_vars for name in coordinates):
+        repeated = pd.Index(hashes).duplicated(keep=False)
+        if not repeated.any():
             return
+        first = int(np.argmax(repeated))
+        conflicts = [str(identifier) for identifier in ids[hashes == hashes[first]]]
+        if policy == "reject":
+            _fail(
+                InvalidAnnotationError,
+                f"{label}: duplicate stored sequence for IDs {conflicts!r} under policy='reject'. "
+                "Use duplicate_sequence_policy='auto' for distinct genomic loci, or 'allow' for intentional duplicates.",
+            )
         _fail(
             InvalidAnnotationError,
             f"{label}: duplicate stored sequence for IDs {conflicts!r} under policy='auto' without complete "
             "genomic coordinates. Use duplicate_sequence_policy='allow' for intentional non-genomic replicates.",
         )
-    genomic_locations: dict[str, dict[tuple[str, int, int], list[str]]] = {}
-    for index, (identifier, digest) in enumerate(zip(ids, hashes, strict=True)):
-        location = (
-            str(ds["chromosome"].values[index]),
-            int(ds["start"].values[index]),
-            int(ds["end"].values[index]),
-        )
-        genomic_locations.setdefault(str(digest), {}).setdefault(location, []).append(str(identifier))
-    conflict = next(
-        (
-            (location, identifiers)
-            for locations in genomic_locations.values()
-            for location, identifiers in locations.items()
-            if len(identifiers) > 1
-        ),
-        None,
-    )
-    if conflict is not None:
-        location, conflict_ids = conflict
+    chromosome, starts, ends = (ds[name].values for name in ("chromosome", "start", "end"))
+    hash_order, _ = pd.factorize(hashes, sort=False)
+    locations = pd.DataFrame({"hash": hash_order, "chromosome": chromosome, "start": starts, "end": ends}, copy=False)
+    repeated_rows = np.flatnonzero(locations.duplicated(keep=False).to_numpy())
+    if repeated_rows.size:
+        # Keep the original diagnostic order: first digest, then first conflicting locus.
+        first = int(repeated_rows[np.argmin(hash_order[repeated_rows])])
+        matching = hash_order == hash_order[first]
+        for values in (chromosome, starts, ends):
+            matching &= values == values[first]
+        conflict_ids = [str(identifier) for identifier in ids[matching]]
+        location = (str(chromosome[first]), int(starts[first]), int(ends[first]))
         _fail(
             InvalidAnnotationError,
             f"{label}: duplicate stored sequence for IDs {conflict_ids!r} at the same genomic coordinate "

@@ -36,7 +36,9 @@ def test_finalized_dataset_reuses_all_integrity_checks_and_preserves_data(tmp_pa
     version = json.loads(certificate.read_text())["id"]
     assert zarr.open_group(store).attrs[VALIDATION_ATTR]["id"] == version
     with (
-        patch.object(dataset_store, "_stored_sequence_hashes", side_effect=AssertionError("DNA scanned")),
+        patch.object(dataset_store, "tqdm", side_effect=AssertionError("DNA progress created")),
+        patch.object(annotations, "tqdm", side_effect=AssertionError("Annotation progress created")),
+        patch.object(dataset_store, "_iter_stored_sequence_hashes", side_effect=AssertionError("DNA scanned")),
         patch.object(dataset_store, "check_store_alignment", side_effect=AssertionError("Alignment checked")),
         patch.object(annotations, "validate", side_effect=AssertionError("Schema checked")),
         patch.object(annotations, "annotation_digest", side_effect=AssertionError("Annotation hashed")),
@@ -93,7 +95,9 @@ def test_supported_annotation_write_revokes_version(tmp_path):
     add_split(str(store), "human", "other_fold", ["train", "train", "val", "test"], description="Another fold.")
     changed = zarr.open_group(store).attrs[VALIDATION_ATTR]
     assert changed["state"] == "mutable" and changed["id"] != version["id"]
-    with patch.object(dataset_store, "_stored_sequence_hashes", wraps=dataset_store._stored_sequence_hashes) as scan:
+    with patch.object(
+        dataset_store, "_iter_stored_sequence_hashes", wraps=dataset_store._iter_stored_sequence_hashes
+    ) as scan:
         _module(store).setup("train")
         assert scan.call_count == 1
 
@@ -103,7 +107,9 @@ def test_invalid_certificate_falls_back_to_fresh_check(tmp_path, contents):
     store = _store(tmp_path / "data.zarr")
     certificate = store.with_name(store.name + ".validation.json")
     certificate.write_text(contents)
-    with patch.object(dataset_store, "_stored_sequence_hashes", wraps=dataset_store._stored_sequence_hashes) as scan:
+    with patch.object(
+        dataset_store, "_iter_stored_sequence_hashes", wraps=dataset_store._iter_stored_sequence_hashes
+    ) as scan:
         module = _module(store)
         module.setup("train")
         assert scan.call_count == 1
@@ -114,7 +120,9 @@ def test_legacy_store_is_verified_once_per_run_not_once_per_stage(tmp_path):
     store = _store(tmp_path / "data.zarr")
     module = _module(store)
     with (
-        patch.object(dataset_store, "_stored_sequence_hashes", wraps=dataset_store._stored_sequence_hashes) as scan,
+        patch.object(
+            dataset_store, "_iter_stored_sequence_hashes", wraps=dataset_store._iter_stored_sequence_hashes
+        ) as scan,
         patch.object(dataset_store, "_load_checked", wraps=dataset_store._load_checked) as checks,
     ):
         module.setup("fit")
@@ -142,7 +150,7 @@ def test_changed_legacy_store_cannot_reuse_run_receipt(tmp_path):
 
 def test_model_discovery_does_not_hash_dna(tmp_path):
     store = _store(tmp_path / "data.zarr")
-    with patch.object(dataset_store, "_stored_sequence_hashes", side_effect=AssertionError("DNA scanned")):
+    with patch.object(dataset_store, "_iter_stored_sequence_hashes", side_effect=AssertionError("DNA scanned")):
         names, length = _module(store).model_metadata()
     assert names and length == 12
 
@@ -209,7 +217,9 @@ def test_fingerprint_traversal_errors_are_not_silently_ignored(tmp_path, monkeyp
 
 def test_explicit_run_shares_verification_across_fits_but_not_next_run(tmp_path):
     module = _module(_store(tmp_path / "data.zarr"))
-    with patch.object(dataset_store, "_stored_sequence_hashes", wraps=dataset_store._stored_sequence_hashes) as scan:
+    with patch.object(
+        dataset_store, "_iter_stored_sequence_hashes", wraps=dataset_store._iter_stored_sequence_hashes
+    ) as scan:
         module.begin_validation_run()
         module.setup("fit")
         module.teardown("fit")
@@ -224,7 +234,7 @@ def test_explicit_run_shares_verification_across_fits_but_not_next_run(tmp_path)
 def test_certificate_can_cover_a_superset_of_selected_species(tmp_path):
     store = _store(tmp_path / "data.zarr", ("human", "mouse"))
     finalize_dataset(store)
-    with patch.object(dataset_store, "_stored_sequence_hashes", side_effect=AssertionError("DNA scanned")):
+    with patch.object(dataset_store, "_iter_stored_sequence_hashes", side_effect=AssertionError("DNA scanned")):
         module = _module(store, ("mouse",))
         module.setup("train")
     assert module.validation_report.validation_source == "certificate"
@@ -236,7 +246,9 @@ def test_copying_store_and_certificate_requires_fresh_verification(tmp_path):
     copied = tmp_path / "copy.zarr"
     shutil.copytree(store, copied)
     shutil.copy2(certificate, copied.with_name(copied.name + ".validation.json"))
-    with patch.object(dataset_store, "_stored_sequence_hashes", wraps=dataset_store._stored_sequence_hashes) as scan:
+    with patch.object(
+        dataset_store, "_iter_stored_sequence_hashes", wraps=dataset_store._iter_stored_sequence_hashes
+    ) as scan:
         module = _module(copied)
         module.setup("train")
         assert scan.call_count == 1

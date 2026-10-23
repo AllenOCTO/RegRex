@@ -78,7 +78,7 @@ def test_opening_and_metadata_accessors_read_no_values(store: str, monkeypatch: 
         raise AssertionError("metadata-only Data access read stored values")
 
     monkeypatch.setattr(dataset_store, "_read_annotation", fail)
-    monkeypatch.setattr(dataset_store, "_stored_sequence_hashes", fail)
+    monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", fail)
     monkeypatch.setattr(zarr.Array, "__getitem__", fail)
 
     data = Data(store)
@@ -543,7 +543,7 @@ def test_track_selection_and_target_need_no_sequence_verification(
     def fail(*args: object, **kwargs: object) -> None:
         raise AssertionError("track-only selection verified stored sequences")
 
-    monkeypatch.setattr(dataset_store, "_stored_sequence_hashes", fail)
+    monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", fail)
 
     view = Data(value_store).select(tracks=["t_w"])
 
@@ -569,7 +569,7 @@ def test_derived_views_reuse_the_verified_source_annotation(value_store: str, mo
     def fail(*args: object, **kwargs: object) -> None:
         raise AssertionError("derived view re-verified stored sequences")
 
-    monkeypatch.setattr(dataset_store, "_stored_sequence_hashes", fail)
+    monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", fail)
     view = data.select(sequences=["s_b", "s_c"])
 
     assert view.seq(ids=["s_c"]).shape == (1, INPUT_LENGTH)
@@ -592,7 +592,7 @@ def test_isel_preview_reads_no_sequence_annotations_or_payload(
     def fail(*args: object, **kwargs: object) -> None:
         raise AssertionError("positional selection scanned stored DNA")
 
-    monkeypatch.setattr(dataset_store, "_stored_sequence_hashes", fail)
+    monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", fail)
     if not declare_strand:
         monkeypatch.setattr(dataset_store, "_read_annotation", fail)
 
@@ -838,7 +838,7 @@ def test_preview_spans_species_and_reads_only_the_tracks_annotation_with_a_stran
     def fail(*args: object, **kwargs: object) -> None:
         raise AssertionError("preview verified stored sequences")
 
-    monkeypatch.setattr(dataset_store, "_stored_sequence_hashes", fail)
+    monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", fail)
     data = Data(paper_store)
     reads.clear()
 
