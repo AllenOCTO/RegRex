@@ -860,7 +860,7 @@ class MultiSpecieRandomDataset(Dataset):
 
         for species in species_list:
             dataset = SingleSpecieDataset(
-                zarr_root=self.zarr_root,
+                zarr_root=store_path,
                 split=split,
                 species=species,
                 split_config=split_config,

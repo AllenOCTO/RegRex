@@ -41,8 +41,14 @@ def _module(store, species=("human",), **kwargs):
 
 @pytest.mark.parametrize("stage", ["train", None])
 @pytest.mark.parametrize("species", [("human",), ("human", "mouse")])
-def test_setup_verifies_each_annotation_once(tmp_path, monkeypatch, stage, species):
+@pytest.mark.parametrize("path_style", ["path", "relative", "trailing_slash"])
+def test_setup_verifies_each_annotation_once(tmp_path, monkeypatch, stage, species, path_style):
     store = _store(tmp_path / "data.zarr", species)
+    if path_style == "relative":
+        monkeypatch.chdir(tmp_path)
+        store = f"./{store.name}"
+    elif path_style == "trailing_slash":
+        store = f"{store}/"
     checks, scans = Counter(), Counter()
     original_check = dataset_store._load_checked
     original_hash = dataset_store._stored_sequence_hashes
