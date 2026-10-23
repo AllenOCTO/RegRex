@@ -3,6 +3,7 @@
 import json
 import multiprocessing
 import os
+import shutil
 import threading
 import time
 import traceback
@@ -68,6 +69,9 @@ def _rank_worker(rank, store, rendezvous, output, scenario):
         if scenario == "state_error" and rank == 1:
             raise OSError("rank-local state failure")
         observed = original_state(session)
+        if scenario == "rank_local":
+            # Model the same mount path on separate hosts; files and validation stay real.
+            observed["source"] = str(Path(store).absolute())
         if scenario == "version" and rank == 1:
             # Model a stale rank-local version view without racing a shared writer.
             # All other identity fields and every distributed operation remain real.
@@ -113,7 +117,8 @@ def _rank_worker(rank, store, rendezvous, output, scenario):
             patch.object(dataset_store, "_read_annotation", side_effect=read),
             patch.object(annotations, "validate", side_effect=schema),
         ):
-            module = _module(store, species, validation_timeout=timeout)
+            local_store = Path(store).with_name(f"rank-{rank}.zarr") if scenario == "rank_local" else store
+            module = _module(local_store, species, validation_timeout=timeout)
             result["scans_before_setup"] = result["scans"]
             # Synchronize outside the short-lived validation group so startup time
             # cannot consume the deliberately small timeout in the timeout case.
@@ -286,6 +291,41 @@ def test_fit_reuses_full_integrity_across_two_ranks(tmp_path, monkeypatch, certi
     assert results[0]["receipt"] == results[1]["receipt"]
     assert results[0]["receipt"]["source"] == source
     assert results[0]["splits"] == results[1]["splits"]
+
+
+@pytest.mark.parametrize("corrupt_follower", [False, True])
+def test_unfingerprintable_rank_local_stores_are_each_verified(tmp_path, monkeypatch, corrupt_follower):
+    store = _store(tmp_path / "data.zarr")
+    follower = tmp_path / "follower.zarr"
+    shutil.copytree(store, follower)
+    if corrupt_follower:
+        seq = zarr.open_group(follower, mode="a")["human/seq"]
+        seq[0] = (np.asarray(seq[0]) + 1) % NUM_BASES
+    for rank, target in enumerate((store, follower)):
+        link = tmp_path / f"rank-{rank}.zarr"
+        link.symlink_to(target, target_is_directory=True)
+        assert validation._file_fingerprint(dataset_store.open_store(link)) is None
+    results = _run_ranks(tmp_path, store, "rank_local", monkeypatch)
+
+    assert [result["scans"] for result in results] == [1, 1], results
+    if corrupt_follower:
+        _assert_failed_without_datasets(results)
+        assert results[0]["error"] == results[1]["error"]
+        assert "Dataset validation failed on rank 1" in results[0]["error"]["message"]
+        assert "does not match stored seq" in results[0]["error"]["message"]
+    else:
+        assert [result["checks"] for result in results] == [2, 2], results
+        for result in results:
+            assert result["error"] is None, result
+            assert result["report"]["completed"]
+            assert result["report"]["source"] == "fresh"
+            assert sorted(result["report"]["statuses"]) == [
+                ["human", "sequences", "ok"],
+                ["human", "tracks", "ok"],
+            ]
+            assert result["report"]["reused"] == []
+            assert result["receipt"]["state"]["files"] is None
+        assert results[0]["splits"] == results[1]["splits"]
 
 
 def test_rank_zero_dna_mismatch_fails_both_ranks_without_partial_datasets(tmp_path, monkeypatch):

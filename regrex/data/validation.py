@@ -255,6 +255,7 @@ def prepare_validation(
 
     Must be called by every rank within :func:`validation_group`.
     Receipts are held only by a datamodule inside an explicitly started run.
+    Without a filesystem fingerprint, each rank must verify its own store.
     """
     import torch.distributed as dist
 
@@ -267,10 +268,10 @@ def prepare_validation(
             message = "Distributed ranks see different dataset versions or species; aborting validation."
             logger.error(message)
             raise ValueError(message)
-    leader = group is None or dist.get_rank() == 0
+    validate_here = group is None or state["files"] is None or dist.get_rank() == 0
     result: list[Any] = [None]
     with validation_errors(group):
-        if leader:
+        if validate_here:
             accepted = (
                 receipt
                 if state["files"] is not None and receipt is not None and receipt.get("state") == state
@@ -295,5 +296,5 @@ def prepare_validation(
         if proof["state"] != _state(session):
             raise ValueError("Dataset changed before validation results were consumed.")
     session._integrity_verified = True
-    session.validation_source = proof["source"] if leader else "distributed"
+    session.validation_source = proof["source"] if validate_here else "distributed"
     return proof

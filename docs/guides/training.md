@@ -166,10 +166,16 @@ across both finetuning stages. Custom multi-fit workflows can pair
 Receipts remain in memory, never in a global cache.
 Pre-launch model metadata discovery also reuses a matching certificate. Without
 one, it verifies track annotations only; DNA verification stays in distributed setup.
+With `verify_annotations=False`, metadata discovery skips certificate lookup and
+track digest/alignment checks, matching setup's opt-out. Annotation schema and
+model geometry requirements still apply when loading the metadata.
 
 Distributed setup uses a Gloo control group after Lightning initializes the
-process group. Rank 0 performs full integrity checks once or accepts a current
-certificate; other ranks reuse that evidence. All ranks still load required
+process group. With matching filesystem fingerprints, rank 0 performs full integrity
+checks once or accepts a current certificate; other ranks reuse that evidence.
+Without fingerprints, every rank performs full checks on its own store and reports
+`fresh` validation; matching metadata alone cannot establish identical DNA.
+All ranks still load required
 annotation values and check run-specific requirements, including requested splits,
 target selection, geometry and augmentations. Read errors and setup failures are
 exchanged before datasets become available. `validation_timeout` defaults to
@@ -194,9 +200,11 @@ takes longer. It bounds collective waits, not a stalled filesystem call.
     check. Copies and path changes require re-finalization.
 - Remote stores and stores with symlinks cannot use certificates or cross-stage
     receipts: without a reliable file fingerprint they check afresh at each setup.
-    Distributed ranks must see the same source path and filesystem identity;
-    rank-local copies or mounts with different inode views fail closed. Multi-node
-    mounts with different identities are not supported by this certificate scheme.
+    In distributed setup every rank checks its own data in this case; a failure
+    aborts setup on all ranks. Ranks must still agree on source path, scope and
+    metadata. When fingerprints are available, differing filesystem identities
+    (such as rank-local copies or different inode views) fail closed rather than
+    sharing evidence.
 - Concurrent writers are unsupported. Keep the store unchanged throughout
     finalization, benchmarking and training. A file fingerprint is not a snapshot.
 - `ValidationSession` and `ValidationReport` live in `regrex.data.validation_session`;

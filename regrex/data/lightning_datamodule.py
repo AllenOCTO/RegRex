@@ -72,7 +72,8 @@ class ZarrDataModule(L.LightningDataModule):
                 See `regrex.data.augmentations` for the registry and
                 `SingleSpecieDataset` for how the list is applied.
             verify_annotations: Verify sequence and tracks annotations once per species
-                per setup operation, sharing verified annotations across splits.
+                per setup operation, sharing verified annotations across splits. Also
+                controls track integrity verification during model metadata discovery.
             validation_certificate: External local certificate path; otherwise discover a sibling certificate.
             validation_timeout: Distributed validation collective timeout in seconds.
         """
@@ -183,8 +184,12 @@ class ZarrDataModule(L.LightningDataModule):
             raise ValueError(message)
         validation = ValidationSession(dataset.store_path, self.species)
         try:
-            reuse_certificate(validation, certificate_path=self.validation_certificate)
-            names = {name: validation.resolve(name, "tracks").read()["track_id"].tolist() for name in self.species}
+            if self.verify_annotations:
+                reuse_certificate(validation, certificate_path=self.validation_certificate)
+            names = {
+                name: validation.resolve(name, "tracks", verify=self.verify_annotations).read()["track_id"].tolist()
+                for name in self.species
+            }
             validation.finish()
         finally:
             validation.close()
@@ -193,9 +198,10 @@ class ZarrDataModule(L.LightningDataModule):
     def setup(self, stage: str | None = None) -> None:
         """Create datasets for each split.
 
-        Called on every GPU after distributed initialization. One rank verifies dataset
-        integrity or accepts a current proof; all ranks check run-specific requirements.
-        Concurrent writes are unsupported.
+        Called on every GPU after distributed initialization. Ranks share integrity
+        evidence only with a matching filesystem fingerprint; otherwise each verifies
+        its own store. All ranks check run-specific requirements. Concurrent writes
+        are unsupported.
 
         Args:
             stage: ``"fit"``/``"train"``, ``"test"``, or ``None`` (both).

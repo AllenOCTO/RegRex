@@ -142,6 +142,31 @@ def test_model_discovery_does_not_hash_dna(tmp_path):
     assert names and length == 12
 
 
+@pytest.mark.parametrize("species", [("human",), ("human", "mouse")])
+@pytest.mark.parametrize("verify", [False, True])
+def test_model_discovery_honors_annotation_verification(tmp_path, species, verify):
+    store = _store(tmp_path / "data.zarr", species)
+    root = zarr.open_group(store, mode="a")
+    expected = {}
+    for name in species:
+        entry = dataset_store.read_inventory(root).entry_for(name, "tracks")
+        ids = root[f"{entry.path}/{TRACKS.dim}"]
+        ids[0] = "changed-track"
+        expected[name] = ids[:].tolist()
+    module = _module(store, species, verify_annotations=verify)
+    if verify:
+        with pytest.raises(InvalidAnnotationError, match="digest"):
+            module.model_metadata()
+    else:
+        with (
+            patch.object(validation, "_file_fingerprint", side_effect=AssertionError("Certificate discovery")),
+            patch.object(dataset_store, "_load_checked", side_effect=AssertionError("Integrity verification")),
+        ):
+            names, length = module.model_metadata()
+        assert names == (expected[species[0]] if len(species) == 1 else expected)
+        assert length == 12
+
+
 def test_failed_finalization_publishes_no_certificate(tmp_path):
     store = _store(tmp_path / "data.zarr")
     seq = zarr.open_group(store)["human/seq"]
