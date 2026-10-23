@@ -54,7 +54,6 @@ from regrex.data.lightning_datamodule import ZarrDataModule
 from regrex.models.base import BaseModel
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
-from regrex.training.data_requirements import validate_data_requirements
 from regrex.training.run_metadata import RunMetadata
 from regrex.training.two_stage import run_second_stage
 from regrex.utils.logger import setup_logger
@@ -190,10 +189,14 @@ def fit(
     datamodule = hydra.utils.instantiate(cfg.data)
 
     # Setup data to get target_names for model initialization
-    datamodule.setup(stage="train")
     if isinstance(datamodule, ZarrDataModule):
-        validate_data_requirements(cfg, datamodule)
-    target_names = datamodule.train_dataset.celltype_names
+        datamodule.set_training_requirements(cfg)
+        datamodule.begin_validation_run()
+        target_names, input_length = datamodule.model_metadata()
+    else:
+        datamodule.setup(stage="train")
+        target_names = datamodule.train_dataset.celltype_names
+        input_length = datamodule.input_length
 
     # Use target_names from model config if explicitly set (training only)
     if not is_finetuning and cfg.model.get("target_names") is not None:
@@ -204,7 +207,7 @@ def fit(
 
     if is_finetuning:
         logger.info(
-            f"Finetuning for {len(target_names)} tracks: {target_names[:5]}{'...' if len(target_names) > 5 else ''}"
+            f"Finetuning for {len(target_names)} tracks: {list(target_names)[:5]}{'...' if len(target_names) > 5 else ''}"
         )
         logger.info("Initializing model for finetuning...")
         logger.info("Finetuning configuration:")
@@ -243,7 +246,7 @@ def fit(
         train_metrics_config=cfg.metrics.train_metrics,
         val_metrics_config=cfg.metrics.val_metrics,
         finetuning_config=cfg.get("finetuning"),
-        input_length=datamodule.input_length,
+        input_length=input_length,
         network=network,
         loss_fn=loss,
     )
@@ -325,6 +328,8 @@ def fit(
     # Held-out evaluation lives in regrex/inference.py; only run an in-loop test if the
     # model defines a test_step (BaseLightningModule does not).
     _run_inloop_test(trainer, model, datamodule)
+    if isinstance(datamodule, ZarrDataModule):
+        datamodule.end_validation_run()
 
     logger.info(f"{'Finetuning' if is_finetuning else 'Training'} complete!")
 

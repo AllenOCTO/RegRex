@@ -8,11 +8,12 @@ from pathlib import Path
 from typing import Any, Literal
 
 import lightning as L
-from omegaconf import OmegaConf
+from omegaconf import DictConfig, OmegaConf
 from torch.utils.data import DataLoader
 
 from regrex.data.augmentations import Augmentation
-from regrex.data.dataset import resolve_store_path
+from regrex.data.dataset import open_dataset, resolve_store_path
+from regrex.data.validation import prepare_validation, reuse_certificate, validation_errors, validation_group
 from regrex.data.validation_session import ValidationReport, ValidationSession
 from regrex.data.zarr_dataset import (
     MultiSpecieEpochSampler,
@@ -47,6 +48,8 @@ class ZarrDataModule(L.LightningDataModule):
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
         target_array: str = "target",
         verify_annotations: bool = True,
+        validation_certificate: str | None = None,
+        validation_timeout: float = 300,
     ):
         """Initialize the data module.
 
@@ -70,6 +73,8 @@ class ZarrDataModule(L.LightningDataModule):
                 `SingleSpecieDataset` for how the list is applied.
             verify_annotations: Verify sequence and tracks annotations once per species
                 per setup operation, sharing verified annotations across splits.
+            validation_certificate: External local certificate path; otherwise discover a sibling certificate.
+            validation_timeout: Distributed validation collective timeout in seconds.
         """
         super().__init__()
         self.save_hyperparameters(ignore=["split_config"])
@@ -99,6 +104,12 @@ class ZarrDataModule(L.LightningDataModule):
         self.drop_last = drop_last
         self.augmentations = augmentations
         self.verify_annotations = verify_annotations
+        self.validation_certificate = validation_certificate
+        self.validation_timeout = validation_timeout
+        self._run_validation: dict[str, Any] | None = None
+        self._validation_run_active = False
+        self._validation_run_managed = False
+        self._training_config: DictConfig | None = None
 
         # Normalize species to list
         if isinstance(species, str):
@@ -145,15 +156,55 @@ class ZarrDataModule(L.LightningDataModule):
         logger.error(msg)
         raise ValueError(msg)
 
+    def begin_validation_run(self) -> None:
+        """Start an explicit run spanning fits; pair with ``end_validation_run()``."""
+        self._run_validation = None
+        self._validation_run_active = True
+        self._validation_run_managed = True
+
+    def set_training_requirements(self, cfg: DictConfig) -> None:
+        """Bind task requirements for rank-local checking at every training setup."""
+        self._training_config = OmegaConf.create(OmegaConf.to_container(cfg, resolve=True))
+
+    def end_validation_run(self) -> None:
+        """Discard receipts when an explicitly managed training invocation ends."""
+        self._run_validation = None
+        self._validation_run_active = False
+        self._validation_run_managed = False
+
+    def model_metadata(self) -> tuple[list[str] | dict[str, list[str]], int]:
+        """Discover model geometry and track labels before distributed workers launch, without DNA scans."""
+        dataset = open_dataset(self.zarr_root)
+        infos = {info.name: info for info in dataset.species}
+        lengths = {infos[name].input_length for name in self.species}
+        if len(lengths) != 1:
+            message = "Training species must have the same input length."
+            logger.error(message)
+            raise ValueError(message)
+        validation = ValidationSession(dataset.store_path, self.species)
+        try:
+            reuse_certificate(validation, certificate_path=self.validation_certificate)
+            names = {name: validation.resolve(name, "tracks").read()["track_id"].tolist() for name in self.species}
+            validation.finish()
+        finally:
+            validation.close()
+        return (names[self.species[0]] if self.mode == "single-species" else names), next(iter(lengths))
+
     def setup(self, stage: str | None = None) -> None:
         """Create datasets for each split.
 
-        Called on every GPU in distributed training. Each invocation checks afresh; no
-        verification is reused across calls or processes. Concurrent writes are unsupported.
+        Called on every GPU after distributed initialization. One rank verifies dataset
+        integrity or accepts a current proof; all ranks check run-specific requirements.
+        Concurrent writes are unsupported.
 
         Args:
-            stage: ``"train"``, ``"test"``, or ``None`` (both).
+            stage: ``"fit"``/``"train"``, ``"test"``, or ``None`` (both).
         """
+        if stage == "fit":
+            stage = "train"
+            if not self._validation_run_managed:
+                self._run_validation = None
+                self._validation_run_active = True
         if stage not in ("train", "test", None):
             return
         self.validation_report = None
@@ -163,28 +214,58 @@ class ZarrDataModule(L.LightningDataModule):
             self.train_dataset = self.val_dataset = None
         if stage in ("test", None):
             self.test_dataset = None
-        validation = ValidationSession(resolve_store_path(self.zarr_root), self.species)
+        validation = None
         try:
-            train = val = test = None
-            if stage in ("train", None):
-                train = self._make_dataset("train", validation)
-                val = self._make_dataset("val", validation)
-                if len(val) == 0:
-                    logger.info("Validation split is empty; skipping validation.")
-                    val = None
-            if stage in ("test", None):
-                test = self._make_dataset("test", validation)
-                if len(test) == 0:
-                    logger.info("Test split is empty; skipping test.")
-                    test = None
-            validation.finish()
+            with validation_group(self.validation_timeout) as group:
+                with validation_errors(group):
+                    validation = ValidationSession(resolve_store_path(self.zarr_root), self.species)
+                assert validation is not None
+                receipt = None
+                if self.verify_annotations:
+                    receipt = prepare_validation(
+                        validation,
+                        certificate_path=self.validation_certificate,
+                        receipt=self._run_validation if self._validation_run_active else None,
+                        group=group,
+                    )
+                train = val = test = None
+                with validation_errors(group):
+                    if stage in ("train", None):
+                        train = self._make_dataset("train", validation)
+                        val = self._make_dataset("val", validation)
+                        if len(val) == 0:
+                            logger.info("Validation split is empty; skipping validation.")
+                            val = None
+                    if stage in ("test", None):
+                        test = self._make_dataset("test", validation)
+                        if len(test) == 0:
+                            logger.info("Test split is empty; skipping test.")
+                            test = None
+                    if train is not None and self._training_config is not None:
+                        from regrex.training.data_requirements import validate_data_requirements
+
+                        validate_data_requirements(self._training_config, self, training=train)
+                    validation.finish()
+            if self._validation_run_active:
+                self._run_validation = receipt
+        except Exception:
+            self.end_validation_run()
+            if validation is not None:
+                validation._completed = False
+            raise
         finally:
-            validation.close()
-            self.validation_report = validation.report
+            if validation is not None:
+                validation.close()
+                self.validation_report = validation.report
         if stage in ("train", None):
             self.train_dataset, self.val_dataset = train, val
         if stage in ("test", None):
             self.test_dataset = test
+
+    def teardown(self, stage: str) -> None:
+        """Keep fit's receipt for its held-out test or an explicitly managed next stage."""
+        if stage != "fit":
+            self.end_validation_run()
 
     @property
     def input_length(self) -> int:

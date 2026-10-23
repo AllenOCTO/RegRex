@@ -7,16 +7,19 @@ from typing import Literal
 
 import zarr
 
+from regrex.data import annotations as ann
 from regrex.data import dataset_store as store
 from regrex.data.annotations import AxisName, InvalidAnnotationError, MissingAnnotationError
+from regrex.data.validation import VALIDATION_ATTR
 
 
 @dataclass(frozen=True)
 class ValidationReport:
     """Work and outcomes for one setup operation, not a reusable integrity certificate.
 
-    ``statuses`` records full checks only, never presence-only reads. ``completed``
-    means setup succeeded, not that an unverified setup performed full checks.
+    ``statuses`` records executed full checks; ``reused_annotations`` records entries
+    covered by an accepted proof instead. Neither includes presence-only reads.
+    ``completed`` means setup succeeded, not that this process performed full checks.
     """
 
     store_path: str
@@ -24,6 +27,8 @@ class ValidationReport:
     cache_hits: int
     elapsed_seconds: float
     completed: bool
+    validation_source: str = "fresh"
+    reused_annotations: tuple[store.AnnotationEntry, ...] = ()
 
 
 class ValidationSession:
@@ -38,11 +43,12 @@ class ValidationSession:
         self.store_path = store_path
         self.root = store.open_store(store_path)
         self.inventory = store.read_inventory(self.root)
+        self._species = tuple(species)
         self._entries: dict[str, list[store.AnnotationEntry]] = {name: [] for name in species}
         for entry in self.inventory.entries:
             if entry.species in self._entries:
                 self._entries[entry.species].append(entry)
-        self._metadata = {name: self._snapshot_species(self.root, name) for name in self._entries}
+        self._metadata = self._snapshot(self.root)
         self._refs: dict[tuple[str, AxisName, bool], store.AnnotationRef] = {}
         self._statuses: list[store.AnnotationStatus] = []
         self._cache_hits = 0
@@ -50,6 +56,13 @@ class ValidationSession:
         self._elapsed: float | None = None
         self._active = True
         self._completed = False
+        self._integrity_verified = False
+        self._reused_annotations: list[store.AnnotationEntry] = []
+        self.validation_source = "fresh"
+        self._version = self.root.attrs.get(VALIDATION_ATTR)
+
+    def _snapshot(self, root: zarr.Group) -> dict[str, object]:
+        return {name: self._snapshot_species(root, name) for name in self._entries}
 
     @staticmethod
     def _snapshot_species(root: zarr.Group, name: str) -> dict[str, object]:
@@ -71,8 +84,10 @@ class ValidationSession:
             fresh = store.open_store(self.store_path) if species is None else zarr.open_group(self.store_path, mode="r")
             store.require_supported_schema(fresh, self.store_path)
             names = tuple(self._entries) if species is None else (species,)
-            if store.read_inventory(fresh) != self.inventory or any(
-                self._snapshot_species(fresh, name) != self._metadata[name] for name in names
+            if (
+                store.read_inventory(fresh) != self.inventory
+                or fresh.attrs.get(VALIDATION_ATTR) != self._version
+                or any(self._snapshot_species(fresh, name) != self._metadata[name] for name in names)
             ):
                 store._fail(
                     InvalidAnnotationError, f"{self.store_path}: dataset changed during setup; retry without writers."
@@ -85,7 +100,7 @@ class ValidationSession:
             raise
 
     def resolve(self, species: str, axis: AxisName, *, verify: bool = True) -> store.AnnotationRef:
-        """Resolve through the existing full validator, reusing only this operation's successes."""
+        """Resolve with full verification or a current proof covering this session's inventory."""
         self.assert_current(species)
         key = (species, axis, verify)
         if key in self._refs:
@@ -93,7 +108,22 @@ class ValidationSession:
             return self._refs[key]
         entry = self.inventory.entry_for(species, axis)
         try:
-            ref = store.resolve(self.store_path, species, axis, root=self.root, inventory=self.inventory, verify=verify)
+            reused = verify and self._integrity_verified and entry is not None
+            if reused:
+                assert entry is not None
+                ref = store.AnnotationRef(
+                    self.root,
+                    entry,
+                    store._read_annotation(
+                        self.root.store,
+                        entry.path,
+                        ann.get_axis(axis),
+                        label=store.annotation_label(species, axis),
+                        schema_verified=True,
+                    ),
+                )
+            else:
+                ref = store.resolve(self.store_path, species, axis, root=self.root, inventory=self.inventory, verify=verify)
         except (MissingAnnotationError, InvalidAnnotationError) as exc:
             if verify and entry is not None:
                 state: Literal["missing", "invalid"] = (
@@ -107,7 +137,10 @@ class ValidationSession:
             raise
         self.assert_current(species)
         if verify:
-            self._statuses.append(store.AnnotationStatus(ref.entry, "ok"))
+            if reused:
+                self._reused_annotations.append(ref.entry)
+            else:
+                self._statuses.append(store.AnnotationStatus(ref.entry, "ok"))
         self._refs[key] = ref
         return ref
 
@@ -133,4 +166,6 @@ class ValidationSession:
             self._cache_hits,
             self._elapsed if self._elapsed is not None else perf_counter() - self._started,
             self._completed,
+            self.validation_source,
+            tuple(self._reused_annotations),
         )

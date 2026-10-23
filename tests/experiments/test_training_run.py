@@ -452,13 +452,17 @@ def _replay_in_cli(exported: Path, out: Path) -> dict:
 
 
 @pytest.mark.parametrize("start", ["declaration", "head_only_checkpoint"])
-def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start):
+@pytest.mark.parametrize("certified", [False, True])
+def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start, certified):
     """Same seed, same experiment: the API run and the CLI run of its YAML end with equal weights.
 
     ``head_only_checkpoint`` starts a full run (``freezing=None``) from a checkpoint saved by a
     head-only run, whose saved freezing must not leak into either path. The scheduler is removed
     (``~scheduler``) for a constant learning rate on both paths.
     """
+    from regrex.data.validation import finalize_dataset
+    from scripts.benchmark_data_startup import _count_work
+
     family = FAMILIES["dilated_cnn"]
     conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
     overrides = [*OVERRIDES, "~scheduler"]
@@ -471,13 +475,23 @@ def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start):
             rr.Model.from_checkpoint(frozen.best_checkpoint, checkpoint_source="local"),
             {"freezing": None},
         )
+    if certified:
+        finalize_dataset(data.config["zarr_root"])
     training = _training(model, data, family, conf, tmp_path / "api", max_epochs=2, overrides=overrides, **freezing)
     exported = training.to_yaml(tmp_path / "replay.yaml")
-    api = training.run()
+    with _count_work() as api_work:
+        api = training.run()
     assert "scheduler" not in api.config
     assert all(p.requires_grad for p in model.module.parameters())
 
-    cli = _replay_in_cli(exported, tmp_path / "cli")
+    with _count_work() as cli_work:
+        cli = _replay_in_cli(exported, tmp_path / "cli")
+    if certified:
+        for counts in (api_work, cli_work):
+            assert counts.stored_sequence_hash_calls == 0
+            assert counts.annotation_schema_calls == 0
+            assert counts.annotation_digest_calls == 0
+            assert counts.check_store_alignment_calls == 0
     last = torch.load(api.last_checkpoint, map_location="cpu", weights_only=False)
     assert cli["global_step"] == last["global_step"] > 0
     # Both paths embed the run metadata; the data identity is the same experiment's.

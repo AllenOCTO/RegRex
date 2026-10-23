@@ -48,8 +48,9 @@ to annotate an existing store, then reconstruct the Data and Training objects.
 
 Measure an **existing** store from the repository environment; this does not build
 data or start training. Stop all writers before running it. Start with a small
-existing store, then explicitly opt into a representative store: the two training
-startup scenarios read and hash **all stored DNA rows** for the selected species.
+existing store, then explicitly opt into a representative store. The baseline
+hashes **all stored DNA rows** twice. Shared setup performs full dataset-integrity
+checks once unless a current certificate already proves them.
 
 ```bash
 uv run python scripts/benchmark_data_startup.py --help
@@ -70,6 +71,10 @@ preview/projection scenarios, **not** the training startup integrity checks.
 | `shared_setup_train` | Fresh `ZarrDataModule` construction plus `setup("train")`, sharing one `ValidationSession` across train and val; no test dataset or data-loader iteration. |
 | `positional_preview` | Fresh `Data(path).select(species=...).isel(sequences=range(k)).preview()`. No sequence values, IDs or sequence annotations are needed; a declared strand role can require verified tracks. |
 | `training_data_projection` | Fresh positional selection plus split choice, preview, verified track IDs, and `training_data(...)`; exact partition counts from the selected rows of the split column. No model construction. |
+
+Shared setup discovers the sibling certificate automatically.
+Use `--validation-certificate /path/to/certificate.json` for an external one.
+The benchmark never creates certificates.
 
 All four run in table order by default. Isolate the baseline/shared comparison or
 request only lightweight previews:
@@ -95,13 +100,17 @@ operation; instrumentation/tracing overhead is inside. Disable pre-existing
 tracemalloc tracing when launching the script.
 
 Temporary wrappers count real `_stored_sequence_hashes` calls and returned hash
-rows, `_read_annotation` calls and successful loads, `annotation_digest` calls,
-and `check_store_alignment` calls. `alignment_id_rows` counts the already-loaded
+rows, `_read_annotation` calls and successful loads, annotation schema checks,
+`annotation_digest` calls, and `check_store_alignment` calls. `alignment_id_rows` counts the already-loaded
 IDs passed to the sequence alignment check, not an extra read or an estimate from
 array shape. Projection counters record returned rows and values, not physical
 I/O: Zarr may decode full chunks. Call counters include failed attempts; hash-row,
 annotation-load and projection-row counters count successful returns only. On
 failure, the script logs a partial record and exits nonzero; patches are restored.
+`file_fingerprint_calls` and `file_fingerprint_seconds` separately measure the
+filesystem walks used to establish version identity, including failed attempts.
+These walks inspect file metadata, not DNA contents, but remain O(number of
+filesystem objects). Certified startup is not constant-time or I/O-free.
 
 Metadata counters expose the cost of metadata consistency checks alongside the saved scans:
 `root_metadata_opens` counts successful `zarr.open_group` calls returning a root,
@@ -113,8 +122,14 @@ complete accounting of metadata I/O. In particular, a remote backend may perform
 multiple requests for one operation. Shared setup can open more metadata handles
 than standalone construction even though it hashes fewer DNA rows.
 
-The shared scenario also records `validation_report` (`statuses`, `cache_hits`,
-`elapsed_seconds`, `completed`). This describes that setup, not a reusable
+The shared scenario also records `validation_report` (`statuses`, `reused_annotations`,
+`cache_hits`, `elapsed_seconds`, `completed`, `validation_source`).
+`statuses` records checks executed by this process; `reused_annotations` lists
+entries whose integrity was established by a certificate, run receipt or another
+rank instead. Certified shared setup performs zero DNA hashes, annotation schema
+checks, annotation digests, and ID-alignment reads. It still loads annotation
+values needed for track names, splits and masks.
+The report describes that setup, not a reusable
 certificate; its elapsed interval differs from the outer benchmark interval.
 Compare actual counters before interpreting timings. Repeats create fresh objects
 and validation sessions but share process, OS and filesystem caches. Run scenarios
@@ -122,26 +137,82 @@ in separate invocations or reverse their order to investigate order effects;
 neither provides a guaranteed cold-cache measurement. There are no CI timing
 thresholds or recorded performance claims here.
 
-### Phase 1 guarantees and limits
+### Dataset certificates and run-scoped validation
 
-- Full registered sequences and tracks annotations are still verified at training
-    startup, including annotation digests, ID alignment and stored DNA integrity.
-    Successful checks are shared only within one setup, not weakened or sampled.
-- Every setup invocation and every process starts a new validation session. There
-    is no global or persistent validation cache and no cross-process reuse.
+Call `regrex.data.validation.finalize_dataset(store_path)` after preparation,
+with no readers or other writers. It verifies every species' sequence hashes,
+duplicate policy, annotation schemas, digests and alignment, then atomically
+publishes `<store>.validation.json` beside the store. It also records a version
+marker in the store. A failed finalization does not publish a new certificate.
+Target values are not scanned or certified beyond the existing structural checks.
+
+For a read-only store, pass `read_only=True` and an explicit external
+`certificate_path`. This leaves store files unchanged. Pass that path as the
+`ZarrDataModule.validation_certificate` option when training; its default is
+`None`, which discovers the sibling certificate.
+
+| Report source | Dataset integrity evidence |
+|---------------|------------------------|
+| `fresh` | The process performed full integrity checks during this setup. |
+| `certificate` | A current local certificate supplied DNA and annotation integrity; those checks were not repeated. |
+| `run` | An unchanged local store reused a successful check from this training invocation. |
+| `distributed` | Rank 0 supplied the evidence after all ranks agreed on dataset state and scope. |
+
+Standalone `setup("train")` calls start fresh sessions. Lightning `fit` starts a
+new run and may reuse its receipt for the following held-out `test`; a subsequent
+independent `fit` checks afresh. API/CLI training explicitly manages one run
+across both finetuning stages. Custom multi-fit workflows can pair
+`begin_validation_run()` and `end_validation_run()` in a `try`/`finally`.
+Receipts remain in memory, never in a global cache.
+Pre-launch model metadata discovery also reuses a matching certificate. Without
+one, it verifies track annotations only; DNA verification stays in distributed setup.
+
+Distributed setup uses a Gloo control group after Lightning initializes the
+process group. Rank 0 performs full integrity checks once or accepts a current
+certificate; other ranks reuse that evidence. All ranks still load required
+annotation values and check run-specific requirements, including requested splits,
+target selection, geometry and augmentations. Read errors and setup failures are
+exchanged before datasets become available. `validation_timeout` defaults to
+300 seconds and must be positive and finite; increase it for a fresh scan that
+takes longer. It bounds collective waits, not a stalled filesystem call.
+
+### Trust boundary and limits
+
+- Certificates cover full registered sequence and track integrity: DNA hashes,
+    duplicate policy, annotation schemas/digests, row counts and stored ID
+    alignment. Startup checks dataset identity and scope before reusing that proof.
+    No checks are sampled. Bounded metadata guards remain when opening arrays;
+    current model/configuration compatibility is not certified by a dataset certificate.
+- Certificates are trusted local artifacts, **not content signatures or enforced
+    immutability**. Identity includes source path, validator version, scope,
+    metadata, annotation inventory, and local file names, inodes, sizes, and
+    nanosecond modification/change times. This detects ordinary out-of-band writes;
+    it is not protection against a malicious writer or unreliable filesystem
+    metadata. Keep certificate files under the same trust boundary as the data.
+- Supported writers revoke the version before mutation, including writes that
+    subsequently fail. Missing, malformed or stale certificates trigger a fresh
+    check. Copies and path changes require re-finalization.
+- Remote stores and stores with symlinks cannot use certificates or cross-stage
+    receipts: without a reliable file fingerprint they check afresh at each setup.
+    Distributed ranks must see the same source path and filesystem identity;
+    rank-local copies or mounts with different inode views fail closed. Multi-node
+    mounts with different identities are not supported by this certificate scheme.
+- Concurrent writers are unsupported. Keep the store unchanged throughout
+    finalization, benchmarking and training. A file fingerprint is not a snapshot.
 - `ValidationSession` and `ValidationReport` live in `regrex.data.validation_session`;
     the full validator remains in `dataset_store`. Intermediate metadata consistency checks
-    inspect only the species being constructed. Opening and final checks traverse
-    the whole store layout, and the final check covers metadata and registered
-    generations of all selected species before any constructed datasets are exposed.
-    Other store responsibilities are intentionally left for a separate refactor.
-- Concurrent writers are unsupported. Metadata/generation checks are not a
-    snapshot or protection against arbitrary in-place chunk writes. Keep the store
-    unchanged throughout the benchmark and training reads.
+    inspect only the species being constructed; the final check covers all selected species.
+    Other store responsibilities are left for a separate refactor.
+- Certificates do not declare scientific meaning. Missing target kind and strand
+    remain unknown. API/CLI training checks task requirements on every rank before
+    exposing training datasets, even when a certificate or run receipt is reused.
+    RC with positive probability requires explicit strands, compatible geometry,
+    task permission, and valid channel pairing; disabled RC does not require strands.
 - Positional preview is **not certified**. It defers full sequence validation to
     execution. Exact training partition counts still read the selected split-column
     values (all rows when the full view is selected); they are not inferred from
-    inventory metadata. Full annotation verification remains required at execution.
+    inventory metadata. Execution requires full integrity evidence, either freshly
+    verified or supplied by a matching certificate or coordinated run receipt.
 - The script only reads existing stores. It never builds, publishes, converts or
     changes dataset layouts, and never starts workers or trains a model.
 

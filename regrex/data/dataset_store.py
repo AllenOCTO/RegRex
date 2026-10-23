@@ -50,6 +50,7 @@ from regrex.data.annotations import (
     InvalidAnnotationError,
     MissingAnnotationError,
 )
+from regrex.data.validation import invalidate_validation
 from regrex.utils.logger import setup_logger
 from regrex.utils.memory import require_memory
 from regrex.utils.sequence_encoding import NUC_TO_IDX, NUM_BASES, PADDING_INDEX, one_hot_to_indices
@@ -144,9 +145,12 @@ def stamp_schema_version(root: zarr.Group) -> None:
         UnsupportedDatasetError: The store uses an unsupported format, schema or layout.
     """
     require_supported_layout(root)
-    version = read_schema_version(root)
+    fresh = zarr.open_group(store=root.store, mode="a")
+    version = read_schema_version(fresh)
     if version is None:
-        root.attrs[SCHEMA_VERSION_ATTR] = DATASET_SCHEMA_VERSION
+        invalidate_validation(fresh)
+        fresh = zarr.open_group(store=root.store, mode="a")
+        root.attrs.put({**dict(fresh.attrs), SCHEMA_VERSION_ATTR: DATASET_SCHEMA_VERSION})
     elif version != DATASET_SCHEMA_VERSION:
         _fail(
             UnsupportedDatasetError,
@@ -597,9 +601,10 @@ def write_species_arrays(
         _fail(ValueError, f"{label} array_attrs name arrays that are not written: {unknown}.")
 
     root = zarr.open_group(str(store_path), mode="a")
-    stamp_schema_version(root)
     if species in root:
         _fail(ValueError, f"{label} species group already exists in {store_path}; refusing to overwrite it.")
+    stamp_schema_version(root)
+    invalidate_validation(root)
     group = root.create_group(species)
     seq_array = group.create_array("seq", data=seq.astype(np.int8, copy=False))
     seq_array.attrs.update(attrs.get("seq", {}))
@@ -1075,6 +1080,11 @@ def publish_many(
             registered = resolve(store_path, species, axis, root=root, inventory=initial_inventory).dataset()
             _check_track_order_kept(registered, candidate, schema, label=label)
 
+    invalidate_validation(root)
+    for key in prepared:
+        species, axis = key
+        group = species_group(root, species)
+        label = annotation_label(species, axis)
         axis_group = group.require_group(ANNOTATIONS_GROUP).require_group(axis)
         for name in list(axis_group.group_keys()):
             stale = f"{species}/{ANNOTATIONS_GROUP}/{axis}/{name}"
@@ -1182,8 +1192,10 @@ def _read_partition_column(
     return pd.Series(values, name=column)
 
 
-def _read_annotation(store: Any, group: str, axis: AnnotationAxis, *, label: str) -> xr.Dataset:
-    """Load an annotation group into memory and validate it against its axis schema.
+def _read_annotation(
+    store: Any, group: str, axis: AnnotationAxis, *, label: str, schema_verified: bool = False
+) -> xr.Dataset:
+    """Load an annotation, validating its schema unless a current proof already covers it.
 
     Raises:
         InvalidAnnotationError: The stored group is not a valid annotation of this axis.
@@ -1197,4 +1209,7 @@ def _read_annotation(store: Any, group: str, axis: AnnotationAxis, *, label: str
     for variable in ds.variables.values():
         # Decoding exposes the storage fill value as an attr; it is not annotation metadata.
         variable.attrs.pop("_FillValue", None)
+    if schema_verified:
+        # Preserve the schema reader's string representation without repeating value checks.
+        return ds.assign({name: ds[name].astype(object) for name in ds.variables if ds[name].dtype.kind in "UT"})
     return ann.validate(ds, axis, label=label)

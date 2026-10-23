@@ -27,6 +27,7 @@ from regrex.data.target_storage import (
     read_target_metadata,
     validate_target_metadata,
 )
+from regrex.data.validation import invalidate_validation
 from regrex.utils.crop_geometry import clip_window_to_chromosome
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
@@ -615,6 +616,7 @@ def write_species(
 
     # zarr v3 arrays
     stamp_schema_version(root)
+    invalidate_validation(root)
     g = root.require_group(name)
     comp = Blosc(cname="zstd", clevel=5, shuffle=2)
 

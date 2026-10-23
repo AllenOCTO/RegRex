@@ -45,6 +45,7 @@ from zarr.codecs import Blosc
 from regrex.data.annotation_access import publish_frame, set_annotation_variables
 from regrex.data.annotations import ROLE_SPLIT, AnnotationVariable, VariableInfo, split_info
 from regrex.data.dataset_store import resolve, stamp_schema_version
+from regrex.data.validation import invalidate_validation
 from regrex.utils.crop_geometry import (
     center_crop_bins_to_bp,
     center_pad_offsets,
@@ -599,6 +600,7 @@ def convert_species(
     comp = Blosc(cname="zstd", clevel=5, shuffle=2)
     root = zarr.open_group(str(out_zarr), mode="a")
     stamp_schema_version(root)
+    invalidate_validation(root)
     g = root.require_group(species_name)
     for arr in ("seq", "target", "id"):
         if arr in g:
@@ -874,7 +876,8 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
 
     shard_path, fold_label, gstart, chroms, starts, ends, verify = task
     spec = SOURCE_SPECS[cfg["source"]]
-    g = _zarr.open_group(cfg["zarr_root"], mode="r+")[cfg["species"]]
+    root = _zarr.open_group(cfg["zarr_root"], mode="r+")
+    g = root[cfg["species"]]
     seq_arr, tgt_arr = g["seq"], g["target"]
     fa = _Fasta(cfg["fasta_path"]) if cfg["fasta_path"] else None
     input_length, tfr_seq_length = cfg["input_length"], cfg["tfr_seq_length"]
@@ -894,6 +897,8 @@ def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
         if verify and n == 0 and fa is not None:
             if not _verify_record(fa, spec, seq_raw, tfr_seq_length, chrom, start, end, input_length):
                 mism += 1
+        if n == 0:
+            invalidate_validation(root)
         seq_arr[gstart + n] = stored_idx
         tgt_arr[gstart + n] = np.asarray(target).astype(tdt)
         rows.append(

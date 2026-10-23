@@ -67,7 +67,7 @@ def test_setup_verifies_each_annotation_once(tmp_path, monkeypatch, stage, speci
     assert sorted(scans.values()) == [1] * len(species)
     assert all(status.state == "ok" for status in dm.validation_report.statuses)
     splits = {"train": ("train", "val"), "test": ("test",), None: ("train", "val", "test")}[stage]
-    assert dm.validation_report.cache_hits == len(species) * 2 * (len(splits) - 1)
+    assert dm.validation_report.cache_hits == len(species) * 2 * len(splits)
     for split, indices in {"train": [0, 1], "val": [2], "test": [3]}.items():
         dataset = getattr(dm, f"{split}_dataset")
         if split not in splits:

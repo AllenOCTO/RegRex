@@ -134,6 +134,7 @@ def mock_datasets(monkeypatch):
     """Automatically mock all dataset classes."""
     monkeypatch.setattr("regrex.data.lightning_datamodule.resolve_store_path", str)
     monkeypatch.setattr("regrex.data.lightning_datamodule.ValidationSession", MagicMock())
+    monkeypatch.setattr("regrex.data.lightning_datamodule.prepare_validation", MagicMock())
     monkeypatch.setattr(
         "regrex.data.lightning_datamodule.SingleSpecieDataset",
         MockSingleSpecieDataset,
