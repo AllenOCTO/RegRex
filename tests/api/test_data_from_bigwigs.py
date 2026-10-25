@@ -60,8 +60,10 @@ def inputs(tmp_path):
 
 @pytest.mark.parametrize("as_frame", [False, True])
 @pytest.mark.parametrize("mode", ["scalar", "profile", "bed"])
-def test_memory_disk_and_cfg_builds_preserve_values_geometry_and_export(tmp_path, inputs, as_frame, mode):
+@pytest.mark.parametrize("n_workers", [1, 2])
+def test_memory_disk_and_cfg_builds_preserve_values_geometry_and_export(tmp_path, inputs, as_frame, mode, n_workers):
     kwargs, frame = inputs
+    kwargs["n_workers"] = n_workers
     if mode == "profile":
         kwargs.update(bin_size=4, target_alignment="bin_grid")
     elif mode == "bed":

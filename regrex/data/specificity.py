@@ -202,6 +202,8 @@ def compute_specificity(
     Reads ``<zarr_root>/<species>/target`` and ``<zarr_root>/<species>/id`` and returns a
     dataframe with columns ``id``, ``specificity``, ``method`` and ``is_specific``, alongside a
     metadata dict recording the exact parameters used (for provenance).
+    Stored targets and IDs must have shapes ``(N, output_bins, C)`` and ``(N,)``
+    with the same row count; their shapes are checked before reading values.
 
     The target array is streamed over the sequence (``N``) axis in ``chunk_size``
     blocks: only the aggregated ``(N, C)`` slice per chunk and the final
@@ -233,7 +235,15 @@ def compute_specificity(
         logger.error(msg)
         raise ValueError(msg)
     target_arr = cast(zarr.Array, grp["target"])
-    ids = np.asarray(cast(zarr.Array, grp["id"])[:])
+    id_arr = cast(zarr.Array, grp["id"])
+    if target_arr.ndim != 3 or id_arr.shape != (target_arr.shape[0],):
+        msg = (
+            f"[{species}] 'target' and 'id' must have shapes (N, output_bins, C) and (N,) "
+            f"with the same N; got {target_arr.shape} and {id_arr.shape}. Repair the stored arrays before scoring."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    ids = np.asarray(id_arr[:])
     df, meta = score_specificity(
         ids,
         lambda start, stop: np.asarray(target_arr[start:stop]),
