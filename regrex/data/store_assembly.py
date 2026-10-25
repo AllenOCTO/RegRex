@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
@@ -179,10 +180,7 @@ def publish_new_store(output_path: str | Path, publication: SpeciesPublication, 
         ValueError: ``output_path`` is a URL, or the publication fails validation (see
             :func:`write_species_dataset`).
     """
-    path = require_new_store_path(output_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    staging = path.with_name(f".{path.name}.partial-{uuid4().hex}")
-    try:
+    with new_store_destination(output_path, label=label) as staging:
         write_species_dataset(
             staging,
             publication.species,
@@ -196,9 +194,21 @@ def publish_new_store(output_path: str | Path, publication: SpeciesPublication, 
             duplicate_sequence_policy=publication.duplicate_sequence_policy,
             array_attrs=publication.array_attrs,
         )
+    return Path(output_path)
+
+
+@contextmanager
+def new_store_destination(output_path: str | Path, *, label: str) -> Iterator[Path]:
+    """Stage a new local store and publish it on success; requires an exclusive writer."""
+    path = require_new_store_path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staging = path.with_name(f".{path.name}.partial-{uuid4().hex}")
+    try:
+        yield staging
+        require_new_store_path(path)
         os.rename(staging, path)
     except BaseException:
         logger.error("%s: publication failed; removing the partial store %s.", label, staging)
-        shutil.rmtree(staging, ignore_errors=True)
+        if staging.exists():
+            shutil.rmtree(staging)
         raise
-    return path

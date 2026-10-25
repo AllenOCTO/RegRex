@@ -3,13 +3,14 @@
 ``Data(path)`` and ``Data(config=...)`` open a store from metadata only and expose species,
 track and sequence selection, split choice, per-species annotation metadata, and selected DNA
 and target values. ``Data.config`` records a view of a persistent store for replay.
-``Data.from_arrays`` writes caller arrays to a store held in memory and reads it the same way.
-Persistence, loading and statistics are not implemented yet and raise ``NotImplementedError``.
+``Data.from_arrays`` and ``Data.from_bigwigs`` can construct process-owned in-memory stores.
+``Data.to_zarr`` persists a view; ``Data.specificity`` scores selected regions and tracks.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NoReturn
 
@@ -41,7 +42,7 @@ from regrex.data.dataset_store import (
     species_group,
 )
 from regrex.data.memory_store import MemoryStore, build_memory_store
-from regrex.data.store_assembly import publish_new_store, require_new_store_path
+from regrex.data.store_assembly import new_store_destination, publish_new_store, require_new_store_path
 from regrex.data.store_export import publication_from_store_view
 from regrex.data.target_storage import (  # TargetMetadata is re-exported as regrex.TargetMetadata.
     TargetMetadata,
@@ -58,6 +59,8 @@ if TYPE_CHECKING:
     import numpy.typing as npt
     import torch
     import xarray as xr
+
+    from regrex.data.target_geometry import TargetAlignment
 
 type _Array = npt.NDArray[np.generic] | torch.Tensor
 type _Selection = str | Sequence[str] | pd.Series
@@ -143,8 +146,8 @@ class Data:
     directories using ``set_config_dirs`` semantics; later global changes do not affect this
     declaration. Opening reads metadata only; selections and splits return new views.
 
-    Implemented: ``Data(path)``, ``Data(config=...)``, ``Data.from_arrays``, ``species``,
-    ``select``, ``isel``, ``split``, ``to_zarr``, ``config``, ``seq``, ``target``, ``preview`` and the
+    Implemented: ``Data(path)``, ``Data(config=...)``, ``Data.from_arrays``, ``Data.from_bigwigs``, ``species``,
+    ``select``, ``isel``, ``split``, ``to_zarr``, ``config``, ``seq``, ``target``, ``specificity``, ``preview`` and the
     per-species ``tracks``, ``sequences``,
     ``target_metadata``, ``split_options``, ``input_length``, ``stranded`` and
     ``has_target_mask``. Target kind and strand are declared, never inferred: undeclared
@@ -159,7 +162,7 @@ class Data:
     the selected rows and tracks. All other construction, access and operations raise
     ``NotImplementedError``.
 
-    ``Data.from_arrays`` builds the same stored layout in this process's memory; that Data
+    In-memory constructors build the same stored layout in this process's memory; that Data
     cannot be pickled or sent to another process.
     """
 
@@ -436,6 +439,114 @@ class Data:
         data._owner = store
         return data
 
+    @classmethod
+    def from_bigwigs(
+        cls,
+        *,
+        regions: str | Path | pd.DataFrame,
+        genome: str | Path,
+        bigwigs: Mapping[str, str | Path],
+        species: str,
+        sequence_length: int,
+        target_length: int | None = None,
+        bin_size: int | None = None,
+        target_alignment: TargetAlignment = "bin_grid",
+        aggregation_method: Literal["mean", "sum"] = "mean",
+        shift_pad: int = 0,
+        chrom_mapping: Mapping[str, str] | None = None,
+        target_metadata: Mapping[str, TargetMetadata] | None = None,
+        track_strands: Mapping[str, str] | None = None,
+        batch_size: int = 64,
+        n_workers: int = 1,
+        chunk_size: int = 8,
+        output: str | Path | None = None,
+    ) -> Data:
+        """Build one species from FASTA, regions and bigWigs, in memory unless ``output`` is supplied.
+
+        Args:
+            regions: BED path (first three columns) or DataFrame with exactly
+                ``chromosome``, ``start`` and ``end``. Coordinates are 0-based, half-open;
+                input order is preserved. IDs derive from adjusted coordinates, which
+                must be unique. Unknown FASTA chromosomes are skipped with a warning.
+            genome: FASTA path. pyfaidx may create its adjacent ``.fai`` index.
+            bigwigs: Track name to bigWig path; mapping order defines the target track axis.
+            species: Single species group name.
+            sequence_length: Model-input length ``L``, excluding stored shift flanks.
+            target_length: Central scoring width in bp; defaults to ``sequence_length``
+                when ``bin_size`` is given. If both are omitted, score each original BED
+                region as one bin instead.
+            bin_size: Width of each output bin; required when ``target_length`` is given.
+            target_alignment: ``bin_grid`` aligns whole bins; ``bp_centered`` centers
+                the scoring region in bases, including scalar targets.
+            aggregation_method: Mean or sum signal within each bin.
+            shift_pad: Extra stored bases on either side for later stochastic shifts.
+            chrom_mapping: Optional chromosome-name mapping for stored annotations/IDs.
+            target_metadata: Declaration for ``"target"``; defaults explicitly to continuous.
+            track_strands: Complete track-to-strand mapping; defaults explicitly to unstranded.
+            batch_size: Rows extracted per batch, independent of storage chunks.
+            n_workers: bigWig extraction processes; only the parent writes the destination.
+            chunk_size: Storage row chunk size; does not change biological values.
+            output: New local store path for direct, bounded-batch disk construction.
+                Omit for a process-owned in-memory store, with no temporary dataset files.
+
+        Returns:
+            A single-species Data with integer DNA ``(N, L)`` at access time and targets
+            ``(N, output_bins, C)``. Padding counts, stored shift flanks, target geometry
+            and provenance follow the same builder used by the configuration/CLI path.
+            No split, normalization or specificity annotation is created. In-memory
+            views retain their store owner and cannot be sent to another process;
+            use ``to_zarr`` or construct with ``output`` before multiprocessing.
+
+        Raises:
+            ValueError: Invalid coordinates, geometry, parameters, duplicate adjusted
+                regions or declarations. Signal extraction errors propagate.
+            FileExistsError: The destination exists; it is never overwritten.
+            MemoryError: Estimated memory does not fit. No automatic disk fallback occurs.
+
+        Failed builds remove their private destination. Disk publication is staged and
+        requires one exclusive writer. Memory estimates are not hard process limits;
+        disk builds retain region annotations in RAM but never all DNA/target values.
+        """
+        from regrex.data.zarr_build import write_species
+
+        if not isinstance(bigwigs, Mapping) or not bigwigs:
+            _fail(ValueError, "bigwigs must be a nonempty mapping of track names to paths.")
+        paths = {track: str(path) for track, path in bigwigs.items()}
+        owner = MemoryStore() if output is None else None
+        destination = (
+            nullcontext(owner.url) if owner is not None else new_store_destination(output, label="Data.from_bigwigs")
+        )
+        try:
+            with destination as source:
+                root = zarr.open_group(str(source), mode="a")
+                write_species(
+                    root=root,
+                    name=species,
+                    fasta_path=str(genome),
+                    bed_path=regions,
+                    bigwigs=paths,
+                    L=sequence_length,
+                    bin_size=bin_size,
+                    B=batch_size,
+                    target_length=target_length,
+                    chunk_size=chunk_size,
+                    agg_name=aggregation_method,
+                    n_workers=n_workers,
+                    chrom_mapping=dict(chrom_mapping) if chrom_mapping is not None else None,
+                    shift_pad=shift_pad,
+                    target_alignment=target_alignment,
+                    target_metadata=target_metadata,
+                    track_strands=track_strands,
+                )
+                data = cls(str(source))
+                data._owner = owner
+            return data if output is None else cls(output)
+        except BaseException:
+            logger.error("Data.from_bigwigs failed; no new dataset was published.")
+            if owner is not None:
+                owner.close()
+            raise
+
     def select(
         self,
         *,
@@ -643,6 +754,62 @@ class Data:
         """Return a lazy signal dataset with sequence, bin and track dimensions."""
         _unsupported("Data.to_xarray")
 
+    def specificity(
+        self,
+        *,
+        method: Literal["gini", "proportion"] = "gini",
+        rule: Literal["std"] = "std",
+        std_threshold: float = 1.0,
+        aggregator: Literal["mean_all", "max"] = "mean_all",
+        chunk_size: int = 8192,
+    ) -> tuple[pd.DataFrame, dict]:
+        """Return specificity scores and metadata for this view without modifying it.
+
+        Scores use exactly the selected tracks, and the standard-deviation cutoff
+        uses exactly the selected sequences, in view order. Targets are read in
+        batches of at most ``chunk_size`` rows; ID/annotation validation may scan the
+        full species. Negative values are clipped to zero; zero-signal rows score zero.
+
+        Args:
+            method: Gini inequality or maximum/sum proportion across selected tracks.
+            rule: Threshold rule; currently ``std`` only.
+            std_threshold: Finite number of population standard deviations above the mean.
+            aggregator: Mean or maximum over output bins before scoring tracks.
+            chunk_size: Positive maximum number of target rows read per batch.
+
+        Returns:
+            A frame with ``id``, ``specificity``, ``method`` and ``is_specific``,
+            plus parameters, selected track IDs and population statistics. These
+            are results, not published annotations or an automatic training filter.
+
+        Raises:
+            ValueError: Multiple species, empty row/track selection, non-finite
+                targets, or invalid scoring parameters.
+        """
+        from regrex.data.specificity import score_specificity
+
+        info = self._single_species("specificity")
+        ids = self.sequences["id"].to_numpy()
+        track_ids = self.tracks["track_id"].tolist()
+        if not track_ids:
+            _fail(ValueError, "Specificity requires at least one selected track.")
+        scores, metadata = score_specificity(
+            ids,
+            lambda start, stop: np.asarray(self.isel(sequences=range(start, stop)).target()),
+            method=method,
+            rule=rule,
+            std_threshold=std_threshold,
+            aggregator=aggregator,
+            chunk_size=chunk_size,
+        )
+        metadata.update(
+            species=info.name,
+            track_ids=track_ids,
+            population="selected sequences",
+            zarr_root=self._dataset.store_path if self._owner is None else None,
+        )
+        return scores, metadata
+
     def preview(self) -> Mapping[str, object]:
         """Describe every species in this view from metadata, without reading stored values.
 
@@ -705,7 +872,7 @@ class Data:
         ``preview()['path']`` for the literal opened path. Reads metadata only.
 
         Raises:
-            ValueError: This Data is held in memory (``Data.from_arrays``), so no path replays it.
+            ValueError: This Data is held in memory, so no persistent path replays it.
         """
         return view_config(self._dataset.store_path, self.species, self._positions, self._split, label="Data.config")
 

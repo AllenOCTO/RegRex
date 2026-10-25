@@ -1,4 +1,5 @@
 import collections
+import hashlib
 import math
 import multiprocessing as mp
 import time
@@ -30,7 +31,8 @@ from regrex.data.target_storage import (
 from regrex.data.validation import invalidate_validation
 from regrex.utils.crop_geometry import clip_window_to_chromosome
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
+from regrex.utils.memory import require_memory
+from regrex.utils.sequence_encoding import NUM_BASES, seq_to_indices, to_one_hot
 from regrex.utils.sequence_utils import adjust_sequence_to_length
 
 logger = setup_logger(__name__, show_stats=False, level="DEBUG")
@@ -404,11 +406,41 @@ def _check_existing_declarations(
                     )
 
 
+def _region_frame(regions: str | Path | pd.DataFrame) -> pd.DataFrame:
+    """Read BED coordinates or copy an explicit chromosome/start/end table."""
+    if isinstance(regions, pd.DataFrame):
+        if set(regions.columns) != {"chromosome", "start", "end"} or regions.columns.has_duplicates:
+            _declaration_error("regions", "DataFrame must have exactly chromosome, start and end columns.")
+        windows = regions.rename(columns={"chromosome": "chrom"}).copy()
+    else:
+        windows = pd.read_csv(
+            regions,
+            sep="\t",
+            comment="#",
+            header=None,
+            usecols=[0, 1, 2],
+            names=["chrom", "start", "end"],
+            dtype={"chrom": str},
+        )
+    if windows.empty:
+        _declaration_error("regions", "No regions supplied.")
+    for column in ("start", "end"):
+        if not pd.api.types.is_integer_dtype(windows[column]) or windows[column].isna().any():
+            _declaration_error("regions", f"{column} must contain non-missing integer coordinates.")
+    if (
+        not windows["chrom"].map(lambda value: isinstance(value, str) and bool(value.strip())).all()
+        or (windows["start"] < 0).any()
+        or (windows["end"] <= windows["start"]).any()
+    ):
+        _declaration_error("regions", "Require nonempty chromosome names and 0 <= start < end.")
+    return windows
+
+
 def write_species(
     root: zarr.Group,
     name: str,
     fasta_path: str,
-    bed_path: str,
+    bed_path: str | Path | pd.DataFrame,
     bigwigs: dict,
     L: int,  # length of the stored sequence window
     bin_size: int | None,  # size of each target bin; None (with target_length None) -> one bin per BED region
@@ -432,25 +464,38 @@ def write_species(
     ``track_strands`` maps every bigWig track ID to ``+``, ``-``, or ``.`` (unstranded).
     Neither target kind nor strandedness is inferred from values or storage dtype.
     Run with exclusive store access. Resolved declarations must agree with an existing build.
+    ``bed_path`` also accepts a coordinate-only DataFrame with chromosome/start/end columns.
     """
+    for field, value in {
+        "sequence_length": L,
+        "batch_size": B,
+        "n_workers": n_workers,
+        "chunk_size": 8 if chunk_size is None else chunk_size,
+    }.items():
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            _declaration_error(name, f"{field} must be a positive integer.")
+    if isinstance(shift_pad, bool) or not isinstance(shift_pad, int):
+        _declaration_error(name, "shift_pad must be a non-negative integer.")
+    for field, value in {"bin_size": bin_size, "target_length": target_length}.items():
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+            _declaration_error(name, f"{field} must be a positive integer when supplied.")
+    if agg_name not in ("mean", "sum"):
+        _declaration_error(name, "aggregation_method must be 'mean' or 'sum'.")
+    if not isinstance(bigwigs, Mapping) or not bigwigs:
+        _declaration_error(name, "bigwigs must be a nonempty mapping of track names to paths.")
+    if not isinstance(name, str) or not name or "/" in name or name in (".", ".."):
+        _declaration_error(str(name), "species must be a nonempty group name, not a path.")
+    if any(not isinstance(track, str) or not track.strip() for track in bigwigs):
+        _declaration_error(name, "bigwig track names must be nonempty strings.")
     target_metadata, track_strands = _resolve_declarations(name, bigwigs, target_metadata, track_strands)
     _check_existing_declarations(root, name, target_metadata, track_strands)
-    logger.debug(f"[{name}] loading BED: {bed_path}")
-    # use only first 3 columns
-    windows = pd.read_csv(bed_path, sep="\t", header=None, usecols=[0, 1, 2], names=["chrom", "start", "end"])
-    if windows.empty:
-        msg = f"[{name}] no windows in {bed_path}"
-        logger.error(msg)
-        raise ValueError(msg)
+    windows = _region_frame(bed_path)
+    region_source = "DataFrame" if isinstance(bed_path, pd.DataFrame) else str(bed_path)
 
     # Open FASTA to get chromosome lengths
     logger.debug(f"[{name}] opening FASTA: {fasta_path}")
-    fa = Fasta(fasta_path)
-
-    # Build chromosome length dict (handling chr/nochr variants)
-    chrom_lengths = {}
-    for chrom_name in fa.keys():
-        chrom_lengths[chrom_name] = len(fa[chrom_name])
+    with Fasta(fasta_path) as fa:
+        chrom_lengths = {chrom_name: len(fa[chrom_name]) for chrom_name in fa.keys()}
 
     # Adjust windows and track which are valid
     adjusted_windows = []
@@ -594,6 +639,20 @@ def write_species(
         tgt_right_pads = np.array([c[3] for c in tgt_coords])
 
     N, F = len(windows_df), len(bigwigs)
+    row_bytes = L_wide * (NUM_BASES * np.dtype("float32").itemsize if store_seq_onehot else np.dtype("int8").itemsize)
+    target_row_bytes = T * F * np.dtype("float32").itemsize
+    # Track-worker results coexist with the assembled target batch.
+    buffer_bytes = min(B, N) * (row_bytes + 2 * target_row_bytes + T)
+    memory_store = store_path_of(root).startswith("memory://")
+    if memory_store:
+        # Allow for compressed-store writes and annotation/hash construction, not just input buffers.
+        buffer_bytes += 2 * N * (row_bytes + target_row_bytes + np.dtype("<U64").itemsize)
+        buffer_bytes += int(windows_df.memory_usage(deep=True).sum())
+    require_memory(
+        buffer_bytes,
+        what=f"[{name}] {'in-memory store and' if memory_store else ''} genomic build buffers",
+        remedy="use Data.from_bigwigs(output=...) or reduce batch_size/region count",
+    )
     logger.debug(
         f"[{name}] N={N} windows, L={L}, L_wide={L_wide}, T={T}, F={F}, batch={B}, chunk_size={chunk_size}, "
         f"workers={n_workers}, agg={agg_name}"
@@ -660,6 +719,7 @@ def write_species(
 
     logger.debug(f"[{name}] Starting processing with {n_workers} workers")
 
+    fa = Fasta(fasta_path)
     try:
         for i in range(0, N, B):
             batch_start = time.time()
@@ -837,18 +897,25 @@ def write_species(
         name,
         "sequences",
         coords,
-        description=f"Windows from {bed_path} ({L} bp).",
+        description=f"Windows from {region_source} ({L} bp).",
         variables=SEQUENCE_VARIABLE_DESCRIPTIONS,
         produced_by="regrex.data.zarr_build.write_species",
         provenance={
             "fasta": str(fasta_path),
-            "bed": str(bed_path),
+            "bed": region_source,
+            "regions_sha256": hashlib.sha256(pd.util.hash_pandas_object(windows, index=False).values).hexdigest(),
+            "bigwigs": {track: str(path) for track, path in bigwigs.items()},
             "sequence_length": L,
             "bin_size": bin_size,
             "target_length": target_length,
             "target_alignment": None if bed_region_mode else target_alignment,
             "shift_pad": shift_pad,
             "aggregation_method": agg_name,
+            "batch_size": B,
+            "n_workers": n_workers,
+            "chunk_size": chunk_size,
+            "chrom_mapping": dict(chrom_mapping or {}),
+            "store_seq_onehot": store_seq_onehot,
         },
     )
     logger.info(f"[{name}] published sequence annotation: {sequences_entry.path}")

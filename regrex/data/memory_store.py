@@ -67,7 +67,7 @@ class MemoryStore:
 
     def __reduce__(self) -> NoReturn:
         message = (
-            "In-memory Data (from Data.from_arrays) cannot be pickled or sent to another process, "
+            "In-memory Data cannot be pickled or sent to another process, "
             "including DataLoader workers started with 'spawn'; build a stored dataset and open it "
             "with Data(path) instead."
         )

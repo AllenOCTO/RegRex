@@ -5,6 +5,11 @@ defaults:
   timeout_minutes: 30
 
 tutorials:
+  - name: genomic_dataset_construction
+    title: Building a peak-regression dataset in memory
+    execution: cpu
+    timeout_minutes: 10
+
   - name: supervised_table_export
     title: Saving a sequence table as a dataset store
     execution: cpu
