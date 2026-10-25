@@ -25,7 +25,6 @@ This guide walks you through preparing a single-species zarr dataset for trainin
 
     For a large build, pass `output="prepared.zarr"` directly to `from_bigwigs`
     to stream DNA and targets to disk instead of constructing the full store in RAM.
-    See the [executed synthetic workflow](../../generated/tutorials/genomic_dataset_construction.ipynb).
 
 ## Python construction boundaries
 
