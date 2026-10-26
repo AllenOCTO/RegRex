@@ -117,7 +117,7 @@ scores, _ = contribution_scores(
     model,
     seq_data,
     target_idx=TARGET_IDX,
-    method="saliency_map",
+    method="saliency",
     species="human",
     batch_size=1,
 )

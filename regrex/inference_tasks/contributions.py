@@ -188,11 +188,13 @@ def _compute_tangermeme(model, seq_tensor, target_idx, cont_cfg, device, species
 def _compute_gradient(model, seq_data, idx, target_idx, cont_cfg, species):
     """Compute attributions via gradient-based method."""
     from regrex.interpretation import contribution_scores
+    from regrex.interpretation.gradient.attribution import ATTRIBUTION_METHODS
 
     kwargs = {"batch_size": cont_cfg.get("batch_size", 1)}
-    if cont_cfg.algorithm in ("integrated_grad", "expected_integrated_grad"):
-        kwargs["num_steps"] = cont_cfg.get("num_steps", 25)
-        kwargs["num_baselines"] = cont_cfg.get("num_baselines", 25)
+    # Pass only the configured options that the selected algorithm takes.
+    for name in ATTRIBUTION_METHODS.get(cont_cfg.algorithm, ()):
+        if cont_cfg.get(name) is not None:
+            kwargs[name] = cont_cfg[name]
 
     scores_tensor, _onehot = contribution_scores(
         model,

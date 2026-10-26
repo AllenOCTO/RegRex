@@ -563,7 +563,7 @@ class TestRunContributions:
                 },
                 "method": {
                     "name": "contributions",
-                    "algorithm": "saliency_map",
+                    "algorithm": "saliency",
                     "target_idx": None,
                     "style": "bar",
                     "n_sequences": 2,
@@ -597,7 +597,7 @@ class TestRunContributions:
                 },
                 "method": {
                     "name": "contributions",
-                    "algorithm": "saliency_map",
+                    "algorithm": "saliency",
                     "target_idx": None,
                     "style": "bar",
                     "n_sequences": 100,
@@ -664,7 +664,10 @@ class TestRunContributions:
                 "method": {
                     "name": "contributions",
                     "backend": "gradient",
-                    "algorithm": "integrated_grad",
+                    "algorithm": "integrated_gradients",
+                    "baseline_type": "zeros",
+                    "num_steps": 4,
+                    "num_baselines": 2,
                     "target_idx": 0,
                     "style": "bar",
                     "n_sequences": 1,
