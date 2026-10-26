@@ -48,6 +48,7 @@ def saliency_map(
     target_idx: int | list[int] | None = None,
     species: str | None = None,
     reduce_bins: str = "sum",
+    bins: tuple[int, int] | None = None,
     batch_size: int = 8,
 ) -> torch.Tensor:
     """Compute hypothetical saliency scores: the gradient of each target w.r.t. the input.
@@ -68,6 +69,9 @@ def saliency_map(
     reduce_bins
         How to reduce across output bins before backprop (``"sum"`` or
         ``"mean"``).
+    bins
+        Optional ``(start, end)`` window of output bins to reduce, end exclusive; ``None``
+        uses every bin. Use it to explain one locus of a profile model.
     batch_size
         Number of sequences per forward/backward pass.
 
@@ -85,7 +89,7 @@ def saliency_map(
     with eval_mode(model):
         for start, end, batch in x.iter_onehot_batches(batch_size, desc="Saliency"):
             grad_input = batch.detach().clone().requires_grad_(True)
-            outputs = _target_outputs(model, grad_input, target_indices, species, reduce_bins)  # (B, C)
+            outputs = _target_outputs(model, grad_input, target_indices, species, reduce_bins, bins)  # (B, C)
             fixed = ~concrete_base_mask(integer_encoded[start:end])
             for ci in range(len(target_indices)):
                 (grad,) = torch.autograd.grad(
@@ -114,6 +118,7 @@ def integrated_gradients(
     num_baselines: int = 25,
     num_steps: int = 25,
     reduce_bins: str = "sum",
+    bins: tuple[int, int] | None = None,
     batch_size: int = 128,
     seed: int = 42,
 ) -> torch.Tensor:
@@ -149,6 +154,9 @@ def integrated_gradients(
         Number of trapezoid intervals between baseline and input.
     reduce_bins
         How to reduce across output bins before backprop.
+    bins
+        Optional ``(start, end)`` window of output bins to reduce, end exclusive; ``None``
+        uses every bin. Use it to explain one locus of a profile model.
     batch_size
         Maximum path points per forward/backward pass. Points from all baselines of a
         sequence share batches.
@@ -168,6 +176,7 @@ def integrated_gradients(
         num_baselines=num_baselines,
         num_steps=num_steps,
         reduce_bins=reduce_bins,
+        bins=bins,
         batch_size=batch_size,
         seed=seed,
     )
@@ -183,6 +192,7 @@ def integrated_gradients_with_residual(
     num_baselines: int = 25,
     num_steps: int = 25,
     reduce_bins: str = "sum",
+    bins: tuple[int, int] | None = None,
     batch_size: int = 128,
     seed: int = 42,
 ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -232,7 +242,7 @@ def integrated_gradients_with_residual(
                 reference = references[point // points_per_reference]  # (b, L, 4)
                 step = point % points_per_reference
                 path = (reference + alphas[step, None, None] * (seq - reference)).requires_grad_(True)
-                outputs = _target_outputs(model, path, target_indices, species, reduce_bins)  # (b, C)
+                outputs = _target_outputs(model, path, target_indices, species, reduce_bins, bins)  # (b, C)
                 # The path endpoints are the baselines (step 0) and the input (last step).
                 reference_output += outputs[step == 0].detach().sum(dim=0)
                 input_output += outputs[step == num_steps].detach().sum(dim=0)
@@ -265,6 +275,7 @@ def in_silico_mutagenesis(
     target_idx: int | list[int] | None = None,
     species: str | None = None,
     reduce_bins: str = "sum",
+    bins: tuple[int, int] | None = None,
     batch_size: int = 256,
     positions: tuple[int, int] | None = None,
 ) -> torch.Tensor:
@@ -287,6 +298,9 @@ def in_silico_mutagenesis(
         Species head for multi-species models.
     reduce_bins
         How to reduce across output bins.
+    bins
+        Optional ``(start, end)`` window of output bins to reduce, end exclusive; ``None``
+        uses every bin. Use it to explain one locus of a profile model.
     batch_size
         Number of mutant sequences per forward pass.
     positions
@@ -327,7 +341,7 @@ def in_silico_mutagenesis(
             mut_pos = mutated.repeat_interleave(NUM_BASES - 1)  # (P*3,)
             mut_base = ((wild_type[mutated, None] + alternatives) % NUM_BASES).reshape(-1)  # (P*3,)
 
-            wild_type_output = _target_outputs(model, seq, target_indices, species, reduce_bins)  # (1, C)
+            wild_type_output = _target_outputs(model, seq, target_indices, species, reduce_bins, bins)  # (1, C)
             deltas = torch.zeros(len(target_indices), L, NUM_BASES, device=device)  # (C, L, 4)
             # Stream mutants in chunks rather than materialising (P*3, L, 4).
             for first in range(0, len(mut_pos), batch_size):
@@ -335,7 +349,7 @@ def in_silico_mutagenesis(
                 base = mut_base[first : first + batch_size]
                 chunk = seq.expand(len(pos), -1, -1).clone()
                 chunk[torch.arange(len(pos), device=device), pos] = bases[base]
-                outputs = _target_outputs(model, chunk, target_indices, species, reduce_bins)  # (b, C)
+                outputs = _target_outputs(model, chunk, target_indices, species, reduce_bins, bins)  # (b, C)
                 deltas[:, pos, base] = (outputs - wild_type_output).T
 
             scores[start] = deltas.cpu()
@@ -378,7 +392,7 @@ def observed_scores(scores: torch.Tensor, integer_encoded: torch.Tensor) -> torc
 # Method dispatch
 # ---------------------------------------------------------------------------
 
-#: Attribution methods and the options each accepts besides ``reduce_bins`` and ``batch_size``.
+#: Attribution methods and the options each accepts besides ``reduce_bins``, ``bins`` and ``batch_size``.
 ATTRIBUTION_METHODS: dict[str, frozenset[str]] = {
     "saliency": frozenset(),
     "integrated_gradients": frozenset({"baseline_type", "num_baselines", "num_steps", "seed"}),
@@ -406,7 +420,7 @@ def attribute(
         (:func:`integrated_gradients`) or ``"ism"`` (:func:`center_ism` of
         :func:`in_silico_mutagenesis`).
     **options
-        ``reduce_bins``, ``batch_size`` and the method's own options listed in
+        ``reduce_bins``, ``bins``, ``batch_size`` and the method's own options listed in
         :data:`ATTRIBUTION_METHODS`; any other option raises.
 
     Returns
@@ -418,7 +432,7 @@ def attribute(
         msg = f"Unknown attribution method {method!r}; choose from {sorted(ATTRIBUTION_METHODS)}."
         logger.error(msg)
         raise ValueError(msg)
-    allowed = ATTRIBUTION_METHODS[method] | {"reduce_bins", "batch_size"}
+    allowed = ATTRIBUTION_METHODS[method] | {"reduce_bins", "bins", "batch_size"}
     unknown = sorted(set(options) - allowed)
     if unknown:
         msg = f"Method {method!r} does not take {unknown}; its options are {sorted(allowed)}."
@@ -581,9 +595,17 @@ def _target_outputs(
     target_indices: list[int | None],
     species: str | None,
     reduce_bins: str,
+    bins: tuple[int, int] | None,
 ) -> torch.Tensor:
     """Run one forward pass and reduce it to one scalar per sample and target, ``(B, C)``."""
     output = model.forward_onehot(onehot, species=species)  # (B, output_bins, num_tracks)
+    if bins is not None:
+        first, end = bins
+        if not 0 <= first < end <= output.shape[1]:
+            msg = f"bins must satisfy 0 <= start < end <= {output.shape[1]} output bins, got {bins}"
+            logger.error(msg)
+            raise ValueError(msg)
+        output = output[:, first:end]
     return torch.stack([reduce_output(output, tidx, reduce_bins) for tidx in target_indices], dim=1)
 
 

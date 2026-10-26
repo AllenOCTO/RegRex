@@ -106,6 +106,7 @@ def contributions(
     species: str | None = None,
     batch_size: int | None = None,
     reduce_bins: Literal["sum", "mean"] = "sum",
+    bins: tuple[int, int] | None = None,
     baseline_type: Literal["dinucleotide_shuffle", "shuffle", "zeros"] | None = None,
     num_baselines: int | None = None,
     num_steps: int | None = None,
@@ -132,6 +133,8 @@ def contributions(
         batch_size: Inputs per forward pass: path points for integrated gradients, mutants for
             ISM, sequences for saliency. Defaults to the method's own default.
         reduce_bins: How each track's output bins are reduced to one value to explain.
+        bins: ``(start, end)`` window of output bins to reduce, end exclusive; all bins by
+            default. Use it to explain one locus of a profile model.
         baseline_type: Integrated gradients only: ``"dinucleotide_shuffle"`` (default),
             ``"shuffle"`` or ``"zeros"``. Baselines keep N and padding fixed.
         num_baselines: Integrated gradients only: shuffled baselines to average over.
@@ -155,11 +158,16 @@ def contributions(
         raise TypeError(msg)
     module = model.module
     container, sequence_ids = _sequence_container(sequences, module)
+    if len(container) == 0:
+        msg = "contributions got no sequences; check the Data selection or the input list."
+        logger.error(msg)
+        raise ValueError(msg)
     track_indices, track_names = resolve_tracks(module, tracks, species)
     options = {
         name: value
         for name, value in (
             ("batch_size", batch_size),
+            ("bins", bins),
             ("baseline_type", baseline_type),
             ("num_baselines", num_baselines),
             ("num_steps", num_steps),

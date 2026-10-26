@@ -128,3 +128,8 @@ def test_plot_draws_content_by_default(model):
     figure = result.plot("seq_0", "track_0")
     left, right = figure.axes[0].get_xlim()
     assert right - left < 21  # the 20 content positions, not the padded input
+
+
+def test_empty_input_raises(model, integer_encoded):
+    with pytest.raises(ValueError, match="no sequences"):
+        regrex.contributions(model, integer_encoded[:0], tracks=0)

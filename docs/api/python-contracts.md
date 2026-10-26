@@ -1,8 +1,8 @@
 # Python API contracts (contract-only scaffold)
 
 **Status: contracts, with the runnable surface in `regrex.experiments`.** `Data`, `Model`, `Task`,
-`TrainingResult`, `TrainingStageResult` and `TargetMetadata` are importable from `regrex`,
-alongside `set_config_dirs`; `regrex.experiments.Training` runs training
+`TrainingResult`, `TrainingStageResult`, `TargetMetadata`, `Contributions` and `contributions`
+are importable from `regrex`, alongside `set_config_dirs`; `regrex.experiments.Training` runs training
 ([Training declaration and preview](#training-declaration-and-preview)). The value records,
 [stored Data access](#stored-data-access), [in-memory Data](#in-memory-data),
 [Model declarations](#model-declarations) and [Task declarations](#task-declarations)
@@ -980,6 +980,41 @@ Each property is `None` for a declaration, a borrowed module and a checkpoint wr
 without the block; such checkpoints remain loadable, and experiments must receive any
 missing configuration or provenance inputs explicitly. The block holds plain values only,
 so checkpoints still load with `weights_only=True`.
+
+## Contribution scores
+
+`regrex.contributions(model, sequences, tracks=..., method=...)` explains a live `Model`
+on a single-species `Data` view, DNA strings or integer-encoded `(N, input_length)`
+sequences, and returns a frozen `Contributions` record. It only converts inputs; the
+methods live in `regrex.interpretation.gradient.attribution`, which the
+`method=contributions` CLI preset also uses.
+
+```python
+import regrex as rr
+
+model = rr.Model.from_checkpoint("runs/bg/best.ckpt")
+model.module.cuda()  # contributions run on the module's current device
+peaks = rr.Data("bg.zarr").select(species="Homo_sapiens", sequences=["chr1_819607_821721"])
+
+scores = rr.contributions(model, peaks, tracks=["Microglia", "Astrocyte"])  # expected IG
+scores.scores.shape            # (1, 2, 2114, 4): hypothetical score per base
+scores.observed                # the observed base's score, as a logo shows it
+scores.completeness_residual   # (1, 2): integration error; raise num_steps if large
+scores.plot("chr1_819607_821721", "Microglia", start=900, end=1100)
+
+ism = rr.contributions(model, peaks, tracks="Microglia", method="ism", positions=(800, 1300))
+```
+
+| `method` | Scores | Options |
+|---|---|---|
+| `"integrated_gradients"` | `g_c - sum_d r_d g_d` averaged over baselines *r*; observed scores sum to `f(x) - mean f(r)` | `baseline_type` (`"dinucleotide_shuffle"`, `"shuffle"`, `"zeros"`), `num_baselines`, `num_steps`, `seed` |
+| `"saliency"` | input gradient; observed = gradient × input | none |
+| `"ism"` | prediction change per substitution, mean-centred over the four bases | `positions` window |
+
+All methods also take `batch_size` and `reduce_bins`; an option of another method raises.
+Only A/C/G/T positions are scored: N and padding are never mutated or moved along an
+integrated-gradients path, and score zero. `tracks` takes names or indices and is required
+unless the model has one track, so tracks are never summed silently.
 
 ## Usage
 

@@ -214,3 +214,30 @@ def _target_and_all(model, integer_encoded):
     """Targets 0 and 2 for one integer-encoded sequence, shape (2,)."""
     onehot = indices_to_onehot(integer_encoded).float().unsqueeze(0)
     return torch.stack([_target(model, onehot, 0)[0], _target(model, onehot, 2)[0]])
+
+
+class TestOutputBins:
+    """A bin window explains only those bins of a profile output."""
+
+    class _Profile(ConvScalarModel):
+        output_bins = 4  # type: ignore[assignment]
+
+        def _forward_impl(self, x):
+            hidden = self.activation(self.conv(x.transpose(1, 2)))  # (B, filters, L)
+            pooled = torch.nn.functional.adaptive_avg_pool1d(hidden, 4).transpose(1, 2)  # (B, 4, filters)
+            return self.head(pooled)  # (B, 4, C)
+
+    def test_bins_match_a_sliced_model(self, padded_sequences):
+        torch.manual_seed(0)
+        model = self._Profile(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS).eval()
+        windowed = saliency_map(model, padded_sequences, target_idx=1, bins=(1, 3))
+        onehot = padded_sequences.one_hot.requires_grad_(True)
+        (grad,) = torch.autograd.grad(model.forward_onehot(onehot)[:, 1:3, 1].sum(), onehot)
+        grad[~concrete_base_mask(padded_sequences.integer_encoded)] = 0
+        torch.testing.assert_close(windowed[:, 0], grad)
+        ism = in_silico_mutagenesis(model, padded_sequences, target_idx=1, bins=(1, 3))
+        assert not torch.equal(ism, in_silico_mutagenesis(model, padded_sequences, target_idx=1))
+
+    def test_invalid_bins_raise(self, conv_model, padded_sequences):
+        with pytest.raises(ValueError, match="bins must satisfy"):
+            saliency_map(conv_model, padded_sequences, target_idx=0, bins=(0, 2))
