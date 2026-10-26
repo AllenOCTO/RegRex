@@ -1016,7 +1016,8 @@ Only A/C/G/T positions are scored: N and padding are never mutated or moved alon
 integrated-gradients path, and score zero. `tracks` takes names or indices and is required
 unless the model has one track, so tracks are never summed silently.
 Integrated gradients logs a warning when the median completeness residual exceeds 10% of
-`f(x) - mean f(r)`. The default 25 steps suits DilatedCNN; Enformer-sized inputs need about 64.
+`f(x) - mean f(r)`. The default 25 steps suits DilatedCNN; long-input models such as Enformer
+need 64 or more, depending on the track and sequence, so check the residual.
 
 ## Usage
 
