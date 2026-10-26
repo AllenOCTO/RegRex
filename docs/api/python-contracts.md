@@ -1015,6 +1015,8 @@ All methods also take `batch_size` and `reduce_bins`; an option of another metho
 Only A/C/G/T positions are scored: N and padding are never mutated or moved along an
 integrated-gradients path, and score zero. `tracks` takes names or indices and is required
 unless the model has one track, so tracks are never summed silently.
+Integrated gradients logs a warning when the median completeness residual exceeds 10% of
+`f(x) - mean f(r)`. The default 25 steps suits DilatedCNN; Enformer-sized inputs need about 64.
 
 ## Usage
 

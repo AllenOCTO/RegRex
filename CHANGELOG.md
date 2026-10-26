@@ -4,6 +4,23 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **interpretation:** contribution scores follow one contract. Every method returns hypothetical
+  scores `(N, C, L, 4)`; `observed_scores(scores, integer_encoded)` keeps the observed base, which is
+  what a logo shows. Only A/C/G/T positions are scored: N and padding are held fixed in baselines and
+  mutants and score zero.
+
+  - Integrated gradients scores are projected so the observed scores at each position add up to that
+    position's IG contribution, and their total matches `f(x) - mean f(baseline)` up to the returned
+    completeness residual. Saved IG scores from earlier versions are not comparable; recompute them.
+  - `saliency_map` returns the gradient. Use `observed_scores` for gradient × input.
+  - `in_silico_mutagenesis` no longer mutates N or padding. The `mutagenesis` CLI algorithm returns
+    mean-centred deltas (`center_ism`), so its logos are no longer all zero.
+  - Baselines hold N and padding fixed, and expected IG defaults to dinucleotide-shuffled baselines.
+
+  | Before                   | After                                                        |
+  | ------------------------ | ------------------------------------------------------------ |
+  | `baseline_type="random"` | `baseline_type="shuffle"` or `"dinucleotide_shuffle"` (default) |
+
 * **api:** `regrex.TrainingExperiment`, the contract-only scaffold whose every method raised
   `NotImplementedError`, is removed. `regrex.experiments.Training` is the one training entry point:
   it composes, previews, exports and runs a training. `TrainingResult` and `TrainingStageResult` stay in `regrex`.
@@ -210,6 +227,12 @@
   `check_input_bins`, shared by `forward` and the head builder.
 
 ### Features
+
+* **api:** `regrex.contributions(model, sequences, tracks=..., method=...)` returns a `Contributions`
+  record with hypothetical and observed scores, track names, sequence ids and, for integrated gradients,
+  the completeness residual. It takes Data, strings or integer arrays and runs `integrated_gradients`
+  (default), `saliency` or `ism`; `positions=` limits ISM to a window and `bins=` explains an output-bin
+  window. Integrated gradients logs a warning when the completeness residual shows `num_steps` is too coarse.
 
 * **training:** every checkpoint the runner writes carries the complete resolved run config and a
   provenance block (versions, git commit, seed, accelerator, devices, precision, data path, species

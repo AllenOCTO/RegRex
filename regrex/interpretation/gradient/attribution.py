@@ -36,6 +36,10 @@ from regrex.utils.sequence_encoding import NUM_BASES, indices_to_onehot
 
 logger = setup_logger(__name__)
 
+# Median |completeness residual| / |f(x) - mean_r f(r)| above which integrated gradients
+# warns that ``num_steps`` is too coarse for the model.
+COMPLETENESS_WARNING_FRACTION = 0.1
+
 
 # ---------------------------------------------------------------------------
 # Saliency map (gradient)
@@ -202,8 +206,9 @@ def integrated_gradients_with_residual(
     -------
     ``(scores, residual)`` on CPU. *scores* has shape ``(N, C, L, 4)``; *residual* has
     shape ``(N, C)`` and equals ``sum(observed scores) - (f(x) - mean_r f(r))``, the
-    integration error in model-output units. Increase ``num_steps`` when it is large
-    relative to ``f(x) - mean_r f(r)``.
+    integration error in model-output units. A warning is logged when its median
+    magnitude exceeds ``COMPLETENESS_WARNING_FRACTION`` of ``|f(x) - mean_r f(r)|``;
+    increase ``num_steps`` then.
     """
     for name, value in (("num_steps", num_steps), ("num_baselines", num_baselines), ("batch_size", batch_size)):
         if value < 1:
@@ -216,6 +221,7 @@ def integrated_gradients_with_residual(
     device = next(model.parameters()).device
     scores = torch.zeros(len(x), n_targets, model.input_length, NUM_BASES)  # CPU
     residual = torch.zeros(len(x), n_targets)  # CPU
+    output_change = torch.zeros(len(x), n_targets)  # CPU, f(x) - mean_r f(r)
 
     # Trapezoid rule over num_steps intervals: endpoints weigh half.
     alphas = torch.linspace(0.0, 1.0, num_steps + 1, device=device)
@@ -259,8 +265,27 @@ def integrated_gradients_with_residual(
             scores[start] = hypothetical.cpu()
             delta = input_output / n_references - reference_output / n_references
             residual[start] = (raw_total / n_references - delta).cpu()
+            output_change[start] = delta.cpu()
 
+    _warn_if_incomplete(residual, output_change, num_steps)
     return scores, residual
+
+
+def _warn_if_incomplete(residual: torch.Tensor, output_change: torch.Tensor, num_steps: int) -> None:
+    """Warn when the median relative completeness residual says ``num_steps`` is too coarse."""
+    relative = residual.abs() / output_change.abs()
+    relative = relative[torch.isfinite(relative)]
+    if relative.numel() == 0:
+        return
+    median = float(relative.median())
+    if median > COMPLETENESS_WARNING_FRACTION:
+        logger.warning(
+            "Integrated gradients scores miss a median %.0f%% of f(x) - f(baseline) at num_steps=%d "
+            "(threshold %.0f%%); increase num_steps until completeness_residual is small.",
+            100 * median,
+            num_steps,
+            100 * COMPLETENESS_WARNING_FRACTION,
+        )
 
 
 # ---------------------------------------------------------------------------

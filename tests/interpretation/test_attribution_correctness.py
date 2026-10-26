@@ -147,6 +147,13 @@ class TestIntegratedGradients:
         assert fine.abs().max() < coarse.abs().max()
         assert fine.abs().max() < 1e-3
 
+    def test_warns_when_steps_are_too_coarse(self, conv_model, padded_sequences, caplog):
+        kwargs = {"target_idx": [0, 1], "num_baselines": 3, "seed": 3}
+        integrated_gradients_with_residual(conv_model, padded_sequences, num_steps=64, **kwargs)
+        assert "increase num_steps" not in caplog.text
+        integrated_gradients_with_residual(conv_model, padded_sequences, num_steps=1, **kwargs)
+        assert "increase num_steps" in caplog.text
+
     def test_batch_size_does_not_change_scores(self, conv_model, padded_sequences):
         kwargs = {"target_idx": [0, 1], "num_baselines": 3, "num_steps": 4}
         small = integrated_gradients(conv_model, padded_sequences, batch_size=1, **kwargs)
