@@ -57,7 +57,7 @@ MOTIFS = {"GATAAG": [98_260], "CACGTG": [98_340]}  # GATA family; E-box / MYC
 # Short window of input positions for ISM (150 bp = 450 mutants).
 ISM_WINDOW = (98_230, 98_380)
 NUM_BASELINES = 4  # IG baselines; use more for publication-quality scores
-NUM_STEPS = 64  # IG path intervals; Enformer needs about 64 (see below)
+NUM_STEPS = 64  # IG path intervals; raise it if the residual warning below appears
 
 # %% [markdown]
 # ## Load model
