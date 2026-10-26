@@ -50,9 +50,11 @@ from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
 from regrex._config import _config_path
+from regrex.data.lightning_datamodule import ZarrDataModule
 from regrex.models.base import BaseModel
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
+from regrex.training.data_requirements import validate_data_requirements
 from regrex.training.run_metadata import RunMetadata
 from regrex.training.two_stage import run_second_stage
 from regrex.utils.logger import setup_logger
@@ -189,6 +191,8 @@ def fit(
 
     # Setup data to get target_names for model initialization
     datamodule.setup(stage="train")
+    if isinstance(datamodule, ZarrDataModule):
+        validate_data_requirements(cfg, datamodule)
     target_names = datamodule.train_dataset.celltype_names
 
     # Use target_names from model config if explicitly set (training only)

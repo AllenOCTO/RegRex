@@ -341,20 +341,35 @@ def _resolve_declarations(
     bigwigs: Mapping[str, str],
     target_metadata: Mapping[str, TargetMetadata] | None,
     track_strands: Mapping[str, str] | None,
-) -> tuple[Mapping[str, TargetMetadata], Mapping[str, str]]:
-    """Default absent declarations to continuous/unstranded; validate explicit values."""
+) -> tuple[Mapping[str, TargetMetadata] | None, Mapping[str, str] | None]:
+    """Keep absent declarations unknown and validate explicit scientific meaning."""
     if target_metadata is None:
-        target_metadata = {"target": {"kind": "continuous"}}
+        logger.warning(
+            "[%s] target kind remains unknown. Supply species.%s.target_metadata, e.g. "
+            "target: {kind: continuous} for continuous measurements (or counts, binary, categorical). "
+            "Existing stores can be annotated with regrex.data.target_storage.publish_target_metadata.",
+            name,
+            name,
+        )
+    else:
+        if not isinstance(target_metadata, Mapping) or set(target_metadata) != {"target"}:
+            _declaration_error(name, "target_metadata must declare exactly the 'target' array.")
+        validate_target_metadata("target", target_metadata["target"], label=f"build [{name}]")
     if track_strands is None:
-        track_strands = dict.fromkeys(bigwigs, ".")
-    if not isinstance(target_metadata, Mapping) or set(target_metadata) != {"target"}:
-        _declaration_error(name, "target_metadata must declare exactly the 'target' array.")
-    validate_target_metadata("target", target_metadata["target"], label=f"build [{name}]")
-    if not isinstance(track_strands, Mapping) or set(track_strands) != set(bigwigs):
-        _declaration_error(name, "track_strands must map every bigwigs track ID, with no extra IDs.")
-    invalid = {key: value for key, value in track_strands.items() if value not in STRAND_VALUES}
-    if invalid:
-        _declaration_error(name, f"Invalid track_strands {invalid!r}; use '+', '-', or '.'.")
+        logger.warning(
+            "[%s] strandedness remains unknown. Supply species.%s.track_strands mapping every bigwigs "
+            "track ID to '+', '-', or '.' (explicitly unstranded) before enabling reverse complement. "
+            "Existing stores can be annotated with regrex.data.annotation_access.add_annotation_variable "
+            "using role='strand'.",
+            name,
+            name,
+        )
+    else:
+        if not isinstance(track_strands, Mapping) or set(track_strands) != set(bigwigs):
+            _declaration_error(name, "track_strands must map every bigwigs track ID, with no extra IDs.")
+        invalid = {key: value for key, value in track_strands.items() if value not in STRAND_VALUES}
+        if invalid:
+            _declaration_error(name, f"Invalid track_strands {invalid!r}; use '+', '-', or '.'.")
     return target_metadata, track_strands
 
 
@@ -410,11 +425,11 @@ def write_species(
     target_metadata: Mapping[str, TargetMetadata] | None = None,
     track_strands: Mapping[str, str] | None = None,
 ):
-    """Build one species, defaulting absent declarations to continuous/unstranded.
+    """Build one species, preserving absent declarations as unknown with a warning.
 
     ``target_metadata`` declares the ``target`` array using the shared metadata schema.
     ``track_strands`` maps every bigWig track ID to ``+``, ``-``, or ``.`` (unstranded).
-    Defaults are assumptions, not inferred from values. Explicit declarations take precedence.
+    Neither target kind nor strandedness is inferred from values or storage dtype.
     Run with exclusive store access. Resolved declarations must agree with an existing build.
     """
     target_metadata, track_strands = _resolve_declarations(name, bigwigs, target_metadata, track_strands)
@@ -837,10 +852,10 @@ def write_species(
     logger.info(f"[{name}] published sequence annotation: {sequences_entry.path}")
 
     tracks = pd.DataFrame({"track_id": celltype_names})
-    tracks["strand"] = [track_strands[track_id] for track_id in celltype_names]
-    track_variables = {
-        "strand": VariableInfo("Track strand from build configuration (default: unstranded).", role=ROLE_STRAND)
-    }
+    track_variables = {}
+    if track_strands is not None:
+        tracks["strand"] = [track_strands[track_id] for track_id in celltype_names]
+        track_variables["strand"] = VariableInfo("Track strand declared in build configuration.", role=ROLE_STRAND)
     tracks_entry = publish_frame(
         store_path,
         name,
@@ -856,7 +871,8 @@ def write_species(
         },
     )
     logger.info(f"[{name}] published tracks annotation: {tracks_entry.path}")
-    publish_target_metadata(store_path, name, target_metadata)
+    if target_metadata is not None:
+        publish_target_metadata(store_path, name, target_metadata)
 
     if alignment_dir and other_species:
         logger.info(f"[{name}] Adding cross-species similarity...")

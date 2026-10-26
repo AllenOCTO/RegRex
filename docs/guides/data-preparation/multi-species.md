@@ -181,6 +181,9 @@ species:
     fasta: /data/genomes/hg38.fa
     bed: /data/alignments/3species_196kb_overlap/results/windows/Homo_sapiens_windows.bed
     chrom_mapping: null
+    target_metadata:
+      target: {kind: continuous}
+    track_strands: {Astrocyte: ".", Microglia: "."}
     bigwigs:
       Astrocyte: /data/bigwigs/Homo_sapiens/Astrocyte.bw
       Microglia: /data/bigwigs/Homo_sapiens/Microglia.bw
@@ -190,6 +193,9 @@ species:
     fasta: /data/genomes/rheMac10.fa
     bed: /data/alignments/3species_196kb_overlap/results/windows/Macaca_mulatta_windows.bed
     chrom_mapping: null
+    target_metadata:
+      target: {kind: continuous}
+    track_strands: {Astrocyte: ".", Microglia: "."}
     bigwigs:
       Astrocyte: /data/bigwigs/Macaca_mulatta/Astrocyte.bw
       Microglia: /data/bigwigs/Macaca_mulatta/Microglia.bw
@@ -199,6 +205,9 @@ species:
     fasta: /data/genomes/calJac4.fa
     bed: /data/alignments/3species_196kb_overlap/results/windows/Callithrix_jacchus_windows.bed
     chrom_mapping: null
+    target_metadata:
+      target: {kind: continuous}
+    track_strands: {Astrocyte: ".", Microglia: "."}
     bigwigs:
       Astrocyte: /data/bigwigs/Callithrix_jacchus/Astrocyte.bw
       Microglia: /data/bigwigs/Callithrix_jacchus/Microglia.bw
@@ -206,6 +215,11 @@ species:
 ```
 
 **Key differences from single-species:**
+
+These declarations describe this continuous, unstranded ATAC example, not generic
+builder defaults. When adding tracks, extend `track_strands` to cover every ID.
+Missing declarations remain unknown; see the
+[repair workflow](single-species.md#repair-missing-declarations-without-rebuilding).
 
 - `alignment_dir`: Points to orthology graph and window mappings
 - Multiple species blocks with consistent cell type names

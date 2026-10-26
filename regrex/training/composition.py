@@ -40,7 +40,6 @@ from regrex._config.task import _mapping, _requires, _task_keys, _validate_task_
 from regrex.data.data_view import escape_config_literals
 from regrex.models._model_binding import BoundModel, ModelConfig, bind_model, model_config, replay_reason
 from regrex.models._model_state import _ModelState
-from regrex.training.data_defaults import metadata_defaults
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -106,7 +105,6 @@ class TrainingData:
     config: Mapping[str, Any] | None
     config_reason: str | None = None
     partitions: Mapping[str, int] | None = None
-    defaults: Mapping[str, Any] = field(default_factory=dict)
 
 
 _PARTITIONS = ("train", "val", "test")
@@ -127,26 +125,10 @@ def training_data(
     loader does: listed ``val_chroms``/``test_chroms``, then ``train_chroms`` or, for ``"auto"``,
     every other chromosome.
 
-    Missing target kinds default to continuous and missing strand declarations to unstranded
-    in this owned snapshot only. Applied defaults are logged and retained for run provenance;
-    the original Data and store are unchanged. Explicit declarations always take precedence.
+    Missing target kinds and strandedness remain unknown. Task and augmentation requirements
+    decide whether those declarations are needed; neither the snapshot nor the store invents them.
     """
     preview = copy.deepcopy(dict(preview))
-    defaults = {}
-    for name, entry in preview["species"].items():
-        applied = metadata_defaults(
-            (array for array, metadata in entry["target_metadata"].items() if metadata["kind"] is None),
-            strand_declared=entry["stranded"] is not None,
-        )
-        for array, metadata in applied.get("target_metadata", {}).items():
-            entry["target_metadata"][array].update(metadata)
-        if "strand" in applied:
-            entry["stranded"] = False
-        if applied:
-            defaults[name] = applied
-            logger.warning(
-                "Training [%s]: missing metadata; using defaults %s. Source data is unchanged.", name, applied
-            )
     partitions = None
     species = list(preview["species"])
     split = preview["species"][species[0]]["split"] if len(species) == 1 else None
@@ -161,7 +143,7 @@ def training_data(
             partitions = {name: int((values == name).sum()) for name in _PARTITIONS}
         else:
             partitions = {name: int(values.isin(_chromosomes(split, name, values)).sum()) for name in _PARTITIONS}
-    return TrainingData(preview, dict(track_ids), copy.deepcopy(config), config_reason, partitions, defaults)
+    return TrainingData(preview, dict(track_ids), copy.deepcopy(config), config_reason, partitions)
 
 
 @dataclass(frozen=True)
@@ -299,7 +281,6 @@ class TrainingComposition:
                     "target_array": OmegaConf.select(self.task.config, "task.target_array"),
                     "target_metadata": copy.deepcopy(self.data.preview["species"][self.species]["target_metadata"]),
                     "stranded": self.data.preview["species"][self.species]["stranded"],
-                    "defaults": copy.deepcopy(dict(self.data.defaults)),
                 },
                 "task": {"name": self.task.label, "live_loss": self.task.live_loss is not None},
             },
@@ -847,8 +828,16 @@ def _data_results(data: TrainingData, species: str, config: DictConfig) -> list[
 
 def _task_results(config: DictConfig, task: TrainingTask, data: TrainingData, bound: BoundModel) -> list[RuleResult]:
     augmentations = _select(config, "data.augmentations") or []
-    names = [next(iter(entry)) if isinstance(entry, Mapping) else entry for entry in augmentations]
-    augment: AugmentFacts = {"reverse_complement": "reverse_complement" in names, "strand_pairing_verified": None}
+    rc_enabled = any(
+        entry == "reverse_complement"
+        or (
+            isinstance(entry, Mapping)
+            and "reverse_complement" in entry
+            and (entry["reverse_complement"] or {}).get("p", 0.5) > 0
+        )
+        for entry in augmentations
+    )
+    augment: AugmentFacts = {"reverse_complement": rc_enabled, "strand_pairing_verified": None}
     return list(
         evaluate_training(
             _requires(config, "task"),

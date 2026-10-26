@@ -64,23 +64,22 @@ def test_callback_writes_resolved_config_and_provenance_as_plain_values(tmp_path
 
 
 @pytest.mark.parametrize(
-    ("kind", "strand", "expected"),
+    ("kind", "strand"),
     [
-        (None, None, {"target_metadata": {"target": {"kind": "continuous"}}, "strand": "."}),
-        ("counts", None, {"strand": "."}),
-        (None, "+", {"target_metadata": {"target": {"kind": "continuous"}}}),
-        ("continuous", ".", {}),
+        (None, None),
+        ("counts", None),
+        (None, "+"),
+        ("continuous", "."),
     ],
 )
-def test_checkpoint_defaults_follow_current_store_declarations(tmp_path, kind, strand, expected):
+def test_checkpoint_metadata_preserves_current_declarations_and_unknowns(tmp_path, kind, strand):
     store = make_store(tmp_path / "data.zarr", track_ids=("track",))
     if kind is not None:
         publish_target_metadata(store, "human", {"target": {"kind": kind}})
     if strand is not None:
         add_annotation_variable(store, "human", "tracks", "strand", [strand], description="Strand.", role="strand")
     cfg = OmegaConf.create({"data": {**DATA, "zarr_root": store}})
-    # A caller's old assumptions must not override declarations present at execution time.
-    callback = RunMetadata(cfg, extra={"defaults": {"human": {"strand": "."}}, "task": "regression"})
+    callback = RunMetadata(cfg, extra={"task": "regression"})
     trainer = torch.nn.Module()
     trainer.accelerator, trainer.num_devices, trainer.precision = object(), 1, "32-true"
     trainer.datamodule = ZarrDataModule(store, "single-species", "human", {})
@@ -88,5 +87,7 @@ def test_checkpoint_defaults_follow_current_store_declarations(tmp_path, kind, s
     checkpoint = {}
     callback.on_save_checkpoint(trainer, None, checkpoint)
     provenance = checkpoint[RUN_METADATA_KEY]["provenance"]
-    assert provenance["defaults"] == ({"human": expected} if expected else {})
+    assert provenance["data_metadata"] == {
+        "human": {"target_metadata": {"target": {"kind": kind}}, "strand_variable": "strand" if strand else None}
+    }
     assert provenance["task"] == "regression"

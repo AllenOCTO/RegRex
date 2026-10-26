@@ -16,18 +16,28 @@
 
 All parameters come from `conf/config_train.yaml` and its referenced config groups.
 
-### Metadata defaults
+### Scientific metadata requirements
 
-The Training API uses `continuous` for missing target kinds and `.` (unstranded)
-for missing track-strand declarations. Explicit dataset metadata takes precedence.
-Applied defaults are logged, shown under `components.data.defaults` in the training
-preview, and recorded under `defaults` in checkpoint provenance. They do not modify
-the source Data or Zarr store. Both API execution and CLI YAML replay record these
-defaults from the current store declarations when training starts, so explicit
-declarations added since export take precedence over earlier assumptions.
-Known task incompatibilities, stranded-track pairing requirements, and batch-value
-checks still apply. Declare counts, classification targets, and strand-specific
-tracks explicitly rather than relying on these defaults.
+Omitted declarations remain unknown: neither `continuous` nor unstranded is inferred.
+The API preview reports missing declarations only when the requested operation needs
+them. API execution and CLI training enforce the same dataset requirements:
+
+| Operation | Required declarations |
+| --- | --- |
+| Training without RC (including `reverse_complement: {p: 0}`) | No strand declaration needed. |
+| Training with RC | Explicit strandedness and task RC compatibility. Unstranded tracks still undergo geometry checks; stranded tracks also require valid `track_strand_pair` metadata. |
+| Task with `requires.data.target_kind` | Explicit kind of the selected target array. |
+
+Scalar `peak_regression` accepts declared `continuous` or `counts` targets, not a
+kind guessed from storage dtype. Its packaged RC policy accepts only explicitly
+unstranded tracks. `counts` retains the selected loss's integer/nonnegative value
+checks; floating-point storage alone does not imply continuous measurements.
+
+Checkpoint `data_metadata` provenance records current target declarations (unknown
+kinds as null) and the strand annotation variable (null when absent), not assumed
+defaults. Source data is unchanged. See
+[repairing missing declarations](data-preparation/single-species.md#repair-missing-declarations-without-rebuilding)
+to annotate an existing store, then reconstruct the Data and Training objects.
 
 ## Basic training
 

@@ -280,6 +280,16 @@ def _augment_rules(
     rule = "requires.augment.reverse_complement"
     if not augment["reverse_complement"]:
         return
+    if rc is None:
+        yield RuleResult(
+            rule,
+            "UNKNOWN",
+            "the task declares no reverse-complement compatibility",
+            "declare requires.augment.reverse_complement on the task, or disable reverse complement",
+            species,
+            "undeclared",
+        )
+        return
     if rc is False:
         yield RuleResult(
             rule,
@@ -297,7 +307,9 @@ def _augment_rules(
             rule,
             "UNKNOWN",
             "strandedness is undeclared",
-            "register a tracks variable with role 'strand'",
+            "supply track_strands when building, or register a tracks variable via "
+            "regrex.data.annotation_access.add_annotation_variable(store, species, 'tracks', 'strand', "
+            "values, description=..., role='strand'); use '+', '-', or '.' for each track",
             species,
             "undeclared",
         )
@@ -317,7 +329,8 @@ def _augment_rules(
                 rule,
                 "FAIL",
                 "stranded tracks do not pair under reverse complement",
-                "fix the strand pairing of the tracks",
+                "publish valid track_strand_pair metadata: reciprocal opposite-strand partners, "
+                "with unstranded tracks paired to themselves",
                 species,
             )
         else:
@@ -365,8 +378,8 @@ def evaluate_training(
         for species, facts in data.items():
             if target_array is not None:
                 results.extend(_data_rules(requires["data"], target_array, facts, species))
-            if augment is not None and "reverse_complement" in requires["augment"]:
-                results.extend(_augment_rules(requires["augment"]["reverse_complement"], augment, facts, species))
+            if augment is not None:
+                results.extend(_augment_rules(requires["augment"].get("reverse_complement"), augment, facts, species))
     if model is not None and "output" in requires["model"]:
         results.append(_model_output("requires.model.output", requires["model"]["output"], model))
     return tuple(results)

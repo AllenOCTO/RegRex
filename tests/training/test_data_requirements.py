@@ -1,0 +1,100 @@
+"""Dataset safety boundaries and deterministic RC labels through the real loader."""
+
+import numpy as np
+import pytest
+import torch
+import zarr
+from omegaconf import OmegaConf
+
+from regrex.data.annotation_access import add_annotation_variable, add_split
+from regrex.data.lightning_datamodule import ZarrDataModule
+from regrex.data.target_storage import publish_target_metadata
+from regrex.training.data_requirements import validate_data_requirements
+from regrex.utils.sequence_encoding import reverse_complement
+from tests.data.store_helpers import make_store
+
+
+def _module(tmp_path, *, bins=4, strands=None, pair=None, p=1, kind="continuous"):
+    store = make_store(tmp_path / "data.zarr", input_length=8, output_bins=bins, track_ids=("plus", "minus", "atac"))
+    add_split(store, "human", "fold", ["train", "train", "val", "val"], description="Test split.")
+    if kind is not None:
+        publish_target_metadata(store, "human", {"target": {"kind": kind}})
+    if strands is not None:
+        add_annotation_variable(store, "human", "tracks", "strand", strands, description="Strand.", role="strand")
+    group = zarr.open_group(store, mode="a")["human"]
+    values = np.arange(bins * 3, dtype=np.float32).reshape(bins, 3) + np.array([10, 100, 1000], dtype=np.float32)
+    group["target"][:] = np.broadcast_to(values, (4, bins, 3))
+    group["target"].attrs.update({"bin_size": 8 // bins, "target_mode": "central_window"})
+    if pair is not None:
+        group["target"].attrs["track_strand_pair"] = pair
+    module = ZarrDataModule(
+        store,
+        "single-species",
+        "human",
+        {"method": "annotation", "column": "fold"},
+        augmentations=[{"reverse_complement": {"p": p}}],
+        num_workers=0,
+    )
+    module.setup(stage="train")
+    return module, torch.tensor(values)
+
+
+def _config(*, kind=True, rc=(False, True)):
+    return OmegaConf.create(
+        {
+            "task": {
+                "requires": {
+                    "data": {"target_kind": ["continuous"]} if kind else {},
+                    "model": {},
+                    "augment": {} if rc is None else {"reverse_complement": {"stranded": list(rc)}},
+                }
+            }
+        }
+    )
+
+
+@pytest.mark.parametrize("bins", [1, 4])
+@pytest.mark.parametrize("stranded", [False, True])
+def test_deterministic_rc_keeps_channel_meaning(tmp_path, bins, stranded):
+    module, target = _module(
+        tmp_path,
+        bins=bins,
+        strands=["+", "-", "."] if stranded else ["."] * 3,
+        pair=[1, 0, 2] if stranded else None,
+    )
+    validate_data_requirements(_config(), module)
+    seq = torch.tensor(module.train_dataset.sequences[0])
+    sample = module.train_dataset[0]
+    torch.testing.assert_close(sample["seq"], reverse_complement(seq), check_dtype=False)
+    expected = target.flip(0)[:, [1, 0, 2]] if stranded else target.flip(0)
+    torch.testing.assert_close(sample["target"], expected)
+
+
+def test_kind_independent_task_and_disabled_rc_allow_unknowns(tmp_path):
+    module, _ = _module(tmp_path, kind=None, p=0)
+    validate_data_requirements(_config(kind=False, rc=None), module)
+
+
+def test_rc_requires_task_permission_even_with_pairing(tmp_path):
+    module, _ = _module(tmp_path, strands=["+", "-", "."], pair=[1, 0, 2])
+    with pytest.raises(ValueError, match="not allowed on stranded"):
+        validate_data_requirements(_config(rc=(False,)), module)
+
+
+def test_unknown_strand_can_be_repaired_without_rebuilding(tmp_path):
+    module, _ = _module(tmp_path)
+    with pytest.raises(ValueError, match="strandedness is undeclared"):
+        validate_data_requirements(_config(), module)
+    store = module.zarr_root
+    del module  # No readers remain during publication.
+    add_annotation_variable(store, "human", "tracks", "strand", ["."] * 3, description="Verified.", role="strand")
+    module = ZarrDataModule(
+        store,
+        "single-species",
+        "human",
+        {"method": "annotation", "column": "fold"},
+        augmentations=[{"reverse_complement": {"p": 1}}],
+        num_workers=0,
+    )
+    module.setup(stage="train")
+    validate_data_requirements(_config(), module)

@@ -244,35 +244,50 @@ def test_fixed_geometry_and_scientific_semantics_fail_with_context(tmp_path: Pat
     )
 
 
-def test_missing_metadata_uses_training_defaults_without_mutation(tmp_path: Path, caplog) -> None:
+def test_missing_metadata_stays_unknown_without_mutation(tmp_path: Path) -> None:
     data = _data(tmp_path / "undeclared.zarr", kind=None, strands=None)
     before = data.preview()
     training = _training(_tiny(), data, augment=["reverse_complement"])
     preview = training.preview()
-    assert preview["compatibility"]["status"] == "pending"
-    assert not preview["compatibility"]["missing"]
-    assert "requires.data.target_kind" in _rules(preview, "passed")
-    assert "requires.augment.reverse_complement" in _rules(preview, "passed")
-    assert preview["components"]["data"]["defaults"] == {
-        "human": {"target_metadata": {"target": {"kind": "continuous"}}, "strand": "."}
-    }
-    assert "missing metadata; using defaults" in caplog.text
+    assert preview["compatibility"]["status"] == "incomplete"
+    assert set(_rules(preview, "missing")) == {"requires.data.target_kind", "requires.augment.reverse_complement"}
+    assert preview["components"]["data"]["target_metadata"]["target"]["kind"] is None
+    assert preview["components"]["data"]["stranded"] is None
+    with pytest.raises(ValueError, match="not runnable"):
+        training.run()
     assert data.preview() == before
     assert Data(data.config["zarr_root"]).preview()["species"]["human"]["stranded"] is None
-    replayed = rexp.Training.from_yaml(training.to_yaml(tmp_path / "defaults.yaml"))
+    replayed = rexp.Training.from_yaml(training.to_yaml(tmp_path / "unknown.yaml"))
     assert replayed.preview()["components"]["data"] == preview["components"]["data"]
-    assert replayed.preview()["compatibility"]["status"] == "pending"
+    assert replayed.preview()["compatibility"]["status"] == "incomplete"
     for rule in ("requires.data.target_kind", "requires.augment.reverse_complement"):
-        assert _rules(replayed.preview(), "passed")[rule] == _rules(preview, "passed")[rule]
+        assert _rules(replayed.preview(), "missing")[rule] == _rules(preview, "missing")[rule]
 
 
-def test_explicit_metadata_is_not_replaced_by_training_defaults(tmp_path: Path) -> None:
+@pytest.mark.parametrize("augment", [[], [{"reverse_complement": {"p": 0}}]])
+def test_missing_strand_does_not_block_when_rc_disabled(tmp_path: Path, augment) -> None:
+    data = _data(tmp_path / "unknown-strand.zarr", strands=None)
+    preview = _training(_tiny(), data, augment=augment).preview()
+    assert preview["compatibility"]["status"] == "pending"
+    assert preview["components"]["data"]["stranded"] is None
+
+
+def test_kind_is_required_only_when_task_depends_on_it(tmp_path: Path) -> None:
+    data = _data(tmp_path / "unknown-kind.zarr", kind=None, strands=None)
+    task = rexp.TrainingTask(
+        "peak_regression", requires={"data": {"output_bins": 1}, "model": {"output": "scalar"}, "augment": {}}
+    )
+    assert _training(_tiny(), data, task).preview()["compatibility"]["status"] == "pending"
+    preview = _training(_tiny(), data, task, augment=["reverse_complement"]).preview()
+    assert "requires.augment.reverse_complement" in _rules(preview, "missing")
+
+
+def test_explicit_metadata_is_not_replaced(tmp_path: Path) -> None:
     data = _data(tmp_path / "stranded.zarr", kind="binary", strands=("+", "-"))
     training = _training(_tiny(), data, augment=["reverse_complement"])
     preview = training.preview()
     assert preview["components"]["data"]["target_metadata"]["target"]["kind"] == "binary"
     assert preview["components"]["data"]["stranded"] is True
-    assert preview["components"]["data"]["defaults"] == {}
     assert preview["compatibility"]["status"] == "incompatible"
     with pytest.raises(ValueError, match="not runnable"):
         training.run()

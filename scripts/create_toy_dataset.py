@@ -197,6 +197,8 @@ def _zarr_cfg(
                 "bed": str(bed_path),
                 "chrom_mapping": None,
                 "bigwigs": bigwigs,
+                "target_metadata": {"target": {"kind": "continuous"}},
+                "track_strands": dict.fromkeys(bigwigs, "."),  # Synthetic ATAC-like, unstranded signal.
             }
         },
     }

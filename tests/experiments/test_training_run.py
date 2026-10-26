@@ -571,7 +571,16 @@ def test_default_regression_rejects_non_finite_targets(tmp_path, row, value):
         _training(model, data, family, conf, tmp_path / "run", task="peak_regression").run()
 
 
-def test_missing_metadata_trains_and_records_defaults(tmp_path):
+@pytest.mark.parametrize(
+    ("kind", "strand", "probability", "error"),
+    [
+        (None, None, 0, "target_kind"),
+        ("continuous", None, 1, "strandedness is undeclared"),
+        ("continuous", None, 0, None),
+        ("continuous", ".", 1, None),
+    ],
+)
+def test_metadata_safety_boundary_in_api_and_cli(tmp_path, kind, strand, probability, error):
     family = FAMILIES["dilated_cnn"]
     conf = _config_dir(tmp_path, "dilated_cnn", family)
     store = make_store(
@@ -582,6 +591,12 @@ def test_missing_metadata_trains_and_records_defaults(tmp_path):
         track_ids=TRACKS,
     )
     add_split(store, "human", "fold_0", ["train"] * 8 + ["val"] * 4, description="Synthetic fold.")
+    if kind is not None:
+        publish_target_metadata(store, "human", {"target": {"kind": kind}})
+    if strand is not None:
+        add_annotation_variable(
+            store, "human", "tracks", "strand", [strand] * len(TRACKS), description="Strand.", role="strand"
+        )
     data = rr.Data(store).select(species="human").split("fold_0")
     training = rexp.Training(
         model=rr.Model("tiny_dilated_cnn", config_dirs=[conf]),
@@ -590,23 +605,33 @@ def test_missing_metadata_trains_and_records_defaults(tmp_path):
         max_epochs=1,
         batch_size=4,
         num_workers=0,
-        augment=["reverse_complement"],
+        augment=[{"reverse_complement": {"p": probability}}],
         output_dir=tmp_path / "run",
         config_dirs=[conf],
         overrides=OVERRIDES,
     )
     exported = training.to_yaml(tmp_path / "undeclared-replay.yaml")
+    if error is not None:
+        with pytest.raises(ValueError, match=error):
+            training.run()
+        with pytest.raises(ValueError, match=error):
+            _replay_in_cli(exported, tmp_path / "cli")
+        assert not list(tmp_path.rglob("*.ckpt"))
+        return
     result = training.run()
     assert np.isfinite(result.metrics["val__loss"])
-    defaults = {"human": {"target_metadata": {"target": {"kind": "continuous"}}, "strand": "."}}
-    assert result.provenance["defaults"] == defaults
+    declarations = {
+        "human": {"target_metadata": {"target": {"kind": kind}}, "strand_variable": "strand" if strand else None}
+    }
+    assert result.provenance["data_metadata"] == declarations
     checkpoint = torch.load(result.best_checkpoint, map_location="cpu", weights_only=False)
-    assert checkpoint[RUN_METADATA_KEY]["provenance"]["defaults"] == defaults
+    assert checkpoint[RUN_METADATA_KEY]["provenance"]["data_metadata"] == declarations
     cli = _replay_in_cli(exported, tmp_path / "cli")
     assert cli["global_step"] > 0
-    assert cli[RUN_METADATA_KEY]["provenance"]["defaults"] == defaults
+    assert cli[RUN_METADATA_KEY]["provenance"]["data_metadata"] == declarations
     source = rr.Data(store).preview()["species"]["human"]
-    assert source["stranded"] is None and source["target_metadata"]["target"]["kind"] is None
+    assert source["stranded"] is (False if strand else None)
+    assert source["target_metadata"]["target"]["kind"] == kind
 
 
 def test_null_config_group_points_to_removal(tmp_path):
@@ -661,7 +686,7 @@ def test_run_refuses_requirements_it_cannot_check(tmp_path):
     assert not (tmp_path / "run").exists()
 
 
-@pytest.mark.parametrize("pairing", [None, [1, 2, 0], [1, 0, 2]])
+@pytest.mark.parametrize("pairing", [None, [1, 2, 0], [0, 1, 2], [1, 0, 2]])
 def test_stranded_reverse_complement_requires_verified_pairing(tmp_path, pairing):
     family = FAMILIES["dilated_cnn"]
     conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
@@ -693,12 +718,68 @@ def test_stranded_reverse_complement_requires_verified_pairing(tmp_path, pairing
     assert any(
         r["rule"] == "requires.augment.reverse_complement" for r in training.preview()["compatibility"]["deferred"]
     )
+    exported = training.to_yaml(tmp_path / "stranded.yaml")
     if pairing == [1, 0, 2]:
         assert np.isfinite(training.run().metrics["val__loss"])
+        assert _replay_in_cli(exported, tmp_path / "cli")["global_step"] > 0
     else:
         with pytest.raises(ValueError, match="track_strand_pair"):
             training.run()
+        with pytest.raises(ValueError, match="track_strand_pair"):
+            _replay_in_cli(exported, tmp_path / "cli")
         assert not list((tmp_path / "run").rglob("*.ckpt"))
+
+
+@pytest.mark.parametrize("allow_stranded", [False, True])
+def test_run_rechecks_strands_published_after_composition(tmp_path, allow_stranded):
+    """A formerly unstranded snapshot cannot bypass current task or pairing requirements."""
+    family = FAMILIES["dilated_cnn"]
+    conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
+    store = data.config["zarr_root"]
+    add_annotation_variable(
+        store, "human", "tracks", "strand", ["."] * len(TRACKS), description="Initial declaration.", role="strand"
+    )
+    data = rr.Data(store).select(species="human").split("fold_0")
+    task = rexp.TrainingTask(
+        "peak_regression",
+        requires={
+            "data": {"target_kind": ["continuous"]},
+            "model": {"output": "scalar"},
+            "augment": {"reverse_complement": {"stranded": [False, True] if allow_stranded else False}},
+        },
+    )
+    training = rexp.Training(
+        model=rr.Model("tiny_dilated_cnn", config_dirs=[conf]),
+        data=data,
+        task=task,
+        max_epochs=1,
+        batch_size=4,
+        num_workers=0,
+        augment=[{"reverse_complement": {"p": 1.0}}],
+        output_dir=tmp_path / "run",
+        config_dirs=[conf],
+        overrides=OVERRIDES,
+    )
+    assert training.preview()["components"]["data"]["stranded"] is False
+    assert training.preview()["compatibility"]["status"] == "pending"
+
+    # Correct the store after construction, before execution; no worker is reading it.
+    add_annotation_variable(
+        store,
+        "human",
+        "tracks",
+        "strand",
+        ["+", "-", "."],
+        description="Corrected declaration.",
+        role="strand",
+        overwrite=True,
+    )
+    error = "track_strand_pair" if allow_stranded else "not allowed on stranded"
+    with patch.object(train_module.L.Trainer, "fit") as fit:
+        with pytest.raises(ValueError, match=error):
+            training.run()
+        fit.assert_not_called()
+    assert not list((tmp_path / "run").rglob("*.ckpt"))
 
 
 def test_preconstructed_training_rejects_changed_shared_model_recipe(tmp_path):

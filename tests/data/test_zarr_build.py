@@ -311,7 +311,7 @@ class TestWriteSpeciesIntegration:
         }
 
     @pytest.mark.parametrize("strands", [None, {"A": ".", "B": "."}, {"A": "-", "B": "+"}])
-    def test_build_declarations_reach_training(self, declared_cfg, strands):
+    def test_build_declarations_reach_training(self, declared_cfg, strands, caplog):
         from regrex import Data
         from regrex._config.facts import data_facts
         from regrex._config.requirements import evaluate_training
@@ -320,20 +320,28 @@ class TestWriteSpeciesIntegration:
         if strands is None:
             del declared_cfg["species"]["human"]["target_metadata"]
             del declared_cfg["species"]["human"]["track_strands"]
-            strands = {"A": ".", "B": "."}
         build_from_cfg(declared_cfg)
         data = Data(declared_cfg["out_zarr"])
-        assert data.target_metadata["target"]["kind"] == "continuous"
         assert data.tracks["track_id"].tolist() == ["B", "A"]
-        assert data.tracks["strand"].tolist() == [strands["B"], strands["A"]]
-        assert data.stranded is (strands["A"] != ".")
+        if strands is None:
+            species = data.preview()["species"]["human"]
+            assert species["target_metadata"]["target"]["kind"] is None
+            assert species["stranded"] is None
+            assert "strand" not in data.tracks
+            assert "target_metadata" in caplog.text and "track_strands" in caplog.text
+            assert "unknown" in caplog.text
+        else:
+            assert data.target_metadata["target"]["kind"] == "continuous"
+            assert data.tracks["strand"].tolist() == [strands["B"], strands["A"]]
+            assert data.stranded is (strands["A"] != ".")
         results = evaluate_training(
             {"data": {"target_kind": ["continuous"]}, "augment": {"reverse_complement": {"stranded": False}}},
             target_array="target",
             data=data_facts(data.preview(), {"human": ["B", "A"]}),
             augment={"reverse_complement": True, "strand_pairing_verified": None},
         )
-        assert [result.outcome for result in results] == ["PASS", "FAIL" if data.stranded else "PASS"]
+        expected = ["UNKNOWN", "UNKNOWN"] if strands is None else ["PASS", "FAIL" if data.stranded else "PASS"]
+        assert [result.outcome for result in results] == expected
 
     @pytest.mark.parametrize(
         ("field", "value"),
@@ -359,8 +367,6 @@ class TestWriteSpeciesIntegration:
         from regrex import Data
 
         build_from_cfg(declared_cfg)
-        del declared_cfg["species"]["human"]["target_metadata"]
-        del declared_cfg["species"]["human"]["track_strands"]
         build_from_cfg(declared_cfg)
         data = Data(declared_cfg["out_zarr"])
         assert data.target_metadata["target"]["kind"] == "continuous"
@@ -509,8 +515,8 @@ class TestWriteSpeciesIntegration:
         assert "celltype_names" not in test_group["target"].attrs
         tracks = resolve(str(zarr_path), "test", "tracks").read()
         assert tracks["track_id"].tolist() == ["Astrocyte"]
-        assert tracks["strand"].tolist() == ["."]
-        assert test_group.attrs["regrex_target_metadata"] == {"target": {"kind": "continuous"}}
+        assert "strand" not in tracks
+        assert "regrex_target_metadata" not in test_group.attrs
 
         # Verify sequence annotation
         coords = resolve(str(zarr_path), "test", "sequences").read()
