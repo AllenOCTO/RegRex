@@ -13,23 +13,21 @@
 # ---
 
 # %% [markdown]
-# # Gradient-based attribution methods
+# # Contribution scores with `regrex.contributions`
 #
-# This tutorial demonstrates gradient-based attribution methods available in
-# `regrex.interpretation.gradient`, using the **pretrained Enformer**
-# model and fully **synthetic sequences** (no genome files required):
+# Which bases in a DNA sequence drive a model's prediction? This tutorial explains
+# the **pretrained Enformer** prediction for one track on a fully **synthetic
+# sequence** (no genome files) with three methods behind one call,
+# `rr.contributions`:
 #
-# 1. **Saliency map** — gradient × input, fastest method
-# 2. **Integrated gradients** — path-integrated gradient, more accurate
-# 3. **In-silico mutagenesis (ISM)** — exhaustive single-base substitutions,
-#    no gradient required (discussed but not run due to Enformer's 196 608 bp input)
+# 1. **Saliency**: the input gradient, fastest.
+# 2. **Integrated gradients (IG)**: gradients averaged along paths from shuffled
+#    baselines to the input; the default.
+# 3. **In-silico mutagenesis (ISM)**: substitute each base and measure the change in
+#    prediction. It needs no gradients, so we run it on a short window.
 #
-# It also covers target metadata utilities (`load_target_metadata`,
-# `get_target_info`, `search_targets`, `print_target_summary`) and how to load
-# a finetuned Enformer checkpoint via `load_model_for_tangermeme`.
-#
-# All gradient methods return scores of shape `(B, C, L, 4)` —
-# batch × targets × length × bases.
+# The result is a `Contributions` record. Its `scores` have shape
+# `(N, C, L, 4)`: sequences x tracks x positions x bases.
 
 # %% [markdown]
 # ## Setup
@@ -38,18 +36,10 @@
 import matplotlib.pyplot as plt
 import torch
 
-from regrex.data import SequenceData, generate_synthetic_sequence
-from regrex.interpretation import (
-    get_target_info,
-    integrated_gradients,
-    load_target_metadata,
-    print_target_summary,
-    saliency_map,
-    search_targets,
-)
-from regrex.models.enformer import EnformerWrapper
+import regrex as rr
+from regrex.data import generate_synthetic_sequence
+from regrex.interpretation import get_target_info, load_target_metadata, search_targets
 from regrex.utils.logger import setup_logger
-from regrex.utils.visualize_contributions import plot_contribution_scores
 
 logger = setup_logger("gradient_attribution")
 
@@ -57,233 +47,180 @@ logger = setup_logger("gradient_attribution")
 # ## Configuration
 
 # %%
-DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 RANDOM_SEED = 42
+SPECIES = "human"
+# Output bins (128 bp each) whose summed prediction we explain; (447, 449) is the
+# 256 bp at the centre of Enformer's output.
+BINS = (447, 449)
+# Embedded motifs, as {motif: start position in the 196,608 bp input}.
+MOTIFS = {"GATAAG": [98_260], "CACGTG": [98_340]}  # GATA family; E-box / MYC
+# Short window of input positions for ISM (150 bp = 450 mutants).
+ISM_WINDOW = (98_230, 98_380)
+NUM_BASELINES = 4  # IG baselines; use more for publication-quality scores
+NUM_STEPS = 64  # IG path intervals; Enformer needs about 64 (see below)
 
 # %% [markdown]
 # ## Load model
 #
-# We use the pretrained Enformer (196 608 bp input, 5313 human + 1643 mouse tracks).
-# Swap to any other `BaseModel` without changing the attribution code.
+# `Model.from_checkpoint` loads the pretrained Enformer (196,608 bp input, 5,313
+# human tracks). `contributions` runs on the module's current device, so we move it
+# to the GPU first. Any other `BaseModel` works without changing the attribution code.
 
 # %%
-model = EnformerWrapper.from_pretrained()
-torch.cuda.empty_cache()  # free stale allocations if kernel was previously run
-model.to(DEVICE)
-model.eval()
-MODEL_DEVICE = next(model.parameters()).device  # e.g. cuda:0, not just "cuda"
-
-INPUT_LENGTH = model.input_length
-BIN_SIZE = model.bin_size
-logger.info(f"Loaded pretrained Enformer on {DEVICE} (input_length={INPUT_LENGTH:,}, bin_size={BIN_SIZE})")
-logger.info(f"Tracks per species: { {k: len(v) for k, v in model.target_names.items()} }")
+model = rr.Model.from_checkpoint("enformer_official")
+DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+model.module.to(DEVICE).eval()
+INPUT_LENGTH = model.module.input_length
+logger.info(f"Loaded pretrained Enformer on {DEVICE} (input_length={INPUT_LENGTH:,})")
 
 # %% [markdown]
-# ## Create synthetic sequences with embedded motifs
+# ## Choose a track
 #
-# We embed two motifs — a GATA-family site and an E-box — near the centre
-# of the 196 608 bp window.  This lets us verify that attribution methods
-# correctly highlight those positions.
+# Tracks are chosen by name (or index). The metadata helpers `search_targets` and
+# `get_target_info` find Enformer tracks by keyword; the track name used by
+# `contributions` is the entry of `model.module.target_names` at that index.
 
 # %%
-# Positions are near the centre of the 196 608 bp input window
-MOTIFS = {
-    "GATAAG": [98_000],  # GATA family, slightly left of centre
-    "CACGTG": [100_000],  # E-box / MYC, slightly right of centre
-}
-CROP_SIZE = 200  # window around each motif for visualisation
-
-sequences = [generate_synthetic_sequence(INPUT_LENGTH, motifs=MOTIFS, random_seed=RANDOM_SEED + i) for i in range(2)]
-seq_data = SequenceData(
-    sequences,
-    input_length=INPUT_LENGTH,
-    bin_size=BIN_SIZE,
-    device=MODEL_DEVICE,
+k562_dnase = search_targets("DNASE:K562", species=SPECIES)
+logger.info(f"Found {len(k562_dnase)} K562 DNase tracks")
+TRACK_INDEX = int(k562_dnase["index"].iloc[0])
+logger.info(
+    f"Track {TRACK_INDEX}: {get_target_info(TRACK_INDEX, species=SPECIES, metadata=load_target_metadata(SPECIES))['description']}"
 )
-logger.info(f"Created {len(seq_data)} synthetic sequences, each {INPUT_LENGTH:,} bp")
+TRACK = model.module.target_names[SPECIES][TRACK_INDEX]
+logger.info(f"Track name for contributions: {TRACK}")
 
 # %% [markdown]
-# ## Explore target metadata
+# ## Create a synthetic sequence with embedded motifs
 #
-# `load_target_metadata` returns a DataFrame of all Enformer tracks.
-# `get_target_info` looks up one track by index.
-# `print_target_summary` logs a summary of a list of tracks.
-#
-# These utilities are primarily for Enformer-based models; the DilatedCNN
-# target names are accessed directly via `model.target_names`.
+# We embed a GATA-family site and an E-box a few bases apart at the centre of the
+# input window as landmarks. The sequence is random apart from the motifs and the
+# model was not trained on it, so the motifs need not dominate the scores; the
+# tutorial compares how the methods agree with each other.
 
 # %%
-# For Enformer targets (requires the bundled metadata file)
-try:
-    meta = load_target_metadata("human")
-    logger.info(f"Loaded metadata for {len(meta)} human tracks")
-    meta[["index", "description"]].head(5)
-except FileNotFoundError:
-    logger.info("Enformer target metadata not available — skipping metadata exploration")
-    meta = None
-
-# %%
-if meta is not None:
-    # Look up a single track
-    info = get_target_info(12, species="human", metadata=meta)
-    logger.info(f"Track 12: {info['description']}")
-
-    # Search by keyword
-    k562_tracks = search_targets("DNASE:K562", species="human")
-    logger.info(f"Found {len(k562_tracks)} K562 DNase tracks")
-
-    # Print a formatted summary for a selection
-    print_target_summary(k562_tracks["index"].tolist()[:5], species="human")
+sequence = generate_synthetic_sequence(INPUT_LENGTH, motifs=MOTIFS, random_seed=RANDOM_SEED)
+logger.info(f"Created a synthetic sequence of {len(sequence):,} bp")
 
 # %% [markdown]
-# ## Choose a target track
+# ## Quick start: integrated gradients
 #
-# We pick the first K562 DNase track for Enformer.
-# Set `target_idx=None` to sum contributions across all tracks.
+# One call explains one track at the chosen output bins. The logo below shows the
+# score of each position's observed base for a 200 bp window around the motifs.
 
 # %%
-meta = load_target_metadata("human")
-k562_tracks = search_targets("DNASE:K562", species="human")
-TARGET_IDX = int(k562_tracks["index"].iloc[0])
-logger.info(f"Explaining track {TARGET_IDX}: {k562_tracks['description'].iloc[0]}")
-
-# %% [markdown]
-# ## Saliency map
-#
-# Gradient × input — the fastest method.  Scores have shape `(B, C, L, 4)`
-# where `C=1` (one target) here.
-
-# %%
-saliency_scores = saliency_map(
+ig = rr.contributions(
     model,
-    seq_data,
-    target_idx=TARGET_IDX,
-    species="human",
-    reduce_bins="sum",
-    batch_size=1,  # Enformer is memory-intensive; one sequence at a time
-)
-# saliency_scores: (N, 1, L, 4) on CPU
-logger.info(f"Saliency scores shape: {saliency_scores.shape}")
-
-# %% [markdown]
-# ## Integrated gradients
-#
-# Path-integrates the gradient from a baseline to the input.  More accurate
-# than saliency but slower.  `baseline_type="dinucleotide_shuffle"` (expected IG,
-# the default) averages over dinucleotide-shuffled references that keep N and
-# padding fixed.
-
-# %%
-ig_scores = integrated_gradients(
-    model,
-    seq_data,
-    target_idx=TARGET_IDX,
-    species="human",
-    baseline_type="dinucleotide_shuffle",
-    num_baselines=5,  # use more (e.g. 25) for publication-quality results
-    num_steps=10,  # use more (e.g. 50) for publication-quality results
-    batch_size=1,  # Enformer backward activations require microbatching on a 48 GB GPU
+    [sequence],
+    tracks=TRACK,
+    species=SPECIES,
+    bins=BINS,
+    num_baselines=NUM_BASELINES,
+    num_steps=NUM_STEPS,
+    batch_size=1,  # Enformer backward activations need one path point at a time
     seed=RANDOM_SEED,
 )
-# ig_scores: (N, 1, L, 4) on CPU
-logger.info(f"Integrated-gradients scores shape: {ig_scores.shape}")
+logger.info(f"IG scores shape: {ig.scores.shape}")
+PLOT_START, PLOT_END = 98_200, 98_400
+fig = ig.plot(0, TRACK, start=PLOT_START, end=PLOT_END)
+fig.set_size_inches(14, 3)
+plt.show()
 
 # %% [markdown]
-# ## In-silico mutagenesis (ISM)
+# `scores` hold a *hypothetical* score for every base at every position: the
+# estimated effect of having that base there. `observed` keeps only the score of the
+# base that is actually in the sequence, which is what a logo draws.
 #
-# ISM exhaustively substitutes each position with every alternative base and
-# measures the prediction change.  No gradients are required, making it a
-# useful complement to gradient methods.
-#
-# For Enformer's 196 608 bp input, ISM would require ~590 000 forward passes
-# per sequence (~10 h on a single GPU), so it is not run here.  The API is
-# identical for any model — swap in a shorter-input model and use:
-#
-# ```python
-# from regrex.interpretation import in_silico_mutagenesis
-#
-# ism_scores = in_silico_mutagenesis(
-#     model, seq_data,
-#     target_idx=TARGET_IDX,
-#     species="human",   # or None for single-species models
-#     reduce_bins="sum",
-#     batch_size=256,
-# )
-# # ism_scores: (N, 1, L, 4) on CPU
-# ```
-#
-# ISM is practical for short-sequence models (e.g. a DilatedCNN with 2114 bp
-# input completes in seconds per sequence).
-
-# %% [markdown]
-# ## Visualise and compare methods
-#
-# We crop a 200 bp window around the GATA motif and plot both score tracks.
+# For IG, `completeness_residual` checks the integration. The observed scores should
+# sum to `f(input) - mean f(baseline)` (the prediction change from baseline to
+# input); the residual is the shortfall, in model-output units. If it is large
+# relative to that change (a warning is logged when the median exceeds 10%), raise
+# `num_steps`. Fewer steps are cheaper but leave a larger residual.
 
 # %%
-MOTIF_POS = list(MOTIFS["GATAAG"])[0]  # 98 000
-crop_start = MOTIF_POS - CROP_SIZE // 2
-crop_end = MOTIF_POS + CROP_SIZE // 2
+observed_total = float(ig.observed[0, 0].sum())
+logger.info(f"Sum of observed scores: {observed_total:.4f}")
+logger.info(f"Completeness residual: {float(ig.completeness_residual[0, 0]):.4f}")
 
-seq_int_np = seq_data.integer_encoded.numpy()  # (N, L)
+# %% [markdown]
+# ## Saliency
+#
+# `method="saliency"` returns the input gradient: how the prediction changes with a
+# small change of each base. It takes a single backward pass, so it is orders of
+# magnitude faster than IG, but it only reflects the local slope at the sequence, so
+# it can be noisy. `observed` is gradient x input.
 
-fig, axes = plt.subplots(2, 1, figsize=(14, 6), sharex=True)
+# %%
+saliency = rr.contributions(model, [sequence], tracks=TRACK, species=SPECIES, bins=BINS, method="saliency")
+logger.info(f"Saliency scores shape: {saliency.scores.shape}")
 
-methods = [
-    ("Saliency map", saliency_scores[0, 0].numpy()),
-    ("Integrated gradients", ig_scores[0, 0].numpy()),
-]
+# %% [markdown]
+# ## In-silico mutagenesis on a window
+#
+# ISM over the whole 196,608 bp input would need about 590,000 forward passes, so we
+# mutate only `positions=ISM_WINDOW`, 150 bp around the motifs (450 mutants). Scores
+# outside the window are zero. ISM scores are prediction changes, mean-centred over
+# the four bases.
 
-for ax, (name, scores) in zip(axes, methods, strict=True):
-    crop = scores[crop_start:crop_end]
-    seq_crop = seq_int_np[0, crop_start:crop_end]
-    plot_contribution_scores(crop, seq_crop, style="logo", ax=ax)
+# %%
+ism = rr.contributions(
+    model,
+    [sequence],
+    tracks=TRACK,
+    species=SPECIES,
+    bins=BINS,
+    method="ism",
+    positions=ISM_WINDOW,
+    batch_size=8,
+)
+logger.info(f"ISM scores shape: {ism.scores.shape}")
+
+# %% [markdown]
+# ## Compare methods on the ISM window
+#
+# All three logos cover the same 150 bp ISM window; the embedded motifs are shaded.
+# Scores of different methods have different units, so compare the shapes, not the heights.
+
+# %%
+fig, axes = plt.subplots(3, 1, figsize=(14, 8), sharex=True)
+for ax, (name, result) in zip(axes, [("Saliency", saliency), ("Integrated gradients", ig), ("ISM", ism)], strict=True):
+    result.plot(0, TRACK, start=ISM_WINDOW[0], end=ISM_WINDOW[1], ax=ax)
     ax.set_title(name)
-
-axes[-1].set_xlabel("Position (bp)")
-fig.suptitle(f"Attribution methods — GATA motif at position {MOTIF_POS:,}", y=1.01)
+    ax.set_xlabel("")
+    for motif, (start,) in MOTIFS.items():
+        ax.axvspan(start - ISM_WINDOW[0], start - ISM_WINDOW[0] + len(motif), color="grey", alpha=0.15)
+axes[-1].set_xlabel("Position in window (bp); shaded: embedded motifs")
 plt.tight_layout()
 plt.show()
 
 # %% [markdown]
-# ## Compare max attribution near each motif
-#
-# Summarise attribution magnitude in a 50 bp window centred on each embedded
-# motif across both gradient methods.
+# Compare the methods quantitatively with the Pearson correlation of observed
+# scores across the window.
 
 # %%
-WINDOW = 25  # half-width around each motif
-
-results = {}
-for method_name, scores_tensor in [
-    ("saliency_map", saliency_scores),
-    ("integrated_gradients", ig_scores),
-]:
-    results[method_name] = {}
-    scores_np = scores_tensor[:, 0].abs().sum(axis=-1).numpy()  # (N, L) magnitude
-    for motif, positions in MOTIFS.items():
-        pos = positions[0]
-        region = scores_np[:, pos - WINDOW : pos + WINDOW]
-        results[method_name][motif] = region.max(axis=1).mean()
-
-for method_name, per_motif in results.items():
-    for motif, val in per_motif.items():
-        logger.info(f"[{method_name}] {motif} max attribution: {val:.4f}")
+start, end = ISM_WINDOW
+window_scores = {
+    name: result.observed[0, 0, start:end].sum(axis=-1)
+    for name, result in [("saliency", saliency), ("ig", ig), ("ism", ism)]
+}
+for name in ("saliency", "ig"):
+    r = float(
+        torch.corrcoef(torch.stack([torch.from_numpy(window_scores[name]), torch.from_numpy(window_scores["ism"])]))[
+            0, 1
+        ]
+    )
+    logger.info(f"Pearson r (observed scores) {name} vs ISM over the window: {r:.3f}")
 
 # %% [markdown]
-# ## Loading a finetuned Enformer checkpoint
+# ## Loading a finetuned checkpoint
 #
-# Use `load_model` to load a checkpoint saved by `BaseLightningModule` (the
-# unified finetuning path).  No separate config file is required — the
-# checkpoint stores everything needed.
+# A checkpoint saved by finetuning loads the same way, and the architecture comes
+# from the checkpoint:
 #
 # ```python
-# from regrex.models import load_model
-# finetuned = load_model(
-#     "/path/to/checkpoint.ckpt",
-#     device=DEVICE,
-# )
-# # Ready for saliency_map / integrated_gradients without further configuration.
+# finetuned = rr.Model.from_checkpoint("/path/to/checkpoint.ckpt")
+# finetuned.module.to(DEVICE)
+# scores = rr.contributions(finetuned, [sequence], tracks="my_track")
 # ```
 
 logger.info("Tutorial complete.")
