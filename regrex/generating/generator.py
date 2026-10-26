@@ -576,8 +576,12 @@ def ledidi_with_callback(
 
     Two different things can come back, and ``n_samples`` chooses between them:
 
-    - Without ``n_samples`` the result is the single best optimized candidate,
-      the one whose total loss ``fit_transform`` could not improve on.
+    - Without ``n_samples`` the result is the whole optimization batch that
+      ``fit_transform`` retained: all ``batch_size`` sequences from the iteration
+      with the lowest *mean* total loss. The batch is kept or discarded together,
+      so no candidate in it is individually selected or marked best. If no
+      iteration improved on the starting point, the single input sequence comes
+      back instead.
     - With ``n_samples`` the result is ``n_samples`` fresh draws from the fitted
       distribution, taken *after* the best weights are restored. They are samples
       around the optimum, not ranked candidates: only a generation objective can

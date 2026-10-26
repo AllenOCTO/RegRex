@@ -55,7 +55,9 @@ class _CountingDesigner:
 
     def fit_transform(self, X, y_bar, edit_reference=None):
         self.best_weights_restored = True
-        return torch.zeros(1, 4, _LENGTH)
+        # Shaped like the real optimizer's retained batch, so no test can read a
+        # singleton contract out of the fake.
+        return torch.zeros(self.batch_size, 4, _LENGTH)
 
     def __call__(self, X):
         if not self.best_weights_restored:
@@ -67,6 +69,20 @@ class _CountingDesigner:
 
     def to(self, device):
         return self
+
+
+class _GCOracle(torch.nn.Module):
+    """Differentiable oracle scoring G+C content, so raising it is a real optimization."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x[:, 1:3, :].sum(dim=(1, 2)).reshape(-1, 1)
+
+
+class _FlatOracle(torch.nn.Module):
+    """Predicts a constant, so no edit can improve the loss and nothing is retained."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return (x.sum() * 0.0).reshape(1, 1).expand(x.shape[0], 1)
 
 
 def _sequences(*seqs: str) -> YamlSequenceProvider:
@@ -154,14 +170,14 @@ def test_repeats_multiply_the_candidates(monkeypatch):
     assert [d.calls for d in designers] == [1, 1, 1]
 
 
-def test_without_n_samples_the_optimized_candidate_is_returned(monkeypatch):
+def test_without_n_samples_no_fresh_draws_are_taken(monkeypatch):
     designer = _CountingDesigner(4)
     monkeypatch.setattr(
         "regrex.generating.generator.LedidiWithCallback",
         lambda *args, **kwargs: designer,
     )
 
-    out = ledidi_with_callback(
+    ledidi_with_callback(
         model=torch.nn.Identity(),
         X=torch.zeros(1, 4, _LENGTH),
         y_bar=torch.zeros(1, 1),
@@ -170,7 +186,46 @@ def test_without_n_samples_the_optimized_candidate_is_returned(monkeypatch):
     )
 
     assert designer.calls == 0, "the optimized result must not be replaced by fresh draws"
-    assert out.shape[0] == 1
+
+
+def test_without_n_samples_the_retained_optimization_batch_is_returned():
+    """The real optimizer keeps every sequence in the improving batch, not one winner."""
+    torch.manual_seed(0)
+    start = _one_hot("A" * _LENGTH)
+
+    out = ledidi_with_callback(
+        model=_GCOracle(),
+        X=start,
+        y_bar=torch.full((1, 1), float(_LENGTH)),  # all G/C, far from the all-A start
+        batch_size=4,
+        max_iter=20,
+        lr=1.0,
+        device="cpu",
+        verbose=False,
+    )
+
+    assert out.shape == (4, 4, _LENGTH), "n_samples=null returns batch_size candidates"
+    assert not torch.equal(out[0].cpu(), start[0]), "the batch must come from an improving iteration"
+
+
+def test_without_improvement_the_input_sequence_is_returned():
+    """Nothing beats the starting point, so the one input sequence comes back."""
+    torch.manual_seed(0)
+    start = _one_hot("A" * _LENGTH)
+
+    out = ledidi_with_callback(
+        model=_FlatOracle(),
+        X=start,
+        y_bar=torch.zeros(1, 1),
+        batch_size=4,
+        max_iter=20,
+        lr=1.0,
+        device="cpu",
+        verbose=False,
+    )
+
+    assert out.shape == (1, 4, _LENGTH)
+    assert torch.equal(out.cpu(), start)
 
 
 @pytest.mark.parametrize("n_samples", [0, -1, 2.5, "4"])

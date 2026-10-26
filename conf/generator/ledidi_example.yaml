@@ -30,8 +30,8 @@ ledidi_params:
   input_loss: ???   # set via loss@ override (e.g. loss@generator.ledidi_params.input_loss=l1)
   output_loss: ???  # set via loss@ override (e.g. loss@generator.ledidi_params.output_loss=poisson)
   n_repeats: 1
-  n_samples: 10        # draws from the fitted best distribution; null returns the single
-                       # best optimized candidate instead
+  n_samples: 10        # draws from the fitted best distribution; null returns the
+                       # retained optimization batch (batch_size candidates) instead
   tau: 1.0
   l: 0              # input loss weight (0 = focus entirely on output loss)
   batch_size: 4

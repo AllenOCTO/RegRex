@@ -133,7 +133,7 @@ Target values are the desired model predictions for each track. Tracks not liste
 |-----------|-------------|---------|
 | `generator.ledidi_params.max_iter` | Max optimization steps | `2000` |
 | `generator.ledidi_params.lr` | Learning rate | `0.1` |
-| `generator.ledidi_params.n_samples` | Draws from the fitted best distribution, per repeat; `null` returns the single best optimized candidate | `10` |
+| `generator.ledidi_params.n_samples` | Draws from the fitted best distribution, per repeat; `null` returns the retained optimization batch of `batch_size` candidates | `10` |
 | `generator.ledidi_params.batch_size` | Batch size | `4` |
 | `generator.ledidi_params.early_stopping_iter` | Stop if no improvement for N steps | `500` |
 | `generator.ledidi_params.min_improvement` | Minimum loss improvement threshold | `1e-4` |
@@ -223,7 +223,7 @@ different things:
 
 | `generation_objective` | Files | Meaning |
 |---|---|---|
-| not set (default) | `designed_sequence_sample{i}.txt` | Nothing scores the candidates, so they keep the order they were produced in: draws from the fitted distribution under `n_samples`, or one optimized result per `n_repeats` restart. `sample1` is the first, **not** the best. |
+| not set (default) | `designed_sequence_sample{i}.txt` | Nothing scores the candidates, so they keep the order they were produced in: draws from the fitted distribution under `n_samples`, or the retained optimization batch per `n_repeats` restart. `sample1` is the first, **not** the best. |
 | set | `designed_sequence_rank{i}.txt` | Scored by the objective and sorted best first, so `rank1` is the best candidate. |
 
 A single candidate is always written as plain `designed_sequence.txt`. `sequences.fasta`
@@ -232,8 +232,11 @@ returns it as a `candidate_order` column.
 
 `generator.ledidi_params.n_samples` means draws from the fitted best distribution,
 taken after the best weights are restored; it costs `ceil(n_samples / batch_size)`
-batches. Set it to `null` to get the single best optimized candidate instead of a
-sample. All sampling derives from the run's `seed`.
+batches. Setting it to `null` returns the retained optimization batch instead: all
+`batch_size` sequences from the iteration with the lowest mean total loss, kept
+together, with none of them singled out as best. A run that never improves on its
+starting point returns that one input sequence. All sampling derives from the run's
+`seed`.
 
 ### Sweeps
 
