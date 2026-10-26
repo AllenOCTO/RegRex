@@ -3,7 +3,7 @@ name: contributions
 backend: gradient          # gradient | tangermeme
 algorithm: saliency        # saliency | integrated_gradients | ism (gradient backend only)
 target_idx: null           # track index to explain (null = all tracks summed)
-targets: null              # int, list of ints, "all", or search string
+targets: null              # int, list of ints, "all", a track name, or a regex searched in track names
 species: human
 multi_target:
   save_individual: true

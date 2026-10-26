@@ -224,6 +224,11 @@
 
 ### Bug Fixes
 
+* **interpretation:** `method.targets` as `"all"` or a string no longer raises `AttributeError` (#478).
+  `"all"` explains every track, a track name explains that track, and any other string is a
+  case-insensitive regular expression searched in the model's track names; a query that matches
+  nothing raises with the first track names.
+
 * **training:** composition replaces setup-provided checkpoint, adapter and output-selection settings
     with the Model declaration, including absent adaptations, while preserving setup-owned freezing.
     YAML replay keeps custom root interpolation dependencies for loss, metrics and task metadata without

@@ -148,6 +148,7 @@ def _resolve_target_indices(cont_cfg: DictConfig, model: BaseModel) -> list:
         from omegaconf import ListConfig
 
         from regrex.interpretation import resolve_targets
+        from regrex.interpretation.gradient.attribution import select_tracks
 
         target_spec = cont_cfg.targets
         if isinstance(target_spec, (list, tuple, ListConfig)):
@@ -156,6 +157,9 @@ def _resolve_target_indices(cont_cfg: DictConfig, model: BaseModel) -> list:
         elif isinstance(target_spec, int):
             target_indices = [target_spec]
             logger.info(f"Using single target: {target_spec}")
+        elif isinstance(target_spec, str):
+            target_indices = select_tracks(model, target_spec, species=cont_cfg.get("species", "human"))
+            logger.info(f"Selected {len(target_indices)} targets matching {target_spec!r}")
         else:
             target_indices = resolve_targets(target_spec, model=model, species=cont_cfg.get("species", "human"))
             logger.info(f"Resolved {len(target_indices)} targets for contribution analysis")

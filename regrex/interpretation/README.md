@@ -614,7 +614,9 @@ the Hydra run directory; override `hydra.run.dir` to choose another location.
 For multi-output models (e.g., Enformer with 5000+ tracks), you can select which outputs to analyze using flexible target selection strategies.
 
 For contributions, set `method.targets` to a track index, a list of indices,
-a search string, or `all` (use cautiously for models with many outputs).
+`all` (use cautiously for models with many outputs), a track name, or a
+case-insensitive regular expression searched in the model's track names. Each
+selected track is explained separately.
 
 ```bash
 # Analyze specific tracks
@@ -623,11 +625,11 @@ uv run python regrex/interpret.py \
   method=contributions \
   'method.targets=[0,5,10]'
 
-# Find tracks matching a description
+# Explain every track whose name matches (Enformer names use _ for spaces and colons)
 uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=contributions \
-  method.targets=DNASE:K562
+  'method.targets=DNASE_K562'
 ```
 
 ### Discovering Available Targets

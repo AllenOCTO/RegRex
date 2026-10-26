@@ -16,6 +16,7 @@ score zero.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -506,14 +507,7 @@ def resolve_tracks(
     ``None`` selects the only track of a single-track model; a model with several
     tracks needs an explicit choice, so attributions never silently sum tracks.
     """
-    target_names = model.target_names
-    if isinstance(target_names, dict):
-        if species not in target_names:
-            msg = f"species must name one of the model's species {sorted(target_names)}, got {species!r}"
-            logger.error(msg)
-            raise ValueError(msg)
-        target_names = target_names[species]
-    names = list(target_names)
+    names = _track_names(model, species)
     if tracks is None:
         if len(names) != 1:
             msg = (
@@ -537,6 +531,47 @@ def resolve_tracks(
     indices = [position[track] if isinstance(track, str) else track for track in requested]
     _normalise_target_idx(indices, model, species)  # validates integer types and ranges
     return indices, [names[index] for index in indices]
+
+
+def select_tracks(model: BaseModel, query: str, species: str | None = None) -> list[int]:
+    """Select track indices of *model* with a string query.
+
+    A track name of the model selects that track, ``"all"`` selects every track, and
+    any other string is a case-insensitive regular expression searched in the track
+    names, for example ``"K562"`` or ``"DNASE.*K562"``.
+    """
+    names = _track_names(model, species)
+    if query in names:
+        return [names.index(query)]
+    if query == "all":
+        return list(range(len(names)))
+    try:
+        pattern = re.compile(query, re.IGNORECASE)
+    except re.error as error:
+        msg = f"Track query {query!r} is neither a track name, 'all', nor a valid regular expression: {error}"
+        logger.error(msg)
+        raise ValueError(msg) from error
+    indices = [index for index, name in enumerate(names) if pattern.search(name)]
+    if not indices:
+        msg = (
+            f"Track query {query!r} matches none of the model's {len(names)} track names "
+            f"(first: {names[:5]}); use 'all', a track name, or a pattern found in the names."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    return indices
+
+
+def _track_names(model: BaseModel, species: str | None) -> list[str]:
+    """Return *model*'s track names, for *species* when the model has several."""
+    target_names = model.target_names
+    if isinstance(target_names, dict):
+        if species not in target_names:
+            msg = f"species must name one of the model's species {sorted(target_names)}, got {species!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+        target_names = target_names[species]
+    return list(target_names)
 
 
 # ---------------------------------------------------------------------------

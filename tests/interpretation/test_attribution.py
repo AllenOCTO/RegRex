@@ -11,6 +11,7 @@ from regrex.interpretation import (
     observed_scores,
     saliency_map,
 )
+from regrex.interpretation.gradient.attribution import select_tracks
 from regrex.utils.sequence_encoding import NUM_BASES, indices_to_seq
 from tests.interpretation.conftest import ConvScalarModel, LinearScalarModel, MultiSpeciesModel
 
@@ -290,3 +291,20 @@ class TestMultiSpeciesValidation:
         """target_idx=None should skip validation even for multi-species."""
         scores = saliency_map(multi_model, sequences, target_idx=None, species="human")
         assert scores.shape[0] == BATCH
+
+
+class TestSelectTracks:
+    @pytest.mark.parametrize(
+        ("query", "expected"),
+        [("track_1", [1]), ("all", [0, 1, 2]), ("TRACK_[02]", [0, 2])],
+    )
+    def test_selects_by_name_all_or_pattern(self, conv_model, query, expected):
+        assert select_tracks(conv_model, query) == expected
+
+    def test_uses_the_species_track_names(self):
+        assert select_tracks(MultiSpeciesModel(), "all", species="mouse") == [0, 1, 2]
+
+    @pytest.mark.parametrize(("query", "message"), [("DNASE", "matches none"), ("track_[", "regular expression")])
+    def test_unmatched_or_invalid_query_raises(self, conv_model, query, message):
+        with pytest.raises(ValueError, match=message):
+            select_tracks(conv_model, query)

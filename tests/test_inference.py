@@ -628,6 +628,33 @@ class TestRunContributions:
             seeded = {"seed": 7 + row} if algorithm == "integrated_gradients" else {}
             assert options == {"batch_size": 1, "reduce_bins": "mean", "bins": (0, 1), **expected, **seeded}
 
+    @pytest.mark.parametrize(("targets", "expected"), [("all", [0, 1, 2]), ("track_[12]", [1, 2])])
+    def test_contributions_string_targets(self, conv_model, tmp_path: Path, targets, expected):
+        """``targets`` as "all" or a track-name pattern explains each matching track (#478)."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=pd.DataFrame({"sequence": seqs}))
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "plot": {"dpi": 50, "max_plot_points": 50000},
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
+                "method": {
+                    "name": "contributions",
+                    "algorithm": "saliency",
+                    "targets": targets,
+                    "style": "bar",
+                    "n_sequences": 1,
+                    "batch_size": 1,
+                },
+            }
+        )
+
+        run_contributions(conv_model, seq_data, cfg, tmp_path)
+        written = sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("contributions_*.png"))
+        assert written == [f"by_target/target_{i}/contributions_seq0_target{i}.png" for i in expected]
+
     def test_contributions_respects_n_sequences_cap(self, conv_model, tmp_path: Path):
         """When n_sequences > len(sequences), process all without error."""
         from omegaconf import OmegaConf
