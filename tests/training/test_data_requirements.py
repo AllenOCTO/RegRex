@@ -70,6 +70,24 @@ def test_deterministic_rc_keeps_channel_meaning(tmp_path, bins, stranded):
     torch.testing.assert_close(sample["target"], expected)
 
 
+@pytest.mark.parametrize("bins", [1, 4])
+@pytest.mark.parametrize("pair", [None, [0, 1, 2], [1, 0, 2]])
+def test_unstranded_rc_requires_self_pairing_when_present(tmp_path, bins, pair):
+    module, target = _module(tmp_path, bins=bins, strands=["."] * 3, pair=pair)
+    if pair == [1, 0, 2]:
+        with pytest.raises(ValueError, match="track_strand_pair.*unstranded tracks to themselves"):
+            validate_data_requirements(_config(), module)
+    else:
+        validate_data_requirements(_config(), module)
+        torch.testing.assert_close(module.train_dataset[0]["target"], target.flip(0))
+
+
+def test_disabled_rc_does_not_apply_unstranded_permutation(tmp_path):
+    module, target = _module(tmp_path, strands=["."] * 3, pair=[1, 0, 2], p=0)
+    validate_data_requirements(_config(), module)
+    torch.testing.assert_close(module.train_dataset[0]["target"], target)
+
+
 def test_kind_independent_task_and_disabled_rc_allow_unknowns(tmp_path):
     module, _ = _module(tmp_path, kind=None, p=0)
     validate_data_requirements(_config(kind=False, rc=None), module)

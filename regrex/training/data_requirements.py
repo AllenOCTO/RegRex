@@ -56,6 +56,12 @@ def validate_data_requirements(cfg: DictConfig, datamodule: ZarrDataModule) -> N
         for augmentation in rc:
             augmentation.validate(dataset)
             pair = augmentation.strand_pair
+            if strands is not None and not stranded and pair is not None and pair.tolist() != list(range(len(strands))):
+                raise _config_error(
+                    ValueError,
+                    f"Training [{species}]: track_strand_pair must pair unstranded tracks to themselves. "
+                    "Remove the pairing metadata or replace it with one self index per track.",
+                )
             if stranded:
                 if pair is None:
                     pairing_verified = False
