@@ -1,5 +1,8 @@
 """Enforce task-dependent dataset declarations for both API and CLI training."""
 
+from collections.abc import Sequence
+from typing import cast
+
 from omegaconf import DictConfig
 
 from regrex._config import _config_error
@@ -35,13 +38,14 @@ def validate_data_requirements(cfg: DictConfig, datamodule: ZarrDataModule) -> N
         strands = None if info.strand_variable is None else tracks[info.strand_variable].tolist()
         stranded = None if strands is None else any(value != "." for value in strands)
         metadata = info.target_metadata.get(dataset.target_array, {})
+        # open_dataset validates kinds and class names; its frozen mappings expose object values.
         target: TargetFacts = {
-            "kind": metadata.get("kind"),
+            "kind": cast(str | None, metadata.get("kind")),
             "output_bins": dataset.targets.shape[1],
             "num_tracks": dataset.targets.shape[2],
         }
         if "class_order" in metadata:
-            target["class_order"] = list(metadata["class_order"])
+            target["class_order"] = list(cast(Sequence[str], metadata["class_order"]))
         facts: SpeciesFacts = {
             "targets": {dataset.target_array: target},
             "track_ids": tuple(dataset.celltype_names),
