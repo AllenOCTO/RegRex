@@ -189,18 +189,15 @@ class TestISM:
 
 class TestContributionScores:
     @pytest.mark.parametrize(
-        "method",
+        ("method", "extra"),
         [
-            "saliency_map",
-            "integrated_grad",
-            "expected_integrated_grad",
-            "mutagenesis",
+            ("saliency", {}),
+            ("integrated_gradients", {"num_steps": 3, "baseline_type": "zeros"}),
+            ("integrated_gradients", {"num_steps": 3, "num_baselines": 2}),
+            ("ism", {}),
         ],
     )
-    def test_all_methods_return_correct_shape(self, conv_model, sequences, method):
-        extra = {}
-        if "integrated" in method:
-            extra = {"num_steps": 3, "num_baselines": 2}
+    def test_all_methods_return_correct_shape(self, conv_model, sequences, method, extra):
         scores, onehot = contribution_scores(
             conv_model,
             sequences,
@@ -212,7 +209,7 @@ class TestContributionScores:
         assert onehot.shape == (BATCH, SEQ_LEN, NUM_BASES)
 
     def test_invalid_method_raises(self, conv_model, sequences):
-        with pytest.raises(ValueError, match="Unsupported method"):
+        with pytest.raises(ValueError, match="Unknown attribution method"):
             contribution_scores(conv_model, sequences, method="nonexistent")
 
     def test_empty_target_idx_means_combined(self, conv_model, sequences):
@@ -220,7 +217,7 @@ class TestContributionScores:
             conv_model,
             sequences,
             target_idx=[],
-            method="saliency_map",
+            method="saliency",
         )
         # target_idx=[] → None → combined → C=1
         assert scores.shape[1] == 1
@@ -230,7 +227,7 @@ class TestContributionScores:
             conv_model,
             sequences,
             target_idx=0,
-            method="saliency_map",
+            method="saliency",
             output_dir=tmp_path,
         )
         files = list(tmp_path.iterdir())
@@ -241,12 +238,12 @@ class TestContributionScores:
     def test_out_of_range_target_idx_raises(self, conv_model, sequences):
         """target_idx beyond model track count should fail immediately."""
         with pytest.raises(IndexError, match="out of range"):
-            contribution_scores(conv_model, sequences, target_idx=999, method="saliency_map")
+            contribution_scores(conv_model, sequences, target_idx=999, method="saliency")
 
     def test_string_target_idx_raises(self, conv_model, sequences):
         """Non-integer target_idx should fail with TypeError."""
         with pytest.raises(TypeError, match="integers"):
-            contribution_scores(conv_model, sequences, target_idx=["a"], method="saliency_map")
+            contribution_scores(conv_model, sequences, target_idx=["a"], method="saliency")
 
 
 class TestMultiSpeciesValidation:

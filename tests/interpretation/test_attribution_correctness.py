@@ -267,7 +267,7 @@ class TestISM:
 
     def test_dispatcher_logo_is_not_empty(self, conv_model, padded_sequences):
         """Raw deltas are zero at the observed base; the dispatcher centres them for logos."""
-        scores, _ = contribution_scores(conv_model, padded_sequences, target_idx=0, method="mutagenesis")
+        scores, _ = contribution_scores(conv_model, padded_sequences, target_idx=0, method="ism")
         assert observed_scores(scores, padded_sequences.integer_encoded).abs().sum() > 0
 
 

@@ -56,7 +56,7 @@ uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=contributions \
   method.backend=gradient \
-  method.algorithm=saliency_map
+  method.algorithm=saliency
 
 # Or use tangermeme backend (more robust for Enformer, requires more compute)
 uv run python regrex/interpret.py \
@@ -95,8 +95,9 @@ uv run python regrex/inference.py \
 
 | Method | Backend | Speed | Memory | Best For |
 |--------|---------|-------|--------|----------|
-| `saliency_map` | gradient | Fast | Low | Quick exploration, debugging |
-| `integrated_grad` | gradient | Medium | Medium | More accurate than saliency |
+| `saliency` | gradient | Fast | Low | Quick exploration, debugging |
+| `integrated_gradients` | gradient | Medium | Medium | Scores add up to the prediction change; check the completeness residual |
+| `ism` | gradient | Slow (one forward pass per substitution) | Low | Exact effect of every single-base change |
 | `deep_lift_shap` | tangermeme | Slow | High | Most robust, publication quality |
 
 ### Interpretation and Inference Pipeline Architecture
@@ -138,8 +139,8 @@ Sequences → One-hot encode → Attribution backend → Attributions (N, L, 4)
                      ┌───────────────┴───────────────┐
                      ▼                               ▼
               Gradient Backend              Tangermeme Backend
-              (saliency_map,                (deep_lift_shap with
-               integrated_grad)              shuffled references)
+              (saliency,                    (deep_lift_shap with
+               integrated_gradients, ism)    shuffled references)
 ```
 
 **Seqlets method:**
@@ -799,7 +800,7 @@ uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=contributions \
   method.backend=gradient \
-  method.algorithm=saliency_map \
+  method.algorithm=saliency \
   method.target_idx=0 \
   method.n_sequences=10
 
