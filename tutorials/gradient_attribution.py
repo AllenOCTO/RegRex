@@ -169,8 +169,9 @@ logger.info(f"Saliency scores shape: {saliency_scores.shape}")
 # ## Integrated gradients
 #
 # Path-integrates the gradient from a baseline to the input.  More accurate
-# than saliency but slower.  `baseline_type="random"` (expected IG) averages
-# over multiple dinucleotide-shuffled baselines.
+# than saliency but slower.  `baseline_type="dinucleotide_shuffle"` (expected IG,
+# the default) averages over dinucleotide-shuffled references that keep N and
+# padding fixed.
 
 # %%
 ig_scores = integrated_gradients(
@@ -178,7 +179,7 @@ ig_scores = integrated_gradients(
     seq_data,
     target_idx=TARGET_IDX,
     species="human",
-    baseline_type="random",
+    baseline_type="dinucleotide_shuffle",
     num_baselines=5,  # use more (e.g. 25) for publication-quality results
     num_steps=10,  # use more (e.g. 50) for publication-quality results
     batch_size=1,  # Enformer backward activations require microbatching on a 48 GB GPU

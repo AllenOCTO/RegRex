@@ -3,16 +3,15 @@
 Per-sequence batching and one-hot/device handling now live on
 :class:`~regrex.data.base.BaseSequenceData`.  This module
 keeps only helpers that operate on pre-built tensors (model output
-reductions, baseline construction, batched forward/backward over
-already-materialised tensors).
+reductions and integrated-gradients references).
 """
 
 from contextlib import contextmanager
 
 import torch
 
-from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import NUM_BASES, indices_to_onehot
 
 logger = setup_logger(__name__)
 
@@ -70,72 +69,76 @@ def reduce_output(
         raise ValueError(msg)
 
 
-def make_baselines(
-    x_onehot: torch.Tensor,
-    baseline_type: str,
-    num_samples: int = 25,
+REFERENCE_TYPES = ("zeros", "shuffle", "dinucleotide_shuffle")
+
+
+def concrete_base_mask(integer_encoded: torch.Tensor) -> torch.Tensor:
+    """Return ``True`` where the canonical integer encoding holds A, C, G or T.
+
+    N and padding are ``False``: attribution methods hold them fixed and score them zero.
+    """
+    return (integer_encoded >= 0) & (integer_encoded < NUM_BASES)
+
+
+def make_references(
+    integer_encoded: torch.Tensor,
+    reference_type: str,
+    num_references: int = 25,
     seed: int = 42,
 ) -> torch.Tensor:
-    """Create baseline sequences for integrated gradients.
+    """Build integrated-gradients references for one sequence, holding N and padding fixed.
 
     Parameters
     ----------
-    x_onehot
-        One-hot input ``(B, L, 4)``.
-    baseline_type
-        ``"zeros"`` for a single zero baseline, ``"random"`` for shuffled
-        sequence baselines.
-    num_samples
-        Number of shuffled baselines (only used with ``baseline_type="random"``).
+    integer_encoded
+        One integer-encoded sequence ``(L,)``.
+    reference_type
+        ``"zeros"`` sets every A/C/G/T position to the all-zero row (one reference);
+        ``"shuffle"`` permutes the A/C/G/T bases among A/C/G/T positions;
+        ``"dinucleotide_shuffle"`` dinucleotide-shuffles the A/C/G/T bases read in order,
+        skipping N and padding, and writes them back to those positions.
+    num_references
+        Number of shuffled references; ``"zeros"`` always returns one.
     seed
-        RNG seed for reproducible shuffling.
+        RNG seed for the shuffles.
 
     Returns
     -------
-    Baselines of shape ``(B, n_baselines, L, 4)`` where n_baselines is 1 for
-    zeros or ``num_samples`` for random.
+    One-hot references ``(R, L, 4)``, ``float32``, on the input's device. N and padding
+    positions equal the input's one-hot rows exactly, so they never move along the path.
     """
-    if baseline_type == "zeros":
-        return torch.zeros_like(x_onehot).unsqueeze(1)  # (B, 1, L, 4)
+    if integer_encoded.ndim != 1:
+        msg = f"make_references takes one sequence (L,), got shape {tuple(integer_encoded.shape)}"
+        logger.error(msg)
+        raise ValueError(msg)
+    if reference_type not in REFERENCE_TYPES:
+        msg = f"Unknown reference type {reference_type!r}; choose from {REFERENCE_TYPES}."
+        logger.error(msg)
+        raise ValueError(msg)
+    if num_references < 1:
+        msg = f"num_references must be positive, got {num_references}"
+        logger.error(msg)
+        raise ValueError(msg)
 
-    if baseline_type == "random":
-        B, L, num_bases = x_onehot.shape
-        baselines = torch.zeros(B, num_samples, L, num_bases, dtype=x_onehot.dtype, device=x_onehot.device)
-        gen = torch.Generator(device=x_onehot.device)
-        if seed is not None:
-            gen.manual_seed(seed)
-        for b in range(B):
-            for s in range(num_samples):
-                perm = torch.randperm(L, device=x_onehot.device, generator=gen)
-                baselines[b, s] = x_onehot[b, perm]
-        return baselines
+    concrete = concrete_base_mask(integer_encoded)
+    if reference_type == "zeros":
+        reference = indices_to_onehot(integer_encoded).float()
+        reference[concrete] = 0.0
+        return reference.unsqueeze(0)
 
-    msg = f"Unknown baseline_type {baseline_type!r}. Must be 'zeros' or 'random'."
-    logger.error(msg)
-    raise ValueError(msg)
+    positions = concrete.nonzero().squeeze(1)
+    bases = integer_encoded[positions].cpu()
+    references = integer_encoded.cpu().repeat(num_references, 1)  # (R, L)
+    if reference_type == "shuffle":
+        generator = torch.Generator().manual_seed(seed)
+        shuffled = torch.stack([bases[torch.randperm(len(bases), generator=generator)] for _ in range(num_references)])
+    elif len(bases) < 3:
+        # Too few bases to form a dinucleotide path; the shuffle is the identity.
+        shuffled = bases.repeat(num_references, 1)
+    else:
+        from tangermeme.ersatz import dinucleotide_shuffle
 
-
-def _batched_gradients(
-    inputs: torch.Tensor,
-    model: BaseModel,
-    tidx: int | None,
-    species: str | None,
-    reduce_bins: str,
-    batch_size: int,
-) -> torch.Tensor:
-    """Compute gradients of model output w.r.t. *inputs* in batches.
-
-    Returns a tensor with the same shape as *inputs*.
-    """
-    all_grads = []
-
-    n = inputs.shape[0]
-    for start in range(0, n, batch_size):
-        end = min(start + batch_size, n)
-        chunk = inputs[start:end].detach().clone().requires_grad_(True)
-        out = model.forward_onehot(chunk, species=species)
-        scalar = reduce_output(out, tidx, reduce_bins)
-        (grad,) = torch.autograd.grad(scalar.sum(), chunk)
-        all_grads.append(grad.detach())
-
-    return torch.cat(all_grads, dim=0)
+        onehot = indices_to_onehot(bases).float().T.unsqueeze(0)  # (1, 4, K)
+        shuffled = dinucleotide_shuffle(onehot, n=num_references, random_state=seed)[0].argmax(dim=1)  # (R, K)
+    references[:, positions.cpu()] = shuffled
+    return indices_to_onehot(references.to(integer_encoded.device)).float()
