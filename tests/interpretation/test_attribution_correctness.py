@@ -13,7 +13,7 @@ from regrex.interpretation import (
     observed_scores,
     saliency_map,
 )
-from regrex.interpretation.utils import concrete_base_mask, make_references, reduce_output
+from regrex.interpretation.utils import concrete_base_mask, make_baselines, reduce_output
 from regrex.utils.sequence_encoding import NUM_BASES, PADDING_INDEX, indices_to_onehot, indices_to_seq
 from tests.interpretation.conftest import ConvScalarModel
 
@@ -60,11 +60,11 @@ def _slow_raw_ig(model, onehot, references, target, num_steps):
 
 
 class TestReferences:
-    @pytest.mark.parametrize("reference_type", ["zeros", "shuffle", "dinucleotide_shuffle"])
-    def test_fixed_positions_equal_input(self, padded_sequences, reference_type):
+    @pytest.mark.parametrize("baseline_type", ["zeros", "shuffle", "dinucleotide_shuffle"])
+    def test_fixed_positions_equal_input(self, padded_sequences, baseline_type):
         integer_encoded = padded_sequences.integer_encoded[1]
         integer_encoded[30] = 4  # an interior N as well as the padding flanks
-        references = make_references(integer_encoded, reference_type, num_references=4, seed=0)
+        references = make_baselines(integer_encoded, baseline_type, num_baselines=4, seed=0)
         fixed = ~concrete_base_mask(integer_encoded)
         onehot = indices_to_onehot(integer_encoded).float()
         assert fixed.sum() > 1
@@ -74,14 +74,14 @@ class TestReferences:
         integer_encoded = padded_sequences.integer_encoded[0]
         concrete = concrete_base_mask(integer_encoded)
         counts = indices_to_onehot(integer_encoded).float()[concrete].sum(dim=0)
-        for reference_type in ("shuffle", "dinucleotide_shuffle"):
-            references = make_references(integer_encoded, reference_type, num_references=3, seed=0)
+        for baseline_type in ("shuffle", "dinucleotide_shuffle"):
+            references = make_baselines(integer_encoded, baseline_type, num_baselines=3, seed=0)
             torch.testing.assert_close(references[:, concrete].sum(dim=1), counts.expand(3, -1))
             assert not torch.equal(references[0], indices_to_onehot(integer_encoded).float())
 
     def test_dinucleotide_shuffle_preserves_dinucleotides(self):
         integer_encoded = torch.randint(0, NUM_BASES, (200,), generator=torch.Generator().manual_seed(2))
-        references = make_references(integer_encoded, "dinucleotide_shuffle", num_references=2, seed=0)
+        references = make_baselines(integer_encoded, "dinucleotide_shuffle", num_baselines=2, seed=0)
 
         def dinucleotides(seq):
             return torch.bincount(seq[:-1] * NUM_BASES + seq[1:], minlength=NUM_BASES**2)
@@ -91,13 +91,13 @@ class TestReferences:
 
     def test_seeded(self, padded_sequences):
         integer_encoded = padded_sequences.integer_encoded[0]
-        first = make_references(integer_encoded, "dinucleotide_shuffle", 3, seed=5)
-        torch.testing.assert_close(first, make_references(integer_encoded, "dinucleotide_shuffle", 3, seed=5))
-        assert not torch.equal(first, make_references(integer_encoded, "dinucleotide_shuffle", 3, seed=6))
+        first = make_baselines(integer_encoded, "dinucleotide_shuffle", 3, seed=5)
+        torch.testing.assert_close(first, make_baselines(integer_encoded, "dinucleotide_shuffle", 3, seed=5))
+        assert not torch.equal(first, make_baselines(integer_encoded, "dinucleotide_shuffle", 3, seed=6))
 
-    def test_unknown_reference_type_raises(self, padded_sequences):
-        with pytest.raises(ValueError, match="Unknown reference type"):
-            make_references(padded_sequences.integer_encoded[0], "random")
+    def test_unknown_baseline_type_raises(self, padded_sequences):
+        with pytest.raises(ValueError, match="Unknown baseline type"):
+            make_baselines(padded_sequences.integer_encoded[0], "random")
 
 
 class TestIntegratedGradients:
@@ -119,7 +119,7 @@ class TestIntegratedGradients:
         for row in range(len(padded_sequences)):
             integer_encoded = padded_sequences.integer_encoded[row]
             onehot = indices_to_onehot(integer_encoded).float()
-            references = make_references(integer_encoded, baseline_type, num_baselines, seed + row)
+            references = make_baselines(integer_encoded, baseline_type, num_baselines, seed + row)
             for ci, target in enumerate([0, 2]):
                 raw = _slow_raw_ig(conv_model, onehot, references, target, num_steps)
                 torch.testing.assert_close(observed[row, ci].sum(dim=-1), raw.sum(dim=-1), atol=1e-5, rtol=1e-4)
@@ -138,7 +138,7 @@ class TestIntegratedGradients:
         with torch.no_grad():
             for row in range(len(padded_sequences)):
                 integer_encoded = padded_sequences.integer_encoded[row]
-                references = make_references(integer_encoded, "dinucleotide_shuffle", 3, 3 + row)
+                references = make_baselines(integer_encoded, "dinucleotide_shuffle", 3, 3 + row)
                 onehot = indices_to_onehot(integer_encoded).float().unsqueeze(0)
                 for ci in range(2):
                     delta = _target(conv_model, onehot, ci) - _target(conv_model, references, ci).mean()

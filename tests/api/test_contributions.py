@@ -1,0 +1,130 @@
+"""Public contribution scores: input conversion, track selection and the result record."""
+
+import matplotlib
+
+matplotlib.use("Agg")
+
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+
+import regrex
+from regrex.data.sequence_data import SequenceData
+from regrex.interpretation import integrated_gradients
+from regrex.utils.sequence_encoding import NUM_BASES, PADDING_INDEX, indices_to_seq
+from tests.interpretation.conftest import ConvScalarModel
+
+SEQ_LEN = 32
+TRACKS = ["track_0", "track_1", "track_2"]
+
+
+@pytest.fixture()
+def model():
+    torch.manual_seed(0)
+    module = ConvScalarModel(seq_len=SEQ_LEN, num_tracks=len(TRACKS))
+    return regrex.Model.from_module(module)
+
+
+@pytest.fixture()
+def integer_encoded():
+    return torch.randint(0, NUM_BASES, (3, SEQ_LEN), generator=torch.Generator().manual_seed(4)).numpy()
+
+
+def _data(integer_encoded):
+    return regrex.Data.from_arrays(
+        integer_encoded,
+        np.zeros((len(integer_encoded), 1, len(TRACKS)), dtype=np.float32),
+        tracks=pd.DataFrame({"track_id": ["a", "b", "c"]}),
+        sequences=pd.DataFrame({"id": ["r0", "r1", "r2"], "split": ["train", "val", "test"]}),
+        species="human",
+        target_metadata={"target": {"kind": "continuous"}},
+    )
+
+
+def test_integrated_gradients_from_strings(model, integer_encoded):
+    strings = [indices_to_seq(row) for row in integer_encoded]
+    result = regrex.contributions(model, strings, tracks=["track_2", 0], num_baselines=2, num_steps=4)
+    assert result.scores.shape == (3, 2, SEQ_LEN, NUM_BASES)
+    assert result.tracks == ("track_2", "track_0")
+    assert result.sequence_ids == ("seq_0", "seq_1", "seq_2")
+    assert result.method == "integrated_gradients"
+    assert result.completeness_residual is not None and result.completeness_residual.shape == (3, 2)
+    expected = integrated_gradients(
+        model.module,
+        SequenceData.from_model(strings, model.module),
+        target_idx=[2, 0],
+        num_baselines=2,
+        num_steps=4,
+    )
+    np.testing.assert_allclose(result.scores, expected.numpy())
+
+
+def test_strings_arrays_and_data_agree(model, integer_encoded):
+    strings = [indices_to_seq(row) for row in integer_encoded]
+    from_strings = regrex.contributions(model, strings, tracks="track_1", method="saliency")
+    from_array = regrex.contributions(model, integer_encoded, tracks="track_1", method="saliency")
+    from_data = regrex.contributions(model, _data(integer_encoded), tracks="track_1", method="saliency")
+    np.testing.assert_array_equal(from_strings.scores, from_array.scores)
+    np.testing.assert_array_equal(from_strings.scores, from_data.scores)
+    assert from_data.sequence_ids == ("r0", "r1", "r2")
+    np.testing.assert_array_equal(from_data.sequences, integer_encoded)
+
+
+def test_observed_keeps_only_the_observed_base(model, integer_encoded):
+    result = regrex.contributions(model, integer_encoded, tracks=0, method="ism")
+    observed = result.observed
+    nonzero_bases = (observed != 0).sum(axis=-1)
+    assert nonzero_bases.max() == 1
+    rows, positions = np.nonzero(nonzero_bases[:, 0])
+    assert len(rows) > 0
+    np.testing.assert_array_equal(
+        np.abs(observed[rows, 0, positions]).argmax(axis=-1), integer_encoded[rows, positions]
+    )
+    assert result.completeness_residual is None
+
+
+def test_ism_window_and_padding(model):
+    short = indices_to_seq(np.zeros(20, dtype=np.int64) + 2)
+    result = regrex.contributions(model, short, tracks=1, method="ism", positions=(0, 16))
+    padded = result.sequences[0] == PADDING_INDEX
+    assert padded.sum() == SEQ_LEN - 20
+    assert np.abs(result.scores[0, 0][padded]).sum() == 0
+    assert np.abs(result.scores[0, 0, 16:]).sum() == 0
+
+
+def test_tracks_required_for_multi_track_model(model, integer_encoded):
+    with pytest.raises(ValueError, match="Choose tracks"):
+        regrex.contributions(model, integer_encoded)
+
+
+def test_unknown_track_name_raises(model, integer_encoded):
+    with pytest.raises(KeyError, match="Unknown track"):
+        regrex.contributions(model, integer_encoded, tracks="missing")
+
+
+@pytest.mark.parametrize(
+    ("method", "option"),
+    [("integrated_gradients", {"positions": (0, 4)}), ("ism", {"num_steps": 3}), ("saliency", {"seed": 1})],
+)
+def test_option_of_another_method_raises(model, integer_encoded, method, option):
+    with pytest.raises(ValueError, match="does not take"):
+        regrex.contributions(model, integer_encoded, tracks=0, method=method, **option)
+
+
+def test_rejects_a_bare_module(model, integer_encoded):
+    with pytest.raises(TypeError, match="Model.from_module"):
+        regrex.contributions(model.module, integer_encoded, tracks=0)
+
+
+def test_rejects_float_arrays(model, integer_encoded):
+    with pytest.raises(TypeError, match="integer-encoded"):
+        regrex.contributions(model, integer_encoded.astype(float), tracks=0)
+
+
+def test_plot_draws_content_by_default(model):
+    result = regrex.contributions(model, "ACGT" * 5, tracks="track_0", method="saliency")
+    assert (result.sequences[0] == PADDING_INDEX).sum() == SEQ_LEN - 20
+    figure = result.plot("seq_0", "track_0")
+    left, right = figure.axes[0].get_xlim()
+    assert right - left < 21  # the 20 content positions, not the padded input

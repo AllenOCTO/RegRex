@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from ._config_context import set_config_dirs
+from .contributions import Contributions, contributions
 from .data import Data, TargetMetadata
 from .model import Model
 from .task import Task
 from .training import TrainingResult, TrainingStageResult
 
 __all__ = [
+    "Contributions",
+    "contributions",
     "Data",
     "TargetMetadata",
     "Model",

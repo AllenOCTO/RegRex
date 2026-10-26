@@ -29,6 +29,8 @@ from regrex import (
 from regrex.experiments import Training
 
 PUBLIC_EXPORTS = (
+    "Contributions",
+    "contributions",
     "Data",
     "TargetMetadata",
     "Model",

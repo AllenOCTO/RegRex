@@ -16,7 +16,9 @@ score zero.
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -25,7 +27,7 @@ from regrex.data.base import BaseSequenceData
 from regrex.interpretation.utils import (
     concrete_base_mask,
     eval_mode,
-    make_references,
+    make_baselines,
     reduce_output,
 )
 from regrex.models.base import BaseModel
@@ -119,11 +121,11 @@ def integrated_gradients(
 
     Use ``baseline_type="zeros"`` for standard IG, or a shuffle (default
     ``"dinucleotide_shuffle"``) for expected IG averaged over ``num_baselines``
-    references. References come from :func:`~regrex.interpretation.utils.make_references`
+    baselines. Baselines come from :func:`~regrex.interpretation.utils.make_baselines`
     and hold N and padding fixed.
 
-    For reference *r* and path-integrated gradient *g*, the hypothetical score of base *c*
-    is ``g_c - sum_d r_d * g_d``, averaged over references. At each A/C/G/T position the
+    For baseline *r* and path-integrated gradient *g*, the hypothetical score of base *c*
+    is ``g_c - sum_d r_d * g_d``, averaged over baselines. At each A/C/G/T position the
     observed base's score (see :func:`observed_scores`) equals that position's raw
     ``sum_d (x_d - r_d) * g_d``, so observed scores sum to ``f(x) - mean_r f(r)`` up to
     the integration error. N and padding positions are zero.
@@ -142,13 +144,13 @@ def integrated_gradients(
     baseline_type
         ``"zeros"``, ``"shuffle"`` or ``"dinucleotide_shuffle"``.
     num_baselines
-        Number of shuffled references (ignored for ``"zeros"``, which has one).
+        Number of shuffled baselines (ignored for ``"zeros"``, which has one).
     num_steps
-        Number of trapezoid intervals between reference and input.
+        Number of trapezoid intervals between baseline and input.
     reduce_bins
         How to reduce across output bins before backprop.
     batch_size
-        Maximum path points per forward/backward pass. Points from all references of a
+        Maximum path points per forward/backward pass. Points from all baselines of a
         sequence share batches.
     seed
         Base seed for the shuffles; sequence *i* uses ``seed + i``.
@@ -216,7 +218,7 @@ def integrated_gradients_with_residual(
     with eval_mode(model):
         for start, _end, batch in x.iter_onehot_batches(1, desc="IG"):
             seq = batch.detach()  # (1, L, 4)
-            references = make_references(
+            references = make_baselines(
                 integer_encoded[start].to(device), baseline_type, num_baselines, seed + start
             )  # (R, L, 4)
             n_points = len(references) * points_per_reference
@@ -231,7 +233,7 @@ def integrated_gradients_with_residual(
                 step = point % points_per_reference
                 path = (reference + alphas[step, None, None] * (seq - reference)).requires_grad_(True)
                 outputs = _target_outputs(model, path, target_indices, species, reduce_bins)  # (b, C)
-                # The path endpoints are the references (step 0) and the input (last step).
+                # The path endpoints are the baselines (step 0) and the input (last step).
                 reference_output += outputs[step == 0].detach().sum(dim=0)
                 input_output += outputs[step == num_steps].detach().sum(dim=0)
                 for ci in range(n_targets):
@@ -373,6 +375,107 @@ def observed_scores(scores: torch.Tensor, integer_encoded: torch.Tensor) -> torc
 
 
 # ---------------------------------------------------------------------------
+# Method dispatch
+# ---------------------------------------------------------------------------
+
+#: Attribution methods and the options each accepts besides ``reduce_bins`` and ``batch_size``.
+ATTRIBUTION_METHODS: dict[str, frozenset[str]] = {
+    "saliency": frozenset(),
+    "integrated_gradients": frozenset({"baseline_type", "num_baselines", "num_steps", "seed"}),
+    "ism": frozenset({"positions"}),
+}
+
+
+def attribute(
+    model: BaseModel,
+    x: BaseSequenceData,
+    target_idx: int | list[int] | None,
+    method: str,
+    *,
+    species: str | None = None,
+    **options: Any,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Run one attribution method and return hypothetical scores.
+
+    Parameters
+    ----------
+    model, x, target_idx, species
+        As for :func:`saliency_map`.
+    method
+        ``"saliency"`` (:func:`saliency_map`), ``"integrated_gradients"``
+        (:func:`integrated_gradients`) or ``"ism"`` (:func:`center_ism` of
+        :func:`in_silico_mutagenesis`).
+    **options
+        ``reduce_bins``, ``batch_size`` and the method's own options listed in
+        :data:`ATTRIBUTION_METHODS`; any other option raises.
+
+    Returns
+    -------
+    ``(scores, residual)`` on CPU: hypothetical scores ``(N, C, L, 4)`` and, for
+    integrated gradients, the completeness residual ``(N, C)``; ``None`` otherwise.
+    """
+    if method not in ATTRIBUTION_METHODS:
+        msg = f"Unknown attribution method {method!r}; choose from {sorted(ATTRIBUTION_METHODS)}."
+        logger.error(msg)
+        raise ValueError(msg)
+    allowed = ATTRIBUTION_METHODS[method] | {"reduce_bins", "batch_size"}
+    unknown = sorted(set(options) - allowed)
+    if unknown:
+        msg = f"Method {method!r} does not take {unknown}; its options are {sorted(allowed)}."
+        logger.error(msg)
+        raise ValueError(msg)
+    if method == "saliency":
+        return saliency_map(model, x, target_idx=target_idx, species=species, **options), None
+    if method == "integrated_gradients":
+        return integrated_gradients_with_residual(model, x, target_idx=target_idx, species=species, **options)
+    deltas = in_silico_mutagenesis(model, x, target_idx=target_idx, species=species, **options)
+    return center_ism(deltas), None
+
+
+def resolve_tracks(
+    model: BaseModel,
+    tracks: str | int | Sequence[str | int] | None,
+    species: str | None = None,
+) -> tuple[list[int], list[str]]:
+    """Resolve track names or indices to validated ``(indices, names)`` for *model*.
+
+    ``None`` selects the only track of a single-track model; a model with several
+    tracks needs an explicit choice, so attributions never silently sum tracks.
+    """
+    target_names = model.target_names
+    if isinstance(target_names, dict):
+        if species not in target_names:
+            msg = f"species must name one of the model's species {sorted(target_names)}, got {species!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+        target_names = target_names[species]
+    names = list(target_names)
+    if tracks is None:
+        if len(names) != 1:
+            msg = (
+                f"Choose tracks to explain: the model has {len(names)} tracks "
+                f"(first: {names[:5]}); pass names or indices as tracks=."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        return [0], names
+    requested = [tracks] if isinstance(tracks, (str, int)) else list(tracks)
+    if not requested or len(set(requested)) != len(requested):
+        msg = f"tracks must be non-empty and unique, got {requested}"
+        logger.error(msg)
+        raise ValueError(msg)
+    position = {name: i for i, name in enumerate(names)}
+    unknown = [track for track in requested if isinstance(track, str) and track not in position]
+    if unknown:
+        msg = f"Unknown track names {unknown[:5]}; the model's tracks start {names[:5]}."
+        logger.error(msg)
+        raise KeyError(msg)
+    indices = [position[track] if isinstance(track, str) else track for track in requested]
+    _normalise_target_idx(indices, model, species)  # validates integer types and ranges
+    return indices, [names[index] for index in indices]
+
+
+# ---------------------------------------------------------------------------
 # Top-level dispatcher
 # ---------------------------------------------------------------------------
 
@@ -427,7 +530,7 @@ def contribution_scores(
     ``(scores, one_hot)`` on CPU, where *scores* has shape
     ``(N, C, L, 4)`` and *one_hot* has shape ``(N, L, 4)``. *scores* are hypothetical
     (``"mutagenesis"`` returns :func:`center_ism` deltas); :func:`observed_scores` keeps the
-    observed bases.  ``"expected_integrated_grad"`` uses dinucleotide-shuffled references
+    observed bases.  ``"expected_integrated_grad"`` uses dinucleotide-shuffled baselines
     unless ``baseline_type`` is passed.
     """
     if isinstance(target_idx, list) and len(target_idx) == 0:
@@ -436,26 +539,20 @@ def contribution_scores(
     if batch_size is not None:
         kwargs["batch_size"] = batch_size
 
-    if method == "saliency_map":
-        scores = saliency_map(model, x, target_idx=target_idx, species=species, **kwargs)
-    elif method == "integrated_grad":
-        scores = integrated_gradients(
-            model,
-            x,
-            target_idx=target_idx,
-            species=species,
-            baseline_type="zeros",
-            **kwargs,
-        )
-    elif method == "expected_integrated_grad":
-        scores = integrated_gradients(model, x, target_idx=target_idx, species=species, **kwargs)
-    elif method == "mutagenesis":
-        scores = center_ism(in_silico_mutagenesis(model, x, target_idx=target_idx, species=species, **kwargs))
-    else:
-        raise ValueError(
-            f"Unsupported method: {method!r}. Choose from: "
-            "'saliency_map', 'integrated_grad', 'expected_integrated_grad', 'mutagenesis'."
-        )
+    legacy_methods = {
+        "saliency_map": ("saliency", {}),
+        "integrated_grad": ("integrated_gradients", {"baseline_type": "zeros"}),
+        "expected_integrated_grad": ("integrated_gradients", {}),
+        "mutagenesis": ("ism", {}),
+    }
+    if method not in legacy_methods:
+        msg = f"Unsupported method: {method!r}. Choose from: {', '.join(map(repr, legacy_methods))}."
+        logger.error(msg)
+        raise ValueError(msg)
+    attribution_method, fixed_options = legacy_methods[method]
+    if method == "integrated_grad":
+        kwargs.pop("num_baselines", None)  # one zero baseline; the CLI passes the IG options together
+    scores, _residual = attribute(model, x, target_idx, attribution_method, species=species, **fixed_options, **kwargs)
 
     # Assemble one_hot on CPU by streaming batches (avoids materialising on GPU).
     # Use the caller's batch_size when supplied so memory tuning is consistent
