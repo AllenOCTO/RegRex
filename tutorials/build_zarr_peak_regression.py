@@ -27,8 +27,8 @@
 #
 # | Stage | Call | What it does |
 # | --- | --- | --- |
-# | Build | `build_from_cfg(cfg)` | Reads FASTA + BED + bigWigs, writes the `.zarr` dataset |
-# | Read | `Data(path).select(...)` | Opens the store read-only for inspection |
+# | Build | `Data.from_bigwigs(...)` | Reads FASTA + BED + bigWigs into a dataset |
+# | Write | `data.to_zarr(path)` | Persists the dataset as a `.zarr` store |
 # | Summarise | `data.preview()` | Counts, input length, target shapes, missing declarations |
 # | Score | `compute_specificity(...)` | Flags cell-type-specific regions from stored targets |
 
@@ -48,7 +48,6 @@ from pprint import pprint
 
 from regrex import Data
 from regrex.data.specificity import compute_specificity
-from regrex.data.zarr_build import build_from_cfg
 
 # Edit these to the locations you downloaded the tutorial data into.
 genome_dir = Path("data/genomes/human")  # from s3://regrex-data/genomes/human/
@@ -76,8 +75,8 @@ print(f"{len(bigwigs)} tracks:", ", ".join(bigwigs))
 # %% [markdown]
 # ## Configure and build the Zarr dataset
 #
-# `build_from_cfg` builds the dataset from Python. We will walk through the config below, which
-#  describes the shape of each training example:
+# `Data.from_bigwigs` builds the dataset directly from the input files. The arguments below
+# describe the shape of each training example:
 #
 # - Each example spans a `2114`-bp DNA window. The model reads the whole window but only predicts
 #   signal over the central `500` bp (`bp_centered` alignment), leaving ~800 bp of context on each
@@ -88,28 +87,18 @@ print(f"{len(bigwigs)} tracks:", ", ".join(bigwigs))
 #   a data augmentation, without having to re-read the genome.
 
 # %%
-cfg = {
-    "out_zarr": zarr_root,
-    "sequence_length": 2114,  # DNA bases supplied to the model
-    "target_length": 500,     # width of the measured region
-    "bin_size": 500,          # average all 500 bases into one value per track
-    "target_alignment": "bp_centered", # place that region at the center of the DNA sequence.
-    "aggregation_method": "mean",
-    "shift_pad": 3,  # enable optional input shifting by up to 3 extra bases.
-    "store_seq_onehot": False,
-    "batch_size": 2048,
-    "chunk_size": 8,
-    "n_workers": 16,
-    "species": {
-        "human": {
-            "fasta": str(fasta_file),
-            "bed": str(bed_file),
-            "chrom_mapping": None,
-            "bigwigs": bigwigs,
-        }
-    },
-}
-build_from_cfg(cfg)
+data = Data.from_bigwigs(
+    regions=bed_file,  # BED path or coordinate DataFrame
+    genome=fasta_file,
+    bigwigs=bigwigs,
+    species="human",
+    sequence_length=2114,  # DNA bases supplied to the model
+    target_length=500,  # width of the measured region
+    bin_size=500,  # average all 500 bases into one value per track
+    target_alignment="bp_centered",  # center the measured region in the DNA sequence
+    shift_pad=3,  # enable optional input shifting by up to 3 extra bases
+)
+data = data.to_zarr(zarr_root)
 print("Store written to", zarr_root)
 
 # %% [markdown]
@@ -119,7 +108,6 @@ print("Store written to", zarr_root)
 # any undeclared fields.
 
 # %%
-data = Data(zarr_root).select(species="human")
 summary = data.preview()
 pprint(summary, sort_dicts=False)
 
