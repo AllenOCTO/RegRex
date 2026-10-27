@@ -1,4 +1,4 @@
-"""The shipped ``generator=ledidi_smoke`` example, run for real on CPU.
+"""The shipped ``generator=demo/ledidi`` example, run for real on CPU.
 
 This is the executable form of the documented end-to-end check: a real DilatedCNN,
 real Ledidi optimization and the real artifact layout, with no checkpoint, download
@@ -18,7 +18,7 @@ from regrex.utils.generation_output_utils import parse_design_fasta
 
 CONF = Path(__file__).resolve().parents[2] / "conf"
 _DESIGN_LENGTH = 128
-_EDITABLE = range(32, 96)  # conf/generator/ledidi_smoke.yaml freezes both flanks
+_EDITABLE = range(32, 96)  # conf/generator/demo/ledidi.yaml freezes both flanks
 _EDIT_ALLOWANCE = 64  # hard_edit_budget_fraction 0.5 of 128
 
 
@@ -27,7 +27,7 @@ def _run(tmp_path: Path, overrides: list[str]) -> Path:
         cfg = compose(
             config_name="config_generate",
             overrides=[
-                "generator=ledidi_smoke",
+                "generator=demo/ledidi",
                 "generation_objective@generator.generation_objective=composite_specificity",
                 "data=generate/random",
                 f"data.length={_DESIGN_LENGTH}",
@@ -53,42 +53,42 @@ def _read_sequence(path: Path) -> str:
 
 
 @pytest.fixture(scope="module")
-def smoke_output(tmp_path_factory) -> Path:
-    return _run(tmp_path_factory.mktemp("smoke"), overrides=[])
+def demo_output(tmp_path_factory) -> Path:
+    return _run(tmp_path_factory.mktemp("demo"), overrides=[])
 
 
-def test_writes_the_documented_artifacts(smoke_output: Path):
-    assert (smoke_output / "original_sequence.txt").exists()
-    assert (smoke_output / "sequences.fasta").exists()
-    designed = sorted(smoke_output.glob("designed_sequence_*.txt"))
+def test_writes_the_documented_artifacts(demo_output: Path):
+    assert (demo_output / "original_sequence.txt").exists()
+    assert (demo_output / "sequences.fasta").exists()
+    designed = sorted(demo_output.glob("designed_sequence_*.txt"))
     assert [p.name for p in designed] == [f"designed_sequence_rank{i}.txt" for i in range(1, 9)]
 
 
-def test_designs_are_valid_sequences_of_the_right_length(smoke_output: Path):
-    for path in smoke_output.glob("designed_sequence_*.txt"):
+def test_designs_are_valid_sequences_of_the_right_length(demo_output: Path):
+    for path in demo_output.glob("designed_sequence_*.txt"):
         sequence = _read_sequence(path)
         assert len(sequence) == _DESIGN_LENGTH
         assert set(sequence) <= set("ACGT"), f"{path.name} is not a plain DNA sequence"
 
 
-def test_constraints_hold_for_every_candidate(smoke_output: Path):
-    original = _read_sequence(smoke_output / "original_sequence.txt")
+def test_constraints_hold_for_every_candidate(demo_output: Path):
+    original = _read_sequence(demo_output / "original_sequence.txt")
 
-    for path in smoke_output.glob("designed_sequence_*.txt"):
+    for path in demo_output.glob("designed_sequence_*.txt"):
         designed = _read_sequence(path)
         edited = [i for i, (a, b) in enumerate(zip(original, designed, strict=True)) if a != b]
         assert all(i in _EDITABLE for i in edited), f"{path.name} edited a frozen flank position"
         assert len(edited) <= _EDIT_ALLOWANCE, f"{path.name} exceeded the hard edit budget"
 
 
-def test_optimization_moves_the_objective_tracks(smoke_output: Path):
+def test_optimization_moves_the_objective_tracks(demo_output: Path):
     """A random oracle gives a small gain, but it must be a gain in the right direction."""
-    frame = parse_design_fasta(str(smoke_output / "sequences.fasta"), expand_all_predictions=True)
+    frame = parse_design_fasta(str(demo_output / "sequences.fasta"), expand_all_predictions=True)
 
     assert set(frame["candidate_order"]) == {"rank"}
     assert len(frame) == 8
 
-    header = (smoke_output / "original_sequence.txt").read_text().splitlines()[0]
+    header = (demo_output / "original_sequence.txt").read_text().splitlines()[0]
     original = [float(value) for value in header.split("[", 1)[1].split("]", 1)[0].split()]
     on_target, off_target = original[0], original[2]  # cellA is the only target; cellC is off
 

@@ -1,8 +1,8 @@
-# Self-contained smoke run for the generation pipeline.
+# Self-contained demo run that verifies the generation pipeline.
 #
 # The oracle is a small, randomly initialised DilatedCNN defined inline, so this
 # needs no checkpoint, no download and no GPU. It exercises the real pipeline —
-# real Ledidi optimization, real ranking, real artifacts — on a toy oracle, so
+# real Ledidi optimization, real ranking, real artifacts — on an untrained oracle, so
 # its sequences carry no biological meaning. Use it to check an environment, a
 # config change or a sweep layout, not to design enhancers.
 #
@@ -12,10 +12,10 @@
 # Usage (WANDB_MODE=disabled because generation logs to W&B by default, and an
 # environment check should not need credentials):
 #   WANDB_MODE=disabled uv run python regrex/generate.py \
-#       generator=ledidi_smoke \
+#       generator=demo/ledidi \
 #       generation_objective@generator.generation_objective=composite_specificity \
 #       data=generate/random data.length=128 \
-#       name=generation_smoke
+#       name=generation_demo
 #
 # Add --multirun with, for example, seed=1,2 to check per-job output isolation.
 

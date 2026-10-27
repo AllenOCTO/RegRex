@@ -36,19 +36,19 @@ uv run python regrex/generate.py \
     name=hepg2_high_hct116_low
 ```
 
-## Check the pipeline end to end
+## Verify your installation
 
-`generator=ledidi_smoke` runs the whole pipeline on a small DilatedCNN defined inline
+`generator=demo/ledidi` runs the whole pipeline on a small DilatedCNN defined inline
 in the config. It needs no checkpoint, no download and no GPU, and finishes in a few
 seconds on CPU. `WANDB_MODE=disabled` keeps it from needing W&B credentials too, since
 `config_generate.yaml` logs to W&B by default:
 
 ```bash
 WANDB_MODE=disabled uv run python regrex/generate.py \
-    generator=ledidi_smoke \
+    generator=demo/ledidi \
     generation_objective@generator.generation_objective=composite_specificity \
     data=generate/random data.length=128 \
-    name=generation_smoke
+    name=generation_demo
 ```
 
 The oracle is randomly initialised, so the designed sequences carry no biological
@@ -59,7 +59,7 @@ are edited, and at most 64 positions change), and the run writes a complete set 
 artifacts:
 
 ```console
-hydraruns/generation_smoke/<date>/<time>/generated_sequences/
+hydraruns/generation_demo/<date>/<time>/generated_sequences/
 ├── original_sequence.txt
 ├── designed_sequence_rank1.txt … designed_sequence_rank8.txt
 └── sequences.fasta
