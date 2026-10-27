@@ -685,8 +685,18 @@ class TestRunContributions:
         mixed = pd.DataFrame({"sequence": seqs * 2, "species": ["human", "mouse"]})
         cfg.data.species_column = "species"
         cfg.method.n_sequences = 2
+        mixed_data = SequenceData.from_model(seqs * 2, model=model, metadata_df=mixed)
         with pytest.raises(ValueError, match="run one species at a time"):
-            run_contributions(model, SequenceData.from_model(seqs * 2, model=model, metadata_df=mixed), cfg, tmp_path)
+            run_contributions(model, mixed_data, cfg, tmp_path)
+
+        # Index modes name the same positions in every head, so mixed rows are fine.
+        cfg.method.targets = {"mode": "range", "start": 0, "end": 2}
+        by_index = tmp_path / "by_index"
+        by_index.mkdir()
+        run_contributions(model, mixed_data, cfg, by_index)
+        written = {path.parent.name for path in by_index.rglob("contributions_*.png")}
+        assert written == {"target_0", "target_1"}
+        assert len(list(by_index.rglob("contributions_*.png"))) == 4  # 2 rows x 2 targets
 
     def test_contributions_respects_n_sequences_cap(self, conv_model, tmp_path: Path):
         """When n_sequences > len(sequences), process all without error."""

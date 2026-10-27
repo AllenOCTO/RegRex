@@ -145,6 +145,10 @@ def run_contributions(
         _save_aggregate_stats(all_attributions, target_indices, n, output_dir)
 
 
+#: ``resolve_targets`` modes whose result depends on the species' tracks.
+_SPECIES_DEPENDENT_MODES = frozenset({"pattern", "all"})
+
+
 def _resolve_target_indices(cont_cfg: DictConfig, model: BaseModel, row_species: list) -> list:
     """Resolve target indices from config, by name for the species the rows are predicted with."""
     if cont_cfg.get("targets") is not None:
@@ -160,18 +164,22 @@ def _resolve_target_indices(cont_cfg: DictConfig, model: BaseModel, row_species:
         elif isinstance(target_spec, int):
             target_indices = [target_spec]
             logger.info(f"Using single target: {target_spec}")
-        else:
+        elif isinstance(target_spec, str):
             species = _single_species(model, row_species, target_spec)
-            if isinstance(target_spec, str):
-                target_indices = select_tracks(model, target_spec, species=species)
-                logger.info(f"Selected {len(target_indices)} targets matching {target_spec!r}")
-            else:
-                target_indices = (
-                    resolve_targets(target_spec, model=model)
-                    if species is None
-                    else resolve_targets(target_spec, model=model, species=species)
-                )
-                logger.info(f"Resolved {len(target_indices)} targets for contribution analysis")
+            target_indices = select_tracks(model, target_spec, species=species)
+            logger.info(f"Selected {len(target_indices)} targets matching {target_spec!r}")
+        elif target_spec.get("mode") in _SPECIES_DEPENDENT_MODES:
+            species = _single_species(model, row_species, target_spec)
+            target_indices = (
+                resolve_targets(target_spec, model=model)
+                if species is None
+                else resolve_targets(target_spec, model=model, species=species)
+            )
+            logger.info(f"Resolved {len(target_indices)} targets for contribution analysis")
+        else:
+            # Index modes (single, list, range) name the same positions in every species' head.
+            target_indices = resolve_targets(target_spec, model=model)
+            logger.info(f"Resolved {len(target_indices)} targets for contribution analysis")
     elif cont_cfg.get("target_idx") is not None:
         target_indices = [cont_cfg.target_idx]
     else:
