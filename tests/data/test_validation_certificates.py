@@ -23,11 +23,16 @@ def _files(path):
     return {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()}
 
 
-def test_finalized_dataset_reuses_all_integrity_checks_and_preserves_data(tmp_path):
+@pytest.mark.parametrize("large_metadata", [False, True])
+def test_finalized_dataset_reuses_all_integrity_checks_and_preserves_data(tmp_path, large_metadata):
     store = _store(tmp_path / "data.zarr")
+    if large_metadata:
+        zarr.open_group(store, mode="a")["human"].attrs["description"] = "x" * (1024 * 1024)
     fresh = _module(store)
     fresh.setup("train")
     certificate = finalize_dataset(store)
+    if large_metadata:
+        assert certificate.stat().st_size > 1024 * 1024
     version = json.loads(certificate.read_text())["id"]
     assert zarr.open_group(store).attrs[VALIDATION_ATTR]["id"] == version
     with (

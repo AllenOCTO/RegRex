@@ -104,8 +104,6 @@ def _read_certificate(path: Path | None, state: dict[str, Any]) -> dict[str, Any
     if path is None or state["files"] is None:
         return None
     try:
-        if path.stat().st_size > 1_048_576:
-            return None
         certificate = json.loads(path.read_text())
         saved = certificate["state"]
         # A certificate may cover more species than this run, never fewer.
