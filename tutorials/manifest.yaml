@@ -52,8 +52,8 @@ tutorials:
     gpu_count: 1
 
   - name: gradient_attribution
-    minimum_figures: 1
-    title: Gradient attribution
+    minimum_figures: 4
+    title: Enformer attribution at the LDLR promoter
     execution: gpu
     gpu_count: 1
 
