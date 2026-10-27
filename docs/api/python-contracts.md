@@ -984,8 +984,9 @@ so checkpoints still load with `weights_only=True`.
 ## Contribution scores
 
 `regrex.contributions(model, sequences, tracks=..., method=...)` explains a live `Model`
-on a single-species `Data` view, DNA strings or integer-encoded `(N, input_length)`
-sequences, and returns a frozen `Contributions` record. It only converts inputs; the
+on a single-species `Data` view, an existing sequence container (`SequenceData`,
+`GenomicData`, `VariantData`, used as is), DNA strings or integer-encoded
+`(N, input_length)` sequences, and returns a frozen `Contributions` record. It only converts inputs; the
 methods live in `regrex.interpretation.gradient.attribution`, which the
 `method=contributions` CLI preset also uses.
 
@@ -1011,13 +1012,33 @@ ism = rr.contributions(model, peaks, tracks="Microglia", method="ism", positions
 | `"saliency"` | input gradient; observed = gradient × input | none |
 | `"ism"` | prediction change per substitution, mean-centred over the four bases | `positions` window |
 
-All methods also take `batch_size` and `reduce_bins`; an option of another method raises.
+All methods also take `batch_size`, `reduce_bins` and `bins` (an output-bin window); an
+option of another method raises.
 Only A/C/G/T positions are scored: N and padding are never mutated or moved along an
 integrated-gradients path, and score zero. `tracks` takes names or indices and is required
 unless the model has one track, so tracks are never summed silently.
 Integrated gradients logs a warning when the median completeness residual exceeds 10% of
 `f(x) - mean f(r)`. The default 25 steps suits DilatedCNN; long-input models such as Enformer
 need 64 or more, depending on the track and sequence, so check the residual.
+
+Expected integrated gradients compares against dinucleotide-shuffled baselines by default:
+they keep the sequence's dinucleotide composition, so CpG and other dinucleotide content does
+not itself score as signal. A plain `"shuffle"` keeps only base
+composition. Both shuffle the A/C/G/T positions joined across any interior N, so a baseline
+can contain dinucleotides that span an N in the input.
+
+### Migrating from earlier contribution scores
+
+Contribution scores computed before this contract are not comparable with new ones;
+recompute them.
+
+| Before | Now |
+|---|---|
+| Integrated-gradients scores whose observed bases did not sum to the prediction change | Projected hypothetical scores; observed scores sum to `f(x) - mean f(r)` up to `completeness_residual` |
+| `saliency_map` returned gradient × input | It returns the gradient; `observed_scores` gives gradient × input |
+| `baseline_type="random"`, shuffling every position including padding | `"shuffle"` or `"dinucleotide_shuffle"` (default), holding N and padding fixed |
+| `in_silico_mutagenesis` mutated N | N and padding are never mutated and score zero |
+| CLI `mutagenesis` returned raw deltas, so logos were empty | Mean-centred deltas (`center_ism`) |
 
 ## Usage
 
