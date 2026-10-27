@@ -128,6 +128,21 @@ uv run python regrex/interpret.py \
     method.n_sequences=10
 ```
 
+The preset takes the same methods and options as
+[`regrex.contributions`](../api/python-contracts.md#contribution-scores):
+`method.algorithm` is `saliency`, `integrated_gradients` or `ism`, and
+`method.reduce_bins`, `method.bins`, `method.positions` (ISM), `method.baseline_type`,
+`method.num_steps` and `method.num_baselines` (integrated gradients) mean what they mean
+there. Sequence *i* uses baseline seed `seed + i` from the root `seed`, as one Python call
+over all sequences would.
+
+| Earlier `method.algorithm` | Now |
+|---|---|
+| `saliency_map` | `saliency` |
+| `integrated_grad` | `integrated_gradients method.baseline_type=zeros` |
+| `expected_integrated_grad` | `integrated_gradients` |
+| `mutagenesis` | `ism` |
+
 ### Interpretation: Seqlet discovery (motif patterns)
 
 ```bash

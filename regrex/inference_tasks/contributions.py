@@ -92,7 +92,9 @@ def run_contributions(
                         all_attributions[target_idx] = []
                     all_attributions[target_idx].append(attributions)
             else:
-                scores_tensor, attributions = _compute_gradient(model, seq_data, i, target_idx, cont_cfg, species)
+                scores_tensor, attributions = _compute_gradient(
+                    model, seq_data, i, target_idx, cont_cfg, species, cfg.get("seed")
+                )
 
             scores_np = scores_tensor[0, 0].detach().cpu().numpy()  # (L, 4)
 
@@ -185,16 +187,23 @@ def _compute_tangermeme(model, seq_tensor, target_idx, cont_cfg, device, species
     return attributions, scores_tensor
 
 
-def _compute_gradient(model, seq_data, idx, target_idx, cont_cfg, species):
-    """Compute attributions via gradient-based method."""
+def _compute_gradient(model, seq_data, idx, target_idx, cont_cfg, species, seed):
+    """Compute attributions via gradient-based method.
+
+    Options match :func:`regrex.contributions`. Sequence *idx* uses baseline seed
+    ``seed + idx``, as it would in one Python call over all sequences.
+    """
+    from omegaconf import ListConfig
+
     from regrex.interpretation import contribution_scores
     from regrex.interpretation.gradient.attribution import ATTRIBUTION_METHODS
 
-    kwargs = {"batch_size": cont_cfg.get("batch_size", 1)}
+    kwargs = {"batch_size": cont_cfg.get("batch_size", 1), "reduce_bins": cont_cfg.get("reduce_bins", "sum")}
     # Pass only the configured options that the selected algorithm takes.
-    for name in ATTRIBUTION_METHODS.get(cont_cfg.algorithm, ()):
-        if cont_cfg.get(name) is not None:
-            kwargs[name] = cont_cfg[name]
+    for name in ("bins", *sorted(ATTRIBUTION_METHODS.get(cont_cfg.algorithm, ()))):
+        value = seed + idx if name == "seed" and seed is not None else cont_cfg.get(name)
+        if value is not None:
+            kwargs[name] = tuple(value) if isinstance(value, ListConfig) else value
 
     scores_tensor, _onehot = contribution_scores(
         model,

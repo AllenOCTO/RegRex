@@ -13,10 +13,14 @@ style: logo                # logo | bar
 n_sequences: 5
 max_logo_length: 5000      # skip detailed logo plots for sequences longer than this
 batch_size: 4
+reduce_bins: sum           # sum | mean over the explained output bins
+bins: null                 # [start, end) output-bin window to explain; null = all bins
+# ISM option (used when algorithm=ism)
+positions: null            # [start, end) input window to mutate; null = every position
 # Integrated-gradients options (used when algorithm=integrated_gradients)
 baseline_type: dinucleotide_shuffle  # dinucleotide_shuffle | shuffle (expected IG) | zeros (standard IG)
 num_steps: 25         # number of integration steps along the path
-num_baselines: 25     # number of shuffled baselines (ignored for baseline_type=zeros)
+num_baselines: 25     # number of shuffled baselines (ignored for baseline_type=zeros); seeded from the root seed
 # Tangermeme-specific options (used when backend=tangermeme)
 n_shuffles: 10
 random_state: 42

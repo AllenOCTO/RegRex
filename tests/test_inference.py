@@ -578,6 +578,56 @@ class TestRunContributions:
         # Only asked for 2
         assert not (tmp_path / "contributions_2.png").exists()
 
+    @pytest.mark.parametrize(
+        ("algorithm", "expected"),
+        [
+            ("integrated_gradients", {"baseline_type": "zeros", "num_steps": 3, "num_baselines": 2}),
+            ("ism", {"positions": (4, 12)}),
+        ],
+    )
+    def test_contributions_pass_python_api_options(self, conv_model, tmp_path: Path, algorithm, expected):
+        """The CLI passes bins, reduce_bins, method options and a per-row seed like regrex.contributions."""
+        from unittest.mock import patch
+
+        from omegaconf import OmegaConf
+
+        from regrex.interpretation import contribution_scores
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)] * 2
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=pd.DataFrame({"sequence": seqs}))
+        cfg = OmegaConf.create(
+            {
+                "seed": 7,
+                "species": None,
+                "plot": {"dpi": 50, "max_plot_points": 50000},
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
+                "method": {
+                    "name": "contributions",
+                    "algorithm": algorithm,
+                    "target_idx": 0,
+                    "style": "bar",
+                    "n_sequences": 2,
+                    "batch_size": 1,
+                    "reduce_bins": "mean",
+                    "bins": [0, 1],
+                    "positions": [4, 12],
+                    "baseline_type": "zeros",
+                    "num_steps": 3,
+                    "num_baselines": 2,
+                },
+            }
+        )
+        with patch("regrex.interpretation.contribution_scores", wraps=contribution_scores) as spy:
+            run_contributions(conv_model, seq_data, cfg, tmp_path)
+
+        assert spy.call_count == 2
+        for row, call in enumerate(spy.call_args_list):
+            options = {
+                key: value for key, value in call.kwargs.items() if key not in ("target_idx", "method", "species")
+            }
+            seeded = {"seed": 7 + row} if algorithm == "integrated_gradients" else {}
+            assert options == {"batch_size": 1, "reduce_bins": "mean", "bins": (0, 1), **expected, **seeded}
+
     def test_contributions_respects_n_sequences_cap(self, conv_model, tmp_path: Path):
         """When n_sequences > len(sequences), process all without error."""
         from omegaconf import OmegaConf
