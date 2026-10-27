@@ -9,6 +9,7 @@ import torch
 
 from regrex.data.inputs.base import BaseSequenceData
 from regrex.data.inputs.variant_data import VariantData, _parse_variant_id
+from regrex.utils.sequence_encoding import seq_to_indices
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -38,6 +39,16 @@ def _write_vcf(path: Path, records: list[str]) -> None:
         fh.write(header)
         for rec in records:
             fh.write(rec + "\n")
+
+
+def _assert_snv_at_position_100(vd: VariantData, alt_base: str) -> None:
+    """The window is centred on chr1:100 (index 99) and only that T changes, to ``alt_base``."""
+    wt = torch.from_numpy(seq_to_indices(CHROM_SEQ[49:149]).astype("int64"))
+    alt = wt.clone()
+    assert CHROM_SEQ[99] == "T"
+    alt[50] = int(seq_to_indices(alt_base)[0])
+    torch.testing.assert_close(vd.wt_sequences[0], wt)
+    torch.testing.assert_close(vd.alt_sequences[0], alt)
 
 
 @pytest.fixture()
@@ -187,11 +198,7 @@ class TestFromVcf:
         vd = VariantData.from_vcf(vcf, fasta_path, INPUT_LENGTH)
 
         assert len(vd) == 1
-        wt = vd.wt_sequences[0]
-        alt = vd.alt_sequences[0]
-        # WT and ALT should differ at exactly the variant position in the window
-        diffs = (wt != alt).nonzero(as_tuple=True)[0]
-        assert len(diffs) == 1
+        _assert_snv_at_position_100(vd, "A")
 
     def test_metadata_has_chrom_pos_columns(self, vcf_path, fasta_path):
         vd = VariantData.from_vcf(vcf_path, fasta_path, INPUT_LENGTH)
@@ -356,10 +363,7 @@ class TestFromTsv:
             }
         ).to_csv(tsv, sep="\t", index=False)
         vd = VariantData.from_tsv(tsv, fasta_path, INPUT_LENGTH)
-        wt = vd.wt_sequences[0]
-        alt = vd.alt_sequences[0]
-        diffs = (wt != alt).nonzero(as_tuple=True)[0]
-        assert len(diffs) == 1
+        _assert_snv_at_position_100(vd, "A")
 
 
 # ---------------------------------------------------------------------------
@@ -452,11 +456,10 @@ class TestFromTsvVariantCol:
 
     def test_wt_alt_differ_at_variant_position(self, tmp_path, fasta_path):
         path = tmp_path / "snp.tsv"
-        pd.DataFrame({"variant": ["chr1:100:T:A"]}).to_csv(path, sep="\t", index=False)
+        pd.DataFrame({"variant": ["chr1:100:T:G"]}).to_csv(path, sep="\t", index=False)
         vd = VariantData.from_tsv(path, fasta_path, INPUT_LENGTH, variant_col="variant")
         assert len(vd) == 1
-        diffs = (vd.wt_sequences[0] != vd.alt_sequences[0]).nonzero(as_tuple=True)[0]
-        assert len(diffs) == 1
+        _assert_snv_at_position_100(vd, "G")
 
     def test_chr_prefix_normalisation(self, tmp_path, fasta_path):
         """Chromosome without 'chr' prefix should still match FASTA."""
