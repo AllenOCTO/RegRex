@@ -2,4 +2,4 @@
 # Lightning checkpoint in this HuggingFace repo (never a local path); its
 # architecture is auto-detected.
 _target_: regrex.models.checkpoint_utils._load_checkpoint_source
-path: AllenInstitute/BG-human-dilatedCNN-v2
+path: AllenInstitute/BG-human-dilatedCNN
