@@ -134,6 +134,13 @@ def candidate_id(run_id: str, position: int, draw_index: int | None) -> str:
     does not change: ranking reorders candidates whenever the scoring or the
     comparison set changes. Falls back to the candidate's position in the stored
     order when the draw order is unavailable (see :func:`draw_order_for`).
+
+    ``draw_index`` is the candidate's position in what ``fit_transform``
+    produced. That is a draw from the fitted distribution only when the run set
+    ``n_samples``; without it the generator returns a whole retained
+    optimization batch, in which nothing was individually selected, and the
+    index is the candidate's row in that batch. Either way it is the position
+    scoring does not move.
     """
     index = position if draw_index is None else draw_index
     marker = "p" if draw_index is None else "d"
@@ -145,9 +152,9 @@ def draw_order_for(results: Mapping[str, Any], n_candidates: int) -> list[int] |
 
     Generation applies the hard edit budget first, which drops candidates while
     preserving order, and only then sorts by objective loss. ``retained_indices``
-    records the first step, so draw order is recoverable for an unranked run.
-    The ranking permutation itself is not currently returned by ``generate()``,
-    so a ranked run yields ``None`` until it is.
+    records the first step and ``candidate_ranking`` the second, so both are
+    recoverable. A ranked run from before ``candidate_ranking`` existed yields
+    ``None`` rather than a guessed order.
 
     Returns:
         One draw index per stored candidate, or ``None`` when the mapping cannot
@@ -230,7 +237,8 @@ def build_candidate_table(
     if draw_order is None:
         logger.info(
             "Draw order is unavailable for this run, so candidate ids use stored position. "
-            "Ranked runs do not record the sort permutation."
+            "A ranked run records the sort permutation; one produced before that was "
+            "recorded cannot recover it."
         )
 
     table: dict[str, Any] = {
