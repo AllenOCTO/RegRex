@@ -188,6 +188,7 @@ def mock_all_components(monkeypatch):
 
     monkeypatch.setattr("regrex.data.lightning_datamodule.resolve_store_path", str)
     monkeypatch.setattr("regrex.data.lightning_datamodule.ValidationSession", MagicMock())
+    monkeypatch.setattr("regrex.data.lightning_datamodule.prepare_validation", MagicMock())
     monkeypatch.setattr(
         "regrex.models.enformer.create_enformer",
         lambda target_names, species_list=None, **kwargs: MockEnformerModel(

@@ -12,11 +12,16 @@ from regrex._config.task import _requires
 from regrex.data.augmentations import ReverseComplement
 from regrex.data.dataset import open_dataset
 from regrex.data.lightning_datamodule import ZarrDataModule
-from regrex.data.zarr_dataset import MultiSpecieRandomDataset
+from regrex.data.zarr_dataset import MultiSpecieRandomDataset, SingleSpecieDataset
 
 
-def validate_data_requirements(cfg: DictConfig, datamodule: ZarrDataModule) -> None:
-    """Check loaded training metadata before building a model or consuming any batches.
+def validate_data_requirements(
+    cfg: DictConfig,
+    datamodule: ZarrDataModule,
+    *,
+    training: SingleSpecieDataset | MultiSpecieRandomDataset | None = None,
+) -> None:
+    """Check loaded training metadata before publishing datasets or consuming any batches.
 
     Unknown kind is allowed unless the task needs it. Unknown strand is allowed unless
     RC has positive probability. Stranded RC additionally needs task permission and a
@@ -26,7 +31,7 @@ def validate_data_requirements(cfg: DictConfig, datamodule: ZarrDataModule) -> N
     requires = _requires(cfg, "training")
     if requires is not None:
         validate_training_requires(requires, "training")
-    training = datamodule.train_dataset
+    training = training if training is not None else datamodule.train_dataset
     if training is None:
         raise _config_error(ValueError, "Dataset requirements must be checked after datamodule.setup().")
     datasets = training.datasets if isinstance(training, MultiSpecieRandomDataset) else {training.species: training}

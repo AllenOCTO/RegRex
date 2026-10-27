@@ -77,6 +77,7 @@ from regrex.data.dataset_store import (
     read_schema_version,
     require_supported_layout,
 )
+from regrex.data.validation import invalidate_validation
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import open_binary, path_exists, rjoin, rparent, rrelative
 
@@ -393,6 +394,9 @@ def _set_schema_version(store: str) -> None:
             f"unexpected existing schema version {version}; refusing to convert "
             f"(expected unset, 1, or {DATASET_SCHEMA_VERSION}).",
         )
+    invalidate_validation(root)
+    # Root attrs write the whole snapshot; do not restore the old validation marker.
+    root = zarr.open_group(store, mode="a")
     root.attrs[SCHEMA_VERSION_ATTR] = DATASET_SCHEMA_VERSION
     logger.info(f"Set root schema version {version} -> {DATASET_SCHEMA_VERSION}.")
 
@@ -401,16 +405,22 @@ def _clear_legacy_attrs(store: str, species: str) -> None:
     """Remove the ``celltype_names``/``n_celltypes``/``descriptions`` attrs the tracks annotation now owns."""
     root = zarr.open_group(store, mode="a")
     species_group = root[species]
-    for key in ("celltype_names", "n_celltypes"):
-        species_group.attrs.pop(key, None)
     target_arr = species_group["target"]  # type: ignore[index]
-    for key in ("celltype_names", "n_celltypes", "descriptions"):
+    group_keys = ("celltype_names", "n_celltypes")
+    target_keys = (*group_keys, "descriptions")
+    if any(key in species_group.attrs for key in group_keys) or any(key in target_arr.attrs for key in target_keys):
+        invalidate_validation(root)
+    for key in group_keys:
+        species_group.attrs.pop(key, None)
+    for key in target_keys:
         target_arr.attrs.pop(key, None)  # type: ignore[union-attr]
 
 
 def _remove_table_inventory_attr(store: str) -> None:
     root = zarr.open_group(store, mode="a")
     if _TABLE_INVENTORY_ATTR in root.attrs:
+        invalidate_validation(root)
+        root = zarr.open_group(store, mode="a")
         root.attrs.pop(_TABLE_INVENTORY_ATTR, None)
         logger.info(f"Removed legacy {_TABLE_INVENTORY_ATTR!r} root attr.")
 

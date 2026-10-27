@@ -6,15 +6,18 @@ import torch
 import zarr
 from omegaconf import OmegaConf
 
+from regrex.data import dataset_store
 from regrex.data.annotation_access import add_annotation_variable, add_split
+from regrex.data.dataset import open_dataset
 from regrex.data.lightning_datamodule import ZarrDataModule
 from regrex.data.target_storage import publish_target_metadata
+from regrex.data.validation import finalize_dataset
 from regrex.training.data_requirements import validate_data_requirements
 from regrex.utils.sequence_encoding import reverse_complement
 from tests.data.store_helpers import make_store
 
 
-def _module(tmp_path, *, bins=4, strands=None, pair=None, p=1, kind="continuous"):
+def _module(tmp_path, *, bins=4, strands=None, pair=None, p=1, kind="continuous", setup=True):
     store = make_store(tmp_path / "data.zarr", input_length=8, output_bins=bins, track_ids=("plus", "minus", "atac"))
     add_split(store, "human", "fold", ["train", "train", "val", "val"], description="Test split.")
     if kind is not None:
@@ -35,7 +38,8 @@ def _module(tmp_path, *, bins=4, strands=None, pair=None, p=1, kind="continuous"
         augmentations=[{"reverse_complement": {"p": p}}],
         num_workers=0,
     )
-    module.setup(stage="train")
+    if setup:
+        module.setup(stage="train")
     return module, torch.tensor(values)
 
 
@@ -123,3 +127,55 @@ def test_unknown_strand_can_be_repaired_without_rebuilding(tmp_path):
     )
     module.setup(stage="train")
     validate_data_requirements(_config(), module)
+
+
+@pytest.mark.parametrize("source", ["certificate", "run"])
+@pytest.mark.parametrize(
+    "kind,strands,pair,p,needs_kind,allowed,error",
+    [
+        (None, None, None, 0, False, (False, True), None),
+        (None, None, None, 0, True, (False, True), "target_kind"),
+        ("continuous", None, None, 0, True, (False, True), None),
+        ("continuous", None, None, 1, True, (False, True), "strandedness is undeclared"),
+        ("continuous", ["."] * 3, None, 1, True, (False, True), None),
+        ("continuous", ["."] * 3, [1, 0, 2], 1, True, (False, True), "unstranded tracks to themselves"),
+        ("continuous", ["+", "-", "."], None, 1, True, (False, True), "track_strand_pair"),
+        ("continuous", ["+", "-", "."], [1, 0, 2], 1, True, (False,), "not allowed on stranded"),
+        ("continuous", ["+", "-", "."], [1, 0, 2], 1, True, (False, True), None),
+    ],
+)
+def test_reused_integrity_never_defaults_or_bypasses_task_requirements(
+    tmp_path, monkeypatch, source, kind, strands, pair, p, needs_kind, allowed, error
+):
+    module, target = _module(tmp_path, kind=kind, strands=strands, pair=pair, p=0, setup=False)
+    if source == "certificate":
+        finalize_dataset(module.zarr_root)
+    else:
+        # A previous fit with no RC and a kind-independent task can establish integrity.
+        module.begin_validation_run()
+        module.set_training_requirements(_config(kind=False))
+        module.setup("fit")
+
+    def no_scan(*args, **kwargs):
+        raise AssertionError("Reused integrity triggered a full scan")
+
+    monkeypatch.setattr(dataset_store, "_load_checked", no_scan)
+    module.augmentations = [{"reverse_complement": {"p": p}}]
+    module.set_training_requirements(_config(kind=needs_kind, rc=allowed))
+    if error:
+        with pytest.raises(ValueError, match=error):
+            module.setup("fit")
+        assert module.train_dataset is None and module.val_dataset is None
+        assert not module.validation_report.completed
+        assert module._run_validation is None
+    else:
+        module.setup("fit")
+        assert module.validation_report.completed
+        assert module.validation_report.validation_source == source
+        expected = target.flip(0) if p else target
+        if p and pair:
+            expected = expected[:, pair]
+        torch.testing.assert_close(module.train_dataset[0]["target"], expected)
+    info = open_dataset(module.zarr_root).species[0]
+    assert info.target_metadata.get("target", {}).get("kind") == kind
+    assert (info.strand_variable is None) == (strands is None)

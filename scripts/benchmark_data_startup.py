@@ -23,7 +23,7 @@ from unittest.mock import patch
 import zarr
 
 from regrex.api.data import Data
-from regrex.data import annotations, dataset_store
+from regrex.data import annotations, dataset_store, validation
 from regrex.data.lightning_datamodule import ZarrDataModule
 from regrex.data.zarr_dataset import SingleSpecieDataset
 from regrex.training.composition import training_data
@@ -47,6 +47,7 @@ class Counters:
     read_annotation_calls: int = 0
     read_annotation_loads: int = 0
     annotation_digest_calls: int = 0
+    annotation_schema_calls: int = 0
     check_store_alignment_calls: int = 0
     alignment_id_rows: int = 0
     projection_calls: int = 0
@@ -56,6 +57,8 @@ class Counters:
     layout_species_visits: int = 0
     array_metadata_visits: int = 0
     annotation_presence_checks: int = 0
+    file_fingerprint_calls: int = 0
+    file_fingerprint_seconds: float = 0
 
 
 @contextmanager
@@ -65,6 +68,7 @@ def _count_work() -> Iterator[Counters]:
     hash_sequences = dataset_store._stored_sequence_hashes
     read_annotation = dataset_store._read_annotation
     digest = annotations.annotation_digest
+    validate_schema = annotations.validate
     align_store = dataset_store.check_store_alignment
     align_ids = annotations.check_alignment
     project = dataset_store._read_partition_column
@@ -73,6 +77,15 @@ def _count_work() -> Iterator[Counters]:
     arrays = zarr.Group.arrays
     require_present = dataset_store.require_present
     alignment_depth = 0
+    fingerprint = validation._file_fingerprint
+
+    def fingerprinted(root: zarr.Group) -> str | None:
+        counts.file_fingerprint_calls += 1
+        started = perf_counter()
+        try:
+            return fingerprint(root)
+        finally:
+            counts.file_fingerprint_seconds += perf_counter() - started
 
     def opened(*args: object, **kwargs: object) -> zarr.Group:
         result = open_group(*args, **kwargs)
@@ -101,15 +114,21 @@ def _count_work() -> Iterator[Counters]:
         counts.stored_sequence_hash_rows += len(result)
         return result
 
-    def loaded(store: object, group: str, axis: annotations.AnnotationAxis, *, label: str) -> xr.Dataset:
+    def loaded(
+        store: object, group: str, axis: annotations.AnnotationAxis, *, label: str, schema_verified: bool = False
+    ) -> xr.Dataset:
         counts.read_annotation_calls += 1
-        result = read_annotation(store, group, axis, label=label)
+        result = read_annotation(store, group, axis, label=label, schema_verified=schema_verified)
         counts.read_annotation_loads += 1
         return result
 
     def digested(ds: xr.Dataset, axis: annotations.AnnotationAxis) -> annotations.AnnotationDigest:
         counts.annotation_digest_calls += 1
         return digest(ds, axis)
+
+    def schema_checked(ds: xr.Dataset, axis: annotations.AnnotationAxis, *, label: str) -> xr.Dataset:
+        counts.annotation_schema_calls += 1
+        return validate_schema(ds, axis, label=label)
 
     def aligned(ds: xr.Dataset, axis: annotations.AnnotationAxis, group: zarr.Group, *, label: str) -> None:
         nonlocal alignment_depth
@@ -141,9 +160,11 @@ def _count_work() -> Iterator[Counters]:
         patch.object(dataset_store, "_stored_sequence_hashes", hashed),
         patch.object(dataset_store, "_read_annotation", loaded),
         patch.object(annotations, "annotation_digest", digested),
+        patch.object(annotations, "validate", schema_checked),
         patch.object(dataset_store, "check_store_alignment", aligned),
         patch.object(annotations, "check_alignment", ids_checked),
         patch.object(dataset_store, "_read_partition_column", projected),
+        patch.object(validation, "_file_fingerprint", fingerprinted),
     ):
         yield counts
 
@@ -166,6 +187,7 @@ def _operations(args: argparse.Namespace) -> dict[str, Callable[[], dict[str, ob
             num_workers=0,
             pin_memory=False,
             verify_annotations=True,
+            validation_certificate=args.validation_certificate,
         )
         dm.setup("train")
         return {
@@ -214,7 +236,7 @@ def _measure(name: str, operation: Callable[[], dict[str, object]], repeat: int,
                 "%s",
                 json.dumps(
                     {
-                        "benchmark": "data_startup_phase1",
+                        "benchmark": "data_startup_phase2",
                         "scenario": name,
                         "repeat": repeat,
                         "store": args.store,
@@ -252,7 +274,7 @@ def _positive(value: str) -> int:
 def main() -> None:
     """Log JSON lines to stdout for requested operations; never create or modify a store."""
     parser = argparse.ArgumentParser(
-        description="Read-only Phase 1 startup benchmark on an EXISTING store; no concurrent writers.",
+        description="Read-only startup benchmark on an EXISTING store; no concurrent writers.",
         epilog=(
             "Default: all four scenarios, in listed order. Baseline/shared setup fully verify the species, "
             "regardless of --preview-rows. Preview is not certified. Imports are excluded; repeats share "
@@ -264,6 +286,11 @@ def main() -> None:
     parser.add_argument("--store", required=True, help="Existing local store/dataset directory or supported store URL.")
     parser.add_argument("--species", required=True, help="One species group to benchmark.")
     parser.add_argument("--split-column", required=True, help="Existing sequences column with declared split role.")
+    parser.add_argument(
+        "--validation-certificate",
+        default=None,
+        help="External certificate for shared setup; otherwise discover the store's sibling certificate.",
+    )
     parser.add_argument(
         "--preview-rows",
         type=_nonnegative,

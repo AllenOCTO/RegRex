@@ -452,13 +452,17 @@ def _replay_in_cli(exported: Path, out: Path) -> dict:
 
 
 @pytest.mark.parametrize("start", ["declaration", "head_only_checkpoint"])
-def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start):
+@pytest.mark.parametrize("certified", [False, True])
+def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start, certified):
     """Same seed, same experiment: the API run and the CLI run of its YAML end with equal weights.
 
     ``head_only_checkpoint`` starts a full run (``freezing=None``) from a checkpoint saved by a
     head-only run, whose saved freezing must not leak into either path. The scheduler is removed
     (``~scheduler``) for a constant learning rate on both paths.
     """
+    from regrex.data.validation import finalize_dataset
+    from scripts.benchmark_data_startup import _count_work
+
     family = FAMILIES["dilated_cnn"]
     conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
     overrides = [*OVERRIDES, "~scheduler"]
@@ -471,13 +475,23 @@ def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start):
             rr.Model.from_checkpoint(frozen.best_checkpoint, checkpoint_source="local"),
             {"freezing": None},
         )
+    if certified:
+        finalize_dataset(data.config["zarr_root"])
     training = _training(model, data, family, conf, tmp_path / "api", max_epochs=2, overrides=overrides, **freezing)
     exported = training.to_yaml(tmp_path / "replay.yaml")
-    api = training.run()
+    with _count_work() as api_work:
+        api = training.run()
     assert "scheduler" not in api.config
     assert all(p.requires_grad for p in model.module.parameters())
 
-    cli = _replay_in_cli(exported, tmp_path / "cli")
+    with _count_work() as cli_work:
+        cli = _replay_in_cli(exported, tmp_path / "cli")
+    if certified:
+        for counts in (api_work, cli_work):
+            assert counts.stored_sequence_hash_calls == 0
+            assert counts.annotation_schema_calls == 0
+            assert counts.annotation_digest_calls == 0
+            assert counts.check_store_alignment_calls == 0
     last = torch.load(api.last_checkpoint, map_location="cpu", weights_only=False)
     assert cli["global_step"] == last["global_step"] > 0
     # Both paths embed the run metadata; the data identity is the same experiment's.
@@ -489,6 +503,100 @@ def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start):
     assert cli["state_dict"].keys() == last["state_dict"].keys()
     for name, value in last["state_dict"].items():
         torch.testing.assert_close(cli["state_dict"][name], value, rtol=0, atol=0, msg=name)
+
+
+def test_fresh_and_certified_training_have_identical_checkpoints(tmp_path):
+    from regrex.data.validation import finalize_dataset
+    from scripts.benchmark_data_startup import _count_work
+
+    family = FAMILIES["dilated_cnn"]
+    conf = _config_dir(tmp_path, "dilated_cnn", family)
+    data = _data(tmp_path, family, TRACKS, "data")
+    checkpoints = []
+    for certified in (False, True):
+        if certified:
+            finalize_dataset(data.config["zarr_root"])
+        training = _training(
+            rr.Model("tiny_dilated_cnn", config_dirs=[conf]),
+            data,
+            family,
+            conf,
+            tmp_path / ("certified" if certified else "fresh"),
+            seed=123,
+            max_epochs=2,
+        )
+        with _count_work() as work:
+            result = training.run()
+        assert (work.stored_sequence_hash_calls == 0) is certified
+        checkpoints.append(
+            {
+                name: torch.load(path, map_location="cpu", weights_only=False)
+                for name, path in (("best", result.best_checkpoint), ("last", result.last_checkpoint))
+            }
+        )
+    for name in ("best", "last"):
+        fresh, certified = (saved[name] for saved in checkpoints)
+        assert fresh["global_step"] == certified["global_step"] > 0
+        assert fresh["state_dict"].keys() == certified["state_dict"].keys()
+        for key, tensor in fresh["state_dict"].items():
+            torch.testing.assert_close(tensor, certified["state_dict"][key], rtol=0, atol=0, msg=key)
+
+
+@pytest.mark.parametrize("failure", ["callback", "training", "stage2_load"])
+def test_validation_run_is_cleared_after_post_setup_failure(tmp_path, monkeypatch, failure):
+    family = FAMILIES["dilated_cnn"]
+    conf = _config_dir(tmp_path, "dilated_cnn", family)
+    data = _data(tmp_path, family, TRACKS, "data")
+    model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
+    if failure == "stage2_load":
+        initial = _training(model, data, family, conf, tmp_path / "initial").run()
+        model = rr.Model.from_checkpoint(initial.best_checkpoint, checkpoint_source="local")
+    training = _training(model, data, family, conf, tmp_path / "run")
+    exported = training.to_yaml(tmp_path / "failure.yaml")
+    if failure == "stage2_load":
+        config = yaml.safe_load(exported.read_text())
+        config["two_stage"] = {"enabled": True, "second_stage_lr": 1e-4, "second_stage_epochs": 1}
+        exported.write_text(yaml.safe_dump(config))
+
+    modules = []
+
+    class ObserveSetup(train_module.L.Callback):
+        def on_train_start(self, trainer, pl_module):
+            module = trainer.datamodule
+            assert module.validation_report.completed
+            assert module._run_validation is not None
+            assert module._validation_run_active and module._validation_run_managed
+            modules.append(module)
+            if failure == "callback":
+                raise RuntimeError("post-setup failure")
+
+    original_callbacks = train_module._instantiate_callbacks
+    monkeypatch.setattr(
+        train_module, "_instantiate_callbacks", lambda *a, **kw: [*original_callbacks(*a, **kw), ObserveSetup()]
+    )
+    if failure == "training":
+
+        def failed_step(self, *args, **kwargs):
+            raise RuntimeError("post-setup failure")
+
+        monkeypatch.setattr(train_module.BaseLightningModule, "training_step", failed_step)
+    elif failure == "stage2_load":
+        original_stage2 = train_module.run_second_stage
+
+        def failed_stage2(**kwargs):
+            with patch.object(
+                train_module.BaseLightningModule, "load_from_checkpoint", side_effect=RuntimeError("post-setup failure")
+            ):
+                return original_stage2(**kwargs)
+
+        monkeypatch.setattr(train_module, "run_second_stage", failed_stage2)
+
+    with pytest.raises(RuntimeError, match="post-setup failure"):
+        _replay_in_cli(exported, tmp_path / "cli")
+    assert len(modules) == 1
+    assert modules[0]._run_validation is None
+    assert not modules[0]._validation_run_active
+    assert not modules[0]._validation_run_managed
 
 
 def test_first_run_keeps_the_callers_random_state(tmp_path):
@@ -796,10 +904,11 @@ def test_run_rechecks_strands_published_after_composition(tmp_path, allow_strand
         overwrite=True,
     )
     error = "track_strand_pair" if allow_stranded else "not allowed on stranded"
-    with patch.object(train_module.L.Trainer, "fit") as fit:
+    # Lightning setup now runs after workers launch; no training batch may execute.
+    with patch.object(train_module.BaseLightningModule, "training_step", autospec=True) as step:
         with pytest.raises(ValueError, match=error):
             training.run()
-        fit.assert_not_called()
+        step.assert_not_called()
     assert not list((tmp_path / "run").rglob("*.ckpt"))
 
 

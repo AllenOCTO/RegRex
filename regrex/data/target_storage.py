@@ -212,6 +212,11 @@ def publish_target_metadata(
             "The store is unchanged.",
         )
     merged = {**existing, **declared}
+    if merged == existing:
+        return MappingProxyType(dict(sorted(merged.items())))
+    from regrex.data.validation import invalidate_validation
+
+    invalidate_validation(root)
     group.attrs[TARGET_METADATA_ATTR] = {name: _serialized(entry) for name, entry in sorted(merged.items())}
     logger.info("Declared target metadata for %s in %s: %s", species, store_path, sorted(declared))
     return MappingProxyType(dict(sorted(merged.items())))
