@@ -103,7 +103,7 @@ def test_cli_emits_json_measurements(tmp_path):
     records = [json.loads(line) for line in result.stdout.splitlines()]
     assert [record["repeat"] for record in records] == [1, 2]
     for record in records:
-        assert record["benchmark"] == "data_startup_phase2"
+        assert record["benchmark"] == "data_startup_phase3"
         assert record["scenario"] == "positional_preview"
         assert record["store"] == str(path)
         assert record["species"] == "human"
@@ -122,7 +122,7 @@ def test_measure_failure_emits_partial_record_and_restores_instrumentation(tmp_p
     patched = [
         (dataset_store, name)
         for name in (
-            "_stored_sequence_hashes",
+            "_iter_stored_sequence_hashes",
             "_read_annotation",
             "check_store_alignment",
             "_read_partition_column",

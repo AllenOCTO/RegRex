@@ -4,6 +4,7 @@ import hashlib
 import io
 import sys
 import tracemalloc
+from functools import partial
 
 import numpy as np
 import pytest
@@ -55,6 +56,8 @@ def test_dna_progress_counts_completed_rows_and_closes_on_read_failure(tmp_path,
 @pytest.mark.parametrize("fail_hash", [False, True])
 def test_annotation_progress_counts_columns_and_closes_on_failure(monkeypatch, interactive, fail_hash):
     ds = xr.Dataset({"value": (ann.SEQUENCES.dim, [1, 2])}, coords={ann.SEQUENCES.dim: ["a", "b"]})
+    # Keep the column label visible regardless of the invoking terminal's width.
+    monkeypatch.setattr(ann, "tqdm", partial(ann.tqdm, ncols=160))
     stream = io.StringIO()
     monkeypatch.setattr(stream, "isatty", lambda: interactive)
     monkeypatch.setattr(sys, "stderr", stream)
