@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data import annotations, dataset_store
+from regrex.data import annotations, dataset_store, validation
 from regrex.data.validation import finalize_dataset
 from scripts import benchmark_data_startup as benchmark
 from scripts.benchmark_data_startup import _count_work, _measure, _operations
@@ -116,7 +116,10 @@ def test_cli_emits_json_measurements(tmp_path):
         assert "preview" in record["result"]
 
 
-def test_measure_failure_emits_partial_record_and_restores_instrumentation(tmp_path, caplog):
+@pytest.mark.parametrize("later_batch_failure", [False, True])
+def test_measure_failure_emits_partial_record_and_restores_instrumentation(
+    tmp_path, caplog, monkeypatch, later_batch_failure
+):
     path = make_store(tmp_path / "data.zarr")
     args = argparse.Namespace(store=path, species="human", split_column="split", preview_rows=2)
     patched = [
@@ -130,13 +133,29 @@ def test_measure_failure_emits_partial_record_and_restores_instrumentation(tmp_p
         )
     ] + [
         (annotations, "annotation_digest"),
+        (annotations, "validate"),
         (annotations, "check_alignment"),
+        (validation, "_file_fingerprint"),
         (zarr, "open_group"),
         (zarr.Group, "group_keys"),
         (zarr.Group, "arrays"),
     ]
     originals = [getattr(module, name) for module, name in patched]
     failure = RuntimeError("interrupted after sequence verification")
+    reads = []
+    if later_batch_failure:
+        failure = RuntimeError("third DNA batch read failed")
+        monkeypatch.setattr(dataset_store, "SEQUENCE_HASH_BATCH_BYTES", 1)
+        original_read = zarr.Array.__getitem__
+
+        def read(array, selection):
+            if array.name == "/human/seq":
+                reads.append(selection.start)
+                if selection.start == 2:
+                    raise failure
+            return original_read(array, selection)
+
+        monkeypatch.setattr(zarr.Array, "__getitem__", read)
 
     def interrupted():
         dataset_store.resolve(path, "human", "sequences")
@@ -154,7 +173,11 @@ def test_measure_failure_emits_partial_record_and_restores_instrumentation(tmp_p
     assert record["completed"] is False
     assert record["result"] == {"error_type": "RuntimeError", "error": str(failure)}
     assert record["counters"]["stored_sequence_hash_calls"] == 1
-    assert record["counters"]["stored_sequence_hash_rows"] == 4
+    assert record["counters"]["stored_sequence_hash_rows"] == (2 if later_batch_failure else 4)
+    assert record["counters"]["stored_sequence_hash_batches"] == (2 if later_batch_failure else 1)
+    assert record["counters"]["stored_sequence_hash_peak_batch_rows"] == (1 if later_batch_failure else 4)
+    if later_batch_failure:
+        assert reads == [0, 1, 2]
     assert record["counters"]["read_annotation_loads"] == 1
     assert record["elapsed_seconds"] >= 0
     assert record["peak_traced_python_bytes"] > 0

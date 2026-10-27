@@ -568,7 +568,7 @@ def annotation_digest(ds: xr.Dataset, axis: AnnotationAxis) -> AnnotationDigest:
     ]
     with tqdm(items, desc=f"Hashing {axis.name} annotations", unit="column", disable=None) as progress:
         for name, values, role in progress:
-            progress.set_postfix_str(name, refresh=False)
+            progress.set_postfix_str(name, refresh=True)
             dtype = "str" if _kind(values) == "str" else values.dtype.newbyteorder("<").str
             hasher.update(f"{name}\0{dtype}\0{role}\0".encode())
             _hash_values(hasher, values)

@@ -4,6 +4,7 @@ import hashlib
 import io
 import sys
 import tracemalloc
+import weakref
 from functools import partial
 
 import numpy as np
@@ -64,6 +65,9 @@ def test_annotation_progress_counts_columns_and_closes_on_failure(monkeypatch, i
     original = ann._hash_values
 
     def hashed(hasher, values):
+        if interactive:
+            current_column = "value" if values.dtype.kind == "i" else ann.SEQUENCES.dim
+            assert current_column in stream.getvalue().split("\r")[-1]
         if fail_hash and values.dtype.kind == "i":
             raise OSError("test hash failure")
         return original(hasher, values)
@@ -141,14 +145,34 @@ def test_sequence_hash_batch_budget_includes_hash_output(tmp_path, monkeypatch, 
     assert max(reads, default=0) <= budget
 
 
-def test_verification_does_not_materialize_all_computed_hashes(tmp_path, monkeypatch):
-    path = make_store(tmp_path / "data.zarr", species="human", n_sequences=7)
+@pytest.mark.parametrize("n_rows", [64, 256])
+def test_verification_does_not_materialize_all_computed_hashes(tmp_path, monkeypatch, n_rows):
+    path = make_store(tmp_path / "data.zarr", species="human", n_sequences=n_rows)
+    monkeypatch.setattr(dataset_store, "SEQUENCE_HASH_BATCH_BYTES", 1)
+    original = dataset_store._iter_stored_sequence_hashes
+    batches = []
+    peak_bytes = 0
+
+    def bounded_batches(*args, **kwargs):
+        nonlocal peak_bytes
+        for start, batch in original(*args, **kwargs):
+            batches.append(weakref.ref(batch))
+            # Only the previous consumer batch and current producer batch may be live.
+            # Weak references observe retained array bytes without retaining the arrays.
+            live_bytes = sum(array.nbytes for ref in batches if (array := ref()) is not None)
+            peak_bytes = max(peak_bytes, live_bytes)
+            assert live_bytes <= 2 * np.dtype("<U64").itemsize
+            yield start, batch
 
     def fail(*args, **kwargs):
         raise AssertionError("Computed a full dataset hash array")
 
+    monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", bounded_batches)
     monkeypatch.setattr(dataset_store, "_stored_sequence_hashes", fail)
     dataset_store.resolve(path, "human", "sequences")
+    assert len(batches) == n_rows
+    assert peak_bytes > 0
+    assert all(ref() is None for ref in batches)
 
 
 def test_hash_mismatch_diagnostic_counts_every_batch(tmp_path, monkeypatch):
