@@ -4,6 +4,7 @@ Tests for ZarrDataModule in regrex.data.lightning_datamodule.
 
 import tempfile
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 import torch
@@ -24,6 +25,7 @@ class MockSingleSpecieDataset:
         target_array="target",
         augmentations=None,
         verify_annotations=True,
+        _validation=None,
     ):
         self.zarr_root = zarr_root
         self.split = split
@@ -57,6 +59,7 @@ class MockMultiSpecieRandomDataset:
         seed=42,
         augmentations=None,
         verify_annotations=True,
+        _validation=None,
     ):
         self.zarr_root = zarr_root
         self.split = split
@@ -129,6 +132,8 @@ def split_config():
 @pytest.fixture(autouse=True)
 def mock_datasets(monkeypatch):
     """Automatically mock all dataset classes."""
+    monkeypatch.setattr("regrex.data.lightning_datamodule.resolve_store_path", str)
+    monkeypatch.setattr("regrex.data.lightning_datamodule.ValidationSession", MagicMock())
     monkeypatch.setattr(
         "regrex.data.lightning_datamodule.SingleSpecieDataset",
         MockSingleSpecieDataset,

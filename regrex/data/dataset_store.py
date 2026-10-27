@@ -1125,6 +1125,63 @@ def _write_annotation(ds: xr.Dataset, store: Any, group: str, axis: AnnotationAx
     ds.to_zarr(store, group=group, mode="w-", consolidated=False, zarr_format=DATASET_ZARR_FORMAT, encoding=encoding)
 
 
+def _read_partition_column(
+    store_path: str | Path,
+    species: str,
+    column: str,
+    *,
+    rows: Sequence[int] | None = None,
+) -> pd.Series:
+    """Read a split or chromosome column for partition counts, without certifying integrity.
+
+    Only selected values are materialized (Zarr may decode their containing chunks).
+    IDs, other annotation variables and DNA are not read. Full readers still use
+    ``resolve``; this preview never populates a validation session. Concurrent writes
+    remain unsupported, even though observable generation changes are rejected.
+    """
+    axis = ann.SEQUENCES
+    label = annotation_label(species, axis.name)
+    ann.check_not_reserved([column], axis, label=label)
+    root = open_store(store_path)
+    entry = read_inventory(root).entry_for(species, axis.name)
+    if entry is None:
+        _fail(MissingAnnotationError, f"{label} is not registered in {store_path}; rebuild the dataset.")
+    group = require_present(root, entry)
+    if entry.n_rows < 0:
+        _fail(InvalidAnnotationError, f"{label}: registered row count must be non-negative.")
+    selection: np.ndarray | slice = slice(None)
+    if rows is not None:
+        positions = np.asarray(rows)
+        if positions.ndim != 1 or (positions.size and positions.dtype.kind not in "iu"):
+            _fail(ValueError, f"{label}: preview rows must be a one-dimensional sequence of integer positions.")
+        if np.any(positions >= entry.n_rows) or np.any(positions < -entry.n_rows):
+            _fail(IndexError, f"{label}: preview row positions are out of bounds for {entry.n_rows} rows.")
+        selection = positions.astype(np.intp)
+        selection = np.where(selection < 0, selection + entry.n_rows, selection)
+
+    array = group.get(column)
+    where = f"{label} {column!r}"
+    if not isinstance(array, zarr.Array):
+        _fail(InvalidAnnotationError, f"{where}: requested partition variable is missing or not a Zarr array.")
+    if array.shape != (entry.n_rows,) or getattr(array.metadata, "dimension_names", None) != (axis.dim,):
+        _fail(InvalidAnnotationError, f"{where}: expected dimension {axis.dim!r} and shape ({entry.n_rows},).")
+    role = ann.ROLE_COORDINATE if column == "chromosome" else ann.ROLE_SPLIT
+    if array.attrs.get(ann.ROLE_ATTR) != role:
+        _fail(InvalidAnnotationError, f"{where}: expected role {role!r}, got {array.attrs.get(ann.ROLE_ATTR)!r}.")
+    values = ann.normalize_values(where, array.oindex[selection], kind="str")
+    ann._check_variable_metadata(label, column, values, array.attrs, axis)
+    if column == "chromosome" and any(not value.strip() for value in values):
+        _fail(InvalidAnnotationError, f"{where}: chromosome must be non-empty.")
+    # Publication uses a separate handle; do not consult cached root attributes.
+    if read_inventory(open_store(store_path)).entry_for(species, axis.name) != entry:
+        _fail(
+            InvalidAnnotationError,
+            f"{label}: annotation generation changed during preview; concurrent writes are unsupported. "
+            "Retry after the writer has finished.",
+        )
+    return pd.Series(values, name=column)
+
+
 def _read_annotation(store: Any, group: str, axis: AnnotationAxis, *, label: str) -> xr.Dataset:
     """Load an annotation group into memory and validate it against its axis schema.
 
