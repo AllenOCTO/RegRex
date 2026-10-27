@@ -10,6 +10,7 @@ organization and use consistent encoding utilities.
 
 from abc import ABC, abstractmethod
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
@@ -26,6 +27,9 @@ from regrex.utils.sequence_encoding import (
 )
 
 logger = setup_logger(__name__)
+
+if TYPE_CHECKING:
+    from regrex.data.inputs.base import BaseSequenceData
 
 
 class SequenceProvider(ABC):
@@ -514,3 +518,95 @@ class GenomicRegionProvider(SequenceProvider):
             "sequence_length": self.sequence_length,
             "bin_size": self.bin_size,
         }
+
+
+class SequenceDataProvider(SequenceProvider):
+    """Serve one sequence from a :class:`~regrex.data.inputs.base.BaseSequenceData` container.
+
+    Lets the existing sequence containers (``SequenceData``, ``GenomicData``,
+    ``VariantData``) drive generation without a second input path. The container
+    owns encoding, padding and cropping; this adapter only re-orders axes, since
+    containers are channels-last ``(N, L, 4)`` and generation is channels-first
+    ``(N, 4, L)``.
+
+    Generation designs from a single starting sequence. A container holding more
+    than one sequence therefore requires an explicit *index*: picking silently
+    would hide which sequence the whole run was built from.
+
+    Containers centre-pad short sequences, and padding is encoded as uniform N
+    (``0.25`` per base) rather than a real base. Those positions are editable like
+    any other, so designing from a padded sequence can invent flanking bases; the
+    adapter warns when the selected sequence is padded.
+
+    Parameters
+    ----------
+    seq_data
+        Container holding the starting sequence.
+    index
+        Which sequence to serve. Required when the container holds more than one.
+
+    Raises
+    ------
+    ValueError
+        If the container is empty, if *index* is omitted for a multi-sequence
+        container, or if *index* is out of range.
+    """
+
+    def __init__(self, seq_data: "BaseSequenceData", index: int | None = None) -> None:
+        n_sequences = len(seq_data)
+        if n_sequences == 0:
+            msg = "SequenceDataProvider requires a container with at least one sequence."
+            logger.error(msg)
+            raise ValueError(msg)
+        if index is None:
+            if n_sequences > 1:
+                msg = (
+                    f"Container holds {n_sequences} sequences but generation designs from one. "
+                    f"Pass index=<0..{n_sequences - 1}> to choose the starting sequence."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            index = 0
+        if not -n_sequences <= index < n_sequences:
+            msg = f"index {index} is out of range for a container of {n_sequences} sequences."
+            logger.error(msg)
+            raise ValueError(msg)
+
+        self.seq_data = seq_data
+        self.index = index % n_sequences
+
+        n_padded = int(seq_data.padding_mask[self.index].sum().item())
+        if n_padded:
+            logger.warning(
+                f"Starting sequence {self.index} is padded at {n_padded} of "
+                f"{seq_data.input_length} positions. Padding is encoded as uniform N "
+                "(0.25 per base), so an unconstrained design may turn those positions "
+                "into invented bases. Pass a full-length sequence, or restrict the "
+                "editable window to the unpadded region."
+            )
+
+    def get_sequences(self, batch_size: int = 1) -> torch.Tensor:
+        """Return the selected sequence repeated *batch_size* times, shape ``(batch_size, 4, L)``."""
+        one_hot = self.seq_data[self.index].one_hot  # (1, L, 4)
+        channels_first = one_hot.permute(0, 2, 1).contiguous()
+        if batch_size == 1:
+            return channels_first
+        return channels_first.expand(batch_size, -1, -1).contiguous()
+
+    def get_metadata(self) -> dict:
+        """Return the container's identity and the selected row's metadata."""
+        metadata: dict = {
+            "source": "sequence_data",
+            "container": type(self.seq_data).__name__,
+            "index": self.index,
+            "n_sequences": len(self.seq_data),
+            "sequence_length": self.seq_data.input_length,
+            "bin_size": self.seq_data.bin_size,
+        }
+        names = self.seq_data.names
+        if names is not None:
+            metadata["name"] = names[self.index]
+        row = self.seq_data.metadata()[self.index]
+        if row:
+            metadata["row"] = row
+        return metadata
