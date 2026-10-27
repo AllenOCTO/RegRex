@@ -39,7 +39,7 @@ indexing may still create an adjacent `.fai` input index.
 | Identity and order | Input row order and bigWig mapping order are preserved; IDs derive from adjusted coordinates |
 | Invalid input | Invalid coordinates and duplicate adjusted regions fail; missing FASTA chromosomes are skipped with warnings |
 | Geometry | Stored shift flanks and padding/invalid-target counts survive `to_zarr` and reopen |
-| Scientific declarations | Continuous targets and unstranded tracks are explicit defaults; override with `target_metadata` and `track_strands` |
+| Scientific declarations | Missing target kind and strand remain unknown; declare them with `target_metadata` and `track_strands` when required by the task or augmentation |
 | Execution | `batch_size` and `n_workers` control extraction; one parent process writes; `chunk_size` controls storage only |
 | Persistence | `output` must be a new local path; staged publication cleans up on failure; no concurrent writers |
 | Memory | Estimates include the memory destination and extraction buffers; no silent disk fallback or hard RSS guarantee |

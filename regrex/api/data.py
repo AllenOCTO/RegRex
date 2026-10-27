@@ -481,8 +481,8 @@ class Data:
             aggregation_method: Mean or sum signal within each bin.
             shift_pad: Extra stored bases on either side for later stochastic shifts.
             chrom_mapping: Optional chromosome-name mapping for stored annotations/IDs.
-            target_metadata: Declaration for ``"target"``; defaults explicitly to continuous.
-            track_strands: Complete track-to-strand mapping; defaults explicitly to unstranded.
+            target_metadata: Optional declaration for ``"target"``; omitted kind remains unknown.
+            track_strands: Optional complete track-to-strand mapping; omitted strands remain unknown.
             batch_size: Rows extracted per batch, independent of storage chunks.
             n_workers: bigWig extraction processes; only the parent writes the destination.
             chunk_size: Storage row chunk size; does not change biological values.

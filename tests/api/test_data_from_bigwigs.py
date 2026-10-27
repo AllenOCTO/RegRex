@@ -64,13 +64,18 @@ def inputs(tmp_path):
 def test_memory_disk_and_cfg_builds_preserve_values_geometry_and_export(tmp_path, inputs, as_frame, mode, n_workers):
     kwargs, frame = inputs
     kwargs["n_workers"] = n_workers
+    kwargs["target_metadata"] = {"target": {"kind": "continuous"}}
     if mode == "profile":
         kwargs.update(bin_size=4, target_alignment="bin_grid")
     elif mode == "bed":
         kwargs.update(bin_size=None, target_length=None)
     memory = Data.from_bigwigs(**{**kwargs, "regions": frame if as_frame else kwargs["regions"]})
     disk = Data.from_bigwigs(**kwargs, output=tmp_path / "disk.zarr")
-    config = {key: value for key, value in kwargs.items() if key not in ("regions", "genome", "bigwigs", "species")}
+    config = {
+        key: value
+        for key, value in kwargs.items()
+        if key not in ("regions", "genome", "bigwigs", "species", "target_metadata")
+    }
     config.update(
         out_zarr=str(tmp_path / "cfg.zarr"),
         species={
@@ -78,6 +83,7 @@ def test_memory_disk_and_cfg_builds_preserve_values_geometry_and_export(tmp_path
                 "fasta": str(kwargs["genome"]),
                 "bed": str(kwargs["regions"]),
                 "bigwigs": {key: str(path) for key, path in kwargs["bigwigs"].items()},
+                "target_metadata": kwargs["target_metadata"],
             }
         },
     )
@@ -88,7 +94,10 @@ def test_memory_disk_and_cfg_builds_preserve_values_geometry_and_export(tmp_path
         np.testing.assert_array_equal(actual.target(), memory.target())
         pd.testing.assert_frame_equal(actual.sequences, memory.sequences)
         pd.testing.assert_frame_equal(actual.tracks, memory.tracks)
-        assert actual.target_metadata == memory.target_metadata
+        assert (
+            actual.preview()["species"]["human"]["target_metadata"]
+            == memory.preview()["species"]["human"]["target_metadata"]
+        )
         assert actual.input_length == 32
         for name in ("seq", "target"):
             left, right = actual._species_group()[name], memory._species_group()[name]
@@ -122,6 +131,21 @@ def test_memory_disk_and_cfg_builds_preserve_values_geometry_and_export(tmp_path
     for index in range(len(disk_dataset)):
         for key in ("seq", "target", "content_mask", "target_mask"):
             torch.testing.assert_close(disk_dataset[index][key], exported_dataset[index][key])
+
+
+@pytest.mark.parametrize("disk", [False, True])
+@pytest.mark.parametrize("declared", [False, True])
+def test_construction_preserves_optional_scientific_declarations(tmp_path, inputs, disk, declared):
+    kwargs, _ = inputs
+    if declared:
+        kwargs.update(
+            target_metadata={"target": {"kind": "continuous"}},
+            track_strands=dict.fromkeys(kwargs["bigwigs"], "."),
+        )
+    data = Data.from_bigwigs(**kwargs, output=tmp_path / "declared.zarr" if disk else None)
+    info = data.preview()["species"]["human"]
+    assert info["target_metadata"]["target"]["kind"] == ("continuous" if declared else None)
+    assert info["stranded"] == (False if declared else None)
 
 
 def test_memory_build_has_no_dataset_disk_writes_and_views_own_store(tmp_path, inputs, monkeypatch):
@@ -215,6 +239,7 @@ def test_existing_destination_is_not_changed(tmp_path, inputs):
 @pytest.mark.parametrize("aggregator", ["mean_all", "max"])
 def test_specificity_respects_selection_and_matches_stored_scorer(tmp_path, inputs, method, aggregator):
     kwargs, _ = inputs
+    kwargs["target_metadata"] = {"target": {"kind": "continuous"}}
     data = Data.from_bigwigs(**kwargs)
     view = data.isel(sequences=[2, 0, 1], tracks=[2, 1])
     selected = view.to_zarr(tmp_path / "selected.zarr")
