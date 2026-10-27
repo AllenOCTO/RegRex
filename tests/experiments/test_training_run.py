@@ -505,6 +505,100 @@ def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start, cer
         torch.testing.assert_close(cli["state_dict"][name], value, rtol=0, atol=0, msg=name)
 
 
+def test_fresh_and_certified_training_have_identical_checkpoints(tmp_path):
+    from regrex.data.validation import finalize_dataset
+    from scripts.benchmark_data_startup import _count_work
+
+    family = FAMILIES["dilated_cnn"]
+    conf = _config_dir(tmp_path, "dilated_cnn", family)
+    data = _data(tmp_path, family, TRACKS, "data")
+    checkpoints = []
+    for certified in (False, True):
+        if certified:
+            finalize_dataset(data.config["zarr_root"])
+        training = _training(
+            rr.Model("tiny_dilated_cnn", config_dirs=[conf]),
+            data,
+            family,
+            conf,
+            tmp_path / ("certified" if certified else "fresh"),
+            seed=123,
+            max_epochs=2,
+        )
+        with _count_work() as work:
+            result = training.run()
+        assert (work.stored_sequence_hash_calls == 0) is certified
+        checkpoints.append(
+            {
+                name: torch.load(path, map_location="cpu", weights_only=False)
+                for name, path in (("best", result.best_checkpoint), ("last", result.last_checkpoint))
+            }
+        )
+    for name in ("best", "last"):
+        fresh, certified = (saved[name] for saved in checkpoints)
+        assert fresh["global_step"] == certified["global_step"] > 0
+        assert fresh["state_dict"].keys() == certified["state_dict"].keys()
+        for key, tensor in fresh["state_dict"].items():
+            torch.testing.assert_close(tensor, certified["state_dict"][key], rtol=0, atol=0, msg=key)
+
+
+@pytest.mark.parametrize("failure", ["callback", "training", "stage2_load"])
+def test_validation_run_is_cleared_after_post_setup_failure(tmp_path, monkeypatch, failure):
+    family = FAMILIES["dilated_cnn"]
+    conf = _config_dir(tmp_path, "dilated_cnn", family)
+    data = _data(tmp_path, family, TRACKS, "data")
+    model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
+    if failure == "stage2_load":
+        initial = _training(model, data, family, conf, tmp_path / "initial").run()
+        model = rr.Model.from_checkpoint(initial.best_checkpoint, checkpoint_source="local")
+    training = _training(model, data, family, conf, tmp_path / "run")
+    exported = training.to_yaml(tmp_path / "failure.yaml")
+    if failure == "stage2_load":
+        config = yaml.safe_load(exported.read_text())
+        config["two_stage"] = {"enabled": True, "second_stage_lr": 1e-4, "second_stage_epochs": 1}
+        exported.write_text(yaml.safe_dump(config))
+
+    modules = []
+
+    class ObserveSetup(train_module.L.Callback):
+        def on_train_start(self, trainer, pl_module):
+            module = trainer.datamodule
+            assert module.validation_report.completed
+            assert module._run_validation is not None
+            assert module._validation_run_active and module._validation_run_managed
+            modules.append(module)
+            if failure == "callback":
+                raise RuntimeError("post-setup failure")
+
+    original_callbacks = train_module._instantiate_callbacks
+    monkeypatch.setattr(
+        train_module, "_instantiate_callbacks", lambda *a, **kw: [*original_callbacks(*a, **kw), ObserveSetup()]
+    )
+    if failure == "training":
+
+        def failed_step(self, *args, **kwargs):
+            raise RuntimeError("post-setup failure")
+
+        monkeypatch.setattr(train_module.BaseLightningModule, "training_step", failed_step)
+    elif failure == "stage2_load":
+        original_stage2 = train_module.run_second_stage
+
+        def failed_stage2(**kwargs):
+            with patch.object(
+                train_module.BaseLightningModule, "load_from_checkpoint", side_effect=RuntimeError("post-setup failure")
+            ):
+                return original_stage2(**kwargs)
+
+        monkeypatch.setattr(train_module, "run_second_stage", failed_stage2)
+
+    with pytest.raises(RuntimeError, match="post-setup failure"):
+        _replay_in_cli(exported, tmp_path / "cli")
+    assert len(modules) == 1
+    assert modules[0]._run_validation is None
+    assert not modules[0]._validation_run_active
+    assert not modules[0]._validation_run_managed
+
+
 def test_first_run_keeps_the_callers_random_state(tmp_path):
     """In a fresh process that has imported only what a user imports, so ``run()`` does the rest."""
     family = FAMILIES["dilated_cnn"]
