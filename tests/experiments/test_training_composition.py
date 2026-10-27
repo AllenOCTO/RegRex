@@ -272,6 +272,22 @@ def test_missing_strand_does_not_block_when_rc_disabled(tmp_path: Path, augment)
     assert preview["components"]["data"]["stranded"] is None
 
 
+@pytest.mark.parametrize("strands", [None, "."])
+def test_missing_rc_probability_can_be_previewed_and_exported(tmp_path: Path, strands: str | None) -> None:
+    data = _data(tmp_path / "data.zarr", strands=strands)
+    training = _training(_tiny(), data, augment=[{"reverse_complement": {"p": "???"}}])
+    exported = training.to_yaml(tmp_path / "incomplete.yaml")
+    assert yaml.safe_load(exported.read_text())["data"]["augmentations"][0]["reverse_complement"]["p"] == "???"
+    for recipe in (training, rexp.Training.from_yaml(exported)):
+        preview = recipe.preview()
+        assert preview["compatibility"]["status"] == "incomplete"
+        missing = _rules(preview, "missing")
+        assert "config.data.augmentations.0.reverse_complement.p" in missing
+        assert ("requires.augment.reverse_complement" in missing) is (strands is None)
+        with pytest.raises(ValueError, match="not runnable"):
+            recipe.run()
+
+
 def test_kind_is_required_only_when_task_depends_on_it(tmp_path: Path) -> None:
     data = _data(tmp_path / "unknown-kind.zarr", kind=None, strands=None)
     task = rexp.TrainingTask(

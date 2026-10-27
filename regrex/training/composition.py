@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 import numpy as np
-from omegaconf import DictConfig, ListConfig, OmegaConf, open_dict
+from omegaconf import MISSING, DictConfig, ListConfig, OmegaConf, open_dict
 from omegaconf.errors import OmegaConfBaseException
 
 from regrex._config import _compose_config, _config_error, _ConfigContext
@@ -833,7 +833,7 @@ def _task_results(config: DictConfig, task: TrainingTask, data: TrainingData, bo
         or (
             isinstance(entry, Mapping)
             and "reverse_complement" in entry
-            and (entry["reverse_complement"] or {}).get("p", 0.5) > 0
+            and ((probability := (entry["reverse_complement"] or {}).get("p", 0.5)) == MISSING or probability > 0)
         )
         for entry in augmentations
     )

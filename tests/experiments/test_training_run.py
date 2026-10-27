@@ -634,6 +634,27 @@ def test_metadata_safety_boundary_in_api_and_cli(tmp_path, kind, strand, probabi
     assert source["target_metadata"]["target"]["kind"] == kind
 
 
+def test_undeclared_task_requirements_block_api_and_cli(tmp_path):
+    family = FAMILIES["dilated_cnn"]
+    conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
+    training = _training(
+        rr.Model("tiny_dilated_cnn", config_dirs=[conf]),
+        data,
+        family,
+        conf,
+        tmp_path / "run",
+    )
+    exported = training.to_yaml(tmp_path / "undeclared-requirements.yaml")
+    config = yaml.safe_load(exported.read_text())
+    del config["task"]["requires"]
+    exported.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="task declares no requirements"):
+        rexp.Training.from_yaml(exported).run()
+    with pytest.raises(ValueError, match="task declares no requirements"):
+        _replay_in_cli(exported, tmp_path / "cli")
+    assert not list(tmp_path.rglob("*.ckpt"))
+
+
 def test_null_config_group_points_to_removal(tmp_path):
     family = FAMILIES["dilated_cnn"]
     conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")

@@ -24,9 +24,8 @@ def validate_data_requirements(cfg: DictConfig, datamodule: ZarrDataModule) -> N
     Geometry and pairing-index validation remain owned by ``ReverseComplement.validate``.
     """
     requires = _requires(cfg, "training")
-    if requires is None:
-        requires = {"data": {}, "model": {}, "augment": {}}
-    validate_training_requires(requires, "training")
+    if requires is not None:
+        validate_training_requires(requires, "training")
     training = datamodule.train_dataset
     if training is None:
         raise _config_error(ValueError, "Dataset requirements must be checked after datamodule.setup().")

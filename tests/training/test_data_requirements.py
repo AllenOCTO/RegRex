@@ -93,6 +93,13 @@ def test_kind_independent_task_and_disabled_rc_allow_unknowns(tmp_path):
     validate_data_requirements(_config(kind=False, rc=None), module)
 
 
+@pytest.mark.parametrize("task", [{}, {"requires": None}])
+def test_undeclared_task_requirements_are_rejected_with_rc_disabled(tmp_path, task):
+    module, _ = _module(tmp_path, p=0)
+    with pytest.raises(ValueError, match="task declares no requirements"):
+        validate_data_requirements(OmegaConf.create({"task": task}), module)
+
+
 def test_rc_requires_task_permission_even_with_pairing(tmp_path):
     module, _ = _module(tmp_path, strands=["+", "-", "."], pair=[1, 0, 2])
     with pytest.raises(ValueError, match="not allowed on stranded"):

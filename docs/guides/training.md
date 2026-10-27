@@ -20,7 +20,12 @@ All parameters come from `conf/config_train.yaml` and its referenced config grou
 
 Omitted declarations remain unknown: neither `continuous` nor unstranded is inferred.
 The API preview reports missing declarations only when the requested operation needs
-them. API execution and CLI training enforce the same dataset requirements:
+them. API execution and CLI training enforce the same dataset requirements.
+
+Both execution paths require an explicit `task.requires` declaration. For a task
+with no constraints, declare `requires: {data: {}, model: {}, augment: {}}` and
+disable RC. Omitting `requires` or setting it to null leaves compatibility unknown
+and blocks execution.
 
 | Operation | Required declarations |
 | --- | --- |
