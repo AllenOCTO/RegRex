@@ -13,79 +13,92 @@
 # ---
 
 # %% [markdown]
-# # Enformer attribution at the LDLR promoter
+# # Enformer attribution: which factors drive a gene, by cell type
 #
-# **Question:** which bases does Enformer use to predict activity at the *LDLR*
-# promoter, and do its predicted mutation effects agree with experiments?
+# **Part 1 of 2.** **Question:** which transcription factors does Enformer use at a
+# gene's promoter, and does that depend on the cell type it predicts for?
 #
-# *LDLR* encodes the low-density lipoprotein receptor; promoter mutations cause
-# familial hypercholesterolemia. [Kircher et al. 2019](https://doi.org/10.1038/s41467-019-11526-w)
-# measured almost every single-nucleotide substitution of a 318 bp *LDLR* promoter
-# fragment with a saturation-mutagenesis massively parallel reporter assay (MPRA) in
-# HepG2 liver cells ([data portal](https://kircherlab.bihealth.org/satMutMPRA/)).
-# [Karollus et al. 2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC10045630/) reported a
-# Pearson correlation of 0.64 between Enformer and these measurements, with a different
-# protocol; that number motivates this example but is not a target.
+# Enformer predicts thousands of tracks from one 196,608 bp DNA sequence. We explain two
+# of them, CAGE in K562 (an erythroleukemia line) and CAGE in HepG2 (a liver cancer
+# line), at two promoters with a well-known cell type:
 #
-# We explain one prediction, the pretrained Enformer's HepG2 CAGE signal at the *LDLR*
-# transcription start site (TSS), with `rr.contributions`:
+# - ***HBG2***, fetal γ-globin, active in erythroid cells such as K562;
+# - ***ALB***, albumin, active in hepatocytes such as HepG2.
 #
-# 1. **Integrated gradients (IG)** shows which bases of the real 196,608 bp genomic
-#    input the prediction uses.
-# 2. **In-silico mutagenesis (ISM)** predicts every substitution in the 318 bp tested
-#    fragment, which we compare with the measured effects.
+# `rr.contributions` scores every input base with **integrated gradients (IG)**, for
+# both tracks in one call. We then ask whether the bases each track relies on fall on
+# binding sites of the factors known for that cell type more often than expected by
+# chance.
+#
+# Part 2, [Enformer attribution against experiment](../attribution_validation_ldlr/),
+# checks the model's predicted mutation effects against saturation mutagenesis at the
+# *LDLR* promoter.
 #
 # !!! info "Requirements"
-#     One GPU with about 24 GB of memory, and network access for the Enformer weights
-#     and about 4 MB of public data. On one NVIDIA L40S (46 GB) the notebook runs in
-#     about 4.5 minutes: IG takes about 1.5 minutes (peak 14 GB allocated at
-#     `batch_size=1`) and ISM about 2 minutes (peak 23 GB at `batch_size=8`; lower it on
-#     a smaller GPU).
+#     One GPU with about 16 GB of memory, and network access for the Enformer weights
+#     and about 1 MB of public data. On one NVIDIA L40S (46 GB) the notebook runs in
+#     about 13 minutes, almost all of it IG: each locus runs at 64 steps and then,
+#     because a residual exceeds 10%, once more at 128 steps, about 6 minutes per
+#     locus with a peak of 15.7 GB allocated at `batch_size=1`.
 
 # %% [markdown]
-# ## Protocol, fixed before any comparison
+# ## Protocol, fixed before any attribution was computed
 #
-# The locus, track, bins, variant set and metric were chosen before any prediction was
-# compared with the measurements, and are not tuned afterwards.
+# Every choice below, including the success criterion, was written down before any
+# attribution was computed, and is reported as it came out.
 #
 # | Choice | Value |
 # |---|---|
-# | Assembly and sequence | GRCh38 (UCSC `hg38`), chr19:10,991,095-11,187,702, the 196,608 bp Enformer input with the *LDLR* TSS at its centre |
-# | Tested fragment | chr19:11,089,231-11,089,548 (318 bp, + strand), TSS-relative -232 to +85 |
-# | TSS | chr19:11,089,463, RefSeq NM_000527.5, + strand |
-# | Track | Enformer human track 5109, FANTOM5 CAGE of HepG2, library `CNhs12328` |
-# | Output bins | 447-449 summed: the TSS bin and one 128 bp bin on each side (384 bp) |
-# | Measured effects | Kircher et al. library `LDLR` (the first of two independent libraries), single-nucleotide variants with at least 10 tags (the paper's threshold) |
-# | Predicted effect | log2(alternative / reference) of the summed window prediction, from ISM |
-# | Primary metric | Pearson correlation over all those variants |
-# | Secondary | Spearman correlation; sign agreement for variants with measured P < 1e-5; the correlation between the two libraries as a noise ceiling |
+# | Assembly | GRCh38 (UCSC `hg38`) |
+# | *HBG2* TSS | chr11:5,254,781, − strand; RefSeq Select (MANE Select) transcript `NM_000184.3` |
+# | *ALB* TSS | chr4:73,404,287, + strand; RefSeq Select (MANE Select) transcript `NM_000477.7` |
+# | Input | the 196,608 bp centred on the TSS, which sits at input position 98,304 |
+# | Tracks | 4828, FANTOM5 CAGE of K562 (`CNhs11250`); 5109, FANTOM5 CAGE of HepG2 (`CNhs12328`); both explained at both loci |
+# | Output | bins 447-449 summed (384 bp) |
+# | Attribution | IG from 4 dinucleotide-shuffled baselines × 64 steps, seed 42; if any completeness residual exceeds 10% of the prediction change, that locus is rerun once at 128 steps |
+# | Motifs | JASPAR 2024 CORE vertebrates (non-redundant). Erythroid set: GATA1 `MA0035.5`, KLF1 `MA0493.3`, NFYA `MA0060.4` (the CCAAT box). Liver set: HNF1A `MA0046.3`, FOXA2 `MA0047.4`, CEBPB `MA0466.4`, HNF4A `MA0114.5` |
+# | Motif scan | FIMO as implemented by `memelite`, both strands, uniform background, p < 1e-3, over the 601 bp from TSS −300 to +300 |
+# | Metric | for each locus, track and factor set: the share of positive observed IG mass in the 601 bp window that falls on the set's motif hits, divided by the share of window positions the hits cover (the **enrichment**; 1 means no preference) |
+# | Success criterion | at *HBG2*, the erythroid-set enrichment under K562 CAGE is above 1 and above the same enrichment under HepG2 CAGE; at *ALB*, the liver-set enrichment under HepG2 CAGE is above 1 and above the same enrichment under K562 CAGE |
 #
-# Coordinates in the table are 1-based and inclusive, as in the portal; code uses
-# 0-based half-open intervals.
+# The scan threshold was set before attribution, but not first: the FIMO default,
+# p < 1e-4, finds no erythroid-set hit within 300 bp of the *HBG2* TSS. These motifs are
+# only 7-8 bp long, and at p < 1e-4 a 7 bp motif admits little more than its consensus,
+# so the criterion could not have been tested.
+#
+# **Output bins.** Enformer predicts 896 bins of 128 bp for the central 114,688 bp of its
+# input, so bin 0 starts at input position 40,960 and bin 448 starts exactly at the TSS
+# (input position 98,304). Bins 447-449 cover the TSS bin and one neighbour on each side,
+# 128 bp upstream to 256 bp downstream of the TSS on the genome's + strand. CAGE counts
+# the 5' ends of capped RNAs, so this window measures transcription initiation at the
+# promoter, not expression of the whole gene.
 
 # %% [markdown]
 # ## Setup
 
 # %%
 import hashlib
-import io
 import json
 import time
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import torch
-from scipy import stats
+from memelite import fimo
+from memelite.io import read_meme
 
 import regrex as rr
-from regrex.interpretation import load_target_metadata, search_targets
+from regrex.interpretation import load_target_metadata
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import seq_to_indices
+from regrex.utils.sequence_encoding import indices_to_onehot, seq_to_indices
+from regrex.utils.visualize_contributions import plot_contribution_scores
 
 logger = setup_logger("gradient_attribution")
+notebook_started = time.perf_counter()
 
 # %% [markdown]
 # ## Configuration
@@ -93,51 +106,80 @@ logger = setup_logger("gradient_attribution")
 # %%
 RANDOM_SEED = 42
 SPECIES = "human"
-CACHE_DIR = Path.home() / ".cache" / "regrex" / "tutorials" / "ldlr"
+CACHE_DIR = Path.home() / ".cache" / "regrex" / "tutorials" / "attribution_quickstart"
 
-# Enformer input window, 0-based half-open GRCh38 coordinates.
-CHROM = "chr19"
-WINDOW_START = 10_991_094
 INPUT_LENGTH = 196_608
-TSS = 11_089_462  # 0-based position of the LDLR TSS (1-based 11,089,463)
-FRAGMENT = (11_089_230, 11_089_548)  # tested promoter fragment (1-based 11,089,231-11,089,548)
-SEQUENCE_SHA256 = "2736cd85407eda45a336df80248565689f80c8a4a82a114f7ce8a7226d328792"
-
-TRACK_INDEX = 5109  # FANTOM5 CAGE, HepG2 (CNhs12328)
+CENTRE = INPUT_LENGTH // 2  # input position of the TSS
 BINS = (447, 450)  # TSS bin 448 +/- 1, end exclusive
 NUM_BASELINES = 4
 NUM_STEPS = 64
+RERUN_STEPS = 128
+MAX_RELATIVE_RESIDUAL = 0.10
 
-MIN_TAGS = 10  # Kircher et al. analysis threshold
-SIGNIFICANCE = 1e-5  # Kircher et al. significance level
+SCAN_HALF_WIDTH = 300  # motif scan and metric window: TSS -300 to +300
+SCAN_P_VALUE = 1e-3
+LOGO_HALF_WIDTH = 150  # logos show TSS -150 to +150
+TSS_CHECK_LENGTH = 40  # 5' bases of each transcript checked against the genome
 
-# Kircher et al. variant table, pinned to release v0.1.18 of the portal repository.
-MPRA_URL = (
-    "https://raw.githubusercontent.com/kircherlab/MPRA_SaturationMutagenesis/"
-    "beb4e110664699b95713825d29e4ed2d6fa18069/data/elements.tsv.gz"
-)
-MPRA_SHA256 = "fec2eed91fe27af3aae07ebce2eca65e9bad4bb6abba5d8c27f478887dd7b134"
-SEQUENCE_URL = (
-    f"https://api.genome.ucsc.edu/getData/sequence?genome=hg38;chrom={CHROM};"
-    f"start={WINDOW_START};end={WINDOW_START + INPUT_LENGTH}"
-)
-# Basenji2/Enformer human train/valid/test regions.
-SPLIT_URL = "https://storage.googleapis.com/basenji_barnyard2/sequences_human.bed"
-SPLIT_SHA256 = "42a81b3240ad9e7868053101f166b71f1da8db6c757abb8bb407b9d7cb2024c2"
+
+@dataclass(frozen=True)
+class Locus:
+    """A promoter: its 0-based TSS, strand, transcript and the input checksum."""
+
+    chrom: str
+    tss: int
+    strand: int  # +1 or -1
+    transcript: str
+    sequence_sha256: str
+    transcript_sha256: str
+
+    @property
+    def window_start(self) -> int:
+        return self.tss - CENTRE
+
+
+LOCI = {
+    "HBG2": Locus(
+        "chr11",
+        5_254_780,
+        -1,
+        "NM_000184.3",
+        "fb02a0f7332ffd025e4af04db0003b763c6bbed6f24940d28b2a7b998e129926",
+        "bf2aee64da0c0dbad11584af8afdafaa3b5aaef6e34c7c180d5e224889f8bd96",
+    ),
+    "ALB": Locus(
+        "chr4",
+        73_404_286,
+        1,
+        "NM_000477.7",
+        "706e45458a04211361fd6e1f668bdd86d35447d7ff28a8d67e5e9b6e672da5e4",
+        "7f056d548bc32f8ab89a70aa6e4a032fe96a0cbf62ec23016c39dec6c9d50491",
+    ),
+}
+TRACKS = {"K562": (4828, "CNhs11250"), "HepG2": (5109, "CNhs12328")}  # Enformer index, FANTOM5 library
+FACTOR_SETS = {
+    "erythroid": ["MA0035.5 GATA1", "MA0493.3 KLF1", "MA0060.4 NFYA"],
+    "liver": ["MA0046.3 HNF1A", "MA0047.4 FOXA2", "MA0466.4 CEBPB", "MA0114.5 HNF4A"],
+}
+OWN = {"HBG2": ("K562", "erythroid"), "ALB": ("HepG2", "liver")}  # each locus's cell type and factor set
+# One colour per cell type and its factor set, distinct from the logo letters.
+COLOURS = {"K562": "#AA3377", "HepG2": "#8C510A", "erythroid": "#AA3377", "liver": "#8C510A"}
+
+JASPAR_URL = "https://jaspar.elixir.no/download/data/2024/CORE/JASPAR2024_CORE_vertebrates_non-redundant_pfms_meme.txt"
+JASPAR_SHA256 = "dd494278d356a4e170908c74d6d8eb746a2c7504d6210cd51017141f21a65b18"
 
 # %% [markdown]
 # ## Inputs
 #
 # | Input | Source | Version and checksum |
 # |---|---|---|
-# | Reference sequence | [UCSC REST API](https://api.genome.ucsc.edu/), `hg38` (GRCh38 primary assembly) | SHA-256 of the upper-case 196,608 bp sequence below |
-# | MPRA variant effects | [kircherlab/MPRA_SaturationMutagenesis](https://github.com/kircherlab/MPRA_SaturationMutagenesis) `data/elements.tsv.gz`, the table the portal serves | tag `v0.1.18`, commit `beb4e110`, file SHA-256 `fec2eed9...b7134` |
-# | Enformer training split | [`sequences_human.bed`](https://storage.googleapis.com/basenji_barnyard2/sequences_human.bed), Basenji2/Enformer regions | file SHA-256 `42a81b32...24c2` (object generation of 2022-10-31) |
+# | Reference sequences | [UCSC REST API](https://api.genome.ucsc.edu/), `hg38` | SHA-256 of each upper-case 196,608 bp sequence, in `LOCI` |
+# | Transcripts | [NCBI E-utilities](https://www.ncbi.nlm.nih.gov/books/NBK25499/), RefSeq `NM_000184.3` and `NM_000477.7` | versioned accessions; SHA-256 of each mRNA sequence |
+# | Motifs | [JASPAR 2024](https://jaspar.elixir.no/) CORE vertebrates non-redundant, MEME format | file SHA-256 `dd494278...5b18`; [CC BY 4.0](https://jaspar.elixir.no/faq/), cite Rauluseviciute et al. 2024 |
 # | Enformer weights | `enformer_official` checkpoint alias | downloaded by `Model.from_checkpoint` |
 #
-# Both files are cached under `~/.cache/regrex/tutorials/ldlr` and re-verified on every
-# run. Cite Kircher et al. 2019 when using the MPRA data, as the portal's data-usage
-# note asks.
+# All files are cached under `~/.cache/regrex/tutorials/attribution_quickstart` and
+# re-verified on every run.
 
 
 # %%
@@ -158,75 +200,51 @@ def cached_bytes(url: str, name: str, sha256: str, extract=None) -> bytes:
     return payload
 
 
-sequence = cached_bytes(
-    SEQUENCE_URL,
-    "hg38_chr19_10991094_11187702.txt",
-    SEQUENCE_SHA256,
-    extract=lambda payload: json.loads(payload)["dna"].upper().encode(),
-).decode()
-mpra_path = CACHE_DIR / "kircher2019_elements.tsv.gz"
-cached_bytes(MPRA_URL, mpra_path.name, MPRA_SHA256)
-logger.info(f"Sequence {CHROM}:{WINDOW_START:,}-{WINDOW_START + len(sequence):,}: {len(sequence):,} bp")
+def fasta_sequence(payload: bytes) -> bytes:
+    """Return the upper-case sequence of a single-record FASTA payload."""
+    return b"".join(payload.split(b"\n")[1:]).upper()
 
-# %% [markdown]
-# ### Check the variant table against the genome
-#
-# The table has one row per variant; `Pos` is 1-based on GRCh38, and `Coefficient` is
-# the log2 expression effect of the alternative allele relative to the reference. We
-# keep library `LDLR`, substitutions only (ISM makes substitutions, not deletions) with
-# at least `MIN_TAGS` tags. Every reference allele must equal the + strand genome base,
-# which confirms the coordinate convention and the strand.
 
-# %%
-table = pd.read_csv(mpra_path, sep="\t", dtype={"Chrom": str})
-grch38 = table[
-    table["Element"].isin(["LDLR", "LDLR.2"]) & (table["Release"] == "GRCh38") & table["Alt"].isin(list("ACGT"))
-].copy()
-grch38["index"] = grch38["Pos"].astype(int) - 1 - WINDOW_START  # position in the Enformer input
-grch38["genome_ref"] = [sequence[i] for i in grch38["index"]]
-libraries = {name: grch38[grch38["Element"] == name] for name in ("LDLR", "LDLR.2")}
-for name, library in libraries.items():
-    if not (library["Ref"] == library["genome_ref"]).all():
-        msg = f"Library {name}: reference alleles differ from GRCh38; check the coordinate convention."
+def reverse_complement(dna: str) -> str:
+    """Return the reverse complement of an A/C/G/T string."""
+    return dna[::-1].translate(str.maketrans("ACGT", "TGCA"))
+
+
+sequences = {}
+for name, locus in LOCI.items():
+    sequences[name] = cached_bytes(
+        "https://api.genome.ucsc.edu/getData/sequence?"
+        f"genome=hg38;chrom={locus.chrom};start={locus.window_start};end={locus.window_start + INPUT_LENGTH}",
+        f"hg38_{locus.chrom}_{locus.window_start}_{locus.window_start + INPUT_LENGTH}.txt",
+        locus.sequence_sha256,
+        extract=lambda payload: json.loads(payload)["dna"].upper().encode(),
+    ).decode()
+    transcript = cached_bytes(
+        "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?"
+        f"db=nuccore&id={locus.transcript}&rettype=fasta&retmode=text",
+        f"{locus.transcript}.txt",
+        locus.transcript_sha256,
+        extract=fasta_sequence,
+    ).decode()
+    # The transcript's 5' end must start at the TSS, read in the gene's direction.
+    if locus.strand == 1:
+        genomic_start = sequences[name][CENTRE : CENTRE + TSS_CHECK_LENGTH]
+    else:
+        genomic_start = reverse_complement(sequences[name][CENTRE - TSS_CHECK_LENGTH + 1 : CENTRE + 1])
+    if genomic_start != transcript[:TSS_CHECK_LENGTH]:
+        msg = f"{name}: the first {TSS_CHECK_LENGTH} bases of {locus.transcript} do not start at the TSS."
         logger.error(msg)
         raise ValueError(msg)
-mpra = libraries["LDLR"][libraries["LDLR"]["Barcodes"] >= MIN_TAGS].reset_index(drop=True)
-FRAGMENT_INPUT = (FRAGMENT[0] - WINDOW_START, FRAGMENT[1] - WINDOW_START)
-TSS_INPUT = TSS - WINDOW_START
-assert (mpra["index"].min(), mpra["index"].max() + 1) == FRAGMENT_INPUT
-logger.info(
-    f"{len(mpra)} of {len(libraries['LDLR'])} LDLR substitutions have >= {MIN_TAGS} tags; "
-    f"all {len(grch38)} reference alleles of both libraries match GRCh38"
-)
-logger.info(f"Fragment = input positions {FRAGMENT_INPUT}; TSS at input position {TSS_INPUT:,}")
+    logger.info(f"{name}: {locus.transcript} starts at {locus.chrom}:{locus.tss + 1:,} ({'+-'[locus.strand < 0]})")
+
+jaspar_path = CACHE_DIR / "JASPAR2024_CORE_vertebrates_non-redundant_pfms_meme.txt"
+cached_bytes(JASPAR_URL, jaspar_path.name, JASPAR_SHA256)
+jaspar = read_meme(str(jaspar_path))
+motifs = {motif: jaspar[motif] for motifs_ in FACTOR_SETS.values() for motif in motifs_}
+logger.info(f"{len(motifs)} of {len(jaspar)} JASPAR matrices selected")
 
 # %% [markdown]
-# ### Is the locus held out?
-#
-# Enformer was trained on 131,072 bp human regions, each assigned to train, validation
-# or test. These regions overlap the input window (0-based coordinates):
-
-# %%
-split = pd.read_csv(
-    io.BytesIO(cached_bytes(SPLIT_URL, "sequences_human.bed", SPLIT_SHA256)),
-    sep="\t",
-    names=["chrom", "start", "end", "split"],
-)
-on_chrom = split[split["chrom"] == CHROM]
-window_regions = on_chrom[(on_chrom["start"] < WINDOW_START + INPUT_LENGTH) & (on_chrom["end"] > WINDOW_START)]
-assert set(window_regions["split"]) == {"test"}, "The input window overlaps training or validation regions"
-window_regions.assign(
-    contains_fragment=(window_regions["start"] <= FRAGMENT[0]) & (window_regions["end"] >= FRAGMENT[1])
-).reset_index(drop=True)
-
-# %% [markdown]
-# The fragment lies in a test region, and every region overlapping the input window is a
-# test region, so Enformer was not trained on this human locus. The mouse *Ldlr*
-# ortholog may still be in the jointly trained mouse data. The MPRA was not used for
-# training.
-
-# %% [markdown]
-# ## Load the model and choose the track
+# ## Load the model and the two tracks
 #
 # `contributions` runs on the module's current device, so we move Enformer to the GPU.
 
@@ -237,406 +255,393 @@ model.module.to(DEVICE).eval()
 assert model.module.input_length == INPUT_LENGTH
 BIN_SIZE = model.module.bin_size
 OUTPUT_START = (INPUT_LENGTH - model.module.output_bins * BIN_SIZE) // 2  # input position of output bin 0
-logger.info(
-    f"Enformer on {DEVICE}: {model.module.output_bins} bins of {BIN_SIZE} bp from input position {OUTPUT_START:,}"
-)
+assert OUTPUT_START + BINS[0] * BIN_SIZE < CENTRE < OUTPUT_START + BINS[1] * BIN_SIZE
 
-# %% [markdown]
-# A substring search is not a safe track choice. `hep` matches liver tissue, hepatic
-# stellate cells, other hepatoma lines and HEp-2 cells (a different, HeLa-derived line)
-# treated with *Streptococcus*:
-
-# %%
-candidates = search_targets(r"^CAGE:.*hep", species=SPECIES)
-candidates[["index", "identifier", "description"]]
-
-# %% [markdown]
-# Track 5109 is the only HepG2 CAGE track. CAGE sequences the 5' capped ends of RNA, so
-# its signal in the bins around a TSS measures transcription initiation there; Enformer
-# predicts it in the scale of its training targets (FANTOM5 read counts per 128 bp
-# bin). A HepG2 DNase track would measure chromatin accessibility instead, a proxy at
-# best for promoter activity.
-
-# %%
 metadata = load_target_metadata(SPECIES).set_index("index")
-assert metadata.loc[TRACK_INDEX, "identifier"] == "CNhs12328"
-TRACK = model.module.target_names[SPECIES][TRACK_INDEX]
-logger.info(f"Track {TRACK_INDEX}: {metadata.loc[TRACK_INDEX, 'description']} -> {TRACK}")
-assert OUTPUT_START + BINS[0] * BIN_SIZE <= TSS_INPUT < OUTPUT_START + BINS[1] * BIN_SIZE
+track_names = {}
+for cell_type, (index, library) in TRACKS.items():
+    assert metadata.loc[index, "identifier"] == library
+    track_names[cell_type] = model.module.target_names[SPECIES][index]
+    logger.info(f"{cell_type}: track {index}, {metadata.loc[index, 'description']}")
 
 # %% [markdown]
-# ## The prediction we explain
+# ## What Enformer predicts at each promoter
 #
-# One forward pass gives the predicted HepG2 CAGE profile. The shaded window is the
-# summed quantity that IG and ISM explain.
+# One forward pass per locus predicts both tracks. The x axis runs in the gene's
+# direction (upstream negative) and the shaded window is the summed prediction we
+# explain.
 
 # %%
-x = torch.from_numpy(seq_to_indices(sequence)).long()[None].to(DEVICE)
-with torch.no_grad():
-    output = model.module(x)
-profile = (output[SPECIES] if isinstance(output, dict) else output)[0, :, TRACK_INDEX].float().cpu().numpy()
-reference_window = float(profile[BINS[0] : BINS[1]].sum())
-logger.info(f"Predicted HepG2 CAGE, bins {BINS[0]}-{BINS[1] - 1} summed: {reference_window:.1f}")
+profiles, reference_windows = {}, {}
+for name, dna in sequences.items():
+    with torch.no_grad():
+        output = model.module(torch.from_numpy(seq_to_indices(dna)).long()[None].to(DEVICE))
+    output = output[SPECIES] if isinstance(output, dict) else output
+    profiles[name] = {cell: output[0, :, index].float().cpu().numpy() for cell, (index, _) in TRACKS.items()}
+    reference_windows[name] = {cell: float(p[BINS[0] : BINS[1]].sum()) for cell, p in profiles[name].items()}
 
-bin_centres_kb = (WINDOW_START + OUTPUT_START + (np.arange(len(profile)) + 0.5) * BIN_SIZE - TSS) / 1e3
-fig, axes = plt.subplots(1, 2, figsize=(14, 3), gridspec_kw={"width_ratios": [2, 1]})
-for ax, half_width in zip(axes, (57.3, 3.0), strict=True):
-    shown = np.abs(bin_centres_kb) <= half_width
-    ax.fill_between(bin_centres_kb[shown], profile[shown], step="mid", color="tab:blue")
-    window_kb = [(WINDOW_START + OUTPUT_START + b * BIN_SIZE - TSS) / 1e3 for b in BINS]
-    ax.axvspan(*window_kb, color="tab:orange", alpha=0.3, label="explained window")
-    ax.set_xlabel("Distance from LDLR TSS (kb)")
-axes[0].set_ylabel("Predicted CAGE")
-axes[0].set_title(f"HepG2 CAGE ({metadata.loc[TRACK_INDEX, 'identifier']}), whole output")
-axes[1].set_title("+/- 3 kb")
-axes[1].legend(loc="upper right")
-plt.tight_layout()
+bin_offsets = OUTPUT_START + (np.arange(model.module.output_bins) + 0.5) * BIN_SIZE - CENTRE  # bin centres, bp
+fig, axes = plt.subplots(2, 2, figsize=(13, 4), sharex=True, gridspec_kw={"hspace": 0.15})
+for column, name in enumerate(LOCI):
+    distance_kb = LOCI[name].strand * bin_offsets / 1e3
+    order = np.argsort(distance_kb)
+    shown = np.abs(distance_kb[order]) <= 10
+    window_kb = sorted(LOCI[name].strand * (OUTPUT_START + np.array(BINS) * BIN_SIZE - CENTRE) / 1e3)
+    ymax = 1.1 * max(p.max() for p in profiles[name].values())
+    for row, cell in enumerate(TRACKS):
+        ax = axes[row, column]
+        ax.fill_between(
+            distance_kb[order][shown], profiles[name][cell][order][shown], step="mid", color=COLOURS[cell], lw=0
+        )
+        ax.axvspan(*window_kb, color="grey", alpha=0.25)
+        ax.set_ylim(0, ymax)
+        ax.set_yticks([])
+        ax.spines[["top", "right", "left"]].set_visible(False)
+        label = f"{cell} CAGE\nwindow {reference_windows[name][cell]:.1f}"
+        ax.text(-0.01, 0.5, label, transform=ax.transAxes, ha="right", va="center", color=COLOURS[cell])
+    axes[0, column].set_title(f"{name} (shared y scale per locus)")
+    axes[1, column].set_xlabel(f"Distance from the {name} TSS (kb), in the gene's direction")
+plt.subplots_adjust(left=0.1, wspace=0.25)
 plt.show()
 
 # %% [markdown]
-# Enformer predicts a single sharp HepG2 CAGE peak at the *LDLR* TSS; the three-bin
-# window holds it and its shoulders. The smaller peak about 1.2 kb downstream lies
-# outside the window and is not explained.
+# Each locus's own cell type predicts a peak at its TSS, and the other cell type
+# predicts almost nothing there. `window` is the summed prediction in bins 447-449, the
+# value IG explains. The peaks further downstream lie in the gene bodies; at *HBG2*, the
+# one 4.9 kb downstream is the *HBG1* TSS.
 
 # %% [markdown]
-# ## Integrated gradients
+# ## Integrated gradients at *HBG2*
 #
 # IG integrates the gradient along a straight path from a baseline sequence to the
-# input. Each base's score is its share of `f(input) - f(baseline)`: the scores are
-# relative to that baseline, so its choice decides what "important" means.
+# input; each base's score is its share of `f(input) - f(baseline)`. With 4
+# **dinucleotide-shuffled** baselines, which keep the input's dinucleotide composition,
+# a positive score means the base makes this sequence predicted more active than
+# sequences of the same composition. Passing both tracks to one call explains each
+# separately from the same forward passes.
 #
-# We use 4 **dinucleotide-shuffled** baselines (the default). Each permutes the input
-# while keeping its dinucleotide counts, so CpG frequency and other
-# dinucleotide composition is the same in input and baseline and cannot itself score as
-# signal. An ordinary shuffle keeps only base counts, so a CpG-rich promoter would also
-# be credited for its CpG content. The scores then answer: which bases make this
-# sequence predicted more active than sequences of the same dinucleotide composition?
+# The **completeness residual** checks the integration: the observed-base scores should
+# sum to `f(input) - mean f(baseline)`. We report it relative to that prediction change
+# and rerun at 128 steps if it exceeds 10%.
+
 
 # %%
-if DEVICE == "cuda":
-    torch.cuda.reset_peak_memory_stats()
-started = time.perf_counter()
-ig = rr.contributions(
-    model,
-    sequence,
-    tracks=TRACK,
-    species=SPECIES,
-    bins=BINS,
-    num_baselines=NUM_BASELINES,
-    num_steps=NUM_STEPS,
-    batch_size=1,  # Enformer backward activations need one path point at a time
-    seed=RANDOM_SEED,
-)
-ig_seconds = time.perf_counter() - started
-ig_peak_gb = torch.cuda.max_memory_allocated() / 1e9 if DEVICE == "cuda" else float("nan")
-logger.info(f"IG: {ig_seconds:.0f} s, peak GPU memory {ig_peak_gb:.1f} GB, scores {ig.scores.shape}")
+def explain(dna: str) -> tuple[rr.Contributions, dict[int, np.ndarray], float, float]:
+    """Run the pre-registered IG on both tracks.
+
+    Returns the final scores, the relative residuals of each run keyed by its steps, the
+    total seconds and the peak GPU memory in GB.
+    """
+    steps, history = NUM_STEPS, {}
+    started = time.perf_counter()
+    if DEVICE == "cuda":
+        torch.cuda.reset_peak_memory_stats()
+    while True:
+        result = rr.contributions(
+            model,
+            dna,
+            tracks=list(track_names.values()),
+            species=SPECIES,
+            bins=BINS,
+            num_baselines=NUM_BASELINES,
+            num_steps=steps,
+            batch_size=1,  # Enformer backward activations need one path point at a time
+            seed=RANDOM_SEED,
+        )
+        history[steps] = relative_residuals(result)
+        worst = history[steps].max()
+        logger.info(f"IG at {steps} steps: worst relative residual {100 * worst:.1f}%")
+        if worst <= MAX_RELATIVE_RESIDUAL or steps == RERUN_STEPS:
+            seconds = time.perf_counter() - started
+            peak_gb = torch.cuda.max_memory_allocated() / 1e9 if DEVICE == "cuda" else float("nan")
+            logger.info(f"IG done: {seconds:.0f} s in total, peak GPU memory {peak_gb:.1f} GB")
+            return result, history, seconds, peak_gb
+        steps = RERUN_STEPS
+
+
+def relative_residuals(result: rr.Contributions) -> np.ndarray:
+    """Return |residual| / |f(input) - mean f(baseline)| for each track, ``(tracks,)``."""
+    observed_sum = result.observed[0].sum(axis=(-2, -1))
+    residual = result.completeness_residual[0]
+    return np.abs(residual) / np.abs(observed_sum - residual)
+
+
+ig, ig_history, ig_seconds, ig_peak_gb = {}, {}, {}, {}
+ig["HBG2"], ig_history["HBG2"], ig_seconds["HBG2"], ig_peak_gb["HBG2"] = explain(sequences["HBG2"])
 
 # %% [markdown]
-# ### Completeness residual
-#
-# The observed-base scores should sum to `f(input) - mean f(baseline)`. The residual
-# is the difference, in model-output units; relative to the prediction change it shows
-# how well 64 steps approximate the integral (a warning is logged above 10%).
+# Motif hits come from a FIMO scan of the 601 bp around each TSS.
+
 
 # %%
-observed_sum = float(ig.observed[0, 0].sum())
-residual = float(ig.completeness_residual[0, 0])
-prediction_change = observed_sum - residual
-relative_residual = abs(residual) / abs(prediction_change)
-logger.info(
-    f"f(input) - mean f(baseline) = {prediction_change:.1f}; residual {residual:.2f} "
-    f"({100 * relative_residual:.1f}% of the change)"
-)
-assert relative_residual < 0.10, "Integration is inadequate: raise NUM_STEPS"
+def scan(name: str) -> pd.DataFrame:
+    """Return the factor-set motif hits within SCAN_HALF_WIDTH of the TSS, in input positions."""
+    first = CENTRE - SCAN_HALF_WIDTH
+    window = sequences[name][first : CENTRE + SCAN_HALF_WIDTH + 1]
+    onehot = indices_to_onehot(torch.from_numpy(seq_to_indices(window)).long()).T[None].numpy()  # (1, 4, 601)
+    hits = pd.concat([h for h in fimo(motifs, onehot, threshold=SCAN_P_VALUE) if len(h)], ignore_index=True)
+    motif_set = {motif: set_name for set_name, members in FACTOR_SETS.items() for motif in members}
+    return pd.DataFrame(
+        {
+            "factor": hits["motif_name"].str.split().str[1],
+            "set": hits["motif_name"].map(motif_set),
+            "start": hits["start"] + first,
+            "end": hits["end"] + first,
+            "strand": hits["strand"],
+            "p_value": hits["p-value"],
+        }
+    )
+
+
+hits = {name: scan(name) for name in LOCI}
+
+
+def plot_logos(name: str) -> None:
+    """Plot both tracks' IG logos over the core promoter, in the gene's direction, with motif hits."""
+    locus = LOCI[name]
+    start, end = CENTRE - LOGO_HALF_WIDTH, CENTRE + LOGO_HALF_WIDTH + 1
+    result = ig[name]
+    sequence = result.sequences[0, start:end]
+    # Distinct motif intervals overlapping the logo (a palindrome hits both strands once).
+    boxes = hits[name].drop_duplicates(["factor", "start", "end"])
+    boxes = boxes[(boxes["end"] > start) & (boxes["start"] < end)].sort_values("start")
+    fig, axes = plt.subplots(len(TRACKS), 1, figsize=(16, 2.6 * len(TRACKS)), sharex=True)
+    for ax, cell in zip(axes, TRACKS, strict=True):
+        scores = result.scores[0, result.tracks.index(track_names[cell]), start:end]
+        if locus.strand == 1:
+            plot_contribution_scores(scores, sequence, ax=ax)
+        else:  # reverse complement: reversing both axes maps base b at i to base 3 - b at L - 1 - i
+            plot_contribution_scores(scores[::-1, ::-1], 3 - sequence[::-1], ax=ax)
+        level_ends: list[float] = []
+        for hit in boxes.itertuples():
+            a, b = (hit.start - start, hit.end - start) if locus.strand == 1 else (end - hit.end, end - hit.start)
+            a, b = max(a, 0), min(b, end - start)
+            ax.axvspan(a - 0.5, b - 0.5, color=COLOURS[hit.set], alpha=0.15, lw=0)
+            half_label = 0.8 * len(hit.factor) + 1  # label half-width in positions at fontsize 8
+            left, right = (a + b) / 2 - half_label, (a + b) / 2 + half_label
+            level = next((i for i, e in enumerate(level_ends) if e < left), len(level_ends))
+            if level == len(level_ends):
+                level_ends.append(right)
+            level_ends[level] = right  # stack overlapping labels on separate rows
+            ax.text(
+                (a + b) / 2,
+                1.02 + 0.13 * level,
+                hit.factor,
+                transform=ax.get_xaxis_transform(),
+                ha="center",
+                va="bottom",
+                fontsize=8,
+                color=COLOURS[hit.set],
+            )
+        ax.axvline(LOGO_HALF_WIDTH, color="black", linestyle=":", linewidth=1)
+        total = float(result.observed[0, result.tracks.index(track_names[cell])].sum())
+        ax.set_ylabel(f"{cell} CAGE IG\n(all bases sum\nto {total:+.1f})", color=COLOURS[cell])
+        ax.set_xlabel("")
+    ticks = np.arange(-LOGO_HALF_WIDTH, LOGO_HALF_WIDTH + 1, 25)
+    axes[-1].set_xticks(ticks + LOGO_HALF_WIDTH, [str(t) for t in ticks])
+    axes[-1].set_xlabel(
+        f"Position relative to the {name} TSS (bp), in the gene's direction; dotted line: TSS. "
+        "Boxes: motif hits (purple erythroid, brown liver). y scales differ between rows."
+    )
+    fig.suptitle(f"IG at the {name} promoter, {max(ig_history[name])} steps", y=1.0)
+    plt.tight_layout()
+    plt.show()
+
+
+plot_logos("HBG2")
 
 # %% [markdown]
-# ### IG logo over the tested fragment
+# Under K562 CAGE, the largest positive scores sit on the two CCAAT boxes at −114 and
+# −89 (`CCAAT` in the gene's direction), the duplicated NF-Y sites of the γ-globin
+# promoter. The JASPAR NFYA matrix does not reach p < 1e-3 at either, so neither is boxed
+# or counted for the erythroid set. The CACCC box, a KLF1 hit from −147 to −140, scores
+# close to zero. The HepG2 row explains a prediction of almost nothing: its scores sum to
+# −0.3, against +47.6 for K562, and its y scale is about a hundred times smaller.
+
+# %% [markdown]
+# ## Integrated gradients at *ALB*
 #
-# Letters show each observed base's score; positive bases raise the predicted CAGE
-# signal. The three 16 bp direct repeats described by
-# [Südhof et al. 1987](https://pubmed.ncbi.nlm.nih.gov/3611089/) are shaded: repeats 1 and
-# 3 bind Sp1, and repeat 2 contains the sterol regulatory element (SRE-1) bound by SREBP.
+# The same call at the albumin promoter.
 
 # %%
-fragment_sequence = sequence[slice(*FRAGMENT_INPUT)]
-REPEATS = {"R1": "AAACTCCTCCTCTTGC", "R2 (SRE-1)": "AAAATCACCCCACTGC", "R3": "AAACTCCTCCCCCTGC"}
-repeat_starts = {name: fragment_sequence.index(motif) for name, motif in REPEATS.items()}
-tss_offset = TSS_INPUT - FRAGMENT_INPUT[0]
+ig["ALB"], ig_history["ALB"], ig_seconds["ALB"], ig_peak_gb["ALB"] = explain(sequences["ALB"])
+plot_logos("ALB")
 
+# %% [markdown]
+# Under HepG2 CAGE, positive scores concentrate upstream of the TSS: on the proximal
+# HNF1A hit (−61 to −49), on the overlapping HNF4A and CEBPB hits near −105, and on a
+# G/C-rich stretch near −120 that no factor set covers. A few bases between −52 and −45
+# score strongly negative. K562 CAGE predicts almost no initiation at *ALB*, and its
+# scores sum to about zero.
 
-def mark_fragment(ax: plt.Axes) -> None:
-    """Shade the repeats, mark the TSS and label ticks relative to the TSS."""
-    for name, start in repeat_starts.items():
-        ax.axvspan(start - 0.5, start + len(REPEATS[name]) - 0.5, color="grey", alpha=0.15)
-        ax.text(start + len(REPEATS[name]) / 2, 1.0, name, transform=ax.get_xaxis_transform(), ha="center", va="bottom")
-    ax.axvline(tss_offset, color="black", linestyle=":", linewidth=1)
-    ticks = np.arange(-225, 86, 25)
-    ax.set_xticks(ticks + tss_offset, [str(t) for t in ticks])
+# %% [markdown]
+# ## Completeness residuals
+#
+# The residual is in model-output units; relative to the prediction change it shows how
+# well the steps approximate the integral.
 
+# %%
+residuals = pd.DataFrame(
+    [
+        {
+            "locus": name,
+            "track": cell,
+            "prediction change": float(ig[name].observed[0, t].sum() - ig[name].completeness_residual[0, t]),
+            "residual": float(ig[name].completeness_residual[0, t]),
+            **{f"relative, {steps} steps": history[t] for steps, history in ig_history[name].items()},
+        }
+        for name in LOCI
+        for t, cell in enumerate(TRACKS)
+    ]
+)
+residuals.round(3)
 
-fig, ax = plt.subplots(figsize=(16, 3.2))
-ig.plot(0, TRACK, start=FRAGMENT_INPUT[0], end=FRAGMENT_INPUT[1], ax=ax)
-mark_fragment(ax)
-ax.set_title(f"IG, HepG2 CAGE at the LDLR TSS (residual {100 * relative_residual:.1f}%)", pad=18)
-ax.set_xlabel("Position relative to the LDLR TSS (bp); dotted line: TSS")
+# %% [markdown]
+# Only *ALB* under HepG2 CAGE meets the 10% target (1.7% at 128 steps). *HBG2* under
+# K562 CAGE still misses 24% of its prediction change at 128 steps, so its logo and
+# enrichment describe about three quarters of the prediction. The protocol allowed one
+# rerun, and we did not add more steps.
+#
+# The two other-cell-type explanations start from predictions near zero, with
+# prediction changes below 0.1. Their residuals are small in absolute terms but larger
+# than the change itself: those rows explain almost nothing, and relative to it they
+# cannot be integrated accurately. The check below asserts only that doubling the steps
+# reduced every residual.
+
+# %%
+# Doubling the steps must shrink every residual; a locus that was not rerun is already within 10%.
+for name, history in ig_history.items():
+    if RERUN_STEPS in history:
+        assert (history[RERUN_STEPS] < history[NUM_STEPS]).all(), f"{name}: more IG steps did not reduce the residual"
+    else:
+        assert (history[NUM_STEPS] <= MAX_RELATIVE_RESIDUAL).all()
+
+# %% [markdown]
+# ## Do the scores fall on the expected factors' motifs?
+#
+# The motif hits of each set, positions relative to the TSS in the gene's direction:
+
+# %%
+hit_table = []
+for name, h in hits.items():
+    ends = LOCI[name].strand * (np.stack([h["start"], h["end"] - 1]) - CENTRE)  # first and last base
+    hit_table.append(h.assign(locus=name, tss_start=ends.min(axis=0), tss_end=ends.max(axis=0)))
+hit_table = pd.concat(hit_table)
+hit_table[["locus", "set", "factor", "strand", "tss_start", "tss_end", "p_value"]].sort_values(
+    ["locus", "set", "tss_start"]
+).reset_index(drop=True)
+
+# %% [markdown]
+# For each locus, track and factor set, the enrichment is the share of the positive IG
+# mass in the 601 bp window that falls on the set's hits, divided by the share of window
+# positions the hits cover.
+
+# %%
+scan_window = slice(CENTRE - SCAN_HALF_WIDTH, CENTRE + SCAN_HALF_WIDTH + 1)
+rows = []
+for name in LOCI:
+    for cell in TRACKS:
+        per_position = ig[name].observed[0, ig[name].tracks.index(track_names[cell]), scan_window].sum(axis=-1)
+        positive = np.clip(per_position, 0, None)
+        for set_name in FACTOR_SETS:
+            covered = np.zeros(per_position.shape, dtype=bool)
+            for hit in hits[name][hits[name]["set"] == set_name].itertuples():
+                covered[hit.start - scan_window.start : hit.end - scan_window.start] = True
+            mass_share = positive[covered].sum() / positive.sum()
+            coverage = covered.mean()
+            rows.append(
+                {
+                    "locus": name,
+                    "track": cell,
+                    "factor set": set_name,
+                    "hits": int((hits[name]["set"] == set_name).sum()),
+                    "coverage": coverage,
+                    "IG mass share": mass_share,
+                    "enrichment": mass_share / coverage if coverage > 0 else np.nan,
+                }
+            )
+enrichment = pd.DataFrame(rows)
+enrichment.round(3)
+
+# %%
+fig, axes = plt.subplots(1, 2, figsize=(10, 3.5), sharey=True)
+width = 0.38
+for ax, name in zip(axes, LOCI, strict=True):
+    for i, cell in enumerate(TRACKS):
+        values = enrichment[(enrichment["locus"] == name) & (enrichment["track"] == cell)]
+        x = np.arange(len(FACTOR_SETS)) + (i - 0.5) * width
+        ax.bar(x, values["enrichment"], width=width, color=COLOURS[cell], label=f"{cell} CAGE")
+    ax.axhline(1, color="black", linestyle="--", linewidth=1)
+    ax.set_xticks(np.arange(len(FACTOR_SETS)), [f"{s} motifs" for s in FACTOR_SETS])
+    ax.set_title(f"{name} (own: {OWN[name][1]} motifs, {OWN[name][0]} CAGE)")
+    ax.spines[["top", "right"]].set_visible(False)
+axes[0].set_ylabel("Enrichment of positive IG\non motif hits (1 = none)")
+axes[0].legend(frameon=False)
 plt.tight_layout()
 plt.show()
 
 # %% [markdown]
-# How much of the explained change comes from the tested fragment, rather than from the
-# rest of the 196 kb input?
+# ## The pre-registered criterion
 
 # %%
-per_position = ig.observed[0, 0].sum(axis=-1)
-fragment_share = float(per_position[slice(*FRAGMENT_INPUT)].sum()) / observed_sum
-logger.info(f"The 318 bp fragment carries {100 * fragment_share:.0f}% of the summed IG scores")
+lookup = enrichment.set_index(["locus", "track", "factor set"])["enrichment"]
+criterion = {}
+for name, (own_cell, own_set) in OWN.items():
+    other_cell = next(cell for cell in TRACKS if cell != own_cell)
+    own_value, other_value = lookup[name, own_cell, own_set], lookup[name, other_cell, own_set]
+    criterion[name] = bool(own_value > 1 and own_value > other_value)
+    logger.info(
+        f"{name}: {own_set} enrichment {own_value:.2f} under {own_cell} CAGE vs {other_value:.2f} under "
+        f"{other_cell} CAGE -> {'met' if criterion[name] else 'NOT met'}"
+    )
+logger.info(f"Pre-registered criterion met at {sum(criterion.values())} of {len(criterion)} loci: {criterion}")
 
 # %% [markdown]
-# The 1.1% residual means 64 steps integrate this prediction well, so no more steps
-# are needed. About half of the prediction change is credited to the 318 bp fragment
-# and the rest to the surrounding 196 kb. Within the fragment, the largest positive
-# scores fall on the C-rich cores of repeats 1 and 3, a block between -20 and the TSS,
-# and the first 60 bp of the transcript; repeat 2 (SRE-1) scores near zero or below.
-
-# %% [markdown]
-# ## In-silico mutagenesis of the tested fragment
+# **The pre-registered criterion is met at *ALB* and not met at *HBG2*.**
 #
-# ISM predicts every substitution directly: 318 positions x 3 alternatives = 954
-# forward passes, restricted to the fragment with `positions=`. Its `scores` are
-# mean-centred over the four bases at each position, so the raw prediction change of a
-# substitution is `score[alt] - score[ref]` (the reference base's own change is zero).
+# - At *ALB*, positive HepG2 IG falls on liver-factor motifs 2.5 times as often as their
+#   coverage predicts; under K562 CAGE the enrichment is 0.85, below chance.
+# - At *HBG2*, positive K562 IG falls on erythroid motifs only as often as chance
+#   (1.01), and less often than under HepG2 CAGE (1.40). The K562 explanation is
+#   dominated by the two CCAAT boxes, which the NFYA matrix did not hit at the
+#   pre-registered threshold.
 #
-# An IG score is not a substitution effect: it credits the observed base relative to a
-# shuffled background and says nothing about which alternative base would do what.
-
-# %%
-if DEVICE == "cuda":
-    torch.cuda.reset_peak_memory_stats()
-started = time.perf_counter()
-ism = rr.contributions(
-    model,
-    sequence,
-    tracks=TRACK,
-    species=SPECIES,
-    bins=BINS,
-    method="ism",
-    positions=FRAGMENT_INPUT,
-    batch_size=8,
-)
-ism_seconds = time.perf_counter() - started
-ism_peak_gb = torch.cuda.max_memory_allocated() / 1e9 if DEVICE == "cuda" else float("nan")
-logger.info(f"ISM: {ism_seconds:.0f} s, peak GPU memory {ism_peak_gb:.1f} GB")
+# The comparison with the other cell type is weaker than it looks: at both loci that
+# track predicts almost no CAGE, so its enrichment describes a near-zero, poorly
+# integrated explanation. The factor sets are not exclusive either. At *ALB* the
+# erythroid set also scores 2.2 under HepG2 CAGE: its GATA1 hit from −57 to −51 lies
+# inside the HNF1A site, and its NFYA hit marks the CCAAT box at −86, which the
+# ubiquitous NF-Y binds in liver too.
 
 # %% [markdown]
-# Recover each measured variant's predicted change, and check one against a direct
-# prediction of the mutant sequence.
-
-# %%
-BASE_INDEX = {base: i for i, base in enumerate("ACGT")}
-alt_base = mpra["Alt"].map(BASE_INDEX).to_numpy()
-ref_base = mpra["Ref"].map(BASE_INDEX).to_numpy()
-positions = mpra["index"].to_numpy()
-delta = ism.scores[0, 0, positions, alt_base] - ism.scores[0, 0, positions, ref_base]
-mpra["predicted_log2"] = np.log2((reference_window + delta) / reference_window)
-
-strongest = int(np.argmax(np.abs(delta)))
-mutant = sequence[: positions[strongest]] + mpra.loc[strongest, "Alt"] + sequence[positions[strongest] + 1 :]
-with torch.no_grad():
-    mutant_output = model.module(torch.from_numpy(seq_to_indices(mutant)).long()[None].to(DEVICE))
-mutant_window = (mutant_output[SPECIES] if isinstance(mutant_output, dict) else mutant_output)[
-    0, BINS[0] : BINS[1], TRACK_INDEX
-].sum()
-torch.testing.assert_close(
-    mutant_window.float().cpu(), torch.tensor(reference_window + delta[strongest]), rtol=1e-3, atol=1e-2
-)
-logger.info(
-    f"Largest predicted change: {mpra.loc[strongest, 'Ref']}>{mpra.loc[strongest, 'Alt']} at "
-    f"{positions[strongest] - TSS_INPUT:+d} bp, {delta[strongest]:+.2f} (direct prediction agrees)"
-)
-
-# %% [markdown]
-# ### IG and ISM agree on which positions matter?
+# ## What this shows, and what it does not
 #
-# ISM's observed-base score is minus the mean change over the four bases, comparable in
-# sign with an IG observed-base score: positive where mutating the base lowers the
-# prediction.
-
-# %%
-ig_fragment = ig.observed[0, 0, slice(*FRAGMENT_INPUT)].sum(axis=-1)
-ism_fragment = ism.observed[0, 0, slice(*FRAGMENT_INPUT)].sum(axis=-1)
-ig_ism_r = stats.pearsonr(ig_fragment, ism_fragment).statistic
-logger.info(f"IG vs ISM observed-base scores over the fragment: Pearson r = {ig_ism_r:.2f} (n = 318 positions)")
-
-# %% [markdown]
-# The two methods broadly agree (r about 0.65). They need not match: IG compares the
-# sequence with shuffled backgrounds along a path, ISM changes one base at a time.
+# - Enformer's HepG2 CAGE prediction at *ALB* relies on liver-factor motifs, in line
+#   with the known HNF1 and C/EBP sites of the albumin promoter.
+# - Its K562 CAGE prediction at *HBG2* relies most on the two CCAAT boxes. A scan with
+#   JASPAR matrices at a fixed threshold misses both, so the motif-set metric does not
+#   register them: the matrices and threshold decide what a motif enrichment can see.
+# - Explaining a near-zero prediction says little. Which factors a cell type's track
+#   uses is visible only where the model predicts activity for it.
+# - Two promoters and two tracks describe what this model uses, not what the cells
+#   use, and the *HBG2* explanation is 24% incomplete.
 
 # %% [markdown]
-# ## Predicted versus measured effects
-#
-# Both effects are log2 fold changes of the alternative relative to the reference
-# allele: reporter expression for the MPRA, the summed CAGE window for Enformer.
-# First along the fragment, as the mean over the three substitutions at each position:
-
-# %%
-by_position = mpra.groupby("index")[["Coefficient", "predicted_log2"]].mean()
-offsets = by_position.index.to_numpy() - FRAGMENT_INPUT[0]
-fig, axes = plt.subplots(2, 1, figsize=(16, 5), sharex=True)
-for ax, column, label, colour in zip(
-    axes,
-    ("predicted_log2", "Coefficient"),
-    ("Enformer ISM\n(predicted log2)", "MPRA\n(measured log2)"),
-    ("tab:blue", "tab:green"),
-    strict=True,
-):
-    ax.bar(offsets, by_position[column], width=1.0, color=colour)
-    ax.axhline(0, color="black", linewidth=0.5)
-    ax.set_ylabel(label)
-    mark_fragment(ax)
-axes[0].set_xlim(-0.5, len(fragment_sequence) - 0.5)
-axes[-1].set_xlabel("Position relative to the LDLR TSS (bp); mean effect of the three substitutions")
-plt.tight_layout()
-plt.show()
-
-# %% [markdown]
-# Both see repeats 1 and 3 as required, with the strongest effects in repeat 3.
-# The reporter also depends strongly on repeat 2 (SRE-1) and on a block from about
-# -155 to -125, where Enformer predicts almost nothing. Downstream of the TSS, Enformer
-# predicts effects of both signs that the reporter does not show. Note the scales:
-# measured effects reach -2.8 log2, predicted ones -0.6.
-
-# %% [markdown]
-# Then variant by variant, with the pre-registered metrics:
-
-# %%
-significant = mpra["pValue"] < SIGNIFICANCE
-pearson = stats.pearsonr(mpra["predicted_log2"], mpra["Coefficient"]).statistic
-spearman = stats.spearmanr(mpra["predicted_log2"], mpra["Coefficient"]).statistic
-sign_agreement = float((np.sign(mpra["predicted_log2"]) == np.sign(mpra["Coefficient"]))[significant].mean())
-replicate = libraries["LDLR.2"][libraries["LDLR.2"]["Barcodes"] >= MIN_TAGS].merge(
-    mpra, on=["Pos", "Alt"], suffixes=("_2", "")
-)
-ceiling = stats.pearsonr(replicate["Coefficient_2"], replicate["Coefficient"]).statistic
-summary = pd.DataFrame(
-    {
-        "value": [pearson, spearman, sign_agreement, ceiling],
-        "n": [len(mpra), len(mpra), int(significant.sum()), len(replicate)],
-    },
-    index=[
-        "Pearson r, predicted vs measured",
-        "Spearman rho, predicted vs measured",
-        f"sign agreement, measured P < {SIGNIFICANCE:g}",
-        "Pearson r, library LDLR vs LDLR.2 (ceiling)",
-    ],
-)
-summary.round(3)
-
-# %%
-fig, ax = plt.subplots(figsize=(6, 5.5))
-ax.scatter(
-    mpra.loc[~significant, "Coefficient"],
-    mpra.loc[~significant, "predicted_log2"],
-    s=8,
-    color="grey",
-    alpha=0.5,
-    label=f"measured P >= {SIGNIFICANCE:g}",
-)
-ax.scatter(
-    mpra.loc[significant, "Coefficient"],
-    mpra.loc[significant, "predicted_log2"],
-    s=12,
-    color="tab:red",
-    label=f"measured P < {SIGNIFICANCE:g}",
-)
-ax.axhline(0, color="black", linewidth=0.5)
-ax.axvline(0, color="black", linewidth=0.5)
-ax.set_xlabel("Measured effect, MPRA log2(alt / ref)")
-ax.set_ylabel("Predicted effect, Enformer log2(alt / ref)")
-ax.set_title(f"LDLR promoter substitutions, n = {len(mpra)}\nPearson r = {pearson:.2f}, Spearman rho = {spearman:.2f}")
-ax.legend(loc="upper left", fontsize=8)
-plt.tight_layout()
-plt.show()
-
-# %% [markdown]
-# The Pearson correlation of about 0.47 comes mostly from the strongest loss-of-function
-# variants in repeat 3, at the lower left, which Enformer ranks correctly. The Spearman
-# correlation is much lower (about 0.2): most substitutions change neither prediction
-# nor measurement much, and their ranks are mostly noise. Only about 59% of the
-# measured-significant variants get the right sign, while the two MPRA libraries agree
-# at r = 0.97, so the gap is not measurement noise.
-#
-# This is lower than the 0.64 of Karollus et al. Their protocol differed: they centred
-# the input and the output window on each variant, averaged over neighbouring bins,
-# strands and shifts, and matched HepG2 tracks by substring. We did not try to reproduce
-# their number.
-
-# %% [markdown]
-# ### Where they disagree
-#
-# Measured-significant substitutions whose predicted effect has the opposite sign, the
-# largest measured effects first. They fall in repeat 2 (SRE-1, -75 to -60) and the
-# upstream block near -140: strong losses in the reporter, slight gains in Enformer.
-
-# %%
-mpra["position"] = mpra["index"] - TSS_INPUT
-columns = ["position", "Ref", "Alt", "Coefficient", "pValue", "predicted_log2"]
-mpra.loc[significant & (np.sign(mpra["predicted_log2"]) != np.sign(mpra["Coefficient"]))].sort_values(
-    "Coefficient", key=np.abs, ascending=False
-)[columns].head(10).round(3)
-
-# %% [markdown]
-# And the largest predicted effects, with what the MPRA measured. All lie in repeat 3
-# and are among the strongest measured losses: the direction is right, the size about
-# five times too small.
-
-# %%
-mpra.sort_values("predicted_log2", key=np.abs, ascending=False)[columns].head(10).round(3)
-
-# %% [markdown]
-# ## Why a reporter assay and Enformer can disagree
-#
-# | | MPRA (Kircher et al.) | Enformer prediction |
-# |---|---|---|
-# | DNA | the 318 bp fragment on an episomal plasmid (modified pGL4.11) | 196,608 bp of the native chromosome |
-# | Context | no native chromatin or distal elements; the fragment's first 85 bp of 5' UTR followed by a luciferase reporter | native chromatin, distal elements, the *LDLR* gene, and the antisense *LDLR-AS1* starting about 200 bp downstream |
-# | Readout | reporter RNA/DNA tag ratio after transient transfection | CAGE 5' ends summed over 384 bp around the TSS |
-# | Effect | linear-model coefficient, log2 fold change | log2 fold change of one track for the forward-strand input, without averaging over shifted or reverse-complemented inputs |
-#
-# A mutation that changes chromatin state, which TSS is used within the window, or the
-# transcribed sequence can therefore score differently in the two. The
-# library-to-library correlation in the summary table is the agreement a perfect
-# predictor of the reporter could reach.
-
-# %% [markdown]
-# ## What the pilot shows
-#
-# - Enformer's HepG2 CAGE prediction at *LDLR* uses the core promoter: repeats 1 and 3,
-#   the region just upstream of the TSS and the start of the transcript. IG and ISM
-#   agree on this.
-# - Its substitution effects agree with the reporter for the strongest repeat 3 losses,
-#   but it misses SRE-1 and the upstream block near -140, and underestimates effect
-#   sizes. Overall r is about 0.47, against a replicate ceiling of 0.97.
-# - The locus is in Enformer's test regions, so this is a held-out sequence, but one
-#   locus, one track and one window; it does not measure Enformer's accuracy in general.
-
-# %% [markdown]
-# ## Summary and runtime
+# ## Runtime
 
 # %%
 logger.info(
-    f"Track {TRACK_INDEX} ({metadata.loc[TRACK_INDEX, 'identifier']}), bins {BINS[0]}-{BINS[1] - 1}; "
-    f"IG residual {100 * relative_residual:.1f}%; IG vs ISM r = {ig_ism_r:.2f}; "
-    f"predicted vs measured Pearson r = {pearson:.2f} (n = {len(mpra)}), ceiling {ceiling:.2f}"
+    "IG per locus: "
+    + "; ".join(
+        f"{n} {ig_seconds[n]:.0f} s up to {max(ig_history[n])} steps, peak {ig_peak_gb[n]:.1f} GB" for n in LOCI
+    )
 )
-logger.info(f"IG {ig_seconds:.0f} s (peak {ig_peak_gb:.1f} GB); ISM {ism_seconds:.0f} s (peak {ism_peak_gb:.1f} GB)")
+logger.info(f"Notebook total: {(time.perf_counter() - notebook_started) / 60:.1f} min")
 
 # %% [markdown]
-# ## Loading a finetuned checkpoint
+# ## Next: check attribution against experiment
 #
-# A finetuned checkpoint loads the same way, and the attribution calls do not change:
-#
-# ```python
-# finetuned = rr.Model.from_checkpoint("runs/my_run/best.ckpt")
-# finetuned.module.to(DEVICE)
-# scores = rr.contributions(finetuned, sequence, tracks="my_track", bins=BINS)
-# ```
+# An explanation shows what the model uses; it cannot show whether the model is right.
+# [Part 2](../attribution_validation_ldlr/) compares Enformer's predicted effects of
+# every single-base substitution in the *LDLR* promoter with a saturation-mutagenesis
+# reporter assay, and looks at where they disagree.
