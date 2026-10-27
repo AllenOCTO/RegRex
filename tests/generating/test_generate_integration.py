@@ -65,6 +65,7 @@ def temp_config_dir():
 
         # Create main config
         main_config = {
+            "seed": 0,
             "model": {
                 "_target_": "tests.generating.test_generate_integration.MockEnformerModel",
             },
@@ -150,6 +151,7 @@ class TestGenerateMainFunction:
         # Create a minimal config
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
                     "_target_": "regrex.data.sequences.RandomSequenceProvider",
@@ -175,6 +177,7 @@ class TestGenerateMainFunction:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
                     "_target_": "regrex.data.sequences.RandomSequenceProvider",
@@ -262,6 +265,7 @@ class TestEndToEndWorkflow:
         # Create complete config
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
                     "_target_": "regrex.data.sequences.RandomSequenceProvider",
@@ -297,6 +301,7 @@ class TestEndToEndWorkflow:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
                     "_target_": "regrex.data.sequences.YamlSequenceProvider",
@@ -337,6 +342,7 @@ class TestLoggingAndOutput:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
                     "_target_": "regrex.data.sequences.RandomSequenceProvider",
@@ -371,6 +377,7 @@ class TestLoggingAndOutput:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
                     "_target_": "regrex.data.sequences.RandomSequenceProvider",
@@ -426,6 +433,7 @@ class TestEdgeCasesAndErrors:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 # Missing data
                 "generator": {
@@ -445,6 +453,7 @@ class TestEdgeCasesAndErrors:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
                     "_target_": "regrex.data.sequences.RandomSequenceProvider",
@@ -468,6 +477,7 @@ class TestEdgeCasesAndErrors:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
                     "_target_": "regrex.data.sequences.RandomSequenceProvider",
