@@ -51,6 +51,10 @@ COMPONENT_PREFIX = "comp_"
 _RUN_ID_LENGTH = 12
 #: Tensors at or below this size are recorded inline; larger ones by descriptor.
 _INLINE_TENSOR_LIMIT = 32
+#: Configuration keys that record where output went, not what was run. Excluded
+#: from the run identity so repeating a design into a new directory — which every
+#: Hydra run does, since these resolve from the job's output dir — keeps its id.
+_LOCATION_KEYS = frozenset({"output_path", "output_dir", "save_dir", "run_dir", "log_dir", "working_dir"})
 
 
 def canonical_config(config: Mapping[str, Any] | DictConfig) -> dict[str, Any]:
@@ -93,15 +97,33 @@ def _canonical_value(value: Any) -> Any:
     return f"<{descriptor.__module__}.{descriptor.__qualname__}>"
 
 
+def _without_location(value: Any) -> Any:
+    """Drop keys that say where a run wrote, not what it did."""
+    if isinstance(value, dict):
+        return {key: _without_location(item) for key, item in value.items() if key not in _LOCATION_KEYS}
+    if isinstance(value, list):
+        return [_without_location(item) for item in value]
+    return value
+
+
 def run_id_for(config: Mapping[str, Any] | DictConfig) -> str:
-    """Return a stable short identity for a run's resolved configuration.
+    """Return a stable short identity for a run's scientific configuration.
 
     The digest covers the configuration as composed, including the seed, so two
-    processes composing the same run agree on the identity and a run that is
-    copied or moved keeps it. It is not a claim that the run is reproducible:
-    identical settings can still diverge across library or hardware versions.
+    processes composing the same run agree on the identity. Output locations are
+    excluded: the same design written to a second directory is the same run, and
+    letting the path in would give it a new identity every time it was repeated.
+    The written record still keeps those paths as provenance.
+
+    Two runs of one configuration therefore share an identity, and so do their
+    candidates — correctly, since the same settings and the same draw produce the
+    same candidate. ``RunRecord.run_dir`` distinguishes the copies.
+
+    It is not a claim that the run is reproducible: identical settings can still
+    diverge across library, driver or hardware versions.
     """
-    canonical = json.dumps(canonical_config(config), sort_keys=True, default=str)
+    identity = _without_location(canonical_config(config))
+    canonical = json.dumps(identity, sort_keys=True, default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:_RUN_ID_LENGTH]
 
 

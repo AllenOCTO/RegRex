@@ -298,3 +298,36 @@ def test_candidate_ids_are_unique_across_discovered_runs(tmp_path):
 
     everything = pd.concat([read_run_record(run).candidates for run in discover_runs(tmp_path)])
     assert everything["candidate_id"].is_unique
+
+
+@pytest.mark.parametrize("location_key", ["output_path", "output_dir", "save_dir", "run_dir", "log_dir"])
+def test_identity_ignores_where_the_run_wrote(location_key):
+    """The same design into a second directory is the same run, not a new one.
+
+    Every Hydra run resolves these from its own job output directory, so a design
+    repeated tomorrow would otherwise never match the one recorded today.
+    """
+    design = {"seed": 7, "generator": {"lr": 0.5, location_key: "/runs/a/generated_sequences"}}
+    elsewhere = {"seed": 7, "generator": {"lr": 0.5, location_key: "/runs/b/generated_sequences"}}
+
+    assert run_id_for(design) == run_id_for(elsewhere)
+
+
+def test_identity_still_tracks_the_scientific_settings():
+    design = {"seed": 7, "generator": {"lr": 0.5, "output_path": "/runs/a"}}
+    different = {"seed": 7, "generator": {"lr": 0.9, "output_path": "/runs/a"}}
+
+    assert run_id_for(design) != run_id_for(different)
+
+
+def test_output_paths_are_still_written_as_provenance(tmp_path):
+    config = {"seed": 0, "generator": {"output_path": "/runs/a/generated_sequences"}}
+    write_run_record(
+        tmp_path / "run",
+        config=config,
+        run_id=run_id_for(config),
+        candidates=build_candidate_table(_results(), run_id="r"),
+    )
+
+    recorded = read_run_record(tmp_path / "run").config
+    assert recorded["generator"]["output_path"] == "/runs/a/generated_sequences"
