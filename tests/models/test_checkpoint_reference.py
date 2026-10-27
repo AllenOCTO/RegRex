@@ -453,9 +453,10 @@ def test_load_model_hub_listing_errors_keep_their_type(hub: dict[str, MagicMock]
 
 
 def test_load_model_accessible_repo_without_checkpoint_is_a_content_error(hub: dict[str, MagicMock]) -> None:
-    hub["list_repo_files"].return_value = ["README.md"]
-    with pytest.raises(ValueError, match=r"No \.ckpt file found in HuggingFace repo 'org/model'"):
+    hub["list_repo_files"].return_value = ["README.md", "pytorch_model.bin"]
+    with pytest.raises(ValueError, match=r"No \.ckpt file found in HuggingFace repo 'org/model'") as raised:
         load_model("org/model")
+    assert "regrex.list_models()" in str(raised.value)  # published weights load by zoo name, never by bare ID
 
 
 def test_load_model_threads_settings_and_hides_token(

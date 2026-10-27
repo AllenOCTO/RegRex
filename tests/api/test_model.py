@@ -546,18 +546,45 @@ def failing_loader(**params: object) -> BaseModel:
     raise RepositoryNotFoundError("401 private repo")
 
 
+def offline_loader(**params: object) -> BaseModel:
+    """A loader whose wrapper cannot reach the Hub; ``transformers`` raises a plain ``OSError``."""
+    raise OSError("We couldn't connect to 'https://huggingface.co' to load the files")
+
+
+@pytest.mark.parametrize(
+    ("loader", "error_type"),
+    [("failing_loader", RepositoryNotFoundError), ("offline_loader", OSError)],
+    ids=["hub-error", "plain-oserror"],
+)
 @pytest.mark.parametrize("named", [True, False], ids=["checkpoint-config", "mapping"])
-def test_descriptor_loader_errors_keep_their_type_and_note(tmp_path: Path, data32: Data, named: bool) -> None:
-    descriptor = {"_target_": f"{__name__}.failing_loader", "path": "org/private-model"}
+def test_descriptor_loader_errors_keep_their_type_and_note(
+    tmp_path: Path, data32: Data, named: bool, loader: str, error_type: type[OSError]
+) -> None:
+    descriptor = {"_target_": f"{__name__}.{loader}", "path": "org/private-model"}
     root = _write_config(tmp_path / "lab", "checkpoint", "lab_private", descriptor)
     checkpoint = "lab_private" if named else descriptor
     model = Model("dilated_cnn", checkpoint=checkpoint, data=data32, config_dirs=[root])
 
-    with pytest.raises(RepositoryNotFoundError) as raised:
+    with pytest.raises(OSError) as raised:
         model._build(seed=0)
+    assert type(raised.value) is error_type
     note = "\n".join(raised.value.__notes__)
     assert K6_NOTE in note and "HF_TOKEN" in note
     assert ("'lab_private'" if named else "'org/private-model'") in note
+    assert "./" not in note  # only a bare repo ID could also spell a local file
+
+
+def test_local_checkpoint_read_errors_carry_no_hub_note(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    local = tmp_path / "best.ckpt"
+    local.write_bytes(b"")
+
+    def unreadable(path: Path, *, device: str | None = None) -> BaseModel:
+        raise OSError("disk read failed")
+
+    monkeypatch.setattr(ref_module, "load_lightning_checkpoint", unreadable)
+    with pytest.raises(OSError, match="disk read failed") as raised:
+        Model.from_checkpoint(local)
+    assert not getattr(raised.value, "__notes__", [])  # a local file has no Hub to reach
 
 
 def test_hf_load_errors_carry_the_note(monkeypatch: pytest.MonkeyPatch) -> None:

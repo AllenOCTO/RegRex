@@ -32,8 +32,8 @@ the Hub, so ``best.ckpt`` resolves offline.
 Once a source is selected, its composition, download and load errors
 propagate; no other source is tried. A loader instantiated from a descriptor
 raises its own exception, not Hydra's ``InstantiationException`` wrapper. A
-Hugging Face probe failure, and a Hugging Face HTTP error while loading, keep
-their type and carry a note (logged and attached with ``add_note``) naming the
+Hugging Face probe failure, and an ``OSError`` while loading from a remote
+source, keep their type and carry a note (logged and attached with ``add_note``) naming the
 reference and source that could not be reached, the likely causes and the
 local-path spelling.
 
@@ -254,14 +254,20 @@ def _probe_hf_repo(repo_id: str, hf_token: str | None = None) -> None:
 
 
 def _note_unreachable(exc: BaseException, reference: str, source: str) -> None:
-    """Log and attach reachability guidance to *exc* without changing its type."""
+    """Log and attach reachability guidance to *exc* without changing its type.
+
+    The local-file spelling is suggested only for a Hugging Face repo ID, the one
+    source whose string could also name a file; a zoo name, config name, S3 URI or
+    descriptor never does.
+    """
     note = (
         f"Checkpoint {reference!r} could not be reached from source {source!r} "
         f"({type(exc).__name__}); no other source is tried. Likely causes: a wrong name, "
         "no access to a gated or private repo, or missing credentials (set HF_TOKEN or run "
-        f"`hf auth login`). For a local file, pass checkpoint_source='local', spell it "
-        f"'./{reference}' or give an absolute path."
+        "`hf auth login`)."
     )
+    if source == "huggingface":
+        note += f" For a local file, pass checkpoint_source='local', spell it './{reference}' or give an absolute path."
     logger.error("%s Original error: %s", note, exc)
     exc.add_note(note)
 
@@ -280,16 +286,18 @@ def _load_checkpoint_reference(
     Every call constructs a fresh module; no model is cached. *device* maps
     checkpoint weights when loading; the final mode and placement are left to
     the caller. Pass the *registry* the reference was resolved with. Loader
-    errors propagate; Hugging Face HTTP errors carry the reachability note.
+    errors propagate; a remote source's ``OSError`` carries the reachability
+    note (Hugging Face Hub errors are ``OSError`` subclasses, and the Enformer and
+    Borzoi wrappers download through ``transformers``, which raises a plain
+    ``OSError`` when the Hub cannot be reached).
     """
-    from huggingface_hub.errors import HfHubHTTPError
-
     try:
         return _load_reference(
             reference, registry=registry, cache_dir=cache_dir, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
         )
-    except HfHubHTTPError as exc:
-        _note_unreachable(exc, reference.location, reference.kind)
+    except OSError as exc:
+        if reference.kind != "local":
+            _note_unreachable(exc, reference.location, reference.kind)
         raise
 
 
@@ -298,11 +306,9 @@ def _load_checkpoint_descriptor(descriptor: Mapping[str, Any]) -> BaseModel:
 
     Errors propagate as for :func:`_load_checkpoint_reference`, including the note.
     """
-    from huggingface_hub.errors import HfHubHTTPError
-
     try:
         return _instantiate_loader(descriptor)
-    except HfHubHTTPError as exc:
+    except OSError as exc:
         _note_unreachable(exc, str(descriptor.get("path", descriptor["_target_"])), "mapping")
         raise
 

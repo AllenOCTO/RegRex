@@ -226,7 +226,11 @@ def load_hf_checkpoint(
 
         ckpt_files = [f for f in files if f.endswith(".ckpt")]
         if not ckpt_files:
-            msg = f"No .ckpt file found in HuggingFace repo '{repo_id}'. Files: {files}"
+            msg = (
+                f"No .ckpt file found in HuggingFace repo '{repo_id}'. Files: {files}. "
+                "A bare repo ID loads a Lightning .ckpt only; published weights in other formats "
+                "load by their zoo name, listed by regrex.list_models()."
+            )
             logger.error(msg)
             raise ValueError(msg)
 
