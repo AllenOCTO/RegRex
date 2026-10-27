@@ -20,14 +20,17 @@ A run writes three machine-readable files beside the existing FASTA report:
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import torch
-from omegaconf import DictConfig, OmegaConf
+import yaml
+from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import one_hot_to_seq_torch
@@ -46,6 +49,48 @@ TRACK_PREFIX = "opt_"
 COMPONENT_PREFIX = "comp_"
 
 _RUN_ID_LENGTH = 12
+#: Tensors at or below this size are recorded inline; larger ones by descriptor.
+_INLINE_TENSOR_LIMIT = 32
+
+
+def canonical_config(config: Mapping[str, Any] | DictConfig) -> dict[str, Any]:
+    """Convert a run configuration into plain, writable, deterministic values.
+
+    A configuration can carry live objects — a prepared loss module, a tensor, a
+    ``Path`` — that neither YAML nor a digest can take. Each is replaced by a
+    stable descriptor rather than ``repr``, because a default ``repr`` embeds the
+    object's memory address and would give the same run a different identity in
+    every process.
+    """
+    plain = _canonical_value(config)
+    return plain if isinstance(plain, dict) else {"config": plain}
+
+
+def _canonical_value(value: Any) -> Any:
+    if isinstance(value, DictConfig | ListConfig):
+        value = OmegaConf.to_container(value, resolve=True)
+    # numpy scalars subclass the Python primitives, so they must be unwrapped
+    # before the primitive check or they reach the YAML writer unconverted.
+    if isinstance(value, np.generic):
+        return value.item()
+    if value is None or isinstance(value, str | bool | int | float):
+        return value
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, Mapping):
+        return {str(key): _canonical_value(item) for key, item in sorted(value.items(), key=lambda kv: str(kv[0]))}
+    if isinstance(value, torch.Tensor):
+        if value.numel() <= _INLINE_TENSOR_LIMIT:
+            return _canonical_value(value.detach().cpu().tolist())
+        return f"<tensor shape={tuple(value.shape)} dtype={value.dtype}>"
+    if isinstance(value, np.ndarray):
+        if value.size <= _INLINE_TENSOR_LIMIT:
+            return _canonical_value(value.tolist())
+        return f"<array shape={value.shape} dtype={value.dtype}>"
+    if isinstance(value, Sequence) and not isinstance(value, str | bytes):
+        return [_canonical_value(item) for item in value]
+    descriptor = type(value)
+    return f"<{descriptor.__module__}.{descriptor.__qualname__}>"
 
 
 def run_id_for(config: Mapping[str, Any] | DictConfig) -> str:
@@ -56,9 +101,7 @@ def run_id_for(config: Mapping[str, Any] | DictConfig) -> str:
     copied or moved keeps it. It is not a claim that the run is reproducible:
     identical settings can still diverge across library or hardware versions.
     """
-    if isinstance(config, DictConfig):
-        config = OmegaConf.to_container(config, resolve=True)  # type: ignore[assignment]
-    canonical = OmegaConf.to_yaml(OmegaConf.create(dict(config)), sort_keys=True)
+    canonical = json.dumps(canonical_config(config), sort_keys=True, default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:_RUN_ID_LENGTH]
 
 
@@ -284,16 +327,16 @@ def write_run_record(
     directory = Path(output_path)
     directory.mkdir(parents=True, exist_ok=True)
 
-    if isinstance(config, DictConfig):
-        config = OmegaConf.to_container(config, resolve=True)  # type: ignore[assignment]
-    document: dict[str, Any] = {"run_id": run_id, "config": dict(config)}
+    document: dict[str, Any] = {"run_id": run_id, "config": canonical_config(config)}
     if wandb_info:
-        document["wandb"] = dict(wandb_info)
+        document["wandb"] = _canonical_value(dict(wandb_info))
 
     written: dict[str, Path] = {}
 
     config_path = directory / CONFIG_FILENAME
-    config_path.write_text(OmegaConf.to_yaml(OmegaConf.create(document), sort_keys=True))
+    # Plain YAML, not OmegaConf: the document is already canonical Python, and
+    # OmegaConf rejects values such as numpy scalars that a config can still carry.
+    config_path.write_text(yaml.safe_dump(document, sort_keys=True, default_flow_style=False))
     written["config"] = config_path
 
     candidates_path = directory / CANDIDATES_FILENAME
@@ -328,7 +371,7 @@ def read_run_record(run_dir: str | Path) -> RunRecord:
         logger.error(msg)
         raise FileNotFoundError(msg)
 
-    document = OmegaConf.to_container(OmegaConf.load(directory / CONFIG_FILENAME), resolve=True)
+    document = yaml.safe_load((directory / CONFIG_FILENAME).read_text())
     if not isinstance(document, dict):
         msg = f"{directory / CONFIG_FILENAME} does not hold a generation record mapping."
         logger.error(msg)

@@ -9,7 +9,7 @@ import math
 import os
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -20,6 +20,12 @@ from ledidi import Ledidi
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from regrex.data.inputs.sequences import SequenceProvider
+from regrex.generating._record import (
+    build_candidate_table,
+    build_loss_history,
+    run_id_for,
+    write_run_record,
+)
 from regrex.generating.edit_policy import EditAccounting, HardEditBudget, validate_edit_fraction
 from regrex.generating.loss_composition import NormalizedLossComposition
 from regrex.generating.objectives import WeightedCompositeObjective
@@ -971,6 +977,7 @@ class LedidiGenerator:
         loss_balance: NormalizedLossComposition | None = None,
         initialization_sequence_provider: SequenceProvider | None = None,
         hard_edit_budget_fraction: float | None = None,
+        run_config: Mapping[str, Any] | None = None,
     ):
         # Convert Hydra ListConfig/DictConfig to plain Python types
         if isinstance(models, ListConfig):
@@ -1017,6 +1024,12 @@ class LedidiGenerator:
             _validate_zero_legacy_weight(self.ledidi_params.get("l", 0.0), "ledidi_params.l")
         self.loss_balance = loss_balance
         self.logging_config = logging_config or {}
+        # The replayable configuration belongs to whoever composed the run: the CLI
+        # passes its Hydra config, the Python API passes what it composed. Falling
+        # back to this generator's own parameters keeps the record honest about what
+        # it actually knows, rather than inventing a config that was never composed.
+        # Stored as given; the record canonicalises it when writing.
+        self.run_config: Mapping[str, Any] | None = run_config
         self.output_path = Path(output_path)
         self.log_all_predictions = log_all_predictions
 
@@ -1552,6 +1565,7 @@ class LedidiGenerator:
         candidate_loss_contributions = None
         # Without an objective nothing scores the candidates, so they stay in draw order.
         candidate_order = CANDIDATE_ORDER_SAMPLE
+        candidate_ranking = None
         if prepared_objective_loss is not None:
             objective_losses = prepared_objective_loss.per_sequence_loss(y_hat, y_bar)
             objective_component_losses = prepared_objective_loss.component_per_sequence_losses(y_hat, y_bar)
@@ -1570,6 +1584,9 @@ class LedidiGenerator:
                 }
             candidate_order = CANDIDATE_ORDER_RANK
             ranking = torch.argsort(ranking_loss, stable=True)
+            # Keep the permutation: sorting otherwise discards which draw each
+            # candidate came from, and that is the only order that never changes.
+            candidate_ranking = ranking.detach().cpu()
             X_bar = X_bar.index_select(0, ranking.to(X_bar.device))
             y_hat = y_hat.index_select(0, ranking)
             objective_losses = objective_losses.index_select(0, ranking)
@@ -1665,6 +1682,7 @@ class LedidiGenerator:
             "initialization_sequences": initialization,
             "designed_sequences": X_bar,
             "candidate_order": candidate_order,
+            "candidate_ranking": candidate_ranking,
             "original_predictions": y_orig,
             "initialization_predictions": y_initial,
             "designed_predictions": y_hat,
@@ -1732,6 +1750,7 @@ class LedidiGenerator:
 
         # Save sequences to disk
         save_paths = self._save_sequences(results)
+        save_paths.update(self._save_run_record(results))
         results["save_paths"] = save_paths
 
         return results
@@ -1900,6 +1919,44 @@ class LedidiGenerator:
             paths.append(output_path)
             logger.info(f"Saved optimization trajectory to {output_path}")
         return paths
+
+    def _record_config(self, results: dict[str, Any]) -> dict[str, Any]:
+        """Return the configuration to record for this run."""
+        if self.run_config is not None:
+            return dict(self.run_config)
+        config = dict(results["generation_params"])
+        config["model_info"] = results["model_info"]
+        config["sequence_metadata"] = results["sequence_metadata"]
+        return config
+
+    @staticmethod
+    def _wandb_pointer() -> dict[str, Any] | None:
+        """Identify the active W&B run, if any, as ids rather than a live object."""
+        run = wandb.run
+        if run is None:
+            return None
+        pointer = {"run_id": run.id, "project": run.project, "entity": run.entity}
+        url = getattr(run, "url", None)
+        if url:
+            pointer["url"] = url
+        return pointer
+
+    def _save_run_record(self, results: dict[str, Any]) -> dict[str, Any]:
+        """Write the durable record of this run beside the FASTA report."""
+        config = self._record_config(results)
+        run_id = run_id_for(config)
+        track_names = [name for names in self._get_all_track_names() for name in names]
+
+        written = write_run_record(
+            self.output_path,
+            config=config,
+            run_id=run_id,
+            candidates=build_candidate_table(results, run_id=run_id, track_names=track_names),
+            loss_history=build_loss_history(results),
+            wandb_info=self._wandb_pointer(),
+        )
+        results["run_id"] = run_id
+        return {f"record_{name}": str(path) for name, path in written.items()}
 
     def _save_sequences(
         self,

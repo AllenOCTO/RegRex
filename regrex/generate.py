@@ -42,6 +42,18 @@ def _detached_generator_config(cfg: DictConfig) -> DictConfig:
     return OmegaConf.create({key: value for key, value in resolved.items() if key != "models"})
 
 
+def _replayable_config(cfg: DictConfig) -> dict:
+    """Resolve the run's own settings for the durable record.
+
+    Hydra's ``hydra`` subtree is excluded: it is runtime bookkeeping rather than
+    the scientific settings, and resolving it outside a sweep fails on
+    ``hydra.sweep.subdir``, which interpolates the job number a single run has
+    never defined. Hydra already saves its own config under ``.hydra/``.
+    """
+    own = OmegaConf.create({key: value for key, value in cfg.items() if key != "hydra"})
+    return OmegaConf.to_container(own, resolve=True)  # type: ignore[return-value]
+
+
 @hydra.main(version_base=None, config_path=_config_path(), config_name="config_generate")
 def main(cfg: DictConfig):
     """Main generation function with new modular architecture."""
@@ -102,6 +114,10 @@ def main(cfg: DictConfig):
             models=models,
             sequence_provider=sequence_provider,
         )
+        # Assigned after instantiation, not passed as a kwarg: ``instantiate``
+        # recurses into its arguments, and the recorded config still holds the
+        # ``_target_`` entries it was composed from, which it would try to build.
+        generator.run_config = _replayable_config(cfg)
 
         # Run generation workflow
         logger.info("Running generation workflow...")
