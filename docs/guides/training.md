@@ -16,6 +16,34 @@
 
 All parameters come from `conf/config_train.yaml` and its referenced config groups.
 
+### Scientific metadata requirements
+
+Omitted declarations remain unknown: neither `continuous` nor unstranded is inferred.
+The API preview reports missing declarations only when the requested operation needs
+them. API execution and CLI training enforce the same dataset requirements.
+
+Both execution paths require an explicit `task.requires` declaration. For a task
+with no constraints, declare `requires: {data: {}, model: {}, augment: {}}` and
+disable RC. Omitting `requires` or setting it to null leaves compatibility unknown
+and blocks execution.
+
+| Operation | Required declarations |
+| --- | --- |
+| Training without RC (including `reverse_complement: {p: 0}`) | No strand declaration needed. |
+| Training with RC | Explicit strandedness and task RC compatibility. Unstranded tracks still undergo geometry checks; stranded tracks also require valid `track_strand_pair` metadata. |
+| Task with `requires.data.target_kind` | Explicit kind of the selected target array. |
+
+Scalar `peak_regression` accepts declared `continuous` or `counts` targets, not a
+kind guessed from storage dtype. Its packaged RC policy accepts only explicitly
+unstranded tracks. `counts` retains the selected loss's integer/nonnegative value
+checks; floating-point storage alone does not imply continuous measurements.
+
+Checkpoint `data_metadata` provenance records current target declarations (unknown
+kinds as null) and the strand annotation variable (null when absent), not assumed
+defaults. Source data is unchanged. See
+[repairing missing declarations](data-preparation/single-species.md#repair-missing-declarations-without-rebuilding)
+to annotate an existing store, then reconstruct the Data and Training objects.
+
 ## Basic training
 
 ### Enformer (default)

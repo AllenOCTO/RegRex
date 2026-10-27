@@ -7,6 +7,8 @@ from hydra.core.hydra_config import HydraConfig
 from omegaconf import open_dict
 
 import regrex.train as train_module
+from regrex.data.annotation_access import add_annotation_variable
+from regrex.data.target_storage import publish_target_metadata
 from tests.data.store_helpers import make_store
 
 CONF = Path(__file__).resolve().parents[2] / "conf"
@@ -16,6 +18,17 @@ def test_fit_without_wandb_saves_task_figures_beside_metrics(tmp_path):
     """``~logger`` leaves Lightning's default ``CSVLogger``; validation used to crash in ``visualize_tracks``."""
     # 20 rows on chr1..chr20: chr8 and chr18 are the packaged validation chromosomes.
     store = make_store(tmp_path / "toy.zarr", species="Homo_sapiens", n_sequences=20, input_length=128, output_bins=1)
+    # make_store generates continuous random targets; this fixture's tracks are unstranded.
+    publish_target_metadata(store, "Homo_sapiens", {"target": {"kind": "continuous"}})
+    add_annotation_variable(
+        store,
+        "Homo_sapiens",
+        "tracks",
+        "strand",
+        [".", "."],
+        description="Synthetic unstranded tracks.",
+        role="strand",
+    )
     overrides = [
         "model=dilated_cnn",
         "datamodule=scalar",

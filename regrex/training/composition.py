@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 import numpy as np
-from omegaconf import DictConfig, ListConfig, OmegaConf, open_dict
+from omegaconf import MISSING, DictConfig, ListConfig, OmegaConf, open_dict
 from omegaconf.errors import OmegaConfBaseException
 
 from regrex._config import _compose_config, _config_error, _ConfigContext
@@ -124,7 +124,11 @@ def training_data(
     verification; no sequence or target values are read. Chromosome splits assign rows as the
     loader does: listed ``val_chroms``/``test_chroms``, then ``train_chroms`` or, for ``"auto"``,
     every other chromosome.
+
+    Missing target kinds and strandedness remain unknown. Task and augmentation requirements
+    decide whether those declarations are needed; neither the snapshot nor the store invents them.
     """
+    preview = copy.deepcopy(dict(preview))
     partitions = None
     species = list(preview["species"])
     split = preview["species"][species[0]]["split"] if len(species) == 1 else None
@@ -139,7 +143,7 @@ def training_data(
             partitions = {name: int((values == name).sum()) for name in _PARTITIONS}
         else:
             partitions = {name: int(values.isin(_chromosomes(split, name, values)).sum()) for name in _PARTITIONS}
-    return TrainingData(copy.deepcopy(dict(preview)), dict(track_ids), copy.deepcopy(config), config_reason, partitions)
+    return TrainingData(preview, dict(track_ids), copy.deepcopy(config), config_reason, partitions)
 
 
 @dataclass(frozen=True)
@@ -276,6 +280,7 @@ class TrainingComposition:
                     "split": self.data.preview["species"][self.species]["split"],
                     "target_array": OmegaConf.select(self.task.config, "task.target_array"),
                     "target_metadata": copy.deepcopy(self.data.preview["species"][self.species]["target_metadata"]),
+                    "stranded": self.data.preview["species"][self.species]["stranded"],
                 },
                 "task": {"name": self.task.label, "live_loss": self.task.live_loss is not None},
             },
@@ -823,8 +828,16 @@ def _data_results(data: TrainingData, species: str, config: DictConfig) -> list[
 
 def _task_results(config: DictConfig, task: TrainingTask, data: TrainingData, bound: BoundModel) -> list[RuleResult]:
     augmentations = _select(config, "data.augmentations") or []
-    names = [next(iter(entry)) if isinstance(entry, Mapping) else entry for entry in augmentations]
-    augment: AugmentFacts = {"reverse_complement": "reverse_complement" in names, "strand_pairing_verified": None}
+    rc_enabled = any(
+        entry == "reverse_complement"
+        or (
+            isinstance(entry, Mapping)
+            and "reverse_complement" in entry
+            and ((probability := (entry["reverse_complement"] or {}).get("p", 0.5)) == MISSING or probability > 0)
+        )
+        for entry in augmentations
+    )
+    augment: AugmentFacts = {"reverse_complement": rc_enabled, "strand_pairing_verified": None}
     return list(
         evaluate_training(
             _requires(config, "task"),

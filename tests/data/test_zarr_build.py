@@ -291,6 +291,150 @@ class TestWriteSpeciesIntegration:
     """Integration test for full pipeline"""
 
     @pytest.fixture
+    def declared_cfg(self, temp_dir, test_files):
+        fasta, bed, bigwig = test_files
+        return {
+            "out_zarr": str(temp_dir / "declared.zarr"),
+            "sequence_length": 2114,
+            "target_length": 500,
+            "bin_size": 500,
+            "target_alignment": "bp_centered",
+            "species": {
+                "human": {
+                    "fasta": str(fasta),
+                    "bed": str(bed),
+                    "bigwigs": {"B": str(bigwig), "A": str(bigwig)},
+                    "target_metadata": {"target": {"kind": "continuous"}},
+                    "track_strands": {"A": ".", "B": "."},
+                }
+            },
+        }
+
+    @pytest.mark.parametrize("strands", [None, {"A": ".", "B": "."}, {"A": "-", "B": "+"}])
+    def test_build_declarations_reach_training(self, declared_cfg, strands, caplog):
+        from regrex import Data
+        from regrex._config.facts import data_facts
+        from regrex._config.requirements import evaluate_training
+
+        declared_cfg["species"]["human"]["track_strands"] = strands
+        if strands is None:
+            del declared_cfg["species"]["human"]["target_metadata"]
+            del declared_cfg["species"]["human"]["track_strands"]
+        build_from_cfg(declared_cfg)
+        data = Data(declared_cfg["out_zarr"])
+        assert data.tracks["track_id"].tolist() == ["B", "A"]
+        if strands is None:
+            species = data.preview()["species"]["human"]
+            assert species["target_metadata"]["target"]["kind"] is None
+            assert species["stranded"] is None
+            assert "strand" not in data.tracks
+            assert "target_metadata" in caplog.text and "track_strands" in caplog.text
+            assert "unknown" in caplog.text
+        else:
+            assert data.target_metadata["target"]["kind"] == "continuous"
+            assert data.tracks["strand"].tolist() == [strands["B"], strands["A"]]
+            assert data.stranded is (strands["A"] != ".")
+        results = evaluate_training(
+            {"data": {"target_kind": ["continuous"]}, "augment": {"reverse_complement": {"stranded": False}}},
+            target_array="target",
+            data=data_facts(data.preview(), {"human": ["B", "A"]}),
+            augment={"reverse_complement": True, "strand_pairing_verified": None},
+        )
+        expected = ["UNKNOWN", "UNKNOWN"] if strands is None else ["PASS", "FAIL" if data.stranded else "PASS"]
+        assert [result.outcome for result in results] == expected
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("target_metadata", {}),
+            ("target_metadata", {"target": {"kind": "unknown"}}),
+            ("target_metadata", {"target__other": {"kind": "continuous"}}),
+            ("target_metadata", {"target": {"kind": "categorical"}}),
+            ("track_strands", [".", "."]),
+            ("track_strands", {"A": "."}),
+            ("track_strands", {"A": ".", "B": ".", "extra": "."}),
+            ("track_strands", {"A": ".", "B": "unknown"}),
+        ],
+    )
+    def test_invalid_declarations_fail_before_any_species_write(self, declared_cfg, field, value):
+        spec = declared_cfg["species"]["human"]
+        declared_cfg["species"]["mouse"] = {**spec, field: value}
+        with pytest.raises((ValueError, TypeError)):
+            build_from_cfg(declared_cfg)
+        assert not Path(declared_cfg["out_zarr"]).exists()
+
+    def test_rebuild_preserves_matching_declarations(self, declared_cfg):
+        from regrex import Data
+
+        build_from_cfg(declared_cfg)
+        build_from_cfg(declared_cfg)
+        data = Data(declared_cfg["out_zarr"])
+        assert data.target_metadata["target"]["kind"] == "continuous"
+        assert data.stranded is False
+
+    def test_direct_writer_validates_before_reading_inputs(self, temp_dir):
+        root = zarr.open_group(str(temp_dir / "direct.zarr"), mode="w")
+        with pytest.raises(ValueError, match="track_strands"):
+            write_species(
+                root,
+                "human",
+                "missing.fa",
+                "missing.bed",
+                {"A": "missing.bw"},
+                L=2114,
+                bin_size=500,
+                B=2,
+                track_strands={"A": "unknown"},
+            )
+        assert "human" not in root
+
+    def test_direct_rebuild_with_shared_root_rejects_conflicting_strands(self, declared_cfg):
+        path = Path(declared_cfg["out_zarr"])
+        root = zarr.open_group(str(path), mode="w")
+        spec = declared_cfg["species"]["human"]
+        kwargs = {
+            "root": root,
+            "name": "human",
+            "fasta_path": spec["fasta"],
+            "bed_path": spec["bed"],
+            "bigwigs": spec["bigwigs"],
+            "L": declared_cfg["sequence_length"],
+            "target_length": declared_cfg["target_length"],
+            "bin_size": declared_cfg["bin_size"],
+            "target_alignment": declared_cfg["target_alignment"],
+            "B": 2,
+            "target_metadata": spec["target_metadata"],
+        }
+        write_species(**kwargs, track_strands=spec["track_strands"])
+        before = {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()}
+
+        with pytest.raises(ValueError, match="track_strands differs"):
+            write_species(**kwargs, track_strands={"A": "+", "B": "-"})
+
+        assert {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()} == before
+
+    @pytest.mark.parametrize("field", ["target_metadata", "track_strands"])
+    @pytest.mark.parametrize("omit", [False, True])
+    def test_rebuild_rejects_changed_or_omitted_declarations(self, declared_cfg, field, omit):
+        if omit:
+            declared_cfg["species"]["human"][field] = (
+                {"target": {"kind": "counts"}} if field == "target_metadata" else {"A": "+", "B": "-"}
+            )
+        build_from_cfg(declared_cfg)
+        path = Path(declared_cfg["out_zarr"])
+        before = {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()}
+        spec = declared_cfg["species"]["human"]
+        if omit:
+            del spec[field]
+        elif field == "target_metadata":
+            spec[field] = {"target": {"kind": "counts"}}
+        else:
+            spec[field] = {"A": "+", "B": "-"}
+        with pytest.raises(ValueError, match="new output"):
+            build_from_cfg(declared_cfg)
+        assert {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()} == before
+
+    @pytest.fixture
     def test_files(self, temp_dir):
         """Create test FASTA, BED, and BigWig files"""
         # FASTA
@@ -371,6 +515,8 @@ class TestWriteSpeciesIntegration:
         assert "celltype_names" not in test_group["target"].attrs
         tracks = resolve(str(zarr_path), "test", "tracks").read()
         assert tracks["track_id"].tolist() == ["Astrocyte"]
+        assert "strand" not in tracks
+        assert "regrex_target_metadata" not in test_group.attrs
 
         # Verify sequence annotation
         coords = resolve(str(zarr_path), "test", "sequences").read()

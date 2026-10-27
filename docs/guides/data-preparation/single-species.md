@@ -29,6 +29,86 @@ You will need the following input files:
 
 ## Step-by-Step Guide
 
+### Declare target kind and track strands
+
+Declare scientific meaning under each species, alongside its input paths:
+
+```yaml
+species:
+  human:
+    fasta: /path/to/genome.fa
+    bed: /path/to/peaks.bed
+    bigwigs:
+      Astro: /path/to/Astro.bw
+    target_metadata:
+      target: {kind: continuous}
+    track_strands:
+      Astro: "."
+```
+
+Omitted or null declarations remain unknown and emit an actionable warning.
+Neither `continuous` nor unstranded is inferred. Builds are allowed without them;
+training requires kind only when the selected task depends on it, and requires
+strandedness when reverse-complement (RC) augmentation is enabled.
+Kinds are `counts`, `continuous`, `binary`, or `categorical` (which also requires
+`class_order`). Strands must cover exactly the bigWig track IDs: `+`, `-`, or `.`
+(explicitly unstranded, not unknown). The builder validates and publishes these
+declarations; training reads them automatically. In-place rebuilds must resolve to
+the same declarations as the existing store; use a new output path to change them.
+Explicit incomplete or invalid mappings are rejected rather than filled in.
+Strand declarations do not establish reverse-complement
+pairing for stranded tracks.
+
+### Repair missing declarations without rebuilding
+
+First verify the assay's meaning from its source; do not infer it from filenames
+or array dtype. Stop all readers and writers (training workers included) and back
+up the store. Publication requires **one writer and no concurrent readers**.
+For a verified continuous, unstranded assay:
+
+```python
+from regrex import Data
+from regrex.data.annotation_access import add_annotation_variable
+from regrex.data.dataset_store import resolve
+from regrex.data.target_storage import publish_target_metadata
+
+store, species = "/path/to/dataset.zarr", "human"
+tracks = resolve(store, species, "tracks").read()
+publish_target_metadata(store, species, {"target": {"kind": "continuous"}})
+add_annotation_variable(
+  store, species, "tracks", "strand", ["."] * len(tracks),
+  description="Verified unstranded assay.", role="strand",
+)
+# Reopen after publication; reconstruct Training as well, since it captures a snapshot.
+data = Data(store).select(species=species)
+assert data.stranded is False
+assert data.target_metadata["target"]["kind"] == "continuous"
+```
+
+Publish only the missing fields; existing declarations are not silently overwritten.
+For stranded data supply `+`/`-` values **in the stored track order** shown by
+`tracks["track_id"]`, not a list sorted independently. Before RC, also publish
+`track_strand_pair` on the source target array: one zero-based reciprocal partner
+index per stored track. For example, tracks `[assay_plus, assay_minus, atac]` with
+strands `["+", "-", "."]` use `[1, 0, 2]`. Partners must measure the same assay on
+opposite strands; unstranded tracks pair to themselves. RegRex checks indices and
+strand compatibility, but cannot infer biological assay pairing. Use a task whose
+RC policy permits stranded tracks; the packaged scalar peak tasks do not.
+
+```python
+import zarr
+
+# Only for the verified three-track example above, under the same exclusive access.
+zarr.open_group(store, mode="a")[species]["target"].attrs["track_strand_pair"] = [1, 0, 2]
+```
+
+If a prior build already wrote inferred `continuous` / `.` metadata, it cannot be
+distinguished automatically from a user declaration. Audit those stores against
+their producing configuration and assay documentation. For corrections use
+`publish_target_metadata(..., replace=True)` and
+`add_annotation_variable(..., overwrite=True)` deliberately, or rebuild to a new
+path. Keep the repaired declarations in the build configuration for reproducibility.
+
 ### Choose target-window alignment
 
 `sequence_length` is the nominal DNA input width. `target_length` is the measured
@@ -301,6 +381,12 @@ species:
     fasta: /path/to/genome.fa
     bed: /path/to/windows.bed
     chrom_mapping: null      # Optional chromosome name mapping
+    target_metadata:
+      target: {kind: continuous}  # This example uses continuous, unstranded signal.
+    track_strands:
+      celltype_A: "."
+      celltype_B: "."
+      celltype_C: "."
     bigwigs:
       celltype_A: /path/to/celltype_A.bw
       celltype_B: /path/to/celltype_B.bw
