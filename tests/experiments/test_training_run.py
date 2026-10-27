@@ -810,10 +810,11 @@ def test_run_rechecks_strands_published_after_composition(tmp_path, allow_strand
         overwrite=True,
     )
     error = "track_strand_pair" if allow_stranded else "not allowed on stranded"
-    with patch.object(train_module.L.Trainer, "fit") as fit:
+    # Lightning setup now runs after workers launch; no training batch may execute.
+    with patch.object(train_module.BaseLightningModule, "training_step", autospec=True) as step:
         with pytest.raises(ValueError, match=error):
             training.run()
-        fit.assert_not_called()
+        step.assert_not_called()
     assert not list((tmp_path / "run").rglob("*.ckpt"))
 
 

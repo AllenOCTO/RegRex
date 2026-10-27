@@ -123,7 +123,9 @@ class ValidationSession:
                     ),
                 )
             else:
-                ref = store.resolve(self.store_path, species, axis, root=self.root, inventory=self.inventory, verify=verify)
+                ref = store.resolve(
+                    self.store_path, species, axis, root=self.root, inventory=self.inventory, verify=verify
+                )
         except (MissingAnnotationError, InvalidAnnotationError) as exc:
             if verify and entry is not None:
                 state: Literal["missing", "invalid"] = (

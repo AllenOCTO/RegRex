@@ -17,8 +17,10 @@ import pytest
 import torch
 import torch.distributed as dist
 import zarr
+from omegaconf import OmegaConf
 
 from regrex.data import annotations, dataset_store, validation
+from regrex.data.validation_session import ValidationSession
 from regrex.utils.sequence_encoding import NUM_BASES
 from tests.data.test_validation_session import _module, _store
 
@@ -51,7 +53,7 @@ def _rank_worker(rank, store, rendezvous, output, scenario):
     result = {"rank": rank, "pid": os.getpid(), "scans": 0, "checks": 0, "schemas": 0}
     original_hash = dataset_store._stored_sequence_hashes
     original_state = validation._state
-    original_make = dataset_store.ValidationSession._snapshot
+    original_make = ValidationSession._snapshot
     original_load = dataset_store._load_checked
     original_read = dataset_store._read_annotation
     original_schema = annotations.validate
@@ -112,13 +114,27 @@ def _rank_worker(rank, store, rendezvous, output, scenario):
         with (
             patch.object(dataset_store, "_stored_sequence_hashes", side_effect=hashed),
             patch.object(validation, "_state", side_effect=state),
-            patch.object(dataset_store.ValidationSession, "_snapshot", snapshot),
+            patch.object(ValidationSession, "_snapshot", snapshot),
             patch.object(dataset_store, "_load_checked", side_effect=loaded),
             patch.object(dataset_store, "_read_annotation", side_effect=read),
             patch.object(annotations, "validate", side_effect=schema),
         ):
             local_store = Path(store).with_name(f"rank-{rank}.zarr") if scenario == "rank_local" else store
             module = _module(local_store, species, validation_timeout=timeout)
+            if scenario == "task_requirements":
+                module.set_training_requirements(
+                    OmegaConf.create(
+                        {
+                            "task": {
+                                "requires": {
+                                    "data": {"target_kind": ["continuous"]} if rank == 1 else {},
+                                    "model": {},
+                                    "augment": {},
+                                }
+                            }
+                        }
+                    )
+                )
             result["scans_before_setup"] = result["scans"]
             # Synchronize outside the short-lived validation group so startup time
             # cannot consume the deliberately small timeout in the timeout case.
@@ -394,3 +410,14 @@ def test_lightning_ddp_fits_after_one_coordinated_dna_scan(tmp_path, monkeypatch
         assert result["weight"] != 1
         assert result["report"]["completed"]
     assert results[0]["weight"] == results[1]["weight"]
+
+
+def test_certificate_does_not_bypass_rank_local_task_requirements(tmp_path, monkeypatch):
+    store = _store(tmp_path / "data.zarr")  # No target kind declaration.
+    validation.finalize_dataset(store)
+    results = _run_ranks(tmp_path, store, "task_requirements", monkeypatch)
+    _assert_failed_without_datasets(results)
+    assert [result["scans"] for result in results] == [0, 0]
+    assert results[0]["error"] == results[1]["error"]
+    assert "rank 1" in results[0]["error"]["message"]
+    assert "target_kind" in results[0]["error"]["message"]

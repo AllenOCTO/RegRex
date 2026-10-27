@@ -4,6 +4,7 @@ LightningDataModule for single-species and multi-species sequence-to-function tr
 
 import warnings
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Literal
 
@@ -165,7 +166,7 @@ class ZarrDataModule(L.LightningDataModule):
 
     def set_training_requirements(self, cfg: DictConfig) -> None:
         """Bind task requirements for rank-local checking at every training setup."""
-        self._training_config = OmegaConf.create(OmegaConf.to_container(cfg, resolve=True))
+        self._training_config = deepcopy(cfg)
 
     def end_validation_run(self) -> None:
         """Discard receipts when an explicitly managed training invocation ends."""

@@ -99,7 +99,7 @@ def test_cli_emits_json_measurements(tmp_path):
     records = [json.loads(line) for line in result.stdout.splitlines()]
     assert [record["repeat"] for record in records] == [1, 2]
     for record in records:
-        assert record["benchmark"] == "data_startup_phase1"
+        assert record["benchmark"] == "data_startup_phase2"
         assert record["scenario"] == "positional_preview"
         assert record["store"] == str(path)
         assert record["species"] == "human"
