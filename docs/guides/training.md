@@ -103,7 +103,7 @@ I/O: Zarr may decode full chunks. Call counters include failed attempts; hash-ro
 annotation-load and projection-row counters count successful returns only. On
 failure, the script logs a partial record and exits nonzero; patches are restored.
 
-Metadata counters expose the cost of freshness checks alongside the saved scans:
+Metadata counters expose the cost of metadata consistency checks alongside the saved scans:
 `root_metadata_opens` counts successful `zarr.open_group` calls returning a root,
 `layout_species_visits` counts root children yielded by `Group.group_keys`,
 `array_metadata_visits` counts array entries yielded by `Group.arrays`, and
@@ -130,7 +130,7 @@ thresholds or recorded performance claims here.
 - Every setup invocation and every process starts a new validation session. There
     is no global or persistent validation cache and no cross-process reuse.
 - `ValidationSession` and `ValidationReport` live in `regrex.data.validation_session`;
-    the full validator remains in `dataset_store`. Intermediate freshness checks
+    the full validator remains in `dataset_store`. Intermediate metadata consistency checks
     inspect only the species being constructed. Opening and final checks traverse
     the whole store layout, and the final check covers metadata and registered
     generations of all selected species before any constructed datasets are exposed.
