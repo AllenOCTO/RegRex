@@ -33,6 +33,7 @@ Data.from_arrays(
 Model(config, *, data=None, checkpoint=None, head=None, output_tracks=None, config_dirs=<omitted>, **config_params)
 Model.from_checkpoint(path) -> Model
 Model.from_module(module: BaseModel) -> Model
+list_models() -> dict[str, str]
 Task(config=None, *, config_dirs=<omitted>, **config_params)
 Task.list(*, model=None, data=None, config_dirs=<omitted>) -> list[Task]
 Task.from_yaml(path) -> Task
@@ -500,6 +501,38 @@ Model("crested").target_names                     # ValueError: filled from Data
 `Model.from_checkpoint(path, checkpoint_source="auto")` loads now, without another
 training run, using the same resolver and loaders; each call loads another module.
 Resolution and loader errors propagate without trying another source.
+
+**Pretrained models.** `regrex.list_models()` returns `{name: description}` for every
+published model the package knows, and `Model.from_checkpoint(name)` loads one by that
+name. Each name selects a `conf/checkpoint/` config that knows the weights' format and
+loader; a bare Hugging Face repo ID loads a Lightning `.ckpt` only, so third-party
+weights such as Enformer's are reached by name, never by their repo ID.
+
+```python
+import regrex as rr
+
+rr.list_models()                                   # {"enformer-pretrained": "...", ...}
+model = rr.Model.from_checkpoint("enformer-pretrained")
+predictions = model.module(sequences)              # (B, output_bins, C); multi-species models need species=
+```
+
+<!-- pretrained-models-table: tests/models/test_model_zoo.py checks these names against list_models() -->
+
+| Name | Model | Weights | Access |
+|---|---|---|---|
+| `enformer-pretrained` | Enformer, official DeepMind weights | `EleutherAI/enformer-official-rough` | public |
+| `borzoi-pretrained`, `borzoi-pretrained-1`, `borzoi-pretrained-2`, `borzoi-pretrained-3` | Borzoi replicates 0 to 3 (Calico) | `johahi/borzoi-replicate-{0,1,2,3}` | public |
+| `alphagenome-pretrained` | AlphaGenome, all-folds weights | `gtca/alphagenome_pytorch` | public |
+| `BG-human-enformer` | Enformer retrained on human basal ganglia | `AllenInstitute/BG-human-enformer` | `HF_TOKEN` with Allen Institute access |
+| `BG-human-dilatedCNN`, `BG-macaque-dilatedCNN` | Dilated CNN, human and macaque basal ganglia | `AllenInstitute/BG-{human,macaque}-dilatedCNN` | public |
+| `DeepBICCN`, `DeepBICCN2` | CREsted DeepBICCN ports, mouse cortex | `AllenInstitute/DeepBICCN{,2}` | `HF_TOKEN` until the public release |
+
+<!-- end pretrained-models-table -->
+
+Enformer and Borzoi carry human and mouse heads: their `module(x)` returns a species
+dict unless `forward_onehot(x, species=...)` selects one, and consumers such as
+`contributions` take `species=`. A load that cannot reach its weights raises the Hub's
+or the wrapper's own `OSError` with a note naming the source and the likely causes.
 `Model.from_module(module)` **borrows** a live `BaseModel`: construction and preview
 do not mutate, move, copy, detach or adapt it, or change its mode, gradients or
 frozen parameters, but execution may train that same instance. The experiment seed

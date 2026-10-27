@@ -29,6 +29,12 @@ model = load_model("enformer-pretrained")
 model = load_model("BG-human-enformer", hf_token="hf_...")
 ```
 
+`regrex.list_models()` lists the registered names with a description, and
+`regrex.Model.from_checkpoint(name)` loads one as a public-API `Model`
+([Pretrained models](../api/python-contracts.md#model-declarations)). A name is the
+only way to load third-party weights such as Enformer's: a bare repo ID loads a
+Lightning `.ckpt` only.
+
 ### Directly from a HuggingFace repo
 
 Models not in the registry can be loaded by passing the full repo ID:

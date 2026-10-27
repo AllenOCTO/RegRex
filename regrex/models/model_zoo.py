@@ -66,6 +66,18 @@ _CALL_TIME_KWARGS = {
     _PRETRAINED_TARGET: frozenset({"token"}),
     _CHECKPOINT_TARGET: frozenset({"device", "cache_dir", "s3_kwargs", "hf_token"}),
 }
+# load_model_from_pretrained sources a zoo name may use, with the call-time arguments
+# each adds to the target's own (AlphaGenome downloads its weights itself, into the cache).
+_PRETRAINED_SOURCE_KWARGS = {"huggingface": frozenset(), "alphagenome": frozenset({"cache_dir"})}
+
+
+def _call_time_kwargs(descriptor: DictConfig) -> frozenset[str]:
+    """Return the call-time argument names load_model() supplies to *descriptor*'s loader."""
+    target = descriptor["_target_"]
+    reserved = _CALL_TIME_KWARGS[target]
+    if target == _PRETRAINED_TARGET:
+        reserved |= _PRETRAINED_SOURCE_KWARGS[descriptor.get("source", "huggingface")]
+    return reserved
 
 
 @dataclass(frozen=True)
@@ -146,13 +158,16 @@ def _validate_alias_descriptor(name: str, checkpoint: str, descriptor: object) -
         msg = f"{label} uses loader {target!r}; zoo names support: {', '.join(sorted(_CALL_TIME_KWARGS))}."
         logger.error(msg)
         raise ValueError(msg)
-    reserved = _CALL_TIME_KWARGS[target] & set(descriptor)
-    if reserved:
-        msg = f"{label} sets call-time arguments {sorted(reserved)}; load_model() supplies these."
+    if target == _PRETRAINED_TARGET and descriptor.get("source", "huggingface") not in _PRETRAINED_SOURCE_KWARGS:
+        msg = (
+            f"{label} uses source {descriptor['source']!r}; zoo names support sources "
+            f"{sorted(_PRETRAINED_SOURCE_KWARGS)}."
+        )
         logger.error(msg)
         raise ValueError(msg)
-    if target == _PRETRAINED_TARGET and descriptor.get("source", "huggingface") != "huggingface":
-        msg = f"{label} uses source {descriptor['source']!r}; zoo names support only source 'huggingface'."
+    reserved = _call_time_kwargs(descriptor) & set(descriptor)
+    if reserved:
+        msg = f"{label} sets call-time arguments {sorted(reserved)}; load_model() supplies these."
         logger.error(msg)
         raise ValueError(msg)
 

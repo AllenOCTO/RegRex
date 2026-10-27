@@ -268,6 +268,11 @@ CHECKPOINT_NAMES = {
     "DeepBICCN": ("deep_biccn", "AllenInstitute/DeepBICCN"),
     "DeepBICCN2": ("deep_biccn2", "AllenInstitute/DeepBICCN2"),
 }
+# zoo name -> (checkpoint descriptor, HuggingFace repo and file the AlphaGenome wrapper downloads itself)
+ALPHAGENOME_NAMES = {
+    "alphagenome-pretrained": ("alphagenome_all_folds", "gtca/alphagenome_pytorch", "model_all_folds.safetensors"),
+}
+DOCS = CONF.parent / "docs"
 
 
 def _effective_arguments(func, recorded) -> dict:
@@ -293,12 +298,28 @@ class TestBundledRegistry:
             "borzoi-pretrained-1",
             "borzoi-pretrained-2",
             "borzoi-pretrained-3",
+            "alphagenome-pretrained",
         ]
         assert all(isinstance(description, str) and description for description in models.values())
 
+    def test_docs_table_lists_every_name(self):
+        """The pretrained-models table in the API contracts names exactly the zoo names."""
+        text = (DOCS / "api" / "python-contracts.md").read_text(encoding="utf-8")
+        start = text.index("<!-- pretrained-models-table")
+        table = text[start : text.index("<!-- end pretrained-models-table", start)]
+        documented = {
+            cell.strip("` ")
+            for line in table.splitlines()
+            if line.startswith("| `")
+            for cell in line.split("|")[1].split(",")
+        }
+        assert documented == set(list_models())
+
     def test_names_select_unchanged_descriptors(self):
         registry = _load_bundled_registry()
-        expected = {name: spec[0] for name, spec in {**PRETRAINED_NAMES, **CHECKPOINT_NAMES}.items()}
+        expected = {
+            name: spec[0] for name, spec in {**PRETRAINED_NAMES, **CHECKPOINT_NAMES, **ALPHAGENOME_NAMES}.items()
+        }
         assert {name: alias.checkpoint for name, alias in registry.items()} == expected
         for alias in registry.values():
             descriptor_file = CONF / "checkpoint" / f"{alias.checkpoint}.yaml"
@@ -476,6 +497,23 @@ class TestBundledRegistry:
         hub_probe.assert_not_called()
         assert model.model is pretrained and not model.training
 
+    @pytest.mark.parametrize("name", list(ALPHAGENOME_NAMES))
+    def test_alphagenome_zoo_name_downloads_like_its_descriptor(self, name, tmp_path, hub_probe):
+        """The AlphaGenome zoo name forwards the caller's token and cache directory, like the config name."""
+        _, repo, filename = ALPHAGENOME_NAMES[name]
+        pretrained = MagicMock()
+        pretrained.heads = {"atac": MagicMock()}
+        weights = tmp_path / filename
+        with (
+            patch("regrex.models.alphagenome.AlphaGenome") as alphagenome_cls,
+            patch("huggingface_hub.hf_hub_download", return_value=str(weights)) as download,
+        ):
+            alphagenome_cls.from_pretrained.return_value = pretrained
+            model = load_model(name, cache_dir=tmp_path, hf_token="tok")
+        download.assert_called_once_with(repo_id=repo, filename=filename, local_dir=str(tmp_path), token="tok")
+        hub_probe.assert_not_called()
+        assert model.model is pretrained and not model.training
+
     def test_registry_path_directory_is_not_reinterpreted(self, tmp_path):
         with pytest.raises(IsADirectoryError):
             list_models(registry_path=tmp_path)
@@ -555,11 +593,24 @@ class TestBundledRegistryValidation:
                 {
                     "c": {
                         "_target_": "regrex.models.checkpoint_utils.load_model_from_pretrained",
-                        "source": "alphagenome",
+                        "source": "huggingface_checkpoint",
                     }
                 },
                 ValueError,
-                "only source 'huggingface'",
+                "zoo names support sources",
+            ),
+            (
+                {"m": {"checkpoint": "c", "description": "d"}},
+                {
+                    "c": {
+                        "_target_": "regrex.models.checkpoint_utils.load_model_from_pretrained",
+                        "source": "alphagenome",
+                        "model_name": "org/x",
+                        "cache_dir": "/elsewhere",
+                    }
+                },
+                ValueError,
+                "call-time arguments",
             ),
             (
                 {"m": {"checkpoint": "c", "description": "d"}},

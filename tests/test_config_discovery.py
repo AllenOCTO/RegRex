@@ -417,7 +417,7 @@ assert Path(regrex.__file__).is_relative_to(site), regrex.__file__
 assert _config_path() == "pkg://regrex.conf"
 assert not files("regrex.models").joinpath("model_zoo.yaml").is_file()
 models = list_models()
-assert len(models) == 10 and "BG-human-dilatedCNN" in models, models
+assert len(models) == 11 and "BG-human-dilatedCNN" in models, models
 assert _load_bundled_registry()["BG-human-dilatedCNN"].checkpoint == "bg_human_dilated_cnn"
 calls = []
 EnformerWrapper.from_pretrained = classmethod(lambda cls, *a, **kw: calls.append((a, kw)) or torch.nn.Linear(1, 1))
