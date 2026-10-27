@@ -163,6 +163,19 @@ def test_plot_draws_content_by_default(model):
     assert right - left < 21  # the 20 content positions, not the padded input
 
 
+def test_plot_bounds_follow_the_content_mask(model):
+    """N fill is not content, so the default bounds come from the mask, not the bases."""
+    integer_encoded = torch.full((1, SEQ_LEN), 4)  # N everywhere
+    integer_encoded[0, 10:30] = torch.arange(20) % NUM_BASES
+    mask = torch.zeros(1, SEQ_LEN, dtype=torch.bool)
+    mask[0, 10:30] = True
+    container = SequenceData.from_integer_encoded_with_model(integer_encoded, model.module, content_mask=mask)
+    result = regrex.contributions(model, container, tracks="track_0", method="saliency")
+    np.testing.assert_array_equal(result.content_mask, mask.numpy())
+    left, right = result.plot(0, "track_0").axes[0].get_xlim()
+    assert right - left < 21  # the 20 content positions, not the N fill
+
+
 def test_empty_input_raises(model, integer_encoded):
     with pytest.raises(ValueError, match="no sequences"):
         regrex.contributions(model, integer_encoded[:0], tracks=0)

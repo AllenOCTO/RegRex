@@ -36,6 +36,8 @@ class Contributions:
             bases, so ``scores[..., b] - scores[..., wild type]`` is the effect of mutating
             to ``b``. N and padding positions are zero.
         sequences: The scored integer-encoded sequences ``(N, L)``.
+        content_mask: ``(N, L)``, ``True`` at biological content and ``False`` at fill,
+            as the model saw it.
         sequence_ids: One identifier per row.
         tracks: The explained track names, in score order.
         method: The attribution method.
@@ -46,6 +48,7 @@ class Contributions:
 
     scores: npt.NDArray[np.float32]
     sequences: npt.NDArray[np.int64]
+    content_mask: npt.NDArray[np.bool_]
     sequence_ids: tuple[str, ...]
     tracks: tuple[str, ...]
     method: str
@@ -73,17 +76,16 @@ class Contributions:
         Args:
             sequence: Row position, or a value of ``sequence_ids``.
             track: Position in ``tracks``, or a track name.
-            start: First input position to draw; defaults to the first non-padding position.
-            end: End input position (exclusive); defaults to one past the last non-padding one.
+            start: First input position to draw; defaults to the first content position.
+            end: End input position (exclusive); defaults to one past the last content position.
             style: ``"logo"`` or ``"bar"``.
             ax: Existing axes to draw on.
         """
-        from regrex.utils.sequence_encoding import PADDING_INDEX
         from regrex.utils.visualize_contributions import plot_contribution_scores
 
         row = _position(sequence, self.sequence_ids, "sequence")
         column = _position(track, self.tracks, "track")
-        content = np.flatnonzero(self.sequences[row] != PADDING_INDEX)
+        content = np.flatnonzero(self.content_mask[row])
         if start is None:
             start = int(content[0]) if len(content) else 0
         if end is None:
@@ -182,6 +184,7 @@ def contributions(
     return Contributions(
         scores=scores.numpy(),
         sequences=container.integer_encoded.cpu().numpy(),
+        content_mask=container.content_mask.cpu().numpy(),
         sequence_ids=sequence_ids,
         tracks=tuple(track_names),
         method=method,
