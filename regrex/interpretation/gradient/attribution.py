@@ -101,9 +101,8 @@ def saliency_map(
                     grad_input,
                     retain_graph=ci < len(target_indices) - 1,
                 )
-                grad = grad.detach().cpu()
-                grad[fixed] = 0.0
-                scores[start:end, ci] = grad
+                # Out of place: autograd may return an expanded gradient whose positions share storage.
+                scores[start:end, ci] = grad.detach().masked_fill(fixed[..., None].to(grad.device), 0.0).cpu()
 
     return scores
 
@@ -274,7 +273,8 @@ def integrated_gradients_with_residual(
 def _warn_if_incomplete(residual: torch.Tensor, output_change: torch.Tensor, num_steps: int) -> None:
     """Warn when the median relative completeness residual says ``num_steps`` is too coarse."""
     relative = residual.abs() / output_change.abs()
-    relative = relative[torch.isfinite(relative)]
+    # 0/0 (no change, no error) carries no information; an error with no change is infinite.
+    relative = relative[~torch.isnan(relative)]
     if relative.numel() == 0:
         return
     median = float(relative.median())

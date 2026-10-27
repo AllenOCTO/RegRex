@@ -71,6 +71,16 @@ def test_strings_arrays_and_data_agree(model, integer_encoded):
     np.testing.assert_array_equal(from_data.sequences, integer_encoded)
 
 
+def test_accepts_a_sequence_container_as_is(model, integer_encoded):
+    strings = [indices_to_seq(row) for row in integer_encoded]
+    metadata = pd.DataFrame({"sequence": strings}, index=["a", "b", "c"])
+    container = SequenceData.from_model(strings, model.module, metadata_df=metadata)
+    from_container = regrex.contributions(model, container, tracks="track_1", method="saliency")
+    from_strings = regrex.contributions(model, strings, tracks="track_1", method="saliency")
+    assert from_container.sequence_ids == ("a", "b", "c")
+    np.testing.assert_array_equal(from_container.scores, from_strings.scores)
+
+
 def test_observed_keeps_only_the_observed_base(model, integer_encoded):
     result = regrex.contributions(model, integer_encoded, tracks=0, method="ism")
     observed = result.observed

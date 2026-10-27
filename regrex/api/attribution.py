@@ -15,7 +15,7 @@ from regrex.utils.logger import setup_logger
 if TYPE_CHECKING:
     import matplotlib.pyplot as plt
 
-    from regrex.data.sequence_data import SequenceData
+    from regrex.data.base import BaseSequenceData
     from regrex.models.base import BaseModel
 
     from .data import Data
@@ -189,13 +189,23 @@ def contributions(
     )
 
 
-def _sequence_container(sequences: object, module: BaseModel) -> tuple[SequenceData, tuple[str, ...]]:
-    """Return a SequenceData for *sequences* on *module*'s geometry and device, with row IDs."""
+def _sequence_container(sequences: object, module: BaseModel) -> tuple[BaseSequenceData, tuple[str, ...]]:
+    """Return a sequence container for *sequences* on *module*'s geometry and device, with row IDs.
+
+    An existing container (SequenceData, GenomicData, VariantData) is used as is, keeping its
+    geometry and metadata; the core methods check that it fits the model.
+    """
     from regrex.data.annotations import SEQUENCES
+    from regrex.data.base import BaseSequenceData
     from regrex.data.sequence_data import SequenceData
 
     from .data import Data
 
+    if isinstance(sequences, BaseSequenceData):
+        names = sequences.names
+        if names is not None and len(set(names)) == len(names):
+            return sequences, tuple(names)
+        return sequences, tuple(f"seq_{i}" for i in range(len(sequences)))
     if isinstance(sequences, Data):
         integer_encoded = torch.from_numpy(np.asarray(sequences.seq()))
         ids = tuple(str(value) for value in sequences.sequences[SEQUENCES.id_name])
@@ -207,7 +217,10 @@ def _sequence_container(sequences: object, module: BaseModel) -> tuple[SequenceD
     else:
         array = np.asarray(sequences)
         if not np.issubdtype(array.dtype, np.integer):
-            msg = f"sequences must be Data, DNA strings or integer-encoded (N, L); got dtype {array.dtype}."
+            msg = (
+                "sequences must be Data, a sequence container, DNA strings or integer-encoded (N, L); "
+                f"got dtype {array.dtype}."
+            )
             logger.error(msg)
             raise TypeError(msg)
         container = SequenceData.from_integer_encoded_with_model(torch.from_numpy(np.atleast_2d(array)), module)

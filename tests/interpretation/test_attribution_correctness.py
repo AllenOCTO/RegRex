@@ -40,6 +40,21 @@ def padded_sequences(conv_model):
     return SequenceData.from_model([first, second], model=conv_model)
 
 
+class _SumModel(ConvScalarModel):
+    """f(x) = sum of the one-hot input; autograd returns an expanded gradient of ones."""
+
+    def _forward_impl(self, x):
+        return x.sum(dim=(1, 2)).reshape(-1, 1, 1)
+
+
+class _ReturningPathModel(ConvScalarModel):
+    """f = t^2 (1 - t), t the input's one-hot mass fraction: equal at the zero baseline and the input."""
+
+    def _forward_impl(self, x):
+        t = x.sum(dim=(1, 2)) / x.shape[1]
+        return (t**2 * (1 - t)).reshape(-1, 1, 1)
+
+
 def _target(model, onehot, target):
     return reduce_output(model.forward_onehot(onehot), target)
 
@@ -154,6 +169,16 @@ class TestIntegratedGradients:
         integrated_gradients_with_residual(conv_model, padded_sequences, num_steps=1, **kwargs)
         assert "increase num_steps" in caplog.text
 
+    def test_warns_when_the_error_has_no_prediction_change(self, caplog):
+        model = _ReturningPathModel(seq_len=SEQ_LEN, num_tracks=1)
+        sequences = SequenceData.from_model(["ACGT" * (SEQ_LEN // 4)], model=model)
+        _, residual = integrated_gradients_with_residual(
+            model, sequences, target_idx=0, baseline_type="zeros", num_steps=1
+        )
+        # Trapezoid over one interval: (f'(0) + f'(1)) / 2 = (0 - 1) / 2, while f(x) - f(0) = 0.
+        torch.testing.assert_close(residual, torch.tensor([[-0.5]]))
+        assert "increase num_steps" in caplog.text
+
     def test_batch_size_does_not_change_scores(self, conv_model, padded_sequences):
         kwargs = {"target_idx": [0, 1], "num_baselines": 3, "num_steps": 4}
         small = integrated_gradients(conv_model, padded_sequences, batch_size=1, **kwargs)
@@ -175,6 +200,12 @@ class TestSaliency:
         expected = grad * onehot.detach() * concrete[..., None]
         torch.testing.assert_close(observed_scores(scores, padded_sequences.integer_encoded)[:, 0], expected)
         assert scores[:, 0][~concrete].abs().sum() == 0
+
+    def test_masks_fixed_positions_without_touching_shared_gradients(self, padded_sequences):
+        scores = saliency_map(_SumModel(seq_len=SEQ_LEN, num_tracks=1), padded_sequences, target_idx=0)[:, 0]
+        concrete = concrete_base_mask(padded_sequences.integer_encoded)
+        assert torch.all(scores[concrete] == 1)
+        assert torch.all(scores[~concrete] == 0)
 
 
 class TestISM:
