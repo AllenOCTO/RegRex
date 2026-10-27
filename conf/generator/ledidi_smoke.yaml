@@ -9,8 +9,9 @@
 # Two constraints are visible in the result: only the central 64 bp may be edited
 # (input_mask freezes both flanks) and at most 64 positions may change.
 #
-# Usage:
-#   uv run python regrex/generate.py \
+# Usage (WANDB_MODE=disabled because generation logs to W&B by default, and an
+# environment check should not need credentials):
+#   WANDB_MODE=disabled uv run python regrex/generate.py \
 #       generator=ledidi_smoke \
 #       generation_objective@generator.generation_objective=composite_specificity \
 #       data=generate/random data.length=128 \

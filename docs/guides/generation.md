@@ -40,10 +40,11 @@ uv run python regrex/generate.py \
 
 `generator=ledidi_smoke` runs the whole pipeline on a small DilatedCNN defined inline
 in the config. It needs no checkpoint, no download and no GPU, and finishes in a few
-seconds on CPU:
+seconds on CPU. `WANDB_MODE=disabled` keeps it from needing W&B credentials too, since
+`config_generate.yaml` logs to W&B by default:
 
 ```bash
-uv run python regrex/generate.py \
+WANDB_MODE=disabled uv run python regrex/generate.py \
     generator=ledidi_smoke \
     generation_objective@generator.generation_objective=composite_specificity \
     data=generate/random data.length=128 \
