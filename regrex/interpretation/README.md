@@ -615,7 +615,8 @@ For multi-output models (e.g., Enformer with 5000+ tracks), you can select which
 
 For contributions, set `method.targets` to a track index, a list of indices,
 `all` (use cautiously for models with many outputs), a track name, or a
-case-insensitive regular expression searched in the model's track names. Each
+case-insensitive regular expression searched in the model's track names for the
+species the rows are predicted with (root `species` or `data.species_column`). Each
 selected track is explained separately.
 
 ```bash

@@ -49,7 +49,10 @@ def run_contributions(
     original_lengths = seq_data.original_lengths
     meta = seq_data.metadata_df
 
-    target_indices = _resolve_target_indices(cont_cfg, model)
+    row_species = (
+        sorted(set(meta[species_col].iloc[:n])) if species_col and species_col in meta.columns else [default_species]
+    )
+    target_indices = _resolve_target_indices(cont_cfg, model, row_species)
 
     # Multi-target settings
     multi_cfg = cont_cfg.get("multi_target", {})
@@ -142,8 +145,8 @@ def run_contributions(
         _save_aggregate_stats(all_attributions, target_indices, n, output_dir)
 
 
-def _resolve_target_indices(cont_cfg: DictConfig, model: BaseModel) -> list:
-    """Resolve target indices from config."""
+def _resolve_target_indices(cont_cfg: DictConfig, model: BaseModel, row_species: list) -> list:
+    """Resolve target indices from config, by name for the species the rows are predicted with."""
     if cont_cfg.get("targets") is not None:
         from omegaconf import ListConfig
 
@@ -157,17 +160,35 @@ def _resolve_target_indices(cont_cfg: DictConfig, model: BaseModel) -> list:
         elif isinstance(target_spec, int):
             target_indices = [target_spec]
             logger.info(f"Using single target: {target_spec}")
-        elif isinstance(target_spec, str):
-            target_indices = select_tracks(model, target_spec, species=cont_cfg.get("species", "human"))
-            logger.info(f"Selected {len(target_indices)} targets matching {target_spec!r}")
         else:
-            target_indices = resolve_targets(target_spec, model=model, species=cont_cfg.get("species", "human"))
-            logger.info(f"Resolved {len(target_indices)} targets for contribution analysis")
+            species = _single_species(model, row_species, target_spec)
+            if isinstance(target_spec, str):
+                target_indices = select_tracks(model, target_spec, species=species)
+                logger.info(f"Selected {len(target_indices)} targets matching {target_spec!r}")
+            else:
+                target_indices = (
+                    resolve_targets(target_spec, model=model)
+                    if species is None
+                    else resolve_targets(target_spec, model=model, species=species)
+                )
+                logger.info(f"Resolved {len(target_indices)} targets for contribution analysis")
     elif cont_cfg.get("target_idx") is not None:
         target_indices = [cont_cfg.target_idx]
     else:
         target_indices = [None]
     return target_indices
+
+
+def _single_species(model: BaseModel, row_species: list, target_spec: object) -> str | None:
+    """Return the one species whose track names *target_spec* is resolved against."""
+    if len(row_species) > 1 and isinstance(model.target_names, dict):
+        msg = (
+            f"method.targets={target_spec!r} selects tracks by name, but the rows are predicted with "
+            f"species {row_species}, whose tracks differ; run one species at a time or give track indices."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    return row_species[0]
 
 
 def _compute_tangermeme(model, seq_tensor, target_idx, cont_cfg, device, species, indices_to_onehot):
