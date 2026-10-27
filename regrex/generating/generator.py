@@ -1941,8 +1941,14 @@ class LedidiGenerator:
             pointer["url"] = url
         return pointer
 
-    def _save_run_record(self, results: dict[str, Any]) -> dict[str, Any]:
-        """Write the durable record of this run beside the FASTA report."""
+    def _save_run_record(self, results: dict[str, Any]) -> dict[str, str]:
+        """Write the durable record of this run beside the FASTA report.
+
+        Runs after the sequences are saved, so a failure here cannot cost a
+        completed design: the FASTA and candidate files are already on disk. It
+        is deliberately not guarded — a reproducibility record that goes missing
+        without saying so is worse than a visible failure.
+        """
         config = self._record_config(results)
         run_id = run_id_for(config)
         track_names = [name for names in self._get_all_track_names() for name in names]
