@@ -13,7 +13,7 @@ from torch.utils.data import DataLoader
 
 from regrex.data.augmentations import Augmentation
 from regrex.data.dataset import resolve_store_path
-from regrex.data.dataset_store import ValidationReport, ValidationSession
+from regrex.data.validation_session import ValidationReport, ValidationSession
 from regrex.data.zarr_dataset import (
     MultiSpecieEpochSampler,
     MultiSpecieRandomDataset,

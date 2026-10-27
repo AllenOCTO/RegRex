@@ -9,7 +9,7 @@ Persistence, loading and statistics are not implemented yet and raise ``NotImple
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NoReturn
 
@@ -124,23 +124,6 @@ def _selected_labels(frame: pd.DataFrame, selector: _Selection, *, axis: AxisNam
             f"e.g. {unknown[:5]}.",
         )
     return frame.index[positions]
-
-
-def _positional_labels(frame: pd.DataFrame, positions: _Positions, *, axis: AxisName, label: str) -> pd.Index:
-    """Resolve zero-based positions within the current annotation ``frame`` to its row labels.
-
-    Positions keep the requested order and must be unique, non-negative integers below the
-    current row count. They count rows of this view, never stored row labels or IDs.
-    """
-    rows = check_positions(
-        positions,
-        len(frame),
-        axis=axis,
-        label=label,
-        within=f"this view of {len(frame)} {axis}",
-        hint=f"Use data.select({axis}=...) for IDs or a boolean Series.",
-    )
-    return frame.index[rows]
 
 
 def _as_numpy(value: object, name: str, *, label: str) -> npt.NDArray[np.generic]:
@@ -302,17 +285,15 @@ class Data:
 
     def _select_axes(
         self,
-        tracks: _Selection | _Positions | None,
-        sequences: _Selection | _Positions | None,
+        tracks: _Selection | None,
+        sequences: _Selection | None,
         accessor: str,
-        *,
-        resolve: Callable[..., pd.Index] = _selected_labels,
     ) -> Data:
         """Narrow this single-species view by track and sequence selectors, relative to its rows."""
         if tracks is None and sequences is None:
             return self
         positions = dict(self._positions)
-        selectors: tuple[tuple[AxisName, _Selection | _Positions | None], ...] = (
+        selectors: tuple[tuple[AxisName, _Selection | None], ...] = (
             ("tracks", tracks),
             ("sequences", sequences),
         )
@@ -321,7 +302,7 @@ class Data:
                 continue
             frame = self._frame(axis, accessor)
             label = f"[{self._species_infos[0].name}] Data.{accessor}"
-            selected = np.array(resolve(frame, selector, axis=axis, label=label), dtype=np.intp)
+            selected = np.array(_selected_labels(frame, selector, axis=axis, label=label), dtype=np.intp)
             selected.flags.writeable = False
             positions[axis] = selected
         return self._view(self._species_infos, positions)

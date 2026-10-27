@@ -6,14 +6,18 @@ from collections import Counter
 import numpy as np
 import pandas as pd
 import pytest
+import torch
 import zarr
 from torch.utils.data import DataLoader
 
 from regrex.data import dataset_store
 from regrex.data.annotation_access import add_split
-from regrex.data.annotations import InvalidAnnotationError
+from regrex.data.annotations import InvalidAnnotationError, MissingAnnotationError
 from regrex.data.lightning_datamodule import ZarrDataModule
+from regrex.data.validation_session import ValidationSession
+from regrex.data.zarr_dataset import SingleSpecieDataset
 from regrex.utils.sequence_encoding import NUM_BASES
+from scripts.benchmark_data_startup import _count_work
 from tests.data.store_helpers import make_store
 
 
@@ -39,16 +43,10 @@ def _module(store, species=("human",), **kwargs):
     )
 
 
-@pytest.mark.parametrize("stage", ["train", None])
+@pytest.mark.parametrize("stage", ["train", "test", None])
 @pytest.mark.parametrize("species", [("human",), ("human", "mouse")])
-@pytest.mark.parametrize("path_style", ["path", "relative", "trailing_slash"])
-def test_setup_verifies_each_annotation_once(tmp_path, monkeypatch, stage, species, path_style):
+def test_setup_verifies_each_annotation_once(tmp_path, monkeypatch, stage, species):
     store = _store(tmp_path / "data.zarr", species)
-    if path_style == "relative":
-        monkeypatch.chdir(tmp_path)
-        store = f"./{store.name}"
-    elif path_style == "trailing_slash":
-        store = f"{store}/"
     checks, scans = Counter(), Counter()
     original_check = dataset_store._load_checked
     original_hash = dataset_store._stored_sequence_hashes
@@ -68,7 +66,66 @@ def test_setup_verifies_each_annotation_once(tmp_path, monkeypatch, stage, speci
     assert checks == {(name, axis): 1 for name in species for axis in ("sequences", "tracks")}
     assert sorted(scans.values()) == [1] * len(species)
     assert all(status.state == "ok" for status in dm.validation_report.statuses)
-    assert dm.validation_report.cache_hits == len(species) * 2 * (1 if stage == "train" else 2)
+    splits = {"train": ("train", "val"), "test": ("test",), None: ("train", "val", "test")}[stage]
+    assert dm.validation_report.cache_hits == len(species) * 2 * (len(splits) - 1)
+    for split, indices in {"train": [0, 1], "val": [2], "test": [3]}.items():
+        dataset = getattr(dm, f"{split}_dataset")
+        if split not in splits:
+            assert dataset is None
+            continue
+        datasets = {species[0]: dataset} if len(species) == 1 else dataset.datasets
+        assert set(datasets) == set(species)
+        for selected in datasets.values():
+            np.testing.assert_array_equal(selected.indices, indices)
+
+
+@pytest.mark.parametrize("path_style", ["relative", "trailing_slash"])
+def test_multispecies_setup_accepts_equivalent_path_spellings(tmp_path, monkeypatch, path_style):
+    species = ("human", "mouse")
+    store = _store(tmp_path / "data.zarr", species)
+    monkeypatch.chdir(tmp_path)
+    path = f"./{store.name}" if path_style == "relative" else f"{store}/"
+    dm = _module(path, species)
+    dm.setup("train")
+    for name in species:
+        np.testing.assert_array_equal(dm.train_dataset.datasets[name].indices, [0, 1])
+        np.testing.assert_array_equal(dm.val_dataset.datasets[name].indices, [2])
+
+
+def test_shared_and_standalone_samples_match(tmp_path):
+    store = _store(tmp_path / "data.zarr")
+    dm = _module(store)
+    dm.setup(None)
+    for split in ("train", "val", "test"):
+        shared = getattr(dm, f"{split}_dataset")
+        standalone = SingleSpecieDataset(store, split, "human", {"method": "annotation"})
+        assert shared.celltype_names == standalone.celltype_names
+        np.testing.assert_array_equal(shared.indices, standalone.indices)
+        for index in range(len(standalone)):
+            actual, expected = shared[index], standalone[index]
+            assert actual.keys() == expected.keys()
+            for key, value in expected.items():
+                if isinstance(value, torch.Tensor):
+                    torch.testing.assert_close(actual[key], value, rtol=0, atol=0)
+                else:
+                    assert actual[key] == value
+
+
+def test_setup_metadata_traversal_scales_linearly_with_species(tmp_path):
+    measured = []
+    for species in (("human",), ("human", "mouse")):
+        store = _store(tmp_path / f"{len(species)}.zarr", species)
+        with _count_work() as counts:
+            _module(store, species).setup("train")
+        measured.append(counts)
+    single, multi = measured
+    # Opening and final checks cover the whole store; intermediate checks are local.
+    assert single.layout_species_visits > 0
+    assert single.array_metadata_visits > 0
+    assert multi.layout_species_visits == 2 * single.layout_species_visits
+    assert multi.array_metadata_visits == 2 * single.array_metadata_visits
+    assert multi.annotation_presence_checks == 2 * single.annotation_presence_checks
+    assert multi.root_metadata_opens <= 2 * single.root_metadata_opens
 
 
 def test_new_setup_rechecks_dna_even_when_inventory_is_unchanged(tmp_path):
@@ -148,8 +205,6 @@ def test_shared_dataset_can_be_sent_to_spawned_worker(tmp_path):
 
 
 def test_standalone_dataset_still_verifies_each_construction(tmp_path, monkeypatch):
-    from regrex.data.zarr_dataset import SingleSpecieDataset
-
     store = _store(tmp_path / "data.zarr")
     original = dataset_store._stored_sequence_hashes
     scans = []
@@ -180,3 +235,41 @@ def test_final_metadata_change_aborts_setup(tmp_path, monkeypatch):
         dm.setup("train")
     assert dm.train_dataset is None and dm.val_dataset is None
     assert not dm.validation_report.completed
+
+
+@pytest.mark.parametrize("change", ["metadata", "missing_generation"])
+def test_final_check_covers_species_not_currently_being_constructed(tmp_path, monkeypatch, change):
+    store = _store(tmp_path / "data.zarr", ("human", "mouse"))
+    dm = _module(store, ("human", "mouse"))
+    original = dm._make_dataset
+
+    def make(split, *args, **kwargs):
+        result = original(split, *args, **kwargs)
+        if split == "val":
+            root = zarr.open_group(str(store), mode="a")
+            if change == "metadata":
+                root["human/seq"].attrs["shift_pad"] = 1
+            else:
+                entry = dataset_store.read_inventory(root).entry_for("human", "tracks")
+                del root[entry.path]
+        return result
+
+    monkeypatch.setattr(dm, "_make_dataset", make)
+    error = InvalidAnnotationError if change == "metadata" else MissingAnnotationError
+    with pytest.raises(error):
+        dm.setup("train")
+    assert dm.train_dataset is None and dm.val_dataset is None
+    assert not dm.validation_report.completed
+
+
+def test_failed_presence_check_closes_session(tmp_path):
+    path = _store(tmp_path / "data.zarr")
+    session = ValidationSession(str(path), ["human"])
+    session.resolve("human", "tracks")
+    entry = session.inventory.entry_for("human", "tracks")
+    del zarr.open_group(str(path), mode="a")[entry.path]
+    with pytest.raises(MissingAnnotationError):
+        session.resolve("human", "tracks")
+    with pytest.raises(RuntimeError, match="closed"):
+        session.resolve("human", "tracks")
+    assert not session.report.completed

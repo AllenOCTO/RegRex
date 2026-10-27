@@ -744,13 +744,15 @@ def test_seq_memory_budget_matches_conversion_path(
 
 
 def test_positional_selection_scales_to_large_views() -> None:
-    from regrex.api.data import _positional_labels
+    from regrex.data.data_view import check_positions
 
-    frame = pd.DataFrame(index=pd.RangeIndex(100_000))
+    count = 100_000
     start = perf_counter()
-    selected = _positional_labels(frame, range(len(frame) - 1, -1, -1), axis="sequences", label="isel")
+    selected = check_positions(
+        range(count - 1, -1, -1), count, axis="sequences", label="isel", within="this view", hint="Use positions."
+    )
     elapsed = perf_counter() - start
-    assert selected.equals(frame.index[::-1])
+    np.testing.assert_array_equal(selected, np.arange(count - 1, -1, -1))
     # A generous ceiling for a linear scan; repeated list.count takes about a minute.
     assert elapsed < 10, f"Selecting 100,000 positions took {elapsed:.1f}s"
 

@@ -103,6 +103,16 @@ I/O: Zarr may decode full chunks. Call counters include failed attempts; hash-ro
 annotation-load and projection-row counters count successful returns only. On
 failure, the script logs a partial record and exits nonzero; patches are restored.
 
+Metadata counters expose the cost of freshness checks alongside the saved scans:
+`root_metadata_opens` counts successful `zarr.open_group` calls returning a root,
+`layout_species_visits` counts root children yielded by `Group.group_keys`,
+`array_metadata_visits` counts array entries yielded by `Group.arrays`, and
+`annotation_presence_checks` counts registered-generation presence checks.
+These are logical operations, **not** physical requests, bytes transferred, or a
+complete accounting of metadata I/O. In particular, a remote backend may perform
+multiple requests for one operation. Shared setup can open more metadata handles
+than standalone construction even though it hashes fewer DNA rows.
+
 The shared scenario also records `validation_report` (`statuses`, `cache_hits`,
 `elapsed_seconds`, `completed`). This describes that setup, not a reusable
 certificate; its elapsed interval differs from the outer benchmark interval.
@@ -119,6 +129,12 @@ thresholds or recorded performance claims here.
     Successful checks are shared only within one setup, not weakened or sampled.
 - Every setup invocation and every process starts a new validation session. There
     is no global or persistent validation cache and no cross-process reuse.
+- `ValidationSession` and `ValidationReport` live in `regrex.data.validation_session`;
+    the full validator remains in `dataset_store`. Intermediate freshness checks
+    inspect only the species being constructed. Opening and final checks traverse
+    the whole store layout, and the final check covers metadata and registered
+    generations of all selected species before any constructed datasets are exposed.
+    Other store responsibilities are intentionally left for a separate refactor.
 - Concurrent writers are unsupported. Metadata/generation checks are not a
     snapshot or protection against arbitrary in-place chunk writes. Keep the store
     unchanged throughout the benchmark and training reads.

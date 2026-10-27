@@ -20,6 +20,8 @@ from time import perf_counter
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
+import zarr
+
 from regrex.api.data import Data
 from regrex.data import annotations, dataset_store
 from regrex.data.lightning_datamodule import ZarrDataModule
@@ -31,7 +33,6 @@ if TYPE_CHECKING:
     import numpy as np
     import pandas as pd
     import xarray as xr
-    import zarr
 
 logger = setup_logger(__name__)
 SCENARIOS = ("independent_train_val", "shared_setup_train", "positional_preview", "training_data_projection")
@@ -51,6 +52,10 @@ class Counters:
     projection_calls: int = 0
     projection_rows: int = 0
     projection_values: int = 0
+    root_metadata_opens: int = 0
+    layout_species_visits: int = 0
+    array_metadata_visits: int = 0
+    annotation_presence_checks: int = 0
 
 
 @contextmanager
@@ -63,7 +68,32 @@ def _count_work() -> Iterator[Counters]:
     align_store = dataset_store.check_store_alignment
     align_ids = annotations.check_alignment
     project = dataset_store._read_partition_column
+    open_group = zarr.open_group
+    group_keys = zarr.Group.group_keys
+    arrays = zarr.Group.arrays
+    require_present = dataset_store.require_present
     alignment_depth = 0
+
+    def opened(*args: object, **kwargs: object) -> zarr.Group:
+        result = open_group(*args, **kwargs)
+        if not result.path:
+            counts.root_metadata_opens += 1
+        return result
+
+    def groups(group: zarr.Group) -> Iterator[str]:
+        for name in group_keys(group):
+            if not group.path:
+                counts.layout_species_visits += 1
+            yield name
+
+    def array_entries(group: zarr.Group) -> Iterator[tuple[str, zarr.Array]]:
+        for name, array in arrays(group):
+            counts.array_metadata_visits += 1
+            yield name, array
+
+    def present(root: zarr.Group, entry: dataset_store.AnnotationEntry) -> zarr.Group:
+        counts.annotation_presence_checks += 1
+        return require_present(root, entry)
 
     def hashed(group: zarr.Group, *, label: str) -> np.ndarray:
         counts.stored_sequence_hash_calls += 1
@@ -104,6 +134,10 @@ def _count_work() -> Iterator[Counters]:
         return result
 
     with (
+        patch.object(zarr, "open_group", opened),
+        patch.object(zarr.Group, "group_keys", groups),
+        patch.object(zarr.Group, "arrays", array_entries),
+        patch.object(dataset_store, "require_present", present),
         patch.object(dataset_store, "_stored_sequence_hashes", hashed),
         patch.object(dataset_store, "_read_annotation", loaded),
         patch.object(annotations, "annotation_digest", digested),

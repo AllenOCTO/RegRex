@@ -1,10 +1,20 @@
 """Exercise the startup measurement script on an unchanged synthetic store."""
 
 import argparse
+import json
+import logging
+import subprocess
+import sys
+import tracemalloc
+from pathlib import Path
 
 import pandas as pd
+import pytest
+import zarr
 
-from scripts.benchmark_data_startup import _count_work, _operations
+from regrex.data import annotations, dataset_store
+from scripts import benchmark_data_startup as benchmark
+from scripts.benchmark_data_startup import _count_work, _measure, _operations
 from tests.data.store_helpers import make_store
 
 
@@ -33,8 +43,99 @@ def test_benchmark_counts_real_scans_without_writing_store(tmp_path):
     assert (baseline.read_annotation_loads, shared.read_annotation_loads) == (4, 2)
     assert (baseline.annotation_digest_calls, shared.annotation_digest_calls) == (4, 2)
     assert (baseline.alignment_id_rows, shared.alignment_id_rows) == (8, 4)
+    assert (baseline.root_metadata_opens, shared.root_metadata_opens) == (2, 10)
+    assert (baseline.layout_species_visits, shared.layout_species_visits) == (2, 2)
+    assert (baseline.array_metadata_visits, shared.array_metadata_visits) == (0, 30)
+    assert (baseline.annotation_presence_checks, shared.annotation_presence_checks) == (4, 20)
     assert measured["positional_preview"].stored_sequence_hash_calls == 0
     assert measured["positional_preview"].read_annotation_loads == 0
     assert measured["training_data_projection"].stored_sequence_hash_calls == 0
     assert measured["training_data_projection"].projection_values == 2
     assert {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()} == before
+
+
+def test_cli_emits_json_measurements(tmp_path):
+    path = tmp_path / "data.zarr"
+    make_store(path)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "scripts.benchmark_data_startup",
+            "--store",
+            str(path),
+            "--species",
+            "human",
+            "--split-column",
+            "split",
+            "--preview-rows",
+            "2",
+            "--scenario",
+            "positional_preview",
+            "--repeats",
+            "2",
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+    )
+    records = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [record["repeat"] for record in records] == [1, 2]
+    for record in records:
+        assert record["benchmark"] == "data_startup_phase1"
+        assert record["scenario"] == "positional_preview"
+        assert record["store"] == str(path)
+        assert record["species"] == "human"
+        assert record["preview_rows"] == 2
+        assert record["completed"] is True
+        assert record["elapsed_seconds"] >= 0
+        assert record["peak_traced_python_bytes"] > 0
+        assert record["counters"]["stored_sequence_hash_calls"] == 0
+        assert record["counters"]["root_metadata_opens"] > 0
+        assert "preview" in record["result"]
+
+
+def test_measure_failure_emits_partial_record_and_restores_instrumentation(tmp_path, caplog):
+    path = make_store(tmp_path / "data.zarr")
+    args = argparse.Namespace(store=path, species="human", split_column="split", preview_rows=2)
+    patched = [
+        (dataset_store, name)
+        for name in (
+            "_stored_sequence_hashes",
+            "_read_annotation",
+            "check_store_alignment",
+            "_read_partition_column",
+            "require_present",
+        )
+    ] + [
+        (annotations, "annotation_digest"),
+        (annotations, "check_alignment"),
+        (zarr, "open_group"),
+        (zarr.Group, "group_keys"),
+        (zarr.Group, "arrays"),
+    ]
+    originals = [getattr(module, name) for module, name in patched]
+    failure = RuntimeError("interrupted after sequence verification")
+
+    def interrupted():
+        dataset_store.resolve(path, "human", "sequences")
+        raise failure
+
+    assert not tracemalloc.is_tracing()
+    with caplog.at_level(logging.INFO, logger=benchmark.logger.name), pytest.raises(RuntimeError) as caught:
+        _measure("interrupted", interrupted, 1, args)
+    assert caught.value is failure
+    assert not tracemalloc.is_tracing()
+    assert all(getattr(module, name) is original for (module, name), original in zip(patched, originals, strict=True))
+    records = [json.loads(message) for message in caplog.messages if message.startswith('{"benchmark":')]
+    assert len(records) == 1
+    record = records[0]
+    assert record["completed"] is False
+    assert record["result"] == {"error_type": "RuntimeError", "error": str(failure)}
+    assert record["counters"]["stored_sequence_hash_calls"] == 1
+    assert record["counters"]["stored_sequence_hash_rows"] == 4
+    assert record["counters"]["read_annotation_loads"] == 1
+    assert record["elapsed_seconds"] >= 0
+    assert record["peak_traced_python_bytes"] > 0

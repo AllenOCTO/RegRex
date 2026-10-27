@@ -81,7 +81,6 @@ def test_only_requested_column_and_positions_are_read(
     expected_rows = list(range(len(FOLD))) if rows is None else rows
     assert result.to_dict("list") == {"fold_0": [FOLD[i] for i in expected_rows]}
     assert result.index.equals(pd.RangeIndex(len(expected_rows)))
-    assert not hasattr(result, "verified")
     assert len(reads) == 1
     selection = reads[0][1]
     selection = selection[0] if isinstance(selection, tuple) else selection

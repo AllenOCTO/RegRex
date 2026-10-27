@@ -17,7 +17,6 @@ from regrex.data.dataset import resolve_store_path
 from regrex.data.dataset_store import (
     AnnotationInventory,
     AnnotationRef,
-    ValidationSession,
     open_store,
     read_inventory,
     resolve,
@@ -27,6 +26,7 @@ from regrex.data.dataset_store import (
 from regrex.data.target_geometry import resolve_target_coordinates
 from regrex.data.target_storage import resolve_target_array
 from regrex.data.target_transforms import ZARR_ATTR_PREFIX, SoftClipParams
+from regrex.data.validation_session import ValidationSession
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import is_remote, rparent
 
@@ -145,7 +145,7 @@ class SingleSpecieDataset(Dataset):
                 message = "Validation session belongs to another store."
                 logger.error(message)
                 raise ValueError(message)
-            _validation.assert_current()
+            _validation.assert_current(species)
         self.zarr_group = _validation.root if _validation is not None else open_store(str(self.zarr_root))
         self.specie_group = self.zarr_group[species]
         self.inventory: AnnotationInventory = (
