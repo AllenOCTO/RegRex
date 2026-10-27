@@ -1,0 +1,377 @@
+"""Durable record of a generation run: what was designed, and under what settings.
+
+A run writes three machine-readable files beside the existing FASTA report:
+
+``generation.yaml``
+    The run's settings, plus its identity and any W&B pointer. YAML because the
+    configuration already lives in YAML everywhere else in RegRex.
+``candidates.csv``
+    One row per designed candidate, at full precision. CSV because per-row task
+    output is already CSV across evaluation and the inference tasks, and because
+    it opens in any editor without this module.
+``loss_history.csv``
+    Per-iteration scalar losses. Always written, so the optimization is still
+    readable after reopening a run; the opt-in ``optimization_trajectory.npz``
+    holds the much larger per-position arrays.
+
+``sequences.fasta`` stays the human-facing report and is not replaced.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import torch
+from omegaconf import DictConfig, OmegaConf
+
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import one_hot_to_seq_torch
+
+logger = setup_logger(__name__)
+
+CONFIG_FILENAME = "generation.yaml"
+CANDIDATES_FILENAME = "candidates.csv"
+LOSS_HISTORY_FILENAME = "loss_history.csv"
+
+#: Column prefix for a candidate's prediction on one track. Matches the prefix
+#: :func:`~regrex.utils.generation_output_utils.parse_design_fasta` already uses,
+#: so a table from either reader has the same column names.
+TRACK_PREFIX = "opt_"
+#: Column prefix for one objective component's per-candidate loss.
+COMPONENT_PREFIX = "comp_"
+
+_RUN_ID_LENGTH = 12
+
+
+def run_id_for(config: Mapping[str, Any] | DictConfig) -> str:
+    """Return a stable short identity for a run's resolved configuration.
+
+    The digest covers the configuration as composed, including the seed, so two
+    processes composing the same run agree on the identity and a run that is
+    copied or moved keeps it. It is not a claim that the run is reproducible:
+    identical settings can still diverge across library or hardware versions.
+    """
+    if isinstance(config, DictConfig):
+        config = OmegaConf.to_container(config, resolve=True)  # type: ignore[assignment]
+    canonical = OmegaConf.to_yaml(OmegaConf.create(dict(config)), sort_keys=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:_RUN_ID_LENGTH]
+
+
+def candidate_id(run_id: str, position: int, draw_index: int | None) -> str:
+    """Identify one candidate within a run.
+
+    Built from *draw_index* when it is known, because that is the one order that
+    does not change: ranking reorders candidates whenever the scoring or the
+    comparison set changes. Falls back to the candidate's position in the stored
+    order when the draw order is unavailable (see :func:`draw_order_for`).
+    """
+    index = position if draw_index is None else draw_index
+    marker = "p" if draw_index is None else "d"
+    return f"{run_id}-{marker}{index:03d}"
+
+
+def draw_order_for(results: Mapping[str, Any], n_candidates: int) -> list[int] | None:
+    """Recover each stored candidate's position in the original draw order.
+
+    Generation applies the hard edit budget first, which drops candidates while
+    preserving order, and only then sorts by objective loss. ``retained_indices``
+    records the first step, so draw order is recoverable for an unranked run.
+    The ranking permutation itself is not currently returned by ``generate()``,
+    so a ranked run yields ``None`` until it is.
+
+    Returns:
+        One draw index per stored candidate, or ``None`` when the mapping cannot
+        be established. Never a guess.
+    """
+    budget = results.get("hard_edit_budget")
+    retained = None
+    if isinstance(budget, Mapping):
+        retained_tensor = budget.get("retained_indices")
+        if isinstance(retained_tensor, torch.Tensor):
+            retained = [int(value) for value in retained_tensor.cpu().tolist()]
+
+    ranking = results.get("candidate_ranking")
+    if isinstance(ranking, torch.Tensor):
+        ranking = [int(value) for value in ranking.cpu().tolist()]
+    if ranking is not None and not isinstance(ranking, list):
+        ranking = None
+
+    if ranking is not None:
+        if len(ranking) != n_candidates:
+            return None
+        pre_sort = retained if retained is not None else list(range(len(ranking)))
+        if max(ranking, default=-1) >= len(pre_sort):
+            return None
+        return [pre_sort[position] for position in ranking]
+
+    if results.get("candidate_order") == "rank":
+        # Sorted, but the permutation was not recorded: refuse to invent one.
+        return None
+
+    if retained is not None:
+        return retained if len(retained) == n_candidates else None
+    return list(range(n_candidates))
+
+
+def _sequences_from_one_hot(one_hot: torch.Tensor) -> list[str]:
+    """Decode a ``(N, 4, L)`` or ``(4, L)`` one-hot tensor into DNA strings."""
+    tensor = one_hot if one_hot.dim() == 3 else one_hot.unsqueeze(0)
+    return [one_hot_to_seq_torch(row.detach().cpu(), channels_first=True) for row in tensor]
+
+
+def _per_candidate(value: Any, n_candidates: int) -> list[float] | None:
+    """Return *value* as one float per candidate, or ``None`` if it does not fit."""
+    if not isinstance(value, torch.Tensor):
+        return None
+    flat = value.detach().cpu().reshape(-1)
+    if flat.numel() != n_candidates:
+        return None
+    return [float(item) for item in flat]
+
+
+def build_candidate_table(
+    results: Mapping[str, Any],
+    *,
+    run_id: str,
+    track_names: Sequence[str] | None = None,
+) -> pd.DataFrame:
+    """Build the per-candidate table from a ``generate()`` result.
+
+    Candidates appear in the order the generator stored them, which
+    ``results["candidate_order"]`` describes: ``"rank"`` means they are sorted
+    best first, ``"sample"`` means they are in draw order and nothing selected
+    among them.
+
+    Infeasible candidates are not represented: the hard edit budget drops them
+    before the result is built, so the table holds only retained candidates and
+    the budget's own facts belong in the run configuration.
+
+    Args:
+        results: The mapping returned by ``LedidiGenerator.generate()``.
+        run_id: Identity from :func:`run_id_for`.
+        track_names: Oracle track names in order, used to name the prediction
+            columns. Positional names are used when omitted.
+    """
+    designed = results["designed_sequences"]
+    sequences = _sequences_from_one_hot(designed)
+    n_candidates = len(sequences)
+
+    draw_order = draw_order_for(results, n_candidates)
+    if draw_order is None:
+        logger.info(
+            "Draw order is unavailable for this run, so candidate ids use stored position. "
+            "Ranked runs do not record the sort permutation."
+        )
+
+    table: dict[str, Any] = {
+        "run_id": [run_id] * n_candidates,
+        "candidate_id": [
+            candidate_id(run_id, position, None if draw_order is None else draw_order[position])
+            for position in range(n_candidates)
+        ],
+        "draw_index": draw_order if draw_order is not None else [pd.NA] * n_candidates,
+        "position": list(range(n_candidates)),
+    }
+
+    candidate_order = results.get("candidate_order")
+    table["candidate_order"] = [candidate_order] * n_candidates
+    table["rank"] = list(range(1, n_candidates + 1)) if candidate_order == "rank" else [pd.NA] * n_candidates
+
+    objective_losses = _per_candidate(results.get("objective_losses"), n_candidates)
+    table["objective_loss"] = objective_losses if objective_losses is not None else [pd.NA] * n_candidates
+
+    edit_counts = _per_candidate(results.get("edit_counts"), n_candidates)
+    if edit_counts is not None:
+        table["edit_count"] = [int(count) for count in edit_counts]
+
+    component_losses = results.get("objective_component_losses")
+    if isinstance(component_losses, Mapping):
+        for name in sorted(component_losses):
+            values = _per_candidate(component_losses[name], n_candidates)
+            if values is not None:
+                table[f"{COMPONENT_PREFIX}{name}"] = values
+
+    predictions = results.get("designed_predictions")
+    if isinstance(predictions, torch.Tensor):
+        matrix = predictions.detach().cpu().reshape(n_candidates, -1)
+        names = list(track_names) if track_names is not None else []
+        if len(names) != matrix.shape[1]:
+            names = [f"track{index}" for index in range(matrix.shape[1])]
+        for column, name in enumerate(names):
+            table[f"{TRACK_PREFIX}{name}"] = [float(value) for value in matrix[:, column]]
+
+    table["sequence"] = sequences
+    return pd.DataFrame(table)
+
+
+def build_loss_history(results: Mapping[str, Any]) -> pd.DataFrame | None:
+    """Flatten per-iteration scalar losses into one table, or ``None`` if absent.
+
+    One row per recorded iteration. ``optimization_run`` distinguishes the runs a
+    single call can produce (repeats, or one per target), which are otherwise
+    concatenated.
+    """
+    from regrex.generating.generator import LedidiGenerator
+
+    runs = LedidiGenerator._history_runs(results.get("optimization_history"))
+    frames: list[pd.DataFrame] = []
+    for run_index, run in enumerate(runs):
+        scalars = {
+            key: value
+            for key, value in run.items()
+            if isinstance(value, list) and value and all(isinstance(item, (int, float)) for item in value)
+        }
+        if not scalars:
+            continue
+        length = min(len(values) for values in scalars.values())
+        frame = pd.DataFrame({key: values[:length] for key, values in scalars.items()})
+
+        components = run.get("component_losses")
+        if isinstance(components, Mapping):
+            for name in sorted(components):
+                values = components[name]
+                if isinstance(values, list) and len(values) >= length:
+                    frame[f"{COMPONENT_PREFIX}{name}"] = values[:length]
+
+        frame.insert(0, "iteration", range(1, length + 1))
+        frame.insert(0, "optimization_run", run_index)
+        frames.append(frame)
+
+    if not frames:
+        return None
+    return pd.concat(frames, ignore_index=True)
+
+
+@dataclass(frozen=True, slots=True)
+class RunRecord:
+    """One generation run as read back from disk.
+
+    ``config`` is what the run was composed from, so run settings never have to be
+    recovered from a directory name. ``loss_history`` is ``None`` only for a run
+    written before it was recorded, or one that kept no history. ``wandb`` holds
+    identifiers only, never a live W&B object, so reading a record needs no
+    network access or login.
+    """
+
+    run_dir: Path
+    run_id: str
+    config: Mapping[str, Any]
+    candidates: pd.DataFrame
+    loss_history: pd.DataFrame | None
+    wandb: Mapping[str, Any] | None = None
+
+    @property
+    def wandb_url(self) -> str | None:
+        """The W&B run this generation logged to, when it logged to one."""
+        return self.wandb.get("url") if isinstance(self.wandb, Mapping) else None
+
+
+def write_run_record(
+    output_path: str | Path,
+    *,
+    config: Mapping[str, Any] | DictConfig,
+    run_id: str,
+    candidates: pd.DataFrame,
+    loss_history: pd.DataFrame | None = None,
+    wandb_info: Mapping[str, Any] | None = None,
+) -> dict[str, Path]:
+    """Write the run's record and return the paths actually written."""
+    directory = Path(output_path)
+    directory.mkdir(parents=True, exist_ok=True)
+
+    if isinstance(config, DictConfig):
+        config = OmegaConf.to_container(config, resolve=True)  # type: ignore[assignment]
+    document: dict[str, Any] = {"run_id": run_id, "config": dict(config)}
+    if wandb_info:
+        document["wandb"] = dict(wandb_info)
+
+    written: dict[str, Path] = {}
+
+    config_path = directory / CONFIG_FILENAME
+    config_path.write_text(OmegaConf.to_yaml(OmegaConf.create(document), sort_keys=True))
+    written["config"] = config_path
+
+    candidates_path = directory / CANDIDATES_FILENAME
+    candidates.to_csv(candidates_path, index=False)
+    written["candidates"] = candidates_path
+
+    if loss_history is not None and not loss_history.empty:
+        history_path = directory / LOSS_HISTORY_FILENAME
+        loss_history.to_csv(history_path, index=False)
+        written["loss_history"] = history_path
+
+    logger.info(f"Wrote generation record for run {run_id} to {directory}")
+    return written
+
+
+def read_run_record(run_dir: str | Path) -> RunRecord:
+    """Read one run's record.
+
+    Accepts either the directory holding the record or a run directory that
+    contains one, so a path copied from a sweep layout works without adjustment.
+
+    Raises:
+        FileNotFoundError: If no generation record is present.
+    """
+    directory = _resolve_record_dir(run_dir)
+    if directory is None:
+        msg = (
+            f"No generation record under {run_dir}: expected {CONFIG_FILENAME} and "
+            f"{CANDIDATES_FILENAME}. Runs written before the record existed have only "
+            "sequences.fasta, which parse_design_fasta can still read."
+        )
+        logger.error(msg)
+        raise FileNotFoundError(msg)
+
+    document = OmegaConf.to_container(OmegaConf.load(directory / CONFIG_FILENAME), resolve=True)
+    if not isinstance(document, dict):
+        msg = f"{directory / CONFIG_FILENAME} does not hold a generation record mapping."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    history_path = directory / LOSS_HISTORY_FILENAME
+    return RunRecord(
+        run_dir=directory,
+        run_id=str(document.get("run_id", "")),
+        config=document.get("config", {}),
+        candidates=pd.read_csv(directory / CANDIDATES_FILENAME),
+        loss_history=pd.read_csv(history_path) if history_path.exists() else None,
+        wandb=document.get("wandb"),
+    )
+
+
+def _resolve_record_dir(run_dir: str | Path) -> Path | None:
+    """Return the directory holding the record, searching one level down."""
+    directory = Path(run_dir)
+    if (directory / CONFIG_FILENAME).exists() and (directory / CANDIDATES_FILENAME).exists():
+        return directory
+    for candidate in sorted(directory.glob(f"*/{CONFIG_FILENAME}")):
+        if (candidate.parent / CANDIDATES_FILENAME).exists():
+            return candidate.parent
+    return None
+
+
+def discover_runs(root: str | Path) -> list[Path]:
+    """Find every generation record under *root*, in a stable order.
+
+    Replaces globbing for ``sequences.fasta`` and recovering run settings from
+    directory names: each returned directory holds its own configuration.
+    """
+    base = Path(root)
+    if not base.exists():
+        msg = f"Cannot discover generation runs: {base} does not exist."
+        logger.error(msg)
+        raise FileNotFoundError(msg)
+
+    found = [
+        config_path.parent
+        for config_path in sorted(base.rglob(CONFIG_FILENAME))
+        if (config_path.parent / CANDIDATES_FILENAME).exists()
+    ]
+    logger.info(f"Found {len(found)} generation run(s) under {base}")
+    return found
