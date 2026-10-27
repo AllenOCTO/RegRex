@@ -152,7 +152,7 @@ def _operations(args: argparse.Namespace) -> dict[str, Callable[[], dict[str, ob
         preview = data.preview()
         track_ids = {args.species: tuple(str(track) for track in data.tracks["track_id"])}
         snapshot = training_data(preview, track_ids, data.config)
-        return {"selected_rows": args.preview_rows, "partitions": snapshot.partitions, "defaults": snapshot.defaults}
+        return {"selected_rows": args.preview_rows, "partitions": snapshot.partitions}
 
     return dict(zip(SCENARIOS, (baseline, shared, preview, projection), strict=True))
 
