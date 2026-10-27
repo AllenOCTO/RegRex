@@ -309,9 +309,9 @@ plt.show()
 #
 # IG integrates the gradient along a straight path from a baseline sequence to the
 # input; each base's score is its share of `f(input) - f(baseline)`. With
-# **dinucleotide-shuffled** baselines, which keep the input's dinucleotide composition,
-# a positive score means the base makes this sequence predicted more active than
-# sequences of the same composition.
+# **dinucleotide-shuffled** baselines, which keep the whole input's dinucleotide
+# composition (not the promoter's own), a positive score means the base makes this
+# sequence predicted more active than sequences of the same overall composition.
 #
 # The **completeness residual** checks the integration: the observed-base scores should
 # sum to `f(input) - mean f(baseline)`. We report it relative to that prediction change.
@@ -474,7 +474,7 @@ plot_logos("ALB")
 # ## Completeness residuals
 #
 # The residual is in model-output units; relative to the prediction change it shows how
-# well the steps approximate the integral.
+# well the steps approximate the integral in total (errors at single bases can cancel).
 
 # %%
 residuals = pd.DataFrame(

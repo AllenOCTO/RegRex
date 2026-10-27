@@ -65,7 +65,7 @@
 # | Measured effects | Kircher et al. library `LDLR` (the first of two independent libraries), single-nucleotide variants with at least 10 tags (the paper's threshold) |
 # | Predicted effect | log2(alternative / reference) of the summed window prediction, from ISM |
 # | Primary metric | Pearson correlation over all those variants |
-# | Secondary | Spearman correlation; sign agreement for variants with measured P < 1e-5; the correlation between the two libraries as a noise ceiling |
+# | Secondary | Spearman correlation; sign agreement for variants with measured P < 1e-5; the correlation between the two libraries (replicate agreement) |
 #
 # Coordinates in the table are 1-based and inclusive, as in the portal; code uses
 # 0-based half-open intervals.
@@ -312,12 +312,13 @@ plt.show()
 # input. Each base's score is its share of `f(input) - f(baseline)`: the scores are
 # relative to that baseline, so its choice decides what "important" means.
 #
-# We use 4 **dinucleotide-shuffled** baselines (the default). Each permutes the input
-# while keeping its dinucleotide counts, so CpG frequency and other
-# dinucleotide composition is the same in input and baseline and cannot itself score as
-# signal. An ordinary shuffle keeps only base counts, so a CpG-rich promoter would also
-# be credited for its CpG content. The scores then answer: which bases make this
-# sequence predicted more active than sequences of the same dinucleotide composition?
+# We use 4 **dinucleotide-shuffled** baselines (the default). Each permutes the whole
+# 196 kb input while keeping its dinucleotide counts, so input and baseline have the same
+# overall CpG frequency and dinucleotide composition. An ordinary shuffle keeps only base
+# counts. The shuffle is not local: the promoter's CpGs move into the flanks, so a
+# CpG-rich promoter can still be credited for its local CpG content. The scores then
+# answer: which bases make this sequence predicted more active than sequences with the
+# same overall dinucleotide composition?
 
 # %%
 if DEVICE == "cuda":
@@ -399,8 +400,9 @@ fragment_share = float(per_position[slice(*FRAGMENT_INPUT)].sum()) / observed_su
 logger.info(f"The 318 bp fragment carries {100 * fragment_share:.0f}% of the summed IG scores")
 
 # %% [markdown]
-# The 1.1% residual means 64 steps integrate this prediction well, so no more steps
-# are needed. About half of the prediction change is credited to the 318 bp fragment
+# The 1.1% residual means the scores add up to the prediction change at 64 steps. It
+# checks only that total: errors at individual bases could cancel, so the per-base
+# comparison with ISM below is the check on positions. About half of the prediction change is credited to the 318 bp fragment
 # and the rest to the surrounding 196 kb. Within the fragment, the largest positive
 # scores fall on the C-rich cores of repeats 1 and 3, a block between -20 and the TSS,
 # and the first 60 bp of the transcript; repeat 2 (SRE-1) scores near zero or below.
@@ -532,17 +534,17 @@ sign_agreement = float((np.sign(mpra["predicted_log2"]) == np.sign(mpra["Coeffic
 replicate = libraries["LDLR.2"][libraries["LDLR.2"]["Barcodes"] >= MIN_TAGS].merge(
     mpra, on=["Pos", "Alt"], suffixes=("_2", "")
 )
-ceiling = stats.pearsonr(replicate["Coefficient_2"], replicate["Coefficient"]).statistic
+replicate_r = stats.pearsonr(replicate["Coefficient_2"], replicate["Coefficient"]).statistic
 summary = pd.DataFrame(
     {
-        "value": [pearson, spearman, sign_agreement, ceiling],
+        "value": [pearson, spearman, sign_agreement, replicate_r],
         "n": [len(mpra), len(mpra), int(significant.sum()), len(replicate)],
     },
     index=[
         "Pearson r, predicted vs measured",
         "Spearman rho, predicted vs measured",
         f"sign agreement, measured P < {SIGNIFICANCE:g}",
-        "Pearson r, library LDLR vs LDLR.2 (ceiling)",
+        "Pearson r, library LDLR vs LDLR.2 (replicate agreement)",
     ],
 )
 summary.round(3)
@@ -631,7 +633,9 @@ mpra.sort_values("predicted_log2", key=np.abs, ascending=False)[columns].head(10
 #   agree on this.
 # - Its substitution effects agree with the reporter for the strongest repeat 3 losses,
 #   but it misses SRE-1 and the upstream block near -140, and underestimates effect
-#   sizes. Overall r is about 0.47, against a replicate ceiling of 0.97.
+#   sizes. Overall r is about 0.47. The two libraries agree at r = 0.97; if both carry
+#   equal, independent noise, a predictor of the true effects would reach about
+#   sqrt(0.97) = 0.99 against one library.
 # - The locus is in Enformer's test regions, so this is a held-out sequence, but one
 #   locus, one track and one window; it does not measure Enformer's accuracy in general.
 
@@ -765,17 +769,17 @@ sensitivity.round(3)
 # correlation by at most 0.02. The mean of the four tracks stays close to CAGE because
 # tracks are averaged in model-output units, where the CAGE window (333) is twenty to
 # fifty times larger than the DNase windows (6 to 16). No choice approaches the
-# replicate ceiling of 0.97, and all of them were made after the result above.
+# replicate agreement of 0.97, and all of them were made after the result above.
 #
 # ## Explaining the model is not the same as matching the experiment
 #
 # The two questions on this page have separate answers. The 1.1% completeness residual
-# says the IG scores account for the model's own prediction: the attribution is
-# faithful to Enformer. Whether Enformer's predicted effects match the reporter is a
-# question about the model and about how close its native-chromatin CAGE readout is to
-# a plasmid assay. A faithful explanation of a prediction that disagrees with the
-# experiment correctly shows where the model, not the explanation, goes wrong: here,
-# SRE-1 and the upstream block near -140.
+# says the IG scores add up to the model's own prediction change; it checks the total,
+# not each base. The comparison with the reporter uses ISM, which computes every
+# substitution's predicted effect directly, so its disagreements are the model's, not
+# an artefact of the explanation. Whether Enformer's predicted effects match the reporter
+# is a question about the model and about how close its native-chromatin CAGE readout is
+# to a plasmid assay. Here the model misses SRE-1 and the upstream block near -140.
 
 # %% [markdown]
 # ## Summary and runtime
@@ -784,7 +788,7 @@ sensitivity.round(3)
 logger.info(
     f"Track {TRACK_INDEX} ({metadata.loc[TRACK_INDEX, 'identifier']}), bins {BINS[0]}-{BINS[1] - 1}; "
     f"IG residual {100 * relative_residual:.1f}%; IG vs ISM r = {ig_ism_r:.2f}; "
-    f"predicted vs measured Pearson r = {pearson:.2f} (n = {len(mpra)}), ceiling {ceiling:.2f}"
+    f"predicted vs measured Pearson r = {pearson:.2f} (n = {len(mpra)}), replicate agreement {replicate_r:.2f}"
 )
 logger.info(
     f"IG {ig_seconds:.0f} s (peak {ig_peak_gb:.1f} GB); ISM {ism_seconds:.0f} s (peak {ism_peak_gb:.1f} GB); "
