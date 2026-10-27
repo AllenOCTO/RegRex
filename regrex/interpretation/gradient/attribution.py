@@ -430,8 +430,9 @@ def observed_scores(scores: torch.Tensor, integer_encoded: torch.Tensor) -> torc
     scores
         Hypothetical scores ``(N, C, L, 4)``.
     integer_encoded
-        The scored sequences ``(N, L)``.
+        The scored sequences ``(N, L)``, on any device; the result is on ``scores``' device.
     """
+    integer_encoded = integer_encoded.to(scores.device)
     observed = indices_to_onehot(integer_encoded).to(scores.dtype)
     observed[~concrete_base_mask(integer_encoded)] = 0.0
     return scores * observed[:, None]

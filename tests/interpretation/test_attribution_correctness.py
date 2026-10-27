@@ -404,3 +404,11 @@ class TestContentMask:
         torch.testing.assert_close(container[1:].content_mask, mask[1:])
         scores = saliency_map(conv_model, container, target_idx=0)
         assert torch.all(scores[1, 0, :5] == 0) and scores[1, 0, 5:].abs().sum() > 0
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
+def test_observed_scores_accept_sequences_on_another_device():
+    integer_encoded = torch.tensor([[0, 1, 2, 3, N_INDEX, PADDING_INDEX]])
+    scores = torch.ones(1, 1, 6, NUM_BASES)  # CPU, as attribution methods return them
+    observed = observed_scores(scores, integer_encoded.cuda())
+    torch.testing.assert_close(observed, observed_scores(scores, integer_encoded))
