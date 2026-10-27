@@ -19,9 +19,9 @@
 _target_: regrex.generating.generator.LedidiGenerator
 models:
   - _target_: regrex.models.model_zoo.load_model
-    name: "AllenInstitute/BG-human-dilatedCNN-v2"
+    name: "AllenInstitute/BG-human-dilatedCNN"
   - _target_: regrex.models.model_zoo.load_model
-    name: "AllenInstitute/BG-macaque-dilatedCNN-v2"
+    name: "AllenInstitute/BG-macaque-dilatedCNN"
 
 target_configs:
   - track_targets:

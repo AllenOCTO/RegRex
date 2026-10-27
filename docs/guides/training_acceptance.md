@@ -138,7 +138,7 @@ uv run python regrex/train.py --config-name config_finetune name=acceptance_enfo
 uv run python regrex/train.py --config-name config_finetune_borzoi data.zarr_root=<store> $BOUND
 # AlphaGenome: gtca/alphagenome_pytorch (model_all_folds); ATAC at 128 bp, experimental space
 uv run python regrex/train.py --config-name config_finetune_alphagenome data.zarr_root=<store> $BOUND
-# DilatedCNN: AllenInstitute/BG-human-dilatedCNN-v2; the checkpoint fixes its input length
+# DilatedCNN: AllenInstitute/BG-human-dilatedCNN; the checkpoint fixes its input length
 uv run python regrex/train.py --config-name config_finetune name=acceptance_dilated_cnn_pretrained \
     checkpoint@finetuning.pretrained_model=bg_human_dilated_cnn head@finetuning.adapter=dilated_cnn \
     datamodule=scalar task=peak_regression_poisson data.zarr_root=<store> $BOUND

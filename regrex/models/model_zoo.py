@@ -247,7 +247,7 @@ def load_model(
     ----------
     name
         Registered model name, ``checkpoint/`` config option, ``s3://`` URI,
-        HuggingFace repo ID (e.g. ``"AllenInstitute/BG-human-dilatedCNN-v2"``),
+        HuggingFace repo ID (e.g. ``"AllenInstitute/BG-human-dilatedCNN"``),
         or local checkpoint path.
     checkpoint_source
         ``"auto"`` (default) tries the sources above in order. ``"zoo"``,
