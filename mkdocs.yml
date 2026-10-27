@@ -120,7 +120,8 @@ nav:
       - Implement a new model: generated/tutorials/implement_new_model.ipynb
       - Inference fill strategies: generated/tutorials/inference_fill_strategies.ipynb
       - Genomic region visualization: generated/tutorials/genomic_region_visualization.ipynb
-      - Enformer attribution at the LDLR promoter: generated/tutorials/gradient_attribution.ipynb
+      - "Enformer attribution: which factors drive a gene, by cell type": generated/tutorials/gradient_attribution.ipynb
+      - "Enformer attribution against experiment: LDLR saturation mutagenesis": generated/tutorials/attribution_validation_ldlr.ipynb
       - Marginalization analysis: generated/tutorials/marginalization_analysis.ipynb
       - Model interpretation: generated/tutorials/model_interpretation.ipynb
       - Dilated CNN inference: generated/tutorials/dilated_cnn_inference.ipynb

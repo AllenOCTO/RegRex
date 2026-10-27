@@ -53,7 +53,13 @@ tutorials:
 
   - name: gradient_attribution
     minimum_figures: 4
-    title: Enformer attribution at the LDLR promoter
+    title: "Enformer attribution: which factors drive a gene, by cell type"
+    execution: gpu
+    gpu_count: 1
+
+  - name: attribution_validation_ldlr
+    minimum_figures: 4
+    title: "Enformer attribution against experiment: LDLR saturation mutagenesis"
     execution: gpu
     gpu_count: 1
 
