@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -51,7 +51,7 @@ COMPONENT_PREFIX = "comp_"
 _RUN_ID_LENGTH = 12
 
 #: Candidate-table columns that are identities, never numbers.
-_IDENTITY_DTYPES = {"run_id": "string", "candidate_id": "string"}
+_IDENTITY_DTYPES: Mapping[Hashable, str] = {"run_id": "string", "candidate_id": "string"}
 #: Tensors at or below this size are recorded inline; larger ones by descriptor.
 _INLINE_TENSOR_LIMIT = 32
 #: Configuration keys that record where output went, not what was run. Excluded
