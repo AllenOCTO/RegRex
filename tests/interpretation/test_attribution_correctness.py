@@ -56,6 +56,14 @@ class _ReturningPathModel(ConvScalarModel):
         return (t**2 * (1 - t)).reshape(-1, 1, 1)
 
 
+class _CompleteAndReturningModel(ConvScalarModel):
+    """Track 0 is linear (IG is exact); track 1 is :class:`_ReturningPathModel` (IG misses it)."""
+
+    def _forward_impl(self, x):
+        t = x.sum(dim=(1, 2)) / x.shape[1]
+        return torch.stack([t, t**2 * (1 - t)], dim=-1).reshape(-1, 1, 2)
+
+
 def _target(model, onehot, target, mask=None):
     """Reduced prediction; *mask* ``(L,)`` is passed as the content mask of every row."""
     if mask is None:
@@ -182,6 +190,17 @@ class TestIntegratedGradients:
         # Trapezoid over one interval: (f'(0) + f'(1)) / 2 = (0 - 1) / 2, while f(x) - f(0) = 0.
         torch.testing.assert_close(residual, torch.tensor([[-0.5]]))
         assert "increase num_steps" in caplog.text
+
+    def test_warns_per_track_when_another_track_is_complete(self, caplog):
+        model = _CompleteAndReturningModel(seq_len=SEQ_LEN, num_tracks=2)
+        sequences = SequenceData.from_model(["ACGT" * (SEQ_LEN // 4)], model=model)
+        _, residual = integrated_gradients_with_residual(
+            model, sequences, target_idx=[0, 1], baseline_type="zeros", num_steps=1
+        )
+        torch.testing.assert_close(residual, torch.tensor([[0.0, -0.5]]))
+        # Pooled over both tracks, the median relative residual is 0 and would not warn.
+        assert "track 1: inf%" in caplog.text
+        assert "track 0" not in caplog.text
 
     def test_batch_size_does_not_change_scores(self, conv_model, padded_sequences):
         kwargs = {"target_idx": [0, 1], "num_baselines": 3, "num_steps": 4}

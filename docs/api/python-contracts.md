@@ -1023,9 +1023,11 @@ a sequence container keeps its own `content_mask`.
 Only A/C/G/T content positions are scored: N and fill are never mutated or moved along an
 integrated-gradients path, and score zero. `tracks` takes names or indices and is required
 unless the model has one track, so tracks are never summed silently.
-Integrated gradients logs a warning when the median completeness residual exceeds 10% of
-`f(x) - mean f(r)`. The default 25 steps suits DilatedCNN; long-input models such as Enformer
-need 64 or more, depending on the track and sequence, so check the residual.
+Integrated gradients logs a warning naming each track whose median completeness residual
+exceeds 10% of `f(x) - mean f(r)`. The default 25 steps suits DilatedCNN; long-input models
+such as Enformer need 64 or more, depending on the track and sequence, so check the residual.
+Each extra track costs integrated gradients one more backward pass per path point; extra
+tracks are nearly free only for ISM.
 
 Expected integrated gradients compares against dinucleotide-shuffled baselines by default:
 they keep the sequence's dinucleotide composition, so CpG and other dinucleotide content does

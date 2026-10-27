@@ -208,9 +208,9 @@ def integrated_gradients_with_residual(
     -------
     ``(scores, residual)`` on CPU. *scores* has shape ``(N, C, L, 4)``; *residual* has
     shape ``(N, C)`` and equals ``sum(observed scores) - (f(x) - mean_r f(r))``, the
-    integration error in model-output units. A warning is logged when its median
-    magnitude exceeds ``COMPLETENESS_WARNING_FRACTION`` of ``|f(x) - mean_r f(r)|``;
-    increase ``num_steps`` then.
+    integration error in model-output units. A warning names each track whose median
+    magnitude over sequences exceeds ``COMPLETENESS_WARNING_FRACTION`` of
+    ``|f(x) - mean_r f(r)|``; increase ``num_steps`` then.
     """
     for name, value in (("num_steps", num_steps), ("num_baselines", num_baselines), ("batch_size", batch_size)):
         if value < 1:
@@ -274,25 +274,37 @@ def integrated_gradients_with_residual(
             residual[start] = (raw_total / n_references - delta).cpu()
             output_change[start] = delta.cpu()
 
-    _warn_if_incomplete(residual, output_change, num_steps)
+    _warn_if_incomplete(residual, output_change, num_steps, target_indices)
     return scores, residual
 
 
-def _warn_if_incomplete(residual: torch.Tensor, output_change: torch.Tensor, num_steps: int) -> None:
-    """Warn when the median relative completeness residual says ``num_steps`` is too coarse."""
-    relative = residual.abs() / output_change.abs()
-    # 0/0 (no change, no error) carries no information; an error with no change is infinite.
-    relative = relative[~torch.isnan(relative)]
-    if relative.numel() == 0:
-        return
-    median = float(relative.median())
-    if median > COMPLETENESS_WARNING_FRACTION:
+def _warn_if_incomplete(
+    residual: torch.Tensor, output_change: torch.Tensor, num_steps: int, target_indices: list[int | None]
+) -> None:
+    """Warn for each track whose median relative completeness residual says ``num_steps`` is too coarse.
+
+    The median is taken over sequences, separately per track, so one complete track cannot
+    hide an incomplete one.
+    """
+    relative = residual.abs() / output_change.abs()  # (N, C)
+    incomplete = []
+    for ci, track in enumerate(target_indices):
+        values = relative[:, ci]
+        # 0/0 (no change, no error) carries no information; an error with no change is infinite.
+        values = values[~torch.isnan(values)]
+        if values.numel() == 0:
+            continue
+        median = float(values.median())
+        if median > COMPLETENESS_WARNING_FRACTION:
+            label = "all tracks" if track is None else f"track {track}"
+            incomplete.append(f"{label}: {100 * median:.0f}%")
+    if incomplete:
         logger.warning(
-            "Integrated gradients scores miss a median %.0f%% of f(x) - f(baseline) at num_steps=%d "
-            "(threshold %.0f%%); increase num_steps until completeness_residual is small.",
-            100 * median,
+            "Integrated gradients scores miss part of f(x) - f(baseline) at num_steps=%d "
+            "(median per track, threshold %.0f%%): %s; increase num_steps until completeness_residual is small.",
             num_steps,
             100 * COMPLETENESS_WARNING_FRACTION,
+            ", ".join(incomplete),
         )
 
 
