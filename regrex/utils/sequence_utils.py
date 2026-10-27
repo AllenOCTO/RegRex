@@ -453,6 +453,41 @@ def content_mask_for_length(original_length: int, target_length: int) -> np.ndar
     return mask
 
 
+def content_mask_for_padding(left_pad: np.ndarray, right_pad: np.ndarray, length: int) -> np.ndarray:
+    """Build per-row content masks from stored fill lengths at either end of a window.
+
+    This is the geometry of the ``left_pad``/``right_pad`` sequence variables
+    (:data:`~regrex.data.annotations.PADDING_VARIABLES`): row *i* is fill on
+    ``[0, left_pad[i])`` and ``[length - right_pad[i], length)`` and content in between,
+    whatever nucleotide values the fill holds.
+
+    Args:
+        left_pad: Fill length at the start of each row, shape ``(N,)``.
+        right_pad: Fill length at the end of each row, shape ``(N,)``.
+        length: Window length ``L``.
+
+    Returns:
+        Boolean array ``(N, L)``; ``True`` at content positions.
+
+    Raises:
+        ValueError: A fill length is negative, or a row's fill exceeds ``length``.
+    """
+    left = np.asarray(left_pad, dtype=np.int64)
+    right = np.asarray(right_pad, dtype=np.int64)
+    if (
+        left.shape != right.shape
+        or left.ndim != 1
+        or (left < 0).any()
+        or (right < 0).any()
+        or (left + right > length).any()
+    ):
+        msg = f"left_pad and right_pad must be non-negative (N,) arrays whose sum is at most {length}."
+        logger.error(msg)
+        raise ValueError(msg)
+    position = np.arange(length)
+    return (position >= left[:, None]) & (position < length - right[:, None])
+
+
 def validate_bin_divisibility(length: int, bin_size: int, name: str = "sequence") -> None:
     """
     Validate that a length is divisible by bin_size.

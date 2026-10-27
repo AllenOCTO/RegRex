@@ -13,6 +13,8 @@ import regrex
 from regrex.data.sequence_data import SequenceData
 from regrex.interpretation import integrated_gradients
 from regrex.utils.sequence_encoding import NUM_BASES, PADDING_INDEX, indices_to_seq
+from regrex.utils.sequence_utils import content_mask_for_padding
+from tests.data.store_helpers import make_store
 from tests.interpretation.conftest import ConvScalarModel
 
 SEQ_LEN = 32
@@ -79,6 +81,27 @@ def test_accepts_a_sequence_container_as_is(model, integer_encoded):
     from_strings = regrex.contributions(model, strings, tracks="track_1", method="saliency")
     assert from_container.sequence_ids == ("a", "b", "c")
     np.testing.assert_array_equal(from_container.scores, from_strings.scores)
+
+
+def test_data_scores_only_the_stored_content(model, tmp_path):
+    """Stored left_pad/right_pad mark fill even where the stored bases are A/C/G/T."""
+    sequences = pd.DataFrame(
+        {
+            "id": ["r0", "r1"],
+            "chromosome": ["chr1", "chr2"],
+            "start": [0, 1000],
+            "end": [SEQ_LEN, 1000 + SEQ_LEN],
+            "left_pad": [6, 0],
+            "right_pad": [0, 3],
+        }
+    )
+    store = make_store(tmp_path / "s.zarr", input_length=SEQ_LEN, output_bins=1, track_ids=TRACKS, sequences=sequences)
+    data = regrex.Data(store).select(species="human")
+    result = regrex.contributions(model, data, tracks="track_0", method="saliency")
+    content = content_mask_for_padding(np.array([6, 0]), np.array([0, 3]), SEQ_LEN)
+    scores = result.scores[:, 0]  # (N, L, 4)
+    assert np.all(scores[~content] == 0)
+    assert np.all(np.abs(scores[content]).sum(-1) > 0)
 
 
 def test_observed_keeps_only_the_observed_base(model, integer_encoded):

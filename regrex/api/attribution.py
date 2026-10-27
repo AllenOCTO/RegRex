@@ -195,9 +195,10 @@ def _sequence_container(sequences: object, module: BaseModel) -> tuple[BaseSeque
     An existing container (SequenceData, GenomicData, VariantData) is used as is, keeping its
     geometry and metadata; the core methods check that it fits the model.
     """
-    from regrex.data.annotations import SEQUENCES
+    from regrex.data.annotations import PADDING_VARIABLES, SEQUENCES
     from regrex.data.base import BaseSequenceData
     from regrex.data.sequence_data import SequenceData
+    from regrex.utils.sequence_utils import content_mask_for_padding
 
     from .data import Data
 
@@ -208,8 +209,19 @@ def _sequence_container(sequences: object, module: BaseModel) -> tuple[BaseSeque
         return sequences, tuple(f"seq_{i}" for i in range(len(sequences)))
     if isinstance(sequences, Data):
         integer_encoded = torch.from_numpy(np.asarray(sequences.seq()))
-        ids = tuple(str(value) for value in sequences.sequences[SEQUENCES.id_name])
-        return SequenceData.from_integer_encoded_with_model(integer_encoded, module), ids
+        annotation = sequences.sequences
+        ids = tuple(str(value) for value in annotation[SEQUENCES.id_name])
+        # The stored fill geometry is the authoritative mask; without it every base is content,
+        # as the training loader assumes.
+        if set(PADDING_VARIABLES) <= set(annotation.columns):
+            left_pad, right_pad = (annotation[name].to_numpy() for name in PADDING_VARIABLES)
+            mask = content_mask_for_padding(left_pad, right_pad, integer_encoded.shape[1])
+        else:
+            mask = np.ones(integer_encoded.shape, dtype=bool)
+        container = SequenceData.from_integer_encoded_with_model(
+            integer_encoded, module, content_mask=torch.from_numpy(mask)
+        )
+        return container, ids
     if isinstance(sequences, str) or (
         isinstance(sequences, Sequence) and len(sequences) > 0 and all(isinstance(s, str) for s in sequences)
     ):

@@ -80,11 +80,20 @@ def concrete_base_mask(integer_encoded: torch.Tensor) -> torch.Tensor:
     return (integer_encoded >= 0) & (integer_encoded < NUM_BASES)
 
 
+def scored_positions(integer_encoded: torch.Tensor, content_mask: torch.Tensor) -> torch.Tensor:
+    """Positions attribution scores and perturbs: A/C/G/T bases that are content.
+
+    N bases and fill (``content_mask == False``, whatever value it holds) are held fixed.
+    """
+    return concrete_base_mask(integer_encoded) & content_mask.to(integer_encoded.device)
+
+
 def make_baselines(
     integer_encoded: torch.Tensor,
     baseline_type: str,
     num_baselines: int = 25,
     seed: int = 42,
+    scored: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Build integrated-gradients baselines for one sequence, holding N and padding fixed.
 
@@ -101,6 +110,9 @@ def make_baselines(
         Number of shuffled baselines; ``"zeros"`` always returns one.
     seed
         RNG seed for the shuffles.
+    scored
+        Boolean ``(L,)`` positions to perturb, from :func:`scored_positions`; defaults to
+        the A/C/G/T positions. Every other position keeps the input's one-hot row.
 
     Returns
     -------
@@ -120,7 +132,7 @@ def make_baselines(
         logger.error(msg)
         raise ValueError(msg)
 
-    concrete = concrete_base_mask(integer_encoded)
+    concrete = concrete_base_mask(integer_encoded) if scored is None else scored.to(integer_encoded.device)
     if baseline_type == "zeros":
         reference = indices_to_onehot(integer_encoded).float()
         reference[concrete] = 0.0

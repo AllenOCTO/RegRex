@@ -29,6 +29,7 @@ from regrex.interpretation.utils import (
     eval_mode,
     make_baselines,
     reduce_output,
+    scored_positions,
 )
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
@@ -86,6 +87,7 @@ def saliency_map(
     """
     target_indices = _normalise_target_idx(target_idx, model, species)
     integer_encoded = x.integer_encoded
+    content_mask = x.content_mask
     scores = torch.zeros(len(x), len(target_indices), model.input_length, NUM_BASES)  # CPU
 
     x.assert_compatible_with(model)
@@ -93,8 +95,9 @@ def saliency_map(
     with eval_mode(model):
         for start, end, batch in x.iter_onehot_batches(batch_size, desc="Saliency"):
             grad_input = batch.detach().clone().requires_grad_(True)
-            outputs = _target_outputs(model, grad_input, target_indices, species, reduce_bins, bins)  # (B, C)
-            fixed = ~concrete_base_mask(integer_encoded[start:end])
+            mask = content_mask[start:end].to(grad_input.device)
+            outputs = _target_outputs(model, grad_input, target_indices, species, reduce_bins, bins, mask)  # (B, C)
+            fixed = ~scored_positions(integer_encoded[start:end], content_mask[start:end])
             for ci in range(len(target_indices)):
                 (grad,) = torch.autograd.grad(
                     outputs[:, ci].sum(),
@@ -217,6 +220,7 @@ def integrated_gradients_with_residual(
     target_indices = _normalise_target_idx(target_idx, model, species)
     n_targets = len(target_indices)
     integer_encoded = x.integer_encoded
+    content_mask = x.content_mask
     device = next(model.parameters()).device
     scores = torch.zeros(len(x), n_targets, model.input_length, NUM_BASES)  # CPU
     residual = torch.zeros(len(x), n_targets)  # CPU
@@ -233,8 +237,10 @@ def integrated_gradients_with_residual(
     with eval_mode(model):
         for start, _end, batch in x.iter_onehot_batches(1, desc="IG"):
             seq = batch.detach()  # (1, L, 4)
+            mask = content_mask[start : start + 1].to(device)  # (1, L), fixed for every path point
+            scored = scored_positions(integer_encoded[start].to(device), mask[0])
             references = make_baselines(
-                integer_encoded[start].to(device), baseline_type, num_baselines, seed + start
+                integer_encoded[start].to(device), baseline_type, num_baselines, seed + start, scored=scored
             )  # (R, L, 4)
             n_points = len(references) * points_per_reference
             hypothetical = torch.zeros(n_targets, *seq.shape[1:], device=device)  # (C, L, 4)
@@ -247,7 +253,9 @@ def integrated_gradients_with_residual(
                 reference = references[point // points_per_reference]  # (b, L, 4)
                 step = point % points_per_reference
                 path = (reference + alphas[step, None, None] * (seq - reference)).requires_grad_(True)
-                outputs = _target_outputs(model, path, target_indices, species, reduce_bins, bins)  # (b, C)
+                outputs = _target_outputs(
+                    model, path, target_indices, species, reduce_bins, bins, mask.expand(len(point), -1)
+                )  # (b, C)
                 # The path endpoints are the baselines (step 0) and the input (last step).
                 reference_output += outputs[step == 0].detach().sum(dim=0)
                 input_output += outputs[step == num_steps].detach().sum(dim=0)
@@ -260,7 +268,7 @@ def integrated_gradients_with_residual(
 
             n_references = len(references)
             hypothetical /= n_references
-            hypothetical[:, ~concrete_base_mask(integer_encoded[start].to(device))] = 0.0
+            hypothetical[:, ~scored] = 0.0
             scores[start] = hypothetical.cpu()
             delta = input_output / n_references - reference_output / n_references
             residual[start] = (raw_total / n_references - delta).cpu()
@@ -347,6 +355,7 @@ def in_silico_mutagenesis(
         logger.error(msg)
         raise ValueError(msg)
     integer_encoded = x.integer_encoded
+    content_mask = x.content_mask
     device = next(model.parameters()).device
     scores = torch.zeros(len(x), len(target_indices), L, NUM_BASES)  # CPU
     bases = torch.eye(NUM_BASES, device=device)
@@ -358,7 +367,8 @@ def in_silico_mutagenesis(
         for start, _end, batch in x.iter_onehot_batches(1, desc="ISM"):
             seq = batch.detach()  # (1, L, 4)
             wild_type = integer_encoded[start].to(device)  # (L,)
-            mutable = concrete_base_mask(wild_type)
+            mask = content_mask[start : start + 1].to(device)  # (1, L), the wild type's, for every mutant
+            mutable = scored_positions(wild_type, mask[0])
             mutable[:window_start] = False
             mutable[window_end:] = False
             mutated = mutable.nonzero().squeeze(1)  # (P,)
@@ -366,7 +376,7 @@ def in_silico_mutagenesis(
             mut_pos = mutated.repeat_interleave(NUM_BASES - 1)  # (P*3,)
             mut_base = ((wild_type[mutated, None] + alternatives) % NUM_BASES).reshape(-1)  # (P*3,)
 
-            wild_type_output = _target_outputs(model, seq, target_indices, species, reduce_bins, bins)  # (1, C)
+            wild_type_output = _target_outputs(model, seq, target_indices, species, reduce_bins, bins, mask)  # (1, C)
             deltas = torch.zeros(len(target_indices), L, NUM_BASES, device=device)  # (C, L, 4)
             # Stream mutants in chunks rather than materialising (P*3, L, 4).
             for first in range(0, len(mut_pos), batch_size):
@@ -374,7 +384,9 @@ def in_silico_mutagenesis(
                 base = mut_base[first : first + batch_size]
                 chunk = seq.expand(len(pos), -1, -1).clone()
                 chunk[torch.arange(len(pos), device=device), pos] = bases[base]
-                outputs = _target_outputs(model, chunk, target_indices, species, reduce_bins, bins)  # (b, C)
+                outputs = _target_outputs(
+                    model, chunk, target_indices, species, reduce_bins, bins, mask.expand(len(pos), -1)
+                )  # (b, C)
                 deltas[:, pos, base] = (outputs - wild_type_output).T
 
             scores[start] = deltas.cpu()
@@ -621,9 +633,17 @@ def _target_outputs(
     species: str | None,
     reduce_bins: str,
     bins: tuple[int, int] | None,
+    content_mask: torch.Tensor,
 ) -> torch.Tensor:
-    """Run one forward pass and reduce it to one scalar per sample and target, ``(B, C)``."""
-    output = model.forward_onehot(onehot, species=species)  # (B, output_bins, num_tracks)
+    """Run one forward pass and reduce it to one scalar per sample and target, ``(B, C)``.
+
+    *content_mask* ``(B, L)`` is the explained input's mask; a model that consumes content
+    masks gets it, so attribution explains the same calculation as its prediction.
+    """
+    if model.consumes_content_mask:
+        output = model.forward_onehot(onehot, species=species, content_mask=content_mask)  # type: ignore[call-arg]
+    else:
+        output = model.forward_onehot(onehot, species=species)  # (B, output_bins, num_tracks)
     if bins is not None:
         first, end = bins
         if not 0 <= first < end <= output.shape[1]:

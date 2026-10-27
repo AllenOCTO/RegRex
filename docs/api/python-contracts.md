@@ -1014,7 +1014,13 @@ ism = rr.contributions(model, peaks, tracks="Microglia", method="ism", positions
 
 All methods also take `batch_size`, `reduce_bins` and `bins` (an output-bin window); an
 option of another method raises.
-Only A/C/G/T positions are scored: N and padding are never mutated or moved along an
+Attribution explains the same calculation as the prediction. A model that declares
+`consumes_content_mask` (DilatedCNN) receives the input's content mask on every forward
+pass: saliency, every integrated-gradients path point and endpoint, and every ISM reference
+and mutant, so a baseline or mutation never turns content into fill. `Data` input takes the
+mask from the stored `left_pad`/`right_pad` geometry (every base is content without them);
+a sequence container keeps its own `content_mask`.
+Only A/C/G/T content positions are scored: N and fill are never mutated or moved along an
 integrated-gradients path, and score zero. `tracks` takes names or indices and is required
 unless the model has one track, so tracks are never summed silently.
 Integrated gradients logs a warning when the median completeness residual exceeds 10% of

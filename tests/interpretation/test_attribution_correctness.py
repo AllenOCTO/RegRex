@@ -13,8 +13,9 @@ from regrex.interpretation import (
     observed_scores,
     saliency_map,
 )
-from regrex.interpretation.utils import concrete_base_mask, make_baselines, reduce_output
-from regrex.utils.sequence_encoding import NUM_BASES, PADDING_INDEX, indices_to_onehot, indices_to_seq
+from regrex.interpretation.utils import concrete_base_mask, make_baselines, reduce_output, scored_positions
+from regrex.models.dilated_cnn import DilatedCNN
+from regrex.utils.sequence_encoding import N_INDEX, NUM_BASES, PADDING_INDEX, indices_to_onehot, indices_to_seq
 from tests.interpretation.conftest import ConvScalarModel
 
 SEQ_LEN = 64
@@ -55,18 +56,21 @@ class _ReturningPathModel(ConvScalarModel):
         return (t**2 * (1 - t)).reshape(-1, 1, 1)
 
 
-def _target(model, onehot, target):
-    return reduce_output(model.forward_onehot(onehot), target)
+def _target(model, onehot, target, mask=None):
+    """Reduced prediction; *mask* ``(L,)`` is passed as the content mask of every row."""
+    if mask is None:
+        return reduce_output(model.forward_onehot(onehot), target)
+    return reduce_output(model.forward_onehot(onehot, content_mask=mask.expand(len(onehot), -1)), target)
 
 
-def _slow_raw_ig(model, onehot, references, target, num_steps):
+def _slow_raw_ig(model, onehot, references, target, num_steps, mask=None):
     """Per-reference, per-step trapezoid IG; returns mean raw (x - r) * g, shape (L, 4)."""
     raw = torch.zeros_like(onehot)
     for reference in references:
         grads = []
         for alpha in torch.linspace(0, 1, num_steps + 1):
             point = (reference + alpha * (onehot - reference)).unsqueeze(0).requires_grad_(True)
-            (grad,) = torch.autograd.grad(_target(model, point, target).sum(), point)
+            (grad,) = torch.autograd.grad(_target(model, point, target, mask).sum(), point)
             grads.append(grad[0])
         grads = torch.stack(grads)
         integrated = ((grads[:-1] + grads[1:]) / 2).mean(dim=0)
@@ -279,3 +283,105 @@ class TestOutputBins:
     def test_invalid_bins_raise(self, conv_model, padded_sequences):
         with pytest.raises(ValueError, match="bins must satisfy"):
             saliency_map(conv_model, padded_sequences, target_idx=0, bins=(0, 2))
+
+
+@pytest.fixture()
+def masked_cnn():
+    """A small DilatedCNN whose global pooling excludes fill given a content mask."""
+    torch.manual_seed(0)
+    gelu = {"_target_": "torch.nn.GELU"}
+    model = DilatedCNN(
+        input_length=SEQ_LEN,
+        num_classes=2,
+        target_names=["track_0", "track_1"],
+        output_bins=1,
+        first_conv_filters=4,
+        first_conv_filter_size=3,
+        first_conv_pool=None,
+        first_conv_activation=gelu,
+        first_conv_normalization=None,
+        first_conv_dropout=None,
+        n_dil_layers=1,
+        num_filters=4,
+        filter_size=3,
+        activation={"_target_": "torch.nn.ReLU"},
+        normalization=None,
+        dropout=None,
+        output_activation=None,
+        dense_bias=True,
+    )
+    return model.eval()
+
+
+@pytest.fixture()
+def n_filled(masked_cnn):
+    """A short sequence centre-padded with N, so only the geometric mask tells fill from content."""
+    sequence = indices_to_seq(torch.randint(0, NUM_BASES, (40,), generator=torch.Generator().manual_seed(2)).numpy())
+    return SequenceData([sequence], input_length=SEQ_LEN, pad_value=N_INDEX)
+
+
+class TestContentMask:
+    """Attribution explains the masked prediction a content-mask model makes."""
+
+    def test_saliency_is_the_masked_gradient(self, masked_cnn, n_filled):
+        scores = saliency_map(masked_cnn, n_filled, target_idx=0)
+        mask = n_filled.content_mask[0]
+        onehot = indices_to_onehot(n_filled.integer_encoded).float().requires_grad_(True)
+        (grad,) = torch.autograd.grad(_target(masked_cnn, onehot, 0, mask).sum(), onehot)
+        expected = grad * scored_positions(n_filled.integer_encoded, n_filled.content_mask)[..., None]
+        torch.testing.assert_close(scores[:, 0], expected)
+
+    @pytest.mark.parametrize("baseline_type", ["zeros", "dinucleotide_shuffle"])
+    def test_ig_completes_to_the_masked_prediction_change(self, masked_cnn, n_filled, baseline_type):
+        integer_encoded, mask = n_filled.integer_encoded[0], n_filled.content_mask[0]
+        scores, residual = integrated_gradients_with_residual(
+            masked_cnn, n_filled, target_idx=0, baseline_type=baseline_type, num_baselines=3, num_steps=64, seed=5
+        )
+        references = make_baselines(
+            integer_encoded, baseline_type, 3, 5, scored=scored_positions(integer_encoded, mask)
+        )
+        onehot = indices_to_onehot(integer_encoded).float()
+        with torch.no_grad():
+            masked = _target(masked_cnn, onehot[None], 0, mask) - _target(masked_cnn, references, 0, mask).mean()
+            unmasked = _target(masked_cnn, onehot[None], 0) - _target(masked_cnn, references, 0).mean()
+        total = observed_scores(scores, n_filled.integer_encoded)[0, 0].sum()
+        torch.testing.assert_close(total - residual[0, 0], masked[0], atol=1e-5, rtol=1e-4)
+        assert residual.abs().max() < 1e-3
+        assert not torch.isclose(masked, unmasked, atol=1e-4).all()  # the mask matters here
+        raw = _slow_raw_ig(masked_cnn, onehot, references, 0, 64, mask)
+        torch.testing.assert_close(
+            observed_scores(scores, n_filled.integer_encoded)[0, 0].sum(-1), raw.sum(-1), atol=1e-5, rtol=1e-4
+        )
+
+    def test_ism_is_the_masked_mutation_effect(self, masked_cnn, n_filled):
+        integer_encoded, mask = n_filled.integer_encoded[0], n_filled.content_mask[0]
+        scores = in_silico_mutagenesis(masked_cnn, n_filled, target_idx=0, positions=(10, 30))
+        with torch.no_grad():
+            wild_type = _target(masked_cnn, indices_to_onehot(integer_encoded).float()[None], 0, mask)
+            for pos in range(10, 30):
+                for base in range(NUM_BASES):
+                    expected = torch.zeros(1)
+                    if mask[pos] and base != integer_encoded[pos]:
+                        mutant = integer_encoded.clone()
+                        mutant[pos] = base
+                        expected = _target(masked_cnn, indices_to_onehot(mutant).float()[None], 0, mask) - wild_type
+                    torch.testing.assert_close(scores[0, 0, pos, base], expected[0], atol=1e-6, rtol=1e-5)
+
+    def test_unpadded_input_matches_the_unmasked_calculation(self, masked_cnn):
+        sequence = indices_to_seq(
+            torch.randint(0, NUM_BASES, (SEQ_LEN,), generator=torch.Generator().manual_seed(3)).numpy()
+        )
+        full = SequenceData([sequence], input_length=SEQ_LEN)
+        assert full.content_mask.all()
+        onehot = indices_to_onehot(full.integer_encoded).float().requires_grad_(True)
+        (grad,) = torch.autograd.grad(_target(masked_cnn, onehot, 1).sum(), onehot)
+        torch.testing.assert_close(saliency_map(masked_cnn, full, target_idx=1)[:, 0], grad)
+
+    def test_explicit_mask_survives_slicing(self, conv_model):
+        integer_encoded = torch.randint(0, NUM_BASES, (3, SEQ_LEN), generator=torch.Generator().manual_seed(4))
+        mask = torch.ones(3, SEQ_LEN, dtype=torch.bool)
+        mask[1, :5] = False
+        container = SequenceData.from_integer_encoded_with_model(integer_encoded, conv_model, content_mask=mask)
+        torch.testing.assert_close(container[1:].content_mask, mask[1:])
+        scores = saliency_map(conv_model, container, target_idx=0)
+        assert torch.all(scores[1, 0, :5] == 0) and scores[1, 0, 5:].abs().sum() > 0
