@@ -68,6 +68,8 @@ class Family:
     width: dict  # packaged model config values replaced for a small CPU model
     learning_rate: float = 1e-3
     batch_norm: bool = True  # torch BatchNorm, whose statistics update in train mode
+    n_train: int = 8  # one batch of 4 still steps, updates statistics and selects a checkpoint
+    n_val: int = 4
 
 
 FAMILIES = {
@@ -95,6 +97,8 @@ FAMILIES = {
         8192,
         64,
         {"dim": 48, "depth": 1, "heads": 1, "attn_dim_key": 8, "attn_dim_value": 8},
+        n_train=4,  # each 8192 bp window costs ~37 GFLOP forward through the fixed-width tower
+        n_val=2,
     ),
     # From random weights, Adam at 1e-4 underflows the ATAC head's softplus to all-zero output.
     # Its RMSBatchNorm always normalizes with the stored running_var.
@@ -107,12 +111,13 @@ def _data(root: Path, family: Family, tracks: tuple[str, ...], name: str) -> rr.
     store = make_store(
         root / f"{name}.zarr",
         species="human",
-        n_sequences=12,
+        n_sequences=family.n_train + family.n_val,
         input_length=family.input_length,
         output_bins=family.output_bins,
         track_ids=tracks,
     )
-    add_split(store, "human", "fold_0", ["train"] * 8 + ["val"] * 4, description="Synthetic fold.")
+    split = ["train"] * family.n_train + ["val"] * family.n_val
+    add_split(store, "human", "fold_0", split, description="Synthetic fold.")
     publish_target_metadata(store, "human", {"target": {"kind": "continuous"}})
     return rr.Data(store).select(species="human").split("fold_0")
 

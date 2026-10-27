@@ -48,7 +48,7 @@ class Geometry:
 GEOMETRIES = {
     "dilated_cnn": Geometry(input_length=128, output_bins=1),
     "enformer": Geometry(input_length=2048, output_bins=8),
-    "borzoi": Geometry(input_length=8192, output_bins=64),
+    "borzoi": Geometry(input_length=8192, output_bins=64, n_train=4, n_val=2),
     "alphagenome": Geometry(input_length=2048, output_bins=16, n_train=4, n_val=2),
 }
 
