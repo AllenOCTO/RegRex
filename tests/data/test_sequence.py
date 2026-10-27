@@ -16,7 +16,7 @@ import torch
 
 from regrex.data.inputs.base import BaseSequenceData
 from regrex.data.inputs.sequence_data import SequenceData
-from regrex.utils.sequence_encoding import PADDING_INDEX
+from regrex.utils.sequence_encoding import PADDING_INDEX, indices_to_onehot
 
 # ---------------------------------------------------------------------------
 # Construction
@@ -80,25 +80,16 @@ class TestConstruction:
 class TestIntegerEncoding:
     """Test integer_encoded property."""
 
-    def test_shape_with_target_length(self):
-        seq = SequenceData("ACGT", input_length=16)
-        assert seq.integer_encoded.shape == (1, 16)
-
     def test_values_no_padding(self):
         seq = SequenceData("ACGT", input_length=4)
         expected = torch.tensor([[0, 1, 2, 3]], dtype=torch.int64)
-        assert torch.equal(seq.integer_encoded, expected)
+        torch.testing.assert_close(seq.integer_encoded, expected)
 
     def test_padding_applied(self):
         seq = SequenceData("AC", input_length=6)
-        ie = seq.integer_encoded[0]
         # Centre-padded: 2 pads left, 2 pads right
-        assert ie[0].item() == PADDING_INDEX
-        assert ie[1].item() == PADDING_INDEX
-        assert ie[2].item() == 0  # A
-        assert ie[3].item() == 1  # C
-        assert ie[4].item() == PADDING_INDEX
-        assert ie[5].item() == PADDING_INDEX
+        expected = torch.tensor([[PADDING_INDEX, PADDING_INDEX, 0, 1, PADDING_INDEX, PADDING_INDEX]])
+        torch.testing.assert_close(seq.integer_encoded, expected)
 
     def test_cropping_applied(self):
         seq = SequenceData("AACCGGTT", input_length=4)
@@ -126,37 +117,21 @@ class TestIntegerEncoding:
         ie = seq.integer_encoded[0]
         assert ie[1].item() == 4  # N → 4
 
-    def test_dtype(self):
-        seq = SequenceData("ACGT", input_length=4)
-        assert seq.integer_encoded.dtype == torch.int64
-
 
 class TestOneHotEncoding:
     """Test one_hot property."""
 
-    def test_shape(self):
-        seq = SequenceData("ACGT", input_length=8)
-        assert seq.one_hot.shape == (1, 8, 4)
-
-    def test_dtype(self):
-        seq = SequenceData("ACGT", input_length=4)
-        assert seq.one_hot.dtype == torch.float32
-
     def test_values_for_known_sequence(self):
         seq = SequenceData("ACGT", input_length=4)
-        oh = seq.one_hot[0]
         # A=[1,0,0,0], C=[0,1,0,0], G=[0,0,1,0], T=[0,0,0,1]
-        assert torch.equal(oh[0], torch.tensor([1.0, 0.0, 0.0, 0.0]))
-        assert torch.equal(oh[1], torch.tensor([0.0, 1.0, 0.0, 0.0]))
-        assert torch.equal(oh[2], torch.tensor([0.0, 0.0, 1.0, 0.0]))
-        assert torch.equal(oh[3], torch.tensor([0.0, 0.0, 0.0, 1.0]))
+        torch.testing.assert_close(seq.one_hot, torch.eye(4).unsqueeze(0))
 
     def test_padding_onehot(self):
         """Padding positions should get ONEHOT_PAD = [0.25, 0.25, 0.25, 0.25]."""
         seq = SequenceData("AC", input_length=4)
-        oh = seq.one_hot[0]
-        # First position is padding
-        assert torch.allclose(oh[0], torch.tensor([0.25, 0.25, 0.25, 0.25]))
+        pad = [0.25, 0.25, 0.25, 0.25]
+        expected = torch.tensor([[pad, [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], pad]])
+        torch.testing.assert_close(seq.one_hot, expected)
 
 
 # ---------------------------------------------------------------------------
@@ -167,20 +142,11 @@ class TestOneHotEncoding:
 class TestMetadata:
     """Test padding_mask and metadata() helpers."""
 
-    def test_padding_mask_shape(self):
-        seq = SequenceData("AC", input_length=6)
-        assert seq.padding_mask.shape == (1, 6)
-
     def test_padding_mask_values(self):
         seq = SequenceData("AC", input_length=6)
-        mask = seq.padding_mask[0]
         # padding at [0,1] and [4,5]
-        assert mask[0].item() is True
-        assert mask[1].item() is True
-        assert mask[2].item() is False  # A
-        assert mask[3].item() is False  # C
-        assert mask[4].item() is True
-        assert mask[5].item() is True
+        expected = torch.tensor([[True, True, False, False, True, True]])
+        torch.testing.assert_close(seq.padding_mask, expected)
 
     def test_metadata_contents(self):
         df = pd.DataFrame({"col": [10, 20]}, index=["s1", "s2"])
@@ -207,16 +173,11 @@ class TestMetadata:
 class TestContentMask:
     """Test the content_mask property (polarity 1=content, 0=fill)."""
 
-    def test_shape_and_dtype(self):
-        seq = SequenceData(["ACGT", "AC"], input_length=6)
-        cm = seq.content_mask
-        assert cm.shape == (2, 6)
-        assert cm.dtype == torch.bool
-
     def test_marks_content_for_padded_input(self):
         seq = SequenceData("AC", input_length=6)
         # pad_total=4 -> 2 left, 2 right; content only at [2, 3]
-        assert seq.content_mask[0].tolist() == [False, False, True, True, False, False]
+        expected = torch.tensor([[False, False, True, True, False, False]])
+        torch.testing.assert_close(seq.content_mask, expected)
 
     def test_all_content_for_cropped_input(self):
         # len 8 cropped to 4: every retained position is real content
@@ -254,12 +215,6 @@ class TestBaseClass:
     def test_isinstance(self):
         seq = SequenceData("ACGT", input_length=4)
         assert isinstance(seq, BaseSequenceData)
-
-    def test_base_class_provides_one_hot(self):
-        """one_hot is inherited from BaseSequenceData."""
-        seq = SequenceData("ACGT", input_length=4)
-        assert seq.one_hot.shape == (1, 4, 4)
-        assert seq.one_hot.dtype == torch.float32
 
     def test_base_class_provides_padding_mask(self):
         """padding_mask is inherited from BaseSequenceData."""
@@ -330,11 +285,6 @@ class TestEdgeCases:
         expected = torch.tensor([[0, 1, 2, 3]], dtype=torch.int64)
         assert torch.equal(seq.integer_encoded, expected)
 
-    def test_no_target_length_single_seq(self):
-        """Single short sequence is padded to model input length."""
-        seq = SequenceData("ACGT", input_length=4)
-        assert seq.integer_encoded.shape == (1, 4)
-
 
 # ---------------------------------------------------------------------------
 # target_length resolution
@@ -392,15 +342,11 @@ class TestPrepareOnehot:
         m.eval()
         return m
 
-    def test_output_shape_matching_length(self, model):
-        seq = SequenceData.from_model(["ACGT" * 4], model=model)  # length 16, matches model
+    def test_is_the_one_hot_of_the_padded_input(self, model):
+        seq = SequenceData.from_model(["ACGT" * 4, "ACGT"], model=model)  # the second is padded to 16
         out = seq.prepare_onehot()
-        assert out.shape == (1, 16, 4)
-
-    def test_output_shape_shorter_padded(self, model):
-        seq = SequenceData.from_model(["ACGT"], model=model)  # length 4, needs padding to 16
-        out = seq.prepare_onehot()
-        assert out.shape == (1, 16, 4)
+        assert out.shape == (2, 16, 4)
+        torch.testing.assert_close(out, indices_to_onehot(seq.integer_encoded))
 
     def test_requires_grad_defaults_false(self, model):
         seq = SequenceData.from_model(["ACGT" * 4], model=model)
@@ -411,11 +357,6 @@ class TestPrepareOnehot:
         seq = SequenceData.from_model(["ACGT" * 4], model=model)
         out = seq.prepare_onehot(requires_grad=True)
         assert out.requires_grad
-
-    def test_dtype_float32(self, model):
-        seq = SequenceData.from_model(["ACGT" * 4], model=model)
-        out = seq.prepare_onehot()
-        assert out.dtype == torch.float32
 
 
 # ---------------------------------------------------------------------------
@@ -443,13 +384,8 @@ class TestIterOnehotBatches:
             seen.append((start, end))
         assert seen == [(0, 2), (2, 4), (4, 5)]
 
-    def test_pads_shorter_sequences(self, model):
-        seq = SequenceData.from_model(["ACGT"] * 3, model=model)  # length 4, needs padding to 16
-        for _start, _end, batch in seq.iter_onehot_batches(batch_size=2):
-            assert batch.shape[1] == 16
-
     def test_matches_prepare_onehot(self, model):
-        seq = SequenceData.from_model(["ACGT" * 4, "AAAA" * 4, "GGCC" * 4], model=model)
+        seq = SequenceData.from_model(["ACGT" * 4, "AAAA", "GGCC" * 4], model=model)
         full = seq.prepare_onehot().detach().cpu()
         chunks = [batch.cpu() for _, _, batch in seq.iter_onehot_batches(batch_size=2)]
         torch.testing.assert_close(torch.cat(chunks, dim=0), full)
@@ -509,31 +445,12 @@ class TestNonTrivialBinSize:
 
         return make_model(self.INPUT_LENGTH, bin_size=self.BIN_SIZE)
 
-    def test_prepare_onehot_shape(self, model):
-        dna = "ACGT" * (self.INPUT_LENGTH // 4)
-        seq = SequenceData.from_model([dna], model=model)
-        out = seq.prepare_onehot()
-        assert out.shape == (1, self.INPUT_LENGTH, 4)
-
-    def test_prepare_onehot_shorter_sequence(self, model):
-        # Shorter sequence padded to input_length at construction
-        dna = "ACGT" * 10  # 40 bp << 1024
-        seq = SequenceData.from_model([dna], model=model)
-        out = seq.prepare_onehot()
-        assert out.shape == (1, self.INPUT_LENGTH, 4)
-
-    def test_iter_onehot_batches_shape(self, model):
-        dna = "ACGT" * (self.INPUT_LENGTH // 4)
-        seq = SequenceData.from_model([dna] * 3, model=model)
-        for start, end, batch in seq.iter_onehot_batches(batch_size=2):
-            assert batch.shape == (end - start, self.INPUT_LENGTH, 4)
-            assert batch.dtype == torch.float32
-
     def test_iter_matches_prepare(self, model):
         dna = "ACGT" * (self.INPUT_LENGTH // 4)
-        seq = SequenceData.from_model([dna, "A" * self.INPUT_LENGTH], model=model)
+        seq = SequenceData.from_model([dna, "A" * self.INPUT_LENGTH, "ACGT" * 10], model=model)
         full = seq.prepare_onehot().detach().cpu()
-        chunks = [b.cpu() for _, _, b in seq.iter_onehot_batches(batch_size=1)]
+        assert full.shape == (3, self.INPUT_LENGTH, 4)
+        chunks = [b.cpu() for _, _, b in seq.iter_onehot_batches(batch_size=2)]
         torch.testing.assert_close(torch.cat(chunks, dim=0), full)
 
     def test_assert_compatible_with_catches_bin_size_mismatch(self, model):
@@ -561,10 +478,10 @@ class TestNonTrivialBinSize:
         assert meta["target_length"] == self.INPUT_LENGTH
         assert meta["left_pad"] + meta["right_pad"] == self.INPUT_LENGTH - 40
 
-        # Actual padding in tensor matches metadata
-        mask = seq.padding_mask[0]
-        actual_pad_count = mask.sum().item()
-        assert actual_pad_count == self.INPUT_LENGTH - 40
+        # The tensor is padded where the metadata says
+        expected = torch.ones(self.INPUT_LENGTH, dtype=torch.bool)
+        expected[meta["left_pad"] : meta["left_pad"] + 40] = False
+        torch.testing.assert_close(seq.padding_mask[0], expected)
 
     def test_bin_size_stored(self, model):
         dna = "ACGT" * (self.INPUT_LENGTH // 4)
