@@ -49,6 +49,9 @@ TRACK_PREFIX = "opt_"
 COMPONENT_PREFIX = "comp_"
 
 _RUN_ID_LENGTH = 12
+
+#: Candidate-table columns that are identities, never numbers.
+_IDENTITY_DTYPES = {"run_id": "string", "candidate_id": "string"}
 #: Tensors at or below this size are recorded inline; larger ones by descriptor.
 _INLINE_TENSOR_LIMIT = 32
 #: Configuration keys that record where output went, not what was run. Excluded
@@ -412,7 +415,11 @@ def read_run_record(run_dir: str | Path) -> RunRecord:
         run_dir=directory,
         run_id=str(document.get("run_id", "")),
         config=document.get("config", {}),
-        candidates=pd.read_csv(directory / CANDIDATES_FILENAME),
+        # Identities are read as text, not inferred. A run id is 12 hex characters,
+        # so about one in sixty is all digits, and pandas would read that one as an
+        # integer: the same id would then compare unequal to itself across runs, and
+        # a join on it would silently drop that run.
+        candidates=pd.read_csv(directory / CANDIDATES_FILENAME, dtype=_IDENTITY_DTYPES),
         loss_history=pd.read_csv(history_path) if history_path.exists() else None,
         wandb=document.get("wandb"),
     )

@@ -331,3 +331,41 @@ def test_output_paths_are_still_written_as_provenance(tmp_path):
 
     recorded = read_run_record(tmp_path / "run").config
     assert recorded["generator"]["output_path"] == "/runs/a/generated_sequences"
+
+
+# --------------------------------------------------------------------------- #
+# Identities are text, whatever they look like
+# --------------------------------------------------------------------------- #
+
+
+def test_an_all_digit_run_id_reopens_as_text_not_a_number(tmp_path):
+    """A run id is 12 hex characters, so roughly one in sixty is all digits."""
+    numeric = "315419136651"
+    write_run_record(
+        tmp_path / "run",
+        config={"seed": 1},
+        run_id=numeric,
+        candidates=build_candidate_table(_results(), run_id=numeric),
+    )
+
+    candidates = read_run_record(tmp_path / "run").candidates
+
+    assert list(candidates["run_id"]) == [numeric] * len(candidates)
+    assert candidates["run_id"].iloc[0] == numeric
+
+
+def test_an_all_digit_identity_still_joins_to_its_run(tmp_path):
+    """Read as an integer it would compare unequal to the recorded id and drop the run."""
+    numeric = "315419136651"
+    write_run_record(
+        tmp_path / "run",
+        config={"seed": 1},
+        run_id=numeric,
+        candidates=build_candidate_table(_results(), run_id=numeric),
+    )
+    record = read_run_record(tmp_path / "run")
+
+    settings = pd.DataFrame([{"run_id": record.run_id, "seed": record.config["seed"]}]).set_index("run_id")
+    joined = record.candidates.merge(settings, how="left", left_on="run_id", right_index=True)
+
+    assert joined["seed"].notna().all()
