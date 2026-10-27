@@ -2,7 +2,7 @@
 
 ## Contribution scores (public API)
 
-::: regrex.api.contributions
+::: regrex.api.attribution
     options:
       show_source: false
 

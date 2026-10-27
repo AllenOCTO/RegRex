@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ._config_context import set_config_dirs
-from .contributions import Contributions, contributions
+from .attribution import Contributions, contributions
 from .data import Data, TargetMetadata
 from .model import Model
 from .task import Task
