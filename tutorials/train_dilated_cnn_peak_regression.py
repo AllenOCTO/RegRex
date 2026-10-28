@@ -67,7 +67,7 @@ data.preview()
 # %% [markdown]
 # ## Declare the model
 #
-# The `dilated_cnn` preset defines a standard 512-filter dilated convolutional neural network architecture 
+# The `dilated_cnn` preset defines a standard 512-filter dilated convolutional neural network architecture
 # introduced in Kempynck et al. 2026 and which can be explored in the [model source](https://github.com/AllenOCTO/RegRex/blob/dev/regrex/models/dilated_cnn.py).
 # The `Model` API binds the input geometry and ordered track names from the human M1 dataset to create a model
 # ready for training.
