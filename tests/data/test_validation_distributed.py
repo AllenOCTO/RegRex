@@ -51,7 +51,7 @@ class _TrainingProbe(L.LightningModule):
 def _rank_worker(rank, store, rendezvous, output, scenario):
     """Importable spawn target; only setup errors count as validation outcomes."""
     result = {"rank": rank, "pid": os.getpid(), "scans": 0, "checks": 0, "schemas": 0}
-    original_hash = dataset_store._stored_sequence_hashes
+    original_hash = dataset_store._iter_stored_sequence_hashes
     original_state = validation._state
     original_make = ValidationSession._snapshot
     original_load = dataset_store._load_checked
@@ -112,7 +112,7 @@ def _rank_worker(rank, store, rendezvous, output, scenario):
         species = ("mouse",) if scenario == "scope" and rank == 1 else ("human",)
         timeout = _VALIDATION_TIMEOUT if scenario == "timeout" else _GROUP_TIMEOUT
         with (
-            patch.object(dataset_store, "_stored_sequence_hashes", side_effect=hashed),
+            patch.object(dataset_store, "_iter_stored_sequence_hashes", side_effect=hashed),
             patch.object(validation, "_state", side_effect=state),
             patch.object(ValidationSession, "_snapshot", snapshot),
             patch.object(dataset_store, "_load_checked", side_effect=loaded),

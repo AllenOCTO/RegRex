@@ -99,13 +99,15 @@ garbage collection, patch installation and JSON logging are outside the timed
 operation; instrumentation/tracing overhead is inside. Disable pre-existing
 tracemalloc tracing when launching the script.
 
-Temporary wrappers count real `_stored_sequence_hashes` calls and returned hash
+Temporary wrappers count real sequence-hash traversals and yielded hash
 rows, `_read_annotation` calls and successful loads, annotation schema checks,
 `annotation_digest` calls, and `check_store_alignment` calls. `alignment_id_rows` counts the already-loaded
 IDs passed to the sequence alignment check, not an extra read or an estimate from
 array shape. Projection counters record returned rows and values, not physical
 I/O: Zarr may decode full chunks. Call counters include failed attempts; hash-row,
-annotation-load and projection-row counters count successful returns only. On
+annotation-load and projection-row counters count successful returns only.
+Hash rows count successfully yielded batches, including batches completed before
+a later read failure; batch count and peak batch rows are recorded separately. On
 failure, the script logs a partial record and exits nonzero; patches are restored.
 `file_fingerprint_calls` and `file_fingerprint_seconds` separately measure the
 filesystem walks used to establish version identity, including failed attempts.
@@ -181,6 +183,38 @@ target selection, geometry and augmentations. Read errors and setup failures are
 exchanged before datasets become available. `validation_timeout` defaults to
 300 seconds and must be positive and finite; increase it for a fresh scan that
 takes longer. It bounds collective waits, not a stalled filesystem call.
+
+### Required-scan memory (Phase 3)
+
+`tqdm` reports DNA rows (updated per batch) and annotation columns, including the
+current column name, during validation, publication and finalization. Bars are
+hidden when stderr is not a terminal. Certificate/receipt reuse skips these
+scans; distributed setup runs them only on the validating leader. Metadata,
+schema/alignment checks and duplicate indexing have no bars, so scan progress
+is not an overall validation percentage.
+
+Changed or uncertified stores still receive full verification. Those scans now:
+
+- Compare DNA hashes in batches; only publication materializes all computed hashes.
+- Budget sequence bytes **and hash output** at 64 MiB per batch, with at least
+    one complete row. Zarr may decode larger physical chunks.
+- Hash numeric annotation columns in 64 MiB blocks without whole-column byte
+    copies. Conversion buffers may coexist; strings are encoded individually.
+- Use array-based duplicate indexes instead of per-row Python dictionaries/lists.
+
+Duplicate checking stays entirely in RAM: there is no temporary-disk spill.
+Indexes and loaded annotations grow with row count. These are **buffer budgets,
+not total-memory limits or out-of-core validation**.
+Hash/digest formats (including little-endian bytes and canonical NaNs), duplicate
+policies, conflict/ID ordering and mismatch counts are unchanged. Existing
+certificates do not need regeneration solely because of these optimizations.
+
+The synthetic regression tests cover numeric buffer bounds, integer/one-hot hash
+serialization, cross-batch mismatch reporting, duplicate diagnostic ordering,
+and a 4 MiB auxiliary-allocation budget for 20,000 preloaded coordinate-aware rows.
+That budget measures `tracemalloc` allocations during duplicate checking only;
+it excludes the input annotations, DNA reads and some native allocations.
+Use the existing-store startup benchmark to measure your actual workload.
 
 ### Trust boundary and limits
 

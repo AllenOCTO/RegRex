@@ -49,7 +49,7 @@ def test_setup_verifies_each_annotation_once(tmp_path, monkeypatch, stage, speci
     store = _store(tmp_path / "data.zarr", species)
     checks, scans = Counter(), Counter()
     original_check = dataset_store._load_checked
-    original_hash = dataset_store._stored_sequence_hashes
+    original_hash = dataset_store._iter_stored_sequence_hashes
 
     def checked(root, entry):
         checks[entry.species, entry.axis] += 1
@@ -60,7 +60,7 @@ def test_setup_verifies_each_annotation_once(tmp_path, monkeypatch, stage, speci
         return original_hash(group, **kwargs)
 
     monkeypatch.setattr(dataset_store, "_load_checked", checked)
-    monkeypatch.setattr(dataset_store, "_stored_sequence_hashes", hashed)
+    monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", hashed)
     dm = _module(store, species)
     dm.setup(stage)
     assert checks == {(name, axis): 1 for name in species for axis in ("sequences", "tracks")}
@@ -206,14 +206,14 @@ def test_shared_dataset_can_be_sent_to_spawned_worker(tmp_path):
 
 def test_standalone_dataset_still_verifies_each_construction(tmp_path, monkeypatch):
     store = _store(tmp_path / "data.zarr")
-    original = dataset_store._stored_sequence_hashes
+    original = dataset_store._iter_stored_sequence_hashes
     scans = []
 
     def hashed(group, **kwargs):
         scans.append(group.name)
         return original(group, **kwargs)
 
-    monkeypatch.setattr(dataset_store, "_stored_sequence_hashes", hashed)
+    monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", hashed)
     for split in ("train", "val"):
         SingleSpecieDataset(store, split, "human", {"method": "annotation"})
     assert len(scans) == 2
