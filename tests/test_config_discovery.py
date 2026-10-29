@@ -1,5 +1,6 @@
 """Source and real-wheel Hydra discovery without running experiment code."""
 
+import json
 import subprocess
 import sys
 import sysconfig
@@ -14,6 +15,7 @@ from hydra import compose, initialize_config_dir
 from hydra.core.global_hydra import GlobalHydra
 from hydra.core.hydra_config import HydraConfig
 from hydra.errors import MissingConfigException
+from hydra.utils import get_class
 from omegaconf import OmegaConf
 
 from regrex import _config
@@ -21,6 +23,9 @@ from regrex._config import hydra as hydra_config
 from regrex.evaluation.evaluator import _resolve_data_config
 
 ROOT = Path(__file__).resolve().parents[1]
+TARGET_RESOURCES = tuple(
+    f"{model}_targets/targets_{species}.txt" for model in ("borzoi", "enformer") for species in ("human", "mouse")
+)
 
 # -I -S excludes cwd, PYTHONPATH, and editable-install .pth files. Dependencies
 # remain available, but every regrex module must come from the wheel target.
@@ -39,6 +44,10 @@ from regrex._config import _config_path
 assert Path(regrex.__file__).is_relative_to(site), regrex.__file__
 assert Path(str(files("regrex.conf"))).is_relative_to(site)
 assert _config_path() == "pkg://regrex.conf"
+if sys.argv[0] == "regrex.data.preparation.zarr_build":
+    from regrex._config.hydra import _config_path as shared_config_path
+    from regrex.data.preparation.zarr_build import _config_path as builder_config_path
+    assert builder_config_path is shared_config_path
 try:
     if sys.argv[0] == "regrex-train":
         runpy.run_path(str(site / "bin" / "regrex-train"), run_name="__main__")
@@ -53,7 +62,7 @@ for name, module in tuple(sys.modules.items()):
 
 
 def _run(command: list[str], cwd: Path) -> str:
-    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=False, timeout=120)
+    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=False, timeout=300)
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout
 
@@ -64,8 +73,70 @@ def decoy_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     conf = tmp_path / "conf"
     conf.mkdir()
     (conf / "config_train.yaml").write_text("decoy: true\n")
+    (conf / "data_preprocess.yaml").write_text("decoy: true\n")
     monkeypatch.chdir(tmp_path)
     return tmp_path
+
+
+def test_source_zarr_build_cli_matches_composition(decoy_cwd: Path) -> None:
+    from regrex.data.preparation import zarr_build
+
+    assert zarr_build._config_path is hydra_config._config_path
+    with initialize_config_dir(config_dir=hydra_config._config_path(), version_base=None):
+        expected = compose(config_name="data_preprocess")
+    before = set(decoy_cwd.rglob("*"))
+    output = _run([sys.executable, "-B", "-m", "regrex.data.preparation.zarr_build", "--cfg", "job"], decoy_cwd)
+    assert yaml.safe_load(output) == OmegaConf.to_container(expected, resolve=False)
+    assert set(decoy_cwd.rglob("*")) == before, "Config-only CLI created run outputs"
+
+
+@pytest.fixture(scope="module")
+def tracked_configs() -> tuple[Path, ...]:
+    """Exclude local experiment configs, which need not follow the current contract."""
+    paths = _run(["git", "ls-files", "-z", "--", "conf/*.yaml"], ROOT)
+    configs = tuple(ROOT / path for path in paths.split("\0") if path)
+    assert configs
+    return configs
+
+
+def _data_targets(node: object) -> Iterator[str]:
+    if isinstance(node, dict):
+        target = node.get("_target_")
+        if isinstance(target, str) and target.startswith("regrex.data."):
+            yield target
+        for value in node.values():
+            yield from _data_targets(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _data_targets(value)
+
+
+@pytest.fixture(scope="module")
+def data_config_targets(tracked_configs: tuple[Path, ...]) -> dict[str, list[str]]:
+    targets = {
+        path.relative_to(ROOT / "conf").as_posix(): found
+        for path in tracked_configs
+        if (found := list(_data_targets(yaml.safe_load(path.read_text()))))
+    }
+    # Keep representative input, loading, and nested preparation targets covered.
+    assert {
+        "regrex.data.inputs.sequences.FileSequenceProvider",
+        "regrex.data.inputs.sequences.RandomSequenceProvider",
+        "regrex.data.inputs.sequences.GenomicRegionProvider",
+        "regrex.data.loading.lightning_datamodule.ZarrDataModule",
+        "regrex.data.loading.sequence_regression.SequenceRegressionDataModule",
+        "regrex.data.loading.sequence_classification.SequenceClassificationDataModule",
+        "regrex.data.preparation.splitters.ColumnSplitter",
+        "regrex.data.preparation.splitters.KFoldSplitter",
+    } <= {target for found in targets.values() for target in found}
+    return targets
+
+
+def test_source_data_config_targets_resolve_to_owners(data_config_targets: dict[str, list[str]]) -> None:
+    for config, targets in data_config_targets.items():
+        for target in targets:
+            cls = get_class(target)
+            assert f"{cls.__module__}.{cls.__qualname__}" == target, (config, target)
 
 
 def test_source_discovery_is_cwd_independent(decoy_cwd: Path) -> None:
@@ -228,26 +299,136 @@ def test_unverified_or_missing_source_configs_fail(
 
 
 @pytest.fixture(scope="module")
-def installed_wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def installed_wheel(tmp_path_factory: pytest.TempPathFactory, tracked_configs: tuple[Path, ...]) -> Path:
     """Build with native Hatch tooling and install only this wheel, without deps."""
     stage = tmp_path_factory.mktemp("config-wheel")
     dist = stage / "dist"
     _run(["uv", "build", "--wheel", "--out-dir", str(dist)], ROOT)
     (wheel,) = dist.glob("*.whl")
     with ZipFile(wheel) as archive:
-        packaged = {
-            name.removeprefix("regrex/conf/"): archive.read(name)
-            for name in archive.namelist()
-            if name.startswith("regrex/conf/") and name.endswith(".yaml")
-        }
-        source = {
-            path.relative_to(ROOT / "conf").as_posix(): path.read_bytes() for path in (ROOT / "conf").rglob("*.yaml")
-        }
+        source = {path.relative_to(ROOT / "conf").as_posix(): path.read_bytes() for path in tracked_configs}
+        packaged = {name: archive.read(f"regrex/conf/{name}") for name in source}
         assert packaged == source
         assert "regrex/conf/__init__.py" in archive.namelist()
+        for resource in TARGET_RESOURCES:
+            assert archive.read(f"regrex/data/{resource}") == (ROOT / "regrex" / "data" / resource).read_bytes()
     site = stage / "site"
     _run(["uv", "pip", "install", "--no-deps", "--target", str(site), str(wheel)], ROOT)
     return site
+
+
+@pytest.mark.parametrize("installation", ["source", pytest.param("wheel", marks=pytest.mark.integration)])
+def test_data_resources_and_tfr_reader(installation: str, request: pytest.FixtureRequest, decoy_cwd: Path) -> None:
+    site = ROOT if installation == "source" else request.getfixturevalue("installed_wheel")
+    probe = """
+import csv
+import io
+import json
+import sys
+from importlib.resources import files
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+site, dependencies, source, resources = sys.argv[1:]
+sys.path[:0] = [site, dependencies]
+from regrex.data.preparation import tfr_to_zarr
+
+data = files("regrex.data")
+assert Path(str(data)) == Path(site) / "regrex" / "data"
+assert Path(tfr_to_zarr.__file__).is_relative_to(Path(site))
+for resource in json.loads(resources):
+    packaged = data.joinpath(*resource.split("/"))
+    content = packaged.read_bytes()
+    assert content == (Path(source) / resource).read_bytes(), resource
+    rows = list(csv.DictReader(io.StringIO(content.decode()), delimiter="\t"))
+    assert rows, resource
+    # The converter consumes a published species directory, not a package path.
+    with TemporaryDirectory() as directory:
+        Path(directory, "targets.txt").write_bytes(content)
+        identifiers, descriptions, frame = tfr_to_zarr._read_targets_txt(directory, len(rows))
+        assert identifiers == [row["identifier"] for row in rows], resource
+        assert descriptions == [row["description"] for row in rows], resource
+        assert len(frame) == len(rows)
+        # pandas supplies a name for Borzoi's blank index-column header.
+        assert set(rows[0]) - {""} <= set(frame.columns), resource
+        try:
+            tfr_to_zarr._read_targets_txt(directory, len(rows) + 1)
+        except ValueError as exc:
+            assert "num_targets=" in str(exc)
+        else:
+            raise AssertionError("Target-count mismatch was accepted")
+for name, module in tuple(sys.modules.items()):
+    if name == "regrex" or name.startswith("regrex."):
+        assert Path(module.__file__).is_relative_to(Path(site)), (name, module.__file__)
+"""
+    _run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            "-B",
+            "-c",
+            probe,
+            str(site),
+            sysconfig.get_path("purelib"),
+            str(ROOT / "regrex" / "data"),
+            json.dumps(TARGET_RESOURCES),
+        ],
+        decoy_cwd,
+    )
+
+
+@pytest.mark.integration
+def test_wheel_data_config_targets_resolve_to_owners(
+    installed_wheel: Path, decoy_cwd: Path, data_config_targets: dict[str, list[str]]
+) -> None:
+    probe = """
+import json
+import sys
+from importlib.resources import files
+from pathlib import Path
+
+site = Path(sys.argv[1])
+sys.path[:0] = sys.argv[1:3]
+import yaml
+from hydra.utils import get_class
+
+def data_targets(node):
+    if isinstance(node, dict):
+        target = node.get("_target_")
+        if isinstance(target, str) and target.startswith("regrex.data."):
+            yield target
+        for value in node.values():
+            yield from data_targets(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from data_targets(value)
+
+for config, expected in json.loads(sys.argv[3]).items():
+    node = yaml.safe_load(files("regrex.conf").joinpath(*config.split("/")).read_text())
+    targets = list(data_targets(node))
+    assert targets == expected, config
+    for target in targets:
+        cls = get_class(target)
+        assert f"{cls.__module__}.{cls.__qualname__}" == target, (config, target)
+for name, module in tuple(sys.modules.items()):
+    if name == "regrex" or name.startswith("regrex."):
+        assert Path(module.__file__).is_relative_to(site), (name, module.__file__)
+"""
+    _run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            "-B",
+            "-c",
+            probe,
+            str(installed_wheel),
+            sysconfig.get_path("purelib"),
+            json.dumps(data_config_targets),
+        ],
+        decoy_cwd,
+    )
 
 
 def _wheel_cli(site: Path, cwd: Path, entrypoint: str, *args: str) -> object:
@@ -442,6 +623,7 @@ assert calls == [(("EleutherAI/enformer-official-rough",), {"use_tf_gamma": True
         ("regrex.inference", "config_inference", ["data=inference/synthetic"]),
         ("regrex.interpret", "config_interpret", ["model=dilated_cnn"]),
         ("regrex.variant_effects", "config_variant_effects", ["seed=17"]),
+        ("regrex.data.preparation.zarr_build", "data_preprocess", []),
     ],
 )
 def test_wheel_cli_matches_source_composition(
