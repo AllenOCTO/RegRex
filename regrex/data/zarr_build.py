@@ -444,7 +444,7 @@ def _prepare_windows(
         logger.info(f"[{name}] Filtered out {filtered_count} windows that couldn't be adjusted")
     if not valid.any():
         _declaration_error(name, "no valid windows after adjustment")
-    return pd.DataFrame(
+    prepared = pd.DataFrame(
         {
             "chrom": chroms[valid],
             "start": new_starts[valid],
@@ -459,6 +459,14 @@ def _prepare_windows(
             "orig_end": ends[valid],
         }
     )
+    if dtype is object:
+        # Filtered outliers must not leave ordinary coordinates as object annotations.
+        # Narrow only representable survivors, preserving exact oversized integers.
+        for column in prepared.columns.drop("chrom"):
+            values = prepared[column]
+            if limit.min <= values.min() and values.max() <= limit.max:
+                prepared[column] = values.astype(np.int64)
+    return prepared
 
 
 def _compute_target_windows(

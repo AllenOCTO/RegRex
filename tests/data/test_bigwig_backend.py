@@ -48,6 +48,53 @@ def signal(tmp_path):
     return path
 
 
+@pytest.fixture
+def header_only_signal(tmp_path):
+    path = tmp_path / "header-only.bw"
+    with pyBigWig.open(str(path), "w") as bw:
+        bw.addHeader([("chr1", 128)])
+    return path
+
+
+@pytest.mark.parametrize("agg", ["mean", "sum"])
+@pytest.mark.parametrize("bins", [1, 4])
+def test_header_only_track_returns_zeros_with_geometric_masks(header_only_signal, agg, bins):
+    args = (header_only_signal, ["1", "chr1", "absent"], [0, 0, 0], [32, 22, 32], [0, 10, 0], [0] * 3, bins, 32, agg)
+    expected, expected_mask = interval_reference(*args)
+    actual, mask = read_bigwig_for_windows(*args)
+    np.testing.assert_array_equal(actual, expected)
+    np.testing.assert_array_equal(actual, np.zeros((3, bins), dtype=np.float32))
+    assert actual.dtype == np.float32
+    np.testing.assert_array_equal(mask, expected_mask)
+    assert mask[0].all() and not mask[1].all()
+
+
+def test_header_only_track_still_validates_coordinates(header_only_signal):
+    with pytest.raises(RuntimeError, match="Invalid interval"):
+        read_bigwig_for_windows(header_only_signal, ["chr1"], [0], [129], [0], [0], 1, 32, "mean")
+
+
+@pytest.mark.parametrize("bins", [1, 4])
+def test_corrupt_track_is_not_treated_as_empty(tmp_path, bins):
+    path = tmp_path / "corrupt.bw"
+    path.write_bytes(b"not a bigWig")
+    with pytest.raises(RuntimeError, match="BigWig query failed"):
+        read_bigwig_for_windows(path, ["chr1"], [0], [32], [0], [0], bins, 32, "mean")
+
+
+@pytest.mark.parametrize("bins", [1, 4])
+@pytest.mark.parametrize("agg", ["mean", "sum"])
+def test_zero_total_signal_does_not_mean_empty_track(tmp_path, bins, agg):
+    path = tmp_path / "cancelling.bw"
+    with pyBigWig.open(str(path), "w") as bw:
+        bw.addHeader([("chr1", 128)])
+        bw.addEntries(["chr1", "chr1"], [0, 32], ends=[32, 64], values=[2.0, -2.0])
+    args = (path, ["chr1"], [0], [32], [0], [0], bins, 32, agg)
+    actual, mask = read_bigwig_for_windows(*args)
+    np.testing.assert_array_equal(actual, interval_reference(*args)[0])
+    assert (actual > 0).all() and mask.all()
+
+
 @pytest.mark.parametrize("agg", ["mean", "sum"])
 @pytest.mark.parametrize("bins", [1, 4])
 def test_sparse_full_empty_alias_missing_and_input_order(signal, agg, bins):
@@ -123,6 +170,9 @@ def test_raw_reads_are_bounded_even_with_bins_larger_than_cap(signal, monkeypatc
         def chroms(self):
             return self.reader.chroms()
 
+        def info(self):
+            return self.reader.info()
+
         def values(self, chrom, start, end, **kwargs):
             assert kwargs == {"missing": 0.0}  # No zoom summaries or approximate binning.
             calls.append(end - start)
@@ -151,6 +201,9 @@ def test_bounded_bed_and_reader_are_cleaned_up_even_on_lazy_failure(signal, monk
 
         def chroms(self):
             return self.reader.chroms()
+
+        def info(self):
+            return self.reader.info()
 
         def average_over_bed(self, path, **kwargs):
             paths.append(Path(path))
@@ -191,6 +244,9 @@ def test_default_reader_closes_handle_on_query_failure(signal, monkeypatch):
 
         def chroms(self):
             return self.reader.chroms()
+
+        def info(self):
+            return self.reader.info()
 
         def values(self, *args, **kwargs):
             raise OSError("synthetic raw read failure")

@@ -120,6 +120,11 @@ def read_pybigtools_queries(
                 query = _resolve_query(current, chroms)
                 if query is not None:
                     resolved.append(query)
+            # Header-only bigWigs have no data index for Rust queries to traverse.
+            # Check coverage, not signal sum: stored zero/cancelling values are not empty.
+            # Resolve first so empty tracks still enforce coordinate validity.
+            if bw.info()["summary"]["basesCovered"] == 0:
+                return targets
             if T == 1:
                 for offset in range(0, len(resolved), MAX_BED_ROWS):
                     batch = sorted(resolved[offset : offset + MAX_BED_ROWS], key=lambda q: (q.chrom, q.start, q.end))
