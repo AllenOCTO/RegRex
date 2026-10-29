@@ -2,7 +2,7 @@
 
 import pytest
 
-from regrex.data.target_geometry import resolve_target_coordinates
+from regrex.data.targets.target_geometry import resolve_target_coordinates
 
 ATTRS = {
     "sequence_length": 2048,

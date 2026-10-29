@@ -1123,8 +1123,8 @@ class _SpyGAPModel(torch.nn.Module):
 
 def _classification_batch(sequences, labels):
     """Build a classification batch (seq, target, content_mask) from raw sequences."""
-    from regrex.data.labeled_sequence_data import LabeledSequenceData
-    from regrex.data.sequence_classification import SequenceClassificationDataset
+    from regrex.data.inputs.labeled_sequence_data import LabeledSequenceData
+    from regrex.data.loading.sequence_classification import SequenceClassificationDataset
 
     data = LabeledSequenceData(
         sequences=sequences,

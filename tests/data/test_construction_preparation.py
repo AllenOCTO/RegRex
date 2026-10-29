@@ -11,11 +11,11 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data import dataset_store
-from regrex.data.annotation_access import publish_frame
-from regrex.data.annotations import InvalidAnnotationError
-from regrex.data.target_geometry import TargetAlignment, target_bounds
-from regrex.data.zarr_build import _compute_target_windows, _prepare_windows, compute_target_window
+from regrex.data.preparation.zarr_build import _compute_target_windows, _prepare_windows, compute_target_window
+from regrex.data.storage import dataset_store
+from regrex.data.storage.annotation_access import publish_frame
+from regrex.data.storage.annotations import InvalidAnnotationError
+from regrex.data.targets.target_geometry import TargetAlignment, target_bounds
 from regrex.utils.crop_geometry import clip_window_to_chromosome
 from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
 from regrex.utils.sequence_utils import adjust_sequence_to_length

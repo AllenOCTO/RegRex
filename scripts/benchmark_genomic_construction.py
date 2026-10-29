@@ -32,7 +32,8 @@ import psutil
 import yaml
 import zarr
 
-from regrex.data import dataset_store, zarr_build
+from regrex.data.preparation import zarr_build
+from regrex.data.storage import dataset_store
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -273,7 +274,7 @@ def loader_throughput(path: Path, species: str, args: argparse.Namespace) -> dic
     import torch
     from torch.utils.data import DataLoader, Subset
 
-    from regrex.data.zarr_dataset import SingleSpecieDataset
+    from regrex.data.loading.zarr_dataset import SingleSpecieDataset
 
     started = perf_counter()
     dataset = SingleSpecieDataset(

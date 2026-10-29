@@ -36,7 +36,7 @@ from regrex._config.obligations import Obligation
 from regrex._config.recipes import _obligations
 from regrex._config.requirements import RuleResult, evaluate_training
 from regrex._config.task import _mapping, _requires, _task_keys, _validate_task_config
-from regrex.data.data_view import escape_config_literals
+from regrex.data.storage.data_view import escape_config_literals
 from regrex.models._model_binding import BoundModel, ModelConfig, bind_model, model_config, replay_reason
 from regrex.models._model_state import _ModelState
 from regrex.utils.logger import setup_logger
@@ -133,7 +133,7 @@ def training_data(
     species = list(preview["species"])
     split = preview["species"][species[0]]["split"] if len(species) == 1 else None
     if config is not None and split is not None:
-        from regrex.data.dataset_store import _read_partition_column
+        from regrex.data.storage.dataset_store import _read_partition_column
 
         column = split["column"] if split["method"] == "annotation" else "chromosome"
         rows = (config.get("selection") or {}).get("sequences")
@@ -572,7 +572,7 @@ def _control_problem(name: str, value: object) -> tuple[type[Exception], str] | 
 
 
 def _augment_problem(value: object) -> str | None:
-    from regrex.data.augmentations import AUGMENTATION_REGISTRY
+    from regrex.data.loading.augmentations import AUGMENTATION_REGISTRY
 
     if isinstance(value, str | bytes) or not isinstance(value, Sequence):
         return f"must be a list of augmentation names or {{name: params}} mappings, got {value!r}"

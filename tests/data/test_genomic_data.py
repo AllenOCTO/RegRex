@@ -14,8 +14,8 @@ import pandas as pd
 import pytest
 import torch
 
-from regrex.data.base import BaseSequenceData
-from regrex.data.genomic_data import GenomicData
+from regrex.data.inputs.base import BaseSequenceData
+from regrex.data.inputs.genomic_data import GenomicData
 from regrex.utils.sequence_encoding import seq_to_indices
 
 # ---------------------------------------------------------------------------

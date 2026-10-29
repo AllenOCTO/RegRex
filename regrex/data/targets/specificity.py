@@ -3,8 +3,8 @@ Per-sequence specificity scoring for peak-regression fine-tuning.
 
 Produces a per-sequence scalar (Gini or proportion) across cell types and a boolean
 ``is_specific`` flag, meant to be published as variables on the species' ``sequences``
-annotation (see :mod:`regrex.data.annotations`). Downstream,
-:class:`~regrex.data.zarr_dataset.SingleSpecieDataset` filters its split indices to keep only
+annotation (see :mod:`regrex.data.storage.annotations`). Downstream,
+:class:`~regrex.data.loading.zarr_dataset.SingleSpecieDataset` filters its split indices to keep only
 rows flagged specific, enabling two-stage training (pretrain on all peaks, then fine-tune on
 specific peaks).
 

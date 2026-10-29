@@ -19,8 +19,8 @@ import torch.distributed as dist
 import zarr
 from omegaconf import OmegaConf
 
-from regrex.data import annotations, dataset_store, validation
-from regrex.data.validation_session import ValidationSession
+from regrex.data.storage import annotations, dataset_store, validation
+from regrex.data.storage.validation_session import ValidationSession
 from regrex.utils.sequence_encoding import NUM_BASES
 from tests.data.test_validation_session import _module, _store
 

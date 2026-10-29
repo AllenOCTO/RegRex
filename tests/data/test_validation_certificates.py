@@ -11,10 +11,10 @@ import torch
 import xarray as xr
 import zarr
 
-from regrex.data import annotations, dataset_store, validation
-from regrex.data.annotation_access import add_split, set_annotation_variables
-from regrex.data.annotations import TRACKS, AnnotationVariable, InvalidAnnotationError
-from regrex.data.validation import VALIDATION_ATTR, finalize_dataset
+from regrex.data.storage import annotations, dataset_store, validation
+from regrex.data.storage.annotation_access import add_split, set_annotation_variables
+from regrex.data.storage.annotations import TRACKS, AnnotationVariable, InvalidAnnotationError
+from regrex.data.storage.validation import VALIDATION_ATTR, finalize_dataset
 from regrex.utils.sequence_encoding import NUM_BASES
 from tests.data.test_validation_session import _module, _store
 

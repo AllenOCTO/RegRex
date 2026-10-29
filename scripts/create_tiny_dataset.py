@@ -29,8 +29,8 @@ import pandas as pd
 import xarray as xr
 import zarr
 
-from regrex.data.annotations import PROVENANCE_ATTR, AxisName, MissingAnnotationError
-from regrex.data.dataset_store import (
+from regrex.data.storage.annotations import PROVENANCE_ATTR, AxisName, MissingAnnotationError
+from regrex.data.storage.dataset_store import (
     DATASET_ZARR_FORMAT,
     AnnotationInventory,
     open_store,

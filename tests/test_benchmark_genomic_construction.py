@@ -13,7 +13,8 @@ import pytest
 import yaml
 import zarr
 
-from regrex.data import dataset_store, zarr_build
+from regrex.data.preparation import zarr_build
+from regrex.data.storage import dataset_store
 from scripts import benchmark_genomic_construction as benchmark
 from tests.data.store_helpers import make_store
 

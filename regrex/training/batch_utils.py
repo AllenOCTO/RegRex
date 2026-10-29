@@ -33,7 +33,7 @@ def resolve_content_mask(
       silent fallback): the inferred mask is correct **only** for pad-token / ``-1``
       fill, because with ``N`` padding a real ``N`` base is indistinguishable from an
       ``N`` pad. Producers should emit an explicit ``content_mask`` (see
-      :class:`~regrex.data.sequence_data.SequenceData`).
+    :class:`~regrex.data.inputs.sequence_data.SequenceData`).
 
     Args:
         batch: Batch dict, optionally containing ``"content_mask"`` of shape ``(B, L)``.

@@ -9,11 +9,11 @@ import torch
 import zarr
 from torch.utils.data import DataLoader
 
-from regrex.data.annotations import PROVENANCE_ATTR
-from regrex.data.augmentations import ReverseComplement, StochasticShift
-from regrex.data.dataset_store import resolve
-from regrex.data.zarr_build import build_from_cfg, compute_target_window
-from regrex.data.zarr_dataset import MultiSpecieRandomDataset, SingleSpecieDataset
+from regrex.data.loading.augmentations import ReverseComplement, StochasticShift
+from regrex.data.loading.zarr_dataset import MultiSpecieRandomDataset, SingleSpecieDataset
+from regrex.data.preparation.zarr_build import build_from_cfg, compute_target_window
+from regrex.data.storage.annotations import PROVENANCE_ATTR
+from regrex.data.storage.dataset_store import resolve
 from regrex.models.base import ModelConstraints
 from regrex.models.dilated_cnn import DilatedCNN
 from regrex.training.batch_utils import process_finetune_batch, process_multi_batch, process_single_batch

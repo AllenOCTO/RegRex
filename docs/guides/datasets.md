@@ -130,7 +130,7 @@ misaligned, malformed or changed since registration), with a readable `detail`.
 ### Read annotations
 
 ```python
-from regrex.data.dataset_store import resolve
+from regrex.data.storage.dataset_store import resolve
 
 sequences = resolve(store, "human", "sequences").read() # pandas.DataFrame, id column first
 sequences["split"].value_counts()                       # train 3, val 1, test 1, unassigned 1
@@ -165,7 +165,7 @@ Pair a selection with the annotations to stay in step, for example
 `SingleSpecieDataset` and `ZarrDataModule` select rows through `split_config`:
 
 ```python
-from regrex.data.zarr_dataset import SingleSpecieDataset
+from regrex.data.loading.zarr_dataset import SingleSpecieDataset
 
 train = SingleSpecieDataset.from_dataset_dir(
     store,
@@ -184,7 +184,7 @@ model-input window, `wide_left_pad`/`wide_right_pad` for the whole stored row in
 to `seq` and `content_mask`. A store built with `shift_pad > 0` must carry
 `wide_left_pad`/`wide_right_pad`; without them the dataset raises rather than treat flank fill
 as sequence. Rebuild such stores, or publish the two variables with
-`regrex.data.annotation_access.set_annotation_variables`.
+`regrex.data.storage.annotation_access.set_annotation_variables`.
 
 For binned central-window targets, `reverse_complement` requires equal left/right target
 margins within the model input. For example, 16 input bins cropped to 7 target bins have
@@ -211,7 +211,7 @@ species: human
 ```yaml
 # @package data
 # conf/datamodule/<name>.yaml
-_target_: regrex.data.lightning_datamodule.ZarrDataModule
+_target_: regrex.data.loading.lightning_datamodule.ZarrDataModule
 seed: ${seed}
 verify_annotations: true
 split_config:
@@ -249,7 +249,7 @@ Use the preparation scripts for standard steps. Each writes through the same fai
 For your own variables, use the one-call helpers. Extra keyword arguments are stored as attrs:
 
 ```python
-from regrex.data.annotation_access import add_split, add_annotation_variable
+from regrex.data.storage.annotation_access import add_split, add_annotation_variable
 
 add_split(store, "human", "fold_0", folds, description="Random split, seed 0.", seed=0)
 add_annotation_variable(store, "human", "sequences", "gc", gc, description="GC fraction of the sequence.")
@@ -262,8 +262,8 @@ To write a whole annotation at once, pass the table and one description per colu
 is a description; `split_info(...)` or `VariableInfo(...)` adds a role or attrs:
 
 ```python
-from regrex.data.annotations import split_info
-from regrex.data.annotation_access import publish_frame
+from regrex.data.storage.annotations import split_info
+from regrex.data.storage.annotation_access import publish_frame
 
 publish_frame(
     store,
@@ -313,12 +313,12 @@ several variables in one publication. Other variables, their attrs and the prove
 |----------|---------|
 | `regrex.data.open_dataset(path)` | Metadata-only survey: species, shapes, annotation variables. |
 | `RegRexDataset.describe()` / `.verify_annotations()` | Summary / full integrity check of every annotation. |
-| `regrex.data.dataset_store.resolve(store, species, axis)` | Registered annotation; `.read()` → DataFrame, `.dataset()` → Xarray. |
-| `regrex.data.annotation_access.add_split(...)` / `add_annotation_variable(...)` | Add one described variable (creating sequences if needed). |
-| `regrex.data.annotation_access.set_annotation_variables(...)` | Add or replace several variables in one publication. |
-| `regrex.data.annotation_access.set_annotation_variables_many(...)` | The same for several species or axes, all or none. |
-| `regrex.data.annotation_access.publish_frame(...)` | Write a whole annotation (used by builders). |
-| `regrex.data.dataset_store.read_inventory(root)` | Registered generations, row counts and digests. |
+| `regrex.data.storage.dataset_store.resolve(store, species, axis)` | Registered annotation; `.read()` → DataFrame, `.dataset()` → Xarray. |
+| `regrex.data.storage.annotation_access.add_split(...)` / `add_annotation_variable(...)` | Add one described variable (creating sequences if needed). |
+| `regrex.data.storage.annotation_access.set_annotation_variables(...)` | Add or replace several variables in one publication. |
+| `regrex.data.storage.annotation_access.set_annotation_variables_many(...)` | The same for several species or axes, all or none. |
+| `regrex.data.storage.annotation_access.publish_frame(...)` | Write a whole annotation (used by builders). |
+| `regrex.data.storage.dataset_store.read_inventory(root)` | Registered generations, row counts and digests. |
 
 | Error | Meaning |
 |-------|---------|

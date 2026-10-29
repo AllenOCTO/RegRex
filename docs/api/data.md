@@ -9,136 +9,136 @@ usage patterns.
 
 ### Base interface
 
-::: regrex.data.base
+::: regrex.data.inputs.base
     options:
       show_source: true
       members_order: source
 
 ### SequenceData
 
-::: regrex.data.sequence_data
+::: regrex.data.inputs.sequence_data
     options:
       show_source: true
       members_order: source
 
 ### GenomicData
 
-::: regrex.data.genomic_data
+::: regrex.data.inputs.genomic_data
     options:
       show_source: true
       members_order: source
 
 ## DataModule
 
-::: regrex.data.lightning_datamodule
+::: regrex.data.loading.lightning_datamodule
     options:
       show_source: true
       members_order: source
 
 ## Dataset format
 
-::: regrex.data.dataset
+::: regrex.data.storage.dataset
     options:
       show_source: true
       members_order: source
 
 ## Annotations
 
-::: regrex.data.annotations
+::: regrex.data.storage.annotations
     options:
       show_source: true
       members_order: source
 
 ## Dataset store
 
-::: regrex.data.dataset_store
+::: regrex.data.storage.dataset_store
     options:
       show_source: true
       members_order: source
 
 ## Annotation write operations
 
-::: regrex.data.annotation_access
+::: regrex.data.storage.annotation_access
     options:
       show_source: true
       members_order: source
 
 ## Zarr dataset
 
-::: regrex.data.zarr_dataset
+::: regrex.data.loading.zarr_dataset
     options:
       show_source: true
       members_order: source
 
 ## Zarr build
 
-::: regrex.data.zarr_build
+::: regrex.data.preparation.zarr_build
     options:
       show_source: true
       members_order: source
 
 ## Table preparation
 
-::: regrex.data.table_source
+::: regrex.data.preparation.table_source
     options:
       show_source: true
       members_order: source
 
-::: regrex.data.target_conversion
+::: regrex.data.preparation.target_conversion
     options:
       show_source: true
       members_order: source
 
-::: regrex.data.table_preparation
+::: regrex.data.preparation.table_preparation
     options:
       show_source: true
       members_order: source
 
-::: regrex.data.table_export
+::: regrex.data.preparation.table_export
     options:
       show_source: true
       members_order: source
 
-::: regrex.data.store_assembly
+::: regrex.data.storage.store_assembly
     options:
       show_source: true
       members_order: source
 
-::: regrex.data.store_export
+::: regrex.data.storage.store_export
     options:
       show_source: true
       members_order: source
 
-::: regrex.data.mpra_preparation
+::: regrex.data.preparation.mpra_preparation
     options:
       show_source: true
       members_order: source
 
 ## Sequence providers
 
-::: regrex.data.sequences.SequenceProvider
+::: regrex.data.inputs.sequences.SequenceProvider
     options:
       show_source: true
 
-::: regrex.data.sequences.RandomSequenceProvider
+::: regrex.data.inputs.sequences.RandomSequenceProvider
     options:
       show_source: true
 
-::: regrex.data.sequences.FileSequenceProvider
+::: regrex.data.inputs.sequences.FileSequenceProvider
     options:
       show_source: true
 
-::: regrex.data.sequences.YamlSequenceProvider
+::: regrex.data.inputs.sequences.YamlSequenceProvider
     options:
       show_source: true
 
-::: regrex.data.sequences.GenomicRegionProvider
+::: regrex.data.inputs.sequences.GenomicRegionProvider
     options:
       show_source: true
 
 ## Orthology
 
-::: regrex.data.orthology
+::: regrex.data.preparation.orthology
     options:
       show_source: true
       members_order: source

@@ -2,7 +2,7 @@
 
 Composes one ``data/<name>`` option under an explicit config context, applies explicit
 parameter values as Python values (never as override strings) and checks the shape of the
-keys a Data view takes. Store-dependent checks belong to :mod:`regrex.data.data_view`.
+keys a Data view takes. Store-dependent checks belong to :mod:`regrex.data.storage.data_view`.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from typing import Any, cast
 from omegaconf import DictConfig, ListConfig, OmegaConf, open_dict
 from omegaconf.errors import OmegaConfBaseException
 
-from regrex.data.data_view import MULTI_SPECIES, SINGLE_SPECIES, escape_config_literals
+from regrex.data.storage.data_view import MULTI_SPECIES, SINGLE_SPECIES, escape_config_literals
 
 from .hydra import _compose_config, _config_error, _ConfigContext, _group_options
 

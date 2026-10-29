@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from regrex._config.requirements import RuleResult
-from regrex.data.augmentations import ReverseComplement
+from regrex.data.loading.augmentations import ReverseComplement
 from regrex.training.batch_utils import process_single_batch
 from regrex.training.execution import _batch_checks, _BatchContract, _finite_nonnegative, _require_built_fit
 from tests.data.test_augmentations import _dataset

@@ -1,6 +1,6 @@
 """Tests for the shared :class:`SequenceTableDataModule` base.
 
-Split behaviour is exercised through the injected :class:`~regrex.data.splitters.Splitter`;
+Split behaviour is exercised through the injected :class:`~regrex.data.preparation.splitters.Splitter`;
 see ``test_splitters.py`` for splitter-in-isolation tests.  Here we cover the base
 directly via a minimal concrete subclass, verifying table reading, cleaning, and
 dataloader assembly with all three splitter types.
@@ -13,9 +13,9 @@ import logging
 import pandas as pd
 import pytest
 
-from regrex.data.sequence_table import SequenceTableDataModule
-from regrex.data.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter
-from regrex.data.table_preparation import ContinuousTargets
+from regrex.data.loading.sequence_table import SequenceTableDataModule
+from regrex.data.preparation.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter
+from regrex.data.preparation.table_preparation import ContinuousTargets
 
 
 class _TableDM(SequenceTableDataModule):

@@ -4,9 +4,9 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from regrex.data.annotation_access import add_annotation_variable
-from regrex.data.lightning_datamodule import ZarrDataModule
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
+from regrex.data.storage.annotation_access import add_annotation_variable
+from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.training.run_metadata import (
     RUN_METADATA_KEY,
     RUN_METADATA_VERSION,

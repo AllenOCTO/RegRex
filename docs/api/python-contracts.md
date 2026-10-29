@@ -195,8 +195,8 @@ Target kind and strand are declared by the data owner and never inferred from va
 names, filenames or `track_strand_pair`:
 
 ```python
-from regrex.data.annotation_access import add_annotation_variable
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.storage.annotation_access import add_annotation_variable
+from regrex.data.storage.target_storage import publish_target_metadata
 
 publish_target_metadata("dataset.zarr", "human", {"target": {"kind": "continuous"}})
 add_annotation_variable("dataset.zarr", "human", "tracks", "strand", [".", "+", "-"],
@@ -298,7 +298,7 @@ subset.config
     ```
 
     The config form is `split_config={"method": "annotation", "column": "fold_0"}`.
-    Add a split column with `regrex.data.annotation_access.add_split`.
+    Add a split column with `regrex.data.storage.annotation_access.add_split`.
 
 - `split(column)` requires one selected species and a sequences column with role `split`
   (in `split_options`). A column's name never implies the role. It keeps every row with its
@@ -861,9 +861,9 @@ import zarr
 
 import regrex as rr
 import regrex.experiments as rexp
-from regrex.data.annotation_access import add_split, publish_frame
-from regrex.data.dataset_store import stamp_schema_version
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.storage.annotation_access import add_split, publish_frame
+from regrex.data.storage.dataset_store import stamp_schema_version
+from regrex.data.storage.target_storage import publish_target_metadata
 
 # A stored dataset: 4 human sequences of 1,024 bp, 2 tracks with one scalar bin each.
 root = Path(tempfile.mkdtemp())

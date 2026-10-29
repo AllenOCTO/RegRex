@@ -4,8 +4,8 @@ import numpy as np
 import pandas as pd
 import zarr
 
-from regrex.data.target_processing import TargetPipeline
-from regrex.data.target_transforms import BorzoiSquashedScale, SoftClipParams
+from regrex.data.targets.target_processing import TargetPipeline
+from regrex.data.targets.target_transforms import BorzoiSquashedScale, SoftClipParams
 from regrex.evaluation.cache_identity import build_dataset_cache_identity, finalize_prediction_cache_identity
 
 SHARED_PARAMS = {"sum_stat": "mean", "clip_soft": 32, "scale": 2.0, "clip": 128}
@@ -149,7 +149,7 @@ class TestAnnotationIdentity:
 
     @staticmethod
     def _identity(store, species: str = "human", verify: bool = True):
-        from regrex.data.zarr_dataset import SingleSpecieDataset
+        from regrex.data.loading.zarr_dataset import SingleSpecieDataset
 
         dataset = SingleSpecieDataset(
             zarr_root=store,
@@ -161,8 +161,8 @@ class TestAnnotationIdentity:
         return build_dataset_cache_identity(dataset)["annotations"]
 
     def test_annotation_content_changes_identity(self, tmp_path):
-        from regrex.data.annotation_access import set_annotation_variables
-        from regrex.data.annotations import AnnotationVariable
+        from regrex.data.storage.annotation_access import set_annotation_variables
+        from regrex.data.storage.annotations import AnnotationVariable
 
         store = self._store(tmp_path / "a.zarr")
         before = self._identity(store)
@@ -191,7 +191,7 @@ class TestAnnotationIdentity:
         assert unverified["sequences"]["sha256"] == verified["sequences"]["sha256"]
 
     def test_nested_multi_species_identity_carries_annotations(self, tmp_path):
-        from regrex.data.zarr_dataset import SingleSpecieDataset
+        from regrex.data.loading.zarr_dataset import SingleSpecieDataset
 
         store = self._store(tmp_path / "a.zarr")
         human = SingleSpecieDataset(

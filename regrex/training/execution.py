@@ -23,7 +23,7 @@ from lightning.pytorch.callbacks import ModelCheckpoint
 from omegaconf import OmegaConf
 
 from regrex._config import _config_error
-from regrex.data.augmentations import ReverseComplement
+from regrex.data.loading.augmentations import ReverseComplement
 from regrex.models.base import BaseModel, model_output_geometry
 from regrex.training.batch_utils import _resolve_and_check_content_mask, prepare_targets
 from regrex.training.composition import TrainingComposition

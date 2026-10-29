@@ -16,12 +16,12 @@ import zarr
 from pyfaidx import Fasta
 
 from regrex import Data
-from regrex.data import zarr_build
-from regrex.data.annotations import PROVENANCE_ATTR
-from regrex.data.bigwig_signal import bigwig_bins_intervals
-from regrex.data.dataset_store import open_store, read_inventory, resolve
+from regrex.data.loading.zarr_dataset import SingleSpecieDataset
+from regrex.data.preparation import zarr_build
+from regrex.data.preparation.bigwig_signal import bigwig_bins_intervals
+from regrex.data.storage.annotations import PROVENANCE_ATTR
+from regrex.data.storage.dataset_store import open_store, read_inventory, resolve
 from regrex.data.storage.specificity import compute_specificity
-from regrex.data.zarr_dataset import SingleSpecieDataset
 from regrex.utils.sequence_encoding import NUC_TO_IDX, NUM_BASES
 
 
@@ -245,7 +245,7 @@ def test_direct_disk_writes_are_batched_and_do_not_allocate_memory_store(tmp_pat
 @pytest.mark.parametrize("disk", [False, True])
 @pytest.mark.parametrize("failure", ["duplicate", "coordinates", "read", "memory"])
 def test_failed_build_removes_private_destination(tmp_path, inputs, monkeypatch, disk, failure):
-    from regrex.data.memory_store import MemoryStore
+    from regrex.data.storage.memory_store import MemoryStore
 
     kwargs, frame = inputs
     closed = []

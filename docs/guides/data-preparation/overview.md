@@ -150,7 +150,7 @@ function call: the build reads a `preprocess` config (genome, regions, bigWigs, 
 bin sizes) from `conf/` and writes the store with its registered `sequences`/`tracks` annotations.
 
 ```bash
-uv run python -m regrex.data.zarr_build preprocess=single_species
+uv run python -m regrex.data.preparation.zarr_build preprocess=single_species
 ```
 
 See the [single-species](single-species.md), [multi-species](multi-species.md), and

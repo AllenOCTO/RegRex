@@ -6,9 +6,9 @@ import pandas as pd
 import pytest
 import torch
 
-from regrex.data.sequence_data import SequenceData
-from regrex.data.variant_data import _normalise_chrom
-from regrex.data.variant_data import _parse_gwas_allele as _parse_risk_allele
+from regrex.data.inputs.sequence_data import SequenceData
+from regrex.data.inputs.variant_data import _normalise_chrom
+from regrex.data.inputs.variant_data import _parse_gwas_allele as _parse_risk_allele
 from regrex.inference import _load_seq_data, load_sequences_from_fasta, load_sequences_from_tabular
 from regrex.inference_tasks import (
     run_contributions,

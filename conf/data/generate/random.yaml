@@ -1,3 +1,3 @@
-_target_: regrex.data.sequences.RandomSequenceProvider
+_target_: regrex.data.inputs.sequences.RandomSequenceProvider
 length: 256
 random_state: ${seed}

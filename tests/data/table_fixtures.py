@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from regrex.data.splitters import SplitIndices, Splitter
+from regrex.data.preparation.splitters import SplitIndices, Splitter
 
 INPUT_LENGTH = 10
 SPECIES = "Homo_sapiens"

@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from regrex.data.sequence_data import SequenceData
+from regrex.data.inputs.sequence_data import SequenceData
 from regrex.interpretation import (
     contribution_scores,
     in_silico_mutagenesis,

@@ -14,8 +14,8 @@ import pandas as pd
 import pytest
 import torch
 
-from regrex.data.base import BaseSequenceData
-from regrex.data.sequence_data import SequenceData
+from regrex.data.inputs.base import BaseSequenceData
+from regrex.data.inputs.sequence_data import SequenceData
 from regrex.utils.sequence_encoding import PADDING_INDEX
 
 # ---------------------------------------------------------------------------

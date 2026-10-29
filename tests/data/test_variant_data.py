@@ -7,8 +7,8 @@ import pandas as pd
 import pytest
 import torch
 
-from regrex.data.base import BaseSequenceData
-from regrex.data.variant_data import VariantData, _parse_variant_id
+from regrex.data.inputs.base import BaseSequenceData
+from regrex.data.inputs.variant_data import VariantData, _parse_variant_id
 
 # ---------------------------------------------------------------------------
 # Helpers

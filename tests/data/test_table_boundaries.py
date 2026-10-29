@@ -9,11 +9,11 @@ import pandas as pd
 import pytest
 
 import regrex
-from regrex.data.sequence_classification import SequenceClassificationDataModule
-from regrex.data.sequence_regression import SequenceRegressionDataModule
-from regrex.data.splitters import ColumnSplitter, KFoldSplitter, SplitIndices, Splitter, split_assignments
-from regrex.data.table_preparation import AnnotationColumn, prepare_table
-from regrex.data.table_source import read_table
+from regrex.data.loading.sequence_classification import SequenceClassificationDataModule
+from regrex.data.loading.sequence_regression import SequenceRegressionDataModule
+from regrex.data.preparation.splitters import ColumnSplitter, KFoldSplitter, SplitIndices, Splitter, split_assignments
+from regrex.data.preparation.table_preparation import AnnotationColumn, prepare_table
+from regrex.data.preparation.table_source import read_table
 from tests.data import table_fixtures as fx
 
 SPECIES = fx.SPECIES
@@ -266,7 +266,7 @@ def test_a_supplied_split_column_cannot_take_a_generated_name(tmp_path: Path, pr
 def test_a_schema_adapter_refuses_a_colliding_specification_when_called_directly(tmp_path: Path) -> None:
     import dataclasses
 
-    from regrex.data.table_export import publication_from_prepared_table
+    from regrex.data.preparation.table_export import publication_from_prepared_table
 
     rows = [("a", "ACGTACGTAC", "1.0", "x"), ("b", "ACGTACGTAC", "2.0", "y"), ("c", "ACGTACGTAC", "3.0", "z")]
     path = _write(tmp_path / "t.tsv", rows)
@@ -293,7 +293,7 @@ def _export_specification(path: Path, **overrides):
 
 
 def test_b_export_publishes_the_prepared_values_and_never_the_source_frame(tmp_path: Path) -> None:
-    from regrex.data.table_export import export_prepared_table
+    from regrex.data.preparation.table_export import export_prepared_table
 
     fx.write_table(tmp_path / "t.tsv", fx.STRICT_ROWS)
     source = read_table(tmp_path / "t.tsv")
@@ -316,7 +316,7 @@ def test_b_export_publishes_the_prepared_values_and_never_the_source_frame(tmp_p
 
 @pytest.mark.parametrize("preparation", ["strict", "configured"])
 def test_ids_and_annotations_are_resolved_and_validated_during_preparation(tmp_path: Path, preparation: str) -> None:
-    from regrex.data.table_preparation import GENERATED_ID_FORMAT, PreparedAnnotation
+    from regrex.data.preparation.table_preparation import GENERATED_ID_FORMAT, PreparedAnnotation
 
     rows = fx.STRICT_ROWS if preparation == "strict" else fx.ROWS
     expected_ids = ["c0", "c8", "c9"] if preparation == "strict" else fx.IDS
@@ -371,8 +371,8 @@ def test_d_exporting_a_prepared_result_does_not_interpret_the_source(
 ) -> None:
     """Exporting an already prepared result reads no source, resolves no IDs, parses no annotations,
     encodes/crops no sequence, converts no target and splits nothing again."""
-    from regrex.data import splitters, table_export, table_preparation, table_source
-    from regrex.data.table_export import export_prepared_table
+    from regrex.data.preparation import splitters, table_export, table_preparation, table_source
+    from regrex.data.preparation.table_export import export_prepared_table
 
     rows = fx.STRICT_ROWS if preparation == "strict" else fx.ROWS
     fx.write_table(tmp_path / "t.tsv", rows)
@@ -432,9 +432,9 @@ def test_e_prepared_result_is_independent_of_caller_owned_configuration_and_meta
     result nor the store exported from it."""
     import dataclasses
 
-    from regrex.data.annotations import PROVENANCE_ATTR, VariableInfo
-    from regrex.data.dataset_store import resolve
-    from regrex.data.table_export import export_prepared_table
+    from regrex.data.preparation.table_export import export_prepared_table
+    from regrex.data.storage.annotations import PROVENANCE_ATTR, VariableInfo
+    from regrex.data.storage.dataset_store import resolve
 
     rows = fx.STRICT_ROWS if preparation == "strict" else fx.ROWS
     fx.write_table(tmp_path / "t.tsv", rows)
@@ -511,8 +511,8 @@ def test_c_coordinate_annotations_keep_their_role_under_both_policies(
     assert data.sequences["chromosome"].tolist() == ["chr1", "chr2"]
     assert data.sequences["start"].tolist() == [100, 5000] and data.sequences["end"].tolist() == [110, 5010]
     assert data.sequences["left_pad"].tolist() == ([0, 0] if length == 10 else [2, 2])
-    from regrex.data.annotations import ROLE_ATTR, ROLE_COORDINATE
-    from regrex.data.dataset_store import resolve
+    from regrex.data.storage.annotations import ROLE_ATTR, ROLE_COORDINATE
+    from regrex.data.storage.dataset_store import resolve
 
     ds = resolve(report.store_path, SPECIES, "sequences").dataset()
     assert all(ds[name].attrs[ROLE_ATTR] == ROLE_COORDINATE for name in ("chromosome", "start", "end"))

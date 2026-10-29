@@ -20,7 +20,7 @@ Output layout under ``--output-dir``:
         └── wide.zarr/          (generic binned-output preset: output_bins = WIDE_SEQ_LEN // WIDE_BIN_SIZE bins per window)
 
 Each store holds the sequence and target arrays plus the ``sequences`` and ``tracks``
-annotations that ``build_from_cfg`` publishes inside the zarr (see ``regrex.data.dataset_store``).
+annotations that ``build_from_cfg`` publishes inside the zarr (see ``regrex.data.storage.dataset_store``).
 
 Run:
     uv run python scripts/create_toy_dataset.py --output-dir /path/to/output
@@ -53,7 +53,7 @@ import pyBigWig
 sys.path.insert(0, str(Path(__file__).parent))
 from create_synthetic_fasta import write_fasta  # noqa: E402
 
-from regrex.data.zarr_build import build_from_cfg  # noqa: E402
+from regrex.data.preparation.zarr_build import build_from_cfg  # noqa: E402
 from regrex.utils.logger import setup_logger  # noqa: E402
 
 logger = setup_logger(__name__)

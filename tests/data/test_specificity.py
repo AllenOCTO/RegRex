@@ -7,9 +7,10 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data.annotation_access import publish_frame, set_annotation_variables
-from regrex.data.annotations import AnnotationVariable
-from regrex.data.dataset_store import stamp_schema_version
+from regrex.data.loading.zarr_dataset import SingleSpecieDataset
+from regrex.data.storage.annotation_access import publish_frame, set_annotation_variables
+from regrex.data.storage.annotations import AnnotationVariable
+from regrex.data.storage.dataset_store import stamp_schema_version
 from regrex.data.storage.specificity import compute_specificity
 from regrex.data.targets.specificity import (
     _gini_1d,
@@ -18,7 +19,6 @@ from regrex.data.targets.specificity import (
     compute_gini,
     compute_proportion,
 )
-from regrex.data.zarr_dataset import SingleSpecieDataset
 
 # ---------------------------------------------------------------------------
 # Score functions

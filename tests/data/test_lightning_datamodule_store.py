@@ -3,7 +3,7 @@
 import pandas as pd
 import pytest
 
-from regrex.data.lightning_datamodule import ZarrDataModule
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
 from tests.data.store_helpers import make_store
 
 
@@ -37,7 +37,7 @@ def test_absent_evaluation_splits_are_skipped(tmp_path, mode, assignments, speci
 
 @pytest.mark.parametrize("split", ["train", "val", "test"])
 def test_specificity_filter_still_rejects_removing_all_assigned_rows(tmp_path, split):
-    from regrex.data.zarr_dataset import SingleSpecieDataset
+    from regrex.data.loading.zarr_dataset import SingleSpecieDataset
 
     store = make_store(
         tmp_path / "ds.zarr",

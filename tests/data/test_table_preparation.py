@@ -11,15 +11,15 @@ import pytest
 import torch
 
 import regrex
-from regrex.data import store_assembly
-from regrex.data.annotations import PROVENANCE_ATTR
-from regrex.data.dataset_store import resolve
-from regrex.data.lightning_datamodule import ZarrDataModule
-from regrex.data.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter
-from regrex.data.table_export import SOURCE_ROW_VARIABLE, prepare_table_store
-from regrex.data.table_preparation import AnnotationColumn, CategoricalTarget, ContinuousTargets
-from regrex.data.table_source import read_table
-from regrex.data.target_conversion import categorical_labels, continuous_targets
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
+from regrex.data.preparation.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter
+from regrex.data.preparation.table_export import SOURCE_ROW_VARIABLE, prepare_table_store
+from regrex.data.preparation.table_preparation import AnnotationColumn, CategoricalTarget, ContinuousTargets
+from regrex.data.preparation.table_source import read_table
+from regrex.data.preparation.target_conversion import categorical_labels, continuous_targets
+from regrex.data.storage import store_assembly
+from regrex.data.storage.annotations import PROVENANCE_ATTR
+from regrex.data.storage.dataset_store import resolve
 from regrex.data.targets.encoding import one_hot_targets
 
 SPECIES = "Homo_sapiens"

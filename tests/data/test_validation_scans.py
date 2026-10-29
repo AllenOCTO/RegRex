@@ -13,9 +13,9 @@ import torch
 import xarray as xr
 import zarr
 
-from regrex.data import annotations as ann
-from regrex.data import dataset_store
-from regrex.data.annotations import InvalidAnnotationError
+from regrex.data.storage import annotations as ann
+from regrex.data.storage import dataset_store
+from regrex.data.storage.annotations import InvalidAnnotationError
 from regrex.utils.sequence_encoding import NUM_BASES, indices_to_onehot
 from tests.data.store_helpers import make_store
 

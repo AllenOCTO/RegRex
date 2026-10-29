@@ -160,7 +160,7 @@ Control the starting sequence with the `data` config group:
 | `data=generate/fasta` | Load from a FASTA file |
 | `data=generate/region`| Extract from reference genome + BED coordinates |
 
-Sequence providers are defined in `regrex.data.sequences`. See the [Data API reference](../api/data.md) for details.
+Sequence providers are defined in `regrex.data.inputs.sequences`. See the [Data API reference](../api/data.md) for details.
 
 ### Sequence from a fasta file
 

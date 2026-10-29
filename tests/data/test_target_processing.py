@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import pytest
 import torch
 
-from regrex.data.target_processing import (
+from regrex.data.targets.target_processing import (
     TARGET_PROCESSING_SCHEMA_VERSION,
     ApplicationKind,
     InverseKind,

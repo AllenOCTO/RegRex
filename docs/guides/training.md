@@ -141,7 +141,7 @@ thresholds or recorded performance claims here.
 
 ### Dataset certificates and run-scoped validation
 
-Call `regrex.data.validation.finalize_dataset(store_path)` after preparation,
+Call `regrex.data.storage.validation.finalize_dataset(store_path)` after preparation,
 with no readers or other writers. It verifies every species' sequence hashes,
 duplicate policy, annotation schemas, digests and alignment, then atomically
 publishes `<store>.validation.json` beside the store. It also records a version
@@ -241,7 +241,7 @@ Use the existing-store startup benchmark to measure your actual workload.
     sharing evidence.
 - Concurrent writers are unsupported. Keep the store unchanged throughout
     finalization, benchmarking and training. A file fingerprint is not a snapshot.
-- `ValidationSession` and `ValidationReport` live in `regrex.data.validation_session`;
+- `ValidationSession` and `ValidationReport` live in `regrex.data.storage.validation_session`;
     the full validator remains in `dataset_store`. Intermediate metadata consistency checks
     inspect only the species being constructed; the final check covers all selected species.
     Other store responsibilities are left for a separate refactor.

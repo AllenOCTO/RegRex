@@ -13,7 +13,7 @@ Generates Hydra-compatible evaluation manifests. Two flavours are supported:
   programmatic API; for hand-authored manifests, copy the example in ``conf/eval/``.
 
 For validated-enhancer entries, sequences are fetched at evaluation time via
-:class:`~regrex.data.genomic_data.GenomicData`, so no derived sequence
+:class:`~regrex.data.inputs.genomic_data.GenomicData`, so no derived sequence
 table is written here.
 """
 

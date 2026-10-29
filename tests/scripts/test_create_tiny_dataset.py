@@ -11,9 +11,9 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data.annotation_access import publish_frame
-from regrex.data.annotations import PROVENANCE_ATTR, InvalidAnnotationError, split_info
-from regrex.data.dataset_store import UnsupportedDatasetError, read_inventory, resolve, stamp_schema_version
+from regrex.data.storage.annotation_access import publish_frame
+from regrex.data.storage.annotations import PROVENANCE_ATTR, InvalidAnnotationError, split_info
+from regrex.data.storage.dataset_store import UnsupportedDatasetError, read_inventory, resolve, stamp_schema_version
 from regrex.utils.sequence_encoding import NUM_BASES
 
 _SCRIPT = Path(__file__).parents[2] / "scripts" / "create_tiny_dataset.py"
