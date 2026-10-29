@@ -22,7 +22,7 @@ DATA_EXPORT_OWNERS = {
     "UnsupportedDatasetError": "regrex.data.storage.dataset_store",
     "AnnotationEntry": "regrex.data.storage.dataset_store",
     "AnnotationInventory": "regrex.data.storage.dataset_store",
-    "AnnotationStatus": "regrex.data.storage.dataset_store",
+    "AnnotationStatus": "regrex.data.storage.annotation_storage",
     "InvalidAnnotationError": "regrex.data.storage.annotations",
     "MissingAnnotationError": "regrex.data.storage.annotations",
     "read_inventory": "regrex.data.storage.dataset_store",

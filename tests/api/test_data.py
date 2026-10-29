@@ -12,9 +12,9 @@ import torch
 import zarr
 from zarr.core.array import AsyncArray
 
-import regrex.data.storage.dataset_store as dataset_store
 import regrex.utils.memory as memory
 from regrex import Data
+from regrex.data.storage import annotation_storage, dataset_store, sequence_integrity, store_arrays
 from regrex.data.storage.annotation_access import add_annotation_variable, add_split
 from regrex.data.storage.annotations import InvalidAnnotationError, MissingAnnotationError
 from regrex.data.storage.target_storage import (
@@ -77,8 +77,8 @@ def test_opening_and_metadata_accessors_read_no_values(store: str, monkeypatch: 
     def fail(*args: object, **kwargs: object) -> None:
         raise AssertionError("metadata-only Data access read stored values")
 
-    monkeypatch.setattr(dataset_store, "_read_annotation", fail)
-    monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", fail)
+    monkeypatch.setattr(annotation_storage, "_read_annotation", fail)
+    monkeypatch.setattr(sequence_integrity, "_iter_stored_sequence_hashes", fail)
     monkeypatch.setattr(zarr.Array, "__getitem__", fail)
 
     data = Data(store)
@@ -543,7 +543,7 @@ def test_track_selection_and_target_need_no_sequence_verification(
     def fail(*args: object, **kwargs: object) -> None:
         raise AssertionError("track-only selection verified stored sequences")
 
-    monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", fail)
+    monkeypatch.setattr(sequence_integrity, "_iter_stored_sequence_hashes", fail)
 
     view = Data(value_store).select(tracks=["t_w"])
 
@@ -569,7 +569,7 @@ def test_derived_views_reuse_the_verified_source_annotation(value_store: str, mo
     def fail(*args: object, **kwargs: object) -> None:
         raise AssertionError("derived view re-verified stored sequences")
 
-    monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", fail)
+    monkeypatch.setattr(sequence_integrity, "_iter_stored_sequence_hashes", fail)
     view = data.select(sequences=["s_b", "s_c"])
 
     assert view.seq(ids=["s_c"]).shape == (1, INPUT_LENGTH)
@@ -592,9 +592,9 @@ def test_isel_preview_reads_no_sequence_annotations_or_payload(
     def fail(*args: object, **kwargs: object) -> None:
         raise AssertionError("positional selection scanned stored DNA")
 
-    monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", fail)
+    monkeypatch.setattr(sequence_integrity, "_iter_stored_sequence_hashes", fail)
     if not declare_strand:
-        monkeypatch.setattr(dataset_store, "_read_annotation", fail)
+        monkeypatch.setattr(annotation_storage, "_read_annotation", fail)
 
     view = Data(value_store).isel(sequences=[4, 1, 2], tracks=[3, 1]).isel(sequences=[2, 0])
     assert reads == []
@@ -734,11 +734,11 @@ def test_seq_memory_budget_matches_conversion_path(
     monkeypatch.setattr(memory, "available_memory_bytes", lambda: needed - 1)
     reads.clear()
     with pytest.raises(MemoryError, match="select fewer sequences"):
-        dataset_store.read_seq(group, slice(None), label="[human]")
+        store_arrays.read_seq(group, slice(None), label="[human]")
     assert reads == []
 
     monkeypatch.setattr(memory, "available_memory_bytes", lambda: needed)
-    actual = dataset_store.read_seq(group, slice(None), label="[human]")
+    actual = store_arrays.read_seq(group, slice(None), label="[human]")
     np.testing.assert_array_equal(actual, expected)
     assert actual.dtype == np.int64
 
@@ -838,7 +838,7 @@ def test_preview_spans_species_and_reads_only_the_tracks_annotation_with_a_stran
     def fail(*args: object, **kwargs: object) -> None:
         raise AssertionError("preview verified stored sequences")
 
-    monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", fail)
+    monkeypatch.setattr(sequence_integrity, "_iter_stored_sequence_hashes", fail)
     data = Data(paper_store)
     reads.clear()
 

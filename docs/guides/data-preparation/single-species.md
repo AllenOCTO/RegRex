@@ -175,7 +175,7 @@ For a verified continuous, unstranded assay:
 ```python
 from regrex import Data
 from regrex.data.storage.annotation_access import add_annotation_variable
-from regrex.data.storage.dataset_store import resolve
+from regrex.data.storage.annotation_storage import resolve
 from regrex.data.storage.target_storage import publish_target_metadata
 
 store, species = "/path/to/dataset.zarr", "human"
@@ -654,7 +654,7 @@ Then check that the created dataset matches these summaries:
 import pandas as pd
 import zarr
 
-from regrex.data.storage.dataset_store import resolve
+from regrex.data.storage.annotation_storage import resolve
 
 # Registered sequence annotation from the built dataset
 df = resolve("tests/fixtures/toy_dataset/dataset.zarr", "Homo_sapiens", "sequences").read()

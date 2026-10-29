@@ -34,6 +34,7 @@ import numpy as np
 
 from regrex.data.preparation.orthology import build_orthology_index, create_component_splits
 from regrex.data.storage.annotation_access import set_annotation_variables_many
+from regrex.data.storage.annotation_storage import resolve
 from regrex.data.storage.annotations import (
     ROLE_SPLIT,
     SPLIT_NAMES,
@@ -41,7 +42,6 @@ from regrex.data.storage.annotations import (
     AnnotationVariable,
     InvalidAnnotationError,
 )
-from regrex.data.storage.dataset_store import resolve
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import path_exists
 

@@ -19,7 +19,7 @@ import torch.distributed as dist
 import zarr
 from omegaconf import OmegaConf
 
-from regrex.data.storage import annotations, dataset_store, validation
+from regrex.data.storage import annotation_storage, annotations, dataset_store, sequence_integrity, validation
 from regrex.data.storage.validation_session import ValidationSession
 from regrex.utils.sequence_encoding import NUM_BASES
 from tests.data.test_validation_session import _module, _store
@@ -51,11 +51,11 @@ class _TrainingProbe(L.LightningModule):
 def _rank_worker(rank, store, rendezvous, output, scenario):
     """Importable spawn target; only setup errors count as validation outcomes."""
     result = {"rank": rank, "pid": os.getpid(), "scans": 0, "checks": 0, "schemas": 0}
-    original_hash = dataset_store._iter_stored_sequence_hashes
+    original_hash = sequence_integrity._iter_stored_sequence_hashes
     original_state = validation._state
     original_make = ValidationSession._snapshot
-    original_load = dataset_store._load_checked
-    original_read = dataset_store._read_annotation
+    original_load = annotation_storage._load_checked
+    original_read = annotation_storage._read_annotation
     original_schema = annotations.validate
 
     def hashed(group, **kwargs):
@@ -112,11 +112,11 @@ def _rank_worker(rank, store, rendezvous, output, scenario):
         species = ("mouse",) if scenario == "scope" and rank == 1 else ("human",)
         timeout = _VALIDATION_TIMEOUT if scenario == "timeout" else _GROUP_TIMEOUT
         with (
-            patch.object(dataset_store, "_iter_stored_sequence_hashes", side_effect=hashed),
+            patch.object(sequence_integrity, "_iter_stored_sequence_hashes", side_effect=hashed),
             patch.object(validation, "_state", side_effect=state),
             patch.object(ValidationSession, "_snapshot", snapshot),
-            patch.object(dataset_store, "_load_checked", side_effect=loaded),
-            patch.object(dataset_store, "_read_annotation", side_effect=read),
+            patch.object(annotation_storage, "_load_checked", side_effect=loaded),
+            patch.object(annotation_storage, "_read_annotation", side_effect=read),
             patch.object(annotations, "validate", side_effect=schema),
         ):
             local_store = Path(store).with_name(f"rank-{rank}.zarr") if scenario == "rank_local" else store

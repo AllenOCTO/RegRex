@@ -23,6 +23,7 @@ import numpy.typing as npt
 import xarray as xr
 import zarr
 
+from regrex.data.storage.annotation_storage import resolve
 from regrex.data.storage.annotations import (
     DESCRIPTION_ATTR,
     DUPLICATE_SEQUENCE_POLICY_ATTR,
@@ -34,14 +35,9 @@ from regrex.data.storage.annotations import (
     VariableInfo,
     to_frame,
 )
-from regrex.data.storage.dataset_store import (
-    SEQUENCE_HASH_VARIABLE,
-    DuplicateSequencePolicy,
-    open_store,
-    resolve,
-    species_group,
-    target_array_names,
-)
+from regrex.data.storage.dataset_store import open_store, species_group
+from regrex.data.storage.sequence_integrity import SEQUENCE_HASH_VARIABLE, DuplicateSequencePolicy
+from regrex.data.storage.store_arrays import target_array_names
 from regrex.data.storage.store_assembly import AnnotationTable, SpeciesPublication
 from regrex.data.storage.target_storage import (
     CELLTYPE_NAMES_ATTR,

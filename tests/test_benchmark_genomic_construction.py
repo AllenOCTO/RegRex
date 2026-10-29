@@ -14,7 +14,7 @@ import yaml
 import zarr
 
 from regrex.data.preparation import zarr_build
-from regrex.data.storage import dataset_store
+from regrex.data.storage import annotation_storage
 from scripts import benchmark_genomic_construction as benchmark
 from tests.data.store_helpers import make_store
 
@@ -228,7 +228,7 @@ def test_corruption_fails_comparison_including_final_partial_chunk(paired_stores
     if column in ("seq", "id", "target"):
         array = root["human"][column]
     else:
-        ref = dataset_store.resolve(right, "human", "sequences", verify=False)
+        ref = annotation_storage.resolve(right, "human", "sequences", verify=False)
         array = root[ref.entry.path][column]
     if column == "id":
         array[6] = "corrupt"

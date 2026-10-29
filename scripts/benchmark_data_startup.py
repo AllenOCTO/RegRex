@@ -25,7 +25,7 @@ import zarr
 from regrex.api.data import Data
 from regrex.data.loading.lightning_datamodule import ZarrDataModule
 from regrex.data.loading.zarr_dataset import SingleSpecieDataset
-from regrex.data.storage import annotations, dataset_store, validation
+from regrex.data.storage import annotation_storage, annotations, dataset_store, sequence_integrity, validation
 from regrex.training.composition import training_data
 from regrex.utils.logger import setup_logger
 
@@ -67,17 +67,17 @@ class Counters:
 def _count_work() -> Iterator[Counters]:
     """Wrap real calls without retaining arrays or adding reads; restore even on failure."""
     counts = Counters()
-    hash_sequences = dataset_store._iter_stored_sequence_hashes
-    read_annotation = dataset_store._read_annotation
+    hash_sequences = sequence_integrity._iter_stored_sequence_hashes
+    read_annotation = annotation_storage._read_annotation
     digest = annotations.annotation_digest
     validate_schema = annotations.validate
-    align_store = dataset_store.check_store_alignment
+    align_store = annotation_storage.check_store_alignment
     align_ids = annotations.check_alignment
-    project = dataset_store._read_partition_column
+    project = annotation_storage._read_partition_column
     open_group = zarr.open_group
     group_keys = zarr.Group.group_keys
     arrays = zarr.Group.arrays
-    require_present = dataset_store.require_present
+    require_present = annotation_storage.require_present
     alignment_depth = 0
     fingerprint = validation._file_fingerprint
 
@@ -160,14 +160,14 @@ def _count_work() -> Iterator[Counters]:
         patch.object(zarr, "open_group", opened),
         patch.object(zarr.Group, "group_keys", groups),
         patch.object(zarr.Group, "arrays", array_entries),
-        patch.object(dataset_store, "require_present", present),
-        patch.object(dataset_store, "_iter_stored_sequence_hashes", hashed),
-        patch.object(dataset_store, "_read_annotation", loaded),
+        patch.object(annotation_storage, "require_present", present),
+        patch.object(sequence_integrity, "_iter_stored_sequence_hashes", hashed),
+        patch.object(annotation_storage, "_read_annotation", loaded),
         patch.object(annotations, "annotation_digest", digested),
         patch.object(annotations, "validate", schema_checked),
-        patch.object(dataset_store, "check_store_alignment", aligned),
+        patch.object(annotation_storage, "check_store_alignment", aligned),
         patch.object(annotations, "check_alignment", ids_checked),
-        patch.object(dataset_store, "_read_partition_column", projected),
+        patch.object(annotation_storage, "_read_partition_column", projected),
         patch.object(validation, "_file_fingerprint", fingerprinted),
     ):
         yield counts

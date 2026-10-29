@@ -133,7 +133,7 @@ def training_data(
     species = list(preview["species"])
     split = preview["species"][species[0]]["split"] if len(species) == 1 else None
     if config is not None and split is not None:
-        from regrex.data.storage.dataset_store import _read_partition_column
+        from regrex.data.storage.annotation_storage import _read_partition_column
 
         column = split["column"] if split["method"] == "annotation" else "chromosome"
         rows = (config.get("selection") or {}).get("sequences")

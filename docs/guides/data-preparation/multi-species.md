@@ -512,7 +512,7 @@ batch = {
 ### Check split assignments
 
 ```python
-from regrex.data.storage.dataset_store import resolve
+from regrex.data.storage.annotation_storage import resolve
 
 store = "/scratch1/basal_ganglia_overlap/dataset.zarr"
 
@@ -535,7 +535,7 @@ for species in ['Homo_sapiens', 'Macaca_mulatta', 'Callithrix_jacchus']:
 ### Check orthology relationships
 
 ```python
-from regrex.data.storage.dataset_store import resolve
+from regrex.data.storage.annotation_storage import resolve
 
 store = "/scratch1/basal_ganglia_overlap/dataset.zarr"
 

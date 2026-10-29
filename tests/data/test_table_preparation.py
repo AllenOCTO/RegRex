@@ -18,8 +18,8 @@ from regrex.data.preparation.table_preparation import AnnotationColumn, Categori
 from regrex.data.preparation.table_source import read_table
 from regrex.data.preparation.target_conversion import categorical_labels, continuous_targets
 from regrex.data.storage import store_assembly
+from regrex.data.storage.annotation_storage import resolve
 from regrex.data.storage.annotations import PROVENANCE_ATTR
-from regrex.data.storage.dataset_store import resolve
 from regrex.data.targets.encoding import one_hot_targets
 
 SPECIES = "Homo_sapiens"

@@ -19,6 +19,7 @@ import pandas as pd
 import zarr
 
 from regrex._config.data import _compose_data_config
+from regrex.data.storage.annotation_storage import resolve
 from regrex.data.storage.annotations import (
     SEQUENCES,
     TRACKS,
@@ -34,14 +35,9 @@ from regrex.data.storage.data_view import (
     view_config,
 )
 from regrex.data.storage.dataset import RegRexDataset, SpeciesInfo, open_dataset
-from regrex.data.storage.dataset_store import (
-    open_store,
-    read_seq,
-    read_target,
-    resolve,
-    species_group,
-)
+from regrex.data.storage.dataset_store import open_store, species_group
 from regrex.data.storage.memory_store import MemoryStore, build_memory_store
+from regrex.data.storage.store_arrays import read_seq, read_target
 from regrex.data.storage.store_assembly import new_store_destination, publish_new_store, require_new_store_path
 from regrex.data.storage.store_export import publication_from_store_view
 from regrex.data.storage.target_storage import (  # TargetMetadata is re-exported as regrex.TargetMetadata.

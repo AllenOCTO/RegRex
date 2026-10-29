@@ -20,10 +20,9 @@ from typing import Literal, NoReturn, TypedDict, cast, get_args, get_type_hints
 import zarr
 from zarr.core.common import JSON
 
-from regrex.data.storage.dataset_store import (
+from regrex.data.storage.dataset_store import open_store, species_group
+from regrex.data.storage.store_arrays import (
     is_target_array_name,
-    open_store,
-    species_group,
     target_array,
     target_array_names,
 )

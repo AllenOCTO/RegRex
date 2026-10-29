@@ -433,8 +433,8 @@ def test_e_prepared_result_is_independent_of_caller_owned_configuration_and_meta
     import dataclasses
 
     from regrex.data.preparation.table_export import export_prepared_table
+    from regrex.data.storage.annotation_storage import resolve
     from regrex.data.storage.annotations import PROVENANCE_ATTR, VariableInfo
-    from regrex.data.storage.dataset_store import resolve
 
     rows = fx.STRICT_ROWS if preparation == "strict" else fx.ROWS
     fx.write_table(tmp_path / "t.tsv", rows)
@@ -511,8 +511,8 @@ def test_c_coordinate_annotations_keep_their_role_under_both_policies(
     assert data.sequences["chromosome"].tolist() == ["chr1", "chr2"]
     assert data.sequences["start"].tolist() == [100, 5000] and data.sequences["end"].tolist() == [110, 5010]
     assert data.sequences["left_pad"].tolist() == ([0, 0] if length == 10 else [2, 2])
+    from regrex.data.storage.annotation_storage import resolve
     from regrex.data.storage.annotations import ROLE_ATTR, ROLE_COORDINATE
-    from regrex.data.storage.dataset_store import resolve
 
     ds = resolve(report.store_path, SPECIES, "sequences").dataset()
     assert all(ds[name].attrs[ROLE_ATTR] == ROLE_COORDINATE for name in ("chromosome", "start", "end"))

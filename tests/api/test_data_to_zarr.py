@@ -18,8 +18,8 @@ from regrex.data.preparation.splitters import ColumnSplitter
 from regrex.data.preparation.table_export import prepare_table_store
 from regrex.data.preparation.table_preparation import CategoricalTarget
 from regrex.data.storage import store_assembly
+from regrex.data.storage.annotation_storage import resolve
 from regrex.data.storage.annotations import PROVENANCE_ATTR
-from regrex.data.storage.dataset_store import resolve
 from regrex.data.storage.target_storage import publish_target_metadata
 from tests.data.store_helpers import make_store
 from tests.data.test_table_export import LENGTH, SPECIES, messy_table, regression_dm, stored_masks

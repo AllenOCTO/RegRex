@@ -33,7 +33,7 @@ import yaml
 import zarr
 
 from regrex.data.preparation import zarr_build
-from regrex.data.storage import dataset_store
+from regrex.data.storage import annotation_storage, dataset_store
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -245,10 +245,10 @@ def compare_stores(reference: Path, candidate: Path, *, rows: int) -> dict:
             )
         compared_rows[name] = lg["seq"].shape[0]
         for axis in ("sequences", "tracks"):
-            lref = dataset_store.resolve(reference, name, axis, root=left, verify=False)
-            rref = dataset_store.resolve(candidate, name, axis, root=right, verify=False)
-            la = dataset_store.require_present(left, lref.entry)
-            ra = dataset_store.require_present(right, rref.entry)
+            lref = annotation_storage.resolve(reference, name, axis, root=left, verify=False)
+            rref = annotation_storage.resolve(candidate, name, axis, root=right, verify=False)
+            la = annotation_storage.require_present(left, lref.entry)
+            ra = annotation_storage.require_present(right, rref.entry)
             if set(la.array_keys()) != set(ra.array_keys()):
                 _fail(f"Mismatch in {name}/{axis} annotation columns.")
             for column in sorted(la.array_keys()):
@@ -264,7 +264,7 @@ def verify_store(path: Path, species: list[str]) -> dict:
     for name in species:
         for axis in ("sequences", "tracks"):
             started = perf_counter()
-            dataset_store.resolve(path, name, axis, root=root, inventory=inventory, verify=True)
+            annotation_storage.resolve(path, name, axis, root=root, inventory=inventory, verify=True)
             timings[f"{name}/{axis}"] = perf_counter() - started
     return timings
 

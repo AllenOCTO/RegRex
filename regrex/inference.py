@@ -141,7 +141,7 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
         Tuple of integer-encoded sequences (N, L) and metadata DataFrame.
     """
     from regrex.data.loading.zarr_dataset import SingleSpecieDataset
-    from regrex.data.storage.dataset_store import resolve as resolve_annotation
+    from regrex.data.storage.annotation_storage import resolve as resolve_annotation
 
     split = cfg_data.get("split", "test")
     species = cfg_data.get("species", "Homo_sapiens")

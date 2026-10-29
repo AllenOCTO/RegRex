@@ -7,7 +7,7 @@ import pandas as pd
 import zarr
 from numpy.typing import NDArray
 
-from regrex.data.storage.dataset_store import resolve
+from regrex.data.storage.annotation_storage import resolve
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)

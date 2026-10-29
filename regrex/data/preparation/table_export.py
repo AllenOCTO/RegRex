@@ -44,7 +44,7 @@ from regrex.data.storage.annotations import (
     VariableInfo,
     split_info,
 )
-from regrex.data.storage.dataset_store import DuplicateSequencePolicy
+from regrex.data.storage.sequence_integrity import DuplicateSequencePolicy
 from regrex.data.storage.store_assembly import (
     AnnotationTable,
     SpeciesPublication,

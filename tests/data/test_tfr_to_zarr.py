@@ -21,7 +21,8 @@ from regrex.data.preparation.tfr_to_zarr import (
     decode_target,
     extract_padded_indices,
 )
-from regrex.data.storage.dataset_store import UnsupportedDatasetError, resolve
+from regrex.data.storage.annotation_storage import resolve
+from regrex.data.storage.dataset_store import UnsupportedDatasetError
 from regrex.utils.remote_paths import is_remote
 from regrex.utils.sequence_encoding import N_INDEX, seq_to_indices
 from tests.data.store_helpers import make_store

@@ -43,8 +43,9 @@ from pyfaidx import Fasta
 from zarr.codecs import Blosc
 
 from regrex.data.storage.annotation_access import publish_frame, set_annotation_variables
+from regrex.data.storage.annotation_storage import resolve
 from regrex.data.storage.annotations import ROLE_SPLIT, AnnotationVariable, VariableInfo, split_info
-from regrex.data.storage.dataset_store import resolve, stamp_schema_version
+from regrex.data.storage.dataset_store import stamp_schema_version
 from regrex.data.storage.validation import invalidate_validation
 from regrex.utils.crop_geometry import (
     center_crop_bins_to_bp,

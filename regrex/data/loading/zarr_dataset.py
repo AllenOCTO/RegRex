@@ -12,17 +12,11 @@ import torch
 from torch.utils.data import Dataset, Sampler
 
 from regrex.data.loading.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
+from regrex.data.storage.annotation_storage import AnnotationRef, resolve
 from regrex.data.storage.annotations import ROLE_SPLIT, InvalidAnnotationError, MissingAnnotationError, split_variables
 from regrex.data.storage.dataset import resolve_store_path
-from regrex.data.storage.dataset_store import (
-    AnnotationInventory,
-    AnnotationRef,
-    open_store,
-    read_inventory,
-    resolve,
-    stored_shift_pad,
-    validate_species_arrays,
-)
+from regrex.data.storage.dataset_store import AnnotationInventory, open_store, read_inventory
+from regrex.data.storage.store_arrays import stored_shift_pad, validate_species_arrays
 from regrex.data.storage.target_storage import resolve_target_array
 from regrex.data.storage.validation_session import ValidationSession
 from regrex.data.targets.target_geometry import resolve_target_coordinates

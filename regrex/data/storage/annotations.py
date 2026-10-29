@@ -36,7 +36,7 @@ Integrity
 values, plus the sequence duplicate policy -- so rechunking or moving the store leaves it
 unchanged, while any semantic change invalidates it. Descriptions and provenance are excluded.
 
-This module holds the schema only; storage lives in :mod:`regrex.data.storage.dataset_store` and the
+This module holds the schema only; storage lives in :mod:`regrex.data.storage.annotation_storage` and the
 public write operations in :mod:`regrex.data.storage.annotation_access`.
 """
 

@@ -156,7 +156,8 @@ Additional safety contracts:
   contract with general rules (for example, "keys under `method` must be parameters of the selected preset"), and
   put old-to-new mappings in the release notes.
 * Flag backwards-compatibility implications explicitly in PRs.
-* Dataset schema and annotation publication contracts live in `regrex.data.storage.dataset_store`. Reuse the public
+* Dataset schema lives in `regrex.data.storage.dataset_store`; annotation publication contracts live in
+  `regrex.data.storage.annotation_storage`. Reuse the public
   helpers in `regrex.data.storage.annotation_access`; annotation updates require one writer with no concurrent readers.
 * Avoid loading complete datasets, checkpoints, or generated experiment outputs unless the task requires them.
 

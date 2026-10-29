@@ -130,7 +130,7 @@ misaligned, malformed or changed since registration), with a readable `detail`.
 ### Read annotations
 
 ```python
-from regrex.data.storage.dataset_store import resolve
+from regrex.data.storage.annotation_storage import resolve
 
 sequences = resolve(store, "human", "sequences").read() # pandas.DataFrame, id column first
 sequences["split"].value_counts()                       # train 3, val 1, test 1, unassigned 1
@@ -313,7 +313,7 @@ several variables in one publication. Other variables, their attrs and the prove
 |----------|---------|
 | `regrex.data.open_dataset(path)` | Metadata-only survey: species, shapes, annotation variables. |
 | `RegRexDataset.describe()` / `.verify_annotations()` | Summary / full integrity check of every annotation. |
-| `regrex.data.storage.dataset_store.resolve(store, species, axis)` | Registered annotation; `.read()` → DataFrame, `.dataset()` → Xarray. |
+| `regrex.data.storage.annotation_storage.resolve(store, species, axis)` | Registered annotation; `.read()` → DataFrame, `.dataset()` → Xarray. |
 | `regrex.data.storage.annotation_access.add_split(...)` / `add_annotation_variable(...)` | Add one described variable (creating sequences if needed). |
 | `regrex.data.storage.annotation_access.set_annotation_variables(...)` | Add or replace several variables in one publication. |
 | `regrex.data.storage.annotation_access.set_annotation_variables_many(...)` | The same for several species or axes, all or none. |

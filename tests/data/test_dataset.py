@@ -271,12 +271,12 @@ def test_open_dataset_lists_split_variables(tiny_dataset):
 
 def test_open_dataset_reads_no_annotation_values(tiny_dataset, monkeypatch):
     """Surveying a dataset uses annotation metadata only."""
-    import regrex.data.storage.dataset_store as dataset_store
+    from regrex.data.storage import annotation_storage
 
     def fail(*args, **kwargs):
         raise AssertionError("open_dataset loaded annotation values")
 
-    monkeypatch.setattr(dataset_store, "_read_annotation", fail)
+    monkeypatch.setattr(annotation_storage, "_read_annotation", fail)
     assert open_dataset(tiny_dataset["store"]).species
 
 
