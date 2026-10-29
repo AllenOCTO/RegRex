@@ -4,6 +4,26 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **data storage:** responsibilities previously implemented in
+    `regrex.data.storage.dataset_store` now have dedicated owners. Update deep imports
+    and monkeypatch targets using the mapping below; `dataset_store` does not re-export
+    these implementations.
+
+    | Symbols previously in `regrex.data.storage.dataset_store` | New owner |
+    | --- | --- |
+    | `Rows`, `validate_species_arrays`, `stored_shift_pad`, `model_input_length`, `read_seq`, `is_target_array_name`, `target_array_names`, `target_array`, `read_target`, `validate_sequence_input`, `validate_target_inputs`, `write_species_arrays` | `regrex.data.storage.store_arrays` |
+    | `SEQUENCE_HASH_VARIABLE`, `DUPLICATE_SEQUENCE_POLICY_ATTR`, `DuplicateSequencePolicy`, `SEQUENCE_HASH_BATCH_BYTES`, `check_sequence_integrity` and private hashing/duplicate-policy helpers | `regrex.data.storage.sequence_integrity` |
+    | `ANNOTATION_CHUNK_ROWS`, `AnnotationStatus`, `AnnotationRef`, `annotation_label`, `check_store_alignment`, `check_entry`, `require_present`, `variable_names`, `resolve`, `publish`, `publish_many` and private annotation readers/writers | `regrex.data.storage.annotation_storage` |
+
+    Store opening, schema/layout checks, species lookup and inventory records remain in
+    `dataset_store`. `ValidationSession` and `ValidationReport` remain in
+    `validation_session`; `annotations` remains the schema layer and `annotation_access`
+    remains the convenience API. Top-level public imports remain stable, and existing
+    datasets require **no schema migration**. Hash serialization, duplicate diagnostics,
+    read bounds, verification opt-outs, certificate invalidation and publication ordering
+    are unchanged. Publication still stages and verifies candidates before switching
+    the inventory and cleaning up superseded generations.
+
 * **data:** deep imports and Hydra `_target_` paths now follow package ownership.
     Top-level public imports from `regrex.data` and `regrex` remain stable and refer
     to the same implementations. Existing datasets require **no schema migration**:
