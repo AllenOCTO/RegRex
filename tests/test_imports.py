@@ -42,8 +42,72 @@ DATA_EXPORT_OWNERS = {
     "load_synthetic_sequences": "regrex.data.inputs.synthetic",
 }
 
+# Literal extraction contract: do not discover these from dataset_store, whose
+# absence of the moved bindings is precisely what this regression checks.
+EXTRACTED_STORAGE_SYMBOLS = {
+    "store_arrays": (
+        "validate_species_arrays",
+        "Rows",
+        "stored_shift_pad",
+        "model_input_length",
+        "_species_array",
+        "_n_selected",
+        "read_seq",
+        "_TARGET_PREFIX",
+        "is_target_array_name",
+        "target_array_names",
+        "target_array",
+        "read_target",
+        "_CANONICAL_DNA",
+        "validate_sequence_input",
+        "_validate_target_input",
+        "validate_target_inputs",
+        "write_species_arrays",
+    ),
+    "sequence_integrity": (
+        "SEQUENCE_HASH_VARIABLE",
+        "DUPLICATE_SEQUENCE_POLICY_ATTR",
+        "DuplicateSequencePolicy",
+        "_DUPLICATE_SEQUENCE_POLICIES",
+        "_SEQUENCE_HASH_TAG",
+        "SEQUENCE_HASH_BATCH_BYTES",
+        "_stored_sequence_hashes",
+        "_iter_stored_sequence_hashes",
+        "_duplicate_sequence_policy",
+        "_verify_sequence_integrity",
+        "check_sequence_integrity",
+    ),
+    "annotation_storage": (
+        "ANNOTATION_CHUNK_ROWS",
+        "AnnotationStatus",
+        "annotation_label",
+        "check_store_alignment",
+        "_load_checked",
+        "check_entry",
+        "AnnotationRef",
+        "require_present",
+        "variable_names",
+        "resolve",
+        "publish",
+        "_check_track_order_kept",
+        "publish_many",
+        "_write_annotation",
+        "_read_partition_column",
+        "_read_annotation",
+    ),
+}
+STORAGE_IMPORT_OWNERS = (
+    "dataset_store",
+    "store_arrays",
+    "sequence_integrity",
+    "annotation_storage",
+    "validation",
+    "validation_session",
+)
+
 # Explicit moved paths, not a scan of today's files: deleting an owner must not
-# silently remove its migration check. Encoding is new, not a moved flat module.
+# silently remove its migration check. Include the extracted storage owners too:
+# they must not acquire flat shims. Encoding is new, not a moved flat module.
 MOVED_MODULES = {
     "inputs": (
         "base",
@@ -57,11 +121,14 @@ MOVED_MODULES = {
     ),
     "storage": (
         "annotation_access",
+        "annotation_storage",
         "annotations",
         "data_view",
         "dataset",
         "dataset_store",
         "memory_store",
+        "sequence_integrity",
+        "store_arrays",
         "store_assembly",
         "store_export",
         "target_storage",
@@ -238,6 +305,7 @@ elif order == "api-first":
     from regrex import Data, TargetMetadata
 
 import regrex.data as data
+assert len(owners) == 26
 assert data.__all__ == list(owners)
 assert set(owners) <= set(dir(data))
 for name, module in owners.items():
@@ -259,6 +327,84 @@ assert regrex.Data is api.Data is Data
 assert regrex.TargetMetadata is api.TargetMetadata is TargetMetadata
 assert Data.__module__ == "regrex.api.data"
 assert TargetMetadata.__module__ == "regrex.data.storage.target_storage"
+
+from regrex.data.loading import lightning_datamodule, zarr_dataset
+from regrex.data.storage.validation_session import ValidationReport, ValidationSession
+assert lightning_datamodule.ValidationSession is zarr_dataset.ValidationSession is ValidationSession
+assert lightning_datamodule.ValidationReport is ValidationReport
+assert ValidationSession.__module__ == ValidationReport.__module__ == "regrex.data.storage.validation_session"
+"""
+    )
+
+
+@pytest.mark.parametrize("first", STORAGE_IMPORT_OWNERS)
+@pytest.mark.parametrize("reverse", [False, True], ids=["forward", "reverse"])
+def test_storage_extraction_import_orders_and_owner_identities(first: str, reverse: bool) -> None:
+    """Each owner starts cold; validation's reverse coordination edges stay deferred."""
+    _run_python(
+        f"""
+import inspect
+import sys
+from importlib import import_module
+from typing import get_type_hints
+
+prefix = "regrex.data.storage."
+first = {first!r}
+import_module(prefix + first)
+if first == "validation":
+    assert "torch" not in sys.modules
+    deferred = {{"dataset", "dataset_store", "annotation_storage", "store_arrays",
+                "sequence_integrity", "validation_session"}}
+    assert not {{prefix + name for name in deferred}} & sys.modules.keys()
+elif first in {{"dataset_store", "store_arrays", "sequence_integrity"}}:
+    deferred = {{"annotation_storage", "annotation_access", "validation_session"}}
+    if first == "dataset_store":
+        deferred |= {{"store_arrays", "sequence_integrity"}}
+    assert not {{prefix + name for name in deferred}} & sys.modules.keys()
+
+order = {STORAGE_IMPORT_OWNERS!r}
+for name in reversed(order) if {reverse!r} else order:
+    import_module(prefix + name)
+# store_arrays legitimately loads torch via the shared sequence encoding helpers;
+# only validation's own distributed coordination must defer that dependency.
+assert not any(
+    name == layer or name.startswith(layer + ".")
+    for name in sys.modules
+    for layer in ("regrex.data.loading", "regrex.data.preparation")
+)
+
+from regrex.data.storage import annotation_storage, dataset_store, sequence_integrity, store_arrays
+from regrex.data.storage import validation, validation_session
+assert annotation_storage.store is store_arrays.store is sequence_integrity.store is dataset_store
+assert annotation_storage._fail is dataset_store._fail
+assert annotation_storage.store_arrays is store_arrays
+assert annotation_storage.sequence_integrity is sequence_integrity
+assert validation_session.annotation_storage is annotation_storage
+assert validation_session.store is dataset_store
+assert validation_session.VALIDATION_ATTR is validation.VALIDATION_ATTR
+assert get_type_hints(validation_session.ValidationReport)["statuses"] == tuple[annotation_storage.AnnotationStatus, ...]
+assert get_type_hints(validation_session.ValidationSession.resolve)["return"] is annotation_storage.AnnotationRef
+
+for owner, names in {EXTRACTED_STORAGE_SYMBOLS!r}.items():
+    module = import_module(prefix + owner)
+    for name in names:
+        owned = getattr(module, name)
+        if inspect.isfunction(owned) or inspect.isclass(owned):
+            assert owned.__module__ == module.__name__, (owner, name)
+        assert not hasattr(dataset_store, name), ("dataset_store is an extraction facade", name)
+for name in ("ValidationSession", "ValidationReport"):
+    owned = getattr(validation_session, name)
+    assert owned.__module__ == validation_session.__name__
+    for module in (dataset_store, store_arrays, sequence_integrity, annotation_storage, validation):
+        assert not hasattr(module, name), (module.__name__, name)
+
+from regrex.data.storage import annotation_access
+for name in ("resolve", "publish", "publish_many", "annotation_label"):
+    assert getattr(annotation_access, name) is getattr(annotation_storage, name)
+import regrex.data as data
+assert data.AnnotationStatus is annotation_storage.AnnotationStatus
+assert data.AnnotationEntry is dataset_store.AnnotationEntry
+assert data.AnnotationInventory is dataset_store.AnnotationInventory
 """
     )
 
