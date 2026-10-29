@@ -252,7 +252,8 @@ def test_specificity_respects_selection_and_matches_stored_scorer(tmp_path, inpu
             [[100, 3, 0], [100, 0, 0], [100, 0, 0]],
             [[100, 1, 2], [100, 1, 2], [100, 4, 2]],
             [[100, 0, 0], [100, 0, 0], [100, 0, 0]],
-        ], dtype=np.float32,
+        ],
+        dtype=np.float32,
     )
     open_store(source, mode="a")["human"]["target"][:] = targets
     view = data.isel(sequences=[2, 0, 1], tracks=[2, 1])
@@ -288,7 +289,8 @@ def test_specificity_respects_selection_and_matches_stored_scorer(tmp_path, inpu
             ("max", "proportion"): [2 / 3, 3 / 4, 1],
             ("mean_all", "gini"): [0, 0, 1 / 2],
             ("max", "gini"): [1 / 6, 1 / 4, 1 / 2],
-        }[aggregator, method], dtype=np.float32,
+        }[aggregator, method],
+        dtype=np.float32,
     )
     expected_threshold = float(expected_scores.mean()) + float(expected_scores.std())
     np.testing.assert_allclose(actual.specificity, expected_scores)
