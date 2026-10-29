@@ -130,6 +130,24 @@ def test_large_unsigned_coordinates_do_not_wrap(start: int) -> None:
     _assert_preparation_matches(windows, {"chr1": 100}, 17, 3)
 
 
+def test_filtered_unsigned_outlier_restores_integer_coordinate_dtypes() -> None:
+    windows = pd.DataFrame(
+        {
+            "chrom": ["chr1"] * 3,
+            "start": np.array([40, 2**64 - 20, 0], dtype=np.uint64),
+            "end": np.array([43, 2**64 - 17, 3], dtype=np.uint64),
+        }
+    )
+    actual = _prepare_windows(windows, {"chr1": 100}, 17, 3, name="test")
+    pd.testing.assert_frame_equal(actual, _scalar_windows(windows, {"chr1": 100}, 17, 3))
+
+
+def test_surviving_extreme_coordinates_are_not_narrowed() -> None:
+    start = 2**63 + 40
+    windows = pd.DataFrame({"chrom": ["chr1"], "start": [start], "end": [start + 3]})
+    _assert_preparation_matches(windows, {"chr1": 2**64 - 1}, 17, 3)
+
+
 @pytest.mark.parametrize("chroms", [["missing"], ["chr1"], ["missing", "chr1"]])
 def test_all_filtered_rows_raise(chroms: list[str]) -> None:
     windows = pd.DataFrame({"chrom": chroms, "start": [100] * len(chroms), "end": [102] * len(chroms)})

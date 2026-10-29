@@ -138,6 +138,54 @@ def test_memory_disk_and_cfg_builds_preserve_values_geometry_and_export(tmp_path
 
 
 @pytest.mark.parametrize("disk", [False, True])
+@pytest.mark.parametrize("bin_size", [12, 4])
+def test_construction_with_header_only_track(tmp_path, inputs, disk, bin_size):
+    kwargs, _ = inputs
+    kwargs.update(bin_size=bin_size, n_workers=2)
+    reference = Data.from_bigwigs(**kwargs)
+    empty = tmp_path / "empty.bw"
+    with pyBigWig.open(str(empty), "w") as bw:
+        bw.addHeader([("chr1", 128), ("short", 8)])
+    kwargs["bigwigs"] = {**kwargs["bigwigs"], "empty": empty}
+    actual = Data.from_bigwigs(**kwargs, output=tmp_path / "with-empty.zarr" if disk else None)
+    np.testing.assert_array_equal(actual.target()[..., :-1], reference.target())
+    np.testing.assert_array_equal(actual.target()[..., -1], 0)
+    pd.testing.assert_frame_equal(actual.sequences, reference.sequences)
+    resolve(actual._dataset.store_path, "human", "sequences", verify=True)
+
+
+@pytest.mark.parametrize("disk", [False, True])
+@pytest.mark.parametrize("mode", ["scalar", "profile", "bed"])
+def test_construction_publishes_after_filtering_unsigned_outlier(tmp_path, inputs, disk, mode):
+    kwargs, frame = inputs
+    if mode == "profile":
+        kwargs.update(bin_size=4)
+    elif mode == "bed":
+        kwargs.update(bin_size=None, target_length=None)
+    reference = Data.from_bigwigs(**kwargs)
+    frame = pd.concat(
+        [
+            frame.astype({"start": "uint64", "end": "uint64"}),
+            pd.DataFrame(
+                {
+                    "chromosome": ["chr1"],
+                    "start": np.array([2**64 - 20], dtype=np.uint64),
+                    "end": np.array([2**64 - 17], dtype=np.uint64),
+                }
+            ),
+        ],
+        ignore_index=True,
+    )
+    assert frame.start.dtype == np.uint64
+    kwargs["regions"] = frame
+    actual = Data.from_bigwigs(**kwargs, output=tmp_path / "filtered.zarr" if disk else None)
+    np.testing.assert_array_equal(actual.seq(), reference.seq())
+    np.testing.assert_array_equal(actual.target(), reference.target())
+    pd.testing.assert_frame_equal(actual.sequences, reference.sequences)
+    resolve(actual._dataset.store_path, "human", "sequences", verify=True)
+
+
+@pytest.mark.parametrize("disk", [False, True])
 @pytest.mark.parametrize("declared", [False, True])
 def test_construction_preserves_optional_scientific_declarations(tmp_path, inputs, disk, declared):
     kwargs, _ = inputs
@@ -476,6 +524,9 @@ def test_default_construction_executes_rust_reads_and_closes_handles(inputs, mon
 
         def chroms(self):
             return self.reader.chroms()
+
+        def info(self):
+            return self.reader.info()
 
         def average_over_bed(self, path, **options):
             assert options == {"names": None, "stats": "mean0"}

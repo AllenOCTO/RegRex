@@ -1525,34 +1525,33 @@ class TestDP05CoordinateCorrection:
 
     def test_bigwig_query_error_raises_runtime_error(self, temp_dir):
         """A technical BigWig read failure must raise RuntimeError, not silently zero."""
-        from unittest.mock import patch
+        from unittest.mock import Mock, patch
 
-        import regrex.data.bigwig_signal as bw_signal
-
-        def bad_bigwig_bins(*args, **kwargs):
-            raise RuntimeError("disk I/O error")
+        import pybigtools
 
         bw_path = temp_dir / "dummy.bw"
         bw = pyBigWig.open(str(bw_path), "w")
         bw.addHeader([("chr1", 1000)])
+        bw.addEntries(["chr1"], [0], ends=[1000], values=[0.0])
         bw.close()
 
-        with patch.object(bw_signal, "bigwig_bins_intervals", side_effect=bad_bigwig_bins):
-            import regrex.data.zarr_build as zb
-
-            with patch.object(zb, "bigwig_bins_intervals", side_effect=bad_bigwig_bins):
-                with pytest.raises(RuntimeError, match="BigWig query failed"):
-                    read_bigwig_for_windows(
-                        bw_path=str(bw_path),
-                        chroms=["chr1"],
-                        starts=[0],
-                        ends=[1000],
-                        left_pads=[0],
-                        right_pads=[0],
-                        T=10,
-                        L=1000,
-                        agg_name="mean",
-                    )
+        reader = Mock(wraps=pybigtools.open(str(bw_path)))
+        reader.values.side_effect = OSError("disk I/O error")
+        with patch.object(pybigtools, "open", return_value=reader):
+            with pytest.raises(RuntimeError, match="BigWig query failed.*disk I/O error"):
+                read_bigwig_for_windows(
+                    bw_path=str(bw_path),
+                    chroms=["chr1"],
+                    starts=[0],
+                    ends=[1000],
+                    left_pads=[0],
+                    right_pads=[0],
+                    T=10,
+                    L=1000,
+                    agg_name="mean",
+                )
+        reader.values.assert_called_once()
+        reader.close.assert_called_once()
 
     def test_target_invalidity_in_sequence_annotation(self, temp_dir):
         """write_species stores tgt_n_left_invalid / tgt_n_right_invalid in the sequence annotation."""
