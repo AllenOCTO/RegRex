@@ -478,7 +478,8 @@ class Data:
             bin_size: Width of each output bin; required when ``target_length`` is given.
             target_alignment: ``bin_grid`` aligns whole bins; ``bp_centered`` centers
                 the scoring region in bases, including scalar targets.
-            aggregation_method: Mean or sum signal within each bin.
+            aggregation_method: Mean or sum signal within each bin. Uncovered bases
+                contribute zero; means divide by the full bin width.
             shift_pad: Extra stored bases on either side for later stochastic shifts.
             chrom_mapping: Optional chromosome-name mapping for stored annotations/IDs.
             target_metadata: Optional declaration for ``"target"``; omitted kind remains unknown.
@@ -506,6 +507,8 @@ class Data:
         Failed builds remove their private destination. Disk publication is staged and
         requires one exclusive writer. Memory estimates are not hard process limits;
         disk builds retain region annotations in RAM but never all DNA/target values.
+        Signal extraction uses pybigtools: bounded temporary BED files for scalar
+        targets (also for memory builds), and bounded exact raw reads for profiles.
         """
         from regrex.data.zarr_build import write_species
 

@@ -93,7 +93,7 @@ DuplicateSequencePolicy = Literal["auto", "allow", "reject"]
 _DUPLICATE_SEQUENCE_POLICIES = frozenset({"auto", "allow", "reject"})
 _SEQUENCE_HASH_TAG = b"regrex-sequence-sha256-v1\0"
 SEQUENCE_HASH_BATCH_BYTES = 64 * 1024 * 1024
-"""Maximum uncompressed sequence bytes read in one hash batch."""
+"""Budget for decoded/canonical sequence buffers and hash output (at least one row)."""
 
 
 PRE_RELEASE_AXIS = "regions"
@@ -650,8 +650,9 @@ def _iter_stored_sequence_hashes(group: zarr.Group, *, label: str) -> Iterator[t
     """Yield row offsets and deterministic SHA-256 hashes in bounded batches.
 
     The serialization is a version tag, little-endian NumPy dtype string, row shape, and
-    C-contiguous little-endian row bytes. The budget includes requested sequence bytes
-    and hash output, with a minimum of one row. Zarr may decode larger physical chunks.
+    C-contiguous little-endian row bytes. The budget includes both decoded and canonical
+    sequence buffers plus hash output, with a minimum of one row. Zarr may decode larger
+    physical chunks internally; retained caller outputs are outside this batch budget.
     """
     sequence = cast(zarr.Array, group["seq"])
     n_rows = int(sequence.shape[0])
@@ -659,20 +660,25 @@ def _iter_stored_sequence_hashes(group: zarr.Group, *, label: str) -> Iterator[t
     dtype = np.dtype(sequence.dtype).newbyteorder("<")
     header = _SEQUENCE_HASH_TAG + f"{dtype.str}\0{','.join(map(str, row_shape))}\0".encode()
     row_bytes = max(1, int(np.prod(row_shape, dtype=np.int64)) * dtype.itemsize)
-    storage_chunk_rows = int(sequence.chunks[0])
-    bytes_per_row = row_bytes + np.dtype("<U64").itemsize
-    batch_rows = max(1, min(storage_chunk_rows, SEQUENCE_HASH_BATCH_BYTES // bytes_per_row))
+    # A dtype/endian or layout conversion may coexist with the decoded read. Do not
+    # cap logical reads at storage chunks: small chunks otherwise cause tiny requests.
+    bytes_per_row = 2 * row_bytes + np.dtype("<U64").itemsize
+    batch_rows = max(1, SEQUENCE_HASH_BATCH_BYTES // bytes_per_row)
     with tqdm(total=n_rows, desc=f"Hashing DNA: {label}", unit="row", disable=None) as progress:
         for start in range(0, n_rows, batch_rows):
             stop = min(start + batch_rows, n_rows)
-            values = np.asarray(sequence[start:stop], dtype=dtype)
+            values = np.ascontiguousarray(sequence[start:stop], dtype=dtype)
             hashes = np.empty(stop - start, dtype="<U64")
             for index, row in enumerate(values):
                 hasher = hashlib.sha256(header)
-                hasher.update(np.ascontiguousarray(row))
+                hasher.update(row)
                 hashes[index] = hasher.hexdigest()
+            # Do not keep the previous decoded batch (including its last row view)
+            # alive while allocating the next read or while the caller consumes hashes.
+            del row, values
             progress.update(stop - start)
             yield start, hashes
+            del hashes
 
 
 def _duplicate_sequence_policy(ds: xr.Dataset, *, label: str, required: bool) -> DuplicateSequencePolicy:

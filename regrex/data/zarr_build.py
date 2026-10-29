@@ -1,9 +1,9 @@
 import collections
 import hashlib
-import math
 import multiprocessing as mp
 import time
 from collections.abc import Mapping
+from contextlib import ExitStack, closing
 from pathlib import Path
 from typing import Literal, NoReturn
 
@@ -19,6 +19,7 @@ from zarr.codecs import Blosc
 
 from regrex.data.annotation_access import publish_frame
 from regrex.data.annotations import ROLE_ATTR, ROLE_STRAND, STRAND_VALUES, TRACKS, VariableInfo
+from regrex.data.bigwig_backend import prepare_window_queries, read_pybigtools_queries
 from regrex.data.bigwig_signal import bigwig_bins_intervals
 from regrex.data.dataset_store import read_inventory, resolve, stamp_schema_version, store_path_of
 from regrex.data.target_geometry import TargetAlignment, target_bounds
@@ -233,7 +234,7 @@ def read_bigwig_for_windows(
     L: int,
     agg_name: Literal["mean", "sum"],
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Read a single bigwig file for a batch of windows, binning in conceptual coordinates.
+    """Read exact bigWig signal with bounded pybigtools queries in conceptual coordinates.
 
     Each window has a conceptual genomic interval of length ``L`` divided into ``T``
     equal bins of ``bin_size = L // T`` bp each.  When padding is present (``left_pads``
@@ -267,70 +268,8 @@ def read_bigwig_for_windows(
         ValueError: If ``L`` is not divisible by ``T``.
         RuntimeError: On a bigwig query exception for any window.
     """
-    if L % T != 0:
-        msg = f"L={L} must be divisible by T={T}"
-        logger.error(msg)
-        raise ValueError(msg)
-    bin_size = L // T
-
-    bw = pyBigWig.open(bw_path)
-
-    n_windows = len(chroms)
-    targets = np.zeros((n_windows, T), dtype=np.float32)
-    target_mask = np.ones((n_windows, T), dtype=bool)
-
-    for k in range(n_windows):
-        c = chroms[k]
-        s = int(starts[k])  # real genomic start
-        e = int(ends[k])  # real genomic end
-        lpad = int(left_pads[k])
-        rpad = int(right_pads[k])
-
-        if lpad == 0 and rpad == 0:
-            # Fast path: no padding — bin the full real span directly.
-            try:
-                targets[k] = bigwig_bins_intervals(bw, c, s, e, T, agg_name=agg_name, require_chrom=False)
-            except Exception as exc:
-                msg = f"BigWig query failed for '{bw_path}' window {c}:{s}-{e}: {exc}"
-                logger.error(msg)
-                raise RuntimeError(msg) from exc
-            continue
-
-        # Conceptual start of this window in genomic coordinates (may be < 0).
-        t0 = s - lpad
-
-        # Determine valid bin range.  Bin i spans [t0 + i*bin_size, t0 + (i+1)*bin_size).
-        # A bin is fully valid iff its entire span lies within [s, e):
-        #   t0 + i*bin_size >= s  →  i >= lpad / bin_size  →  i >= ceil(lpad / bin_size)
-        #   t0 + (i+1)*bin_size <= e  →  (i+1)*bin_size <= L - rpad  →  i < (L - rpad) / bin_size
-        first_valid = math.ceil(lpad / bin_size)
-        last_valid_excl = (L - rpad) // bin_size  # floor: bin must fit entirely within real span
-
-        # Mark padded/boundary bins invalid.
-        if first_valid > 0:
-            target_mask[k, :first_valid] = False
-        if last_valid_excl < T:
-            target_mask[k, last_valid_excl:] = False
-
-        if first_valid >= last_valid_excl:
-            # Entire window is padded; nothing to query.
-            continue
-
-        # Genomic coordinates of the contiguous valid bin range.
-        query_start = t0 + first_valid * bin_size  # >= s
-        query_end = t0 + last_valid_excl * bin_size  # <= e
-        n_valid = last_valid_excl - first_valid
-
-        try:
-            vals = bigwig_bins_intervals(bw, c, query_start, query_end, n_valid, agg_name=agg_name, require_chrom=False)
-            targets[k, first_valid:last_valid_excl] = vals
-        except Exception as exc:
-            msg = f"BigWig query failed for '{bw_path}' bins {c}:{query_start}-{query_end}: {exc}"
-            logger.error(msg)
-            raise RuntimeError(msg) from exc
-
-    bw.close()
-    return targets, target_mask
+    queries, target_mask = prepare_window_queries(chroms, starts, ends, left_pads, right_pads, T, L)
+    return read_pybigtools_queries(bw_path, queries, len(chroms), T, agg_name), target_mask
 
 
 def _declaration_error(name: str, message: str) -> NoReturn:
@@ -436,6 +375,111 @@ def _region_frame(regions: str | Path | pd.DataFrame) -> pd.DataFrame:
     return windows
 
 
+def _add_timing(timings: dict[str, float] | None, key: str, started: float) -> None:
+    """Accumulate elapsed wall seconds without requiring instrumentation from callers."""
+    if timings is not None:
+        timings[key] = timings.get(key, 0.0) + time.perf_counter() - started
+
+
+def _prepare_windows(
+    windows: pd.DataFrame, chrom_lengths: Mapping[str, int], L: int, shift_pad: int, *, name: str
+) -> pd.DataFrame:
+    """Vectorize the scalar adjustment/clip contracts for validated region rows.
+
+    Direct FASTA names win over chr/nochr aliases. Equal-length intervals deliberately
+    bypass central clipping, as in ``adjust_sequence_to_length``; wide clipping still
+    applies and raises for non-overlapping windows. Filtering never changes row order.
+    """
+    resolved = {}
+    for chrom in windows["chrom"].unique():
+        alt = chrom[3:] if chrom.startswith("chr") else f"chr{chrom}"
+        resolved[chrom] = chrom if chrom in chrom_lengths else alt if alt in chrom_lengths else None
+    actual_chroms = windows["chrom"].map(resolved)
+    known = actual_chroms.notna().to_numpy()
+    for chrom, start, end in windows.loc[~known, ["chrom", "start", "end"]].itertuples(index=False, name=None):
+        logger.warning(f"[{name}] Skipping window {chrom}:{start}-{end} - chromosome not in FASTA")
+
+    selected = windows.loc[known]
+    chroms = actual_chroms.to_numpy()[known]
+    # BED integers can exceed int64. Retain Python-integer arithmetic for that rare
+    # case rather than wrapping coordinates during centering or flank expansion.
+    limit = np.iinfo(np.int64)
+    margin = L + 2 * shift_pad
+    extreme = bool(len(selected)) and any(
+        int(selected[column].max()) > limit.max - margin or int(selected[column].min()) < limit.min + margin
+        for column in ("start", "end")
+    )
+    dtype = object if extreme or any(length > limit.max - margin for length in chrom_lengths.values()) else np.int64
+    starts = selected["start"].to_numpy(dtype=dtype)
+    ends = selected["end"].to_numpy(dtype=dtype)
+    lengths = np.asarray([chrom_lengths[chrom] for chrom in chroms], dtype=dtype)
+    current_lengths = ends - starts
+    equal = current_lengths == L
+    delta = current_lengths - L
+    # Extension rounds toward zero, not floor: odd surplus fill belongs on the right.
+    full_starts = starts + np.where(delta >= 0, delta // 2, -((-delta) // 2))
+    full_ends = full_starts + L
+    left_pads = np.where(equal, 0, np.maximum(-full_starts, 0))
+    right_pads = np.where(equal, 0, np.maximum(full_ends - lengths, 0))
+    new_starts = full_starts + left_pads
+    new_ends = full_ends - right_pads
+    valid = equal | ((lengths > 0) & (new_ends > new_starts))
+    # Only exceptional rows need the scalar path (and its existing diagnostics).
+    for index in np.flatnonzero(~valid):
+        adjust_sequence_to_length(str(chroms[index]), int(starts[index]), int(ends[index]), L, int(lengths[index]))
+
+    wide_full_starts = full_starts - shift_pad
+    wide_full_ends = full_starts + L + shift_pad
+    wide_left_pads = np.maximum(-wide_full_starts, 0)
+    wide_right_pads = np.maximum(wide_full_ends - lengths, 0)
+    wide_starts = wide_full_starts + wide_left_pads
+    wide_ends = wide_full_ends - wide_right_pads
+    bad_wide = valid & ((lengths < 1) | (wide_ends <= wide_starts))
+    if bad_wide.any():
+        index = int(np.flatnonzero(bad_wide)[0])
+        clip_window_to_chromosome(int(wide_full_starts[index]), int(wide_full_ends[index]), int(lengths[index]))
+
+    filtered_count = len(windows) - int(valid.sum())
+    if filtered_count:
+        logger.info(f"[{name}] Filtered out {filtered_count} windows that couldn't be adjusted")
+    if not valid.any():
+        _declaration_error(name, "no valid windows after adjustment")
+    return pd.DataFrame(
+        {
+            "chrom": chroms[valid],
+            "start": new_starts[valid],
+            "end": new_ends[valid],
+            "left_pad": left_pads[valid],
+            "right_pad": right_pads[valid],
+            "wide_start": wide_starts[valid],
+            "wide_end": wide_ends[valid],
+            "wide_left_pad": wide_left_pads[valid],
+            "wide_right_pad": wide_right_pads[valid],
+            "orig_start": starts[valid],
+            "orig_end": ends[valid],
+        }
+    )
+
+
+def _compute_target_windows(
+    starts: np.ndarray,
+    ends: np.ndarray,
+    left_pads: np.ndarray,
+    right_pads: np.ndarray,
+    seq_length: int,
+    target_length: int,
+    offset: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Array form of ``compute_target_window`` with one prevalidated target-bounds offset."""
+    full_starts = starts - left_pads
+    assert np.all(full_starts + seq_length == ends + right_pads), "Inconsistent window geometry"
+    t0 = full_starts + offset
+    t1 = t0 + target_length
+    tgt_starts = np.maximum(t0, starts)
+    tgt_ends = np.minimum(t1, ends)
+    return tgt_starts, tgt_ends, np.maximum(0, tgt_starts - t0), np.maximum(0, t1 - tgt_ends)
+
+
 def write_species(
     root: zarr.Group,
     name: str,
@@ -457,7 +501,9 @@ def write_species(
     target_alignment: TargetAlignment = "bin_grid",
     target_metadata: Mapping[str, TargetMetadata] | None = None,
     track_strands: Mapping[str, str] | None = None,
-):
+    *,
+    timings: dict[str, float] | None = None,
+) -> None:
     """Build one species, preserving absent declarations as unknown with a warning.
 
     ``target_metadata`` declares the ``target`` array using the shared metadata schema.
@@ -465,7 +511,14 @@ def write_species(
     Neither target kind nor strandedness is inferred from values or storage dtype.
     Run with exclusive store access. Resolved declarations must agree with an existing build.
     ``bed_path`` also accepts a coordinate-only DataFrame with chromosome/start/end columns.
+    Signal extraction always uses exact, bounded pybigtools reads.
+    ``timings`` accumulates wall-clock seconds across calls. ``bigwig_read`` includes
+    worker orchestration and result assembly; ``annotation_publication`` includes
+    the validation performed internally by publication. ``total`` includes all work
+    on successful builds; components are not required to sum to it.
     """
+    total_started = time.perf_counter()
+    stage_started = total_started
     for field, value in {
         "sequence_length": L,
         "batch_size": B,
@@ -497,10 +550,6 @@ def write_species(
     with Fasta(fasta_path) as fa:
         chrom_lengths = {chrom_name: len(fa[chrom_name]) for chrom_name in fa.keys()}
 
-    # Adjust windows and track which are valid
-    adjusted_windows = []
-    filtered_count = 0
-
     # Target region resolution. Three cases:
     #   1. Neither bin_size nor target_length given -> BED-region mode: score
     #      accessibility over each original BED region as a single bin (T=1).
@@ -527,7 +576,7 @@ def write_species(
             msg = f"[{name}] target_length={target_length} must satisfy 0 < target_length <= L={L}"
             logger.error(msg)
             raise ValueError(msg)
-        target_bounds(L, target_length, bin_size, target_alignment)
+        target_offset, _ = target_bounds(L, target_length, bin_size, target_alignment)
         T = target_length // bin_size
 
     chunk_size = 8 if chunk_size is None else chunk_size
@@ -538,73 +587,7 @@ def write_species(
         raise ValueError(msg)
     L_wide = L + 2 * shift_pad
 
-    for _, row in windows.iterrows():
-        chrom, start, end = str(row["chrom"]), int(row["start"]), int(row["end"])
-
-        # Get chromosome length (try direct name and chr/nochr variants)
-        chrom_len = None
-        actual_chrom = chrom
-        if chrom in chrom_lengths:
-            chrom_len = chrom_lengths[chrom]
-        else:
-            alt = chrom[3:] if chrom.startswith("chr") else f"chr{chrom}"
-            if alt in chrom_lengths:
-                chrom_len = chrom_lengths[alt]
-                actual_chrom = alt
-
-        if chrom_len is None:
-            logger.warning(f"[{name}] Skipping window {chrom}:{start}-{end} - chromosome not in FASTA")
-            filtered_count += 1
-            continue
-
-        # Adjust window to exact length L. This defines coords/target geometry
-        # and is unchanged by shift_pad.
-        new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length(
-            actual_chrom, start, end, L, chrom_len
-        )
-
-        if not success:
-            filtered_count += 1
-            continue
-
-        # The stored "seq" row is the L window plus shift_pad flanking bases on each
-        # side, derived from the L window (not re-centred on the raw interval) so the
-        # central L slice of the stored row is exactly the unshifted model input. Where
-        # a flank runs off the contig it is padding, counted in wide_left_pad/wide_right_pad
-        # (which equal left_pad/right_pad when shift_pad == 0). coords keep describing the
-        # central L window above.
-        full_start = new_start - left_pad  # genomic coord of the L window's first position
-        wide_start, wide_end, wide_left_pad, wide_right_pad = clip_window_to_chromosome(
-            full_start - shift_pad, full_start + L + shift_pad, chrom_len
-        )
-
-        adjusted_windows.append(
-            {
-                "chrom": actual_chrom,
-                "start": new_start,
-                "end": new_end,
-                "left_pad": left_pad,
-                "right_pad": right_pad,
-                "wide_start": wide_start,
-                "wide_end": wide_end,
-                "wide_left_pad": wide_left_pad,
-                "wide_right_pad": wide_right_pad,
-                # Original BED coordinates, used as the scoring region in BED-region mode.
-                "orig_start": start,
-                "orig_end": end,
-            }
-        )
-
-    if filtered_count > 0:
-        logger.info(f"[{name}] Filtered out {filtered_count} windows that couldn't be adjusted")
-
-    if not adjusted_windows:
-        msg = f"[{name}] no valid windows after adjustment"
-        logger.error(msg)
-        raise ValueError(msg)
-
-    # Create adjusted dataframe
-    windows_df = pd.DataFrame(adjusted_windows)
+    windows_df = _prepare_windows(windows, chrom_lengths, L, shift_pad, name=name)
     chroms = windows_df["chrom"].tolist()
     starts = windows_df["start"].values
     ends = windows_df["end"].values
@@ -629,14 +612,9 @@ def write_species(
         # Central `target_length` slice of each stored window. When
         # target_length == L these equal the full-window coords, leaving the
         # default binning unchanged.
-        tgt_coords = [
-            compute_target_window(s, e, lp, rp, L, target_length, bin_size, target_alignment)
-            for s, e, lp, rp in zip(starts, ends, left_pads, right_pads, strict=True)
-        ]
-        tgt_starts = np.array([c[0] for c in tgt_coords])
-        tgt_ends = np.array([c[1] for c in tgt_coords])
-        tgt_left_pads = np.array([c[2] for c in tgt_coords])
-        tgt_right_pads = np.array([c[3] for c in tgt_coords])
+        tgt_starts, tgt_ends, tgt_left_pads, tgt_right_pads = _compute_target_windows(
+            starts, ends, left_pads, right_pads, L, target_length, target_offset
+        )
 
     N, F = len(windows_df), len(bigwigs)
     row_bytes = L_wide * (NUM_BASES * np.dtype("float32").itemsize if store_seq_onehot else np.dtype("int8").itemsize)
@@ -673,6 +651,8 @@ def write_species(
         logger.error(msg)
         raise ValueError(msg)
 
+    _add_timing(timings, "window_preparation", stage_started)
+    stage_started = time.perf_counter()
     # zarr v3 arrays
     stamp_schema_version(root)
     invalidate_validation(root)
@@ -716,18 +696,24 @@ def write_species(
     # let the dataset reconstruct target_mask without reading back the full target array.
     all_tgt_n_left_invalid = np.zeros(N, dtype=np.int32)
     all_tgt_n_right_invalid = np.zeros(N, dtype=np.int32)
+    _add_timing(timings, "storage_setup", stage_started)
 
     logger.debug(f"[{name}] Starting processing with {n_workers} workers")
 
-    fa = Fasta(fasta_path)
-    try:
+    with ExitStack() as resources:
+        stage_started = time.perf_counter()
+        fa = resources.enter_context(closing(Fasta(fasta_path)))
+        _add_timing(timings, "sequence_extraction", stage_started)
+        stage_started = time.perf_counter()
+        pool = resources.enter_context(mp.Pool(processes=n_workers)) if n_workers > 1 else None
+        _add_timing(timings, "bigwig_read", stage_started)
         for i in range(0, N, B):
-            batch_start = time.time()
+            batch_start = time.perf_counter()
             j = min(i + B, N)
             b = j - i
 
             # Sequences (single-threaded, fast enough)
-            seq_time_start = time.time()
+            seq_time_start = time.perf_counter()
             if store_seq_onehot:
                 seq_batch = np.zeros((b, L_wide, 4), dtype=np.float32)
             else:
@@ -769,10 +755,11 @@ def write_species(
                 else:
                     seq_batch[k] = seq_to_indices(sseq)
 
-            seq_time = time.time() - seq_time_start
+            seq_time = time.perf_counter() - seq_time_start
+            _add_timing(timings, "sequence_extraction", seq_time_start)
 
             # BigWigs (parallelized)
-            bw_time_start = time.time()
+            bw_time_start = time.perf_counter()
 
             # BigWig signal is binned over the central target region, not the
             # full stored window (which may include flanking context / padding).
@@ -803,9 +790,8 @@ def write_species(
             ]
 
             # Read all bigwigs in parallel
-            if n_workers > 1:
-                with mp.Pool(processes=n_workers) as pool:
-                    results = pool.starmap(read_bigwig_for_windows, worker_args)
+            if pool is not None:
+                results = pool.starmap(read_bigwig_for_windows, worker_args)
             else:
                 # Single-threaded fallback
                 results = [read_bigwig_for_windows(*args) for args in worker_args]
@@ -820,8 +806,6 @@ def write_species(
             for f_idx, (track_targets, track_mask) in enumerate(results):
                 tgt_batch[:, :, f_idx] = track_targets
                 batch_mask &= track_mask
-
-            bw_time = time.time() - bw_time_start
 
             # Compute per-window invalid bin counts from batch_mask.
             # The sequence annotation represents contiguous invalid edge runs, so fail
@@ -842,22 +826,26 @@ def write_species(
                 all_tgt_n_left_invalid[i + k] = first_valid
                 all_tgt_n_right_invalid[i + k] = T - last_valid_excl
 
+            bw_time = time.perf_counter() - bw_time_start
+            _add_timing(timings, "bigwig_read", bw_time_start)
             # Write
-            write_time_start = time.time()
+            write_time_start = time.perf_counter()
             seq_arr[i:j] = seq_batch
             tgt_arr[i:j] = tgt_batch
-            write_time = time.time() - write_time_start
+            write_time = time.perf_counter() - write_time_start
+            _add_timing(timings, "array_writes", write_time_start)
 
-            batch_time = time.time() - batch_start
+            batch_time = time.perf_counter() - batch_start
 
             if ((i // B) % 1) == 0:  # Log every batch
                 logger.debug(
                     f"[{name}] wrote {j}/{N} "
                     f"(total:{batch_time:.1f}s = seq:{seq_time:.1f}s + bw:{bw_time:.1f}s + write:{write_time:.1f}s)"
                 )
-    finally:
-        fa.close()
+        stage_started = time.perf_counter()
+    _add_timing(timings, "bigwig_read", stage_started)
 
+    stage_started = time.perf_counter()
     # Sequence coords — includes target-invalidity counts so the dataset can
     # reconstruct target_mask without re-reading the target array.
     coords = pd.DataFrame(
@@ -890,7 +878,9 @@ def write_species(
     id_arr[:] = np.array(id_list, dtype=f"U{max_len_id}")
     id_arr.attrs["description"] = "Window identifiers aligned row-for-row with the sequence annotation"
     logger.info(f"[{name}] Added id array: shape={id_arr.shape}")
+    _add_timing(timings, "id_writing", stage_started)
 
+    stage_started = time.perf_counter()
     store_path = store_path_of(root)
     sequences_entry = publish_frame(
         store_path,
@@ -911,6 +901,7 @@ def write_species(
             "target_alignment": None if bed_region_mode else target_alignment,
             "shift_pad": shift_pad,
             "aggregation_method": agg_name,
+            "bigwig_backend": "pybigtools",
             "batch_size": B,
             "n_workers": n_workers,
             "chunk_size": chunk_size,
@@ -942,6 +933,7 @@ def write_species(
     logger.info(f"[{name}] published tracks annotation: {tracks_entry.path}")
     if target_metadata is not None:
         publish_target_metadata(store_path, name, target_metadata)
+    _add_timing(timings, "annotation_publication", stage_started)
 
     if alignment_dir and other_species:
         logger.info(f"[{name}] Adding cross-species similarity...")
@@ -1003,9 +995,17 @@ def write_species(
         sim_arr.attrs["target_species"] = other_species
         sim_arr.attrs["description"] = "Cross-species similarity percentages (aligned_percent from alignments)"
         logger.info(f"[{name}] Added similarity array: shape={sim_arr.shape}")
+    _add_timing(timings, "total", total_started)
 
 
-def build_from_cfg(cfg: dict):
+def build_from_cfg(cfg: dict, *, timings: dict[str, float] | None = None) -> None:
+    """Build configured species, aggregating stage timings and including preflight in total.
+
+    The same timing dictionary is forwarded to each species; nested species totals
+    are counted once. See :func:`write_species` for stage and validation boundaries.
+    """
+    total_started = time.perf_counter()
+    previous_total = timings.get("total", 0.0) if timings is not None else 0.0
     # Preflight every species before creating the output or replacing any arrays.
     declarations = {
         sp: _resolve_declarations(sp, spec["bigwigs"], spec.get("target_metadata"), spec.get("track_strands"))
@@ -1067,7 +1067,10 @@ def build_from_cfg(cfg: dict):
             target_alignment=cfg.get("target_alignment", "bin_grid"),
             target_metadata=declarations[sp][0],
             track_strands=declarations[sp][1],
+            timings=timings,
         )
+    if timings is not None:
+        timings["total"] = previous_total + time.perf_counter() - total_started
 
 
 @hydra.main(version_base=None, config_path="../../conf", config_name="data_preprocess")
