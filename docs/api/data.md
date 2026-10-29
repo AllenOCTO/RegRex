@@ -1,5 +1,21 @@
 # Data API
 
+!!! tip "TL;DR"
+  Use `from regrex import Data` for dataset workflows and
+  `from regrex.data import SequenceData, GenomicData` for sequence containers.
+  These public imports are stable; deep imports use the owning packages below.
+
+| Package | Responsibility |
+| --- | --- |
+| `regrex.data.inputs` | Sequence containers and providers |
+| `regrex.data.storage` | Dataset schemas, persistence, annotations and validation |
+| `regrex.data.loading` | Training datasets, datamodules and augmentations |
+| `regrex.data.preparation` | Table/genomic construction, conversion and splitting |
+| `regrex.data.targets` | Target encoding, geometry, transformations and numerical scoring |
+
+Package initializers only expose exports. Internal integrations should import the
+owning module directly. Dataset layouts and validation guarantees are unchanged.
+
 ## Sequence containers
 
 The container classes provide a uniform, read-only interface for feeding
@@ -142,3 +158,25 @@ usage patterns.
     options:
       show_source: true
       members_order: source
+
+## Target encoding and numerical specificity
+
+::: regrex.data.targets.encoding
+    options:
+      show_source: true
+
+::: regrex.data.targets.specificity
+    options:
+      show_source: true
+
+## Stored-data specificity
+
+::: regrex.data.storage.specificity
+    options:
+      show_source: true
+
+## Validation reuse
+
+::: regrex.data.storage.validation_session
+    options:
+      show_source: true

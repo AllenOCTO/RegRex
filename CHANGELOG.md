@@ -4,6 +4,38 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **data:** deep imports and Hydra `_target_` paths now follow package ownership.
+    Top-level public imports from `regrex.data` and `regrex` remain stable and refer
+    to the same implementations. Existing datasets require **no schema migration**:
+    arrays, annotations, masks, target geometry, hashes and validation semantics are unchanged.
+    Removed deep paths have no forwarding modules or aliases.
+
+    For each module below, replace `regrex.data.<module>` with the new prefix plus
+    the same module name; keep the imported symbol or Hydra class suffix unchanged.
+
+    | Old modules under `regrex.data` | New prefix |
+    | --- | --- |
+    | `base`, `sequence_data`, `genomic_data`, `variant_data`, `labeled_sequence_data`, `regression_sequence_data`, `sequences`, `synthetic` | `regrex.data.inputs.` |
+    | `dataset`, `dataset_store`, `annotations`, `annotation_access`, `data_view`, `memory_store`, `store_assembly`, `store_export`, `target_storage`, `validation`, `validation_session` | `regrex.data.storage.` |
+    | `zarr_dataset`, `lightning_datamodule`, `sequence_table`, `sequence_classification`, `sequence_regression`, `augmentations` | `regrex.data.loading.` |
+    | `table_source`, `table_preparation`, `table_export`, `mpra_preparation`, `splitters`, `orthology`, `bigwig_signal`, `bigwig_backend`, `zarr_build`, `tfr_to_zarr`, `target_conversion` | `regrex.data.preparation.` |
+    | `target_geometry`, `target_processing`, `target_transforms` | `regrex.data.targets.` |
+
+    Two helpers have more specific owners:
+
+    | Before | After |
+    | --- | --- |
+    | `regrex.data.target_conversion.one_hot_targets` | `regrex.data.targets.encoding.one_hot_targets` |
+    | `regrex.data.specificity.compute_specificity` | `regrex.data.storage.specificity.compute_specificity` |
+    | Numerical functions and `score_specificity` in `regrex.data.specificity` | `regrex.data.targets.specificity` |
+
+    For example, update `_target_: regrex.data.lightning_datamodule.ZarrDataModule`
+    to `_target_: regrex.data.loading.lightning_datamodule.ZarrDataModule`, and
+    `python -m regrex.data.zarr_build` to `python -m regrex.data.preparation.zarr_build`.
+    Update custom configs, scripts and monkeypatch targets as well as Python imports.
+    The `borzoi_targets/` and `enformer_targets/` resources remain under `regrex/data/`;
+    their resource lookup anchor remains `regrex.data`.
+
 * **api:** `regrex.TrainingExperiment`, the contract-only scaffold whose every method raised
   `NotImplementedError`, is removed. `regrex.experiments.Training` is the one training entry point:
   it composes, previews, exports and runs a training. `TrainingResult` and `TrainingStageResult` stay in `regrex`.

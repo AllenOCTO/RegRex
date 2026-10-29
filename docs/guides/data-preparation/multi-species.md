@@ -295,6 +295,9 @@ Select it for training with `split_config: {method: annotation, column: <name>}`
 <details>
 <summary>Orthology graph details</summary>
 
+The following is historical output from the recorded run, not an import or CLI
+example. Its logger names reflect the package layout at that time.
+
 ```console
 2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
 2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | ASSIGNING ORTHOLOGY-AWARE SPLITS
