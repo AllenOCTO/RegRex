@@ -1,4 +1,4 @@
-"""Tests for regrex.data.specificity and its integration with SingleSpecieDataset."""
+"""Tests for specificity scoring and its integration with SingleSpecieDataset."""
 
 from __future__ import annotations
 
@@ -10,13 +10,13 @@ import zarr
 from regrex.data.annotation_access import publish_frame, set_annotation_variables
 from regrex.data.annotations import AnnotationVariable
 from regrex.data.dataset_store import stamp_schema_version
-from regrex.data.specificity import (
+from regrex.data.storage.specificity import compute_specificity
+from regrex.data.targets.specificity import (
     _gini_1d,
     aggregate_target,
     apply_std_rule,
     compute_gini,
     compute_proportion,
-    compute_specificity,
 )
 from regrex.data.zarr_dataset import SingleSpecieDataset
 

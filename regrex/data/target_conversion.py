@@ -1,7 +1,6 @@
-"""Shared conversion of table targets: continuous columns, class labels and one-hot encoding.
+"""Shared conversion of table targets: continuous columns and class labels.
 
-The one implementation of the ``(N, 1, C)`` continuous and one-hot target conventions, used by
-table preparation and by the in-memory sequence containers. It reads nothing, splits nothing and
+Table parsing used by table preparation. It reads nothing, splits nothing and
 knows no store or Lightning; diagnostics name rows through a caller-supplied
 :data:`~regrex.data.table_source.RowLabel`. Target-space transformations of stored signal
 (:mod:`regrex.data.target_transforms`, :mod:`regrex.data.target_processing`) are a different
@@ -97,22 +96,3 @@ def categorical_labels(
             f"({unknown_rows.size} row(s); labels not in class_names: {unknown}).",
         )
     return raw.map(index_of).to_numpy().astype(np.int64), order
-
-
-def one_hot_targets(labels: npt.ArrayLike, num_classes: int) -> npt.NDArray[np.float32]:
-    """One-hot class targets ``(N, 1, C)`` as ``float32`` from class indices ``(N,)``.
-
-    The singleton bin axis lines up with a scalar model's ``(B, 1, C)`` output in the
-    cross-entropy path; it is the stored and in-memory categorical target layout.
-
-    Raises:
-        ValueError: ``labels`` is not 1-D or holds an index outside ``[0, num_classes)``.
-    """
-    indices = np.asarray(labels, dtype=np.int64)
-    if indices.ndim != 1:
-        _fail(ValueError, f"labels must be 1-D class indices; got shape {indices.shape}.")
-    if indices.size and (indices.min() < 0 or indices.max() >= num_classes):
-        _fail(ValueError, f"labels must be in [0, {num_classes}); got range [{indices.min()}, {indices.max()}].")
-    targets = np.zeros((indices.size, 1, num_classes), dtype=np.float32)
-    targets[np.arange(indices.size), 0, indices] = 1.0
-    return targets

@@ -43,7 +43,8 @@ from regrex.data.annotations import (
 )
 from regrex.data.splitters import ColumnSplitter, SplitIndices, Splitter, check_stratified_folds, split_assignments
 from regrex.data.table_source import RowLabel, TableIdentity, TableSource, float_column, integer_column, require_columns
-from regrex.data.target_conversion import categorical_labels, continuous_targets, one_hot_targets
+from regrex.data.target_conversion import categorical_labels, continuous_targets
+from regrex.data.targets.encoding import one_hot_targets
 from regrex.utils.crop_geometry import center_pad_offsets
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX, NUC_TO_IDX, seq_to_indices

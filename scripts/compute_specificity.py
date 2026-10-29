@@ -24,7 +24,7 @@ from regrex.data.annotation_access import set_annotation_variables
 from regrex.data.annotations import AnnotationVariable
 from regrex.data.dataset import resolve_store_path
 from regrex.data.dataset_store import resolve
-from regrex.data.specificity import compute_specificity
+from regrex.data.storage.specificity import compute_specificity
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import path_exists
 

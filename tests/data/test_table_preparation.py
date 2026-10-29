@@ -19,7 +19,8 @@ from regrex.data.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter
 from regrex.data.table_export import SOURCE_ROW_VARIABLE, prepare_table_store
 from regrex.data.table_preparation import AnnotationColumn, CategoricalTarget, ContinuousTargets
 from regrex.data.table_source import read_table
-from regrex.data.target_conversion import categorical_labels, continuous_targets, one_hot_targets
+from regrex.data.target_conversion import categorical_labels, continuous_targets
+from regrex.data.targets.encoding import one_hot_targets
 
 SPECIES = "Homo_sapiens"
 LENGTH = 24

@@ -789,7 +789,7 @@ class Data:
             ValueError: Multiple species, empty row/track selection, non-finite
                 targets, or invalid scoring parameters.
         """
-        from regrex.data.specificity import score_specificity
+        from regrex.data.targets.specificity import score_specificity
 
         info = self._single_species("specificity")
         ids = self.sequences["id"].to_numpy()

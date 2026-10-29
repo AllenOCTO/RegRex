@@ -20,7 +20,7 @@ from regrex.data import zarr_build
 from regrex.data.annotations import PROVENANCE_ATTR
 from regrex.data.bigwig_signal import bigwig_bins_intervals
 from regrex.data.dataset_store import open_store, read_inventory, resolve
-from regrex.data.specificity import compute_specificity
+from regrex.data.storage.specificity import compute_specificity
 from regrex.data.zarr_dataset import SingleSpecieDataset
 from regrex.utils.sequence_encoding import NUC_TO_IDX, NUM_BASES
 
