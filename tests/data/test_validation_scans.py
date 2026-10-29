@@ -25,6 +25,8 @@ from tests.data.store_helpers import make_store
 def test_dna_progress_counts_completed_rows_and_closes_on_read_failure(tmp_path, monkeypatch, interactive, fail_read):
     root = zarr.open_group(tmp_path / "data.zarr", mode="w")
     root.create_array("seq", data=np.zeros((5, 3), dtype=np.int8), chunks=(2, 3))
+    # Force two-row logical batches via the memory budget, independently of storage chunks.
+    monkeypatch.setattr(dataset_store, "SEQUENCE_HASH_BATCH_BYTES", 2 * (2 * 3 + np.dtype("<U64").itemsize))
     stream = io.StringIO()
     monkeypatch.setattr(stream, "isatty", lambda: interactive)
     monkeypatch.setattr(sys, "stderr", stream)

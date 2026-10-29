@@ -7,6 +7,7 @@ from copy import deepcopy
 
 import numpy as np
 import pandas as pd
+import pybigtools
 import pyBigWig
 import pytest
 import torch
@@ -16,6 +17,8 @@ from pyfaidx import Fasta
 
 from regrex import Data
 from regrex.data import zarr_build
+from regrex.data.annotations import PROVENANCE_ATTR
+from regrex.data.bigwig_signal import bigwig_bins_intervals
 from regrex.data.dataset_store import open_store, read_inventory, resolve
 from regrex.data.specificity import compute_specificity
 from regrex.data.zarr_dataset import SingleSpecieDataset
@@ -372,3 +375,215 @@ def test_specificity_rejects_nonfinite_targets(inputs, value):
     open_store(data._dataset.store_path, mode="a")["human"]["target"][0, 0, 0] = value
     with pytest.raises(ValueError, match="finite"):
         data.specificity()
+
+
+@pytest.mark.parametrize("mode", ["scalar", "profile", "bed", "bp_profile"])
+@pytest.mark.parametrize("n_workers", [1, 2])
+@pytest.mark.parametrize("aggregation_method", ["mean", "sum"])
+def test_default_rust_reader_matches_interval_reference_and_reaps_one_pool(
+    tmp_path,
+    inputs,
+    monkeypatch,
+    mode,
+    n_workers,
+    aggregation_method,
+):
+    kwargs, frame = inputs
+    kwargs.update(regions=frame.iloc[[2, 0, 3, 1]], n_workers=n_workers, aggregation_method=aggregation_method)
+    if mode == "profile":
+        kwargs.update(bin_size=4, target_alignment="bin_grid")
+    elif mode == "bp_profile":
+        kwargs.update(sequence_length=31, bin_size=4)
+    elif mode == "bed":
+        kwargs.update(bin_size=None, target_length=None)
+    sparse = tmp_path / "alias.bw"
+    with pyBigWig.open(str(sparse), "w") as bw:
+        bw.addHeader([("1", 128)])  # Alias plus missing short contig.
+        bw.addEntries(["1"] * 3, [0, 45, 122], ends=[2, 49, 126], values=[1.25, 2.5, 0.5])
+    kwargs["bigwigs"]["a"] = sparse
+    pools = []
+    original_pool = zarr_build.mp.Pool
+
+    def observed_pool(*args, **options):
+        pool = original_pool(*args, **options)
+        pools.append(pool)
+        return pool
+
+    monkeypatch.setattr(zarr_build.mp, "Pool", observed_pool)
+    data = Data.from_bigwigs(**kwargs)
+    actual = data.target()
+    expected = np.zeros_like(actual)
+    expected_mask = np.zeros(actual.shape[:2], dtype=bool)
+    # Derive each bin from stored input coordinates, independently of the reader adapter.
+    for track_index, path in enumerate(kwargs["bigwigs"].values()):
+        with pyBigWig.open(str(path)) as bw:
+            for row, (coords, region) in enumerate(
+                zip(
+                    data.sequences.itertuples(),
+                    kwargs["regions"].itertuples(),
+                    strict=True,
+                )
+            ):
+                if mode == "bed":
+                    origin, width = region.start, region.end - region.start
+                else:
+                    width = kwargs["bin_size"]
+                    if kwargs["target_alignment"] == "bin_grid":
+                        offset = ((kwargs["sequence_length"] // width - actual.shape[1]) // 2) * width
+                    else:
+                        offset = (kwargs["sequence_length"] - kwargs["target_length"]) // 2
+                    origin = coords.start - coords.left_pad + offset
+                for index in range(actual.shape[1]):
+                    start, end = origin + index * width, origin + (index + 1) * width
+                    if mode == "bed" or (start >= coords.start and end <= coords.end):
+                        expected_mask[row, index] = True
+                        expected[row, index, track_index] = bigwig_bins_intervals(
+                            bw,
+                            coords.chromosome,
+                            start,
+                            end,
+                            1,
+                            aggregation_method,
+                            require_chrom=False,
+                        )[0]
+    np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-6)
+    for coords, mask in zip(data.sequences.itertuples(), expected_mask, strict=True):
+        valid = np.flatnonzero(mask)
+        assert coords.tgt_n_left_invalid == (int(valid[0]) if valid.size else len(mask))
+        assert coords.tgt_n_right_invalid == (len(mask) - int(valid[-1]) - 1 if valid.size else 0)
+    assert data.tracks.track_id.tolist() == list(kwargs["bigwigs"])
+    assert data.sequences.chromosome.tolist() == kwargs["regions"].chromosome.tolist()
+    assert data._species_group()["seq"].shape == (4, kwargs["sequence_length"] + 2 * kwargs["shift_pad"])
+    annotation = resolve(data._dataset.store_path, "human", "sequences").dataset()
+    assert annotation.attrs[PROVENANCE_ATTR]["bigwig_backend"] == "pybigtools"
+    assert actual.dtype == np.float32
+    assert len(pools) == (1 if n_workers > 1 else 0)  # Two batches share one pool.
+    assert all(not worker.is_alive() for pool in pools for worker in pool._pool)
+
+
+@pytest.mark.parametrize("profile", [False, True])
+def test_default_construction_executes_rust_reads_and_closes_handles(inputs, monkeypatch, profile):
+    kwargs, _ = inputs
+    if profile:
+        kwargs.update(bin_size=4, target_alignment="bin_grid")
+    opened = pybigtools.open
+    readers, calls, closed = [], [], []
+
+    class ObservedReader:
+        def __init__(self, path):
+            self.reader = opened(path)
+            readers.append(self)
+
+        def chroms(self):
+            return self.reader.chroms()
+
+        def average_over_bed(self, path, **options):
+            assert options == {"names": None, "stats": "mean0"}
+            calls.append("scalar")
+            return self.reader.average_over_bed(path, **options)
+
+        def values(self, chrom, start, end, **options):
+            assert options == {"missing": 0.0}
+            calls.append("profile")
+            return self.reader.values(chrom, start, end, **options)
+
+        def close(self):
+            self.reader.close()
+            closed.append(self)
+
+    def forbidden(*args, **options):
+        raise AssertionError("Construction must use the Rust reader")
+
+    monkeypatch.setattr(pybigtools, "open", ObservedReader)
+    monkeypatch.setattr(pyBigWig, "open", forbidden)
+    data = Data.from_bigwigs(**kwargs)
+    assert len(readers) == 6  # Three tracks in each of two batches.
+    assert closed == readers
+    assert calls and set(calls) == {"profile" if profile else "scalar"}
+    np.testing.assert_array_equal(data.target()[1], np.tile([2.0, 3.0, 4.0], (3 if profile else 1, 1)))
+
+
+def test_cfg_forwards_parameters_and_accumulates_species_timings(tmp_path, inputs, monkeypatch):
+    kwargs, _ = inputs
+    config = {
+        "out_zarr": str(tmp_path / "timed.zarr"),
+        "sequence_length": kwargs["sequence_length"],
+        "target_length": kwargs["target_length"],
+        "bin_size": 4,
+        "batch_size": 2,
+        "n_workers": 1,
+        "aggregation_method": "sum",
+        "target_alignment": "bp_centered",
+        "shift_pad": 3,
+        "species": {
+            species: {
+                "fasta": str(kwargs["genome"]),
+                "bed": str(kwargs["regions"]),
+                "bigwigs": kwargs["bigwigs"],
+            }
+            for species in ("human", "mouse")
+        },
+    }
+    timings = {"total": 10.0, "bigwig_read": 5.0}
+    snapshots = []
+    reads = []
+    original = zarr_build.write_species
+    original_read = zarr_build.read_pybigtools_queries
+
+    def observed_read(*args, **options):
+        reads.append((args[3], args[4]))
+        return original_read(*args, **options)
+
+    def observed_write(**options):
+        assert options["timings"] is timings
+        assert options["L"] == config["sequence_length"]
+        assert options["B"] == config["batch_size"]
+        assert options["agg_name"] == config["aggregation_method"]
+        for key in ("bin_size", "target_length", "n_workers", "target_alignment", "shift_pad"):
+            assert options[key] == config[key]
+        original(**options)
+        snapshots.append(dict(timings))
+
+    monkeypatch.setattr(zarr_build, "write_species", observed_write)
+    monkeypatch.setattr(zarr_build, "read_pybigtools_queries", observed_read)
+    zarr_build.build_from_cfg(config, timings=timings)
+    assert reads == [(3, "sum")] * 12  # Two species, two batches, three tracks.
+    expected_keys = {
+        "window_preparation",
+        "storage_setup",
+        "sequence_extraction",
+        "bigwig_read",
+        "array_writes",
+        "id_writing",
+        "annotation_publication",
+        "total",
+    }
+    assert set(timings) == expected_keys
+    assert len(snapshots) == 2
+    assert all(snapshots[1][key] > snapshots[0][key] > 0 for key in expected_keys)
+    assert timings["total"] >= snapshots[-1]["total"]  # Includes config preflight, without double counting.
+    assert timings["total"] - snapshots[-1]["total"] < snapshots[-1]["total"] - 10.0
+    for species in config["species"]:
+        annotation = resolve(config["out_zarr"], species, "sequences").dataset()
+        assert annotation.attrs[PROVENANCE_ATTR]["bigwig_backend"] == "pybigtools"
+
+
+def test_pool_failure_reaps_workers_and_removes_private_destination(tmp_path, inputs, monkeypatch):
+    kwargs, _ = inputs
+    kwargs.update(bigwigs={"missing": str(tmp_path / "absent.bw")}, n_workers=2)
+    pools = []
+    original_pool = zarr_build.mp.Pool
+
+    def observed_pool(*args, **options):
+        pool = original_pool(*args, **options)
+        pools.append(pool)
+        return pool
+
+    monkeypatch.setattr(zarr_build.mp, "Pool", observed_pool)
+    output = tmp_path / "failed-pool.zarr"
+    with pytest.raises(RuntimeError):
+        Data.from_bigwigs(**kwargs, output=output)
+    assert len(pools) == 1
+    assert all(not worker.is_alive() for worker in pools[0]._pool)
+    assert not output.exists()
+    assert not list(tmp_path.glob(".failed-pool.zarr.partial-*"))
