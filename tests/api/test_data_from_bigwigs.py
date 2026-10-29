@@ -3,19 +3,20 @@
 import gc
 import pickle
 import weakref
+from copy import deepcopy
 
 import numpy as np
 import pandas as pd
 import pyBigWig
 import pytest
 import torch
+import xarray as xr
 import zarr
 from pyfaidx import Fasta
 
 from regrex import Data
 from regrex.data import zarr_build
-from regrex.data.annotations import PROVENANCE_ATTR
-from regrex.data.dataset_store import open_store, read_inventory
+from regrex.data.dataset_store import open_store, read_inventory, resolve
 from regrex.data.specificity import compute_specificity
 from regrex.data.zarr_dataset import SingleSpecieDataset
 from regrex.utils.sequence_encoding import NUC_TO_IDX, NUM_BASES
@@ -237,23 +238,67 @@ def test_existing_destination_is_not_changed(tmp_path, inputs):
 
 @pytest.mark.parametrize("method", ["gini", "proportion"])
 @pytest.mark.parametrize("aggregator", ["mean_all", "max"])
-def test_specificity_respects_selection_and_matches_stored_scorer(tmp_path, inputs, method, aggregator):
+@pytest.mark.parametrize("disk", [False, True])
+def test_specificity_respects_selection_and_matches_stored_scorer(tmp_path, inputs, method, aggregator, disk):
     kwargs, _ = inputs
-    kwargs["target_metadata"] = {"target": {"kind": "continuous"}}
-    data = Data.from_bigwigs(**kwargs)
+    kwargs.update(bin_size=4, target_metadata={"target": {"kind": "continuous"}})
+    data = Data.from_bigwigs(**kwargs, output=tmp_path / "source.zarr" if disk else None)
+    source = data._dataset.store_path
+    # Three bins, tracks ordered b/a/c. Track b and the fourth row are excluded below.
+    # For selected tracks c/a, rows 0 and 2 have equal means but unequal maxima.
+    targets = np.array(
+        [
+            [[100, 2, 0], [100, 2, 0], [100, 2, 6]],
+            [[100, 3, 0], [100, 0, 0], [100, 0, 0]],
+            [[100, 1, 2], [100, 1, 2], [100, 4, 2]],
+            [[100, 0, 0], [100, 0, 0], [100, 0, 0]],
+        ], dtype=np.float32,
+    )
+    open_store(source, mode="a")["human"]["target"][:] = targets
     view = data.isel(sequences=[2, 0, 1], tracks=[2, 1])
-    selected = view.to_zarr(tmp_path / "selected.zarr")
-    expected, meta = compute_specificity(
+    view.to_zarr(tmp_path / "selected.zarr")
+    stored, meta = compute_specificity(
         tmp_path / "selected.zarr", "human", method=method, aggregator=aggregator, chunk_size=2
     )
+
+    def source_snapshot():
+        # Fresh handles bypass any Data/view or previous AnnotationRef caches.
+        root = open_store(source)
+        inventory = read_inventory(root)
+        annotations = {
+            axis: resolve(source, "human", axis, root=root, inventory=inventory).dataset().copy(deep=True)
+            for axis in ("sequences", "tracks")
+        }
+        return deepcopy(dict(root.attrs)), inventory, annotations
+
+    before_attrs, before_inventory, before_annotations = source_snapshot()
     actual, info = view.specificity(method=method, aggregator=aggregator, chunk_size=1)
-    pd.testing.assert_frame_equal(actual, expected)
+    after_attrs, after_inventory, after_annotations = source_snapshot()
+    assert after_attrs == before_attrs
+    assert after_inventory == before_inventory
+    for axis in before_annotations:
+        xr.testing.assert_identical(after_annotations[axis], before_annotations[axis])
+
+    # Independent two-track formulas: proportion=max/(a+c), Gini=|a-c|/(2*(a+c)).
+    # Selected row order is 2/0/1: means c/a = (2,2)/(2,2)/(0,1),
+    # maxima c/a = (2,4)/(6,2)/(0,3). No production scoring helpers form this oracle.
+    expected_scores = np.array(
+        {
+            ("mean_all", "proportion"): [1 / 2, 1 / 2, 1],
+            ("max", "proportion"): [2 / 3, 3 / 4, 1],
+            ("mean_all", "gini"): [0, 0, 1 / 2],
+            ("max", "gini"): [1 / 6, 1 / 4, 1 / 2],
+        }[aggregator, method], dtype=np.float32,
+    )
+    expected_threshold = float(expected_scores.mean()) + float(expected_scores.std())
+    np.testing.assert_allclose(actual.specificity, expected_scores)
+    np.testing.assert_array_equal(actual.is_specific, expected_scores > expected_threshold)
+    assert actual.method.tolist() == [method] * 3
+    assert info["score_threshold"] == pytest.approx(expected_threshold)
+    pd.testing.assert_frame_equal(actual, stored)
     assert actual.id.tolist() == view.sequences.id.tolist()
     assert info["track_ids"] == ["c", "a"]
     assert info["n_total"] == 3 and info["score_threshold"] == meta["score_threshold"]
-    assert "specificity" not in selected.sequences
-    provenance = data._frame("sequences", "test").attrs
-    assert "specificity" not in provenance.get(PROVENANCE_ATTR, {})
 
 
 @pytest.mark.parametrize("axis", ["sequences", "tracks"])

@@ -18,6 +18,7 @@ This guide walks you through preparing a single-species zarr dataset for trainin
         bin_size=500,
         target_alignment="bp_centered",
         shift_pad=3,
+        target_metadata={"target": {"kind": "continuous"}},
     )
     scores, metadata = data.specificity(method="proportion")
     saved = data.to_zarr("prepared.zarr")  # optional; does not change data
