@@ -20,6 +20,7 @@ alongside for the caller to attach to the published annotation.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal, cast
 
@@ -201,6 +202,8 @@ def compute_specificity(
     Reads ``<zarr_root>/<species>/target`` and ``<zarr_root>/<species>/id`` and returns a
     dataframe with columns ``id``, ``specificity``, ``method`` and ``is_specific``, alongside a
     metadata dict recording the exact parameters used (for provenance).
+    Stored targets and IDs must have shapes ``(N, output_bins, C)`` and ``(N,)``
+    with the same row count; their shapes are checked before reading values.
 
     The target array is streamed over the sequence (``N``) axis in ``chunk_size``
     blocks: only the aggregated ``(N, C)`` slice per chunk and the final
@@ -223,38 +226,84 @@ def compute_specificity(
 
     Raises:
         ValueError: If the zarr layout is not as expected, or the method/rule is
-            unknown.
+            unknown, the population is empty, or targets/threshold are non-finite.
+    """
+    # Do not wrap in Path: it mangles fsspec URLs ("gs://b/x" -> "gs:/b/x").
+    grp = cast(zarr.Group, zarr.open_group(str(zarr_root), mode="r")[species])
+    if "target" not in grp or "id" not in grp:
+        msg = f"[{species}] zarr group must contain both 'target' and 'id' arrays"
+        logger.error(msg)
+        raise ValueError(msg)
+    target_arr = cast(zarr.Array, grp["target"])
+    id_arr = cast(zarr.Array, grp["id"])
+    if target_arr.ndim != 3 or id_arr.shape != (target_arr.shape[0],):
+        msg = (
+            f"[{species}] 'target' and 'id' must have shapes (N, output_bins, C) and (N,) "
+            f"with the same N; got {target_arr.shape} and {id_arr.shape}. Repair the stored arrays before scoring."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    ids = np.asarray(id_arr[:])
+    df, meta = score_specificity(
+        ids,
+        lambda start, stop: np.asarray(target_arr[start:stop]),
+        method=method,
+        rule=rule,
+        std_threshold=std_threshold,
+        aggregator=aggregator,
+        chunk_size=chunk_size,
+    )
+    meta.update(zarr_root=str(zarr_root), species=species)
+    return df, meta
+
+
+def score_specificity(
+    ids: np.ndarray,
+    read_chunk: Callable[[int, int], np.ndarray],
+    *,
+    method: Literal["gini", "proportion"] = "gini",
+    rule: Literal["std"] = "std",
+    std_threshold: float = 1.0,
+    aggregator: Literal["mean_all", "max"] = "mean_all",
+    chunk_size: int = 8192,
+) -> tuple[pd.DataFrame, dict]:
+    """Score an ordered population using bounded ``(B, output_bins, C)`` reads.
+
+    The threshold is computed over exactly these IDs. Negative targets are clipped
+    to zero as in the stored-data scorer. No annotations are written.
     """
     if rule != "std":
         msg = f"Unknown rule '{rule}'. Only 'std' is supported in v1."
         logger.error(msg)
         raise ValueError(msg)
-    if chunk_size < 1:
+    if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size < 1:
         msg = f"chunk_size must be >= 1, got {chunk_size}"
         logger.error(msg)
         raise ValueError(msg)
 
-    # Do not wrap in Path: it mangles fsspec URLs ("gs://b/x" -> "gs:/b/x").
-    grp = cast(zarr.Group, zarr.open_group(str(zarr_root), mode="r")[species])
-
-    if "target" not in grp or "id" not in grp:
-        msg = f"[{species}] zarr group must contain both 'target' and 'id' arrays"
+    if method not in ("gini", "proportion") or aggregator not in ("mean_all", "max"):
+        msg = f"Unknown method {method!r} or aggregator {aggregator!r}."
         logger.error(msg)
         raise ValueError(msg)
-
-    target_arr = cast(zarr.Array, grp["target"])  # (N, output_bins, C)
-    ids = cast(np.ndarray, cast(zarr.Array, grp["id"])[:])
-
-    n, n_bins, n_tracks = target_arr.shape
-    logger.info(
-        f"[{species}] target shape=(N={n}, output_bins={n_bins}, C={n_tracks}); aggregator={aggregator}; streaming in chunks of {chunk_size}"
-    )
+    if ids.ndim != 1 or not len(ids) or not np.isfinite(std_threshold):
+        msg = "Specificity requires a nonempty 1-D ID population and a finite std_threshold."
+        logger.error(msg)
+        raise ValueError(msg)
+    n = len(ids)
 
     # Only the (N,) scores are retained; the (N, output_bins, C) target is never fully loaded.
     scores = np.empty(n, dtype=np.float32)
     for start in range(0, n, chunk_size):
         end = min(start + chunk_size, n)
-        chunk = cast(np.ndarray, target_arr[start:end])  # (b, output_bins, C)
+        chunk = read_chunk(start, end)
+        if chunk.ndim != 3 or chunk.shape[0] != end - start or not chunk.shape[1] or not chunk.shape[2]:
+            msg = f"Specificity chunk must have shape ({end - start}, output_bins, C) with nonempty axes; got {chunk.shape}."
+            logger.error(msg)
+            raise ValueError(msg)
+        if not np.isfinite(chunk).all():
+            msg = "Specificity targets must be finite; repair missing or infinite values before scoring."
+            logger.error(msg)
+            raise ValueError(msg)
         matrix = aggregate_target(chunk, aggregator=aggregator)
         # Zero out negatives so score functions behave (targets are expected
         # nonnegative but bigwig binning can, in rare cases, produce small negatives).
@@ -264,7 +313,7 @@ def compute_specificity(
     mask, stats = apply_std_rule(scores, std_threshold=std_threshold)
 
     logger.info(
-        f"[{species}] method={method} rule={rule} "
+        f"method={method} rule={rule} "
         f"score(mean={stats['mean']:.4f}, std={stats['std']:.4f}, threshold={stats['threshold']:.4f}) "
         f"-> is_specific: {stats['n_specific']:,}/{stats['n_total']:,} "
         f"({100.0 * stats['n_specific'] / max(1, stats['n_total']):.2f}%)"
@@ -272,7 +321,7 @@ def compute_specificity(
 
     df = pd.DataFrame(
         {
-            "id": np.asarray(ids, dtype=str),
+            "id": np.asarray(ids, dtype=object).astype(str),
             "specificity": scores.astype(np.float32),
             "method": method,
             "is_specific": mask,
@@ -285,8 +334,6 @@ def compute_specificity(
         "std_threshold": std_threshold,
         "aggregator": aggregator,
         "chunk_size": chunk_size,
-        "zarr_root": str(zarr_root),
-        "species": species,
         "n_total": stats["n_total"],
         "n_specific": stats["n_specific"],
         "score_mean": stats["mean"],

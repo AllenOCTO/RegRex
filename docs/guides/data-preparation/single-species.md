@@ -2,11 +2,70 @@
 
 This guide walks you through preparing a single-species zarr dataset for training sequence models.
 
+!!! tip "Python first"
+    Construct a dataset in memory from existing FASTA, BED and bigWig inputs:
+
+    ```python
+    from regrex import Data
+
+    data = Data.from_bigwigs(
+        regions="peaks.bed",
+        genome="genome.fa",
+        bigwigs={"Astro": "Astro.bw", "Vip": "Vip.bw"},
+        species="human",
+        sequence_length=2114,
+        target_length=500,
+        bin_size=500,
+        target_alignment="bp_centered",
+        shift_pad=3,
+        target_metadata={"target": {"kind": "continuous"}},
+    )
+    scores, metadata = data.specificity(method="proportion")
+    saved = data.to_zarr("prepared.zarr")  # optional; does not change data
+    ```
+
+    For a large build, pass `output="prepared.zarr"` directly to `from_bigwigs`
+    to stream DNA and targets to disk instead of constructing the full store in RAM.
+
+## Python construction boundaries
+
+Both Python construction destinations and the configuration builder below use
+the same extraction, padding, aggregation and annotation publication code.
+There is no hidden temporary dataset on disk for an in-memory build. FASTA
+indexing may still create an adjacent `.fai` input index.
+
+| Concern | Behavior |
+| --- | --- |
+| Regions | BED first three columns, or a DataFrame with exactly `chromosome`, `start`, `end`; 0-based, half-open |
+| Identity and order | Input row order and bigWig mapping order are preserved; IDs derive from adjusted coordinates |
+| Invalid input | Invalid coordinates and duplicate adjusted regions fail; missing FASTA chromosomes are skipped with warnings |
+| Geometry | Stored shift flanks and padding/invalid-target counts survive `to_zarr` and reopen |
+| Scientific declarations | Missing target kind and strand remain unknown; declare them with `target_metadata` and `track_strands` when required by the task or augmentation |
+| Execution | `batch_size` and `n_workers` control extraction; one parent process writes; `chunk_size` controls storage only |
+| Persistence | `output` must be a new local path; staged publication cleans up on failure; no concurrent writers |
+| Memory | Estimates include the memory destination and extraction buffers; no silent disk fallback or hard RSS guarantee |
+| Large builds | Direct disk construction keeps DNA/target buffers bounded, but region tables and annotations still grow with row count |
+| Training | Declare a split explicitly and persist before multiprocessing; in-memory `Data` is process-owned |
+
+`data.specificity()` reads selected targets in row batches and returns scores,
+flags and parameters without writing annotations. Scores use the selected tracks;
+the standard-deviation cutoff uses the selected sequence population. Selecting
+different tracks or rows can therefore change both scores and flags. Negative
+targets are clipped to zero, silent rows score zero, and empty selections or
+non-finite targets are rejected. It is not an automatic finetuning filter.
+
+`Data.to_zarr()` exports already prepared values and geometry; it currently loads
+the selected values into memory. Use construction-time `output` for datasets too
+large for that export path. Preparation parameters and input-coordinate fingerprints
+are recorded in annotation provenance; in-memory `Data.config` cannot replay a
+process-local store, while the persisted object's config records its store path.
+
 ## Prerequisites
 
 ### Required Software
 
-- Docker installed and running
+- Docker installed and running for the optional input-preparation commands below;
+  the Python constructor itself does not require Docker.
 - `uv` environment synced from the repository
 
 ### Required Docker Images

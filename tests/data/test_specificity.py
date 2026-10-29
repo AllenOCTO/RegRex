@@ -220,6 +220,31 @@ def test_compute_specificity_end_to_end(specific_zarr):
     assert meta["n_total"] == len(df)
 
 
+@pytest.mark.parametrize(
+    ("target_shape", "id_shape"),
+    [
+        ((4, 1, 2), (3,)),
+        ((4, 1, 2), (5,)),
+        ((4, 1, 2), (4, 1)),
+        ((4, 1, 2), ()),
+        ((4, 2), (4,)),
+        ((4, 1, 2, 1), (4,)),
+        ((), (4,)),
+    ],
+    ids=["short-ids", "long-ids", "2d-ids", "scalar-id", "2d-target", "4d-target", "scalar-target"],
+)
+def test_compute_specificity_rejects_mismatched_population_shapes(tmp_path, target_shape, id_shape, caplog):
+    zarr_root = tmp_path / "malformed.zarr"
+    grp = zarr.open_group(str(zarr_root), mode="w").create_group("human")
+    grp.create_array("target", data=np.ones(target_shape, dtype=np.float32))
+    grp.create_array("id", data=np.arange(np.prod(id_shape, dtype=int)).astype("U20").reshape(id_shape))
+
+    with pytest.raises(ValueError, match="must have shapes"):
+        compute_specificity(zarr_root, "human", chunk_size=2)
+
+    assert "same N" in caplog.text
+
+
 def test_compute_specificity_unknown_method_raises(specific_zarr):
     with pytest.raises(ValueError, match="Unknown method"):
         compute_specificity(

@@ -1,0 +1,374 @@
+"""Python genomic construction shares the stored builder's values and geometry."""
+
+import gc
+import pickle
+import weakref
+from copy import deepcopy
+
+import numpy as np
+import pandas as pd
+import pyBigWig
+import pytest
+import torch
+import xarray as xr
+import zarr
+from pyfaidx import Fasta
+
+from regrex import Data
+from regrex.data import zarr_build
+from regrex.data.dataset_store import open_store, read_inventory, resolve
+from regrex.data.specificity import compute_specificity
+from regrex.data.zarr_dataset import SingleSpecieDataset
+from regrex.utils.sequence_encoding import NUC_TO_IDX, NUM_BASES
+
+
+@pytest.fixture
+def inputs(tmp_path):
+    rng = np.random.default_rng(42)
+    bases = np.array([base for base, index in NUC_TO_IDX.items() if index < NUM_BASES])
+    fasta = tmp_path / "genome.fa"
+    fasta.write_text(">chr1\n" + "".join(rng.choice(bases, 128)) + "\n>short\nACGTACGT\n")
+    with Fasta(fasta):
+        pass
+    regions = pd.DataFrame(
+        {"chromosome": ["chr1", "chr1", "chr1", "short"], "start": [0, 40, 118, 0], "end": [4, 52, 128, 8]}
+    )
+    bed = tmp_path / "regions.bed"
+    regions.to_csv(bed, sep="\t", index=False, header=False)
+    bigwigs = {}
+    for track, scale in (("b", 2.0), ("a", 1.0), ("c", 0.0)):
+        path = tmp_path / f"{track}.bw"
+        with pyBigWig.open(str(path), "w") as bw:
+            bw.addHeader([("chr1", 128), ("short", 8)])
+            bw.addEntries(
+                ["chr1"] * 4, [0, 32, 64, 96], ends=[32, 64, 96, 128], values=[scale, 4.0 - scale, scale * 3, scale]
+            )
+            bw.addEntries(["short"], [0], ends=[8], values=[scale])
+        bigwigs[track] = path
+    return {
+        "regions": bed,
+        "genome": fasta,
+        "bigwigs": bigwigs,
+        "species": "human",
+        "sequence_length": 32,
+        "target_length": 12,
+        "bin_size": 12,
+        "target_alignment": "bp_centered",
+        "shift_pad": 3,
+        "batch_size": 2,
+    }, regions
+
+
+@pytest.mark.parametrize("as_frame", [False, True])
+@pytest.mark.parametrize("mode", ["scalar", "profile", "bed"])
+@pytest.mark.parametrize("n_workers", [1, 2])
+def test_memory_disk_and_cfg_builds_preserve_values_geometry_and_export(tmp_path, inputs, as_frame, mode, n_workers):
+    kwargs, frame = inputs
+    kwargs["n_workers"] = n_workers
+    kwargs["target_metadata"] = {"target": {"kind": "continuous"}}
+    if mode == "profile":
+        kwargs.update(bin_size=4, target_alignment="bin_grid")
+    elif mode == "bed":
+        kwargs.update(bin_size=None, target_length=None)
+    memory = Data.from_bigwigs(**{**kwargs, "regions": frame if as_frame else kwargs["regions"]})
+    disk = Data.from_bigwigs(**kwargs, output=tmp_path / "disk.zarr")
+    config = {
+        key: value
+        for key, value in kwargs.items()
+        if key not in ("regions", "genome", "bigwigs", "species", "target_metadata")
+    }
+    config.update(
+        out_zarr=str(tmp_path / "cfg.zarr"),
+        species={
+            "human": {
+                "fasta": str(kwargs["genome"]),
+                "bed": str(kwargs["regions"]),
+                "bigwigs": {key: str(path) for key, path in kwargs["bigwigs"].items()},
+                "target_metadata": kwargs["target_metadata"],
+            }
+        },
+    )
+    zarr_build.build_from_cfg(config)
+    exported = memory.to_zarr(tmp_path / "export.zarr")
+    for actual in (disk, Data(config["out_zarr"]), exported):
+        np.testing.assert_array_equal(actual.seq(), memory.seq())
+        np.testing.assert_array_equal(actual.target(), memory.target())
+        pd.testing.assert_frame_equal(actual.sequences, memory.sequences)
+        pd.testing.assert_frame_equal(actual.tracks, memory.tracks)
+        assert (
+            actual.preview()["species"]["human"]["target_metadata"]
+            == memory.preview()["species"]["human"]["target_metadata"]
+        )
+        assert actual.input_length == 32
+        for name in ("seq", "target"):
+            left, right = actual._species_group()[name], memory._species_group()[name]
+            np.testing.assert_array_equal(left[:], right[:])
+            assert dict(left.attrs) == dict(right.attrs)
+        assert {e.axis: e.sha256 for e in read_inventory(open_store(actual._dataset.store_path)).entries} == {
+            e.axis: e.sha256 for e in read_inventory(open_store(memory._dataset.store_path)).entries
+        }
+    assert memory.preview()["source"] == "memory"
+    assert disk.preview()["source"] == "store"
+    assert memory.tracks.track_id.tolist() == ["b", "a", "c"]
+    assert memory._species_group()["seq"].shape == (4, 38)
+    assert memory.sequences.left_pad.iloc[0] > 0
+    assert memory.sequences.right_pad.iloc[2] > 0
+    assert memory.has_target_mask
+    assert memory.preview()["species"]["human"]["split"] is None
+    assert "split" not in memory.sequences
+    assert set(memory._species_group()["seq"][-1]).issubset({*NUC_TO_IDX.values()})
+    disk_dataset = SingleSpecieDataset(
+        tmp_path / "disk.zarr",
+        "train",
+        "human",
+        {"method": "chromosome", "train_chroms": ["chr1", "short"], "val_chroms": [], "test_chroms": []},
+    )
+    exported_dataset = SingleSpecieDataset(
+        tmp_path / "export.zarr",
+        "train",
+        "human",
+        {"method": "chromosome", "train_chroms": ["chr1", "short"], "val_chroms": [], "test_chroms": []},
+    )
+    for index in range(len(disk_dataset)):
+        for key in ("seq", "target", "content_mask", "target_mask"):
+            torch.testing.assert_close(disk_dataset[index][key], exported_dataset[index][key])
+
+
+@pytest.mark.parametrize("disk", [False, True])
+@pytest.mark.parametrize("declared", [False, True])
+def test_construction_preserves_optional_scientific_declarations(tmp_path, inputs, disk, declared):
+    kwargs, _ = inputs
+    if declared:
+        kwargs.update(
+            target_metadata={"target": {"kind": "continuous"}},
+            track_strands=dict.fromkeys(kwargs["bigwigs"], "."),
+        )
+    data = Data.from_bigwigs(**kwargs, output=tmp_path / "declared.zarr" if disk else None)
+    info = data.preview()["species"]["human"]
+    assert info["target_metadata"]["target"]["kind"] == ("continuous" if declared else None)
+    assert info["stranded"] == (False if declared else None)
+
+
+def test_memory_build_has_no_dataset_disk_writes_and_views_own_store(tmp_path, inputs, monkeypatch):
+    kwargs, _ = inputs
+    before = set(tmp_path.rglob("*"))
+    data = Data.from_bigwigs(**kwargs, n_workers=2)
+    assert set(tmp_path.rglob("*")) == before
+    owner = weakref.ref(data._owner)
+    view = data.isel(sequences=[1], tracks=[1])
+    expected = view.target()
+    del data
+    gc.collect()
+    assert owner() is not None
+    np.testing.assert_array_equal(view.target(), expected)
+    with pytest.raises(TypeError, match="cannot be pickled"):
+        pickle.dumps(view)
+    del view
+    gc.collect()
+    assert owner() is None
+
+
+def test_direct_disk_writes_are_batched_and_do_not_allocate_memory_store(tmp_path, inputs, monkeypatch):
+    from regrex.api import data as api_data
+
+    kwargs, _ = inputs
+    writes = []
+    original = zarr.Array.__setitem__
+
+    def written(array, selection, value):
+        if array.name in ("/human/seq", "/human/target"):
+            writes.append(len(value))
+        return original(array, selection, value)
+
+    def forbidden():
+        raise AssertionError("Disk build allocated an in-memory dataset")
+
+    monkeypatch.setattr(api_data, "MemoryStore", forbidden)
+    monkeypatch.setattr(zarr.Array, "__setitem__", written)
+    data = Data.from_bigwigs(**kwargs, output=tmp_path / "direct.zarr")
+    assert data.preview()["source"] == "store"
+    assert writes and max(writes) == kwargs["batch_size"]
+    assert sum(writes) == 2 * 4
+
+
+@pytest.mark.parametrize("disk", [False, True])
+@pytest.mark.parametrize("failure", ["duplicate", "coordinates", "read", "memory"])
+def test_failed_build_removes_private_destination(tmp_path, inputs, monkeypatch, disk, failure):
+    from regrex.data.memory_store import MemoryStore
+
+    kwargs, frame = inputs
+    closed = []
+    close = MemoryStore.close
+
+    def closed_store(owner):
+        closed.append(owner.url)
+        close(owner)
+
+    monkeypatch.setattr(MemoryStore, "close", closed_store)
+    if failure == "duplicate":
+        kwargs["regions"] = pd.concat([frame, frame.iloc[:1]])
+    elif failure == "coordinates":
+        kwargs["regions"] = frame.assign(start=0.5)
+    elif failure == "read":
+        kwargs["bigwigs"] = {"missing": tmp_path / "absent.bw"}
+    else:
+
+        def insufficient(*args, **kwargs):
+            raise MemoryError("test memory budget")
+
+        monkeypatch.setattr(zarr_build, "require_memory", insufficient)
+    output = tmp_path / "failed.zarr"
+    with pytest.raises((ValueError, RuntimeError, MemoryError)):
+        Data.from_bigwigs(**kwargs, output=output if disk else None)
+    assert not output.exists()
+    assert not list(tmp_path.glob(".failed.zarr.partial-*"))
+    assert bool(closed) is not disk
+
+
+def test_existing_destination_is_not_changed(tmp_path, inputs):
+    kwargs, _ = inputs
+    output = tmp_path / "occupied"
+    output.mkdir()
+    marker = output / "keep"
+    marker.write_text("unchanged")
+    with pytest.raises(FileExistsError):
+        Data.from_bigwigs(**kwargs, output=output)
+    assert marker.read_text() == "unchanged"
+
+
+@pytest.mark.parametrize("method", ["gini", "proportion"])
+@pytest.mark.parametrize("aggregator", ["mean_all", "max"])
+@pytest.mark.parametrize("disk", [False, True])
+def test_specificity_respects_selection_and_matches_stored_scorer(tmp_path, inputs, method, aggregator, disk):
+    kwargs, _ = inputs
+    kwargs.update(bin_size=4, target_metadata={"target": {"kind": "continuous"}})
+    data = Data.from_bigwigs(**kwargs, output=tmp_path / "source.zarr" if disk else None)
+    source = data._dataset.store_path
+    # Three bins, tracks ordered b/a/c. Track b and the fourth row are excluded below.
+    # For selected tracks c/a, rows 0 and 2 have equal means but unequal maxima.
+    targets = np.array(
+        [
+            [[100, 2, 0], [100, 2, 0], [100, 2, 6]],
+            [[100, 3, 0], [100, 0, 0], [100, 0, 0]],
+            [[100, 1, 2], [100, 1, 2], [100, 4, 2]],
+            [[100, 0, 0], [100, 0, 0], [100, 0, 0]],
+        ],
+        dtype=np.float32,
+    )
+    open_store(source, mode="a")["human"]["target"][:] = targets
+    view = data.isel(sequences=[2, 0, 1], tracks=[2, 1])
+    view.to_zarr(tmp_path / "selected.zarr")
+    stored, meta = compute_specificity(
+        tmp_path / "selected.zarr", "human", method=method, aggregator=aggregator, chunk_size=2
+    )
+
+    def source_snapshot():
+        # Fresh handles bypass any Data/view or previous AnnotationRef caches.
+        root = open_store(source)
+        inventory = read_inventory(root)
+        annotations = {
+            axis: resolve(source, "human", axis, root=root, inventory=inventory).dataset().copy(deep=True)
+            for axis in ("sequences", "tracks")
+        }
+        return deepcopy(dict(root.attrs)), inventory, annotations
+
+    before_attrs, before_inventory, before_annotations = source_snapshot()
+    actual, info = view.specificity(method=method, aggregator=aggregator, chunk_size=1)
+    after_attrs, after_inventory, after_annotations = source_snapshot()
+    assert after_attrs == before_attrs
+    assert after_inventory == before_inventory
+    for axis in before_annotations:
+        xr.testing.assert_identical(after_annotations[axis], before_annotations[axis])
+
+    # Independent two-track formulas: proportion=max/(a+c), Gini=|a-c|/(2*(a+c)).
+    # Selected row order is 2/0/1: means c/a = (2,2)/(2,2)/(0,1),
+    # maxima c/a = (2,4)/(6,2)/(0,3). No production scoring helpers form this oracle.
+    expected_scores = np.array(
+        {
+            ("mean_all", "proportion"): [1 / 2, 1 / 2, 1],
+            ("max", "proportion"): [2 / 3, 3 / 4, 1],
+            ("mean_all", "gini"): [0, 0, 1 / 2],
+            ("max", "gini"): [1 / 6, 1 / 4, 1 / 2],
+        }[aggregator, method],
+        dtype=np.float32,
+    )
+    expected_threshold = float(expected_scores.mean()) + float(expected_scores.std())
+    np.testing.assert_allclose(actual.specificity, expected_scores)
+    np.testing.assert_array_equal(actual.is_specific, expected_scores > expected_threshold)
+    assert actual.method.tolist() == [method] * 3
+    assert info["score_threshold"] == pytest.approx(expected_threshold)
+    pd.testing.assert_frame_equal(actual, stored)
+    assert actual.id.tolist() == view.sequences.id.tolist()
+    assert info["track_ids"] == ["c", "a"]
+    assert info["n_total"] == 3 and info["score_threshold"] == meta["score_threshold"]
+
+
+@pytest.mark.parametrize("axis", ["sequences", "tracks"])
+def test_specificity_rejects_empty_selection(inputs, axis):
+    kwargs, _ = inputs
+    data = Data.from_bigwigs(**kwargs).isel(**{axis: []})
+    with pytest.raises(ValueError, match="nonempty|at least one"):
+        data.specificity()
+
+
+def test_specificity_uses_selected_population_and_bounded_target_reads(inputs, monkeypatch):
+    kwargs, _ = inputs
+    view = Data.from_bigwigs(**kwargs).isel(sequences=[2, 1, 0], tracks=[2, 1])
+    values = view.target().mean(axis=1)
+    expected = np.divide(values.max(axis=1), values.sum(axis=1), out=np.zeros(3), where=values.sum(axis=1) != 0)
+    from regrex.api import data as api_data
+
+    original_target = api_data.read_target
+    sizes = []
+
+    def read_target(group, name, rows, tracks, **options):
+        result = original_target(group, name, rows, tracks, **options)
+        sizes.append(result.shape)
+        return result
+
+    monkeypatch.setattr(api_data, "read_target", read_target)
+    result, meta = view.specificity(method="proportion", chunk_size=2)
+    np.testing.assert_allclose(result.specificity, expected)
+    threshold = expected.astype(np.float32).mean() + expected.astype(np.float32).std()
+    assert meta["score_threshold"] == pytest.approx(threshold)
+    np.testing.assert_array_equal(result.is_specific, expected > threshold)
+    assert sizes == [(2, 1, 2), (1, 1, 2)]
+
+
+def test_memory_estimate_includes_destination_not_just_batch(inputs, tmp_path, monkeypatch):
+    kwargs, _ = inputs
+    estimates = []
+    monkeypatch.setattr(zarr_build, "require_memory", lambda amount, **options: estimates.append(amount))
+    Data.from_bigwigs(**kwargs)
+    memory = estimates.pop()
+    Data.from_bigwigs(**kwargs, output=tmp_path / "disk.zarr")
+    disk = estimates.pop()
+    stored_values = 4 * (38 + 3 * np.dtype("float32").itemsize)
+    assert memory >= disk + stored_values
+
+
+@pytest.mark.parametrize(
+    "parameter,value",
+    [
+        ("batch_size", 0),
+        ("n_workers", 0),
+        ("sequence_length", 0),
+        ("shift_pad", -1),
+        ("bin_size", 0),
+        ("target_length", 33),
+        ("aggregation_method", "median"),
+    ],
+)
+def test_invalid_build_parameters_are_explicit(inputs, parameter, value):
+    kwargs, _ = inputs
+    with pytest.raises(ValueError, match=parameter):
+        Data.from_bigwigs(**{**kwargs, parameter: value})
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_specificity_rejects_nonfinite_targets(inputs, value):
+    kwargs, _ = inputs
+    data = Data.from_bigwigs(**kwargs)
+    open_store(data._dataset.store_path, mode="a")["human"]["target"][0, 0, 0] = value
+    with pytest.raises(ValueError, match="finite"):
+        data.specificity()
