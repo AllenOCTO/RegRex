@@ -19,6 +19,7 @@ import regrex.api._config_context as config_context
 from regrex import Data, Model, set_config_dirs
 from regrex.models import _checkpoint_reference as ref_module
 from regrex.models import checkpoint_utils, model_zoo
+from regrex.models.alphagenome import ALPHAGENOME_DEFAULT_INPUT_LENGTH
 from regrex.models.base import BaseModel, CutPoint, ModelConstraints
 from regrex.models.dilated_cnn import DilatedCNN, create_dilated_cnn
 from regrex.models.lightning_module import BaseLightningModule
@@ -573,14 +574,64 @@ def test_descriptor_loader_errors_keep_their_type_and_note(
     assert "./" not in note  # only a bare repo ID could also spell a local file
 
 
+class TinyAlphaGenome(torch.nn.Module):
+    """A deterministic stand-in for ``alphagenome_pytorch.AlphaGenome`` with the call contract the wrapper uses.
+
+    Each bin's prediction is its per-base counts times ``weight``, so a test can state
+    the expected output from the input alone.
+    """
+
+    resolution = 128
+    num_tracks = 3
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.weight = torch.nn.Parameter(torch.zeros(NUM_BASES, self.num_tracks))
+        self.heads: dict[str, object] = {"atac": object()}
+
+    def forward(
+        self,
+        dna_sequence: torch.Tensor,
+        organism_index: torch.Tensor,
+        *,
+        resolutions: tuple[int, ...],
+        heads: tuple[str, ...],
+        channels_last: bool = True,
+        return_scaled_predictions: bool = False,
+    ) -> dict[str, dict[int, torch.Tensor]]:
+        batch, length, _ = dna_sequence.shape
+        counts = dna_sequence.reshape(batch, length // self.resolution, self.resolution, NUM_BASES).sum(dim=2)
+        return {heads[0]: {resolutions[0]: counts @ self.weight}}
+
+    @classmethod
+    def from_pretrained(cls, path: str) -> TinyAlphaGenome:
+        """Read *path* as ``torch.load`` does, so a missing file raises ``FileNotFoundError``."""
+        model = cls()
+        model.load_state_dict(torch.load(path, weights_only=True))
+        return model
+
+
+def _local_lightning_descriptor(missing: Path) -> dict[str, Any]:
+    return {"_target_": "regrex.models.checkpoint_utils.load_lightning_checkpoint", "checkpoint_path": str(missing)}
+
+
+def _local_alphagenome_descriptor(missing: Path) -> dict[str, Any]:
+    return {"_target_": model_zoo._PRETRAINED_TARGET, "model_name": str(missing), "source": "alphagenome"}
+
+
+@pytest.mark.parametrize(
+    ("describe", "suffix"),
+    [(_local_lightning_descriptor, "best.ckpt"), (_local_alphagenome_descriptor, "alphagenome.pt")],
+    ids=["lightning", "alphagenome"],
+)
 @pytest.mark.parametrize("named", [True, False], ids=["checkpoint-config", "mapping"])
-def test_local_descriptor_errors_carry_no_hub_note(tmp_path: Path, data32: Data, named: bool) -> None:
+def test_local_descriptor_errors_carry_no_hub_note(
+    tmp_path: Path, data32: Data, monkeypatch: pytest.MonkeyPatch, named: bool, describe: Any, suffix: str
+) -> None:
     """A descriptor whose loader reads a local file has no Hub to reach."""
-    missing = tmp_path / "runs" / "best.ckpt"
-    descriptor = {
-        "_target_": "regrex.models.checkpoint_utils.load_lightning_checkpoint",
-        "checkpoint_path": str(missing),
-    }
+    monkeypatch.setattr("regrex.models.alphagenome.AlphaGenome", TinyAlphaGenome)
+    missing = tmp_path / "runs" / suffix
+    descriptor = describe(missing)
     root = _write_config(tmp_path / "lab", "checkpoint", "lab_local", descriptor)
     checkpoint = "lab_local" if named else descriptor
     model = Model("dilated_cnn", checkpoint=checkpoint, data=data32, config_dirs=[root])
@@ -589,6 +640,60 @@ def test_local_descriptor_errors_carry_no_hub_note(tmp_path: Path, data32: Data,
         model._build(seed=0)
     assert str(missing) in str(raised.value)
     assert not getattr(raised.value, "__notes__", [])
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["checkpoint-config", "mapping"])
+def test_hub_errors_from_any_descriptor_loader_carry_the_note(
+    tmp_path: Path, data32: Data, monkeypatch: pytest.MonkeyPatch, named: bool
+) -> None:
+    """A Hub error is a download failure whichever loader a descriptor names."""
+    error = RepositoryNotFoundError("401 private repo")
+
+    def refused(repo_id: str, **kwargs: object) -> BaseModel:
+        raise error
+
+    monkeypatch.setattr(checkpoint_utils, "load_hf_checkpoint", refused)
+    descriptor = {"_target_": "regrex.models.checkpoint_utils.load_hf_checkpoint", "repo_id": "org/private-model"}
+    root = _write_config(tmp_path / "lab", "checkpoint", "lab_hub", descriptor)
+    checkpoint = "lab_hub" if named else descriptor
+    model = Model("dilated_cnn", checkpoint=checkpoint, data=data32, config_dirs=[root])
+
+    with pytest.raises(RepositoryNotFoundError) as raised:
+        model._build(seed=0)
+    assert raised.value is error
+    assert K6_NOTE in "\n".join(raised.value.__notes__)
+
+
+def test_alphagenome_pretrained_name_predicts_through_the_public_api(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``Model.from_checkpoint("alphagenome-pretrained")`` yields a live module whose predictions follow its weights."""
+    torch.manual_seed(0)
+    source = TinyAlphaGenome()
+    with torch.no_grad():
+        source.weight.copy_(torch.arange(NUM_BASES * source.num_tracks, dtype=torch.float32).reshape(NUM_BASES, -1))
+    weights = tmp_path / "model_all_folds.safetensors"
+    torch.save(source.state_dict(), weights)
+    monkeypatch.setattr("regrex.models.alphagenome.AlphaGenome", TinyAlphaGenome)
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", lambda **kwargs: str(weights))
+
+    model = Model.from_checkpoint("alphagenome-pretrained")
+    module = model.module
+
+    assert isinstance(module, BaseModel)
+    assert module.input_length == ALPHAGENOME_DEFAULT_INPUT_LENGTH
+    assert module.bin_size == TinyAlphaGenome.resolution
+    assert module.output_bins == ALPHAGENOME_DEFAULT_INPUT_LENGTH // TinyAlphaGenome.resolution
+
+    x = torch.randint(0, NUM_BASES, (2, module.input_length))
+    predictions = module(x)
+    assert predictions.shape == (2, module.output_bins, TinyAlphaGenome.num_tracks)
+    counts = torch.nn.functional.one_hot(x.reshape(2, module.output_bins, module.bin_size), NUM_BASES).sum(dim=2)
+    torch.testing.assert_close(predictions, counts.float() @ source.weight.detach())
+
+    onehot = indices_to_onehot(x).float().requires_grad_(True)
+    module.forward_onehot(onehot).sum().backward()
+    assert onehot.grad is not None and torch.any(onehot.grad != 0)
 
 
 def test_local_checkpoint_read_errors_carry_no_hub_note(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

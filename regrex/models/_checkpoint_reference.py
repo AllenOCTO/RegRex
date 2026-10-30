@@ -32,11 +32,12 @@ the Hub, so ``best.ckpt`` resolves offline.
 Once a source is selected, its composition, download and load errors
 propagate; no other source is tried. A loader instantiated from a descriptor
 raises its own exception, not Hydra's ``InstantiationException`` wrapper. A
-Hugging Face probe failure, and an ``OSError`` from a loader that downloads its
-weights, keep their type and carry a note (logged and attached with ``add_note``) naming the
-reference and source that could not be reached, the likely causes and the
-local-path spelling. A descriptor that selects another loader, such as
-``load_lightning_checkpoint`` on a local path, raises that loader's error unchanged.
+Hugging Face probe failure, a Hub error from any loader, and an ``OSError`` from a
+loader that downloads its weights, keep their type and carry a note (logged and
+attached with ``add_note``) naming the reference and source that could not be reached,
+the likely causes and the local-path spelling. A descriptor whose loader reads a local
+file, such as ``load_lightning_checkpoint`` or AlphaGenome weights on disk, raises that
+loader's error unchanged.
 
 Public :func:`~regrex.models.model_zoo.load_model` uses this same order. Its
 settings reach both steps as optional keyword arguments: a caller *registry*
@@ -62,8 +63,8 @@ from regrex.models.base import BaseModel
 from regrex.models.checkpoint_utils import DEFAULT_CACHE_DIR, _load_checkpoint_source, load_lightning_checkpoint
 from regrex.models.model_zoo import (
     _CHECKPOINT_GROUP,
-    _REMOTE_TARGETS,
     _call_checkpoint_loader,
+    _downloads_weights,
     _load_bundled_registry,
     _load_checkpoint_alias,
     _load_registered,
@@ -316,22 +317,32 @@ def _load_checkpoint_descriptor(descriptor: Mapping[str, Any]) -> BaseModel:
 
 
 # Reference kinds whose loader always downloads its weights. A ``checkpoint/`` config
-# or inline mapping downloads only when its descriptor selects a loader in
-# :data:`~regrex.models.model_zoo._REMOTE_TARGETS`; see :func:`_remote_descriptor_note`.
+# or inline mapping downloads only when its own source selection says so; see
+# :func:`_remote_descriptor_note`.
 _REMOTE_KINDS = frozenset({"zoo", "s3", "huggingface"})
+
+
+def _is_hub_error(exc: BaseException) -> bool:
+    """Return whether *exc* unequivocally comes from a Hugging Face Hub request."""
+    from huggingface_hub.errors import HfHubHTTPError, OfflineModeIsEnabled
+
+    return isinstance(exc, (HfHubHTTPError, OfflineModeIsEnabled))
 
 
 @contextmanager
 def _remote_descriptor_note(descriptor: Mapping[str, Any], reference: str, source: str) -> Iterator[None]:
-    """Attach the reachability note to an ``OSError`` from a descriptor that downloads its weights.
+    """Attach the reachability note to an ``OSError`` raised while downloading a descriptor's weights.
 
-    A descriptor selecting any other loader, such as ``load_lightning_checkpoint`` on a
-    local path, raises that loader's error unchanged: a missing file has no Hub to reach.
+    The note is attached for a Hub error from any loader, and for any ``OSError`` from
+    a descriptor whose source selection downloads
+    (:func:`~regrex.models.model_zoo._downloads_weights`). A descriptor whose loader
+    reads a local file raises that loader's error unchanged: a missing file has no Hub
+    to reach.
     """
     try:
         yield
     except OSError as exc:
-        if descriptor["_target_"] in _REMOTE_TARGETS:
+        if _is_hub_error(exc) or _downloads_weights(descriptor):
             _note_unreachable(exc, reference, source)
         raise
 

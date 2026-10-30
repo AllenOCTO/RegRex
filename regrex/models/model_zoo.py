@@ -31,9 +31,10 @@ descriptor can be selected into the finetune configs with
 ``checkpoint@finetuning.pretrained_model=<descriptor>``.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import yaml
 from omegaconf import DictConfig, OmegaConf
@@ -66,12 +67,27 @@ _CALL_TIME_KWARGS = {
     _PRETRAINED_TARGET: frozenset({"token"}),
     _CHECKPOINT_TARGET: frozenset({"device", "cache_dir", "s3_kwargs", "hf_token"}),
 }
-# The loaders above are the ones that download their weights; a descriptor selecting
-# any other loader, such as load_lightning_checkpoint on a local path, has no Hub to reach.
-_REMOTE_TARGETS = frozenset(_CALL_TIME_KWARGS)
 # load_model_from_pretrained sources a zoo name may use, with the call-time arguments
 # each adds to the target's own (AlphaGenome downloads its weights itself, into the cache).
 _PRETRAINED_SOURCE_KWARGS = {"huggingface": frozenset(), "alphagenome": frozenset({"cache_dir"})}
+
+
+def _downloads_weights(descriptor: Mapping[str, Any]) -> bool:
+    """Return whether *descriptor*'s loader fetches its weights from a remote source.
+
+    Mirrors the loaders' own source selection: ``_load_checkpoint_source`` always
+    downloads (S3 or the Hub), and ``load_model_from_pretrained`` downloads unless
+    its ``alphagenome`` source names a local weights file. Any other loader is
+    instantiated as written and is not assumed to download.
+    """
+    target = descriptor.get("_target_")
+    if target == _CHECKPOINT_TARGET:
+        return True
+    if target == _PRETRAINED_TARGET:
+        if descriptor.get("source", "huggingface") == "alphagenome":
+            return not checkpoint_utils._alphagenome_weights_are_local(str(descriptor["model_name"]))
+        return True
+    return False
 
 
 def _call_time_kwargs(descriptor: DictConfig) -> frozenset[str]:
