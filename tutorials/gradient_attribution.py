@@ -323,7 +323,7 @@ plt.show()
 
 
 # %%
-def relative_residual(result: rr.Contributions) -> float:
+def relative_residual(result: rr.ContributionScores) -> float:
     """Return |residual| / |f(input) - mean f(baseline)| of a one-track result."""
     residual = float(result.completeness_residual[0, 0])
     return abs(residual) / abs(float(result.observed[0, 0].sum()) - residual)
@@ -334,7 +334,7 @@ def ig_settings(name: str, cell: str) -> dict[str, int]:
     return OWN_IG if cell == LOCI[name].cell_type else CONTRAST_IG
 
 
-def explain(name: str) -> tuple[dict[str, rr.Contributions], float, float]:
+def explain(name: str) -> tuple[dict[str, rr.ContributionScores], float, float]:
     """Explain both tracks at *name*; return the scores by cell type, seconds and peak GPU GB."""
     if DEVICE == "cuda":
         torch.cuda.reset_peak_memory_stats()
