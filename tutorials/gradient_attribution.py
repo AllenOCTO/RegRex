@@ -35,19 +35,19 @@
 # [Part 2](../attribution_validation_ldlr/) compares Enformer's predicted mutation
 # effects with measurements at a held-out promoter.
 #
-# !!! info "Requirements"
-#     One CUDA GPU with at least 14 GB of memory, and network access for the Enformer
-#     weights and under 1 MB of prepared data, both downloaded automatically. On one
-#     NVIDIA L40S the page runs in about 4 minutes, almost all of it IG: about 1.5
-#     minutes per promoter, with a peak of 13.5 GB allocated.
+# **Requirements.** One CUDA GPU with at least 14 GB of memory, and network access for
+# the Enformer weights and under 1 MB of prepared data, both downloaded automatically.
+# On one NVIDIA L40S the page runs in about 4 minutes, almost all of it IG: about 1.5
+# minutes per promoter, with a peak of 13.5 GB allocated.
 #
-#     To run it, download [the notebook](gradient_attribution.ipynb) and open it in a Jupyter
-#     environment where `regrex-bio` is installed, or execute it from a RegRex checkout:
+# To run it, download [the notebook](gradient_attribution.ipynb) and open it in a
+# Jupyter environment where `regrex-bio` is installed, or execute it from a RegRex
+# checkout:
 #
-#     ```bash
-#     uv run --group tutorials python scripts/tutorial_docs.py execute --execution gpu \
-#       --name gradient_attribution --output-dir executed
-#     ```
+# ```bash
+# uv run --group tutorials python scripts/tutorial_docs.py execute --execution gpu \
+#   --name gradient_attribution --output-dir executed
+# ```
 
 # %% [markdown]
 # ## Setup

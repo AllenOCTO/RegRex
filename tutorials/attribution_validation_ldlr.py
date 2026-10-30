@@ -39,20 +39,20 @@
 # 2. **In-silico mutagenesis (ISM)** predicts every substitution in the 318 bp tested
 #    fragment, which we compare with the measured effects.
 #
-# !!! info "Requirements"
-#     One CUDA GPU with about 24 GB of memory, and network access for the Enformer
-#     weights and under 1 MB of prepared data, both downloaded automatically. On one
-#     NVIDIA L40S the notebook runs in about 4 minutes: IG takes about 1.5 minutes (peak
-#     14 GB allocated at `batch_size=1`) and ISM about 2 minutes (peak 23 GB at
-#     `ISM_BATCH_SIZE = 8`; lower it on a smaller GPU).
+# **Requirements.** One CUDA GPU with about 24 GB of memory, and network access for
+# the Enformer weights and under 1 MB of prepared data, both downloaded automatically.
+# On one NVIDIA L40S the notebook runs in about 4.5 minutes: IG takes about 1.5 minutes
+# (peak 14 GB allocated at `batch_size=1`) and ISM about 2 minutes (peak 23 GB at
+# `ISM_BATCH_SIZE = 8`; lower it on a smaller GPU).
 #
-#     To run it, download [the notebook](attribution_validation_ldlr.ipynb) and open it in a Jupyter
-#     environment where `regrex-bio` is installed, or execute it from a RegRex checkout:
+# To run it, download [the notebook](attribution_validation_ldlr.ipynb) and open it in
+# a Jupyter environment where `regrex-bio` is installed, or execute it from a RegRex
+# checkout:
 #
-#     ```bash
-#     uv run --group tutorials python scripts/tutorial_docs.py execute --execution gpu \
-#       --name attribution_validation_ldlr --output-dir executed
-#     ```
+# ```bash
+# uv run --group tutorials python scripts/tutorial_docs.py execute --execution gpu \
+#   --name attribution_validation_ldlr --output-dir executed
+# ```
 
 # %% [markdown]
 # ## The comparison
