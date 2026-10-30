@@ -288,9 +288,14 @@ class TestMultiSpeciesValidation:
             saliency_map(multi_model, sequences, target_idx=0, species="zebrafish")
 
     def test_none_target_idx_with_species(self, multi_model, sequences):
-        """target_idx=None should skip validation even for multi-species."""
+        """target_idx=None sums tracks of the validated species head."""
         scores = saliency_map(multi_model, sequences, target_idx=None, species="human")
         assert scores.shape[0] == BATCH
+
+    @pytest.mark.parametrize("species", [None, "zebrafish"])
+    def test_combined_tracks_require_valid_species(self, multi_model, sequences, species):
+        with pytest.raises(ValueError, match="species"):
+            saliency_map(multi_model, sequences, target_idx=None, species=species)
 
 
 class TestSelectTracks:
@@ -303,6 +308,12 @@ class TestSelectTracks:
 
     def test_uses_the_species_track_names(self):
         assert select_tracks(MultiSpeciesModel(), "all", species="mouse") == [0, 1, 2]
+
+    @pytest.mark.parametrize("species", [None, "zebrafish"])
+    @pytest.mark.parametrize("query", ["all", "track_0", "TRACK_.*"])
+    def test_queries_require_a_valid_model_species(self, species, query):
+        with pytest.raises(ValueError, match="species"):
+            select_tracks(MultiSpeciesModel(), query, species=species)
 
     @pytest.mark.parametrize(("query", "message"), [("DNASE", "matches none"), ("track_[", "regular expression")])
     def test_unmatched_or_invalid_query_raises(self, conv_model, query, message):
