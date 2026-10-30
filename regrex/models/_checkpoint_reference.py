@@ -32,10 +32,11 @@ the Hub, so ``best.ckpt`` resolves offline.
 Once a source is selected, its composition, download and load errors
 propagate; no other source is tried. A loader instantiated from a descriptor
 raises its own exception, not Hydra's ``InstantiationException`` wrapper. A
-Hugging Face probe failure, and an ``OSError`` while loading from a remote
-source, keep their type and carry a note (logged and attached with ``add_note``) naming the
+Hugging Face probe failure, and an ``OSError`` from a loader that downloads its
+weights, keep their type and carry a note (logged and attached with ``add_note``) naming the
 reference and source that could not be reached, the likely causes and the
-local-path spelling.
+local-path spelling. A descriptor that selects another loader, such as
+``load_lightning_checkpoint`` on a local path, raises that loader's error unchanged.
 
 Public :func:`~regrex.models.model_zoo.load_model` uses this same order. Its
 settings reach both steps as optional keyword arguments: a caller *registry*
@@ -61,6 +62,7 @@ from regrex.models.base import BaseModel
 from regrex.models.checkpoint_utils import DEFAULT_CACHE_DIR, _load_checkpoint_source, load_lightning_checkpoint
 from regrex.models.model_zoo import (
     _CHECKPOINT_GROUP,
+    _REMOTE_TARGETS,
     _call_checkpoint_loader,
     _load_bundled_registry,
     _load_checkpoint_alias,
@@ -286,17 +288,19 @@ def _load_checkpoint_reference(
     Every call constructs a fresh module; no model is cached. *device* maps
     checkpoint weights when loading; the final mode and placement are left to
     the caller. Pass the *registry* the reference was resolved with. Loader
-    errors propagate; a remote source's ``OSError`` carries the reachability
-    note (Hugging Face Hub errors are ``OSError`` subclasses, and the Enformer and
-    Borzoi wrappers download through ``transformers``, which raises a plain
-    ``OSError`` when the Hub cannot be reached).
+    errors propagate; an ``OSError`` from a loader that downloads its weights
+    carries the reachability note (Hugging Face Hub errors are ``OSError``
+    subclasses, and the Enformer and Borzoi wrappers download through
+    ``transformers``, which raises a plain ``OSError`` when the Hub cannot be
+    reached). A zoo name, S3 URI or repo ID always downloads; a ``checkpoint/``
+    config downloads only when its descriptor selects such a loader.
     """
     try:
         return _load_reference(
             reference, registry=registry, cache_dir=cache_dir, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
         )
     except OSError as exc:
-        if reference.kind != "local":
+        if reference.kind in _REMOTE_KINDS:
             _note_unreachable(exc, reference.location, reference.kind)
         raise
 
@@ -304,12 +308,31 @@ def _load_checkpoint_reference(
 def _load_checkpoint_descriptor(descriptor: Mapping[str, Any]) -> BaseModel:
     """Build a new model from an inline ``conf/checkpoint/`` loader descriptor.
 
-    Errors propagate as for :func:`_load_checkpoint_reference`, including the note.
+    Errors propagate as for :func:`_load_checkpoint_reference`, including the note
+    when the descriptor selects a loader that downloads its weights.
+    """
+    with _remote_descriptor_note(descriptor, str(descriptor.get("path", descriptor["_target_"])), "mapping"):
+        return _instantiate_loader(descriptor)
+
+
+# Reference kinds whose loader always downloads its weights. A ``checkpoint/`` config
+# or inline mapping downloads only when its descriptor selects a loader in
+# :data:`~regrex.models.model_zoo._REMOTE_TARGETS`; see :func:`_remote_descriptor_note`.
+_REMOTE_KINDS = frozenset({"zoo", "s3", "huggingface"})
+
+
+@contextmanager
+def _remote_descriptor_note(descriptor: Mapping[str, Any], reference: str, source: str) -> Iterator[None]:
+    """Attach the reachability note to an ``OSError`` from a descriptor that downloads its weights.
+
+    A descriptor selecting any other loader, such as ``load_lightning_checkpoint`` on a
+    local path, raises that loader's error unchanged: a missing file has no Hub to reach.
     """
     try:
-        return _instantiate_loader(descriptor)
+        yield
     except OSError as exc:
-        _note_unreachable(exc, str(descriptor.get("path", descriptor["_target_"])), "mapping")
+        if descriptor["_target_"] in _REMOTE_TARGETS:
+            _note_unreachable(exc, reference, source)
         raise
 
 
@@ -364,9 +387,10 @@ def _load_reference(
         cfg = _compose_config(
             overrides=[f"+{_CHECKPOINT_GROUP}={reference.location}"], context=reference.config_context
         )
-        with _loader_errors():
+        descriptor = cfg[_CHECKPOINT_GROUP]
+        with _remote_descriptor_note(descriptor, reference.location, "config"), _loader_errors():
             return _call_checkpoint_loader(
-                cfg[_CHECKPOINT_GROUP], cache=cache, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
+                descriptor, cache=cache, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
             )
     if reference.kind in ("s3", "huggingface"):
         return _load_checkpoint_source(

@@ -66,6 +66,9 @@ _CALL_TIME_KWARGS = {
     _PRETRAINED_TARGET: frozenset({"token"}),
     _CHECKPOINT_TARGET: frozenset({"device", "cache_dir", "s3_kwargs", "hf_token"}),
 }
+# The loaders above are the ones that download their weights; a descriptor selecting
+# any other loader, such as load_lightning_checkpoint on a local path, has no Hub to reach.
+_REMOTE_TARGETS = frozenset(_CALL_TIME_KWARGS)
 # load_model_from_pretrained sources a zoo name may use, with the call-time arguments
 # each adds to the target's own (AlphaGenome downloads its weights itself, into the cache).
 _PRETRAINED_SOURCE_KWARGS = {"huggingface": frozenset(), "alphagenome": frozenset({"cache_dir"})}

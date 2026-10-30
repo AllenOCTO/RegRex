@@ -18,6 +18,7 @@ from huggingface_hub.errors import RepositoryNotFoundError
 import regrex.api._config_context as config_context
 from regrex import Data, Model, set_config_dirs
 from regrex.models import _checkpoint_reference as ref_module
+from regrex.models import checkpoint_utils, model_zoo
 from regrex.models.base import BaseModel, CutPoint, ModelConstraints
 from regrex.models.dilated_cnn import DilatedCNN, create_dilated_cnn
 from regrex.models.lightning_module import BaseLightningModule
@@ -541,37 +542,53 @@ def test_repo_id_is_unprobed_until_build_and_keeps_error_type(data32: Data, monk
     assert "HF_TOKEN" in note and "hf auth login" in note and "./org/private-model" in note
 
 
-def failing_loader(**params: object) -> BaseModel:
-    """A checkpoint loader whose download is refused."""
-    raise RepositoryNotFoundError("401 private repo")
-
-
-def offline_loader(**params: object) -> BaseModel:
-    """A loader whose wrapper cannot reach the Hub; ``transformers`` raises a plain ``OSError``."""
-    raise OSError("We couldn't connect to 'https://huggingface.co' to load the files")
-
-
 @pytest.mark.parametrize(
-    ("loader", "error_type"),
-    [("failing_loader", RepositoryNotFoundError), ("offline_loader", OSError)],
+    "error",
+    [
+        RepositoryNotFoundError("401 private repo"),
+        # A wrapper that downloads through ``transformers`` raises a plain OSError offline.
+        OSError("We couldn't connect to 'https://huggingface.co' to load the files"),
+    ],
     ids=["hub-error", "plain-oserror"],
 )
 @pytest.mark.parametrize("named", [True, False], ids=["checkpoint-config", "mapping"])
 def test_descriptor_loader_errors_keep_their_type_and_note(
-    tmp_path: Path, data32: Data, named: bool, loader: str, error_type: type[OSError]
+    tmp_path: Path, data32: Data, monkeypatch: pytest.MonkeyPatch, named: bool, error: OSError
 ) -> None:
-    descriptor = {"_target_": f"{__name__}.{loader}", "path": "org/private-model"}
+    def refused(path: str, **call_kwargs: object) -> BaseModel:
+        raise error
+
+    monkeypatch.setattr(checkpoint_utils, "_load_checkpoint_source", refused)
+    descriptor = {"_target_": model_zoo._CHECKPOINT_TARGET, "path": "org/private-model"}
     root = _write_config(tmp_path / "lab", "checkpoint", "lab_private", descriptor)
     checkpoint = "lab_private" if named else descriptor
     model = Model("dilated_cnn", checkpoint=checkpoint, data=data32, config_dirs=[root])
 
     with pytest.raises(OSError) as raised:
         model._build(seed=0)
-    assert type(raised.value) is error_type
+    assert raised.value is error
     note = "\n".join(raised.value.__notes__)
     assert K6_NOTE in note and "HF_TOKEN" in note
     assert ("'lab_private'" if named else "'org/private-model'") in note
     assert "./" not in note  # only a bare repo ID could also spell a local file
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["checkpoint-config", "mapping"])
+def test_local_descriptor_errors_carry_no_hub_note(tmp_path: Path, data32: Data, named: bool) -> None:
+    """A descriptor whose loader reads a local file has no Hub to reach."""
+    missing = tmp_path / "runs" / "best.ckpt"
+    descriptor = {
+        "_target_": "regrex.models.checkpoint_utils.load_lightning_checkpoint",
+        "checkpoint_path": str(missing),
+    }
+    root = _write_config(tmp_path / "lab", "checkpoint", "lab_local", descriptor)
+    checkpoint = "lab_local" if named else descriptor
+    model = Model("dilated_cnn", checkpoint=checkpoint, data=data32, config_dirs=[root])
+
+    with pytest.raises(FileNotFoundError) as raised:
+        model._build(seed=0)
+    assert str(missing) in str(raised.value)
+    assert not getattr(raised.value, "__notes__", [])
 
 
 def test_local_checkpoint_read_errors_carry_no_hub_note(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
