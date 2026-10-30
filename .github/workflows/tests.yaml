@@ -1,8 +1,8 @@
 name: Tests
 
 # Quick suite on every PR push; the full CPU suite once when a PR is ready for review,
-# on every PR into main, on every push to dev and main, and on demand:
-#   gh workflow run tests.yaml --ref <branch> -f suite=full
+# on every PR into main, and on every push to dev and main. Re-run it on a PR by marking the PR
+# ready again; `gh workflow run tests.yaml --ref <branch> -f suite=full` works once this file is on main.
 on:
   push:
     branches: [ main, dev ]
