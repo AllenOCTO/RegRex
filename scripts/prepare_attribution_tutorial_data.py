@@ -1,12 +1,15 @@
 """Prepare the input bundle of the two Enformer attribution tutorials.
 
-The tutorials read the bundle from ``s3://regrex-data/tutorial/attribution/`` (public,
-also served at https://regrex-data.s3.amazonaws.com/tutorial/attribution/). This script
-builds it from pinned public sources, checks every input, and writes the files with a
-README and SHA-256 sums:
+The tutorials read version 1 of the bundle from ``s3://regrex-data/tutorial/attribution/v1/``
+(public, also served at https://regrex-data.s3.amazonaws.com/tutorial/attribution/v1/) and
+pin each file's SHA-256. This script builds it from pinned public sources, checks every
+input, and writes the files with a README and SHA-256 sums:
 
     uv run python scripts/prepare_attribution_tutorial_data.py data/attribution
-    aws s3 sync data/attribution s3://regrex-data/tutorial/attribution/
+    aws s3 sync data/attribution s3://regrex-data/tutorial/attribution/v1/
+
+A published version never changes. A rebuild with different contents goes to the next
+version prefix, and the tutorials' base URL and checksums move with it.
 """
 
 import argparse
@@ -206,11 +209,13 @@ def prepare_mpra(ldlr: pd.Series) -> pd.DataFrame:
 
 README = """# Enformer attribution tutorial inputs
 
-Inputs of the RegRex tutorials *Enformer attribution: which factors drive a gene, by cell
-type* (`tutorials/gradient_attribution.py`) and *Enformer attribution against experiment:
-LDLR saturation mutagenesis* (`tutorials/attribution_validation_ldlr.py`). The
-tutorials read these files directly from
-`https://regrex-data.s3.amazonaws.com/tutorial/attribution/`; no credentials are needed.
+Inputs of the RegRex tutorials *Enformer attribution at a promoter, by cell type*
+(`tutorials/gradient_attribution.py`) and *Enformer attribution against experiment:
+LDLR saturation mutagenesis* (`tutorials/attribution_validation_ldlr.py`). This is
+version 1, at `https://regrex-data.s3.amazonaws.com/tutorial/attribution/v1/`; no
+credentials are needed. The tutorials download these files, check them against the
+SHA-256 pinned in their source and cache them. A published version never changes; a
+rebuild with different contents is published as the next version.
 
 The bundle was built by `scripts/prepare_attribution_tutorial_data.py` in the RegRex
 repository, which downloads every source below, checks its SHA-256 and the checks
