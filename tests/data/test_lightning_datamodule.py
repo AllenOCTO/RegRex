@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, RandomSampler, SequentialSampler
 
 from regrex.data.loading.lightning_datamodule import EnformerDataModule, ZarrDataModule
 
@@ -617,15 +617,9 @@ class TestDataLoaders:
 
         datamodule.setup(stage=None)
 
-        # Train should shuffle (or have sampler)
-        datamodule.train_dataloader()
-        # For single-species, shuffle should be True
-        # We can't directly check shuffle flag, but it's set in the code
-
-        # Val and test should not shuffle
-        datamodule.val_dataloader()
-        datamodule.test_dataloader()
-        # These don't shuffle in the code
+        assert isinstance(datamodule.train_dataloader().sampler, RandomSampler)
+        assert isinstance(datamodule.val_dataloader().sampler, SequentialSampler)
+        assert isinstance(datamodule.test_dataloader().sampler, SequentialSampler)
 
     def test_persistent_workers(self, temp_paths, split_config):
         """Test persistent workers configuration."""
