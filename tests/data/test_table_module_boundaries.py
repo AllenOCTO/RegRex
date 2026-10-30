@@ -144,6 +144,10 @@ def modules_in(owner: str) -> list[str]:
             "regrex.data.storage.store_assembly",
             {"regrex.data.preparation", "regrex.data.loading"},
         ),
+        (
+            "regrex.data.storage.sequence_inputs",
+            {"regrex.api", "regrex.data.preparation", "regrex.data.loading"},
+        ),
         ("regrex.data.preparation.table_export", LIGHTNING | {"torch"}),
         # Xarray is genuinely used by the schema's validators, not store I/O.
         (
@@ -171,6 +175,15 @@ def test_validation_session_retains_its_storage_dependencies(dependency: str) ->
         matches(name, {f"regrex.data.storage.{dependency}"})
         for name in imports_of("regrex.data.storage.validation_session")
     )
+
+
+def test_sequence_inputs_reads_from_array_owner() -> None:
+    imports = imports_of("regrex.data.storage.sequence_inputs")
+    assert {
+        "regrex.data.storage.store_arrays.read_seq",
+        "regrex.data.storage.store_arrays.stored_shift_pad",
+    } <= imports
+    assert_import_boundary(imports, {"regrex.data.storage.dataset_store"})
 
 
 @pytest.mark.parametrize("owner", ["dataset_store", "store_arrays", "sequence_integrity"])

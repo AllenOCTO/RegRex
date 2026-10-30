@@ -8,7 +8,7 @@
 | Package | Responsibility |
 | --- | --- |
 | `regrex.data.inputs` | Sequence containers and providers |
-| `regrex.data.storage` | Dataset schemas, persistence, annotations and validation |
+| `regrex.data.storage` | Dataset schemas, persistence, annotations, stored sequence inputs and validation |
 | `regrex.data.loading` | Training datasets, datamodules and augmentations |
 | `regrex.data.preparation` | Table/genomic construction, conversion and splitting |
 | `regrex.data.targets` | Target encoding, geometry, transformations and numerical scoring |
@@ -105,6 +105,16 @@ generation authoritative. Metadata-only checks remain distinct from value scans.
 ## Annotation write operations
 
 ::: regrex.data.storage.annotation_access
+    options:
+      show_source: true
+      members_order: source
+
+## Stored sequence inputs
+
+`Data.sequence_inputs()` and training loaders share stored-window padding validation
+through this storage module; attribution does not interpret storage metadata itself.
+
+::: regrex.data.storage.sequence_inputs
     options:
       show_source: true
       members_order: source

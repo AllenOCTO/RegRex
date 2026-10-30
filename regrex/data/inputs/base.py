@@ -116,6 +116,16 @@ class BaseSequenceData(ABC):
         return self.integer_encoded == PADDING_INDEX
 
     @property
+    def content_mask(self) -> torch.Tensor:
+        """Boolean content mask ``(N, L)``: ``True`` = real content, ``False`` = fill.
+
+        This default holds for containers that always fill with
+        :data:`~regrex.utils.sequence_encoding.PADDING_INDEX`; a container that knows its fill
+        geometry (for example :class:`~regrex.data.inputs.sequence_data.SequenceData`) overrides it.
+        """
+        return self.integer_encoded != PADDING_INDEX
+
+    @property
     def device(self) -> torch.device:
         """Device of the underlying integer-encoded tensor."""
         return self.integer_encoded.device

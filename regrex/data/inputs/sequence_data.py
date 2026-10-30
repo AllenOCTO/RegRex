@@ -115,6 +115,7 @@ class SequenceData(BaseSequenceData):
                 raise ValueError(msg)
 
         self._raw_sequences: list[str] | None = sequences
+        self._content_mask: torch.Tensor | None = None
         self._input_length = int(input_length)
         self._bin_size = int(bin_size)
         self._model_device = device
@@ -190,6 +191,7 @@ class SequenceData(BaseSequenceData):
                 bin_size=self._bin_size,
                 device=self._model_device,
                 metadata_df=sub_meta,
+                content_mask=None if self._content_mask is None else self._content_mask[indices].clone(),
             )
         sub_seqs = [self._raw_sequences[i] for i in indices]
         return SequenceData(
@@ -241,6 +243,7 @@ class SequenceData(BaseSequenceData):
         bin_size: int = 1,
         device: torch.device = torch.device("cpu"),
         metadata_df: pd.DataFrame | None = None,
+        content_mask: torch.Tensor | None = None,
     ) -> SequenceData:
         """Build a :class:`SequenceData` from a pre-encoded integer tensor.
 
@@ -265,13 +268,18 @@ class SequenceData(BaseSequenceData):
             Device that one-hot batches are moved to.
         metadata_df
             Optional per-sequence metadata DataFrame.
+        content_mask
+            Optional authoritative boolean content mask ``(N, L)`` (``True`` = content), for
+            example from stored padding geometry. Without it, :attr:`content_mask` falls back
+            to ``integer_encoded != PADDING_INDEX``.
 
         Raises
         ------
         ValueError
             If *integer_encoded* is not 2-D, its second dimension does
-            not match *input_length*, or *metadata_df* row count does
-            not match the number of sequences.
+            not match *input_length*, *metadata_df* row count does
+            not match the number of sequences, or *content_mask* is not a boolean
+            tensor of the same shape.
         """
         cls._validate_geometry(input_length, bin_size)
         if integer_encoded.ndim != 2:
@@ -286,7 +294,17 @@ class SequenceData(BaseSequenceData):
             msg = f"metadata_df has {len(metadata_df)} rows but {integer_encoded.shape[0]} sequences were provided."
             logger.error(msg)
             raise ValueError(msg)
+        if content_mask is not None and (
+            content_mask.dtype != torch.bool or content_mask.shape != integer_encoded.shape
+        ):
+            msg = (
+                f"content_mask must be a boolean tensor of shape {tuple(integer_encoded.shape)}; "
+                f"got {content_mask.dtype} {tuple(content_mask.shape)}."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
         instance = object.__new__(cls)
+        instance._content_mask = None if content_mask is None else content_mask.cpu()
         instance._raw_sequences = None
         instance._input_length = int(input_length)
         instance._bin_size = int(bin_size)
@@ -302,6 +320,7 @@ class SequenceData(BaseSequenceData):
         integer_encoded: torch.Tensor,
         model: BaseModel,
         metadata_df: pd.DataFrame | None = None,
+        content_mask: torch.Tensor | None = None,
     ) -> SequenceData:
         """Build from a pre-encoded integer tensor using a model for geometry.
 
@@ -316,6 +335,8 @@ class SequenceData(BaseSequenceData):
             Model whose geometry and device define the container.
         metadata_df
             Optional per-sequence metadata DataFrame.
+        content_mask
+            Optional authoritative content mask, as for :meth:`from_integer_encoded`.
         """
         device = next(model.parameters()).device
         return cls.from_integer_encoded(
@@ -324,6 +345,7 @@ class SequenceData(BaseSequenceData):
             bin_size=model.bin_size,
             device=device,
             metadata_df=metadata_df,
+            content_mask=content_mask,
         )
 
     # ------------------------------------------------------------------ #
@@ -360,8 +382,11 @@ class SequenceData(BaseSequenceData):
         For containers built from a pre-encoded integer tensor
         (:meth:`from_integer_encoded`) the raw lengths are unknown, so the mask falls
         back to ``integer_encoded != PADDING_INDEX`` — correct because that path always
-        pads with :data:`~regrex.utils.sequence_encoding.PADDING_INDEX`.
+        pads with :data:`~regrex.utils.sequence_encoding.PADDING_INDEX` — unless an explicit
+        ``content_mask`` was given there.
         """
+        if self._content_mask is not None:
+            return self._content_mask
         if self._raw_sequences is None:
             return self._integer_encoded != PADDING_INDEX
         masks = [torch.from_numpy(content_mask_for_length(orig, self._input_length)) for orig in self.original_lengths]

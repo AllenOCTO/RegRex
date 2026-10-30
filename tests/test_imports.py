@@ -281,7 +281,7 @@ def test_data_type_checking_imports_cover_the_public_contract() -> None:
     assert declarations == DATA_EXPORT_OWNERS
 
 
-@pytest.mark.parametrize("order", ["facade-first", "owners-first", "loading-first", "api-first"])
+@pytest.mark.parametrize("order", ["facade-first", "owners-first", "loading-first", "api-first", "attribution-first"])
 def test_data_exports_and_root_api_keep_owner_identity_in_fresh_processes(order: str) -> None:
     """Exercise eager/lazy crossings without inheriting pytest's module cache."""
     _run_python(
@@ -303,6 +303,8 @@ elif order == "loading-first":
         import_module(module)
 elif order == "api-first":
     from regrex import Data, TargetMetadata
+elif order == "attribution-first":
+    from regrex import ContributionScores, contributions
 
 import regrex.data as data
 assert len(owners) == 26
@@ -322,9 +324,12 @@ assert TargetTransform is data.TargetTransform
 import regrex
 import regrex.api as api
 from regrex.api.data import Data
+from regrex.api.attribution import ContributionScores, contributions
 from regrex.data.storage.target_storage import TargetMetadata
 assert regrex.Data is api.Data is Data
 assert regrex.TargetMetadata is api.TargetMetadata is TargetMetadata
+assert regrex.ContributionScores is api.ContributionScores is ContributionScores
+assert regrex.contributions is api.contributions is contributions
 assert Data.__module__ == "regrex.api.data"
 assert TargetMetadata.__module__ == "regrex.data.storage.target_storage"
 
@@ -476,6 +481,11 @@ assert set(sys.modules) == before
 """,
         "-S",
     )
+
+
+def test_data_root_contains_only_the_public_facade() -> None:
+    """New implementation modules must live in an ownership package, not beside it."""
+    assert sorted(path.name for path in (REPO_ROOT / "regrex/data").glob("*.py")) == ["__init__.py"]
 
 
 @pytest.mark.parametrize("load_public_exports", [False, True], ids=["cold", "after-public-imports"])

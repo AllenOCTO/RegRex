@@ -56,7 +56,7 @@ uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=contributions \
   method.backend=gradient \
-  method.algorithm=saliency_map
+  method.algorithm=saliency
 
 # Or use tangermeme backend (more robust for Enformer, requires more compute)
 uv run python regrex/interpret.py \
@@ -95,8 +95,9 @@ uv run python regrex/inference.py \
 
 | Method | Backend | Speed | Memory | Best For |
 |--------|---------|-------|--------|----------|
-| `saliency_map` | gradient | Fast | Low | Quick exploration, debugging |
-| `integrated_grad` | gradient | Medium | Medium | More accurate than saliency |
+| `saliency` | gradient | Fast | Low | Quick exploration, debugging |
+| `integrated_gradients` | gradient | Medium | Medium | Scores add up to the prediction change; check the completeness residual |
+| `ism` | gradient | Slow (one forward pass per substitution) | Low | Exact effect of every single-base change |
 | `deep_lift_shap` | tangermeme | Slow | High | Most robust, publication quality |
 
 ### Interpretation and Inference Pipeline Architecture
@@ -138,8 +139,8 @@ Sequences → One-hot encode → Attribution backend → Attributions (N, L, 4)
                      ┌───────────────┴───────────────┐
                      ▼                               ▼
               Gradient Backend              Tangermeme Backend
-              (saliency_map,                (deep_lift_shap with
-               integrated_grad)              shuffled references)
+              (saliency,                    (deep_lift_shap with
+               integrated_gradients, ism)    shuffled references)
 ```
 
 **Seqlets method:**
@@ -613,7 +614,10 @@ the Hydra run directory; override `hydra.run.dir` to choose another location.
 For multi-output models (e.g., Enformer with 5000+ tracks), you can select which outputs to analyze using flexible target selection strategies.
 
 For contributions, set `method.targets` to a track index, a list of indices,
-a search string, or `all` (use cautiously for models with many outputs).
+`all` (use cautiously for models with many outputs), a track name, or a
+case-insensitive regular expression searched in the model's track names for the
+species the rows are predicted with (root `species` or `data.species_column`). Each
+selected track is explained separately.
 
 ```bash
 # Analyze specific tracks
@@ -622,11 +626,11 @@ uv run python regrex/interpret.py \
   method=contributions \
   'method.targets=[0,5,10]'
 
-# Find tracks matching a description
+# Explain every track whose name matches (Enformer names use _ for spaces and colons)
 uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=contributions \
-  method.targets=DNASE:K562
+  'method.targets=DNASE_K562'
 ```
 
 ### Discovering Available Targets
@@ -799,7 +803,7 @@ uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=contributions \
   method.backend=gradient \
-  method.algorithm=saliency_map \
+  method.algorithm=saliency \
   method.target_idx=0 \
   method.n_sequences=10
 

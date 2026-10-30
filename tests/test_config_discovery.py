@@ -493,7 +493,7 @@ for preset_file in files("regrex.conf").joinpath("method").iterdir():
         assert _get_method_name(OmegaConf.create({"method": preset}), (name,)) == name
         canonical[name] = preset
 assert len(canonical) == 8
-assert canonical["contributions"].algorithm == "saliency_map"
+assert canonical["contributions"].algorithm == "saliency"
 assert canonical["seqlets"].algorithm == "recursive"
 cfg = OmegaConf.create({"method": canonical["contributions"]})
 cfg.method.name = "seqlets"
