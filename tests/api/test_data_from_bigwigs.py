@@ -186,6 +186,40 @@ def test_construction_publishes_after_filtering_unsigned_outlier(tmp_path, input
 
 
 @pytest.mark.parametrize("disk", [False, True])
+@pytest.mark.parametrize("mode", ["scalar", "profile", "bed"])
+@pytest.mark.parametrize("aggregation", ["mean", "sum"])
+@pytest.mark.parametrize("invalid_signal", ["nan", "inf", "-inf", "bigbed"])
+def test_construction_rejects_invalid_signal_without_publication(
+    tmp_path, inputs, disk, mode, aggregation, invalid_signal
+):
+    kwargs, _ = inputs
+    path = tmp_path / ("invalid.bb" if invalid_signal == "bigbed" else "invalid.bw")
+    if invalid_signal == "bigbed":
+        writer = pybigtools.open(str(path), "w")
+        writer.write({"chr1": 128}, iter([("chr1", 0, 128, "feature\t2\t+")]))
+    else:
+        with pyBigWig.open(str(path), "w") as bw:
+            bw.addHeader([("chr1", 128)])
+            bw.addEntries(["chr1"], [0], ends=[128], values=[float(invalid_signal)])
+    kwargs.update(bigwigs={"invalid_track": path}, aggregation_method=aggregation, n_workers=2)
+    kwargs["regions"] = pd.DataFrame({"chromosome": ["chr1"], "start": [40], "end": [52]})
+    if mode == "profile":
+        kwargs.update(bin_size=4)
+    elif mode == "bed":
+        kwargs.update(bin_size=None, target_length=None)
+    output = tmp_path / "invalid.zarr"
+    match = "Expected a BigWig" if invalid_signal == "bigbed" else "Nonfinite stored signal"
+    with pytest.raises(RuntimeError, match=match) as caught:
+        Data.from_bigwigs(**kwargs, output=output if disk else None)
+    assert str(path) in str(caught.value)
+    if invalid_signal != "bigbed":
+        # records() reports the overlap clipped to the selected query.
+        assert "chr1:40-52" in str(caught.value)
+    assert not output.exists()
+    assert not list(tmp_path.glob(".invalid.zarr.partial-*"))
+
+
+@pytest.mark.parametrize("disk", [False, True])
 @pytest.mark.parametrize("declared", [False, True])
 def test_construction_preserves_optional_scientific_declarations(tmp_path, inputs, disk, declared):
     kwargs, _ = inputs
@@ -522,6 +556,13 @@ def test_default_construction_executes_rust_reads_and_closes_handles(inputs, mon
             self.reader = opened(path)
             readers.append(self)
 
+        @property
+        def is_bigwig(self):
+            return self.reader.is_bigwig
+
+        def records(self, *args):
+            return self.reader.records(*args)
+
         def chroms(self):
             return self.reader.chroms()
 
@@ -554,10 +595,10 @@ def test_default_construction_executes_rust_reads_and_closes_handles(inputs, mon
     np.testing.assert_array_equal(data.target()[1], np.tile([2.0, 3.0, 4.0], (3 if profile else 1, 1)))
 
 
-def test_cfg_forwards_parameters_and_accumulates_species_timings(tmp_path, inputs, monkeypatch):
+def test_cfg_forwards_parameters_to_each_species(tmp_path, inputs, monkeypatch):
     kwargs, _ = inputs
     config = {
-        "out_zarr": str(tmp_path / "timed.zarr"),
+        "out_zarr": str(tmp_path / "configured.zarr"),
         "sequence_length": kwargs["sequence_length"],
         "target_length": kwargs["target_length"],
         "bin_size": 4,
@@ -575,8 +616,7 @@ def test_cfg_forwards_parameters_and_accumulates_species_timings(tmp_path, input
             for species in ("human", "mouse")
         },
     }
-    timings = {"total": 10.0, "bigwig_read": 5.0}
-    snapshots = []
+    written_species = []
     reads = []
     original = zarr_build.write_species
     original_read = zarr_build.read_pybigtools_queries
@@ -586,34 +626,19 @@ def test_cfg_forwards_parameters_and_accumulates_species_timings(tmp_path, input
         return original_read(*args, **options)
 
     def observed_write(**options):
-        assert options["timings"] is timings
         assert options["L"] == config["sequence_length"]
         assert options["B"] == config["batch_size"]
         assert options["agg_name"] == config["aggregation_method"]
         for key in ("bin_size", "target_length", "n_workers", "target_alignment", "shift_pad"):
             assert options[key] == config[key]
         original(**options)
-        snapshots.append(dict(timings))
+        written_species.append(options["name"])
 
     monkeypatch.setattr(zarr_build, "write_species", observed_write)
     monkeypatch.setattr(zarr_build, "read_pybigtools_queries", observed_read)
-    zarr_build.build_from_cfg(config, timings=timings)
+    zarr_build.build_from_cfg(config)
     assert reads == [(3, "sum")] * 12  # Two species, two batches, three tracks.
-    expected_keys = {
-        "window_preparation",
-        "storage_setup",
-        "sequence_extraction",
-        "bigwig_read",
-        "array_writes",
-        "id_writing",
-        "annotation_publication",
-        "total",
-    }
-    assert set(timings) == expected_keys
-    assert len(snapshots) == 2
-    assert all(snapshots[1][key] > snapshots[0][key] > 0 for key in expected_keys)
-    assert timings["total"] >= snapshots[-1]["total"]  # Includes config preflight, without double counting.
-    assert timings["total"] - snapshots[-1]["total"] < snapshots[-1]["total"] - 10.0
+    assert written_species == list(config["species"])
     for species in config["species"]:
         annotation = resolve(config["out_zarr"], species, "sequences").dataset()
         assert annotation.attrs[PROVENANCE_ATTR]["bigwig_backend"] == "pybigtools"

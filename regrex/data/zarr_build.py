@@ -22,7 +22,7 @@ from regrex.data.annotations import ROLE_ATTR, ROLE_STRAND, STRAND_VALUES, TRACK
 from regrex.data.bigwig_backend import prepare_window_queries, read_pybigtools_queries
 from regrex.data.bigwig_signal import bigwig_bins_intervals
 from regrex.data.dataset_store import read_inventory, resolve, stamp_schema_version, store_path_of
-from regrex.data.target_geometry import TargetAlignment, target_bounds
+from regrex.data.target_geometry import TargetAlignment, compute_target_windows, target_bounds
 from regrex.data.target_storage import (
     TargetMetadata,
     publish_target_metadata,
@@ -138,65 +138,6 @@ def translate_chromosome_name(chrom: str, mapping: dict, try_variants: bool = Tr
 
     # No mapping found, return original
     return chrom
-
-
-def compute_target_window(
-    new_start: int,
-    new_end: int,
-    left_pad: int,
-    right_pad: int,
-    seq_length: int,
-    target_length: int,
-    bin_size: int,
-    target_alignment: TargetAlignment = "bin_grid",
-) -> tuple[int, int, int, int]:
-    """Central ``target_length`` sub-window of a padded ``seq_length`` window, on the bin grid by default.
-
-    The stored sequence spans ``seq_length`` bases centered on the original
-    window, where ``left_pad``/``right_pad`` are synthetic padding beyond the
-    chromosome ends and ``[new_start, new_end)`` are the real genomic bases.
-    This returns the central ``target_length`` slice in genomic coordinates,
-    clamped to the real bases, plus the number of padded bases on each side
-    (the portion of the target slice falling outside the chromosome).
-
-    When ``target_length == seq_length`` the result equals the full window
-    ``(new_start, new_end, left_pad, right_pad)``, so the default binning is
-    unchanged.
-
-    Args:
-        new_start: Real-base start (0-based) of the stored window.
-        new_end: Real-base end (exclusive) of the stored window.
-        left_pad: Synthetic padding bases on the left.
-        right_pad: Synthetic padding bases on the right.
-        seq_length: Full stored sequence length (``new_end - new_start + pads``).
-        target_length: Width of the central region to score (``<= seq_length``), a multiple
-            of ``bin_size``.
-        bin_size: Target bin width (bp). With ``bin_grid`` alignment the target window is the central
-            ``target_length // bin_size`` bins of the ``seq_length // bin_size`` input bins
-            (:func:`~regrex.utils.crop_geometry.center_crop_bins_to_bp`), which is where a
-            model that crops its binned output predicts. For a 2048 bp window, 128 bp bins and
-            a 896 bp target the window starts 512 bp in, not ``(2048 - 896) / 2 = 576``.
-        target_alignment: ``bin_grid`` crops whole model-output bins and also requires
-            ``seq_length`` divisible by ``bin_size``. ``bp_centered`` centres the
-            measurement in base pairs independently of the model's output grid.
-
-    Returns:
-        ``(tgt_start, tgt_end, tgt_left_pad, tgt_right_pad)``.
-    """
-    full_start = new_start - left_pad  # genomic coord of stored-seq index 0
-    full_end = full_start + seq_length
-    assert full_end == new_end + right_pad, (
-        f"Inconsistent window geometry: full_start({full_start}) + seq_length({seq_length}) "
-        f"!= new_end({new_end}) + right_pad({right_pad})"
-    )
-    offset, _ = target_bounds(seq_length, target_length, bin_size, target_alignment)
-    t0 = full_start + offset
-    t1 = t0 + target_length
-    tgt_start = max(t0, new_start)
-    tgt_end = min(t1, new_end)
-    tgt_left_pad = max(0, tgt_start - t0)
-    tgt_right_pad = max(0, t1 - tgt_end)
-    return tgt_start, tgt_end, tgt_left_pad, tgt_right_pad
 
 
 @deprecated(
@@ -375,12 +316,6 @@ def _region_frame(regions: str | Path | pd.DataFrame) -> pd.DataFrame:
     return windows
 
 
-def _add_timing(timings: dict[str, float] | None, key: str, started: float) -> None:
-    """Accumulate elapsed wall seconds without requiring instrumentation from callers."""
-    if timings is not None:
-        timings[key] = timings.get(key, 0.0) + time.perf_counter() - started
-
-
 def _prepare_windows(
     windows: pd.DataFrame, chrom_lengths: Mapping[str, int], L: int, shift_pad: int, *, name: str
 ) -> pd.DataFrame:
@@ -469,25 +404,6 @@ def _prepare_windows(
     return prepared
 
 
-def _compute_target_windows(
-    starts: np.ndarray,
-    ends: np.ndarray,
-    left_pads: np.ndarray,
-    right_pads: np.ndarray,
-    seq_length: int,
-    target_length: int,
-    offset: int,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Array form of ``compute_target_window`` with one prevalidated target-bounds offset."""
-    full_starts = starts - left_pads
-    assert np.all(full_starts + seq_length == ends + right_pads), "Inconsistent window geometry"
-    t0 = full_starts + offset
-    t1 = t0 + target_length
-    tgt_starts = np.maximum(t0, starts)
-    tgt_ends = np.minimum(t1, ends)
-    return tgt_starts, tgt_ends, np.maximum(0, tgt_starts - t0), np.maximum(0, t1 - tgt_ends)
-
-
 def write_species(
     root: zarr.Group,
     name: str,
@@ -509,8 +425,6 @@ def write_species(
     target_alignment: TargetAlignment = "bin_grid",
     target_metadata: Mapping[str, TargetMetadata] | None = None,
     track_strands: Mapping[str, str] | None = None,
-    *,
-    timings: dict[str, float] | None = None,
 ) -> None:
     """Build one species, preserving absent declarations as unknown with a warning.
 
@@ -520,13 +434,7 @@ def write_species(
     Run with exclusive store access. Resolved declarations must agree with an existing build.
     ``bed_path`` also accepts a coordinate-only DataFrame with chromosome/start/end columns.
     Signal extraction always uses exact, bounded pybigtools reads.
-    ``timings`` accumulates wall-clock seconds across calls. ``bigwig_read`` includes
-    worker orchestration and result assembly; ``annotation_publication`` includes
-    the validation performed internally by publication. ``total`` includes all work
-    on successful builds; components are not required to sum to it.
     """
-    total_started = time.perf_counter()
-    stage_started = total_started
     for field, value in {
         "sequence_length": L,
         "batch_size": B,
@@ -584,7 +492,7 @@ def write_species(
             msg = f"[{name}] target_length={target_length} must satisfy 0 < target_length <= L={L}"
             logger.error(msg)
             raise ValueError(msg)
-        target_offset, _ = target_bounds(L, target_length, bin_size, target_alignment)
+        target_bounds(L, target_length, bin_size, target_alignment)
         T = target_length // bin_size
 
     chunk_size = 8 if chunk_size is None else chunk_size
@@ -620,8 +528,8 @@ def write_species(
         # Central `target_length` slice of each stored window. When
         # target_length == L these equal the full-window coords, leaving the
         # default binning unchanged.
-        tgt_starts, tgt_ends, tgt_left_pads, tgt_right_pads = _compute_target_windows(
-            starts, ends, left_pads, right_pads, L, target_length, target_offset
+        tgt_starts, tgt_ends, tgt_left_pads, tgt_right_pads = compute_target_windows(
+            starts, ends, left_pads, right_pads, L, target_length, bin_size, target_alignment
         )
 
     N, F = len(windows_df), len(bigwigs)
@@ -659,8 +567,6 @@ def write_species(
         logger.error(msg)
         raise ValueError(msg)
 
-    _add_timing(timings, "window_preparation", stage_started)
-    stage_started = time.perf_counter()
     # zarr v3 arrays
     stamp_schema_version(root)
     invalidate_validation(root)
@@ -704,17 +610,12 @@ def write_species(
     # let the dataset reconstruct target_mask without reading back the full target array.
     all_tgt_n_left_invalid = np.zeros(N, dtype=np.int32)
     all_tgt_n_right_invalid = np.zeros(N, dtype=np.int32)
-    _add_timing(timings, "storage_setup", stage_started)
 
     logger.debug(f"[{name}] Starting processing with {n_workers} workers")
 
     with ExitStack() as resources:
-        stage_started = time.perf_counter()
         fa = resources.enter_context(closing(Fasta(fasta_path)))
-        _add_timing(timings, "sequence_extraction", stage_started)
-        stage_started = time.perf_counter()
         pool = resources.enter_context(mp.Pool(processes=n_workers)) if n_workers > 1 else None
-        _add_timing(timings, "bigwig_read", stage_started)
         for i in range(0, N, B):
             batch_start = time.perf_counter()
             j = min(i + B, N)
@@ -764,7 +665,6 @@ def write_species(
                     seq_batch[k] = seq_to_indices(sseq)
 
             seq_time = time.perf_counter() - seq_time_start
-            _add_timing(timings, "sequence_extraction", seq_time_start)
 
             # BigWigs (parallelized)
             bw_time_start = time.perf_counter()
@@ -835,13 +735,11 @@ def write_species(
                 all_tgt_n_right_invalid[i + k] = T - last_valid_excl
 
             bw_time = time.perf_counter() - bw_time_start
-            _add_timing(timings, "bigwig_read", bw_time_start)
             # Write
             write_time_start = time.perf_counter()
             seq_arr[i:j] = seq_batch
             tgt_arr[i:j] = tgt_batch
             write_time = time.perf_counter() - write_time_start
-            _add_timing(timings, "array_writes", write_time_start)
 
             batch_time = time.perf_counter() - batch_start
 
@@ -850,10 +748,7 @@ def write_species(
                     f"[{name}] wrote {j}/{N} "
                     f"(total:{batch_time:.1f}s = seq:{seq_time:.1f}s + bw:{bw_time:.1f}s + write:{write_time:.1f}s)"
                 )
-        stage_started = time.perf_counter()
-    _add_timing(timings, "bigwig_read", stage_started)
 
-    stage_started = time.perf_counter()
     # Sequence coords — includes target-invalidity counts so the dataset can
     # reconstruct target_mask without re-reading the target array.
     coords = pd.DataFrame(
@@ -886,9 +781,7 @@ def write_species(
     id_arr[:] = np.array(id_list, dtype=f"U{max_len_id}")
     id_arr.attrs["description"] = "Window identifiers aligned row-for-row with the sequence annotation"
     logger.info(f"[{name}] Added id array: shape={id_arr.shape}")
-    _add_timing(timings, "id_writing", stage_started)
 
-    stage_started = time.perf_counter()
     store_path = store_path_of(root)
     sequences_entry = publish_frame(
         store_path,
@@ -941,7 +834,6 @@ def write_species(
     logger.info(f"[{name}] published tracks annotation: {tracks_entry.path}")
     if target_metadata is not None:
         publish_target_metadata(store_path, name, target_metadata)
-    _add_timing(timings, "annotation_publication", stage_started)
 
     if alignment_dir and other_species:
         logger.info(f"[{name}] Adding cross-species similarity...")
@@ -1003,17 +895,10 @@ def write_species(
         sim_arr.attrs["target_species"] = other_species
         sim_arr.attrs["description"] = "Cross-species similarity percentages (aligned_percent from alignments)"
         logger.info(f"[{name}] Added similarity array: shape={sim_arr.shape}")
-    _add_timing(timings, "total", total_started)
 
 
-def build_from_cfg(cfg: dict, *, timings: dict[str, float] | None = None) -> None:
-    """Build configured species, aggregating stage timings and including preflight in total.
-
-    The same timing dictionary is forwarded to each species; nested species totals
-    are counted once. See :func:`write_species` for stage and validation boundaries.
-    """
-    total_started = time.perf_counter()
-    previous_total = timings.get("total", 0.0) if timings is not None else 0.0
+def build_from_cfg(cfg: dict) -> None:
+    """Build configured species after checking all scientific declarations."""
     # Preflight every species before creating the output or replacing any arrays.
     declarations = {
         sp: _resolve_declarations(sp, spec["bigwigs"], spec.get("target_metadata"), spec.get("track_strands"))
@@ -1075,10 +960,7 @@ def build_from_cfg(cfg: dict, *, timings: dict[str, float] | None = None) -> Non
             target_alignment=cfg.get("target_alignment", "bin_grid"),
             target_metadata=declarations[sp][0],
             track_strands=declarations[sp][1],
-            timings=timings,
         )
-    if timings is not None:
-        timings["total"] = previous_total + time.perf_counter() - total_started
 
 
 @hydra.main(version_base=None, config_path="../../conf", config_name="data_preprocess")
