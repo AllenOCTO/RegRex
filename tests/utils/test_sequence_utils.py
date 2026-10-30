@@ -11,6 +11,7 @@ from regrex.utils.sequence_utils import (
     center_pad_or_crop,
     compute_output_bin_mapping,
     content_mask_for_length,
+    content_mask_for_padding,
     extract_sequence_signal,
     fetch_sequence,
     pad_sequence,
@@ -914,3 +915,17 @@ class TestSharedCentering:
         padded = center_pad_or_crop(values, 16)
         assert padded[4:11].tolist() == values.tolist()
         assert center_pad_or_crop(np.arange(16), 7).tolist() == list(range(4, 11))
+
+
+def test_content_mask_for_padding_marks_fill_at_both_ends():
+    mask = content_mask_for_padding(np.array([2, 0, 0]), np.array([1, 0, 5]), 5)
+    np.testing.assert_array_equal(
+        mask,
+        [[False, False, True, True, False], [True] * 5, [False] * 5],
+    )
+
+
+@pytest.mark.parametrize(("left", "right"), [([-1], [0]), ([3], [3]), ([0, 1], [0])])
+def test_content_mask_for_padding_rejects_invalid_fill(left, right):
+    with pytest.raises(ValueError, match="left_pad and right_pad"):
+        content_mask_for_padding(np.array(left), np.array(right), 5)

@@ -42,6 +42,7 @@ from regrex.data.storage.dataset_store import (
     species_group,
 )
 from regrex.data.storage.memory_store import MemoryStore, build_memory_store
+from regrex.data.storage.sequence_inputs import read_sequence_inputs
 from regrex.data.storage.store_assembly import new_store_destination, publish_new_store, require_new_store_path
 from regrex.data.storage.store_export import publication_from_store_view
 from regrex.data.storage.target_storage import (  # TargetMetadata is re-exported as regrex.TargetMetadata.
@@ -147,7 +148,8 @@ class Data:
     declaration. Opening reads metadata only; selections and splits return new views.
 
     Implemented: ``Data(path)``, ``Data(config=...)``, ``Data.from_arrays``, ``Data.from_bigwigs``, ``species``,
-    ``select``, ``isel``, ``split``, ``to_zarr``, ``config``, ``seq``, ``target``, ``specificity``, ``preview`` and the
+    ``select``, ``isel``, ``split``, ``to_zarr``, ``config``, ``seq``, ``sequence_inputs``,
+    ``target``, ``specificity``, ``preview`` and the
     per-species ``tracks``, ``sequences``,
     ``target_metadata``, ``split_options``, ``input_length``, ``stranded`` and
     ``has_target_mask``. Target kind and strand are declared, never inferred: undeclared
@@ -718,6 +720,25 @@ class Data:
         if as_str:
             return [indices_to_seq(row) for row in indices]
         return indices
+
+    def sequence_inputs(self) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.bool_], tuple[str, ...]]:
+        """Read integer DNA, biological-content masks and IDs in this view's selected order.
+
+        Returns caller-owned ``int64`` sequences and boolean ``content_mask`` arrays of
+        shape ``(B, input_length)``, and a tuple of sequence IDs. Like ``seq()``, this
+        removes stored ``shift_pad`` flanks without random cropping or augmentation.
+        Masks use the padding annotation shared with training loading, never nucleotide
+        values: ambiguous N can be content and concrete bases can be fill. Without padding
+        metadata an unflanked store is all content; flanked stores require both central
+        and stored-window padding metadata. Select one species before calling.
+        """
+        info = self._single_species("sequence_inputs")
+        return read_sequence_inputs(
+            self._species_group(),
+            self._frame("sequences", "sequence_inputs"),
+            self._rows("sequences"),
+            label=f"[{info.name}]",
+        )
 
     def target(
         self,

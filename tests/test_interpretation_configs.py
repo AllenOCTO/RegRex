@@ -60,7 +60,7 @@ def test_interpretation_defaults_to_contributions() -> None:
 
     assert cfg.method.name == "contributions"
     assert cfg.method.backend == "gradient"
-    assert cfg.method.algorithm == "saliency_map"
+    assert cfg.method.algorithm == "saliency"
     assert cfg.method.n_shuffles == 10
 
 

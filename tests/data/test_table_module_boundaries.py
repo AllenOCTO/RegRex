@@ -118,6 +118,10 @@ def modules_in(owner: str) -> list[str]:
             "regrex.data.storage.store_assembly",
             {"regrex.data.preparation", "regrex.data.loading"},
         ),
+        (
+            "regrex.data.storage.sequence_inputs",
+            {"regrex.api", "regrex.data.preparation", "regrex.data.loading"},
+        ),
         ("regrex.data.preparation.table_export", LIGHTNING | {"torch"}),
         # Xarray is genuinely used by the schema's validators, not store I/O.
         (

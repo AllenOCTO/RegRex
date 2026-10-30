@@ -1,5 +1,11 @@
 # Interpretation API
 
+## Contribution scores (public API)
+
+::: regrex.api.attribution
+    options:
+      show_source: false
+
 ## Gradient-based attribution
 
 ::: regrex.interpretation.gradient.attribution
