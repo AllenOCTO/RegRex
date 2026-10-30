@@ -91,6 +91,51 @@ def modules_in(owner: str) -> list[str]:
     return modules
 
 
+def facade_imports(imports: set[str]) -> list[str]:
+    """Reject facade access while allowing imports of the actual owning packages."""
+    owners = {"inputs", "storage", "loading", "preparation", "targets"}
+    return sorted(
+        name
+        for name in imports
+        if name == "regrex.data" or (name.startswith("regrex.data.") and name.split(".")[2] not in owners)
+    )
+
+
+def test_internal_imports_use_data_owners_directly() -> None:
+    for path in PACKAGE.rglob("*.py"):
+        relative = path.relative_to(PACKAGE.parent).with_suffix("")
+        is_package = relative.name == "__init__"
+        module = ".".join((relative.parent if is_package else relative).parts)
+        imports = imports_in_source(path.read_text(), module, is_package=is_package)
+        assert not facade_imports(imports), (module, facade_imports(imports))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from regrex.data import open_dataset",
+        "from regrex.data import RegRexDataset as Dataset",
+        "from regrex.data import *",
+        "import regrex.data as data",
+        "from regrex import data as data_api",
+        "from .. import open_dataset",
+        "from ... import data",
+    ],
+)
+@pytest.mark.parametrize("wrapper", ["{}", "def deferred():\n    {}", "if TYPE_CHECKING:\n    {}"])
+def test_facade_audit_catches_indirect_storage_imports(source: str, wrapper: str) -> None:
+    imports = imports_in_source(wrapper.format(source), "regrex.data.preparation.table_preparation")
+    assert facade_imports(imports)
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["from regrex.data import storage", "from ..storage.dataset import open_dataset", "from .. import inputs"],
+)
+def test_facade_audit_allows_direct_owner_imports(source: str) -> None:
+    assert not facade_imports(imports_in_source(source, "regrex.data.preparation.table_preparation"))
+
+
 @pytest.mark.parametrize(
     ("module", "forbidden"),
     [

@@ -23,6 +23,16 @@ from regrex._config import hydra as hydra_config
 from regrex.evaluation.evaluator import _resolve_data_config
 
 ROOT = Path(__file__).resolve().parents[1]
+DATA_CLASS_OWNERS = {
+    "FileSequenceProvider": "regrex.data.inputs.sequences.FileSequenceProvider",
+    "RandomSequenceProvider": "regrex.data.inputs.sequences.RandomSequenceProvider",
+    "GenomicRegionProvider": "regrex.data.inputs.sequences.GenomicRegionProvider",
+    "ZarrDataModule": "regrex.data.loading.lightning_datamodule.ZarrDataModule",
+    "SequenceRegressionDataModule": "regrex.data.loading.sequence_regression.SequenceRegressionDataModule",
+    "SequenceClassificationDataModule": "regrex.data.loading.sequence_classification.SequenceClassificationDataModule",
+    "ColumnSplitter": "regrex.data.preparation.splitters.ColumnSplitter",
+    "KFoldSplitter": "regrex.data.preparation.splitters.KFoldSplitter",
+}
 TARGET_RESOURCES = tuple(
     f"{model}_targets/targets_{species}.txt" for model in ("borzoi", "enformer") for species in ("human", "mouse")
 )
@@ -119,16 +129,7 @@ def data_config_targets(tracked_configs: tuple[Path, ...]) -> dict[str, list[str
         if (found := list(_data_targets(yaml.safe_load(path.read_text()))))
     }
     # Keep representative input, loading, and nested preparation targets covered.
-    assert {
-        "regrex.data.inputs.sequences.FileSequenceProvider",
-        "regrex.data.inputs.sequences.RandomSequenceProvider",
-        "regrex.data.inputs.sequences.GenomicRegionProvider",
-        "regrex.data.loading.lightning_datamodule.ZarrDataModule",
-        "regrex.data.loading.sequence_regression.SequenceRegressionDataModule",
-        "regrex.data.loading.sequence_classification.SequenceClassificationDataModule",
-        "regrex.data.preparation.splitters.ColumnSplitter",
-        "regrex.data.preparation.splitters.KFoldSplitter",
-    } <= {target for found in targets.values() for target in found}
+    assert set(DATA_CLASS_OWNERS) == {target.rsplit(".", 1)[-1] for found in targets.values() for target in found}
     return targets
 
 
@@ -136,7 +137,19 @@ def test_source_data_config_targets_resolve_to_owners(data_config_targets: dict[
     for config, targets in data_config_targets.items():
         for target in targets:
             cls = get_class(target)
-            assert f"{cls.__module__}.{cls.__qualname__}" == target, (config, target)
+            expected = get_class(DATA_CLASS_OWNERS[target.rsplit(".", 1)[-1]])
+            assert cls is expected, (config, target)
+
+
+@pytest.mark.parametrize("name", ["FileSequenceProvider", "RandomSequenceProvider", "GenomicRegionProvider"])
+def test_hydra_accepts_public_provider_reexports(name: str) -> None:
+    from hydra.utils import instantiate
+
+    public = get_class(f"regrex.data.{name}")
+    owner = get_class(DATA_CLASS_OWNERS[name])
+    assert public is owner
+    factory = instantiate({"_target_": f"regrex.data.{name}", "_partial_": True})
+    assert factory.func is owner
 
 
 def test_source_discovery_is_cwd_independent(decoy_cwd: Path) -> None:
@@ -404,13 +417,14 @@ def data_targets(node):
         for value in node:
             yield from data_targets(value)
 
+owners = json.loads(sys.argv[4])
 for config, expected in json.loads(sys.argv[3]).items():
     node = yaml.safe_load(files("regrex.conf").joinpath(*config.split("/")).read_text())
     targets = list(data_targets(node))
     assert targets == expected, config
     for target in targets:
         cls = get_class(target)
-        assert f"{cls.__module__}.{cls.__qualname__}" == target, (config, target)
+        assert cls is get_class(owners[target.rsplit(".", 1)[-1]]), (config, target)
 for name, module in tuple(sys.modules.items()):
     if name == "regrex" or name.startswith("regrex."):
         assert Path(module.__file__).is_relative_to(site), (name, module.__file__)
@@ -426,6 +440,7 @@ for name, module in tuple(sys.modules.items()):
             str(installed_wheel),
             sysconfig.get_path("purelib"),
             json.dumps(data_config_targets),
+            json.dumps(DATA_CLASS_OWNERS),
         ],
         decoy_cwd,
     )
