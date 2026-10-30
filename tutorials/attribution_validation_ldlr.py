@@ -16,7 +16,7 @@
 # # Enformer attribution against experiment: LDLR saturation mutagenesis
 #
 # **Part 2 of 2.** [Part 1](../gradient_attribution/) introduces integrated gradients,
-# baselines and the completeness residual on two promoters; this page assumes them and
+# baselines and the completeness residual at a promoter; this page assumes them and
 # asks whether the model's explanation matches what experiments measure.
 #
 # **Question:** which bases does Enformer use to predict activity at the *LDLR*
@@ -40,11 +40,19 @@
 #    fragment, which we compare with the measured effects.
 #
 # !!! info "Requirements"
-#     One GPU with about 24 GB of memory, and network access for the Enformer weights
-#     and under 1 MB of prepared data. On one NVIDIA L40S (46 GB) the notebook runs in
-#     about 4 minutes: IG takes about 1.5 minutes (peak 14 GB allocated at
-#     `batch_size=1`) and ISM about 2 minutes (peak 23 GB at `batch_size=8`; lower it
-#     on a smaller GPU).
+#     One CUDA GPU with about 24 GB of memory, and network access for the Enformer
+#     weights and under 1 MB of prepared data, both downloaded automatically. On one
+#     NVIDIA L40S the notebook runs in about 4 minutes: IG takes about 1.5 minutes (peak
+#     14 GB allocated at `batch_size=1`) and ISM about 2 minutes (peak 23 GB at
+#     `ISM_BATCH_SIZE = 8`; lower it on a smaller GPU).
+#
+#     To run it, download [the notebook](attribution_validation_ldlr.ipynb) and open it in a Jupyter
+#     environment where `regrex-bio` is installed, or execute it from a RegRex checkout:
+#
+#     ```bash
+#     uv run --group tutorials python scripts/tutorial_docs.py execute --execution gpu \
+#       --name attribution_validation_ldlr --output-dir executed
+#     ```
 
 # %% [markdown]
 # ## The comparison
@@ -70,6 +78,7 @@ import time
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import pooch
 import torch
 from scipy import stats
 
@@ -82,25 +91,40 @@ logger = setup_logger("attribution_validation_ldlr")
 
 TRACK_INDEX = 5109  # FANTOM5 CAGE, HepG2 (CNhs12328)
 BINS = (447, 450)  # TSS bin 448 +/- 1, end exclusive
+ISM_BATCH_SIZE = 8  # mutants per forward pass; about 23 GB of GPU memory at 8
+
+if not torch.cuda.is_available() or torch.cuda.get_device_properties(0).total_memory < 16e9:
+    message = "This tutorial needs a CUDA GPU with at least 16 GB of memory (24 GB at ISM_BATCH_SIZE = 8)."
+    logger.error(message)
+    raise RuntimeError(message)
 
 # %% [markdown]
 # ## Inputs
 #
-# The *LDLR* sequence and the measured effects of both MPRA libraries are prepared once
-# and served from the public bucket `s3://regrex-data/tutorial/attribution/`; its README
-# lists the sources and versions. Preparation checked that every reference allele in
+# The *LDLR* sequence and the measured effects of both MPRA libraries are published as
+# version 1 of the public bundle `s3://regrex-data/tutorial/attribution/v1/`; its
+# [README](https://regrex-data.s3.amazonaws.com/tutorial/attribution/v1/README.md) lists
+# the sources, licences and checks. `pooch` downloads each file once, checks its
+# SHA-256 and caches it. Preparation checked that every reference allele in
 # the variant table equals the GRCh38 base. `enformer_split` records that the input
 # window overlaps only Enformer test regions, so the model was not trained on this human
 # locus (the mouse *Ldlr* ortholog may be in its mouse data). The MPRA was not used for
 # training.
 
 # %%
-DATA_URL = "https://regrex-data.s3.amazonaws.com/tutorial/attribution/"
-ldlr = pd.read_csv(f"{DATA_URL}loci.tsv", sep="\t", index_col="name").loc["LDLR"]
+inputs = pooch.create(
+    path=pooch.os_cache("regrex") / "tutorial-attribution-v1",
+    base_url="https://regrex-data.s3.amazonaws.com/tutorial/attribution/v1/",
+    registry={
+        "loci.tsv": "sha256:0532102c841b11e5321874fbb17a0adfd122b8b34e8c58b9b39c0660ed7873ba",
+        "ldlr_mpra.tsv": "sha256:67f42d67f95e41009340477f26f50374030aa399733b55f5a7fe3c89fa2ee7e8",
+    },
+)
+ldlr = pd.read_csv(inputs.fetch("loci.tsv"), sep="\t", index_col="name").loc["LDLR"]
 sequence = ldlr["sequence"]
 tss_input = ldlr["tss"] - ldlr["window_start"]  # input position of the TSS
 
-variants = pd.read_csv(f"{DATA_URL}ldlr_mpra.tsv", sep="\t")
+variants = pd.read_csv(inputs.fetch("ldlr_mpra.tsv"), sep="\t")
 variants = variants[variants["tags"] >= 10]
 mpra = variants[variants["library"] == "LDLR"].reset_index(drop=True)
 fragment = (int(mpra["input_position"].min()), int(mpra["input_position"].max()) + 1)  # input positions
@@ -118,8 +142,7 @@ ldlr.drop("sequence")
 
 # %%
 model = rr.Model.from_checkpoint("enformer_official")
-device = "cuda" if torch.cuda.is_available() else "cpu"
-model.module.to(device).eval()
+model.module.to("cuda").eval()
 bin_size = model.module.bin_size
 output_start = (model.module.input_length - model.module.output_bins * bin_size) // 2  # input position of bin 0
 
@@ -152,7 +175,7 @@ logger.info(f"Track {TRACK_INDEX}: {metadata.loc[TRACK_INDEX, 'description']} ->
 
 # %%
 with torch.no_grad():
-    output = model.module(torch.from_numpy(seq_to_indices(sequence)).long()[None].to(device))["human"]
+    output = model.module(torch.from_numpy(seq_to_indices(sequence)).long()[None].to("cuda"))["human"]
 profile = output[0, :, TRACK_INDEX].float().cpu().numpy()
 reference_window = float(profile[BINS[0] : BINS[1]].sum())
 logger.info(f"Predicted HepG2 CAGE, bins {BINS[0]}-{BINS[1] - 1} summed: {reference_window:.1f}")
@@ -193,8 +216,7 @@ plt.show()
 # same overall dinucleotide composition?
 
 # %%
-if device == "cuda":
-    torch.cuda.reset_peak_memory_stats()
+torch.cuda.reset_peak_memory_stats()
 started = time.perf_counter()
 ig = rr.contributions(
     model,
@@ -208,7 +230,7 @@ ig = rr.contributions(
     seed=42,
 )
 ig_seconds = time.perf_counter() - started
-ig_peak_gb = torch.cuda.max_memory_allocated() / 1e9 if device == "cuda" else float("nan")
+ig_peak_gb = torch.cuda.max_memory_allocated() / 1e9
 logger.info(f"IG: {ig_seconds:.0f} s, peak GPU memory {ig_peak_gb:.1f} GB, scores {ig.scores.shape}")
 
 # %% [markdown]
@@ -290,15 +312,21 @@ logger.info(f"The 318 bp fragment carries {100 * fragment_share:.0f}% of the sum
 # shuffled background and says nothing about which alternative base would do what.
 #
 # ISM reads every requested track from the same forward passes, so we also request a
-# HepG2 DNase track (accessibility rather than initiation) for a check at the end; it
-# costs almost nothing and leaves the CAGE scores (track 0) unchanged.
+# HepG2 DNase track (accessibility rather than initiation) for an optional check at the
+# end; it costs almost nothing and leaves the CAGE scores (track 0) unchanged. Enformer
+# has three HepG2 DNase tracks, one per ENCODE experiment. We take track 27 (ENCODE file
+# `ENCFF136DBS`, experiment `ENCSR000EJV`), the first in Enformer's track order; the
+# other two were not compared.
 
 # %%
-dnase_index = int(search_targets(r"^DNASE:HepG2$", species="human")["index"].iloc[0])  # the first of three
+search_targets(r"^DNASE:HepG2$", species="human")[["index", "identifier", "description"]]
+
+# %%
+dnase_index = 27
+assert metadata.loc[dnase_index, "identifier"] == "ENCFF136DBS"
 dnase_track = model.module.target_names["human"][dnase_index]
 
-if device == "cuda":
-    torch.cuda.reset_peak_memory_stats()
+torch.cuda.reset_peak_memory_stats()
 started = time.perf_counter()
 ism = rr.contributions(
     model,
@@ -308,10 +336,10 @@ ism = rr.contributions(
     bins=BINS,
     method="ism",
     positions=fragment,
-    batch_size=8,
+    batch_size=ISM_BATCH_SIZE,
 )
 ism_seconds = time.perf_counter() - started
-ism_peak_gb = torch.cuda.max_memory_allocated() / 1e9 if device == "cuda" else float("nan")
+ism_peak_gb = torch.cuda.max_memory_allocated() / 1e9
 logger.info(f"ISM: {ism_seconds:.0f} s, peak GPU memory {ism_peak_gb:.1f} GB")
 
 # %% [markdown]
@@ -443,12 +471,12 @@ mpra.loc[significant & (np.sign(mpra["predicted_log2"]) != np.sign(mpra["log2_ef
 mpra.sort_values("predicted_log2", key=np.abs, ascending=False)[columns].head(10).round(3)
 
 # %% [markdown]
-# ### Another track from the same ISM pass
+# ### Optional: another track from the same ISM pass
 #
-# This check was added after the result above was known. Karollus et al. found
-# Enformer's CAGE predictions miscalibrated between loci, while DNase predictions, used
-# as a proxy for activity, scaled more consistently. The ISM pass above already
-# predicted the HepG2 DNase track, so comparing it costs nothing more:
+# This check was added after the result above was known, so it is post hoc. Karollus
+# et al. found Enformer's CAGE predictions miscalibrated between loci, while DNase
+# predictions, used as a proxy for activity, scaled more consistently. The ISM pass
+# above already predicted the HepG2 DNase track, so comparing it costs nothing more:
 
 # %%
 pd.DataFrame(
@@ -459,9 +487,13 @@ pd.DataFrame(
 ).T.round(3)
 
 # %% [markdown]
-# The DNase track agrees better with the reporter: Pearson r = 0.63, close to the 0.64
-# of Karollus et al., and 74% sign agreement. It still falls well short of the
-# replicate agreement of 0.97.
+# The DNase track agrees better with the reporter: Pearson r = 0.63 and 74% sign
+# agreement. It still falls well short of the replicate agreement of 0.97. DNase
+# measures accessibility, not transcription initiation, so this says the predicted
+# accessibility changes track the reporter better than the predicted initiation changes
+# at this locus. The value is near the 0.64 of Karollus et al., but with a different
+# protocol and a track chosen after seeing the CAGE result, so it does not reproduce
+# their result.
 
 # %% [markdown]
 # ## Why a reporter assay and Enformer can disagree
@@ -483,8 +515,8 @@ pd.DataFrame(
 #   the region just upstream of the TSS and the start of the transcript.
 # - Its substitution effects agree with the reporter for the strongest repeat 3 losses,
 #   but it misses SRE-1 and the upstream block near -140, and underestimates effect
-#   sizes. Overall r is about 0.47 for CAGE and 0.63 for DNase, against 0.97 between
-#   the two MPRA libraries.
+#   sizes. Overall r is about 0.47 for CAGE, against 0.97 between the two MPRA
+#   libraries; the post-hoc DNase track reaches 0.63.
 # - The IG residual says the explanation adds up to the model's own prediction; whether
 #   that prediction matches the reporter is a question about the model, answered here
 #   with ISM, not about the explanation.
@@ -504,6 +536,6 @@ logger.info(f"IG {ig_seconds:.0f} s (peak {ig_peak_gb:.1f} GB); ISM {ism_seconds
 #
 # ```python
 # finetuned = rr.Model.from_checkpoint("runs/my_run/best.ckpt")
-# finetuned.module.to(device)
+# finetuned.module.to("cuda")
 # scores = rr.contributions(finetuned, sequence, tracks="my_track", bins=BINS)
 # ```
