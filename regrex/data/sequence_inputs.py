@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, NoReturn, cast
 
 import numpy as np
 
@@ -127,8 +127,9 @@ def read_sequence_inputs(
     Values use the same center crop as ``read_seq``. Central padding metadata describes
     that crop already; stored-window counts are validated but must not be applied to it.
     """
-    shift_pad = stored_shift_pad(group["seq"], label=label)
-    input_length = int(group["seq"].shape[1]) - 2 * shift_pad
+    sequence = cast("zarr.Array", group["seq"])
+    shift_pad = stored_shift_pad(sequence, label=label)
+    input_length = int(sequence.shape[1]) - 2 * shift_pad
     padding = sequence_padding(sequences, input_length, shift_pad, label=label)
     values = read_seq(group, rows, label=label)
     assert values.shape == (len(sequences), input_length), values.shape
