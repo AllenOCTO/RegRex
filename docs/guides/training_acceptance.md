@@ -125,9 +125,8 @@ A test is marked `heavy` when it builds a full-width model or downloads pretrain
 weights, so it needs memory, disk or network that an ordinary laptop or hosted runner
 does not have. `tests/conftest.py` holds the whole policy: heavy tests are collected
 normally but skipped before any fixture runs, with a reason naming the resources, unless
-pytest gets `--run-heavy`. Every CI job omits that flag, on dev PRs, PRs targeting `main`
-and pushes to `main` alike, so no hosted job constructs a full-width model or downloads
-weights. Markers describe a test; only the flag authorizes the work.
+pytest gets `--run-heavy`. Every CI job omits that flag, in the quick and the full suite
+alike, so no hosted job constructs a full-width model or downloads weights. Markers describe a test; only the flag authorizes the work.
 
 | Command | Effect |
 |---|---|
@@ -135,7 +134,7 @@ weights. Markers describe a test; only the flag authorizes the work.
 | `uv run pytest tests/ -m heavy` | Selects only heavy tests, still skipped: `-m` selects, it does not opt in |
 | `uv run pytest tests/ --run-heavy -m heavy` | Runs every heavy test and nothing else |
 | `uv run pytest tests/ --run-heavy` | Runs the whole suite, heavy tests included |
-| `uv run pytest tests/ -m "not slow and not integration"` | The dev-PR quick suite; heavy tests are also `slow`, so they are deselected |
+| `uv run pytest tests/ -m "not slow and not integration"` | The quick suite CI runs on every PR push; heavy tests are also `slow`, so they are deselected |
 
 The heavy cases and what they need:
 
