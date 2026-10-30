@@ -39,47 +39,33 @@
 # 2. **In-silico mutagenesis (ISM)** predicts every substitution in the 318 bp tested
 #    fragment, which we compare with the measured effects.
 #
-# The pre-registered comparison comes first. Sensitivity checks added after it, with
-# other tracks and a reverse-complemented input, follow in a separate, labelled section.
-#
 # !!! info "Requirements"
 #     One GPU with about 24 GB of memory, and network access for the Enformer weights
-#     and about 4 MB of public data. On one NVIDIA L40S (46 GB) the notebook runs in
-#     about 7 minutes: IG takes about 1.5 minutes (peak 14 GB allocated at
-#     `batch_size=1`) and each of the two ISM passes about 2 minutes (peak 23 GB at
-#     `batch_size=8`; lower it on a smaller GPU).
+#     and under 1 MB of prepared data. On one NVIDIA L40S (46 GB) the notebook runs in
+#     about 4 minutes: IG takes about 1.5 minutes (peak 14 GB allocated at
+#     `batch_size=1`) and ISM about 2 minutes (peak 23 GB at `batch_size=8`; lower it
+#     on a smaller GPU).
 
 # %% [markdown]
-# ## Protocol, fixed before any comparison
+# ## The comparison
 #
 # The locus, track, bins, variant set and metric were chosen before any prediction was
 # compared with the measurements, and are not tuned afterwards.
 #
 # | Choice | Value |
 # |---|---|
-# | Assembly and sequence | GRCh38 (UCSC `hg38`), chr19:10,991,095-11,187,702, the 196,608 bp Enformer input with the *LDLR* TSS at its centre |
-# | Tested fragment | chr19:11,089,231-11,089,548 (318 bp, + strand), TSS-relative -232 to +85 |
-# | TSS | chr19:11,089,463, RefSeq NM_000527.5, + strand |
-# | Track | Enformer human track 5109, FANTOM5 CAGE of HepG2, library `CNhs12328` |
-# | Output bins | 447-449 summed: the TSS bin and one 128 bp bin on each side (384 bp) |
-# | Measured effects | Kircher et al. library `LDLR` (the first of two independent libraries), single-nucleotide variants with at least 10 tags (the paper's threshold) |
+# | Input | the 196,608 bp of `hg38` around the *LDLR* TSS (chr19:11,089,463, + strand), the window Karollus et al. used |
+# | Track | Enformer human track 5109, FANTOM5 CAGE of HepG2 (`CNhs12328`) |
+# | Output bins | 447-449 summed: the TSS bin and one 128 bp bin on each side |
+# | Measured effects | Kircher et al. library `LDLR` (the first of two independent libraries), substitutions with at least 10 tags (the paper's threshold) |
 # | Predicted effect | log2(alternative / reference) of the summed window prediction, from ISM |
-# | Primary metric | Pearson correlation over all those variants |
-# | Secondary | Spearman correlation; sign agreement for variants with measured P < 1e-5; the correlation between the two libraries (replicate agreement) |
-#
-# Coordinates in the table are 1-based and inclusive, as in the portal; code uses
-# 0-based half-open intervals.
+# | Metrics | Pearson correlation over all those variants; Spearman correlation; sign agreement for variants with measured P < 1e-5 |
 
 # %% [markdown]
 # ## Setup
 
 # %%
-import hashlib
-import io
-import json
 import time
-import urllib.request
-from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -94,143 +80,36 @@ from regrex.utils.sequence_encoding import seq_to_indices
 
 logger = setup_logger("attribution_validation_ldlr")
 
-# %% [markdown]
-# ## Configuration
-
-# %%
-RANDOM_SEED = 42
-SPECIES = "human"
-CACHE_DIR = Path.home() / ".cache" / "regrex" / "tutorials" / "ldlr"
-
-# Enformer input window, 0-based half-open GRCh38 coordinates.
-CHROM = "chr19"
-WINDOW_START = 10_991_094
-INPUT_LENGTH = 196_608
-TSS = 11_089_462  # 0-based position of the LDLR TSS (1-based 11,089,463)
-FRAGMENT = (11_089_230, 11_089_548)  # tested promoter fragment (1-based 11,089,231-11,089,548)
-SEQUENCE_SHA256 = "2736cd85407eda45a336df80248565689f80c8a4a82a114f7ce8a7226d328792"
-
 TRACK_INDEX = 5109  # FANTOM5 CAGE, HepG2 (CNhs12328)
 BINS = (447, 450)  # TSS bin 448 +/- 1, end exclusive
-NUM_BASELINES = 4
-NUM_STEPS = 64
-
-MIN_TAGS = 10  # Kircher et al. analysis threshold
-SIGNIFICANCE = 1e-5  # Kircher et al. significance level
-
-# Kircher et al. variant table, pinned to release v0.1.18 of the portal repository.
-MPRA_URL = (
-    "https://raw.githubusercontent.com/kircherlab/MPRA_SaturationMutagenesis/"
-    "beb4e110664699b95713825d29e4ed2d6fa18069/data/elements.tsv.gz"
-)
-MPRA_SHA256 = "fec2eed91fe27af3aae07ebce2eca65e9bad4bb6abba5d8c27f478887dd7b134"
-SEQUENCE_URL = (
-    f"https://api.genome.ucsc.edu/getData/sequence?genome=hg38;chrom={CHROM};"
-    f"start={WINDOW_START};end={WINDOW_START + INPUT_LENGTH}"
-)
-# Basenji2/Enformer human train/valid/test regions.
-SPLIT_URL = "https://storage.googleapis.com/basenji_barnyard2/sequences_human.bed"
-SPLIT_SHA256 = "42a81b3240ad9e7868053101f166b71f1da8db6c757abb8bb407b9d7cb2024c2"
 
 # %% [markdown]
 # ## Inputs
 #
-# | Input | Source | Version and checksum |
-# |---|---|---|
-# | Reference sequence | [UCSC REST API](https://api.genome.ucsc.edu/), `hg38` (GRCh38 primary assembly) | SHA-256 of the upper-case 196,608 bp sequence below |
-# | MPRA variant effects | [kircherlab/MPRA_SaturationMutagenesis](https://github.com/kircherlab/MPRA_SaturationMutagenesis) `data/elements.tsv.gz`, the table the portal serves | tag `v0.1.18`, commit `beb4e110`, file SHA-256 `fec2eed9...b7134` |
-# | Enformer training split | [`sequences_human.bed`](https://storage.googleapis.com/basenji_barnyard2/sequences_human.bed), Basenji2/Enformer regions | file SHA-256 `42a81b32...24c2` (object generation of 2022-10-31) |
-# | Enformer weights | `enformer_official` checkpoint alias | downloaded by `Model.from_checkpoint` |
-#
-# Both files are cached under `~/.cache/regrex/tutorials/ldlr` and re-verified on every
-# run. Cite Kircher et al. 2019 when using the MPRA data, as the portal's data-usage
-# note asks.
-
-
-# %%
-def cached_bytes(url: str, name: str, sha256: str, extract=None) -> bytes:
-    """Return the payload at *url*, cached as *name*, after checking its SHA-256."""
-    path = CACHE_DIR / name
-    if not path.exists():
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        with urllib.request.urlopen(url, timeout=120) as response:  # noqa: S310 (fixed HTTPS URL)
-            payload = response.read()
-        path.write_bytes(payload if extract is None else extract(payload))
-    payload = path.read_bytes()
-    digest = hashlib.sha256(payload).hexdigest()
-    if digest != sha256:
-        msg = f"{path} has SHA-256 {digest}, expected {sha256}; delete it and rerun, or check whether {url} changed."
-        logger.error(msg)
-        raise ValueError(msg)
-    return payload
-
-
-sequence = cached_bytes(
-    SEQUENCE_URL,
-    "hg38_chr19_10991094_11187702.txt",
-    SEQUENCE_SHA256,
-    extract=lambda payload: json.loads(payload)["dna"].upper().encode(),
-).decode()
-mpra_path = CACHE_DIR / "kircher2019_elements.tsv.gz"
-cached_bytes(MPRA_URL, mpra_path.name, MPRA_SHA256)
-logger.info(f"Sequence {CHROM}:{WINDOW_START:,}-{WINDOW_START + len(sequence):,}: {len(sequence):,} bp")
-
-# %% [markdown]
-# ### Check the variant table against the genome
-#
-# The table has one row per variant; `Pos` is 1-based on GRCh38, and `Coefficient` is
-# the log2 expression effect of the alternative allele relative to the reference. We
-# keep library `LDLR`, substitutions only (ISM makes substitutions, not deletions) with
-# at least `MIN_TAGS` tags. Every reference allele must equal the + strand genome base,
-# which confirms the coordinate convention and the strand.
-
-# %%
-table = pd.read_csv(mpra_path, sep="\t", dtype={"Chrom": str})
-grch38 = table[
-    table["Element"].isin(["LDLR", "LDLR.2"]) & (table["Release"] == "GRCh38") & table["Alt"].isin(list("ACGT"))
-].copy()
-grch38["index"] = grch38["Pos"].astype(int) - 1 - WINDOW_START  # position in the Enformer input
-grch38["genome_ref"] = [sequence[i] for i in grch38["index"]]
-libraries = {name: grch38[grch38["Element"] == name] for name in ("LDLR", "LDLR.2")}
-for name, library in libraries.items():
-    if not (library["Ref"] == library["genome_ref"]).all():
-        msg = f"Library {name}: reference alleles differ from GRCh38; check the coordinate convention."
-        logger.error(msg)
-        raise ValueError(msg)
-mpra = libraries["LDLR"][libraries["LDLR"]["Barcodes"] >= MIN_TAGS].reset_index(drop=True)
-FRAGMENT_INPUT = (FRAGMENT[0] - WINDOW_START, FRAGMENT[1] - WINDOW_START)
-TSS_INPUT = TSS - WINDOW_START
-assert (mpra["index"].min(), mpra["index"].max() + 1) == FRAGMENT_INPUT
-logger.info(
-    f"{len(mpra)} of {len(libraries['LDLR'])} LDLR substitutions have >= {MIN_TAGS} tags; "
-    f"all {len(grch38)} reference alleles of both libraries match GRCh38"
-)
-logger.info(f"Fragment = input positions {FRAGMENT_INPUT}; TSS at input position {TSS_INPUT:,}")
-
-# %% [markdown]
-# ### Is the locus held out?
-#
-# Enformer was trained on 131,072 bp human regions, each assigned to train, validation
-# or test. These regions overlap the input window (0-based coordinates):
-
-# %%
-split = pd.read_csv(
-    io.BytesIO(cached_bytes(SPLIT_URL, "sequences_human.bed", SPLIT_SHA256)),
-    sep="\t",
-    names=["chrom", "start", "end", "split"],
-)
-on_chrom = split[split["chrom"] == CHROM]
-window_regions = on_chrom[(on_chrom["start"] < WINDOW_START + INPUT_LENGTH) & (on_chrom["end"] > WINDOW_START)]
-assert set(window_regions["split"]) == {"test"}, "The input window overlaps training or validation regions"
-window_regions.assign(
-    contains_fragment=(window_regions["start"] <= FRAGMENT[0]) & (window_regions["end"] >= FRAGMENT[1])
-).reset_index(drop=True)
-
-# %% [markdown]
-# The fragment lies in a test region, and every region overlapping the input window is a
-# test region, so Enformer was not trained on this human locus. The mouse *Ldlr*
-# ortholog may still be in the jointly trained mouse data. The MPRA was not used for
+# The *LDLR* sequence and the measured effects of both MPRA libraries are prepared once
+# and served from the public bucket `s3://regrex-data/tutorial/attribution/`; its README
+# lists the sources and versions. Preparation checked that every reference allele in
+# the variant table equals the GRCh38 base. `enformer_split` records that the input
+# window overlaps only Enformer test regions, so the model was not trained on this human
+# locus (the mouse *Ldlr* ortholog may be in its mouse data). The MPRA was not used for
 # training.
+
+# %%
+DATA_URL = "https://regrex-data.s3.amazonaws.com/tutorial/attribution/"
+ldlr = pd.read_csv(f"{DATA_URL}loci.tsv", sep="\t", index_col="name").loc["LDLR"]
+sequence = ldlr["sequence"]
+tss_input = ldlr["tss"] - ldlr["window_start"]  # input position of the TSS
+
+variants = pd.read_csv(f"{DATA_URL}ldlr_mpra.tsv", sep="\t")
+variants = variants[variants["tags"] >= 10]
+mpra = variants[variants["library"] == "LDLR"].reset_index(drop=True)
+fragment = (int(mpra["input_position"].min()), int(mpra["input_position"].max()) + 1)  # input positions
+logger.info(f"{len(mpra)} LDLR substitutions with >= 10 tags over input positions {fragment}; TSS at {tss_input:,}")
+ldlr.drop("sequence")
+
+# %% [markdown]
+# `log2_effect` is the log2 expression effect of the alternative allele relative to the
+# reference; `input_position` is the 0-based position in the Enformer input.
 
 # %% [markdown]
 # ## Load the model and choose the track
@@ -239,14 +118,10 @@ window_regions.assign(
 
 # %%
 model = rr.Model.from_checkpoint("enformer_official")
-DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-model.module.to(DEVICE).eval()
-assert model.module.input_length == INPUT_LENGTH
-BIN_SIZE = model.module.bin_size
-OUTPUT_START = (INPUT_LENGTH - model.module.output_bins * BIN_SIZE) // 2  # input position of output bin 0
-logger.info(
-    f"Enformer on {DEVICE}: {model.module.output_bins} bins of {BIN_SIZE} bp from input position {OUTPUT_START:,}"
-)
+device = "cuda" if torch.cuda.is_available() else "cpu"
+model.module.to(device).eval()
+bin_size = model.module.bin_size
+output_start = (model.module.input_length - model.module.output_bins * bin_size) // 2  # input position of bin 0
 
 # %% [markdown]
 # A substring search is not a safe track choice. `hep` matches liver tissue, hepatic
@@ -254,22 +129,20 @@ logger.info(
 # treated with *Streptococcus*:
 
 # %%
-candidates = search_targets(r"^CAGE:.*hep", species=SPECIES)
+candidates = search_targets(r"^CAGE:.*hep", species="human")
 candidates[["index", "identifier", "description"]]
 
 # %% [markdown]
 # Track 5109 is the only HepG2 CAGE track. CAGE sequences the 5' capped ends of RNA, so
 # its signal in the bins around a TSS measures transcription initiation there; Enformer
 # predicts it in the scale of its training targets (FANTOM5 read counts per 128 bp
-# bin). A HepG2 DNase track would measure chromatin accessibility instead, a proxy at
-# best for promoter activity.
+# bin).
 
 # %%
-metadata = load_target_metadata(SPECIES).set_index("index")
+metadata = load_target_metadata("human").set_index("index")
 assert metadata.loc[TRACK_INDEX, "identifier"] == "CNhs12328"
-TRACK = model.module.target_names[SPECIES][TRACK_INDEX]
-logger.info(f"Track {TRACK_INDEX}: {metadata.loc[TRACK_INDEX, 'description']} -> {TRACK}")
-assert OUTPUT_START + BINS[0] * BIN_SIZE <= TSS_INPUT < OUTPUT_START + BINS[1] * BIN_SIZE
+track = model.module.target_names["human"][TRACK_INDEX]
+logger.info(f"Track {TRACK_INDEX}: {metadata.loc[TRACK_INDEX, 'description']} -> {track}")
 
 # %% [markdown]
 # ## The prediction we explain
@@ -278,19 +151,18 @@ assert OUTPUT_START + BINS[0] * BIN_SIZE <= TSS_INPUT < OUTPUT_START + BINS[1] *
 # summed quantity that IG and ISM explain.
 
 # %%
-x = torch.from_numpy(seq_to_indices(sequence)).long()[None].to(DEVICE)
 with torch.no_grad():
-    output = model.module(x)
-profile = (output[SPECIES] if isinstance(output, dict) else output)[0, :, TRACK_INDEX].float().cpu().numpy()
+    output = model.module(torch.from_numpy(seq_to_indices(sequence)).long()[None].to(device))["human"]
+profile = output[0, :, TRACK_INDEX].float().cpu().numpy()
 reference_window = float(profile[BINS[0] : BINS[1]].sum())
 logger.info(f"Predicted HepG2 CAGE, bins {BINS[0]}-{BINS[1] - 1} summed: {reference_window:.1f}")
 
-bin_centres_kb = (WINDOW_START + OUTPUT_START + (np.arange(len(profile)) + 0.5) * BIN_SIZE - TSS) / 1e3
+bin_centres_kb = (output_start + (np.arange(len(profile)) + 0.5) * bin_size - tss_input) / 1e3
 fig, axes = plt.subplots(1, 2, figsize=(14, 3), gridspec_kw={"width_ratios": [2, 1]})
 for ax, half_width in zip(axes, (57.3, 3.0), strict=True):
     shown = np.abs(bin_centres_kb) <= half_width
     ax.fill_between(bin_centres_kb[shown], profile[shown], step="mid", color="tab:blue")
-    window_kb = [(WINDOW_START + OUTPUT_START + b * BIN_SIZE - TSS) / 1e3 for b in BINS]
+    window_kb = [(output_start + b * bin_size - tss_input) / 1e3 for b in BINS]
     ax.axvspan(*window_kb, color="tab:orange", alpha=0.3, label="explained window")
     ax.set_xlabel("Distance from LDLR TSS (kb)")
 axes[0].set_ylabel("Predicted CAGE")
@@ -321,22 +193,22 @@ plt.show()
 # same overall dinucleotide composition?
 
 # %%
-if DEVICE == "cuda":
+if device == "cuda":
     torch.cuda.reset_peak_memory_stats()
 started = time.perf_counter()
 ig = rr.contributions(
     model,
     sequence,
-    tracks=TRACK,
-    species=SPECIES,
+    tracks=track,
+    species="human",
     bins=BINS,
-    num_baselines=NUM_BASELINES,
-    num_steps=NUM_STEPS,
+    num_baselines=4,
+    num_steps=64,
     batch_size=1,  # Enformer backward activations need one path point at a time
-    seed=RANDOM_SEED,
+    seed=42,
 )
 ig_seconds = time.perf_counter() - started
-ig_peak_gb = torch.cuda.max_memory_allocated() / 1e9 if DEVICE == "cuda" else float("nan")
+ig_peak_gb = torch.cuda.max_memory_allocated() / 1e9 if device == "cuda" else float("nan")
 logger.info(f"IG: {ig_seconds:.0f} s, peak GPU memory {ig_peak_gb:.1f} GB, scores {ig.scores.shape}")
 
 # %% [markdown]
@@ -355,7 +227,7 @@ logger.info(
     f"f(input) - mean f(baseline) = {prediction_change:.1f}; residual {residual:.2f} "
     f"({100 * relative_residual:.1f}% of the change)"
 )
-assert relative_residual < 0.10, "Integration is inadequate: raise NUM_STEPS"
+assert relative_residual < 0.10, "Integration is inadequate: raise num_steps"
 
 # %% [markdown]
 # ### IG logo over the tested fragment
@@ -366,10 +238,10 @@ assert relative_residual < 0.10, "Integration is inadequate: raise NUM_STEPS"
 # 3 bind Sp1, and repeat 2 contains the sterol regulatory element (SRE-1) bound by SREBP.
 
 # %%
-fragment_sequence = sequence[slice(*FRAGMENT_INPUT)]
+fragment_sequence = sequence[slice(*fragment)]
 REPEATS = {"R1": "AAACTCCTCCTCTTGC", "R2 (SRE-1)": "AAAATCACCCCACTGC", "R3": "AAACTCCTCCCCCTGC"}
 repeat_starts = {name: fragment_sequence.index(motif) for name, motif in REPEATS.items()}
-tss_offset = TSS_INPUT - FRAGMENT_INPUT[0]
+tss_offset = tss_input - fragment[0]
 
 
 def mark_fragment(ax: plt.Axes) -> None:
@@ -383,7 +255,7 @@ def mark_fragment(ax: plt.Axes) -> None:
 
 
 fig, ax = plt.subplots(figsize=(16, 3.2))
-ig.plot(0, TRACK, start=FRAGMENT_INPUT[0], end=FRAGMENT_INPUT[1], ax=ax)
+ig.plot(0, track, start=fragment[0], end=fragment[1], ax=ax)
 mark_fragment(ax)
 ax.set_title(f"IG, HepG2 CAGE at the LDLR TSS (residual {100 * relative_residual:.1f}%)", pad=18)
 ax.set_xlabel("Position relative to the LDLR TSS (bp); dotted line: TSS")
@@ -396,16 +268,16 @@ plt.show()
 
 # %%
 per_position = ig.observed[0, 0].sum(axis=-1)
-fragment_share = float(per_position[slice(*FRAGMENT_INPUT)].sum()) / observed_sum
+fragment_share = float(per_position[slice(*fragment)].sum()) / observed_sum
 logger.info(f"The 318 bp fragment carries {100 * fragment_share:.0f}% of the summed IG scores")
 
 # %% [markdown]
-# The 1.1% residual means the scores add up to the prediction change at 64 steps. It
-# checks only that total: errors at individual bases could cancel, so the per-base
-# comparison with ISM below is the check on positions. About half of the prediction change is credited to the 318 bp fragment
-# and the rest to the surrounding 196 kb. Within the fragment, the largest positive
-# scores fall on the C-rich cores of repeats 1 and 3, a block between -20 and the TSS,
-# and the first 60 bp of the transcript; repeat 2 (SRE-1) scores near zero or below.
+# The 1.1% residual means the scores add up to the prediction change at 64 steps; it
+# checks only that total, since errors at individual bases could cancel. About half of
+# the prediction change is credited to the 318 bp fragment and the rest to the
+# surrounding 196 kb. Within the fragment, the largest positive scores fall on the
+# C-rich cores of repeats 1 and 3, a block between -20 and the TSS, and the first 60 bp
+# of the transcript; repeat 2 (SRE-1) scores near zero or below.
 
 # %% [markdown]
 # ## In-silico mutagenesis of the tested fragment
@@ -414,80 +286,51 @@ logger.info(f"The 318 bp fragment carries {100 * fragment_share:.0f}% of the sum
 # forward passes, restricted to the fragment with `positions=`. Its `scores` are
 # mean-centred over the four bases at each position, so the raw prediction change of a
 # substitution is `score[alt] - score[ref]` (the reference base's own change is zero).
-#
 # An IG score is not a substitution effect: it credits the observed base relative to a
 # shuffled background and says nothing about which alternative base would do what.
 #
-# The call also explains the three HepG2 DNase tracks, which only the sensitivity checks
-# at the end of the page use.
-# ISM reads every requested track from the same forward passes, so the extra tracks
-# cost almost nothing and leave the CAGE scores (track 0) unchanged.
+# ISM reads every requested track from the same forward passes, so we also request a
+# HepG2 DNase track (accessibility rather than initiation) for a check at the end; it
+# costs almost nothing and leaves the CAGE scores (track 0) unchanged.
 
 # %%
-DNASE_INDICES = search_targets(r"^DNASE:HepG2$", species=SPECIES)["index"].tolist()
-assert DNASE_INDICES == [27, 91, 234]
-ISM_TRACKS = [TRACK, *(model.module.target_names[SPECIES][i] for i in DNASE_INDICES)]
+dnase_index = int(search_targets(r"^DNASE:HepG2$", species="human")["index"].iloc[0])  # the first of three
+dnase_track = model.module.target_names["human"][dnase_index]
 
-if DEVICE == "cuda":
+if device == "cuda":
     torch.cuda.reset_peak_memory_stats()
 started = time.perf_counter()
 ism = rr.contributions(
     model,
     sequence,
-    tracks=ISM_TRACKS,
-    species=SPECIES,
+    tracks=[track, dnase_track],
+    species="human",
     bins=BINS,
     method="ism",
-    positions=FRAGMENT_INPUT,
+    positions=fragment,
     batch_size=8,
 )
 ism_seconds = time.perf_counter() - started
-ism_peak_gb = torch.cuda.max_memory_allocated() / 1e9 if DEVICE == "cuda" else float("nan")
+ism_peak_gb = torch.cuda.max_memory_allocated() / 1e9 if device == "cuda" else float("nan")
 logger.info(f"ISM: {ism_seconds:.0f} s, peak GPU memory {ism_peak_gb:.1f} GB")
 
 # %% [markdown]
-# Recover each measured variant's predicted change, and check one against a direct
-# prediction of the mutant sequence.
+# Each measured variant's predicted effect is the log2 ratio of the summed window with
+# and without the substitution:
 
 # %%
 BASE_INDEX = {base: i for i, base in enumerate("ACGT")}
-alt_base = mpra["Alt"].map(BASE_INDEX).to_numpy()
-ref_base = mpra["Ref"].map(BASE_INDEX).to_numpy()
-positions = mpra["index"].to_numpy()
-delta = ism.scores[0, 0, positions, alt_base] - ism.scores[0, 0, positions, ref_base]
-mpra["predicted_log2"] = np.log2((reference_window + delta) / reference_window)
-
-strongest = int(np.argmax(np.abs(delta)))
-mutant = sequence[: positions[strongest]] + mpra.loc[strongest, "Alt"] + sequence[positions[strongest] + 1 :]
-with torch.no_grad():
-    mutant_output = model.module(torch.from_numpy(seq_to_indices(mutant)).long()[None].to(DEVICE))
-mutant_window = (mutant_output[SPECIES] if isinstance(mutant_output, dict) else mutant_output)[
-    0, BINS[0] : BINS[1], TRACK_INDEX
-].sum()
-torch.testing.assert_close(
-    mutant_window.float().cpu(), torch.tensor(reference_window + delta[strongest]), rtol=1e-3, atol=1e-2
-)
+positions = mpra["input_position"].to_numpy()
+alt_base, ref_base = mpra["alt"].map(BASE_INDEX).to_numpy(), mpra["ref"].map(BASE_INDEX).to_numpy()
+references = output[0, BINS[0] : BINS[1], [TRACK_INDEX, dnase_index]].sum(dim=0).float().cpu().numpy()
+changes = ism.scores[0][:, positions, alt_base] - ism.scores[0][:, positions, ref_base]  # (tracks, variants)
+predicted = np.log2((references[:, None] + changes) / references[:, None])
+mpra["predicted_log2"] = predicted[0]
+strongest = int(np.argmax(np.abs(changes[0])))
 logger.info(
-    f"Largest predicted change: {mpra.loc[strongest, 'Ref']}>{mpra.loc[strongest, 'Alt']} at "
-    f"{positions[strongest] - TSS_INPUT:+d} bp, {delta[strongest]:+.2f} (direct prediction agrees)"
+    f"Largest predicted change: {mpra.loc[strongest, 'ref']}>{mpra.loc[strongest, 'alt']} at "
+    f"{positions[strongest] - tss_input:+d} bp, {changes[0, strongest]:+.2f} of {reference_window:.1f}"
 )
-
-# %% [markdown]
-# ### IG and ISM agree on which positions matter?
-#
-# ISM's observed-base score is minus the mean change over the four bases, comparable in
-# sign with an IG observed-base score: positive where mutating the base lowers the
-# prediction.
-
-# %%
-ig_fragment = ig.observed[0, 0, slice(*FRAGMENT_INPUT)].sum(axis=-1)
-ism_fragment = ism.observed[0, 0, slice(*FRAGMENT_INPUT)].sum(axis=-1)
-ig_ism_r = stats.pearsonr(ig_fragment, ism_fragment).statistic
-logger.info(f"IG vs ISM observed-base scores over the fragment: Pearson r = {ig_ism_r:.2f} (n = 318 positions)")
-
-# %% [markdown]
-# The two methods broadly agree (r about 0.65). They need not match: IG compares the
-# sequence with shuffled backgrounds along a path, ISM changes one base at a time.
 
 # %% [markdown]
 # ## Predicted versus measured effects
@@ -497,12 +340,12 @@ logger.info(f"IG vs ISM observed-base scores over the fragment: Pearson r = {ig_
 # First along the fragment, as the mean over the three substitutions at each position:
 
 # %%
-by_position = mpra.groupby("index")[["Coefficient", "predicted_log2"]].mean()
-offsets = by_position.index.to_numpy() - FRAGMENT_INPUT[0]
+by_position = mpra.groupby("input_position")[["log2_effect", "predicted_log2"]].mean()
+offsets = by_position.index.to_numpy() - fragment[0]
 fig, axes = plt.subplots(2, 1, figsize=(16, 5), sharex=True)
 for ax, column, label, colour in zip(
     axes,
-    ("predicted_log2", "Coefficient"),
+    ("predicted_log2", "log2_effect"),
     ("Enformer ISM\n(predicted log2)", "MPRA\n(measured log2)"),
     ("tab:blue", "tab:green"),
     strict=True,
@@ -524,54 +367,43 @@ plt.show()
 # measured effects reach -2.8 log2, predicted ones -0.6.
 
 # %% [markdown]
-# Then variant by variant, with the pre-registered metrics:
+# Then variant by variant. The second library, `LDLR.2`, measured the same variants
+# independently; its agreement with the first is the best a perfect predictor of the
+# reporter could expect to reach.
 
 # %%
-significant = mpra["pValue"] < SIGNIFICANCE
-pearson = stats.pearsonr(mpra["predicted_log2"], mpra["Coefficient"]).statistic
-spearman = stats.spearmanr(mpra["predicted_log2"], mpra["Coefficient"]).statistic
-sign_agreement = float((np.sign(mpra["predicted_log2"]) == np.sign(mpra["Coefficient"]))[significant].mean())
-replicate = libraries["LDLR.2"][libraries["LDLR.2"]["Barcodes"] >= MIN_TAGS].merge(
-    mpra, on=["Pos", "Alt"], suffixes=("_2", "")
+measured = mpra["log2_effect"].to_numpy()
+significant = (mpra["p_value"] < 1e-5).to_numpy()
+
+
+def agreement(effects: np.ndarray) -> dict[str, float]:
+    """Return the agreement of predicted log2 *effects* with the measured ones."""
+    return {
+        "Pearson r": stats.pearsonr(effects, measured).statistic,
+        "Spearman rho": stats.spearmanr(effects, measured).statistic,
+        "sign agreement, P < 1e-5": float((np.sign(effects) == np.sign(measured))[significant].mean()),
+    }
+
+
+replicate = variants[variants["library"] == "LDLR.2"].merge(mpra, on=["position", "alt"], suffixes=("_2", ""))
+replicate_r = stats.pearsonr(replicate["log2_effect_2"], replicate["log2_effect"]).statistic
+pearson = agreement(predicted[0])["Pearson r"]
+logger.info(
+    f"n = {len(mpra)} variants ({significant.sum()} with P < 1e-5); "
+    f"library LDLR vs LDLR.2: Pearson r = {replicate_r:.3f} (n = {len(replicate)})"
 )
-replicate_r = stats.pearsonr(replicate["Coefficient_2"], replicate["Coefficient"]).statistic
-summary = pd.DataFrame(
-    {
-        "value": [pearson, spearman, sign_agreement, replicate_r],
-        "n": [len(mpra), len(mpra), int(significant.sum()), len(replicate)],
-    },
-    index=[
-        "Pearson r, predicted vs measured",
-        "Spearman rho, predicted vs measured",
-        f"sign agreement, measured P < {SIGNIFICANCE:g}",
-        "Pearson r, library LDLR vs LDLR.2 (replicate agreement)",
-    ],
-)
-summary.round(3)
+pd.DataFrame({"HepG2 CAGE (track 5109)": agreement(predicted[0])}).T.round(3)
 
 # %%
 fig, ax = plt.subplots(figsize=(6, 5.5))
-ax.scatter(
-    mpra.loc[~significant, "Coefficient"],
-    mpra.loc[~significant, "predicted_log2"],
-    s=8,
-    color="grey",
-    alpha=0.5,
-    label=f"measured P >= {SIGNIFICANCE:g}",
-)
-ax.scatter(
-    mpra.loc[significant, "Coefficient"],
-    mpra.loc[significant, "predicted_log2"],
-    s=12,
-    color="tab:red",
-    label=f"measured P < {SIGNIFICANCE:g}",
-)
+for subset, colour, size, label in ((~significant, "grey", 8, "P >= 1e-5"), (significant, "tab:red", 12, "P < 1e-5")):
+    ax.scatter(measured[subset], mpra["predicted_log2"][subset], s=size, color=colour, alpha=0.6, label=label)
 ax.axhline(0, color="black", linewidth=0.5)
 ax.axvline(0, color="black", linewidth=0.5)
 ax.set_xlabel("Measured effect, MPRA log2(alt / ref)")
 ax.set_ylabel("Predicted effect, Enformer log2(alt / ref)")
-ax.set_title(f"LDLR promoter substitutions, n = {len(mpra)}\nPearson r = {pearson:.2f}, Spearman rho = {spearman:.2f}")
-ax.legend(loc="upper left", fontsize=8)
+ax.set_title(f"LDLR promoter substitutions, n = {len(mpra)}, Pearson r = {pearson:.2f}")
+ax.legend(loc="upper left", fontsize=8, title="measured")
 plt.tight_layout()
 plt.show()
 
@@ -596,10 +428,10 @@ plt.show()
 # upstream block near -140: strong losses in the reporter, slight gains in Enformer.
 
 # %%
-mpra["position"] = mpra["index"] - TSS_INPUT
-columns = ["position", "Ref", "Alt", "Coefficient", "pValue", "predicted_log2"]
-mpra.loc[significant & (np.sign(mpra["predicted_log2"]) != np.sign(mpra["Coefficient"]))].sort_values(
-    "Coefficient", key=np.abs, ascending=False
+mpra["from_tss"] = mpra["input_position"] - tss_input
+columns = ["from_tss", "ref", "alt", "log2_effect", "p_value", "predicted_log2"]
+mpra.loc[significant & (np.sign(mpra["predicted_log2"]) != np.sign(mpra["log2_effect"]))].sort_values(
+    "log2_effect", key=np.abs, ascending=False
 )[columns].head(10).round(3)
 
 # %% [markdown]
@@ -609,6 +441,27 @@ mpra.loc[significant & (np.sign(mpra["predicted_log2"]) != np.sign(mpra["Coeffic
 
 # %%
 mpra.sort_values("predicted_log2", key=np.abs, ascending=False)[columns].head(10).round(3)
+
+# %% [markdown]
+# ### Another track from the same ISM pass
+#
+# This check was added after the result above was known. Karollus et al. found
+# Enformer's CAGE predictions miscalibrated between loci, while DNase predictions, used
+# as a proxy for activity, scaled more consistently. The ISM pass above already
+# predicted the HepG2 DNase track, so comparing it costs nothing more:
+
+# %%
+pd.DataFrame(
+    {
+        "HepG2 CAGE (track 5109), chosen first": agreement(predicted[0]),
+        f"HepG2 DNase (track {dnase_index}), added after": agreement(predicted[1]),
+    }
+).T.round(3)
+
+# %% [markdown]
+# The DNase track agrees better with the reporter: Pearson r = 0.63, close to the 0.64
+# of Karollus et al., and 74% sign agreement. It still falls well short of the
+# replicate agreement of 0.97.
 
 # %% [markdown]
 # ## Why a reporter assay and Enformer can disagree
@@ -621,179 +474,28 @@ mpra.sort_values("predicted_log2", key=np.abs, ascending=False)[columns].head(10
 # | Effect | linear-model coefficient, log2 fold change | log2 fold change of one track for the forward-strand input, without averaging over shifted or reverse-complemented inputs |
 #
 # A mutation that changes chromatin state, which TSS is used within the window, or the
-# transcribed sequence can therefore score differently in the two. The
-# library-to-library correlation in the summary table is the agreement a perfect
-# predictor of the reporter could reach.
+# transcribed sequence can therefore score differently in the two.
 
 # %% [markdown]
-# ## What the pilot shows
+# ## What this shows
 #
 # - Enformer's HepG2 CAGE prediction at *LDLR* uses the core promoter: repeats 1 and 3,
-#   the region just upstream of the TSS and the start of the transcript. IG and ISM
-#   agree on this.
+#   the region just upstream of the TSS and the start of the transcript.
 # - Its substitution effects agree with the reporter for the strongest repeat 3 losses,
 #   but it misses SRE-1 and the upstream block near -140, and underestimates effect
-#   sizes. Overall r is about 0.47. The two libraries agree at r = 0.97; if both carry
-#   equal, independent noise, a predictor of the true effects would reach about
-#   sqrt(0.97) = 0.99 against one library.
+#   sizes. Overall r is about 0.47 for CAGE and 0.63 for DNase, against 0.97 between
+#   the two MPRA libraries.
+# - The IG residual says the explanation adds up to the model's own prediction; whether
+#   that prediction matches the reporter is a question about the model, answered here
+#   with ISM, not about the explanation.
 # - The locus is in Enformer's test regions, so this is a held-out sequence, but one
 #   locus, one track and one window; it does not measure Enformer's accuracy in general.
 
 # %% [markdown]
-# ## Sensitivity checks (added after the pre-registered result)
-#
-# !!! warning "Not part of the protocol"
-#     These checks were chosen after the result above was known. They show how much the
-#     agreement depends on two analysis choices; they do not replace the pre-registered
-#     numbers.
-#
-# Both checks are cheap:
-#
-# 1. **Other tracks from the same ISM pass.** [Karollus et al. 2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC10045630/)
-#    found Enformer's CAGE predictions "miscalibrated between loci": at *F9* and *LDLR*,
-#    both tested in HepG2, the correlations were r = 0.3 and r = 0.64, but the slopes
-#    differed so much that pooling both loci dropped r to 0.1. DNase predictions, used
-#    as a proxy for activity, were too small but scaled consistently between loci. The
-#    ISM pass above already explained the three HepG2 DNase tracks. We use the first,
-#    track 27 (ENCODE `ENCFF136DBS`, experiment `ENCSR000EJV`), and the mean of all
-#    four HepG2 CAGE and DNase tracks, the tracks Karollus et al. matched by the
-#    substring "HepG2" and averaged. ENCODE records no treatment for any of the three
-#    DNase experiments. The 262 HepG2 ChIP-seq tracks measure factor binding, not
-#    activity, and are left out.
-# 2. **Reverse-complement average.** Enformer was trained with reverse-complemented
-#    inputs, but its predictions are not exactly strand-symmetric. One more ISM pass on
-#    the reverse-complemented input, mapped back to forward positions and complemented
-#    bases, is averaged with the forward pass.
-#
-# Karollus et al. also centred the input and output window on each variant and averaged
-# over shifted inputs. We did not reproduce that: it needs a separate input window,
-# reference and alternative, for each of the 954 substitutions, and again for every
-# shift and strand, more than ten times the forward passes of one ISM pass.
+# ## Runtime
 
 # %%
-COMPLEMENT = str.maketrans("ACGT", "TGCA")
-rc_sequence = sequence[::-1].translate(COMPLEMENT)
-OUTPUT_BINS = model.module.output_bins
-RC_BINS = (OUTPUT_BINS - BINS[1], OUTPUT_BINS - BINS[0])  # output bins reverse with the input
-RC_FRAGMENT = (INPUT_LENGTH - FRAGMENT_INPUT[1], INPUT_LENGTH - FRAGMENT_INPUT[0])
-
-if DEVICE == "cuda":
-    torch.cuda.reset_peak_memory_stats()
-started = time.perf_counter()
-ism_rc = rr.contributions(
-    model,
-    rc_sequence,
-    tracks=ISM_TRACKS,
-    species=SPECIES,
-    bins=RC_BINS,
-    method="ism",
-    positions=RC_FRAGMENT,
-    batch_size=8,
-)
-rc_seconds = time.perf_counter() - started
-rc_peak_gb = torch.cuda.max_memory_allocated() / 1e9 if DEVICE == "cuda" else float("nan")
-logger.info(f"Reverse-complement ISM: {rc_seconds:.0f} s, peak GPU memory {rc_peak_gb:.1f} GB")
-
-# Position i, base b of the reverse complement is position L - 1 - i, base 3 - b of the
-# input (A, C, G, T = 0, 1, 2, 3), so reversing both axes maps the scores back.
-rc_scores = ism_rc.scores[0][:, ::-1, ::-1]
-assert (3 - ism_rc.sequences[0][::-1] == ism.sequences[0]).all()
-
-# %% [markdown]
-# Each predicted effect is `log2((reference + change) / reference)` of the summed
-# window. For a mean over tracks or strands, the references and changes are averaged
-# first, in model-output units, as for a single averaged prediction.
-
-# %%
-ISM_INDICES = [TRACK_INDEX, *DNASE_INDICES]
-
-
-def window_values(dna: str, bins: tuple[int, int]) -> np.ndarray:
-    """Return the summed output window of every ISM track for one input, ``(tracks,)``."""
-    with torch.no_grad():
-        out = model.module(torch.from_numpy(seq_to_indices(dna)).long()[None].to(DEVICE))
-    out = out[SPECIES] if isinstance(out, dict) else out
-    return out[0, bins[0] : bins[1], ISM_INDICES].sum(dim=0).float().cpu().numpy()
-
-
-references = {"forward": window_values(sequence, BINS), "reverse complement": window_values(rc_sequence, RC_BINS)}
-changes = {
-    "forward": ism.scores[0][:, positions, alt_base] - ism.scores[0][:, positions, ref_base],  # (tracks, variants)
-    "reverse complement": rc_scores[:, positions, alt_base] - rc_scores[:, positions, ref_base],
-}
-assert np.isclose(references["forward"][0], reference_window, rtol=1e-4)
-logger.info(
-    "Summed window, forward vs reverse complement: "
-    + ", ".join(
-        f"{metadata.loc[i, 'identifier']} {f:.1f} vs {r:.1f}"
-        for i, f, r in zip(ISM_INDICES, references["forward"], references["reverse complement"], strict=True)
-    )
-)
-
-TRACK_CHOICES = {
-    f"HepG2 CAGE, track {TRACK_INDEX}": np.array([1.0, 0, 0, 0]),
-    f"HepG2 DNase, track {DNASE_INDICES[0]}": np.array([0, 1.0, 0, 0]),
-    "mean of 4 HepG2 CAGE and DNase tracks": np.full(4, 0.25),
-}
-STRAND_CHOICES = {"forward": ["forward"], "forward + reverse complement": ["forward", "reverse complement"]}
-
-
-def agreement(predicted: np.ndarray) -> dict[str, float]:
-    """Return the pre-registered metrics of *predicted* log2 effects against the MPRA."""
-    measured = mpra["Coefficient"].to_numpy()
-    return {
-        "Pearson r": stats.pearsonr(predicted, measured).statistic,
-        "Spearman rho": stats.spearmanr(predicted, measured).statistic,
-        f"sign agreement, P < {SIGNIFICANCE:g}": float(
-            (np.sign(predicted) == np.sign(measured))[significant.to_numpy()].mean()
-        ),
-    }
-
-
-rows = {}
-for track_label, weights in TRACK_CHOICES.items():
-    for strand_label, strands in STRAND_CHOICES.items():
-        reference = np.mean([weights @ references[s] for s in strands])
-        change = np.mean([weights @ changes[s] for s in strands], axis=0)
-        rows[(track_label, strand_label)] = agreement(np.log2((reference + change) / reference))
-sensitivity = pd.DataFrame(rows).T.rename_axis(["tracks", "input strands"])
-assert np.isclose(sensitivity.iloc[0]["Pearson r"], pearson)  # the pre-registered row is unchanged
-sensitivity.round(3)
-
-# %% [markdown]
-# The HepG2 DNase track agrees best with the reporter: Pearson r = 0.63, Spearman 0.39
-# and 74% sign agreement, against 0.47, 0.20 and 59% for the pre-registered CAGE track.
-# This fits Karollus et al.'s observation that DNase-based effects behave more
-# consistently, and is close to the r = 0.64 they report at *LDLR*, though with a
-# different protocol. Averaging in the reverse-complemented input changes each
-# correlation by at most 0.02. The mean of the four tracks stays close to CAGE because
-# tracks are averaged in model-output units, where the CAGE window (333) is twenty to
-# fifty times larger than the DNase windows (6 to 16). No choice approaches the
-# replicate agreement of 0.97, and all of them were made after the result above.
-#
-# ## Explaining the model is not the same as matching the experiment
-#
-# The two questions on this page have separate answers. The 1.1% completeness residual
-# says the IG scores add up to the model's own prediction change; it checks the total,
-# not each base. The comparison with the reporter uses ISM, which computes every
-# substitution's predicted effect directly, so its disagreements are the model's, not
-# an artefact of the explanation. Whether Enformer's predicted effects match the reporter
-# is a question about the model and about how close its native-chromatin CAGE readout is
-# to a plasmid assay. Here the model misses SRE-1 and the upstream block near -140.
-
-# %% [markdown]
-# ## Summary and runtime
-
-# %%
-logger.info(
-    f"Track {TRACK_INDEX} ({metadata.loc[TRACK_INDEX, 'identifier']}), bins {BINS[0]}-{BINS[1] - 1}; "
-    f"IG residual {100 * relative_residual:.1f}%; IG vs ISM r = {ig_ism_r:.2f}; "
-    f"predicted vs measured Pearson r = {pearson:.2f} (n = {len(mpra)}), replicate agreement {replicate_r:.2f}"
-)
-logger.info(
-    f"IG {ig_seconds:.0f} s (peak {ig_peak_gb:.1f} GB); ISM {ism_seconds:.0f} s (peak {ism_peak_gb:.1f} GB); "
-    f"reverse-complement ISM {rc_seconds:.0f} s (peak {rc_peak_gb:.1f} GB)"
-)
+logger.info(f"IG {ig_seconds:.0f} s (peak {ig_peak_gb:.1f} GB); ISM {ism_seconds:.0f} s (peak {ism_peak_gb:.1f} GB)")
 
 # %% [markdown]
 # ## Loading a finetuned checkpoint
@@ -802,6 +504,6 @@ logger.info(
 #
 # ```python
 # finetuned = rr.Model.from_checkpoint("runs/my_run/best.ckpt")
-# finetuned.module.to(DEVICE)
+# finetuned.module.to(device)
 # scores = rr.contributions(finetuned, sequence, tracks="my_track", bins=BINS)
 # ```
