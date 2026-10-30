@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from ._config_context import set_config_dirs
-from .attribution import Contributions, contributions
+from .attribution import ContributionScores, contributions
 from .data import Data, TargetMetadata
 from .model import Model
 from .task import Task
 from .training import TrainingResult, TrainingStageResult
 
 __all__ = [
-    "Contributions",
+    "ContributionScores",
     "contributions",
     "Data",
     "TargetMetadata",

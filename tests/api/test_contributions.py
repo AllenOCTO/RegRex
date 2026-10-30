@@ -47,6 +47,7 @@ def _data(integer_encoded):
 def test_integrated_gradients_from_strings(model, integer_encoded):
     strings = [indices_to_seq(row) for row in integer_encoded]
     result = regrex.contributions(model, strings, tracks=["track_2", 0], num_baselines=2, num_steps=4)
+    assert isinstance(result, regrex.ContributionScores)
     assert result.scores.shape == (3, 2, SEQ_LEN, NUM_BASES)
     assert result.tracks == ("track_2", "track_0")
     assert result.sequence_ids == ("seq_0", "seq_1", "seq_2")
@@ -60,6 +61,15 @@ def test_integrated_gradients_from_strings(model, integer_encoded):
         num_steps=4,
     )
     np.testing.assert_allclose(result.scores, expected.numpy())
+
+
+def test_default_baselines_accept_low_diversity_rows(model):
+    """One identity-only shuffle must not abort a batch of valid sequences."""
+    result = regrex.contributions(model, ["ACGT" * 8, "A" * 32, "AC", "ACG"], tracks=0, num_steps=2)
+    assert result.scores.shape == (4, 1, SEQ_LEN, NUM_BASES)
+    assert np.isfinite(result.scores).all()
+    np.testing.assert_allclose(result.observed.sum(axis=(2, 3)), 0, atol=1e-6)
+    np.testing.assert_allclose(result.completeness_residual, 0, atol=1e-6)
 
 
 def test_strings_arrays_and_data_agree(model, integer_encoded):
@@ -134,6 +144,18 @@ def test_tracks_required_for_multi_track_model(model, integer_encoded):
 def test_unknown_track_name_raises(model, integer_encoded):
     with pytest.raises(KeyError, match="Unknown track"):
         regrex.contributions(model, integer_encoded, tracks="missing")
+
+
+@pytest.mark.parametrize("tracks", [[], [0, 0], ["track_0", 0]])
+def test_track_selection_requires_unique_resolved_indices(model, integer_encoded, tracks):
+    with pytest.raises(ValueError, match="non-empty and unique"):
+        regrex.contributions(model, integer_encoded, tracks=tracks, method="saliency")
+
+
+def test_single_track_is_selected_by_default(integer_encoded):
+    model = regrex.Model.from_module(ConvScalarModel(seq_len=SEQ_LEN, num_tracks=1))
+    result = regrex.contributions(model, integer_encoded, method="saliency")
+    assert result.tracks == ("track_0",)
 
 
 @pytest.mark.parametrize(

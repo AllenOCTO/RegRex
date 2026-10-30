@@ -290,6 +290,11 @@ class TestMultiSpeciesValidation:
             saliency_map(multi_model, sequences, target_idx=0, species="zebrafish")
 
     def test_none_target_idx_with_species(self, multi_model, sequences):
-        """target_idx=None should skip validation even for multi-species."""
+        """target_idx=None sums tracks of the validated species head."""
         scores = saliency_map(multi_model, sequences, target_idx=None, species="human")
         assert scores.shape[0] == BATCH
+
+    @pytest.mark.parametrize("species", [None, "zebrafish"])
+    def test_combined_tracks_require_valid_species(self, multi_model, sequences, species):
+        with pytest.raises(ValueError, match="species"):
+            saliency_map(multi_model, sequences, target_idx=None, species=species)

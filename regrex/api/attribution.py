@@ -27,7 +27,7 @@ Method = Literal["integrated_gradients", "saliency", "ism"]
 
 
 @dataclass(frozen=True, eq=False)
-class Contributions:
+class ContributionScores:
     """Contribution scores for each sequence, track, position and base.
 
     Attributes:
@@ -114,7 +114,7 @@ def contributions(
     num_steps: int | None = None,
     seed: int | None = None,
     positions: tuple[int, int] | None = None,
-) -> Contributions:
+) -> ContributionScores:
     """Compute contribution scores of *sequences* for the chosen *tracks* of *model*.
 
     Example:
@@ -150,7 +150,7 @@ def contributions(
             model.
         KeyError: An unknown track name.
     """
-    from regrex.interpretation.gradient.attribution import attribute, resolve_tracks
+    from regrex.interpretation.gradient.attribution import attribute
 
     from .model import Model
 
@@ -164,7 +164,21 @@ def contributions(
         msg = "contributions got no sequences; check the Data selection or the input list."
         logger.error(msg)
         raise ValueError(msg)
-    track_indices, track_names = resolve_tracks(module, tracks, species)
+    if tracks is None:
+        names = module.track_names_for_species(species)
+        if len(names) != 1:
+            msg = (
+                f"Choose tracks to explain: the model has {len(names)} tracks "
+                f"(first: {names[:5]}); pass names or indices as tracks=."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        tracks = 0
+    track_indices, track_names = module.resolve_tracks(tracks, species)
+    if not track_indices or len(set(track_indices)) != len(track_indices):
+        msg = f"tracks must be non-empty and unique, got {tracks}"
+        logger.error(msg)
+        raise ValueError(msg)
     options = {
         name: value
         for name, value in (
@@ -181,7 +195,7 @@ def contributions(
     scores, residual = attribute(
         module, container, track_indices, method, species=species, reduce_bins=reduce_bins, **options
     )
-    return Contributions(
+    return ContributionScores(
         scores=scores.numpy(),
         sequences=container.integer_encoded.cpu().numpy(),
         content_mask=container.content_mask.cpu().numpy(),
@@ -198,10 +212,8 @@ def _sequence_container(sequences: object, module: BaseModel) -> tuple[BaseSeque
     An existing container (SequenceData, GenomicData, VariantData) is used as is, keeping its
     geometry and metadata; the core methods check that it fits the model.
     """
-    from regrex.data.annotations import PADDING_VARIABLES, SEQUENCES
     from regrex.data.base import BaseSequenceData
     from regrex.data.sequence_data import SequenceData
-    from regrex.utils.sequence_utils import content_mask_for_padding
 
     from .data import Data
 
@@ -211,18 +223,9 @@ def _sequence_container(sequences: object, module: BaseModel) -> tuple[BaseSeque
             return sequences, tuple(names)
         return sequences, tuple(f"seq_{i}" for i in range(len(sequences)))
     if isinstance(sequences, Data):
-        integer_encoded = torch.from_numpy(np.asarray(sequences.seq()))
-        annotation = sequences.sequences
-        ids = tuple(str(value) for value in annotation[SEQUENCES.id_name])
-        # The stored fill geometry is the authoritative mask; without it every base is content,
-        # as the training loader assumes.
-        if set(PADDING_VARIABLES) <= set(annotation.columns):
-            left_pad, right_pad = (annotation[name].to_numpy() for name in PADDING_VARIABLES)
-            mask = content_mask_for_padding(left_pad, right_pad, integer_encoded.shape[1])
-        else:
-            mask = np.ones(integer_encoded.shape, dtype=bool)
+        integer_encoded, mask, ids = sequences.sequence_inputs()
         container = SequenceData.from_integer_encoded_with_model(
-            integer_encoded, module, content_mask=torch.from_numpy(mask)
+            torch.from_numpy(integer_encoded), module, content_mask=torch.from_numpy(mask)
         )
         return container, ids
     if isinstance(sequences, str) or (

@@ -29,7 +29,7 @@ from regrex import (
 from regrex.experiments import Training
 
 PUBLIC_EXPORTS = (
-    "Contributions",
+    "ContributionScores",
     "contributions",
     "Data",
     "TargetMetadata",

@@ -16,7 +16,6 @@ score zero.
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -496,49 +495,6 @@ def attribute(
     return center_ism(deltas), None
 
 
-def resolve_tracks(
-    model: BaseModel,
-    tracks: str | int | Sequence[str | int] | None,
-    species: str | None = None,
-) -> tuple[list[int], list[str]]:
-    """Resolve track names or indices to validated ``(indices, names)`` for *model*.
-
-    ``None`` selects the only track of a single-track model; a model with several
-    tracks needs an explicit choice, so attributions never silently sum tracks.
-    """
-    target_names = model.target_names
-    if isinstance(target_names, dict):
-        if species not in target_names:
-            msg = f"species must name one of the model's species {sorted(target_names)}, got {species!r}"
-            logger.error(msg)
-            raise ValueError(msg)
-        target_names = target_names[species]
-    names = list(target_names)
-    if tracks is None:
-        if len(names) != 1:
-            msg = (
-                f"Choose tracks to explain: the model has {len(names)} tracks "
-                f"(first: {names[:5]}); pass names or indices as tracks=."
-            )
-            logger.error(msg)
-            raise ValueError(msg)
-        return [0], names
-    requested = [tracks] if isinstance(tracks, (str, int)) else list(tracks)
-    if not requested or len(set(requested)) != len(requested):
-        msg = f"tracks must be non-empty and unique, got {requested}"
-        logger.error(msg)
-        raise ValueError(msg)
-    position = {name: i for i, name in enumerate(names)}
-    unknown = [track for track in requested if isinstance(track, str) and track not in position]
-    if unknown:
-        msg = f"Unknown track names {unknown[:5]}; the model's tracks start {names[:5]}."
-        logger.error(msg)
-        raise KeyError(msg)
-    indices = [position[track] if isinstance(track, str) else track for track in requested]
-    _normalise_target_idx(indices, model, species)  # validates integer types and ranges
-    return indices, [names[index] for index in indices]
-
-
 # ---------------------------------------------------------------------------
 # Top-level dispatcher
 # ---------------------------------------------------------------------------
@@ -653,10 +609,9 @@ def _target_outputs(
     *content_mask* ``(B, L)`` is the explained input's mask; a model that consumes content
     masks gets it, so attribution explains the same calculation as its prediction.
     """
-    if model.consumes_content_mask:
-        output = model.forward_onehot(onehot, species=species, content_mask=content_mask)  # type: ignore[call-arg]
-    else:
-        output = model.forward_onehot(onehot, species=species)  # (B, output_bins, num_tracks)
+    from regrex.models.forward import forward_onehot_with_content_mask
+
+    output = forward_onehot_with_content_mask(model, onehot, species=species, content_mask=content_mask)
     if bins is not None:
         first, end = bins
         if not 0 <= first < end <= output.shape[1]:
@@ -697,31 +652,10 @@ def _normalise_target_idx(
         If ``species`` is required but not provided for a multi-species model.
     """
     if target_idx is None:
-        return [None]
-
-    indices = [target_idx] if isinstance(target_idx, int) else list(target_idx)
-
-    # Resolve track count
-    num_tracks = model.num_tracks
-    if isinstance(num_tracks, dict):
-        if species is None:
-            raise ValueError(
-                f"species must be specified for multi-species models. Available species: {sorted(num_tracks.keys())}"
-            )
-        if species not in num_tracks:
-            raise ValueError(f"Species {species!r} not found in model. Available: {sorted(num_tracks.keys())}")
-        num_tracks = num_tracks[species]
-
-    for idx in indices:
-        if not isinstance(idx, int):
-            raise TypeError(f"target_idx must contain integers, got {type(idx).__name__}")
-        if idx < 0 or idx >= num_tracks:
-            raise IndexError(
-                f"target_idx {idx} is out of range for model with "
-                f"{num_tracks} output tracks (valid: 0..{num_tracks - 1})"
-            )
-
-    return indices
+        model.track_names_for_species(species)
+        return [None]  # Attribution policy: explain the sum of all selected-head tracks.
+    indices = [target_idx] if isinstance(target_idx, int) else target_idx
+    return list(model.validate_track_indices(indices, species))
 
 
 def _save_scores(

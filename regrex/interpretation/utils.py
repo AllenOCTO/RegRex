@@ -151,6 +151,17 @@ def make_baselines(
         from tangermeme.ersatz import dinucleotide_shuffle
 
         onehot = indices_to_onehot(bases).float().T.unsqueeze(0)  # (1, 4, K)
-        shuffled = dinucleotide_shuffle(onehot, n=num_baselines, random_state=seed)[0].argmax(dim=1)  # (R, K)
+        try:
+            references_onehot = dinucleotide_shuffle(onehot, n=num_baselines, random_state=seed)[0]
+        except ValueError as error:
+            if not str(error).startswith("All dinucleotide shuffles yield identical sequences"):
+                raise
+            # Diversity is not required for IG. Request independent single draws to avoid
+            # tangermeme's ensemble-diversity check without replacing valid references
+            # with the input (identical draws need not equal the original sequence).
+            references_onehot = torch.cat(
+                [dinucleotide_shuffle(onehot, n=1, random_state=seed + i)[0] for i in range(num_baselines)]
+            )
+        shuffled = references_onehot.argmax(dim=1)  # (R, K)
     references[:, positions.cpu()] = shuffled
     return indices_to_onehot(references.to(integer_encoded.device)).float()
