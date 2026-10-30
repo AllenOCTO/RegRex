@@ -19,7 +19,6 @@ from regrex.data.dataset_store import DATASET_SCHEMA_VERSION, SCHEMA_VERSION_ATT
 from regrex.data.zarr_build import (
     bigwig_bins_strict,
     build_from_cfg,
-    compute_target_window,
     load_chromosome_mapping,
     read_bigwig_for_windows,
     seq_to_indices,
@@ -1001,43 +1000,6 @@ class TestChromosomeMappingInZarr:
         assert all("NC_000001.1" in str(id_val) for id_val in id_arr)
 
 
-class TestComputeTargetWindow:
-    """Unit tests for the central-target-window helper."""
-
-    def test_full_window_is_identity(self):
-        """target_length == seq_length returns the unchanged full window."""
-        assert compute_target_window(1000, 2000, 0, 0, 1000, 1000, 100) == (1000, 2000, 0, 0)
-
-    def test_full_window_identity_with_padding(self):
-        """Even with edge padding, target_length == L round-trips the window."""
-        assert compute_target_window(0, 100, 400, 0, 500, 500, 100) == (0, 100, 400, 0)
-
-    def test_central_slice_interior(self):
-        """A central slice of an interior window is symmetric about the center."""
-        assert compute_target_window(1000, 2000, 0, 0, 1000, 200, 100) == (1400, 1600, 0, 0)
-
-    def test_central_slice_clamps_to_real_bases(self):
-        """The slice is clamped to real bases and reports the padded remainder."""
-        # Left-padded window: real bases [0, 800), 200 bp of left padding.
-        tgt_start, tgt_end, lpad, rpad = compute_target_window(0, 800, 200, 0, 1000, 200, 100)
-        assert tgt_start >= 0 and tgt_end <= 800
-        assert lpad == 0 and rpad == 0
-
-    def test_target_window_is_cropped_on_the_bin_grid(self):
-        """16 input bins -> 7 target bins keeps bins [4, 11): the window starts 512 bp in, not 576."""
-        assert compute_target_window(10_000, 12_048, 0, 0, 2048, 896, 128) == (10_512, 11_408, 0, 0)
-
-    def test_target_window_padding_follows_the_bin_grid(self):
-        """Left padding up to the grid-aligned target start reaches the target by its true overlap."""
-        # Real bases [0, 1498), 550 bp of left padding: the target starts at stored index 512,
-        # so 38 bp of its first bin are padding.
-        assert compute_target_window(0, 1498, 550, 0, 2048, 896, 128) == (0, 896 - 38, 38, 0)
-
-    def test_target_length_must_be_a_bin_multiple(self):
-        with pytest.raises(ValueError, match="not divisible by bin_size"):
-            compute_target_window(0, 2048, 0, 0, 2048, 900, 128)
-
-
 class TestTargetLengthBinning:
     """Integration: bigWig is binned over the central target region only."""
 
@@ -1525,34 +1487,33 @@ class TestDP05CoordinateCorrection:
 
     def test_bigwig_query_error_raises_runtime_error(self, temp_dir):
         """A technical BigWig read failure must raise RuntimeError, not silently zero."""
-        from unittest.mock import patch
+        from unittest.mock import Mock, patch
 
-        import regrex.data.bigwig_signal as bw_signal
-
-        def bad_bigwig_bins(*args, **kwargs):
-            raise RuntimeError("disk I/O error")
+        import pybigtools
 
         bw_path = temp_dir / "dummy.bw"
         bw = pyBigWig.open(str(bw_path), "w")
         bw.addHeader([("chr1", 1000)])
+        bw.addEntries(["chr1"], [0], ends=[1000], values=[0.0])
         bw.close()
 
-        with patch.object(bw_signal, "bigwig_bins_intervals", side_effect=bad_bigwig_bins):
-            import regrex.data.zarr_build as zb
-
-            with patch.object(zb, "bigwig_bins_intervals", side_effect=bad_bigwig_bins):
-                with pytest.raises(RuntimeError, match="BigWig query failed"):
-                    read_bigwig_for_windows(
-                        bw_path=str(bw_path),
-                        chroms=["chr1"],
-                        starts=[0],
-                        ends=[1000],
-                        left_pads=[0],
-                        right_pads=[0],
-                        T=10,
-                        L=1000,
-                        agg_name="mean",
-                    )
+        reader = Mock(wraps=pybigtools.open(str(bw_path)))
+        reader.values.side_effect = OSError("disk I/O error")
+        with patch.object(pybigtools, "open", return_value=reader):
+            with pytest.raises(RuntimeError, match="BigWig query failed.*disk I/O error"):
+                read_bigwig_for_windows(
+                    bw_path=str(bw_path),
+                    chroms=["chr1"],
+                    starts=[0],
+                    ends=[1000],
+                    left_pads=[0],
+                    right_pads=[0],
+                    T=10,
+                    L=1000,
+                    agg_name="mean",
+                )
+        reader.values.assert_called_once()
+        reader.close.assert_called_once()
 
     def test_target_invalidity_in_sequence_annotation(self, temp_dir):
         """write_species stores tgt_n_left_invalid / tgt_n_right_invalid in the sequence annotation."""

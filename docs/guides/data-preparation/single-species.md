@@ -34,6 +34,28 @@ the same extraction, padding, aggregation and annotation publication code.
 There is no hidden temporary dataset on disk for an in-memory build. FASTA
 indexing may still create an adjacent `.fai` input index.
 
+Construction always reads bigWigs with the Rust-based `pybigtools` core dependency.
+Scalar targets reuse the construction `batch_size` for temporary BED queries
+(including in-memory builds); profiles use exact raw-value reads, not zoom summaries.
+Each raw read is capped at 1,000,000 bases: float64 values require 8,000,000 bytes
+(about 8 MB) per worker. This conservative allocation guard is not a tuned optimum
+or a total-memory limit. `batch_size` bounds region count, not individual region
+length. The read cap does not change bin boundaries or aggregation denominators. Temporary files
+and readers are cleaned up on success or failure. With `n_workers > 1`, one process
+pool is reused across all batches of a species build; only the parent writes Zarr.
+The reader is recorded as `bigwig_backend: pybigtools` in annotation provenance.
+
+Uncovered bases contribute zero, and means divide by the **full bin width**:
+100 bp at signal 10 within a 500-bp window gives mean 2; an uncovered window gives
+zero. Bins overlapping synthetic padding are instead zero-valued **invalid** bins.
+Only BigWig signal files are accepted, not BigBed interval files. Explicitly stored
+NaN or infinite measurements overlapping queried biological bins fail with the
+track path and genomic coordinates, for both scalar/profile and mean/sum modes.
+This check reads original records before aggregation: missing-value filling must
+not turn a stored NaN into valid zero signal. Nonfinite records outside the queried
+spans are not inspected. Failed public construction does not publish a dataset.
+`pybigwig` remains available for writing tracks and independent signal utilities.
+
 | Concern | Behavior |
 | --- | --- |
 | Regions | BED first three columns, or a DataFrame with exactly `chromosome`, `start`, `end`; 0-based, half-open |
@@ -59,6 +81,11 @@ the selected values into memory. Use construction-time `output` for datasets too
 large for that export path. Preparation parameters and input-coordinate fingerprints
 are recorded in annotation provenance; in-memory `Data.config` cannot replay a
 process-local store, while the persisted object's config records its store path.
+
+Keep chunk defaults unchanged until representative local/NFS loader and training
+measurements justify a change. Larger extraction batches and hash reads remain
+bounded, but region metadata scales with dataset size. FASTA locality/coalescing
+and model-training throughput need separate evaluation.
 
 ## Prerequisites
 
