@@ -1,8 +1,8 @@
 # Python API contracts (contract-only scaffold)
 
 **Status: contracts, with the runnable surface in `regrex.experiments`.** `Data`, `Model`, `Task`,
-`TrainingResult`, `TrainingStageResult` and `TargetMetadata` are importable from `regrex`,
-alongside `set_config_dirs`; `regrex.experiments.Training` runs training
+`TrainingResult`, `TrainingStageResult`, `TargetMetadata`, `ContributionScores` and `contributions`
+are importable from `regrex`, alongside `set_config_dirs`; `regrex.experiments.Training` runs training
 ([Training declaration and preview](#training-declaration-and-preview)). The value records,
 [stored Data access](#stored-data-access), [in-memory Data](#in-memory-data),
 [Model declarations](#model-declarations) and [Task declarations](#task-declarations)
@@ -980,6 +980,90 @@ Each property is `None` for a declaration, a borrowed module and a checkpoint wr
 without the block; such checkpoints remain loadable, and experiments must receive any
 missing configuration or provenance inputs explicitly. The block holds plain values only,
 so checkpoints still load with `weights_only=True`.
+
+## Contribution scores
+
+### Ownership of shared contracts
+
+Attribution owns input-type dispatch, explicit track selection, and output-bin reduction,
+not storage or model capabilities. `Data` exposes sequence values, content masks, and row
+IDs through one data-layer operation that shares padding interpretation with the training
+loader. The model layer adapts integer and differentiable one-hot forward calls to a
+uniform mask-aware entry point, so consumers need not branch on model capabilities.
+`BaseModel` owns species selection and generic track mapping/validation; configuration
+utilities reuse the same mapping while retaining their fuzzy-matching policy.
+
+This avoids duplicating storage rules in attribution or imposing new forward arguments
+on every external model implementation. The attribution API still requires an explicit
+choice for multi-track models; the core still supports summing tracks when requested.
+
+`regrex.contributions(model, sequences, tracks=..., method=...)` explains a live `Model`
+on a single-species `Data` view, an existing sequence container (`SequenceData`,
+`GenomicData`, `VariantData`, used as is), DNA strings or integer-encoded
+`(N, input_length)` sequences, and returns a frozen `ContributionScores` record. It only converts inputs; the
+methods live in `regrex.interpretation.gradient.attribution`, which the
+`method=contributions` CLI preset also uses.
+
+```python
+import regrex as rr
+
+model = rr.Model.from_checkpoint("runs/bg/best.ckpt")
+model.module.cuda()  # contributions run on the module's current device
+peaks = rr.Data("bg.zarr").select(species="Homo_sapiens", sequences=["chr1_819607_821721"])
+
+scores = rr.contributions(model, peaks, tracks=["Microglia", "Astrocyte"])  # expected IG
+scores.scores.shape            # (1, 2, 2114, 4): hypothetical score per base
+scores.observed                # the observed base's score, as a logo shows it
+scores.completeness_residual   # (1, 2): integration error; raise num_steps if large
+scores.plot("chr1_819607_821721", "Microglia", start=900, end=1100)
+
+ism = rr.contributions(model, peaks, tracks="Microglia", method="ism", positions=(800, 1300))
+```
+
+| `method` | Scores | Options |
+|---|---|---|
+| `"integrated_gradients"` | `g_c - sum_d r_d g_d` averaged over baselines *r*; observed scores sum to `f(x) - mean f(r)` | `baseline_type` (`"dinucleotide_shuffle"`, `"shuffle"`, `"zeros"`), `num_baselines`, `num_steps`, `seed` |
+| `"saliency"` | input gradient; observed = gradient × input | none |
+| `"ism"` | prediction change per substitution, mean-centred over the four bases | `positions` window |
+
+All methods also take `batch_size`, `reduce_bins` and `bins` (an output-bin window); an
+option of another method raises.
+Attribution explains the same calculation as the prediction. A model that declares
+`consumes_content_mask` (DilatedCNN) receives the input's content mask on every forward
+pass: saliency, every integrated-gradients path point and endpoint, and every ISM reference
+and mutant, so a baseline or mutation never turns content into fill. `Data` input takes the
+values, mask, and row IDs from `Data.sequence_inputs()`, which shares the training loader's
+padding contract (every base is content without padding metadata in an unflanked store);
+a sequence container keeps its own `content_mask`.
+Only A/C/G/T content positions are scored: N and fill are never mutated or moved along an
+integrated-gradients path, and score zero. `tracks` takes names or indices and is required
+unless the model has one track, so tracks are never summed silently.
+Integrated gradients logs a warning naming each track whose median completeness residual
+exceeds 10% of `f(x) - mean f(r)`. The default 25 steps suits DilatedCNN; long-input models
+such as Enformer need 64 or more, depending on the track and sequence, so check the residual.
+Each extra track costs integrated gradients one more backward pass per path point; extra
+tracks are nearly free only for ISM.
+
+Expected integrated gradients compares against dinucleotide-shuffled baselines by default:
+they keep the sequence's dinucleotide composition, so CpG and other dinucleotide content does
+not itself score as signal. A plain `"shuffle"` keeps only base
+composition. Both shuffle the A/C/G/T positions joined across any interior N, so a baseline
+can contain dinucleotides that span an N in the input.
+Repeated valid references are accepted, including identity-only shuffles for homopolymers
+and short sequences; lack of shuffle diversity does not abort a batch.
+
+### Migrating from earlier contribution scores
+
+Contribution scores computed before this contract are not comparable with new ones;
+recompute them.
+
+| Before | Now |
+|---|---|
+| Integrated-gradients scores whose observed bases did not sum to the prediction change | Projected hypothetical scores; observed scores sum to `f(x) - mean f(r)` up to `completeness_residual` |
+| `saliency_map` returned gradient × input | It returns the gradient; `observed_scores` gives gradient × input |
+| `baseline_type="random"`, shuffling every position including padding | `"shuffle"` or `"dinucleotide_shuffle"` (default), holding N and padding fixed |
+| `in_silico_mutagenesis` mutated N | N and padding are never mutated and score zero |
+| CLI `mutagenesis` returned raw deltas, so logos were empty | Mean-centred deltas (`center_ism`) |
 
 ## Usage
 

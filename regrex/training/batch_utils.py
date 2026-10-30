@@ -5,6 +5,7 @@ Training utilities for batch processing and logging.
 import torch
 
 from regrex.models.base import OutputGeometry, model_output_geometry
+from regrex.models.forward import forward_with_content_mask
 from regrex.utils.crop_geometry import center_crop_bins_to_bp, center_crop_bounds
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
@@ -317,10 +318,7 @@ def forward_batch(
         )
         seq = torch.where(seq > N_INDEX, PADDING_INDEX, seq)
     content_mask = _resolve_and_check_content_mask(batch, seq)
-    if getattr(model, "consumes_content_mask", False):
-        output = model(seq, content_mask=content_mask)
-    else:
-        output = model(seq)
+    output = forward_with_content_mask(model, seq, content_mask=content_mask)
     return output, content_mask
 
 

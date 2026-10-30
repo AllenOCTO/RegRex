@@ -11,6 +11,7 @@ from typing import Any
 
 import torch
 
+from regrex.models.tracks import resolve_track_name
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -47,43 +48,19 @@ def resolve_track_names_to_indices(
     signal_values = []
 
     for track_name, signal_value in track_spec.items():
-        # Try exact match first
-        if track_name in all_track_names:
-            idx = all_track_names.index(track_name)
-            track_indices.append(idx)
-            signal_values.append(signal_value)
-            logger.debug(f"Exact match: '{track_name}' -> index {idx}")
-            continue
-
-        # Try fuzzy match if enabled
-        if fuzzy_match:
-            track_name_lower = track_name.lower()
-            matches = [(i, name) for i, name in enumerate(all_track_names) if track_name_lower in name.lower()]
-
-            if len(matches) == 1:
-                idx, matched_name = matches[0]
-                track_indices.append(idx)
-                signal_values.append(signal_value)
-                logger.info(f"Fuzzy match: '{track_name}' -> '{matched_name}' (index {idx})")
-                continue
-            elif len(matches) > 1:
-                matched_names = [name for _, name in matches]
-                msg = (
-                    f"Ambiguous track name '{track_name}'. Multiple matches found:\n"
-                    + "\n".join(f"  - {name}" for name in matched_names)
-                    + "\nPlease use a more specific name."
-                )
-                logger.error(msg)
-                raise ValueError(msg)
-
-        # No match found
-        msg = (
-            f"Could not resolve track name '{track_name}'. "
-            f"Not found in model's {len(all_track_names)} track names. "
-            f"Try using fuzzy_match=True or check available track names."
-        )
-        logger.error(msg)
-        raise ValueError(msg)
+        try:
+            idx = resolve_track_name(track_name, all_track_names, fuzzy_match=fuzzy_match)
+        except KeyError as exc:
+            # Configuration errors retain this utility's ValueError contract.
+            msg = (
+                f"Could not resolve track name '{track_name}'. "
+                f"Not found in model's {len(all_track_names)} track names. "
+                f"Try using fuzzy_match=True or check available track names."
+            )
+            logger.error(msg)
+            raise ValueError(msg) from exc
+        track_indices.append(idx)
+        signal_values.append(signal_value)
 
     return track_indices, signal_values
 

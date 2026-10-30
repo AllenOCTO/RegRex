@@ -8,6 +8,7 @@ from regrex.interpretation import (
     contribution_scores,
     in_silico_mutagenesis,
     integrated_gradients,
+    observed_scores,
     saliency_map,
 )
 from regrex.utils.sequence_encoding import NUM_BASES, indices_to_seq
@@ -81,12 +82,13 @@ class TestIntegratedGradients:
         )
         assert scores.shape == (BATCH, 1, SEQ_LEN, NUM_BASES)
 
-    def test_shape_random_baseline(self, linear_model, sequences):
+    @pytest.mark.parametrize("baseline_type", ["shuffle", "dinucleotide_shuffle"])
+    def test_shape_shuffled_baseline(self, linear_model, sequences, baseline_type):
         scores = integrated_gradients(
             linear_model,
             sequences,
             target_idx=0,
-            baseline_type="random",
+            baseline_type=baseline_type,
             num_baselines=3,
             num_steps=5,
         )
@@ -113,7 +115,7 @@ class TestIntegratedGradients:
         assert scores.shape == (BATCH, 2, SEQ_LEN, NUM_BASES)
 
     def test_reproducible_with_seed(self, linear_model, sequences):
-        kwargs = {"target_idx": 0, "baseline_type": "random", "num_baselines": 3, "num_steps": 3, "seed": 123}
+        kwargs = {"target_idx": 0, "num_baselines": 3, "num_steps": 3, "seed": 123}
         s1 = integrated_gradients(linear_model, sequences, **kwargs)
         s2 = integrated_gradients(linear_model, sequences, **kwargs)
         torch.testing.assert_close(s1, s2)
@@ -129,11 +131,10 @@ class TestIntegratedGradients:
         torch.testing.assert_close(microbatched, full_batch)
 
     def test_analytical_ig_on_linear_model(self, linear_model):
-        """For f(x) = sum(x) (all-ones weights), standard IG with zero baseline equals x.
+        """For f(x) = sum(x) (all-ones weights), zero-reference IG scores every base 1.
 
-        The gradient of a linear function is constant, so the path integral
-        ∫₀¹ ∇f(0 + α·x) dα = ∇f = 1 everywhere.
-        IG = (x - 0) · 1 = x, i.e. the one-hot encoding.
+        The gradient of a linear function is constant, so the path integral is 1 everywhere;
+        with r = 0 the hypothetical score g_c - r.g is 1 and the observed scores are x.
         """
         seq_tensor = torch.randint(0, NUM_BASES, (1, SEQ_LEN))
         seq = SequenceData.from_model([indices_to_seq(seq_tensor[0].numpy())], model=linear_model)
@@ -144,9 +145,9 @@ class TestIntegratedGradients:
             baseline_type="zeros",
             num_steps=50,
         )
-        expected = seq.prepare_onehot().detach()  # (1, L, NUM_BASES)
-        # scores shape: (1, 1, L, NUM_BASES)
-        torch.testing.assert_close(scores[0, 0], expected[0], atol=1e-4, rtol=1e-4)
+        torch.testing.assert_close(scores[0, 0], torch.ones(SEQ_LEN, NUM_BASES))
+        expected = seq.prepare_onehot().detach().cpu()  # (1, L, NUM_BASES)
+        torch.testing.assert_close(observed_scores(scores, seq.integer_encoded)[0, 0], expected[0])
 
 
 # ── in_silico_mutagenesis ────────────────────────────────────────────────
@@ -173,24 +174,14 @@ class TestISM:
         scores = in_silico_mutagenesis(conv_model, sequences, target_idx=[0, 2])
         assert scores.shape == (BATCH, 2, SEQ_LEN, NUM_BASES)
 
-    def test_n_position_evaluates_all_four_bases(self, conv_model):
-        """At an N position the WT one-hot is all-zero, so every A/C/G/T
-        mutation actually changes the input. None of the four entries
-        should be left at zero by the identity-skip optimisation.
-        """
-        # Sequence with an N at the centre; flanks are A so the rest of
-        # the input is unambiguous.
+    def test_n_position_is_not_mutated(self, conv_model):
+        """N is held fixed: none of its four entries is evaluated."""
         centre = SEQ_LEN // 2
         seq_str = "A" * centre + "N" + "A" * (SEQ_LEN - centre - 1)
         seq = SequenceData.from_model(seq_str, model=conv_model)
         scores = in_silico_mutagenesis(conv_model, seq, target_idx=0)
-        # All four mutations at the N position must have been evaluated
-        # (i.e. none are still at the initial zero placeholder).
-        assert scores[0, 0, centre].abs().sum() > 0
-        for base in range(NUM_BASES):
-            assert scores[0, 0, centre, base].abs().item() > 0, (
-                f"mutation N\u2192{base} at the N position was incorrectly skipped"
-            )
+        assert scores[0, 0, centre].abs().sum() == 0
+        assert scores[0, 0, centre - 1, 1:].abs().min() > 0
 
 
 # ── contribution_scores dispatcher ───────────────────────────────────────
@@ -299,6 +290,11 @@ class TestMultiSpeciesValidation:
             saliency_map(multi_model, sequences, target_idx=0, species="zebrafish")
 
     def test_none_target_idx_with_species(self, multi_model, sequences):
-        """target_idx=None should skip validation even for multi-species."""
+        """target_idx=None sums tracks of the validated species head."""
         scores = saliency_map(multi_model, sequences, target_idx=None, species="human")
         assert scores.shape[0] == BATCH
+
+    @pytest.mark.parametrize("species", [None, "zebrafish"])
+    def test_combined_tracks_require_valid_species(self, multi_model, sequences, species):
+        with pytest.raises(ValueError, match="species"):
+            saliency_map(multi_model, sequences, target_idx=None, species=species)

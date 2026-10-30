@@ -11,7 +11,13 @@ import pandas as pd
 import torch
 from torch.utils.data import Dataset, Sampler
 
-from regrex.data.annotations import ROLE_SPLIT, InvalidAnnotationError, MissingAnnotationError, split_variables
+from regrex.data.annotations import (
+    PADDING_VARIABLES,
+    ROLE_SPLIT,
+    InvalidAnnotationError,
+    MissingAnnotationError,
+    split_variables,
+)
 from regrex.data.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
 from regrex.data.dataset import resolve_store_path
 from regrex.data.dataset_store import (
@@ -23,12 +29,14 @@ from regrex.data.dataset_store import (
     stored_shift_pad,
     validate_species_arrays,
 )
+from regrex.data.sequence_inputs import sequence_padding, validated_counts
 from regrex.data.target_geometry import resolve_target_coordinates
 from regrex.data.target_storage import resolve_target_array
 from regrex.data.target_transforms import ZARR_ATTR_PREFIX, SoftClipParams
 from regrex.data.validation_session import ValidationSession
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import is_remote, rparent
+from regrex.utils.sequence_utils import content_mask_for_padding
 
 logger = setup_logger(__name__)
 
@@ -225,27 +233,7 @@ class SingleSpecieDataset(Dataset):
         self._padding: np.ndarray | None = None
         self._has_target_invalidity = False
         sequences = self._sequences
-        padding_columns = {"left_pad", "right_pad"}
-        present_padding = padding_columns & set(sequences.columns)
-        if present_padding and present_padding != padding_columns:
-            missing = sorted(padding_columns - present_padding)
-            msg = f"[{species}] sequence annotation has incomplete padding metadata; missing {missing}."
-            logger.error(msg)
-            raise InvalidAnnotationError(msg)
-        stored_padding_columns = {"wide_left_pad", "wide_right_pad"}
-        present_stored_padding = stored_padding_columns & set(sequences.columns)
-        if present_stored_padding and present_stored_padding != stored_padding_columns:
-            missing = sorted(stored_padding_columns - present_stored_padding)
-            msg = f"[{species}] sequence annotation has incomplete stored-window padding metadata; missing {missing}."
-            logger.error(msg)
-            raise InvalidAnnotationError(msg)
-        if present_stored_padding and not present_padding:
-            msg = (
-                f"[{species}] stored-window padding ('wide_left_pad'/'wide_right_pad') requires "
-                "'left_pad'/'right_pad' for the central model-input window."
-            )
-            logger.error(msg)
-            raise InvalidAnnotationError(msg)
+        padding = sequence_padding(sequences, self.input_length, self.shift_pad, label=f"[{species}]")
         target_invalidity_columns = {"tgt_n_left_invalid", "tgt_n_right_invalid"}
         present_target_invalidity = target_invalidity_columns & set(sequences.columns)
         if present_target_invalidity and present_target_invalidity != target_invalidity_columns:
@@ -256,8 +244,8 @@ class SingleSpecieDataset(Dataset):
         validated_target_invalidity: tuple[np.ndarray, np.ndarray] | None = None
         if target_invalidity_columns <= set(sequences.columns):
             target_bins = int(self.targets.shape[1])
-            nl = self._validated_counts(sequences, "tgt_n_left_invalid", target_bins)
-            nr = self._validated_counts(sequences, "tgt_n_right_invalid", target_bins)
+            nl = validated_counts(sequences, "tgt_n_left_invalid", target_bins, label=f"[{species}]")
+            nr = validated_counts(sequences, "tgt_n_right_invalid", target_bins, label=f"[{species}]")
             invalid_target = np.flatnonzero(nl.astype(np.int64) + nr.astype(np.int64) > target_bins)
             if invalid_target.size:
                 i = int(invalid_target[0])
@@ -268,25 +256,15 @@ class SingleSpecieDataset(Dataset):
                 logger.error(msg)
                 raise InvalidAnnotationError(msg)
             validated_target_invalidity = (nl, nr)
-        if validated_target_invalidity is not None and not padding_columns <= set(sequences.columns):
+        if validated_target_invalidity is not None and not set(PADDING_VARIABLES) <= set(sequences.columns):
             msg = (
                 f"[{species}] target-invalidity metadata requires both 'left_pad' and 'right_pad' "
                 "so target and content masks remain consistent."
             )
             logger.error(msg)
             raise InvalidAnnotationError(msg)
-        if padding_columns <= set(sequences.columns):
-            lp = self._validated_counts(sequences, "left_pad", self.input_length)
-            rp = self._validated_counts(sequences, "right_pad", self.input_length)
-            invalid_padding = np.flatnonzero(lp.astype(np.int64) + rp.astype(np.int64) > self.input_length)
-            if invalid_padding.size:
-                i = int(invalid_padding[0])
-                msg = (
-                    f"[{species}] left_pad + right_pad exceeds input_length={self.input_length} "
-                    f"at row {i} ({lp[i]} + {rp[i]})."
-                )
-                logger.error(msg)
-                raise InvalidAnnotationError(msg)
+        if padding is not None:
+            lp, rp, wlp, wrp = padding
             self._has_target_invalidity = validated_target_invalidity is not None
             if validated_target_invalidity is None:
                 logger.warning(
@@ -299,19 +277,8 @@ class SingleSpecieDataset(Dataset):
                 if validated_target_invalidity is not None
                 else (np.zeros(len(sequences), dtype=np.int32), np.zeros(len(sequences), dtype=np.int32))
             )
-            wlp, wrp = self._stored_window_padding(sequences, lp, rp)
             self._padding = np.stack([lp, rp, nl, nr, wlp, wrp], axis=1)
         else:
-            if self.shift_pad > 0:
-                msg = (
-                    f"[{species}] the stored window carries a shift_pad={self.shift_pad} flank but the sequence "
-                    "annotation has no padding metadata ('left_pad'/'right_pad' and "
-                    "'wide_left_pad'/'wide_right_pad'); a shifted crop could not tell flank fill from "
-                    "sequence. Rebuild the store, or publish the variables with "
-                    "regrex.data.annotation_access.set_annotation_variables."
-                )
-                logger.error(msg)
-                raise InvalidAnnotationError(msg)
             logger.warning(
                 "[%s] sequence annotation lacks 'left_pad'/'right_pad' variables; "
                 "content_mask will be all-valid and 'target_mask' will be omitted.",
@@ -641,77 +608,6 @@ class SingleSpecieDataset(Dataset):
         identity["tracks"] = self._tracks_ref.identity()
         return identity
 
-    def _validated_counts(self, sequences: pd.DataFrame, name: str, upper_bound: int) -> np.ndarray:
-        """Return one runtime count column after strict integer and range validation."""
-        values = sequences[name].to_numpy()
-        if values.dtype.kind not in "iu":
-            msg = f"[{self.species}] {name!r} must contain integers, got dtype {values.dtype}."
-            logger.error(msg)
-            raise InvalidAnnotationError(msg)
-        negative = np.flatnonzero(values < 0)
-        if negative.size:
-            i = int(negative[0])
-            msg = f"[{self.species}] {name!r} must be nonnegative; row {i} holds {values[i]}."
-            logger.error(msg)
-            raise InvalidAnnotationError(msg)
-        too_large = np.flatnonzero(values > upper_bound)
-        if too_large.size:
-            i = int(too_large[0])
-            msg = f"[{self.species}] {name!r} exceeds its bound {upper_bound}; row {i} holds {values[i]}."
-            logger.error(msg)
-            raise InvalidAnnotationError(msg)
-        return values.astype(np.int32)
-
-    def _stored_window_padding(
-        self, sequences: pd.DataFrame, left_pad: np.ndarray, right_pad: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """Padding of the full stored (``shift_pad``-widened) row, validated against the central pads.
-
-        With ``shift_pad == 0`` the stored row is the model-input window, so the central pads
-        apply when the store predates ``wide_left_pad``/``wide_right_pad``. With ``shift_pad > 0``
-        the variables are required: the flanks may hold chromosome-end fill that the central pads
-        do not describe, and inventing content there would mark padding as biological.
-        """
-        species = self.species
-        l_wide = self.input_length + 2 * self.shift_pad
-        if not {"wide_left_pad", "wide_right_pad"} <= set(sequences.columns):
-            if self.shift_pad > 0:
-                msg = (
-                    f"[{species}] the stored window carries a shift_pad={self.shift_pad} flank but the sequence "
-                    "annotation lacks 'wide_left_pad'/'wide_right_pad'; a shifted crop could not tell flank fill "
-                    "from sequence. Rebuild the store, or publish the variables with "
-                    "regrex.data.annotation_access.set_annotation_variables."
-                )
-                logger.error(msg)
-                raise InvalidAnnotationError(msg)
-            return left_pad.copy(), right_pad.copy()
-        wide_left = self._validated_counts(sequences, "wide_left_pad", l_wide)
-        wide_right = self._validated_counts(sequences, "wide_right_pad", l_wide)
-        too_wide = np.flatnonzero(wide_left.astype(np.int64) + wide_right.astype(np.int64) > l_wide)
-        if too_wide.size:
-            i = int(too_wide[0])
-            msg = (
-                f"[{species}] wide_left_pad + wide_right_pad exceeds the stored width {l_wide} "
-                f"at row {i} ({wide_left[i]} + {wide_right[i]})."
-            )
-            logger.error(msg)
-            raise InvalidAnnotationError(msg)
-        # The central window is stored_row[shift_pad : shift_pad + input_length], so its padding
-        # is the stored padding minus the flank it does not see.
-        expected_left = np.maximum(wide_left.astype(np.int64) - self.shift_pad, 0)
-        expected_right = np.maximum(wide_right.astype(np.int64) - self.shift_pad, 0)
-        mismatch = np.flatnonzero((expected_left != left_pad) | (expected_right != right_pad))
-        if mismatch.size:
-            i = int(mismatch[0])
-            msg = (
-                f"[{species}] stored-window padding disagrees with the central padding at row {i}: "
-                f"wide ({wide_left[i]}, {wide_right[i]}) with shift_pad={self.shift_pad} implies central "
-                f"({expected_left[i]}, {expected_right[i]}), annotation has ({left_pad[i]}, {right_pad[i]})."
-            )
-            logger.error(msg)
-            raise InvalidAnnotationError(msg)
-        return wide_left, wide_right
-
     def target_transform_params(self) -> SoftClipParams | None:
         """Per-track soft-clip params describing the stored target space, if recorded.
 
@@ -762,11 +658,9 @@ class SingleSpecieDataset(Dataset):
         # chromosome-end fill occupies [0, wide_left_pad) and [L_wide - wide_right_pad, L_wide),
         # including any fill inside the shift_pad flanks. The cropper then applies the same
         # crop/shift to seq and content_mask, so every served window masks exactly its fill.
-        content_mask = torch.ones(L_wide, dtype=torch.bool)
-        if wide_left_pad > 0:
-            content_mask[:wide_left_pad] = False
-        if wide_right_pad > 0:
-            content_mask[L_wide - wide_right_pad :] = False
+        content_mask = torch.from_numpy(
+            content_mask_for_padding(np.array([wide_left_pad]), np.array([wide_right_pad]), L_wide)[0]
+        )
 
         sample: dict[str, Any] = {
             "seq": stored_seq,
