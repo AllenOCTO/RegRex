@@ -1,19 +1,63 @@
 name: Tests
 
+# Quick suite on every PR push; the full CPU suite once when a PR is ready for review,
+# on every PR into main, on every push to dev and main, and on demand:
+#   gh workflow run tests.yaml --ref <branch> -f suite=full
 on:
   push:
-    branches: [ main ]
+    branches: [ main, dev ]
   pull_request:
-    types: [opened, synchronize, reopened]
-
-# Cancel superseded runs on the same ref (e.g. rapid pushes to a PR branch).
-concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Test suite to run
+        type: choice
+        options: [ full, quick ]
+        default: full
 
 jobs:
-  test:
+  select:
     runs-on: ubuntu-latest
+    outputs:
+      suite: ${{ steps.select.outputs.suite }}
+    steps:
+    - name: Select suite
+      id: select
+      # tests/test_resource_policy.py runs this script for each event.
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        BASE_REF: ${{ github.base_ref }}
+        ACTION: ${{ github.event.action }}
+        DRAFT: ${{ github.event.pull_request.draft }}
+        REQUESTED_SUITE: ${{ inputs.suite }}
+      run: |
+        suite=quick
+        if [[ "$EVENT_NAME" == "push" ]]; then
+          suite=full; reason="push to $REF"
+        elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+          suite="$REQUESTED_SUITE"; reason="requested on $REF"
+        elif [[ "$BASE_REF" == "main" ]]; then
+          suite=full; reason="PR into main"
+        elif [[ "$ACTION" == "ready_for_review" ]]; then
+          suite=full; reason="PR marked ready for review"
+        elif [[ "$ACTION" =~ ^(opened|reopened)$ && "$DRAFT" == "false" ]]; then
+          suite=full; reason="PR opened ready for review"
+        else
+          reason="PR push ($ACTION) into $BASE_REF"
+        fi
+        echo "Suite: $suite ($reason)."
+        echo "suite=$suite" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: select
+    runs-on: ubuntu-latest
+    # A later push cancels an earlier run of the same suite on the same ref, but not the
+    # full run started when the PR became ready.
+    concurrency:
+      group: tests-${{ github.ref }}-${{ needs.select.outputs.suite }}
+      cancel-in-progress: true
 
     steps:
     - uses: actions/checkout@v6
@@ -35,22 +79,22 @@ jobs:
         uv sync --group dev --group s3
 
     - name: Run tests
-      # tests/test_resource_policy.py runs this script for each branch context.
+      # tests/test_resource_policy.py runs this script for each suite. `--run-heavy` is
+      # never passed: tests marked `heavy` (full-width models, pretrained downloads) are
+      # skipped on hosted runners. See tests/conftest.py and docs/guides/training_acceptance.md.
+      env:
+        SUITE: ${{ needs.select.outputs.suite }}
       run: |
-        # Marker selection by branch context. The resource opt-in `--run-heavy` is
-        # never passed here: tests marked `heavy` (full-width models, pretrained
-        # downloads) are skipped on every hosted runner. See tests/conftest.py and
-        # docs/guides/training_acceptance.md.
         PYTEST_ARGS=(tests/)
-
-        if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == "refs/heads/main" ]]; then
-          echo "Push to main: slow and integration tests included; heavy tests skipped."
-        elif [[ "${{ github.event_name }}" == "pull_request" && "${{ github.base_ref }}" == "main" ]]; then
-          echo "PR targeting main: slow and integration tests included; heavy tests skipped."
-        else
+        if [[ "$SUITE" == "full" ]]; then
+          echo "Full suite: slow and integration tests included; heavy tests skipped."
+        elif [[ "$SUITE" == "quick" ]]; then
           # Quick suite is a subset, so don't enforce the global coverage floor here.
-          echo "PR targeting ${{ github.base_ref }}: quick suite, excluding slow and integration tests."
+          echo "Quick suite: slow and integration tests excluded."
           PYTEST_ARGS+=(-m "not slow and not integration" --cov-fail-under=0)
+        else
+          echo "Unknown suite '$SUITE'." >&2
+          exit 1
         fi
 
         uv run pytest "${PYTEST_ARGS[@]}"

@@ -3,8 +3,8 @@
 Policy cases run small inner pytest sessions (``pytester``) with the real root conftest and
 the real marker registration from ``pyproject.toml``. A sentinel fixture records whether a
 heavy test's fixtures ever ran, standing in for a multi-GB model build or weight download.
-The workflow case executes the actual ``Run tests`` script for each branch context with a
-stub ``uv`` that prints the pytest arguments.
+The workflow cases execute the actual ``Select suite`` script for each event and the
+``Run tests`` script for each suite, with a stub ``uv`` that prints the pytest arguments.
 """
 
 import os
@@ -156,46 +156,81 @@ def test_heavy_marker_is_registered_under_strict_markers(policy):
 
 # ── Workflow selection ───────────────────────────────────────────────────────────
 
-CONTEXTS = {
-    "dev PR": {"event_name": "pull_request", "ref": "refs/pull/1/merge", "base_ref": "dev"},
-    "main PR": {"event_name": "pull_request", "ref": "refs/pull/1/merge", "base_ref": "main"},
-    "main push": {"event_name": "push", "ref": "refs/heads/main", "base_ref": ""},
+# (event context, expected suite). Context keys are the ``${{ ... }}`` expressions the
+# workflow passes to the select step's environment, without the braces.
+EVENTS = {
+    "push to a dev PR": ({"event_name": "pull_request", "base_ref": "dev", "event.action": "synchronize"}, "quick"),
+    "draft PR opened": (
+        {"event_name": "pull_request", "base_ref": "dev", "event.action": "opened", "event.pull_request.draft": "true"},
+        "quick",
+    ),
+    "PR opened ready": (
+        {
+            "event_name": "pull_request",
+            "base_ref": "dev",
+            "event.action": "opened",
+            "event.pull_request.draft": "false",
+        },
+        "full",
+    ),
+    "PR marked ready": ({"event_name": "pull_request", "base_ref": "dev", "event.action": "ready_for_review"}, "full"),
+    "push to a main PR": ({"event_name": "pull_request", "base_ref": "main", "event.action": "synchronize"}, "full"),
+    "push to dev": ({"event_name": "push", "ref": "refs/heads/dev"}, "full"),
+    "push to main": ({"event_name": "push", "ref": "refs/heads/main"}, "full"),
+    "requested full": ({"event_name": "workflow_dispatch", "inputs.suite": "full"}, "full"),
+    "requested quick": ({"event_name": "workflow_dispatch", "inputs.suite": "quick"}, "quick"),
 }
 QUICK_FILTER = "-m|not slow and not integration|--cov-fail-under=0"
 
 
-def _run_tests_script() -> str:
+def _step(job: str, name: str) -> dict:
     workflow = yaml.safe_load(WORKFLOW.read_text())
-    (step,) = [step for step in workflow["jobs"]["test"]["steps"] if step.get("name") == "Run tests"]
-    return step["run"]
+    (step,) = [step for step in workflow["jobs"][job]["steps"] if step.get("name") == name]
+    assert "${{" not in step["run"], "pass event values through env, not into the script"
+    return step
 
 
-def _pytest_arguments(tmp_path: Path, context: dict[str, str]) -> str:
-    """Run the workflow step's shell for ``context``; a stub ``uv`` prints the pytest arguments."""
-
-    def substitute(match: re.Match[str]) -> str:
-        return context[match.group(1)]  # KeyError: an expression the contexts do not model
-
-    script = re.sub(r"\$\{\{\s*github\.(\w+)\s*\}\}", substitute, _run_tests_script())
-    assert "${{" not in script
+def _run_step(tmp_path: Path, step: dict, context: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """Run ``step`` with its env expressions resolved from ``context`` (unset ones are empty)."""
+    env = {**os.environ}
+    for name, value in step.get("env", {}).items():
+        match = re.fullmatch(r"\$\{\{\s*(?:github\.)?([\w.]+)\s*\}\}", value)
+        assert match, value
+        env[name] = context.get(match.group(1), "")
     stub = tmp_path / "bin" / "uv"
     stub.parent.mkdir(exist_ok=True)
     stub.write_text('#!/usr/bin/env bash\nprintf "%s|" "$@"\n')
     stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
-    env = {**os.environ, "PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}"}
-    completed = subprocess.run(["bash", "-euo", "pipefail", "-c", script], capture_output=True, text=True, env=env)
+    env["PATH"] = f"{stub.parent}{os.pathsep}{os.environ['PATH']}"
+    env["GITHUB_OUTPUT"] = str(tmp_path / "github_output")
+    return subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], capture_output=True, text=True, env=env)
+
+
+def _suite(tmp_path: Path, context: dict[str, str]) -> str:
+    completed = _run_step(tmp_path, _step("select", "Select suite"), context)
+    assert completed.returncode == 0, completed.stderr
+    (line,) = (tmp_path / "github_output").read_text().splitlines()
+    return line.removeprefix("suite=")
+
+
+def _pytest_arguments(tmp_path: Path, suite: str) -> str:
+    completed = _run_step(tmp_path, _step("test", "Run tests"), {"needs.select.outputs.suite": suite})
     assert completed.returncode == 0, completed.stderr
     return completed.stdout.strip().splitlines()[-1]
 
 
-@pytest.mark.parametrize("context", list(CONTEXTS))
-def test_no_workflow_context_passes_the_heavy_opt_in(tmp_path, context):
-    arguments = _pytest_arguments(tmp_path, CONTEXTS[context])
-    assert arguments.startswith("run|pytest|tests/|")
-    assert "--run-heavy" not in arguments
+@pytest.mark.parametrize("event", list(EVENTS))
+def test_each_event_selects_its_suite(tmp_path, event):
+    context, suite = EVENTS[event]
+    assert _suite(tmp_path, context) == suite
 
 
-def test_quick_suite_only_on_pull_requests_not_targeting_main(tmp_path):
-    assert _pytest_arguments(tmp_path, CONTEXTS["dev PR"]).endswith(f"|{QUICK_FILTER}|")
-    for context in ("main PR", "main push"):
-        assert _pytest_arguments(tmp_path, CONTEXTS[context]) == "run|pytest|tests/|", context
+def test_quick_suite_filters_markers_and_full_suite_runs_everything_but_heavy(tmp_path):
+    assert _pytest_arguments(tmp_path, "quick") == f"run|pytest|tests/|{QUICK_FILTER}|"
+    assert _pytest_arguments(tmp_path, "full") == "run|pytest|tests/|"
+
+
+def test_an_unknown_suite_fails_the_run(tmp_path):
+    completed = _run_step(tmp_path, _step("test", "Run tests"), {"needs.select.outputs.suite": "fast"})
+    assert completed.returncode == 1
+    assert "Unknown suite 'fast'" in completed.stderr
