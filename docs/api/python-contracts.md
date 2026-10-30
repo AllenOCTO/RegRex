@@ -513,7 +513,8 @@ import regrex as rr
 
 rr.list_models()                                   # {"enformer-pretrained": "...", ...}
 model = rr.Model.from_checkpoint("enformer-pretrained")
-predictions = model.module(sequences)              # (B, output_bins, C); multi-species models need species=
+outputs = model.module(sequences)                  # Enformer and Borzoi: {species: (B, output_bins, C)}
+predictions = outputs["human"]                     # single-species models return the tensor directly
 ```
 
 <!-- pretrained-models-table: tests/models/test_model_zoo.py checks these names against list_models() -->
@@ -530,9 +531,10 @@ predictions = model.module(sequences)              # (B, output_bins, C); multi-
 <!-- end pretrained-models-table -->
 
 Enformer and Borzoi carry human and mouse heads: their `module(x)` returns a species
-dict unless `forward_onehot(x, species=...)` selects one, and consumers such as
-`contributions` take `species=`. A load that cannot reach its weights raises the Hub's
-or the wrapper's own `OSError` with a note naming the source and the likely causes.
+dict, `forward_onehot(x, species=...)` selects one head, and consumers such as
+`contributions` take `species=`. A load that cannot download its weights raises the
+Hub's or the wrapper's own `OSError` with a note naming the source and the likely
+causes; a config whose loader reads a local file raises that loader's error unchanged.
 `Model.from_module(module)` **borrows** a live `BaseModel`: construction and preview
 do not mutate, move, copy, detach or adapt it, or change its mode, gradients or
 frozen parameters, but execution may train that same instance. The experiment seed
