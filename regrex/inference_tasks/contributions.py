@@ -92,7 +92,9 @@ def run_contributions(
                         all_attributions[target_idx] = []
                     all_attributions[target_idx].append(attributions)
             else:
-                scores_tensor, attributions = _compute_gradient(model, seq_data, i, target_idx, cont_cfg, species)
+                scores_tensor, attributions = _compute_gradient(
+                    model, seq_data, i, target_idx, cont_cfg, species, cfg.get("seed")
+                )
 
             scores_np = scores_tensor[0, 0].detach().cpu().numpy()  # (L, 4)
 
@@ -185,14 +187,23 @@ def _compute_tangermeme(model, seq_tensor, target_idx, cont_cfg, device, species
     return attributions, scores_tensor
 
 
-def _compute_gradient(model, seq_data, idx, target_idx, cont_cfg, species):
-    """Compute attributions via gradient-based method."""
-    from regrex.interpretation import contribution_scores
+def _compute_gradient(model, seq_data, idx, target_idx, cont_cfg, species, seed):
+    """Compute attributions via gradient-based method.
 
-    kwargs = {"batch_size": cont_cfg.get("batch_size", 1)}
-    if cont_cfg.algorithm in ("integrated_grad", "expected_integrated_grad"):
-        kwargs["num_steps"] = cont_cfg.get("num_steps", 25)
-        kwargs["num_baselines"] = cont_cfg.get("num_baselines", 25)
+    Options match :func:`regrex.contributions`. Sequence *idx* uses baseline seed
+    ``seed + idx``, as it would in one Python call over all sequences.
+    """
+    from omegaconf import ListConfig
+
+    from regrex.interpretation import contribution_scores
+    from regrex.interpretation.gradient.attribution import ATTRIBUTION_METHODS
+
+    kwargs = {"batch_size": cont_cfg.get("batch_size", 1), "reduce_bins": cont_cfg.get("reduce_bins", "sum")}
+    # Pass only the configured options that the selected algorithm takes.
+    for name in ("bins", *sorted(ATTRIBUTION_METHODS.get(cont_cfg.algorithm, ()))):
+        value = seed + idx if name == "seed" and seed is not None else cont_cfg.get(name)
+        if value is not None:
+            kwargs[name] = tuple(value) if isinstance(value, ListConfig) else value
 
     scores_tensor, _onehot = contribution_scores(
         model,

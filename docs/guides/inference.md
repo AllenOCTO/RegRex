@@ -95,7 +95,7 @@ loading the selected runner's preset.
 
 For interpretation, use `method=contributions method.n_shuffles=20`.
 Contributions and seqlets select their inner algorithm with `method.algorithm`,
-such as `method.algorithm=saliency_map`.
+such as `method.algorithm=saliency` (`saliency`, `integrated_gradients` or `ism`).
 Genomic visualization settings live under `method.visualization`.
 Run the five interpretation methods with `interpret.py`, and embeddings with
 `inference.py`. Dataset splitting has its own `data.split_config.method` setting.
@@ -124,9 +124,24 @@ uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     method=contributions \
-    method.algorithm=saliency_map \
+    method.algorithm=saliency \
     method.n_sequences=10
 ```
+
+The preset takes the same methods and options as
+[`regrex.contributions`](../api/python-contracts.md#contribution-scores):
+`method.algorithm` is `saliency`, `integrated_gradients` or `ism`, and
+`method.reduce_bins`, `method.bins`, `method.positions` (ISM), `method.baseline_type`,
+`method.num_steps` and `method.num_baselines` (integrated gradients) mean what they mean
+there. Sequence *i* uses baseline seed `seed + i` from the root `seed`, as one Python call
+over all sequences would.
+
+| Earlier `method.algorithm` | Now |
+|---|---|
+| `saliency_map` | `saliency` |
+| `integrated_grad` | `integrated_gradients method.baseline_type=zeros` |
+| `expected_integrated_grad` | `integrated_gradients` |
+| `mutagenesis` | `ism` |
 
 ### Interpretation: Seqlet discovery (motif patterns)
 

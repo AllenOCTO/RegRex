@@ -504,7 +504,7 @@ def contribution_scores(
     model: BaseModel,
     x: BaseSequenceData,
     target_idx: int | list[int] | None = None,
-    method: str = "expected_integrated_grad",
+    method: str = "integrated_gradients",
     species: str | None = None,
     output_dir: str | os.PathLike | None = None,
     all_class_names: list[str] | None = None,
@@ -528,8 +528,8 @@ def contribution_scores(
         (summed).  An empty list computes the "combined" score across all
         tracks (equivalent to ``None``).
     method
-        One of ``"saliency_map"``, ``"integrated_grad"``,
-        ``"expected_integrated_grad"``, ``"mutagenesis"``.
+        A key of :data:`ATTRIBUTION_METHODS`: ``"saliency"``, ``"integrated_gradients"``
+        or ``"ism"``; see :func:`attribute`.
     species
         Species head for multi-species models.
     output_dir
@@ -542,16 +542,15 @@ def contribution_scores(
         (default), each scoring method uses its own default and the
         one-hot reconstruction falls back to a small batch of ``8``.
     **kwargs
-        Forwarded to the underlying method function (e.g. ``num_steps``,
-        ``seed``).
+        Options of *method*, forwarded to :func:`attribute` (e.g. ``num_steps``,
+        ``baseline_type``).
 
     Returns
     -------
     ``(scores, one_hot)`` on CPU, where *scores* has shape
     ``(N, C, L, 4)`` and *one_hot* has shape ``(N, L, 4)``. *scores* are hypothetical
-    (``"mutagenesis"`` returns :func:`center_ism` deltas); :func:`observed_scores` keeps the
-    observed bases.  ``"expected_integrated_grad"`` uses dinucleotide-shuffled baselines
-    unless ``baseline_type`` is passed.
+    (``"ism"`` returns :func:`center_ism` deltas); :func:`observed_scores` keeps the
+    observed bases.
     """
     if isinstance(target_idx, list) and len(target_idx) == 0:
         target_idx = None
@@ -559,20 +558,7 @@ def contribution_scores(
     if batch_size is not None:
         kwargs["batch_size"] = batch_size
 
-    legacy_methods = {
-        "saliency_map": ("saliency", {}),
-        "integrated_grad": ("integrated_gradients", {"baseline_type": "zeros"}),
-        "expected_integrated_grad": ("integrated_gradients", {}),
-        "mutagenesis": ("ism", {}),
-    }
-    if method not in legacy_methods:
-        msg = f"Unsupported method: {method!r}. Choose from: {', '.join(map(repr, legacy_methods))}."
-        logger.error(msg)
-        raise ValueError(msg)
-    attribution_method, fixed_options = legacy_methods[method]
-    if method == "integrated_grad":
-        kwargs.pop("num_baselines", None)  # one zero baseline; the CLI passes the IG options together
-    scores, _residual = attribute(model, x, target_idx, attribution_method, species=species, **fixed_options, **kwargs)
+    scores, _residual = attribute(model, x, target_idx, method, species=species, **kwargs)
 
     # Assemble one_hot on CPU by streaming batches (avoids materialising on GPU).
     # Use the caller's batch_size when supplied so memory tuning is consistent
