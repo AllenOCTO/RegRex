@@ -16,6 +16,7 @@ score zero.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -493,6 +494,35 @@ def attribute(
         return integrated_gradients_with_residual(model, x, target_idx=target_idx, species=species, **options)
     deltas = in_silico_mutagenesis(model, x, target_idx=target_idx, species=species, **options)
     return center_ism(deltas), None
+
+
+def select_tracks(model: BaseModel, query: str, species: str | None = None) -> list[int]:
+    """Select track indices of *model* with a string query.
+
+    A track name of the model selects that track, ``"all"`` selects every track, and
+    any other string is a case-insensitive regular expression searched in the track
+    names, for example ``"K562"`` or ``"DNASE.*K562"``.
+    """
+    names = model.track_names_for_species(species)
+    if query in names:
+        return model.resolve_tracks(query, species)[0]
+    if query == "all":
+        return list(range(len(names)))
+    try:
+        pattern = re.compile(query, re.IGNORECASE)
+    except re.error as error:
+        msg = f"Track query {query!r} is neither a track name, 'all', nor a valid regular expression: {error}"
+        logger.error(msg)
+        raise ValueError(msg) from error
+    indices = [index for index, name in enumerate(names) if pattern.search(name)]
+    if not indices:
+        msg = (
+            f"Track query {query!r} matches none of the model's {len(names)} track names "
+            f"(first: {names[:5]}); use 'all', a track name, or a pattern found in the names."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    return indices
 
 
 # ---------------------------------------------------------------------------

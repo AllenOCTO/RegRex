@@ -143,6 +143,11 @@ over all sequences would.
 | `expected_integrated_grad` | `integrated_gradients` |
 | `mutagenesis` | `ism` |
 
+`method.targets` takes indices, `all`, a track name or a pattern searched in the track
+names of the species the rows are predicted with: the root `species`, or
+`data.species_column`. The preset has no separate `method.species`; rows from several
+species of a per-species model raise, so run them one species at a time.
+
 ### Interpretation: Seqlet discovery (motif patterns)
 
 ```bash
