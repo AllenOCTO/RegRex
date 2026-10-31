@@ -17,7 +17,7 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 from cycler import cycler
 
-from regrex.plotting.palettes import CATEGORY_COLORS, SEQUENTIAL_CMAP
+from regrex.plotting.palettes import BRAND_COLORS, CATEGORY_COLORS, SEQUENTIAL_CMAP
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -65,6 +65,42 @@ PUBLICATION_RC: dict[str, Any] = {
 }
 
 
+#: The illustrated RegRex look for documentation introductions and workflow explainers: cream paper,
+#: thick near-black hand-inked lines, slightly wobbly paths and the brand greens first in the cycle.
+#: Numbers drawn in this style are still drawn from data; only the rendering changes.
+ILLUSTRATED_RC: dict[str, Any] = {
+    **PUBLICATION_RC,
+    "font.family": "sans-serif",
+    "font.sans-serif": ["Humor Sans", "Comic Neue", "xkcd Script", "DejaVu Sans"],
+    "font.size": 10,
+    "axes.titlesize": 12,
+    "axes.labelsize": 10,
+    "xtick.labelsize": 9,
+    "ytick.labelsize": 9,
+    "legend.fontsize": 9,
+    "figure.facecolor": BRAND_COLORS["cream"],
+    "axes.facecolor": BRAND_COLORS["cream"],
+    "savefig.facecolor": BRAND_COLORS["cream"],
+    "text.color": BRAND_COLORS["ink"],
+    "axes.labelcolor": BRAND_COLORS["ink"],
+    "axes.edgecolor": BRAND_COLORS["ink"],
+    "xtick.color": BRAND_COLORS["ink"],
+    "ytick.color": BRAND_COLORS["ink"],
+    "axes.linewidth": 1.8,
+    "lines.linewidth": 2.4,
+    "patch.linewidth": 1.8,
+    "patch.edgecolor": BRAND_COLORS["ink"],
+    "patch.force_edgecolor": True,
+    "xtick.major.width": 1.8,
+    "ytick.major.width": 1.8,
+    "axes.grid": False,
+    "path.sketch": (1.0, 110.0, 2.0),  # (scale, length, randomness) of the hand-drawn wobble
+    "axes.prop_cycle": cycler(
+        color=[BRAND_COLORS["rex_green"], BRAND_COLORS["purple"], BRAND_COLORS["dark_green"], "#d55e00", "#0072b2"]
+    ),
+}
+
+
 class PlotBudgetWarning(UserWarning):
     """A plot was asked to draw more points than its readable or fast budget."""
 
@@ -73,6 +109,16 @@ class PlotBudgetWarning(UserWarning):
 def publication_style(**overrides: Any) -> Iterator[None]:
     """Apply :data:`PUBLICATION_RC` (with *overrides*) to figures created inside the block."""
     with mpl.rc_context({**PUBLICATION_RC, **overrides}):
+        yield
+
+
+@contextmanager
+def illustrated_style(**overrides: Any) -> Iterator[None]:
+    """Apply :data:`ILLUSTRATED_RC` (with *overrides*) to figures created inside the block.
+
+    Use it for explainer figures beside the publication style, never instead of it for results.
+    """
+    with mpl.rc_context({**ILLUSTRATED_RC, **overrides}):
         yield
 
 

@@ -69,6 +69,7 @@ class ContributionScores:
         start: int | None = None,
         end: int | None = None,
         style: Literal["logo", "bar"] = "logo",
+        title: str | None = None,
         ax: plt.Axes | None = None,
         **plot_options: Any,
     ) -> plt.Figure:
@@ -84,6 +85,7 @@ class ContributionScores:
             start: First input position to draw; defaults to the first content position.
             end: End input position (exclusive); defaults to one past the last content position.
             style: ``"logo"`` or ``"bar"``.
+            title: Axes title; defaults to ``"<sequence id> | <track> | <method>"``.
             ax: Existing axes to draw on.
             **plot_options: Options of :func:`regrex.plotting.plot_contribution_scores`.
         """
@@ -100,7 +102,7 @@ class ContributionScores:
             self.scores[row, column, start:end],
             self.sequences[row, start:end],
             style=style,
-            title=f"{self.sequence_ids[row]} | {self.tracks[column]} | {self.method}",
+            title=title if title is not None else f"{self.sequence_ids[row]} | {self.tracks[column]} | {self.method}",
             ax=ax,
             start=start,
             **plot_options,

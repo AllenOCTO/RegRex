@@ -3225,19 +3225,15 @@ class TestGenerationObjectiveIntegration:
             patch("regrex.generating.generator.wandb.run") as mock_run,
             patch("regrex.generating.generator.wandb.log"),
             patch("regrex.generating.generator.wandb.Image"),
-            patch("matplotlib.pyplot.subplots", return_value=(Mock(), Mock())),
+            patch("regrex.plotting.plot_heatmap", return_value=Mock()) as mock_heatmap,
             patch("matplotlib.pyplot.close"),
-            patch("matplotlib.pyplot.xticks"),
-            patch("matplotlib.pyplot.yticks"),
-            patch("matplotlib.pyplot.tight_layout"),
-            patch("seaborn.heatmap") as mock_heatmap,
         ):
             mock_run.__bool__ = lambda _self: True
             generator._log_sequence_analysis(results)
 
-        assert all("Target" not in call.kwargs["yticklabels"] for call in mock_heatmap.call_args_list)
-        assert mock_heatmap.call_args_list[0].kwargs["xticklabels"] == model.target_names
-        assert mock_heatmap.call_args_list[1].kwargs["xticklabels"] == model.target_names
+        assert all("Target" not in call.kwargs["row_labels"] for call in mock_heatmap.call_args_list)
+        assert mock_heatmap.call_args_list[0].kwargs["col_labels"] == model.target_names
+        assert mock_heatmap.call_args_list[1].kwargs["col_labels"] == model.target_names
 
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_objective_registered_state_moves_to_generation_device(self, mock_ledidi_with_callback, tmp_path) -> None:

@@ -208,7 +208,7 @@ for ax, half_width, label in zip(axes, (57.3, 3.0), ("Predicted CAGE", ""), stri
         xlabel="Distance from LDLR TSS (kb)",
     )
 axes[0].set_title(f"HepG2 CAGE ({metadata.loc[TRACK_INDEX, 'identifier']}), whole output")
-axes[1].set_title("+/- 3 kb")
+axes[1].set_title("+/- 3 kb", pad=14)  # leave room for the window label
 plt.tight_layout()
 plt.show()
 

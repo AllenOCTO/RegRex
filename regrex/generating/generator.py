@@ -2541,6 +2541,13 @@ class LedidiGenerator:
         # Create comparison data for heatmap
         n_tracks = len(original_pred)
         n_seqs = designed_preds.shape[0]
+        if len(display_track_names) != n_tracks:
+            # Legacy index-based targets keep only the selected columns; name them by their indices.
+            indices = agg_meta.get("track_indices") or []
+            if len(indices) == n_tracks and all(0 <= i < len(all_track_names) for i in indices):
+                display_track_names = [all_track_names[i] for i in indices]
+            else:
+                display_track_names = [f"track {i}" for i in range(n_tracks)]
 
         comparison_rows = [original_pred[np.newaxis, :]]
         row_labels = ["Original"]

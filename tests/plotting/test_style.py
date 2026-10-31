@@ -6,7 +6,16 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 import pytest
 
-from regrex.plotting import PUBLICATION_RC, PlotBudgetWarning, export_figure, publication_style, style_axis
+from regrex.plotting import (
+    BRAND_COLORS,
+    ILLUSTRATED_RC,
+    PUBLICATION_RC,
+    PlotBudgetWarning,
+    export_figure,
+    illustrated_style,
+    publication_style,
+    style_axis,
+)
 from regrex.plotting.style import check_point_budget, resolve_axes
 
 
@@ -58,3 +67,14 @@ def test_export_figure_writes_requested_formats_at_requested_size(tmp_path):
     assert fig.get_size_inches()[0] == pytest.approx(3.5)
     assert fig.get_size_inches()[1] == pytest.approx(4.0)
     plt.close(fig)
+
+
+def test_illustrated_style_is_opt_in_and_uses_brand_paper():
+    before = dict(mpl.rcParams)
+    with illustrated_style():
+        fig, ax = plt.subplots()
+        assert mpl.colors.to_hex(fig.get_facecolor()) == BRAND_COLORS["cream"]
+        assert mpl.rcParams["path.sketch"] == ILLUSTRATED_RC["path.sketch"]
+        assert ax.spines["left"].get_linewidth() == ILLUSTRATED_RC["axes.linewidth"]
+        plt.close(fig)
+    assert dict(mpl.rcParams) == before

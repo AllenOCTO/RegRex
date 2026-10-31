@@ -73,7 +73,9 @@ def plot_grouped_bars(
     if reference is not None:
         ax.axhline(reference, color=SIGNAL_COLORS["neutral"], linestyle="--", linewidth=0.8, label=reference_label)
     if n_series > 1 or reference_label:
-        ax.legend(title=legend_title)
+        ax.legend(
+            title=legend_title, loc="upper left", bbox_to_anchor=(1.01, 1.0), borderaxespad=0
+        )  # beside, never over, the bars
     ax.set_ylabel(ylabel)
     ax.set_xlabel(xlabel)
     if title:

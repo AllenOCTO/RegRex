@@ -11,6 +11,7 @@ from regrex.plotting.curves import plot_roc
 from regrex.plotting.heatmaps import plot_heatmap
 from regrex.plotting.logos import plot_contribution_scores
 from regrex.plotting.palettes import (
+    BRAND_COLORS,
     CATEGORY_COLORS,
     DIVERGING_CMAP,
     NUCLEOTIDE_COLORS,
@@ -26,19 +27,23 @@ from regrex.plotting.scatter import paired_metrics, plot_measured_predicted
 from regrex.plotting.style import (
     COLUMN_WIDTH,
     DOUBLE_COLUMN_WIDTH,
+    ILLUSTRATED_RC,
     PUBLICATION_RC,
     PlotBudgetWarning,
     export_figure,
+    illustrated_style,
     publication_style,
     style_axis,
 )
 from regrex.plotting.tracks import create_track_plot, plot_tracks
 
 __all__ = [
+    "BRAND_COLORS",
     "CATEGORY_COLORS",
     "COLUMN_WIDTH",
     "DIVERGING_CMAP",
     "DOUBLE_COLUMN_WIDTH",
+    "ILLUSTRATED_RC",
     "NUCLEOTIDE_COLORS",
     "PUBLICATION_RC",
     "SEQUENTIAL_CMAP",
@@ -48,6 +53,7 @@ __all__ = [
     "contrast_ratio",
     "create_track_plot",
     "export_figure",
+    "illustrated_style",
     "mark_position",
     "nucleotide_color_scheme",
     "ordered_colors",
