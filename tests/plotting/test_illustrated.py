@@ -3,14 +3,28 @@
 import matplotlib.pyplot as plt
 import pytest
 
-from regrex.plotting import add_margin_note, add_rex, illustrated_style
-from regrex.plotting.illustrated import REX_IMAGE
+from regrex.plotting import REX_POSES, add_margin_note, add_rex, illustrated_style, pixel_font, rex_image
+from regrex.plotting.illustrated import PIXEL_FONT
 
 plt.switch_backend("Agg")
 
 
-def test_rex_image_is_packaged():
-    assert REX_IMAGE.is_file()
+@pytest.mark.parametrize("pose", list(REX_POSES))
+def test_every_pose_is_packaged(pose):
+    assert rex_image(pose).is_file()
+
+
+def test_unknown_pose_names_the_choices():
+    with pytest.raises(ValueError, match="guide, guitar"):
+        rex_image("dancing")
+
+
+def test_pixel_font_is_packaged_with_its_licence():
+    assert PIXEL_FONT.is_file()
+    assert (PIXEL_FONT.parent / "OFL-PressStart2P.txt").is_file()
+    font = pixel_font(8)
+    assert font.get_file().endswith("PressStart2P-Regular.ttf")
+    assert font.get_size() == 8
 
 
 def test_add_rex_keeps_the_character_and_note_outside_the_data_axes():
@@ -27,6 +41,24 @@ def test_add_rex_keeps_the_character_and_note_outside_the_data_axes():
         assert extra.get_tightbbox(renderer).x0 >= data_box.x1
     assert added[1].texts[0].get_text().replace("\n", " ") == "Read the slope, not the wobble."
     assert added[0].images, "Rex is drawn as an image"
+    assert added[0].texts[0].get_text() == "RegRex"
+    assert added[0].texts[0].get_fontproperties().get_file().endswith("PressStart2P-Regular.ttf")
+    plt.close(fig)
+
+
+@pytest.mark.parametrize("pose", ["guitar", "samples"])
+def test_other_poses_keep_their_aspect_and_can_drop_the_label(pose):
+    fig, ax = plt.subplots(figsize=(4, 5))
+    ax.plot([0, 1], [0, 1])
+    (image_ax,) = add_rex(fig, pose=pose, label=None)
+    fig.canvas.draw()
+    assert not image_ax.texts
+    pixels = image_ax.images[0].get_array()
+    box = image_ax.get_position()
+    fig_width, fig_height = fig.get_size_inches()
+    drawn_aspect = (box.width * fig_width) / (box.height * fig_height)
+    assert drawn_aspect == pytest.approx(pixels.shape[1] / pixels.shape[0], rel=0.02)
+    assert image_ax.get_tightbbox(fig.canvas.get_renderer()).x0 >= ax.get_tightbbox(fig.canvas.get_renderer()).x1
     plt.close(fig)
 
 

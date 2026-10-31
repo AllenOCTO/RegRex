@@ -11,6 +11,8 @@ a two-panel manuscript-size export. Nothing here touches tutorials or repository
 from __future__ import annotations
 
 import argparse
+import textwrap
+from importlib.resources import as_file
 from pathlib import Path
 from typing import Literal
 
@@ -20,19 +22,22 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.image import imread
 
 from regrex.plotting import (
-    BRAND_COLORS,
     CATEGORY_COLORS,
     COLUMN_WIDTH,
     DOUBLE_COLUMN_WIDTH,
     NUCLEOTIDE_COLORS,
     PUBLICATION_RC,
+    REGREX_COLORS,
+    REX_POSES,
     SIGNAL_COLORS,
     add_rex,
     contrast_ratio,
     export_figure,
     illustrated_style,
+    pixel_font,
     plot_contribution_scores,
     plot_contribution_tracks,
     plot_grouped_bars,
@@ -43,6 +48,7 @@ from regrex.plotting import (
     plot_tracks,
     publication_style,
     relative_ticks,
+    rex_image,
     simulate_color_vision_deficiency,
 )
 from regrex.plotting.palettes import ColorVisionDeficiency
@@ -335,7 +341,7 @@ def illustrated(out: Path, formats: list[str], rng: np.random.Generator) -> None
     """The comic RegRex look: Rex presents a demo result; also a narrow rendering and the undecorated export."""
     data = _explainer_data(rng)
     note = "Synthetic demo data. Dots: one prediction per measurement; the dashed line is agreement."
-    brand = [BRAND_COLORS["dark_green"], BRAND_COLORS["guitar_blue"]]
+    brand = [REGREX_COLORS["dark_green"], REGREX_COLORS["guitar_blue"]]
     with illustrated_style():
         fig = plt.figure(figsize=(DOUBLE_COLUMN_WIDTH, 3.4))
         _draw_explainer(fig, data, brand)
@@ -344,7 +350,7 @@ def illustrated(out: Path, formats: list[str], rng: np.random.Generator) -> None
         plt.close(fig)
         fig = plt.figure(figsize=(COLUMN_WIDTH, 5.6))
         _draw_explainer(fig, data, brand, stacked=True)
-        add_rex(fig, note="Synthetic demo data", width=0.28)
+        add_rex(fig, pose="guitar", note="Synthetic demo data", width=0.28)
         export_figure(fig, out / "illustrated_explainer_narrow", formats=formats, dpi=DPI)
         plt.close(fig)
     with publication_style():
@@ -353,6 +359,26 @@ def illustrated(out: Path, formats: list[str], rng: np.random.Generator) -> None
         fig.tight_layout()
         export_figure(fig, out / "illustrated_explainer_plain", formats=formats, dpi=DPI)
         plt.close(fig)
+    with illustrated_style():
+        _draw_pose_sheet(out, formats)
+
+
+def _draw_pose_sheet(out: Path, formats: list[str]) -> None:
+    """Every packaged Rex pose with its name in the pixel face and what it introduces."""
+    poses = list(REX_POSES)
+    fig, axes = plt.subplots(2, 4, figsize=(DOUBLE_COLUMN_WIDTH, 6.6))
+    for ax, pose in zip(axes.ravel(), poses, strict=True):
+        with as_file(rex_image(pose)) as path:
+            ax.imshow(imread(path))
+        ax.set_axis_off()
+        ax.set_title(pose, fontproperties=pixel_font(8), pad=8)
+        ax.text(
+            0.5, -0.03, textwrap.fill(REX_POSES[pose], 26), transform=ax.transAxes, ha="center", va="top", fontsize=8
+        )
+    fig.suptitle("RegRex", fontproperties=pixel_font(14), y=0.99)
+    fig.subplots_adjust(left=0.02, right=0.98, top=0.88, bottom=0.12, hspace=0.75, wspace=0.1)
+    export_figure(fig, out / "illustrated_poses", formats=formats, dpi=DPI)
+    plt.close(fig)
 
 
 def main() -> None:

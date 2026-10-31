@@ -9,13 +9,13 @@ from regrex.plotting.annotations import mark_position, relative_ticks, shade_reg
 from regrex.plotting.bars import plot_grouped_bars, plot_signed_bars
 from regrex.plotting.curves import plot_roc
 from regrex.plotting.heatmaps import plot_heatmap
-from regrex.plotting.illustrated import add_margin_note, add_rex
+from regrex.plotting.illustrated import REX_POSES, add_margin_note, add_rex, pixel_font, rex_image
 from regrex.plotting.logos import plot_contribution_scores, plot_contribution_tracks
 from regrex.plotting.palettes import (
-    BRAND_COLORS,
     CATEGORY_COLORS,
     DIVERGING_CMAP,
     NUCLEOTIDE_COLORS,
+    REGREX_COLORS,
     SEQUENTIAL_CMAP,
     SIGNAL_COLORS,
     category_colors,
@@ -47,7 +47,10 @@ __all__ = [
     "colors_for_labels",
     "add_rex",
     "add_margin_note",
-    "BRAND_COLORS",
+    "pixel_font",
+    "rex_image",
+    "REX_POSES",
+    "REGREX_COLORS",
     "CATEGORY_COLORS",
     "COLUMN_WIDTH",
     "DIVERGING_CMAP",

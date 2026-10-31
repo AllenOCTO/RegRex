@@ -21,7 +21,7 @@ from matplotlib.font_manager import FontProperties
 from matplotlib.legend import Legend
 from matplotlib.transforms import ScaledTranslation
 
-from regrex.plotting.palettes import BRAND_COLORS, CATEGORY_COLORS, SEQUENTIAL_CMAP
+from regrex.plotting.palettes import CATEGORY_COLORS, REGREX_COLORS, SEQUENTIAL_CMAP
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -75,25 +75,25 @@ PUBLICATION_RC: dict[str, Any] = {
 ILLUSTRATED_RC: dict[str, Any] = {
     **PUBLICATION_RC,
     "font.family": "sans-serif",
-    "font.sans-serif": ["Humor Sans", "Comic Neue", "xkcd Script", "DejaVu Sans"],
+    "font.sans-serif": ["Humor Sans", "Comic Neue", "DejaVu Sans"],
     "font.size": 10,
     "axes.titlesize": 12,
     "axes.labelsize": 10,
     "xtick.labelsize": 9,
     "ytick.labelsize": 9,
     "legend.fontsize": 9,
-    "figure.facecolor": BRAND_COLORS["cream"],
-    "axes.facecolor": BRAND_COLORS["cream"],
-    "savefig.facecolor": BRAND_COLORS["cream"],
-    "text.color": BRAND_COLORS["ink"],
-    "axes.labelcolor": BRAND_COLORS["ink"],
-    "axes.edgecolor": BRAND_COLORS["ink"],
-    "xtick.color": BRAND_COLORS["ink"],
-    "ytick.color": BRAND_COLORS["ink"],
+    "figure.facecolor": REGREX_COLORS["cream"],
+    "axes.facecolor": REGREX_COLORS["cream"],
+    "savefig.facecolor": REGREX_COLORS["cream"],
+    "text.color": REGREX_COLORS["ink"],
+    "axes.labelcolor": REGREX_COLORS["ink"],
+    "axes.edgecolor": REGREX_COLORS["ink"],
+    "xtick.color": REGREX_COLORS["ink"],
+    "ytick.color": REGREX_COLORS["ink"],
     "axes.linewidth": 1.8,
     "lines.linewidth": 2.4,
     "patch.linewidth": 1.8,
-    "patch.edgecolor": BRAND_COLORS["ink"],
+    "patch.edgecolor": REGREX_COLORS["ink"],
     "patch.force_edgecolor": True,
     "xtick.major.width": 1.8,
     "ytick.major.width": 1.8,
@@ -102,11 +102,11 @@ ILLUSTRATED_RC: dict[str, Any] = {
     "legend.frameon": False,
     "axes.prop_cycle": cycler(
         color=[
-            BRAND_COLORS["rex_green"],
-            BRAND_COLORS["guitar_blue"],
-            BRAND_COLORS["guitar_red"],
-            BRAND_COLORS["dark_green"],
-            BRAND_COLORS["ink"],
+            REGREX_COLORS["rex_green"],
+            REGREX_COLORS["guitar_blue"],
+            REGREX_COLORS["guitar_red"],
+            REGREX_COLORS["dark_green"],
+            REGREX_COLORS["ink"],
         ]
     ),
 }

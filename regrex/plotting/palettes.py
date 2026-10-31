@@ -56,10 +56,10 @@ SIGNAL_COLORS: dict[str, str] = {
     "neutral": "#4d4d4d",  # single-series marks with no category meaning
 }
 
-#: RegRex brand colours for figures that should match the documentation artwork. The paper, ink and
+#: RegRex colours for figures that should match the documentation artwork. The paper, ink and
 #: green values follow the visual-identity table in ``docs/contributing/editing-docs.md``; the
 #: DNA-guitar accents are sampled from the logo. They frame figures and never encode data.
-BRAND_COLORS: dict[str, str] = {
+REGREX_COLORS: dict[str, str] = {
     "rex_green": "#4b8028",
     "dark_green": "#315133",
     "light_green": "#5f8442",

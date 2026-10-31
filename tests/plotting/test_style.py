@@ -7,9 +7,9 @@ import matplotlib.pyplot as plt
 import pytest
 
 from regrex.plotting import (
-    BRAND_COLORS,
     ILLUSTRATED_RC,
     PUBLICATION_RC,
+    REGREX_COLORS,
     PlotBudgetWarning,
     export_figure,
     illustrated_style,
@@ -74,7 +74,7 @@ def test_illustrated_style_is_opt_in_and_uses_brand_paper():
     before = dict(mpl.rcParams)
     with illustrated_style():
         fig, ax = plt.subplots()
-        assert mpl.colors.to_hex(fig.get_facecolor()) == BRAND_COLORS["cream"]
+        assert mpl.colors.to_hex(fig.get_facecolor()) == REGREX_COLORS["cream"]
         assert mpl.rcParams["path.sketch"] == ILLUSTRATED_RC["path.sketch"]
         assert ax.spines["left"].get_linewidth() == ILLUSTRATED_RC["axes.linewidth"]
         plt.close(fig)
