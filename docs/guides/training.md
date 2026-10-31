@@ -399,21 +399,7 @@ Presets under `demo/` (`data=demo/...`, `datamodule=demo/...`, `preprocess=demo/
 use the bundled test fixture, the synthetic stores from `scripts/create_toy_dataset.py`
 or a small toy store you supply. They verify an installation or a config change rather
 than train a useful model, and the nested group keeps them apart from the real example
-presets, as `generator=demo/ledidi` does for generation. Their former top-level names
-were removed without aliases:
-
-| Before | After |
-| --- | --- |
-| `data=single_species_toy` | `data=demo/single_species` |
-| `data=single_species_toy_scalar_output` | `data=demo/single_species_scalar_output` |
-| `data=multi_species_toy` | `data=demo/multi_species` |
-| `data=synthetic_toy_narrow` | `data=demo/narrow` |
-| `data=synthetic_toy_wide` | `data=demo/wide` |
-| `datamodule=toy` | `datamodule=demo/default` |
-| `datamodule=synthetic_toy` | `datamodule=demo/synthetic` |
-| `datamodule=multi_species_toy` | `datamodule=demo/multi_species` |
-| `preprocess=toy_single_species` | `preprocess=demo/single_species` |
-| `preprocess=toy_single_species_scalar_output` | `preprocess=demo/single_species_scalar_output` |
+presets, as `generator=demo/ledidi` does for generation.
 
 Set the mandatory `data.zarr_root` for datasets without a bundled store.
 Complete table-data presets (`lentimpra`, `sequence_classification`) supply
