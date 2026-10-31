@@ -20,6 +20,10 @@ Matplotlib state.
   positive, negative, highlight), `SEQUENTIAL_CMAP` encodes magnitudes and `DIVERGING_CMAP`
   signed values centred on zero. Externally defined palettes such as the ENCODE cCRE colours
   stay with their owner module.
+- **Legends under the panel.** Keys never cover data: `legend_below(ax)` places a frameless,
+  horizontal legend centred under the x label, wrapping after four entries, and every helper
+  uses it. Multi-row figures carry one key under the bottom row. Direct labels (coloured row
+  labels, the `n`/`r` annotation of a scatter) replace a legend where one entry would do.
 - **Budgets.** Helpers emit a `PlotBudgetWarning` (and a log warning) when asked to draw more
   points than is readable or fast: 50 000 scatter points, 2 000 logo positions, 200 000 track
   points or 250 000 heatmap cells. Aggregate or crop, or raise the `max_*` argument on purpose.
@@ -56,17 +60,23 @@ on asymmetric synthetic data, so every family can be checked at a glance.
 | Grouped and signed bars | ![Grouped bars](../assets/plotting/grouped_bars.png) ![Signed bars](../assets/plotting/signed_bars_categories.png) |
 | ROC curves | ![ROC](../assets/plotting/roc.png) |
 | Two-panel manuscript export at double-column width | ![Manuscript panel](../assets/plotting/manuscript_two_panel.png) |
-| Illustrated explainer | ![Illustrated explainer](../assets/plotting/illustrated_explainer.png) |
+| Contribution rows per cell type | ![One contribution logo row per cell type on a shared scale](../assets/plotting/contribution_tracks.png) |
+| Illustrated explainer | ![Professor Rex beside a two-panel demo figure on cream paper, with a note](../assets/plotting/illustrated_explainer.png) |
+| Illustrated explainer, narrow | ![The same explainer stacked for a phone-width page](../assets/plotting/illustrated_explainer_narrow.png) |
+| Illustrated explainer, undecorated | ![The same panels in the publication style without Rex](../assets/plotting/illustrated_explainer_plain.png) |
 
 ## Illustrated figures
 
 Documentation introductions and workflow explainers may use the comic RegRex look instead of
 the publication style: cream paper, thick near-black inked lines with a slight hand-drawn wobble
-and the logo-derived `BRAND_COLORS` (Rex green for the main thread, purple for models and
-analysis). Wrap the figure in `with illustrated_style():`; every helper works unchanged, and the
-numbers it draws still come from the data. Keep results figures in the publication style and let
-an illustrated panel introduce the question beside them. Characters and props (Professor Rex,
-the DNA guitar) are artwork rather than Matplotlib output; add them in the page layout.
+and the `BRAND_COLORS` from the [visual identity](../contributing/editing-docs.md#regrex-visual-identity-and-comics)
+(Rex greens for the main thread, the DNA-guitar blue and red as accents). Wrap the figure in
+`with illustrated_style():`; every helper works unchanged and the numbers it draws still come
+from the data. `add_rex(fig, note=...)` puts Professor Rex in a margin strip beside the plotting
+area with a short note on what to read; `add_margin_note` gives the note alone. Decoration is
+opt-in and never overlaps data, tick labels or legends, and a figure must make sense without it,
+so keep results figures and dense multi-panel layouts in the publication style. The gallery
+shows the explainer at full and phone width and its undecorated export.
 
 ## Sequence logos and per-base bars
 

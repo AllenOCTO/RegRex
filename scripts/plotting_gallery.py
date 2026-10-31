@@ -29,16 +29,19 @@ from regrex.plotting import (
     NUCLEOTIDE_COLORS,
     PUBLICATION_RC,
     SIGNAL_COLORS,
+    add_rex,
     contrast_ratio,
     export_figure,
     illustrated_style,
     plot_contribution_scores,
+    plot_contribution_tracks,
     plot_grouped_bars,
     plot_heatmap,
     plot_measured_predicted,
     plot_roc,
     plot_signed_bars,
     plot_tracks,
+    publication_style,
     relative_ticks,
     simulate_color_vision_deficiency,
 )
@@ -135,6 +138,29 @@ def logos(out: Path, formats: list[str], rng: np.random.Generator) -> None:
     plt.close(fig)
     fig = plot_contribution_scores(scores, ax=None, start=start, title="full logo, input positions, no sequence")
     export_figure(fig, out / "contribution_logo_full", formats=formats, dpi=DPI)
+    plt.close(fig)
+
+
+def contribution_tracks(out: Path, formats: list[str], rng: np.random.Generator) -> None:
+    """One logo row per cell type on a shared scale: the contrast row is flat because it contributes little."""
+    scores, sequence = _synthetic_scores(rng, 61)
+    tss, start = 1_000_030, 1_000_000
+    stacked = np.stack([scores, 0.3 * scores + rng.normal(0, 0.03, scores.shape)])
+    fig, _ = plot_contribution_tracks(
+        stacked,
+        sequence,
+        ["K562 CAGE, active", "HepG2 CAGE, contrast"],
+        start=start,
+        origin=tss,
+        regions=[(1_000_010, 1_000_018), (1_000_040, 1_000_048)],
+        region_labels=["SP1", "YY1"],
+        mark=tss,
+        mark_label="TSS",
+        tick_step=10,
+        title="IG per cell type (synthetic demonstration)",
+        figsize=(DOUBLE_COLUMN_WIDTH, 3.6),
+    )
+    export_figure(fig, out / "contribution_tracks", formats=formats, dpi=DPI)
     plt.close(fig)
 
 
@@ -272,37 +298,61 @@ def manuscript_panel(out: Path, formats: list[str], rng: np.random.Generator) ->
     plt.close(fig)
 
 
-def illustrated(out: Path, formats: list[str], rng: np.random.Generator) -> None:
-    """The comic RegRex look for explainers: same data helpers, cream paper and inked lines."""
+def _explainer_data(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     bins = 60
     x = np.arange(bins)
     truth = np.exp(-((x - 25) ** 2) / 30) * 3 + np.exp(-((x - 45) ** 2) / 12)
     pred = truth * rng.uniform(0.8, 1.1, size=bins)
-    with illustrated_style():
-        fig = plt.figure(figsize=(DOUBLE_COLUMN_WIDTH, 3.2))
+    measured = rng.normal(0, 1, 80)
+    return truth, pred, measured, 0.8 * measured + rng.normal(0, 0.4, 80)
+
+
+def _draw_explainer(fig: plt.Figure, data: tuple[np.ndarray, ...], colors: list[str], *, stacked: bool = False) -> None:
+    """Tracks beside (or above, when *stacked*) a measured-versus-predicted panel, from the same demo data."""
+    truth, pred, measured, predicted = data
+    if stacked:
+        grid = fig.add_gridspec(3, 1, height_ratios=[1, 1, 2])
+        track_axes = [fig.add_subplot(grid[0, 0]), fig.add_subplot(grid[1, 0])]
+        scatter_ax = fig.add_subplot(grid[2, 0])
+    else:
         grid = fig.add_gridspec(2, 2, width_ratios=[2, 1])
         track_axes = [fig.add_subplot(grid[0, 0]), fig.add_subplot(grid[1, 0])]
         scatter_ax = fig.add_subplot(grid[:, 1])
-        plot_tracks(
-            np.stack([truth, pred], axis=1),
-            ["measured", "predicted"],
-            colors=[BRAND_COLORS["dark_green"], BRAND_COLORS["purple"]],
-            axes=track_axes,
-            xlabel="position (bins)",
-        )
-        track_axes[0].set_title("a model reads the sequence…")
-        measured = rng.normal(0, 1, 80)
-        plot_measured_predicted(
-            measured,
-            0.8 * measured + rng.normal(0, 0.4, 80),
-            ax=scatter_ax,
-            color=BRAND_COLORS["rex_green"],
-            size=18,
-            title="…and we check it against data",
-        )
+    plot_tracks(
+        np.stack([truth, pred], axis=1),
+        ["measured", "predicted"],
+        colors=colors,
+        axes=track_axes,
+        xlabel="position (bins)",
+    )
+    track_axes[0].set_title("a model reads the sequence…")
+    plot_measured_predicted(
+        measured, predicted, ax=scatter_ax, color=colors[0], size=18, title="…and we check it against data"
+    )
+
+
+def illustrated(out: Path, formats: list[str], rng: np.random.Generator) -> None:
+    """The comic RegRex look: Rex presents a demo result; also a narrow rendering and the undecorated export."""
+    data = _explainer_data(rng)
+    note = "Synthetic demo data. Dots: one prediction per measurement; the dashed line is agreement."
+    brand = [BRAND_COLORS["dark_green"], BRAND_COLORS["guitar_blue"]]
+    with illustrated_style():
+        fig = plt.figure(figsize=(DOUBLE_COLUMN_WIDTH, 3.4))
+        _draw_explainer(fig, data, brand)
+        add_rex(fig, note=note, width=0.2)
+        export_figure(fig, out / "illustrated_explainer", formats=formats, dpi=DPI)
+        plt.close(fig)
+        fig = plt.figure(figsize=(COLUMN_WIDTH, 5.6))
+        _draw_explainer(fig, data, brand, stacked=True)
+        add_rex(fig, note="Synthetic demo data", width=0.28)
+        export_figure(fig, out / "illustrated_explainer_narrow", formats=formats, dpi=DPI)
+        plt.close(fig)
+    with publication_style():
+        fig = plt.figure(figsize=(DOUBLE_COLUMN_WIDTH, 3.2))
+        _draw_explainer(fig, data, [SIGNAL_COLORS["observed"], SIGNAL_COLORS["predicted"]])
         fig.tight_layout()
-    export_figure(fig, out / "illustrated_explainer", formats=formats, dpi=DPI)
-    plt.close(fig)
+        export_figure(fig, out / "illustrated_explainer_plain", formats=formats, dpi=DPI)
+        plt.close(fig)
 
 
 def main() -> None:
@@ -319,6 +369,7 @@ def main() -> None:
     with plt.style.context(PUBLICATION_RC):
         swatches(args.output_dir, args.formats)
         logos(args.output_dir, args.formats, rng)
+        contribution_tracks(args.output_dir, args.formats, rng)
         tracks(args.output_dir, args.formats, rng)
         scatter(args.output_dir, args.formats, rng)
         bars(args.output_dir, args.formats, rng)
