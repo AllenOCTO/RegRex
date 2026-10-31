@@ -49,6 +49,24 @@ The construction entry point is now `python -m regrex.data.preparation.zarr_buil
 The `borzoi_targets/` and `enformer_targets/` resources remain under `regrex/data/`,
 with `regrex.data` as their resource lookup anchor.
 
+Within `regrex.data.storage`, responsibilities that `dataset_store` used to implement
+have dedicated owners. `dataset_store` keeps store opening, schema/layout checks,
+species lookup and inventory records; it does not re-export the moved implementations,
+so update deep imports and monkeypatch targets:
+
+| Symbols previously in `regrex.data.storage.dataset_store` | Current owner |
+| --- | --- |
+| `Rows`, `validate_species_arrays`, `stored_shift_pad`, `model_input_length`, `read_seq`, `is_target_array_name`, `target_array_names`, `target_array`, `read_target`, `validate_sequence_input`, `validate_target_inputs`, `write_species_arrays` | `regrex.data.storage.store_arrays` |
+| `SEQUENCE_HASH_VARIABLE`, `DUPLICATE_SEQUENCE_POLICY_ATTR`, `DuplicateSequencePolicy`, `SEQUENCE_HASH_BATCH_BYTES`, `check_sequence_integrity` and the private hashing and duplicate-policy helpers | `regrex.data.storage.sequence_integrity` |
+| `ANNOTATION_CHUNK_ROWS`, `AnnotationStatus`, `AnnotationRef`, `annotation_label`, `check_store_alignment`, `check_entry`, `require_present`, `variable_names`, `resolve`, `publish`, `publish_many` and the private annotation readers and writers | `regrex.data.storage.annotation_storage` |
+
+`ValidationSession` and `ValidationReport` stay in `validation_session`, `annotations`
+remains the schema layer and `annotation_access` the convenience API. Stored datasets
+need no migration: hash serialization, duplicate diagnostics, read bounds, verification
+opt-outs, certificate invalidation and publication ordering are unchanged, and
+publication still stages and verifies candidates before switching the inventory and
+cleaning up superseded generations.
+
 ## Sequence containers
 
 The container classes provide a uniform, read-only interface for feeding
