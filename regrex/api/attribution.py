@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -70,8 +70,13 @@ class ContributionScores:
         end: int | None = None,
         style: Literal["logo", "bar"] = "logo",
         ax: plt.Axes | None = None,
+        **plot_options: Any,
     ) -> plt.Figure:
         """Plot the observed-base scores of one sequence and track.
+
+        The x axis shows input positions unless ``origin`` is given. Further keyword arguments
+        (``origin``, ``strand``, ``regions``, ``region_labels``, ``mark``, ``tick_step``, ...) are
+        passed to :func:`regrex.plotting.plot_contribution_scores`.
 
         Args:
             sequence: Row position, or a value of ``sequence_ids``.
@@ -80,8 +85,9 @@ class ContributionScores:
             end: End input position (exclusive); defaults to one past the last content position.
             style: ``"logo"`` or ``"bar"``.
             ax: Existing axes to draw on.
+            **plot_options: Options of :func:`regrex.plotting.plot_contribution_scores`.
         """
-        from regrex.utils.visualize_contributions import plot_contribution_scores
+        from regrex.plotting import plot_contribution_scores
 
         row = _position(sequence, self.sequence_ids, "sequence")
         column = _position(track, self.tracks, "track")
@@ -96,6 +102,8 @@ class ContributionScores:
             style=style,
             title=f"{self.sequence_ids[row]} | {self.tracks[column]} | {self.method}",
             ax=ax,
+            start=start,
+            **plot_options,
         )
 
 

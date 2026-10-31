@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
 import pytest
 import torch
 
+import regrex.evaluation.plots
 from regrex.evaluation.plots import (
     build_prediction_matrix,
     matrix_to_dataframe,
@@ -36,14 +37,17 @@ def _roc_df() -> pd.DataFrame:
 
 def test_roc_overall_legend_uses_model_basename(tmp_path: Path) -> None:
     """The per-model ROC legend labels with the slugified basename, not the full path."""
-    labels: list[str] = []
-    mock_ax = MagicMock()
-    mock_ax.plot.side_effect = lambda *args, **kwargs: labels.append(kwargs["label"]) if kwargs.get("label") else None
+    figures: list = []
+    real_plot_roc = regrex.evaluation.plots.plot_roc
 
-    with patch("regrex.evaluation.plots.plt") as mock_plt:
-        mock_plt.subplots.return_value = (MagicMock(), mock_ax)
+    def capture(curves, **kwargs):
+        figures.append(real_plot_roc(curves, **kwargs))
+        return figures[-1]
+
+    with patch("regrex.evaluation.plots.plot_roc", side_effect=capture):
         plot_roc_overall(_roc_df(), tmp_path / "roc_overall.png")
 
+    labels = [t.get_text() for t in figures[0].axes[0].get_legend().get_texts() if t.get_text() != "chance"]
     assert len(labels) == 2
     assert all("/" not in label for label in labels)
     assert any(label.startswith("V1_human_DCNN_2048 ") for label in labels)

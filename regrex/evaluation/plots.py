@@ -18,8 +18,14 @@ matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from sklearn.metrics import auc, roc_curve
 
+from regrex.plotting import (
+    SIGNAL_COLORS,
+    plot_grouped_bars,
+    plot_heatmap,
+    plot_roc,
+    publication_style,
+)
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -64,41 +70,24 @@ def plot_confusion(per_row: pd.DataFrame, out: Path) -> None:
     mask = np.zeros_like(data, dtype=bool)
     mask[(row_sums == 0).to_numpy(), :] = True
     mask[:, (col_sums == 0).to_numpy()] = True
-    masked = np.ma.array(data, mask=mask)
+    data[mask] = np.nan  # rows/columns without observations are drawn grey
 
-    cmap = plt.get_cmap("Blues").copy()
-    cmap.set_bad(color="lightgrey")
-
-    fig, ax = plt.subplots(figsize=(max(6, 0.4 * len(labels) + 2), max(4, 0.4 * len(labels) + 2)))
-    im = ax.imshow(masked, cmap=cmap, vmin=0, vmax=1, aspect="auto")
-    ax.set_xticks(np.arange(len(labels)))
-    ax.set_xticklabels(labels, rotation=45, ha="right")
-    ax.set_yticks(np.arange(len(labels)))
-    ax.set_yticklabels(labels)
-    ax.set_xlabel("Predicted cell type")
-    ax.set_ylabel("Target cell type")
-    ax.set_title("Confusion (row-normalized): target → predicted cell type")
-    fig.colorbar(im, ax=ax, fraction=0.04, pad=0.02, label="row fraction")
-    for i in range(len(labels)):
-        for j in range(len(labels)):
-            if mask[i, j]:
-                continue
-            value = data[i, j]
-            if value > 0.05:
-                ax.text(
-                    j,
-                    i,
-                    f"{value:.2f}",
-                    ha="center",
-                    va="center",
-                    color="white" if value > 0.5 else "black",
-                    fontsize=7,
-                )
+    fig = plot_heatmap(
+        data,
+        row_labels=labels,
+        col_labels=labels,
+        vmin=0,
+        vmax=1,
+        annotate=True,
+        colorbar_label="row fraction",
+        xlabel="Predicted cell type",
+        ylabel="Target cell type",
+        title="Confusion (row-normalized): target → predicted cell type",
+        figsize=(max(3.5, 0.3 * len(labels) + 1.5), max(3.0, 0.3 * len(labels) + 1.2)),
+    )
+    ax = fig.axes[0]
     for k in range(len(labels)):
-        ax.add_patch(plt.Rectangle((k - 0.5, k - 0.5), 1, 1, fill=False, edgecolor="black", linewidth=1.2))
-    ax.set_xlim(-0.5, len(labels) - 0.5)
-    ax.set_ylim(len(labels) - 0.5, -0.5)
-    fig.tight_layout()
+        ax.add_patch(plt.Rectangle((k - 0.5, k - 0.5), 1, 1, fill=False, edgecolor="black", linewidth=0.8))
     fig.savefig(out, dpi=300)
     plt.close(fig)
 
@@ -120,56 +109,32 @@ def plot_roc_overall(per_row_full: pd.DataFrame, out: Path, model_col: str = "mo
 
     has_models = model_col in per_row_full.columns and per_row_full[model_col].dropna().nunique() > 1
 
+    curves: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     if has_models:
-        models = sorted(per_row_full[model_col].dropna().unique().tolist())
-        cmap = plt.get_cmap("tab10")
-        fig, ax = plt.subplots(figsize=(5.5, 5.5))
-        plotted = 0
-        for i, name in enumerate(models):
+        for name in sorted(per_row_full[model_col].dropna().unique().tolist()):
             sub = per_row_full[per_row_full[model_col] == name]
-            scores = sub["best_target_score"].to_numpy(dtype=float)
             is_pos = sub["is_positive"].to_numpy(dtype=bool).astype(int)
             if not _both_classes(is_pos):
                 logger.warning("Skipping %s in roc_overall: only one class present", name)
                 continue
-            fpr, tpr, _ = roc_curve(is_pos, scores)
-            roc_auc = auc(fpr, tpr)
-            ax.plot(
-                fpr,
-                tpr,
-                color=cmap(i % 10),
-                linewidth=1.8,
-                label=f"{model_output_subdir(name)} (AUC={roc_auc:.3f}, n={len(is_pos)})",
+            curves[f"{model_output_subdir(name)} (n={len(is_pos)})"] = (
+                is_pos,
+                sub["best_target_score"].to_numpy(dtype=float),
             )
-            plotted += 1
-        if plotted == 0:
+        if not curves:
             logger.warning("Skipping roc_overall: no model had both classes")
-            plt.close(fig)
             return
-        title = f"Overall ROC by {model_col} ({plotted} {model_col}{'s' if plotted != 1 else ''})"
+        title = f"Overall ROC by {model_col} ({len(curves)} {model_col}{'s' if len(curves) != 1 else ''})"
     else:
-        scores = per_row_full["best_target_score"].to_numpy(dtype=float)
         is_pos = per_row_full["is_positive"].to_numpy(dtype=bool).astype(int)
         if not _both_classes(is_pos):
             logger.warning("Skipping roc_overall: only one class present in is_positive")
             return
-        fpr, tpr, _ = roc_curve(is_pos, scores)
-        roc_auc = auc(fpr, tpr)
-        fig, ax = plt.subplots(figsize=(5, 5))
-        ax.plot(fpr, tpr, color="purple", linewidth=2.0, label=f"AUC = {roc_auc:.3f}")
         n_pos = int(is_pos.sum())
-        n_neg = int(len(is_pos) - n_pos)
-        title = f"Overall ROC (n+={n_pos}, n-={n_neg})"
+        curves["overall"] = (is_pos, per_row_full["best_target_score"].to_numpy(dtype=float))
+        title = f"Overall ROC (n+={n_pos}, n-={len(is_pos) - n_pos})"
 
-    ax.plot([0, 1], [0, 1], color="gray", linestyle="--", linewidth=0.8)
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1.001)
-    ax.set_xlabel("False positive rate")
-    ax.set_ylabel("True positive rate")
-    ax.set_title(title)
-    ax.legend(loc="lower right", fontsize=8 if has_models else 10)
-    ax.set_aspect("equal")
-    fig.tight_layout()
+    fig = plot_roc(curves, title=title)
     fig.savefig(out, dpi=300)
     plt.close(fig)
 
@@ -181,43 +146,36 @@ def plot_roc_per_celltype(per_row_full: pd.DataFrame, out: Path) -> None:
     is_pos = per_row_full["is_positive"].to_numpy(dtype=bool).astype(int)
     target_label = per_row_full["target_label"].to_numpy(dtype=object)
 
-    cmap = plt.get_cmap("tab20")
-    fig, ax = plt.subplots(figsize=(7, 7))
-    plotted = 0
-    for i, label in enumerate(labels):
+    curves: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    for label in labels:
         mask = target_label == label
-        y = is_pos[mask]
-        s = scores[mask]
-        if not _both_classes(y):
-            continue
-        fpr, tpr, _ = roc_curve(y, s)
-        roc_auc = auc(fpr, tpr)
-        ax.plot(
-            fpr,
-            tpr,
-            color=cmap(i % 20),
-            linewidth=1.2,
-            alpha=0.85,
-            label=f"{label} (AUC={roc_auc:.2f}, n={int(mask.sum())})",
-        )
-        plotted += 1
-
+        if _both_classes(is_pos[mask]):
+            curves[f"{label} (n={int(mask.sum())})"] = (is_pos[mask], scores[mask])
+    n_celltypes = len(curves)
     if _both_classes(is_pos):
-        fpr, tpr, _ = roc_curve(is_pos, scores)
-        roc_auc = auc(fpr, tpr)
-        ax.plot(fpr, tpr, color="black", linewidth=2.2, label=f"overall (AUC={roc_auc:.2f}, n={len(is_pos)})")
+        curves[f"overall (n={len(is_pos)})"] = (is_pos, scores)
+    if not curves:
+        logger.warning("Skipping roc_per_celltype: no group had both classes")
+        return
 
-    ax.plot([0, 1], [0, 1], color="gray", linestyle="--", linewidth=0.8)
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1.001)
-    ax.set_xlabel("False positive rate")
-    ax.set_ylabel("True positive rate")
-    ax.set_title(f"ROC per cell type (best_target_score vs is_positive)\n{plotted} cell types with both classes")
-    ax.legend(loc="lower right", fontsize=7, ncol=2)
-    ax.set_aspect("equal")
-    fig.tight_layout()
+    colors = _celltype_curve_colors(n_celltypes, overall=len(curves) > n_celltypes)
+    fig = plot_roc(
+        curves,
+        colors=colors,
+        title=f"ROC per cell type (best_target_score vs is_positive)\n{n_celltypes} cell types with both classes",
+        figsize=(5.0, 5.0),
+    )
+    fig.axes[0].legend(loc="lower right", ncol=2 if len(curves) > 8 else 1)
     fig.savefig(out, dpi=300)
     plt.close(fig)
+
+
+def _celltype_curve_colors(n_celltypes: int, *, overall: bool) -> list[str]:
+    """Return ordered colours for per-cell-type curves plus black for the overall curve."""
+    from regrex.plotting import ordered_colors
+
+    colors = list(ordered_colors([str(i) for i in range(n_celltypes)]).values())
+    return colors + (["black"] if overall else [])
 
 
 def plot_min_gap_per_celltype(per_row_positives: pd.DataFrame, out: Path) -> None:
@@ -244,19 +202,20 @@ def plot_min_gap_per_celltype(per_row_positives: pd.DataFrame, out: Path) -> Non
         logger.warning("Skipping min_gap_per_celltype: no positive rows")
         return
 
-    fig, ax = plt.subplots(figsize=(max(6, 0.5 * len(kept_labels) + 2), 4.5))
+    with publication_style():
+        fig, ax = plt.subplots(figsize=(max(3.5, 0.4 * len(kept_labels) + 1.5), 3.0))
     positions = np.arange(len(kept_labels)) + 1
     parts = ax.violinplot(data, positions=positions, showmeans=False, showmedians=True, showextrema=True)
     bodies = parts["bodies"]
     assert isinstance(bodies, list)
     for body in bodies:
-        body.set_facecolor("darkorange")
-        body.set_edgecolor("black")
-        body.set_alpha(0.6)
+        body.set_facecolor(SIGNAL_COLORS["predicted"])
+        body.set_edgecolor("none")
+        body.set_alpha(0.5)
     rng = np.random.default_rng(0)
     for pos, values in zip(positions, data, strict=True):
         jitter = rng.uniform(-0.15, 0.15, size=values.size)
-        ax.scatter(pos + jitter, values, color="black", s=8, alpha=0.5, zorder=3, linewidths=0)
+        ax.scatter(pos + jitter, values, color=SIGNAL_COLORS["neutral"], s=5, alpha=0.6, zorder=3, linewidths=0)
     ax.set_xticks(positions)
     ax.set_xticklabels(
         [f"{label}\n(n={n})" for label, n in zip(kept_labels, counts, strict=True)], rotation=45, ha="right"
@@ -318,27 +277,16 @@ def plot_accuracy_per_celltype_by_model(per_row_full: pd.DataFrame, out: Path, m
         .astype(int)
     )
 
-    x = np.arange(len(labels))
-    n_models = len(models)
-    width = 0.8 / n_models
-    cmap = plt.get_cmap("tab10")
-    fig, ax = plt.subplots(figsize=(max(8, 0.6 * len(labels) + 2), 5))
-    for i, model in enumerate(models):
-        # Skip NaNs (no rows for this model/label) to avoid matplotlib warnings.
-        values = accuracy.loc[model].to_numpy(dtype=float)
-        offsets = x + (i - (n_models - 1) / 2) * width
-        finite = np.isfinite(values)
-        ax.bar(offsets[finite], values[finite], width, color=cmap(i % 10), label=model_output_subdir(model))
-    ax.set_xticks(x)
-    ax.set_xticklabels(
-        [f"{label}\n(n={n})" for label, n in zip(labels, n_per_label.tolist(), strict=True)], rotation=45, ha="right"
+    table = accuracy.T  # groups (cell types) as index, series (models) as columns
+    table.index = [f"{label}\n(n={n})" for label, n in zip(labels, n_per_label.tolist(), strict=True)]
+    table.columns = [model_output_subdir(model) for model in models]
+    fig = plot_grouped_bars(
+        table,
+        ylabel="top-1 accuracy",
+        title=f"Per cell type top-1 accuracy by model ({len(models)} model{'s' if len(models) != 1 else ''})",
+        figsize=(max(4.0, 0.5 * len(labels) + 1.5), 3.0),
     )
-    ax.set_ylim(0, 1.0)
-    ax.set_ylabel("top-1 accuracy")
-    ax.set_title(f"Per cell type top-1 accuracy by model ({n_models} model{'s' if n_models != 1 else ''})")
-    ax.legend(loc="upper right", fontsize=8)
-    ax.grid(axis="y", linestyle=":", linewidth=0.5, alpha=0.6)
-    fig.tight_layout()
+    fig.axes[0].set_ylim(0, 1.0)
     fig.savefig(out, dpi=300)
     plt.close(fig)
 
@@ -593,31 +541,24 @@ def plot_prediction_heatmap(
         ``output_path``.
     """
     values, cbar_label = normalize_scores(matrix.scores, normalize)
-    if cmap is None:
-        cmap = "viridis" if normalize == "none" else "RdBu_r"
     n_rows, n_cols = values.shape
 
-    fig_w = min(40.0, max(8.0, n_cols * 0.04 + 3.0))
-    fig_h = max(4.0, n_rows * 0.28 + 2.5)
-    fig, ax = plt.subplots(figsize=(fig_w, fig_h))
-
-    if normalize == "none":
-        im = ax.imshow(values, aspect="auto", cmap=cmap)
-    else:
-        vmax = float(np.nanmax(np.abs(values))) or 1.0
-        im = ax.imshow(values, aspect="auto", cmap=cmap, vmin=-vmax, vmax=vmax)
-
-    ax.set_yticks(np.arange(n_rows))
-    ax.set_yticklabels(matrix.celltypes, fontsize=8)
-    ax.set_ylabel("Predicted cell type (model track)")
-
-    if n_cols <= max_xticklabels:
-        ax.set_xticks(np.arange(n_cols))
-        ax.set_xticklabels(matrix.enhancer_ids, rotation=90, fontsize=6)
-        ax.set_xlabel("Enhancer")
-    else:
+    fig = plot_heatmap(
+        values,
+        row_labels=matrix.celltypes,
+        col_labels=matrix.enhancer_ids,
+        kind="sequential" if normalize == "none" else "diverging",
+        cmap=cmap,
+        colorbar_label=cbar_label,
+        ylabel="Predicted cell type (model track)",
+        xlabel="Enhancer" if n_cols <= max_xticklabels else f"Enhancer (n={n_cols}, grouped by target cell type)",
+        title=title,
+        max_tick_labels=max(max_xticklabels, n_rows),
+        figsize=(min(40.0, max(6.0, n_cols * 0.04 + 3.0)), max(3.0, n_rows * 0.22 + 2.0)),
+    )
+    ax = fig.axes[0]
+    if n_cols > max_xticklabels:
         ax.set_xticks([])
-        ax.set_xlabel(f"Enhancer (n={n_cols}, grouped by target cell type)")
 
     for span in spans[1:]:
         ax.axvline(span.start - 0.5, color="white", linewidth=0.6)
@@ -627,11 +568,6 @@ def plot_prediction_heatmap(
         secax.set_xticks([(span.start + span.end - 1) / 2 for span in spans])
         secax.set_xticklabels([span.label for span in spans], rotation=90, fontsize=7)
         secax.set_xlabel("Target cell type (annotated)")
-
-    cbar = fig.colorbar(im, ax=ax, fraction=0.02, pad=0.01)
-    cbar.set_label(cbar_label)
-    ax.set_title(title)
-    fig.tight_layout()
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, dpi=dpi)
