@@ -73,8 +73,6 @@
 # ## Setup
 
 # %%
-import time
-
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -216,8 +214,6 @@ plt.show()
 # same overall dinucleotide composition?
 
 # %%
-torch.cuda.reset_peak_memory_stats()
-started = time.perf_counter()
 ig = rr.contributions(
     model,
     sequence,
@@ -229,9 +225,7 @@ ig = rr.contributions(
     batch_size=1,  # Enformer backward activations need one path point at a time
     seed=42,
 )
-ig_seconds = time.perf_counter() - started
-ig_peak_gb = torch.cuda.max_memory_allocated() / 1e9
-logger.info(f"IG: {ig_seconds:.0f} s, peak GPU memory {ig_peak_gb:.1f} GB, scores {ig.scores.shape}")
+logger.info(f"IG scores {ig.scores.shape}")
 
 # %% [markdown]
 # ### Completeness residual
@@ -326,8 +320,6 @@ dnase_index = 27
 assert metadata.loc[dnase_index, "identifier"] == "ENCFF136DBS"
 dnase_track = model.module.target_names["human"][dnase_index]
 
-torch.cuda.reset_peak_memory_stats()
-started = time.perf_counter()
 ism = rr.contributions(
     model,
     sequence,
@@ -338,9 +330,6 @@ ism = rr.contributions(
     positions=fragment,
     batch_size=ISM_BATCH_SIZE,
 )
-ism_seconds = time.perf_counter() - started
-ism_peak_gb = torch.cuda.max_memory_allocated() / 1e9
-logger.info(f"ISM: {ism_seconds:.0f} s, peak GPU memory {ism_peak_gb:.1f} GB")
 
 # %% [markdown]
 # Each measured variant's predicted effect is the log2 ratio of the summed window with
@@ -522,12 +511,6 @@ pd.DataFrame(
 #   with ISM, not about the explanation.
 # - The locus is in Enformer's test regions, so this is a held-out sequence, but one
 #   locus, one track and one window; it does not measure Enformer's accuracy in general.
-
-# %% [markdown]
-# ## Runtime
-
-# %%
-logger.info(f"IG {ig_seconds:.0f} s (peak {ig_peak_gb:.1f} GB); ISM {ism_seconds:.0f} s (peak {ism_peak_gb:.1f} GB)")
 
 # %% [markdown]
 # ## Loading a finetuned checkpoint
