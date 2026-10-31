@@ -214,6 +214,7 @@ EVENTS = {
     "requested fast": ({"event_name": "workflow_dispatch", "inputs.suite": "fast"}, "fast"),
 }
 FAST_FILTER = "-m|not slow and not integration and not heavy|--no-cov"
+PARALLEL = "-n|logical|--dist|loadscope"
 
 
 def _step(job: str, name: str) -> dict:
@@ -276,8 +277,8 @@ def test_each_event_selects_its_suite(tmp_path, event):
 
 
 def test_fast_suite_filters_markers_and_all_cpu_suite_keeps_full_collection(tmp_path):
-    assert _pytest_arguments(tmp_path, "fast") == f"run|pytest|tests/|{FAST_FILTER}|"
-    assert _pytest_arguments(tmp_path, "all-cpu") == "run|pytest|tests/|"
+    assert _pytest_arguments(tmp_path, "fast") == f"run|pytest|tests/|{PARALLEL}|{FAST_FILTER}|"
+    assert _pytest_arguments(tmp_path, "all-cpu") == f"run|pytest|tests/|{PARALLEL}|"
 
 
 def test_an_unknown_suite_fails_the_run(tmp_path):

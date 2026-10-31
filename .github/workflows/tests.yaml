@@ -78,6 +78,11 @@ jobs:
       run: |
         uv sync --group dev --group s3
 
+    - name: Show runner resources
+      run: |
+        echo "CPUs: $(nproc)"
+        free -g
+
     - name: Run tests
       # tests/test_resource_policy.py runs this script for each suite. `--run-heavy` is
       # never passed: tests marked `heavy` (full-width models, pretrained downloads) are
@@ -85,7 +90,9 @@ jobs:
       env:
         SUITE: ${{ needs.select.outputs.suite }}
       run: |
-        PYTEST_ARGS=(tests/)
+        # One worker per logical CPU. loadscope keeps each module (and its module-scoped
+        # fixtures, such as the trained models in test_training_run.py) on one worker.
+        PYTEST_ARGS=(tests/ -n logical --dist loadscope)
         if [[ "$SUITE" == "all-cpu" ]]; then
           echo "all-cpu suite: every test except heavy ones, including slow and integration."
         elif [[ "$SUITE" == "fast" ]]; then
