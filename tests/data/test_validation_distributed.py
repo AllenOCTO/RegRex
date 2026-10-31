@@ -1,5 +1,6 @@
 """Real two-rank CPU validation, with bounded workers and no external services."""
 
+import functools
 import json
 import multiprocessing
 import os
@@ -214,6 +215,19 @@ def _rank_worker(rank, store, rendezvous, output, scenario):
         Path(output).write_text(json.dumps(result), encoding="utf-8")
 
 
+@functools.cache
+def _rank_context() -> multiprocessing.context.BaseContext:
+    """Fork each rank from one server that has already imported this module.
+
+    Each rank still starts as a fresh child process with no test state, but it skips the ~10 s
+    of torch, Lightning and regrex imports a ``spawn`` start pays per rank. The server inherits
+    the environment of the first ``_run_ranks`` call, which every call sets the same way.
+    """
+    context = multiprocessing.get_context("forkserver")
+    context.set_forkserver_preload([__name__])
+    return context
+
+
 def _run_ranks(tmp_path, store, scenario, monkeypatch):
     """Use one wall-clock join deadline, then terminate/kill any stranded child."""
     monkeypatch.setenv("OMP_NUM_THREADS", "1")
@@ -222,7 +236,7 @@ def _run_ranks(tmp_path, store, scenario, monkeypatch):
     monkeypatch.setenv("GLOO_SOCKET_IFNAME", "lo")
     rendezvous = tmp_path / "rendezvous"
     outputs = [tmp_path / f"rank-{rank}.json" for rank in range(_WORLD_SIZE)]
-    context = multiprocessing.get_context("spawn")
+    context = _rank_context()
     processes = []
     try:
         deadline = time.monotonic() + _PROCESS_TIMEOUT
