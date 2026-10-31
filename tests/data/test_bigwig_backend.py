@@ -84,6 +84,36 @@ def test_corrupt_track_is_not_treated_as_empty(tmp_path, bins):
 
 @pytest.mark.parametrize("bins", [1, 4])
 @pytest.mark.parametrize("agg", ["mean", "sum"])
+@pytest.mark.parametrize("signal_value", [float("nan"), float("inf"), -float("inf")])
+def test_nonfinite_records_are_rejected_not_filled_as_uncovered(tmp_path, bins, agg, signal_value):
+    path = tmp_path / "nonfinite.bw"
+    with pyBigWig.open(str(path), "w") as bw:
+        bw.addHeader([("chr1", 200)])
+        bw.addEntries(["chr1", "chr1"], [0, 50], ends=[50, 100], values=[signal_value, 2.0])
+    with pytest.raises(RuntimeError, match="Nonfinite stored signal") as caught:
+        read_bigwig_for_windows(path, ["1"], [0], [100], [0], [0], bins, 100, agg)
+    assert str(path) in str(caught.value)
+    assert "chr1:0-50" in str(caught.value)
+    # Validate selected biological intervals, not unrelated parts of the track.
+    actual, mask = read_bigwig_for_windows(path, ["chr1"], [100], [200], [0], [0], bins, 100, agg)
+    np.testing.assert_array_equal(actual, 0)
+    assert mask.all()
+
+
+@pytest.mark.parametrize("bins", [1, 4])
+@pytest.mark.parametrize("agg", ["mean", "sum"])
+@pytest.mark.parametrize("missing_contig", [False, True])
+def test_bigbed_is_rejected_before_querying(tmp_path, bins, agg, missing_contig):
+    path = tmp_path / "intervals.bb"
+    writer = pybigtools.open(str(path), "w")
+    writer.write({"chr1": 100}, iter([("chr1", 0, 50, "feature\t2\t+")]))
+    with pytest.raises(RuntimeError, match="Expected a BigWig") as caught:
+        read_bigwig_for_windows(path, ["absent" if missing_contig else "chr1"], [0], [100], [0], [0], bins, 100, agg)
+    assert str(path) in str(caught.value)
+
+
+@pytest.mark.parametrize("bins", [1, 4])
+@pytest.mark.parametrize("agg", ["mean", "sum"])
 def test_zero_total_signal_does_not_mean_empty_track(tmp_path, bins, agg):
     path = tmp_path / "cancelling.bw"
     with pyBigWig.open(str(path), "w") as bw:
@@ -159,13 +189,22 @@ def test_invalid_coordinates_keep_path_and_window_diagnostics(signal, start, end
     assert f"1:{start}-{end}" in str(caught.value)
 
 
-def test_raw_reads_are_bounded_even_with_bins_larger_than_cap(signal, monkeypatch):
+@pytest.mark.parametrize("agg", ["mean", "sum"])
+@pytest.mark.parametrize("cap", [3, 8, 11])
+def test_raw_reads_are_bounded_even_with_bins_larger_than_cap(signal, monkeypatch, agg, cap):
     opened = pybigtools.open
     calls = []
 
     class ObservedReader:
         def __init__(self, path):
             self.reader = opened(path)
+
+        @property
+        def is_bigwig(self):
+            return self.reader.is_bigwig
+
+        def records(self, *args):
+            return self.reader.records(*args)
 
         def chroms(self):
             return self.reader.chroms()
@@ -183,21 +222,28 @@ def test_raw_reads_are_bounded_even_with_bins_larger_than_cap(signal, monkeypatc
 
     monkeypatch.setattr(pybigtools, "open", ObservedReader)
     queries, _ = backend.prepare_window_queries(["1"], [0], [32], [0], [0], 4, 32)
-    actual = backend.read_pybigtools_queries(signal, queries, 1, 4, "mean", max_raw_query_bases=3)
-    expected, _ = interval_reference(signal, ["1"], [0], [32], [0], [0], 4, 32, "mean")
+    actual = backend.read_pybigtools_queries(signal, queries, 1, 4, agg, max_raw_query_bases=cap)
+    expected, _ = interval_reference(signal, ["1"], [0], [32], [0], [0], 4, 32, agg)
     np.testing.assert_allclose(actual, expected, rtol=1e-6)
-    assert max(calls) <= 3
+    assert max(calls) <= cap
     assert sum(calls) == 32
 
 
 @pytest.mark.parametrize("fail", [False, True])
-def test_bounded_bed_and_reader_are_cleaned_up_even_on_lazy_failure(signal, monkeypatch, fail):
+def test_construction_batch_bed_and_reader_are_cleaned_up_even_on_lazy_failure(signal, monkeypatch, fail):
     opened = pybigtools.open
     paths, closed, sizes = [], [], []
 
     class ObservedReader:
         def __init__(self, path):
             self.reader = opened(path)
+
+        @property
+        def is_bigwig(self):
+            return self.reader.is_bigwig
+
+        def records(self, *args):
+            return self.reader.records(*args)
 
         def chroms(self):
             return self.reader.chroms()
@@ -219,7 +265,6 @@ def test_bounded_bed_and_reader_are_cleaned_up_even_on_lazy_failure(signal, monk
             closed.append(True)
 
     monkeypatch.setattr(pybigtools, "open", ObservedReader)
-    monkeypatch.setattr(backend, "MAX_BED_ROWS", 2)
     args = (signal, ["chr1"] * 5, [100, 0, 40, 80, 12], [110, 8, 60, 90, 15], [0] * 5, [0] * 5, 1, 32, "mean")
     if fail:
         with pytest.raises(RuntimeError, match="synthetic lazy read failure"):
@@ -228,10 +273,10 @@ def test_bounded_bed_and_reader_are_cleaned_up_even_on_lazy_failure(signal, monk
         actual, _ = read_bigwig_for_windows(*args)
         expected, _ = interval_reference(*args)
         np.testing.assert_allclose(actual, expected, rtol=1e-6)
-        assert sizes == [2, 2, 1]
+        assert sizes == [5]
     assert closed == [True]
     assert paths and all(not path.exists() for path in paths)
-    assert max(sizes) <= 2
+    assert max(sizes) == 5
 
 
 def test_default_reader_closes_handle_on_query_failure(signal, monkeypatch):
@@ -241,6 +286,13 @@ def test_default_reader_closes_handle_on_query_failure(signal, monkeypatch):
     class FailingReader:
         def __init__(self, path):
             self.reader = opened(str(path))
+
+        @property
+        def is_bigwig(self):
+            return self.reader.is_bigwig
+
+        def records(self, *args):
+            return self.reader.records(*args)
 
         def chroms(self):
             return self.reader.chroms()

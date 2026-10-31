@@ -11,11 +11,11 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data.preparation.zarr_build import _compute_target_windows, _prepare_windows, compute_target_window
+from regrex.data.preparation.zarr_build import _prepare_windows
 from regrex.data.storage import annotation_storage, sequence_integrity
 from regrex.data.storage.annotation_access import publish_frame
 from regrex.data.storage.annotations import InvalidAnnotationError
-from regrex.data.targets.target_geometry import TargetAlignment, target_bounds
+from regrex.data.targets.target_geometry import TargetAlignment, compute_target_windows
 from regrex.utils.crop_geometry import clip_window_to_chromosome
 from regrex.utils.sequence_encoding import seq_to_indices, to_one_hot
 from regrex.utils.sequence_utils import adjust_sequence_to_length
@@ -154,6 +154,29 @@ def test_all_filtered_rows_raise(chroms: list[str]) -> None:
     _assert_preparation_matches(windows, {"chr1": 5}, 7, 0)
 
 
+def _scalar_target_window(
+    start: int,
+    end: int,
+    left_pad: int,
+    right_pad: int,
+    seq_length: int,
+    target_length: int,
+    bin_size: int,
+    alignment: TargetAlignment,
+) -> tuple[int, int, int, int]:
+    """Independent Python-integer reference; deliberately uses no production geometry helpers."""
+    assert end - start + left_pad + right_pad == seq_length
+    if alignment == "bin_grid":
+        offset = ((seq_length // bin_size - target_length // bin_size) // 2) * bin_size
+    else:
+        offset = (seq_length - target_length) // 2
+    nominal_start = start - left_pad + offset
+    nominal_end = nominal_start + target_length
+    real_start = max(start, nominal_start)
+    real_end = min(end, nominal_end)
+    return real_start, real_end, max(0, real_start - nominal_start), max(0, nominal_end - real_end)
+
+
 @pytest.mark.parametrize(
     ("L", "target_length", "bin_size", "alignment"),
     [
@@ -162,6 +185,9 @@ def test_all_filtered_rows_raise(chroms: list[str]) -> None:
         (17, 6, 3, "bp_centered"),
         (7, 7, 1, "bin_grid"),
         (8, 1, 1, "bp_centered"),
+        (2114, 500, 500, "bp_centered"),
+        (2048, 896, 128, "bin_grid"),
+        (2048, 896, 128, "bp_centered"),
     ],
 )
 def test_vector_targets_match_scalar(L: int, target_length: int, bin_size: int, alignment: TargetAlignment) -> None:
@@ -173,18 +199,35 @@ def test_vector_targets_match_scalar(L: int, target_length: int, bin_size: int, 
     windows.loc[102] = ["short", 4, 5]
     prepared = _prepare_windows(windows, {"chr1": 103, "tiny": 1, "short": 5}, L, 3, name="test")
     arrays = [prepared[column].to_numpy() for column in ("start", "end", "left_pad", "right_pad")]
-    offset, _ = target_bounds(L, target_length, bin_size, alignment)
-    actual = _compute_target_windows(*arrays, L, target_length, offset)
+    actual = compute_target_windows(*arrays, L, target_length, bin_size, alignment)
     expected = [
-        compute_target_window(*(int(value) for value in row), L, target_length, bin_size, alignment)
+        _scalar_target_window(*(int(value) for value in row), L, target_length, bin_size, alignment)
         for row in zip(*arrays, strict=True)
     ]
     np.testing.assert_array_equal(np.column_stack(actual), expected)
 
 
+@pytest.mark.parametrize("alignment", ["bin_grid", "bp_centered"])
+@pytest.mark.parametrize(
+    "dtype,start",
+    [(dtype, start) for dtype in (np.int64, np.uint64, object) for start in (0, 100, 2**63 - 9)]
+    + [(np.uint64, 2**64 - 9), (object, 2**64 - 9), (object, 2**64 + 100)],
+)
+def test_target_padding_and_integer_boundaries_match_scalar(alignment: TargetAlignment, dtype, start: int) -> None:
+    L = 8
+    # Include every pad combination, targets entirely in padding, and both edges.
+    rows = [(start, start + L - lp - rp, lp, rp) for lp in range(L) for rp in range(L - lp)]
+    arrays = np.array(rows, dtype=dtype).T
+    for target_length, bin_size in [(8, 2), (6, 2), (2, 2), (1, 1)]:
+        actual = compute_target_windows(*arrays, L, target_length, bin_size, alignment)
+        expected = [_scalar_target_window(*row, L, target_length, bin_size, alignment) for row in rows]
+        np.testing.assert_array_equal(np.column_stack(actual), np.array(expected, dtype=object))
+        np.testing.assert_array_equal(actual[1] - actual[0] + actual[2] + actual[3], target_length)
+
+
 def test_vector_targets_reject_inconsistent_geometry() -> None:
     with pytest.raises(AssertionError, match="Inconsistent window geometry"):
-        _compute_target_windows(np.array([0]), np.array([5]), np.array([0]), np.array([0]), 7, 3, 2)
+        compute_target_windows(np.array([0]), np.array([5]), np.array([0]), np.array([0]), 7, 3, 1)
 
 
 def _scalar_hashes(values: np.ndarray) -> np.ndarray:

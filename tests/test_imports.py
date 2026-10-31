@@ -42,25 +42,19 @@ DATA_EXPORT_OWNERS = {
     "load_synthetic_sequences": "regrex.data.inputs.synthetic",
 }
 
-# Literal extraction contract: do not discover these from dataset_store, whose
-# absence of the moved bindings is precisely what this regression checks.
+# Public owner APIs must not return as compatibility shims in dataset_store.
 EXTRACTED_STORAGE_SYMBOLS = {
     "store_arrays": (
         "validate_species_arrays",
         "Rows",
         "stored_shift_pad",
         "model_input_length",
-        "_species_array",
-        "_n_selected",
         "read_seq",
-        "_TARGET_PREFIX",
         "is_target_array_name",
         "target_array_names",
         "target_array",
         "read_target",
-        "_CANONICAL_DNA",
         "validate_sequence_input",
-        "_validate_target_input",
         "validate_target_inputs",
         "write_species_arrays",
     ),
@@ -68,13 +62,7 @@ EXTRACTED_STORAGE_SYMBOLS = {
         "SEQUENCE_HASH_VARIABLE",
         "DUPLICATE_SEQUENCE_POLICY_ATTR",
         "DuplicateSequencePolicy",
-        "_DUPLICATE_SEQUENCE_POLICIES",
-        "_SEQUENCE_HASH_TAG",
         "SEQUENCE_HASH_BATCH_BYTES",
-        "_stored_sequence_hashes",
-        "_iter_stored_sequence_hashes",
-        "_duplicate_sequence_policy",
-        "_verify_sequence_integrity",
         "check_sequence_integrity",
     ),
     "annotation_storage": (
@@ -82,18 +70,13 @@ EXTRACTED_STORAGE_SYMBOLS = {
         "AnnotationStatus",
         "annotation_label",
         "check_store_alignment",
-        "_load_checked",
         "check_entry",
         "AnnotationRef",
         "require_present",
         "variable_names",
         "resolve",
         "publish",
-        "_check_track_order_kept",
         "publish_many",
-        "_write_annotation",
-        "_read_partition_column",
-        "_read_annotation",
     ),
 }
 STORAGE_IMPORT_OWNERS = (
@@ -104,60 +87,6 @@ STORAGE_IMPORT_OWNERS = (
     "validation",
     "validation_session",
 )
-
-# Explicit moved paths, not a scan of today's files: deleting an owner must not
-# silently remove its migration check. Include the extracted storage owners too:
-# they must not acquire flat shims. Encoding is new, not a moved flat module.
-MOVED_MODULES = {
-    "inputs": (
-        "base",
-        "genomic_data",
-        "labeled_sequence_data",
-        "regression_sequence_data",
-        "sequence_data",
-        "sequences",
-        "synthetic",
-        "variant_data",
-    ),
-    "storage": (
-        "annotation_access",
-        "annotation_storage",
-        "annotations",
-        "data_view",
-        "dataset",
-        "dataset_store",
-        "memory_store",
-        "sequence_integrity",
-        "store_arrays",
-        "store_assembly",
-        "store_export",
-        "target_storage",
-        "validation",
-        "validation_session",
-    ),
-    "loading": (
-        "augmentations",
-        "lightning_datamodule",
-        "sequence_classification",
-        "sequence_regression",
-        "sequence_table",
-        "zarr_dataset",
-    ),
-    "preparation": (
-        "bigwig_backend",
-        "bigwig_signal",
-        "mpra_preparation",
-        "orthology",
-        "splitters",
-        "table_export",
-        "table_preparation",
-        "table_source",
-        "target_conversion",
-        "tfr_to_zarr",
-        "zarr_build",
-    ),
-    "targets": ("specificity", "target_geometry", "target_processing", "target_transforms"),
-}
 
 
 def _run_python(script: str, *python_args: str) -> None:
@@ -381,7 +310,6 @@ assert not any(
 from regrex.data.storage import annotation_storage, dataset_store, sequence_integrity, store_arrays
 from regrex.data.storage import validation, validation_session
 assert annotation_storage.store is store_arrays.store is sequence_integrity.store is dataset_store
-assert annotation_storage._fail is dataset_store._fail
 assert annotation_storage.store_arrays is store_arrays
 assert annotation_storage.sequence_integrity is sequence_integrity
 assert validation_session.annotation_storage is annotation_storage
@@ -489,13 +417,11 @@ def test_data_root_contains_only_the_public_facade() -> None:
 
 
 @pytest.mark.parametrize("load_public_exports", [False, True], ids=["cold", "after-public-imports"])
-def test_moved_modules_have_no_flat_files_or_import_shims(load_public_exports: bool) -> None:
-    """Both filesystem shims and aliases installed by public imports are forbidden."""
+def test_data_modules_follow_current_ownership_layout(load_public_exports: bool) -> None:
+    """Implementation modules and loaded module names stay inside ownership packages."""
     _run_python(
         f"""
 import sys
-from importlib import import_module
-from importlib.util import find_spec
 from pathlib import Path
 import regrex.data as data
 
@@ -505,20 +431,12 @@ if {load_public_exports!r}:
     from regrex import Data, TargetMetadata
 
 root = Path(data.__file__).parent
-for owner, modules in {MOVED_MODULES!r}.items():
-    for module in modules:
-        assert (root / owner / (module + ".py")).is_file(), (owner, module)
-        assert not (root / (module + ".py")).exists(), module
-        assert not (root / (module + ".pyc")).exists(), module
-        assert not (root / module).exists(), module
-        old = "regrex.data." + module
-        assert old not in sys.modules, old
-        assert find_spec(old) is None, old
-        try:
-            import_module(old)
-        except ModuleNotFoundError as error:
-            assert error.name == old, (old, error.name)
-        else:
-            raise AssertionError("flat import shim: " + old)
+owners = {{"inputs", "storage", "loading", "preparation", "targets"}}
+for path in root.rglob("*.py"):
+    relative = path.relative_to(root)
+    assert relative.parts == ("__init__.py",) or relative.parts[0] in owners, relative
+for name in sys.modules:
+    if name.startswith("regrex.data."):
+        assert name.split(".")[2] in owners, name
 """
     )

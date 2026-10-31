@@ -16,6 +16,39 @@
 Package initializers only expose exports. Internal integrations should import the
 owning module directly. Dataset layouts and validation guarantees are unchanged.
 
+## Migrating deep imports
+
+Public imports from `regrex.data` and `regrex` remain stable. Prefer public exports
+in user-facing configs, for example `_target_: regrex.data.RandomSequenceProvider`;
+Hydra resolves this to the same class as the internal owner. Internal package code
+imports owning modules directly rather than going through the public facade.
+
+For deep imports, replace `regrex.data.<module>` using the table below, retaining
+the symbol suffix. Update custom scripts, configs and monkeypatch targets too.
+No dataset schema migration is required, and removed deep modules have no shims.
+
+| Modules previously under `regrex.data` | Current owning prefix |
+| --- | --- |
+| `base`, `sequence_data`, `genomic_data`, `variant_data`, `labeled_sequence_data`, `regression_sequence_data`, `sequences`, `synthetic` | `regrex.data.inputs.` |
+| `dataset`, `dataset_store`, `annotations`, `annotation_access`, `data_view`, `memory_store`, `sequence_inputs`, `store_assembly`, `store_export`, `target_storage`, `validation`, `validation_session` | `regrex.data.storage.` |
+| `zarr_dataset`, `lightning_datamodule`, `sequence_table`, `sequence_classification`, `sequence_regression`, `augmentations` | `regrex.data.loading.` |
+| `table_source`, `table_preparation`, `table_export`, `mpra_preparation`, `splitters`, `orthology`, `bigwig_signal`, `bigwig_backend`, `zarr_build`, `tfr_to_zarr`, `target_conversion` | `regrex.data.preparation.` |
+| `target_geometry`, `target_processing`, `target_transforms` | `regrex.data.targets.` |
+
+In particular, `regrex.data.sequence_inputs` becomes
+`regrex.data.storage.sequence_inputs`. Helpers with split responsibilities have
+more specific destinations:
+
+| Previous helper | Current owner |
+| --- | --- |
+| `regrex.data.target_conversion.one_hot_targets` | `regrex.data.targets.encoding.one_hot_targets` |
+| `regrex.data.specificity.compute_specificity` | `regrex.data.storage.specificity.compute_specificity` |
+| Numerical functions and `score_specificity` in `regrex.data.specificity` | `regrex.data.targets.specificity` |
+
+The construction entry point is now `python -m regrex.data.preparation.zarr_build`.
+The `borzoi_targets/` and `enformer_targets/` resources remain under `regrex/data/`,
+with `regrex.data` as their resource lookup anchor.
+
 ## Sequence containers
 
 The container classes provide a uniform, read-only interface for feeding

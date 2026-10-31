@@ -24,7 +24,7 @@ PERSISTENCE = {
     "regrex.data.preparation.table_export",
     "zarr",
     "xarray",
-} | EXTRACTED_STORAGE
+}
 LIGHTNING = {"lightning", "pytorch_lightning", "regrex.data.loading"}
 DOMAIN = {
     "regrex.data.preparation.splitters",
@@ -117,6 +117,51 @@ def modules_in(owner: str) -> list[str]:
     return modules
 
 
+def facade_imports(imports: set[str]) -> list[str]:
+    """Reject facade access while allowing imports of the actual owning packages."""
+    owners = {"inputs", "storage", "loading", "preparation", "targets"}
+    return sorted(
+        name
+        for name in imports
+        if name == "regrex.data" or (name.startswith("regrex.data.") and name.split(".")[2] not in owners)
+    )
+
+
+def test_internal_imports_use_data_owners_directly() -> None:
+    for path in PACKAGE.rglob("*.py"):
+        relative = path.relative_to(PACKAGE.parent).with_suffix("")
+        is_package = relative.name == "__init__"
+        module = ".".join((relative.parent if is_package else relative).parts)
+        imports = imports_in_source(path.read_text(), module, is_package=is_package)
+        assert not facade_imports(imports), (module, facade_imports(imports))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from regrex.data import open_dataset",
+        "from regrex.data import RegRexDataset as Dataset",
+        "from regrex.data import *",
+        "import regrex.data as data",
+        "from regrex import data as data_api",
+        "from .. import open_dataset",
+        "from ... import data",
+    ],
+)
+@pytest.mark.parametrize("wrapper", ["{}", "def deferred():\n    {}", "if TYPE_CHECKING:\n    {}"])
+def test_facade_audit_catches_indirect_storage_imports(source: str, wrapper: str) -> None:
+    imports = imports_in_source(wrapper.format(source), "regrex.data.preparation.table_preparation")
+    assert facade_imports(imports)
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["from regrex.data import storage", "from ..storage.dataset import open_dataset", "from .. import inputs"],
+)
+def test_facade_audit_allows_direct_owner_imports(source: str) -> None:
+    assert not facade_imports(imports_in_source(source, "regrex.data.preparation.table_preparation"))
+
+
 @pytest.mark.parametrize(
     ("module", "forbidden"),
     [
@@ -184,35 +229,6 @@ def test_sequence_inputs_reads_from_array_owner() -> None:
         "regrex.data.storage.store_arrays.stored_shift_pad",
     } <= imports
     assert_import_boundary(imports, {"regrex.data.storage.dataset_store"})
-
-
-@pytest.mark.parametrize("owner", ["dataset_store", "store_arrays", "sequence_integrity"])
-@pytest.mark.parametrize(
-    "dependency",
-    [
-        "storage.annotation_storage",
-        "storage.annotation_access",
-        "loading.zarr_dataset",
-        "preparation.table_preparation",
-    ],
-)
-@pytest.mark.parametrize("style", ["absolute", "from-parent", "relative", "star"])
-@pytest.mark.parametrize("wrapper", ["{}", "def deferred():\n    {}", "if TYPE_CHECKING:\n    {}"])
-def test_storage_audit_rejects_reverse_import_snippets(owner: str, dependency: str, style: str, wrapper: str) -> None:
-    module = f"regrex.data.storage.{owner}"
-    parent, _, name = dependency.rpartition(".")
-    qualified = f"regrex.data.{dependency}"
-    relative = "." if parent == "storage" else f"..{parent}"
-    sources = {
-        "absolute": f"import {qualified} as wrong_owner",
-        "from-parent": f"from regrex.data.{parent} import {name} as wrong_owner",
-        "relative": f"from {relative} import {name} as wrong_owner",
-        "star": f"from {qualified} import *",
-    }
-    imports = imports_in_source("raise RuntimeError('do not execute')\n" + wrapper.format(sources[style]), module)
-    assert imports == {qualified}
-    with pytest.raises(AssertionError, match="Forbidden dependencies"):
-        assert_import_boundary(imports, STORAGE_FORBIDDEN[module], allowed=ANNOTATION_SCHEMA)
 
 
 @pytest.mark.parametrize("module", list(STORAGE_FORBIDDEN))
@@ -293,6 +309,31 @@ def test_target_encoding_is_numpy_only_apart_from_logging() -> None:
         ("from ..loading import zarr_dataset", "regrex.data.targets.encoding", "regrex.data.loading.zarr_dataset"),
         ("from zarr import open_group", "regrex.data.targets.specificity", "zarr.open_group"),
         ("import xarray as xr", "regrex.data.targets.specificity", "xarray"),
+        (
+            "import regrex.data.storage.store_arrays as arrays",
+            "regrex.data.preparation.table_preparation",
+            "regrex.data.storage.store_arrays",
+        ),
+        (
+            "from ..storage import sequence_integrity as integrity",
+            "regrex.data.preparation.table_preparation",
+            "regrex.data.storage.sequence_integrity",
+        ),
+        (
+            "from regrex.data.storage.annotation_storage import *",
+            "regrex.data.preparation.table_preparation",
+            "regrex.data.storage.annotation_storage",
+        ),
+    ]
+    + [
+        (source, f"regrex.data.storage.{owner}", expected)
+        for owner in ("dataset_store", "store_arrays", "sequence_integrity")
+        for source, expected in (
+            ("from . import annotation_storage as annotations", "regrex.data.storage.annotation_storage"),
+            ("from regrex.data.storage import annotation_access", "regrex.data.storage.annotation_access"),
+            ("import regrex.data.loading.zarr_dataset as dataset", "regrex.data.loading.zarr_dataset"),
+            ("from ..preparation.table_preparation import *", "regrex.data.preparation.table_preparation"),
+        )
     ],
 )
 @pytest.mark.parametrize("wrapper", ["{}", "def deferred():\n    {}", "if TYPE_CHECKING:\n    {}"])
@@ -306,8 +347,10 @@ def test_ast_audit_catches_absolute_relative_and_deferred_imports(
     # snippets are only parsed, never executed to discover their dependencies.
     imports = imports_in_source("raise RuntimeError('do not execute')\n" + wrapper.format(source), module)
     assert imports == {expected}
-    forbidden = PERSISTENCE | LIGHTNING | {"regrex.data.preparation"}
+    forbidden = STORAGE_FORBIDDEN.get(module, PERSISTENCE | LIGHTNING | {"regrex.data.preparation"})
     assert violations(imports, forbidden, allowed=ANNOTATION_SCHEMA) == [expected]
+    with pytest.raises(AssertionError, match="Forbidden dependencies"):
+        assert_import_boundary(imports, forbidden, allowed=ANNOTATION_SCHEMA)
 
 
 @pytest.mark.parametrize(
@@ -332,19 +375,6 @@ def test_preparation_can_import_annotation_schema_but_not_persistence(source: st
     assert violations(mixed, PERSISTENCE, allowed=ANNOTATION_SCHEMA) == [
         "regrex.data.storage.annotation_access.publish_frame",
     ]
-
-
-@pytest.mark.parametrize("owner", ["store_arrays", "sequence_integrity", "annotation_storage"])
-@pytest.mark.parametrize("wrapper", ["{}", "def deferred():\n    {}", "if TYPE_CHECKING:\n    {}"])
-@pytest.mark.parametrize("relative", [False, True], ids=["absolute", "relative"])
-def test_preparation_cannot_bypass_persistence_via_extracted_owners(owner: str, wrapper: str, relative: bool) -> None:
-    qualified = f"regrex.data.storage.{owner}"
-    assert qualified in PERSISTENCE
-    source = f"from ..storage import {owner} as extracted" if relative else f"import {qualified} as extracted"
-    imports = imports_in_source(wrapper.format(source), "regrex.data.preparation.table_preparation")
-    assert imports == {qualified}
-    with pytest.raises(AssertionError, match="Forbidden dependencies"):
-        assert_import_boundary(imports, PERSISTENCE | LIGHTNING, allowed=ANNOTATION_SCHEMA)
 
 
 def test_ast_audit_resolves_relative_imports_in_package_initializers() -> None:

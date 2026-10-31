@@ -11,9 +11,10 @@ from torch.utils.data import DataLoader
 
 from regrex.data.loading.augmentations import ReverseComplement, StochasticShift
 from regrex.data.loading.zarr_dataset import MultiSpecieRandomDataset, SingleSpecieDataset
-from regrex.data.preparation.zarr_build import build_from_cfg, compute_target_window
+from regrex.data.preparation.zarr_build import build_from_cfg
 from regrex.data.storage.annotation_storage import resolve
 from regrex.data.storage.annotations import PROVENANCE_ATTR
+from regrex.data.targets.target_geometry import target_bounds
 from regrex.models.base import ModelConstraints
 from regrex.models.dilated_cnn import DilatedCNN
 from regrex.training.batch_utils import process_finetune_batch, process_multi_batch, process_single_batch
@@ -64,19 +65,19 @@ def signal_config(tmp_path):
 
 def test_exact_target_bounds():
     assert center_crop_bounds(2114, 500) == (807, 1307)
-    assert compute_target_window(0, 2114, 0, 0, 2114, 500, 500, "bp_centered") == (807, 1307, 0, 0)
+    assert target_bounds(2114, 500, 500, "bp_centered") == (807, 1307)
     assert center_crop_bins_to_bp(2048, 128, 7) == (512, 1408)
-    assert compute_target_window(0, 2048, 0, 0, 2048, 896, 128) == (512, 1408, 0, 0)
-    assert compute_target_window(0, 2048, 0, 0, 2048, 896, 128, "bp_centered") == (576, 1472, 0, 0)
+    assert target_bounds(2048, 896, 128, "bin_grid") == (512, 1408)
+    assert target_bounds(2048, 896, 128, "bp_centered") == (576, 1472)
     # Odd differences use the shared helper's end-side tie break.
-    assert compute_target_window(0, 10, 0, 0, 10, 3, 1, "bp_centered") == (3, 6, 0, 0)
+    assert target_bounds(10, 3, 1, "bp_centered") == (3, 6)
 
 
 @pytest.mark.parametrize("alignment", ["bp_centered", "bin_grid"])
 @pytest.mark.parametrize("target_length,bin_size", [(0, 1), (-1, 1), (2115, 1), (501, 500), (500, 0), (500, -1)])
 def test_invalid_geometry_rejected(alignment, target_length, bin_size):
     with pytest.raises(ValueError):
-        compute_target_window(0, 2114, 0, 0, 2114, target_length, bin_size, alignment)
+        target_bounds(2114, target_length, bin_size, alignment)
 
 
 @pytest.mark.parametrize("alignment", [None, "bin_grid", "typo"])
