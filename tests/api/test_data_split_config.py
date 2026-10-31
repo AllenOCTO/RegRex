@@ -12,12 +12,12 @@ import zarr
 from zarr.core.array import AsyncArray
 
 import regrex
-import regrex.data.dataset_store as dataset_store
+import regrex.data.storage.dataset_store as dataset_store
 from regrex import Data
 from regrex._config import _ConfigContext
 from regrex.api import _config_context
-from regrex.data.annotation_access import add_annotation_variable, add_split
-from regrex.data.annotations import InvalidAnnotationError
+from regrex.data.storage.annotation_access import add_annotation_variable, add_split
+from regrex.data.storage.annotations import InvalidAnnotationError
 from regrex.utils.sequence_encoding import NUM_BASES
 from tests.data.store_helpers import make_store
 

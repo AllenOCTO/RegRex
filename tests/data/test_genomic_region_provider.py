@@ -17,7 +17,7 @@ from tempfile import NamedTemporaryFile
 import pytest
 import torch
 
-from regrex.data.sequences import GenomicRegionProvider
+from regrex.data.inputs.sequences import GenomicRegionProvider
 from regrex.utils.sequence_encoding import one_hot_to_seq_torch
 
 

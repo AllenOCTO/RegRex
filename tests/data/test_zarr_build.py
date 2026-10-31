@@ -13,10 +13,8 @@ import pytest
 import zarr
 from pyfaidx import Fasta
 
-from regrex.data import zarr_build as zarr_build_module
-from regrex.data.annotations import PROVENANCE_ATTR
-from regrex.data.dataset_store import DATASET_SCHEMA_VERSION, SCHEMA_VERSION_ATTR, resolve
-from regrex.data.zarr_build import (
+from regrex.data.preparation import zarr_build as zarr_build_module
+from regrex.data.preparation.zarr_build import (
     bigwig_bins_strict,
     build_from_cfg,
     load_chromosome_mapping,
@@ -26,6 +24,8 @@ from regrex.data.zarr_build import (
     translate_chromosome_name,
     write_species,
 )
+from regrex.data.storage.annotations import PROVENANCE_ATTR
+from regrex.data.storage.dataset_store import DATASET_SCHEMA_VERSION, SCHEMA_VERSION_ATTR, resolve
 from regrex.utils.sequence_encoding import PADDING_INDEX
 
 
@@ -460,7 +460,7 @@ class TestWriteSpeciesIntegration:
         return fasta_path, bed_path, bw_path
 
     def test_format2_rejected_before_creating_species(self, temp_dir, test_files):
-        from regrex.data.dataset_store import UnsupportedDatasetError
+        from regrex.data.storage.dataset_store import UnsupportedDatasetError
 
         fasta_path, bed_path, bw_path = test_files
         path = temp_dir / "format2.zarr"
@@ -719,8 +719,8 @@ class TestWriteSpeciesIntegration:
 
     def test_written_coords_are_registered(self, temp_dir, test_files):
         """The builder publishes the sequences/tracks annotations to the annotation inventory."""
-        from regrex.data.annotations import SEQUENCES, annotation_digest
-        from regrex.data.dataset_store import read_inventory
+        from regrex.data.storage.annotations import SEQUENCES, annotation_digest
+        from regrex.data.storage.dataset_store import read_inventory
 
         fasta_path, bed_path, bw_path = test_files
         zarr_path = temp_dir / "test.zarr"
@@ -739,7 +739,7 @@ class TestWriteSpeciesIntegration:
 
         entry = read_inventory(zarr.open_group(str(zarr_path), mode="r")).entry_for("test", "sequences")
         assert entry is not None
-        assert entry.produced_by == "regrex.data.zarr_build.write_species"
+        assert entry.produced_by == "regrex.data.preparation.zarr_build.write_species"
         ref = resolve(str(zarr_path), "test", "sequences")
         digest = annotation_digest(ref.dataset(), SEQUENCES)
         assert (entry.sha256, entry.n_rows) == (digest.sha256, digest.n_rows)
@@ -1596,7 +1596,7 @@ class TestBuildFromCfgMultiSpeciesInventory:
 
         build_from_cfg(cfg)
 
-        from regrex.data.dataset_store import read_inventory
+        from regrex.data.storage.dataset_store import read_inventory
 
         inventory = read_inventory(zarr.open_group(str(zarr_path), mode="r"))
         registered_sequences = {e.species for e in inventory.entries if e.axis == "sequences"}

@@ -29,8 +29,8 @@ import regrex as rr
 import regrex.experiments as rexp
 import regrex.train as train_module
 from regrex._config import _config_path
-from regrex.data.annotation_access import add_annotation_variable, add_split
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.storage.annotation_access import add_annotation_variable, add_split
+from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.models._model_state import _ModelState
 from regrex.models.alphagenome import AlphaGenomeWrapper
 from regrex.models.borzoi import BorzoiWrapper
@@ -460,7 +460,7 @@ def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start, cer
     head-only run, whose saved freezing must not leak into either path. The scheduler is removed
     (``~scheduler``) for a constant learning rate on both paths.
     """
-    from regrex.data.validation import finalize_dataset
+    from regrex.data.storage.validation import finalize_dataset
     from scripts.benchmark_data_startup import _count_work
 
     family = FAMILIES["dilated_cnn"]
@@ -506,7 +506,7 @@ def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start, cer
 
 
 def test_fresh_and_certified_training_have_identical_checkpoints(tmp_path):
-    from regrex.data.validation import finalize_dataset
+    from regrex.data.storage.validation import finalize_dataset
     from scripts.benchmark_data_startup import _count_work
 
     family = FAMILIES["dilated_cnn"]

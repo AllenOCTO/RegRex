@@ -7,9 +7,9 @@ import pybigtools
 import pyBigWig
 import pytest
 
-from regrex.data import bigwig_backend as backend
-from regrex.data.bigwig_signal import bigwig_bins_intervals
-from regrex.data.zarr_build import read_bigwig_for_windows
+from regrex.data.preparation import bigwig_backend as backend
+from regrex.data.preparation.bigwig_signal import bigwig_bins_intervals
+from regrex.data.preparation.zarr_build import read_bigwig_for_windows
 
 
 def interval_reference(path, chroms, starts, ends, left_pads, right_pads, bins, length, agg):

@@ -6,7 +6,7 @@ import pyBigWig
 import torch
 from pyfaidx import Fasta
 
-from regrex.data.zarr_build import bigwig_bins_intervals
+from regrex.data.preparation.bigwig_signal import bigwig_bins_intervals
 from regrex.models import load_model
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_one_hot_torch

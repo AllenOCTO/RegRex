@@ -7,7 +7,7 @@ import pytest
 import torch
 from hydra import compose, initialize_config_dir
 
-from regrex.data.sequences import YamlSequenceProvider
+from regrex.data.inputs.sequences import YamlSequenceProvider
 from regrex.generating.generator import LedidiGenerator, LedidiWithCallback, _PreparedObjectiveLoss
 from regrex.generating.loss_composition import NormalizedLossComposition
 from regrex.generating.objectives import MeanOnStrength, WeightedCompositeObjective
@@ -361,7 +361,7 @@ def test_hydra_reuses_generation_fasta_provider_for_initialization(stage_one_fil
         )
 
     provider = cfg.generator.initialization_sequence_provider
-    assert provider._target_ == "regrex.data.sequences.FileSequenceProvider"
+    assert provider._target_ == "regrex.data.inputs.sequences.FileSequenceProvider"
     assert provider.file_format == "txt"
     assert provider.file_path.endswith(stage_one_file)
 

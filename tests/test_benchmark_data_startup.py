@@ -12,8 +12,8 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data import annotations, dataset_store, validation
-from regrex.data.validation import finalize_dataset
+from regrex.data.storage import annotations, dataset_store, validation
+from regrex.data.storage.validation import finalize_dataset
 from scripts import benchmark_data_startup as benchmark
 from scripts.benchmark_data_startup import _count_work, _measure, _operations
 from tests.data.store_helpers import make_store

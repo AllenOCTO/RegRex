@@ -9,9 +9,9 @@ import numpy as np
 import pandas as pd
 import zarr
 
-from regrex.data.annotation_access import publish_frame
-from regrex.data.annotations import SEQUENCES, VariableInfo, split_info
-from regrex.data.dataset_store import stamp_schema_version
+from regrex.data.storage.annotation_access import publish_frame
+from regrex.data.storage.annotations import SEQUENCES, VariableInfo, split_info
+from regrex.data.storage.dataset_store import stamp_schema_version
 from regrex.utils.sequence_encoding import NUM_BASES
 
 _SPLIT_LIKE_PREFIX = "fold_"

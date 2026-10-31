@@ -10,12 +10,12 @@ import torch
 import zarr
 from torch.utils.data import DataLoader
 
-from regrex.data import dataset_store
-from regrex.data.annotation_access import add_split
-from regrex.data.annotations import InvalidAnnotationError, MissingAnnotationError
-from regrex.data.lightning_datamodule import ZarrDataModule
-from regrex.data.validation_session import ValidationSession
-from regrex.data.zarr_dataset import SingleSpecieDataset
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
+from regrex.data.loading.zarr_dataset import SingleSpecieDataset
+from regrex.data.storage import dataset_store
+from regrex.data.storage.annotation_access import add_split
+from regrex.data.storage.annotations import InvalidAnnotationError, MissingAnnotationError
+from regrex.data.storage.validation_session import ValidationSession
 from regrex.utils.sequence_encoding import NUM_BASES
 from scripts.benchmark_data_startup import _count_work
 from tests.data.store_helpers import make_store

@@ -15,7 +15,7 @@ from tempfile import NamedTemporaryFile
 import pytest
 import torch
 
-from regrex.data.sequences import (
+from regrex.data.inputs.sequences import (
     FileSequenceProvider,
     RandomSequenceProvider,
     YamlSequenceProvider,

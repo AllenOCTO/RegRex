@@ -11,9 +11,9 @@ import pandas as pd
 import torch
 from sklearn.metrics import roc_auc_score
 
-from regrex.data.bigwig_signal import BigWigSignalReader
-from regrex.data.genomic_data import GenomicData
-from regrex.data.sequence_data import SequenceData
+from regrex.data.inputs.genomic_data import GenomicData
+from regrex.data.inputs.sequence_data import SequenceData
+from regrex.data.preparation.bigwig_signal import BigWigSignalReader
 from regrex.evaluation.manifest import (
     ValidatedEnhancerEntry,
     load_table,

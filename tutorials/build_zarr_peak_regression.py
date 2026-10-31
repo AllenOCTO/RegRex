@@ -47,7 +47,7 @@ from pathlib import Path
 from pprint import pprint
 
 from regrex import Data
-from regrex.data.specificity import compute_specificity
+from regrex.data.storage.specificity import compute_specificity
 
 # Edit these to the locations you downloaded the tutorial data into.
 genome_dir = Path("data/genomes/human")  # from s3://regrex-data/genomes/human/

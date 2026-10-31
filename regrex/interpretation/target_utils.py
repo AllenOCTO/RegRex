@@ -32,7 +32,7 @@ def load_target_metadata(species: str = "human", source: str = "enformer") -> pd
         species: Species name ('human' or 'mouse')
         source: Which published track set to read, one of :data:`TARGETS_DIRS`. Borzoi's
             table additionally carries the ``clip_soft`` and ``strand_pair`` columns needed
-            by :class:`regrex.data.target_transforms.SoftClipParams`.
+            by :class:`regrex.data.targets.target_transforms.SoftClipParams`.
 
     Returns:
         The packaged table verbatim; columns depend on ``source``. Enformer:

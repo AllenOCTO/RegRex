@@ -10,7 +10,7 @@ from hydra.core.hydra_config import HydraConfig
 from hydra.utils import instantiate
 from omegaconf import OmegaConf
 
-from regrex.data.lightning_datamodule import ZarrDataModule
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
 from regrex.evaluation import evaluator
 from regrex.evaluation.evaluator import _resolve_data_config
 from regrex.evaluation.manifest import EvaluationManifest
@@ -39,7 +39,7 @@ def test_dataset_loading_ownership(dataset: str, datamodule: str) -> None:
     assert set(identity) == {"zarr_root", "species", "mode"}
     assert not set(identity) & set(loading)
     cfg = _resolve_data_config(dataset, seed=37, datamodule=datamodule)
-    assert cfg._target_ == "regrex.data.lightning_datamodule.ZarrDataModule"
+    assert cfg._target_ == "regrex.data.loading.lightning_datamodule.ZarrDataModule"
     assert cfg.seed == 37
     assert "datamodule" not in cfg
 
@@ -126,7 +126,7 @@ def test_unpackaged_datamodule_yaml_names_missing_directive(
     """A loading preset without ``# @package data`` lands under ``cfg.datamodule`` and is reported as such."""
     (tmp_path / "datamodule").mkdir()
     (tmp_path / "datamodule" / "unpackaged.yaml").write_text(
-        "_target_: regrex.data.lightning_datamodule.ZarrDataModule\nbatch_size: 4\n"
+        "_target_: regrex.data.loading.lightning_datamodule.ZarrDataModule\nbatch_size: 4\n"
     )
     real_compose = evaluator._compose_config
     monkeypatch.setattr(
@@ -138,7 +138,7 @@ def test_unpackaged_datamodule_yaml_names_missing_directive(
         _resolve_data_config("single_species_toy", 37, "unpackaged")
     assert "datamodule=unpackaged" in caplog.text
     cfg = _resolve_data_config("single_species_toy", 37, "toy")
-    assert cfg._target_ == "regrex.data.lightning_datamodule.ZarrDataModule"
+    assert cfg._target_ == "regrex.data.loading.lightning_datamodule.ZarrDataModule"
 
 
 def test_composition_preserves_active_hydra_state() -> None:

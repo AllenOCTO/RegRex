@@ -1,4 +1,4 @@
-"""Unit tests for the TFRecord -> zarr converter (regrex.data.tfr_to_zarr)."""
+"""Unit tests for the TFRecord -> zarr converter (regrex.data.preparation.tfr_to_zarr)."""
 
 import json
 
@@ -10,8 +10,8 @@ import zarr
 from pyfaidx import Fasta
 from torch.utils.data import DataLoader
 
-from regrex.data.dataset_store import UnsupportedDatasetError, resolve
-from regrex.data.tfr_to_zarr import (
+from regrex.data.loading.zarr_dataset import SingleSpecieDataset
+from regrex.data.preparation.tfr_to_zarr import (
     _build_fold_split_map,
     _join,
     _target_invalid_counts,
@@ -21,7 +21,7 @@ from regrex.data.tfr_to_zarr import (
     decode_target,
     extract_padded_indices,
 )
-from regrex.data.zarr_dataset import SingleSpecieDataset
+from regrex.data.storage.dataset_store import UnsupportedDatasetError, resolve
 from regrex.utils.remote_paths import is_remote
 from regrex.utils.sequence_encoding import N_INDEX, seq_to_indices
 from tests.data.store_helpers import make_store
@@ -260,7 +260,7 @@ def test_process_shard_writes_global_indices_and_guards_short_shard(tmp_path, mo
     """The parallel worker writes each record to gstart+j and fails loud on a short shard."""
     import zarr
 
-    import regrex.data.tfr_to_zarr as m
+    import regrex.data.preparation.tfr_to_zarr as m
 
     root = zarr.open_group(str(tmp_path / "d.zarr"), mode="a")
     g = root.require_group("sp")
@@ -373,7 +373,7 @@ def test_assign_dataset_splits_from_folds_rewrites_split_variable(tmp_path):
 
 def test_stored_seq_and_pads_reports_flank_fill_at_a_contig_start(tmp_path):
     """The stored row is the central window extended by shift_pad; only the flank beyond the contig is fill."""
-    from regrex.data.tfr_to_zarr import SOURCE_SPECS, _stored_seq_and_pads
+    from regrex.data.preparation.tfr_to_zarr import SOURCE_SPECS, _stored_seq_and_pads
 
     fasta = tmp_path / "g.fa"
     fasta.write_text(">chr1\n" + "ACGT" * 500 + "\n")

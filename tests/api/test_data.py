@@ -12,19 +12,19 @@ import torch
 import zarr
 from zarr.core.array import AsyncArray
 
-import regrex.data.dataset_store as dataset_store
+import regrex.data.storage.dataset_store as dataset_store
 import regrex.utils.memory as memory
 from regrex import Data
-from regrex.data.annotation_access import add_annotation_variable, add_split
-from regrex.data.annotations import InvalidAnnotationError, MissingAnnotationError
-from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
-from regrex.data.target_storage import (
+from regrex.data.storage.annotation_access import add_annotation_variable, add_split
+from regrex.data.storage.annotations import InvalidAnnotationError, MissingAnnotationError
+from regrex.data.storage.target_storage import (
     TARGET_MATERIALIZATIONS_ATTR,
     TARGET_METADATA_ATTR,
     TARGET_PIPELINE_FINGERPRINT_ATTR,
     TargetMaterializationRecord,
     publish_target_metadata,
 )
+from regrex.data.targets.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
 from regrex.utils.sequence_encoding import (
     N_INDEX,
     NUM_BASES,
@@ -744,7 +744,7 @@ def test_seq_memory_budget_matches_conversion_path(
 
 
 def test_positional_selection_scales_to_large_views() -> None:
-    from regrex.data.data_view import check_positions
+    from regrex.data.storage.data_view import check_positions
 
     count = 100_000
     start = perf_counter()

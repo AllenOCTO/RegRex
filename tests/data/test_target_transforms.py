@@ -6,8 +6,8 @@ import pytest
 import torch
 from borzoi_pytorch.pytorch_borzoi_utils import undo_squashed_scale
 
-from regrex.data.target_processing import TargetStageRecord
-from regrex.data.target_transforms import (
+from regrex.data.targets.target_processing import TargetStageRecord
+from regrex.data.targets.target_transforms import (
     COMPUTE_DTYPE,
     SMOOTHED_RECIPE,
     BorzoiSquashedScale,

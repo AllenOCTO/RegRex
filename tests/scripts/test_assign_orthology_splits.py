@@ -11,9 +11,9 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data import dataset_store
-from regrex.data.annotations import InvalidAnnotationError
-from regrex.data.dataset_store import read_inventory, resolve
+from regrex.data.storage import dataset_store
+from regrex.data.storage.annotations import InvalidAnnotationError
+from regrex.data.storage.dataset_store import read_inventory, resolve
 from tests.data.store_helpers import make_store
 
 _SCRIPT = Path(__file__).parents[2] / "scripts" / "assign_orthology_splits.py"

@@ -1,4 +1,4 @@
-_target_: regrex.data.sequences.GenomicRegionProvider
+_target_: regrex.data.GenomicRegionProvider
 genome_path: ???
 regions:
   - chrom: chr1

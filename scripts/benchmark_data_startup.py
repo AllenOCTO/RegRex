@@ -23,9 +23,9 @@ from unittest.mock import patch
 import zarr
 
 from regrex.api.data import Data
-from regrex.data import annotations, dataset_store, validation
-from regrex.data.lightning_datamodule import ZarrDataModule
-from regrex.data.zarr_dataset import SingleSpecieDataset
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
+from regrex.data.loading.zarr_dataset import SingleSpecieDataset
+from regrex.data.storage import annotations, dataset_store, validation
 from regrex.training.composition import training_data
 from regrex.utils.logger import setup_logger
 

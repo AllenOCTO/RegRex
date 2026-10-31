@@ -9,8 +9,8 @@ import torch
 import zarr
 
 from regrex import Data
-from regrex.data.annotations import InvalidAnnotationError
-from regrex.data.zarr_dataset import SingleSpecieDataset
+from regrex.data.loading.zarr_dataset import SingleSpecieDataset
+from regrex.data.storage.annotations import InvalidAnnotationError
 from regrex.utils.sequence_encoding import N_INDEX, NUM_BASES, PADDING_INDEX, indices_to_onehot
 from tests.data.store_helpers import make_store, publish_annotations
 

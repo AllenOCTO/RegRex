@@ -11,10 +11,10 @@ import zarr
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader, Dataset
 
-from regrex.data.annotation_access import publish_frame
-from regrex.data.dataset_store import stamp_schema_version
-from regrex.data.target_transforms import BorzoiSquashedScale, SoftClipParams
-from regrex.data.zarr_dataset import MultiSpecieRandomDataset
+from regrex.data.loading.zarr_dataset import MultiSpecieRandomDataset
+from regrex.data.storage.annotation_access import publish_frame
+from regrex.data.storage.dataset_store import stamp_schema_version
+from regrex.data.targets.target_transforms import BorzoiSquashedScale, SoftClipParams
 from regrex.evaluation.evaluator import run_evaluation
 from regrex.evaluation.manifest import EvalEntry, EvaluationManifest
 from regrex.evaluation.prediction_cache import PredBundle

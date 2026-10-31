@@ -19,13 +19,13 @@ import pandas as pd
 import zarr
 
 from regrex._config.data import _compose_data_config
-from regrex.data.annotations import (
+from regrex.data.storage.annotations import (
     SEQUENCES,
     TRACKS,
     UNSTRANDED,
     AxisName,
 )
-from regrex.data.data_view import (
+from regrex.data.storage.data_view import (
     SplitChoice,
     annotation_split,
     check_positions,
@@ -33,19 +33,19 @@ from regrex.data.data_view import (
     resolve_view,
     view_config,
 )
-from regrex.data.dataset import RegRexDataset, SpeciesInfo, open_dataset
-from regrex.data.dataset_store import (
+from regrex.data.storage.dataset import RegRexDataset, SpeciesInfo, open_dataset
+from regrex.data.storage.dataset_store import (
     open_store,
     read_seq,
     read_target,
     resolve,
     species_group,
 )
-from regrex.data.memory_store import MemoryStore, build_memory_store
-from regrex.data.sequence_inputs import read_sequence_inputs
-from regrex.data.store_assembly import new_store_destination, publish_new_store, require_new_store_path
-from regrex.data.store_export import publication_from_store_view
-from regrex.data.target_storage import (  # TargetMetadata is re-exported as regrex.TargetMetadata.
+from regrex.data.storage.memory_store import MemoryStore, build_memory_store
+from regrex.data.storage.sequence_inputs import read_sequence_inputs
+from regrex.data.storage.store_assembly import new_store_destination, publish_new_store, require_new_store_path
+from regrex.data.storage.store_export import publication_from_store_view
+from regrex.data.storage.target_storage import (  # TargetMetadata is re-exported as regrex.TargetMetadata.
     TargetMetadata,
     describe_targets,
     verify_materialization,
@@ -61,7 +61,7 @@ if TYPE_CHECKING:
     import torch
     import xarray as xr
 
-    from regrex.data.target_geometry import TargetAlignment
+    from regrex.data.targets.target_geometry import TargetAlignment
 
 type _Array = npt.NDArray[np.generic] | torch.Tensor
 type _Selection = str | Sequence[str] | pd.Series
@@ -351,7 +351,7 @@ class Data:
                 ValueError,
                 f"[{info.name}] strandedness is undeclared; declare it with "
                 "Data.from_arrays(..., track_roles={column: 'strand'}) or, for a stored dataset, register a "
-                "tracks variable with role 'strand' via regrex.data.annotation_access.add_annotation_variable("
+                "tracks variable with role 'strand' via regrex.data.storage.annotation_access.add_annotation_variable("
                 f"store, {info.name!r}, 'tracks', 'strand', values, description=..., role='strand'), one '+', "
                 "'-' or '.' per track, as the only writer while nothing reads the store. Strand is never inferred.",
             )
@@ -512,7 +512,7 @@ class Data:
         Signal extraction uses pybigtools: bounded temporary BED files for scalar
         targets (also for memory builds), and bounded exact raw reads for profiles.
         """
-        from regrex.data.zarr_build import write_species
+        from regrex.data.preparation.zarr_build import write_species
 
         if not isinstance(bigwigs, Mapping) or not bigwigs:
             _fail(ValueError, "bigwigs must be a nonempty mapping of track names to paths.")
@@ -810,7 +810,7 @@ class Data:
             ValueError: Multiple species, empty row/track selection, non-finite
                 targets, or invalid scoring parameters.
         """
-        from regrex.data.specificity import score_specificity
+        from regrex.data.targets.specificity import score_specificity
 
         info = self._single_species("specificity")
         ids = self.sequences["id"].to_numpy()

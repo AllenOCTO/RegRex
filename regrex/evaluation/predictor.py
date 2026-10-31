@@ -11,8 +11,8 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from regrex.data.target_processing import TargetPipeline, TargetTransform
-from regrex.data.target_transforms import BorzoiSquashedScale, build_target_transform
+from regrex.data.targets.target_processing import TargetPipeline, TargetTransform
+from regrex.data.targets.target_transforms import BorzoiSquashedScale, build_target_transform
 from regrex.evaluation.cache_identity import (
     build_dataset_cache_identity,
     build_prediction_cache_identity,
@@ -416,7 +416,7 @@ def inverse_transform_bundle(bundle: PredBundle, transform: TargetTransform) -> 
     directly -- the transform is non-linear, so the mean of un-squashed bins is not the
     un-squashed mean.
 
-    The inverse runs through a :class:`~regrex.data.target_processing.TargetPipeline`, so the
+    The inverse runs through a :class:`~regrex.data.targets.target_processing.TargetPipeline`, so the
     direction and applicable inverses come from each stage's recorded provenance (reverse order,
     with unavailable inverses rejected) rather than being assumed at this call site.
 
@@ -486,7 +486,7 @@ def resolve_inverse_transform(
         spec: ``None`` (report in model space), ``"auto"`` (read the params recorded on the
             dataset, which is what a zarr built by ``tfr_to_zarr`` or a transformed
             ``zarr_build`` carries), or an explicit
-            :func:`~regrex.data.target_transforms.build_target_transform` spec.
+            :func:`~regrex.data.targets.target_transforms.build_target_transform` spec.
         datamodule: Datamodule whose dataset is consulted by ``"auto"``.
         split: Split whose dataset to read.
         track_names: Track order of the predictions being scored.

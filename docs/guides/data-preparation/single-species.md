@@ -154,9 +154,9 @@ For a verified continuous, unstranded assay:
 
 ```python
 from regrex import Data
-from regrex.data.annotation_access import add_annotation_variable
-from regrex.data.dataset_store import resolve
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.storage.annotation_access import add_annotation_variable
+from regrex.data.storage.dataset_store import resolve
+from regrex.data.storage.target_storage import publish_target_metadata
 
 store, species = "/path/to/dataset.zarr", "human"
 tracks = resolve(store, species, "tracks").read()
@@ -237,7 +237,7 @@ so synthetic flank bases remain invalid even when shifted into the model input.
 Real genomic `N` bases remain valid content. A store with a `shift_pad` flank
 requires both wide-padding variables for every crop, centered or shifted; without
 them, rebuild the dataset or publish the variables with
-`regrex.data.annotation_access.set_annotation_variables`.
+`regrex.data.storage.annotation_access.set_annotation_variables`.
 
 If `target_length` is omitted, it defaults to `sequence_length`. If **both**
 `bin_size` and `target_length` are omitted, the existing BED-region mode scores
@@ -492,7 +492,7 @@ species:
 Run the preprocessing script with your configuration:
 
 ```bash
-uv run python -m regrex.data.zarr_build preprocess=single_species
+uv run python -m regrex.data.preparation.zarr_build preprocess=single_species
 ```
 
 This will:
@@ -593,7 +593,7 @@ docker run --rm -v /data/:/data \
   > tests/fixtures/toy_dataset/chr20-22_subset.fa
 
 # Build toy dataset
-uv run python -m regrex.data.zarr_build preprocess=toy_single_species
+uv run python -m regrex.data.preparation.zarr_build preprocess=toy_single_species
 ```
 
 See `tests/fixtures/toy_dataset/` for the complete example.
@@ -634,7 +634,7 @@ Then check that the created dataset matches these summaries:
 import pandas as pd
 import zarr
 
-from regrex.data.dataset_store import resolve
+from regrex.data.storage.dataset_store import resolve
 
 # Registered sequence annotation from the built dataset
 df = resolve("tests/fixtures/toy_dataset/dataset.zarr", "Homo_sapiens", "sequences").read()

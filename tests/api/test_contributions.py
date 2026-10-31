@@ -10,7 +10,7 @@ import pytest
 import torch
 
 import regrex
-from regrex.data.sequence_data import SequenceData
+from regrex.data.inputs.sequence_data import SequenceData
 from regrex.interpretation import integrated_gradients
 from regrex.utils.sequence_encoding import NUM_BASES, PADDING_INDEX, indices_to_seq
 from regrex.utils.sequence_utils import content_mask_for_padding

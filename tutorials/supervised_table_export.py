@@ -46,8 +46,8 @@ import numpy as np
 import pandas as pd
 
 import regrex
-from regrex.data.sequence_regression import SequenceRegressionDataModule
-from regrex.data.splitters import ColumnSplitter
+from regrex.data.loading.sequence_regression import SequenceRegressionDataModule
+from regrex.data.preparation.splitters import ColumnSplitter
 
 workdir = Path(tempfile.mkdtemp(prefix="regrex-table-export-"))
 rng = np.random.default_rng(7)
@@ -186,8 +186,8 @@ assert sequence[6 + 20] == "N" and mask[6 + 20]  # the construct's own ambiguous
 # operation did; it does not keep the table itself.
 
 # %%
-from regrex.data.annotations import PROVENANCE_ATTR
-from regrex.data.dataset_store import resolve
+from regrex.data.storage.annotations import PROVENANCE_ATTR
+from regrex.data.storage.dataset_store import resolve
 
 provenance = resolve(report.store_path, "Homo_sapiens", "sequences").dataset().attrs[PROVENANCE_ATTR]
 {key: provenance[key] for key in ("rows", "sequence", "split")}
@@ -274,7 +274,7 @@ reopened.sequences[["id", "partition", "source_row", "left_pad", "right_pad"]].t
 # scalar target bin is valid for every row.
 
 # %%
-from regrex.data.lightning_datamodule import ZarrDataModule
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
 
 loader = ZarrDataModule(**dict(reopened.config), batch_size=4, num_workers=0, pin_memory=False)
 loader.setup("train")
@@ -289,7 +289,7 @@ batch["content_mask"].sum(dim=1)  # biological positions per row; 48 means no pa
 #
 # - [Supervised sequence tables](../../../guides/data-preparation/tables/) documents both
 #   policies, the store layout and the recorded provenance.
-# - `prepare_table_store` in `regrex.data.table_export` runs the same operation without a
-#   Lightning datamodule, and the lentiMPRA recipe in `regrex.data.mpra_preparation` adds the
+# - `prepare_table_store` in `regrex.data.preparation.table_export` runs the same operation without a
+#   Lightning datamodule, and the lentiMPRA recipe in `regrex.data.preparation.mpra_preparation` adds the
 #   assay's defaults.
 # - [Training](../../../guides/training/) takes the saved store from here.

@@ -7,7 +7,7 @@ import pandas as pd
 import torch
 from omegaconf import DictConfig
 
-from regrex.data.base import BaseSequenceData
+from regrex.data.inputs.base import BaseSequenceData
 from regrex.inference_tasks._common import resolve_target_track
 from regrex.models.base import BaseModel
 from regrex.utils.crop_geometry import centered_window_start

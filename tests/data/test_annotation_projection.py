@@ -11,9 +11,9 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data import dataset_store
-from regrex.data.annotations import InvalidAnnotationError, MissingAnnotationError
-from regrex.data.dataset_store import INVENTORY_ATTR, read_inventory, resolve
+from regrex.data.storage import dataset_store
+from regrex.data.storage.annotations import InvalidAnnotationError, MissingAnnotationError
+from regrex.data.storage.dataset_store import INVENTORY_ATTR, read_inventory, resolve
 from regrex.training.composition import training_data
 from regrex.utils.sequence_encoding import NUM_BASES
 from tests.data.store_helpers import make_store

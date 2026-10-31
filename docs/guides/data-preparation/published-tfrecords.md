@@ -2,7 +2,7 @@
 
 Design note for ingesting the published **Enformer** (Basenji2 "barnyard") and **Borzoi**
 TFRecord training sets into the RegRex zarr layout, so models can be trained/benchmarked on the
-*same* data and splits as the released models. Converter: `regrex/data/tfr_to_zarr.py`; one-shot
+*same* data and splits as the released models. Converter: `regrex/data/preparation/tfr_to_zarr.py`; one-shot
 reproduction: `scripts/convert_published_tfrecords.py`; fidelity check: `scripts/validate_tfr_zarr.py`.
 
 ## Datasets
@@ -32,7 +32,7 @@ Output: `gs://s2f-data/datasets/multi-species/{enformer_barnyard,borzoi_paper}/d
 - **Splits are cross-validation, not a fixed partition.** The 8 folds are a homology-blocked
   partition; all four released replicates share **test=fold3 / val=fold4** and differ only by seed.
   The ground-truth `fold` column is stored, and `split` is derived from it, so any other replicate's
-  split is a one-line rewrite via `assign_dataset_splits_from_folds` (in `regrex/data/tfr_to_zarr.py`;
+  split is a one-line rewrite via `assign_dataset_splits_from_folds` (in `regrex/data/preparation/tfr_to_zarr.py`;
   it rewrites the `split` variable of the dataset's registered `sequences` annotation and re-registers
   it) — no re-conversion of the multi-TB arrays. Enformer keeps its published train/valid/test split.
 
@@ -66,7 +66,7 @@ v = clip(v, -clip, clip)                                      # hard clip (lossy
 y = scale * v
 ```
 
-`regrex.data.target_transforms.BorzoiSquashedScale` implements this and its inverse, driven by
+`regrex.data.targets.target_transforms.BorzoiSquashedScale` implements this and its inverse, driven by
 `SoftClipParams` built either from the zarr `target` attrs or from a packaged `targets.txt`
 (`load_target_metadata(species, source="borzoi")`).
 

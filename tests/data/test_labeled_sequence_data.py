@@ -3,8 +3,8 @@
 import pytest
 import torch
 
-from regrex.data.labeled_sequence_data import LabeledSequenceData
-from regrex.data.sequence_data import SequenceData
+from regrex.data.inputs.labeled_sequence_data import LabeledSequenceData
+from regrex.data.inputs.sequence_data import SequenceData
 from regrex.utils.sequence_encoding import N_INDEX, NUC_TO_IDX, PADDING_INDEX
 
 A, C, G, T = (NUC_TO_IDX[b] for b in "ACGT")

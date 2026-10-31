@@ -1,4 +1,4 @@
-"""Tests for :mod:`regrex.data.dataset_store`: inventory, resolution and publication."""
+"""Tests for :mod:`regrex.data.storage.dataset_store`: inventory, resolution and publication."""
 
 from __future__ import annotations
 
@@ -12,17 +12,17 @@ import pytest
 import zarr
 import zarr.core.attributes as zattrs
 
-from regrex.data import annotations as ann
-from regrex.data import dataset_store
-from regrex.data.annotation_access import (
+from regrex.data.storage import annotations as ann
+from regrex.data.storage import dataset_store
+from regrex.data.storage.annotation_access import (
     add_annotation_variable,
     add_split,
     publish_frame,
     set_annotation_variables,
     set_annotation_variables_many,
 )
-from regrex.data.annotations import PROVENANCE_ATTR, AnnotationVariable, InvalidAnnotationError, VariableInfo
-from regrex.data.dataset_store import (
+from regrex.data.storage.annotations import PROVENANCE_ATTR, AnnotationVariable, InvalidAnnotationError, VariableInfo
+from regrex.data.storage.dataset_store import (
     DATASET_SCHEMA_VERSION,
     INVENTORY_ATTR,
     SCHEMA_VERSION_ATTR,
@@ -616,7 +616,7 @@ def test_malformed_non_mapping_inventory_entry_raises_contract_error(tmp_path):
 
 @pytest.mark.parametrize("remote", [False, True])
 def test_store_path_of_round_trips_local_and_fsspec_stores(tmp_path, remote):
-    from regrex.data.dataset_store import store_path_of
+    from regrex.data.storage.dataset_store import store_path_of
 
     url = f"memory://paths-{uuid.uuid4().hex}.zarr" if remote else str(tmp_path / "p.zarr")
     make_store(url)
@@ -798,9 +798,9 @@ class TestDevelopmentLayoutRejection:
         return store
 
     def test_survey_read_write_and_training_all_reject(self, tmp_path: Path) -> None:
-        from regrex.data.annotation_access import add_split
-        from regrex.data.dataset import open_dataset
-        from regrex.data.zarr_dataset import SingleSpecieDataset
+        from regrex.data.loading.zarr_dataset import SingleSpecieDataset
+        from regrex.data.storage.annotation_access import add_split
+        from regrex.data.storage.dataset import open_dataset
 
         store = self._store(tmp_path)
         before = zarr.open_group(store, mode="r").attrs.asdict()
@@ -825,8 +825,8 @@ class TestDevelopmentLayoutRejection:
 
 @pytest.mark.parametrize("entry_point", ["survey", "read", "write", "publish", "stamp", "training"])
 def test_zarr_v2_rejected_without_modification(tmp_path: Path, entry_point: str) -> None:
-    from regrex.data.dataset import open_dataset
-    from regrex.data.zarr_dataset import SingleSpecieDataset
+    from regrex.data.loading.zarr_dataset import SingleSpecieDataset
+    from regrex.data.storage.dataset import open_dataset
 
     store = tmp_path / "format2"
     root = zarr.open_group(str(store), mode="w", zarr_format=2)

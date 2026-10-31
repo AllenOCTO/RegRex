@@ -108,7 +108,7 @@ def test_multi_model_entries_resolve_root_references_and_build_once(tmp_path):
             "seed": 3,
             "design_length": _DESIGN_LENGTH,
             "data": {
-                "_target_": "regrex.data.sequences.RandomSequenceProvider",
+                "_target_": "regrex.data.inputs.sequences.RandomSequenceProvider",
                 "length": "${design_length}",
                 "random_state": "${seed}",
             },

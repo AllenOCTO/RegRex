@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from regrex.data.target_geometry import compute_target_windows, resolve_target_coordinates
+from regrex.data.targets.target_geometry import compute_target_windows, resolve_target_coordinates
 
 ATTRS = {
     "sequence_length": 2048,

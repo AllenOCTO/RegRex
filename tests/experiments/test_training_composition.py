@@ -24,8 +24,8 @@ import regrex.api._config_context as config_context
 import regrex.experiments as rexp
 from regrex import Data, Model, Task
 from regrex._config import _ConfigContext
-from regrex.data.annotation_access import add_annotation_variable, add_split
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.storage.annotation_access import add_annotation_variable, add_split
+from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.models import _checkpoint_reference, _model_declaration
 from regrex.models.dilated_cnn import create_dilated_cnn
 from tests.api.test_model import ARCHITECTURE, TINY, _save_dilated_cnn

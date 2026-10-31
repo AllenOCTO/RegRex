@@ -12,15 +12,15 @@ import zarr
 
 import regrex
 from regrex import Data
-from regrex.data import store_assembly
-from regrex.data.annotations import PROVENANCE_ATTR
-from regrex.data.dataset_store import resolve
-from regrex.data.lightning_datamodule import ZarrDataModule
-from regrex.data.splitters import ColumnSplitter
-from regrex.data.table_export import prepare_table_store
-from regrex.data.table_preparation import CategoricalTarget
-from regrex.data.target_storage import publish_target_metadata
-from regrex.data.zarr_dataset import SingleSpecieDataset
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
+from regrex.data.loading.zarr_dataset import SingleSpecieDataset
+from regrex.data.preparation.splitters import ColumnSplitter
+from regrex.data.preparation.table_export import prepare_table_store
+from regrex.data.preparation.table_preparation import CategoricalTarget
+from regrex.data.storage import store_assembly
+from regrex.data.storage.annotations import PROVENANCE_ATTR
+from regrex.data.storage.dataset_store import resolve
+from regrex.data.storage.target_storage import publish_target_metadata
 from tests.data.store_helpers import make_store
 from tests.data.test_table_export import LENGTH, SPECIES, messy_table, regression_dm, stored_masks
 
@@ -268,7 +268,7 @@ def test_persisted_view_is_a_regular_store_for_the_table_datamodule_free_trainin
 
 def _shifted_store(path: Path) -> str:
     """A species whose stored rows carry a shift_pad=2 flank around an 8 bp model-input window."""
-    from regrex.data.annotations import split_info
+    from regrex.data.storage.annotations import split_info
 
     n, width, flank = 4, 12, 2
     sequences = pd.DataFrame(

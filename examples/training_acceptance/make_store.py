@@ -19,10 +19,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from regrex.data.annotation_access import publish_frame
-from regrex.data.annotations import GEOMETRY_VARIABLES
-from regrex.data.dataset_store import write_species_arrays
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.storage.annotation_access import publish_frame
+from regrex.data.storage.annotations import GEOMETRY_VARIABLES
+from regrex.data.storage.dataset_store import write_species_arrays
+from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import NUM_BASES
 

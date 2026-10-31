@@ -7,22 +7,22 @@
 #
 #   kfold (default):
 #     splitter:
-#       _target_: regrex.data.splitters.KFoldSplitter
+#       _target_: regrex.data.preparation.splitters.KFoldSplitter
 #       n_splits: 5
 #       fold: 0          # sweep data.splitter.fold=0,1,2,3,4 for out-of-fold predictions
 #
 #   random (multiple independent 80/20 draws):
 #     splitter:
-#       _target_: regrex.data.splitters.RandomSplitter
+#       _target_: regrex.data.preparation.splitters.RandomSplitter
 #       val_fraction: 0.2
 #       n_splits: 5
 #       fold: 0
 #
 #   column (pre-defined split column in the CSV):
 #     splitter:
-#       _target_: regrex.data.splitters.ColumnSplitter
+#       _target_: regrex.data.preparation.splitters.ColumnSplitter
 #       split_column: split   # column with "train"/"val"/"test" values
-_target_: regrex.data.sequence_classification.SequenceClassificationDataModule
+_target_: regrex.data.loading.sequence_classification.SequenceClassificationDataModule
 mode: single-species
 species: Homo_sapiens      # inert for classification; read by train.py (cfg.data.species)
 table_path: ???            # path to the .csv/.tsv
@@ -30,7 +30,7 @@ sequence_column: ???       # e.g. enhancer_sequence
 label_column: ???          # e.g. strength or specificity
 input_length: 2114         # DilatedCNN (BG-human-dilatedCNN) input length
 splitter:
-  _target_: regrex.data.splitters.KFoldSplitter
+  _target_: regrex.data.preparation.splitters.KFoldSplitter
   n_splits: 5
   fold: 0                  # 0..n_splits-1; sweep data.splitter.fold=0,1,2,3,4
 class_names: null          # null -> sorted unique labels; set a list to fix (ordinal) order

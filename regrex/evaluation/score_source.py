@@ -6,7 +6,7 @@ validated-enhancer entry. Two concrete sources exist:
 - :class:`SequenceScoreSource` wraps a trained :class:`~regrex.models.base.BaseModel`
   and scores by running the sequence forward path (FASTA or an explicit
   sequence column).
-- :class:`BigWigScoreSource` wraps a :class:`~regrex.data.bigwig_signal.BigWigSignalReader`
+- :class:`BigWigScoreSource` wraps a :class:`~regrex.data.preparation.bigwig_signal.BigWigSignalReader`
   and scores by reading measured signal at each enhancer's genomic coordinate.
 
 This is the abstraction that lets a trained model and a measured-signal oracle
@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 import pandas as pd
 import torch
 
-from regrex.data.bigwig_signal import BigWigSignalReader, load_bigwig_reader
+from regrex.data.preparation.bigwig_signal import BigWigSignalReader, load_bigwig_reader
 from regrex.models.base import BaseModel
 from regrex.models.model_zoo import load_model
 from regrex.utils.logger import setup_logger
