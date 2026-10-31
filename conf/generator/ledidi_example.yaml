@@ -1,7 +1,7 @@
 # Example generator configuration for Ledidi sequence design.
 #
-# Designs a 256bp sequence that maximizes DNASE accessibility in HepG2
-# while minimizing it in HCT116, using pretrained Enformer as the oracle.
+# Designs a 256bp sequence targeting predicted DNASE activity of 4.0 in HepG2
+# and 0.0 in K562, using pretrained Enformer as the oracle.
 #
 # Usage:
 #   uv run python regrex/generate.py \

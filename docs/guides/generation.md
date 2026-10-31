@@ -26,14 +26,15 @@ Sequence Provider → Padding → Oracle (Model) → Ledidi Optimization → Des
 
 ## Basic usage
 
-Design a 256 bp sequence that maximizes DNASE in HepG2 and minimizes it in HCT116:
+Design a 256 bp sequence targeting predicted DNase activity of **4.0 in HepG2**
+and **0.0 in K562**. These are model-output targets, not measured activities:
 
 ```bash
 uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
     loss@generator.ledidi_params.output_loss=poisson \
-    name=hepg2_high_hct116_low
+    name=hepg2_high_k562_low
 ```
 
 ## Verify your installation
