@@ -663,6 +663,29 @@ def test_local_descriptor_errors_carry_no_hub_note(
 
 
 @pytest.mark.parametrize("named", [True, False], ids=["checkpoint-config", "mapping"])
+def test_null_alphagenome_weights_path_still_downloads_and_carries_the_note(
+    tmp_path: Path, data32: Data, monkeypatch: pytest.MonkeyPatch, named: bool
+) -> None:
+    """``weights_path: null`` leaves the wrapper downloading, so an offline OSError keeps the note."""
+    error = OSError("We couldn't connect to 'https://huggingface.co' to load the files")
+
+    def offline(**kwargs: object) -> str:
+        raise error
+
+    monkeypatch.setattr("regrex.models.alphagenome.AlphaGenome", TinyAlphaGenome)
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", offline)
+    descriptor = {**_alphagenome_weights_path_descriptor(tmp_path / "unused.pt"), "weights_path": None}
+    root = _write_config(tmp_path / "lab", "checkpoint", "lab_null", descriptor)
+    checkpoint = "lab_null" if named else descriptor
+    model = Model("dilated_cnn", checkpoint=checkpoint, data=data32, config_dirs=[root])
+
+    with pytest.raises(OSError) as raised:
+        model._build(seed=0)
+    assert raised.value is error
+    assert K6_NOTE in "\n".join(raised.value.__notes__)
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["checkpoint-config", "mapping"])
 def test_hub_errors_from_any_descriptor_loader_carry_the_note(
     tmp_path: Path, data32: Data, monkeypatch: pytest.MonkeyPatch, named: bool
 ) -> None:

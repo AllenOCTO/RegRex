@@ -86,7 +86,7 @@ def _downloads_weights(descriptor: Mapping[str, Any]) -> bool:
         return True
     if target == _PRETRAINED_TARGET:
         if descriptor.get("source", "huggingface") == "alphagenome":
-            if "weights_path" in descriptor:
+            if descriptor.get("weights_path") is not None:  # a null weights_path still downloads
                 return False
             return not checkpoint_utils._alphagenome_weights_are_local(str(descriptor["model_name"]))
         return True
