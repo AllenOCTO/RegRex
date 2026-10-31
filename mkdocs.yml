@@ -142,7 +142,6 @@ nav:
           - Multi-Species: guides/data-preparation/multi-species.md
           - Published TFRecords (Enformer/Borzoi): guides/data-preparation/published-tfrecords.md
           - Supervised Sequence Tables: guides/data-preparation/tables.md
-      - Migration Notes: guides/migration.md
   - Infrastructure:
       - infrastructure/index.md
       - Docker: infrastructure/docker.md

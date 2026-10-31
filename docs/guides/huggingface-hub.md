@@ -74,13 +74,6 @@ model = load_model("best.ckpt", checkpoint_source="local")
 model = load_model("AllenInstitute/BG-human-dilatedCNN", checkpoint_source="huggingface")
 ```
 
-!!! note "DilatedCNN zoo checkpoints"
-    The DilatedCNN zoo repositories (`AllenInstitute/BG-human-dilatedCNN`,
-    `BG-macaque-dilatedCNN`, `DeepBICCN`, `DeepBICCN2`) hold checkpoints whose geometry
-    is named `input_length` and `output_bins`. RegRex releases from before that rename
-    cannot load them; the earlier `seq_len`/`output_length` checkpoint is kept at the
-    repository tag `pre-input-length-rename`.
-
 The two model configs expose the same option, for example
 `model=borzoi_from_checkpoint model.name=best.ckpt model.checkpoint_source=local`.
 
