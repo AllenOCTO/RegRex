@@ -177,6 +177,8 @@ markers = [
 [tool.coverage.run]
 source = ["regrex"]
 omit = ["*/tests/*", "*/test_*.py"]
+# Python 3.12+ sys.monitoring: same line coverage at a fraction of the tracer's cost.
+core = "sysmon"
 
 [tool.coverage.report]
 fail_under = 55 # Fail CI if coverage drops below this; this is far from perfect but I want useful code before it's perfect
