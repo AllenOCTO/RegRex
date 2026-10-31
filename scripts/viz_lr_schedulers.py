@@ -4,6 +4,8 @@ import torch
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR
 
+from regrex.plotting import publication_style
+
 # Import your schedulers
 from regrex.training.schedulers.linear_warmup_cosine import LinearWarmupCosineAnnealingLR
 from regrex.training.schedulers.linear_warmup_linear_decay import LinearWarmupScheduler
@@ -52,7 +54,8 @@ def plot_lr_schedules(configs, total_epochs, steps_per_epoch, optimizer_lr=5e-4,
     """
     total_steps = total_epochs * steps_per_epoch
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=figsize)
+    with publication_style():
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=figsize)
 
     for config in configs:
         lrs = simulate_scheduler(config["scheduler_class"], config["scheduler_kwargs"], optimizer_lr, total_steps)

@@ -65,6 +65,7 @@ import torch
 from regrex.data.sequence_regression import SequenceRegressionDataModule
 from regrex.data.splitters import ColumnSplitter
 from regrex.models.model_zoo import load_model
+from regrex.plotting import plot_measured_predicted
 from regrex.training.metrics import PearsonCorrAcrossBatchPerTarget
 from regrex.utils.logger import setup_logger
 
@@ -271,17 +272,10 @@ pd.DataFrame(
 # %%
 pred = p2.flatten().numpy()
 meas = t2.flatten().numpy()
-fig, ax = plt.subplots(figsize=(5, 5))
-ax.scatter(meas, pred, s=3, alpha=0.15)
-ax.axline((meas.mean(), meas.mean()), slope=1, color="k", ls="--", alpha=0.4, label="y = x")
 plot_scope = "preview subset" if PREVIEW else "held-out test fold"
-ax.set(
-    xlabel="measured activity",
-    ylabel="predicted activity",
-    title=f"{CELL_TYPE} {plot_scope} — Pearson r = {r_finetune:.3f}",
+fig = plot_measured_predicted(
+    meas, pred, xlabel="measured activity", ylabel="predicted activity", title=f"{CELL_TYPE} {plot_scope}"
 )
-ax.legend(loc="upper left", fontsize=8)
-fig.tight_layout()
 plt.show()
 
 # %% [markdown]

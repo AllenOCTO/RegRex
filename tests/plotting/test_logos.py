@@ -1,0 +1,163 @@
+"""Contribution logos and bars: coordinates, strand handling, colours and validation."""
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pytest
+from matplotlib.colors import to_hex
+
+from regrex.plotting import NUCLEOTIDE_COLORS, PlotBudgetWarning, plot_contribution_scores
+from regrex.plotting.logos import _display_frame
+from regrex.utils.sequence_encoding import IDX_TO_NUC
+
+plt.switch_backend("Agg")
+
+
+@pytest.fixture()
+def scores_and_seq():
+    """Asymmetric scores (L=6): the observed base scores 1..6 with alternating sign."""
+    seq = np.array([0, 1, 2, 3, 4, 1])  # A C G T N C
+    scores = np.full((6, 4), 0.1)
+    for pos, base in enumerate(seq[:4]):
+        scores[pos, base] = (pos + 1) * (-1) ** pos
+    scores[5, 1] = 6.0
+    return scores, seq
+
+
+def _bar_colors(ax):
+    return [to_hex(patch.get_facecolor()) for patch in ax.patches]
+
+
+class TestValidation:
+    def test_invalid_style_raises(self, scores_and_seq):
+        with pytest.raises(ValueError, match="style must be"):
+            plot_contribution_scores(*scores_and_seq, style="invalid")
+
+    def test_invalid_scores_shape_raises(self):
+        with pytest.raises(ValueError, match="shape"):
+            plot_contribution_scores(np.zeros((10, 3)))
+
+    def test_mismatched_sequence_length_raises(self, scores_and_seq):
+        scores, seq = scores_and_seq
+        with pytest.raises(ValueError, match="seq_indices"):
+            plot_contribution_scores(scores, seq[:-1])
+
+    def test_bar_without_seq_raises(self, scores_and_seq):
+        with pytest.raises(ValueError, match="seq_indices is required"):
+            plot_contribution_scores(scores_and_seq[0], style="bar")
+
+    def test_bad_strand_and_region_raise(self, scores_and_seq):
+        with pytest.raises(ValueError, match="strand"):
+            plot_contribution_scores(*scores_and_seq, strand="x")
+        with pytest.raises(ValueError, match="region end"):
+            plot_contribution_scores(*scores_and_seq, regions=[(3, 3)])
+
+    def test_budget_warning(self, scores_and_seq):
+        with pytest.warns(PlotBudgetWarning):
+            fig = plot_contribution_scores(*scores_and_seq, style="bar", max_positions=3)
+        plt.close(fig)
+
+
+class TestBars:
+    def test_bars_show_observed_scores_with_sign_and_nucleotide_colour(self, scores_and_seq):
+        scores, seq = scores_and_seq
+        fig = plot_contribution_scores(scores, seq, style="bar", start=100)
+        ax = fig.axes[0]
+        heights = [patch.get_height() for patch in ax.patches[:6]]
+        np.testing.assert_allclose(heights, [1, -2, 3, -4, 0, 6])
+        xs = [patch.get_x() + patch.get_width() / 2 for patch in ax.patches[:6]]
+        np.testing.assert_allclose(xs, np.arange(100, 106))
+        expected = [NUCLEOTIDE_COLORS[IDX_TO_NUC[i]] for i in seq]
+        assert _bar_colors(ax)[:6] == expected
+        assert ax.get_xlabel() == "Input position (bp)"
+        plt.close(fig)
+
+    def test_reverse_strand_complements_letters_and_reads_towards_the_gene(self, scores_and_seq):
+        scores, seq = scores_and_seq
+        fig = plot_contribution_scores(scores, seq, style="bar", start=100, origin=103, strand="-")
+        ax = fig.axes[0]
+        xs = np.array([patch.get_x() + patch.get_width() / 2 for patch in ax.patches[:6]])
+        heights = np.array([patch.get_height() for patch in ax.patches[:6]])
+        # x = origin - position: position 103 (T, -4) sits at 0, position 100 (A, +1) at +3
+        np.testing.assert_allclose(xs, [-2, -1, 0, 1, 2, 3])
+        np.testing.assert_allclose(heights, [6, 0, -4, 3, -2, 1])
+        complement = {"A": "T", "C": "G", "G": "C", "T": "A", "N": "N"}
+        expected = [NUCLEOTIDE_COLORS[complement[IDX_TO_NUC[i]]] for i in seq[::-1]]
+        assert _bar_colors(ax)[:6] == expected
+        assert ax.get_xlabel().endswith("reverse strand")
+        plt.close(fig)
+
+    def test_reverse_strand_without_origin_inverts_axis_but_keeps_input_positions(self, scores_and_seq):
+        scores, seq = scores_and_seq
+        fig = plot_contribution_scores(scores, seq, style="bar", start=100, strand="-")
+        ax = fig.axes[0]
+        assert ax.xaxis_inverted()
+        xs = [patch.get_x() + patch.get_width() / 2 for patch in ax.patches[:6]]
+        np.testing.assert_allclose(xs, np.arange(100, 106))
+        plt.close(fig)
+
+
+class TestAnnotations:
+    def test_regions_and_mark_use_input_positions(self, scores_and_seq):
+        scores, seq = scores_and_seq
+        fig = plot_contribution_scores(
+            scores,
+            seq,
+            style="bar",
+            start=100,
+            origin=102,
+            regions=[(101, 103)],
+            region_labels=["R"],
+            mark=104,
+            mark_label="TSS",
+        )
+        ax = fig.axes[0]
+        span = [p for p in ax.patches if p.get_height() > 100 or p.get_width() == 2.0][-1]
+        assert (span.get_x(), span.get_x() + span.get_width()) == (-1.5, 0.5)  # positions 101..102 -> x -1..0
+        marks = [line for line in ax.lines if line.get_label() == "TSS"]
+        np.testing.assert_allclose(marks[0].get_xdata(), [2, 2])
+        assert [t.get_text() for t in ax.texts] == ["R"]
+        plt.close(fig)
+
+    def test_regions_flip_with_the_reverse_strand(self, scores_and_seq):
+        scores, seq = scores_and_seq
+        fig = plot_contribution_scores(
+            scores, seq, style="bar", start=100, origin=105, strand="-", regions=[(100, 102)]
+        )
+        ax = fig.axes[0]
+        span = ax.patches[-1]
+        # positions 100,101 -> x = 5, 4 -> extent [3.5, 5.5]
+        assert (span.get_x(), span.get_x() + span.get_width()) == (3.5, 5.5)
+        plt.close(fig)
+
+
+class TestLogo:
+    def test_logo_returns_figure_with_title_and_limits(self, scores_and_seq):
+        scores, seq = scores_and_seq
+        fig = plot_contribution_scores(scores, seq, title="Test title", start=10, tick_step=2)
+        ax = fig.axes[0]
+        assert ax.get_title() == "Test title"
+        assert ax.get_xlim() == (9.5, 15.5)
+        plt.close(fig)
+
+    def test_full_logo_without_sequence(self, scores_and_seq):
+        fig = plot_contribution_scores(scores_and_seq[0])
+        assert isinstance(fig, plt.Figure)
+        plt.close(fig)
+
+    def test_existing_axes_and_figsize(self, scores_and_seq):
+        scores, seq = scores_and_seq
+        fig, ax = plt.subplots()
+        assert plot_contribution_scores(scores, seq, ax=ax) is fig
+        plt.close(fig)
+        fig = plot_contribution_scores(scores, seq, style="bar", figsize=(12, 4))
+        np.testing.assert_allclose(fig.get_size_inches(), [12, 4])
+        plt.close(fig)
+
+    def test_display_frame_ties_scores_to_displayed_letters(self, scores_and_seq):
+        scores, seq = scores_and_seq
+        x, shown, indices = _display_frame(scores, seq, 0, 5, "-")
+        np.testing.assert_allclose(x, [0, 1, 2, 3, 4, 5])
+        # displayed first = last input position (C, score 6 in column C) -> complement G column
+        assert indices[0] == 2 and shown[0, 2] == 6.0
+        assert indices[1] == 4  # N stays N
+        assert shown[-1, 3] == 1.0  # first input A (+1) is shown last as T

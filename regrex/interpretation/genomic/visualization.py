@@ -16,6 +16,7 @@ from matplotlib.lines import Line2D
 from matplotlib.transforms import blended_transform_factory
 from omegaconf import DictConfig
 
+from regrex.plotting import SIGNAL_COLORS, publication_style, style_axis
 from regrex.utils.crop_geometry import center_crop_bins_to_bp
 from regrex.utils.logger import setup_logger
 
@@ -74,23 +75,6 @@ def load_ccres_from_bed(bed_file: str, chrom: str, start: int, end: int) -> list
             }
         )
     return ccres
-
-
-def style_track_axis(ax: plt.Axes, show_grid: bool = True) -> None:
-    """Apply consistent styling to track axis.
-
-    Args:
-        ax: Matplotlib axis object
-        show_grid: Whether to show y-axis grid
-    """
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.spines["left"].set_visible(True)
-    ax.spines["bottom"].set_visible(False)
-    if show_grid:
-        ax.grid(axis="y", alpha=0.2, linewidth=0.5)
-    ax.tick_params(axis="y", labelsize=18)
-    ax.tick_params(axis="x", length=0)
 
 
 # ---------------------------------------------------------------------------
@@ -203,12 +187,12 @@ def _draw_target_track(
     viz_cfg,
 ) -> None:
     """Draw the target signal track, greying out flanking regions when configured."""
-    ax.fill_between(input_bin_centers, 0, targets_full, color="royalblue", alpha=0.7, linewidth=0)
-    ax.set_ylabel("Target", fontsize=24, rotation=0, ha="left", va="center")
+    ax.fill_between(input_bin_centers, 0, targets_full, color=SIGNAL_COLORS["observed"], alpha=0.7, linewidth=0)
+    ax.set_ylabel("Target", rotation=0, ha="left", va="center")
     ax.yaxis.set_label_coords(-0.25, 0.5)
     ax.set_ylim(0, np.max(targets_full) * 1.1 if np.max(targets_full) > 0 else 1)
     ax.set_xlim(display_start, display_end)
-    style_track_axis(ax)
+    style_axis(ax)
     if (
         viz_cfg.get("show_flanking_grey", True)
         and viz_cfg.get("plot_start", None) is None
@@ -231,12 +215,12 @@ def _draw_prediction_track(
     viz_cfg,
 ) -> None:
     """Draw the model prediction signal track, greying out flanking regions when configured."""
-    ax.fill_between(pred_bin_centers, 0, predictions, color="darkorange", alpha=0.7, linewidth=0)
-    ax.set_ylabel("Prediction", fontsize=24, rotation=0, ha="left", va="center")
+    ax.fill_between(pred_bin_centers, 0, predictions, color=SIGNAL_COLORS["predicted"], alpha=0.7, linewidth=0)
+    ax.set_ylabel("Prediction", rotation=0, ha="left", va="center")
     ax.yaxis.set_label_coords(-0.25, 0.5)
     ax.set_ylim(0, np.max(predictions) * 1.1 if np.max(predictions) > 0 else 1)
     ax.set_xlim(display_start, display_end)
-    style_track_axis(ax)
+    style_axis(ax)
     if (
         viz_cfg.get("show_flanking_grey", True)
         and viz_cfg.get("plot_start", None) is None
@@ -258,11 +242,11 @@ def _draw_attribution_track(
     if viz_cfg.attribution_track.plot_type == "line":
         ax.plot(attr_positions, attributions, color=viz_cfg.attribution_track.color, linewidth=0.5, alpha=0.8)
         ax.fill_between(attr_positions, 0, attributions, color=viz_cfg.attribution_track.color, alpha=0.3, linewidth=0)
-        ax.set_ylabel("Contribution\nScore", fontsize=24, rotation=0, ha="left", va="center")
+        ax.set_ylabel("Contribution\nScore", rotation=0, ha="left", va="center")
         ax.yaxis.set_label_coords(-0.25, 0.5)
         ax.set_xlim(display_start, display_end)
         ax.axhline(y=0, color="gray", linestyle="--", linewidth=0.5, alpha=0.5)
-        style_track_axis(ax)
+        style_axis(ax)
 
 
 def _draw_genomic_gene_track(
@@ -392,10 +376,10 @@ def _draw_genomic_gene_track(
     total_content_height = top_of_labels - bottom_of_genes
     padding = total_content_height * 0.15
     ax.set_ylim(bottom_of_genes - padding, top_of_labels + padding)
-    ax.set_ylabel("Genes", fontsize=24, rotation=0, ha="left", va="center")
+    ax.set_ylabel("Genes", rotation=0, ha="left", va="center")
     ax.yaxis.set_label_coords(-0.25, 0.5)
     ax.set_yticks([])
-    style_track_axis(ax, show_grid=False)
+    style_axis(ax, grid=False)
 
 
 def _draw_phylop_track(
@@ -406,13 +390,13 @@ def _draw_phylop_track(
     display_end: int,
 ) -> None:
     """Draw the PhyloP conservation score track."""
-    ax.fill_between(bin_centers, 0, phylop_scores, color="green", alpha=0.5, linewidth=0)
-    ax.plot(bin_centers, phylop_scores, color="darkgreen", linewidth=0.5, alpha=0.8)
-    ax.set_ylabel("PhyloP\nConservation", fontsize=24, rotation=0, ha="left", va="center")
+    ax.fill_between(bin_centers, 0, phylop_scores, color=SIGNAL_COLORS["conservation"], alpha=0.5, linewidth=0)
+    ax.plot(bin_centers, phylop_scores, color=SIGNAL_COLORS["conservation"], linewidth=0.5, alpha=0.8)
+    ax.set_ylabel("PhyloP\nConservation", rotation=0, ha="left", va="center")
     ax.yaxis.set_label_coords(-0.25, 0.5)
     ax.set_xlim(display_start, display_end)
     ax.axhline(y=0, color="gray", linestyle="--", linewidth=0.5, alpha=0.5)
-    style_track_axis(ax)
+    style_axis(ax)
 
 
 def _format_x_axis(axes: list[plt.Axes], chrom: str) -> None:
@@ -426,8 +410,8 @@ def _format_x_axis(axes: list[plt.Axes], chrom: str) -> None:
             return f"{x / 1_000:.1f}k".rstrip("0").rstrip(".")
         return f"{int(x)}"
 
-    axes[-1].set_xlabel(f"{chrom} Position (bp)", fontsize=20)
-    axes[-1].tick_params(axis="x", labelsize=18)
+    axes[-1].set_xlabel(f"{chrom} Position (bp)")
+    axes[-1].tick_params(axis="x")
     axes[-1].xaxis.set_major_formatter(FuncFormatter(_fmt_tick))
 
 
@@ -548,9 +532,10 @@ def plot_genomic_region(
         logger.warning("No tracks to display")
         return
 
-    fig, axes = plt.subplots(
-        n_tracks, 1, figsize=(viz_cfg.figsize_width, viz_cfg.figsize_per_track * n_tracks), sharex=True
-    )
+    with publication_style():
+        fig, axes = plt.subplots(
+            n_tracks, 1, figsize=(viz_cfg.figsize_width, viz_cfg.figsize_per_track * n_tracks), sharex=True
+        )
     if n_tracks == 1:
         axes = [axes]
 
@@ -601,14 +586,14 @@ def plot_genomic_region(
             ax.set_xlim(display_start, display_end)
             _draw_ccre_track(ax, elements, display_start, display_end, label)
             ax.yaxis.set_label_coords(-0.25, 0.5)
-            style_track_axis(ax, show_grid=False)
+            style_axis(ax, grid=False)
         elif track_name == "genes":
             _draw_genomic_gene_track(ax, genes, display_start, display_end, viz_cfg)
         elif track_name == "enhancers":
             ax.set_xlim(display_start, display_end)
             _draw_enhancer_track(ax, enhancers, display_start, display_end)
             ax.yaxis.set_label_coords(-0.25, 0.5)
-            style_track_axis(ax, show_grid=False)
+            style_axis(ax, grid=False)
         elif track_name == "phylop":
             _draw_phylop_track(ax, coords["input_bin_centers"], phylop_scores, display_start, display_end)
 
@@ -626,7 +611,7 @@ def plot_genomic_region(
         display_end,
         viz_cfg,
     )
-    fig.suptitle(title, fontsize=28, y=0.995, weight="bold")
+    fig.suptitle(title, y=0.995, weight="bold")
 
     plt.tight_layout()
     _add_boundary_lines(fig, axes, coords["pred_start"], coords["pred_end"], viz_cfg)
@@ -755,16 +740,16 @@ def plot_variant_effect(
         ax = axes[ax_i]
 
         if track_name == "wt":
-            ax.fill_between(bin_centers, 0, wt_bins, color="steelblue", alpha=0.75, linewidth=0)
-            ax.plot(bin_centers, wt_bins, color="steelblue", linewidth=0.6)
-            ax.set_ylabel(f"WT (ref {ref_base})", fontsize=24, rotation=0, ha="left", va="center")
+            ax.fill_between(bin_centers, 0, wt_bins, color=SIGNAL_COLORS["reference"], alpha=0.75, linewidth=0)
+            ax.plot(bin_centers, wt_bins, color=SIGNAL_COLORS["reference"], linewidth=0.6)
+            ax.set_ylabel(f"WT (ref {ref_base})", rotation=0, ha="left", va="center")
             ax.yaxis.set_label_coords(ylabel_x_coord, 0.5)
             ax.set_ylim(0, y_max)
 
         elif track_name == "alt":
-            ax.fill_between(bin_centers, 0, alt_bins, color="firebrick", alpha=0.75, linewidth=0)
-            ax.plot(bin_centers, alt_bins, color="firebrick", linewidth=0.6)
-            ax.set_ylabel(f"ALT ({alt_allele})", fontsize=24, rotation=0, ha="left", va="center")
+            ax.fill_between(bin_centers, 0, alt_bins, color=SIGNAL_COLORS["alternative"], alpha=0.75, linewidth=0)
+            ax.plot(bin_centers, alt_bins, color=SIGNAL_COLORS["alternative"], linewidth=0.6)
+            ax.set_ylabel(f"ALT ({alt_allele})", rotation=0, ha="left", va="center")
             ax.yaxis.set_label_coords(ylabel_x_coord, 0.5)
             ax.set_ylim(0, y_max)
 
@@ -774,7 +759,7 @@ def plot_variant_effect(
                 delta_bins,
                 0,
                 where=delta_bins >= 0,
-                color="firebrick",
+                color=SIGNAL_COLORS["alternative"],
                 alpha=0.65,
                 linewidth=0,
                 label="ALT > WT",
@@ -784,13 +769,13 @@ def plot_variant_effect(
                 delta_bins,
                 0,
                 where=delta_bins < 0,
-                color="steelblue",
+                color=SIGNAL_COLORS["reference"],
                 alpha=0.65,
                 linewidth=0,
                 label="ALT < WT",
             )
             ax.axhline(0, color="black", linewidth=0.5)
-            ax.set_ylabel("Δ (ALT−WT)", fontsize=24, rotation=0, ha="left", va="center")
+            ax.set_ylabel("Δ (ALT−WT)", rotation=0, ha="left", va="center")
             ax.yaxis.set_label_coords(ylabel_x_coord, 0.5)
             ax.legend(fontsize=10, frameon=False, loc="upper right")
 
@@ -799,10 +784,12 @@ def plot_variant_effect(
 
         elif track_name == "phylop":
             input_bin_centers = window_start + (np.arange(len(phylop_scores)) + 0.5) * _model_bin_size
-            ax.fill_between(input_bin_centers, 0, phylop_scores, color="green", alpha=0.5, linewidth=0)
-            ax.plot(input_bin_centers, phylop_scores, color="darkgreen", linewidth=0.4, alpha=0.8)
+            ax.fill_between(
+                input_bin_centers, 0, phylop_scores, color=SIGNAL_COLORS["conservation"], alpha=0.5, linewidth=0
+            )
+            ax.plot(input_bin_centers, phylop_scores, color=SIGNAL_COLORS["conservation"], linewidth=0.4, alpha=0.8)
             ax.axhline(0, color="gray", linestyle="--", linewidth=0.5, alpha=0.5)
-            ax.set_ylabel("PhyloP", fontsize=24, rotation=0, ha="left", va="center")
+            ax.set_ylabel("PhyloP", rotation=0, ha="left", va="center")
             ax.yaxis.set_label_coords(ylabel_x_coord, 0.5)
 
         elif track_name.startswith("ccres_"):
@@ -819,7 +806,7 @@ def plot_variant_effect(
             ax.plot(
                 [var_genomic, var_genomic],
                 [0, -0.045],
-                color="firebrick",
+                color=SIGNAL_COLORS["alternative"],
                 linewidth=2,
                 transform=trans,
                 clip_on=False,
@@ -832,7 +819,7 @@ def plot_variant_effect(
                     -0.09,
                     f"{var_genomic:,}",
                     transform=trans,
-                    color="firebrick",
+                    color=SIGNAL_COLORS["alternative"],
                     fontsize=12,
                     fontweight="bold",
                     ha="center",
@@ -841,12 +828,10 @@ def plot_variant_effect(
                 )
 
         ax.set_xlim(display_start, display_end)
-        style_track_axis(
-            ax, show_grid=(track_name not in ("genes", "enhancers") and not track_name.startswith("ccres_"))
-        )
+        style_axis(ax, grid=(track_name not in ("genes", "enhancers") and not track_name.startswith("ccres_")))
 
-    axes[-1].set_xlabel(f"{chrom} position (bp)", fontsize=20)
-    axes[-1].tick_params(axis="x", labelsize=18)
+    axes[-1].set_xlabel(f"{chrom} position (bp)")
+    axes[-1].tick_params(axis="x")
 
     # Reduce tick density for cleaner appearance
     from matplotlib.ticker import FuncFormatter, MaxNLocator
@@ -883,7 +868,7 @@ def plot_variant_effect(
     fig.subplots_adjust(left=0.25, right=0.95, top=0.85, bottom=0.08, hspace=0.3)
 
     if title:
-        fig.suptitle(title, fontsize=24, weight="bold", linespacing=1.3)
+        fig.suptitle(title, weight="bold", linespacing=1.3)
 
     return fig
 
@@ -976,7 +961,7 @@ def _draw_gene_track(ax: plt.Axes, genes: list, start: int, end: int) -> None:
     total_content_height = top_of_labels - bottom_of_genes
     padding = total_content_height * 0.15
     ax.set_ylim(bottom_of_genes - padding, top_of_labels + padding)
-    ax.set_ylabel("Genes", fontsize=24, rotation=0, ha="left", va="center")
+    ax.set_ylabel("Genes", rotation=0, ha="left", va="center")
     ax.yaxis.set_label_coords(-0.48, 0.5)
     ax.set_yticks([])
 
@@ -1003,7 +988,7 @@ def _draw_ccre_track(ax: plt.Axes, elements: list, start: int, end: int, label: 
     handles = [mpatches.Patch(facecolor=CCRE_COLORS.get(t, CCRE_DEFAULT_COLOR), label=t) for t in sorted(seen)]
     ax.legend(handles=handles, fontsize=10, loc="upper right", ncol=3, framealpha=0.8, edgecolor="none")
     ax.set_ylim(0, 1.5)
-    ax.set_ylabel(label, fontsize=24, rotation=0, ha="left", va="center")
+    ax.set_ylabel(label, rotation=0, ha="left", va="center")
     ax.yaxis.set_label_coords(-0.48, 0.5)
     ax.set_yticks([])
 
@@ -1024,7 +1009,7 @@ def _draw_enhancer_track(ax: plt.Axes, enhancers: list, start: int, end: int) ->
                 enh_height,
                 linewidth=0.5,
                 edgecolor="black",
-                facecolor="orange",
+                facecolor=SIGNAL_COLORS["highlight"],
                 alpha=0.7,
                 zorder=2,
             )
@@ -1041,6 +1026,6 @@ def _draw_enhancer_track(ax: plt.Axes, enhancers: list, start: int, end: int) ->
         )
     max_y = max((p[2] for p in y_positions.values()), default=0)
     ax.set_ylim(-0.5, max_y + 1.5)
-    ax.set_ylabel("Enhancers", fontsize=24, rotation=0, ha="left", va="center")
+    ax.set_ylabel("Enhancers", rotation=0, ha="left", va="center")
     ax.yaxis.set_label_coords(-0.48, 0.5)
     ax.set_yticks([])

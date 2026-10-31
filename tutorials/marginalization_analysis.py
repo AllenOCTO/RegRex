@@ -54,6 +54,7 @@ import torch
 from regrex.data import SequenceData, generate_synthetic_sequence
 from regrex.interpretation import compare_motif_effects, run_marginalization_analysis
 from regrex.models.enformer import EnformerWrapper
+from regrex.plotting import plot_signed_bars
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger("marginalization_tutorial")
@@ -253,22 +254,16 @@ for pos_name, pos_data in pos_effects.items():
 # `position_effects` dict returned by `run_marginalization_analysis`.  There is
 # no `plot_position_effects` function in `regrex.interpretation`.
 #
-# Bars above zero (green) mean the motif increases predicted activity at that
-# position; bars below zero (red) mean it decreases it.
+# Bars above zero (red) mean the motif increases predicted activity at that
+# position; bars below zero (blue) mean it decreases it.
 
 # %%
 if pos_effects:
     names = list(pos_effects.keys())
     effects = [pos_effects[n]["mean_effect"] for n in names]
-
-    fig, ax = plt.subplots(figsize=(8, 4))
-    colors = ["forestgreen" if e > 0 else "crimson" for e in effects]
-    ax.bar(names, effects, color=colors, alpha=0.8)
-    ax.axhline(0, color="black", linewidth=0.5)
-    ax.set_ylabel("Mean prediction change")
-    ax.set_title(f"Position effect: {best_motif}")
-    ax.tick_params(axis="x", rotation=20)
-    plt.tight_layout()
+    fig = plot_signed_bars(
+        effects, names, value_label="Mean prediction change", title=f"Position effect: {best_motif}", figsize=(5, 2.6)
+    )
     plt.show()
 
 # %% [markdown]
@@ -316,16 +311,15 @@ track_delta = (y_after - y_before).mean(dim=(0, 1)).cpu().numpy()   # (num_track
 top_k = 10
 top_indices = abs(track_delta).argsort()[-top_k:][::-1]
 
-fig, ax = plt.subplots(figsize=(10, 4))
-colors = ["forestgreen" if d > 0 else "crimson" for d in track_delta[top_indices]]
 human_track_names = model.target_names["human"]
-ax.barh(range(top_k), track_delta[top_indices], color=colors, alpha=0.8)
-ax.set_yticks(range(top_k))
-ax.set_yticklabels([human_track_names[i] for i in top_indices], fontsize=9)
-ax.axvline(0, color="black", linewidth=0.5)
-ax.set_xlabel("Mean prediction change (after − before)")
-ax.set_title(f"Top {top_k} tracks affected by {best_motif}")
-plt.tight_layout()
+fig = plot_signed_bars(
+    track_delta[top_indices],
+    [human_track_names[i] for i in top_indices],
+    horizontal=True,
+    value_label="Mean prediction change (after − before)",
+    title=f"Top {top_k} tracks affected by {best_motif}",
+    figsize=(5, 3.2),
+)
 plt.show()
 
 logger.info("Tutorial complete.")

@@ -11,9 +11,9 @@ import numpy as np
 import torch
 
 from regrex.models.base import model_output_geometry
+from regrex.plotting import create_track_plot
 from regrex.training.batch_utils import forward_batch, prepare_targets
 from regrex.training.callbacks._figure_logging import log_figure
-from regrex.utils.visualize_tracks import create_track_plot
 
 
 class VisualizeTracksCallback(L.Callback):

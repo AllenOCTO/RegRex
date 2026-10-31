@@ -8,8 +8,8 @@ matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
 import lightning as L
 import matplotlib.pyplot as plt
 import numpy as np
-import seaborn as sns
 
+from regrex.plotting import plot_heatmap, publication_style
 from regrex.training.callbacks._figure_logging import log_figure
 
 
@@ -89,24 +89,19 @@ class CorrelationHeatmapCallback(L.Callback):
         celltypes = list(correlations.keys())
         values = list(correlations.values())
 
-        fig, ax = plt.subplots(figsize=(12, max(6, len(celltypes) * 0.3)))
-        data = np.array(values).reshape(-1, 1)
-
-        sns.heatmap(
-            data,
-            annot=True,
-            fmt=".3f",
-            cmap="RdYlGn",
-            vmin=0,
+        fig = plot_heatmap(
+            np.array(values).reshape(-1, 1),
+            row_labels=celltypes,
+            col_labels=["Correlation"],
+            kind="diverging",
+            vmin=-1,
             vmax=1,
-            yticklabels=celltypes,
-            xticklabels=["Correlation"],
-            cbar_kws={"label": "Pearson Correlation"},
-            ax=ax,
+            annotate=True,
+            fmt=".3f",
+            colorbar_label="Pearson correlation",
+            title=f"Validation correlations - epoch {epoch}",
+            figsize=(3.2, max(2.5, len(celltypes) * 0.28 + 1.0)),
         )
-        ax.set_title(f"Validation Correlations - Epoch {epoch}")
-        plt.tight_layout()
-
         return fig
 
     def _create_multi_species_heatmap(
@@ -143,28 +138,25 @@ class CorrelationHeatmapCallback(L.Callback):
         n_species = len(species_correlations)
         # get the maximum number of cell types across species
         max_celltypes = max(len(corr_dict) for corr_dict in species_correlations.values())
-        fig, axes = plt.subplots(1, n_species, figsize=(6 * n_species, max(10, max_celltypes * 0.3)))
-        if n_species == 1:
-            axes = [axes]
+        with publication_style():
+            fig, axes = plt.subplots(
+                1, n_species, figsize=(3.2 * n_species, max(2.5, max_celltypes * 0.28 + 1.0)), squeeze=False
+            )
 
-        for ax, (species, corr_dict) in zip(axes, species_correlations.items(), strict=False):
-            celltypes = list(corr_dict.keys())
-            values = list(corr_dict.values())
-            data = np.array(values).reshape(-1, 1)
-
-            sns.heatmap(
-                data,
-                annot=True,
-                fmt=".3f",
-                cmap="RdYlGn",
-                vmin=0,
+        for ax, (species, corr_dict) in zip(axes[0], species_correlations.items(), strict=True):
+            plot_heatmap(
+                np.array(list(corr_dict.values())).reshape(-1, 1),
+                row_labels=list(corr_dict.keys()),
+                col_labels=["Correlation"],
+                kind="diverging",
+                vmin=-1,
                 vmax=1,
-                yticklabels=celltypes,
-                xticklabels=["Correlation"],
-                cbar_kws={"label": "Pearson Correlation"},
+                annotate=True,
+                fmt=".3f",
+                colorbar_label="Pearson correlation",
+                title=f"{species} - Epoch {epoch}",
                 ax=ax,
             )
-            ax.set_title(f"{species} - Epoch {epoch}")
 
-        plt.tight_layout()
+        fig.tight_layout()
         return fig

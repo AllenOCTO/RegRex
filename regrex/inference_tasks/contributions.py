@@ -35,8 +35,8 @@ def run_contributions(
         cfg: Full config with contribution parameters in ``method``.
         output_dir: Directory for saved outputs.
     """
+    from regrex.plotting import plot_contribution_scores
     from regrex.utils.sequence_encoding import indices_to_onehot
-    from regrex.utils.visualize_contributions import plot_contribution_scores
 
     cont_cfg = cfg.method
     backend = cont_cfg.get("backend", "gradient")
@@ -302,7 +302,7 @@ def _save_tangermeme_plots(
     max_plot_points: int = 50000,
 ) -> None:
     """Create importance track and zoomed logo visualizations."""
-    from tangermeme.plot import plot_logo
+    from regrex.plotting import SIGNAL_COLORS, plot_contribution_scores, publication_style
 
     importance = attributions.abs().sum(dim=1).squeeze(0)  # (length,)
 
@@ -322,15 +322,15 @@ def _save_tangermeme_plots(
     top_k = 5
     top_positions = importance.topk(min(top_k, len(importance))).indices
 
-    fig_imp, ax_imp = plt.subplots(figsize=(15, 4))
-    ax_imp.plot(x_coords, importance_downsampled)
+    with publication_style():
+        fig_imp, ax_imp = plt.subplots(figsize=(15, 4))
+    ax_imp.fill_between(x_coords, 0, importance_downsampled, color=SIGNAL_COLORS["predicted"], linewidth=0)
     ax_imp.set_xlabel("Position")
     ax_imp.set_ylabel("Importance (sum of abs attributions)")
     ax_imp.set_title(f"Importance Track: {title}")
     for pos in top_positions[:5]:
-        ax_imp.axvline(x=pos.item(), color="red", alpha=0.3, linestyle="--")
-    ax_imp.grid(alpha=0.3)
-    plt.tight_layout()
+        ax_imp.axvline(x=pos.item(), color=SIGNAL_COLORS["highlight"], alpha=0.6, linestyle="--", linewidth=0.8)
+    fig_imp.tight_layout()
 
     if len(target_indices) == 1:
         imp_filename = f"importance_track_{i}.png"
@@ -346,12 +346,14 @@ def _save_tangermeme_plots(
         start_pos = max(0, most_important_pos - window_size // 2)
         end_pos = min(len(importance), most_important_pos + window_size // 2)
 
-        fig_logo, ax_logo = plt.subplots(figsize=(12, 3))
-        plot_logo(attributions[0].cpu().numpy(), ax=ax_logo, start=start_pos, end=end_pos)
-        ax_logo.set_xlabel(f"Position (centered on {most_important_pos})")
-        ax_logo.set_ylabel("Attribution Score")
-        ax_logo.set_title(f"Zoomed Attributions: {start_pos}-{end_pos}\n{title}")
-        plt.tight_layout()
+        # attributions[0] is channels-first (4, L); the logo takes (L, 4) of the zoomed window.
+        fig_logo = plot_contribution_scores(
+            attributions[0].cpu().numpy().T[start_pos:end_pos],
+            start=start_pos,
+            title=f"Zoomed Attributions: {start_pos}-{end_pos}\n{title}",
+            ylabel="Attribution score",
+            figsize=(12, 3),
+        )
 
         if len(target_indices) == 1:
             logo_filename = f"attribution_logo_zoomed_{i}.png"

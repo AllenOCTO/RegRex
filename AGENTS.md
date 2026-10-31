@@ -57,7 +57,8 @@ The `regrex/` package is organized by concern:
 * `evaluation/` — manifest-driven benchmarking, predictors, metrics, and reporting
 * `losses/` — loss functions
 * `hub/` — model hub integration and model cards
-* `utils/` — logging, sequence encoding, versioning, and visualization
+* `plotting/` — publication style, semantic palettes, and shared figure primitives
+* `utils/` — logging, sequence encoding, and versioning
 
 Entry points live under `regrex/*.py`, including `train.py`, `evaluate.py`, `inference.py`, and `generate.py`. Hydra configuration lives in `conf/`; `tests/` mirrors package structure; utilities live in `scripts/`; documentation lives in `docs/`; and percent-format tutorial sources live in `tutorials/`.
 

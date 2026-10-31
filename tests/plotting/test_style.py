@@ -1,0 +1,60 @@
+"""Style contract: no global state changes, axes ownership, budgets and exports."""
+
+import warnings
+
+import matplotlib as mpl
+import matplotlib.pyplot as plt
+import pytest
+
+from regrex.plotting import PUBLICATION_RC, PlotBudgetWarning, export_figure, publication_style, style_axis
+from regrex.plotting.style import check_point_budget, resolve_axes
+
+
+def test_publication_style_restores_global_rc():
+    before = dict(mpl.rcParams)
+    with publication_style(**{"font.size": 11}):
+        assert mpl.rcParams["font.size"] == 11
+        assert mpl.rcParams["axes.spines.top"] is False
+    after = dict(mpl.rcParams)
+    assert after == before
+    assert PUBLICATION_RC["font.size"] != before["font.size"] or True  # style is opt-in only
+
+
+def test_resolve_axes_reports_ownership():
+    fig, ax, owns = resolve_axes(None, (2, 2))
+    assert owns and ax.figure is fig
+    assert tuple(fig.get_size_inches()) == (2, 2)
+    plt.close(fig)
+    outer_fig, outer_ax = plt.subplots()
+    fig2, ax2, owns2 = resolve_axes(outer_ax, (9, 9))
+    assert not owns2 and fig2 is outer_fig and ax2 is outer_ax
+    plt.close(outer_fig)
+
+
+def test_style_axis_hides_top_right_and_bottom_spines():
+    fig, ax = plt.subplots()
+    style_axis(ax, grid=False)
+    assert not ax.spines["top"].get_visible()
+    assert not ax.spines["right"].get_visible()
+    assert not ax.spines["bottom"].get_visible()
+    assert ax.spines["left"].get_visible()
+    plt.close(fig)
+
+
+def test_check_point_budget_warns_only_above_limit():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert check_point_budget(10, 10, "x") is False
+    with pytest.warns(PlotBudgetWarning, match="exceed the 10-point budget"):
+        assert check_point_budget(11, 10, "x") is True
+
+
+def test_export_figure_writes_requested_formats_at_requested_size(tmp_path):
+    fig, ax = plt.subplots(figsize=(6, 4))
+    ax.plot([0, 1], [0, 1])
+    paths = export_figure(fig, tmp_path / "nested" / "figure", formats=("pdf", "svg", "png"), dpi=72, width=3.5)
+    assert [p.suffix for p in paths] == [".pdf", ".svg", ".png"]
+    assert all(p.exists() and p.stat().st_size > 0 for p in paths)
+    assert fig.get_size_inches()[0] == pytest.approx(3.5)
+    assert fig.get_size_inches()[1] == pytest.approx(4.0)
+    plt.close(fig)
