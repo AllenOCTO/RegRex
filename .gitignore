@@ -1,5 +1,7 @@
 *.png
 !docs/assets/*.png
+!docs/assets/plotting/*.png
+!docs/assets/plotting/comparison/*.png
 prediction_visualizations/
 interpretability_plots/
 run_inference_tests*.sh
