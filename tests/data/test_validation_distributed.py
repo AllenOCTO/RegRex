@@ -280,6 +280,18 @@ def _run_ranks(tmp_path, store, scenario, monkeypatch):
         rendezvous.unlink(missing_ok=True)
 
 
+def test_ranks_start_with_this_module_already_imported(tmp_path):
+    """A failed forkserver preload is silent; it would only make every rank import from scratch."""
+    report = tmp_path / "modules.json"
+    # ``exec`` comes from builtins, so starting the child imports nothing from this module.
+    code = f"import json, sys; json.dump({__name__!r} in sys.modules, open({str(report)!r}, 'w'))"
+    process = _rank_context().Process(target=exec, args=(code,))
+    process.start()
+    process.join(timeout=_PROCESS_TIMEOUT)
+    assert process.exitcode == 0
+    assert json.loads(report.read_text()) is True
+
+
 def _assert_failed_without_datasets(results):
     for result in results:
         assert result["error"] is not None, result
