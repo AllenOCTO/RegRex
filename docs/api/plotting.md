@@ -41,6 +41,23 @@ plot_measured_predicted(measured, predicted, ax=axes[1], highlight=significant, 
 export_figure(fig, "figure_2", formats=("pdf", "png"))
 ```
 
+## Gallery
+
+Rendered by `uv run python scripts/plotting_gallery.py --output-dir docs/assets/plotting --formats png --dpi 130`
+on asymmetric synthetic data, so every family can be checked at a glance.
+
+| Family | Figure |
+|---|---|
+| Palette swatches with protan, deutan and tritan simulation | ![Palette swatches](../assets/plotting/palette_swatches.png) |
+| Contribution logos: forward, reverse strand and per-base bars with motif boxes and TSS | ![Contribution logos](../assets/plotting/contribution_logos.png) |
+| Stacked genomic tracks over a target underlay with a highlighted interval | ![Tracks](../assets/plotting/tracks.png) |
+| Measured versus predicted with highlighted subset and metrics on the drawn points | ![Scatter](../assets/plotting/scatter.png) |
+| Diverging heatmap with a missing cell | ![Heatmap](../assets/plotting/heatmap_diverging.png) |
+| Grouped and signed bars | ![Grouped bars](../assets/plotting/grouped_bars.png) ![Signed bars](../assets/plotting/signed_bars_categories.png) |
+| ROC curves | ![ROC](../assets/plotting/roc.png) |
+| Two-panel manuscript export at double-column width | ![Manuscript panel](../assets/plotting/manuscript_two_panel.png) |
+| Illustrated explainer | ![Illustrated explainer](../assets/plotting/illustrated_explainer.png) |
+
 ## Illustrated figures
 
 Documentation introductions and workflow explainers may use the comic RegRex look instead of

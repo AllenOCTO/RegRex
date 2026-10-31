@@ -112,6 +112,28 @@ def publication_style(**overrides: Any) -> Iterator[None]:
         yield
 
 
+FONT_RC_KEYS = (
+    "font.size",
+    "axes.titlesize",
+    "axes.labelsize",
+    "xtick.labelsize",
+    "ytick.labelsize",
+    "legend.fontsize",
+    "legend.title_fontsize",
+)
+
+
+def font_scale_rc(width: float, base_width: float = DOUBLE_COLUMN_WIDTH) -> dict[str, float]:
+    """Return rc overrides that scale the publication font sizes with a figure wider than *base_width*.
+
+    Browser-style multi-track figures are often drawn far wider than a journal column; scaling the
+    fonts keeps them legible at the same relative size instead of shrinking to print size.
+    Figures narrower than *base_width* keep the publication sizes.
+    """
+    factor = max(1.0, float(width) / base_width)
+    return {key: PUBLICATION_RC[key] * factor for key in FONT_RC_KEYS}
+
+
 @contextmanager
 def illustrated_style(**overrides: Any) -> Iterator[None]:
     """Apply :data:`ILLUSTRATED_RC` (with *overrides*) to figures created inside the block.
