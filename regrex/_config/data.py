@@ -30,7 +30,7 @@ _NULLABLE_KEYS = frozenset({"split_config"})
 def _compose_data_node(config: object, context: _ConfigContext) -> DictConfig:
     if not isinstance(config, str):
         raise _config_error(TypeError, f"Data config must be a data config name (str), got {config!r}.")
-    options = _group_options(_DATA_GROUP, context)
+    options = _group_options(_DATA_GROUP, context, nested=True)
     if config not in options:
         close = difflib.get_close_matches(config, options, n=3)
         hint = f" Did you mean {close}?" if close else ""
