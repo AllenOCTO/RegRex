@@ -78,7 +78,7 @@ docs: update API reference for v2 endpoints
 
 Keep the subject line under 72 characters. If the "why" isn't obvious from the diff, add a body separated by a blank line.
 
-We use squash-merge, so only the **PR title** matters for changelog generation — individual commit messages don't need to follow the convention strictly.
+We use squash-merge, and Release Please generates `CHANGELOG.md` from the squash commits on `main`, so the **PR title** is what matters — individual commit messages don't need to follow the convention strictly. Never edit `CHANGELOG.md` by hand. For a breaking change, add `!` to the title and put the migration steps in the [migration notes](../guides/migration.md); [CONTRIBUTING.md](https://github.com/AllenOCTO/RegRex/blob/main/CONTRIBUTING.md#generated-changelog) explains how the squash commit and its footers are read.
 
 | Prefix | Version bump | Example |
 |--------|-------------|---------|

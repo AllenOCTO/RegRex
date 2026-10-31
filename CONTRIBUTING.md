@@ -124,9 +124,15 @@ Use [Conventional Commits](https://www.conventionalcommits.org/) for commits and
 | `test:` | Tests only | `test: cover variable-length pooling` |
 | `chore:` | Maintenance, dependencies, or automation | `chore: update pre-commit hooks` |
 
-Use `!` or a `BREAKING CHANGE:` footer for an intentional breaking change, and document migration steps when checkpoints, configuration, or public interfaces are affected.
+Mark an intentional breaking change with `!` after the type or scope, for example `refactor(data)!: reorganize data package ownership`. When checkpoints, configuration or public interfaces change, add the old-to-new mappings and steps to the [migration notes](docs/guides/migration.md) in the same PR and link that section from the PR description; the generated changelog names the change but does not carry the instructions.
 
 Keep the subject under 72 characters and make it specific. Add a body when the reason or trade-off is not clear from the diff. Individual development commits may be imperfect while work is in progress, but the final PR title must be accurate because squash merge uses it for history and release notes.
+
+### Generated changelog
+
+`CHANGELOG.md` is written by [Release Please](https://github.com/googleapis/release-please) (`.github/workflows/release-please.yaml`, with the sections configured in `release-please-config.json`) when a release is cut from `main`; the release files are then back-merged to `dev`. Do not edit it in a PR. A hand-written entry never becomes part of a release and goes stale, which is why the earlier rule to put mappings in the release notes now points to the migration notes instead.
+
+Release Please reads each squash commit on `main`. The title gives the type, scope and entry text. `!` in the title, or a `BREAKING CHANGE:` footer in the commit body, lists the entry under breaking changes; the footer text becomes the note, and with `!` alone the title is used. With this repository's merge settings the squash title defaults to the PR title (the commit title when the PR has a single commit) and the body to the list of the PR's commit messages, not the PR description, so a footer written only in the PR description is not picked up. To set the recorded message from the PR, put a Conventional Commit message between `BEGIN_COMMIT_OVERRIDE` and `END_COMMIT_OVERRIDE` lines in the PR description, or edit the message in the squash dialog when merging.
 
 ## Pull requests
 
