@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Literal
 
 import matplotlib
 
@@ -41,9 +42,11 @@ from regrex.plotting import (
     relative_ticks,
     simulate_color_vision_deficiency,
 )
+from regrex.plotting.palettes import ColorVisionDeficiency
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger("plotting_gallery")
+DPI = 300  # overridden by --dpi
 
 
 def _synthetic_scores(rng: np.random.Generator, length: int) -> tuple[np.ndarray, np.ndarray]:
@@ -61,7 +64,7 @@ def swatches(out: Path, formats: list[str]) -> None:
         ("category", list(CATEGORY_COLORS), [str(i) for i in range(len(CATEGORY_COLORS))]),
     ]
     rows.append(("signal", list(SIGNAL_COLORS.values()), list(SIGNAL_COLORS)))
-    kinds = ["normal", "protan", "deutan", "tritan"]
+    kinds: list[ColorVisionDeficiency | Literal["normal"]] = ["normal", "protan", "deutan", "tritan"]
     fig, axes = plt.subplots(len(rows), len(kinds), figsize=(DOUBLE_COLUMN_WIDTH, 0.9 * len(rows) + 0.5))
     for row_axes, (name, colors, labels) in zip(axes, rows, strict=True):
         for ax, kind in zip(row_axes, kinds, strict=True):
@@ -76,7 +79,7 @@ def swatches(out: Path, formats: list[str]) -> None:
             if name == "nucleotide":
                 ax.set_title(kind)
     fig.tight_layout()
-    export_figure(fig, out / "palette_swatches", formats=formats)
+    export_figure(fig, out / "palette_swatches", formats=formats, dpi=DPI)
     plt.close(fig)
     for base, color in NUCLEOTIDE_COLORS.items():
         logger.info("%s %s contrast on white %.2f", base, color, contrast_ratio(color))
@@ -128,10 +131,10 @@ def logos(out: Path, formats: list[str], rng: np.random.Generator) -> None:
         title="per-base bars",
     )
     fig.tight_layout()
-    export_figure(fig, out / "contribution_logos", formats=formats)
+    export_figure(fig, out / "contribution_logos", formats=formats, dpi=DPI)
     plt.close(fig)
     fig = plot_contribution_scores(scores, ax=None, start=start, title="full logo, input positions, no sequence")
-    export_figure(fig, out / "contribution_logo_full", formats=formats)
+    export_figure(fig, out / "contribution_logo_full", formats=formats, dpi=DPI)
     plt.close(fig)
 
 
@@ -151,7 +154,7 @@ def tracks(out: Path, formats: list[str], rng: np.random.Generator) -> None:
         title="prediction over target underlay",
         xlabel="chr1 position (bp)",
     )
-    export_figure(fig, out / "tracks", formats=formats)
+    export_figure(fig, out / "tracks", formats=formats, dpi=DPI)
     plt.close(fig)
     fig, _ = plot_tracks(
         pred[:, :1],
@@ -162,7 +165,7 @@ def tracks(out: Path, formats: list[str], rng: np.random.Generator) -> None:
         xlabel="Distance from TSS (kb)",
         figsize=(COLUMN_WIDTH, 1.6),
     )
-    export_figure(fig, out / "track_single", formats=formats)
+    export_figure(fig, out / "track_single", formats=formats, dpi=DPI)
     plt.close(fig)
 
 
@@ -183,7 +186,7 @@ def scatter(out: Path, formats: list[str], rng: np.random.Generator) -> None:
         ylabel="Predicted log2(alt / ref)",
         title="LDLR-style variant effects",
     )
-    export_figure(fig, out / "scatter", formats=formats)
+    export_figure(fig, out / "scatter", formats=formats, dpi=DPI)
     plt.close(fig)
 
 
@@ -194,7 +197,7 @@ def bars(out: Path, formats: list[str], rng: np.random.Generator) -> None:
         columns=["random", "padding", "shuffle"],
     )
     fig = plot_grouped_bars(frame, ylabel="predicted signal", legend_title="fill", title="grouped bars")
-    export_figure(fig, out / "grouped_bars", formats=formats)
+    export_figure(fig, out / "grouped_bars", formats=formats, dpi=DPI)
     plt.close(fig)
     effects = rng.normal(0, 1, 12)
     fig = plot_signed_bars(
@@ -204,7 +207,7 @@ def bars(out: Path, formats: list[str], rng: np.random.Generator) -> None:
         value_label="mean prediction change",
         title="signed category bars",
     )
-    export_figure(fig, out / "signed_bars_categories", formats=formats)
+    export_figure(fig, out / "signed_bars_categories", formats=formats, dpi=DPI)
     plt.close(fig)
     positions = np.arange(-40, 41)
     fig = plot_signed_bars(
@@ -215,7 +218,7 @@ def bars(out: Path, formats: list[str], rng: np.random.Generator) -> None:
         axis_label="Position relative to TSS (bp)",
     )
     relative_ticks(fig.axes[0], 0, 10)
-    export_figure(fig, out / "signed_bars_positions", formats=formats)
+    export_figure(fig, out / "signed_bars_positions", formats=formats, dpi=DPI)
     plt.close(fig)
 
 
@@ -233,7 +236,7 @@ def heatmaps(out: Path, formats: list[str], rng: np.random.Generator) -> None:
         colorbar_label="Pearson r",
         title="validation correlation",
     )
-    export_figure(fig, out / "heatmap_diverging", formats=formats)
+    export_figure(fig, out / "heatmap_diverging", formats=formats, dpi=DPI)
     plt.close(fig)
     fig = plot_heatmap(
         rng.gamma(2, 1, size=(12, 50)),
@@ -242,7 +245,7 @@ def heatmaps(out: Path, formats: list[str], rng: np.random.Generator) -> None:
         xlabel="region",
         title="sequential magnitudes",
     )
-    export_figure(fig, out / "heatmap_sequential", formats=formats)
+    export_figure(fig, out / "heatmap_sequential", formats=formats, dpi=DPI)
     plt.close(fig)
 
 
@@ -252,7 +255,7 @@ def roc(out: Path, formats: list[str], rng: np.random.Generator) -> None:
         y = rng.integers(0, 2, 300)
         curves[name] = (y, y * strength + rng.normal(0, 1, 300))
     fig = plot_roc(curves, title="held-out fold ROC")
-    export_figure(fig, out / "roc", formats=formats)
+    export_figure(fig, out / "roc", formats=formats, dpi=DPI)
     plt.close(fig)
 
 
@@ -265,7 +268,7 @@ def manuscript_panel(out: Path, formats: list[str], rng: np.random.Generator) ->
     measured = rng.normal(0, 1, 200)
     plot_measured_predicted(measured, 0.7 * measured + rng.normal(0, 0.5, 200), ax=axes[1], title="b")
     fig.tight_layout()
-    export_figure(fig, out / "manuscript_two_panel", formats=formats, dpi=600)
+    export_figure(fig, out / "manuscript_two_panel", formats=formats, dpi=max(DPI, 600))
     plt.close(fig)
 
 
@@ -298,7 +301,7 @@ def illustrated(out: Path, formats: list[str], rng: np.random.Generator) -> None
             title="…and we check it against data",
         )
         fig.tight_layout()
-    export_figure(fig, out / "illustrated_explainer", formats=formats)
+    export_figure(fig, out / "illustrated_explainer", formats=formats, dpi=DPI)
     plt.close(fig)
 
 
@@ -307,7 +310,10 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--formats", nargs="+", default=["png"])
     parser.add_argument("--seed", type=int, default=7)
+    parser.add_argument("--dpi", type=int, default=300, help="raster resolution for PNG output")
     args = parser.parse_args()
+    global DPI
+    DPI = args.dpi
     args.output_dir.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(args.seed)
     with plt.style.context(PUBLICATION_RC):

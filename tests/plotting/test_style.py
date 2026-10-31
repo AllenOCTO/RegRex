@@ -78,3 +78,20 @@ def test_illustrated_style_is_opt_in_and_uses_brand_paper():
         assert ax.spines["left"].get_linewidth() == ILLUSTRATED_RC["axes.linewidth"]
         plt.close(fig)
     assert dict(mpl.rcParams) == before
+
+
+def test_font_scale_rc_grows_only_wide_figures():
+    from regrex.plotting import font_scale_rc
+
+    assert font_scale_rc(3.5) == {key: PUBLICATION_RC[key] for key in font_scale_rc(3.5)}
+    wide = font_scale_rc(14.4)
+    assert wide["font.size"] == pytest.approx(2 * PUBLICATION_RC["font.size"])
+    assert set(wide) == {
+        "font.size",
+        "axes.titlesize",
+        "axes.labelsize",
+        "xtick.labelsize",
+        "ytick.labelsize",
+        "legend.fontsize",
+        "legend.title_fontsize",
+    }
