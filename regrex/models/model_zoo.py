@@ -77,14 +77,17 @@ def _downloads_weights(descriptor: Mapping[str, Any]) -> bool:
 
     Mirrors the loaders' own source selection: ``_load_checkpoint_source`` always
     downloads (S3 or the Hub), and ``load_model_from_pretrained`` downloads unless
-    its ``alphagenome`` source names a local weights file. Any other loader is
-    instantiated as written and is not assumed to download.
+    its ``alphagenome`` source names a local weights file, either as ``model_name``
+    or as an explicit ``weights_path`` the wrapper reads instead of downloading.
+    Any other loader is instantiated as written and is not assumed to download.
     """
     target = descriptor.get("_target_")
     if target == _CHECKPOINT_TARGET:
         return True
     if target == _PRETRAINED_TARGET:
         if descriptor.get("source", "huggingface") == "alphagenome":
+            if "weights_path" in descriptor:
+                return False
             return not checkpoint_utils._alphagenome_weights_are_local(str(descriptor["model_name"]))
         return True
     return False

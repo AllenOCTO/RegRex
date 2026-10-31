@@ -625,10 +625,24 @@ def _local_alphagenome_descriptor(missing: Path) -> dict[str, Any]:
     return {"_target_": model_zoo._PRETRAINED_TARGET, "model_name": str(missing), "source": "alphagenome"}
 
 
+def _alphagenome_weights_path_descriptor(missing: Path) -> dict[str, Any]:
+    """A Hub repo as ``model_name`` with an explicit local ``weights_path`` the wrapper reads instead."""
+    return {
+        "_target_": model_zoo._PRETRAINED_TARGET,
+        "model_name": "org/alphagenome-weights",
+        "source": "alphagenome",
+        "weights_path": str(missing),
+    }
+
+
 @pytest.mark.parametrize(
     ("describe", "suffix"),
-    [(_local_lightning_descriptor, "best.ckpt"), (_local_alphagenome_descriptor, "alphagenome.pt")],
-    ids=["lightning", "alphagenome"],
+    [
+        (_local_lightning_descriptor, "best.ckpt"),
+        (_local_alphagenome_descriptor, "alphagenome.pt"),
+        (_alphagenome_weights_path_descriptor, "alphagenome.pt"),
+    ],
+    ids=["lightning", "alphagenome", "alphagenome-weights-path"],
 )
 @pytest.mark.parametrize("named", [True, False], ids=["checkpoint-config", "mapping"])
 def test_local_descriptor_errors_carry_no_hub_note(
