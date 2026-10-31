@@ -26,11 +26,11 @@ from regrex.generating._record import (
     run_id_for,
     write_run_record,
 )
+from regrex.generating._settings import SETTINGS_KEY, composed_settings
 from regrex.generating.edit_policy import EditAccounting, HardEditBudget, validate_edit_fraction
 from regrex.generating.evaluation import rank_candidates, reorder, score_candidates
 from regrex.generating.loss_composition import NormalizedLossComposition
 from regrex.generating.objectives import WeightedCompositeObjective
-from regrex.models._model_state import state_fingerprint
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
@@ -1962,20 +1962,22 @@ class LedidiGenerator:
 
         ``replay`` states what this record cannot reconstruct, rather than leaving
         a reader to infer that from what is missing.
+
+        Whichever document is recorded, it carries the canonical settings block
+        under :data:`SETTINGS_KEY`. That block is what a reader reads: the two
+        paths spell their own documents differently, so describing a run from
+        either one means describing it from something neither of them invented.
         """
         if self.run_config is not None:
-            return dict(self.run_config)
+            config = dict(self.run_config)
+            config.setdefault(SETTINGS_KEY, self._composed_settings(results))
+            return config
         config = dict(results["generation_params"])
+        config[SETTINGS_KEY] = self._composed_settings(results)
         config["model_info"] = results["model_info"]
         config["sequence_metadata"] = results["sequence_metadata"]
         config["generation_objective"] = self.generation_objective
-        config["initialization"] = {
-            "sequences": results["original_sequences"],
-            "initialization_sequence_metadata": results["initialization_sequence_metadata"],
-        }
-        config["oracles"] = [
-            {"class": type(model).__name__, "state": state_fingerprint(model)} for model in self.models
-        ]
+        config["initialization_sequence_metadata"] = results["initialization_sequence_metadata"]
         config["replay"] = {
             "source": "direct",
             "unavailable": [
@@ -1985,6 +1987,16 @@ class LedidiGenerator:
             ],
         }
         return config
+
+    def _composed_settings(self, results: dict[str, Any]) -> dict[str, Any]:
+        """The canonical settings block for this run; see :func:`composed_settings`."""
+        return composed_settings(
+            models=self.models,
+            target_configs=[dict(config) for config in self.target_configs],
+            objective=self.generation_objective,
+            sequences=results.get("original_sequences"),
+            initialization=results.get("initialization_sequences"),
+        )
 
     @staticmethod
     def _wandb_pointer() -> dict[str, Any] | None:

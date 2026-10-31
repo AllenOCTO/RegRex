@@ -18,6 +18,7 @@ from regrex.generating._record import (
     discover_runs,
     read_run_record,
 )
+from regrex.generating._settings import SETTINGS_KEY
 from regrex.generating.generator import CANDIDATE_ORDER_RANK, LedidiGenerator
 from regrex.generating.loss_composition import NormalizedLossComposition
 from regrex.generating.objectives import MeanOnStrength, WeightedCompositeObjective
@@ -78,10 +79,13 @@ def _one_hot(seq: str) -> torch.Tensor:
     return out
 
 
-def _generator(tmp_path: Path, objective=None, run_config=None, oracle=None, start=None) -> LedidiGenerator:
+def _generator(
+    tmp_path: Path, objective=None, run_config=None, oracle=None, start=None, initialization=None
+) -> LedidiGenerator:
     generator = LedidiGenerator(
         models=[oracle if oracle is not None else _GcOracle()],
         sequence_provider=YamlSequenceProvider([start or "A" * _LENGTH]),
+        initialization_sequence_provider=(None if initialization is None else YamlSequenceProvider([initialization])),
         target_configs=[
             {
                 "track_targets": {"gc": 4.0},
@@ -425,3 +429,44 @@ def test_a_direct_run_states_what_it_cannot_replay(monkeypatch, tmp_path):
 
     assert replay["source"] == "direct"
     assert any("models" in entry for entry in replay["unavailable"])
+
+
+def test_two_runs_initialized_from_different_sequences_are_different_runs(monkeypatch, tmp_path):
+    """A staged run is measured against a reference and starts from somewhere else.
+
+    Recording only the reference gave two runs that began from different sequences —
+    and so produced different candidates — one identity, and one set of candidate ids.
+    """
+    from_c = _run(monkeypatch, _generator(tmp_path / "c", initialization="C" * _LENGTH))
+    from_g = _run(monkeypatch, _generator(tmp_path / "g", initialization="G" * _LENGTH))
+
+    assert from_c["run_id"] != from_g["run_id"]
+
+    ids = [set(read_run_record(tmp_path / name).candidates["candidate_id"]) for name in ("c", "g")]
+    assert ids[0].isdisjoint(ids[1])
+
+
+def test_the_record_states_both_the_reference_and_the_initialization(monkeypatch, tmp_path):
+    _run(monkeypatch, _generator(tmp_path, initialization="C" * _LENGTH))
+
+    recorded = read_run_record(tmp_path).config[SETTINGS_KEY]["input"]
+
+    assert recorded["reference"] != recorded["initialization"]
+
+
+def test_two_oracles_with_equal_weights_but_different_outputs_are_different_runs(monkeypatch, tmp_path):
+    """Equal weights are not one oracle.
+
+    A Sigmoid where the other has a Softplus has no parameters to tell them apart,
+    so a weight digest alone recorded two scoring experiments as the same run.
+    """
+    softplus = _GcOracle()
+    sigmoid = _GcOracle()
+    sigmoid.load_state_dict(softplus.state_dict())
+    sigmoid.output_activation = torch.nn.Sigmoid()
+    softplus.output_activation = torch.nn.Softplus()
+
+    first = _run(monkeypatch, _generator(tmp_path / "softplus", oracle=softplus))
+    second = _run(monkeypatch, _generator(tmp_path / "sigmoid", oracle=sigmoid))
+
+    assert first["run_id"] != second["run_id"]

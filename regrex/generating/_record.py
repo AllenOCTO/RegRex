@@ -33,7 +33,7 @@ import yaml
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import one_hot_to_seq_torch
+from regrex.utils.sequence_encoding import indices_to_seq, one_hot_to_indices
 
 logger = setup_logger(__name__)
 
@@ -139,7 +139,7 @@ def _array_digest(value: np.ndarray) -> str:
     return hasher.hexdigest()[:16]
 
 
-def _canonical_module(module: torch.nn.Module) -> dict[str, Any]:
+def _canonical_module(module: torch.nn.Module, *, include_state: bool = True) -> dict[str, Any]:
     """Describe a live module by what it computes and what it holds.
 
     A class name alone cannot separate two differently configured objectives, or
@@ -147,6 +147,10 @@ def _canonical_module(module: torch.nn.Module) -> dict[str, Any]:
     identity. The settings a module keeps as plain attributes, its children and a
     digest of its state are what distinguish them. ``training`` is left out: it is
     the mode the module happens to be in, not what the run was configured to do.
+
+    With *include_state* false the description covers only what the module computes:
+    its structure and settings, not the values it holds. That is what separates two
+    models carrying identical weights through different layers.
     """
     described: dict[str, Any] = {"_target_": _type_name(module)}
     described.update(
@@ -156,11 +160,30 @@ def _canonical_module(module: torch.nn.Module) -> dict[str, Any]:
             if not name.startswith("_") and name != "training"
         }
     )
-    described.update({name: _canonical_module(child) for name, child in module.named_children()})
-    state = module.state_dict()
+    described.update(
+        {name: _canonical_module(child, include_state=include_state) for name, child in module.named_children()}
+    )
+    state = module.state_dict() if include_state else {}
     if state:
         described["state"] = {name: _tensor_digest(tensor) for name, tensor in sorted(state.items())}
     return described
+
+
+def module_structure(module: torch.nn.Module) -> dict[str, Any]:
+    """What a module computes, apart from the values it holds."""
+    return _canonical_module(module, include_state=False)
+
+
+def structure_fingerprint(module: torch.nn.Module) -> str:
+    """One short digest of what a module computes.
+
+    Two models can carry byte-identical weights and still answer differently — a
+    Sigmoid where the other has a Softplus has no parameters to tell them apart.
+    Recorded beside the weight digest, this is what keeps those runs distinct
+    instead of joining them in a collection as one experiment.
+    """
+    described = json.dumps(module_structure(module), sort_keys=True, default=str)
+    return hashlib.sha256(described.encode("utf-8")).hexdigest()[:16]
 
 
 def _without_location(value: Any) -> Any:
@@ -264,9 +287,16 @@ def draw_order_for(results: Mapping[str, Any], n_candidates: int) -> list[int] |
 
 
 def _sequences_from_one_hot(one_hot: torch.Tensor) -> list[str]:
-    """Decode a ``(N, 4, L)`` or ``(4, L)`` one-hot tensor into DNA strings."""
+    """Decode a ``(N, 4, L)`` or ``(4, L)`` one-hot tensor into DNA strings.
+
+    Decoded through indices rather than by argmax, because a design is not always
+    made of bases: an all-zero column is ``N`` and a uniform column is padding, and
+    argmax reads both as ``A``. A run that protected every position and designed
+    nothing was therefore recorded as a sequence of adenines — a different sequence
+    than the one the optimizer returned, written down as if it were the result.
+    """
     tensor = one_hot if one_hot.dim() == 3 else one_hot.unsqueeze(0)
-    return [one_hot_to_seq_torch(row.detach().cpu(), channels_first=True) for row in tensor]
+    return [indices_to_seq(one_hot_to_indices(row.detach().cpu().permute(1, 0))) for row in tensor]
 
 
 def _per_candidate(value: Any, n_candidates: int) -> list[float] | None:

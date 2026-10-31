@@ -474,3 +474,32 @@ def test_the_recorded_objective_names_what_it_composed():
 
     assert recorded["_target_"].endswith("WeightedCompositeObjective")
     assert recorded["components"]["0"]["weight"] == 0.25
+
+
+def test_a_design_that_set_nothing_is_not_recorded_as_adenines(tmp_path):
+    """T45's witness: an all-protected run returns an unchanged zero one-hot.
+
+    Decoding it by argmax wrote ``AAAA…`` into the record and the FASTA — a
+    sequence the optimizer never produced, saved as though it were the result.
+    """
+    results = _results()
+    results["designed_sequences"] = torch.zeros(1, 4, 8)
+    run_id = run_id_for({"seed": 0})
+
+    candidates = build_candidate_table(results, run_id=run_id, track_names=["cellA", "cellB"])
+
+    assert candidates["sequence"].tolist() == ["N" * 8]
+
+
+def test_a_padded_design_keeps_its_padding_in_the_record(tmp_path):
+    """Padding is a uniform column, which argmax also reads as an adenine."""
+    results = _results()
+    designed = torch.zeros(1, 4, 8)
+    designed[0, :, :4] = 0.25  # padding
+    designed[0, 0, 4:] = 1.0  # AAAA
+    results["designed_sequences"] = designed
+    run_id = run_id_for({"seed": 0})
+
+    candidates = build_candidate_table(results, run_id=run_id, track_names=["cellA", "cellB"])
+
+    assert candidates["sequence"].tolist() == ["...." + "AAAA"]
