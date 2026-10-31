@@ -167,39 +167,28 @@ def assert_gradients_flow(model):
 class TestCenterCropTarget:
     """Test center_crop_target function."""
 
-    def test_basic_cropping(self):
-        """Test basic center cropping."""
-        target = torch.randn(2, 1000, 5313)
-        mask = torch.ones_like(target)
-        output_length = 896
+    @pytest.mark.parametrize(
+        "length, output_length, start",
+        [
+            (1000, 896, 52),
+            (100, 10, 45),
+            (101, 10, 45),  # odd difference: the extra bin is dropped on the right
+            (2114, 1, 1056),  # a single bin, not zero
+        ],
+    )
+    def test_keeps_the_central_bins(self, length, output_length, start):
+        """Target and mask keep the same central bins, [start, start + output_length)."""
+        # Distinct values per sample, bin and track, and an irregular mask, so a swapped axis or a
+        # mask cropped at a different offset than the target cannot match.
+        target = torch.arange(2 * length * 3, dtype=torch.float32).view(2, length, 3)
+        mask = torch.rand(target.shape, generator=torch.Generator().manual_seed(0)) < 0.5
+        expected_target = target[:, start : start + output_length].clone()
+        expected_mask = mask[:, start : start + output_length].clone()
 
         target_cropped, mask_cropped = center_crop_target(target, mask, output_length)
 
-        assert target_cropped.shape == (2, 896, 5313)
-        assert mask_cropped.shape == (2, 896, 5313)
-
-    def test_single_bin_cropping(self):
-        """Test center cropping to output_length=1 (reproduces bug fix)."""
-        target = torch.randn(2, 2114, 41)
-        mask = torch.ones_like(target)
-        output_length = 1
-
-        target_cropped, mask_cropped = center_crop_target(target, mask, output_length)
-
-        # Should produce exactly 1 bin, not 0
-        assert target_cropped.shape == (2, 1, 41), f"Expected (2, 1, 41), got {target_cropped.shape}"
-        assert mask_cropped.shape == (2, 1, 41)
-
-    def test_cropping_preserves_center(self):
-        """Test that cropping preserves center positions."""
-        target = torch.arange(100).view(1, 100, 1).float()
-        mask = torch.ones_like(target)
-
-        target_cropped, _ = center_crop_target(target, mask, output_length=10)
-
-        # Center 10 elements of 100 should be [45, 46, ..., 54]
-        expected_center = torch.arange(45, 55).view(1, 10, 1).float()
-        assert torch.allclose(target_cropped, expected_center)
+        torch.testing.assert_close(target_cropped, expected_target)
+        torch.testing.assert_close(mask_cropped, expected_mask)
 
     def test_no_crop_needed(self):
         """Test when target is already correct length."""
@@ -210,21 +199,6 @@ class TestCenterCropTarget:
 
         assert torch.allclose(target_cropped, target)
         assert torch.allclose(mask_cropped, mask)
-
-    def test_even_odd_lengths(self):
-        """Test cropping with even and odd lengths."""
-        # Even length target, even output
-        target_even = torch.randn(1, 100, 1)
-        mask_even = torch.ones_like(target_even)
-        target_cropped, _ = center_crop_target(target_even, mask_even, output_length=10)
-        assert target_cropped.shape == (1, 10, 1)
-
-        # Odd length target, even output
-        # 101 // 2 = 50, 10 // 2 = 5, so [50-5:50+5] = [45:55] = 10 elements
-        target_odd = torch.randn(1, 101, 1)
-        mask_odd = torch.ones_like(target_odd)
-        target_cropped, _ = center_crop_target(target_odd, mask_odd, output_length=10)
-        assert target_cropped.shape == (1, 10, 1)
 
 
 class TestProcessSingleBatch:
