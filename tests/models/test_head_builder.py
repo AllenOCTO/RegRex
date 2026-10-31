@@ -227,7 +227,7 @@ class TestCompositionChecks:
     def test_missing_target_rejected_with_current_guidance(self) -> None:
         """A head block without ``_target_`` fails with retraining guidance, not a changelog pointer."""
         with pytest.raises(ValueError, match="retrain it with a current head block") as excinfo:
-            resolve_head_config({"model_type": "alphagenome"}, AlphaGenomeWrapper, input_length=100)
+            resolve_head_config({}, AlphaGenomeWrapper, input_length=100)
         assert "CHANGELOG" not in str(excinfo.value)
 
     def test_alphagenome_minimum_applies_at_output_not_at_encoder(self, ag_wrapper):
