@@ -20,13 +20,13 @@ if TYPE_CHECKING:
         load_synthetic_sequences,
     )
     from regrex.data.inputs.variant_data import VariantData
+    from regrex.data.storage.annotation_storage import AnnotationStatus
     from regrex.data.storage.annotations import InvalidAnnotationError, MissingAnnotationError
     from regrex.data.storage.dataset import RegRexDataset, open_dataset, resolve_store_path
     from regrex.data.storage.dataset_store import (
         DATASET_SCHEMA_VERSION,
         AnnotationEntry,
         AnnotationInventory,
-        AnnotationStatus,
         UnsupportedDatasetError,
         read_inventory,
     )
@@ -42,7 +42,7 @@ _EXPORT_MODULES = {
     "UnsupportedDatasetError": ".storage.dataset_store",
     "AnnotationEntry": ".storage.dataset_store",
     "AnnotationInventory": ".storage.dataset_store",
-    "AnnotationStatus": ".storage.dataset_store",
+    "AnnotationStatus": ".storage.annotation_storage",
     "InvalidAnnotationError": ".storage.annotations",
     "MissingAnnotationError": ".storage.annotations",
     "read_inventory": ".storage.dataset_store",

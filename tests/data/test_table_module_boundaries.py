@@ -14,6 +14,11 @@ PACKAGE = Path(__file__).parents[2] / "regrex"
 # annotations is a schema module, despite living alongside persistence. It may
 # be used by preparation; annotation_access and the store operations may not.
 ANNOTATION_SCHEMA = ("regrex.data.storage.annotations",)
+EXTRACTED_STORAGE = {
+    "regrex.data.storage.store_arrays",
+    "regrex.data.storage.sequence_integrity",
+    "regrex.data.storage.annotation_storage",
+}
 PERSISTENCE = {
     "regrex.data.storage",
     "regrex.data.preparation.table_export",
@@ -37,6 +42,21 @@ TARGET_FORBIDDEN = {
     "regrex.data.preparation",
     "zarr",
     "xarray",
+}
+STORAGE_UPPER_LAYERS = LIGHTNING | {
+    "regrex.data.preparation",
+    "regrex.data.storage.annotation_access",
+}
+# These are lexical ownership boundaries, not a blanket storage/schema ban.
+# Arrays need InvalidAnnotationError; integrity needs the annotation schema;
+# writes need validation.invalidate_validation (whose coordination is deferred).
+STORAGE_FORBIDDEN = {
+    "regrex.data.storage.dataset_store": STORAGE_UPPER_LAYERS | EXTRACTED_STORAGE,
+    "regrex.data.storage.store_arrays": STORAGE_UPPER_LAYERS | {"regrex.data.storage.annotation_storage"},
+    "regrex.data.storage.sequence_integrity": STORAGE_UPPER_LAYERS | {"regrex.data.storage.annotation_storage"},
+    "regrex.data.storage.annotation_storage": STORAGE_UPPER_LAYERS,
+    "regrex.data.storage.validation": STORAGE_UPPER_LAYERS,
+    "regrex.data.storage.validation_session": STORAGE_UPPER_LAYERS,
 }
 
 
@@ -77,6 +97,12 @@ def matches(name: str, prefixes: set[str] | tuple[str, ...]) -> bool:
 def violations(imports: set[str], forbidden: set[str], *, allowed: tuple[str, ...] = ()) -> list[str]:
     """Find disallowed dependencies with narrow schema exceptions."""
     return sorted(name for name in imports if matches(name, forbidden) and not matches(name, allowed))
+
+
+def assert_import_boundary(imports: set[str], forbidden: set[str], *, allowed: tuple[str, ...] = ()) -> None:
+    """Share the production-source assertion with deliberately invalid AST snippets."""
+    rejected = violations(imports, forbidden, allowed=allowed)
+    assert not rejected, f"Forbidden dependencies: {rejected}"
 
 
 def modules_in(owner: str) -> list[str]:
@@ -173,10 +199,55 @@ def test_facade_audit_allows_direct_owner_imports(source: str) -> None:
             "regrex.data.storage.annotations",
             (PERSISTENCE - {"xarray"}) | LIGHTNING | {"regrex.data.preparation"},
         ),
+        *STORAGE_FORBIDDEN.items(),
     ],
 )
 def test_module_imports_stay_below_their_layer(module: str, forbidden: set[str]) -> None:
-    assert violations(imports_of(module), forbidden, allowed=ANNOTATION_SCHEMA) == []
+    assert_import_boundary(imports_of(module), forbidden, allowed=ANNOTATION_SCHEMA)
+
+
+@pytest.mark.parametrize("dependency", ["store_arrays", "sequence_integrity"])
+def test_annotation_storage_consumes_extracted_owners(dependency: str) -> None:
+    assert any(
+        matches(name, {f"regrex.data.storage.{dependency}"})
+        for name in imports_of("regrex.data.storage.annotation_storage")
+    )
+
+
+@pytest.mark.parametrize("dependency", ["annotation_storage", "annotations", "dataset_store", "validation"])
+def test_validation_session_retains_its_storage_dependencies(dependency: str) -> None:
+    assert any(
+        matches(name, {f"regrex.data.storage.{dependency}"})
+        for name in imports_of("regrex.data.storage.validation_session")
+    )
+
+
+def test_sequence_inputs_reads_from_array_owner() -> None:
+    imports = imports_of("regrex.data.storage.sequence_inputs")
+    assert {
+        "regrex.data.storage.store_arrays.read_seq",
+        "regrex.data.storage.store_arrays.stored_shift_pad",
+    } <= imports
+    assert_import_boundary(imports, {"regrex.data.storage.dataset_store"})
+
+
+@pytest.mark.parametrize("module", list(STORAGE_FORBIDDEN))
+def test_storage_audit_allows_schema_and_deferred_validation_dependencies(module: str) -> None:
+    source = (
+        "from .annotations import InvalidAnnotationError\n"
+        "from . import annotations as schema\n"
+        "from .validation import invalidate_validation\n"
+    )
+    assert_import_boundary(imports_in_source(source, module), STORAGE_FORBIDDEN[module])
+    # validation's reverse edges are intentional, but must remain runtime-deferred
+    # (also checked in fresh processes in test_imports.py).
+    coordination = imports_in_source(
+        "if TYPE_CHECKING:\n    from .validation_session import ValidationSession\n"
+        "def finalize():\n    from .dataset import open_dataset\n"
+        "    from .validation_session import ValidationSession",
+        "regrex.data.storage.validation",
+    )
+    assert_import_boundary(coordination, STORAGE_FORBIDDEN["regrex.data.storage.validation"])
 
 
 @pytest.mark.parametrize("module", modules_in("inputs"))
@@ -238,6 +309,31 @@ def test_target_encoding_is_numpy_only_apart_from_logging() -> None:
         ("from ..loading import zarr_dataset", "regrex.data.targets.encoding", "regrex.data.loading.zarr_dataset"),
         ("from zarr import open_group", "regrex.data.targets.specificity", "zarr.open_group"),
         ("import xarray as xr", "regrex.data.targets.specificity", "xarray"),
+        (
+            "import regrex.data.storage.store_arrays as arrays",
+            "regrex.data.preparation.table_preparation",
+            "regrex.data.storage.store_arrays",
+        ),
+        (
+            "from ..storage import sequence_integrity as integrity",
+            "regrex.data.preparation.table_preparation",
+            "regrex.data.storage.sequence_integrity",
+        ),
+        (
+            "from regrex.data.storage.annotation_storage import *",
+            "regrex.data.preparation.table_preparation",
+            "regrex.data.storage.annotation_storage",
+        ),
+    ]
+    + [
+        (source, f"regrex.data.storage.{owner}", expected)
+        for owner in ("dataset_store", "store_arrays", "sequence_integrity")
+        for source, expected in (
+            ("from . import annotation_storage as annotations", "regrex.data.storage.annotation_storage"),
+            ("from regrex.data.storage import annotation_access", "regrex.data.storage.annotation_access"),
+            ("import regrex.data.loading.zarr_dataset as dataset", "regrex.data.loading.zarr_dataset"),
+            ("from ..preparation.table_preparation import *", "regrex.data.preparation.table_preparation"),
+        )
     ],
 )
 @pytest.mark.parametrize("wrapper", ["{}", "def deferred():\n    {}", "if TYPE_CHECKING:\n    {}"])
@@ -251,8 +347,10 @@ def test_ast_audit_catches_absolute_relative_and_deferred_imports(
     # snippets are only parsed, never executed to discover their dependencies.
     imports = imports_in_source("raise RuntimeError('do not execute')\n" + wrapper.format(source), module)
     assert imports == {expected}
-    forbidden = PERSISTENCE | LIGHTNING | {"regrex.data.preparation"}
+    forbidden = STORAGE_FORBIDDEN.get(module, PERSISTENCE | LIGHTNING | {"regrex.data.preparation"})
     assert violations(imports, forbidden, allowed=ANNOTATION_SCHEMA) == [expected]
+    with pytest.raises(AssertionError, match="Forbidden dependencies"):
+        assert_import_boundary(imports, forbidden, allowed=ANNOTATION_SCHEMA)
 
 
 @pytest.mark.parametrize(

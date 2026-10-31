@@ -14,8 +14,8 @@ from regrex.data.storage.dataset_store import (
     DATASET_SCHEMA_VERSION,
     SCHEMA_VERSION_ATTR,
     stamp_schema_version,
-    write_species_arrays,
 )
+from regrex.data.storage.store_arrays import write_species_arrays
 from regrex.data.storage.target_storage import TARGET_METADATA_ATTR, publish_target_metadata
 from regrex.data.storage.validation import VALIDATION_ATTR
 from regrex.utils.sequence_encoding import seq_to_indices

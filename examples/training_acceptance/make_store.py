@@ -21,7 +21,7 @@ import pandas as pd
 
 from regrex.data.storage.annotation_access import publish_frame
 from regrex.data.storage.annotations import GEOMETRY_VARIABLES
-from regrex.data.storage.dataset_store import write_species_arrays
+from regrex.data.storage.store_arrays import write_species_arrays
 from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import NUM_BASES

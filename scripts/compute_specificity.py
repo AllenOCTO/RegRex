@@ -21,9 +21,9 @@ import hydra
 from omegaconf import DictConfig, OmegaConf
 
 from regrex.data.storage.annotation_access import set_annotation_variables
+from regrex.data.storage.annotation_storage import resolve
 from regrex.data.storage.annotations import AnnotationVariable
 from regrex.data.storage.dataset import resolve_store_path
-from regrex.data.storage.dataset_store import resolve
 from regrex.data.storage.specificity import compute_specificity
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import path_exists

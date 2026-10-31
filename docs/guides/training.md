@@ -242,7 +242,7 @@ Use the existing-store startup benchmark to measure your actual workload.
 - Concurrent writers are unsupported. Keep the store unchanged throughout
     finalization, benchmarking and training. A file fingerprint is not a snapshot.
 - `ValidationSession` and `ValidationReport` live in `regrex.data.storage.validation_session`;
-    the full validator remains in `dataset_store`. Intermediate metadata consistency checks
+    the full validator remains in `annotation_storage`. Intermediate metadata consistency checks
     inspect only the species being constructed; the final check covers all selected species.
     Other store responsibilities are left for a separate refactor.
 - Certificates do not declare scientific meaning. Missing target kind and strand

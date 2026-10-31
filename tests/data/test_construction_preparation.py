@@ -12,7 +12,7 @@ import pytest
 import zarr
 
 from regrex.data.preparation.zarr_build import _prepare_windows
-from regrex.data.storage import dataset_store
+from regrex.data.storage import annotation_storage, sequence_integrity
 from regrex.data.storage.annotation_access import publish_frame
 from regrex.data.storage.annotations import InvalidAnnotationError
 from regrex.data.targets.target_geometry import TargetAlignment, compute_target_windows
@@ -254,7 +254,7 @@ def test_hash_batches_cross_small_chunks_and_respect_budget(
     row_bytes = values[0].nbytes
     bytes_per_row = 2 * row_bytes + np.dtype("<U64").itemsize
     budget = 3 * bytes_per_row + bytes_per_row // 2
-    monkeypatch.setattr(dataset_store, "SEQUENCE_HASH_BATCH_BYTES", budget)
+    monkeypatch.setattr(sequence_integrity, "SEQUENCE_HASH_BATCH_BYTES", budget)
     reads = []
     original_getitem = zarr.Array.__getitem__
 
@@ -265,7 +265,7 @@ def test_hash_batches_cross_small_chunks_and_respect_budget(
         return original_getitem(array, key)
 
     monkeypatch.setattr(zarr.Array, "__getitem__", record_read)
-    batches = list(dataset_store._iter_stored_sequence_hashes(group, label="test"))
+    batches = list(sequence_integrity._iter_stored_sequence_hashes(group, label="test"))
     assert reads == [(0, 3), (3, 6), (6, 9), (9, 11)]
     assert [start for start, _ in batches] == [start for start, _ in reads]
     assert all((stop - start) * bytes_per_row <= budget for start, stop in reads)
@@ -287,9 +287,9 @@ def test_hash_canonical_endian_layout_and_single_row_minimum(monkeypatch: pytest
             return values[key].copy(order="F")
 
     bytes_per_row = 2 * values[0].nbytes + np.dtype("<U64").itemsize
-    monkeypatch.setattr(dataset_store, "SEQUENCE_HASH_BATCH_BYTES", max(1, budget_rows * bytes_per_row))
+    monkeypatch.setattr(sequence_integrity, "SEQUENCE_HASH_BATCH_BYTES", max(1, budget_rows * bytes_per_row))
     group = cast(zarr.Group, {"seq": Sequence()})
-    actual = dataset_store._stored_sequence_hashes(group, label="test")
+    actual = sequence_integrity._stored_sequence_hashes(group, label="test")
     assert reads == ([(0, 3), (3, 5)] if budget_rows else [(i, i + 1) for i in range(5)])
     np.testing.assert_array_equal(actual, _scalar_hashes(values))
 
@@ -305,7 +305,7 @@ def test_full_verification_detects_changed_dna_in_later_hash_batch(
     values = np.stack([to_one_hot(row) for row in indices]) if onehot else indices
     sequence = group.create_array("seq", data=values, chunks=(1, *values.shape[1:]), overwrite=True)
     bytes_per_row = 2 * values[0].nbytes + np.dtype("<U64").itemsize
-    monkeypatch.setattr(dataset_store, "SEQUENCE_HASH_BATCH_BYTES", 3 * bytes_per_row)
+    monkeypatch.setattr(sequence_integrity, "SEQUENCE_HASH_BATCH_BYTES", 3 * bytes_per_row)
     publish_frame(
         store,
         "human",
@@ -315,10 +315,10 @@ def test_full_verification_detects_changed_dna_in_later_hash_batch(
         produced_by="test",
         duplicate_sequence_policy="allow",
     )
-    annotation = dataset_store.resolve(store, "human", "sequences", verify=True).dataset()
-    np.testing.assert_array_equal(annotation[dataset_store.SEQUENCE_HASH_VARIABLE].values, _scalar_hashes(values))
+    annotation = annotation_storage.resolve(store, "human", "sequences", verify=True).dataset()
+    np.testing.assert_array_equal(annotation[sequence_integrity.SEQUENCE_HASH_VARIABLE].values, _scalar_hashes(values))
     changed = indices[-1].copy()
     changed[0] = (int(changed[0]) + 1) % 4
     sequence[-1] = to_one_hot(changed) if onehot else changed
     with pytest.raises(InvalidAnnotationError, match="does not match stored seq at row 10"):
-        dataset_store.resolve(store, "human", "sequences", verify=True)
+        annotation_storage.resolve(store, "human", "sequences", verify=True)

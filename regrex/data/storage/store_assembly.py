@@ -1,7 +1,7 @@
 """Publication of one complete species group: core arrays, both annotations and target metadata.
 
 Every builder that assembles a species from in-memory arrays and tables runs the same sequence of
-core writes: :func:`~regrex.data.storage.dataset_store.write_species_arrays`, then
+core writes: :func:`~regrex.data.storage.store_arrays.write_species_arrays`, then
 :func:`~regrex.data.storage.annotation_access.publish_frame` for the ``sequences`` and ``tracks``
 annotations, then :func:`~regrex.data.storage.target_storage.publish_target_metadata`. This module holds
 that sequence once. :func:`publish_new_store` adds the lifecycle of a new on-disk store: a
@@ -29,7 +29,8 @@ import pandas as pd
 
 from regrex.data.storage.annotation_access import publish_frame
 from regrex.data.storage.annotations import VariableInfo
-from regrex.data.storage.dataset_store import DuplicateSequencePolicy, write_species_arrays
+from regrex.data.storage.sequence_integrity import DuplicateSequencePolicy
+from regrex.data.storage.store_arrays import write_species_arrays
 from regrex.data.storage.target_storage import TargetMetadata, publish_target_metadata
 from regrex.utils.logger import setup_logger
 
@@ -82,7 +83,7 @@ def write_species_dataset(
         produced_by: Component recorded as the annotations' producer.
         duplicate_sequence_policy: Persisted duplicate handling for the sequences annotation.
         array_attrs: Attrs per core array name, for example ``{"seq": {"shift_pad": 2}}``; see
-            :func:`~regrex.data.storage.dataset_store.write_species_arrays`.
+            :func:`~regrex.data.storage.store_arrays.write_species_arrays`.
     """
     write_species_arrays(store_path, species, seq=seq, targets=targets, ids=ids, array_attrs=array_attrs)
     publish_frame(

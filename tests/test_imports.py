@@ -22,7 +22,7 @@ DATA_EXPORT_OWNERS = {
     "UnsupportedDatasetError": "regrex.data.storage.dataset_store",
     "AnnotationEntry": "regrex.data.storage.dataset_store",
     "AnnotationInventory": "regrex.data.storage.dataset_store",
-    "AnnotationStatus": "regrex.data.storage.dataset_store",
+    "AnnotationStatus": "regrex.data.storage.annotation_storage",
     "InvalidAnnotationError": "regrex.data.storage.annotations",
     "MissingAnnotationError": "regrex.data.storage.annotations",
     "read_inventory": "regrex.data.storage.dataset_store",
@@ -41,6 +41,52 @@ DATA_EXPORT_OWNERS = {
     "generate_synthetic_sequences_batch": "regrex.data.inputs.synthetic",
     "load_synthetic_sequences": "regrex.data.inputs.synthetic",
 }
+
+# Public owner APIs must not return as compatibility shims in dataset_store.
+EXTRACTED_STORAGE_SYMBOLS = {
+    "store_arrays": (
+        "validate_species_arrays",
+        "Rows",
+        "stored_shift_pad",
+        "model_input_length",
+        "read_seq",
+        "is_target_array_name",
+        "target_array_names",
+        "target_array",
+        "read_target",
+        "validate_sequence_input",
+        "validate_target_inputs",
+        "write_species_arrays",
+    ),
+    "sequence_integrity": (
+        "SEQUENCE_HASH_VARIABLE",
+        "DUPLICATE_SEQUENCE_POLICY_ATTR",
+        "DuplicateSequencePolicy",
+        "SEQUENCE_HASH_BATCH_BYTES",
+        "check_sequence_integrity",
+    ),
+    "annotation_storage": (
+        "ANNOTATION_CHUNK_ROWS",
+        "AnnotationStatus",
+        "annotation_label",
+        "check_store_alignment",
+        "check_entry",
+        "AnnotationRef",
+        "require_present",
+        "variable_names",
+        "resolve",
+        "publish",
+        "publish_many",
+    ),
+}
+STORAGE_IMPORT_OWNERS = (
+    "dataset_store",
+    "store_arrays",
+    "sequence_integrity",
+    "annotation_storage",
+    "validation",
+    "validation_session",
+)
 
 
 def _run_python(script: str, *python_args: str) -> None:
@@ -190,6 +236,7 @@ elif order == "attribution-first":
     from regrex import ContributionScores, contributions
 
 import regrex.data as data
+assert len(owners) == 26
 assert data.__all__ == list(owners)
 assert set(owners) <= set(dir(data))
 for name, module in owners.items():
@@ -214,6 +261,83 @@ assert regrex.ContributionScores is api.ContributionScores is ContributionScores
 assert regrex.contributions is api.contributions is contributions
 assert Data.__module__ == "regrex.api.data"
 assert TargetMetadata.__module__ == "regrex.data.storage.target_storage"
+
+from regrex.data.loading import lightning_datamodule, zarr_dataset
+from regrex.data.storage.validation_session import ValidationReport, ValidationSession
+assert lightning_datamodule.ValidationSession is zarr_dataset.ValidationSession is ValidationSession
+assert lightning_datamodule.ValidationReport is ValidationReport
+assert ValidationSession.__module__ == ValidationReport.__module__ == "regrex.data.storage.validation_session"
+"""
+    )
+
+
+@pytest.mark.parametrize("first", STORAGE_IMPORT_OWNERS)
+@pytest.mark.parametrize("reverse", [False, True], ids=["forward", "reverse"])
+def test_storage_extraction_import_orders_and_owner_identities(first: str, reverse: bool) -> None:
+    """Each owner starts cold; validation's reverse coordination edges stay deferred."""
+    _run_python(
+        f"""
+import inspect
+import sys
+from importlib import import_module
+from typing import get_type_hints
+
+prefix = "regrex.data.storage."
+first = {first!r}
+import_module(prefix + first)
+if first == "validation":
+    assert "torch" not in sys.modules
+    deferred = {{"dataset", "dataset_store", "annotation_storage", "store_arrays",
+                "sequence_integrity", "validation_session"}}
+    assert not {{prefix + name for name in deferred}} & sys.modules.keys()
+elif first in {{"dataset_store", "store_arrays", "sequence_integrity"}}:
+    deferred = {{"annotation_storage", "annotation_access", "validation_session"}}
+    if first == "dataset_store":
+        deferred |= {{"store_arrays", "sequence_integrity"}}
+    assert not {{prefix + name for name in deferred}} & sys.modules.keys()
+
+order = {STORAGE_IMPORT_OWNERS!r}
+for name in reversed(order) if {reverse!r} else order:
+    import_module(prefix + name)
+# store_arrays legitimately loads torch via the shared sequence encoding helpers;
+# only validation's own distributed coordination must defer that dependency.
+assert not any(
+    name == layer or name.startswith(layer + ".")
+    for name in sys.modules
+    for layer in ("regrex.data.loading", "regrex.data.preparation")
+)
+
+from regrex.data.storage import annotation_storage, dataset_store, sequence_integrity, store_arrays
+from regrex.data.storage import validation, validation_session
+assert annotation_storage.store is store_arrays.store is sequence_integrity.store is dataset_store
+assert annotation_storage.store_arrays is store_arrays
+assert annotation_storage.sequence_integrity is sequence_integrity
+assert validation_session.annotation_storage is annotation_storage
+assert validation_session.store is dataset_store
+assert validation_session.VALIDATION_ATTR is validation.VALIDATION_ATTR
+assert get_type_hints(validation_session.ValidationReport)["statuses"] == tuple[annotation_storage.AnnotationStatus, ...]
+assert get_type_hints(validation_session.ValidationSession.resolve)["return"] is annotation_storage.AnnotationRef
+
+for owner, names in {EXTRACTED_STORAGE_SYMBOLS!r}.items():
+    module = import_module(prefix + owner)
+    for name in names:
+        owned = getattr(module, name)
+        if inspect.isfunction(owned) or inspect.isclass(owned):
+            assert owned.__module__ == module.__name__, (owner, name)
+        assert not hasattr(dataset_store, name), ("dataset_store is an extraction facade", name)
+for name in ("ValidationSession", "ValidationReport"):
+    owned = getattr(validation_session, name)
+    assert owned.__module__ == validation_session.__name__
+    for module in (dataset_store, store_arrays, sequence_integrity, annotation_storage, validation):
+        assert not hasattr(module, name), (module.__name__, name)
+
+from regrex.data.storage import annotation_access
+for name in ("resolve", "publish", "publish_many", "annotation_label"):
+    assert getattr(annotation_access, name) is getattr(annotation_storage, name)
+import regrex.data as data
+assert data.AnnotationStatus is annotation_storage.AnnotationStatus
+assert data.AnnotationEntry is dataset_store.AnnotationEntry
+assert data.AnnotationInventory is dataset_store.AnnotationInventory
 """
     )
 

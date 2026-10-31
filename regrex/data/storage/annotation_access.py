@@ -1,10 +1,10 @@
 """Public operations that add or update annotations of a RegRex dataset.
 
 Each operation validates its input against the schema (:mod:`regrex.data.storage.annotations`) and ends in
-the publication path, :func:`regrex.data.storage.dataset_store.publish` (or
-:func:`~regrex.data.storage.dataset_store.publish_many` for several annotations at once), which writes a new
+the publication path, :func:`regrex.data.storage.annotation_storage.publish` (or
+:func:`~regrex.data.storage.annotation_storage.publish_many` for several annotations at once), which writes a new
 generation, verifies it and switches the inventory to it. Read annotations with
-:func:`regrex.data.storage.dataset_store.resolve`.
+:func:`regrex.data.storage.annotation_storage.resolve`.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import xarray as xr
 import zarr
 
 from regrex.data.storage import annotations as ann
+from regrex.data.storage.annotation_storage import annotation_label, publish, publish_many, resolve
 from regrex.data.storage.annotations import (
     ROLE_SPLIT,
     AnnotationAxis,
@@ -29,18 +30,8 @@ from regrex.data.storage.annotations import (
     Role,
     VariableInfo,
 )
-from regrex.data.storage.dataset_store import (
-    SEQUENCE_HASH_VARIABLE,
-    AnnotationEntry,
-    DuplicateSequencePolicy,
-    annotation_label,
-    open_store,
-    publish,
-    publish_many,
-    read_inventory,
-    resolve,
-    species_group,
-)
+from regrex.data.storage.dataset_store import AnnotationEntry, open_store, read_inventory, species_group
+from regrex.data.storage.sequence_integrity import SEQUENCE_HASH_VARIABLE, DuplicateSequencePolicy
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -78,7 +69,7 @@ def publish_frame(
         provenance: JSON mapping describing how it was produced.
         relabel_tracks: Allow replacing registered tracks with a different ``track_id`` order;
             only for a ``target`` rewritten to that order (see
-            :func:`~regrex.data.storage.dataset_store.publish_many`).
+            :func:`~regrex.data.storage.annotation_storage.publish_many`).
         duplicate_sequence_policy: For sequences, persist ``auto`` (the default), ``allow``, or
             ``reject`` duplicate handling. ``auto`` allows identical short sequences at genomic
             loci with distinct coordinate tuples and rejects coordinate-free duplicates.
@@ -156,7 +147,7 @@ def set_annotation_variables_many(
     """Apply :func:`set_annotation_variables` to several annotations in one publication.
 
     Every update is prepared and validated before anything is written, and the inventory is
-    switched once (:func:`~regrex.data.storage.dataset_store.publish_many`): either every annotation gets
+    switched once (:func:`~regrex.data.storage.annotation_storage.publish_many`): either every annotation gets
     its new variables or none does.
 
     Raises:

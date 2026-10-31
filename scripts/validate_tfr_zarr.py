@@ -48,7 +48,7 @@ from regrex.data.preparation.tfr_to_zarr import (
     decode_sequence,
     decode_target,
 )
-from regrex.data.storage.dataset_store import resolve
+from regrex.data.storage.annotation_storage import resolve
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import rjoin
 

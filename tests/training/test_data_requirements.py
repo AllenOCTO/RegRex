@@ -7,7 +7,7 @@ import zarr
 from omegaconf import OmegaConf
 
 from regrex.data.loading.lightning_datamodule import ZarrDataModule
-from regrex.data.storage import dataset_store
+from regrex.data.storage import annotation_storage
 from regrex.data.storage.annotation_access import add_annotation_variable, add_split
 from regrex.data.storage.dataset import open_dataset
 from regrex.data.storage.target_storage import publish_target_metadata
@@ -159,7 +159,7 @@ def test_reused_integrity_never_defaults_or_bypasses_task_requirements(
     def no_scan(*args, **kwargs):
         raise AssertionError("Reused integrity triggered a full scan")
 
-    monkeypatch.setattr(dataset_store, "_load_checked", no_scan)
+    monkeypatch.setattr(annotation_storage, "_load_checked", no_scan)
     module.augmentations = [{"reverse_complement": {"p": p}}]
     module.set_training_requirements(_config(kind=needs_kind, rc=allowed))
     if error:

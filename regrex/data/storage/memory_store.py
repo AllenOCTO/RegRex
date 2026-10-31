@@ -19,6 +19,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from regrex.data.storage.annotation_storage import annotation_label
 from regrex.data.storage.annotations import (
     GEOMETRY_VARIABLES,
     ROLE_SPLIT,
@@ -33,7 +34,7 @@ from regrex.data.storage.annotations import (
     get_axis,
     strand_variable,
 )
-from regrex.data.storage.dataset_store import annotation_label, validate_sequence_input, validate_target_inputs
+from regrex.data.storage.store_arrays import validate_sequence_input, validate_target_inputs
 from regrex.data.storage.store_assembly import AnnotationTable, write_species_dataset
 from regrex.data.storage.target_storage import TargetMetadata
 from regrex.utils.logger import setup_logger

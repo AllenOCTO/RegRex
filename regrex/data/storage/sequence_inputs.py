@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, NoReturn, cast
 import numpy as np
 
 from regrex.data.storage.annotations import PADDING_VARIABLES, STORED_PADDING_VARIABLES, InvalidAnnotationError
-from regrex.data.storage.dataset_store import read_seq, stored_shift_pad
+from regrex.data.storage.store_arrays import read_seq, stored_shift_pad
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_utils import content_mask_for_padding
 

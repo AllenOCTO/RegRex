@@ -43,7 +43,7 @@ from regrex.data.preparation.table_preparation import (
     prepare_table,
 )
 from regrex.data.preparation.table_source import read_table
-from regrex.data.storage.dataset_store import DuplicateSequencePolicy
+from regrex.data.storage.sequence_integrity import DuplicateSequencePolicy
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)

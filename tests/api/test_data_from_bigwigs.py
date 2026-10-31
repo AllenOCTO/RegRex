@@ -19,8 +19,9 @@ from regrex import Data
 from regrex.data.loading.zarr_dataset import SingleSpecieDataset
 from regrex.data.preparation import zarr_build
 from regrex.data.preparation.bigwig_signal import bigwig_bins_intervals
+from regrex.data.storage.annotation_storage import resolve
 from regrex.data.storage.annotations import PROVENANCE_ATTR
-from regrex.data.storage.dataset_store import open_store, read_inventory, resolve
+from regrex.data.storage.dataset_store import open_store, read_inventory
 from regrex.data.storage.specificity import compute_specificity
 from regrex.utils.sequence_encoding import NUC_TO_IDX, NUM_BASES
 

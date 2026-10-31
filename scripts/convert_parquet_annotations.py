@@ -29,7 +29,7 @@ species already carrying registered ``sequences``/``tracks`` annotations is veri
 ``check_entry``) and skipped, not silently re-converted; an invalid registration is a clear error,
 not a silent skip. Re-running after a failure partway through succeeds: writing an annotation
 generation and registering it is already retry-safe (see
-:func:`regrex.data.storage.dataset_store.publish`).
+:func:`regrex.data.storage.annotation_storage.publish`).
 
 The first upgrade from an unset/schema-1 store converts every species with ``seq``+``target``
 together. ``--species`` can select a subset only when resuming an already schema-2 store.
@@ -55,6 +55,7 @@ import pandas as pd
 import zarr
 
 from regrex.data.storage.annotation_access import publish_frame
+from regrex.data.storage.annotation_storage import check_entry, check_store_alignment
 from regrex.data.storage.annotations import (
     PROVENANCE_ATTR,
     SEQUENCES,
@@ -70,13 +71,11 @@ from regrex.data.storage.annotations import (
 from regrex.data.storage.dataset_store import (
     DATASET_SCHEMA_VERSION,
     SCHEMA_VERSION_ATTR,
-    check_entry,
-    check_sequence_integrity,
-    check_store_alignment,
     read_inventory,
     read_schema_version,
     require_supported_layout,
 )
+from regrex.data.storage.sequence_integrity import check_sequence_integrity
 from regrex.data.storage.validation import invalidate_validation
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import open_binary, path_exists, rjoin, rparent, rrelative

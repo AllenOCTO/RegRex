@@ -186,8 +186,8 @@ assert sequence[6 + 20] == "N" and mask[6 + 20]  # the construct's own ambiguous
 # operation did; it does not keep the table itself.
 
 # %%
+from regrex.data.storage.annotation_storage import resolve
 from regrex.data.storage.annotations import PROVENANCE_ATTR
-from regrex.data.storage.dataset_store import resolve
 
 provenance = resolve(report.store_path, "Homo_sapiens", "sequences").dataset().attrs[PROVENANCE_ATTR]
 {key: provenance[key] for key in ("rows", "sequence", "split")}

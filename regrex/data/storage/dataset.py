@@ -16,6 +16,7 @@ from typing import cast
 
 import zarr
 
+from regrex.data.storage.annotation_storage import AnnotationStatus, check_entry, require_present, variable_names
 from regrex.data.storage.annotations import (
     ROLE_ATTR,
     ROLE_SPLIT,
@@ -29,16 +30,10 @@ from regrex.data.storage.dataset_store import (
     DATASET_SCHEMA_VERSION,
     AnnotationEntry,
     AnnotationInventory,
-    AnnotationStatus,
-    check_entry,
-    model_input_length,
     open_store,
     read_inventory,
-    require_present,
-    target_array_names,
-    validate_species_arrays,
-    variable_names,
 )
+from regrex.data.storage.store_arrays import model_input_length, target_array_names, validate_species_arrays
 from regrex.data.storage.target_storage import read_target_metadata
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import path_exists, rglob, rjoin
@@ -50,7 +45,7 @@ def _variable_roles(root: zarr.Group, entry: AnnotationEntry | None) -> dict[str
     """Role attr of each registered annotation variable (``None`` when unset), from array attrs only.
 
     Reads each variable array's attrs directly off the Zarr group metadata -- the same cheap,
-    metadata-only survey :func:`~regrex.data.storage.dataset_store.variable_names` does -- rather than
+    metadata-only survey :func:`~regrex.data.storage.annotation_storage.variable_names` does -- rather than
     loading and validating the annotation's values.
     """
     if entry is None:
@@ -199,7 +194,7 @@ class RegRexDataset:
         the cost (dataset open, preview, or a pre-flight check) rather than paying it per sample.
 
         Returns:
-            One :class:`~regrex.data.storage.dataset_store.AnnotationStatus` per registered entry.
+            One :class:`~regrex.data.storage.annotation_storage.AnnotationStatus` per registered entry.
         """
         root = open_store(self.store_path)
         return tuple(check_entry(root, entry) for entry in self.inventory.entries)

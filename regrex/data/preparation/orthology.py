@@ -13,7 +13,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 
-from regrex.data.storage.dataset_store import resolve as resolve_annotation
+from regrex.data.storage.annotation_storage import resolve as resolve_annotation
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__, show_stats=False, level="INFO")

@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data.storage import annotations, dataset_store, validation
+from regrex.data.storage import annotation_storage, annotations, sequence_integrity, validation
 from regrex.data.storage.validation import finalize_dataset
 from scripts import benchmark_data_startup as benchmark
 from scripts.benchmark_data_startup import _count_work, _measure, _operations
@@ -123,15 +123,15 @@ def test_measure_failure_emits_partial_record_and_restores_instrumentation(
     path = make_store(tmp_path / "data.zarr")
     args = argparse.Namespace(store=path, species="human", split_column="split", preview_rows=2)
     patched = [
-        (dataset_store, name)
+        (annotation_storage, name)
         for name in (
-            "_iter_stored_sequence_hashes",
             "_read_annotation",
             "check_store_alignment",
             "_read_partition_column",
             "require_present",
         )
     ] + [
+        (sequence_integrity, "_iter_stored_sequence_hashes"),
         (annotations, "annotation_digest"),
         (annotations, "validate"),
         (annotations, "check_alignment"),
@@ -145,7 +145,7 @@ def test_measure_failure_emits_partial_record_and_restores_instrumentation(
     reads = []
     if later_batch_failure:
         failure = RuntimeError("third DNA batch read failed")
-        monkeypatch.setattr(dataset_store, "SEQUENCE_HASH_BATCH_BYTES", 1)
+        monkeypatch.setattr(sequence_integrity, "SEQUENCE_HASH_BATCH_BYTES", 1)
         original_read = zarr.Array.__getitem__
 
         def read(array, selection):
@@ -158,7 +158,7 @@ def test_measure_failure_emits_partial_record_and_restores_instrumentation(
         monkeypatch.setattr(zarr.Array, "__getitem__", read)
 
     def interrupted():
-        dataset_store.resolve(path, "human", "sequences")
+        annotation_storage.resolve(path, "human", "sequences")
         raise failure
 
     assert not tracemalloc.is_tracing()

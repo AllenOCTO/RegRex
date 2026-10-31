@@ -12,10 +12,10 @@ import zarr
 from zarr.core.array import AsyncArray
 
 import regrex
-import regrex.data.storage.dataset_store as dataset_store
 from regrex import Data
 from regrex._config import _ConfigContext
 from regrex.api import _config_context
+from regrex.data.storage import annotation_storage, sequence_integrity
 from regrex.data.storage.annotation_access import add_annotation_variable, add_split
 from regrex.data.storage.annotations import InvalidAnnotationError
 from regrex.utils.sequence_encoding import NUM_BASES
@@ -64,8 +64,8 @@ def forbid_values(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
         def fail(*args: object, **kwargs: object) -> None:
             raise AssertionError("metadata-only Data operation read stored values")
 
-        monkeypatch.setattr(dataset_store, "_read_annotation", fail)
-        monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", fail)
+        monkeypatch.setattr(annotation_storage, "_read_annotation", fail)
+        monkeypatch.setattr(sequence_integrity, "_iter_stored_sequence_hashes", fail)
         monkeypatch.setattr(AsyncArray, "_get_selection", fail)
 
     return install

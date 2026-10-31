@@ -21,8 +21,9 @@ from regrex._config.hydra import _config_path
 from regrex.data.preparation.bigwig_backend import prepare_window_queries, read_pybigtools_queries
 from regrex.data.preparation.bigwig_signal import bigwig_bins_intervals
 from regrex.data.storage.annotation_access import publish_frame
+from regrex.data.storage.annotation_storage import resolve
 from regrex.data.storage.annotations import ROLE_ATTR, ROLE_STRAND, STRAND_VALUES, TRACKS, VariableInfo
-from regrex.data.storage.dataset_store import read_inventory, resolve, stamp_schema_version, store_path_of
+from regrex.data.storage.dataset_store import read_inventory, stamp_schema_version, store_path_of
 from regrex.data.storage.target_storage import (
     TargetMetadata,
     publish_target_metadata,

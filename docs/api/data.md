@@ -100,7 +100,37 @@ usage patterns.
 
 ## Dataset store
 
+Store opening, format/schema/layout checks, species lookup and inventory records
+live here. Import array operations, integrity checks and annotation persistence
+from their owners below rather than from this module.
+
 ::: regrex.data.storage.dataset_store
+    options:
+      show_source: true
+      members_order: source
+
+## Core arrays
+
+::: regrex.data.storage.store_arrays
+    options:
+      show_source: true
+      members_order: source
+
+## Sequence integrity
+
+::: regrex.data.storage.sequence_integrity
+    options:
+      show_source: true
+      members_order: source
+
+## Annotation storage
+
+Annotation persistence consumes core-array and integrity helpers; those lower-level
+modules do not import annotation persistence. Publication follows **stage → verify →
+switch inventory → clean up**. A staging or verification failure leaves the prior
+generation authoritative. Metadata-only checks remain distinct from value scans.
+
+::: regrex.data.storage.annotation_storage
     options:
       show_source: true
       members_order: source

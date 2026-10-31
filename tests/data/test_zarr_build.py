@@ -24,8 +24,9 @@ from regrex.data.preparation.zarr_build import (
     translate_chromosome_name,
     write_species,
 )
+from regrex.data.storage.annotation_storage import resolve
 from regrex.data.storage.annotations import PROVENANCE_ATTR
-from regrex.data.storage.dataset_store import DATASET_SCHEMA_VERSION, SCHEMA_VERSION_ATTR, resolve
+from regrex.data.storage.dataset_store import DATASET_SCHEMA_VERSION, SCHEMA_VERSION_ATTR
 from regrex.utils.sequence_encoding import PADDING_INDEX
 
 

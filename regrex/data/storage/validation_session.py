@@ -1,4 +1,4 @@
-"""Setup-scoped annotation reuse; dataset_store remains the authoritative validator."""
+"""Setup-scoped annotation reuse; annotation_storage remains the authoritative validator."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -7,6 +7,7 @@ from typing import Literal
 
 import zarr
 
+from regrex.data.storage import annotation_storage
 from regrex.data.storage import annotations as ann
 from regrex.data.storage import dataset_store as store
 from regrex.data.storage.annotations import AxisName, InvalidAnnotationError, MissingAnnotationError
@@ -23,7 +24,7 @@ class ValidationReport:
     """
 
     store_path: str
-    statuses: tuple[store.AnnotationStatus, ...]
+    statuses: tuple[annotation_storage.AnnotationStatus, ...]
     cache_hits: int
     elapsed_seconds: float
     completed: bool
@@ -49,8 +50,8 @@ class ValidationSession:
             if entry.species in self._entries:
                 self._entries[entry.species].append(entry)
         self._metadata = self._snapshot(self.root)
-        self._refs: dict[tuple[str, AxisName, bool], store.AnnotationRef] = {}
-        self._statuses: list[store.AnnotationStatus] = []
+        self._refs: dict[tuple[str, AxisName, bool], annotation_storage.AnnotationRef] = {}
+        self._statuses: list[annotation_storage.AnnotationStatus] = []
         self._cache_hits = 0
         self._started = perf_counter()
         self._elapsed: float | None = None
@@ -94,12 +95,12 @@ class ValidationSession:
                 )
             for name in names:
                 for entry in self._entries[name]:
-                    store.require_present(fresh, entry)
+                    annotation_storage.require_present(fresh, entry)
         except Exception:
             self.close()
             raise
 
-    def resolve(self, species: str, axis: AxisName, *, verify: bool = True) -> store.AnnotationRef:
+    def resolve(self, species: str, axis: AxisName, *, verify: bool = True) -> annotation_storage.AnnotationRef:
         """Resolve with full verification or a current proof covering this session's inventory."""
         self.assert_current(species)
         key = (species, axis, verify)
@@ -111,19 +112,19 @@ class ValidationSession:
             reused = verify and self._integrity_verified and entry is not None
             if reused:
                 assert entry is not None
-                ref = store.AnnotationRef(
+                ref = annotation_storage.AnnotationRef(
                     self.root,
                     entry,
-                    store._read_annotation(
+                    annotation_storage._read_annotation(
                         self.root.store,
                         entry.path,
                         ann.get_axis(axis),
-                        label=store.annotation_label(species, axis),
+                        label=annotation_storage.annotation_label(species, axis),
                         schema_verified=True,
                     ),
                 )
             else:
-                ref = store.resolve(
+                ref = annotation_storage.resolve(
                     self.store_path, species, axis, root=self.root, inventory=self.inventory, verify=verify
                 )
         except (MissingAnnotationError, InvalidAnnotationError) as exc:
@@ -131,7 +132,7 @@ class ValidationSession:
                 state: Literal["missing", "invalid"] = (
                     "missing" if isinstance(exc, MissingAnnotationError) else "invalid"
                 )
-                self._statuses.append(store.AnnotationStatus(entry, state, str(exc)))
+                self._statuses.append(annotation_storage.AnnotationStatus(entry, state, str(exc)))
             self.close()
             raise
         except Exception:
@@ -142,7 +143,7 @@ class ValidationSession:
             if reused:
                 self._reused_annotations.append(ref.entry)
             else:
-                self._statuses.append(store.AnnotationStatus(ref.entry, "ok"))
+                self._statuses.append(annotation_storage.AnnotationStatus(ref.entry, "ok"))
         self._refs[key] = ref
         return ref
 

@@ -20,7 +20,7 @@ Output layout under ``--output-dir``:
         └── wide.zarr/          (generic binned-output preset: output_bins = WIDE_SEQ_LEN // WIDE_BIN_SIZE bins per window)
 
 Each store holds the sequence and target arrays plus the ``sequences`` and ``tracks``
-annotations that ``build_from_cfg`` publishes inside the zarr (see ``regrex.data.storage.dataset_store``).
+annotations that ``build_from_cfg`` publishes inside the zarr (see ``regrex.data.storage.annotation_storage``).
 
 Run:
     uv run python scripts/create_toy_dataset.py --output-dir /path/to/output

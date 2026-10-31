@@ -9,8 +9,9 @@ import pytest
 import zarr
 
 from regrex.data.storage import memory_store, store_assembly
+from regrex.data.storage.annotation_storage import resolve
 from regrex.data.storage.dataset import open_dataset
-from regrex.data.storage.dataset_store import read_seq, read_target, resolve
+from regrex.data.storage.store_arrays import read_seq, read_target
 from regrex.utils import memory
 from regrex.utils.sequence_encoding import N_INDEX, NUC_TO_IDX, NUM_BASES, PADDING_INDEX
 

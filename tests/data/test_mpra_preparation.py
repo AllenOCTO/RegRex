@@ -19,8 +19,9 @@ from regrex.data.loading.lightning_datamodule import ZarrDataModule
 from regrex.data.preparation.mpra_preparation import prepare_mpra_store
 from regrex.data.preparation.table_export import SOURCE_ROW_VARIABLE
 from regrex.data.storage import store_assembly
+from regrex.data.storage.annotation_storage import resolve
 from regrex.data.storage.annotations import PROVENANCE_ATTR
-from regrex.data.storage.dataset_store import read_inventory, resolve
+from regrex.data.storage.dataset_store import read_inventory
 from tests.data.mpra_fixtures import write_lentimpra_table
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
