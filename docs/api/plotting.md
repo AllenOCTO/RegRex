@@ -83,6 +83,8 @@ publication style.
   introduces: `guide` (default) explains a figure, `guitar` opens a page, `compare`, `held_out`,
   `review`, `tune`, `edit` and `samples` match comparisons, data splits, evaluation, training,
   sequence editing and data loading. Pick the pose for what the figure shows; one Rex per figure.
+  The full-size drawings live beside the logo in `docs/assets/`; the package carries small
+  derived copies rebuilt with `scripts/build_rex_assets.py`.
 - Text in the illustrated style stays in matplotlib's bundled DejaVu Sans, the only sans face
   every install ships, so figures render the same everywhere. The pixel face of the RegRex
   wordmark, Press Start 2P, is packaged with its SIL Open Font License and available through
