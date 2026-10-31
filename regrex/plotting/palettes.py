@@ -56,13 +56,21 @@ SIGNAL_COLORS: dict[str, str] = {
     "neutral": "#4d4d4d",  # single-series marks with no category meaning
 }
 
-#: Logo-derived RegRex brand colours for figures that should match the documentation artwork.
+#: RegRex brand colours for figures that should match the documentation artwork. The paper, ink and
+#: green values follow the visual-identity table in ``docs/contributing/editing-docs.md``; the
+#: DNA-guitar accents are sampled from the logo. They frame figures and never encode data.
 BRAND_COLORS: dict[str, str] = {
     "rex_green": "#4b8028",
     "dark_green": "#315133",
-    "cream": "#fcedcd",
+    "light_green": "#5f8442",
+    "cream": "#fcedcd",  # paper background
+    "paper_light": "#fff8ea",  # light open space, notes
+    "coat": "#fbe7bc",
+    "coat_shadow": "#d8c698",  # quiet borders
     "ink": "#090b0a",
-    "purple": "#6a4c93",  # models and analysis in illustrated figures
+    "guitar_yellow": "#e2b537",
+    "guitar_blue": "#315c93",
+    "guitar_red": "#b33023",
 }
 
 #: Perceptually ordered map for magnitudes (counts, signal, probabilities).
@@ -102,6 +110,24 @@ def category_colors(names: Iterable[str]) -> dict[str, str]:
         logger.error(msg)
         raise ValueError(msg)
     return dict(zip(distinct, CATEGORY_COLORS, strict=False))
+
+
+def colors_for_labels(colors: Sequence[str] | str | None, labels: Sequence[str], *, fallback: str) -> list[str]:
+    """Return one colour per label: *colors* as given (a single colour repeats), else the category
+    palette, else *fallback* for every label when there are too many categories."""
+    if isinstance(colors, str):
+        return [colors] * len(labels)
+    if colors is not None:
+        if len(colors) != len(labels):
+            msg = f"colors ({len(colors)}) must match the number of labels ({len(labels)})"
+            logger.error(msg)
+            raise ValueError(msg)
+        return list(colors)
+    try:
+        mapping = category_colors(labels)
+    except ValueError:
+        return [fallback] * len(labels)
+    return [mapping[label] for label in labels]
 
 
 def ordered_colors(names: Iterable[str]) -> dict[str, str]:

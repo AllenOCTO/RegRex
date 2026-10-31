@@ -16,6 +16,10 @@ from typing import Any, cast
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 from cycler import cycler
+from matplotlib.artist import Artist
+from matplotlib.font_manager import FontProperties
+from matplotlib.legend import Legend
+from matplotlib.transforms import ScaledTranslation
 
 from regrex.plotting.palettes import BRAND_COLORS, CATEGORY_COLORS, SEQUENTIAL_CMAP
 from regrex.utils.logger import setup_logger
@@ -95,8 +99,15 @@ ILLUSTRATED_RC: dict[str, Any] = {
     "ytick.major.width": 1.8,
     "axes.grid": False,
     "path.sketch": (1.0, 110.0, 2.0),  # (scale, length, randomness) of the hand-drawn wobble
+    "legend.frameon": False,
     "axes.prop_cycle": cycler(
-        color=[BRAND_COLORS["rex_green"], BRAND_COLORS["purple"], BRAND_COLORS["dark_green"], "#d55e00", "#0072b2"]
+        color=[
+            BRAND_COLORS["rex_green"],
+            BRAND_COLORS["guitar_blue"],
+            BRAND_COLORS["guitar_red"],
+            BRAND_COLORS["dark_green"],
+            BRAND_COLORS["ink"],
+        ]
     ),
 }
 
@@ -165,6 +176,89 @@ def style_axis(ax: plt.Axes, *, grid: bool = True, bottom_spine: bool = False) -
     if grid:
         ax.grid(axis="y", alpha=0.2, linewidth=0.5)
     ax.tick_params(axis="x", length=0)
+
+
+def legend_below(
+    ax: plt.Axes,
+    handles: Sequence[Artist] | None = None,
+    labels: Sequence[str] | None = None,
+    *,
+    title: str | None = None,
+    max_columns: int = 4,
+    gap: float = 6.0,
+    **legend_options: Any,
+) -> Legend | None:
+    """Place a horizontal, frameless legend centred under *ax*, clear of its tick labels and x label.
+
+    Legends never sit on the data. The vertical offset is measured from the axis decorations when
+    the canvas can render (rotated tick labels included) and estimated from the rc font sizes
+    otherwise, so call it after the x label is set. Entries wrap after *max_columns*.
+
+    Args:
+        ax: Axes whose handles (or *handles*/*labels*) are shown.
+        handles: Explicit legend artists; defaults to the labelled artists of *ax*.
+        labels: Labels for *handles*.
+        title: Legend title.
+        max_columns: Entries per row before wrapping.
+        gap: Space between the axis decorations and the legend, in points.
+        **legend_options: Further :meth:`matplotlib.axes.Axes.legend` options (``ncol`` overrides
+            the column count).
+
+    Returns:
+        The legend, or ``None`` when there is nothing to show.
+    """
+    if handles is None:
+        handles, labels = ax.get_legend_handles_labels()
+    elif labels is None or len(labels) != len(handles):
+        msg = f"labels must match handles, got {0 if labels is None else len(labels)} for {len(handles)} handles"
+        logger.error(msg)
+        raise ValueError(msg)
+    if not handles:
+        return None
+    fig = cast(plt.Figure, ax.figure)
+    offset_points = _x_decoration_height_points(ax) + gap
+    anchor_transform = ax.transAxes + ScaledTranslation(0, -offset_points / 72.0, fig.dpi_scale_trans)
+    options: dict[str, Any] = {"ncol": min(len(handles), max_columns), "frameon": False, **legend_options}
+    return ax.legend(
+        handles,
+        labels,
+        title=title,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.0),
+        bbox_transform=anchor_transform,
+        borderaxespad=0.0,
+        **options,
+    )
+
+
+def _x_decoration_height_points(ax: plt.Axes) -> float:
+    """Height in points of the x tick marks, tick labels and x label hanging below *ax*."""
+    fig = cast(plt.Figure, ax.figure)
+    try:
+        renderer = fig.canvas.get_renderer()  # type: ignore[attr-defined]
+    except AttributeError:
+        renderer = None
+    if renderer is not None:
+        bbox = ax.xaxis.get_tightbbox(renderer)
+        if bbox is not None:
+            return max(0.0, ax.bbox.y0 - bbox.y0) / fig.dpi * 72.0
+    params = ax.xaxis.get_tick_params(which="major")
+    height = 0.0
+    if params.get("labelbottom", True):
+        tick_labels = ax.xaxis.get_ticklabels()
+        label_size = (
+            tick_labels[0].get_fontsize()
+            if tick_labels
+            else FontProperties(size=mpl.rcParams["xtick.labelsize"]).get_size_in_points()
+        )
+        height += (
+            params.get("length", mpl.rcParams["xtick.major.size"])
+            + params.get("pad", mpl.rcParams["xtick.major.pad"])
+            + label_size
+        )
+    if ax.get_xlabel():
+        height += ax.xaxis.labelpad + FontProperties(size=ax.xaxis.label.get_fontsize()).get_size_in_points()
+    return height
 
 
 def check_point_budget(count: int, limit: int, what: str) -> bool:

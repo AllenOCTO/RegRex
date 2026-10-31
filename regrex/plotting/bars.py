@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from regrex.plotting.palettes import SIGNAL_COLORS, category_colors
-from regrex.plotting.style import COLUMN_WIDTH, resolve_axes
+from regrex.plotting.style import COLUMN_WIDTH, legend_below, resolve_axes
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -72,12 +72,10 @@ def plot_grouped_bars(
         ax.tick_params(axis="x", rotation=90)
     if reference is not None:
         ax.axhline(reference, color=SIGNAL_COLORS["neutral"], linestyle="--", linewidth=0.8, label=reference_label)
-    if n_series > 1 or reference_label:
-        ax.legend(
-            title=legend_title, loc="upper left", bbox_to_anchor=(1.01, 1.0), borderaxespad=0
-        )  # beside, never over, the bars
     ax.set_ylabel(ylabel)
     ax.set_xlabel(xlabel)
+    if n_series > 1 or reference_label:
+        legend_below(ax, title=legend_title)
     if title:
         ax.set_title(title)
     if owns_figure:

@@ -9,7 +9,7 @@ import numpy as np
 from scipy import stats
 
 from regrex.plotting.palettes import SIGNAL_COLORS
-from regrex.plotting.style import COLUMN_WIDTH, MAX_SCATTER_POINTS, check_point_budget, resolve_axes
+from regrex.plotting.style import COLUMN_WIDTH, MAX_SCATTER_POINTS, check_point_budget, legend_below, resolve_axes
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -146,10 +146,10 @@ def plot_measured_predicted(
         for key, value in summary.items()
     )
     ax.text(0.03, 0.97, text, transform=ax.transAxes, ha="left", va="top")
-    if base_label or highlight_label:
-        ax.legend(loc="lower right")
     ax.set_xlabel(xlabel)
     ax.set_ylabel(ylabel)
+    if base_label or highlight_label:
+        legend_below(ax)
     if title:
         ax.set_title(title)
     if owns_figure:

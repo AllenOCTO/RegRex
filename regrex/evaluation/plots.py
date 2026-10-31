@@ -165,7 +165,6 @@ def plot_roc_per_celltype(per_row_full: pd.DataFrame, out: Path) -> None:
         title=f"ROC per cell type (best_target_score vs is_positive)\n{n_celltypes} cell types with both classes",
         figsize=(5.0, 5.0),
     )
-    fig.axes[0].legend(loc="lower right", ncol=2 if len(curves) > 8 else 1)
     fig.savefig(out, dpi=300)
     plt.close(fig)
 

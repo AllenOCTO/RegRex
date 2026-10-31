@@ -65,7 +65,7 @@ def test_reference_underlay_highlight_and_supplied_axes(profiles):
     spans = list(axes[1].patches)
     assert (spans[0].get_x(), spans[0].get_width()) == (3, 2)
     assert [t.get_text() for t in axes[0].texts] == ["win"] and len(axes[1].texts) == 0
-    assert axes[0].get_legend().get_texts()[0].get_text() == "target"
+    assert axes[-1].get_legend().get_texts()[0].get_text() == "target"  # one key, under the bottom row
     plt.close(outer)
 
 

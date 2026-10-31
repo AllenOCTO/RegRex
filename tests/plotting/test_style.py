@@ -13,6 +13,7 @@ from regrex.plotting import (
     PlotBudgetWarning,
     export_figure,
     illustrated_style,
+    legend_below,
     publication_style,
     style_axis,
 )
@@ -95,3 +96,30 @@ def test_font_scale_rc_grows_only_wide_figures():
         "legend.fontsize",
         "legend.title_fontsize",
     }
+
+
+def test_legend_below_sits_under_the_axis_decorations_and_wraps():
+    fig, ax = plt.subplots(figsize=(4, 3))
+    for i in range(6):
+        ax.plot([0, 1], [i, i], label=f"series {i}")
+    ax.set_xlabel("x label")
+    legend = legend_below(ax, max_columns=4)
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    assert legend is not None
+    assert legend.get_window_extent(renderer).y1 <= ax.xaxis.get_tightbbox(renderer).y0 + 1e-6
+    texts = legend.get_texts()
+    assert len(texts) == 6
+    assert texts[0].get_window_extent(renderer).y0 > texts[1].get_window_extent(renderer).y0, (
+        "two rows, filled by column"
+    )
+    assert not legend.get_frame().get_visible()
+    plt.close(fig)
+
+
+def test_legend_below_without_entries_or_with_mismatched_labels():
+    fig, ax = plt.subplots()
+    assert legend_below(ax) is None
+    with pytest.raises(ValueError, match="labels must match handles"):
+        legend_below(ax, [ax.plot([0, 1])[0]], ["a", "b"])
+    plt.close(fig)

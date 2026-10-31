@@ -12,11 +12,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pyranges as pr
+from matplotlib.artist import Artist
 from matplotlib.lines import Line2D
 from matplotlib.transforms import blended_transform_factory
 from omegaconf import DictConfig
 
-from regrex.plotting import SIGNAL_COLORS, font_scale_rc, publication_style, style_axis
+from regrex.plotting import SIGNAL_COLORS, font_scale_rc, legend_below, publication_style, style_axis
 from regrex.utils.crop_geometry import center_crop_bins_to_bp
 from regrex.utils.logger import setup_logger
 
@@ -406,6 +407,15 @@ def _format_x_axis(axes: list[plt.Axes], chrom: str) -> None:
     axes[-1].xaxis.set_major_formatter(FuncFormatter(_fmt_tick))
 
 
+def _legend_for_rows(ax: plt.Axes, entries: list[Artist]) -> None:
+    """One legend under the bottom row for the labelled artists of every stacked row (first label wins)."""
+    unique: dict[str, Artist] = {}
+    for handle in entries:
+        unique.setdefault(str(handle.get_label()), handle)
+    if unique:
+        legend_below(ax, list(unique.values()), list(unique), max_columns=5)
+
+
 def _format_genomic_title(
     chrom: str,
     start: int,
@@ -542,6 +552,7 @@ def plot_genomic_region(
 
     display_start, display_end = _compute_display_range(start, end, coords["pred_start"], coords["pred_end"], viz_cfg)
 
+    legend_entries: list[Artist] = []
     for track_name, ax in zip(tracks_to_show, axes, strict=True):
         if track_name == "target":
             _draw_target_track(
@@ -575,7 +586,7 @@ def plot_genomic_region(
             i = int(track_name.split("_")[1])
             label, elements = ccre_tracks[i]
             ax.set_xlim(display_start, display_end)
-            _draw_ccre_track(ax, elements, display_start, display_end, label)
+            legend_entries.extend(_draw_ccre_track(ax, elements, display_start, display_end, label))
             style_axis(ax, grid=False)
         elif track_name == "genes":
             _draw_genomic_gene_track(ax, genes, display_start, display_end, viz_cfg)
@@ -588,6 +599,7 @@ def plot_genomic_region(
 
     axes[-1].set_xlim(display_start, display_end)
     _format_x_axis(axes, chrom)
+    _legend_for_rows(axes[-1], legend_entries)
 
     title = _format_genomic_title(
         chrom,
@@ -725,6 +737,7 @@ def plot_variant_effect(
 
     y_max = max(np.max(np.abs(wt_bins)), np.max(np.abs(alt_bins)), 1e-9) * 1.15
 
+    legend_entries: list[Artist] = []
     for ax_i, track_name in enumerate(tracks):
         ax = axes[ax_i]
 
@@ -763,7 +776,7 @@ def plot_variant_effect(
             )
             ax.axhline(0, color="black", linewidth=0.5)
             ax.set_ylabel("Δ (ALT−WT)", rotation=0, ha="right", va="center")
-            ax.legend(loc="upper right")
+            legend_entries.extend(ax.get_legend_handles_labels()[0])
 
         elif track_name == "genes":
             _draw_gene_track(ax, genes, display_start, display_end)
@@ -780,7 +793,7 @@ def plot_variant_effect(
         elif track_name.startswith("ccres_"):
             idx = int(track_name.split("_")[1])
             label, elems = ccre_tracks[idx]
-            _draw_ccre_track(ax, elems, display_start, display_end, label)
+            legend_entries.extend(_draw_ccre_track(ax, elems, display_start, display_end, label))
 
         elif track_name == "enhancers":
             _draw_enhancer_track(ax, enhancers, display_start, display_end)
@@ -827,6 +840,7 @@ def plot_variant_effect(
         return f"{x:,.0f}"  # full genomic coordinates with thousands separators, as in regrex.plotting.plot_tracks
 
     axes[-1].xaxis.set_major_formatter(FuncFormatter(format_coord))
+    _legend_for_rows(axes[-1], legend_entries)
 
     # Use manual layout instead of tight_layout for better control
     # Left margin accommodates horizontal y-axis labels
@@ -929,7 +943,7 @@ def _draw_gene_track(ax: plt.Axes, genes: list, start: int, end: int) -> None:
     ax.set_yticks([])
 
 
-def _draw_ccre_track(ax: plt.Axes, elements: list, start: int, end: int, label: str) -> None:
+def _draw_ccre_track(ax: plt.Axes, elements: list, start: int, end: int, label: str) -> list[mpatches.Patch]:
     ccre_height = 0.6
     for ccre in elements:
         cs, ce = max(ccre["start"], start), min(ccre["end"], end)
@@ -949,10 +963,10 @@ def _draw_ccre_track(ax: plt.Axes, elements: list, start: int, end: int, label: 
         )
     seen = {c["primary_type"] for c in elements}
     handles = [mpatches.Patch(facecolor=CCRE_COLORS.get(t, CCRE_DEFAULT_COLOR), label=t) for t in sorted(seen)]
-    ax.legend(handles=handles, loc="upper right", ncol=3)
     ax.set_ylim(0, 1.5)
     ax.set_ylabel(label, rotation=0, ha="right", va="center")
     ax.set_yticks([])
+    return handles
 
 
 def _draw_enhancer_track(ax: plt.Axes, enhancers: list, start: int, end: int) -> None:

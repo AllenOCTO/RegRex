@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Literal
+from typing import Any, Literal, cast
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -11,8 +11,15 @@ import pandas as pd
 from matplotlib.ticker import MultipleLocator
 
 from regrex.plotting.annotations import Interval, mark_position, shade_regions
-from regrex.plotting.palettes import NUCLEOTIDE_COLORS, nucleotide_color_scheme
-from regrex.plotting.style import COLUMN_WIDTH, MAX_LOGO_POSITIONS, check_point_budget, resolve_axes
+from regrex.plotting.palettes import NUCLEOTIDE_COLORS, SIGNAL_COLORS, colors_for_labels, nucleotide_color_scheme
+from regrex.plotting.style import (
+    COLUMN_WIDTH,
+    MAX_LOGO_POSITIONS,
+    check_point_budget,
+    legend_below,
+    publication_style,
+    resolve_axes,
+)
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import IDX_TO_NUC, NUM_BASES
 
@@ -120,17 +127,119 @@ def plot_contribution_scores(
         label_rows = len({round(text.get_position()[1], 3) for text in texts})
     if mark is not None:
         mark_position(ax, to_x(np.asarray([mark]))[0], label=mark_label)
-        if mark_label:
-            ax.legend(loc="upper right")
     if tick_step is not None:
         ax.xaxis.set_major_locator(MultipleLocator(tick_step))
     ax.set_xlabel(xlabel if xlabel is not None else _default_xlabel(origin, strand))
     ax.set_ylabel(ylabel)
+    handles, labels = ax.get_legend_handles_labels()  # the marked position, when labelled
+    if style == "bar":  # letters identify themselves in a logo; bars need the key
+        handles = [plt.Rectangle((0, 0), 1, 1, color=scheme[base]) for base in BASES] + handles
+        labels = list(BASES) + labels
+    legend_below(ax, handles, labels, max_columns=5, handlelength=1.0, columnspacing=0.8)
     if title:
         ax.set_title(title, pad=4 + 12 * label_rows)  # keep the title above stacked region labels
     if owns_figure:
         fig.tight_layout()
     return fig
+
+
+def plot_contribution_tracks(
+    scores: np.ndarray,
+    seq_indices: np.ndarray | None,
+    labels: Sequence[str],
+    *,
+    label_colors: Sequence[str] | str | None = None,
+    share_y: bool = True,
+    axes: Sequence[plt.Axes] | None = None,
+    figsize: tuple[float, float] | None = None,
+    title: str = "",
+    xlabel: str | None = None,
+    ylabel: str = "Contribution score",
+    region_labels: Sequence[str] | None = None,
+    mark_label: str | None = None,
+    **options: Any,
+) -> tuple[plt.Figure, list[plt.Axes]]:
+    """Draw one contribution row per track, stacked on a shared x axis, to compare cell types.
+
+    Every row shows the same positions and annotations and, by default, the same y scale, so a
+    flat row means a small contribution rather than a different scale. Rows carry their track
+    label as a coloured y label; region labels sit above the top row and the legend under the
+    bottom one.
+
+    Args:
+        scores: ``(C, L, 4)`` scores in genome orientation, one row per track.
+        seq_indices: ``(L,)`` integer-encoded sequence shared by the rows, or ``None`` for full logos.
+        labels: One label per track.
+        label_colors: One colour per label, a single colour, or ``None`` for the category palette.
+        share_y: Give every row the same y limits (default) or let each row scale alone.
+        axes: ``C`` existing axes, top to bottom; a styled figure is created when ``None``.
+        figsize: Figure size in inches when no *axes* are given.
+        title: Title above the top row.
+        xlabel: X label of the bottom row; defaults as in :func:`plot_contribution_scores`.
+        ylabel: Shared y label beside the rows of a created figure.
+        region_labels: Labels for ``regions``, drawn above the top row.
+        mark_label: Legend label for ``mark``, drawn under the bottom row.
+        **options: Other options of :func:`plot_contribution_scores`: ``style``, ``colors``, ``start``,
+            ``origin``, ``strand``, ``regions``, ``region_colors``, ``mark``, ``tick_step``, ``max_positions``.
+
+    Returns:
+        The figure and its row axes, top to bottom.
+    """
+    scores = np.asarray(scores)
+    if scores.ndim != 3 or scores.shape[2] != NUM_BASES:
+        msg = f"scores must have shape (C, L, {NUM_BASES}), got {scores.shape}"
+        logger.error(msg)
+        raise ValueError(msg)
+    n_tracks, length = scores.shape[:2]
+    if len(labels) != n_tracks:
+        msg = f"labels ({len(labels)}) must match the number of tracks ({n_tracks})"
+        logger.error(msg)
+        raise ValueError(msg)
+    colors = colors_for_labels(label_colors, labels, fallback=SIGNAL_COLORS["neutral"])
+    if axes is None:
+        with publication_style():
+            width = min(max(length * 0.05, COLUMN_WIDTH), 16.0)
+            fig, grid = plt.subplots(
+                n_tracks, 1, sharex=True, figsize=figsize or (width, 1.6 * n_tracks + 0.8), squeeze=False
+            )
+        rows: list[plt.Axes] = list(grid[:, 0])
+        owns_figure = True
+    else:
+        if len(axes) != n_tracks:
+            msg = f"axes ({len(axes)}) must match the number of tracks ({n_tracks})"
+            logger.error(msg)
+            raise ValueError(msg)
+        rows = list(axes)
+        fig = cast(plt.Figure, rows[0].figure)
+        owns_figure = False
+    for index, (ax, label, color, track_scores) in enumerate(zip(rows, labels, colors, scores, strict=True)):
+        last = index == n_tracks - 1
+        plot_contribution_scores(
+            track_scores,
+            seq_indices,
+            ax=ax,
+            title=title if index == 0 else "",
+            region_labels=region_labels if index == 0 else None,
+            mark_label=mark_label if last else None,
+            xlabel=xlabel if last else "",
+            ylabel=label,
+            **options,
+        )
+        ax.yaxis.label.set_color(color)
+        if not last:
+            ax.tick_params(axis="x", labelbottom=False)
+            if ax.get_legend() is not None:
+                ax.get_legend().remove()  # one key under the bottom row is enough
+    if share_y:
+        low = min(ax.get_ylim()[0] for ax in rows)
+        high = max(ax.get_ylim()[1] for ax in rows)
+        for ax in rows:
+            ax.set_ylim(low, high)
+    if owns_figure:
+        if ylabel:
+            fig.supylabel(ylabel)
+        fig.tight_layout()
+    return fig, rows
 
 
 def _position_mapper(origin: int | None, strand: Strand):
@@ -201,5 +310,3 @@ def _draw_bars(ax: plt.Axes, x: np.ndarray, scores: np.ndarray, indices: np.ndar
         scheme[IDX_TO_NUC[i]] if ok else NUCLEOTIDE_COLORS["N"] for i, ok in zip(indices, is_base, strict=True)
     ]
     ax.bar(x, heights, width=1.0, color=bar_colors, linewidth=0)
-    handles = [plt.Rectangle((0, 0), 1, 1, color=scheme[base]) for base in BASES]
-    ax.legend(handles, list(BASES), loc="upper right", ncol=4, handlelength=1.0, columnspacing=0.8)
