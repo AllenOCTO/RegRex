@@ -9,7 +9,7 @@ import numpy as np
 from sklearn.metrics import auc, roc_curve
 
 from regrex.plotting.palettes import SIGNAL_COLORS, ordered_colors
-from regrex.plotting.style import COLUMN_WIDTH, resolve_axes
+from regrex.plotting.style import COLUMN_WIDTH, legend_below, resolve_axes
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -69,7 +69,7 @@ def plot_roc(
     ax.set_xlabel("False positive rate")
     ax.set_ylabel("True positive rate")
     if drawn or chance:
-        ax.legend(loc="lower right", title=legend_title)
+        legend_below(ax, title=legend_title, max_columns=3)
     if title:
         ax.set_title(title)
     if owns_figure:

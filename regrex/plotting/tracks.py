@@ -9,11 +9,12 @@ import numpy as np
 from matplotlib.ticker import FuncFormatter
 
 from regrex.plotting.annotations import Interval, shade_regions
-from regrex.plotting.palettes import SIGNAL_COLORS, category_colors
+from regrex.plotting.palettes import SIGNAL_COLORS, colors_for_labels
 from regrex.plotting.style import (
     DOUBLE_COLUMN_WIDTH,
     MAX_TRACK_POINTS,
     check_point_budget,
+    legend_below,
     publication_style,
     style_axis,
 )
@@ -90,7 +91,7 @@ def plot_tracks(
         raise ValueError(msg)
     check_point_budget(length * n_tracks, max_points, "track plot")
 
-    track_colors = _track_colors(colors, labels)
+    track_colors = colors_for_labels(colors, labels, fallback=SIGNAL_COLORS["predicted"])
     if axes is None:
         with publication_style():
             fig, axes_array = plt.subplots(
@@ -139,28 +140,12 @@ def plot_tracks(
     axes_list[-1].tick_params(axis="x", length=3)
     if reference_label:
         proxy = plt.Rectangle((0, 0), 1, 1, color=SIGNAL_COLORS["observed"], alpha=0.35)
-        axes_list[0].legend([proxy], [reference_label], loc="upper right")
+        legend_below(axes_list[-1], [proxy], [reference_label])
     if title:
         fig.suptitle(title)
     if owns_figure:
         fig.tight_layout()
     return fig, axes_list
-
-
-def _track_colors(colors: Sequence[str] | str | None, labels: Sequence[str]) -> list[str]:
-    if isinstance(colors, str):
-        return [colors] * len(labels)
-    if colors is not None:
-        if len(colors) != len(labels):
-            msg = f"colors ({len(colors)}) must match the number of tracks ({len(labels)})"
-            logger.error(msg)
-            raise ValueError(msg)
-        return list(colors)
-    try:
-        mapping = category_colors(labels)
-    except ValueError:
-        return [SIGNAL_COLORS["predicted"]] * len(labels)
-    return [mapping[label] for label in labels]
 
 
 def create_track_plot(

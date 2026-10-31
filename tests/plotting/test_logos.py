@@ -5,7 +5,12 @@ import numpy as np
 import pytest
 from matplotlib.colors import to_hex
 
-from regrex.plotting import NUCLEOTIDE_COLORS, PlotBudgetWarning, plot_contribution_scores
+from regrex.plotting import (
+    NUCLEOTIDE_COLORS,
+    PlotBudgetWarning,
+    plot_contribution_scores,
+    plot_contribution_tracks,
+)
 from regrex.plotting.logos import _display_frame
 from regrex.utils.sequence_encoding import IDX_TO_NUC
 
@@ -161,3 +166,45 @@ class TestLogo:
         assert indices[0] == 2 and shown[0, 2] == 6.0
         assert indices[1] == 4  # N stays N
         assert shown[-1, 3] == 1.0  # first input A (+1) is shown last as T
+
+
+class TestContributionTracks:
+    def test_rows_share_x_and_y_with_one_key_under_the_bottom_row(self, scores_and_seq):
+        scores, seq = scores_and_seq
+        stacked = np.stack([scores, 3 * scores])
+        fig, rows = plot_contribution_tracks(
+            stacked, seq, ["K562", "HepG2"], style="bar", start=100, mark=102, mark_label="TSS"
+        )
+        assert len(rows) == 2 and len(fig.axes) == 2
+        assert [ax.get_ylabel() for ax in rows] == ["K562", "HepG2"]
+        assert rows[0].get_ylim() == rows[1].get_ylim(), "shared scale: a flat row means a small contribution"
+        assert rows[1].get_ylim()[1] >= 3 * scores.max()
+        assert rows[0].get_legend() is None
+        assert [t.get_text() for t in rows[1].get_legend().get_texts()] == ["A", "C", "G", "T", "TSS"]
+        assert rows[0].get_xlabel() == "" and rows[1].get_xlabel() == "Input position (bp)"
+        assert to_hex(rows[0].yaxis.label.get_color()) != to_hex(rows[1].yaxis.label.get_color())
+        assert fig._supylabel.get_text() == "Contribution score"
+        plt.close(fig)
+
+    def test_independent_scales_labels_and_supplied_axes(self, scores_and_seq):
+        scores, seq = scores_and_seq
+        stacked = np.stack([scores, 3 * scores])
+        fig, axes = plt.subplots(2, 1)
+        out_fig, rows = plot_contribution_tracks(
+            stacked, seq, ["a", "b"], label_colors="black", share_y=False, axes=axes, title="two cell types"
+        )
+        assert out_fig is fig and rows[0].get_ylim() != rows[1].get_ylim()
+        assert rows[0].get_title() == "two cell types" and rows[1].get_title() == ""
+        assert to_hex(rows[1].yaxis.label.get_color()) == "#000000"
+        plt.close(fig)
+
+    def test_validation(self, scores_and_seq):
+        scores, seq = scores_and_seq
+        stacked = np.stack([scores, scores])
+        with pytest.raises(ValueError, match=r"\(C, L, 4\)"):
+            plot_contribution_tracks(scores, seq, ["a"])
+        with pytest.raises(ValueError, match="labels"):
+            plot_contribution_tracks(stacked, seq, ["a"])
+        with pytest.raises(ValueError, match="axes"):
+            plot_contribution_tracks(stacked, seq, ["a", "b"], axes=[plt.figure().gca()])
+        plt.close("all")

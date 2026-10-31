@@ -4,6 +4,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
@@ -183,6 +184,21 @@ def test_plot_draws_content_by_default(model):
     figure = result.plot("seq_0", "track_0")
     left, right = figure.axes[0].get_xlim()
     assert right - left < 21  # the 20 content positions, not the padded input
+
+
+def test_plot_draws_one_row_per_track_for_cell_type_comparison(model):
+    result = regrex.contributions(model, "ACGT" * 5, tracks=["track_0", "track_1"], method="saliency")
+    figure = result.plot(0, None)
+    assert [ax.get_ylabel() for ax in figure.axes] == list(result.tracks)
+    assert len({ax.get_ylim() for ax in figure.axes}) == 1  # shared scale across cell types
+    assert figure.axes[0].get_title() == f"seq_0 | {result.method}"
+    one_row = result.plot(0, [result.tracks[0]], style="bar")
+    assert len(one_row.axes) == 1 and one_row.axes[0].get_ylabel() == result.tracks[0]
+    with pytest.raises(TypeError, match="one axes per track"):
+        result.plot(0, None, ax=plt.figure().gca())
+    with pytest.raises(TypeError, match="single axes"):
+        result.plot(0, 0, ax=[plt.figure().gca()])
+    plt.close("all")
 
 
 def test_plot_bounds_follow_the_content_mask(model):
