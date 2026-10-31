@@ -56,6 +56,15 @@ SIGNAL_COLORS: dict[str, str] = {
     "neutral": "#4d4d4d",  # single-series marks with no category meaning
 }
 
+#: Logo-derived RegRex brand colours for figures that should match the documentation artwork.
+BRAND_COLORS: dict[str, str] = {
+    "rex_green": "#4b8028",
+    "dark_green": "#315133",
+    "cream": "#fcedcd",
+    "ink": "#090b0a",
+    "purple": "#6a4c93",  # models and analysis in illustrated figures
+}
+
 #: Perceptually ordered map for magnitudes (counts, signal, probabilities).
 SEQUENTIAL_CMAP = "viridis"
 #: Centred diverging map for signed values (differences, correlations, z-scores).

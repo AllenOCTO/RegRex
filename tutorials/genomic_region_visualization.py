@@ -229,7 +229,9 @@ bin_centers = pred_start_coord + (np.arange(OUTPUT_BINS) + 0.5) * BIN_SIZE
 input_bin_centers = REGION_START + (np.arange(n_input_bins) + 0.5) * BIN_SIZE
 
 fig, axes = plt.subplots(2, 1, figsize=(7.2, 2.6), sharex=True)
-plot_tracks(targets_full[:, None], ["Simulated target"], x=input_bin_centers, colors=SIGNAL_COLORS["observed"], axes=[axes[0]])
+plot_tracks(
+    targets_full[:, None], ["Simulated target"], x=input_bin_centers, colors=SIGNAL_COLORS["observed"], axes=[axes[0]], xlabel=""
+)
 plot_tracks(
     pred_track[:, None],
     ["Prediction"],

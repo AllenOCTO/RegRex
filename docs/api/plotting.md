@@ -41,6 +41,16 @@ plot_measured_predicted(measured, predicted, ax=axes[1], highlight=significant, 
 export_figure(fig, "figure_2", formats=("pdf", "png"))
 ```
 
+## Illustrated figures
+
+Documentation introductions and workflow explainers may use the comic RegRex look instead of
+the publication style: cream paper, thick near-black inked lines with a slight hand-drawn wobble
+and the logo-derived `BRAND_COLORS` (Rex green for the main thread, purple for models and
+analysis). Wrap the figure in `with illustrated_style():`; every helper works unchanged, and the
+numbers it draws still come from the data. Keep results figures in the publication style and let
+an illustrated panel introduce the question beside them. Characters and props (Professor Rex,
+the DNA guitar) are artwork rather than Matplotlib output; add them in the page layout.
+
 ## Sequence logos and per-base bars
 
 ::: regrex.plotting.logos

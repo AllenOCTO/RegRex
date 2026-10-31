@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 from regrex.plotting import (
+    BRAND_COLORS,
     CATEGORY_COLORS,
     COLUMN_WIDTH,
     DOUBLE_COLUMN_WIDTH,
@@ -29,6 +30,7 @@ from regrex.plotting import (
     SIGNAL_COLORS,
     contrast_ratio,
     export_figure,
+    illustrated_style,
     plot_contribution_scores,
     plot_grouped_bars,
     plot_heatmap,
@@ -267,6 +269,39 @@ def manuscript_panel(out: Path, formats: list[str], rng: np.random.Generator) ->
     plt.close(fig)
 
 
+def illustrated(out: Path, formats: list[str], rng: np.random.Generator) -> None:
+    """The comic RegRex look for explainers: same data helpers, cream paper and inked lines."""
+    bins = 60
+    x = np.arange(bins)
+    truth = np.exp(-((x - 25) ** 2) / 30) * 3 + np.exp(-((x - 45) ** 2) / 12)
+    pred = truth * rng.uniform(0.8, 1.1, size=bins)
+    with illustrated_style():
+        fig = plt.figure(figsize=(DOUBLE_COLUMN_WIDTH, 3.2))
+        grid = fig.add_gridspec(2, 2, width_ratios=[2, 1])
+        track_axes = [fig.add_subplot(grid[0, 0]), fig.add_subplot(grid[1, 0])]
+        scatter_ax = fig.add_subplot(grid[:, 1])
+        plot_tracks(
+            np.stack([truth, pred], axis=1),
+            ["measured", "predicted"],
+            colors=[BRAND_COLORS["dark_green"], BRAND_COLORS["purple"]],
+            axes=track_axes,
+            xlabel="position (bins)",
+        )
+        track_axes[0].set_title("a model reads the sequence…")
+        measured = rng.normal(0, 1, 80)
+        plot_measured_predicted(
+            measured,
+            0.8 * measured + rng.normal(0, 0.4, 80),
+            ax=scatter_ax,
+            color=BRAND_COLORS["rex_green"],
+            size=18,
+            title="…and we check it against data",
+        )
+        fig.tight_layout()
+    export_figure(fig, out / "illustrated_explainer", formats=formats)
+    plt.close(fig)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -284,6 +319,7 @@ def main() -> None:
         heatmaps(args.output_dir, args.formats, rng)
         roc(args.output_dir, args.formats, rng)
         manuscript_panel(args.output_dir, args.formats, rng)
+    illustrated(args.output_dir, args.formats, rng)
     logger.info("Gallery written to %s", args.output_dir)
 
 
