@@ -578,9 +578,12 @@ class TinyAlphaGenome(torch.nn.Module):
     """A deterministic stand-in for ``alphagenome_pytorch.AlphaGenome`` with the call contract the wrapper uses.
 
     Each bin's prediction is its per-base counts times ``weight``, so a test can state
-    the expected output from the input alone.
+    the expected output from the input alone. ``forward`` accepts only the call the
+    ``alphagenome_all_folds`` descriptor should produce: the ATAC head at 128 bp in
+    experimental (unscaled) prediction space, channels last.
     """
 
+    modality = "atac"
     resolution = 128
     num_tracks = 3
 
@@ -599,9 +602,12 @@ class TinyAlphaGenome(torch.nn.Module):
         channels_last: bool = True,
         return_scaled_predictions: bool = False,
     ) -> dict[str, dict[int, torch.Tensor]]:
+        assert heads == (self.modality,), heads
+        assert resolutions == (self.resolution,), resolutions
+        assert channels_last is True and return_scaled_predictions is False
         batch, length, _ = dna_sequence.shape
         counts = dna_sequence.reshape(batch, length // self.resolution, self.resolution, NUM_BASES).sum(dim=2)
-        return {heads[0]: {resolutions[0]: counts @ self.weight}}
+        return {self.modality: {self.resolution: counts @ self.weight}}
 
     @classmethod
     def from_pretrained(cls, path: str) -> TinyAlphaGenome:
@@ -689,10 +695,13 @@ def test_alphagenome_pretrained_name_predicts_through_the_public_api(
     predictions = module(x)
     assert predictions.shape == (2, module.output_bins, TinyAlphaGenome.num_tracks)
     counts = torch.nn.functional.one_hot(x.reshape(2, module.output_bins, module.bin_size), NUM_BASES).sum(dim=2)
-    torch.testing.assert_close(predictions, counts.float() @ source.weight.detach())
+    expected = counts.float() @ source.weight.detach()
+    torch.testing.assert_close(predictions, expected)
 
     onehot = indices_to_onehot(x).float().requires_grad_(True)
-    module.forward_onehot(onehot).sum().backward()
+    onehot_predictions = module.forward_onehot(onehot)
+    torch.testing.assert_close(onehot_predictions, expected)
+    onehot_predictions.sum().backward()
     assert onehot.grad is not None and torch.any(onehot.grad != 0)
 
 
