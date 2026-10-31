@@ -134,7 +134,7 @@ def test_run_heavy_composes_with_marker_selection(policy):
 
 
 def test_quick_suite_filter_deselects_heavy_and_keeps_small_cases(policy):
-    """The dev-PR filter: the heavy cases are also ``slow``, and the small family stays selected."""
+    """Marker filtering remains available independently of the CI smoke allowlist."""
     result = policy.runpytest("-p", "no:cacheprovider", "-q", "--collect-only", "-m", "not slow and not integration")
     result.stdout.fnmatch_lines(["test_policy.py::test_small", "test_policy.py::test_family?tiny?"])
     assert "test_heavy" not in result.stdout.str() and "full" not in result.stdout.str()
@@ -183,7 +183,7 @@ EVENTS = {
     "requested all-cpu": ({"event_name": "workflow_dispatch", "inputs.suite": "all-cpu"}, "all-cpu"),
     "requested fast": ({"event_name": "workflow_dispatch", "inputs.suite": "fast"}, "fast"),
 }
-FAST_FILTER = "-m|not slow and not integration|--cov-fail-under=0"
+FAST_FILTER = "-m|not slow and not integration and not heavy|--no-cov"
 
 
 def _step(job: str, name: str) -> dict:
@@ -245,9 +245,29 @@ def test_each_event_selects_its_suite(tmp_path, event):
     assert _suite(tmp_path, context) == suite
 
 
-def test_fast_suite_filters_markers_and_all_cpu_suite_runs_everything_but_heavy(tmp_path):
-    assert _pytest_arguments(tmp_path, "fast") == f"run|pytest|tests/|{FAST_FILTER}|"
+def test_fast_suite_uses_allowlist_and_all_cpu_suite_keeps_full_collection(tmp_path):
+    assert _pytest_arguments(tmp_path, "fast") == f"run|pytest|@tests/smoke.txt|{FAST_FILTER}|"
     assert _pytest_arguments(tmp_path, "all-cpu") == "run|pytest|tests/|"
+
+
+def test_smoke_allowlist_selects_existing_files_or_nodes_not_directories():
+    selectors = (REPO / "tests" / "smoke.txt").read_text().splitlines()
+    assert selectors and len(selectors) == len(set(selectors))
+    for selector in selectors:
+        path = Path(selector.split("::", 1)[0])
+        assert not path.is_absolute() and path.parts[0] == "tests"
+        assert ".." not in path.parts
+        assert path.name.startswith("test_") and path.suffix == ".py"
+        assert (REPO / path).is_file(), selector
+
+
+def test_smoke_allowlist_does_not_collect_unlisted_modules(policy):
+    policy.makepyfile(test_unlisted="raise AssertionError('unlisted module was imported')")
+    manifest = policy.path / "smoke.txt"
+    manifest.write_text("test_policy.py::test_small\n")
+    result = _run(policy, f"@{manifest}")
+    result.assert_outcomes(passed=1)
+    assert _allocated(policy) == set()
 
 
 def test_an_unknown_suite_fails_the_run(tmp_path):

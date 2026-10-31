@@ -89,9 +89,10 @@ jobs:
         if [[ "$SUITE" == "all-cpu" ]]; then
           echo "all-cpu suite: every test except heavy ones, including slow and integration."
         elif [[ "$SUITE" == "fast" ]]; then
-          # The fast suite is a subset, so don't enforce the global coverage floor here.
-          echo "fast suite: slow and integration tests excluded."
-          PYTEST_ARGS+=(-m "not slow and not integration" --cov-fail-under=0)
+          # An allowlist avoids importing the full test tree before marker filtering.
+          # Coverage is measured by all-cpu, not this deliberately small smoke suite.
+          echo "fast suite: explicit smoke allowlist (tests/smoke.txt), without coverage."
+          PYTEST_ARGS=(@tests/smoke.txt -m "not slow and not integration and not heavy" --no-cov)
         else
           echo "Unknown suite '$SUITE'." >&2
           exit 1

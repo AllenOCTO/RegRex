@@ -2,9 +2,9 @@
 
 !!! tip "TL;DR"
     ```bash
-    # DilatedCNN, Enformer and Borzoi on CPU: about 1 minute, under 3 GB of RAM
+    # DilatedCNN, Enformer and Borzoi on CPU: under 3 GB of RAM
     uv run pytest tests/integration/test_training_acceptance_models.py -m "not heavy" --no-cov
-    # AlphaGenome at full width: about 2 minutes, ~38 GB peak RAM, ~10 GB of temporary checkpoints
+    # AlphaGenome at full width: ~38 GB peak RAM, ~10 GB of temporary checkpoints
     uv run pytest tests/integration/test_training_acceptance_models.py -m heavy --run-heavy --no-cov
     ```
 
@@ -134,7 +134,7 @@ alike, so no hosted job constructs a full-width model or downloads weights. Mark
 | `uv run pytest tests/ -m heavy` | Selects only heavy tests, still skipped: `-m` selects, it does not opt in |
 | `uv run pytest tests/ --run-heavy -m heavy` | Runs every heavy test and nothing else |
 | `uv run pytest tests/ --run-heavy` | Runs the whole suite, heavy tests included |
-| `uv run pytest tests/ -m "not slow and not integration"` | The `fast` suite CI runs on every PR push; heavy tests are also `slow`, so they are deselected |
+| `uv run pytest @tests/smoke.txt -m "not slow and not integration and not heavy" --no-cov` | The explicit `fast` smoke suite for PR pushes; the full acceptance cases remain in `all-cpu` |
 
 The heavy cases and what they need:
 

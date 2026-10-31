@@ -170,8 +170,14 @@ CI runs one of two suites:
 
 | Suite | When CI runs it | Command |
 |---|---|---|
-| `fast`: excludes `slow` and `integration`; target 5 minutes | Every push to a PR into `dev` | `uv run pytest tests/ -m "not slow and not integration" --cov-fail-under=0` |
+| `fast`: explicit smoke allowlist, no coverage | Every push to a PR into `dev` | `uv run pytest @tests/smoke.txt -m "not slow and not integration and not heavy" --no-cov` |
 | `all-cpu`: every test a CPU runner can run, all but `heavy` | Once when a PR is opened ready for review or marked ready; every push to a PR into `main`; every push to `dev` and `main` | `uv run pytest tests/` |
+
+The `fast` suite is intentionally not the full unit suite. [Its allowlist](tests/smoke.txt)
+checks CI resource policy, imports, checkpoint/head config composition, sequence encoding,
+target geometry, mask-aware forward calls, a small DilatedCNN forward/backward pass, and
+Poisson-multinomial loss. New test files do not enter it automatically; add a file or node
+only after measuring its duration. The remaining tests still run in `all-cpu` with coverage.
 
 To run the `all-cpu` suite again after late pushes to a ready PR, convert it to draft and mark it ready again (`gh pr ready --undo <number> && gh pr ready <number>`). Once the workflow is on `main`, `gh workflow run tests.yaml --ref <branch> -f suite=all-cpu` also works; its results appear on the branch's latest commit. Neither suite runs tests marked `heavy` (see [the acceptance guide](docs/guides/training_acceptance.md#resource-opt-in-heavy-tests)).
 
