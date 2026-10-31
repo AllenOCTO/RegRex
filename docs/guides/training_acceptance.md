@@ -134,7 +134,7 @@ alike, so no hosted job constructs a full-width model or downloads weights. Mark
 | `uv run pytest tests/ -m heavy` | Selects only heavy tests, still skipped: `-m` selects, it does not opt in |
 | `uv run pytest tests/ --run-heavy -m heavy` | Runs every heavy test and nothing else |
 | `uv run pytest tests/ --run-heavy` | Runs the whole suite, heavy tests included |
-| `uv run pytest @tests/smoke.txt -m "not slow and not integration and not heavy" --no-cov` | The explicit `fast` smoke suite for PR pushes; the full acceptance cases remain in `all-cpu` |
+| `uv run pytest tests/ -m "not slow and not integration and not heavy" --no-cov` | The marker-selected `fast` suite for PR pushes; expensive acceptance parameters remain in `all-cpu` |
 
 The heavy cases and what they need:
 

@@ -841,6 +841,7 @@ class TestRealBorzoiCrop:
         assert isinstance(wrapper.model.crop, ExactOutputCrop)
         assert wrapper.model.crop.target_length == wrapper.output_bins == 7
 
+    @pytest.mark.slow
     def test_real_forward_returns_the_central_declared_bins(self) -> None:
         """A real tiny Borzoi returns exactly 7 of its 16384 bins: the central ones, [8188, 8195)."""
         torch.manual_seed(0)

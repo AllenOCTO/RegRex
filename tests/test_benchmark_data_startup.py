@@ -73,6 +73,7 @@ def test_benchmark_counts_real_scans_without_writing_store(tmp_path, certified):
     assert {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()} == before
 
 
+@pytest.mark.slow
 def test_cli_emits_json_measurements(tmp_path):
     path = tmp_path / "data.zarr"
     make_store(path)

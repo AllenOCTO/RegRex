@@ -190,6 +190,7 @@ def test_split_view_config_replays_and_feeds_the_stored_loader(table_path: Path,
     assert bool(batch["target_mask"].all())
 
 
+@pytest.mark.slow
 def test_command_in_a_fresh_process_matches_in_process_preparation(table_path: Path, tmp_path: Path) -> None:
     outs = [tmp_path / "in_process.zarr", tmp_path / "command.zarr"]
     prepare_mpra_store(table_path, outs[0], species=SPECIES)

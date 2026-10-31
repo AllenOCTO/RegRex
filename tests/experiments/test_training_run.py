@@ -103,7 +103,11 @@ FAMILIES = {
 }
 _HEAVY = {"alphagenome": "full-width AlphaGenome (~450M parameters): tens of GB of RAM, GBs of temporary checkpoints"}
 FAMILY_PARAMS = [
-    pytest.param(name, marks=[pytest.mark.slow, pytest.mark.heavy(_HEAVY[name])] if name in _HEAVY else [])
+    pytest.param(
+        name,
+        marks=([pytest.mark.slow] if name != "dilated_cnn" else [])
+        + ([pytest.mark.heavy(_HEAVY[name])] if name in _HEAVY else []),
+    )
     for name in FAMILIES
 ]
 
@@ -458,6 +462,7 @@ def _replay_in_cli(exported: Path, out: Path) -> dict:
 
 @pytest.mark.parametrize("start", ["declaration", "head_only_checkpoint"])
 @pytest.mark.parametrize("certified", [False, True])
+@pytest.mark.slow
 def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start, certified):
     """Same seed, same experiment: the API run and the CLI run of its YAML end with equal weights.
 
@@ -604,6 +609,7 @@ def test_validation_run_is_cleared_after_post_setup_failure(tmp_path, monkeypatc
     assert not modules[0]._validation_run_managed
 
 
+@pytest.mark.slow
 def test_first_run_keeps_the_callers_random_state(tmp_path):
     """In a fresh process that has imported only what a user imports, so ``run()`` does the rest."""
     family = FAMILIES["dilated_cnn"]

@@ -89,7 +89,11 @@ FAMILIES = {
 }
 _HEAVY = {"alphagenome": "full-width AlphaGenome (~450M parameters): ~38 GB RAM, ~10 GB of temporary checkpoints"}
 FAMILY_PARAMS = [
-    pytest.param(name, marks=[pytest.mark.slow, pytest.mark.heavy(_HEAVY[name])] if name in _HEAVY else [])
+    pytest.param(
+        name,
+        marks=([pytest.mark.slow] if name != "dilated_cnn" else [])
+        + ([pytest.mark.heavy(_HEAVY[name])] if name in _HEAVY else []),
+    )
     for name in FAMILIES
 ]
 
