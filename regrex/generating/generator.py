@@ -9,7 +9,7 @@ import math
 import os
 import time
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -27,8 +27,10 @@ from regrex.generating._record import (
     write_run_record,
 )
 from regrex.generating.edit_policy import EditAccounting, HardEditBudget, validate_edit_fraction
+from regrex.generating.evaluation import rank_candidates, reorder, score_candidates
 from regrex.generating.loss_composition import NormalizedLossComposition
 from regrex.generating.objectives import WeightedCompositeObjective
+from regrex.models._model_state import state_fingerprint
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
@@ -1560,52 +1562,41 @@ class LedidiGenerator:
                 dim=0,
             )
 
-        objective_losses = None
-        objective_component_losses = None
-        candidate_loss_contributions = None
+        # Scoring finished candidates and putting them in an order live in
+        # regrex.generating.evaluation. The objective stays here because it is what
+        # Ledidi optimized; judging the result of that optimization is a separate job.
+        scores = None
         # Without an objective nothing scores the candidates, so they stay in draw order.
         candidate_order = CANDIDATE_ORDER_SAMPLE
         candidate_ranking = None
         if prepared_objective_loss is not None:
-            objective_losses = prepared_objective_loss.per_sequence_loss(y_hat, y_bar)
-            objective_component_losses = prepared_objective_loss.component_per_sequence_losses(y_hat, y_bar)
-            ranking_loss = objective_losses
-            if self.loss_balance is not None:
-                edit_fraction = edit_accounting.edit_counts(X_bar).to(objective_losses.dtype) / design_length
-                contributions = self.loss_balance.compose(objective_losses, edit_fraction)
-                ranking_loss = contributions.total_loss
-                candidate_loss_contributions = {
-                    "edit_fraction": edit_fraction,
-                    "normalized_output_loss": contributions.normalized_output_loss,
-                    "normalized_input_loss": contributions.normalized_input_loss,
-                    "weighted_output_contribution": contributions.weighted_output_contribution,
-                    "weighted_input_contribution": contributions.weighted_input_contribution,
-                    "total_loss": contributions.total_loss,
-                }
+            scores = score_candidates(
+                prepared_objective_loss,
+                y_hat,
+                y_bar,
+                loss_balance=self.loss_balance,
+                edit_fractions=(
+                    None
+                    if self.loss_balance is None
+                    else edit_accounting.edit_counts(X_bar).to(y_hat.dtype) / design_length
+                ),
+            )
             candidate_order = CANDIDATE_ORDER_RANK
-            ranking = torch.argsort(ranking_loss, stable=True)
+            ranking = rank_candidates(scores)
             # Keep the permutation: sorting otherwise discards which draw each
             # candidate came from, and that is the only order that never changes.
             candidate_ranking = ranking.detach().cpu()
-            X_bar = X_bar.index_select(0, ranking.to(X_bar.device))
-            y_hat = y_hat.index_select(0, ranking)
-            objective_losses = objective_losses.index_select(0, ranking)
-            objective_component_losses = {
-                name: component_losses.index_select(0, ranking)
-                for name, component_losses in objective_component_losses.items()
-            }
-            if candidate_loss_contributions is not None:
-                candidate_loss_contributions = {
-                    name: values.index_select(0, ranking) for name, values in candidate_loss_contributions.items()
-                }
-            if hard_budget is not None:
-                hard_budget = HardEditBudget(
-                    fraction=hard_budget.fraction,
-                    allowance=hard_budget.allowance,
-                    candidate_counts=hard_budget.candidate_counts.index_select(0, ranking),
-                    feasible=hard_budget.feasible.index_select(0, ranking),
-                    retained_indices=hard_budget.retained_indices.index_select(0, ranking),
-                )
+            X_bar, y_hat, scores, hard_budget = reorder(
+                ranking,
+                sequences=X_bar,
+                predictions=y_hat,
+                scores=scores,
+                budget=hard_budget,
+            )
+
+        objective_losses = None if scores is None else scores.objective_losses
+        objective_component_losses = None if scores is None else scores.component_losses
+        candidate_loss_contributions = None if scores is None else scores.contributions
 
         leader = "best" if candidate_order == CANDIDATE_ORDER_RANK else f"{CANDIDATE_ORDER_SAMPLE} 1"
         logger.info(f"Final predictions ({leader}): {y_hat[0].squeeze().cpu().numpy()}")
@@ -1678,6 +1669,7 @@ class LedidiGenerator:
             logger.info(f"Captured {len(sequence_snapshots)} sequence snapshots during optimization")
 
         results = {
+            "prediction_track_names": self._prediction_track_names(per_model_oracles),
             "original_sequences": X,
             "initialization_sequences": initialization,
             "designed_sequences": X_bar,
@@ -1734,6 +1726,10 @@ class LedidiGenerator:
             results["targets_derived_from_model"] = targets_derived_from_model
             results["objective_losses"] = objective_losses
             results["objective_component_losses"] = objective_component_losses
+            # The number the candidates were actually ordered by. It equals the
+            # objective loss only when no composition priced edits in, so it is
+            # reported rather than left to be re-derived from the other two.
+            results["candidate_ranking_loss"] = scores.ranking_loss
         if candidate_loss_contributions is not None:
             results["candidate_loss_contributions"] = candidate_loss_contributions
         if self.loss_balance is not None:
@@ -1801,6 +1797,39 @@ class LedidiGenerator:
                 names = names.get(species, [])
             per_model_names.append(list(names))
         return per_model_names
+
+    def _prediction_track_names(self, oracles: Sequence[DesignOracle]) -> list[str] | None:
+        """Name the prediction axis the way the oracles actually produce it.
+
+        Each oracle contributes the tracks it was *asked* for, in that order —
+        not every track its model predicts. A run designing for ``cellC`` alone
+        records a one-column prediction, so handing the writer the model's whole
+        track list made the count disagree and the column reopen as ``track0``,
+        losing the biological label the run was about.
+
+        A name two oracles both predict is qualified with the oracle it came
+        from: those are different numbers from different models, and one column
+        cannot stand for both.
+
+        Returns ``None`` when a model names no tracks at all, so positional
+        labels stay the honest answer rather than a half-invented one.
+        """
+        per_oracle: list[list[str]] = []
+        for oracle, names in zip(oracles, self._get_all_track_names(), strict=True):
+            if not names:
+                return None
+            selected = names if oracle.target_tracks is None else [names[index] for index in oracle.target_tracks]
+            per_oracle.append([str(name) for name in selected])
+
+        flat = [name for names in per_oracle for name in names]
+        shared = {name for name in flat if flat.count(name) > 1}
+        if not shared:
+            return flat
+        return [
+            f"{name}@oracle{index}" if name in shared else name
+            for index, names in enumerate(per_oracle)
+            for name in names
+        ]
 
     @staticmethod
     def _aggregate_metadata(target_metadata: list[dict]) -> dict:
@@ -1921,12 +1950,40 @@ class LedidiGenerator:
         return paths
 
     def _record_config(self, results: dict[str, Any]) -> dict[str, Any]:
-        """Return the configuration to record for this run."""
+        """Return the configuration to record for this run.
+
+        A run composed by the CLI records the configuration Hydra composed. A run
+        constructed directly has no such document, so what is recorded has to be
+        assembled from what decided the design: the generation parameters, the
+        objective that ranked the candidates, the sequences the run started from
+        and the weights its oracles carried. Descriptive metadata alone is not
+        enough — two runs starting from different sequences, or scored by different
+        objectives, would otherwise share one identity and merge in a collection.
+
+        ``replay`` states what this record cannot reconstruct, rather than leaving
+        a reader to infer that from what is missing.
+        """
         if self.run_config is not None:
             return dict(self.run_config)
         config = dict(results["generation_params"])
         config["model_info"] = results["model_info"]
         config["sequence_metadata"] = results["sequence_metadata"]
+        config["generation_objective"] = self.generation_objective
+        config["initialization"] = {
+            "sequences": results["original_sequences"],
+            "initialization_sequence_metadata": results["initialization_sequence_metadata"],
+        }
+        config["oracles"] = [
+            {"class": type(model).__name__, "state": state_fingerprint(model)} for model in self.models
+        ]
+        config["replay"] = {
+            "source": "direct",
+            "unavailable": [
+                "models: borrowed live modules, identified here by a digest of their weights, not by a "
+                "configuration that could rebuild them",
+                "sequence_provider: identified by the sequences it served, not by a configuration",
+            ],
+        }
         return config
 
     @staticmethod
@@ -1951,7 +2008,9 @@ class LedidiGenerator:
         """
         config = self._record_config(results)
         run_id = run_id_for(config)
-        track_names = [name for names in self._get_all_track_names() for name in names]
+        # The names of the axis the run predicted on, which is the tracks each
+        # oracle was asked for — not every track the models can predict.
+        track_names = results.get("prediction_track_names")
 
         written = write_run_record(
             self.output_path,

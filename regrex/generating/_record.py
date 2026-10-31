@@ -22,7 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Hashable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +40,10 @@ logger = setup_logger(__name__)
 CONFIG_FILENAME = "generation.yaml"
 CANDIDATES_FILENAME = "candidates.csv"
 LOSS_HISTORY_FILENAME = "loss_history.csv"
+#: Artifacts a run writes only when it has them. A reader finds them by existence,
+#: so writing a run must clear the ones it did not produce; see
+#: :func:`write_run_record`.
+OPTIONAL_ARTIFACT_FILENAMES = (LOSS_HISTORY_FILENAME,)
 
 #: Column prefix for a candidate's prediction on one track. Matches the prefix
 #: :func:`~regrex.utils.generation_output_utils.parse_design_fasta` already uses,
@@ -47,12 +51,14 @@ LOSS_HISTORY_FILENAME = "loss_history.csv"
 TRACK_PREFIX = "opt_"
 #: Column prefix for one objective component's per-candidate loss.
 COMPONENT_PREFIX = "comp_"
+#: Prefix for the terms a loss composition contributed to the ranking.
+BALANCE_PREFIX = "balance_"
 
 _RUN_ID_LENGTH = 12
 
 #: Candidate-table columns that are identities, never numbers.
 _IDENTITY_DTYPES: Mapping[Hashable, str] = {"run_id": "string", "candidate_id": "string"}
-#: Tensors at or below this size are recorded inline; larger ones by descriptor.
+#: Tensors at or below this size are recorded inline; larger ones by a digest of their contents.
 _INLINE_TENSOR_LIMIT = 32
 #: Configuration keys that record where output went, not what was run. Excluded
 #: from the run identity so repeating a design into a new directory — which every
@@ -64,10 +70,12 @@ def canonical_config(config: Mapping[str, Any] | DictConfig) -> dict[str, Any]:
     """Convert a run configuration into plain, writable, deterministic values.
 
     A configuration can carry live objects — a prepared loss module, a tensor, a
-    ``Path`` — that neither YAML nor a digest can take. Each is replaced by a
-    stable descriptor rather than ``repr``, because a default ``repr`` embeds the
-    object's memory address and would give the same run a different identity in
-    every process.
+    ``Path`` — that neither YAML nor a digest can take. Each is replaced by what it
+    holds rather than by ``repr``, because a default ``repr`` embeds the object's
+    memory address and would give the same run a different identity in every
+    process. A type descriptor alone is not enough either: it is the same for two
+    runs that differ in the weights they started from or where they placed their
+    fill, and those are different designs, not one run described twice.
     """
     plain = _canonical_value(config)
     return plain if isinstance(plain, dict) else {"config": plain}
@@ -89,15 +97,70 @@ def _canonical_value(value: Any) -> Any:
     if isinstance(value, torch.Tensor):
         if value.numel() <= _INLINE_TENSOR_LIMIT:
             return _canonical_value(value.detach().cpu().tolist())
-        return f"<tensor shape={tuple(value.shape)} dtype={value.dtype}>"
+        return f"<tensor shape={tuple(value.shape)} dtype={value.dtype} sha256={_tensor_digest(value)}>"
     if isinstance(value, np.ndarray):
         if value.size <= _INLINE_TENSOR_LIMIT:
             return _canonical_value(value.tolist())
-        return f"<array shape={value.shape} dtype={value.dtype}>"
+        return f"<array shape={value.shape} dtype={value.dtype} sha256={_array_digest(value)}>"
+    if is_dataclass(value) and not isinstance(value, type):
+        return {
+            "_target_": _type_name(value),
+            **{field.name: _canonical_value(getattr(value, field.name)) for field in fields(value)},
+        }
+    if isinstance(value, torch.nn.Module):
+        return _canonical_module(value)
     if isinstance(value, Sequence) and not isinstance(value, str | bytes):
         return [_canonical_value(item) for item in value]
+    return f"<{_type_name(value)}>"
+
+
+def _type_name(value: Any) -> str:
     descriptor = type(value)
-    return f"<{descriptor.__module__}.{descriptor.__qualname__}>"
+    return f"{descriptor.__module__}.{descriptor.__qualname__}"
+
+
+def _tensor_digest(value: torch.Tensor) -> str:
+    """Digest a tensor's dtype, shape and raw bytes.
+
+    Hashes the bytes the way :func:`~regrex.models._model_state._state_digest` does,
+    rather than through a numpy view of the values, so ``bfloat16`` — which numpy
+    has no equivalent for — is covered like every other dtype.
+    """
+    data = value.detach().to("cpu").contiguous()
+    hasher = hashlib.sha256(f"{data.dtype}{tuple(data.shape)}".encode())
+    hasher.update(data.reshape(-1).view(torch.uint8).numpy())
+    return hasher.hexdigest()[:16]
+
+
+def _array_digest(value: np.ndarray) -> str:
+    data = np.ascontiguousarray(value)
+    hasher = hashlib.sha256(f"{data.dtype}{data.shape}".encode())
+    hasher.update(data.tobytes())
+    return hasher.hexdigest()[:16]
+
+
+def _canonical_module(module: torch.nn.Module) -> dict[str, Any]:
+    """Describe a live module by what it computes and what it holds.
+
+    A class name alone cannot separate two differently configured objectives, or
+    two losses with different reductions, so it would give different designs one
+    identity. The settings a module keeps as plain attributes, its children and a
+    digest of its state are what distinguish them. ``training`` is left out: it is
+    the mode the module happens to be in, not what the run was configured to do.
+    """
+    described: dict[str, Any] = {"_target_": _type_name(module)}
+    described.update(
+        {
+            name: _canonical_value(item)
+            for name, item in sorted(vars(module).items())
+            if not name.startswith("_") and name != "training"
+        }
+    )
+    described.update({name: _canonical_module(child) for name, child in module.named_children()})
+    state = module.state_dict()
+    if state:
+        described["state"] = {name: _tensor_digest(tensor) for name, tensor in sorted(state.items())}
+    return described
 
 
 def _without_location(value: Any) -> Any:
@@ -154,10 +217,16 @@ def draw_order_for(results: Mapping[str, Any], n_candidates: int) -> list[int] |
     """Recover each stored candidate's position in the original draw order.
 
     Generation applies the hard edit budget first, which drops candidates while
-    preserving order, and only then sorts by objective loss. ``retained_indices``
-    records the first step and ``candidate_ranking`` the second, so both are
-    recoverable. A ranked run from before ``candidate_ranking`` existed yields
-    ``None`` rather than a guessed order.
+    preserving order, and only then sorts by objective loss.
+
+    ``retained_indices`` names each stored candidate's draw **in whatever order
+    the candidates are currently in**: the generator reorders it with the same
+    permutation it applies to the candidates, so for a ranked run it is already
+    the answer. ``candidate_ranking`` is only needed when there is no budget and
+    therefore no retained indices to carry the draws.
+
+    Applying the permutation to already-permuted retained indices would double
+    it, and a candidate id would then name the wrong draw.
 
     Returns:
         One draw index per stored candidate, or ``None`` when the mapping cannot
@@ -176,20 +245,21 @@ def draw_order_for(results: Mapping[str, Any], n_candidates: int) -> list[int] |
     if ranking is not None and not isinstance(ranking, list):
         ranking = None
 
+    if retained is not None:
+        # Already in the candidates' current order, ranked or not.
+        return retained if len(retained) == n_candidates else None
+
     if ranking is not None:
         if len(ranking) != n_candidates:
             return None
-        pre_sort = retained if retained is not None else list(range(len(ranking)))
-        if max(ranking, default=-1) >= len(pre_sort):
-            return None
-        return [pre_sort[position] for position in ranking]
+        # No budget filtered anything, so a pre-sort position is its own draw and
+        # the permutation names the draw at each rank directly.
+        return ranking
 
     if results.get("candidate_order") == "rank":
         # Sorted, but the permutation was not recorded: refuse to invent one.
         return None
 
-    if retained is not None:
-        return retained if len(retained) == n_candidates else None
     return list(range(n_candidates))
 
 
@@ -261,6 +331,12 @@ def build_candidate_table(
     objective_losses = _per_candidate(results.get("objective_losses"), n_candidates)
     table["objective_loss"] = objective_losses if objective_losses is not None else [pd.NA] * n_candidates
 
+    # The number the run actually ordered by. With a loss composition pricing edits
+    # in, that is the composed total, not the objective loss, so recording only the
+    # latter would leave `rank` unexplained by anything in the table.
+    ranking_loss = _per_candidate(results.get("candidate_ranking_loss"), n_candidates)
+    table["ranking_loss"] = ranking_loss if ranking_loss is not None else objective_losses or [pd.NA] * n_candidates
+
     edit_counts = _per_candidate(results.get("edit_counts"), n_candidates)
     if edit_counts is not None:
         table["edit_count"] = [int(count) for count in edit_counts]
@@ -272,12 +348,37 @@ def build_candidate_table(
             if values is not None:
                 table[f"{COMPONENT_PREFIX}{name}"] = values
 
+    # The terms the composition produced, so the ranking can be re-derived and
+    # audited rather than taken on trust.
+    contributions = results.get("candidate_loss_contributions")
+    if isinstance(contributions, Mapping):
+        for name in sorted(contributions):
+            values = _per_candidate(contributions[name], n_candidates)
+            if values is not None:
+                table[f"{BALANCE_PREFIX}{name}"] = values
+
     predictions = results.get("designed_predictions")
     if isinstance(predictions, torch.Tensor):
         matrix = predictions.detach().cpu().reshape(n_candidates, -1)
-        names = list(track_names) if track_names is not None else []
+        names = [str(name) for name in track_names] if track_names is not None else []
         if len(names) != matrix.shape[1]:
+            logger.info(
+                f"{len(names)} track names for {matrix.shape[1]} predicted columns, so the "
+                "columns are labelled by position. A name is only usable when it names the "
+                "axis the run predicted on."
+            )
             names = [f"track{index}" for index in range(matrix.shape[1])]
+        repeated = sorted({name for name in names if names.count(name) > 1})
+        if repeated:
+            # One column per name, so a repeat silently kept whichever came last.
+            # A prediction that disappears without saying so is the worse outcome.
+            msg = (
+                f"Prediction columns would collide on {repeated}: each name holds one column, "
+                "so the later oracle's numbers would replace the earlier one's. Qualify the "
+                "duplicated track names per oracle before recording."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
         for column, name in enumerate(names):
             table[f"{TRACK_PREFIX}{name}"] = [float(value) for value in matrix[:, column]]
 
@@ -356,7 +457,12 @@ def write_run_record(
     loss_history: pd.DataFrame | None = None,
     wandb_info: Mapping[str, Any] | None = None,
 ) -> dict[str, Path]:
-    """Write the run's record and return the paths actually written."""
+    """Write the run's record and return the paths actually written.
+
+    Writing a record *replaces* the run in that directory: the optional artifacts
+    this run did not produce (:data:`OPTIONAL_ARTIFACT_FILENAMES`) are removed, so
+    reopening the directory describes this run and not a mixture of it and the last.
+    """
     directory = Path(output_path)
     directory.mkdir(parents=True, exist_ok=True)
 
@@ -380,6 +486,18 @@ def write_run_record(
         history_path = directory / LOSS_HISTORY_FILENAME
         loss_history.to_csv(history_path, index=False)
         written["loss_history"] = history_path
+
+    # One directory holds one run. An optional artifact this run did not produce must
+    # not survive from an earlier one that wrote here: a reader discovers artifacts by
+    # existence, so a run that converged in one step would otherwise report the loss
+    # history of whatever ran here before it.
+    produced = {path.name for path in written.values()}
+    for filename in OPTIONAL_ARTIFACT_FILENAMES:
+        if filename not in produced:
+            stale = directory / filename
+            if stale.exists():
+                logger.info(f"Removing {filename} left by an earlier run in {directory}")
+                stale.unlink()
 
     logger.info(f"Wrote generation record for run {run_id} to {directory}")
     return written

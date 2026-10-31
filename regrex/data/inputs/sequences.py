@@ -575,7 +575,9 @@ class SequenceDataProvider(SequenceProvider):
         self.seq_data = seq_data
         self.index = index % n_sequences
 
-        n_padded = int(seq_data.padding_mask[self.index].sum().item())
+        # Slice first: padding_mask builds the mask for every row in the container,
+        # and a design starts from one of them.
+        n_padded = int(seq_data[self.index].padding_mask.sum().item())
         if n_padded:
             logger.warning(
                 f"Starting sequence {self.index} is padded at {n_padded} of "
@@ -603,10 +605,12 @@ class SequenceDataProvider(SequenceProvider):
             "sequence_length": self.seq_data.input_length,
             "bin_size": self.seq_data.bin_size,
         }
-        names = self.seq_data.names
+        # The selected row only: metadata() describes every sequence in the container.
+        selected = self.seq_data[self.index]
+        names = selected.names
         if names is not None:
-            metadata["name"] = names[self.index]
-        row = self.seq_data.metadata()[self.index]
+            metadata["name"] = names[0]
+        row = selected.metadata()[0]
         if row:
             metadata["row"] = row
         return metadata

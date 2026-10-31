@@ -19,6 +19,7 @@ from regrex.generating._record import (
     read_run_record,
 )
 from regrex.generating.generator import CANDIDATE_ORDER_RANK, LedidiGenerator
+from regrex.generating.loss_composition import NormalizedLossComposition
 from regrex.generating.objectives import MeanOnStrength, WeightedCompositeObjective
 from regrex.utils.generation_output_utils import parse_design_fasta
 
@@ -47,6 +48,28 @@ class _GcOracle(torch.nn.Module):
         return self
 
 
+#: One stated prediction per candidate, by its G+C count, differing well beyond the
+#: two decimals the FASTA keeps. Keyed by content rather than by position because the
+#: oracle is called once per optimizer batch, not once per run.
+_PRECISE_BY_GC = {0: 0.123456789, 1: 1.987654321, 3: 2.345678912, 6: 3.456789123}
+#: The same values in the order ``_CANDIDATES`` are designed in.
+_PRECISE_PREDICTIONS = [_PRECISE_BY_GC[count] for count in (0, 1, 3, 6)]
+
+
+class _PreciseOracle(_GcOracle):
+    """Predicts a stated fractional value for each candidate.
+
+    The G+C oracle counts bases, so every prediction is a whole number and survives
+    rounding unchanged. Precision can only be checked against values that carry
+    decimals to lose.
+    """
+
+    def predict_on_design(self, x, **_):
+        counts = x[:, 1:3, :].sum(dim=(1, 2)).round().long().tolist()
+        values = [_PRECISE_BY_GC[int(count)] for count in counts]
+        return torch.tensor(values, dtype=torch.float64).reshape(-1, 1)
+
+
 def _one_hot(seq: str) -> torch.Tensor:
     index = {"A": 0, "C": 1, "G": 2, "T": 3}
     out = torch.zeros(1, 4, len(seq))
@@ -55,10 +78,10 @@ def _one_hot(seq: str) -> torch.Tensor:
     return out
 
 
-def _generator(tmp_path: Path, objective=None, run_config=None) -> LedidiGenerator:
+def _generator(tmp_path: Path, objective=None, run_config=None, oracle=None, start=None) -> LedidiGenerator:
     generator = LedidiGenerator(
-        models=[_GcOracle()],
-        sequence_provider=YamlSequenceProvider(["A" * _LENGTH]),
+        models=[oracle if oracle is not None else _GcOracle()],
+        sequence_provider=YamlSequenceProvider([start or "A" * _LENGTH]),
         target_configs=[
             {
                 "track_targets": {"gc": 4.0},
@@ -115,12 +138,33 @@ def test_record_does_not_replace_the_fasta_report(monkeypatch, tmp_path):
 
 
 def test_predictions_are_recorded_at_full_precision(monkeypatch, tmp_path):
-    """The FASTA rounds to two decimals; the record must not."""
-    results = _run(monkeypatch, _generator(tmp_path))
+    """The FASTA rounds to two decimals; the record must not.
+
+    Asserted against predictions this test states itself, because the G+C oracle
+    scores in whole numbers: rounding a whole number changes nothing, so the same
+    assertion passed whether or not the writer kept any decimals at all.
+    """
+    results = _run(monkeypatch, _generator(tmp_path, oracle=_PreciseOracle()))
 
     recorded = read_run_record(tmp_path).candidates["opt_gc"].tolist()
-    expected = results["designed_predictions"].reshape(-1).tolist()
+
+    assert recorded == pytest.approx(_PRECISE_PREDICTIONS[: len(recorded)], abs=1e-9)
+    assert results["designed_predictions"].reshape(-1).tolist() == pytest.approx(recorded, abs=1e-9)
+
+
+def test_losses_are_recorded_at_full_precision(monkeypatch, tmp_path):
+    """The evidence that decided the ranking is held to the same standard."""
+    objective = WeightedCompositeObjective([MeanOnStrength()])
+    results = _run(monkeypatch, _generator(tmp_path, objective=objective, oracle=_PreciseOracle()))
+
+    recorded = read_run_record(tmp_path).candidates["objective_loss"].tolist()
+    expected = results["objective_losses"].reshape(-1).tolist()
+
     assert recorded == pytest.approx(expected, abs=1e-9)
+    # The losses have to carry decimals past the second, or writing them rounded
+    # would produce exactly these values and the assertion above would prove nothing.
+    # The worst candidate scores exactly zero, so this is "most", not "every".
+    assert sum(abs(round(value, 2) - value) > 1e-9 for value in recorded) >= len(recorded) - 1
 
 
 # --------------------------------------------------------------------------- #
@@ -244,3 +288,140 @@ def test_loss_history_is_written_when_the_run_kept_one(monkeypatch, tmp_path):
     assert loss_history is not None
     assert loss_history["total_loss"].tolist() == pytest.approx([3.0, 1.5])
     assert list(loss_history["iteration"]) == [1, 2]
+
+
+# --------------------------------------------------------------------------- #
+# The ranking permutation is applied exactly once
+# --------------------------------------------------------------------------- #
+
+
+def test_ranked_run_with_an_edit_budget_names_the_right_draws(monkeypatch, tmp_path):
+    """Review finding T44-R8: retained indices were permuted twice.
+
+    ``generate()`` already reorders ``retained_indices`` when it sorts, so they
+    arrive in ranked order. Indexing them by the ranking again double-applied the
+    permutation and every candidate id named the wrong draw.
+
+    The draws here have increasing G+C, so the oracle scores the last one best and
+    the ranking is a full reversal — an identity permutation would hide the bug.
+    """
+    generator = _generator(tmp_path, objective=WeightedCompositeObjective([MeanOnStrength(weight=1.0)]))
+    generator.hard_edit_budget_fraction = 1.0
+    results = _run(monkeypatch, generator)
+
+    record = read_run_record(tmp_path)
+
+    assert list(record.candidates["draw_index"]) == [3, 2, 1, 0]
+    assert list(record.candidates["candidate_id"]) == [f"{record.run_id}-d{draw:03d}" for draw in [3, 2, 1, 0]]
+    assert results["hard_edit_budget"] is not None
+
+
+def test_each_ranked_candidate_still_carries_its_own_sequence_under_a_budget(monkeypatch, tmp_path):
+    generator = _generator(tmp_path, objective=WeightedCompositeObjective([MeanOnStrength(weight=1.0)]))
+    generator.hard_edit_budget_fraction = 1.0
+    _run(monkeypatch, generator)
+
+    for _, row in read_run_record(tmp_path).candidates.iterrows():
+        assert row["sequence"] == _CANDIDATES[int(row["draw_index"])]
+
+
+# --------------------------------------------------------------------------- #
+# The number the run ranked by is the number the record keeps
+# --------------------------------------------------------------------------- #
+
+
+def _balanced_generator(tmp_path: Path) -> LedidiGenerator:
+    """A run that prices edits in, so the composed total decides the order."""
+    generator = _generator(tmp_path, objective=WeightedCompositeObjective([MeanOnStrength(weight=1.0)]))
+    generator.loss_balance = NormalizedLossComposition(output_weight=0.01, edit_budget_fraction=1.0)
+    generator.hard_edit_budget_fraction = 1.0
+    return generator
+
+
+def test_the_recorded_ranking_loss_explains_the_rank(monkeypatch, tmp_path):
+    """Review finding T44-R10: only objective_loss was kept, which need not explain rank."""
+    _run(monkeypatch, _balanced_generator(tmp_path))
+
+    candidates = read_run_record(tmp_path).candidates
+
+    assert list(candidates["ranking_loss"]) == sorted(candidates["ranking_loss"])
+
+
+def test_edit_cost_can_order_candidates_against_their_objective_loss(monkeypatch, tmp_path):
+    """With edits weighted heavily, the best objective loss is no longer rank 1."""
+    _run(monkeypatch, _balanced_generator(tmp_path))
+
+    candidates = read_run_record(tmp_path).candidates
+
+    assert list(candidates["objective_loss"]) != sorted(candidates["objective_loss"])
+    assert candidates["ranking_loss"].tolist() != candidates["objective_loss"].tolist()
+
+
+def test_the_composed_terms_survive_the_reopen(monkeypatch, tmp_path):
+    _run(monkeypatch, _balanced_generator(tmp_path))
+
+    columns = read_run_record(tmp_path).candidates.columns
+
+    assert "balance_total_loss" in columns
+    assert "balance_edit_fraction" in columns
+    assert "balance_weighted_input_contribution" in columns
+
+
+def test_a_plain_run_ranks_by_its_objective_loss(monkeypatch, tmp_path):
+    """Without a composition the two are the same number, and must agree."""
+    _run(monkeypatch, _generator(tmp_path, objective=WeightedCompositeObjective([MeanOnStrength(weight=1.0)])))
+
+    candidates = read_run_record(tmp_path).candidates
+
+    assert candidates["ranking_loss"].tolist() == pytest.approx(candidates["objective_loss"].tolist())
+
+
+# --------------------------------------------------------------------------- #
+# A direct run is identified by what decided it
+# --------------------------------------------------------------------------- #
+
+
+def test_two_runs_from_different_starting_sequences_are_different_runs(monkeypatch, tmp_path):
+    """Without the CLI's composed config, descriptive metadata was all that was recorded.
+
+    Both runs are served one sequence by the same provider, so their metadata matches
+    and their identities collided — although a design started from poly-A and one
+    started from poly-T are not the same run.
+    """
+    from_a = _run(monkeypatch, _generator(tmp_path / "a", start="A" * _LENGTH))
+    from_t = _run(monkeypatch, _generator(tmp_path / "t", start="T" * _LENGTH))
+
+    assert from_a["run_id"] != from_t["run_id"]
+
+
+def test_adding_an_objective_changes_the_run_id(monkeypatch, tmp_path):
+    """The objective decides which candidates are kept, so it belongs to the identity."""
+    unscored = _run(monkeypatch, _generator(tmp_path / "unscored"))
+    scored = _run(
+        monkeypatch,
+        _generator(tmp_path / "scored", objective=WeightedCompositeObjective([MeanOnStrength()])),
+    )
+
+    assert unscored["run_id"] != scored["run_id"]
+
+
+def test_changing_the_oracle_weights_changes_the_run_id(monkeypatch, tmp_path):
+    """A borrowed oracle cannot be rebuilt from the record, so its weights identify it."""
+    oracle = _GcOracle()
+    first = _run(monkeypatch, _generator(tmp_path / "first", oracle=oracle))
+
+    with torch.no_grad():
+        oracle.scale.mul_(2.0)
+    second = _run(monkeypatch, _generator(tmp_path / "second", oracle=oracle))
+
+    assert first["run_id"] != second["run_id"]
+
+
+def test_a_direct_run_states_what_it_cannot_replay(monkeypatch, tmp_path):
+    """A reader should not have to infer the limits of a record from what is missing."""
+    _run(monkeypatch, _generator(tmp_path))
+
+    replay = read_run_record(tmp_path).config["replay"]
+
+    assert replay["source"] == "direct"
+    assert any("models" in entry for entry in replay["unavailable"])
