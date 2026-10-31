@@ -499,8 +499,9 @@ Model("crested").target_names                     # ValueError: filled from Data
   them, so they are `None` for every Model today.
 
 `Model.from_checkpoint(path, checkpoint_source="auto")` loads now, without another
-training run, using the same resolver and loaders; each call loads another module.
-Resolution and loader errors propagate without trying another source.
+training run, using the same resolver and loaders; each call loads another module,
+returned in eval mode whichever loader built it. Resolution and loader errors
+propagate without trying another source.
 
 **Pretrained models.** `regrex.list_models()` returns `{name: description}` for every
 published model the package knows, and `Model.from_checkpoint(name)` loads one by that

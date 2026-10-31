@@ -690,6 +690,7 @@ def test_alphagenome_pretrained_name_predicts_through_the_public_api(
     assert module.input_length == ALPHAGENOME_DEFAULT_INPUT_LENGTH
     assert module.bin_size == TinyAlphaGenome.resolution
     assert module.output_bins == ALPHAGENOME_DEFAULT_INPUT_LENGTH // TinyAlphaGenome.resolution
+    assert not module.training and not module.model.training  # the wrapper, not only the inner model, is in eval mode
 
     x = torch.randint(0, NUM_BASES, (2, module.input_length))
     predictions = module(x)

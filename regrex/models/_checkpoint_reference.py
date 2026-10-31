@@ -286,9 +286,9 @@ def _load_checkpoint_reference(
 ) -> BaseModel:
     """Build a new model from *reference* with the existing leaf loaders.
 
-    Every call constructs a fresh module; no model is cached. *device* maps
-    checkpoint weights when loading; the final mode and placement are left to
-    the caller. Pass the *registry* the reference was resolved with. Loader
+    Every call constructs a fresh module in eval mode, whichever loader built it;
+    no model is cached. *device* maps checkpoint weights when loading; placement
+    is left to the caller. Pass the *registry* the reference was resolved with. Loader
     errors propagate; an ``OSError`` from a loader that downloads its weights
     carries the reachability note (Hugging Face Hub errors are ``OSError``
     subclasses, and the Enformer and Borzoi wrappers download through
@@ -297,23 +297,40 @@ def _load_checkpoint_reference(
     config downloads only when its descriptor selects such a loader.
     """
     try:
-        return _load_reference(
+        loaded = _load_reference(
             reference, registry=registry, cache_dir=cache_dir, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
         )
     except OSError as exc:
         if reference.kind in _REMOTE_KINDS:
             _note_unreachable(exc, reference.location, reference.kind)
         raise
+    return _in_eval_mode(loaded)
 
 
 def _load_checkpoint_descriptor(descriptor: Mapping[str, Any]) -> BaseModel:
-    """Build a new model from an inline ``conf/checkpoint/`` loader descriptor.
+    """Build a new model in eval mode from an inline ``conf/checkpoint/`` loader descriptor.
 
     Errors propagate as for :func:`_load_checkpoint_reference`, including the note
     when the descriptor selects a loader that downloads its weights.
     """
     with _remote_descriptor_note(descriptor, str(descriptor.get("path", descriptor["_target_"])), "mapping"):
-        return _instantiate_loader(descriptor)
+        loaded = _instantiate_loader(descriptor)
+    return _in_eval_mode(loaded)
+
+
+def _in_eval_mode(loaded: BaseModel) -> BaseModel:
+    """Return *loaded* in eval mode.
+
+    The Lightning loader already returns eval mode, but the native Enformer, Borzoi
+    and AlphaGenome ``from_pretrained`` paths set it on the inner library model only,
+    leaving the wrapper's own flag in training mode. Normalizing here gives every
+    checkpoint reference the same mode; the model zoo's ``load_model`` then applies
+    its ``mode`` argument on top.
+    """
+    if not isinstance(loaded, BaseModel):
+        return loaded  # the callers report the type error themselves
+    loaded.eval()
+    return loaded
 
 
 # Reference kinds whose loader always downloads its weights. A ``checkpoint/`` config
