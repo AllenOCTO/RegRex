@@ -96,12 +96,13 @@ class TestExtractSequenceSignal:
         ],
     )
     def test_extracts_the_output_bins_under_the_region(self, original_length, left_pad, bins):
-        model_output = torch.arange(896, dtype=torch.float32).view(1, 896, 1).repeat(2, 1, 3)
+        model_output = torch.arange(2 * 896 * 3, dtype=torch.float32).view(2, 896, 3)
+        expected = model_output[:, bins[0] : bins[1]].clone()
         metadata = {"original_length": original_length, "left_pad": left_pad}
 
         signal = extract_sequence_signal(model_output, metadata, bin_size=128, input_length=196608)
 
-        torch.testing.assert_close(signal, model_output[:, bins[0] : bins[1]])
+        torch.testing.assert_close(signal, expected)
 
     def test_borzoi_center_crop_offset(self):
         """Test that Borzoi input bins map to center-cropped output bins."""

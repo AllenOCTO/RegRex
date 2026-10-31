@@ -22,8 +22,8 @@ from regrex.utils.sequence_encoding import one_hot_to_seq_torch, seq_to_indices,
 
 
 def assert_onehot_equals(seq: torch.Tensor, expected: str) -> None:
-    """Compare a ``(L, 4)`` one-hot window with a string, where ``.`` is padding."""
-    torch.testing.assert_close(seq, torch.from_numpy(to_one_hot(seq_to_indices(expected))))
+    """Compare a ``(1, L, 4)`` one-hot batch of one window with a string, where ``.`` is padding."""
+    torch.testing.assert_close(seq, torch.from_numpy(to_one_hot(seq_to_indices(expected))).unsqueeze(0))
 
 
 @pytest.fixture
@@ -282,7 +282,7 @@ class TestEdgeCases:
         seq, metadata = provider.get_sequence("chr1:0-50", sequence_length=200)
 
         # 75 bp of left flank lie before the chromosome start and become padding.
-        assert_onehot_equals(seq[0], "." * 75 + "A" * 50 + "C" * 50 + "G" * 25)
+        assert_onehot_equals(seq, "." * 75 + "A" * 50 + "C" * 50 + "G" * 25)
         assert metadata["original_start"] == 0
 
     def test_sequence_at_chromosome_end(self, test_genome):
@@ -292,7 +292,7 @@ class TestEdgeCases:
         seq, metadata = provider.get_sequence("chr1:150-200", sequence_length=300)
 
         # The whole right flank lies past the chromosome end and becomes padding.
-        assert_onehot_equals(seq[0], "A" * 25 + "C" * 50 + "G" * 50 + "T" * 50 + "." * 125)
+        assert_onehot_equals(seq, "A" * 25 + "C" * 50 + "G" * 50 + "T" * 50 + "." * 125)
 
     def test_sequence_exceeds_chromosome(self, test_genome):
         """Test requesting sequence longer than chromosome."""

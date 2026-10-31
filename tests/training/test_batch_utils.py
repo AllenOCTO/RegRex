@@ -178,13 +178,17 @@ class TestCenterCropTarget:
     )
     def test_keeps_the_central_bins(self, length, output_length, start):
         """Target and mask keep the same central bins, [start, start + output_length)."""
-        target = torch.arange(length, dtype=torch.float32).view(1, length, 1).repeat(2, 1, 3)
-        mask = target.remainder(2) == 0
+        # Distinct values per sample, bin and track, and an irregular mask, so a swapped axis or a
+        # mask cropped at a different offset than the target cannot match.
+        target = torch.arange(2 * length * 3, dtype=torch.float32).view(2, length, 3)
+        mask = torch.rand(target.shape, generator=torch.Generator().manual_seed(0)) < 0.5
+        expected_target = target[:, start : start + output_length].clone()
+        expected_mask = mask[:, start : start + output_length].clone()
 
         target_cropped, mask_cropped = center_crop_target(target, mask, output_length)
 
-        torch.testing.assert_close(target_cropped, target[:, start : start + output_length])
-        torch.testing.assert_close(mask_cropped, mask[:, start : start + output_length])
+        torch.testing.assert_close(target_cropped, expected_target)
+        torch.testing.assert_close(mask_cropped, expected_mask)
 
     def test_no_crop_needed(self):
         """Test when target is already correct length."""
