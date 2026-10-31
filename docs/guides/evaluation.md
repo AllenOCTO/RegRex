@@ -4,6 +4,25 @@ The evaluation harness provides a config-driven entry point for benchmarking
 trained models using the **same metrics computed during training**, ensuring
 zero divergence between training and evaluation numbers.
 
+<div class="regrex-guide-intro" markdown="1">
+
+<div markdown="1">
+
+For a fair comparison, evaluate models on the same held-out examples and align
+the species, target tracks, and metrics. Keep measured activity distinct from
+model predictions when interpreting the results.
+
+</div>
+
+<figure class="regrex-pose" markdown="1">
+
+![Professor Rex holds both palms open, giving two results equal attention](../assets/rex-compare.png){ width="1254" height="1254" loading="lazy" }
+
+<figcaption>Compare on common ground.</figcaption>
+</figure>
+
+</div>
+
 ## Quick Start
 
 ```bash

@@ -307,3 +307,49 @@
 .md-header__button.md-logo img {
   height: 1.8rem;
 }
+
+/* Guide illustrations stay beside prose, outside code and scientific plots. */
+.regrex-guide-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 9rem;
+  align-items: center;
+  gap: 1.25rem;
+  margin: 1rem 0 1.5rem;
+}
+
+.md-typeset .regrex-pose {
+  width: 100%;
+  margin: 0;
+}
+
+.regrex-pose img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.md-typeset .regrex-pose figcaption {
+  margin: 0.5rem 0 0;
+  color: var(--md-default-fg-color--light);
+  font-size: 0.7rem;
+  font-style: normal;
+  line-height: 1.5;
+}
+
+[data-md-color-scheme="slate"] .regrex-pose img {
+  background: #fcedcd;
+  border-radius: 0.35rem;
+  padding: 0.4rem;
+}
+
+@media (max-width: 40em) {
+  .regrex-guide-intro {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+
+  .md-typeset .regrex-pose {
+    max-width: 8rem;
+    justify-self: center;
+  }
+}

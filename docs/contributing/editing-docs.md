@@ -92,6 +92,20 @@ The dark site theme uses dark earthy surfaces with cream text and lighter green
 links for readable contrast. Keep body text, links, controls, code, and focus
 indicators legible in both themes.
 
+### Current illustration placements
+
+These supplied Rex poses add a small visual cue beside guide prose. Each keeps
+its original transparent PNG, has descriptive alt text and an editable caption,
+and uses `regrex-guide-intro` / `regrex-pose` for responsive layout. Dark mode adds
+a cream backing so the ink outlines remain visible. Keep illustrations outside
+code blocks and scientific plots.
+
+| Page | Asset | Purpose |
+| --- | --- | --- |
+| [Quick Start](../getting-started/quick-start.md) — before Configuration system | [Rex with pointer](../assets/rex-guide.png) | Introduce the small CPU demo and the path into configuration. |
+| [Evaluation](../guides/evaluation.md) — before Quick Start | [Rex comparing results](../assets/rex-compare.png) | Reinforce comparison on shared held-out data without implying a winner. |
+| [Finetuning](../guides/finetuning.md#how-finetuning-works) — How finetuning works | [Rex tuning a model](../assets/rex-tune.png) | Illustrate adaptation of pretrained weights without claiming better performance. |
+
 ### Recurring comic universe
 
 Use a playful, welcoming, hand-drawn scientific comic: warm paper, thick and

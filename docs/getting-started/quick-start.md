@@ -7,6 +7,25 @@
     The project is in active development and may introduce breaking changes between versions.
     Pin a commit or release for long-running analyses.
 
+<div class="regrex-guide-intro" markdown="1">
+
+<div markdown="1">
+
+Start with the [small CPU demo](../guides/generation.md#verify-your-installation)
+to check your installation. Then use the configuration examples below to choose
+a model, supply your data, and name your run.
+
+</div>
+
+<figure class="regrex-pose" markdown="1">
+
+![Professor Rex holds a pointer and opens his other hand in a welcoming gesture](../assets/rex-guide.png){ width="1254" height="1254" loading="lazy" }
+
+<figcaption>Start small, then choose your workflow.</figcaption>
+</figure>
+
+</div>
+
 ## Configuration system
 
 RegRex uses [Hydra](https://hydra.cc/) for configuration. Each entry point has a default config:

@@ -15,7 +15,22 @@
 
 ## How finetuning works
 
+<div class="regrex-guide-intro" markdown="1">
+
+<div markdown="1">
+
 `regrex/train.py` (with a finetune config) loads a pretrained model from HuggingFace, replaces the output head with a new one sized to match your dataset's output tracks, and trains with most layers frozen.
+
+</div>
+
+<figure class="regrex-pose" markdown="1">
+
+![Professor Rex carefully adjusts a knob on a small model instrument](../assets/rex-tune.png){ width="1254" height="1254" loading="lazy" }
+
+<figcaption>Adapt pretrained weights to your task.</figcaption>
+</figure>
+
+</div>
 
 The three-step process configured in each `config_finetune_*.yaml`:
 
