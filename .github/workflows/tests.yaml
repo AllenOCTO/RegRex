@@ -1,8 +1,8 @@
 name: Tests
 
-# Quick suite on every PR push; the full CPU suite once when a PR is ready for review,
+# `fast` suite on every PR push; the `all-cpu` suite once when a PR is ready for review,
 # on every PR into main, and on every push to dev and main. Re-run it on a PR by marking the PR
-# ready again; `gh workflow run tests.yaml --ref <branch> -f suite=full` works once this file is on main.
+# ready again; `gh workflow run tests.yaml --ref <branch> -f suite=all-cpu` works once this file is on main.
 on:
   push:
     branches: [ main, dev ]
@@ -13,8 +13,8 @@ on:
       suite:
         description: Test suite to run
         type: choice
-        options: [ full, quick ]
-        default: full
+        options: [ all-cpu, fast ]
+        default: all-cpu
 
 jobs:
   select:
@@ -33,17 +33,17 @@ jobs:
         DRAFT: ${{ github.event.pull_request.draft }}
         REQUESTED_SUITE: ${{ inputs.suite }}
       run: |
-        suite=quick
+        suite=fast
         if [[ "$EVENT_NAME" == "push" ]]; then
-          suite=full; reason="push to $REF"
+          suite=all-cpu; reason="push to $REF"
         elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
           suite="$REQUESTED_SUITE"; reason="requested on $REF"
         elif [[ "$BASE_REF" == "main" ]]; then
-          suite=full; reason="PR into main"
+          suite=all-cpu; reason="PR into main"
         elif [[ "$ACTION" == "ready_for_review" ]]; then
-          suite=full; reason="PR marked ready for review"
+          suite=all-cpu; reason="PR marked ready for review"
         elif [[ "$ACTION" =~ ^(opened|reopened)$ && "$DRAFT" == "false" ]]; then
-          suite=full; reason="PR opened ready for review"
+          suite=all-cpu; reason="PR opened ready for review"
         else
           reason="PR push ($ACTION) into $BASE_REF"
         fi
@@ -54,7 +54,7 @@ jobs:
     needs: select
     runs-on: ubuntu-latest
     # A later push cancels an earlier run of the same suite on the same ref, but not the
-    # full run started when the PR became ready.
+    # all-cpu run started when the PR became ready.
     concurrency:
       group: tests-${{ github.ref }}-${{ needs.select.outputs.suite }}
       cancel-in-progress: true
@@ -86,11 +86,11 @@ jobs:
         SUITE: ${{ needs.select.outputs.suite }}
       run: |
         PYTEST_ARGS=(tests/)
-        if [[ "$SUITE" == "full" ]]; then
-          echo "Full suite: slow and integration tests included; heavy tests skipped."
-        elif [[ "$SUITE" == "quick" ]]; then
-          # Quick suite is a subset, so don't enforce the global coverage floor here.
-          echo "Quick suite: slow and integration tests excluded."
+        if [[ "$SUITE" == "all-cpu" ]]; then
+          echo "all-cpu suite: every test except heavy ones, including slow and integration."
+        elif [[ "$SUITE" == "fast" ]]; then
+          # The fast suite is a subset, so don't enforce the global coverage floor here.
+          echo "fast suite: slow and integration tests excluded."
           PYTEST_ARGS+=(-m "not slow and not integration" --cov-fail-under=0)
         else
           echo "Unknown suite '$SUITE'." >&2
@@ -100,7 +100,7 @@ jobs:
         uv run pytest "${PYTEST_ARGS[@]}"
 
     - name: Publish coverage badge to gist
-      # Runs on push to main (full suite), where coverage reflects the whole
+      # Runs on push to main (all-cpu suite), where coverage reflects the whole
       # test set. Writes a shields.io endpoint JSON to a public gist so the
       # README badge works despite this being an internal repo.
       if: github.event_name == 'push' && github.ref == 'refs/heads/main'

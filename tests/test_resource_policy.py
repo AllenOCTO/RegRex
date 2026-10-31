@@ -159,10 +159,10 @@ def test_heavy_marker_is_registered_under_strict_markers(policy):
 # (event context, expected suite). Context keys are the ``${{ ... }}`` expressions the
 # workflow passes to the select step's environment, without the braces.
 EVENTS = {
-    "push to a dev PR": ({"event_name": "pull_request", "base_ref": "dev", "event.action": "synchronize"}, "quick"),
+    "push to a dev PR": ({"event_name": "pull_request", "base_ref": "dev", "event.action": "synchronize"}, "fast"),
     "draft PR opened": (
         {"event_name": "pull_request", "base_ref": "dev", "event.action": "opened", "event.pull_request.draft": "true"},
-        "quick",
+        "fast",
     ),
     "PR opened ready": (
         {
@@ -171,16 +171,19 @@ EVENTS = {
             "event.action": "opened",
             "event.pull_request.draft": "false",
         },
-        "full",
+        "all-cpu",
     ),
-    "PR marked ready": ({"event_name": "pull_request", "base_ref": "dev", "event.action": "ready_for_review"}, "full"),
-    "push to a main PR": ({"event_name": "pull_request", "base_ref": "main", "event.action": "synchronize"}, "full"),
-    "push to dev": ({"event_name": "push", "ref": "refs/heads/dev"}, "full"),
-    "push to main": ({"event_name": "push", "ref": "refs/heads/main"}, "full"),
-    "requested full": ({"event_name": "workflow_dispatch", "inputs.suite": "full"}, "full"),
-    "requested quick": ({"event_name": "workflow_dispatch", "inputs.suite": "quick"}, "quick"),
+    "PR marked ready": (
+        {"event_name": "pull_request", "base_ref": "dev", "event.action": "ready_for_review"},
+        "all-cpu",
+    ),
+    "push to a main PR": ({"event_name": "pull_request", "base_ref": "main", "event.action": "synchronize"}, "all-cpu"),
+    "push to dev": ({"event_name": "push", "ref": "refs/heads/dev"}, "all-cpu"),
+    "push to main": ({"event_name": "push", "ref": "refs/heads/main"}, "all-cpu"),
+    "requested all-cpu": ({"event_name": "workflow_dispatch", "inputs.suite": "all-cpu"}, "all-cpu"),
+    "requested fast": ({"event_name": "workflow_dispatch", "inputs.suite": "fast"}, "fast"),
 }
-QUICK_FILTER = "-m|not slow and not integration|--cov-fail-under=0"
+FAST_FILTER = "-m|not slow and not integration|--cov-fail-under=0"
 
 
 def _step(job: str, name: str) -> dict:
@@ -242,12 +245,12 @@ def test_each_event_selects_its_suite(tmp_path, event):
     assert _suite(tmp_path, context) == suite
 
 
-def test_quick_suite_filters_markers_and_full_suite_runs_everything_but_heavy(tmp_path):
-    assert _pytest_arguments(tmp_path, "quick") == f"run|pytest|tests/|{QUICK_FILTER}|"
-    assert _pytest_arguments(tmp_path, "full") == "run|pytest|tests/|"
+def test_fast_suite_filters_markers_and_all_cpu_suite_runs_everything_but_heavy(tmp_path):
+    assert _pytest_arguments(tmp_path, "fast") == f"run|pytest|tests/|{FAST_FILTER}|"
+    assert _pytest_arguments(tmp_path, "all-cpu") == "run|pytest|tests/|"
 
 
 def test_an_unknown_suite_fails_the_run(tmp_path):
-    completed = _run_step(tmp_path, _step("test", "Run tests"), {"needs.select.outputs.suite": "fast"})
+    completed = _run_step(tmp_path, _step("test", "Run tests"), {"needs.select.outputs.suite": "everything"})
     assert completed.returncode == 1
-    assert "Unknown suite 'fast'" in completed.stderr
+    assert "Unknown suite 'everything'" in completed.stderr
