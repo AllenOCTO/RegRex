@@ -30,7 +30,7 @@ uv sync
 
 | Workflow | Command |
 |---|---|
-| Train | `uv run python regrex/train.py data=single_species_toy datamodule=toy trainer.max_epochs=5 name=quick_train` |
+| Train | `uv run python regrex/train.py data=demo/single_species datamodule=demo/default trainer.max_epochs=5 name=quick_train` |
 | Fine-tune | `uv run python regrex/train.py --config-name config_finetune data=your_data trainer.max_epochs=10 name=finetuned` |
 | Inference | `uv run python regrex/inference.py model=enformer_pretrained data.file_path=seqs.tsv method=embeddings name=infer` |
 | Generate | `uv run python regrex/generate.py generator=ledidi_example model=enformer_pretrained loss@generator.ledidi_params.output_loss=poisson name=gen` |

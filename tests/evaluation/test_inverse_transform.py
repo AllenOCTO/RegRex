@@ -373,7 +373,7 @@ class TestNegativePredictionFailure:
                         {
                             "name": "my_entry",
                             "model": str(ckpt),
-                            "dataset": "single_species_toy",
+                            "dataset": "demo/single_species",
                             "splits": ["test"],
                             "metrics": ["mae"],
                             "inverse_transform": {"name": "borzoi_squashed_scale", "params": SHARED_PARAMS},

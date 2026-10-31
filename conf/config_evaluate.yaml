@@ -1,7 +1,7 @@
 defaults:
   - eval: example
-  - data: single_species_toy
-  - datamodule: toy
+  - data: demo/single_species
+  - datamodule: demo/default
   - override hydra/job_logging: custom
   - _self_
 

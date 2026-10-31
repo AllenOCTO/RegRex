@@ -1,5 +1,5 @@
 # Narrow synthetic toy store from scripts/create_toy_dataset.py (scalar output, output_bins=1).
-# Pair with datamodule=synthetic_toy and model=dilated_cnn; point zarr_root at <output_dir>/narrow/narrow.zarr.
+# Pair with datamodule=demo/synthetic and model=dilated_cnn; point zarr_root at <output_dir>/narrow/narrow.zarr.
 zarr_root: ???
 mode: single-species
 species: toy

@@ -157,7 +157,7 @@ def test_source_discovery_is_cwd_independent(decoy_cwd: Path) -> None:
     assert _config._config_path() == str(ROOT / "conf")
     assert _config._config_root() == ROOT / "conf"
     with initialize_config_dir(config_dir=_config._config_path(), version_base=None):
-        cfg = compose(config_name="config_train", overrides=["data=single_species_toy", "datamodule=toy"])
+        cfg = compose(config_name="config_train", overrides=["data=demo/single_species", "datamodule=demo/default"])
     assert cfg.seed == 2137
     assert "decoy" not in cfg
 
@@ -208,14 +208,14 @@ def _unchanged_hydra_state(active_app: bool, monkeypatch: pytest.MonkeyPatch) ->
 def test_python_composition_preserves_hydra_state(
     active_app: bool, extra_configs: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    overrides = ["seed=37", "data=single_species_toy", "datamodule=toy"]
+    overrides = ["seed=37", "data=demo/single_species", "datamodule=demo/default"]
     with initialize_config_dir(config_dir=str(ROOT / "conf"), version_base=None):
         expected = compose(config_name="config_train", overrides=overrides)
     with _unchanged_hydra_state(active_app, monkeypatch):
         cfg = _config._compose_config("config_train", overrides=overrides)
         assert OmegaConf.to_container(cfg, resolve=False) == OmegaConf.to_container(expected, resolve=False)
         assert cfg.data.seed == 37
-        assert overrides == ["seed=37", "data=single_species_toy", "datamodule=toy"]
+        assert overrides == ["seed=37", "data=demo/single_species", "datamodule=demo/default"]
         cfg.seed = 99
         assert _config._compose_config("config_train").seed == 2137
         assert _config._compose_config() == {}
@@ -630,8 +630,13 @@ assert calls == [(("EleutherAI/enformer-official-rough",), {"use_tf_gamma": True
 @pytest.mark.parametrize(
     ("entrypoint", "config_name", "overrides"),
     [
-        ("regrex-train", "config_train", ["data=single_species_toy", "datamodule=toy", "model=dilated_cnn", "seed=17"]),
-        ("regrex-train", "config_finetune", ["data=single_species_toy", "datamodule=toy", "optimizer=adamw"]),
+        (
+            "regrex-train",
+            "config_train",
+            ["data=demo/single_species", "datamodule=demo/default", "model=dilated_cnn", "seed=17"],
+        ),
+        ("regrex-train", "config_finetune", ["data=demo/single_species", "datamodule=demo/default", "optimizer=adamw"]),
+        ("regrex-train", "config_train", ["data=demo/narrow", "datamodule=demo/synthetic", "model=dilated_cnn"]),
         ("regrex-train", "config_finetune_alphagenome_mpra", ["two_stage.second_stage_epochs=3"]),
         ("regrex.evaluate", "config_evaluate", ["eval=example_bigwig_tracks"]),
         ("regrex.generate", "config_generate", ["data=generate/fasta"]),
@@ -639,6 +644,7 @@ assert calls == [(("EleutherAI/enformer-official-rough",), {"use_tf_gamma": True
         ("regrex.interpret", "config_interpret", ["model=dilated_cnn"]),
         ("regrex.variant_effects", "config_variant_effects", ["seed=17"]),
         ("regrex.data.preparation.zarr_build", "data_preprocess", []),
+        ("regrex.data.preparation.zarr_build", "data_preprocess", ["preprocess=demo/single_species_scalar_output"]),
     ],
 )
 def test_wheel_cli_matches_source_composition(
