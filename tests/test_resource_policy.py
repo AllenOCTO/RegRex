@@ -219,9 +219,26 @@ def _pytest_arguments(tmp_path: Path, suite: str) -> str:
     return completed.stdout.strip().splitlines()[-1]
 
 
+def _starts_a_run(context: dict[str, str]) -> bool:
+    """Whether the workflow's ``on:`` block subscribes to the event ``context`` describes."""
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    triggers = workflow.get("on", workflow.get(True))  # YAML 1.1 reads a bare ``on`` key as True
+    trigger = triggers.get(context["event_name"])
+    if trigger is None:
+        return False
+    if context["event_name"] == "push":
+        return context["ref"].removeprefix("refs/heads/") in trigger["branches"]
+    if context["event_name"] == "pull_request":
+        return context["event.action"] in trigger["types"] and context["base_ref"] in trigger.get(
+            "branches", [context["base_ref"]]
+        )
+    return context["inputs.suite"] in trigger["inputs"]["suite"]["options"]
+
+
 @pytest.mark.parametrize("event", list(EVENTS))
 def test_each_event_selects_its_suite(tmp_path, event):
     context, suite = EVENTS[event]
+    assert _starts_a_run(context), f"the workflow does not run on: {event}"
     assert _suite(tmp_path, context) == suite
 
 
