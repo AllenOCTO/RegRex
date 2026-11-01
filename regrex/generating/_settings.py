@@ -108,7 +108,7 @@ def oracle_settings(target_config: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "reduce": target_config.get("reduce", "mean"),
         "padding_mode": target_config.get("padding_mode", "random"),
-        "species": target_config.get("species"),
+        "species": target_config.get("species", "human"),
         "fill": target_config.get("fill"),
     }
 
@@ -164,7 +164,6 @@ def composed_settings(
     ``initialization`` is what the optimizer actually started from. They differ in a
     staged run, and the candidates differ with them, so both are identified by content.
     """
-    species = next((config.get("species") for config in target_configs if config.get("species")), None)
     names, off_target = stated_targets(target_configs)
     declared = list(declarations or [None] * len(models))
     return {
@@ -174,15 +173,18 @@ def composed_settings(
         "oracles": [
             {
                 "model_class": type(module).__name__,
-                **oracle_contract(module, config.get("species") if isinstance(config, Mapping) else species),
+                **oracle_contract(module, settings["species"]),
                 "weights": _oracle_fingerprint(module),
                 "structure": _structure_fingerprint(module),
                 "checkpoint": declaration,
-                "settings": oracle_settings(config if isinstance(config, Mapping) else {}),
+                "settings": settings,
             }
-            for module, config, declaration in zip(
+            for module, settings, declaration in zip(
                 models,
-                list(target_configs) + [{}] * (len(models) - len(target_configs)),
+                [
+                    oracle_settings(config)
+                    for config in list(target_configs) + [{}] * (len(models) - len(target_configs))
+                ],
                 declared + [None] * (len(models) - len(declared)),
                 strict=True,
             )

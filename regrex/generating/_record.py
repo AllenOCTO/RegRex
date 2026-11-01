@@ -567,7 +567,10 @@ def read_run_record(run_dir: str | Path) -> RunRecord:
         # so about one in sixty is all digits, and pandas would read that one as an
         # integer: the same id would then compare unequal to itself across runs, and
         # a join on it would silently drop that run.
-        candidates=pd.read_csv(directory / CANDIDATES_FILENAME, dtype=_IDENTITY_DTYPES),
+        # A sequence such as "NA" is literal DNA, not a missing-value marker.
+        # A converter bypasses NA inference only for this column; absent numeric
+        # scores retain pandas' normal missing-value handling.
+        candidates=pd.read_csv(directory / CANDIDATES_FILENAME, dtype=_IDENTITY_DTYPES, converters={"sequence": str}),
         loss_history=pd.read_csv(history_path) if history_path.exists() else None,
         wandb=document.get("wandb"),
     )

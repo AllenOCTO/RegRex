@@ -503,3 +503,17 @@ def test_a_padded_design_keeps_its_padding_in_the_record(tmp_path):
     candidates = build_candidate_table(results, run_id=run_id, track_names=["cellA", "cellB"])
 
     assert candidates["sequence"].tolist() == ["...." + "AAAA"]
+
+
+@pytest.mark.parametrize("sequence", ["NA", "N", "NN", "AC"])
+def test_sequence_text_and_nullable_numbers_survive_record_round_trip(tmp_path, sequence):
+    results = _results(designed_sequences=_one_hot([sequence]), designed_predictions=torch.tensor([[0.1, 0.9]]))
+    table = build_candidate_table(results, run_id="012345678901")
+    write_run_record(tmp_path, config={}, run_id="012345678901", candidates=table)
+
+    record = read_run_record(tmp_path)
+    assert record.candidates["sequence"].tolist() == [sequence]
+    assert record.candidates["run_id"].tolist() == ["012345678901"]
+    for column in ("rank", "objective_loss", "ranking_loss"):
+        assert pd.api.types.is_numeric_dtype(record.candidates[column])
+        assert record.candidates[column].isna().all()

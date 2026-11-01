@@ -18,7 +18,7 @@ from regrex.generating._record import (
     discover_runs,
     read_run_record,
 )
-from regrex.generating._settings import SETTINGS_KEY
+from regrex.generating._settings import SETTINGS_KEY, composed_settings
 from regrex.generating.generator import CANDIDATE_ORDER_RANK, LedidiGenerator
 from regrex.generating.loss_composition import NormalizedLossComposition
 from regrex.generating.objectives import MeanOnStrength, WeightedCompositeObjective
@@ -80,13 +80,14 @@ def _one_hot(seq: str) -> torch.Tensor:
 
 
 def _generator(
-    tmp_path: Path, objective=None, run_config=None, oracle=None, start=None, initialization=None
+    tmp_path: Path, objective=None, run_config=None, oracle=None, start=None, initialization=None, target_configs=None
 ) -> LedidiGenerator:
     generator = LedidiGenerator(
         models=[oracle if oracle is not None else _GcOracle()],
         sequence_provider=YamlSequenceProvider([start or "A" * _LENGTH]),
         initialization_sequence_provider=(None if initialization is None else YamlSequenceProvider([initialization])),
-        target_configs=[
+        target_configs=target_configs
+        or [
             {
                 "track_targets": {"gc": 4.0},
                 "sparsity_mode": "ignore",
@@ -470,3 +471,55 @@ def test_two_oracles_with_equal_weights_but_different_outputs_are_different_runs
     second = _run(monkeypatch, _generator(tmp_path / "sigmoid", oracle=sigmoid))
 
     assert first["run_id"] != second["run_id"]
+
+
+@pytest.mark.parametrize("species", [None, "mouse"])
+def test_multispecies_generation_records_effective_species(monkeypatch, tmp_path, species):
+    class MultiSpeciesOracle(_GcOracle):
+        target_names = {"human": ["gc"], "mouse": ["mouse_gc"]}
+
+        def predict_on_design(self, x, species="human", **kwargs):
+            assert species == ("human" if selected_species is None else selected_species)
+            return super().predict_on_design(x, **kwargs)
+
+    selected_species = species
+    track = "gc" if species is None else "mouse_gc"
+    config = {"track_targets": {track: 4.0}, "sparsity_mode": "ignore", "fuzzy_match": False}
+    if species is not None:
+        config["species"] = species
+    generator = _generator(tmp_path, oracle=MultiSpeciesOracle(), target_configs=[config])
+    results = _run(monkeypatch, generator)
+    record = read_run_record(tmp_path)
+    oracle = record.config[SETTINGS_KEY]["oracles"][0]
+    assert oracle["settings"]["species"] == (species or "human")
+    assert oracle["tracks"] == [track]
+    assert record.candidates[f"opt_{track}"].tolist() == pytest.approx(
+        results["designed_predictions"].reshape(-1).tolist()
+    )
+
+
+def test_real_ledidi_unknown_sequence_survives_record_readback(tmp_path):
+    generator = _generator(tmp_path, start="NA")
+    generator.ledidi_params.update(
+        max_iter=1,
+        batch_size=1,
+        input_loss=torch.nn.L1Loss(reduction="sum"),
+        output_loss=torch.nn.MSELoss(),
+        input_mask=[0, 1],
+        verbose=False,
+    )
+    results = generator.generate()
+    record = read_run_record(tmp_path)
+    assert record.run_id == results["run_id"]
+    assert record.candidates["sequence"].tolist() == ["NA"]
+    assert record.candidates["edit_count"].tolist() == [0]
+
+
+@pytest.mark.parametrize("target_configs", [[{"species": "mouse"}, {}], [{"species": "mouse"}]])
+def test_each_oracle_records_its_own_effective_species(target_configs):
+    class MultiSpeciesOracle(_GcOracle):
+        target_names = {"human": ["human_gc"], "mouse": ["mouse_gc"]}
+
+    settings = composed_settings(models=[MultiSpeciesOracle(), MultiSpeciesOracle()], target_configs=target_configs)
+    assert [oracle["tracks"] for oracle in settings["oracles"]] == [["mouse_gc"], ["human_gc"]]
+    assert [oracle["settings"]["species"] for oracle in settings["oracles"]] == ["mouse", "human"]
