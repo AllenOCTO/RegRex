@@ -45,6 +45,9 @@ from tests.experiments.test_training_run import (
     _training,
 )
 
+# Every case prepares a store, launches training in a fresh process and reloads a checkpoint.
+pytestmark = pytest.mark.slow
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SPECIES = "Homo_sapiens"
 CLASSES = ("high", "low", "mid")

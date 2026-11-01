@@ -813,6 +813,7 @@ class TestFreezingStructure:
     """Validate that freezing_structure paths match actual submodule names."""
 
     @pytest.mark.slow
+    @pytest.mark.heavy("downloads the pretrained Borzoi weights from the Hugging Face Hub")
     def test_freezing_structure_names_are_valid(self):
         wrapper = BorzoiWrapper.from_pretrained()
         named = dict(wrapper.named_modules())
@@ -840,6 +841,7 @@ class TestRealBorzoiCrop:
         assert isinstance(wrapper.model.crop, ExactOutputCrop)
         assert wrapper.model.crop.target_length == wrapper.output_bins == 7
 
+    @pytest.mark.slow
     def test_real_forward_returns_the_central_declared_bins(self) -> None:
         """A real tiny Borzoi returns exactly 7 of its 256 bins: the central ones, [124, 131).
 

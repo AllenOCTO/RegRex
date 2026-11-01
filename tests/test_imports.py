@@ -121,6 +121,7 @@ assert not {"pandas", "numpy", "torch"} & {name.split(".", 1)[0] for name in sys
     )
 
 
+@pytest.mark.slow
 def test_public_exports_load_lazily_with_existing_identities() -> None:
     """Root modules and utility functions retain their public exports and identities."""
     _run_python(

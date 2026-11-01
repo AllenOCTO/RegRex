@@ -166,17 +166,19 @@ During development, run the narrowest relevant test target without enforcing rep
 uv run pytest path/to/test_file.py -q --no-cov --tb=short
 ```
 
-Run the PR-equivalent quick suite when broader validation is warranted:
+CI runs one of two suites:
 
-```bash
-uv run pytest tests/ -m "not slow and not integration" --cov-fail-under=0
-```
+| Suite | When CI runs it | Command |
+|---|---|---|
+| `fast`: excludes `slow`, `integration` and `heavy`, no coverage | Every push to a PR into `dev` | `uv run pytest tests/ -m "not slow and not integration and not heavy" --no-cov` |
+| `all-cpu`: every test a CPU runner can run, all but `heavy` | Once when a PR is opened ready for review or marked ready; every push to a PR into `main`; every push to `dev` and `main` | `uv run pytest tests/` |
 
-The full suite includes tests marked `slow` and `integration` and runs when changes land on `main`:
+New lightweight tests enter `fast` automatically. Profile test execution and fixture setup
+before marking expensive tests `slow`; mark individual cases or parameters where a module
+also contains lightweight checks. Distributed launches, fresh-process training and costly
+real-model passes belong in `all-cpu`, which still runs slow tests with coverage.
 
-```bash
-uv run pytest tests/
-```
+To run the `all-cpu` suite again after late pushes to a ready PR, convert it to draft and mark it ready again (`gh pr ready --undo <number> && gh pr ready <number>`). Once the workflow is on `main`, `gh workflow run tests.yaml --ref <branch> -f suite=all-cpu` also works; its results appear on the branch's latest commit. Neither suite runs tests marked `heavy` (see [the acceptance guide](docs/guides/training_acceptance.md#resource-opt-in-heavy-tests)).
 
 Partial test runs do not exercise the whole package, so an overall coverage-threshold failure from a partial run is not evidence that the changed code failed. Add `@pytest.mark.slow` to expensive tests and `@pytest.mark.integration` to tests requiring external resources.
 

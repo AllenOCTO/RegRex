@@ -25,9 +25,13 @@ from regrex.data.storage.validation_session import ValidationSession
 from regrex.utils.sequence_encoding import NUM_BASES
 from tests.data.test_validation_session import _module, _store
 
-pytestmark = pytest.mark.skipif(
-    not dist.is_available() or not dist.is_gloo_available(), reason="CPU Gloo distributed support is required"
-)
+# Every case launches fresh CPU ranks and imports the training stack in each process.
+pytestmark = [
+    pytest.mark.slow,
+    pytest.mark.skipif(
+        not dist.is_available() or not dist.is_gloo_available(), reason="CPU Gloo distributed support is required"
+    ),
+]
 
 _WORLD_SIZE = 2
 _PROCESS_TIMEOUT = 90

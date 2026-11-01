@@ -196,6 +196,7 @@ def test_unverified_setup_never_reports_full_verification(tmp_path, monkeypatch)
     assert not dm.train_dataset._sequences_ref.verified
 
 
+@pytest.mark.slow
 def test_shared_dataset_can_be_sent_to_spawned_worker(tmp_path):
     dm = _module(_store(tmp_path / "data.zarr"))
     dm.setup("train")

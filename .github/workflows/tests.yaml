@@ -1,19 +1,63 @@
 name: Tests
 
+# `fast` suite on every PR push; the `all-cpu` suite once when a PR is ready for review,
+# on every PR into main, and on every push to dev and main. Re-run it on a PR by marking the PR
+# ready again; `gh workflow run tests.yaml --ref <branch> -f suite=all-cpu` works once this file is on main.
 on:
   push:
-    branches: [ main ]
+    branches: [ main, dev ]
   pull_request:
-    types: [opened, synchronize, reopened]
-
-# Cancel superseded runs on the same ref (e.g. rapid pushes to a PR branch).
-concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Test suite to run
+        type: choice
+        options: [ all-cpu, fast ]
+        default: all-cpu
 
 jobs:
-  test:
+  select:
     runs-on: ubuntu-latest
+    outputs:
+      suite: ${{ steps.select.outputs.suite }}
+    steps:
+    - name: Select suite
+      id: select
+      # tests/test_resource_policy.py runs this script for each event.
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        BASE_REF: ${{ github.base_ref }}
+        ACTION: ${{ github.event.action }}
+        DRAFT: ${{ github.event.pull_request.draft }}
+        REQUESTED_SUITE: ${{ inputs.suite }}
+      run: |
+        suite=fast
+        if [[ "$EVENT_NAME" == "push" ]]; then
+          suite=all-cpu; reason="push to $REF"
+        elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+          suite="$REQUESTED_SUITE"; reason="requested on $REF"
+        elif [[ "$BASE_REF" == "main" ]]; then
+          suite=all-cpu; reason="PR into main"
+        elif [[ "$ACTION" == "ready_for_review" ]]; then
+          suite=all-cpu; reason="PR marked ready for review"
+        elif [[ "$ACTION" =~ ^(opened|reopened)$ && "$DRAFT" == "false" ]]; then
+          suite=all-cpu; reason="PR opened ready for review"
+        else
+          reason="PR push ($ACTION) into $BASE_REF"
+        fi
+        echo "Suite: $suite ($reason)."
+        echo "suite=$suite" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: select
+    runs-on: ubuntu-latest
+    # A later push cancels an earlier run of the same suite on the same ref, but not the
+    # all-cpu run started when the PR became ready.
+    concurrency:
+      group: tests-${{ github.ref }}-${{ needs.select.outputs.suite }}
+      cancel-in-progress: true
 
     steps:
     - uses: actions/checkout@v6
@@ -35,23 +79,28 @@ jobs:
         uv sync --group dev --group s3
 
     - name: Run tests
+      # tests/test_resource_policy.py runs this script for each suite. `--run-heavy` is
+      # never passed: tests marked `heavy` (full-width models, pretrained downloads) are
+      # skipped on hosted runners. See tests/conftest.py and docs/guides/training_acceptance.md.
+      env:
+        SUITE: ${{ needs.select.outputs.suite }}
       run: |
-        # Quick suite on every PR/branch; full suite (slow + integration) only
-        # when landing on main (PR targeting main, or push to main itself).
         PYTEST_ARGS=(tests/)
-
-        if [[ "${{ github.ref }}" == "refs/heads/main" || "${{ github.base_ref }}" == "main" ]]; then
-          echo "Landing on main: running full suite including slow and integration tests."
+        if [[ "$SUITE" == "all-cpu" ]]; then
+          echo "all-cpu suite: every test except heavy ones, including slow and integration."
+        elif [[ "$SUITE" == "fast" ]]; then
+          # New lightweight tests are included automatically. Coverage belongs to all-cpu.
+          echo "fast suite: slow, integration and heavy tests excluded, without coverage."
+          PYTEST_ARGS+=(-m "not slow and not integration and not heavy" --no-cov)
         else
-          # Quick suite is a subset, so don't enforce the global coverage floor here.
-          echo "Running quick suite (excluding slow and integration tests)."
-          PYTEST_ARGS+=(-m "not slow and not integration" --cov-fail-under=0)
+          echo "Unknown suite '$SUITE'." >&2
+          exit 1
         fi
 
         uv run pytest "${PYTEST_ARGS[@]}"
 
     - name: Publish coverage badge to gist
-      # Runs on push to main (full suite), where coverage reflects the whole
+      # Runs on push to main (all-cpu suite), where coverage reflects the whole
       # test set. Writes a shields.io endpoint JSON to a public gist so the
       # README badge works despite this being an internal repo.
       if: github.event_name == 'push' && github.ref == 'refs/heads/main'

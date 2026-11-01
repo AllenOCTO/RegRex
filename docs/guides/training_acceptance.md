@@ -2,10 +2,10 @@
 
 !!! tip "TL;DR"
     ```bash
-    # DilatedCNN, Enformer and Borzoi on CPU: about 1 minute, under 3 GB of RAM
-    uv run pytest tests/integration/test_training_acceptance_models.py -m "not slow" --no-cov
-    # AlphaGenome at full width: about 2 minutes, ~38 GB peak RAM, ~10 GB of temporary checkpoints
-    uv run pytest tests/integration/test_training_acceptance_models.py -m slow --no-cov
+    # DilatedCNN, Enformer and Borzoi on CPU: under 3 GB of RAM
+    uv run pytest tests/integration/test_training_acceptance_models.py -m "not heavy" --no-cov
+    # AlphaGenome at full width: ~38 GB peak RAM, ~10 GB of temporary checkpoints
+    uv run pytest tests/integration/test_training_acceptance_models.py -m heavy --run-heavy --no-cov
     ```
 
 These cases show that DilatedCNN, Enformer, Borzoi and AlphaGenome train from scratch and
@@ -55,7 +55,8 @@ CPU, fp32, one process, one epoch, batch size 4 (2 for AlphaGenome). The species
 | AlphaGenome | `acceptance_alphagenome` (`create_alphagenome`, full width) | 2048 bp (the minimum) → 16 ATAC bins of 128 bp, experimental space | `AlphaGenomeAdapter` (ATAC, 128 bp); Poisson NLL | ~450M params | PASS (`slow`) | PASS (`slow`) | PASS (`slow`) |
 
 All four families ran a full core fit with validation; none of the cases is a manually
-emulated step. The `slow` AlphaGenome cases are excluded from the default CI suite.
+emulated step. The AlphaGenome cases are `heavy` and run only with the
+[resource opt-in](#resource-opt-in-heavy-tests) below; no CI job passes it.
 
 Two AlphaGenome facts shape its row:
 
@@ -117,6 +118,37 @@ parent they stay in eval, because they cannot be attributed to the trainable par
 Lightning warns that it "found N module(s) in eval mode at the start of training"; for a
 frozen backbone that is intended. When two-stage finetuning unfreezes a group, that
 group returns to train mode. See `regrex.training.freezing.set_train_modes`.
+
+## Resource opt-in (`heavy` tests)
+
+A test is marked `heavy` when it builds a full-width model or downloads pretrained
+weights, so it needs memory, disk or network that an ordinary laptop or hosted runner
+does not have. `tests/conftest.py` holds the whole policy: heavy tests are collected
+normally but skipped before any fixture runs, with a reason naming the resources, unless
+pytest gets `--run-heavy`. Every CI job omits that flag, in the `fast` and the `all-cpu` suite
+alike, so no hosted job constructs a full-width model or downloads weights. Markers describe a test; only the flag authorizes the work.
+
+| Command | Effect |
+|---|---|
+| `uv run pytest tests/` | Default: heavy tests skipped with their resource reason |
+| `uv run pytest tests/ -m heavy` | Selects only heavy tests, still skipped: `-m` selects, it does not opt in |
+| `uv run pytest tests/ --run-heavy -m heavy` | Runs every heavy test and nothing else |
+| `uv run pytest tests/ --run-heavy` | Runs the whole suite, heavy tests included |
+| `uv run pytest tests/ -m "not slow and not integration and not heavy" --no-cov` | The marker-selected `fast` suite for PR pushes; expensive acceptance parameters remain in `all-cpu` |
+
+The heavy cases and what they need:
+
+| Tests | Requirement |
+|---|---|
+| AlphaGenome `scratch` cases in `tests/integration/test_training_acceptance_models.py` and `tests/experiments/test_training_run.py` | Full-width random-weight AlphaGenome: ~38 GB peak RAM and ~10 GB of temporary checkpoints for the core cases, similar for the public-API cases; no network |
+| `TestFreezingStructure` in `tests/models/test_enformer_wrapper.py` and `tests/models/test_borzoi_wrapper.py`; `TestFreezingStructureWithRealModels` in `tests/integration/test_unified_finetuning.py` | Pretrained Enformer, Borzoi and AlphaGenome weights from the Hugging Face Hub: network, a Hub token where the repository requires one, and disk for the cached weights (multi-GB for AlphaGenome) |
+| `test_port_crested_deeppbmc_end_to_end` in `tests/scripts/test_model_porting_crested.py` | Downloads a CRESTED model; also needs the optional `crested` and `tensorflow` packages, otherwise it reports a skip for the missing import |
+
+Add `-rs` to see each skipped heavy test with its reason. A new heavy test must give its
+resources in the mark, for example `@pytest.mark.heavy("~38 GB RAM")`; a bare
+`@pytest.mark.heavy` fails collection. Mark the expensive parameter or test, not a whole
+module that also holds small cases. `tests/test_resource_policy.py` checks the skip, the
+opt-in, marker composition and the workflow's arguments for each branch context.
 
 ## Opt-in pretrained launches (NOT_RUN)
 

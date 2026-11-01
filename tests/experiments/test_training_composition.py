@@ -610,6 +610,7 @@ def exported(data: Data, tmp_path: Path) -> Iterator[tuple[rexp.Training, Path]]
     yield training, training.to_yaml(tmp_path / "cli.yaml")
 
 
+@pytest.mark.slow
 def test_exported_yaml_composes_through_the_cli(exported: tuple[rexp.Training, Path]) -> None:
     training, path = exported
     command = [sys.executable, "-m", "regrex.train", "--config-dir", str(path.parent), "--config-name", path.stem]

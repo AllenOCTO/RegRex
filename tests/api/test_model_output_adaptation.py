@@ -587,6 +587,7 @@ def test_finetuning_output_tracks_must_be_the_only_adaptation_and_match_the_targ
         _lightning(names, model_config={}, finetuning_config=_finetuning(bare, **recorded))
 
 
+@pytest.mark.slow
 def test_reload_in_a_fresh_process(unbiased: Path, tmp_path: Path) -> None:
     trained = _trained(_selected(unbiased, ["C", "A"])).eval()
     saved = _resave(trained, ["C", "A"], _finetuning(unbiased, output_tracks=["C", "A"]), tmp_path / "adapted.ckpt")

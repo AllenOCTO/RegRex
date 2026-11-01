@@ -1489,6 +1489,7 @@ class TestFinetuneBatchWithRealAdapter:
         return model, model.get_finetuning_wrapper(num_tracks=1, **kwargs).eval()
 
     @pytest.mark.parametrize("explicit_mask", [False, True])
+    @pytest.mark.slow
     def test_target_bin_counts_can_change_between_steps(self, explicit_mask):
         from regrex.training.batch_utils import process_finetune_batch
 

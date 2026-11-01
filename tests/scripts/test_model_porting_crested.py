@@ -212,6 +212,7 @@ def test_port_dilated_cnn_transfers_weights():
 
 @pytest.mark.integration
 @pytest.mark.slow
+@pytest.mark.heavy("downloads the CRESTED DeepPBMC model; needs the optional crested and tensorflow packages")
 def test_port_crested_deeppbmc_end_to_end():
     """Download a real CRESTED model, infer its architecture, port it, and check output parity.
 
