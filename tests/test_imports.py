@@ -211,7 +211,17 @@ def test_data_type_checking_imports_cover_the_public_contract() -> None:
     assert declarations == DATA_EXPORT_OWNERS
 
 
-@pytest.mark.parametrize("order", ["facade-first", "owners-first", "loading-first", "api-first", "attribution-first"])
+# Each order starts a fresh interpreter (~6 s on CI); the public facade path runs on every push.
+@pytest.mark.parametrize(
+    "order",
+    [
+        "facade-first",
+        *(
+            pytest.param(order, marks=pytest.mark.slow)
+            for order in ("owners-first", "loading-first", "api-first", "attribution-first")
+        ),
+    ],
+)
 def test_data_exports_and_root_api_keep_owner_identity_in_fresh_processes(order: str) -> None:
     """Exercise eager/lazy crossings without inheriting pytest's module cache."""
     _run_python(
@@ -273,7 +283,8 @@ assert ValidationSession.__module__ == ValidationReport.__module__ == "regrex.da
 
 
 @pytest.mark.parametrize("first", STORAGE_IMPORT_OWNERS)
-@pytest.mark.parametrize("reverse", [False, True], ids=["forward", "reverse"])
+# Each owner's cold-start checks run forward on every push; the reversed follow-up imports are slow.
+@pytest.mark.parametrize("reverse", [False, pytest.param(True, marks=pytest.mark.slow)], ids=["forward", "reverse"])
 def test_storage_extraction_import_orders_and_owner_identities(first: str, reverse: bool) -> None:
     """Each owner starts cold; validation's reverse coordination edges stay deferred."""
     _run_python(
