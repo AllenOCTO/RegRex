@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import functools
 import logging
 from collections.abc import Iterator
@@ -762,6 +763,39 @@ def test_hf_load_errors_carry_the_note(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(RepositoryNotFoundError) as raised:
         ref_module._load_checkpoint_reference(ref_module._CheckpointReference("huggingface", "org/repo"))
     assert raised.value is error and K6_NOTE in "\n".join(error.__notes__)
+
+
+_DISK_FAILURES = [
+    PermissionError(errno.EACCES, "Permission denied", "/cache/models--org--repo"),
+    OSError(errno.ENOSPC, "No space left on device", "/cache/blobs/partial"),
+]
+
+
+@pytest.mark.parametrize("error", _DISK_FAILURES, ids=["permission-denied", "disk-full"])
+def test_download_disk_failures_carry_no_hub_note(monkeypatch: pytest.MonkeyPatch, error: OSError) -> None:
+    """A downloading loader can fail on its own disk; that is not a reachability problem."""
+    monkeypatch.setattr(ref_module, "_load_checkpoint_source", MagicMock(side_effect=error))
+    with pytest.raises(OSError) as raised:
+        ref_module._load_checkpoint_reference(ref_module._CheckpointReference("huggingface", "org/repo"))
+    assert raised.value is error
+    assert not getattr(error, "__notes__", [])
+
+
+@pytest.mark.parametrize("error", _DISK_FAILURES, ids=["permission-denied", "disk-full"])
+def test_remote_descriptor_disk_failures_carry_no_hub_note(
+    tmp_path: Path, data32: Data, monkeypatch: pytest.MonkeyPatch, error: OSError
+) -> None:
+    def refused(path: str, **call_kwargs: object) -> BaseModel:
+        raise error
+
+    monkeypatch.setattr(checkpoint_utils, "_load_checkpoint_source", refused)
+    descriptor = {"_target_": model_zoo._CHECKPOINT_TARGET, "path": "org/private-model"}
+    model = Model("dilated_cnn", checkpoint=descriptor, data=data32)
+
+    with pytest.raises(OSError) as raised:
+        model._build(seed=0)
+    assert raised.value is error
+    assert not getattr(error, "__notes__", [])
 
 
 def test_explicit_local_paths_must_exist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

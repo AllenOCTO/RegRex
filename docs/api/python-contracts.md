@@ -533,9 +533,11 @@ predictions = outputs["human"]                     # single-species models retur
 
 Enformer and Borzoi carry human and mouse heads: their `module(x)` returns a species
 dict, `forward_onehot(x, species=...)` selects one head, and consumers such as
-`contributions` take `species=`. A load that cannot download its weights raises the
+`contributions` take `species=`. A load that cannot reach its weights raises the
 Hub's or the wrapper's own `OSError` with a note naming the source and the likely
-causes; a config whose loader reads a local file raises that loader's error unchanged.
+causes. An operating-system failure during a download, such as a full disk or an
+unwritable cache directory, and any error from a config whose loader reads a local
+file, propagate unchanged.
 `Model.from_module(module)` **borrows** a live `BaseModel`: construction and preview
 do not mutate, move, copy, detach or adapt it, or change its mode, gradients or
 frozen parameters, but execution may train that same instance. The experiment seed

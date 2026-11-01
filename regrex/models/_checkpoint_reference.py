@@ -32,12 +32,14 @@ the Hub, so ``best.ckpt`` resolves offline.
 Once a source is selected, its composition, download and load errors
 propagate; no other source is tried. A loader instantiated from a descriptor
 raises its own exception, not Hydra's ``InstantiationException`` wrapper. A
-Hugging Face probe failure, a Hub error from any loader, and an ``OSError`` from a
-loader that downloads its weights, keep their type and carry a note (logged and
-attached with ``add_note``) naming the reference and source that could not be reached,
-the likely causes and the local-path spelling. A descriptor whose loader reads a local
-file, such as ``load_lightning_checkpoint`` or AlphaGenome weights on disk, raises that
-loader's error unchanged.
+Hugging Face probe failure, a Hub error from any loader, and a connectivity
+``OSError`` from a loader that downloads its weights, keep their type and carry a note
+(logged and attached with ``add_note``) naming the reference and source that could not
+be reached, the likely causes and the local-path spelling. An ``OSError`` that carries
+an ``errno`` is an operating-system failure (a full disk, an unwritable cache directory,
+a missing file), not a reachability problem, and propagates unchanged from any loader;
+so does every error from a descriptor whose loader reads a local file, such as
+``load_lightning_checkpoint`` or AlphaGenome weights on disk.
 
 Public :func:`~regrex.models.model_zoo.load_model` uses this same order. Its
 settings reach both steps as optional keyword arguments: a caller *registry*
@@ -289,19 +291,17 @@ def _load_checkpoint_reference(
     Every call constructs a fresh module in eval mode, whichever loader built it;
     no model is cached. *device* maps checkpoint weights when loading; placement
     is left to the caller. Pass the *registry* the reference was resolved with. Loader
-    errors propagate; an ``OSError`` from a loader that downloads its weights
-    carries the reachability note (Hugging Face Hub errors are ``OSError``
-    subclasses, and the Enformer and Borzoi wrappers download through
-    ``transformers``, which raises a plain ``OSError`` when the Hub cannot be
-    reached). A zoo name, S3 URI or repo ID always downloads; a ``checkpoint/``
-    config downloads only when its descriptor selects such a loader.
+    errors propagate; an ``OSError`` that :func:`_looks_unreachable` from a loader
+    that downloads its weights carries the reachability note. A zoo name, S3 URI or
+    repo ID always downloads; a ``checkpoint/`` config downloads only when its
+    descriptor selects such a loader.
     """
     try:
         loaded = _load_reference(
             reference, registry=registry, cache_dir=cache_dir, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
         )
     except OSError as exc:
-        if reference.kind in _REMOTE_KINDS:
+        if _looks_unreachable(exc, downloads=reference.kind in _REMOTE_KINDS):
             _note_unreachable(exc, reference.location, reference.kind)
         raise
     return _in_eval_mode(loaded)
@@ -346,12 +346,28 @@ def _is_hub_error(exc: BaseException) -> bool:
     return isinstance(exc, (HfHubHTTPError, OfflineModeIsEnabled))
 
 
+def _looks_unreachable(exc: OSError, *, downloads: bool) -> bool:
+    """Return whether *exc* says a remote source could not be reached.
+
+    A Hub error does, from any loader. Any other ``OSError`` does only when the loader
+    *downloads* its weights and the error carries no ``errno``: connectivity errors from
+    ``requests`` and ``transformers`` (which raises a plain ``OSError`` when the Hub
+    cannot be reached) leave ``errno`` unset, while operating-system failures such as a
+    full disk (``ENOSPC``), an unwritable cache directory (``EACCES``) or a missing file
+    (``ENOENT``) set it. A downloading loader can fail on its own disk, and that failure
+    must not be blamed on the network or on credentials.
+    """
+    if _is_hub_error(exc):
+        return True
+    return downloads and exc.errno is None
+
+
 @contextmanager
 def _remote_descriptor_note(descriptor: Mapping[str, Any], reference: str, source: str) -> Iterator[None]:
     """Attach the reachability note to an ``OSError`` raised while downloading a descriptor's weights.
 
-    The note is attached for a Hub error from any loader, and for any ``OSError`` from
-    a descriptor whose source selection downloads
+    The note is attached when the error :func:`_looks_unreachable` given whether the
+    descriptor's source selection downloads
     (:func:`~regrex.models.model_zoo._downloads_weights`). A descriptor whose loader
     reads a local file raises that loader's error unchanged: a missing file has no Hub
     to reach.
@@ -359,7 +375,7 @@ def _remote_descriptor_note(descriptor: Mapping[str, Any], reference: str, sourc
     try:
         yield
     except OSError as exc:
-        if _is_hub_error(exc) or _downloads_weights(descriptor):
+        if _looks_unreachable(exc, downloads=_downloads_weights(descriptor)):
             _note_unreachable(exc, reference, source)
         raise
 
