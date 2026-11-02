@@ -16,6 +16,18 @@
 
 All parameters come from `conf/config_train.yaml` and its referenced config groups.
 
+### Worked Python example
+
+The [Enformer training tutorial](../generated/tutorials/train_enformer.ipynb) uses
+`regrex.Data`, `regrex.Model` and `regrex.experiments.Training` to train from
+scratch on the full human barnyard dataset. It runs only four training batches,
+reloads the best checkpoint and checks predictions on an untouched test window.
+It reuses a prepared dataset by default and includes explicitly opt-in
+TFRecord preparation for this recipe. It was developed using an NVIDIA H200
+and teaches the API, not a converged model or a parity benchmark.
+The public Python API currently supports one species per training run, so this
+example is human-only even when the input store also contains mouse.
+
 ### Scientific metadata requirements
 
 Omitted declarations remain unknown: neither `continuous` nor unstranded is inferred.

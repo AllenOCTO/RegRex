@@ -88,13 +88,16 @@ def test_load_manifest_rejects_non_string_environment_values(tmp_path: Path) -> 
         tutorial_docs.load_manifest(manifest)
 
 
-def test_prepare_tutorials_adds_source_status_and_hash(tmp_path: Path) -> None:
+def test_prepare_tutorials_preserves_authored_cells_and_provenance(tmp_path: Path) -> None:
     manifest = _write_tutorial(tmp_path)
 
     [output] = tutorial_docs.prepare_tutorials(manifest, tmp_path / "generated")
 
     notebook = nbformat.read(output, as_version=4)
-    assert "has not been executed" in notebook.cells[0].source
+    assert len(notebook.cells) == 2
+    assert notebook.cells[0].source == "# Example"
+    assert notebook.cells[1].source == "value = 1 + 1\nvalue"
+    assert notebook.metadata["regrex_tutorial"]["execution"] == "cpu"
     assert notebook.metadata["regrex_tutorial"]["source"] == "example.py"
     assert len(notebook.metadata["regrex_tutorial"]["source_sha256"]) == 64
     assert notebook.metadata["regrex_tutorial"]["environment"] == {}

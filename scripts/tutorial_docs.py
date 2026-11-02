@@ -188,15 +188,6 @@ def _validate_executed_notebook(spec: TutorialSpec, notebook_path: Path) -> nbfo
     return notebook
 
 
-def _status_cell(spec: TutorialSpec) -> nbformat.NotebookNode:
-    if spec.execution in {"blocked", "manual"}:
-        detail = spec.reason
-    else:
-        detail = f"Run the `{spec.execution}` tutorial workflow to generate validated outputs."
-    text = f"> **Tutorial execution status:** This source-only rendering has not been executed. {detail}"
-    return nbformat.v4.new_markdown_cell(text)
-
-
 def _append_saved_figures(notebook: nbformat.NotebookNode, figure_dir: Path) -> None:
     """Embed saved tutorial figures in the executed notebook."""
     figure_paths = sorted(
@@ -250,7 +241,6 @@ def prepare_tutorials(manifest_path: Path, output_dir: Path, executed_dir: Path 
             notebook = _validate_executed_notebook(spec, executed_path)
         else:
             notebook = _source_notebook(spec)
-            notebook.cells.insert(0, _status_cell(spec))
 
         output_path = output_dir / f"{spec.name}.ipynb"
         nbformat.write(notebook, output_path)

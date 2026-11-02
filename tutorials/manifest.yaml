@@ -20,6 +20,12 @@ tutorials:
     execution: manual
     reason: Requires the human M1 Zarr store from the dataset-building tutorial, a CUDA GPU with BF16 support for a full 100-epoch training run, and W&B authentication to upload metrics and run configuration to the selected project.
 
+  - name: train_enformer
+    title: Training Enformer from scratch
+    execution: manual
+    timeout_minutes: 30
+    reason: Requires a human barnyard Zarr store and configured scratch paths. Developed using an NVIDIA H200. Optional TFRecord preparation is disabled by default and requires raw records, indexed hg38 and the tf group. Executable cells use four training batches; the separate two-phase CLI recipe requires a complete human/mouse store and is not launched by notebook execution.
+
   - name: dilated_cnn_finetuning
     title: Dilated CNN finetuning
     execution: cpu
