@@ -322,22 +322,22 @@ def _save_tangermeme_plots(
     top_k = 5
     top_positions = importance.topk(min(top_k, len(importance))).indices
 
-    with publication_style():
+    with publication_style():  # stays active while drawing, so every font matches
         fig_imp, ax_imp = plt.subplots(figsize=(15, 4))
-    ax_imp.fill_between(x_coords, 0, importance_downsampled, color=SIGNAL_COLORS["predicted"], linewidth=0)
-    ax_imp.set_xlabel("Position")
-    ax_imp.set_ylabel("Importance (sum of abs attributions)")
-    ax_imp.set_title(f"Importance Track: {title}")
-    for pos in top_positions[:5]:
-        ax_imp.axvline(x=pos.item(), color=SIGNAL_COLORS["highlight"], alpha=0.6, linestyle="--", linewidth=0.8)
-    fig_imp.tight_layout()
+        ax_imp.fill_between(x_coords, 0, importance_downsampled, color=SIGNAL_COLORS["predicted"], linewidth=0)
+        ax_imp.set_xlabel("Position")
+        ax_imp.set_ylabel("Importance (sum of abs attributions)")
+        ax_imp.set_title(f"Importance Track: {title}")
+        for pos in top_positions[:5]:
+            ax_imp.axvline(x=pos.item(), color=SIGNAL_COLORS["highlight"], alpha=0.6, linestyle="--", linewidth=0.8)
+        fig_imp.tight_layout()
 
-    if len(target_indices) == 1:
-        imp_filename = f"importance_track_{i}.png"
-    else:
-        imp_filename = f"importance_track_seq{i}_target{target_str}.png"
-    fig_imp.savefig(output_dir / imp_filename, dpi=dpi, bbox_inches="tight")
-    plt.close(fig_imp)
+        if len(target_indices) == 1:
+            imp_filename = f"importance_track_{i}.png"
+        else:
+            imp_filename = f"importance_track_seq{i}_target{target_str}.png"
+        fig_imp.savefig(output_dir / imp_filename, dpi=dpi, bbox_inches="tight")
+        plt.close(fig_imp)
 
     # Zoomed logo around most important position
     if len(importance) > 0:

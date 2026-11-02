@@ -10,7 +10,14 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from regrex.plotting.palettes import DIVERGING_CMAP, SEQUENTIAL_CMAP
-from regrex.plotting.style import COLUMN_WIDTH, DOUBLE_COLUMN_WIDTH, MAX_HEATMAP_CELLS, check_point_budget, resolve_axes
+from regrex.plotting.style import (
+    COLUMN_WIDTH,
+    DOUBLE_COLUMN_WIDTH,
+    MAX_HEATMAP_CELLS,
+    check_point_budget,
+    resolve_axes,
+    styled,
+)
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -18,6 +25,7 @@ logger = setup_logger(__name__)
 MISSING_COLOR = "#e6e6e6"
 
 
+@styled
 def plot_heatmap(
     values: np.ndarray,
     *,

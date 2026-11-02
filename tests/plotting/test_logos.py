@@ -91,17 +91,42 @@ class TestBars:
         assert ax.get_xlabel().endswith("reverse strand")
         plt.close(fig)
 
-    def test_reverse_strand_without_origin_inverts_axis_but_keeps_input_positions(self, scores_and_seq):
+    def test_reverse_strand_without_origin_keeps_input_positions_without_inverting_the_axis(self, scores_and_seq):
         scores, seq = scores_and_seq
         fig = plot_contribution_scores(scores, seq, style="bar", start=100, strand="-")
         ax = fig.axes[0]
-        assert ax.xaxis_inverted()
+        assert not ax.xaxis_inverted()
         xs = [patch.get_x() + patch.get_width() / 2 for patch in ax.patches[:6]]
-        np.testing.assert_allclose(xs, np.arange(100, 106))
+        np.testing.assert_allclose(xs, -np.arange(100, 106)[::-1])  # x increases along the reverse strand
+        fig.canvas.draw()
+        low, high = ax.get_xlim()
+        shown = [
+            float(t.get_text())
+            for tick, t in zip(ax.get_xticks(), ax.get_xticklabels(), strict=True)
+            if low <= tick <= high
+        ]
+        assert shown and shown == sorted(shown, reverse=True)  # input positions decrease left to right
+        assert all(100 <= value <= 105 for value in shown)
         plt.close(fig)
 
+    def test_reverse_strand_letters_are_not_mirrored(self):
+        """A logomaker glyph is a path in data coordinates; inverting the axis would reflect it."""
+        length = 6
+        seq = np.array([1] * length)  # all C, complement G
+        scores = np.zeros((length, 4))
+        scores[:, 1] = 1.0
+        forward = plot_contribution_scores(scores, seq, style="logo")
+        reverse = plot_contribution_scores(scores, seq, style="logo", strand="-")
+        orientations = []
+        for fig in (forward, reverse):
+            fig.canvas.draw()
+            glyph = fig.axes[0].patches[0]
+            points = glyph.get_path().transformed(glyph.get_transform()).vertices
+            box_centre = (points[:, 0].min() + points[:, 0].max()) / 2
+            orientations.append(np.sign(points[:, 0].mean() - box_centre))  # a C or G is heavier on one side
+            plt.close(fig)
+        assert orientations[0] != 0 and orientations[0] == orientations[1]
 
-class TestAnnotations:
     def test_regions_and_mark_use_input_positions(self, scores_and_seq):
         scores, seq = scores_and_seq
         fig = plot_contribution_scores(
@@ -140,7 +165,7 @@ class TestLogo:
         scores, seq = scores_and_seq
         fig = plot_contribution_scores(scores, seq, title="Test title", start=10, tick_step=2)
         ax = fig.axes[0]
-        assert ax.get_title() == "Test title"
+        assert ax.get_title(loc="left") == "Test title"  # the publication style places titles left
         assert ax.get_xlim() == (9.5, 15.5)
         plt.close(fig)
 
@@ -194,6 +219,7 @@ class TestContributionTracks:
             stacked, seq, ["a", "b"], label_colors="black", share_y=False, axes=axes, title="two cell types"
         )
         assert out_fig is fig and rows[0].get_ylim() != rows[1].get_ylim()
+        # caller-owned axes keep the caller's rc, so the title sits at matplotlib's default centre location
         assert rows[0].get_title() == "two cell types" and rows[1].get_title() == ""
         assert to_hex(rows[1].yaxis.label.get_color()) == "#000000"
         plt.close(fig)

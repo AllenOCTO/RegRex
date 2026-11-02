@@ -7,8 +7,10 @@ Nothing here changes global Matplotlib state. Helpers that create their own figu
 
 from __future__ import annotations
 
+import functools
+import inspect
 import warnings
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
@@ -118,9 +120,54 @@ class PlotBudgetWarning(UserWarning):
 
 @contextmanager
 def publication_style(**overrides: Any) -> Iterator[None]:
-    """Apply :data:`PUBLICATION_RC` (with *overrides*) to figures created inside the block."""
-    with mpl.rc_context({**PUBLICATION_RC, **overrides}):
+    """Apply :data:`PUBLICATION_RC` (with *overrides*) to figures drawn inside the block.
+
+    Helpers decorated with :func:`styled` do not reapply the base style inside an active block, so
+    the *overrides* stay in force for everything they draw.
+    """
+    with _style_context({**PUBLICATION_RC, **overrides}):
         yield
+
+
+_active_styles = 0  # depth of regrex style blocks currently applied; see style_active()
+
+
+@contextmanager
+def _style_context(rc: dict[str, Any]) -> Iterator[None]:
+    global _active_styles  # noqa: PLW0603 - explicit, process-wide drawing state like matplotlib's own rc
+    with mpl.rc_context(rc):
+        _active_styles += 1
+        try:
+            yield
+        finally:
+            _active_styles -= 1
+
+
+def style_active() -> bool:
+    """Return whether a :func:`publication_style` or :func:`illustrated_style` block is active."""
+    return _active_styles > 0
+
+
+def styled[**P, R](func: Callable[P, R]) -> Callable[P, R]:
+    """Draw a helper under :func:`publication_style` when it creates its own figure.
+
+    The style stays active for the whole call, so annotations, colour bars and legends drawn after
+    the axes are created use the same fonts. A caller's own style block (including its overrides)
+    is honoured and never reset, and caller-supplied ``ax``/``axes`` are drawn with the caller's
+    rc settings.
+    """
+    signature = inspect.signature(func)
+
+    @functools.wraps(func)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        bound = signature.bind_partial(*args, **kwargs).arguments
+        owns_figure = bound.get("ax", bound.get("axes")) is None
+        if owns_figure and not style_active():
+            with publication_style():
+                return func(*args, **kwargs)
+        return func(*args, **kwargs)
+
+    return wrapper
 
 
 FONT_RC_KEYS = (
@@ -151,16 +198,19 @@ def illustrated_style(**overrides: Any) -> Iterator[None]:
 
     Use it for explainer figures beside the publication style, never instead of it for results.
     """
-    with mpl.rc_context({**ILLUSTRATED_RC, **overrides}):
+    with _style_context({**ILLUSTRATED_RC, **overrides}):
         yield
 
 
 def resolve_axes(ax: plt.Axes | None, figsize: tuple[float, float]) -> tuple[plt.Figure, plt.Axes, bool]:
-    """Return ``(figure, axes, owns_figure)``, creating a styled figure when *ax* is ``None``."""
+    """Return ``(figure, axes, owns_figure)``, creating a figure when *ax* is ``None``.
+
+    The figure takes the active rc settings; public helpers are wrapped in :func:`styled`, which
+    keeps :func:`publication_style` active while they draw.
+    """
     if ax is not None:
         return cast(plt.Figure, ax.figure), ax, False
-    with publication_style():
-        fig, new_ax = plt.subplots(figsize=figsize)
+    fig, new_ax = plt.subplots(figsize=figsize)
     return fig, new_ax, True
 
 
@@ -192,7 +242,8 @@ def legend_below(
 
     Legends never sit on the data. The vertical offset is measured from the axis decorations when
     the canvas can render (rotated tick labels included) and estimated from the rc font sizes
-    otherwise, so call it after the x label is set. Entries wrap after *max_columns*.
+    otherwise, so call it after the x label is set. Entries wrap after *max_columns*, and earlier
+    when fewer columns fit the figure width, so the legend always lies inside the saved canvas.
 
     Args:
         ax: Axes whose handles (or *handles*/*labels*) are shown.
@@ -218,26 +269,46 @@ def legend_below(
     fig = cast(plt.Figure, ax.figure)
     offset_points = _x_decoration_height_points(ax) + gap
     anchor_transform = ax.transAxes + ScaledTranslation(0, -offset_points / 72.0, fig.dpi_scale_trans)
-    options: dict[str, Any] = {"ncol": min(len(handles), max_columns), "frameon": False, **legend_options}
-    return ax.legend(
-        handles,
-        labels,
-        title=title,
-        loc="upper center",
-        bbox_to_anchor=(0.5, 0.0),
-        bbox_transform=anchor_transform,
-        borderaxespad=0.0,
-        **options,
-    )
+
+    def make(columns: int) -> Legend:
+        options: dict[str, Any] = {"ncol": columns, "frameon": False, **legend_options}
+        return ax.legend(
+            handles,
+            labels,
+            title=title,
+            loc="upper center",
+            bbox_to_anchor=(0.5, 0.0),
+            bbox_transform=anchor_transform,
+            borderaxespad=0.0,
+            **options,
+        )
+
+    columns = min(len(handles), max_columns)
+    legend = make(columns)
+    renderer = _renderer(fig)
+    if "ncol" in legend_options or renderer is None:
+        return legend
+    centre = (ax.bbox.x0 + ax.bbox.x1) / 2  # the legend is centred under the axes
+    available = 2 * min(centre, fig.bbox.width - centre) - 2 * gap / 72.0 * fig.dpi
+    while columns > 1 and legend.get_window_extent(renderer).width > available:
+        columns -= 1
+        legend.remove()
+        legend = make(columns)
+    return legend
+
+
+def _renderer(fig: plt.Figure) -> Any | None:
+    """Return the canvas renderer when the backend offers one without drawing (Agg-based canvases)."""
+    try:
+        return fig.canvas.get_renderer()  # type: ignore[attr-defined]
+    except AttributeError:
+        return None
 
 
 def _x_decoration_height_points(ax: plt.Axes) -> float:
     """Height in points of the x tick marks, tick labels and x label hanging below *ax*."""
     fig = cast(plt.Figure, ax.figure)
-    try:
-        renderer = fig.canvas.get_renderer()  # type: ignore[attr-defined]
-    except AttributeError:
-        renderer = None
+    renderer = _renderer(fig)
     if renderer is not None:
         bbox = ax.xaxis.get_tightbbox(renderer)
         if bbox is not None:
@@ -286,17 +357,22 @@ def export_figure(
     """Save *fig* once per format as ``<stem>.<format>`` and return the written paths.
 
     *width*/*height* (inches) resize the figure first, so a tutorial can draw at screen size and
-    export at manuscript size. Vector formats ignore *dpi* except for rasterised artists.
+    export at manuscript size; subplot layouts are re-fitted to the new canvas. The file has exactly
+    the figure's size (``width * dpi`` pixels for PNG, ``width`` inches for PDF/SVG pages): nothing
+    is cropped, so a column-width request yields a column-width figure. Vector formats ignore *dpi*
+    except for rasterised artists.
     """
     stem = Path(stem)
     if width is not None or height is not None:
         current_w, current_h = fig.get_size_inches()
         fig.set_size_inches(width or current_w, height or current_h)
+        if fig.axes and all(ax.get_subplotspec() is not None for ax in fig.axes):
+            fig.tight_layout()
     stem.parent.mkdir(parents=True, exist_ok=True)
     paths = []
     for fmt in formats:
         path = stem.with_suffix(f".{fmt}")
-        fig.savefig(path, dpi=dpi, bbox_inches="tight")
+        fig.savefig(path, dpi=dpi)
         paths.append(path)
     logger.info("Exported figure to %s", ", ".join(str(p) for p in paths))
     return paths

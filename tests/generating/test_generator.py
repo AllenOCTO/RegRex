@@ -3444,3 +3444,38 @@ class TestGenerationObjectiveIntegration:
             "ledidi_realtime__mean_edits",
             "ledidi_realtime__patience_used",
         }
+
+
+class TestDisplayTrackNames:
+    """Prediction columns are named from each model's own selected tracks, never by local index."""
+
+    @staticmethod
+    def _generator(*models):
+        return LedidiGenerator(
+            models=list(models),
+            sequence_provider=RandomSequenceProvider(length=16, random_state=0),
+            target_configs={"tracks": [0], "signals": [1.0]},
+        )
+
+    def test_index_selection_resolves_against_the_model_track_names(self):
+        model = MockEnformerWithTracks(target_names=["track_A", "track_B", "track_C", "track_D", "track_E"])
+        generator = self._generator(model)
+        metadata = [{"track_indices": [0, 1], "selected_tracks": [4, 1], "track_names_resolved": None}]
+        assert generator._display_track_names(metadata, "ignore", 2) == ["track_E", "track_B"]
+
+    def test_two_models_keep_their_boundaries_and_resolved_names(self):
+        first = MockEnformerWithTracks(target_names=["alpha", "beta"])
+        second = MockEnformerWithTracks(target_names=["gamma", "delta", "epsilon"])
+        generator = self._generator(first, second)
+        metadata = [
+            {"selected_tracks": [1], "track_names_resolved": None},
+            {"selected_tracks": [0, 2], "track_names_resolved": ["gamma", "epsilon"]},
+        ]
+        assert generator._display_track_names(metadata, "ignore", 3) == ["beta", "gamma", "epsilon"]
+        assert generator._display_track_names(metadata, "zero", 5) == ["alpha", "beta", "gamma", "delta", "epsilon"]
+
+    def test_unaccounted_columns_are_numbered_not_guessed(self):
+        model = MockEnformerWithTracks(target_names=["track_A", "track_B", "track_C"])
+        generator = self._generator(model)
+        metadata = [{"selected_tracks": [2], "track_names_resolved": None}]
+        assert generator._display_track_names(metadata, "ignore", 2) == ["track 0", "track 1"]

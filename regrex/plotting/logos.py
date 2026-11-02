@@ -8,7 +8,7 @@ from typing import Any, Literal, cast
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from matplotlib.ticker import MultipleLocator
+from matplotlib.ticker import FuncFormatter, MultipleLocator
 
 from regrex.plotting.annotations import Interval, mark_position, shade_regions
 from regrex.plotting.palettes import NUCLEOTIDE_COLORS, SIGNAL_COLORS, colors_for_labels, nucleotide_color_scheme
@@ -17,8 +17,8 @@ from regrex.plotting.style import (
     MAX_LOGO_POSITIONS,
     check_point_budget,
     legend_below,
-    publication_style,
     resolve_axes,
+    styled,
 )
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import IDX_TO_NUC, NUM_BASES
@@ -29,6 +29,7 @@ Strand = Literal["+", "-"]
 BASES = "ACGT"
 
 
+@styled
 def plot_contribution_scores(
     scores: np.ndarray,
     seq_indices: np.ndarray | None = None,
@@ -118,8 +119,8 @@ def plot_contribution_scores(
 
     ax.axhline(0, color="black", linewidth=0.5)
     ax.set_xlim(x.min() - 0.5, x.max() + 0.5)
-    if strand == "-" and origin is None:
-        ax.invert_xaxis()
+    if strand == "-" and origin is None:  # x runs along the reverse strand; ticks show input positions
+        ax.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{-value:g}"))
     label_rows = 0
     if regions:
         extents = [_region_extent(a, b, to_x) for a, b in regions]
@@ -143,6 +144,7 @@ def plot_contribution_scores(
     return fig
 
 
+@styled
 def plot_contribution_tracks(
     scores: np.ndarray,
     seq_indices: np.ndarray | None,
@@ -197,11 +199,10 @@ def plot_contribution_tracks(
         raise ValueError(msg)
     colors = colors_for_labels(label_colors, labels, fallback=SIGNAL_COLORS["neutral"])
     if axes is None:
-        with publication_style():
-            width = min(max(length * 0.05, COLUMN_WIDTH), 16.0)
-            fig, grid = plt.subplots(
-                n_tracks, 1, sharex=True, figsize=figsize or (width, 1.6 * n_tracks + 0.8), squeeze=False
-            )
+        width = min(max(length * 0.05, COLUMN_WIDTH), 16.0)
+        fig, grid = plt.subplots(
+            n_tracks, 1, sharex=True, figsize=figsize or (width, 1.6 * n_tracks + 0.8), squeeze=False
+        )
         rows: list[plt.Axes] = list(grid[:, 0])
         owns_figure = True
     else:
@@ -243,7 +244,14 @@ def plot_contribution_tracks(
 
 
 def _position_mapper(origin: int | None, strand: Strand):
-    """Return the function mapping input positions to x coordinates."""
+    """Return the function mapping input positions to x coordinates.
+
+    x always increases along the displayed strand, so letters are never mirrored: on the reverse
+    strand without an origin, x is the negated input position and the tick formatter shows the
+    position itself.
+    """
+    if origin is None and strand == "-":
+        return lambda positions: -np.asarray(positions, dtype=float)
     if origin is None:
         return lambda positions: np.asarray(positions, dtype=float)
     if strand == "+":

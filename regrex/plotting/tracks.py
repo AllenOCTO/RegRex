@@ -15,8 +15,8 @@ from regrex.plotting.style import (
     MAX_TRACK_POINTS,
     check_point_budget,
     legend_below,
-    publication_style,
     style_axis,
+    styled,
 )
 from regrex.utils.logger import setup_logger
 
@@ -26,6 +26,7 @@ logger = setup_logger(__name__)
 GENOMIC_COORDINATE_THRESHOLD = 100_000
 
 
+@styled
 def plot_tracks(
     profiles: np.ndarray,
     labels: Sequence[str],
@@ -37,6 +38,7 @@ def plot_tracks(
     highlight_labels: Sequence[str] | None = None,
     share_y: bool = True,
     step: bool = True,
+    bin_width: float | None = None,
     axes: Sequence[plt.Axes] | None = None,
     figsize: tuple[float, float] | None = None,
     xlabel: str = "Position (bp)",
@@ -50,15 +52,19 @@ def plot_tracks(
         profiles: ``(L, C)`` signal per position (or bin) and track; ``C`` may be 1.
         labels: ``C`` track names, written at the left of each row in the track's colour.
         x: ``(L,)`` coordinates of the values (bin centres in bp, or any unit); defaults to
-            ``0 … L-1``. Values are drawn as steps centred on *x* when *step* is true.
+            ``0 … L-1``. Values are drawn as full bins centred on *x* when *step* is true, so the
+            first and last bins keep their outer halves and a single bin is visible.
         reference: Optional ``(L, C)`` signal drawn as a faint underlay behind each track
             (for example the measured target behind a prediction).
         colors: One colour per track, or a single colour. Defaults to the fixed category
             palette for up to eight tracks and to the prediction colour otherwise.
         highlight: ``[x0, x1]`` intervals in *x* units shaded on every row.
         highlight_labels: Optional labels, written above the top row.
-        share_y: Use one y range for every row so heights are comparable (the default).
+        share_y: Use one y range for every row so heights are comparable (the default). Both
+            limits come from the predictions and the reference together, globally or per row.
         step: Draw each value as a flat step of one bin (``True``) or join values linearly.
+        bin_width: Width of one bin in *x* units for *step* drawing; defaults to the spacing of
+            *x* and to ``1`` for a single bin.
         axes: ``C`` existing axes to draw on; a new figure is created when ``None``.
         figsize: Figure size when a figure is created.
         xlabel: Label of the bottom axis.
@@ -93,10 +99,9 @@ def plot_tracks(
 
     track_colors = colors_for_labels(colors, labels, fallback=SIGNAL_COLORS["predicted"])
     if axes is None:
-        with publication_style():
-            fig, axes_array = plt.subplots(
-                n_tracks, 1, figsize=figsize or (DOUBLE_COLUMN_WIDTH, 0.9 * n_tracks + 0.7), sharex=True, squeeze=False
-            )
+        fig, axes_array = plt.subplots(
+            n_tracks, 1, figsize=figsize or (DOUBLE_COLUMN_WIDTH, 0.9 * n_tracks + 0.7), sharex=True, squeeze=False
+        )
         axes_list = list(axes_array[:, 0])
         owns_figure = True
     else:
@@ -108,25 +113,29 @@ def plot_tracks(
         fig = axes_list[0].figure
         owns_figure = False
 
-    finite_max = np.nanmax(np.abs(profiles)) if np.isfinite(profiles).any() else 0.0
-    if reference is not None and np.isfinite(reference).any():
-        finite_max = max(finite_max, float(np.nanmax(np.abs(reference))))
-    shared_top = finite_max * 1.05 if finite_max > 0 else 1.0
-    fill_kwargs = {"step": "mid"} if step else {}
+    shared_bottom, shared_top = _signal_limits(profiles, reference)
+    edges = _bin_edges(x, bin_width) if step else None
+
+    def fill(ax: plt.Axes, values: np.ndarray, color: str, alpha: float) -> None:
+        if edges is not None:
+            ax.stairs(values, edges, baseline=0, fill=True, color=color, alpha=alpha, linewidth=0)
+        else:
+            ax.fill_between(x, 0, values, color=color, alpha=alpha, linewidth=0)
 
     for index, (ax, label, color) in enumerate(zip(axes_list, labels, track_colors, strict=True)):
         if reference is not None:
-            ax.fill_between(
-                x, 0, reference[:, index], color=SIGNAL_COLORS["observed"], alpha=0.35, linewidth=0, **fill_kwargs
+            fill(ax, reference[:, index], SIGNAL_COLORS["observed"], 0.35)
+        fill(ax, profiles[:, index], color, 0.85)
+        if share_y:
+            ax.set_ylim(shared_bottom, shared_top)
+        else:
+            ax.set_ylim(
+                *_signal_limits(
+                    profiles[:, index : index + 1], None if reference is None else reference[:, index : index + 1]
+                )
             )
-        ax.fill_between(x, 0, profiles[:, index], color=color, alpha=0.85, linewidth=0, **fill_kwargs)
-        column = profiles[:, index]
-        row_max = float(np.nanmax(np.abs(column))) if np.isfinite(column).any() else 0.0
-        top = shared_top if share_y else (row_max * 1.05 if row_max > 0 else 1.0)
-        bottom = (
-            min(0.0, float(np.nanmin(column)) * 1.05) if np.isfinite(column).any() and np.nanmin(column) < 0 else 0.0
-        )
-        ax.set_ylim(bottom, top)
+        if edges is not None:
+            ax.set_xlim(edges[0], edges[-1])
         ax.set_ylabel(label, rotation=0, ha="right", va="center", color=color)
         style_axis(ax)
         if highlight:
@@ -146,6 +155,37 @@ def plot_tracks(
     if owns_figure:
         fig.tight_layout()
     return fig, axes_list
+
+
+def _signal_limits(profiles: np.ndarray, reference: np.ndarray | None) -> tuple[float, float]:
+    """Return ``(bottom, top)`` covering every finite prediction and reference value with 5% headroom.
+
+    The bottom stays at zero for non-negative signals; signed signals extend below zero. An
+    all-zero or all-NaN input gets ``(0, 1)`` so the row still has a scale.
+    """
+    stack = [profiles] if reference is None else [profiles, reference]
+    values = np.concatenate([np.asarray(part, dtype=float).ravel() for part in stack])
+    values = values[np.isfinite(values)]
+    if values.size == 0:
+        return 0.0, 1.0
+    low, high = float(values.min()), float(values.max())
+    top = high * 1.05 if high > 0 else (0.0 if low < 0 else 1.0)
+    bottom = low * 1.05 if low < 0 else 0.0
+    return bottom, top
+
+
+def _bin_edges(x: np.ndarray, bin_width: float | None) -> np.ndarray:
+    """Return the ``L + 1`` bin edges around the centres *x*."""
+    if bin_width is None:
+        bin_width = float(np.median(np.diff(x))) if x.size > 1 else 1.0
+    if bin_width <= 0:
+        msg = f"bin_width must be positive, got {bin_width}"
+        logger.error(msg)
+        raise ValueError(msg)
+    if x.size == 1:
+        return np.array([x[0] - bin_width / 2, x[0] + bin_width / 2])
+    inner = (x[:-1] + x[1:]) / 2
+    return np.concatenate([[x[0] - bin_width / 2], inner, [x[-1] + bin_width / 2]])
 
 
 def create_track_plot(

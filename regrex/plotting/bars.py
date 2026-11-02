@@ -9,12 +9,13 @@ import numpy as np
 import pandas as pd
 
 from regrex.plotting.palettes import SIGNAL_COLORS, category_colors
-from regrex.plotting.style import COLUMN_WIDTH, legend_below, resolve_axes
+from regrex.plotting.style import COLUMN_WIDTH, legend_below, resolve_axes, styled
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
 
+@styled
 def plot_grouped_bars(
     values: pd.DataFrame | pd.Series,
     *,
@@ -83,6 +84,7 @@ def plot_grouped_bars(
     return fig
 
 
+@styled
 def plot_signed_bars(
     values: np.ndarray,
     labels: Sequence[str] | None = None,

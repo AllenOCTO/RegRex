@@ -21,6 +21,13 @@ def _fill_vertices(collection):
     return path.vertices
 
 
+def _step(ax, index=0):
+    """The *index*-th stairs patch of a step-drawn row: (edges, values)."""
+    patch = [p for p in ax.patches if hasattr(p, "get_data")][index]
+    values, edges, _ = patch.get_data()
+    return np.asarray(edges), np.asarray(values)
+
+
 def test_plot_tracks_draws_one_row_per_track_with_given_coordinates(profiles):
     x = 7_000_000 + np.arange(20) * 128.0
     fig, axes = plot_tracks(profiles, ["b", "a", "c"], x=x, xlabel="chr2 (bp)")
@@ -28,8 +35,10 @@ def test_plot_tracks_draws_one_row_per_track_with_given_coordinates(profiles):
     for ax, label, color in zip(axes, ["b", "a", "c"], CATEGORY_COLORS[:3], strict=True):
         assert ax.get_ylabel() == label
         assert to_hex(ax.yaxis.label.get_color()) == color
-        vertices = _fill_vertices(ax.collections[0])
-        assert vertices[:, 0].min() == pytest.approx(x[0]) and vertices[:, 0].max() == pytest.approx(x[-1])
+        edges, values = _step(ax)
+        np.testing.assert_allclose(values, profiles[:, ["b", "a", "c"].index(label)])
+        assert edges[0] == pytest.approx(x[0] - 64) and edges[-1] == pytest.approx(x[-1] + 64)  # full outer bins
+        np.testing.assert_allclose(ax.get_xlim(), (edges[0], edges[-1]))
     top = profiles.max() * 1.05
     assert all(ax.get_ylim()[1] == pytest.approx(top) for ax in axes)
     fig.canvas.draw()
@@ -60,13 +69,41 @@ def test_reference_underlay_highlight_and_supplied_axes(profiles):
         reference_label="target",
     )
     assert fig is outer and list(axes) == list(outer_axes)
-    assert len(axes[0].collections) == 2  # reference + profile
-    assert to_hex(axes[0].collections[0].get_facecolor()[0][:3]) == SIGNAL_COLORS["observed"]
-    spans = list(axes[1].patches)
+    assert len([p for p in axes[0].patches if hasattr(p, "get_data")]) == 2  # reference + profile
+    assert to_hex(_step_patches(axes[0])[0].get_facecolor()[:3]) == SIGNAL_COLORS["observed"]
+    np.testing.assert_allclose(_step(axes[0], 0)[1], profiles[:, 0] * 0.5)
+    spans = [p for p in axes[1].patches if not hasattr(p, "get_data")]  # highlight spans, not the step fills
     assert (spans[0].get_x(), spans[0].get_width()) == (3, 2)
     assert [t.get_text() for t in axes[0].texts] == ["win"] and len(axes[1].texts) == 0
     assert axes[-1].get_legend().get_texts()[0].get_text() == "target"  # one key, under the bottom row
     plt.close(outer)
+
+
+def _step_patches(ax):
+    return [p for p in ax.patches if hasattr(p, "get_data")]
+
+
+def test_limits_cover_reference_and_signed_values_per_share_mode():
+    profiles = np.array([[1.0, -1.0], [2.0, -2.0], [2.0, 0.5]])
+    reference = np.array([[20.0, 0.0], [1.0, -21.0], [0.0, 0.0]])
+    fig, axes = plot_tracks(profiles, ["a", "b"], reference=reference, share_y=False)
+    assert axes[0].get_ylim() == pytest.approx((0.0, 21.0))  # reference peak of 20 stays visible
+    assert axes[1].get_ylim() == pytest.approx((-21.0 * 1.05, 0.5 * 1.05))
+    plt.close(fig)
+    fig, axes = plot_tracks(profiles, ["a", "b"], reference=reference, share_y=True)
+    assert all(ax.get_ylim() == pytest.approx((-21.0 * 1.05, 21.0)) for ax in axes)  # both bounds shared
+    plt.close(fig)
+
+
+def test_single_bin_is_drawn_one_bin_wide():
+    fig, axes = plot_tracks(np.array([[3.0]]), ["one"])
+    edges, values = _step(axes[0])
+    np.testing.assert_allclose(edges, [-0.5, 0.5])
+    np.testing.assert_allclose(values, [3.0])
+    plt.close(fig)
+    fig, axes = plot_tracks(np.array([[3.0]]), ["one"], x=np.array([1000.0]), bin_width=128)
+    np.testing.assert_allclose(_step(axes[0])[0], [936.0, 1064.0])
+    plt.close(fig)
 
 
 def test_plot_tracks_validates_shapes_and_budget(profiles):
@@ -99,7 +136,7 @@ class TestCreateTrackPlot:
         assert fig._suptitle.get_text() == "human - Sample 2"
         rows = [ax for ax in fig.axes if ax.get_ylabel()]
         assert [ax.get_ylabel() for ax in rows] == ["Cell a", "Cell b", "Cell c"]
-        assert all(len(ax.collections) == 2 for ax in rows)
+        assert all(len(_step_patches(ax)) == 2 for ax in rows)
         shared = max(output.max(), target.max()) * 1.05
         assert all(ax.get_ylim()[1] == pytest.approx(shared) for ax in rows)
         plt.close(fig)
