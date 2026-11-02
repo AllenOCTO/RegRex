@@ -20,7 +20,7 @@ import wandb
 from ledidi import Ledidi
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
-from regrex.data.inputs.sequences import SequenceProvider
+from regrex.data.inputs.sequences import SequenceDataProvider, SequenceProvider
 from regrex.generating._randomness import content_fingerprint, execution_randomness, provider_sequences, stream_seed
 from regrex.generating._record import (
     build_candidate_table,
@@ -1869,9 +1869,9 @@ class LedidiGenerator:
     def _aggregate_metadata(target_metadata: list[dict]) -> dict:
         """Aggregate per-model metadata dicts into a combined view.
 
-        Concatenates ``track_names_resolved``, ``track_indices``,
-        ``signal_values``, and ``track_spec`` across all models.  For scalar
-        fields the first model's value is used.
+        Concatenates biological names, prediction positions and signal values
+        across models. Original oracle indices remain in each model's metadata;
+        differing policies are reported as ``mixed``.
 
         Returns:
             Combined reporting metadata with prediction_indices in the concatenated
@@ -2029,6 +2029,11 @@ class LedidiGenerator:
         supplied = (self.run_config or {}).get(SETTINGS_KEY, {})
         declared_oracles = supplied.get("oracles", []) if isinstance(supplied, Mapping) else []
         declarations = [entry.get("checkpoint") for entry in declared_oracles]
+        source_index = 0
+        content_mask = None
+        if isinstance(self.sequence_provider, SequenceDataProvider):
+            source_index = self.sequence_provider.index
+            content_mask = self.sequence_provider.seq_data[source_index].content_mask[0]
         settings = composed_settings(
             models=self.models,
             target_configs=results["generation_params"]["target_configs"],
@@ -2037,8 +2042,14 @@ class LedidiGenerator:
             objective=self.generation_objective,
             sequences=results.get("original_sequences"),
             initialization=results.get("initialization_sequences"),
+            index=source_index,
+            content_mask=content_mask,
         )
-        settings["randomness"] = results["generation_params"]["randomness"]
+        parameters = results["generation_params"]
+        settings["ledidi_params"] = parameters["ledidi_params"]
+        settings["hard_edit_budget_fraction"] = parameters["hard_edit_budget_fraction"]
+        settings["loss_balance"] = parameters.get("loss_balance")
+        settings["randomness"] = parameters["randomness"]
         settings["realization"] = results["generation_params"]["realization"]
         return settings
 

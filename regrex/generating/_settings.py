@@ -150,6 +150,7 @@ def composed_settings(
     initialization: Any = None,
     index: int = 0,
     target_metadata: Sequence[Mapping[str, Any]] | None = None,
+    content_mask: Any = None,
 ) -> dict[str, Any]:
     """Describe a generation run the one way both paths record it.
 
@@ -210,7 +211,7 @@ def composed_settings(
                 strict=True,
             )
         ],
-        "input": _input_context(sequences, initialization, index),
+        "input": _input_context(sequences, initialization, index, content_mask),
     }
 
 
@@ -252,7 +253,7 @@ def _structure_fingerprint(module: Any) -> str | None:
         return None
 
 
-def _input_context(sequences: Any, initialization: Any, index: int) -> dict[str, Any]:
+def _input_context(sequences: Any, initialization: Any, index: int, content_mask: Any = None) -> dict[str, Any]:
     """Identify what the run started from, so two designs from different inputs differ.
 
     A staged run is measured against a reference and started from somewhere else.
@@ -266,6 +267,17 @@ def _input_context(sequences: Any, initialization: Any, index: int) -> dict[str,
         context["reference"] = reference.get("sequence")
     started = _sequence_identity(initialization, index)
     context["initialization"] = started.get("sequence") if started else context.get("reference")
+    if content_mask is None and sequences is not None and hasattr(sequences, "content_mask"):
+        content_mask = sequences[index].content_mask[0]
+    if content_mask is not None:
+        import torch
+
+        mask = torch.as_tensor(content_mask).detach().cpu()
+        if mask.dtype != torch.bool or mask.shape != (context.get("input_length"),):
+            _fail("The source content mask must be boolean with one entry per reference position.")
+        # Half-open ranges preserve the authoritative mask independently of bases.
+        edges = torch.diff(torch.cat([torch.tensor([False]), mask, torch.tensor([False])]).int()).nonzero().flatten()
+        context["content_ranges"] = edges.reshape(-1, 2).tolist()
     return context
 
 

@@ -261,8 +261,10 @@ identical numerical results across library versions or hardware.
 
 `generation.yaml` keeps supplied configuration as provenance. Its `generation` block
 is refreshed from execution, including resolved tracks, effective fill and species,
-objective, oracle fingerprints and inputs. A supplied canonical block is retained as
+objective, optimizer parameters, oracle fingerprints and inputs. A supplied canonical block is retained as
 `generation_provenance`; checkpoint declarations and replay information are preserved.
+For sequence containers, the selected row and its authoritative content mask are
+recorded from the actual provider, independently of nucleotide values.
 Credential fields become Hydra mandatory values (`???`) before persistence and
 identity hashing, including named callable defaults and partial arguments. Callables
 whose argument names cannot be identified safely are rejected; credentials must be

@@ -121,6 +121,8 @@ def test_precomposed_block_is_provenance_not_execution_truth(tmp_path):
             "on_target": ["stale"],
             "off_target": "none",
             "objective": "stale",
+            "ledidi_params": {"max_iter": 999},
+            "hard_edit_budget_fraction": 0.0,
             "oracles": [{"tracks": ["stale"], "weights": "stale", "checkpoint": {"reference": "fixture"}}],
             "input": {"reference": "stale"},
         },
@@ -131,6 +133,8 @@ def test_precomposed_block_is_provenance_not_execution_truth(tmp_path):
     settings = record.config["generation"]
     assert settings["on_target"] == ["G_track"]
     assert settings["off_target"] == "all"
+    assert settings["ledidi_params"]["max_iter"] == 6
+    assert settings["hard_edit_budget_fraction"] is None
     assert settings["oracles"][0]["tracks"] == ["A_track", "C_track", "G_track"]
     assert settings["oracles"][0]["weights"] != "stale"
     assert settings["oracles"][0]["checkpoint"] == {"reference": "fixture"}
@@ -291,3 +295,23 @@ def test_mixed_policy_records_and_fasta_share_prediction_indices(tmp_path):
     fasta = parse_design_fasta(str(tmp_path / "sequences.fasta"))
     assert fasta["opt_G_track"].tolist() == [round(value, 2) for value in expected[:, 2].tolist()]
     assert fasta["opt_C_track"].tolist() == [round(value, 2) for value in expected[:, 3].tolist()]
+
+
+def test_api_provider_handoff_refreshes_authoritative_source_mask(tmp_path):
+    from regrex.data.inputs.sequence_data import SequenceData
+    from regrex.data.inputs.sequences import SequenceDataProvider
+
+    encoded = torch.zeros((2, 16), dtype=torch.long)
+    mask = torch.zeros((2, 16), dtype=torch.bool)
+    mask[0, 2:14] = True
+    mask[1, 4:12] = True
+    data = SequenceData.from_integer_encoded(encoded, input_length=16, content_mask=mask)
+    config = {"generation": {"input": {"content_ranges": [[0, 16]], "index": 0}}}
+    engine = _engine(tmp_path, config=config, seed=42)
+    engine.sequence_provider = SequenceDataProvider(data, index=1)
+    engine.ledidi_params["input_mask"] = [0, 1, 2, 3, 12, 13, 14, 15]
+    engine.generate()
+    record = read_run_record(tmp_path)
+    assert record.config["generation"]["input"]["content_ranges"] == [[4, 12]]
+    assert record.config["generation"]["input"]["index"] == 1
+    assert record.config["generation_provenance"]["input"]["content_ranges"] == [[0, 16]]
