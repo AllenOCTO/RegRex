@@ -136,6 +136,7 @@ module_exports = {"evaluation", "generating", "hub", "models", "training", "util
 assert module_exports <= set(regrex.__all__)
 assert set(regrex.__all__) <= set(dir(regrex))
 assert utils is regrex.utils
+assert regrex.list_models is regrex.models.list_models
 assert set(utils.__all__) <= set(dir(utils))
 assert "__all__" in dir(utils)
 for name in utils.__all__:

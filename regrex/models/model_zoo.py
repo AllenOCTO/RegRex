@@ -31,9 +31,10 @@ descriptor can be selected into the finetune configs with
 ``checkpoint@finetuning.pretrained_model=<descriptor>``.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import yaml
 from omegaconf import DictConfig, OmegaConf
@@ -66,6 +67,39 @@ _CALL_TIME_KWARGS = {
     _PRETRAINED_TARGET: frozenset({"token"}),
     _CHECKPOINT_TARGET: frozenset({"device", "cache_dir", "s3_kwargs", "hf_token"}),
 }
+# load_model_from_pretrained sources a zoo name may use, with the call-time arguments
+# each adds to the target's own (AlphaGenome downloads its weights itself, into the cache).
+_PRETRAINED_SOURCE_KWARGS = {"huggingface": frozenset(), "alphagenome": frozenset({"cache_dir"})}
+
+
+def _downloads_weights(descriptor: Mapping[str, Any]) -> bool:
+    """Return whether *descriptor*'s loader fetches its weights from a remote source.
+
+    Mirrors the loaders' own source selection: ``_load_checkpoint_source`` always
+    downloads (S3 or the Hub), and ``load_model_from_pretrained`` downloads unless
+    its ``alphagenome`` source names a local weights file, either as ``model_name``
+    or as an explicit ``weights_path`` the wrapper reads instead of downloading.
+    Any other loader is instantiated as written and is not assumed to download.
+    """
+    target = descriptor.get("_target_")
+    if target == _CHECKPOINT_TARGET:
+        return True
+    if target == _PRETRAINED_TARGET:
+        if descriptor.get("source", "huggingface") == "alphagenome":
+            if descriptor.get("weights_path") is not None:  # a null weights_path still downloads
+                return False
+            return not checkpoint_utils._alphagenome_weights_are_local(str(descriptor["model_name"]))
+        return True
+    return False
+
+
+def _call_time_kwargs(descriptor: DictConfig) -> frozenset[str]:
+    """Return the call-time argument names load_model() supplies to *descriptor*'s loader."""
+    target = descriptor["_target_"]
+    reserved = _CALL_TIME_KWARGS[target]
+    if target == _PRETRAINED_TARGET:
+        reserved |= _PRETRAINED_SOURCE_KWARGS[descriptor.get("source", "huggingface")]
+    return reserved
 
 
 @dataclass(frozen=True)
@@ -146,13 +180,16 @@ def _validate_alias_descriptor(name: str, checkpoint: str, descriptor: object) -
         msg = f"{label} uses loader {target!r}; zoo names support: {', '.join(sorted(_CALL_TIME_KWARGS))}."
         logger.error(msg)
         raise ValueError(msg)
-    reserved = _CALL_TIME_KWARGS[target] & set(descriptor)
-    if reserved:
-        msg = f"{label} sets call-time arguments {sorted(reserved)}; load_model() supplies these."
+    if target == _PRETRAINED_TARGET and descriptor.get("source", "huggingface") not in _PRETRAINED_SOURCE_KWARGS:
+        msg = (
+            f"{label} uses source {descriptor['source']!r}; zoo names support sources "
+            f"{sorted(_PRETRAINED_SOURCE_KWARGS)}."
+        )
         logger.error(msg)
         raise ValueError(msg)
-    if target == _PRETRAINED_TARGET and descriptor.get("source", "huggingface") != "huggingface":
-        msg = f"{label} uses source {descriptor['source']!r}; zoo names support only source 'huggingface'."
+    reserved = _call_time_kwargs(descriptor) & set(descriptor)
+    if reserved:
+        msg = f"{label} sets call-time arguments {sorted(reserved)}; load_model() supplies these."
         logger.error(msg)
         raise ValueError(msg)
 

@@ -113,9 +113,7 @@ def load_model_from_pretrained(
     elif source == "alphagenome":
         from regrex.models.alphagenome import AlphaGenomeWrapper
 
-        # model_name may be a local file path or a HuggingFace repo ID
-        is_local = Path(model_name).exists() or model_name.endswith((".safetensors", ".pt", ".pth"))
-        if is_local:
+        if _alphagenome_weights_are_local(model_name):
             logger.info(f"Loading AlphaGenome from local file: {model_name}")
             model = AlphaGenomeWrapper.from_pretrained(weights_path=model_name, **model_kwargs)
         else:
@@ -128,6 +126,11 @@ def load_model_from_pretrained(
         raise ValueError(
             f"Unknown source '{source}'. Supported sources: ['huggingface', 'huggingface_checkpoint', 'alphagenome']"
         )
+
+
+def _alphagenome_weights_are_local(model_name: str) -> bool:
+    """Return whether an ``alphagenome`` source names a local weights file rather than a Hub repo."""
+    return Path(model_name).exists() or model_name.endswith((".safetensors", ".pt", ".pth"))
 
 
 def load_pretrained_weights(
@@ -226,7 +229,11 @@ def load_hf_checkpoint(
 
         ckpt_files = [f for f in files if f.endswith(".ckpt")]
         if not ckpt_files:
-            msg = f"No .ckpt file found in HuggingFace repo '{repo_id}'. Files: {files}"
+            msg = (
+                f"No .ckpt file found in HuggingFace repo '{repo_id}'. Files: {files}. "
+                "A bare repo ID loads a Lightning .ckpt only; published weights in other formats "
+                "load by their zoo name, listed by regrex.list_models()."
+            )
             logger.error(msg)
             raise ValueError(msg)
 

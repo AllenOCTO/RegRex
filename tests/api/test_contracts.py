@@ -34,6 +34,7 @@ PUBLIC_EXPORTS = (
     "Data",
     "TargetMetadata",
     "Model",
+    "list_models",
     "Task",
     "TrainingResult",
     "TrainingStageResult",

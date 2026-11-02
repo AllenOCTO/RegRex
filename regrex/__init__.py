@@ -21,6 +21,7 @@ if TYPE_CHECKING:
         TrainingResult,
         TrainingStageResult,
         contributions,
+        list_models,
         set_config_dirs,
     )
 
@@ -36,6 +37,7 @@ _API_EXPORTS = (
     "Task",
     "TrainingResult",
     "TrainingStageResult",
+    "list_models",
     "set_config_dirs",
 )
 
@@ -55,6 +57,7 @@ __all__ = [
     "Task",
     "TrainingResult",
     "TrainingStageResult",
+    "list_models",
     "set_config_dirs",
 ]
 
