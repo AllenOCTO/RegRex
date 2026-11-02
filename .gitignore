@@ -1,6 +1,5 @@
 *.png
 !docs/assets/*.png
-!docs/assets/enformer-parity/*.png
 prediction_visualizations/
 interpretability_plots/
 run_inference_tests*.sh
@@ -123,7 +122,6 @@ cache/
 
 # Evaluation outputs
 eval_output/
-/results/
 
 multi-species-comparison/*
 
