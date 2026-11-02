@@ -9,6 +9,8 @@ work directly from a model's per-enhancer score matrix instead.
 from __future__ import annotations
 
 import os
+from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,6 +23,7 @@ import pandas as pd
 
 from regrex.plotting import (
     SIGNAL_COLORS,
+    ordered_colors,
     plot_grouped_bars,
     plot_heatmap,
     plot_roc,
@@ -101,7 +104,6 @@ def plot_roc_overall(per_row_full: pd.DataFrame, out: Path, model_col: str = "mo
     present are skipped.
     """
     # Deferred import avoids a module cycle (validated_enhancers imports this module).
-    from regrex.evaluation.validated_enhancers import model_output_subdir
 
     if "is_positive" not in per_row_full.columns:
         logger.warning("Skipping roc_overall: 'is_positive' column missing")
@@ -111,13 +113,15 @@ def plot_roc_overall(per_row_full: pd.DataFrame, out: Path, model_col: str = "mo
 
     curves: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     if has_models:
-        for name in sorted(per_row_full[model_col].dropna().unique().tolist()):
+        names = sorted(per_row_full[model_col].dropna().unique().tolist())
+        display = _model_display_names(names)
+        for name in names:
             sub = per_row_full[per_row_full[model_col] == name]
             is_pos = sub["is_positive"].to_numpy(dtype=bool).astype(int)
             if not _both_classes(is_pos):
                 logger.warning("Skipping %s in roc_overall: only one class present", name)
                 continue
-            curves[f"{model_output_subdir(name)} (n={len(is_pos)})"] = (
+            curves[f"{display[name]} (n={len(is_pos)})"] = (
                 is_pos,
                 sub["best_target_score"].to_numpy(dtype=float),
             )
@@ -169,6 +173,23 @@ def plot_roc_per_celltype(per_row_full: pd.DataFrame, out: Path) -> None:
     plt.close(fig)
 
 
+def _model_display_names(models: Sequence[str]) -> dict[str, str]:
+    """Map each model reference to a short, unique display label.
+
+    Labels are the checkpoint basename; when two references share one, the parent directory is
+    prepended, and if that still collides the full reference is used. No model is ever dropped.
+    """
+    from regrex.evaluation.validated_enhancers import model_output_subdir
+
+    labels = {model: model_output_subdir(model) for model in models}
+    for widen in (lambda model: f"{Path(model).parent.name}/{model_output_subdir(model)}", str):
+        counts = Counter(labels.values())
+        if max(counts.values(), default=0) == 1:
+            break
+        labels = {model: widen(model) if counts[label] > 1 else label for model, label in labels.items()}
+    return labels
+
+
 def _celltype_curve_colors(n_celltypes: int, *, overall: bool) -> list[str]:
     """Return ordered colours for per-cell-type curves plus black for the overall curve."""
     from regrex.plotting import ordered_colors
@@ -201,30 +222,30 @@ def plot_min_gap_per_celltype(per_row_positives: pd.DataFrame, out: Path) -> Non
         logger.warning("Skipping min_gap_per_celltype: no positive rows")
         return
 
-    with publication_style():
+    with publication_style():  # stays active while drawing, so every font matches
         fig, ax = plt.subplots(figsize=(max(3.5, 0.4 * len(kept_labels) + 1.5), 3.0))
-    positions = np.arange(len(kept_labels)) + 1
-    parts = ax.violinplot(data, positions=positions, showmeans=False, showmedians=True, showextrema=True)
-    bodies = parts["bodies"]
-    assert isinstance(bodies, list)
-    for body in bodies:
-        body.set_facecolor(SIGNAL_COLORS["predicted"])
-        body.set_edgecolor("none")
-        body.set_alpha(0.5)
-    rng = np.random.default_rng(0)
-    for pos, values in zip(positions, data, strict=True):
-        jitter = rng.uniform(-0.15, 0.15, size=values.size)
-        ax.scatter(pos + jitter, values, color=SIGNAL_COLORS["neutral"], s=5, alpha=0.6, zorder=3, linewidths=0)
-    ax.set_xticks(positions)
-    ax.set_xticklabels(
-        [f"{label}\n(n={n})" for label, n in zip(kept_labels, counts, strict=True)], rotation=45, ha="right"
-    )
-    ax.axhline(0, color="gray", linestyle=":", linewidth=0.6)
-    ax.set_ylabel("min-gap")
-    ax.set_title("Per cell type prediction-confidence gap (positives only)")
-    fig.tight_layout()
-    fig.savefig(out, dpi=300)
-    plt.close(fig)
+        positions = np.arange(len(kept_labels)) + 1
+        parts = ax.violinplot(data, positions=positions, showmeans=False, showmedians=True, showextrema=True)
+        bodies = parts["bodies"]
+        assert isinstance(bodies, list)
+        for body in bodies:
+            body.set_facecolor(SIGNAL_COLORS["predicted"])
+            body.set_edgecolor("none")
+            body.set_alpha(0.5)
+        rng = np.random.default_rng(0)
+        for pos, values in zip(positions, data, strict=True):
+            jitter = rng.uniform(-0.15, 0.15, size=values.size)
+            ax.scatter(pos + jitter, values, color=SIGNAL_COLORS["neutral"], s=5, alpha=0.6, zorder=3, linewidths=0)
+        ax.set_xticks(positions)
+        ax.set_xticklabels(
+            [f"{label}\n(n={n})" for label, n in zip(kept_labels, counts, strict=True)], rotation=45, ha="right"
+        )
+        ax.axhline(0, color="gray", linestyle=":", linewidth=0.6)
+        ax.set_ylabel("min-gap")
+        ax.set_title("Per cell type prediction-confidence gap (positives only)")
+        fig.tight_layout()
+        fig.savefig(out, dpi=300)
+        plt.close(fig)
 
 
 def plot_accuracy_per_celltype_by_model(per_row_full: pd.DataFrame, out: Path, model_col: str = "model") -> None:
@@ -243,7 +264,6 @@ def plot_accuracy_per_celltype_by_model(per_row_full: pd.DataFrame, out: Path, m
         model_col: Column identifying the model.
     """
     # Deferred import avoids a module cycle (validated_enhancers imports this module).
-    from regrex.evaluation.validated_enhancers import model_output_subdir
 
     required = {model_col, "target_label", "predicted_top1_track", "target_tracks"}
     missing = required - set(per_row_full.columns)
@@ -278,9 +298,13 @@ def plot_accuracy_per_celltype_by_model(per_row_full: pd.DataFrame, out: Path, m
 
     table = accuracy.T  # groups (cell types) as index, series (models) as columns
     table.index = [f"{label}\n(n={n})" for label, n in zip(labels, n_per_label.tolist(), strict=True)]
-    table.columns = [model_output_subdir(model) for model in models]
+    display = _model_display_names(models)
+    table.columns = [display[model] for model in models]
     fig = plot_grouped_bars(
         table,
+        colors=list(
+            ordered_colors(table.columns).values()
+        ),  # past eight models hues are ordered; labels carry identity
         ylabel="top-1 accuracy",
         title=f"Per cell type top-1 accuracy by model ({len(models)} model{'s' if len(models) != 1 else ''})",
         figsize=(max(4.0, 0.5 * len(labels) + 1.5), 3.0),

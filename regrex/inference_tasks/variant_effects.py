@@ -405,29 +405,29 @@ def _plot_track_distribution(
 
     from regrex.plotting import SIGNAL_COLORS, publication_style
 
-    with publication_style():
+    with publication_style():  # stays active while drawing, so every font matches
         fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.6))
 
-    ax = axes[0]
-    ax.hist(deltas, bins=60, color=SIGNAL_COLORS["neutral"], edgecolor="none", alpha=0.85)
-    ax.axvline(0, color="black", linewidth=0.8, linestyle="--", label="Zero")
-    ax.set_xlabel(f"Δ prediction ({track_name})")
-    ax.set_ylabel("Number of variants")
-    ax.set_title(f"Signed effect distribution — {track_name}")
-    ax.legend()
+        ax = axes[0]
+        ax.hist(deltas, bins=60, color=SIGNAL_COLORS["neutral"], edgecolor="none", alpha=0.85)
+        ax.axvline(0, color="black", linewidth=0.8, linestyle="--", label="Zero")
+        ax.set_xlabel(f"Δ prediction ({track_name})")
+        ax.set_ylabel("Number of variants")
+        ax.set_title(f"Signed effect distribution — {track_name}")
+        ax.legend()
 
-    ax = axes[1]
-    ax.hist(abs_deltas, bins=60, color=SIGNAL_COLORS["neutral"], edgecolor="none", alpha=0.85)
-    ax.axvline(threshold, color=SIGNAL_COLORS["highlight"], linewidth=1.2, label=f"Threshold = {threshold:.4f}")
-    n_above = (abs_deltas >= threshold).sum()
-    ax.set_xlabel(f"|Δ| prediction ({track_name})")
-    ax.set_ylabel("Number of variants")
-    ax.set_title(f"Absolute effect with threshold — {track_name}\n({n_above} variants selected)")
-    ax.legend()
+        ax = axes[1]
+        ax.hist(abs_deltas, bins=60, color=SIGNAL_COLORS["neutral"], edgecolor="none", alpha=0.85)
+        ax.axvline(threshold, color=SIGNAL_COLORS["highlight"], linewidth=1.2, label=f"Threshold = {threshold:.4f}")
+        n_above = (abs_deltas >= threshold).sum()
+        ax.set_xlabel(f"|Δ| prediction ({track_name})")
+        ax.set_ylabel("Number of variants")
+        ax.set_title(f"Absolute effect with threshold — {track_name}\n({n_above} variants selected)")
+        ax.legend()
 
-    fig.tight_layout()
-    fig.savefig(output_path, dpi=dpi, bbox_inches="tight")
-    plt.close(fig)
+        fig.tight_layout()
+        fig.savefig(output_path, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
 
 
 def _generate_plots(
@@ -515,18 +515,18 @@ def _plot_histogram(result_df, delta_col, tname, safe_tname, output_dir, *, dpi:
     """Save distribution histogram for one track."""
     from regrex.plotting import SIGNAL_COLORS, publication_style
 
-    with publication_style():
+    with publication_style():  # stays active while drawing, so every font matches
         fig, ax = plt.subplots(figsize=(3.5, 2.4))
-    deltas = result_df[delta_col].dropna().to_numpy()
-    ax.hist(deltas, bins=60, color=SIGNAL_COLORS["neutral"], edgecolor="none", alpha=0.85)
-    ax.axvline(0, color="black", linewidth=0.8, linestyle="--")
-    ax.set_xlabel(f"Δ prediction ({tname})")
-    ax.set_ylabel("Number of variants")
-    ax.set_title(f"SAD distribution — {tname}")
-    fig.tight_layout()
-    hist_path = output_dir / f"variant_effects_histogram_{safe_tname}.png"
-    fig.savefig(hist_path, dpi=dpi, bbox_inches="tight")
-    plt.close(fig)
+        deltas = result_df[delta_col].dropna().to_numpy()
+        ax.hist(deltas, bins=60, color=SIGNAL_COLORS["neutral"], edgecolor="none", alpha=0.85)
+        ax.axvline(0, color="black", linewidth=0.8, linestyle="--")
+        ax.set_xlabel(f"Δ prediction ({tname})")
+        ax.set_ylabel("Number of variants")
+        ax.set_title(f"SAD distribution — {tname}")
+        fig.tight_layout()
+        hist_path = output_dir / f"variant_effects_histogram_{safe_tname}.png"
+        fig.savefig(hist_path, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
     logger.info(f"Saved histogram to {hist_path}")
 
 

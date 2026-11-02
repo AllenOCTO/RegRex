@@ -9,7 +9,14 @@ import numpy as np
 from scipy import stats
 
 from regrex.plotting.palettes import SIGNAL_COLORS
-from regrex.plotting.style import COLUMN_WIDTH, MAX_SCATTER_POINTS, check_point_budget, legend_below, resolve_axes
+from regrex.plotting.style import (
+    COLUMN_WIDTH,
+    MAX_SCATTER_POINTS,
+    check_point_budget,
+    legend_below,
+    resolve_axes,
+    styled,
+)
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -43,6 +50,7 @@ def paired_metrics(
     return result
 
 
+@styled
 def plot_measured_predicted(
     measured: np.ndarray,
     predicted: np.ndarray,

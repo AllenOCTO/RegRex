@@ -92,6 +92,7 @@ class CorrelationHeatmapCallback(L.Callback):
         fig = plot_heatmap(
             np.array(values).reshape(-1, 1),
             row_labels=celltypes,
+            max_tick_labels=len(celltypes),  # every track stays identifiable; the figure is height-scaled
             col_labels=["Correlation"],
             kind="diverging",
             vmin=-1,
@@ -138,25 +139,24 @@ class CorrelationHeatmapCallback(L.Callback):
         n_species = len(species_correlations)
         # get the maximum number of cell types across species
         max_celltypes = max(len(corr_dict) for corr_dict in species_correlations.values())
-        with publication_style():
+        with publication_style():  # stays active while the panels are drawn, so every font matches
             fig, axes = plt.subplots(
                 1, n_species, figsize=(3.2 * n_species, max(2.5, max_celltypes * 0.28 + 1.0)), squeeze=False
             )
-
-        for ax, (species, corr_dict) in zip(axes[0], species_correlations.items(), strict=True):
-            plot_heatmap(
-                np.array(list(corr_dict.values())).reshape(-1, 1),
-                row_labels=list(corr_dict.keys()),
-                col_labels=["Correlation"],
-                kind="diverging",
-                vmin=-1,
-                vmax=1,
-                annotate=True,
-                fmt=".3f",
-                colorbar_label="Pearson correlation",
-                title=f"{species} - Epoch {epoch}",
-                ax=ax,
-            )
-
-        fig.tight_layout()
+            for ax, (species, corr_dict) in zip(axes[0], species_correlations.items(), strict=True):
+                plot_heatmap(
+                    np.array(list(corr_dict.values())).reshape(-1, 1),
+                    row_labels=list(corr_dict.keys()),
+                    col_labels=["Correlation"],
+                    kind="diverging",
+                    vmin=-1,
+                    vmax=1,
+                    annotate=True,
+                    fmt=".3f",
+                    colorbar_label="Pearson correlation",
+                    title=f"{species} - Epoch {epoch}",
+                    max_tick_labels=max_celltypes,
+                    ax=ax,
+                )
+            fig.tight_layout()
         return fig

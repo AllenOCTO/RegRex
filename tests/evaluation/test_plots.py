@@ -193,3 +193,69 @@ def test_plot_writes_file(tmp_path):
         normalize="per_enhancer",
     )
     assert out.exists() and out.stat().st_size > 0
+
+
+def _roc_df_for(models: list[str]) -> pd.DataFrame:
+    rows: list[dict] = []
+    for index, model in enumerate(models):
+        # even models rank positives first (AUC 1), odd ones invert the ranking (AUC 0)
+        scores = [0.9, 0.8, 0.2, 0.1] if index % 2 == 0 else [0.1, 0.2, 0.8, 0.9]
+        for score, pos in zip(scores, [True, True, False, False], strict=True):
+            rows.append({"model": model, "best_target_score": score, "is_positive": pos})
+    return pd.DataFrame(rows)
+
+
+def test_roc_overall_keeps_models_with_identical_checkpoint_basenames(tmp_path: Path) -> None:
+    figures: list = []
+    real_plot_roc = regrex.evaluation.plots.plot_roc
+
+    def capture(curves, **kwargs):
+        figures.append(real_plot_roc(curves, **kwargs))
+        return figures[-1]
+
+    with patch("regrex.evaluation.plots.plot_roc", side_effect=capture):
+        plot_roc_overall(_roc_df_for(["/runA/best.ckpt", "/runB/best.ckpt"]), tmp_path / "roc.png")
+
+    labels = [t.get_text() for t in figures[0].axes[0].get_legend().get_texts() if t.get_text() != "chance"]
+    assert len(labels) == 2
+    assert any(label.startswith("runA/best ") and "AUC = 1.00" in label for label in labels)
+    assert any(label.startswith("runB/best ") and "AUC = 0.00" in label for label in labels)
+
+
+def test_roc_overall_saved_image_contains_the_legend(tmp_path: Path) -> None:
+    figures: list = []
+    real_plot_roc = regrex.evaluation.plots.plot_roc
+
+    def capture(curves, **kwargs):
+        figures.append(real_plot_roc(curves, **kwargs))
+        return figures[-1]
+
+    out = tmp_path / "roc_overall.png"
+    with patch("regrex.evaluation.plots.plot_roc", side_effect=capture):
+        plot_roc_overall(_roc_df(), out)
+    fig = figures[0]
+    fig.canvas.draw()
+    box = fig.axes[0].get_legend().get_window_extent(fig.canvas.get_renderer())
+    assert box.y0 >= 0 and box.x0 >= 0 and box.x1 <= fig.bbox.width, "legend lies inside the saved canvas"
+    assert out.exists()
+
+
+def test_accuracy_plot_handles_nine_models(tmp_path: Path) -> None:
+    rows: list[dict] = []
+    models = [f"/zoo/model_{index}.ckpt" for index in range(9)]
+    for model in models:
+        for label in ["CellA", "CellB"]:
+            rows.append({"model": model, "target_label": label, "predicted_top1_track": "tA", "target_tracks": ["tA"]})
+    figures: list = []
+    real = regrex.evaluation.plots.plot_grouped_bars
+
+    def capture(table, **kwargs):
+        figures.append(real(table, **kwargs))
+        return figures[-1]
+
+    out = tmp_path / "accuracy.png"
+    with patch("regrex.evaluation.plots.plot_grouped_bars", side_effect=capture):
+        plot_accuracy_per_celltype_by_model(pd.DataFrame(rows), out)
+    assert out.exists()
+    legend_labels = [t.get_text() for t in figures[0].axes[0].get_legend().get_texts()]
+    assert legend_labels == [f"model_{index}" for index in range(9)]

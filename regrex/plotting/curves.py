@@ -9,12 +9,13 @@ import numpy as np
 from sklearn.metrics import auc, roc_curve
 
 from regrex.plotting.palettes import SIGNAL_COLORS, ordered_colors
-from regrex.plotting.style import COLUMN_WIDTH, legend_below, resolve_axes
+from regrex.plotting.style import COLUMN_WIDTH, legend_below, resolve_axes, styled
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
 
+@styled
 def plot_roc(
     curves: Mapping[str, tuple[np.ndarray, np.ndarray]],
     *,

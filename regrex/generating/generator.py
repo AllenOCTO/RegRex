@@ -2165,6 +2165,41 @@ class LedidiGenerator:
 
         return changes
 
+    def _display_track_names(self, target_metadata: list[dict], sparsity_mode: str, n_tracks: int) -> list[str]:
+        """Name the ``n_tracks`` prediction columns model by model, in output order.
+
+        Sparse (``"ignore"``) outputs hold only each model's selected tracks, named by
+        ``track_names_resolved`` or, for index-based targets, by looking each model's
+        ``selected_tracks`` up in that model's own track names. Zero-mode outputs hold every track
+        of every model. When the metadata cannot account for every column, the columns are
+        numbered rather than given a plausible name.
+        """
+        per_model_names = self._get_all_track_names()
+        names: list[str] = []
+        if sparsity_mode != "ignore":
+            names = [name for model_names in per_model_names for name in model_names]
+        elif len(target_metadata) != len(per_model_names):
+            logger.warning(
+                "Cannot name prediction columns: %d metadata entries for %d models",
+                len(target_metadata),
+                len(per_model_names),
+            )
+        else:
+            for meta, model_names in zip(target_metadata, per_model_names, strict=True):
+                resolved = meta.get("track_names_resolved")
+                if resolved:
+                    names.extend(resolved)
+                    continue
+                for selected in meta.get("selected_tracks", []):
+                    in_range = isinstance(selected, int) and 0 <= selected < len(model_names)
+                    names.append(model_names[selected] if in_range else str(selected))
+        if len(names) != n_tracks:
+            logger.warning(
+                "Metadata names %d tracks but predictions have %d columns; numbering them", len(names), n_tracks
+            )
+            return [f"track {i}" for i in range(n_tracks)]
+        return names
+
     @staticmethod
     def _log_signal_heatmap(
         data: np.ndarray,
@@ -2199,6 +2234,7 @@ class LedidiGenerator:
             xlabel=xlabel,
             ylabel="Sequence",
             title=title,
+            max_tick_labels=max(len(columns), len(rows)),  # the figure grows with the track count
             figsize=(max(6.0, len(columns) * 0.18), len(rows) * 0.45 + 1.4),
         )
         wandb.log({key: wandb.Image(fig)})
@@ -2230,23 +2266,9 @@ class LedidiGenerator:
         track_names_resolved = agg_meta["track_names_resolved"]
         sparsity_mode = agg_meta["sparsity_mode"]
 
-        # Use selected names for sparse outputs and full model names for zero-mode outputs.
-        all_track_names = [name for names in self._get_all_track_names() for name in names]
-        if sparsity_mode == "ignore" and track_names_resolved:
-            display_track_names = track_names_resolved
-        else:
-            display_track_names = all_track_names
-
-        # Create comparison data for heatmap
         n_tracks = len(original_pred)
         n_seqs = designed_preds.shape[0]
-        if len(display_track_names) != n_tracks:
-            # Legacy index-based targets keep only the selected columns; name them by their indices.
-            indices = agg_meta.get("track_indices") or []
-            if len(indices) == n_tracks and all(0 <= i < len(all_track_names) for i in indices):
-                display_track_names = [all_track_names[i] for i in indices]
-            else:
-                display_track_names = [f"track {i}" for i in range(n_tracks)]
+        display_track_names = self._display_track_names(target_metadata, sparsity_mode, n_tracks)
 
         comparison_rows = [original_pred[np.newaxis, :]]
         row_labels = ["Original"]

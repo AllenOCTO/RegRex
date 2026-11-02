@@ -191,7 +191,7 @@ def test_plot_draws_one_row_per_track_for_cell_type_comparison(model):
     figure = result.plot(0, None)
     assert [ax.get_ylabel() for ax in figure.axes] == list(result.tracks)
     assert len({ax.get_ylim() for ax in figure.axes}) == 1  # shared scale across cell types
-    assert figure.axes[0].get_title() == f"seq_0 | {result.method}"
+    assert figure.axes[0].get_title(loc="left") == f"seq_0 | {result.method}"
     one_row = result.plot(0, [result.tracks[0]], style="bar")
     assert len(one_row.axes) == 1 and one_row.axes[0].get_ylabel() == result.tracks[0]
     with pytest.raises(TypeError, match="one axes per track"):

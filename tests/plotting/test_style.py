@@ -1,9 +1,11 @@
 """Style contract: no global state changes, axes ownership, budgets and exports."""
 
+import re
 import warnings
 
 import matplotlib as mpl
 import matplotlib.pyplot as plt
+import numpy as np
 import pytest
 
 from regrex.plotting import (
@@ -27,7 +29,6 @@ def test_publication_style_restores_global_rc():
         assert mpl.rcParams["axes.spines.top"] is False
     after = dict(mpl.rcParams)
     assert after == before
-    assert PUBLICATION_RC["font.size"] != before["font.size"] or True  # style is opt-in only
 
 
 def test_resolve_axes_reports_ownership():
@@ -122,4 +123,59 @@ def test_legend_below_without_entries_or_with_mismatched_labels():
     assert legend_below(ax) is None
     with pytest.raises(ValueError, match="labels must match handles"):
         legend_below(ax, [ax.plot([0, 1])[0]], ["a", "b"])
+    plt.close(fig)
+
+
+def test_export_keeps_the_requested_canvas(tmp_path):
+    fig, ax = plt.subplots()
+    ax.plot([0, 1], [0, 1], label="trend")
+    ax.set_xlabel("a long x label that must fit inside the canvas")
+    legend_below(ax)
+    png, pdf = export_figure(fig, tmp_path / "fig", formats=("png", "pdf"), dpi=72, width=3.5, height=2.5)
+    from PIL import Image
+
+    assert Image.open(png).size == (252, 180)
+    media_box = re.search(rb"/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)", pdf.read_bytes())
+    assert media_box and (float(media_box.group(1)), float(media_box.group(2))) == (252.0, 180.0)
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    legend_box = ax.get_legend().get_window_extent(renderer)
+    assert legend_box.y0 >= 0 and legend_box.x0 >= 0 and legend_box.x1 <= fig.bbox.width  # inside the canvas
+    plt.close(fig)
+
+
+def test_legend_below_wraps_to_the_figure_width():
+    fig, ax = plt.subplots(figsize=(3.5, 3.5))
+    for name in ["V1_human_DCNN_2048 (AUC=1.000, n=4)", "V1_mouse_DCNN_2048 (AUC=1.000, n=4)", "chance"]:
+        ax.plot([0, 1], [0, 1], label=name)
+    legend = legend_below(ax, max_columns=3)
+    fig.tight_layout()
+    fig.canvas.draw()
+    box = legend.get_window_extent(fig.canvas.get_renderer())
+    assert legend._ncols < 3
+    assert box.x0 >= 0 and box.x1 <= fig.bbox.width and box.y0 >= 0
+    plt.close(fig)
+
+
+def test_styled_helpers_keep_the_style_while_drawing_and_honour_caller_overrides():
+    from regrex.plotting import plot_heatmap
+
+    fig = plot_heatmap(np.arange(6.0).reshape(2, 3), annotate=True, colorbar=True)
+    annotation = fig.axes[0].texts[0]
+    assert annotation.get_fontsize() == PUBLICATION_RC["xtick.labelsize"]
+    assert fig.axes[1].yaxis.get_ticklabels()[0].get_fontsize() == PUBLICATION_RC["ytick.labelsize"]
+    assert fig.axes[0].xaxis.label.get_fontsize() == PUBLICATION_RC["axes.labelsize"]
+    plt.close(fig)
+    with publication_style(**{"axes.labelsize": 16, "xtick.labelsize": 12}):
+        fig = plot_heatmap(np.arange(6.0).reshape(2, 3), annotate=True, xlabel="x")
+    assert fig.axes[0].xaxis.label.get_fontsize() == 16  # the caller's override is not reset
+    assert fig.axes[0].texts[0].get_fontsize() == 12
+    plt.close(fig)
+    fig, ax = plt.subplots()  # caller-owned axes keep the caller's rc
+    plot_heatmap(np.arange(6.0).reshape(2, 3), ax=ax, xlabel="x")
+    assert (
+        ax.xaxis.label.get_fontsize() == mpl.rcParams["axes.labelsize"]
+        or ax.xaxis.label.get_fontsize()
+        == mpl.font_manager.FontProperties(size=mpl.rcParams["axes.labelsize"]).get_size_in_points()
+    )
     plt.close(fig)

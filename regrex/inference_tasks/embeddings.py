@@ -212,21 +212,21 @@ def _plot_scatter(
     """Save a scatter plot with one panel per colour column."""
     from regrex.plotting import ordered_colors, publication_style
 
-    with publication_style():
+    with publication_style():  # stays active while drawing, so every font matches
         fig, axes = plt.subplots(1, len(color_cols), figsize=(4.0 * len(color_cols), 3.4), squeeze=False)
-    for ax, col in zip(axes[0], color_cols, strict=True):
-        categories = meta[col].astype(str)
-        colors = ordered_colors(sorted(categories.unique()))
-        for name, color in colors.items():
-            rows = categories == name
-            ax.scatter(
-                meta.loc[rows, x_col], meta.loc[rows, y_col], s=6, alpha=0.7, color=color, linewidths=0, label=name
-            )
-        ax.set_xlabel(x_col)
-        ax.set_ylabel(y_col)
-        ax.set_title(f"Coloured by {col}")
-        ax.legend(bbox_to_anchor=(1.02, 1), loc="upper left", markerscale=2, ncol=1 + len(colors) // 20)
-    fig.tight_layout()
-    fig.savefig(output_dir / filename, dpi=dpi, bbox_inches="tight")
-    plt.close(fig)
+        for ax, col in zip(axes[0], color_cols, strict=True):
+            categories = meta[col].astype(str)
+            colors = ordered_colors(sorted(categories.unique()))
+            for name, color in colors.items():
+                rows = categories == name
+                ax.scatter(
+                    meta.loc[rows, x_col], meta.loc[rows, y_col], s=6, alpha=0.7, color=color, linewidths=0, label=name
+                )
+            ax.set_xlabel(x_col)
+            ax.set_ylabel(y_col)
+            ax.set_title(f"Coloured by {col}")
+            ax.legend(bbox_to_anchor=(1.02, 1), loc="upper left", markerscale=2, ncol=1 + len(colors) // 20)
+        fig.tight_layout()
+        fig.savefig(output_dir / filename, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
     logger.info(f"Saved plot to {output_dir / filename}")
