@@ -233,10 +233,9 @@ class TestInitialization:
         assert module.model is not None
         assert module.loss_fn is not None
 
-    def test_model_species_can_preserve_checkpoint_heads(self, multi_species_config: DictConfig):
+    def test_target_names_preserve_checkpoint_heads(self, multi_species_config: DictConfig):
         """Training one species can retain every head represented in a checkpoint."""
         multi_species_config.species = ["human"]
-        multi_species_config.model_species = ["human", "mouse"]
 
         module = BaseLightningModule(**multi_species_config)
 
@@ -251,7 +250,6 @@ class TestInitialization:
         assert hasattr(module, "hparams")
         assert module.hparams.mode == "single-species"
         assert module.hparams.species == ["Homo_sapiens"]
-        assert module.hparams.model_species == ["Homo_sapiens"]
 
     def test_species_list_conversion(self, single_species_config: DictConfig):
         """Test that single species is converted to list."""

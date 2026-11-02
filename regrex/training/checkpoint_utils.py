@@ -12,7 +12,6 @@ The Hydra runtime output directory is looked up internally via
 from pathlib import Path
 
 import hydra
-import torch
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
@@ -21,75 +20,6 @@ from regrex.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 _WANDB_RUN_ID_FILENAME = "wandb_run_id.txt"
-
-
-def _load_checkpoint(checkpoint_path: Path | str) -> dict:
-    """Load a Lightning checkpoint on CPU.
-
-    Args:
-        checkpoint_path: Lightning checkpoint to load.
-
-    Returns:
-        Deserialized checkpoint dictionary.
-
-    Raises:
-        FileNotFoundError: If the checkpoint does not exist.
-        ValueError: If the checkpoint is not a dictionary.
-    """
-    path = Path(checkpoint_path).expanduser().resolve()
-    if not path.is_file():
-        logger.error("Checkpoint does not exist: %s", path)
-        raise FileNotFoundError(f"Checkpoint does not exist: {path}")
-
-    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-    if not isinstance(checkpoint, dict):
-        logger.error("Expected checkpoint dictionary at %s, got %s", path, type(checkpoint).__name__)
-        raise ValueError(f"Expected checkpoint dictionary, got {type(checkpoint).__name__}")
-    return checkpoint
-
-
-def load_checkpoint_hparams(checkpoint_path: Path | str) -> dict:
-    """Load saved Lightning hyperparameters without restoring training state.
-
-    Args:
-        checkpoint_path: Lightning checkpoint containing ``hyper_parameters``.
-
-    Returns:
-        Saved hyperparameter dictionary.
-
-    Raises:
-        ValueError: If ``hyper_parameters`` is absent or malformed.
-    """
-    checkpoint = _load_checkpoint(checkpoint_path)
-    hparams = checkpoint.get("hyper_parameters")
-    if not isinstance(hparams, dict):
-        logger.error("Checkpoint %s has no hyper_parameters dictionary", checkpoint_path)
-        raise ValueError("Checkpoint has no hyper_parameters dictionary")
-    return hparams
-
-
-def apply_warm_start(model: torch.nn.Module, checkpoint_path: Path | str) -> None:
-    """Load model weights while leaving optimizer and step state fresh.
-
-    Args:
-        model: Lightning module whose parameters should be initialized.
-        checkpoint_path: Lightning checkpoint containing a ``state_dict``.
-
-    Raises:
-        ValueError: If ``state_dict`` is absent or malformed.
-    """
-    checkpoint = _load_checkpoint(checkpoint_path)
-    state_dict = checkpoint.get("state_dict")
-    if not isinstance(state_dict, dict):
-        logger.error("Checkpoint %s has no state_dict dictionary", checkpoint_path)
-        raise ValueError("Checkpoint has no state_dict dictionary")
-
-    logger.info("Warm-starting weights from checkpoint: %s", Path(checkpoint_path).expanduser().resolve())
-    incompatible = model.load_state_dict(state_dict, strict=False)
-    if incompatible.missing_keys:
-        logger.warning("Warm start missing keys: %s", incompatible.missing_keys)
-    if incompatible.unexpected_keys:
-        logger.warning("Warm start unexpected keys: %s", incompatible.unexpected_keys)
 
 
 def _get_run_dir() -> Path:
@@ -225,10 +155,6 @@ def setup_logger_with_wandb_resume(
         # wandb.init; any failure (e.g. offline / no W&B key) is non-fatal.
         try:
             run_id = lightning_logger.experiment.id
-            if callable(run_id):
-                run_id = run_id()
-            if not isinstance(run_id, str):
-                raise TypeError(f"Expected W&B run ID string, got {type(run_id).__name__}")
             save_wandb_run_id(run_dir, run_id)
             log.info(f"W&B run ID saved: {run_id}")
         except Exception as exc:  # pragma: no cover

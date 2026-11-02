@@ -53,12 +53,7 @@ from regrex._config import _config_path
 from regrex.data.loading.lightning_datamodule import ZarrDataModule
 from regrex.models.base import BaseModel
 from regrex.models.lightning_module import BaseLightningModule
-from regrex.training.checkpoint_utils import (
-    apply_warm_start,
-    load_checkpoint_hparams,
-    resolve_ckpt_path,
-    setup_logger_with_wandb_resume,
-)
+from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
 from regrex.training.run_metadata import RunMetadata
 from regrex.training.two_stage import run_second_stage
 from regrex.utils.logger import setup_logger
@@ -158,6 +153,10 @@ def fit(
 ) -> FitOutcome:
     """Train and validate one composed training config; the core path behind the CLI and ``Training.run``.
 
+    ``warm_start_from`` strictly reloads a trusted architecture-declared checkpoint
+    through Lightning, then trains its network with fresh run components. The
+    checkpoint's architecture replaces ``cfg.model`` in the recorded run config.
+
     Args:
         cfg: Composed ``config_train`` or ``config_finetune`` config.
         run_dir: Run output directory, for auto-resume and the W&B run ID.
@@ -174,6 +173,11 @@ def fit(
             checkpoint carries with the resolved run config (:class:`RunMetadata`).
     """
     is_finetuning = cfg.get("finetuning") is not None
+    warm_start_from = cfg.get("warm_start_from")
+    if warm_start_from and (network is not None or is_finetuning):
+        msg = "Use warm_start_from without a supplied network or finetuning config."
+        logger.error(msg)
+        raise ValueError(msg)
 
     # Preflight: reject an invalid two-stage config now, before Stage 1 spends any compute.
     _validate_two_stage_config(cfg, is_finetuning)
@@ -204,6 +208,7 @@ def fit(
             target_names = datamodule.train_dataset.celltype_names
             input_length = datamodule.input_length
 
+        data_target_names = target_names
         # Use target_names from model config if explicitly set (training only)
         if not is_finetuning and cfg.model.get("target_names") is not None:
             target_names = cfg.model.target_names
@@ -240,27 +245,31 @@ def fit(
             logger.info(f"Initializing {model_choice} model in {cfg.mode} mode...")
             model_config = cfg.model
 
-        model_species = None
-        warm_start_from = cfg.get("warm_start_from")
         if warm_start_from:
-            checkpoint_hparams = load_checkpoint_hparams(warm_start_from)
-            checkpoint_target_names = checkpoint_hparams.get("target_names")
-            model_species = checkpoint_hparams.get("model_species", checkpoint_hparams.get("species"))
-            if checkpoint_target_names is None or model_species is None:
-                msg = "Warm-start checkpoint must contain target_names and species hyperparameters."
+            source = BaseLightningModule.load_from_checkpoint(
+                warm_start_from, map_location="cpu", strict=True, weights_only=False
+            )
+            model_config = source.hparams["model_config"]
+            if not model_config or "_target_" not in model_config:
+                msg = "warm_start_from requires a declared model architecture; use finetuning for adapted models."
                 logger.error(msg)
                 raise ValueError(msg)
-            if isinstance(target_names, Mapping):
+            network = source.model
+            checkpoint_target_names = network.target_names
+            if isinstance(data_target_names, Mapping):
                 matches_data = isinstance(checkpoint_target_names, Mapping) and all(
-                    checkpoint_target_names.get(species) == list(names) for species, names in target_names.items()
+                    checkpoint_target_names.get(species) == list(names) for species, names in data_target_names.items()
                 )
             else:
-                matches_data = checkpoint_target_names == list(target_names)
+                matches_data = checkpoint_target_names == list(data_target_names)
             if not matches_data:
                 msg = "Warm-start checkpoint must preserve the data's ordered targets for every training species."
                 logger.error(msg)
                 raise ValueError(msg)
             target_names = checkpoint_target_names
+            cfg = DictConfig(OmegaConf.to_container(cfg, resolve=False))
+            cfg.model = model_config
+            del source
 
         model = BaseLightningModule(
             mode=cfg.mode,
@@ -277,11 +286,7 @@ def fit(
             input_length=input_length,
             network=network,
             loss_fn=loss,
-            model_species=model_species,
         )
-
-        if warm_start_from:
-            apply_warm_start(model, warm_start_from)
 
         # Instantiate callbacks
         logger.info("Setting up callbacks...")

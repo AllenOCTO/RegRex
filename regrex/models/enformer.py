@@ -704,18 +704,6 @@ def load_enformer_from_lightning_checkpoint(
     hyper_parameters = checkpoint.get("hyper_parameters", {})
     model_config = hyper_parameters.get("model_config", {})
 
-    if "model_species" not in hyper_parameters:
-        head_prefix = "model.model._heads."
-        checkpoint_species = list(
-            dict.fromkeys(
-                key[len(head_prefix) :].split(".", maxsplit=1)[0]
-                for key in checkpoint.get("state_dict", {})
-                if key.startswith(head_prefix)
-            )
-        )
-        if checkpoint_species:
-            hyper_parameters["model_species"] = checkpoint_species
-
     input_length = model_config.get("input_length", ENFORMER_DEFAULT_INPUT_LENGTH)
     bin_size = model_config.get("bin_size", ENFORMER_DEFAULT_BIN_SIZE)
     output_bins = model_config.get("output_bins", ENFORMER_DEFAULT_OUTPUT_BINS)

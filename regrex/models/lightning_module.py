@@ -33,6 +33,7 @@ e.g. ``train__corr__human``, ``val__corr__mouse__track1``.
 """
 
 import copy
+from collections.abc import Mapping
 from typing import Any, Literal, cast
 
 import hydra
@@ -88,7 +89,6 @@ class BaseLightningModule(L.LightningModule):
         input_length: int | None = None,
         network: BaseModel | None = None,
         loss_fn: nn.Module | None = None,
-        model_species: str | list[str] | None = None,
     ):
         """
         Args:
@@ -103,8 +103,6 @@ class BaseLightningModule(L.LightningModule):
                 unchanged, so a checkpoint reloads without it.
             loss_fn: A live loss to train with as is, instead of instantiating
                 ``loss_fn_config`` (then ``None``); it is not saved in the hyperparameters.
-            model_species: Species heads to construct when the checkpoint contains
-                more species than the current training data.
         """
         super().__init__()
         self.save_hyperparameters(
@@ -116,20 +114,12 @@ class BaseLightningModule(L.LightningModule):
                 "train_metrics_config",
                 "val_metrics_config",
                 "finetuning_config",
-                "model_species",
                 "species",
                 "target_names",
                 "network",
                 "loss_fn",
             ]
         )
-        training_species = [species] if isinstance(species, str) else list(_to_plain(species))
-        if model_species is None:
-            checkpoint_species = training_species
-        elif isinstance(model_species, str):
-            checkpoint_species = [model_species]
-        else:
-            checkpoint_species = list(_to_plain(model_species))
         # Save configs as plain Python dicts so torch.load(weights_only=True) can deserialize them.
         self.hparams.update(
             {
@@ -140,8 +130,7 @@ class BaseLightningModule(L.LightningModule):
                 "train_metrics_config": _to_plain(train_metrics_config),
                 "val_metrics_config": _to_plain(val_metrics_config),
                 "finetuning_config": _to_plain(finetuning_config),
-                "species": training_species,
-                "model_species": checkpoint_species,
+                "species": [species] if isinstance(species, str) else list(_to_plain(species)),
                 "target_names": _to_plain(target_names),
             }
         )
@@ -162,7 +151,7 @@ class BaseLightningModule(L.LightningModule):
             self.model = build_model_from_config(
                 model_config,
                 target_names=target_names,
-                species_list=checkpoint_species,
+                species_list=list(target_names) if isinstance(target_names, Mapping) else self.species,
             )
 
         # Copy configs so Hydra doesn't mutate them later

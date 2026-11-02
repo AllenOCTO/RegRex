@@ -13,7 +13,6 @@ from regrex.data.storage.annotation_access import add_split
 from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.models.enformer import load_enformer_from_lightning_checkpoint
 from regrex.train import fit
-from regrex.training.checkpoint_utils import load_checkpoint_hparams
 from tests.data.store_helpers import make_store
 
 CONF = Path(__file__).resolve().parents[2] / "conf"
@@ -84,13 +83,15 @@ class CheckWarmStart(L.Callback):
     def on_fit_start(self, trainer, pl_module) -> None:
         assert trainer.global_step == 0
         assert not trainer.optimizers[0].state
+        assert trainer.lr_scheduler_configs[0].scheduler.last_epoch == 0
         assert pl_module.model.target_names == TRACKS
         for key, value in pl_module.model.state_dict().items():
             torch.testing.assert_close(value, self.expected[key])
         self.checked = True
 
 
-def test_phase2_warm_start_preserves_heads_and_resets_optimizer(tmp_path, monkeypatch):
+@pytest.fixture
+def phase1(tmp_path, monkeypatch):
     store = tmp_path / "data.zarr"
     for seed, (species, tracks) in enumerate(TRACKS.items()):
         make_store(store, species=species, input_length=2048, output_bins=7, track_ids=tracks, seed=seed)
@@ -101,6 +102,11 @@ def test_phase2_warm_start_preserves_heads_and_resets_optimizer(tmp_path, monkey
     first_path = Path(first.trainer.checkpoint_callback.last_model_path)
     assert first.trainer.global_step == 1 and first.trainer.optimizers[0].state
     expected = {key: value.detach().clone() for key, value in first.module.model.state_dict().items()}
+    return store, first_path, expected
+
+
+def test_phase2_warm_start_preserves_heads_and_resets_optimizer(phase1, tmp_path, monkeypatch):
+    store, first_path, expected = phase1
     check = CheckWarmStart(expected)
 
     second_dir = tmp_path / "phase2"
@@ -109,12 +115,17 @@ def test_phase2_warm_start_preserves_heads_and_resets_optimizer(tmp_path, monkey
         second_dir,
         monkeypatch,
         species=["human"],
-        extra=[f"+warm_start_from={first_path}", "learning_rate=0"],
+        extra=[f"+warm_start_from={first_path}", "learning_rate=0", "model.depth=2"],
     )
     second = fit(second_cfg, run_dir=second_dir, callbacks=[check])
     assert check.checked and second.trainer.global_step == 1
     second_path = Path(second.trainer.checkpoint_callback.last_model_path)
-    assert load_checkpoint_hparams(second_path)["model_species"] == ["human", "mouse"]
+    hparams = torch.load(second_path, map_location="cpu", weights_only=False)["hyper_parameters"]
+    assert hparams["species"] == ["human"]
+    assert hparams["target_names"] == TRACKS
+    assert hparams["model_config"]["depth"] == 1
+    assert second.metadata.config["model"]["depth"] == 1
+    assert second_cfg.model.depth == 2
     reloaded = load_enformer_from_lightning_checkpoint(second_path, map_location="cpu")
     assert reloaded.target_names == TRACKS
     inputs = torch.zeros(1, 2048, dtype=torch.long)
@@ -125,17 +136,32 @@ def test_phase2_warm_start_preserves_heads_and_resets_optimizer(tmp_path, monkey
         torch.testing.assert_close(actual[species], expected_output[species])
 
 
-def test_warm_start_rejects_relabelled_training_targets(tmp_path, monkeypatch):
-    store = tmp_path / "data.zarr"
-    make_store(store, input_length=2048, output_bins=7, track_ids=TRACKS["human"])
-    add_split(store, "human", "split", ["train", "train", "val", "val"], description="Test partitions.")
-    publish_target_metadata(store, "human", {"target": {"kind": "continuous"}})
+def test_warm_start_rejects_relabelled_training_targets(phase1, tmp_path, monkeypatch):
+    store, source, _ = phase1
     checkpoint = tmp_path / "source.ckpt"
-    torch.save(
-        {"hyper_parameters": {"species": ["human", "mouse"], "target_names": {**TRACKS, "human": ["h0", "h1"]}}},
-        checkpoint,
-    )
+    saved = torch.load(source, map_location="cpu", weights_only=False)
+    saved["hyper_parameters"]["target_names"]["human"] = ["h0", "h1"]
+    torch.save(saved, checkpoint)
     output = tmp_path / "phase2"
     cfg = _tiny_run(store, output, monkeypatch, species=["human"], extra=[f"+warm_start_from={checkpoint}"])
     with pytest.raises(ValueError, match="ordered targets"):
+        fit(cfg, run_dir=output)
+
+
+@pytest.mark.parametrize("difference", ["missing", "unexpected"])
+def test_warm_start_rejects_incompatible_model_weights(phase1, tmp_path, monkeypatch, difference):
+    store, source, _ = phase1
+    saved = torch.load(source, map_location="cpu", weights_only=False)
+    if difference == "missing":
+        key = next(key for key in saved["state_dict"] if key.startswith("model."))
+        del saved["state_dict"][key]
+        error = "Missing key"
+    else:
+        saved["state_dict"]["model.unexpected_weight"] = torch.zeros(1)
+        error = "Unexpected key"
+    checkpoint = tmp_path / "incompatible.ckpt"
+    torch.save(saved, checkpoint)
+    output = tmp_path / "phase2"
+    cfg = _tiny_run(store, output, monkeypatch, species=["human"], extra=[f"+warm_start_from={checkpoint}"])
+    with pytest.raises(RuntimeError, match=error):
         fit(cfg, run_dir=output)
