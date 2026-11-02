@@ -9,13 +9,11 @@ from regrex.plotting.annotations import mark_position, relative_ticks, shade_reg
 from regrex.plotting.bars import plot_grouped_bars, plot_signed_bars
 from regrex.plotting.curves import plot_roc
 from regrex.plotting.heatmaps import plot_heatmap
-from regrex.plotting.illustrated import REX_POSES, add_margin_note, add_rex, pixel_font, rex_image
 from regrex.plotting.logos import plot_contribution_scores, plot_contribution_tracks
 from regrex.plotting.palettes import (
     CATEGORY_COLORS,
     DIVERGING_CMAP,
     NUCLEOTIDE_COLORS,
-    REGREX_COLORS,
     SEQUENTIAL_CMAP,
     SIGNAL_COLORS,
     category_colors,
@@ -29,12 +27,10 @@ from regrex.plotting.scatter import paired_metrics, plot_measured_predicted
 from regrex.plotting.style import (
     COLUMN_WIDTH,
     DOUBLE_COLUMN_WIDTH,
-    ILLUSTRATED_RC,
     PUBLICATION_RC,
     PlotBudgetWarning,
     export_figure,
     font_scale_rc,
-    illustrated_style,
     legend_below,
     publication_style,
     style_axis,
@@ -45,17 +41,10 @@ __all__ = [
     "plot_contribution_tracks",
     "legend_below",
     "colors_for_labels",
-    "add_rex",
-    "add_margin_note",
-    "pixel_font",
-    "rex_image",
-    "REX_POSES",
-    "REGREX_COLORS",
     "CATEGORY_COLORS",
     "COLUMN_WIDTH",
     "DIVERGING_CMAP",
     "DOUBLE_COLUMN_WIDTH",
-    "ILLUSTRATED_RC",
     "NUCLEOTIDE_COLORS",
     "PUBLICATION_RC",
     "SEQUENTIAL_CMAP",
@@ -66,7 +55,6 @@ __all__ = [
     "create_track_plot",
     "export_figure",
     "font_scale_rc",
-    "illustrated_style",
     "mark_position",
     "nucleotide_color_scheme",
     "ordered_colors",

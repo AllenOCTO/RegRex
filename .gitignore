@@ -129,6 +129,3 @@ multi-species-comparison/*
 # beaker specific dockerfiles
 **Dockerfile.session
 **Dockerfile.experiment
-
-# packaged Rex cue for illustrated figures
-!regrex/plotting/assets/*.png
