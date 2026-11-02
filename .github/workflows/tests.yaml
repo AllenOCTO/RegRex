@@ -89,6 +89,8 @@ jobs:
       # skipped on hosted runners. See tests/conftest.py and docs/guides/training_acceptance.md.
       env:
         SUITE: ${{ needs.select.outputs.suite }}
+        # Each worker already has a CPU; more torch threads per worker oversubscribe the runner.
+        OMP_NUM_THREADS: "1"
       run: |
         # One worker per logical CPU. loadscope keeps each module (and its module-scoped
         # fixtures, such as the trained models in test_training_run.py) on one worker.
