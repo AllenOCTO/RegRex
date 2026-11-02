@@ -270,6 +270,97 @@ plt.show()
 # %% [markdown]
 # ## Training Enformer for parity with the Hydra CLI
 #
-# **TBD:** Link to the separate manuscript repository for the full two-stage
-# training recipe and evaluation. This tutorial teaches the API, not a parity
-# benchmark.
+# The CLI can train human and mouse together, then continue on human alone.
+# Phase 2 loads the final phase-1 weights, keeps both species heads, and starts
+# with a fresh optimizer, scheduler and step counter. It does not resume the
+# phase-1 training state.
+#
+# These are long runs, separate from the short Python example above:
+#
+# | Setting | Phase 1 | Phase 2 |
+# |---|---|---|
+# | Training species | human and mouse | human |
+# | Optimizer updates | 80,250 | 30,000 new updates |
+# | Adam learning rate | 0.0005, warming up over 5,000 updates | constant 0.0001 |
+# | Batch size / accumulation | 1 / 64 | 1 / 64 |
+#
+# Both commands use one GPU, BF16, seed 2137 and activation checkpointing.
+# Accumulating 64 batches preserves the reference optimizer batch per species,
+# but not the BatchNorm statistics of physical batches across eight GPUs.
+# These settings alone therefore do not establish parity.
+#
+# Set `ZARR_ROOT` to a complete human/mouse barnyard store and `RUN_ROOT` to a
+# fresh scratch output location. The human-only store prepared above is not
+# sufficient. Both species need continuous target declarations, the published
+# `split` annotation, shift flanks and correct strand/pair metadata for the
+# published loader's shift and reverse-complement augmentations. See
+# [dataset preparation](../../../guides/data-preparation/published-tfrecords/)
+# and [scientific metadata requirements](../../../guides/training/#scientific-metadata-requirements).
+#
+# ### Phase 1: train on human and mouse
+#
+# Adam reaches 0.0005 after linear warmup from 0.0001 of that rate. Validation
+# runs each epoch. Besides the usual epoch checkpoints, a step-based callback
+# saves the exact final weights even when training stops mid-epoch.
+#
+# ```bash
+# uv run python -m regrex.train \
+#   data=enformer_barnyard datamodule=published model=enformer \
+#   "data.zarr_root=$ZARR_ROOT" 'data.species=[human,mouse]' \
+#   data.batch_size=1 data.num_workers=0 \
+#   optimizer=adam learning_rate=0.0005 seed=2137 \
+#   scheduler=warmup scheduler.start_factor=0.0001 \
+#   scheduler.end_factor=1 scheduler.total_iters=5000 \
+#   trainer.accelerator=gpu trainer.devices=1 trainer.strategy=auto \
+#   trainer.precision=bf16-mixed trainer.gradient_clip_val=0.2 \
+#   trainer.max_epochs=-1 +trainer.max_steps=80250 \
+#   +trainer.accumulate_grad_batches=64 model.use_checkpointing=true \
+#   name=enformer_phase1 "hydra.run.dir=$RUN_ROOT/phase1" \
+#   '~logger' '~callbacks.early_stopping' \
+#   callbacks.visualize_tracks=null callbacks.correlation_heatmap=null \
+#   '+callbacks@callbacks.final_checkpoint=model_checkpoint' \
+#   'callbacks.final_checkpoint.filename="final-{step}"' \
+#   callbacks.final_checkpoint.monitor=null \
+#   callbacks.final_checkpoint.save_top_k=1 \
+#   callbacks.final_checkpoint.save_last=false \
+#   callbacks.final_checkpoint.every_n_epochs=null \
+#   +callbacks.final_checkpoint.every_n_train_steps=80250 \
+#   +callbacks.final_checkpoint.save_on_train_epoch_end=false
+# ```
+#
+# ### Phase 2: continue on human
+#
+# Start a new run at a constant learning rate of 0.0001. `warm_start_from`
+# strictly reloads the phase-1 architecture and weights without restoring its
+# optimizer state. Use fresh output directories to avoid automatic full-state
+# resume. The final checkpoint records 30,000 phase-2 updates, not 110,250.
+#
+# ```bash
+# uv run python -m regrex.train \
+#   data=enformer_barnyard datamodule=published model=enformer \
+#   "data.zarr_root=$ZARR_ROOT" 'data.species=[human]' \
+#   data.batch_size=1 data.num_workers=0 \
+#   optimizer=adam learning_rate=0.0001 seed=2137 \
+#   scheduler=warmup scheduler.start_factor=1 \
+#   scheduler.end_factor=1 scheduler.total_iters=1 \
+#   trainer.accelerator=gpu trainer.devices=1 trainer.strategy=auto \
+#   trainer.precision=bf16-mixed trainer.gradient_clip_val=0.2 \
+#   trainer.max_epochs=-1 +trainer.max_steps=30000 \
+#   +trainer.accumulate_grad_batches=64 \
+#   "+warm_start_from='$RUN_ROOT/phase1/checkpoints/final-step=80250.ckpt'" \
+#   name=enformer_phase2 "hydra.run.dir=$RUN_ROOT/phase2" \
+#   '~logger' '~callbacks.early_stopping' \
+#   callbacks.visualize_tracks=null callbacks.correlation_heatmap=null \
+#   '+callbacks@callbacks.final_checkpoint=model_checkpoint' \
+#   'callbacks.final_checkpoint.filename="final-{step}"' \
+#   callbacks.final_checkpoint.monitor=null \
+#   callbacks.final_checkpoint.save_top_k=1 \
+#   callbacks.final_checkpoint.save_last=false \
+#   callbacks.final_checkpoint.every_n_epochs=null \
+#   +callbacks.final_checkpoint.every_n_train_steps=30000 \
+#   +callbacks.final_checkpoint.save_on_train_epoch_end=false
+# ```
+#
+# The phase-2 weights are saved as `phase2/checkpoints/final-step=30000.ckpt`
+# under `RUN_ROOT`. Evaluate them on held-out data before drawing conclusions;
+# full benchmark protocols and results belong in the manuscript repository.
