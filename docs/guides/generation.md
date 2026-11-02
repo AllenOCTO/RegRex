@@ -241,6 +241,47 @@ together, with none of them singled out as best. A run that never improves on it
 starting point returns that one input sequence. All sampling derives from the run's
 `seed`.
 
+### Execution and record contracts
+
+The CLI passes the root `seed` to the engine. Direct Python callers can pass
+`LedidiGenerator(..., seed=7)` to reproduce execution without changing the caller's
+Python, NumPy or Torch streams. Without an explicit engine seed, generation inherits
+and advances the caller's streams. The record captures their fingerprint **before**
+providers, padding or optimization run. Built-in providers and unseeded fill use
+named substreams derived from that starting state; a provider's explicit seed does
+not reseed the optimizer. Model construction happens before this boundary, so
+borrowed model weights must also be held fixed for a reproducible comparison.
+
+Run identity includes the executed settings, starting RNG state and realized designs
+and predictions. Different stochastic outcomes cannot silently reuse candidate IDs;
+equivalent seeded runs retain identity across output directories. Custom providers
+and models must manage any independently owned random sources themselves; their
+realized inputs and outputs still contribute to the record. This does not promise
+identical numerical results across library versions or hardware.
+
+`generation.yaml` keeps supplied configuration as provenance. Its `generation` block
+is refreshed from execution, including resolved tracks, effective fill and species,
+objective, oracle fingerprints and inputs. A supplied canonical block is retained as
+`generation_provenance`; checkpoint declarations and replay information are preserved.
+Credential fields become Hydra mandatory values (`???`) before persistence and
+identity hashing, including named callable defaults and partial arguments. Callables
+whose argument names cannot be identified safely are rejected; credentials must be
+supplied again for replay.
+
+Each oracle's settings distinguish these axes:
+
+| Field | Meaning for a selection `[2, 0]` |
+| --- | --- |
+| `track_indices` | Original oracle indices: `[2, 0]` |
+| `target_names` | Biological names at original indices 2 and 0, in that order |
+| `target_tracks` | Prediction-axis selection: `[2, 0]`; `null` means all oracle tracks |
+| `on_target_prediction_indices` | Positions in this oracle's selected predictions: `[0, 1]` |
+
+Prediction columns, objective inputs, FASTA output and reporting preserve this order.
+Policies remain per oracle; a mixed-policy run has no single shared `off_target`
+value. Records publish with a checksum commit file, and readers reject incomplete
+replacements rather than combine one run's configuration with another run's data.
+
 ### Sweeps
 
 A `--multirun` sweep gives every job its own directory under

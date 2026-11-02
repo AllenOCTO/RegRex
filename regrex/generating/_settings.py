@@ -168,12 +168,15 @@ def composed_settings(
     ``initialization`` is what the optimizer actually started from. They differ in a
     staged run, and the candidates differ with them, so both are identified by content.
     """
-    configs = list(target_configs) + [{}] * (len(models) - len(target_configs))
-    names, off_target = stated_targets(configs)
-    per_oracle_settings = [oracle_settings(config) for config in configs]
+    configs = [dict(config) for config in target_configs] + [{}] * (len(models) - len(target_configs))
     if target_metadata is not None:
         if len(target_metadata) != len(models):
             _fail("Prepared target metadata must have one entry per oracle.")
+        for config, metadata in zip(configs, target_metadata, strict=True):
+            config["sparsity_mode"] = metadata["sparsity_mode"]
+    names, off_target = stated_targets(configs)
+    per_oracle_settings = [oracle_settings(config) for config in configs]
+    if target_metadata is not None:
         names = list(
             dict.fromkeys(
                 str(name) for metadata in target_metadata for name in (metadata["track_names_resolved"] or [])
@@ -184,6 +187,7 @@ def composed_settings(
                 target_names=metadata["track_names_resolved"],
                 track_indices=metadata["track_indices"],
                 target_tracks=metadata["selected_tracks"],
+                on_target_prediction_indices=metadata["on_target_prediction_indices"],
             )
     declared = list(declarations or [None] * len(models))
     return {

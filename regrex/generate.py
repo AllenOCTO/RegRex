@@ -114,6 +114,7 @@ def main(cfg: DictConfig):
             generator_cfg,
             models=models,
             sequence_provider=sequence_provider,
+            seed=cfg.seed,
         )
         # Assigned after instantiation, not passed as a kwarg: ``instantiate``
         # recurses into its arguments, and the recorded config still holds the

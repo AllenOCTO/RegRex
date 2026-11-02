@@ -13,16 +13,17 @@ _SEED_VARIABLES = ("PL_GLOBAL_SEED", "PL_SEED_WORKERS")
 
 
 @contextmanager
-def preserved_global_state() -> Iterator[None]:
+def preserved_global_state(*, include_cuda: bool = True) -> Iterator[None]:
     """Restore Python, NumPy and Torch random state, Lightning seed variables and matmul precision.
 
     Torch CUDA generators are restored for devices already initialized on entry. Importing
     Lightning reseeds Python's generator, so enter this before importing training modules.
+    CPU-only callers may set include_cuda=False if they never seed or draw from CUDA.
     """
     environment = {name: os.environ.get(name) for name in _SEED_VARIABLES}
     python_state, numpy_state = random.getstate(), np.random.get_state()
     precision = torch.get_float32_matmul_precision()
-    cuda = list(range(torch.cuda.device_count())) if torch.cuda.is_initialized() else []
+    cuda = list(range(torch.cuda.device_count())) if include_cuda and torch.cuda.is_initialized() else []
     try:
         with torch.random.fork_rng(devices=cuda):
             yield

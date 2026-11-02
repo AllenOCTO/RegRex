@@ -93,6 +93,11 @@ def _credential_field(name: str) -> bool:
     return name.lower().lstrip("_") in _AUTH_FIELDS
 
 
+def _canonical_field(name: str, value: Any) -> Any:
+    """Apply the same credential boundary to every named configuration value."""
+    return "???" if _credential_field(name) and value is not None else _canonical_value(value)
+
+
 def _fail_record(message: str) -> NoReturn:
     logger.error(message)
     raise ValueError(message)
@@ -134,8 +139,7 @@ def _canonical_value(value: Any) -> Any:
         return str(value)
     if isinstance(value, Mapping):
         return {
-            str(key): "???" if _credential_field(str(key)) and item is not None else _canonical_value(item)
-            for key, item in sorted(value.items(), key=lambda kv: str(kv[0]))
+            str(key): _canonical_field(str(key), item) for key, item in sorted(value.items(), key=lambda kv: str(kv[0]))
         }
     if isinstance(value, torch.Tensor):
         if value.numel() <= _INLINE_TENSOR_LIMIT:
@@ -156,27 +160,46 @@ def _canonical_value(value: Any) -> Any:
         return _canonical_module(value)
     if isinstance(value, Sequence) and not isinstance(value, str | bytes):
         return [_canonical_value(item) for item in value]
-    if isinstance(value, partial):
-        return {
-            "callable": _canonical_value(value.func),
-            "args": _canonical_value(value.args),
-            "kwargs": _canonical_value(value.keywords),
-        }
-    if inspect.isfunction(value) or inspect.isbuiltin(value):
-        name = getattr(value, "__qualname__", "")
-        module = getattr(value, "__module__", None)
-        if module and name and "<" not in name and not getattr(value, "__closure__", None):
-            return {
-                "callable": f"{module}.{name}",
-                "defaults": _canonical_value(getattr(value, "__defaults__", None)),
-                "kwdefaults": _canonical_value(getattr(value, "__kwdefaults__", None)),
-            }
     if callable(value):
+        return _canonical_callable(value)
+    return f"<{_type_name(value)}>"
+
+
+def _canonical_callable(value: Any) -> dict[str, Any]:
+    """Bind defaults and partial arguments to names before applying redaction."""
+    function = value.func if isinstance(value, partial) else value
+    name = getattr(function, "__qualname__", "")
+    module = getattr(function, "__module__", None)
+    if not (
+        (inspect.isfunction(function) or inspect.isbuiltin(function))
+        and module
+        and name
+        and "<" not in name
+        and not getattr(function, "__closure__", None)
+    ):
         _fail_record(
             "Cannot record this callable's identity. Use a named module-level function, "
             "functools.partial of one, or a configured torch.nn.Module."
         )
-    return f"<{_type_name(value)}>"
+    try:
+        signature = inspect.signature(function)
+        bound = signature.bind_partial(
+            *(value.args if isinstance(value, partial) else ()),
+            **(value.keywords if isinstance(value, partial) else {}),
+        )
+    except (TypeError, ValueError):
+        _fail_record(
+            "Cannot safely identify callable argument names. Use a named Python function "
+            "with an explicit parameter signature."
+        )
+    bound.apply_defaults()
+    for parameter, item in bound.arguments.items():
+        if signature.parameters[parameter].kind == inspect.Parameter.VAR_POSITIONAL and item:
+            _fail_record(
+                "Cannot safely identify positional variadic arguments. "
+                "Use explicit named parameters for persisted callable configuration."
+            )
+    return {"callable": f"{module}.{name}", "arguments": _canonical_value(bound.arguments)}
 
 
 def _type_name(value: Any) -> str:
@@ -220,7 +243,7 @@ def _canonical_module(module: torch.nn.Module, *, include_state: bool = True) ->
     described: dict[str, Any] = {"_target_": _type_name(module)}
     described.update(
         {
-            name: "???" if _credential_field(name) and item is not None else _canonical_value(item)
+            name: _canonical_field(name, item)
             for name, item in sorted(vars(module).items())
             if not name.startswith("_") and name != "training"
         }
@@ -229,7 +252,7 @@ def _canonical_module(module: torch.nn.Module, *, include_state: bool = True) ->
     # (for example prediction_space), without inspecting runtime caches or arbitrary properties.
     for name in inspect.signature(type(module).__init__).parameters:
         if not name.startswith("_") and isinstance(inspect.getattr_static(type(module), name, None), property):
-            described[name] = "???" if _credential_field(name) else _canonical_value(getattr(module, name))
+            described[name] = _canonical_field(name, getattr(module, name))
     described.update(
         {name: _canonical_module(child, include_state=include_state) for name, child in module.named_children()}
     )

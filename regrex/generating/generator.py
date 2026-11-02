@@ -10,6 +10,7 @@ import os
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -20,13 +21,14 @@ from ledidi import Ledidi
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from regrex.data.inputs.sequences import SequenceProvider
+from regrex.generating._randomness import content_fingerprint, execution_randomness, provider_sequences, stream_seed
 from regrex.generating._record import (
     build_candidate_table,
     build_loss_history,
     run_id_for,
     write_run_record,
 )
-from regrex.generating._settings import SETTINGS_KEY, composed_settings
+from regrex.generating._settings import SETTINGS_KEY, composed_settings, oracle_track_names
 from regrex.generating.edit_policy import EditAccounting, HardEditBudget, validate_edit_fraction
 from regrex.generating.evaluation import rank_candidates, reorder, score_candidates
 from regrex.generating.loss_composition import NormalizedLossComposition
@@ -980,6 +982,7 @@ class LedidiGenerator:
         initialization_sequence_provider: SequenceProvider | None = None,
         hard_edit_budget_fraction: float | None = None,
         run_config: Mapping[str, Any] | None = None,
+        seed: int | None = None,
     ):
         # Convert Hydra ListConfig/DictConfig to plain Python types
         if isinstance(models, ListConfig):
@@ -1032,6 +1035,7 @@ class LedidiGenerator:
         # it actually knows, rather than inventing a config that was never composed.
         # Stored as given; the record canonicalises it when writing.
         self.run_config: Mapping[str, Any] | None = run_config
+        self.seed = seed
         self.output_path = Path(output_path)
         self.log_all_predictions = log_all_predictions
 
@@ -1219,6 +1223,9 @@ class LedidiGenerator:
         y_bar = y_bar.to(device).unsqueeze(0)  # (1, n_tracks)
 
         target_tracks = metadata["selected_tracks"]
+        metadata["on_target_prediction_indices"] = (
+            list(range(len(resolved_indices))) if sparsity_mode == "ignore" else list(resolved_indices)
+        )
         if self.generation_objective is not None:
             metadata["targets_derived_from_model"] = targets_derived_from_model
             metadata["n_objective_tracks"] = y_bar.shape[1]
@@ -1238,57 +1245,55 @@ class LedidiGenerator:
         return target_tracks, y_bar, metadata
 
     def _prepare_target_from_indices(
-        self,
-        device: torch.device,
-        config: dict,
+        self, device: torch.device, config: dict, model: BaseModel
     ) -> tuple[list[int], torch.Tensor, dict]:
-        """
-        Prepare target configuration using legacy track indices.
-
-        Args:
-            device: Target device for tensors.
-            config: Target config dict.
-
-        Returns:
-            Tuple of (target_tracks, y_bar, metadata)
-        """
-
+        """Resolve original-oracle indices, preserving their selected prediction order."""
         target_tracks = config.get("tracks")
-        if target_tracks is None:
-            msg = "'tracks' not specified in target_config"
-            logger.error(msg)
-            raise ValueError(msg)
-
         signals = config.get("signals")
-        if signals is None:
-            msg = "'signals' not specified in target_config"
-            logger.error(msg)
-            raise ValueError(msg)
-
-        # Convert to tensor
-        y_bar = torch.tensor(signals, device=device, dtype=torch.float32).unsqueeze(0)  # (1, n_tracks)
-
-        # Create minimal metadata for compatibility
+        if target_tracks is None or signals is None:
+            message = "Index-based targets require both tracks and signals."
+            logger.error(message)
+            raise ValueError(message)
+        names = oracle_track_names(model, config.get("species", "human"))
+        selected = (
+            list(range(target_tracks))
+            if isinstance(target_tracks, int) and not isinstance(target_tracks, bool)
+            else target_tracks
+        )
+        if (
+            not isinstance(selected, (list, tuple))
+            or not selected
+            or any(
+                isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(names)
+                for index in selected
+            )
+            or len(set(selected)) != len(selected)
+        ):
+            message = f"tracks must select distinct oracle indices in [0, {len(names)}), in prediction order."
+            logger.error(message)
+            raise ValueError(message)
+        selected = list(selected)
+        if len(signals) != len(selected):
+            message = "signals must contain one value per selected oracle track, in the same order."
+            logger.error(message)
+            raise ValueError(message)
+        resolved = [names[index] for index in selected]
+        y_bar = torch.tensor(signals, device=device, dtype=torch.float32).unsqueeze(0)
         metadata = {
-            "track_spec": {f"track_{i}": v for i, v in enumerate(signals)},
-            "track_indices": list(range(len(signals))),
+            "track_spec": dict(zip(resolved, signals, strict=True)),
+            "track_indices": selected,
             "signal_values": signals,
-            "selected_tracks": list(target_tracks)
-            if not isinstance(target_tracks, int)
-            else list(range(target_tracks)),
+            "selected_tracks": selected,
             "sparsity_mode": "ignore",
-            "n_specified_tracks": len(signals),
-            "n_total_tracks": len(signals),
-            "track_names_resolved": None,
+            "n_specified_tracks": len(selected),
+            "n_total_tracks": len(names),
+            "track_names_resolved": resolved,
+            "on_target_prediction_indices": list(range(len(selected))),
         }
-
         if self.generation_objective is not None:
             metadata["targets_derived_from_model"] = False
-            metadata["n_objective_tracks"] = y_bar.shape[1]
-
-        logger.info(f"Using legacy index-based configuration with {len(signals)} tracks")
-
-        return target_tracks, y_bar, metadata
+            metadata["n_objective_tracks"] = len(selected)
+        return selected, y_bar, metadata
 
     @staticmethod
     def _objective_on_target_indices(metadata: list[dict]) -> list[int]:
@@ -1325,16 +1330,22 @@ class LedidiGenerator:
             :data:`CANDIDATE_ORDER_SAMPLE` for draws in the order they were taken.
             The saved filenames and headers use the same word.
         """
-        logger.info("Starting sequence generation workflow...")
-
         configured_device = self.ledidi_params.get("device")
         device = torch.device(
             configured_device if configured_device is not None else ("cuda" if torch.cuda.is_available() else "cpu")
         )
+        with execution_randomness(self.seed, device) as randomness:
+            return self._generate(target_indices, randomness, device)
+
+    def _generate(
+        self, target_indices: int | list | None, randomness: dict[str, Any], device: torch.device
+    ) -> dict[str, Any]:
+        """Execute after the randomness contract has been captured."""
+        logger.info("Starting sequence generation workflow...")
 
         # self.models and self.target_configs are already normalised to lists
         models = self.models
-        configs = self.target_configs
+        configs = [dict(config) for config in self.target_configs]
 
         if len(models) != len(configs):
             msg = (
@@ -1343,6 +1354,20 @@ class LedidiGenerator:
             )
             logger.error(msg)
             raise ValueError(msg)
+
+        # Resolve stochastic fill before the first oracle call. BaseModel's implicit
+        # fill otherwise seeds from entropy, independently of the experiment streams.
+        from regrex.utils.fill_strategies import FillConfig
+
+        for index, (model, config) in enumerate(zip(models, configs, strict=True)):
+            fill = _coerce_fill_config(config.get("fill"))
+            if fill is None and isinstance(model, BaseModel):
+                fill = FillConfig(strategy=config.get("padding_mode", "random"))
+                config["padding_mode"] = "random"
+            if fill is not None:
+                config["fill"] = (
+                    replace(fill, seed=stream_seed(randomness, f"oracle-{index}-fill")) if fill.seed is None else fill
+                )
 
         # Move all models to device
         for i, m in enumerate(models):
@@ -1364,11 +1389,11 @@ class LedidiGenerator:
                         f"Consider increasing to {suggested_batch_size} for better GPU utilization."
                     )
 
-        X = self.sequence_provider.get_sequences(1).to(device)  # natural sequence A
+        X = provider_sequences(self.sequence_provider, randomness, "reference").to(device)  # natural sequence A
         initialization = (
             X
             if self.initialization_sequence_provider is None
-            else self.initialization_sequence_provider.get_sequences(1).to(device)
+            else provider_sequences(self.initialization_sequence_provider, randomness, "initialization").to(device)
         )
         edit_accounting = EditAccounting(X)
         edit_accounting.diagnostics(initialization, initialization)
@@ -1398,7 +1423,7 @@ class LedidiGenerator:
             if "track_targets" in config_i or "target_names" in config_i:
                 tracks_i, y_bar_i, meta_i = self._prepare_target_from_names(device, model=model_i, config=config_i)
             else:
-                tracks_i, y_bar_i, meta_i = self._prepare_target_from_indices(device, config=config_i)
+                tracks_i, y_bar_i, meta_i = self._prepare_target_from_indices(device, config=config_i, model=model_i)
 
             per_model_oracles.append(
                 DesignOracle(
@@ -1705,7 +1730,8 @@ class LedidiGenerator:
                 "model_class": [m.__class__.__name__ for m in self.models],
             },
             "generation_params": {
-                "target_configs": self.target_configs,
+                "target_configs": configs,
+                "randomness": randomness,
                 "ledidi_params": self.ledidi_params,
                 "hard_edit_budget_fraction": self.hard_edit_budget_fraction,
             },
@@ -1744,6 +1770,14 @@ class LedidiGenerator:
             edit_pct = 100.0 * edit_counts[i].item() / design_length
             logger.info(f"  Seq {i + 1}: {edit_counts[i].item()} edits ({edit_pct:.1f}% of {design_length} bp)")
 
+        # The entry-state digest identifies stochastic execution; the realized values
+        # also distinguish providers/models with independently owned random generators.
+        results["generation_params"]["realization"] = content_fingerprint(
+            {
+                "sequences": results["designed_sequences"],
+                "predictions": results["designed_predictions"],
+            }
+        )
         # Save sequences to disk
         save_paths = self._save_sequences(results)
         save_paths.update(self._save_run_record(results))
@@ -1840,40 +1874,40 @@ class LedidiGenerator:
         fields the first model's value is used.
 
         Returns:
-            Combined metadata dict with the same keys as a single-model
-            metadata dict, suitable for downstream FASTA / W&B helpers.
+            Combined reporting metadata with prediction_indices in the concatenated
+            prediction axis; per-oracle track_indices remain original-oracle indices.
         """
         track_names_resolved: list[str] = []
-        track_indices: list[int] = []
+        prediction_indices: list[int] = []
         signal_values: list[float] = []
         track_spec: dict = {}
-        sparsity_mode = "ignore"
+        modes = {meta["sparsity_mode"] for meta in target_metadata}
+        sparsity_mode = next(iter(modes)) if len(modes) == 1 else "mixed" if modes else "ignore"
         offset = 0
 
         for meta in target_metadata:
             names = meta.get("track_names_resolved")
             if names:
                 track_names_resolved.extend(names)
-            indices = meta.get("track_indices", [])
+            indices = meta["on_target_prediction_indices"]
             # Offset indices so they refer to the concatenated prediction vector
-            track_indices.extend(idx + offset for idx in indices)
+            prediction_indices.extend(idx + offset for idx in indices)
             sigs = meta.get("signal_values", [])
             signal_values.extend(sigs)
             spec = meta.get("track_spec", {})
             track_spec.update(spec)
-            sm = meta.get("sparsity_mode", "ignore")
-            if sm != "ignore":
-                sparsity_mode = sm
-            offset += meta.get("n_total_tracks", len(indices))
+            selected = meta["selected_tracks"]
+            offset += len(selected) if selected is not None else meta["n_total_tracks"]
 
         return {
             "track_names_resolved": track_names_resolved or None,
-            "track_indices": track_indices,
+            "prediction_indices": prediction_indices,
             "signal_values": signal_values,
             "track_spec": track_spec,
             "sparsity_mode": sparsity_mode,
             "n_specified_tracks": sum(m.get("n_specified_tracks", 0) for m in target_metadata),
-            "n_total_tracks": offset,
+            "n_total_tracks": sum(meta["n_total_tracks"] for meta in target_metadata),
+            "n_prediction_tracks": offset,
         }
 
     @classmethod
@@ -1970,7 +2004,9 @@ class LedidiGenerator:
         """
         if self.run_config is not None:
             config = dict(self.run_config)
-            config.setdefault(SETTINGS_KEY, self._composed_settings(results))
+            if SETTINGS_KEY in config:
+                config["generation_provenance"] = config[SETTINGS_KEY]
+            config[SETTINGS_KEY] = self._composed_settings(results)
             return config
         config = dict(results["generation_params"])
         config[SETTINGS_KEY] = self._composed_settings(results)
@@ -1990,14 +2026,21 @@ class LedidiGenerator:
 
     def _composed_settings(self, results: dict[str, Any]) -> dict[str, Any]:
         """The canonical settings block for this run; see :func:`composed_settings`."""
-        return composed_settings(
+        supplied = (self.run_config or {}).get(SETTINGS_KEY, {})
+        declared_oracles = supplied.get("oracles", []) if isinstance(supplied, Mapping) else []
+        declarations = [entry.get("checkpoint") for entry in declared_oracles]
+        settings = composed_settings(
             models=self.models,
-            target_configs=[dict(config) for config in self.target_configs],
+            target_configs=results["generation_params"]["target_configs"],
             target_metadata=results["target_metadata"],
+            declarations=declarations,
             objective=self.generation_objective,
             sequences=results.get("original_sequences"),
             initialization=results.get("initialization_sequences"),
         )
+        settings["randomness"] = results["generation_params"]["randomness"]
+        settings["realization"] = results["generation_params"]["realization"]
+        return settings
 
     @staticmethod
     def _wandb_pointer() -> dict[str, Any] | None:
@@ -2123,7 +2166,7 @@ class LedidiGenerator:
         agg_meta = self._aggregate_metadata(target_metadata)
         track_spec = agg_meta["track_spec"]
         track_names_resolved = agg_meta["track_names_resolved"]
-        track_indices = agg_meta["track_indices"]
+        track_indices = agg_meta["prediction_indices"]
         sparsity_mode = agg_meta["sparsity_mode"]
         per_model_track_names = self._get_all_track_names()
         all_track_names_flat = [name for names in per_model_track_names for name in names]
@@ -2184,7 +2227,7 @@ class LedidiGenerator:
                     # Optimized predictions: actual predictions for targeted tracks
                     opt_preds_parts = []
                     for j, name in enumerate(track_names_resolved):
-                        if sparsity_mode == "zero" and track_indices:
+                        if track_indices:
                             pred_val = float(des_pred[track_indices[j]])
                         else:
                             pred_val = float(des_pred[j])
@@ -2329,12 +2372,7 @@ class LedidiGenerator:
         track_names_resolved = agg_meta["track_names_resolved"]
         sparsity_mode = agg_meta["sparsity_mode"]
 
-        # Use selected names for sparse outputs and full model names for zero-mode outputs.
-        all_track_names = [name for names in self._get_all_track_names() for name in names]
-        if sparsity_mode == "ignore" and track_names_resolved:
-            display_track_names = track_names_resolved
-        else:
-            display_track_names = all_track_names
+        display_track_names = results["prediction_track_names"]
 
         # Create comparison data for heatmap
         n_tracks = len(original_pred)
@@ -2414,7 +2452,7 @@ class LedidiGenerator:
         # (Main heatmaps above already show only selected tracks when sparsity_mode="ignore")
         if sparsity_mode == "zero" and track_names_resolved and len(track_names_resolved) < n_tracks:
             # Extract only the targeted track columns from the full data matrix
-            track_indices = agg_meta["track_indices"]
+            track_indices = agg_meta["prediction_indices"]
             if track_indices:
                 data_matrix_focused = data_matrix[:, track_indices]
             else:
@@ -2523,14 +2561,13 @@ class LedidiGenerator:
         target_metadata = results.get("target_metadata", [])
         agg_meta = self._aggregate_metadata(target_metadata)
         track_names_resolved = agg_meta["track_names_resolved"] or []
-        track_indices = agg_meta["track_indices"]
-        sparsity_mode = agg_meta["sparsity_mode"]
+        track_indices = agg_meta["prediction_indices"]
 
         # Per-track design table
         design_per_track_rows = []
         if track_names_resolved:
             for j, name in enumerate(track_names_resolved):
-                if sparsity_mode == "zero" and track_indices:
+                if track_indices:
                     idx = track_indices[j]
                 else:
                     idx = j
