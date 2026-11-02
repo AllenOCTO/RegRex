@@ -124,9 +124,15 @@ Use [Conventional Commits](https://www.conventionalcommits.org/) for commits and
 | `test:` | Tests only | `test: cover variable-length pooling` |
 | `chore:` | Maintenance, dependencies, or automation | `chore: update pre-commit hooks` |
 
-Use `!` or a `BREAKING CHANGE:` footer for an intentional breaking change, and document migration steps when checkpoints, configuration, or public interfaces are affected.
+Mark an intentional breaking change with `!` after the type or scope, for example `refactor(data)!: reorganize data package ownership`. Update every in-repo caller, config and tutorial in the same PR and put the old-to-new mapping in the PR description; the generated changelog names the change but does not carry the instructions. Shipped docs describe only the current interface. After the public release, a breaking change that affects users also adds its migration steps to `docs/guides/migration.md` (created with the first such change) and links them from the PR.
 
 Keep the subject under 72 characters and make it specific. Add a body when the reason or trade-off is not clear from the diff. Individual development commits may be imperfect while work is in progress, but the final PR title must be accurate because squash merge uses it for history and release notes.
+
+### Generated changelog
+
+`CHANGELOG.md` is written by [Release Please](https://github.com/googleapis/release-please) (`.github/workflows/release-please.yaml`, with the sections configured in `release-please-config.json`) when a release is cut from `main`; the release files are then back-merged to `dev`. Do not edit it in a PR. A hand-written entry is not incorporated into the generated version sections; the updater keeps whatever text precedes them, so stray manual material sits above the releases and goes stale, which is why the earlier rule to put old-to-new mappings in the release notes is gone: mappings go in the PR description.
+
+Release Please reads each squash commit on `main`. The title gives the type, scope and entry text. `!` in the title, or a `BREAKING CHANGE:` footer in the commit body, lists the entry under breaking changes; the footer text becomes the note, and with `!` alone the title is used. With this repository's merge settings the squash title defaults to the PR title (the commit title when the PR has a single commit) and the body to the list of the PR's commit messages, not the PR description, so a footer written only in the PR description is not picked up. Two separate fixes exist. Editing the title and body in the squash dialog when merging changes the commit recorded in Git, and Release Please reads that. Putting a Conventional Commit message between `BEGIN_COMMIT_OVERRIDE` and `END_COMMIT_OVERRIDE` lines in the PR description changes only what Release Please parses for the changelog; the recorded squash commit is unchanged, so prefer the squash dialog when the commit message itself should be right.
 
 ## Pull requests
 
