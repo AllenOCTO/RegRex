@@ -249,7 +249,13 @@ Python, NumPy or Torch streams. Without an explicit engine seed, generation inhe
 and advances the caller's streams. The record captures their fingerprint **before**
 providers, padding or optimization run. Built-in providers and unseeded fill use
 named substreams derived from that starting state; a provider's explicit seed does
-not reseed the optimizer. Model construction happens before this boundary, so
+not reseed the optimizer. With `resample_each_call=False`, each oracle keeps its
+first background throughout the run. With `True`, it advances deterministic call
+seeds independently of other oracles, starting from the explicit or run-derived
+fill seed. Repeating a seeded run reproduces the sequence of backgrounds as well
+as the results. This applies to random fill, dinucleotide shuffling and quiet-locus
+sampling with an offset range; a fixed genomic locus remains fixed.
+Model construction happens before this boundary, so
 borrowed model weights must also be held fixed for a reproducible comparison.
 
 Run identity includes the executed settings, starting RNG state and realized designs

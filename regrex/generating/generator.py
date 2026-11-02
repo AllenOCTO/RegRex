@@ -854,6 +854,12 @@ class DesignOracle(torch.nn.Module):
         self.padding_mode = padding_mode
         self.species = species
         self.fill = fill
+        self._fill_call_index = 0
+        self._fill_seed = fill.seed if fill is not None else None
+        if fill is not None and fill.resample_each_call and self._fill_seed is None:
+            # Engines resolve this seed before construction. Standalone oracles
+            # inherit the caller's Torch state without consuming global randomness.
+            self._fill_seed = stream_seed({"initial_state": content_fingerprint(torch.get_rng_state())}, "oracle-fill")
         self._fill_template: torch.Tensor | None
         self.register_buffer("_fill_template", None, persistent=False)
 
@@ -891,7 +897,16 @@ class DesignOracle(torch.nn.Module):
         # implementations that predate the `fill` parameter keep working.
         # `return_content_mask` is left False here, so the result is a Tensor.
         if self.fill is not None:
-            if isinstance(self.model, BaseModel) and not self.fill.resample_each_call:
+            fill = self.fill
+            if fill.resample_each_call:
+                # Every strategy receives the advancing seed, including shuffles
+                # that consume a seed directly rather than the fill's Torch RNG.
+                seed = self._fill_seed
+                if self._fill_call_index:
+                    seed = stream_seed({"initial_state": seed}, f"fill-call-{self._fill_call_index}")
+                fill = replace(fill, seed=seed)
+                self._fill_call_index += 1
+            if isinstance(self.model, BaseModel) and not fill.resample_each_call:
                 if self._fill_template is None:
                     from regrex.utils.fill_strategies import fill_design_to_length
 
@@ -899,7 +914,7 @@ class DesignOracle(torch.nn.Module):
                         x.permute(0, 2, 1),
                         self.model.input_length,
                         self.model.bin_size,
-                        self.fill,
+                        fill,
                     )
                     self._fill_template = template.detach()
                 out = self.model.predict_on_design(
@@ -907,7 +922,7 @@ class DesignOracle(torch.nn.Module):
                     reduce=self.reduce,
                     target_tracks=self.target_tracks,
                     species=self.species,
-                    fill=self.fill,
+                    fill=fill,
                     fill_template=self._fill_template,
                 )
             else:
@@ -921,7 +936,7 @@ class DesignOracle(torch.nn.Module):
                     reduce=self.reduce,
                     target_tracks=self.target_tracks,
                     species=self.species,
-                    fill=self.fill,
+                    fill=fill,
                 )
         else:
             out = self.model.predict_on_design(
