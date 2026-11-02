@@ -39,7 +39,6 @@ import matplotlib.pyplot as plt
 import torch
 
 import regrex as rr
-import regrex.experiments as rexp
 from regrex.interpretation import load_target_metadata, style_track_axis
 
 zarr_root = Path("data/enformer_barnyard/dataset.zarr")
@@ -127,7 +126,7 @@ model = rr.Model("enformer", data=data)
 # remove the batch limits and choose an appropriate epoch budget.
 
 # %%
-training = rexp.Training(
+training = rr.experiments.Training(
     model=model,
     data=data,
     task="profile_regression",
