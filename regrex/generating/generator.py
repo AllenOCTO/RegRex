@@ -1993,6 +1993,7 @@ class LedidiGenerator:
         return composed_settings(
             models=self.models,
             target_configs=[dict(config) for config in self.target_configs],
+            target_metadata=results["target_metadata"],
             objective=self.generation_objective,
             sequences=results.get("original_sequences"),
             initialization=results.get("initialization_sequences"),

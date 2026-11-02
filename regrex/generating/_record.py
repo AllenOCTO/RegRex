@@ -20,11 +20,16 @@ A run writes three machine-readable files beside the existing FASTA report:
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass
+from functools import partial
+from io import BytesIO
 from pathlib import Path
-from typing import Any
+from tempfile import TemporaryDirectory
+from typing import Any, NoReturn
+from uuid import uuid4
 
 import numpy as np
 import pandas as pd
@@ -38,6 +43,8 @@ from regrex.utils.sequence_encoding import indices_to_seq, one_hot_to_indices
 logger = setup_logger(__name__)
 
 CONFIG_FILENAME = "generation.yaml"
+_COMMIT_FILENAME = "record_commit.json"
+_WRITING_FILENAME = ".record-writing"
 CANDIDATES_FILENAME = "candidates.csv"
 LOSS_HISTORY_FILENAME = "loss_history.csv"
 #: Artifacts a run writes only when it has them. A reader finds them by existence,
@@ -60,6 +67,37 @@ _RUN_ID_LENGTH = 12
 _IDENTITY_DTYPES: Mapping[Hashable, str] = {"run_id": "string", "candidate_id": "string"}
 #: Tensors at or below this size are recorded inline; larger ones by a digest of their contents.
 _INLINE_TENSOR_LIMIT = 32
+# Hydra's mandatory-value marker requires credentials to be supplied again on replay.
+_AUTH_FIELDS = frozenset(
+    {
+        "token",
+        "hf_token",
+        "api_key",
+        "apikey",
+        "access_token",
+        "refresh_token",
+        "auth_token",
+        "password",
+        "secret",
+        "client_secret",
+        "credentials",
+        "authorization",
+        "aws_access_key_id",
+        "aws_secret_access_key",
+        "aws_session_token",
+    }
+)
+
+
+def _credential_field(name: str) -> bool:
+    return name.lower().lstrip("_") in _AUTH_FIELDS
+
+
+def _fail_record(message: str) -> NoReturn:
+    logger.error(message)
+    raise ValueError(message)
+
+
 #: Configuration keys that record where output went, not what was run. Excluded
 #: from the run identity so repeating a design into a new directory — which every
 #: Hydra run does, since these resolve from the job's output dir — keeps its id.
@@ -76,6 +114,8 @@ def canonical_config(config: Mapping[str, Any] | DictConfig) -> dict[str, Any]:
     process. A type descriptor alone is not enough either: it is the same for two
     runs that differ in the weights they started from or where they placed their
     fill, and those are different designs, not one run described twice.
+    Authentication fields become Hydra mandatory values (``???``): their values
+    never enter the record or its identity and must be supplied again for replay.
     """
     plain = _canonical_value(config)
     return plain if isinstance(plain, dict) else {"config": plain}
@@ -93,7 +133,10 @@ def _canonical_value(value: Any) -> Any:
     if isinstance(value, Path):
         return str(value)
     if isinstance(value, Mapping):
-        return {str(key): _canonical_value(item) for key, item in sorted(value.items(), key=lambda kv: str(kv[0]))}
+        return {
+            str(key): "???" if _credential_field(str(key)) and item is not None else _canonical_value(item)
+            for key, item in sorted(value.items(), key=lambda kv: str(kv[0]))
+        }
     if isinstance(value, torch.Tensor):
         if value.numel() <= _INLINE_TENSOR_LIMIT:
             return _canonical_value(value.detach().cpu().tolist())
@@ -103,14 +146,36 @@ def _canonical_value(value: Any) -> Any:
             return _canonical_value(value.tolist())
         return f"<array shape={value.shape} dtype={value.dtype} sha256={_array_digest(value)}>"
     if is_dataclass(value) and not isinstance(value, type):
-        return {
-            "_target_": _type_name(value),
-            **{field.name: _canonical_value(getattr(value, field.name)) for field in fields(value)},
-        }
+        return _canonical_value(
+            {
+                "_target_": _type_name(value),
+                **{field.name: getattr(value, field.name) for field in fields(value)},
+            }
+        )
     if isinstance(value, torch.nn.Module):
         return _canonical_module(value)
     if isinstance(value, Sequence) and not isinstance(value, str | bytes):
         return [_canonical_value(item) for item in value]
+    if isinstance(value, partial):
+        return {
+            "callable": _canonical_value(value.func),
+            "args": _canonical_value(value.args),
+            "kwargs": _canonical_value(value.keywords),
+        }
+    if inspect.isfunction(value) or inspect.isbuiltin(value):
+        name = getattr(value, "__qualname__", "")
+        module = getattr(value, "__module__", None)
+        if module and name and "<" not in name and not getattr(value, "__closure__", None):
+            return {
+                "callable": f"{module}.{name}",
+                "defaults": _canonical_value(getattr(value, "__defaults__", None)),
+                "kwdefaults": _canonical_value(getattr(value, "__kwdefaults__", None)),
+            }
+    if callable(value):
+        _fail_record(
+            "Cannot record this callable's identity. Use a named module-level function, "
+            "functools.partial of one, or a configured torch.nn.Module."
+        )
     return f"<{_type_name(value)}>"
 
 
@@ -155,11 +220,16 @@ def _canonical_module(module: torch.nn.Module, *, include_state: bool = True) ->
     described: dict[str, Any] = {"_target_": _type_name(module)}
     described.update(
         {
-            name: _canonical_value(item)
+            name: "???" if _credential_field(name) and item is not None else _canonical_value(item)
             for name, item in sorted(vars(module).items())
             if not name.startswith("_") and name != "training"
         }
     )
+    # Constructor-backed properties expose semantic configuration stored privately
+    # (for example prediction_space), without inspecting runtime caches or arbitrary properties.
+    for name in inspect.signature(type(module).__init__).parameters:
+        if not name.startswith("_") and isinstance(inspect.getattr_static(type(module), name, None), property):
+            described[name] = "???" if _credential_field(name) else _canonical_value(getattr(module, name))
     described.update(
         {name: _canonical_module(child, include_state=include_state) for name, child in module.named_children()}
     )
@@ -492,6 +562,10 @@ def write_run_record(
     Writing a record *replaces* the run in that directory: the optional artifacts
     this run did not produce (:data:`OPTIONAL_ARTIFACT_FILENAMES`) are removed, so
     reopening the directory describes this run and not a mixture of it and the last.
+    Payloads are staged before replacement and committed with checksums in
+    ``record_commit.json``. Readers reject active or interrupted replacements;
+    a failed replacement leaves ``.record-writing`` as an explicit recovery marker.
+    This protocol protects against process interruption, not storage-device failure.
     """
     directory = Path(output_path)
     directory.mkdir(parents=True, exist_ok=True)
@@ -500,37 +574,82 @@ def write_run_record(
     if wandb_info:
         document["wandb"] = _canonical_value(dict(wandb_info))
 
-    written: dict[str, Path] = {}
-
-    config_path = directory / CONFIG_FILENAME
-    # Plain YAML, not OmegaConf: the document is already canonical Python, and
-    # OmegaConf rejects values such as numpy scalars that a config can still carry.
-    config_path.write_text(yaml.safe_dump(document, sort_keys=True, default_flow_style=False))
-    written["config"] = config_path
-
-    candidates_path = directory / CANDIDATES_FILENAME
-    candidates.to_csv(candidates_path, index=False)
-    written["candidates"] = candidates_path
-
+    payloads = {
+        CONFIG_FILENAME: yaml.safe_dump(document, sort_keys=True, default_flow_style=False),
+        CANDIDATES_FILENAME: candidates.to_csv(index=False),
+    }
     if loss_history is not None and not loss_history.empty:
-        history_path = directory / LOSS_HISTORY_FILENAME
-        loss_history.to_csv(history_path, index=False)
-        written["loss_history"] = history_path
+        payloads[LOSS_HISTORY_FILENAME] = loss_history.to_csv(index=False)
+    publication = uuid4().hex
+    commit = {
+        "publication": publication,
+        "sha256": {name: hashlib.sha256(data.encode("utf-8")).hexdigest() for name, data in payloads.items()},
+    }
+    marker = directory / _WRITING_FILENAME
+    with TemporaryDirectory(prefix=".record-", dir=directory) as staging:
+        staged = Path(staging)
+        for name, data in payloads.items():
+            (staged / (name + ".pending")).write_text(data, encoding="utf-8")
+        (staged / _COMMIT_FILENAME).write_text(json.dumps(commit), encoding="utf-8")
+        try:
+            with marker.open("x") as handle:
+                handle.write(publication)
+        except FileExistsError:
+            _fail_record(
+                f"Record publication is already active or interrupted in {directory}. "
+                "Use another output directory, or remove .record-writing only after stopping "
+                "the previous writer and before rewriting the complete record."
+            )
+        # Leave the marker on failure: readers must reject an interrupted replacement.
+        for name in payloads:
+            (staged / (name + ".pending")).replace(directory / name)
+        for name in set(OPTIONAL_ARTIFACT_FILENAMES).difference(payloads):
+            (directory / name).unlink(missing_ok=True)
+        (staged / _COMMIT_FILENAME).replace(directory / _COMMIT_FILENAME)
+        marker.unlink()
 
-    # One directory holds one run. An optional artifact this run did not produce must
-    # not survive from an earlier one that wrote here: a reader discovers artifacts by
-    # existence, so a run that converged in one step would otherwise report the loss
-    # history of whatever ran here before it.
-    produced = {path.name for path in written.values()}
-    for filename in OPTIONAL_ARTIFACT_FILENAMES:
-        if filename not in produced:
-            stale = directory / filename
-            if stale.exists():
-                logger.info(f"Removing {filename} left by an earlier run in {directory}")
-                stale.unlink()
+    written = {
+        "config": directory / CONFIG_FILENAME,
+        "candidates": directory / CANDIDATES_FILENAME,
+        "commit": directory / _COMMIT_FILENAME,
+    }
+    if LOSS_HISTORY_FILENAME in payloads:
+        written["loss_history"] = directory / LOSS_HISTORY_FILENAME
 
     logger.info(f"Wrote generation record for run {run_id} to {directory}")
     return written
+
+
+def _record_payloads(directory: Path) -> dict[str, bytes]:
+    """Read one committed snapshot; legacy records still get run-ID validation."""
+    marker = directory / _WRITING_FILENAME
+    commit_path = directory / _COMMIT_FILENAME
+    message = (
+        f"Record in {directory} is incomplete or changed during reading. "
+        "Wait for the writer to finish, or rewrite an interrupted run in a new directory."
+    )
+    if marker.exists():
+        _fail_record(message)
+    try:
+        before = commit_path.read_bytes() if commit_path.exists() else None
+        payloads = {name: (directory / name).read_bytes() for name in (CONFIG_FILENAME, CANDIDATES_FILENAME)}
+        history = directory / LOSS_HISTORY_FILENAME
+        if history.exists():
+            payloads[LOSS_HISTORY_FILENAME] = history.read_bytes()
+        after = commit_path.read_bytes() if commit_path.exists() else None
+    except FileNotFoundError:
+        _fail_record(message)
+    if marker.exists() or before != after:
+        _fail_record(message)
+    if before is not None:
+        try:
+            hashes = json.loads(before)["sha256"]
+        except (ValueError, KeyError, TypeError):
+            _fail_record(message)
+        actual = {name: hashlib.sha256(data).hexdigest() for name, data in payloads.items()}
+        if hashes != actual:
+            _fail_record(message)
+    return payloads
 
 
 def read_run_record(run_dir: str | Path) -> RunRecord:
@@ -541,6 +660,8 @@ def read_run_record(run_dir: str | Path) -> RunRecord:
 
     Raises:
         FileNotFoundError: If no generation record is present.
+        ValueError: The parent contains multiple records, publication is incomplete,
+            checksums disagree, or candidate run IDs do not match the configuration.
     """
     directory = _resolve_record_dir(run_dir)
     if directory is None:
@@ -552,13 +673,18 @@ def read_run_record(run_dir: str | Path) -> RunRecord:
         logger.error(msg)
         raise FileNotFoundError(msg)
 
-    document = yaml.safe_load((directory / CONFIG_FILENAME).read_text())
+    payloads = _record_payloads(directory)
+    document = yaml.safe_load(payloads[CONFIG_FILENAME])
     if not isinstance(document, dict):
         msg = f"{directory / CONFIG_FILENAME} does not hold a generation record mapping."
         logger.error(msg)
         raise ValueError(msg)
 
-    history_path = directory / LOSS_HISTORY_FILENAME
+    candidates = pd.read_csv(
+        BytesIO(payloads[CANDIDATES_FILENAME]), dtype=_IDENTITY_DTYPES, converters={"sequence": str}
+    )
+    if "run_id" not in candidates or not candidates["run_id"].eq(str(document.get("run_id", ""))).fillna(False).all():
+        _fail_record(f"Record in {directory} has inconsistent candidate run IDs. Rewrite the complete record.")
     return RunRecord(
         run_dir=directory,
         run_id=str(document.get("run_id", "")),
@@ -570,8 +696,10 @@ def read_run_record(run_dir: str | Path) -> RunRecord:
         # A sequence such as "NA" is literal DNA, not a missing-value marker.
         # A converter bypasses NA inference only for this column; absent numeric
         # scores retain pandas' normal missing-value handling.
-        candidates=pd.read_csv(directory / CANDIDATES_FILENAME, dtype=_IDENTITY_DTYPES, converters={"sequence": str}),
-        loss_history=pd.read_csv(history_path) if history_path.exists() else None,
+        candidates=candidates,
+        loss_history=(
+            pd.read_csv(BytesIO(payloads[LOSS_HISTORY_FILENAME])) if LOSS_HISTORY_FILENAME in payloads else None
+        ),
         wandb=document.get("wandb"),
     )
 
@@ -579,12 +707,21 @@ def read_run_record(run_dir: str | Path) -> RunRecord:
 def _resolve_record_dir(run_dir: str | Path) -> Path | None:
     """Return the directory holding the record, searching one level down."""
     directory = Path(run_dir)
-    if (directory / CONFIG_FILENAME).exists() and (directory / CANDIDATES_FILENAME).exists():
+    if (directory / _WRITING_FILENAME).exists() or (
+        (directory / CONFIG_FILENAME).exists() and (directory / CANDIDATES_FILENAME).exists()
+    ):
         return directory
-    for candidate in sorted(directory.glob(f"*/{CONFIG_FILENAME}")):
-        if (candidate.parent / CANDIDATES_FILENAME).exists():
-            return candidate.parent
-    return None
+    matches = [
+        candidate.parent
+        for candidate in sorted(directory.glob(f"*/{CONFIG_FILENAME}"))
+        if (candidate.parent / CANDIDATES_FILENAME).exists()
+    ]
+    if len(matches) > 1:
+        _fail_record(
+            f"Found multiple generation records under {directory}: "
+            f"{[path.name for path in matches]}. Pass a specific run directory or use discover_runs()."
+        )
+    return matches[0] if matches else None
 
 
 def discover_runs(root: str | Path) -> list[Path]:
@@ -604,5 +741,12 @@ def discover_runs(root: str | Path) -> list[Path]:
         for config_path in sorted(base.rglob(CONFIG_FILENAME))
         if (config_path.parent / CANDIDATES_FILENAME).exists()
     ]
-    logger.info(f"Found {len(found)} generation run(s) under {base}")
-    return found
+    complete = []
+    for directory in found:
+        try:
+            _record_payloads(directory)
+        except ValueError:
+            continue  # Incomplete publications are not discoverable runs.
+        complete.append(directory)
+    logger.info(f"Found {len(complete)} generation run(s) under {base}")
+    return complete

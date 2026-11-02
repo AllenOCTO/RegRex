@@ -49,7 +49,7 @@ class MockEnformer(nn.Module):
         self.output_shape = output_shape
         self.track_value = track_value
         self.target_names = [f"track_{i}" for i in range(output_shape[1])]
-        self.model = Mock()
+        self.model = torch.nn.Identity()
         self.model.use_checkpointing = False
 
     def forward(self, x):
@@ -400,7 +400,6 @@ class TestLedidiGenerator:
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_explicit_ledidi_device_controls_pipeline(self, mock_ledidi_with_callback):
         model = MockEnformer(output_shape=(1, 1))
-        model.to = Mock(return_value=model)
         provider = RandomSequenceProvider(length=16)
         captured = {}
 
@@ -421,10 +420,11 @@ class TestLedidiGenerator:
         with (
             patch("torch.cuda.is_available", return_value=True),
             patch("torch.cuda.device_count") as mock_device_count,
+            patch.object(MockEnformer, "to", return_value=model) as mock_to,
         ):
             generator.generate()
 
-        model.to.assert_called_once_with(torch.device("cpu"))
+        mock_to.assert_called_once_with(torch.device("cpu"))
         mock_device_count.assert_not_called()
         assert captured == {
             "sequence_device": torch.device("cpu"),
@@ -3126,15 +3126,16 @@ class _TrackingObjective(WeightedCompositeObjective):
         return result
 
 
+def _first_three_a_prediction(x: torch.Tensor, **_kwargs) -> torch.Tensor:
+    return x[:, 0, :3] + 1
+
+
 class TestGenerationObjectiveIntegration:
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_objective_drives_optimization_ranking_and_diagnostics(self, mock_ledidi_with_callback, tmp_path) -> None:
         model = MockEnformer(output_shape=(1, 3))
 
-        def predict_on_design(x: torch.Tensor, **_kwargs) -> torch.Tensor:
-            return x[:, 0, :3] + 1
-
-        model.predict_on_design = predict_on_design
+        model.predict_on_design = _first_three_a_prediction
         optimized = torch.zeros(3, 4, 16)
         optimized[:, 1, :] = 1
         optimized[:, 0, 0] = torch.tensor([0.1, 0.9, 0.5])
@@ -3424,6 +3425,7 @@ class TestGenerationObjectiveIntegration:
             patch("regrex.generating.generator.wandb.run") as mock_run,
             patch("regrex.generating.generator.wandb.log") as mock_log,
         ):
+            mock_run.configure_mock(id="test", project="test", entity="test", url=None)
             mock_run.__bool__ = lambda _self: True
             generator.generate()
 

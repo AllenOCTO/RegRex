@@ -110,19 +110,23 @@ def oracle_settings(target_config: Mapping[str, Any]) -> dict[str, Any]:
         "padding_mode": target_config.get("padding_mode", "random"),
         "species": target_config.get("species", "human"),
         "fill": target_config.get("fill"),
+        "off_target": _OFF_TARGET_FOR_SPARSITY.get(
+            target_config.get("sparsity_mode", "ignore"), target_config.get("sparsity_mode", "ignore")
+        ),
     }
 
 
-def stated_targets(target_configs: Sequence[Mapping[str, Any]]) -> tuple[list[str], str]:
+def stated_targets(target_configs: Sequence[Mapping[str, Any]]) -> tuple[list[str], str | None]:
     """Which tracks a run designed for, and what competed with them.
 
     Both paths say this, but not in the same words: the Python API states the
     track names, while the CLI names them as the keys of ``track_targets``. What
     competes is the sparsity mode in either case. Reading it back from the target
     configurations is what lets one reader describe a run from either path.
+    A shared policy is None when the oracles use different sparsity modes.
     """
     names: list[str] = []
-    sparsity = "ignore"
+    modes: set[str] = set()
     for config in target_configs:
         stated = config.get("target_names")
         if not isinstance(stated, Sequence) or isinstance(stated, str):
@@ -131,10 +135,9 @@ def stated_targets(target_configs: Sequence[Mapping[str, Any]]) -> tuple[list[st
         for name in stated:
             if str(name) not in names:
                 names.append(str(name))
-        mode = config.get("sparsity_mode")
-        if isinstance(mode, str):
-            sparsity = mode
-    return names, _OFF_TARGET_FOR_SPARSITY.get(sparsity, sparsity)
+        modes.add(config.get("sparsity_mode", "ignore"))
+    sparsity = next(iter(modes)) if len(modes) == 1 else "ignore" if not modes else None
+    return names, None if sparsity is None else _OFF_TARGET_FOR_SPARSITY.get(sparsity, sparsity)
 
 
 def composed_settings(
@@ -146,6 +149,7 @@ def composed_settings(
     sequences: Any = None,
     initialization: Any = None,
     index: int = 0,
+    target_metadata: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Describe a generation run the one way both paths record it.
 
@@ -164,7 +168,23 @@ def composed_settings(
     ``initialization`` is what the optimizer actually started from. They differ in a
     staged run, and the candidates differ with them, so both are identified by content.
     """
-    names, off_target = stated_targets(target_configs)
+    configs = list(target_configs) + [{}] * (len(models) - len(target_configs))
+    names, off_target = stated_targets(configs)
+    per_oracle_settings = [oracle_settings(config) for config in configs]
+    if target_metadata is not None:
+        if len(target_metadata) != len(models):
+            _fail("Prepared target metadata must have one entry per oracle.")
+        names = list(
+            dict.fromkeys(
+                str(name) for metadata in target_metadata for name in (metadata["track_names_resolved"] or [])
+            )
+        )
+        for settings, metadata in zip(per_oracle_settings, target_metadata, strict=True):
+            settings.update(
+                target_names=metadata["track_names_resolved"],
+                track_indices=metadata["track_indices"],
+                target_tracks=metadata["selected_tracks"],
+            )
     declared = list(declarations or [None] * len(models))
     return {
         "on_target": names,
@@ -181,10 +201,7 @@ def composed_settings(
             }
             for module, settings, declaration in zip(
                 models,
-                [
-                    oracle_settings(config)
-                    for config in list(target_configs) + [{}] * (len(models) - len(target_configs))
-                ],
+                per_oracle_settings,
                 declared + [None] * (len(models) - len(declared)),
                 strict=True,
             )

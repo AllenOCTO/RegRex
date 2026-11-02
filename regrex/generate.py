@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from regrex._config import _config_path
+from regrex.generating._record import canonical_config
 from regrex.models.model_factory import build_model_from_config
 from regrex.utils.logger import setup_logger
 
@@ -51,7 +52,7 @@ def _replayable_config(cfg: DictConfig) -> dict:
     never defined. Hydra already saves its own config under ``.hydra/``.
     """
     own = OmegaConf.create({key: value for key, value in cfg.items() if key != "hydra"})
-    return OmegaConf.to_container(own, resolve=True)  # type: ignore[return-value]
+    return canonical_config(own)
 
 
 @hydra.main(version_base=None, config_path=_config_path(), config_name="config_generate")

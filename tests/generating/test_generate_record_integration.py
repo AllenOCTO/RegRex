@@ -132,6 +132,7 @@ def test_record_paths_are_reported_in_save_paths(monkeypatch, tmp_path):
 
     assert Path(results["save_paths"]["record_candidates"]).name == CANDIDATES_FILENAME
     assert Path(results["save_paths"]["record_config"]).name == CONFIG_FILENAME
+    assert Path(results["save_paths"]["record_commit"]).is_file()
 
 
 def test_record_does_not_replace_the_fasta_report(monkeypatch, tmp_path):
@@ -523,3 +524,34 @@ def test_each_oracle_records_its_own_effective_species(target_configs):
     settings = composed_settings(models=[MultiSpeciesOracle(), MultiSpeciesOracle()], target_configs=target_configs)
     assert [oracle["tracks"] for oracle in settings["oracles"]] == [["mouse_gc"], ["human_gc"]]
     assert [oracle["settings"]["species"] for oracle in settings["oracles"]] == ["mouse", "human"]
+
+
+def test_fuzzy_target_record_uses_resolved_name(monkeypatch, tmp_path):
+    oracle = _GcOracle()
+    oracle.target_names = ["ATAC:sample"]
+    config = {"track_targets": {"ATAC": 1.0}, "fuzzy_match": True, "sparsity_mode": "ignore"}
+    _run(monkeypatch, _generator(tmp_path, oracle=oracle, target_configs=[config]))
+    record = read_run_record(tmp_path)
+    assert record.config[SETTINGS_KEY]["on_target"] == ["ATAC:sample"]
+    settings = record.config[SETTINGS_KEY]["oracles"][0]["settings"]
+    assert settings["target_names"] == ["ATAC:sample"]
+    assert settings["track_indices"] == [0]
+    assert settings["target_tracks"] == [0]
+    assert record.config["target_configs"][0]["track_targets"] == {"ATAC": 1.0}
+
+
+def test_mixed_off_target_policies_are_recorded_per_oracle(monkeypatch, tmp_path):
+    generator = LedidiGenerator(
+        models=[_GcOracle(), _GcOracle()],
+        sequence_provider=YamlSequenceProvider(["A" * _LENGTH]),
+        target_configs=[
+            {"track_targets": {"gc": 1.0}, "sparsity_mode": "zero"},
+            {"track_targets": {"gc": 1.0}, "sparsity_mode": "ignore"},
+        ],
+        ledidi_params={"batch_size": 3, "device": "cpu"},
+        output_path=str(tmp_path),
+    )
+    _run(monkeypatch, generator)
+    settings = read_run_record(tmp_path).config[SETTINGS_KEY]
+    assert settings["off_target"] is None
+    assert [o["settings"]["off_target"] for o in settings["oracles"]] == ["all", "none"]

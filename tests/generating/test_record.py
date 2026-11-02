@@ -235,7 +235,7 @@ def _write_run(directory, *, seed=0, name="design"):
 def test_record_round_trips_without_losing_precision(tmp_path):
     run_id, written = _write_run(tmp_path / "run")
 
-    assert set(written) == {"config", "candidates", "loss_history"}
+    assert set(written) == {"config", "candidates", "loss_history", "commit"}
     record = read_run_record(tmp_path / "run")
     assert record.run_id == run_id
     assert record.config["seed"] == 0
@@ -355,7 +355,7 @@ def test_output_paths_are_still_written_as_provenance(tmp_path):
         tmp_path / "run",
         config=config,
         run_id=run_id_for(config),
-        candidates=build_candidate_table(_results(), run_id="r"),
+        candidates=build_candidate_table(_results(), run_id=run_id_for(config)),
     )
 
     recorded = read_run_record(tmp_path / "run").config
