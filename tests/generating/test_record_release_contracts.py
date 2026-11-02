@@ -134,6 +134,10 @@ def test_precomposed_block_is_provenance_not_execution_truth(tmp_path):
     assert settings["on_target"] == ["G_track"]
     assert settings["off_target"] == "all"
     assert settings["ledidi_params"]["max_iter"] == 6
+    assert settings["ledidi_params"]["return_history"] is True
+    assert settings["ledidi_params"]["output_loss"]["_target_"] == (
+        "regrex.generating.generator._PreparedObjectiveLoss"
+    )
     assert settings["hard_edit_budget_fraction"] is None
     assert settings["oracles"][0]["tracks"] == ["A_track", "C_track", "G_track"]
     assert settings["oracles"][0]["weights"] != "stale"
@@ -293,8 +297,9 @@ def test_mixed_policy_records_and_fasta_share_prediction_indices(tmp_path):
     expected = result["designed_sequences"][:, [0, 1, 2, 1]].mean(-1) + 0.25
     torch.testing.assert_close(result["designed_predictions"], expected)
     fasta = parse_design_fasta(str(tmp_path / "sequences.fasta"))
-    assert fasta["opt_G_track"].tolist() == [round(value, 2) for value in expected[:, 2].tolist()]
-    assert fasta["opt_C_track"].tolist() == [round(value, 2) for value in expected[:, 3].tolist()]
+    for name, index in (("model_1/G_track", 2), ("model_2/C_track", 3)):
+        assert fasta[f"opt_{name}"].tolist() == [round(value, 2) for value in expected[:, index].tolist()]
+        assert record.candidates[f"opt_{name}"].tolist() == pytest.approx(expected[:, index].tolist())
 
 
 def test_api_provider_handoff_refreshes_authoritative_source_mask(tmp_path):
@@ -315,3 +320,37 @@ def test_api_provider_handoff_refreshes_authoritative_source_mask(tmp_path):
     assert record.config["generation"]["input"]["content_ranges"] == [[4, 12]]
     assert record.config["generation"]["input"]["index"] == 1
     assert record.config["generation_provenance"]["input"]["content_ranges"] == [[0, 16]]
+
+
+@pytest.mark.parametrize("artifact", ["csv", "fasta"])
+def test_duplicate_biological_names_keep_oracle_values_distinct(tmp_path, artifact):
+    from regrex.utils.generation_output_utils import parse_design_fasta
+
+    engine = _engine(tmp_path, seed=42)
+    second = TinyOracle()
+    with torch.no_grad():
+        second.weight.mul_(2)
+    engine.models.append(second)
+    engine.target_configs = [
+        {"tracks": [2, 0], "signals": [1.0, 1.0]},
+        {"tracks": [2], "signals": [2.0]},
+    ]
+    result = engine.generate()
+    expected_names = ["model_1/G_track", "model_1/A_track", "model_2/G_track"]
+    expected = torch.stack(
+        [
+            result["designed_sequences"][:, 2].mean(-1) + 0.25,
+            result["designed_sequences"][:, 0].mean(-1) + 0.25,
+            2 * result["designed_sequences"][:, 2].mean(-1) + 0.25,
+        ],
+        dim=1,
+    )
+    if artifact == "csv":
+        table = read_run_record(tmp_path).candidates
+        for index, name in enumerate(expected_names):
+            assert table[f"opt_{name}"].tolist() == pytest.approx(expected[:, index].tolist())
+    else:
+        table = parse_design_fasta(str(tmp_path / "sequences.fasta"))
+        assert table.iloc[0]["target_tracks"] == dict(zip(expected_names, [1.0, 1.0, 2.0], strict=True))
+        for index, name in enumerate(expected_names):
+            assert table[f"opt_{name}"].tolist() == [round(value, 2) for value in expected[:, index].tolist()]

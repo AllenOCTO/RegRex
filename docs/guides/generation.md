@@ -280,6 +280,9 @@ Each oracle's settings distinguish these axes:
 | `on_target_prediction_indices` | Positions in this oracle's selected predictions: `[0, 1]` |
 
 Prediction columns, objective inputs, FASTA output and reporting preserve this order.
+When biological names overlap across oracles, CSV and FASTA use the same
+`model_1/name`, `model_2/name` qualification; canonical per-oracle metadata retains
+biological names and original indices.
 Policies remain per oracle; a mixed-policy run has no single shared `off_target`
 value. Records publish with a checksum commit file, and readers reject incomplete
 replacements rather than combine one run's configuration with another run's data.

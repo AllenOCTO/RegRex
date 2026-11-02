@@ -1732,7 +1732,10 @@ class LedidiGenerator:
             "generation_params": {
                 "target_configs": configs,
                 "randomness": randomness,
-                "ledidi_params": self.ledidi_params,
+                "ledidi_params": {
+                    **ledidi_params_with_history,
+                    "device": str(ledidi_params_with_history["device"]),
+                },
                 "hard_edit_budget_fraction": self.hard_edit_budget_fraction,
             },
         }
@@ -1803,7 +1806,7 @@ class LedidiGenerator:
             return [one_hot_to_seq_torch(one_hot_tensor, channels_first=True)]
         return [one_hot_to_seq_torch(one_hot_tensor[i], channels_first=True) for i in range(one_hot_tensor.shape[0])]
 
-    def _get_all_track_names(self) -> list[list[str]]:
+    def _get_all_track_names(self, *, qualify_duplicates: bool = False) -> list[list[str]]:
         """Get track names from every model for the configured species.
 
         Returns one inner list per model so that per-model namespaces stay
@@ -1830,6 +1833,10 @@ class LedidiGenerator:
                 species = config.get("species", "human")
                 names = names.get(species, [])
             per_model_names.append(list(names))
+        if qualify_duplicates and any(
+            count > 1 for count in Counter(name for names in per_model_names for name in names).values()
+        ):
+            return [[f"model_{index + 1}/{name}" for name in names] for index, names in enumerate(per_model_names)]
         return per_model_names
 
     def _prediction_track_names(self, oracles: Sequence[DesignOracle]) -> list[str] | None:
@@ -1849,21 +1856,13 @@ class LedidiGenerator:
         labels stay the honest answer rather than a half-invented one.
         """
         per_oracle: list[list[str]] = []
-        for oracle, names in zip(oracles, self._get_all_track_names(), strict=True):
+        for oracle, names in zip(oracles, self._get_all_track_names(qualify_duplicates=True), strict=True):
             if not names:
                 return None
             selected = names if oracle.target_tracks is None else [names[index] for index in oracle.target_tracks]
             per_oracle.append([str(name) for name in selected])
 
-        flat = [name for names in per_oracle for name in names]
-        shared = {name for name in flat if flat.count(name) > 1}
-        if not shared:
-            return flat
-        return [
-            f"{name}@oracle{index}" if name in shared else name
-            for index, names in enumerate(per_oracle)
-            for name in names
-        ]
+        return [name for names in per_oracle for name in names]
 
     @staticmethod
     def _aggregate_metadata(target_metadata: list[dict]) -> dict:
@@ -2181,21 +2180,20 @@ class LedidiGenerator:
         sparsity_mode = agg_meta["sparsity_mode"]
         per_model_track_names = self._get_all_track_names()
         all_track_names_flat = [name for names in per_model_track_names for name in names]
-        if (
-            targets_derived_from_model
-            and len(per_model_track_names) > 1
-            and any(count > 1 for count in Counter(all_track_names_flat).values())
-        ):
-            qualified_track_names = [
-                [f"model_{model_index + 1}/{name}" for name in names]
-                for model_index, names in enumerate(per_model_track_names)
-            ]
+        qualified_track_names = self._get_all_track_names(qualify_duplicates=True)
+        if qualified_track_names != per_model_track_names:
             all_track_names_flat = [name for names in qualified_track_names for name in names]
             track_names_resolved = [
                 qualified_track_names[model_index][track_index]
                 for model_index, metadata in enumerate(target_metadata)
                 for track_index in metadata["track_indices"]
             ]
+            track_spec = {
+                qualified_track_names[model_index][track_index]: signal
+                for model_index, metadata in enumerate(target_metadata)
+                if metadata["signal_values"]
+                for track_index, signal in zip(metadata["track_indices"], metadata["signal_values"], strict=True)
+            }
 
         fasta_path = self.output_path / "sequences.fasta"
         with open(fasta_path, "w") as f:
