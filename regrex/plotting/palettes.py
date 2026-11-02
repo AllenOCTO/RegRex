@@ -56,6 +56,23 @@ SIGNAL_COLORS: dict[str, str] = {
     "neutral": "#4d4d4d",  # single-series marks with no category meaning
 }
 
+#: RegRex colours for figures that should match the documentation artwork. The paper, ink and
+#: green values follow the visual-identity table in ``docs/contributing/editing-docs.md``; the
+#: DNA-guitar accents are sampled from the logo. They frame figures and never encode data.
+REGREX_COLORS: dict[str, str] = {
+    "rex_green": "#4b8028",
+    "dark_green": "#315133",
+    "light_green": "#5f8442",
+    "cream": "#fcedcd",  # paper background
+    "paper_light": "#fff8ea",  # light open space, notes
+    "coat": "#fbe7bc",
+    "coat_shadow": "#d8c698",  # quiet borders
+    "ink": "#090b0a",
+    "guitar_yellow": "#e2b537",
+    "guitar_blue": "#315c93",
+    "guitar_red": "#b33023",
+}
+
 #: Perceptually ordered map for magnitudes (counts, signal, probabilities).
 SEQUENTIAL_CMAP = "viridis"
 #: Centred diverging map for signed values (differences, correlations, z-scores).

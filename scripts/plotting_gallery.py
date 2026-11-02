@@ -11,6 +11,8 @@ a two-panel manuscript-size export. Nothing here touches tutorials or repository
 from __future__ import annotations
 
 import argparse
+import textwrap
+from importlib.resources import as_file
 from pathlib import Path
 from typing import Literal
 
@@ -20,6 +22,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.image import imread
 
 from regrex.plotting import (
     CATEGORY_COLORS,
@@ -27,9 +30,14 @@ from regrex.plotting import (
     DOUBLE_COLUMN_WIDTH,
     NUCLEOTIDE_COLORS,
     PUBLICATION_RC,
+    REGREX_COLORS,
+    REX_POSES,
     SIGNAL_COLORS,
+    add_rex,
     contrast_ratio,
     export_figure,
+    illustrated_style,
+    pixel_font,
     plot_contribution_scores,
     plot_contribution_tracks,
     plot_grouped_bars,
@@ -38,7 +46,9 @@ from regrex.plotting import (
     plot_roc,
     plot_signed_bars,
     plot_tracks,
+    publication_style,
     relative_ticks,
+    rex_image,
     simulate_color_vision_deficiency,
 )
 from regrex.plotting.palettes import ColorVisionDeficiency
@@ -294,6 +304,83 @@ def manuscript_panel(out: Path, formats: list[str], rng: np.random.Generator) ->
     plt.close(fig)
 
 
+def _explainer_data(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    bins = 60
+    x = np.arange(bins)
+    truth = np.exp(-((x - 25) ** 2) / 30) * 3 + np.exp(-((x - 45) ** 2) / 12)
+    pred = truth * rng.uniform(0.8, 1.1, size=bins)
+    measured = rng.normal(0, 1, 80)
+    return truth, pred, measured, 0.8 * measured + rng.normal(0, 0.4, 80)
+
+
+def _draw_explainer(fig: plt.Figure, data: tuple[np.ndarray, ...], colors: list[str], *, stacked: bool = False) -> None:
+    """Tracks beside (or above, when *stacked*) a measured-versus-predicted panel, from the same demo data."""
+    truth, pred, measured, predicted = data
+    if stacked:
+        grid = fig.add_gridspec(3, 1, height_ratios=[1, 1, 2])
+        track_axes = [fig.add_subplot(grid[0, 0]), fig.add_subplot(grid[1, 0])]
+        scatter_ax = fig.add_subplot(grid[2, 0])
+    else:
+        grid = fig.add_gridspec(2, 2, width_ratios=[2, 1])
+        track_axes = [fig.add_subplot(grid[0, 0]), fig.add_subplot(grid[1, 0])]
+        scatter_ax = fig.add_subplot(grid[:, 1])
+    plot_tracks(
+        np.stack([truth, pred], axis=1),
+        ["measured", "predicted"],
+        colors=colors,
+        axes=track_axes,
+        xlabel="position (bins)",
+    )
+    track_axes[0].set_title("a model reads the sequence…")
+    plot_measured_predicted(
+        measured, predicted, ax=scatter_ax, color=colors[0], size=18, title="…and we check it against data"
+    )
+
+
+def illustrated(out: Path, formats: list[str], rng: np.random.Generator) -> None:
+    """The comic RegRex look: Rex presents a demo result; also a narrow rendering and the undecorated export."""
+    data = _explainer_data(rng)
+    note = "Synthetic demo data. Dots: one prediction per measurement; the dashed line is agreement."
+    brand = [REGREX_COLORS["dark_green"], REGREX_COLORS["guitar_blue"]]
+    with illustrated_style():
+        fig = plt.figure(figsize=(DOUBLE_COLUMN_WIDTH, 3.4))
+        _draw_explainer(fig, data, brand)
+        add_rex(fig, note=note, width=0.2)
+        export_figure(fig, out / "illustrated_explainer", formats=formats, dpi=DPI)
+        plt.close(fig)
+        fig = plt.figure(figsize=(COLUMN_WIDTH, 5.6))
+        _draw_explainer(fig, data, brand, stacked=True)
+        add_rex(fig, pose="guitar", note="Synthetic demo data", width=0.28)
+        export_figure(fig, out / "illustrated_explainer_narrow", formats=formats, dpi=DPI)
+        plt.close(fig)
+    with publication_style():
+        fig = plt.figure(figsize=(DOUBLE_COLUMN_WIDTH, 3.2))
+        _draw_explainer(fig, data, [SIGNAL_COLORS["observed"], SIGNAL_COLORS["predicted"]])
+        fig.tight_layout()
+        export_figure(fig, out / "illustrated_explainer_plain", formats=formats, dpi=DPI)
+        plt.close(fig)
+    with illustrated_style():
+        _draw_pose_sheet(out, formats)
+
+
+def _draw_pose_sheet(out: Path, formats: list[str]) -> None:
+    """Every packaged Rex pose with its name in the pixel face and what it introduces."""
+    poses = list(REX_POSES)
+    fig, axes = plt.subplots(2, 4, figsize=(DOUBLE_COLUMN_WIDTH, 6.6))
+    for ax, pose in zip(axes.ravel(), poses, strict=True):
+        with as_file(rex_image(pose)) as path:
+            ax.imshow(imread(path))
+        ax.set_axis_off()
+        ax.set_title(pose, fontproperties=pixel_font(8), pad=8)
+        ax.text(
+            0.5, -0.03, textwrap.fill(REX_POSES[pose], 26), transform=ax.transAxes, ha="center", va="top", fontsize=8
+        )
+    fig.suptitle("RegRex", fontproperties=pixel_font(14), y=0.99)
+    fig.subplots_adjust(left=0.02, right=0.98, top=0.88, bottom=0.12, hspace=0.75, wspace=0.1)
+    export_figure(fig, out / "illustrated_poses", formats=formats, dpi=DPI)
+    plt.close(fig)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -315,6 +402,7 @@ def main() -> None:
         heatmaps(args.output_dir, args.formats, rng)
         roc(args.output_dir, args.formats, rng)
         manuscript_panel(args.output_dir, args.formats, rng)
+    illustrated(args.output_dir, args.formats, rng)
     logger.info("Gallery written to %s", args.output_dir)
 
 
