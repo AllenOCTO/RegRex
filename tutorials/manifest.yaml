@@ -24,7 +24,8 @@ tutorials:
     title: Training Enformer from scratch
     execution: manual
     timeout_minutes: 30
-    reason: Requires a human barnyard Zarr store and configured scratch paths. Developed using an NVIDIA H200. Optional TFRecord preparation is disabled by default and requires raw records, indexed hg38 and the tf group. Executable cells use four training batches; full parity-run recipes and evaluation belong in the separate manuscript repository.
+    minimum_figures: 1
+    reason: Requires a human barnyard Zarr store, configured scratch paths and network access for public pretrained Enformer weights. Developed using an NVIDIA H200. Optional TFRecord preparation is disabled by default and requires raw records, indexed hg38 and the tf group. Four training batches teach the API; measured/pretrained profiles illustrate a separate completed model, not results from this run.
 
   - name: dilated_cnn_finetuning
     title: Dilated CNN finetuning

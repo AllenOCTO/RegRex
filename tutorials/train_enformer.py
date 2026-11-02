@@ -29,15 +29,18 @@
 # locations and choose a fresh training output directory.
 #
 # This tutorial was developed using an NVIDIA H200. No pretrained checkpoint
-# or W&B account is needed.
+# or W&B account is needed for training. The final comparison downloads the
+# public pretrained Enformer weights on first use.
 
 # %%
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import torch
 
 import regrex as rr
 import regrex.experiments as rexp
+from regrex.interpretation import load_target_metadata, style_track_axis
 
 zarr_root = Path("data/enformer_barnyard/dataset.zarr")
 output_dir = Path("runs/enformer-human")
@@ -207,6 +210,63 @@ test_loss = torch.nn.functional.poisson_nll_loss(predictions, targets, log_input
     "prediction_shape": tuple(predictions.shape),
     "test_poisson_nll": test_loss.item(),
 }
+
+# %% [markdown]
+# ## Compare with a pretrained model
+#
+# The four-batch run teaches the workflow, not prediction accuracy.
+# `Model.from_checkpoint("enformer-pretrained")` loads the public Enformer
+# trained at large scale. It is a separate reference, not the result of our run.
+# Predict the same held-out window using its human output head.
+
+# %%
+pretrained = rr.Model.from_checkpoint("enformer-pretrained")
+metadata = load_target_metadata("human")
+assert data.tracks["track_id"].tolist() == metadata["identifier"].tolist()
+assert (pretrained.input_length, pretrained.output_bins, pretrained.bin_size) == (
+    model.input_length,
+    model.output_bins,
+    model.bin_size,
+)
+
+pretrained_network = pretrained.module.to("cuda").eval()
+with torch.inference_mode(), torch.autocast(device_type="cuda", dtype=torch.bfloat16):
+    pretrained_predictions = pretrained_network(inputs)["human"].float().cpu()
+pretrained_network.to("cpu")
+assert pretrained_predictions.shape == targets.shape
+assert torch.isfinite(pretrained_predictions).all()
+
+# %% [markdown]
+# Plot the first DNase track (open chromatin) and first CAGE track (transcription
+# initiation), selected from metadata rather than agreement with predictions.
+# The two assays have different signal scales.
+
+# %%
+track_indices = [
+    metadata.loc[metadata["description"].str.startswith(assay), "index"].iloc[0]
+    for assay in ("DNASE:", "CAGE:")
+]
+positions_kb = (
+    (torch.arange(model.output_bins) + 0.5 - model.output_bins / 2) * model.bin_size / 1000
+)
+fig, axes = plt.subplots(2, 1, figsize=(11, 6), sharex=True, layout="constrained")
+for ax, track_index in zip(axes, track_indices, strict=True):
+    ax.plot(positions_kb, targets[0, :, track_index], color="black", label="Measured")
+    ax.plot(
+        positions_kb, pretrained_predictions[0, :, track_index], color="tab:blue", label="Pretrained Enformer"
+    )
+    ax.set_title(metadata.loc[track_index, "description"], fontsize=10)
+    ax.set_ylabel("Signal")
+    style_track_axis(ax)
+axes[0].legend()
+axes[-1].set_xlabel("Position relative to sequence centre (kb)")
+fig.suptitle(test_data.sequences["id"].iloc[0])
+fig.savefig(output_dir / "pretrained_profiles.png", dpi=150)
+plt.show()
+
+# %% [markdown]
+# The pretrained model recovers some measured peaks, but not their exact heights.
+# This single-window illustration is not a benchmark.
 
 # %% [markdown]
 # ## Training Enformer for parity with the Hydra CLI

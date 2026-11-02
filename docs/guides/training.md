@@ -27,6 +27,8 @@ TFRecord preparation for this recipe. It was developed using an NVIDIA H200
 and teaches the API, not a converged model or a parity benchmark.
 The public Python API currently supports one species per training run, so this
 example is human-only even when the input store also contains mouse.
+The final section loads the public pretrained Enformer and plots measured versus
+predicted profiles as a separate example of a model trained at large scale.
 
 ### Scientific metadata requirements
 
