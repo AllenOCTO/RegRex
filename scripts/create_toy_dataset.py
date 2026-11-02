@@ -26,7 +26,7 @@ Run:
     uv run python scripts/create_toy_dataset.py --output-dir /path/to/output
 
 Train on the narrow store with the matching Hydra presets:
-    uv run python regrex/train.py data=synthetic_toy_narrow datamodule=synthetic_toy \
+    uv run python regrex/train.py data=demo/narrow datamodule=demo/synthetic \
         model=dilated_cnn task=peak_regression name=toy \
         data.zarr_root=/path/to/output/narrow/narrow.zarr
 

@@ -450,7 +450,7 @@ celltype_C.bw
 
 ### 4. Create Configuration File
 
-Create a YAML configuration file describing your dataset. Use `conf/preprocess/toy_single_species.yaml` as a template:
+Create a YAML configuration file describing your dataset. Use `conf/preprocess/demo/single_species.yaml` as a template:
 
 ```yaml
 sequence_length: 196608      # Length of sequences to extract
@@ -593,7 +593,7 @@ docker run --rm -v /data/:/data \
   > tests/fixtures/toy_dataset/chr20-22_subset.fa
 
 # Build toy dataset
-uv run python -m regrex.data.preparation.zarr_build preprocess=toy_single_species
+uv run python -m regrex.data.preparation.zarr_build preprocess=demo/single_species
 ```
 
 See `tests/fixtures/toy_dataset/` for the complete example.
@@ -604,12 +604,12 @@ then builds a narrow scalar store and a wide binned store:
 
 ```bash
 uv run python scripts/create_toy_dataset.py --output-dir toy_dataset
-uv run python regrex/train.py data=synthetic_toy_narrow datamodule=synthetic_toy \
+uv run python regrex/train.py data=demo/narrow datamodule=demo/synthetic \
     model=dilated_cnn task=peak_regression name=toy \
     data.zarr_root=toy_dataset/narrow/narrow.zarr
 ```
 
-Use `data=synthetic_toy_wide` with `data.zarr_root=toy_dataset/wide/wide.zarr` for the binned store.
+Use `data=demo/wide` with `data.zarr_root=toy_dataset/wide/wide.zarr` for the binned store.
 
 ### Sanity Check (Optional)
 

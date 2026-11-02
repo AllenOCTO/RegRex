@@ -12,7 +12,7 @@ from regrex.evaluation.manifest import (
 
 class TestEvalEntry:
     def test_defaults(self) -> None:
-        entry = EvalEntry(name="test", model="/tmp/x.ckpt", dataset="single_species_toy")
+        entry = EvalEntry(name="test", model="/tmp/x.ckpt", dataset="demo/single_species")
         assert entry.splits == ["test"]
         assert entry.metrics == list(DEFAULT_METRICS)
         assert entry.eval_species is None
@@ -22,7 +22,7 @@ class TestEvalEntry:
         entry = EvalEntry(
             name="custom",
             model="/tmp/y.ckpt",
-            dataset="multi_species_toy",
+            dataset="demo/multi_species",
             splits=["val", "test"],
             metrics=["mae", "mse"],
             eval_species=["Homo_sapiens"],
@@ -43,12 +43,12 @@ class TestStage1Manifest:
                     {
                         "name": "model_a",
                         "model": "/tmp/a.ckpt",
-                        "dataset": "single_species_toy",
+                        "dataset": "demo/single_species",
                     },
                     {
                         "name": "model_b",
                         "model": "/tmp/b.ckpt",
-                        "dataset": "single_species_toy",
+                        "dataset": "demo/single_species",
                         "splits": ["val"],
                         "metrics": ["mae"],
                     },
@@ -63,14 +63,14 @@ class TestStage1Manifest:
         assert manifest.entries[1].metrics == ["mae"]
 
     def test_name_defaults_to_model(self) -> None:
-        cfg = {"manifest": {"entries": [{"model": "/tmp/a.ckpt", "dataset": "single_species_toy"}]}}
+        cfg = {"manifest": {"entries": [{"model": "/tmp/a.ckpt", "dataset": "demo/single_species"}]}}
         manifest = EvaluationManifest.from_config(cfg)
         assert manifest.entries[0].name == "/tmp/a.ckpt"
 
     def test_shared_fields_merge_into_each_entry(self) -> None:
         cfg = {
             "manifest": {
-                "dataset": "single_species_toy",
+                "dataset": "demo/single_species",
                 "metrics": ["mae"],
                 "entries": [
                     {"name": "model_a", "model": "/tmp/a.ckpt"},
@@ -79,7 +79,7 @@ class TestStage1Manifest:
             }
         }
         manifest = EvaluationManifest.from_config(cfg)
-        assert [e.dataset for e in manifest.entries] == ["single_species_toy", "single_species_toy"]
+        assert [e.dataset for e in manifest.entries] == ["demo/single_species", "demo/single_species"]
         assert manifest.entries[0].metrics == ["mae"]
         assert manifest.entries[1].metrics == ["mse"]
 
@@ -114,7 +114,7 @@ def _validated_entry_cfg(**overrides: object) -> dict:
 
 class TestEvaluationManifest:
     def test_absent_entry_type_defaults_to_stage1(self) -> None:
-        cfg = {"manifest": {"entries": [{"model": "/tmp/a.ckpt", "dataset": "single_species_toy"}]}}
+        cfg = {"manifest": {"entries": [{"model": "/tmp/a.ckpt", "dataset": "demo/single_species"}]}}
         manifest = EvaluationManifest.from_config(cfg)
         assert len(manifest.entries) == 1
         assert isinstance(manifest.entries[0], EvalEntry)
@@ -124,7 +124,7 @@ class TestEvaluationManifest:
         cfg = {
             "manifest": {
                 "entries": [
-                    {"entry_type": "stage1", "model": "/tmp/a.ckpt", "dataset": "single_species_toy"},
+                    {"entry_type": "stage1", "model": "/tmp/a.ckpt", "dataset": "demo/single_species"},
                     _validated_entry_cfg(),
                 ]
             }
@@ -184,7 +184,7 @@ class TestEvaluationManifest:
                 "target_column": "Primary TCP",
                 "sequence_column": "Sequence",
                 "entries": [
-                    {"entry_type": "stage1", "dataset": "single_species_toy"},
+                    {"entry_type": "stage1", "dataset": "demo/single_species"},
                     {"entry_type": "validated_enhancer_eval", "target_to_track": {"L5_ET": "x"}},
                 ],
             }

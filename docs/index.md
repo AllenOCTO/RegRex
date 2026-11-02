@@ -35,7 +35,7 @@ Choose your workflow:
 
     ```bash
     uv run python regrex/train.py \
-        data=single_species_toy datamodule=toy \
+        data=demo/single_species datamodule=demo/default \
         trainer.max_epochs=5 \
         name=my_first_train_run
     ```

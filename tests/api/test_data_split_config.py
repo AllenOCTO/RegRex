@@ -144,6 +144,36 @@ def test_explicit_parameters_replace_preset_values_as_python_values(store: str, 
     assert packaged.config == {"zarr_root": store, "mode": "single-species", "species": "human"}
 
 
+@pytest.mark.parametrize(
+    ("preset", "params"),
+    [
+        ("demo/narrow", {}),
+        ("demo/wide", {}),
+        ("demo/single_species", {"species": "toy"}),
+        ("demo/single_species_scalar_output", {"species": "toy"}),
+        ("demo/multi_species", {"species": ("toy",)}),
+    ],
+)
+def test_nested_demo_presets_open_through_data_config(tmp_path: Path, preset: str, params: dict[str, object]) -> None:
+    """Packaged ``data/demo/*`` presets pass name validation and read the declared store."""
+    ids = ["toy_a", "toy_b", "toy_c"]
+    windows = pd.DataFrame(
+        {"id": ids, "chromosome": ["chrA", "chrB", "chrC"], "start": [0, 10, 20], "end": [8, 18, 28]}
+    )
+    store = make_store(tmp_path / "toy.zarr", species="toy", sequences=windows, track_ids=("track1", "track2"), seed=3)
+    raw = zarr.open_group(store, mode="r")["toy"]
+
+    data = Data(config=preset, zarr_root=store, **params)
+
+    # A one-species selection of the multi-species preset normalizes to a single-species view.
+    assert data.config == {"zarr_root": store, "mode": "single-species", "species": "toy"}
+    assert data.species == ("toy",)
+    assert list(data.sequences["id"]) == ids
+    assert list(data.tracks["track_id"]) == ["track1", "track2"]
+    np.testing.assert_array_equal(np.asarray(data.seq()), raw["seq"][:])
+    np.testing.assert_array_equal(np.asarray(data.target()), raw["target"][:])
+
+
 def test_overrides_apply_before_dependent_preset_fields_resolve(tmp_path: Path) -> None:
     make_store(tmp_path / "human.zarr", species="mouse", n_sequences=2)
     mouse = make_store(tmp_path / "mouse.zarr", species="mouse", n_sequences=3)

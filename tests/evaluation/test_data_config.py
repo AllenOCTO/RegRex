@@ -23,9 +23,9 @@ PAIRS = [
     ("single_species", "scalar"),
     ("single_species", "profile_small_batch"),
     ("single_species_specific", "scalar_specific"),
-    ("single_species_toy", "toy"),
-    ("single_species_toy_scalar_output", "toy"),
-    ("multi_species_toy", "multi_species_toy"),
+    ("demo/single_species", "demo/default"),
+    ("demo/single_species_scalar_output", "demo/default"),
+    ("demo/multi_species", "demo/multi_species"),
     ("basenji_barnyard_131k", "published"),
     ("enformer_barnyard", "published"),
     ("borzoi_paper", "published"),
@@ -49,7 +49,7 @@ def test_named_group_and_key_overrides() -> None:
         cfg = compose(
             config_name="config_train",
             overrides=[
-                "data=single_species_toy_scalar_output",
+                "data=demo/single_species_scalar_output",
                 "datamodule=scalar",
                 "data.batch_size=7",
                 "data.num_workers=0",
@@ -80,7 +80,7 @@ def test_profile_loading_variants(datamodule: str, batch_size: int) -> None:
 
 
 @pytest.mark.parametrize(
-    ("dataset", "datamodule"), [("multi_species_toy", "multi_species_toy"), ("borzoi_paper", "published")]
+    ("dataset", "datamodule"), [("demo/multi_species", "demo/multi_species"), ("borzoi_paper", "published")]
 )
 def test_annotation_splits_have_no_chromosome_keys(dataset: str, datamodule: str) -> None:
     cfg = _resolve_data_config(dataset, 37, datamodule)
@@ -116,8 +116,8 @@ def test_complete_table_data_configs(dataset: str) -> None:
 
 def test_dataset_only_selection_requires_loading_preset(caplog: pytest.LogCaptureFixture) -> None:
     with pytest.raises(ValueError, match="explicit datamodule"):
-        _resolve_data_config("single_species_toy", seed=37)
-    assert "single_species_toy" in caplog.text
+        _resolve_data_config("demo/single_species", seed=37)
+    assert "demo/single_species" in caplog.text
 
 
 def test_unpackaged_datamodule_yaml_names_missing_directive(
@@ -135,9 +135,9 @@ def test_unpackaged_datamodule_yaml_names_missing_directive(
         lambda overrides: real_compose(overrides=[*overrides, f"hydra.searchpath=[file://{tmp_path}]"]),
     )
     with pytest.raises(ValueError, match="must start with '# @package data'"):
-        _resolve_data_config("single_species_toy", 37, "unpackaged")
+        _resolve_data_config("demo/single_species", 37, "unpackaged")
     assert "datamodule=unpackaged" in caplog.text
-    cfg = _resolve_data_config("single_species_toy", 37, "toy")
+    cfg = _resolve_data_config("demo/single_species", 37, "demo/default")
     assert cfg._target_ == "regrex.data.loading.lightning_datamodule.ZarrDataModule"
 
 
@@ -150,10 +150,10 @@ def test_composition_preserves_active_hydra_state() -> None:
             active = GlobalHydra.instance().hydra
             runtime = HydraConfig.instance().cfg
             snapshot = OmegaConf.to_container(app, resolve=False)
-            cfg = _resolve_data_config("single_species_toy", 37, "toy")
+            cfg = _resolve_data_config("demo/single_species", 37, "demo/default")
             assert cfg.seed == 37
             with pytest.raises(ValueError, match="Cannot compose evaluation"):
-                _resolve_data_config("single_species_toy", 37, "missing_loading_preset")
+                _resolve_data_config("demo/single_species", 37, "missing_loading_preset")
             assert GlobalHydra.instance().hydra is active
             assert HydraConfig.instance().cfg is runtime
             assert OmegaConf.to_container(app, resolve=False) == snapshot
@@ -171,7 +171,7 @@ def test_composed_datamodule_sets_up_synthetic_store(tmp_path: Path) -> None:
             "end": [8, 8, 8],
         }
     )
-    cfg = _resolve_data_config("single_species_toy", 37, "toy")
+    cfg = _resolve_data_config("demo/single_species", 37, "demo/default")
     cfg.zarr_root = make_store(tmp_path / "data.zarr", species=cfg.species, sequences=sequences, seed=cfg.seed)
     cfg.num_workers = 0
     datamodule = instantiate(cfg)
@@ -184,14 +184,14 @@ def test_composed_datamodule_sets_up_synthetic_store(tmp_path: Path) -> None:
 
 def test_prepared_manifest_loading_selectors(tmp_path: Path) -> None:
     entries = [
-        build_stage1_entry("single_species_toy"),
+        build_stage1_entry("demo/single_species"),
         build_stage1_entry("single_species", datamodule="scalar"),
         build_stage1_entry("lentimpra", datamodule=None),
     ]
     output = tmp_path / "manifest.yaml"
-    prepare_evaluation_manifest(entries, output, shared={"model": "model.ckpt", "datamodule": "toy"})
+    prepare_evaluation_manifest(entries, output, shared={"model": "model.ckpt", "datamodule": "demo/default"})
     manifest = EvaluationManifest.from_config(OmegaConf.load(output))
-    assert [entry.datamodule for entry in manifest.entries] == ["toy", "scalar", None]
+    assert [entry.datamodule for entry in manifest.entries] == ["demo/default", "scalar", None]
     assert "datamodule" not in build_stage1_entry("lentimpra")
 
 
