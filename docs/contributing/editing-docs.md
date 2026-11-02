@@ -130,7 +130,7 @@ expected results, bounded resource requirements, and no implicit side effects.
 | Tutorial | CI status | Current value | Work required for public release |
 |----------|-----------|---------------|----------------------------------|
 | Dilated CNN finetuning | CPU | Self-contained finetuning API scaffold | Either replace synthetic targets with a small public biological dataset and public checkpoint, or retain the explicit scaffold label; add an evaluation figure and expected result. |
-| Training Enformer from scratch | Manual | Optional TFRecord preparation, Data/Model/Training workflow, checkpoint reload and measured/pretrained profile comparison | Developed using an NVIDIA H200. Reuses a prepared store and downloads public Enformer weights for the final figure. Four training batches teach the API; the separately pretrained model illustrates a completed run, not a parity benchmark. |
+| Training Enformer from scratch | Manual | Optional TFRecord preparation, Data/Model/Training workflow, checkpoint reload and measured/pretrained profile comparison | Developed using an NVIDIA H200. Reuses a prepared store and downloads public Enformer weights for the final figure. Four training batches teach the API; the separately pretrained model illustrates a completed run. |
 | AlphaGenome lentiMPRA finetuning | GPU | Executes data preparation, two-stage training, checkpoint reload, held-out inference, and plotting in a bounded preview mode | Pin the human_legnet input to an immutable revision with a checksum before publication; run full mode for scientifically comparable metrics and record runtime and peak GPU memory. |
 | Implement a new model | CPU | Self-contained `BaseModel` contract and gradient checks | Add a short expected-output summary; otherwise portable. |
 | Inference fill strategies | GPU | Reproducible synthetic comparison with a pretrained model | Record model-download/cache requirements, expected runtime and memory, and the interpretation of the plotted differences. |
@@ -159,9 +159,6 @@ Apply these requirements to every new or repaired tutorial:
 - End with a concise interpretation and at least one check that would fail if
   the demonstrated behavior regresses.
 - Verify links from the rendered versioned page, not only from the source file.
-- Before committing tutorial changes, execute the affected workflow and inspect
-  its outputs. Obtain authorization for compute or external side effects first;
-  resolve unavailable inputs or agree on validation limits before committing.
 
 Validate the manifest and convert every source:
 
@@ -190,8 +187,7 @@ ENABLE_GIT_COMMITTERS=false uv run mkdocs serve
 
 The generated notebooks in `docs/generated/tutorials/` record the SHA-256 hash
 of their percent-format source. The documentation build rejects executed
-notebooks whose source hash is stale. Execution status stays in provenance and
-validation records, not in an extra cell added to the tutorial.
+notebooks whose source hash is stale.
 
 ### Reviewing a PR preview
 
@@ -206,8 +202,8 @@ After both environment approvals, the workflow publishes:
 `https://reimagined-lamp-kznyv6q.pages.github.io/previews/pr-N/`
 
 The preview contains outputs for every tutorial classified as `cpu` or `gpu`.
-Tutorials classified as `blocked` or `manual` remain source-only. The publisher
-refuses an artifact whose recorded SHA no longer matches
+Tutorials classified as `blocked` or `manual` retain an explicit non-executed
+notice. The publisher refuses an artifact whose recorded SHA no longer matches
 the PR head. Closing or merging the PR removes its preview automatically.
 
 ### Automated executed previews
