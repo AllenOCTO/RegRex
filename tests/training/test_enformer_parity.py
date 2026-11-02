@@ -147,9 +147,7 @@ def test_warm_start_rejects_relabelled_training_targets(tmp_path, monkeypatch):
         checkpoint,
     )
     output = tmp_path / "phase2"
-    cfg = _tiny_run(
-        "config_finetune_enformer_parity", store, output, monkeypatch, [f"warm_start_from={checkpoint}"]
-    )
+    cfg = _tiny_run("config_finetune_enformer_parity", store, output, monkeypatch, [f"warm_start_from={checkpoint}"])
     with pytest.raises(ValueError, match="ordered targets"):
         fit(cfg, run_dir=output)
 
@@ -158,9 +156,7 @@ def test_warm_start_rejects_relabelled_training_targets(tmp_path, monkeypatch):
 def test_comparison_loader_uses_registered_split(tmp_path, partition):
     store = tmp_path / "data.zarr"
     make_store(store, n_sequences=6, input_length=2048, output_bins=7)
-    add_split(
-        store, "human", "split", ["train", "train", "val", "val", "test", "test"], description="Test partitions."
-    )
+    add_split(store, "human", "split", ["train", "train", "val", "val", "test", "test"], description="Test partitions.")
     args = SimpleNamespace(
         zarr=store, species="human", split_column="split", split=partition, batch_size=1, num_workers=0
     )
