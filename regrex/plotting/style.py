@@ -23,7 +23,7 @@ from matplotlib.font_manager import FontProperties
 from matplotlib.legend import Legend
 from matplotlib.transforms import ScaledTranslation
 
-from regrex.plotting.palettes import CATEGORY_COLORS, REGREX_COLORS, SEQUENTIAL_CMAP
+from regrex.plotting.palettes import CATEGORY_COLORS, SEQUENTIAL_CMAP
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -71,49 +71,6 @@ PUBLICATION_RC: dict[str, Any] = {
 }
 
 
-#: The illustrated RegRex look for documentation introductions and workflow explainers: cream paper,
-#: thick near-black hand-inked lines, slightly wobbly paths and the brand greens first in the cycle.
-#: Numbers drawn in this style are still drawn from data; only the rendering changes.
-ILLUSTRATED_RC: dict[str, Any] = {
-    **PUBLICATION_RC,
-    "font.family": "sans-serif",
-    "font.sans-serif": ["Humor Sans", "Comic Neue", "DejaVu Sans"],
-    "font.size": 10,
-    "axes.titlesize": 12,
-    "axes.labelsize": 10,
-    "xtick.labelsize": 9,
-    "ytick.labelsize": 9,
-    "legend.fontsize": 9,
-    "figure.facecolor": REGREX_COLORS["cream"],
-    "axes.facecolor": REGREX_COLORS["cream"],
-    "savefig.facecolor": REGREX_COLORS["cream"],
-    "text.color": REGREX_COLORS["ink"],
-    "axes.labelcolor": REGREX_COLORS["ink"],
-    "axes.edgecolor": REGREX_COLORS["ink"],
-    "xtick.color": REGREX_COLORS["ink"],
-    "ytick.color": REGREX_COLORS["ink"],
-    "axes.linewidth": 1.8,
-    "lines.linewidth": 2.4,
-    "patch.linewidth": 1.8,
-    "patch.edgecolor": REGREX_COLORS["ink"],
-    "patch.force_edgecolor": True,
-    "xtick.major.width": 1.8,
-    "ytick.major.width": 1.8,
-    "axes.grid": False,
-    "path.sketch": (1.0, 110.0, 2.0),  # (scale, length, randomness) of the hand-drawn wobble
-    "legend.frameon": False,
-    "axes.prop_cycle": cycler(
-        color=[
-            REGREX_COLORS["rex_green"],
-            REGREX_COLORS["guitar_blue"],
-            REGREX_COLORS["guitar_red"],
-            REGREX_COLORS["dark_green"],
-            REGREX_COLORS["ink"],
-        ]
-    ),
-}
-
-
 class PlotBudgetWarning(UserWarning):
     """A plot was asked to draw more points than its readable or fast budget."""
 
@@ -144,7 +101,7 @@ def _style_context(rc: dict[str, Any]) -> Iterator[None]:
 
 
 def style_active() -> bool:
-    """Return whether a :func:`publication_style` or :func:`illustrated_style` block is active."""
+    """Return whether a :func:`publication_style` block (or another regrex style block) is active."""
     return _active_styles > 0
 
 
@@ -190,16 +147,6 @@ def font_scale_rc(width: float, base_width: float = DOUBLE_COLUMN_WIDTH) -> dict
     """
     factor = max(1.0, float(width) / base_width)
     return {key: PUBLICATION_RC[key] * factor for key in FONT_RC_KEYS}
-
-
-@contextmanager
-def illustrated_style(**overrides: Any) -> Iterator[None]:
-    """Apply :data:`ILLUSTRATED_RC` (with *overrides*) to figures created inside the block.
-
-    Use it for explainer figures beside the publication style, never instead of it for results.
-    """
-    with _style_context({**ILLUSTRATED_RC, **overrides}):
-        yield
 
 
 def resolve_axes(ax: plt.Axes | None, figsize: tuple[float, float]) -> tuple[plt.Figure, plt.Axes, bool]:

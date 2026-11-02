@@ -63,38 +63,6 @@ on asymmetric synthetic data, so every family can be checked at a glance.
 | ROC curves | ![ROC](../assets/plotting/roc.png) |
 | Two-panel manuscript export at double-column width | ![Manuscript panel](../assets/plotting/manuscript_two_panel.png) |
 | Contribution rows per cell type | ![One contribution logo row per cell type on a shared scale](../assets/plotting/contribution_tracks.png) |
-| Illustrated explainer | ![Professor Rex beside a two-panel demo figure on cream paper, with a note](../assets/plotting/illustrated_explainer.png) |
-| Illustrated explainer, narrow | ![The same explainer stacked for a phone-width page](../assets/plotting/illustrated_explainer_narrow.png) |
-| Illustrated explainer, undecorated | ![The same panels in the publication style without Rex](../assets/plotting/illustrated_explainer_plain.png) |
-| Rex poses | ![The eight packaged Rex poses with their names in the pixel font and what each introduces](../assets/plotting/illustrated_poses.png) |
-
-## Illustrated figures
-
-Documentation introductions and workflow explainers may use the comic RegRex look instead of
-the publication style: cream paper, thick near-black inked lines with a slight hand-drawn wobble
-and the `REGREX_COLORS` from the [visual identity](../contributing/editing-docs.md#regrex-visual-identity-and-comics)
-(Rex greens for the main thread, the DNA-guitar blue and red as accents). Wrap the figure in
-`with illustrated_style():`; every helper works unchanged and the numbers it draws still come
-from the data. Decoration is opt-in and never overlaps data, tick labels or legends, and a figure
-must make sense without it, so keep results figures and dense multi-panel layouts in the
-publication style.
-
-- `add_rex(fig, pose=..., note=...)` puts Professor Rex in a margin strip beside the plotting
-  area with a short note on what to read and the RegRex wordmark under him; `add_margin_note`
-  gives the note alone. `REX_POSES` lists the packaged drawings and the kind of figure each one
-  introduces: `guide` (default) explains a figure, `guitar` opens a page, `compare`, `held_out`,
-  `review`, `tune`, `edit` and `samples` match comparisons, data splits, evaluation, training,
-  sequence editing and data loading. Pick the pose for what the figure shows; one Rex per figure.
-  The full-size drawings live beside the logo in `docs/assets/`; the package carries small
-  derived copies rebuilt with `scripts/build_rex_assets.py`.
-- Text in the illustrated style stays in matplotlib's bundled DejaVu Sans, the only sans face
-  every install ships, so figures render the same everywhere. The pixel face of the RegRex
-  wordmark, Press Start 2P, is packaged with its SIL Open Font License and available through
-  `pixel_font(size)` for a wordmark or a short title (`fig.suptitle("RegRex", fontproperties=pixel_font(14))`).
-  Pixel glyphs are wide and lose their shape below about seven points, so never use the face for
-  tick labels, axis labels or notes; code identifiers in a note use `family="monospace"`.
-
-The gallery shows the explainer at full and phone width, its undecorated export and the pose sheet.
 
 ## Sequence logos and per-base bars
 
