@@ -52,7 +52,7 @@ jobs:
 
   test:
     needs: select
-    runs-on: ubuntu-latest
+    runs-on: 8core-runner  # GitHub-hosted larger runner; pytest starts one worker per CPU
     # A later push cancels an earlier run of the same suite on the same ref, but not the
     # all-cpu run started when the PR became ready.
     concurrency:
