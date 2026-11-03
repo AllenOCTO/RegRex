@@ -26,6 +26,9 @@ Sequence Provider → Padding → Oracle (Model) → Ledidi Optimization → Des
 
 ## Basic usage
 
+First [set up W&B](../getting-started/installation.md#experiment-tracking-with-wb)
+with your API key in `.env` and an account or team you can write to.
+
 Design a 256 bp sequence targeting predicted DNase activity of **4.0 in HepG2**
 and **0.0 in K562**. These are model-output targets, not measured activities:
 
@@ -41,11 +44,12 @@ uv run python regrex/generate.py \
 
 `generator=demo/ledidi` runs the whole pipeline on a small DilatedCNN defined inline
 in the config. It needs no checkpoint, no download and no GPU, and finishes in a few
-seconds on CPU. `WANDB_MODE=disabled` keeps it from needing W&B credentials too, since
-`config_generate.yaml` logs to W&B by default:
+seconds on CPU. It logs to W&B by default; use the
+[W&B setup instructions](../getting-started/installation.md#experiment-tracking-with-wb)
+above. If you prefer not to log, that section also explains the optional opt-out:
 
 ```bash
-WANDB_MODE=disabled uv run python regrex/generate.py \
+uv run python regrex/generate.py \
     generator=demo/ledidi \
     generation_objective@generator.generation_objective=composite_specificity \
     data=generate/random data.length=128 \

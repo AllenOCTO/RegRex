@@ -15,14 +15,109 @@ hide:
 Learn how DNA sequence shapes regulatory activity. Train and compare models,
 interpret their predictions, and design candidate enhancers for specific cell types.
 
-[Get started](getting-started/installation.md){ .md-button .md-button--primary }
-[Try a small example](#try-the-pipeline-on-your-computer){ .md-button }
+[Try it yourself!](#try-it-yourself){ .md-button .md-button--primary }
+[Install & set up W&B](getting-started/installation.md){ .md-button }
 
 </div>
 
 ![RegRex mascot: a green T. rex in a lab coat and sunglasses playing a DNA double helix like a guitar](assets/regrex-logo.png){ .regrex-mascot width="512" height="512" }
 
 </div>
+
+## Try it yourself
+
+Start from a biological question. The links below take you to worked tutorials
+or a focused guide, with data and compute requirements stated up front.
+
+<div class="feature-grid" markdown="1">
+
+<div class="feature-card" markdown="1">
+
+### Benchmark models
+
+<p class="workflow-status">Tutorial planned</p>
+
+Compare models on the same held-out data, target tracks, and metrics.
+We still need to train the benchmark models and write the worked tutorial.
+
+The [evaluation guide](guides/evaluation.md) documents the existing machinery;
+benchmark results and a ready-to-run comparison are not available yet.
+
+</div>
+
+<div class="feature-card" markdown="1">
+
+### Train or finetune
+
+Predict cell-type-specific accessibility or adapt pretrained weights to your data.
+
+- [Train a DilatedCNN on human motor-cortex data](generated/tutorials/train_dilated_cnn_peak_regression.ipynb)
+  — worked tutorial; requires the M1 dataset, a BF16-capable CUDA GPU, and W&B setup.
+- [Finetune Enformer](guides/finetuning.md#enformer-finetuning)
+  — configuration guide; bring your own prepared dataset and download pretrained weights.
+
+</div>
+
+<div class="feature-card" markdown="1">
+
+### Design sequences
+
+Use pretrained Enformer to design candidate sequences toward specified predicted
+DNase activity in **HepG2** and **K562**. The example downloads model weights;
+its candidates still need experimental validation.
+
+[Follow the sequence-design guide](guides/generation.md#basic-usage)
+
+</div>
+
+<div class="feature-card" markdown="1">
+
+### Prepare data
+
+Turn human motor-cortex **10X Multiome** peaks and cell-type bigWig signals into a
+training dataset. The tutorial uses Zemke et al. data and includes S3 download commands;
+you need access to those files before running it.
+
+[Build the M1 dataset](generated/tutorials/build_zarr_peak_regression.ipynb)
+
+[Other input formats](guides/data-preparation/overview.md)
+
+</div>
+
+</div>
+
+## More worked examples
+
+### Learn reporter activity in HepG2
+
+[Finetune AlphaGenome on lentiMPRA measurements](generated/tutorials/alphagenome_mpra_finetuning.ipynb).
+This tutorial downloads public data and pretrained weights and requires a GPU.
+Its default preview uses a bounded run; it does not reproduce the full-training metrics.
+
+### Explain Enformer predictions
+
+**In review:** these real-data tutorials are being developed in
+[PR #577](https://github.com/AllenOCTO/RegRex/pull/577), with plotting updates in
+[PR #600](https://github.com/AllenOCTO/RegRex/pull/600). They require a CUDA GPU and
+downloaded data and weights, and are not yet part of this documentation version.
+
+- **HBE1 and ALB promoters:** ask which bases influence Enformer's predictions
+  for K562 and HepG2. These examples overlap training regions; they illustrate
+  attribution rather than held-out model performance.
+- **LDLR saturation mutagenesis:** compare predicted mutation effects with real
+  HepG2 MPRA measurements.
+
+## Before you run
+
+[Install RegRex and set up W&B](getting-started/installation.md#experiment-tracking-with-wb)
+to keep configurations and results together. Put your API key in your local `.env`
+file and select an account or team that can write to the chosen project. W&B tracking
+is recommended; the setup guide also explains how to opt out.
+
+For the M1 workflow, **prepare the dataset first, then train the DilatedCNN**.
+These are full data and training workflows, not short CPU demonstrations.
+Use the [configuration quick start](getting-started/quick-start.md) when you need
+to adapt an example to your model, data, or compute environment.
 
 ## Why RegRex?
 
@@ -31,102 +126,6 @@ RegRex explores patterns in regulatory DNA. Transcription factor binding motifs 
 part of that story, alongside their sequence context and interactions. The name is
 an analogy, not a claim that regulatory biology follows a simple text-matching rule.
 Our T. rex brings the DNA guitar.
-
-## What would you like to do?
-
-<div class="feature-grid" markdown="1">
-
-<div class="feature-card" markdown="1">
-
-### Predict activity
-
-Apply a sequence-to-function model to DNA sequences. Compare model predictions
-with measurements, keeping track of the species, output bins, and target tracks.
-
-[Prediction and evaluation guide](guides/evaluation.md)
-
-</div>
-
-<div class="feature-card" markdown="1">
-
-### Interpret a model
-
-Explore attribution scores, in silico mutations, motifs, and embeddings.
-Ask which sequence features influence the model’s predictions.
-
-[Inference and interpretation guide](guides/inference.md)
-
-</div>
-
-<div class="feature-card" markdown="1">
-
-### Train or finetune
-
-Fit a model to your sequence and measurement data, or adapt a pretrained model.
-Keep training, validation, and test data separate.
-
-[Training](guides/training.md) · [Finetuning](guides/finetuning.md)
-
-</div>
-
-<div class="feature-card" markdown="1">
-
-### Compare models
-
-Evaluate models on held-out data using explicit datasets, targets, and metrics.
-Inspect where each model performs well and where it falls short.
-
-[Evaluation guide](guides/evaluation.md)
-
-</div>
-
-<div class="feature-card" markdown="1">
-
-### Design sequences
-
-Use Ledidi to optimize candidate DNA sequences toward a model-based objective.
-Predicted activity is a hypothesis; candidates still need experimental validation.
-
-[Sequence design guide](guides/generation.md)
-
-</div>
-
-<div class="feature-card" markdown="1">
-
-### Prepare your data
-
-Bring sequence tables or genomic coordinates and measurements into a dataset store.
-Preserve sequence identity, target annotations, and split information.
-
-[Data preparation guide](guides/data-preparation/overview.md)
-
-</div>
-
-</div>
-
-## Try the pipeline on your computer
-
-!!! tip "Start small"
-    After [installation](getting-started/installation.md), run this example from the
-    repository directory. It uses a small, **untrained** DilatedCNN: no pretrained
-    weights, external dataset, GPU, or W&B sign-in are needed for the run.
-    This is a software demonstration, not a biologically meaningful enhancer design.
-
-```bash
-WANDB_MODE=disabled uv run python regrex/generate.py \
-    generator=demo/ledidi \
-    generation_objective@generator.generation_objective=composite_specificity \
-    data=generate/random data.length=128 \
-    name=generation_demo
-```
-
-The example optimizes a 128-base sequence, allowing edits only in its central
-64 bases. It writes the original sequence, ranked candidate sequences, and a FASTA
-file under `hydraruns/generation_demo/<date>/<time>/generated_sequences/`.
-The toy target names (`cellA`, `cellB`, `cellC`) do not represent real cell types.
-
-[Understand the demo and its outputs](guides/generation.md#verify-your-installation),
-then explore [configuration and other workflows](getting-started/quick-start.md).
 
 ## Build on a shared model interface
 

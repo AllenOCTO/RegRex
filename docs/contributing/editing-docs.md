@@ -102,7 +102,7 @@ code blocks and scientific plots.
 
 | Page | Asset | Purpose |
 | --- | --- | --- |
-| [Quick Start](../getting-started/quick-start.md) — before Configuration system | [Rex with pointer](../assets/rex-guide.png) | Introduce the small CPU demo and the path into configuration. |
+| [Quick Start](../getting-started/quick-start.md) — before Configuration system | [Rex with pointer](../assets/rex-guide.png) | Introduce real-data tutorials, W&B setup, and the path into configuration. |
 | [Evaluation](../guides/evaluation.md) — before Quick Start | [Rex comparing results](../assets/rex-compare.png) | Reinforce comparison on shared held-out data without implying a winner. |
 | [Finetuning](../guides/finetuning.md#how-finetuning-works) — How finetuning works | [Rex tuning a model](../assets/rex-tune.png) | Illustrate adaptation of pretrained weights without claiming better performance. |
 
@@ -245,6 +245,8 @@ expected results, bounded resource requirements, and no implicit side effects.
 
 | Tutorial | CI status | Current value | Work required for public release |
 |----------|-----------|---------------|----------------------------------|
+| Building a peak-regression dataset store | Manual | Human M1 10X Multiome FASTA, peaks and per-cell-type bigWigs; data preparation for the DilatedCNN workflow | Requires the tutorial's S3 files; document download size, access requirements, and runtime before presenting it as a quick public example. |
+| Training a Dilated CNN for peak regression | Manual | Trains on the real human M1 dataset with explicit splits and W&B logging | Requires the preceding store, a BF16-capable CUDA GPU, and a writable W&B project; full 100-epoch run, not a quick CPU demo. |
 | Dilated CNN finetuning | CPU | Self-contained finetuning API scaffold | Either replace synthetic targets with a small public biological dataset and public checkpoint, or retain the explicit scaffold label; add an evaluation figure and expected result. |
 | AlphaGenome lentiMPRA finetuning | GPU | Executes data preparation, two-stage training, checkpoint reload, held-out inference, and plotting in a bounded preview mode | Pin the human_legnet input to an immutable revision with a checksum before publication; run full mode for scientifically comparable metrics and record runtime and peak GPU memory. |
 | Implement a new model | CPU | Self-contained `BaseModel` contract and gradient checks | Add a short expected-output summary; otherwise portable. |

@@ -11,9 +11,9 @@
 
 <div markdown="1">
 
-Start with the [small CPU demo](../guides/generation.md#verify-your-installation)
-to check your installation. Then use the configuration examples below to choose
-a model, supply your data, and name your run.
+Choose a [real-data tutorial](../index.md#try-it-yourself) and follow its data
+and compute prerequisites. [Set up W&B](installation.md#experiment-tracking-with-wb),
+then use this configuration reference to adapt the workflow to your own run.
 
 </div>
 
@@ -21,7 +21,7 @@ a model, supply your data, and name your run.
 
 ![Professor Rex holds a pointer and opens his other hand in a welcoming gesture](../assets/rex-guide.png){ width="1254" height="1254" loading="lazy" }
 
-<figcaption>Start small, then choose your workflow.</figcaption>
+<figcaption>Choose a tutorial, then configure your run.</figcaption>
 </figure>
 
 </div>
