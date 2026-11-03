@@ -221,8 +221,16 @@ Data("dataset.zarr").preview()["species"]["mouse"]["undeclared"]  # e.g. ("stran
   most one such variable is allowed, and only on tracks.
 - `has_target_mask` is true when the sequence annotation has `left_pad`, `right_pad`,
   `tgt_n_left_invalid` and `tgt_n_right_invalid`, so the loader emits `target_mask`. When
-  false, no explicit geometric mask is provided and training derives one from
-  `content_mask`. Incomplete sets fail at open with the loader's rules.
+  false, no explicit geometric mask is provided. Incomplete sets fail at open with the
+  loader's rules.
+- Training supervises a stored value only when two facts agree: the assay validity
+  `target_mask`, when the loader emits one, and the input support reduced from
+  `content_mask` by the model's declared output geometry. A scalar model pools the whole
+  input, so any content supports its one prediction wherever the fill lies; a profile bin
+  needs essentially all of its bases, including the single bin of a one-bin profile; a
+  one-bin output without `ModelConstraints.output_geometry` is refused. An all-fill row
+  stays out of the loss even when its value is marked valid, so an invalid (NaN) value there
+  never reaches the target checks, while a NaN in a supervised bin stops the run.
 - Undeclared metadata still opens and previews: `preview()` reports `kind: None` or
   `stranded: None` and lists the field in `undeclared`. `target_metadata` and `stranded` raise
   `ValueError` naming the species, arrays and the declaring call. Invalid declarations
