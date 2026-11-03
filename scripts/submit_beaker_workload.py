@@ -139,17 +139,19 @@ ENABLE_GIT_COMMITTERS=false ENABLE_GIT_REVISION_DATE=false uv run mkdocs build -
 """
 
 
-def _gpu_tests_command() -> str:
+def _gpu_tests_command(gpu_count: int) -> str:
     # Each pass keeps going after failures so that both JUnit reports exist; the final exit
     # status is the last non-zero pytest status. `tf` and `crested` provide TensorFlow for the
     # TFRecord conversion and CRESTED porting tests; `s3` matches the hosted all-cpu suite.
     # The archive carries no .git, yet tests/test_config_discovery.py lists tracked configs with
     # `git ls-files`, so the extracted tree becomes a throwaway repository with everything staged.
+    # The preflight runs in the pytest environment and aborts the job unless PyTorch can allocate on
+    # every requested GPU and NCCL is present, so CUDA tests cannot skip their way to a green run.
     (_, suite_report, _), (_, heavy_report, _) = GPU_TEST_PASSES
     return f"""\
 git init --quiet . && git add --all
 uv sync --group dev --group s3 --group tf --group crested
-nvidia-smi --query-gpu=name,memory.total --format=csv,noheader > /output/{GPU_INFO_FILE}
+uv run python scripts/check_gpu_preflight.py --gpu-count {gpu_count} --gpu-info-file /output/{GPU_INFO_FILE}
 export OMP_NUM_THREADS=1
 workers=$(nproc)
 if (( workers > {GPU_TEST_MAX_WORKERS} )); then workers={GPU_TEST_MAX_WORKERS}; fi
@@ -173,7 +175,7 @@ tar --extract --file /source/regrex-source.tar --directory /work/RegRex
 cd /work/RegRex
 echo {config.commit_sha} > /output/{COMMIT_SHA_FILE}
 """
-    body = _tutorials_command() if config.workload == TUTORIALS else _gpu_tests_command()
+    body = _tutorials_command() if config.workload == TUTORIALS else _gpu_tests_command(config.gpu_count)
     return prelude + body
 
 
