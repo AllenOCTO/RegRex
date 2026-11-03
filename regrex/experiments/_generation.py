@@ -514,6 +514,25 @@ class Generation:
         # block would have said is in the job itself, said the CLI's way.
         settings = document.get(SETTINGS_KEY) or _settings_of_a_job(document, targets)
         executed = "ledidi_params" in settings
+        chosen = _job_defaults(document)
+        declared_packages = {key.partition("@")[2] for key in chosen}
+        separate_initialization = settings.get("input", {}).get("separate_initialization") if executed else None
+        if separate_initialization is None:
+            # Older direct records retain initializer metadata; CLI jobs/records
+            # retain the provider declaration, possibly through a defaults group.
+            separate_initialization = (
+                source.get("initialization_sequence_provider") is not None
+                or source.get("initialization_sequence_metadata") is not None
+                or "generator.initialization_sequence_provider" in declared_packages
+            )
+        if separate_initialization:
+            _fail(
+                "This configuration uses initialization_sequence_provider, which Generation cannot represent. "
+                "Replay the staged design through the CLI."
+            )
+        loss_balance = settings.get("loss_balance") if executed else source.get("loss_balance")
+        if loss_balance is not None or (not executed and "generator.loss_balance" in declared_packages):
+            _fail("This configuration uses loss_balance, which Generation cannot represent. Replay it through the CLI.")
         numeric_targets = (
             settings.get("track_targets", []) if executed else [config.get("track_targets") for config in targets]
         )
@@ -525,8 +544,6 @@ class Generation:
 
         validate_replay_queries(settings, targets)
         first_query = (settings.get("oracles") or [{"settings": oracle_settings(targets[0])}])[0].get("settings", {})
-        if executed and settings.get("loss_balance") is not None:
-            _fail("This run used loss_balance, which Generation cannot represent. Replay it through the CLI.")
         recorded = dict((settings if executed else source).get("ledidi_params") or {})
         if recorded.get("initial_weights") is not None:
             _fail(
@@ -537,7 +554,6 @@ class Generation:
         # the record stores as descriptors, and the window became its complement.
         # `stated` carries what the caller said, so those come from there.
         ledidi = {key: value for key, value in recorded.items() if key not in _OWNED_LEDIDI_KEYS}
-        chosen = _job_defaults(document)
         for name in ("input_loss", "output_loss"):
             written = ledidi.pop(name, None)
             named = chosen.get(f"loss@generator.ledidi_params.{name}")

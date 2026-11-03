@@ -2154,6 +2154,9 @@ class LedidiGenerator:
         settings["prediction_track_names"] = results["prediction_track_names"]
         settings["original_predictions"] = results["original_predictions"].detach().cpu().tolist()
         settings["initialization_predictions"] = results["initialization_predictions"].detach().cpu().tolist()
+        # Reference and initialization digests can use different encodings, so
+        # unequal digests alone cannot tell a reader whether this run was staged.
+        settings["input"]["separate_initialization"] = self.initialization_sequence_provider is not None
         parameters = results["generation_params"]
         settings["ledidi_params"] = parameters["ledidi_params"]
         settings["hard_edit_budget_fraction"] = parameters["hard_edit_budget_fraction"]

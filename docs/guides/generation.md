@@ -39,6 +39,10 @@ sequences=sequences, config_dirs=[...])` can also recompose it in Python; omit
 Python replay rejects CLI query settings, per-oracle fills/species, or frozen masks
 that its constructor cannot express; use the CLI to replay those jobs. It also rejects
 recorded `initial_weights` without a recoverable tensor representation.
+Separate initialization (`initialization_sequence_provider`) and `loss_balance`
+remain CLI-only: Python replay rejects jobs declaring these features and records
+that executed them, instead of silently restarting from the reference or changing
+the objective/edit-cost weighting.
 
 An omitted API seed is allocated once and recorded in `preview()` and the exported
 job. A supplied fill without its own seed inherits that seed. `fill=None` is rejected

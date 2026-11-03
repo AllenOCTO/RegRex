@@ -561,3 +561,86 @@ def test_export_preserves_original_source_selection(tmp_path, index):
             assert_run(replay.run())
         if label != "job":
             cli(replay.to_yaml(tmp_path / f"job-{label}" / "replay.yaml"), f"cli-{label}")
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "component",
+    [
+        "initialization_sequence_provider",
+        "initialization_sequence_provider_preset",
+        "loss_balance",
+        "loss_balance_preset",
+    ],
+)
+def test_cli_only_components_execute_but_python_replay_refuses_them(tmp_path, component):
+    from copy import deepcopy
+
+    import hydra
+    import yaml
+    from omegaconf import OmegaConf
+
+    from regrex.experiments import Generation
+
+    design, exported = _exported(tmp_path, seed=17)
+    document = yaml.safe_load(exported.read_text())
+    field = component.removesuffix("_preset")
+    if field == "initialization_sequence_provider":
+        provider = deepcopy(document["data"])
+        provider.pop("source_selection", None)
+        provider["seq_data"]["integer_encoded"]["data"][0][16] = 3
+        initial = hydra.utils.instantiate(OmegaConf.create(provider))
+        assert not torch.equal(initial.get_sequences(1), design._sequences.one_hot.permute(0, 2, 1))
+        if component.endswith("_preset"):
+            extra = tmp_path / "conf"
+            group = extra / "data"
+            group.mkdir(parents=True)
+            (group / "staged.yaml").write_text(yaml.safe_dump(provider))
+            document["hydra"]["searchpath"].append(f"file://{extra}")
+            document["defaults"].insert(0, {"data@generator.initialization_sequence_provider": "staged"})
+        else:
+            document["generator"][field] = provider
+    elif component == "loss_balance_preset":
+        document["defaults"].insert(0, {"loss_balance@generator.loss_balance": "normalized"})
+    else:
+        document["generator"][field] = {
+            "_target_": "regrex.generating.loss_composition.NormalizedLossComposition",
+            "output_weight": 0.9,
+            "edit_budget_fraction": 0.1,
+        }
+    output_dir = tmp_path / "cli-result"
+    document["generator"]["output_path"] = str(output_dir)
+    exported.write_text(yaml.safe_dump(document))
+    completed = subprocess.run(
+        [sys.executable, "regrex/generate.py", f"--config-dir={exported.parent}", f"--config-name={exported.stem}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            "WANDB_MODE": "disabled",
+            "MPLBACKEND": "Agg",
+            "CUDA_VISIBLE_DEVICES": "",
+            "OMP_NUM_THREADS": "1",
+            "MKL_NUM_THREADS": "1",
+        },
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stdout[-3000:] + completed.stderr[-3000:]
+    result = GenerationResult.open(output_dir)
+    assert len(result) == 2
+    settings = result.config["generation"]
+    if field == "initialization_sequence_provider":
+        assert settings["input"]["separate_initialization"] is True
+    else:
+        assert settings["loss_balance"]["output_weight"] == (0.5 if component == "loss_balance_preset" else 0.9)
+    recorded = output_dir / "generation.yaml"
+    older = yaml.safe_load(recorded.read_text())
+    older["config"]["generation"]["input"].pop("separate_initialization")
+    legacy = tmp_path / "without-initialization-flag.yaml"
+    legacy.write_text(yaml.safe_dump(older))
+    for path in (exported, recorded, legacy):
+        with pytest.raises(ValueError, match=field + ".*CLI"):
+            Generation.from_yaml(path, model=design._models[0], sequences=design._sequences)

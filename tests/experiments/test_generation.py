@@ -648,6 +648,9 @@ def test_completed_replay_uses_executed_settings_not_stale_provenance(oracle, st
     config["ledidi_params"] = {"n_samples": 9, "input_mask": []}
     config["stated"] = {"design_window": [0, 63], "input_loss": "mse"}
     config["generation_objective"] = {"_target_": "invalid.stale.Objective"}
+    config["initialization_sequence_provider"] = {"_target_": "invalid.stale.Provider"}
+    config["loss_balance"] = {"output_weight": 0.9, "edit_budget_fraction": 0.1}
+    assert config["generation"]["input"]["separate_initialization"] is False
     path = tmp_path / "stale-provenance.yaml"
     path.write_text(yaml.safe_dump(document))
     replay = Generation.from_yaml(path, model=oracle, sequences=start, output_dir=tmp_path / "replay")
@@ -671,3 +674,105 @@ def test_executed_objective_reconstruction_refuses_unrepresented_semantics(oracl
     path.write_text(yaml.safe_dump(document))
     with pytest.raises(ValueError, match="cannot reconstruct the executed module"):
         Generation.from_yaml(path, model=oracle, sequences=start)
+
+
+@pytest.mark.parametrize("layout", ["job", "preview"])
+@pytest.mark.parametrize("component", ["initialization_sequence_provider", "loss_balance"])
+def test_replay_refuses_unsupported_components_before_execution(saved_oracle, start, tmp_path, layout, component):
+    from copy import deepcopy
+
+    import hydra
+    from omegaconf import OmegaConf
+
+    design = _generation(saved_oracle, start, tmp_path, seed=17)
+    exported = yaml.safe_load(design.to_yaml(tmp_path / "job.yaml").read_text())
+    if component == "initialization_sequence_provider":
+        value = deepcopy(exported["data"])
+        value["seq_data"]["integer_encoded"]["data"][0][16] = 3
+        value.pop("source_selection", None)
+        provider = hydra.utils.instantiate(OmegaConf.create(value))
+        assert not torch.equal(provider.get_sequences(1), start.one_hot.permute(0, 2, 1))
+    else:
+        value = {
+            "_target_": "regrex.generating.loss_composition.NormalizedLossComposition",
+            "output_weight": 0.9,
+            "edit_budget_fraction": 0.1,
+        }
+        assert hydra.utils.instantiate(OmegaConf.create(value)).output_weight == 0.9
+    document = exported if layout == "job" else OmegaConf.to_container(design.preview(), resolve=True)
+    source = document["generator"] if layout == "job" else document
+    source[component] = value
+    path = tmp_path / f"{layout}-{component}.yaml"
+    path.write_text(yaml.safe_dump(document))
+    with pytest.raises(ValueError, match=component + ".*CLI"):
+        Generation.from_yaml(path, model=saved_oracle, sequences=start)
+
+
+def test_replay_refuses_loss_balance_selected_in_job_defaults(saved_oracle, start, tmp_path):
+    design = _generation(saved_oracle, start, tmp_path, seed=17)
+    path = design.to_yaml(tmp_path / "job.yaml")
+    document = yaml.safe_load(path.read_text())
+    document["defaults"].insert(0, {"loss_balance@generator.loss_balance": "normalized"})
+    path.write_text(yaml.safe_dump(document))
+    with pytest.raises(ValueError, match="loss_balance.*CLI"):
+        Generation.from_yaml(path, model=saved_oracle, sequences=start)
+
+
+@pytest.mark.parametrize("has_run_config", [False, True])
+def test_replay_refuses_actual_staged_execution(oracle, start, tmp_path, has_run_config):
+    from regrex.data.inputs.sequences import SequenceDataProvider
+    from regrex.generating.generator import LedidiGenerator
+    from regrex.utils.global_state import preserved_module_state
+
+    encoded = start.integer_encoded.clone()
+    encoded[:, 16] = 3
+    initialization = SequenceData.from_integer_encoded(encoded, input_length=LENGTH, bin_size=1)
+    design = _generation(oracle, start, tmp_path, seed=17, n_candidates=2)
+    with preserved_module_state([oracle]):
+        results = LedidiGenerator(
+            models=[oracle],
+            sequence_provider=SequenceDataProvider(start),
+            initialization_sequence_provider=SequenceDataProvider(initialization),
+            target_configs=design._config["target_configs"],
+            generation_objective=design._objective,
+            ledidi_params=design._ledidi_params,
+            seed=17,
+            output_path=str(tmp_path / "staged"),
+            # The executed record must describe the separate input even when its
+            # supplied provenance was composed for an ordinary single-input run.
+            run_config=design._config if has_run_config else None,
+        ).generate()
+    torch.testing.assert_close(results["original_sequences"], start.one_hot.permute(0, 2, 1))
+    torch.testing.assert_close(results["initialization_sequences"], initialization.one_hot.permute(0, 2, 1))
+    assert not torch.equal(results["initialization_sequences"], results["original_sequences"])
+    assert not torch.equal(results["original_predictions"], design._objective.components[0].baseline)
+    with pytest.raises(ValueError, match="initialization_sequence_provider.*CLI"):
+        Generation.from_yaml(tmp_path / "staged" / "generation.yaml", model=oracle, sequences=start)
+    if not has_run_config:
+        older = yaml.safe_load((tmp_path / "staged" / "generation.yaml").read_text())
+        older["config"]["generation"]["input"].pop("separate_initialization")
+        legacy = tmp_path / "without-initialization-flag.yaml"
+        legacy.write_text(yaml.safe_dump(older))
+        with pytest.raises(ValueError, match="initialization_sequence_provider.*CLI"):
+            Generation.from_yaml(legacy, model=oracle, sequences=start)
+
+
+@pytest.mark.parametrize("layout", ["job", "preview"])
+def test_replay_accepts_absent_optional_components(saved_oracle, start, tmp_path, layout):
+    from omegaconf import OmegaConf
+
+    design = _generation(saved_oracle, start, tmp_path, seed=17)
+    if layout == "job":
+        document = yaml.safe_load(design.to_yaml(tmp_path / "export.yaml").read_text())
+        document["defaults"].insert(0, {"optional loss_balance@generator.loss_balance": None})
+        source = document["generator"]
+    else:
+        document = OmegaConf.to_container(design.preview(), resolve=True)
+        source = document
+    source["initialization_sequence_provider"] = None
+    source["loss_balance"] = None
+    path = tmp_path / "disabled.yaml"
+    path.write_text(yaml.safe_dump(document))
+    replay = Generation.from_yaml(path, model=saved_oracle, sequences=start)
+    assert replay.preview().seed == 17
+    assert replay.preview().target_configs == design.preview().target_configs
