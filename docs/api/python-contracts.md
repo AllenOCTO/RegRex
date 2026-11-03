@@ -225,8 +225,9 @@ Data("dataset.zarr").preview()["species"]["mouse"]["undeclared"]  # e.g. ("stran
   loader's rules.
 - Training supervises a stored value only when two facts agree: the assay validity
   `target_mask`, when the loader emits one, and the input support reduced from
-  `content_mask` by the model's declared output geometry. A scalar model pools the whole
-  input, so any content supports its one prediction wherever the fill lies; a profile bin
+  `content_mask` by the model's declared output geometry. A scalar model pools its
+  input, so any content in the scored region (the whole window, or the measured interval when
+  `target_coordinates` record one) supports its one prediction wherever the fill lies; a profile bin
   needs essentially all of its bases, including the single bin of a one-bin profile; a
   one-bin output without `ModelConstraints.output_geometry` is refused. An all-fill row
   stays out of the loss even when its value is marked valid, so an invalid (NaN) value there

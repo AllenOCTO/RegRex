@@ -188,30 +188,26 @@ def bin_mask_from_content_mask(
     device = content_mask.device
     B, L = content_mask.shape
 
-    # Compute the mask on CPU to avoid a PyTorch GPU kernel bug where
-    # F.adaptive_avg_pool1d crashes with cudaErrorIllegalAddress when
-    # L % n_bins != 0.  The mask is small so the CPU→GPU transfer is cheap.
-    mask_cpu = content_mask.cpu().float()  # (B, L)
+    mask_f = content_mask.float()  # (B, L), on the caller's device
 
     # Fast path for base-pair resolution models where bins == bases
     if bin_size == 1 and L == n_bins:
-        bin_mask = mask_cpu.unsqueeze(-1).expand(B, n_bins, n_channels)
-        return bin_mask.to(device)
+        return mask_f.unsqueeze(-1).expand(B, n_bins, n_channels)
 
     # A single output bin (GAP) is valid on any content; multi-bin uses the
     # conservative content-fraction rule.
     threshold = 0.0 if n_bins == 1 else _MULTI_BIN_CONTENT_THRESHOLD
 
-    # Reduce the bp mask to a per-bin content fraction.
-    # Exact division uses reshape for efficiency/numerical stability; otherwise
-    # fall back to adaptive pooling (CPU only — avoids the GPU kernel bug).
+    # Reduce the bp mask to a per-bin content fraction on the caller's device. Only the
+    # non-divisible case leaves the device: F.adaptive_avg_pool1d has a GPU kernel bug
+    # (cudaErrorIllegalAddress when L % n_bins != 0), so that path pools on CPU.
     if L % n_bins == 0:
         bin_width = L // n_bins
-        content_fraction = mask_cpu.view(B, n_bins, bin_width).mean(dim=2)  # (B, n_bins)
+        content_fraction = mask_f.reshape(B, n_bins, bin_width).mean(dim=2)  # (B, n_bins)
     else:
         import torch.nn.functional as F
 
-        content_fraction = F.adaptive_avg_pool1d(mask_cpu.unsqueeze(1), n_bins).squeeze(1)  # (B, n_bins)
+        content_fraction = F.adaptive_avg_pool1d(mask_f.cpu().unsqueeze(1), n_bins).squeeze(1).to(device)
 
     bin_mask = (content_fraction > threshold).float()  # (B, n_bins)
 
@@ -294,11 +290,22 @@ def compute_masked_loss(
         mask: Boolean validity mask ``(B, L, C)``.
 
     Returns:
-        Scalar loss.
+        Scalar loss. Zero (with graph) when ``mask`` excludes every value; excluded
+        targets are replaced by zero before a structure-aware loss sees them.
     """
     if getattr(loss_fn, "needs_window_structure", False):
-        return loss_fn(output, target, mask=mask)
+        # Excluded values may be NaN or Inf. A structured loss weights by the mask, and
+        # NaN * 0 is NaN, so neutralise them before any arithmetic.
+        return loss_fn(output, torch.where(mask, target, torch.zeros_like(target)), mask=mask)
     output_valid, target_valid = select_valid_bins(output, target, mask)
+    if output_valid.numel() == 0:
+        # Nothing is supervised (for example every row is fill). An empty reduction is
+        # NaN; a zero loss keeps the graph so every distributed rank still steps.
+        logger.warning(
+            "No supervised values in this batch: all %d rows are excluded; contributing a zero loss.",
+            output.size(0),
+        )
+        return output.sum() * 0.0
     return loss_fn(output_valid, target_valid)
 
 
@@ -410,9 +417,12 @@ def support_mask_from_content(
     The rule follows the declared output geometry, not the number of bins. With an
     ``L=8`` input written as content ``X`` and fill ``.`` at positions ``0..7``:
 
-    - ``"scalar"``: the model pools the whole input into one prediction, so it is
-      supported when any position is content. ``XXXX....``, ``....XXXX``, ``X.......``
-      and ``...X....`` are all supported; only ``........`` is not.
+    - ``"scalar"``: the model pools its input into one prediction, so it is supported
+      when any position of the scored region is content. ``XXXX....``, ``....XXXX``,
+      ``X.......`` and ``...X....`` are all supported; only ``........`` is not. The
+      scored region is the whole window, or the measured interval when
+      ``target_coordinates`` record one (:func:`prepare_targets` restricts the mask to
+      it first), so content outside the measured interval does not count.
     - ``"profile"``: each bin is supported when essentially all of its positions are
       content (:data:`_MULTI_BIN_CONTENT_THRESHOLD`). This includes a one-bin profile,
       whose bin covers the ``bin_size`` central positions of the input grid: with
