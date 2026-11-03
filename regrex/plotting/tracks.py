@@ -251,7 +251,12 @@ def _bin_runs(x: np.ndarray, bin_width: float | None) -> list[tuple[slice, np.nd
 
 
 def create_track_plot(
-    output: np.ndarray, target: np.ndarray, celltype_names: list, sample_idx: int = 0, title_prefix: str = ""
+    output: np.ndarray,
+    target: np.ndarray,
+    celltype_names: list,
+    sample_idx: int = 0,
+    title_prefix: str = "",
+    mask: np.ndarray | None = None,
 ) -> plt.Figure:
     """Draw one validation sample: each cell type's prediction over its target underlay.
 
@@ -261,6 +266,9 @@ def create_track_plot(
         celltype_names: ``C`` cell-type names; underscores are shown as spaces.
         sample_idx: Sample index for the title.
         title_prefix: Optional prefix such as a species name or epoch.
+        mask: Optional boolean supervision mask, shape ``(output_bins, C)``. Excluded bins are
+            left blank in both rows and ignored by the axis limits, so an invalid stored value
+            (NaN, Inf) there cannot distort or break the plot.
 
     Returns:
         A figure with one row per cell type and a shared y range.
@@ -268,6 +276,12 @@ def create_track_plot(
     if len(celltype_names) == 0:
         logger.error("celltype_names is empty; cannot create track plot with zero cell types")
         raise ValueError("celltype_names must not be empty")
+    if mask is not None:
+        if mask.shape != target.shape:
+            logger.error("mask shape %s does not match target shape %s", mask.shape, target.shape)
+            raise ValueError(f"mask shape {mask.shape} does not match target shape {target.shape}")
+        target = np.where(mask, target, np.nan)
+        output = np.where(mask, output, np.nan)
     title = f"Sample {sample_idx}"
     if title_prefix:
         title = f"{title_prefix} - {title}"

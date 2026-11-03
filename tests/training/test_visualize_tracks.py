@@ -45,6 +45,7 @@ def test_plot_predictions_match_validation_step(mask_source, autocast):
     sample = callback.sample_data[0]
     torch.testing.assert_close(torch.from_numpy(sample["output"]), metric.predictions[0].float())
     torch.testing.assert_close(torch.from_numpy(sample["target"]), metric.targets[0])
+    torch.testing.assert_close(torch.from_numpy(sample["mask"]), metric.masks[0])
     if mask_source != "all":
         assert not torch.allclose(metric.predictions.float(), module(seq))
 
@@ -53,6 +54,7 @@ class _RecordingMetric(torch.nn.Module):
     def update(self, predictions, targets, mask):
         self.predictions = predictions.detach().clone()
         self.targets = targets.detach().clone()
+        self.masks = mask.detach().clone()
 
 
 @pytest.mark.parametrize("multi", [False, True])
