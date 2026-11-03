@@ -5,6 +5,7 @@ test batch_utils.py functions.
 import pytest
 import torch
 
+from regrex.models.base import ModelConstraints
 from regrex.training.batch_utils import (
     center_crop_target,
     compute_masked_loss,
@@ -1051,6 +1052,7 @@ class _TinyMaskedGAPModel(torch.nn.Module):
     """
 
     consumes_content_mask = True
+    constraints = ModelConstraints("scalar", bin_size=1)
 
     def __init__(self, num_classes: int = 3):
         super().__init__()
@@ -1073,6 +1075,8 @@ class _TinyMaskedGAPModel(torch.nn.Module):
 
 class _SpyGAPModel(torch.nn.Module):
     """GAP classifier recording whether the processor forwarded a ``content_mask``."""
+
+    constraints = ModelConstraints("scalar", bin_size=1)
 
     def __init__(self, consumes: bool, num_classes: int = 3):
         super().__init__()

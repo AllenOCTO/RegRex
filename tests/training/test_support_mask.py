@@ -1,0 +1,127 @@
+"""Input support for pooled and binned predictions follows recorded geometry, not shape or bases."""
+
+import pytest
+import torch
+
+from regrex.models.dilated_cnn import DilatedCNN
+from regrex.training.batch_utils import prepare_targets, process_single_batch, support_mask_from_content
+from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
+
+# Eight positions 0..7. A one-bin crop of eight 1 bp bins selects position 3
+# (``center_crop_bins_to_bp(8, 1, 1) == (3, 4)``). ``X`` is content, ``.`` is fill.
+CENTRE = 3
+POSITIONS = {
+    "right fill, centre content XXXX....": "XXXX....",
+    "left fill, centre fill     ....XXXX": "....XXXX",
+    "centre base only           ...X....": "...X....",
+    "first base only            X.......": "X.......",
+    "all fill                   ........": "........",
+}
+SCALAR_SUPPORT = {name: "X" in pattern for name, pattern in POSITIONS.items()}
+ONE_BIN_PROFILE_SUPPORT = {name: pattern[CENTRE] == "X" for name, pattern in POSITIONS.items()}
+
+
+def content(pattern: str) -> torch.Tensor:
+    return torch.tensor([[c == "X" for c in pattern]])
+
+
+def supervised(pattern: str, geometry, *, output_bins: int = 1, target_mask=None) -> torch.Tensor:
+    target = torch.zeros(1, output_bins, 2)
+    _, mask = prepare_targets(
+        target, target_mask, content(pattern), output_bins=output_bins, bin_size=1, output_geometry=geometry
+    )
+    assert mask.shape == target.shape and mask.dtype == torch.bool and mask.is_contiguous()
+    return mask[0, :, 0]
+
+
+@pytest.mark.parametrize("name", list(POSITIONS))
+def test_pooled_scalar_is_supported_by_any_content(name):
+    assert bool(supervised(POSITIONS[name], "scalar")) is SCALAR_SUPPORT[name]
+
+
+@pytest.mark.parametrize("name", list(POSITIONS))
+def test_one_bin_profile_is_supported_by_its_own_bin(name):
+    """A one-bin profile at ``bin_size=1`` covers its own central base only; it is not a pooled scalar."""
+    assert bool(supervised(POSITIONS[name], "profile")) is ONE_BIN_PROFILE_SUPPORT[name]
+
+
+def test_one_bin_output_without_declared_geometry_is_refused():
+    with pytest.raises(ValueError, match="ModelConstraints"):
+        supervised("XXXXXXXX", None)
+
+
+def test_multi_bin_output_without_declared_geometry_keeps_the_profile_rule():
+    torch.testing.assert_close(supervised("XXXX....", None, output_bins=2), torch.tensor([True, False]))  # bins 3, 4
+
+
+def test_scalar_geometry_predicts_one_bin():
+    with pytest.raises(ValueError, match="output_bins=2"):
+        support_mask_from_content(content("XXXXXXXX"), output_bins=2, bin_size=1, output_geometry="scalar")
+
+
+def test_support_comes_from_recorded_geometry_not_nucleotides():
+    """The same bases are fill or content depending only on the recorded mask."""
+    model = _tiny_dilated_cnn()
+    seq = torch.full((1, 16), N_INDEX, dtype=torch.long)  # biological N everywhere
+    batch = {"seq": seq, "target": torch.ones(1, 1, 2), "content_mask": torch.ones(1, 16, dtype=torch.bool)}
+    *_, mask = process_single_batch(batch, model, torch.nn.MSELoss(), torch.device("cpu"))
+    assert mask.all()
+    batch["content_mask"] = torch.zeros(1, 16, dtype=torch.bool)
+    *_, mask = process_single_batch(batch, model, torch.nn.MSELoss(), torch.device("cpu"))
+    assert not mask.any()
+    batch["seq"] = torch.full((1, 16), PADDING_INDEX, dtype=torch.long)
+    batch["content_mask"] = torch.ones(1, 16, dtype=torch.bool)
+    *_, mask = process_single_batch(batch, model, torch.nn.MSELoss(), torch.device("cpu"))
+    assert mask.all()
+
+
+def test_assay_validity_and_input_support_are_both_required():
+    valid, invalid = torch.tensor([[True]]), torch.tensor([[False]])
+    assert bool(supervised("XXXX....", "scalar", target_mask=valid))
+    assert not bool(supervised("XXXX....", "scalar", target_mask=invalid))  # the store marks the value invalid
+    assert not bool(supervised("........", "scalar", target_mask=valid))  # nothing supports the valid value
+
+
+def test_real_pooled_model_loss_covers_exactly_the_supported_rows():
+    """Through the real DilatedCNN: rows with fill at the centre are supervised, an all-fill NaN row is not."""
+    model = _tiny_dilated_cnn()
+    patterns = ["XXXXXXXXXXXXXXXX", "XXXXXXXX........", "........XXXXXXXX", "...............X", "................"]
+    expected_rows = torch.tensor([True, True, True, True, False])  # by hand: any content, not the centre base
+    content_mask = torch.cat([content(p) for p in patterns])
+    seq = torch.randint(0, 4, (5, 16))
+    target = torch.arange(10, dtype=torch.float32).reshape(5, 1, 2)
+    target[4] = float("nan")  # the all-fill row carries an invalid value and must never reach the loss
+    batch = {"seq": seq, "target": target, "content_mask": content_mask}
+    loss, output, _, mask = process_single_batch(batch, model, torch.nn.MSELoss(), torch.device("cpu"))
+    torch.testing.assert_close(mask[:, 0, 0], expected_rows)
+    with torch.no_grad():
+        prediction = model(seq, content_mask=content_mask)
+    torch.testing.assert_close(output, prediction)
+    expected = ((prediction - target)[expected_rows] ** 2).mean()
+    torch.testing.assert_close(loss, expected)
+    centre = torch.tensor([p[7] == "X" for p in patterns])  # center_crop_bins_to_bp(16, 1, 1) == (7, 8)
+    assert not torch.isclose(((prediction - target)[centre] ** 2).mean(), expected)
+
+
+def _tiny_dilated_cnn() -> DilatedCNN:
+    torch.manual_seed(0)
+    return DilatedCNN(
+        input_length=16,
+        num_classes=2,
+        target_names=["a", "b"],
+        output_bins=1,
+        first_conv_filters=2,
+        first_conv_filter_size=3,
+        first_conv_pool=None,
+        first_conv_activation=None,
+        first_conv_normalization=None,
+        first_conv_dropout=None,
+        n_dil_layers=1,
+        num_filters=2,
+        filter_size=3,
+        activation=None,
+        normalization=None,
+        dropout=None,
+        output_activation=None,
+        dense_bias=True,
+    ).eval()

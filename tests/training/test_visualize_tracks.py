@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 import torch
 
+from regrex.models.base import ModelConstraints
 from regrex.training.batch_utils import process_multi_batch, process_single_batch
 from regrex.training.callbacks.visualize_tracks import VisualizeTracksCallback
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
@@ -84,6 +85,7 @@ def test_plot_uses_training_coordinate_contract(multi, aligned):
 
 class _SpeciesModel(torch.nn.Module):
     consumes_content_mask = True
+    constraints = ModelConstraints("scalar", bin_size=1)
     bin_size = 1
 
     def forward(self, seq, content_mask=None):
