@@ -24,8 +24,8 @@ import zarr
 
 import regrex as rr
 import regrex.experiments as rexp
-from regrex.data.annotation_access import add_split
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.storage.annotation_access import add_split
+from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.utils.sequence_encoding import N_INDEX
 from tests.data.store_helpers import make_store, publish_annotations
 from tests.experiments.test_training_run import FAMILIES, _changed, _config_dir, _data, _initial, _state
@@ -235,7 +235,7 @@ def test_exported_yaml_replays_in_a_fresh_cli_process(setup, tmp_path, start):
     ("declared", "error"),
     [
         ({"kind": "categorical", "class_order": sorted(CLASSES)}, r"class_order \['enh_a', 'enh_b', 'enh_c'\] differs"),
-        ({"kind": "binary"}, "declared 'binary', not categorical"),
+        ({"kind": "binary"}, r"requires.data.target_kind: 'target' is binary"),
     ],
 )
 def test_run_checks_the_loaded_class_order_before_any_batch(setup, tmp_path, declared, error):

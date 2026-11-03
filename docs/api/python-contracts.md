@@ -657,9 +657,9 @@ losses need finite, non-negative targets. `PoissonNLLLoss(log_input=False)` and
 follow the configured or borrowed loss, including subclasses of a borrowed loss; the bundled `poisson` preset uses
 `log_input: false`. `counts` targets are integers. Classification targets are one-hot
 rows containing only 0 or 1 with exactly one entry equal to 1, not soft-label
-distributions. Before the first batch, the declared `class_order` must equal each
-loaded split's track axis, in order; this checks the declared order, not whether
-classes were relabelled consistently before the store was written. Every training
+distributions. Before the first batch, the declared `class_order` must equal the
+loaded training dataset's track axis, in order; this checks the declared order, not
+whether classes were relabelled consistently before the store was written. Every training
 and validation row must be supervised, with no scalar bin invalid in `target_mask`
 or, without one, the content mask, until classification metrics consume the mask.
 
@@ -834,10 +834,11 @@ preview's `pending` list are enforced too: target requirements (`targets.finite_
 `targets.integer_counts` for counts targets, `targets.one_hot`) and every scalar target bin
 being supervised (`target_mask.valid_scalar_bins`) on every training and validation batch,
 before it reaches the loss, an optimizer step or a metric; `predictions.nonnegative` on every
-forward pass; the declared `class_order` against each loaded split's track axis
-(`targets.class_order_labels`) and train and validation rows on the split, before the first
-batch; and `freezing` groups when they are applied. A requirement the runner cannot check yet
-stops the run before it starts: a Data `selection` and in-memory Data (`Data.from_arrays`).
+forward pass; the declared `class_order` against the loaded training dataset's track axis
+(`targets.class_order_labels`, re-read from the store at datamodule setup) and train and
+validation rows on the split, before the first batch; and `freezing` groups when they are
+applied. A requirement the runner cannot check yet stops the run before it starts: a Data
+`selection` and in-memory Data (`Data.from_arrays`).
 So does a Model that attaches a `head=` to an untrained architecture, before the Model is
 built or anything is written: train an architecture whose config emits the task's outputs
 itself, or attach the head to a checkpoint. The caller's random generators, Lightning seed

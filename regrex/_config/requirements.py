@@ -31,8 +31,6 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from regrex.data.target_storage import class_order_mismatch
-
 from .facts import AugmentFacts, DataFacts, ModelFacts, SpeciesFacts
 from .hydra import _config_error
 
@@ -265,8 +263,13 @@ def _data_rules(
             yield result(
                 "class_axis", "UNKNOWN", f"the class_order of {target_array!r} is undeclared", backfill, "undeclared"
             )
-        elif (mismatch := class_order_mismatch(order, track_ids)) is not None:
-            yield result("class_axis", "FAIL", mismatch, "select every class track, in class_order")
+        elif list(order) != list(track_ids):
+            yield result(
+                "class_axis",
+                "FAIL",
+                f"class_order {list(order)} differs from the selected track IDs {list(track_ids)}",
+                "select every class track, in class_order",
+            )
         else:
             yield result("class_axis", "PASS", "class_order equals the selected track IDs")
 

@@ -24,7 +24,6 @@ from omegaconf import OmegaConf
 
 from regrex._config import _config_error
 from regrex.data.loading.augmentations import ReverseComplement
-from regrex.data.storage.target_storage import check_class_axis
 from regrex.models.base import BaseModel, model_output_geometry
 from regrex.training.batch_utils import _resolve_and_check_content_mask, prepare_targets
 from regrex.training.composition import TrainingComposition
@@ -66,12 +65,12 @@ _TARGET_CHECKS: dict[str, _Check] = {
     "targets.one_hot": _one_hot,
 }
 _PREDICTION_CHECKS: dict[str, _Check] = {"predictions.nonnegative": _nonnegative}
-# Obligations the run itself enforces: apply_freezing_config rejects unknown groups, and
-# _BatchContract.on_fit_start requires train and validation rows.
-_ENFORCED_BY_RUN = frozenset({"freezing.groups", "partitions.membership"})
-# Checked by _BatchContract outside the per-value tables: the loaded track axis against the
-# declared class order before the first batch, and the effective mask of every batch.
-_CLASS_ORDER = "targets.class_order_labels"
+# Obligations the run itself enforces: apply_freezing_config rejects unknown groups,
+# _BatchContract.on_fit_start requires train and validation rows, and the datamodule's setup
+# re-evaluates the task's data rules (regrex.training.data_requirements), among them the
+# declared class_order against the loaded training dataset's track axis, before any batch.
+_ENFORCED_BY_RUN = frozenset({"freezing.groups", "partitions.membership", "targets.class_order_labels"})
+# Checked by _BatchContract outside the per-value tables: the effective mask of every batch.
 _VALID_SCALAR_BINS = "target_mask.valid_scalar_bins"
 # Deferred metadata rules must have a named execution-time validator. Built rules
 # are re-evaluated after materialization; strand pairing is checked on the actual
@@ -228,7 +227,7 @@ def _batch_checks(composition: TrainingComposition) -> _BatchContract:
         if obligation.check not in _TARGET_CHECKS
         and obligation.check not in _PREDICTION_CHECKS
         and obligation.check not in _ENFORCED_BY_RUN
-        and obligation.check not in (_CLASS_ORDER, _VALID_SCALAR_BINS)
+        and obligation.check != _VALID_SCALAR_BINS
     ]
     unsupported.extend(
         f"{result.rule}: {result.reason}"
@@ -248,7 +247,6 @@ def _batch_checks(composition: TrainingComposition) -> _BatchContract:
         {**_ALWAYS, **{name: check for name, check in _TARGET_CHECKS.items() if name in checks}},
         {name: check for name, check in _PREDICTION_CHECKS.items() if name in checks},
         strand_pairing=any(result.rule == _STRAND_PAIRING_RULE for result in deferred),
-        class_order=_CLASS_ORDER in checks,
         valid_bins=_VALID_SCALAR_BINS in checks,
     )
 
@@ -263,9 +261,8 @@ class _BatchContract(L.Callback):
     """Check target and prediction obligations on every training and validation batch.
 
     Batch checks run at batch start, before the batch reaches the loss, an optimizer step or a
-    metric. ``class_order`` checks each loaded split's track axis against its declared class
-    order before the first batch; ``valid_bins`` requires every target bin to be supervised
-    under the loss's effective mask (an explicit ``target_mask``, else the ``content_mask``).
+    metric. ``valid_bins`` requires every target bin to be supervised under the loss's effective
+    mask (an explicit ``target_mask``, else the ``content_mask``).
     """
 
     def __init__(
@@ -274,11 +271,10 @@ class _BatchContract(L.Callback):
         predictions: Mapping[str, _Check],
         *,
         strand_pairing: bool = False,
-        class_order: bool = False,
         valid_bins: bool = False,
     ) -> None:
         self.targets, self.predictions = dict(targets), dict(predictions)
-        self.strand_pairing, self.class_order, self.valid_bins = strand_pairing, class_order, valid_bins
+        self.strand_pairing, self.valid_bins = strand_pairing, valid_bins
         self._hook: Any = None
 
     def on_fit_start(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
@@ -287,13 +283,6 @@ class _BatchContract(L.Callback):
             dataset = getattr(datamodule, f"{split}_dataset", None)
             if dataset is None or len(dataset) == 0:
                 raise _config_error(ValueError, f"Training.run: the Data split selects no {split} rows.")
-            if self.class_order:
-                check_class_axis(
-                    dataset.specie_group,
-                    dataset.target_array,
-                    dataset.celltype_names,
-                    label=f"Training.run [{dataset.species}] {split} rows",
-                )
         if self.strand_pairing:
             dataset = datamodule.train_dataset
             augmentations = [aug for aug in dataset.augmentations if isinstance(aug, ReverseComplement)]

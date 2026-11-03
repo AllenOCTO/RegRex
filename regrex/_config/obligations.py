@@ -69,8 +69,8 @@ def training_obligations(
             Obligation(
                 "targets.class_order_labels",
                 "requires.data.class_axis",
-                "the loaded target's declared class_order equals its track axis, in order, on the train and "
-                "validation rows (read from metadata before the first batch)",
+                "the loaded training dataset's declared class_order equals its track axis, in order "
+                "(re-evaluated from the store's metadata at datamodule setup, before the first batch)",
             ),
             Obligation(
                 "target_mask.valid_scalar_bins",
