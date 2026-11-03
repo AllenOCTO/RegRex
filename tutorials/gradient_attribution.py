@@ -82,6 +82,11 @@ if not torch.cuda.is_available() or torch.cuda.get_device_properties(0).total_me
     logger.error(message)
     raise RuntimeError(message)
 
+TRACKS = {"K562": (4828, "CNhs11250"), "HepG2": (5109, "CNhs12328")}  # Enformer index, FANTOM5 library
+# One colour per cell type and its motif set, distinct from the logo letters.
+COLOURS = {"K562": "#AA3377", "HepG2": "#8C510A", "erythroid": "#AA3377", "liver": "#8C510A"}
+
+# %% jupyter={"source_hidden": true}
 inputs = pooch.create(
     path=pooch.os_cache("regrex") / "tutorial-attribution-v1",
     base_url="https://regrex-data.s3.amazonaws.com/tutorial/attribution/v1/",
@@ -90,10 +95,6 @@ inputs = pooch.create(
         "motifs.tsv": "sha256:87be470a8b46d132f1a32e6c022046ef543f7bb5ac2fe6e28c335f2a2929a311",
     },
 )
-
-TRACKS = {"K562": (4828, "CNhs11250"), "HepG2": (5109, "CNhs12328")}  # Enformer index, FANTOM5 library
-# One colour per cell type and its motif set, distinct from the logo letters.
-COLOURS = {"K562": "#AA3377", "HepG2": "#8C510A", "erythroid": "#AA3377", "liver": "#8C510A"}
 
 # %% [markdown]
 # ## Load a promoter, the model and a track
