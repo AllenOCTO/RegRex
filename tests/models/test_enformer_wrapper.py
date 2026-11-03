@@ -9,6 +9,7 @@ Test coverage includes:
 - Error handling
 """
 
+import pickle
 from unittest.mock import Mock, patch
 
 import pytest
@@ -843,6 +844,32 @@ class TestOutputBinsSetTheCrop:
 
 class TestOutputCropState:
     """The shared crop keeps the wrapper's geometry and the adapter's runtime target length consistent."""
+
+    @pytest.mark.parametrize("use_checkpointing", [False, True])
+    def test_serialized_wrapper_preserves_heads_outputs_and_gradients(self, use_checkpointing: bool) -> None:
+        from regrex.models.enformer import create_enformer
+        from regrex.utils.sequence_encoding import indices_to_onehot
+
+        torch.manual_seed(0)
+        model = create_enformer(
+            target_names={"human": ["h0", "h1"], "mouse": ["m0"]},
+            input_length=2048,
+            output_bins=7,
+            use_checkpointing=use_checkpointing,
+            **(TINY_ENFORMER | {"depth": 2}),
+        ).eval()
+        restored = pickle.loads(pickle.dumps(model))
+        assert restored.target_names == model.target_names
+        inputs = torch.randint(0, NUM_BASES, (1, model.input_length))
+        with torch.no_grad():
+            expected = model(inputs)
+        onehot = indices_to_onehot(inputs).requires_grad_()
+        actual = {species: restored.forward_onehot(onehot, species=species) for species in model.target_names}
+        for species, prediction in actual.items():
+            assert prediction.shape == (1, model.output_bins, len(model.target_names[species]))
+            torch.testing.assert_close(prediction, expected[species])
+        sum(prediction.sum() for prediction in actual.values()).backward()
+        assert onehot.grad is not None and torch.isfinite(onehot.grad).all()
 
     def test_trunk_and_checkpoint_paths_share_one_crop_instance(self) -> None:
         from regrex.models.enformer import create_enformer

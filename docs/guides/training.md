@@ -547,7 +547,14 @@ a fresh optimizer, scheduler and training step counter come from the new run.
 The checkpoint supplies the architecture and complete track identities, while
 `data.species` selects which species to train. Active-species track order and
 input geometry must match the data. Use the existing finetuning path for adapted
-models, and a fresh output directory to avoid automatic full-state resume.
+models.
+
+A warm start is rejected if a full-state resume checkpoint is selected, either
+through `resume_from_checkpoint` or an existing `last.ckpt` in the run's or
+configured checkpoint directory. To warm-start, clear the explicit resume path
+and use fresh output and checkpoint directories; Python callers of `fit` can
+instead pass `resume=False`. To resume an interrupted run with its optimizer
+and step state, remove `warm_start_from`.
 
 ### Stable checkpoints and auto-resume
 

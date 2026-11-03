@@ -1,7 +1,7 @@
 """Enformer wrapper for single-species training (Mode 1)."""
 
+from functools import partial
 from pathlib import Path
-from types import MethodType
 from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
@@ -195,7 +195,8 @@ class EnformerWrapper(BaseModel):
         )
         _set_output_crop(self.model, output_bins)
         if use_checkpointing:
-            self.model.trunk_checkpointed = MethodType(_trunk_checkpointed_non_reentrant, self.model)
+            # partial preserves the module-level function when spawn workers pickle the model.
+            self.model.trunk_checkpointed = partial(_trunk_checkpointed_non_reentrant, self.model)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor | dict[str, torch.Tensor]:  # type: ignore[override]
         """

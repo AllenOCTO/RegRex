@@ -156,6 +156,8 @@ def fit(
     ``warm_start_from`` strictly reloads a trusted architecture-declared checkpoint
     through Lightning, then trains its network with fresh run components. The
     checkpoint's architecture replaces ``cfg.model`` in the recorded run config.
+    A warm start rejects any resolved full-state resume checkpoint; pass
+    ``resume=False`` to explicitly disable resume.
 
     Args:
         cfg: Composed ``config_train`` or ``config_finetune`` config.
@@ -181,6 +183,16 @@ def fit(
 
     # Preflight: reject an invalid two-stage config now, before Stage 1 spends any compute.
     _validate_two_stage_config(cfg, is_finetuning)
+
+    ckpt_path = resolve_ckpt_path(cfg, run_dir) if resume else None
+    if warm_start_from and ckpt_path is not None:
+        msg = (
+            f"warm_start_from cannot be combined with full-state resume from {ckpt_path}. "
+            "Remove warm_start_from to resume, or clear resume_from_checkpoint and use a fresh "
+            "checkpoint directory (or pass resume=False) for a weights-only warm start."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
 
     # Print config for debugging
     logger.info("Configuration:")
@@ -326,7 +338,7 @@ def fit(
         trainer.fit(
             model=model,
             datamodule=datamodule,
-            ckpt_path=resolve_ckpt_path(cfg, run_dir) if resume else None,
+            ckpt_path=ckpt_path,
         )
 
         # Stage 2 (two-stage finetuning): reload the best Stage-1 checkpoint, unfreeze the
