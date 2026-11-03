@@ -120,10 +120,7 @@ logger.info(
 
 # %%
 N_SEQUENCES = 8  # keep small — Enformer inference is slow
-raw_seqs = [
-    generate_synthetic_sequence(INPUT_LENGTH, random_seed=RANDOM_SEED + i)
-    for i in range(N_SEQUENCES)
-]
+raw_seqs = [generate_synthetic_sequence(INPUT_LENGTH, random_seed=RANDOM_SEED + i) for i in range(N_SEQUENCES)]
 seq_data = SequenceData(
     raw_seqs,
     input_length=INPUT_LENGTH,
@@ -145,12 +142,12 @@ logger.info(f"Created {len(seq_data)} background sequences ({INPUT_LENGTH:,} bp 
 
 # %%
 MOTIFS = [
-    "GATAAG",   # GATA family
-    "CACGTG",   # E-box / MYC
+    "GATAAG",  # GATA family
+    "CACGTG",  # E-box / MYC
     "TGACTCA",  # AP-1 / TRE (T replaced ambiguous S=C/G)
-    "CCACAATG", # CTCF core (N replaced with A)
-    "AGATAA",   # GATA extended
-    "ATGCAAAT", # OCT motif core
+    "CCACAATG",  # CTCF core (N replaced with A)
+    "AGATAA",  # GATA extended
+    "ATGCAAAT",  # OCT motif core
 ]
 
 # %% [markdown]
@@ -189,10 +186,7 @@ results = run_marginalization_analysis(
 # Each entry in `results` is keyed by motif sequence and contains:
 #   mean_effect, max_effect, predictions_before, predictions_after
 for motif, data in results.items():
-    logger.info(
-        f"{motif:12s}  mean_effect={data['mean_effect']:+.6f}  "
-        f"max_effect={data['max_effect']:.6f}"
-    )
+    logger.info(f"{motif:12s}  mean_effect={data['mean_effect']:+.6f}  max_effect={data['max_effect']:.6f}")
 
 # %% [markdown]
 # ## Position-specific testing
@@ -223,10 +217,10 @@ position_cfg = {
     "enabled": True,
     "motif_index": 0,  # index into the motifs list passed to run_marginalization_analysis
     "positions": [
-        {"name": "left_flank",  "fraction": 0.15},
-        {"name": "left_mid",    "fraction": 0.30},
-        {"name": "center",      "fraction": 0.50},
-        {"name": "right_mid",   "fraction": 0.70},
+        {"name": "left_flank", "fraction": 0.15},
+        {"name": "left_mid", "fraction": 0.30},
+        {"name": "center", "fraction": 0.50},
+        {"name": "right_mid", "fraction": 0.70},
         {"name": "right_flank", "fraction": 0.85},
     ],
 }
@@ -312,7 +306,7 @@ y_before = results[best_motif]["predictions_before"]  # (B, bins, tracks)
 y_after = results[best_motif]["predictions_after"]
 
 # Mean over sequences and bins → per-track activity change
-track_delta = (y_after - y_before).mean(dim=(0, 1)).cpu().numpy()   # (num_tracks,)
+track_delta = (y_after - y_before).mean(dim=(0, 1)).cpu().numpy()  # (num_tracks,)
 top_k = 10
 top_indices = abs(track_delta).argsort()[-top_k:][::-1]
 

@@ -9,6 +9,7 @@ organization and use consistent encoding utilities.
 """
 
 from abc import ABC, abstractmethod
+from operator import index as integer_index
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -32,6 +33,25 @@ if TYPE_CHECKING:
     from regrex.data.inputs.base import BaseSequenceData
 
 
+def resolve_sequence_index(count: int, index: int | None, *, label: str = "index") -> int:
+    """Validate once and normalize Python's negative row indices before slicing."""
+    if count == 0:
+        raise ValueError("Generation requires a container with at least one sequence.")
+    if index is None:
+        if count != 1:
+            raise ValueError(
+                f"Container holds {count} sequences but generation designs from one; pass {label} to choose one."
+            )
+        return 0
+    try:
+        normalized = integer_index(index)
+    except TypeError as exc:
+        raise ValueError(f"{label} must be an integer, got {index!r}.") from exc
+    if isinstance(index, bool) or not -count <= normalized < count:
+        raise ValueError(f"{label} {index!r} is out of range for a container of {count} sequences.")
+    return normalized % count
+
+
 class SequenceProvider(ABC):
     """Base class for sequence input providers."""
 
@@ -52,6 +72,14 @@ class SequenceProvider(ABC):
     def get_metadata(self) -> dict:
         """Return metadata about the sequences."""
         pass
+
+    def get_content_mask(self) -> torch.Tensor | None:
+        """Authoritative (1, L) content mask, or None for sequence-only providers.
+
+        The engine derives canonical padding from the fetched encoding when absent;
+        providers must not draw another sequence to answer this query.
+        """
+        return None
 
     def _seq_to_onehot(self, seq: str) -> torch.Tensor:
         """Convert DNA sequence string to one-hot encoding using unified utilities."""
@@ -545,28 +573,14 @@ class SequenceDataProvider(SequenceProvider):
         container, or if *index* is out of range.
     """
 
-    def __init__(self, seq_data: "BaseSequenceData", index: int | None = None) -> None:
-        n_sequences = len(seq_data)
-        if n_sequences == 0:
-            msg = "SequenceDataProvider requires a container with at least one sequence."
-            logger.error(msg)
-            raise ValueError(msg)
-        if index is None:
-            if n_sequences > 1:
-                msg = (
-                    f"Container holds {n_sequences} sequences but generation designs from one. "
-                    f"Pass index=<0..{n_sequences - 1}> to choose the starting sequence."
-                )
-                logger.error(msg)
-                raise ValueError(msg)
-            index = 0
-        if not -n_sequences <= index < n_sequences:
-            msg = f"index {index} is out of range for a container of {n_sequences} sequences."
-            logger.error(msg)
-            raise ValueError(msg)
-
+    def __init__(
+        self, seq_data: "BaseSequenceData", index: int | None = None, source_selection: dict | None = None
+    ) -> None:
         self.seq_data = seq_data
-        self.index = index % n_sequences
+        self.index = resolve_sequence_index(len(seq_data), index)
+        # Export contains one row (local index 0); retain its original-container
+        # selection separately for Python replay against the original container.
+        self.source_selection = source_selection
 
         # Slice first: padding_mask builds the mask for every row in the container,
         # and a design starts from one of them.
@@ -579,6 +593,10 @@ class SequenceDataProvider(SequenceProvider):
                 "into invented bases. Pass a full-length sequence, or restrict the "
                 "editable window to the unpadded region."
             )
+
+    def get_content_mask(self) -> torch.Tensor:
+        """Keep the selected container's mask independently of its base encoding."""
+        return self.seq_data.content_mask[self.index : self.index + 1]
 
     def get_sequences(self, batch_size: int = 1) -> torch.Tensor:
         """Return the selected sequence repeated *batch_size* times, shape ``(batch_size, 4, L)``."""

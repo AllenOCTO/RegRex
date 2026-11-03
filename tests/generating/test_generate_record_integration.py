@@ -532,7 +532,8 @@ def test_fuzzy_target_record_uses_resolved_name(monkeypatch, tmp_path):
     config = {"track_targets": {"ATAC": 1.0}, "fuzzy_match": True, "sparsity_mode": "ignore"}
     _run(monkeypatch, _generator(tmp_path, oracle=oracle, target_configs=[config]))
     record = read_run_record(tmp_path)
-    assert record.config[SETTINGS_KEY]["on_target"] == ["ATAC:sample"]
+    assert record.config[SETTINGS_KEY]["on_target"] == []
+    assert record.config[SETTINGS_KEY]["track_targets"] == [{"ATAC": 1.0}]
     settings = record.config[SETTINGS_KEY]["oracles"][0]["settings"]
     assert settings["target_names"] == ["ATAC:sample"]
     assert settings["track_indices"] == [0]

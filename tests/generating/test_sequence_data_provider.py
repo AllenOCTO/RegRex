@@ -86,3 +86,24 @@ def test_metadata_identifies_the_container_and_row():
     assert metadata["index"] == 1
     assert metadata["n_sequences"] == 2
     assert metadata["sequence_length"] == 16
+
+
+@pytest.mark.parametrize("index,expected", [(0, 0), (1, 1), (-1, 1), (-2, 0)])
+def test_public_generation_and_provider_normalize_selection_identically(index, expected):
+    from regrex.experiments._generation import _resolve_index
+
+    data = SequenceData([SEQ_A, SEQ_B], input_length=16)
+    provider = SequenceDataProvider(data, index=index)
+    assert provider.index == _resolve_index(data, index) == expected
+    torch.testing.assert_close(provider.get_content_mask(), data.content_mask[expected : expected + 1])
+
+
+@pytest.mark.parametrize("index", [2, -3, 0.5, True])
+def test_public_generation_and_provider_reject_invalid_selection_before_execution(index):
+    from regrex.experiments._generation import _resolve_index
+
+    data = SequenceData([SEQ_A, SEQ_B], input_length=16)
+    with pytest.raises(ValueError, match="index"):
+        SequenceDataProvider(data, index=index)
+    with pytest.raises(ValueError, match="sequence_index"):
+        _resolve_index(data, index)

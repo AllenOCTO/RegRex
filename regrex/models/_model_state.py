@@ -69,19 +69,30 @@ class _Replay:
     reason: str | None = None
 
 
+def tensor_digest(tensor: torch.Tensor) -> str:
+    """Return a SHA-256 digest of one tensor's dtype, shape and raw bytes.
+
+    Hashing the bytes rather than a numpy view of the values is what makes every
+    dtype a model can hold work: ``bfloat16`` has no numpy equivalent and would
+    otherwise raise. The digest is independent of device and of autograd version
+    counters, so the same weights hash the same wherever they are.
+
+    This is the one place that decides when two tensors are the same tensor; the
+    run record digests configuration values through it for the same reason.
+    """
+    data = tensor.detach().to("cpu").contiguous()
+    hasher = hashlib.sha256(f"{data.dtype}{tuple(data.shape)}".encode())
+    hasher.update(data.reshape(-1).view(torch.uint8).numpy())
+    return hasher.hexdigest()
+
+
 def _state_digest(module: BaseModel) -> dict[str, str]:
     """Return a SHA-256 digest of each parameter and persistent buffer, by state-dict name.
 
-    Each digest covers dtype, shape and raw bytes, so it is independent of device and
-    autograd version counters. Tensors are copied to the host one at a time.
+    See :func:`tensor_digest` for what each digest covers. Tensors are copied to the
+    host one at a time.
     """
-    digests = {}
-    for name, tensor in module.state_dict(keep_vars=True).items():
-        data = tensor.detach().to("cpu").contiguous()
-        hasher = hashlib.sha256(f"{data.dtype}{tuple(data.shape)}".encode())
-        hasher.update(data.reshape(-1).view(torch.uint8).numpy())
-        digests[name] = hasher.hexdigest()
-    return digests
+    return {name: tensor_digest(tensor) for name, tensor in module.state_dict(keep_vars=True).items()}
 
 
 def state_fingerprint(module: BaseModel) -> str:

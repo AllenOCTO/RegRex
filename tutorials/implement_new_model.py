@@ -70,10 +70,10 @@
 
 # %%
 from regrex.utils.sequence_encoding import (
-    NUM_BASES,          # 4 — number of standard DNA bases
-    N_INDEX,            # 4 — integer index for ambiguous base N
-    PADDING_INDEX,      # -1 — integer index for padding
-    NUC_TO_IDX,         # {"A": 0, "C": 1, "G": 2, "T": 3, "N": 4}
+    NUM_BASES,  # 4 — number of standard DNA bases
+    N_INDEX,  # 4 — integer index for ambiguous base N
+    PADDING_INDEX,  # -1 — integer index for padding
+    NUC_TO_IDX,  # {"A": 0, "C": 1, "G": 2, "T": 3, "N": 4}
     indices_to_onehot,  # the canonical integer → one-hot conversion
 )
 
@@ -259,10 +259,10 @@ class SimpleCNN(BaseModel):
         Returns:
             Predictions of shape ``(B, 1, num_tracks)``.
         """
-        x = self.conv_blocks(x)              # (B, num_filters, L)
-        x = self.gap(x).squeeze(-1)          # (B, num_filters)
-        x = self.head(x)                     # (B, num_tracks)
-        return x.unsqueeze(1)                # (B, 1, num_tracks)
+        x = self.conv_blocks(x)  # (B, num_filters, L)
+        x = self.gap(x).squeeze(-1)  # (B, num_filters)
+        x = self.head(x)  # (B, num_tracks)
+        return x.unsqueeze(1)  # (B, 1, num_tracks)
 
 
 # %% [markdown]

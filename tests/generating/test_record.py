@@ -7,12 +7,14 @@ import torch
 from regrex.generating._record import (
     CANDIDATES_FILENAME,
     CONFIG_FILENAME,
+    FILL_CONTEXT_FILENAME,
     LOSS_HISTORY_FILENAME,
     build_candidate_table,
     build_loss_history,
     canonical_config,
     discover_runs,
     draw_order_for,
+    read_fill_context,
     read_run_record,
     run_id_for,
     write_run_record,
@@ -400,6 +402,35 @@ def test_an_all_digit_identity_still_joins_to_its_run(tmp_path):
     assert joined["seed"].notna().all()
 
 
+def test_writing_a_run_clears_the_flanks_an_earlier_run_left_behind(tmp_path):
+    """One directory holds one run; a reader finds the flanks by existence.
+
+    A second run with recording off used to inherit the first run's
+    ``fill_context.npz``, so reopening it reported flanks that belonged to another
+    design and called a re-measurement an exact replay.
+    """
+    run = tmp_path / "design"
+    config = {"seed": 0, "name": "design"}
+    run_id = run_id_for(config)
+    results = _results()
+    candidates = build_candidate_table(results, run_id=run_id, track_names=["cellA", "cellB"])
+
+    write_run_record(
+        run,
+        config=config,
+        run_id=run_id,
+        candidates=candidates,
+        fill_context={"oracle0": torch.zeros(1, 8, 4)},
+    )
+    assert (run / FILL_CONTEXT_FILENAME).exists()
+
+    written = write_run_record(run, config=config, run_id=run_id, candidates=candidates)
+
+    assert "fill_context" not in written
+    assert not (run / FILL_CONTEXT_FILENAME).exists()
+    assert read_fill_context(run) is None
+
+
 def test_writing_a_run_clears_a_loss_history_an_earlier_run_left_behind(tmp_path):
     run = tmp_path / "design"
     config = {"seed": 0, "name": "design"}
@@ -476,6 +507,40 @@ def test_the_recorded_objective_names_what_it_composed():
     assert recorded["components"]["0"]["weight"] == 0.25
 
 
+def test_writing_a_run_clears_a_trajectory_an_earlier_run_left_behind(tmp_path):
+    """Trajectories are written one per repeat, so they are matched by shape, not named.
+
+    A second run with capture off inherited the first run's trajectory files, and a
+    reader that finds them by existence reported them as its own.
+    """
+    run = tmp_path / "design"
+    config = {"seed": 0, "name": "design"}
+    run_id = run_id_for(config)
+    candidates = build_candidate_table(_results(), run_id=run_id, track_names=["cellA", "cellB"])
+    run.mkdir(parents=True)
+    stale = run / "optimization_trajectory_1.npz"
+    stale.write_bytes(b"not this run's")
+
+    write_run_record(run, config=config, run_id=run_id, candidates=candidates)
+
+    assert not stale.exists()
+
+
+def test_a_run_keeps_the_trajectory_it_wrote_itself(tmp_path):
+    """The run writes its trajectories before its record, so the record must keep them."""
+    run = tmp_path / "design"
+    config = {"seed": 0, "name": "design"}
+    run_id = run_id_for(config)
+    candidates = build_candidate_table(_results(), run_id=run_id, track_names=["cellA", "cellB"])
+    run.mkdir(parents=True)
+    mine = run / "optimization_trajectory_1.npz"
+    mine.write_bytes(b"this run's")
+
+    write_run_record(run, config=config, run_id=run_id, candidates=candidates, also_produced=[str(mine)])
+
+    assert mine.exists()
+
+
 def test_a_design_that_set_nothing_is_not_recorded_as_adenines(tmp_path):
     """T45's witness: an all-protected run returns an unchanged zero one-hot.
 
@@ -505,6 +570,34 @@ def test_a_padded_design_keeps_its_padding_in_the_record(tmp_path):
     assert candidates["sequence"].tolist() == ["...." + "AAAA"]
 
 
+def test_evolution_artifact_is_cleared_unless_written_by_current_run(tmp_path):
+    config = {"seed": 0}
+    run_id = run_id_for(config)
+    candidates = build_candidate_table(_results(), run_id=run_id, track_names=["cellA", "cellB"])
+    evolution = tmp_path / "sequence_evolution.txt"
+    evolution.write_text("previous run")
+    write_run_record(tmp_path, config=config, run_id=run_id, candidates=candidates)
+    assert not evolution.exists()
+    evolution.write_text("current run")
+    write_run_record(tmp_path, config=config, run_id=run_id, candidates=candidates, also_produced=[str(evolution)])
+    assert evolution.read_text() == "current run"
+
+
+def test_context_recording_does_not_change_scientific_identity():
+    assert run_id_for({"seed": 0, "record_fill_context": True}) == run_id_for({"seed": 0, "record_fill_context": False})
+
+
+def test_valued_targets_preserve_activation_and_suppression():
+    from regrex.generating._settings import composed_settings
+
+    model = torch.nn.Linear(1, 1)
+    model.target_names = ["HepG2", "K562"]
+    settings = composed_settings(models=[model], target_configs=[{"track_targets": {"HepG2": 4.0, "K562": 0.0}}])
+    assert settings["on_target"] == []
+    assert settings["off_target"] is None
+    assert settings["track_targets"] == [{"HepG2": 4.0, "K562": 0.0}]
+
+
 @pytest.mark.parametrize("sequence", ["NA", "N", "NN", "AC"])
 def test_sequence_text_and_nullable_numbers_survive_record_round_trip(tmp_path, sequence):
     results = _results(designed_sequences=_one_hot([sequence]), designed_predictions=torch.tensor([[0.1, 0.9]]))
@@ -517,3 +610,28 @@ def test_sequence_text_and_nullable_numbers_survive_record_round_trip(tmp_path, 
     for column in ("rank", "objective_loss", "ranking_loss"):
         assert pd.api.types.is_numeric_dtype(record.candidates[column])
         assert record.candidates[column].isna().all()
+
+
+@pytest.mark.parametrize(
+    "filename", ["designed_sequence_rank9.txt", "designed_sequence_sample9.txt", "designed_sequence.txt"]
+)
+def test_reused_directory_drops_stale_candidate_text(tmp_path, filename):
+    table = build_candidate_table(_results(), run_id="r")
+    stale = tmp_path / filename
+    stale.write_text("old sequence")
+    write_run_record(tmp_path, config={}, run_id="r", candidates=table)
+    assert not stale.exists()
+    stale.write_text("current sequence")
+    write_run_record(tmp_path, config={}, run_id="r", candidates=table, also_produced=[str(stale)])
+    assert stale.read_text() == "current sequence"
+
+
+def test_fill_context_is_part_of_the_committed_record(tmp_path):
+    table = build_candidate_table(_results(), run_id="r")
+    write_run_record(tmp_path, config={}, run_id="r", candidates=table, fill_context={"oracle0": torch.zeros(1, 8, 4)})
+    assert read_fill_context(tmp_path)["oracle0"].shape == (1, 8, 4)
+    (tmp_path / FILL_CONTEXT_FILENAME).write_bytes(b"changed after publication")
+    with pytest.raises(ValueError, match="incomplete or changed"):
+        read_run_record(tmp_path)
+    with pytest.raises(ValueError, match="incomplete or changed"):
+        read_fill_context(tmp_path)

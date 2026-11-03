@@ -75,6 +75,11 @@ tutorials:
     execution: gpu
     gpu_count: 1
 
+  - name: sequence_design
+    title: Designing sequences from Python
+    execution: cpu
+    timeout_minutes: 10
+
   - name: dilated_cnn_inference
     title: Dilated CNN inference
     execution: blocked

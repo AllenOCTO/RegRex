@@ -9,14 +9,18 @@ reachable directly.
 import pytest
 import torch
 
+from regrex.generating._composition import resolve_preset
 from regrex.generating.edit_policy import HardEditBudget
 from regrex.generating.evaluation import (
     CandidateScores,
+    predict_designs,
     rank_candidates,
     reorder,
     score_candidates,
 )
 from regrex.generating.loss_composition import NormalizedLossComposition
+from regrex.models.dilated_cnn import create_dilated_cnn
+from regrex.utils.global_state import preserved_module_state
 
 
 class _Objective:
@@ -253,3 +257,99 @@ def test_a_permutation_of_the_wrong_length_is_rejected():
 
     with pytest.raises(ValueError, match="2 entries for 3 candidates"):
         reorder(torch.tensor([0, 1]), sequences=sequences, predictions=predictions, scores=scores)
+
+
+# ``predict_designs`` runs the caller's oracle. These cover the two halves of that:
+# it must predict under inference semantics, and it must not keep the oracle.
+
+
+def _deterministic_fill():
+    """The ``n`` preset: flanks that are the same every draw, so dropout is the only variable."""
+    return resolve_preset("fill", "n")
+
+
+def _dropout_oracle(length=64):
+    """A tiny oracle whose output changes between dropout draws, so training mode shows."""
+    torch.manual_seed(0)
+    return create_dilated_cnn(
+        ["cellA"],
+        input_length=length,
+        output_bins=1,
+        first_conv_activation={"_target_": "torch.nn.GELU"},
+        first_conv_pool=None,
+        filter_size=3,
+        activation={"_target_": "torch.nn.ReLU"},
+        normalization=None,
+        dense_bias=True,
+        first_conv_filters=8,
+        first_conv_filter_size=5,
+        first_conv_normalization=None,
+        first_conv_dropout={"_target_": "torch.nn.Dropout", "p": 0.5},
+        n_dil_layers=1,
+        num_filters=8,
+        dropout={"_target_": "torch.nn.Dropout", "p": 0.5},
+        output_activation={"_target_": "torch.nn.Softplus"},
+    )
+
+
+def test_a_dropout_oracle_predicts_the_same_design_the_same_way_twice():
+    """No-grad alone leaves dropout dropping units, so two predictions disagreed."""
+    oracle = _dropout_oracle()
+    oracle.train()
+    designs = ["ACGT" * 16]
+
+    first = predict_designs(oracle, designs, fill=_deterministic_fill())
+    second = predict_designs(oracle, designs, fill=_deterministic_fill())
+
+    assert torch.allclose(first, second, atol=1e-7)
+
+
+def test_predicting_hands_a_training_mode_oracle_back_in_training_mode():
+    oracle = _dropout_oracle()
+    oracle.train()
+
+    predict_designs(oracle, ["ACGT" * 16], fill=_deterministic_fill())
+
+    assert oracle.training
+    assert all(module.training for module in oracle.modules())
+
+
+def test_a_failed_prediction_still_hands_the_oracle_back():
+    """The failure has to happen inside the model, after its modes were changed.
+
+    Failing validation first leaves the restoration path unexercised: the oracle is
+    handed back untouched because nothing had touched it yet.
+    """
+    oracle = _dropout_oracle()
+    oracle.train()
+    mixed = next(iter(oracle.children()))
+    mixed.eval()  # a mixed state, so restoring "to training" is not enough
+    for parameter in oracle.parameters():
+        parameter.requires_grad_(True)
+
+    def explode(*_args, **_kwargs):
+        raise RuntimeError("the oracle failed mid-batch")
+
+    oracle.predict_on_design = explode
+
+    with pytest.raises(RuntimeError, match="mid-batch"):
+        predict_designs(oracle, ["ACGT" * 16], fill=_deterministic_fill())
+
+    assert oracle.training
+    assert not mixed.training
+    assert all(parameter.requires_grad for parameter in oracle.parameters())
+
+
+def test_a_borrowed_module_comes_back_on_the_device_it_arrived_on():
+    """The generator moves the oracle to the device it picked; the caller keeps theirs.
+
+    Uses the meta device so the restoration path runs the same way on any machine:
+    what is being checked is that the device is captured and put back, not CUDA.
+    """
+    module = torch.nn.Linear(2, 2, device="meta")
+
+    with preserved_module_state([module]):
+        module.to_empty(device="cpu")
+        assert next(module.parameters()).device.type == "cpu"
+
+    assert next(module.parameters()).device.type == "meta"
