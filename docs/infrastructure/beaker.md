@@ -107,7 +107,9 @@ beaker secret read RR_GITHUB_TOKEN --workspace SOURCE_WORKSPACE | \
   beaker secret write RR_GITHUB_TOKEN --workspace DESTINATION_WORKSPACE
 ```
 
-**4. Write the setup script** that runs before your command. Fetch a branch and check out the exact commit used for the run:
+**4. Write the setup script** that runs before your command. Replace `COMMIT_SHA`
+with a full commit SHA reachable from `dev`, or change the fetched branch to the
+one containing your commit:
 
 ```python
 setup_script = """\
@@ -258,7 +260,7 @@ beaker image create \
 
 **Experiment image (`rr-experiment`):**
 
-The experiment image uses a BuildKit secret to clone the private repository. It
+The experiment image uses a [BuildKit secret](https://docs.docker.com/build/building/secrets/) to clone the private repository. It
 contains a credential helper that reads `GITHUB_TOKEN` from the environment, but
 contains no token. The clone URL and Git configuration remain credential free;
 tasks inject `RR_GITHUB_TOKEN` as `GITHUB_TOKEN` when they fetch at runtime.
@@ -342,7 +344,10 @@ beaker image delete <USERNAME>/rr-experiment-legacy-<YYYYMMDD>
 ```
 
 !!! warning
-    Rotate the `GITHUB_TOKEN` PAT if it is ever exposed outside the team.
+    Rebuilding does not remove credentials from existing images or build caches.
+    When migrating from an image with an embedded PAT, replace it with a new
+    read-only token in `RR_GITHUB_TOKEN` and revoke the embedded token. A legacy
+    image retained for rollback must not retain a usable credential.
 
 ## Verifying your setup
 
@@ -353,7 +358,9 @@ After rebuilding an image and before pushing it to Beaker, check that the workin
 ```bash
 beaker secret read RR_GITHUB_TOKEN --workspace <WORKSPACE_NAME> | \
   docker run --rm -i --entrypoint /bin/bash <IMAGE_TAG> -c '
-  IFS= read -r GITHUB_TOKEN
+  set -euo pipefail
+  GITHUB_TOKEN="$(cat)"
+  : "${GITHUB_TOKEN:?No GitHub token received on standard input}"
   export GITHUB_TOKEN
   cd /work/RegRex
   test -z "$(git status --porcelain)"
