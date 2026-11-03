@@ -120,9 +120,9 @@ the chromosome (see `window_start` in `metadata()`).
 
 `GenomicData` never drops rows: `len(gd)`, `names` and row order always match
 the regions you passed, so predictions stay aligned with your table. A row that
-cannot be fetched makes construction raise `GenomicRegionError` (a `ValueError`,
-also exported from `regrex.data`) that lists every failing row with its position,
-index label, region and cause:
+cannot be fetched makes construction raise `GenomicRegionError` (a `ValueError`
+from `regrex.data.inputs.genomic_data`) that lists every failing row with its
+position, index label, region and cause:
 
 - assembly not in the `genome_path` dict;
 - coordinates that do not parse, or an inverted/empty interval such as `chr1:20-10`;
