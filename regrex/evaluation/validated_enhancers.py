@@ -36,11 +36,23 @@ logger = setup_logger(__name__)
 
 @dataclass
 class ValidatedEnhancerResult:
-    """Outputs from a validated enhancer evaluation run."""
+    """Outputs from a validated enhancer evaluation run.
+
+    Every table carries ``model`` (the entry name) and ``cohort`` (the entry's
+    matched cohort, or ``None`` for an independent entry) as its first columns.
+    ``accounting_table`` has one row per entry with ``n_input_rows`` (rows in the
+    loaded enhancer table), ``n_scored_rows`` (rows that survived input filtering
+    and scoring), ``n_matched_rows`` (rows whose enhancer ID is retained by every
+    cohort member; equals ``n_scored_rows`` for an independent entry) and
+    ``n_evaluated_rows`` (rows that entered the metrics after any shared-target
+    restriction). ``n_input_rows`` equals ``n_evaluated_rows`` plus the entry's
+    rows in ``skipped_table``.
+    """
 
     summary_table: pd.DataFrame
     per_row_table: pd.DataFrame
     skipped_table: pd.DataFrame
+    accounting_table: pd.DataFrame
 
 
 def model_output_subdir(model_ref: str) -> str:
@@ -125,7 +137,8 @@ def _filter_input_table(
 
     ``table`` is loaded from ``entry.enhancer_table`` when omitted; pass an
     already-loaded frame to avoid re-reading it. Applies, in order:
-      1. Optional species filter (``entry.species_filter``).
+      1. Optional species filter (``entry.species_filter``), recorded as
+         ``species_filter`` skips.
       2. Missing-target filter on ``entry.target_column`` (null/blank labels).
       3. Missing-sequence filter when ``entry.sequence_column`` is set, else
          a missing-coordinate filter on ``entry.coord_column``.
@@ -135,7 +148,18 @@ def _filter_input_table(
     table = load_table(entry.enhancer_table) if table is None else table
 
     if entry.species_filter is not None:
-        table = table[table[entry.species_column].isin(entry.species_filter)].copy()
+        keep = table[entry.species_column].isin(entry.species_filter)
+        n_filtered = int((~keep).sum())
+        if n_filtered > 0:
+            logger.info("Dropping %d rows outside species_filter %s", n_filtered, entry.species_filter)
+            _record_skip(
+                rows=table[~keep],
+                enhancer_id_column=entry.enhancer_id_column,
+                target_column=entry.target_column,
+                drop_reason="species_filter",
+                skipped=skipped,
+            )
+        table = table[keep].copy()
 
     table = _drop_blank_rows(
         table,
@@ -514,6 +538,8 @@ class _ScoredEntry:
     scores: torch.Tensor  # (n_rows, n_tracks)
     track_names: list[str]
     skipped_rows: list[dict[str, object]]
+    n_input_rows: int
+    """Rows in the loaded enhancer table before any filtering (the original population)."""
 
 
 def supported_labels(entry: ValidatedEnhancerEntry, track_names: list[str]) -> set[str]:
@@ -543,6 +569,8 @@ def score_validated_enhancer_entry(
     source = as_score_source(model)
     skipped_rows: list[dict[str, object]] = []
 
+    table = load_table(entry.enhancer_table) if table is None else table
+    n_input_rows = len(table)
     table = _filter_input_table(entry=entry, skipped=skipped_rows, table=table)
     if table.empty:
         msg = "No rows remain after filtering missing/unmapped validated enhancer rows."
@@ -554,7 +582,14 @@ def score_validated_enhancer_entry(
     scores, table = source.score(table=table, entry=entry, skipped=skipped_rows)
     _validate_scored_output(scores=scores, table=table, track_names=track_names)
 
-    return _ScoredEntry(entry=entry, table=table, scores=scores, track_names=track_names, skipped_rows=skipped_rows)
+    return _ScoredEntry(
+        entry=entry,
+        table=table,
+        scores=scores,
+        track_names=track_names,
+        skipped_rows=skipped_rows,
+        n_input_rows=n_input_rows,
+    )
 
 
 def _validate_scored_output(scores: torch.Tensor, table: pd.DataFrame, track_names: list[str]) -> None:
@@ -615,7 +650,7 @@ def _restrict_to_shared(scored: _ScoredEntry, shared_labels: set[str]) -> tuple[
 
 
 def _restrict_to_shared_enhancers(scored: _ScoredEntry, shared_enhancer_ids: set[object]) -> _ScoredEntry:
-    """Return ``scored`` restricted to enhancer IDs retained by every source."""
+    """Return ``scored`` restricted to enhancer IDs retained by every cohort member."""
     entry = scored.entry
     keep = scored.table[entry.enhancer_id_column].isin(shared_enhancer_ids).to_numpy()
     dropped = scored.table[~keep]
@@ -634,6 +669,7 @@ def _restrict_to_shared_enhancers(scored: _ScoredEntry, shared_enhancer_ids: set
         scores=scored.scores[keep],
         track_names=scored.track_names,
         skipped_rows=scored.skipped_rows,
+        n_input_rows=scored.n_input_rows,
     )
 
 
@@ -643,17 +679,20 @@ def finalize_validated_enhancer_entry(
     shared_labels: set[str] | None = None,
     shared_enhancer_ids: set[object] | None = None,
 ) -> ValidatedEnhancerResult:
-    """Compute metrics, the per-row table, and plots from a scored entry.
+    """Compute metrics, the per-row table, plots and row accounting from a scored entry.
 
-    When ``shared_enhancer_ids`` is given, rows retained only by this source are
-    removed before metrics are computed. When ``shared_labels`` is given, both
-    the remaining rows and the ranking
-    candidate set are restricted to those labels, so top-1 / rank / specificity
-    are comparable across models with different track vocabularies. When it is
-    ``None`` the model's full track set is used (default single-model behaviour).
+    When ``shared_enhancer_ids`` is given (a matched cohort), rows retained only
+    by this entry are removed before metrics are computed. When ``shared_labels``
+    is given, both the remaining rows and the ranking candidate set are
+    restricted to those labels, so top-1 / rank / specificity are comparable
+    across models with different track vocabularies. When it is ``None`` the
+    model's full track set is used (default single-model behaviour). The caller
+    decides both sets; an independent entry passes ``None`` for the IDs.
     """
+    n_scored_rows = len(scored.table)
     if shared_enhancer_ids is not None:
         scored = _restrict_to_shared_enhancers(scored, shared_enhancer_ids)
+    n_matched_rows = len(scored.table)
     entry = scored.entry
     skipped_rows = scored.skipped_rows
 
@@ -723,12 +762,44 @@ def finalize_validated_enhancer_entry(
         ]
     )
 
+    n_evaluated_rows = len(per_row_df)
+    if n_evaluated_rows + len(skipped_df) != scored.n_input_rows:
+        msg = (
+            f"Row accounting for entry '{model_name}' does not reconcile: {scored.n_input_rows} input rows but "
+            f"{n_evaluated_rows} evaluated + {len(skipped_df)} skipped."
+        )
+        logger.error(msg)
+        raise RuntimeError(msg)
+    accounting_df = pd.DataFrame(
+        [
+            {
+                "model": model_name,
+                "n_input_rows": scored.n_input_rows,
+                "n_scored_rows": n_scored_rows,
+                "n_matched_rows": n_matched_rows,
+                "n_evaluated_rows": n_evaluated_rows,
+            }
+        ]
+    )
+    for frame in (summary_df, per_row_df, skipped_df, accounting_df):
+        frame.insert(1, "cohort", entry.cohort)
+    logger.info(
+        "Entry '%s' (cohort %s): %d input rows -> %d scored -> %d matched -> %d evaluated",
+        model_name,
+        entry.cohort,
+        scored.n_input_rows,
+        n_scored_rows,
+        n_matched_rows,
+        n_evaluated_rows,
+    )
+
     plot_validated_enhancer_results(per_row=per_row_df, output_dir=plots_dir)
 
     return ValidatedEnhancerResult(
         summary_table=summary_df,
         per_row_table=per_row_df,
         skipped_table=skipped_df,
+        accounting_table=accounting_df,
     )
 
 
@@ -746,8 +817,8 @@ def run_validated_enhancer_eval(
     ``KeyError``/mask failures. When ``entry.restrict_to_shared_targets`` is set,
     the model's supported labels are used as the shared set so the single-model
     path matches the evaluator's cross-model behaviour; otherwise the full track
-    set is used. (For multiple models the evaluator intersects supported labels
-    across models before finalizing.)
+    set is used. (For a matched cohort the evaluator intersects supported labels
+    and enhancer IDs across the cohort's entries before finalizing.)
 
     The summary, per-row, and skipped DataFrames all carry a ``model`` column
     but are **not** written to disk here; the caller concatenates them across

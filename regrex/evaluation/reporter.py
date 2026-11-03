@@ -71,7 +71,8 @@ def write_validated_enhancer_summary(
     """Write the combined validated-enhancer tables and overall comparison plots.
 
     Writes ``validated_enhancers__summary``, ``validated_enhancers__per_row``,
-    and ``validated_enhancers__skipped`` (parquet + CSV each), plus a
+    ``validated_enhancers__skipped`` and ``validated_enhancers__row_accounting``
+    (parquet + CSV each), plus a
     per-cell-type top-1 accuracy bar chart across models at
     ``plots/accuracy_per_celltype_by_model.png``. When the per-row table spans
     more than one model, also renders an overlay ROC of all models at
@@ -87,6 +88,7 @@ def write_validated_enhancer_summary(
     write_table(result.summary_table, output_dir, "validated_enhancers__summary")
     write_table(result.per_row_table, output_dir, "validated_enhancers__per_row")
     write_table(result.skipped_table, output_dir, "validated_enhancers__skipped")
+    write_table(result.accounting_table, output_dir, "validated_enhancers__row_accounting")
 
     if not result.per_row_table.empty:
         plots_dir = output_dir / "plots"

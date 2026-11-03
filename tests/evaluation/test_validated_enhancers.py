@@ -730,7 +730,12 @@ class TestSharedTargetRestriction:
         # e1's true label is L0, but the non-shared track2 has the highest score.
         scores = torch.tensor([[0.5, 0.1, 0.9], [0.1, 0.8, 0.2], [0.1, 0.2, 0.9]])
         return _ScoredEntry(
-            entry=_shared_entry(self.MAPPING), table=table, scores=scores, track_names=self.TRACKS, skipped_rows=[]
+            entry=_shared_entry(self.MAPPING),
+            table=table,
+            scores=scores,
+            track_names=self.TRACKS,
+            skipped_rows=[],
+            n_input_rows=len(table),
         )
 
     def test_unrestricted_ranks_over_all_tracks(self, tmp_path: Path) -> None:
@@ -810,7 +815,12 @@ class TestSharedTargetRestriction:
         table = pd.DataFrame({"Enhancer ID": ["e1"], "Primary TCP": ["Lamp5"]})
         scores = torch.tensor([[0.9, 0.1, 0.0]])  # argmax -> Lamp5 track
         scored = _ScoredEntry(
-            entry=entry, table=table, scores=scores, track_names=["Lamp5", "Pvalb", "Other"], skipped_rows=[]
+            entry=entry,
+            table=table,
+            scores=scores,
+            track_names=["Lamp5", "Pvalb", "Other"],
+            skipped_rows=[],
+            n_input_rows=len(table),
         )
         result = finalize_validated_enhancer_entry(scored, output_dir=tmp_path, shared_labels=None)
         assert result.per_row_table["predicted_top1_track"].iloc[0] == "Lamp5"
@@ -844,6 +854,7 @@ class TestZeroTrackResolution:
             scores=torch.tensor([[0.5, 0.5]]),
             track_names=["track0", "track1"],
             skipped_rows=[],
+            n_input_rows=len(table),
         )
         with pytest.raises(ValueError, match="resolves to a model track"):
             finalize_validated_enhancer_entry(scored, output_dir=tmp_path, shared_labels=None)
