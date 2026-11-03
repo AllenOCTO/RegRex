@@ -134,8 +134,11 @@ def _gpu_tests_command() -> str:
     # Each pass keeps going after failures so that both JUnit reports exist; the final exit
     # status is the last non-zero pytest status. `tf` and `crested` provide TensorFlow for the
     # TFRecord conversion and CRESTED porting tests; `s3` matches the hosted all-cpu suite.
+    # The archive carries no .git, yet tests/test_config_discovery.py lists tracked configs with
+    # `git ls-files`, so the extracted tree becomes a throwaway repository with everything staged.
     (_, suite_report, _), (_, heavy_report, _) = GPU_TEST_PASSES
     return f"""\
+git init --quiet . && git add --all
 uv sync --group dev --group s3 --group tf --group crested
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader > /output/{GPU_INFO_FILE}
 export OMP_NUM_THREADS=1

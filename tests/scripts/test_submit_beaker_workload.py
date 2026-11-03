@@ -76,6 +76,7 @@ def test_gpu_tests_command_runs_heavy_pass_serially_after_the_suite() -> None:
 
     assert "tar --extract --file /source/regrex-source.tar" in command
     assert "uv sync --group dev --group s3 --group tf --group crested" in command
+    assert command.index("git init --quiet . && git add --all") < command.index("uv sync")
     assert "nvidia-smi" in command and "/output/gpus.txt" in command
     suite = command.index('pytest tests/ -m "not heavy" -n "$workers" --dist loadscope')
     heavy = command.index("pytest tests/ -m heavy --run-heavy")
