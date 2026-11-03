@@ -49,6 +49,8 @@ plugins:
   - mkdocs-jupyter:
       execute: false
       include_source: true
+      remove_tag_config:
+        remove_input_tags: ["hide-input"]
   - mkdocstrings:
       handlers:
         python:

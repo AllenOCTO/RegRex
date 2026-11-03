@@ -25,17 +25,15 @@
 # ## Inputs
 #
 # Start with a human barnyard Zarr store with continuous target metadata, or
-# enable the optional preparation below. Edit the paths to your scratch
-# locations and choose a fresh training output directory.
-#
-# This tutorial was developed using an NVIDIA H200. No pretrained checkpoint
-# or W&B account is needed for training. The final comparison downloads the
-# public pretrained Enformer weights on first use.
+# convert the TFRecords below. Set the input path to your store and choose a fresh
+# training output directory. This tutorial was developed using an NVIDIA H200
+# with approximately 140 GiB of VRAM.
 
 # %%
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import pandas as pd
 import torch
 
 import regrex as rr
@@ -46,10 +44,16 @@ output_dir = Path("runs/enformer-human")
 prepare_data = False
 
 # %% [markdown]
-# ## Prepare Enformer data (optional)
+# ## Convert Enformer data from TFRecords to Zarr
 #
-# Leave `prepare_data=False` to reuse your store. Set it to `True` only when
-# converting the full human
+# The Enformer training data is distributed as TFRecords, but RegRex's
+# stored-data training pipeline reads Zarr. Conversion stores DNA and measured
+# targets in chunked arrays, alongside the track names, splits and padding
+# metadata that the Data API and training loader need. This is a one-time
+# step; later runs can reuse the store.
+#
+# Leave `prepare_data=False` to reuse a Zarr data store that you have
+# previously created. Set it to `True` only when converting the full human
 # [barnyard TFRecords](https://console.cloud.google.com/storage/browser/basenji_barnyard/data/human)
 # (requester-pays downloads)
 # with the matching
@@ -60,7 +64,7 @@ prepare_data = False
 #
 # For this recipe, 131,072 bp records are extended from hg38 to 196,608 bp, with
 # 32 bp shift flanks. Targets and published splits are preserved; pooled signals
-# are declared continuous. Conversion runs on CPU and can write hundreds of GB.
+# are declared continuous. This conversion runs on CPU and can write hundreds of GB.
 # Use a fresh output store with no other readers or writers. Advanced options
 # are in the [conversion guide](../../../guides/data-preparation/published-tfrecords/).
 
@@ -75,7 +79,7 @@ if prepare_data:
     from regrex.data.storage.target_storage import publish_target_metadata
 
     # Disable GPU for the conversion process to run on CPU only
-    # Save GPU VRAM for RegRex training
+    # Save GPU VRAM for RegRex training.
     tf.config.set_visible_devices([], "GPU")
     zarr_root.mkdir(parents=True, exist_ok=False)
     convert_species(
@@ -109,7 +113,7 @@ data.preview()
 #
 # `data` supplies the ordered track names and checks the geometry: 196,608 bp
 # input, 896 output bins of 128 bp, and 5,313 human tracks. The model is declared
-# here; fresh weights are initialized when training starts.
+# here; the weights are not initialized until training.
 
 # %%
 model = rr.Model("enformer", data=data)
@@ -118,12 +122,20 @@ model = rr.Model("enformer", data=data)
 # ## Configure training
 #
 # `Training` binds the model, data and task. `profile_regression` selects Poisson
-# NLL and profile metrics. Named arguments set common controls. The overrides
-# select Adam and bound the single-GPU run; removing the W&B preset lets
-# Lightning use its default local logger.
+# negative log-likelihood and profile metrics. Named arguments set common controls.
+# The overrides select Adam and bound the single-GPU run; removing the W&B preset
+# lets Lightning use its default local logger.
 #
 # Four batches accumulated together make one optimizer step. For a full run,
 # remove the batch limits and choose an appropriate epoch budget.
+#
+# For multiple GPUs, set `trainer.devices` to the number of GPUs and add
+# `trainer.strategy=ddp` to `overrides`. Run the exported configuration from a
+# terminal rather than launching DDP inside this notebook.
+# `batch_size` is per GPU: the effective batch is
+# `batch_size * devices * accumulate_grad_batches` (8 sequences per update
+# with two GPUs and the settings below). See
+# [multi-GPU training](../../../guides/training/#multi-gpu-training).
 
 # %%
 training = rr.experiments.Training(
@@ -202,7 +214,9 @@ network.to("cpu")
 
 # %%
 targets = torch.as_tensor(test_data.target(), dtype=torch.float32)
+# Both arrays must describe one sequence with the model's output bins and tracks.
 assert predictions.shape == targets.shape == (1, model.output_bins, len(model.target_names))
+# Predictions must contain no NaN or infinite values.
 assert torch.isfinite(predictions).all()
 test_loss = torch.nn.functional.poisson_nll_loss(predictions, targets, log_input=False, full=False)
 {
@@ -221,7 +235,9 @@ test_loss = torch.nn.functional.poisson_nll_loss(predictions, targets, log_input
 # %%
 pretrained = rr.Model.from_checkpoint("enformer-pretrained")
 metadata = load_target_metadata("human")
+# Stored track IDs must match the pretrained model's published track order.
 assert data.tracks["track_id"].tolist() == metadata["identifier"].tolist()
+# Both models must use the same input length, output-bin count and bin width.
 assert (pretrained.input_length, pretrained.output_bins, pretrained.bin_size) == (
     model.input_length,
     model.output_bins,
@@ -232,7 +248,9 @@ pretrained_network = pretrained.module.to("cuda").eval()
 with torch.inference_mode(), torch.autocast(device_type="cuda", dtype=torch.bfloat16):
     pretrained_predictions = pretrained_network(inputs)["human"].float().cpu()
 pretrained_network.to("cpu")
+# Pretrained predictions must match the measured array's sequence, bin and track dimensions.
 assert pretrained_predictions.shape == targets.shape
+# Pretrained predictions must contain no NaN or infinite values.
 assert torch.isfinite(pretrained_predictions).all()
 
 # %% [markdown]
@@ -240,42 +258,72 @@ assert torch.isfinite(pretrained_predictions).all()
 # initiation), selected from metadata rather than agreement with predictions.
 # The two assays have different signal scales.
 
+# %% tags=["hide-input"] jupyter={"source_hidden": true}
+def plot_pretrained_profiles(
+    targets: torch.Tensor,
+    predictions: torch.Tensor,
+    metadata: pd.DataFrame,
+    *,
+    bin_size: int,
+    sequence_id: str,
+    output_path: Path,
+) -> None:
+    """Plot measured and pretrained profiles shaped ``(1, output_bins, C)``."""
+    # Plot exactly one sequence from a three-dimensional (B, output_bins, C) array.
+    assert targets.ndim == 3 and targets.shape[0] == 1
+    # Prediction dimensions must match targets, with one metadata row per track.
+    assert predictions.shape == targets.shape and targets.shape[2] == len(metadata)
+    track_indices = [
+        metadata.loc[metadata["description"].str.startswith(assay), "index"].iloc[0]
+        for assay in ("DNASE:", "CAGE:")
+    ]
+    output_bins = targets.shape[1]
+    positions_kb = (torch.arange(output_bins) + 0.5 - output_bins / 2) * bin_size / 1000
+    fig, axes = plt.subplots(2, 1, figsize=(11, 6), sharex=True, layout="constrained")
+    for ax, track_index in zip(axes, track_indices, strict=True):
+        ax.plot(positions_kb, targets[0, :, track_index], color="black", label="Measured")
+        ax.plot(positions_kb, predictions[0, :, track_index], color="tab:blue", label="Pretrained Enformer")
+        ax.set_title(metadata.loc[track_index, "description"], fontsize=10)
+        ax.set_ylabel("Signal")
+        style_track_axis(ax)
+    axes[0].legend()
+    axes[-1].set_xlabel("Position relative to sequence centre (kb)")
+    fig.suptitle(sequence_id)
+    fig.savefig(output_path, dpi=150)
+    plt.show()
+
+
 # %%
-track_indices = [
-    metadata.loc[metadata["description"].str.startswith(assay), "index"].iloc[0]
-    for assay in ("DNASE:", "CAGE:")
-]
-positions_kb = (
-    (torch.arange(model.output_bins) + 0.5 - model.output_bins / 2) * model.bin_size / 1000
+plot_pretrained_profiles(
+    targets,
+    pretrained_predictions,
+    metadata,
+    bin_size=model.bin_size,
+    sequence_id=test_data.sequences["id"].iloc[0],
+    output_path=output_dir / "pretrained_profiles.png",
 )
-fig, axes = plt.subplots(2, 1, figsize=(11, 6), sharex=True, layout="constrained")
-for ax, track_index in zip(axes, track_indices, strict=True):
-    ax.plot(positions_kb, targets[0, :, track_index], color="black", label="Measured")
-    ax.plot(
-        positions_kb, pretrained_predictions[0, :, track_index], color="tab:blue", label="Pretrained Enformer"
-    )
-    ax.set_title(metadata.loc[track_index, "description"], fontsize=10)
-    ax.set_ylabel("Signal")
-    style_track_axis(ax)
-axes[0].legend()
-axes[-1].set_xlabel("Position relative to sequence centre (kb)")
-fig.suptitle(test_data.sequences["id"].iloc[0])
-fig.savefig(output_dir / "pretrained_profiles.png", dpi=150)
-plt.show()
 
 # %% [markdown]
 # The pretrained model recovers some measured peaks, but not their exact heights.
 # This single-window illustration is not a benchmark.
 
 # %% [markdown]
-# ## Training Enformer for parity with the Hydra CLI
+# ## More complicated training recipes
 #
-# The CLI can train human and mouse together, then continue on human alone.
+# The training API shown above implements relatively straightforward training
+# recipes, but if you are interested in training recipes that are more complicated
+# (for example, the recipe that was used to train the published Enformer model)
+# you will need to use the `RegRex` CLI, which uses `hydra` to be highly configurable.
+#
+# As an example, we will reproduce the published Enformer training recipe belows.
+# Here, we use the CLI to train in the first phase using human and mouse sequences
+# simultaneously and then continue in the second phase with human sequences alone.
 # Phase 2 loads the final phase-1 weights, keeps both species heads, and starts
 # with a fresh optimizer, scheduler and step counter. It does not resume the
 # phase-1 training state.
 #
-# These are long runs, separate from the short Python example above:
+# These are long runs. Phase 1 composes the standard training presets;
+# phase 2 inherits it and changes the species, learning-rate schedule and update budget.
 #
 # | Setting | Phase 1 | Phase 2 |
 # |---|---|---|
@@ -284,18 +332,42 @@ plt.show()
 # | Adam learning rate | 0.0005, warming up over 5,000 updates | constant 0.0001 |
 # | Batch size / accumulation | 1 / 64 | 1 / 64 |
 #
-# Both commands use one GPU, BF16, seed 2137 and activation checkpointing.
+# Both examples use one GPU, BF16, seed 2137 and activation checkpointing.
 # Accumulating 64 batches preserves the reference optimizer batch per species,
 # but not the BatchNorm statistics of physical batches across eight GPUs.
 # These settings alone therefore do not establish parity.
 #
 # Set `ZARR_ROOT` to a complete human/mouse barnyard store and `RUN_ROOT` to a
-# fresh scratch output location. The human-only store prepared above is not
+# fresh, absolute output location of your choice. The human-only store prepared above is not
 # sufficient. Both species need continuous target declarations, the published
 # `split` annotation, shift flanks and correct strand/pair metadata for the
 # published loader's shift and reverse-complement augmentations. See
 # [dataset preparation](../../../guides/data-preparation/published-tfrecords/)
 # and [scientific metadata requirements](../../../guides/training/#scientific-metadata-requirements).
+#
+# ### Where to save the configs
+#
+# Keep these example configs in a directory of your choice, outside the package's
+# `conf/` directory.
+# In the terminal where you will run training, create their directory:
+#
+# ```bash
+# export CONFIG_DIR="$RUN_ROOT/configs"
+# mkdir -p "$CONFIG_DIR"
+# ```
+#
+# Copy each YAML block below (without the Markdown fences) into its named file:
+#
+# ```text
+# $RUN_ROOT/configs/
+#   enformer_phase1.yaml
+#   enformer_phase2.yaml
+# ```
+#
+# Keep both files together: phase 2 inherits `enformer_phase1` from this directory.
+# The commands use `--config-dir "$CONFIG_DIR"` to find them and still load the
+# bundled RegRex presets. No package config files need to be copied or edited.
+# The notebook does not create these files or launch these long training jobs.
 #
 # ### Phase 1: train on human and mouse
 #
@@ -303,29 +375,56 @@ plt.show()
 # runs each epoch. Besides the usual epoch checkpoints, a step-based callback
 # saves the exact final weights even when training stops mid-epoch.
 #
+# `enformer_phase1.yaml`:
+#
+# ```yaml
+# defaults:
+#   - /config_train
+#   - /callbacks@callbacks.final_checkpoint: model_checkpoint
+#   - override /data: enformer_barnyard
+#   - override /datamodule: published
+#   - override /optimizer: adam
+#   - _self_
+#
+# name: enformer_phase1
+# seed: 2137
+# learning_rate: 0.0005
+# logger: null
+#
+# model:
+#   use_checkpointing: true
+#
+# data:
+#   species: [human, mouse]
+#   batch_size: 1
+#   num_workers: 0
+#
+# trainer:
+#   accelerator: gpu
+#   devices: 1
+#   strategy: auto
+#   max_epochs: -1
+#   max_steps: 80250
+#   accumulate_grad_batches: 64
+#
+# callbacks:
+#   early_stopping: null
+#   visualize_tracks: null
+#   correlation_heatmap: null
+#   final_checkpoint:
+#     filename: "final-{step}"
+#     monitor: null
+#     save_top_k: 1
+#     save_last: false
+#     every_n_epochs: null
+#     every_n_train_steps: ${trainer.max_steps}
+#     save_on_train_epoch_end: false
+# ```
+#
 # ```bash
 # uv run python -m regrex.train \
-#   data=enformer_barnyard datamodule=published model=enformer \
-#   "data.zarr_root=$ZARR_ROOT" 'data.species=[human,mouse]' \
-#   data.batch_size=1 data.num_workers=0 \
-#   optimizer=adam learning_rate=0.0005 seed=2137 \
-#   scheduler=warmup scheduler.start_factor=0.0001 \
-#   scheduler.end_factor=1 scheduler.total_iters=5000 \
-#   trainer.accelerator=gpu trainer.devices=1 trainer.strategy=auto \
-#   trainer.precision=bf16-mixed trainer.gradient_clip_val=0.2 \
-#   trainer.max_epochs=-1 +trainer.max_steps=80250 \
-#   +trainer.accumulate_grad_batches=64 model.use_checkpointing=true \
-#   name=enformer_phase1 "hydra.run.dir=$RUN_ROOT/phase1" \
-#   '~logger' '~callbacks.early_stopping' \
-#   callbacks.visualize_tracks=null callbacks.correlation_heatmap=null \
-#   '+callbacks@callbacks.final_checkpoint=model_checkpoint' \
-#   'callbacks.final_checkpoint.filename="final-{step}"' \
-#   callbacks.final_checkpoint.monitor=null \
-#   callbacks.final_checkpoint.save_top_k=1 \
-#   callbacks.final_checkpoint.save_last=false \
-#   callbacks.final_checkpoint.every_n_epochs=null \
-#   +callbacks.final_checkpoint.every_n_train_steps=80250 \
-#   +callbacks.final_checkpoint.save_on_train_epoch_end=false
+#   --config-dir "$CONFIG_DIR" --config-name enformer_phase1 \
+#   "data.zarr_root=$ZARR_ROOT" "hydra.run.dir=$RUN_ROOT/phase1"
 # ```
 #
 # ### Phase 2: continue on human
@@ -335,30 +434,30 @@ plt.show()
 # optimizer state. Use fresh output directories to avoid automatic full-state
 # resume. The final checkpoint records 30,000 phase-2 updates, not 110,250.
 #
+# `enformer_phase2.yaml`:
+#
+# ```yaml
+# defaults:
+#   - enformer_phase1
+#   - override /scheduler: constant_lr
+#   - _self_
+#
+# name: enformer_phase2
+# warm_start_from: ???
+# learning_rate: 0.0001
+#
+# data:
+#   species: [human]
+#
+# trainer:
+#   max_steps: 30000
+# ```
+#
 # ```bash
 # uv run python -m regrex.train \
-#   data=enformer_barnyard datamodule=published model=enformer \
-#   "data.zarr_root=$ZARR_ROOT" 'data.species=[human]' \
-#   data.batch_size=1 data.num_workers=0 \
-#   optimizer=adam learning_rate=0.0001 seed=2137 \
-#   scheduler=warmup scheduler.start_factor=1 \
-#   scheduler.end_factor=1 scheduler.total_iters=1 \
-#   trainer.accelerator=gpu trainer.devices=1 trainer.strategy=auto \
-#   trainer.precision=bf16-mixed trainer.gradient_clip_val=0.2 \
-#   trainer.max_epochs=-1 +trainer.max_steps=30000 \
-#   +trainer.accumulate_grad_batches=64 \
-#   "+warm_start_from='$RUN_ROOT/phase1/checkpoints/final-step=80250.ckpt'" \
-#   name=enformer_phase2 "hydra.run.dir=$RUN_ROOT/phase2" \
-#   '~logger' '~callbacks.early_stopping' \
-#   callbacks.visualize_tracks=null callbacks.correlation_heatmap=null \
-#   '+callbacks@callbacks.final_checkpoint=model_checkpoint' \
-#   'callbacks.final_checkpoint.filename="final-{step}"' \
-#   callbacks.final_checkpoint.monitor=null \
-#   callbacks.final_checkpoint.save_top_k=1 \
-#   callbacks.final_checkpoint.save_last=false \
-#   callbacks.final_checkpoint.every_n_epochs=null \
-#   +callbacks.final_checkpoint.every_n_train_steps=30000 \
-#   +callbacks.final_checkpoint.save_on_train_epoch_end=false
+#   --config-dir "$CONFIG_DIR" --config-name enformer_phase2 \
+#   "data.zarr_root=$ZARR_ROOT" "hydra.run.dir=$RUN_ROOT/phase2" \
+#   "warm_start_from='$RUN_ROOT/phase1/checkpoints/final-step=80250.ckpt'"
 # ```
 #
 # The phase-2 weights are saved as `phase2/checkpoints/final-step=30000.ckpt`
