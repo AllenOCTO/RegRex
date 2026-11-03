@@ -230,6 +230,9 @@ fills/species, or frozen masks that its constructor cannot express; use the CLI 
 replay those jobs. A global competitor subset may narrow differently across models
 with different track inventories, including an empty local competitor set. It must
 still reproduce each oracle's selected outputs and on-target prediction positions.
+For partially overlapping target inventories, replay reconstructs a global target
+order that preserves every recorded local order; conflicting local orders require
+the CLI.
 It also rejects recorded `initial_weights` without a recoverable tensor representation.
 Separate initialization (`initialization_sequence_provider`) remains CLI-only for
 both methods. `loss_balance` remains CLI-only and requires Ledidi. Python replay

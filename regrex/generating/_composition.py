@@ -13,6 +13,7 @@ they go through the same config locator the CLI uses.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from graphlib import CycleError, TopologicalSorter
 from typing import Any, Literal
 
 import hydra
@@ -387,8 +388,8 @@ def validate_replay_queries(
     targets: Sequence[Mapping[str, Any]],
     *,
     oracle_tracks: Sequence[Sequence[str]] | None = None,
-) -> None:
-    """Refuse CLI query settings the public constructor cannot express."""
+) -> list[str]:
+    """Validate replay scopes and return a global order preserving every local query."""
     queries = [oracle.get("settings", {}) for oracle in settings.get("oracles", [])] or list(targets)
     for query in queries:
         if query.get("reduce", "mean") != "mean" or query.get("padding_mode", "random") != "random":
@@ -397,11 +398,29 @@ def validate_replay_queries(
         if queries and any(query.get(field) != queries[0].get(field) for query in queries[1:]):
             _fail(f"Per-oracle {field} settings cannot be represented by Generation. Replay this job through the CLI.")
 
+    # Recorded on_target is a flattened union, not the caller's global order.
+    # Local orders constrain that order: A,C and B,A require B,A,C, not A,C,B.
+    # A topological ordering satisfies those constraints without changing any
+    # oracle's targets; the scope checks below still verify inventory narrowing.
+    global_on = settings.get("on_target") or targets[0].get("target_names") or []
+    order = TopologicalSorter[str]({name: [] for name in global_on})
+    for query in queries:
+        names = query.get("target_names") or []
+        for name in names:
+            order.add(name)
+        for before, after in zip(names, names[1:], strict=False):
+            order.add(after, before)
+    try:
+        global_on = list(order.static_order())
+    except CycleError:
+        _fail(
+            "Per-oracle target orders conflict and cannot be represented by Generation. Replay this job through the CLI."
+        )
+
     if oracle_tracks is None:
-        return
+        return global_on
     if len(queries) != len(oracle_tracks):
         _fail("Per-oracle query count differs from the supplied models. Replay this job through the CLI.")
-    global_on = settings.get("on_target") or targets[0].get("target_names") or []
     global_off = settings.get("off_target")
     records = settings.get("oracles", [])
 
@@ -441,3 +460,4 @@ def validate_replay_queries(
                 f"Per-oracle target/competitor scopes differ at oracle {index} and cannot be represented "
                 "by Generation's global on_target/off_target declaration. Replay this job through the CLI."
             )
+    return global_on

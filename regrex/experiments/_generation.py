@@ -570,7 +570,7 @@ class Generation:
         from regrex.generating._composition import validate_replay_queries
 
         first_query = (settings.get("oracles") or [{"settings": oracle_settings(targets[0])}])[0].get("settings", {})
-        validate_replay_queries(
+        on_target = validate_replay_queries(
             settings,
             targets,
             oracle_tracks=[
@@ -636,7 +636,7 @@ class Generation:
             model=model,
             sequences=sequences,
             sequence_index=sequence_index,
-            on_target=settings.get("on_target") or targets[0].get("target_names") or [],
+            on_target=on_target,
             # Absent from the record means the run stated none, not that "all" is safe.
             off_target=settings.get("off_target", _OMITTED),
             objective=objective,

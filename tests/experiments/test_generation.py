@@ -765,6 +765,30 @@ def test_replay_rejects_unrepresentable_per_oracle_scopes(oracle, start, tmp_pat
 
 
 @pytest.mark.parametrize("method", ["ledidi", "gradabeam"])
+def test_replay_rejects_conflicting_local_target_orders(oracle, start, tmp_path, method):
+    """A CLI ensemble can request A before B and B before A; no global order can."""
+    from copy import deepcopy
+
+    params = {"device": "cpu", "max_iter": 1, "batch_size": 1}
+    params.update({"verbose": False} if method == "ledidi" else {"beam_size": 1, "max_rollout_len": 1})
+    models = [oracle, deepcopy(oracle)]
+    design = _generation(
+        models,
+        start,
+        tmp_path,
+        on_target=["cellA", "cellB"],
+        off_target=["cellC"],
+        method=method,
+        method_params=params,
+        seed=7,
+    )
+    design._config["target_configs"][1]["target_names"] = ["cellB", "cellA"]
+    result = design.run()
+    with pytest.raises(ValueError, match="[Pp]er-oracle.*(orders|scopes).*CLI"):
+        Generation.from_yaml(result.run_dir / "generation.yaml", model=models, sequences=start)
+
+
+@pytest.mark.parametrize("method", ["ledidi", "gradabeam"])
 @pytest.mark.parametrize("local_competitor", [True, False])
 def test_replay_global_subset_narrows_by_inventory(oracle, start, tmp_path, method, local_competitor):
     """A missing competitor differs from deliberately excluding an available one."""
