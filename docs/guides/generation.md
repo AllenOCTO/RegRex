@@ -243,6 +243,23 @@ starting point returns that one input sequence. All sampling derives from the ru
 
 ### Execution and record contracts
 
+Reopen a saved run without loading its models:
+
+```python
+from regrex.generating import read_record
+
+record = read_record("runs/design-a/generated_sequences")
+record.candidates[["candidate_id", "objective_loss", "ranking_loss", "sequence"]]
+```
+
+The `generation` settings include full-precision `original_predictions` and
+`initialization_predictions`, each retaining its `(1, C)` shape for reduced
+predictions. `prediction_track_names` names their ordered track axis, matching
+candidate prediction columns. Baseline-relative objectives use initialization
+predictions; these equal the original predictions when no separate initialization
+is supplied. Logging reuses the optimization forward pass, so changing logging
+frequency does not change the sampled contexts or gradients.
+
 The CLI passes the root `seed` to the engine. Direct Python callers can pass
 `LedidiGenerator(..., seed=7)` to reproduce execution without changing the caller's
 Python, NumPy or Torch streams. Without an explicit engine seed, generation inherits

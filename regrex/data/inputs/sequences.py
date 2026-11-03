@@ -523,20 +523,13 @@ class GenomicRegionProvider(SequenceProvider):
 class SequenceDataProvider(SequenceProvider):
     """Serve one sequence from a :class:`~regrex.data.inputs.base.BaseSequenceData` container.
 
-    Lets the existing sequence containers (``SequenceData``, ``GenomicData``,
-    ``VariantData``) drive generation without a second input path. The container
-    owns encoding, padding and cropping; this adapter only re-orders axes, since
-    containers are channels-last ``(N, L, 4)`` and generation is channels-first
-    ``(N, 4, L)``.
+    Converts the selected row from container layout ``(N, L, 4)`` to generation
+    layout ``(1, 4, L)``. Encoding, padding and cropping are handled by the container.
+    An explicit *index* is required when the container contains multiple sequences.
 
-    Generation designs from a single starting sequence. A container holding more
-    than one sequence therefore requires an explicit *index*: picking silently
-    would hide which sequence the whole run was built from.
-
-    Containers centre-pad short sequences, and padding is encoded as uniform N
-    (``0.25`` per base) rather than a real base. Those positions are editable like
-    any other, so designing from a padded sequence can invent flanking bases; the
-    adapter warns when the selected sequence is padded.
+    Padded positions remain editable. Padding uses ``0.25`` per base, distinct
+    from ``N`` (all zeros). The adapter warns about padding; restrict the editable
+    window to biological content when padded positions should remain unchanged.
 
     Parameters
     ----------

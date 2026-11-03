@@ -762,6 +762,7 @@ class LoggingWrapper(torch.nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Forward pass through the oracle with periodic W&B logging."""
         self.call_count += 1
+        predictions = self.oracle(x)
 
         # Log periodically during optimization
         if self.call_count % self.log_every_n == 0:
@@ -770,8 +771,8 @@ class LoggingWrapper(torch.nn.Module):
                     # Calculate number of edits from original
                     n_edits = self.edit_accounting.edit_counts(x)
 
-                    # Get predictions
-                    y = self.oracle(x)  # (B, n_tracks)
+                    # Logging observes the same realization used for optimization.
+                    y = predictions.detach()  # (B, n_tracks)
 
                     # Compute sequence composition for first sample in batch
                     stats = compute_sequence_stats(x[0])
@@ -806,8 +807,7 @@ class LoggingWrapper(torch.nn.Module):
                             }
                         )
 
-        # Always call oracle
-        return self.oracle(x)
+        return predictions
 
 
 def _coerce_fill_config(raw: "Any") -> "FillConfig | None":
@@ -1270,23 +1270,23 @@ class LedidiGenerator:
             logger.error(message)
             raise ValueError(message)
         names = oracle_track_names(model, config.get("species", "human"))
-        selected = (
-            list(range(target_tracks))
-            if isinstance(target_tracks, int) and not isinstance(target_tracks, bool)
-            else target_tracks
-        )
-        if (
-            not isinstance(selected, (list, tuple))
-            or not selected
-            or any(
-                isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(names)
-                for index in selected
-            )
-            or len(set(selected)) != len(selected)
-        ):
-            message = f"tracks must select distinct oracle indices in [0, {len(names)}), in prediction order."
-            logger.error(message)
-            raise ValueError(message)
+        if isinstance(target_tracks, int) and not isinstance(target_tracks, bool):
+            selected = list(range(target_tracks))
+        else:
+            selected = target_tracks
+
+        error = None
+        if not isinstance(selected, (list, tuple)) or not selected:
+            error = "tracks must be a positive count or a nonempty list of oracle indices."
+        elif any(isinstance(index, bool) or not isinstance(index, int) for index in selected):
+            error = "Track indices must be integers; booleans are not track indices."
+        elif any(index < 0 or index >= len(names) for index in selected):
+            error = f"Track indices must be within [0, {len(names)})."
+        elif len(set(selected)) != len(selected):
+            error = "Track indices must be distinct."
+        if error is not None:
+            logger.error(error)
+            raise ValueError(error)
         selected = list(selected)
         if len(signals) != len(selected):
             message = "signals must contain one value per selected oracle track, in the same order."
@@ -2059,6 +2059,10 @@ class LedidiGenerator:
             index=source_index,
             content_mask=content_mask,
         )
+        # Persist values, including large track vectors, rather than tensor digests.
+        settings["prediction_track_names"] = results["prediction_track_names"]
+        settings["original_predictions"] = results["original_predictions"].detach().cpu().tolist()
+        settings["initialization_predictions"] = results["initialization_predictions"].detach().cpu().tolist()
         parameters = results["generation_params"]
         settings["ledidi_params"] = parameters["ledidi_params"]
         settings["hard_edit_budget_fraction"] = parameters["hard_edit_budget_fraction"]
