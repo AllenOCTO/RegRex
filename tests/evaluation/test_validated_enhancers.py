@@ -388,6 +388,46 @@ class TestValidatedEnhancerEval:
 
         assert len(result.per_row_table) == 1
         assert result.skipped_table["drop_reason"].tolist() == ["fetch_failed"]
+        assert result.skipped_table["enhancer_id"].tolist() == ["e2"]
+
+    def test_inverted_coordinate_recorded_as_fetch_failed_from_fasta(self, tmp_path) -> None:
+        fasta = _write_fasta(tmp_path, chrom_length=20)
+        table_path = _write_table(
+            tmp_path,
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "A", "Coordinates": "chr1:6-0"},
+                {"Enhancer ID": "e2", "Primary TCP": "B", "Coordinates": "chr1:0-6"},
+            ],
+        )
+        model = _PresetScoreModel(
+            scores=torch.tensor([[0.0, 1.0]]), target_names=["track_a", "track_b"], input_length=6
+        )
+        entry = load_validated_enhancer_entry(
+            _build_entry(table_path, {"A": "track_a", "B": "track_b"}, fasta), model=model
+        )
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+
+        assert result.per_row_table["enhancer_id"].tolist() == ["e2"]
+        assert result.skipped_table["drop_reason"].tolist() == ["fetch_failed"]
+        assert result.skipped_table["enhancer_id"].tolist() == ["e1"]
+
+    def test_all_rows_unfetchable_raises(self, tmp_path) -> None:
+        fasta = _write_fasta(tmp_path, chrom_length=20)
+        table_path = _write_table(
+            tmp_path,
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "A", "Coordinates": "chrUnknown:0-6"},
+                {"Enhancer ID": "e2", "Primary TCP": "B", "Coordinates": "chr1:60-66"},
+            ],
+        )
+        model = _PresetScoreModel(
+            scores=torch.tensor([[1.0, 0.0]]), target_names=["track_a", "track_b"], input_length=6
+        )
+        entry = load_validated_enhancer_entry(
+            _build_entry(table_path, {"A": "track_a", "B": "track_b"}, fasta), model=model
+        )
+        with pytest.raises(ValueError, match="No enhancer rows could be fetched"):
+            run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
 
     def test_multi_track_target_mapping(self, tmp_path) -> None:
         fasta = _write_fasta(tmp_path)

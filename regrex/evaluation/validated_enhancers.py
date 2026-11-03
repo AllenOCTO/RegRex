@@ -11,7 +11,7 @@ import pandas as pd
 import torch
 from sklearn.metrics import roc_auc_score
 
-from regrex.data.inputs.genomic_data import GenomicData
+from regrex.data.inputs.genomic_data import GenomicData, unfetchable_rows
 from regrex.data.inputs.sequence_data import SequenceData
 from regrex.data.preparation.bigwig_signal import BigWigSignalReader
 from regrex.evaluation.manifest import (
@@ -285,28 +285,32 @@ def _score_from_fasta(
 ) -> tuple[torch.Tensor, pd.DataFrame]:
     """Fetch sequences from FASTA via ``GenomicData`` and run ``model.forward_onehot``.
 
-    Rows whose region cannot be fetched or looked up by ``GenomicData`` (e.g. bad
-    coordinates, missing chromosome, unknown assembly, or other fetch errors) are
-    recorded as ``fetch_failed`` and removed from the returned table. Regions
-    longer than ``model.input_length`` are centre-cropped (not dropped).
+    ``GenomicData`` never drops rows, so rows it cannot fetch (malformed or
+    inverted coordinates, unknown assembly, chromosome missing from the FASTA or
+    shorter than ``model.input_length``, region beyond the chromosome end) are
+    found first with :func:`~regrex.data.inputs.genomic_data.unfetchable_rows`,
+    recorded as ``fetch_failed`` with their reason logged, and removed from the
+    returned table. Regions longer than ``model.input_length`` are centre-cropped
+    (not dropped).
+
+    Raises:
+        ValueError: If no rows can be fetched.
     """
     multi_assembly = not (len(entry.fasta) == 1 and "_default" in entry.fasta)
     assembly_column = entry.species_column if multi_assembly else None
-    genomic_data = GenomicData.from_model(
-        regions=table,
-        genome_path=dict(entry.fasta),
-        model=model,
+    genome_paths: dict[str, str | Path] = dict(entry.fasta)
+
+    failures = unfetchable_rows(
+        table,
+        genome_paths,
+        input_length=model.input_length,
         coord_column=entry.coord_column,
         assembly_column=assembly_column,
     )
-
-    fetched_positions = genomic_data.metadata_df.index.tolist()
-    dropped_positions = sorted(set(range(len(table))) - set(fetched_positions))
-    if dropped_positions:
-        logger.warning(
-            "GenomicData could not fetch %d rows; see per-row warnings above for details",
-            len(dropped_positions),
-        )
+    if failures:
+        for _position, reason in failures:
+            logger.warning("Dropping unfetchable enhancer row (fetch_failed): %s", reason)
+        dropped_positions = [position for position, _reason in failures]
         _record_skip(
             rows=table.iloc[dropped_positions],
             enhancer_id_column=entry.enhancer_id_column,
@@ -314,8 +318,21 @@ def _score_from_fasta(
             drop_reason="fetch_failed",
             skipped=skipped,
         )
+        table = table.drop(index=table.index[dropped_positions]).reset_index(drop=True)
 
-    table = table.iloc[fetched_positions].reset_index(drop=True)
+    if table.empty:
+        msg = "No enhancer rows could be fetched from the FASTA genomes; see the fetch_failed reasons above."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    genomic_data = GenomicData.from_model(
+        regions=table,
+        genome_path=genome_paths,
+        model=model,
+        coord_column=entry.coord_column,
+        assembly_column=assembly_column,
+    )
+    assert len(genomic_data) == len(table), (len(genomic_data), len(table))
 
     batch_scores: list[torch.Tensor] = []
     with torch.no_grad():
