@@ -417,6 +417,11 @@ class TestResolveSharedEnhancerIds:
         with pytest.raises(ValueError, match=r"Cohort 'pair': no enhancer row.*\['a', 'b'\]"):
             _resolve_shared_enhancer_ids(scored, "pair")
 
+    def test_missing_id_in_member_is_ambiguous(self) -> None:
+        scored = [self._scored("a", ["e1", None, "e2"]), self._scored("b", ["e1", "e2"])]
+        with pytest.raises(ValueError, match=r"Cohort 'pair': entry 'a' scores 1 row\(s\) with a missing enhancer ID"):
+            _resolve_shared_enhancer_ids(scored, "pair")
+
     def test_duplicate_id_in_member_is_ambiguous(self) -> None:
         scored = [self._scored("a", ["e1", "e1", "e2"]), self._scored("b", ["e1", "e2"])]
         with pytest.raises(ValueError, match=r"Cohort 'pair': entry 'a' scores 1 enhancer ID\(s\) more than once"):

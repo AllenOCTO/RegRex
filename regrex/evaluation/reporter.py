@@ -72,9 +72,8 @@ def write_validated_enhancer_summary(
 
     Writes ``validated_enhancers__summary``, ``validated_enhancers__per_row``,
     ``validated_enhancers__skipped`` and ``validated_enhancers__row_accounting``
-    (parquet + CSV each), plus a
-    per-cell-type top-1 accuracy bar chart across models at
-    ``plots/accuracy_per_celltype_by_model.png``. When the per-row table spans
+    (parquet + CSV each), plus a per-cell-type top-1 accuracy bar chart across
+    models at ``plots/accuracy_per_celltype_by_model.png``. When the per-row table spans
     more than one model, also renders an overlay ROC of all models at
     ``plots/roc_overall.png`` for direct comparison.
 

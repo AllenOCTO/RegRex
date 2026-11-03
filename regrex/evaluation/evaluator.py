@@ -369,11 +369,20 @@ def _resolve_shared_enhancer_ids(scored_entries: list, cohort: str) -> set[objec
     intersection is an error because no head-to-head metric can be computed.
 
     Raises:
-        ValueError: If a member repeats an enhancer ID, or no ID is shared by all members.
+        ValueError: If a member has a missing or repeated enhancer ID, or no ID is
+            shared by all members.
     """
     per_source: list[set[object]] = []
     for scored in scored_entries:
         ids = scored.table[scored.entry.enhancer_id_column]
+        n_missing = int(ids.isna().sum())
+        if n_missing:
+            msg = (
+                f"Cohort '{cohort}': entry '{scored.entry.name}' scores {n_missing} row(s) with a missing enhancer ID "
+                f"in '{scored.entry.enhancer_id_column}'; matched comparison needs an ID on every row."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
         duplicated = sorted(map(str, ids[ids.duplicated()].unique()))
         if duplicated:
             shown = duplicated[:5] + (["..."] if len(duplicated) > 5 else [])
