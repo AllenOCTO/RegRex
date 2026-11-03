@@ -33,8 +33,8 @@ All outputs are written to `hydraruns/<name>/<date>/<time>/`.
 ## Data handling
 
 All Python-API inference flows in this guide funnel sequences through the
-[`SequenceData`](../api/data.md#regrex.data.sequence_data) and
-[`GenomicData`](../api/data.md#regrex.data.genomic_data)
+[`SequenceData`](../api/data.md#regrex.data.inputs.sequence_data) and
+[`GenomicData`](../api/data.md#regrex.data.inputs.genomic_data)
 containers rather than building tensors by hand. The containers own:
 
 - integer / one-hot encoding,
@@ -313,8 +313,8 @@ The rest of the inference workflow is the same as the pretrained Enformer exampl
 ## Batched inference
 
 For large-scale inference, prefer the
-[`SequenceData`](../api/data.md#regrex.data.sequence_data) /
-[`GenomicData`](../api/data.md#regrex.data.genomic_data)
+[`SequenceData`](../api/data.md#regrex.data.inputs.sequence_data) /
+[`GenomicData`](../api/data.md#regrex.data.inputs.genomic_data)
 containers — they handle integer encoding, padding to `model.input_length`,
 device transfers, and per-sequence metadata in one place. See the
 [Sequence Containers guide](sequence-containers.md) for the full API.

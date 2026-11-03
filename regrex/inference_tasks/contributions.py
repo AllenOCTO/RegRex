@@ -9,7 +9,7 @@ import torch
 from omegaconf import DictConfig
 from tqdm import tqdm
 
-from regrex.data.base import BaseSequenceData
+from regrex.data.inputs.base import BaseSequenceData
 from regrex.models.base import BaseModel
 from regrex.utils.crop_geometry import center_pad_offsets
 from regrex.utils.logger import setup_logger

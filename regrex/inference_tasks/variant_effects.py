@@ -133,7 +133,7 @@ def _resolve_targets(ve_cfg, model, species):
 
 def _load_variant_data(ve_cfg, input_length):
     """Load variants from VCF or TSV."""
-    from regrex.data.variant_data import VariantData
+    from regrex.data.inputs.variant_data import VariantData
 
     vcf_file = ve_cfg.get("vcf_file", None)
     gwas_file = ve_cfg.get("gwas_file", None)

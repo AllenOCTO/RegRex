@@ -1,5 +1,5 @@
 """
-Tests for datasets in regrex.data.zarr_dataset
+Tests for datasets in regrex.data.loading.zarr_dataset
 """
 
 import numpy as np
@@ -10,24 +10,24 @@ import zarr
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
-from regrex.data.annotation_access import publish_frame
-from regrex.data.annotations import InvalidAnnotationError, MissingAnnotationError
-from regrex.data.augmentations import ReverseComplement, StochasticShift
-from regrex.data.dataset_store import read_inventory, stamp_schema_version
-from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
-from regrex.data.target_storage import (
-    TARGET_MATERIALIZATIONS_ATTR,
-    TARGET_PIPELINE_FINGERPRINT_ATTR,
-    TargetMaterializationData,
-    TargetMaterializationRecord,
-)
-from regrex.data.zarr_dataset import (
+from regrex.data.loading.augmentations import ReverseComplement, StochasticShift
+from regrex.data.loading.zarr_dataset import (
     MultiSpecieEpochSampler,
     MultiSpecieRandomDataset,
     SingleSpecieDataset,
     build_celltype_union_mapping,
     collate_multispecies_random,
 )
+from regrex.data.storage.annotation_access import publish_frame
+from regrex.data.storage.annotations import InvalidAnnotationError, MissingAnnotationError
+from regrex.data.storage.dataset_store import read_inventory, stamp_schema_version
+from regrex.data.storage.target_storage import (
+    TARGET_MATERIALIZATIONS_ATTR,
+    TARGET_PIPELINE_FINGERPRINT_ATTR,
+    TargetMaterializationData,
+    TargetMaterializationRecord,
+)
+from regrex.data.targets.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
 from regrex.utils.sequence_encoding import NUM_BASES, PADDING_INDEX
 from tests.data.store_helpers import make_store, publish_annotations
 
@@ -1872,7 +1872,7 @@ def test_split_by_annotation_column_without_split_role_raises(tmp_path):
     """A column present on the sequence annotation but not tagged role 'split' cannot be selected.
 
     Values under a split-role column are guaranteed valid by the annotation's own write-time
-    validation (see `regrex.data.annotations`), so this is the only unknown-split-value defense
+    validation (see `regrex.data.storage.annotations`), so this is the only unknown-split-value defense
     left in `SingleSpecieDataset`: rejecting a column that was never given the role at all.
     """
     store = _annotation_store(tmp_path)

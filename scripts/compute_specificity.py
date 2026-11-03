@@ -11,7 +11,7 @@ Usage:
 
 ``preprocess.zarr_root`` accepts either the dataset directory or the ``*.zarr`` store inside it.
 Each species' scores are written as the ``specificity_score`` and ``is_specific`` variables of its
-``sequences`` annotation (see :mod:`regrex.data.annotations`); pass ``preprocess.overwrite=true`` to
+``sequences`` annotation (see :mod:`regrex.data.storage.annotations`); pass ``preprocess.overwrite=true`` to
 replace them.
 """
 
@@ -20,11 +20,11 @@ from __future__ import annotations
 import hydra
 from omegaconf import DictConfig, OmegaConf
 
-from regrex.data.annotation_access import set_annotation_variables
-from regrex.data.annotations import AnnotationVariable
-from regrex.data.dataset import resolve_store_path
-from regrex.data.dataset_store import resolve
-from regrex.data.specificity import compute_specificity
+from regrex.data.storage.annotation_access import set_annotation_variables
+from regrex.data.storage.annotation_storage import resolve
+from regrex.data.storage.annotations import AnnotationVariable
+from regrex.data.storage.dataset import resolve_store_path
+from regrex.data.storage.specificity import compute_specificity
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import path_exists
 

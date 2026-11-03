@@ -219,7 +219,7 @@ def _data_rules(
     entry = targets[target_array]
     kind = entry["kind"]
     backfill = (
-        f"declare it with regrex.data.target_storage.publish_target_metadata(store, {species!r}, "
+        f"declare it with regrex.data.storage.target_storage.publish_target_metadata(store, {species!r}, "
         f"{{{target_array!r}: {{'kind': ...}}}}), or Data.from_arrays(..., target_metadata=...)"
     )
     if "target_kind" in data:
@@ -308,7 +308,7 @@ def _augment_rules(
             "UNKNOWN",
             "strandedness is undeclared",
             "supply track_strands when building, or register a tracks variable via "
-            "regrex.data.annotation_access.add_annotation_variable(store, species, 'tracks', 'strand', "
+            "regrex.data.storage.annotation_access.add_annotation_variable(store, species, 'tracks', 'strand', "
             "values, description=..., role='strand'); use '+', '-', or '.' for each track",
             species,
             "undeclared",

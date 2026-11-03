@@ -65,8 +65,8 @@ def _head_class(config: Mapping[str, Any]) -> type:
     if not isinstance(target, str):
         msg = (
             "Head config has no '_target_' naming the head class; use a head from conf/head/ "
-            "(e.g. _target_: regrex.models.head_adapters.EnformerAdapter). Convert a checkpoint saved "
-            "with an earlier head block as described in CHANGELOG.md, or retrain."
+            "(e.g. _target_: regrex.models.head_adapters.EnformerAdapter). A checkpoint saved with an "
+            "earlier head block cannot be loaded; retrain it with a current head block."
         )
         logger.error(msg)
         raise ValueError(msg)

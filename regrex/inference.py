@@ -41,7 +41,7 @@ from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
 from regrex._config import _config_path
-from regrex.data.sequence_data import SequenceData
+from regrex.data.inputs.sequence_data import SequenceData
 from regrex.inference_tasks import run_embeddings
 from regrex.inference_tasks._common import _get_method_name
 from regrex.utils.logger import setup_logger
@@ -140,8 +140,8 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
     Returns:
         Tuple of integer-encoded sequences (N, L) and metadata DataFrame.
     """
-    from regrex.data.dataset_store import resolve as resolve_annotation
-    from regrex.data.zarr_dataset import SingleSpecieDataset
+    from regrex.data.loading.zarr_dataset import SingleSpecieDataset
+    from regrex.data.storage.annotation_storage import resolve as resolve_annotation
 
     split = cfg_data.get("split", "test")
     species = cfg_data.get("species", "Homo_sapiens")
@@ -193,7 +193,7 @@ def load_sequences_from_synthetic(cfg_data: DictConfig, target_length: int) -> t
     Returns:
         Tuple of integer-encoded sequences (N, L) and metadata DataFrame.
     """
-    from regrex.data.synthetic import generate_synthetic_sequence
+    from regrex.data.inputs.synthetic import generate_synthetic_sequence
     from regrex.utils.sequence_encoding import seq_to_indices
 
     n_sequences = cfg_data.get("n_sequences", 1)

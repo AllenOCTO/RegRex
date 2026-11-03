@@ -29,6 +29,12 @@ model = load_model("enformer-pretrained")
 model = load_model("BG-human-enformer", hf_token="hf_...")
 ```
 
+`regrex.list_models()` lists the registered names with a description, and
+`regrex.Model.from_checkpoint(name)` loads one as a public-API `Model`
+([Pretrained models](../api/python-contracts.md#model-declarations)). A name is the
+only way to load third-party weights such as Enformer's: a bare repo ID loads a
+Lightning `.ckpt` only.
+
 ### Directly from a HuggingFace repo
 
 Models not in the registry can be loaded by passing the full repo ID:
@@ -73,13 +79,6 @@ fallback. `"local"` never contacts the Hub:
 model = load_model("best.ckpt", checkpoint_source="local")
 model = load_model("AllenInstitute/BG-human-dilatedCNN", checkpoint_source="huggingface")
 ```
-
-!!! note "DilatedCNN zoo checkpoints"
-    The DilatedCNN zoo repositories (`AllenInstitute/BG-human-dilatedCNN`,
-    `BG-macaque-dilatedCNN`, `DeepBICCN`, `DeepBICCN2`) hold checkpoints whose geometry
-    is named `input_length` and `output_bins`. RegRex releases from before that rename
-    cannot load them; the earlier `seq_len`/`output_length` checkpoint is kept at the
-    repository tag `pre-input-length-rename`.
 
 The two model configs expose the same option, for example
 `model=borzoi_from_checkpoint model.name=best.ckpt model.checkpoint_source=local`.

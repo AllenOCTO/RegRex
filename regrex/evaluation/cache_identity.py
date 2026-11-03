@@ -14,9 +14,9 @@ import numpy as np
 import torch
 
 import regrex
-from regrex.data.target_processing import TargetPipeline
-from regrex.data.target_storage import TARGET_PIPELINE_FINGERPRINT_ATTR
-from regrex.data.target_transforms import BorzoiSquashedScale
+from regrex.data.storage.target_storage import TARGET_PIPELINE_FINGERPRINT_ATTR
+from regrex.data.targets.target_processing import TargetPipeline
+from regrex.data.targets.target_transforms import BorzoiSquashedScale
 from regrex.models.base import BaseModel
 from regrex.utils.versioning import get_git_info
 

@@ -1,20 +1,20 @@
 """
-DEPRECATED: This module has been moved to regrex.data.sequences
+DEPRECATED: This module has been moved to regrex.data.inputs.sequences
 
 This file provides backward compatibility. Please update your imports to:
-    from regrex.data.sequences import ...
+    from regrex.data.inputs.sequences import ...
 """
 
 import warnings
 
 warnings.warn(
-    "regrex.generating.inputs is deprecated. Please use regrex.data.sequences instead.",
+    "regrex.generating.inputs is deprecated. Please use regrex.data.inputs.sequences instead.",
     DeprecationWarning,
     stacklevel=2,
 )
 
 # Re-export for backward compatibility
-from regrex.data.sequences import (  # noqa: F401, E402
+from regrex.data.inputs.sequences import (  # noqa: F401, E402
     FileSequenceProvider,
     GenomicRegionProvider,
     RandomSequenceProvider,

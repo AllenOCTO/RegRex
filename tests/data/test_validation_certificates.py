@@ -11,10 +11,10 @@ import torch
 import xarray as xr
 import zarr
 
-from regrex.data import annotations, dataset_store, validation
-from regrex.data.annotation_access import add_split, set_annotation_variables
-from regrex.data.annotations import TRACKS, AnnotationVariable, InvalidAnnotationError
-from regrex.data.validation import VALIDATION_ATTR, finalize_dataset
+from regrex.data.storage import annotation_storage, annotations, dataset_store, sequence_integrity, validation
+from regrex.data.storage.annotation_access import add_split, set_annotation_variables
+from regrex.data.storage.annotations import TRACKS, AnnotationVariable, InvalidAnnotationError
+from regrex.data.storage.validation import VALIDATION_ATTR, finalize_dataset
 from regrex.utils.sequence_encoding import NUM_BASES
 from tests.data.test_validation_session import _module, _store
 
@@ -36,10 +36,10 @@ def test_finalized_dataset_reuses_all_integrity_checks_and_preserves_data(tmp_pa
     version = json.loads(certificate.read_text())["id"]
     assert zarr.open_group(store).attrs[VALIDATION_ATTR]["id"] == version
     with (
-        patch.object(dataset_store, "tqdm", side_effect=AssertionError("DNA progress created")),
+        patch.object(sequence_integrity, "tqdm", side_effect=AssertionError("DNA progress created")),
         patch.object(annotations, "tqdm", side_effect=AssertionError("Annotation progress created")),
-        patch.object(dataset_store, "_iter_stored_sequence_hashes", side_effect=AssertionError("DNA scanned")),
-        patch.object(dataset_store, "check_store_alignment", side_effect=AssertionError("Alignment checked")),
+        patch.object(sequence_integrity, "_iter_stored_sequence_hashes", side_effect=AssertionError("DNA scanned")),
+        patch.object(annotation_storage, "check_store_alignment", side_effect=AssertionError("Alignment checked")),
         patch.object(annotations, "validate", side_effect=AssertionError("Schema checked")),
         patch.object(annotations, "annotation_digest", side_effect=AssertionError("Annotation hashed")),
     ):
@@ -68,7 +68,7 @@ def test_external_certificate_does_not_write_read_only_store(tmp_path):
     before = _files(store)
     certificate = finalize_dataset(store, certificate_path=tmp_path / "external.json", read_only=True)
     assert _files(store) == before
-    with patch.object(dataset_store, "_load_checked", side_effect=AssertionError("Integrity checked")):
+    with patch.object(annotation_storage, "_load_checked", side_effect=AssertionError("Integrity checked")):
         module = _module(store, validation_certificate=str(certificate))
         module.model_metadata()
         module.setup("train")
@@ -96,7 +96,7 @@ def test_supported_annotation_write_revokes_version(tmp_path):
     changed = zarr.open_group(store).attrs[VALIDATION_ATTR]
     assert changed["state"] == "mutable" and changed["id"] != version["id"]
     with patch.object(
-        dataset_store, "_iter_stored_sequence_hashes", wraps=dataset_store._iter_stored_sequence_hashes
+        sequence_integrity, "_iter_stored_sequence_hashes", wraps=sequence_integrity._iter_stored_sequence_hashes
     ) as scan:
         _module(store).setup("train")
         assert scan.call_count == 1
@@ -108,7 +108,7 @@ def test_invalid_certificate_falls_back_to_fresh_check(tmp_path, contents):
     certificate = store.with_name(store.name + ".validation.json")
     certificate.write_text(contents)
     with patch.object(
-        dataset_store, "_iter_stored_sequence_hashes", wraps=dataset_store._iter_stored_sequence_hashes
+        sequence_integrity, "_iter_stored_sequence_hashes", wraps=sequence_integrity._iter_stored_sequence_hashes
     ) as scan:
         module = _module(store)
         module.setup("train")
@@ -121,9 +121,9 @@ def test_legacy_store_is_verified_once_per_run_not_once_per_stage(tmp_path):
     module = _module(store)
     with (
         patch.object(
-            dataset_store, "_iter_stored_sequence_hashes", wraps=dataset_store._iter_stored_sequence_hashes
+            sequence_integrity, "_iter_stored_sequence_hashes", wraps=sequence_integrity._iter_stored_sequence_hashes
         ) as scan,
-        patch.object(dataset_store, "_load_checked", wraps=dataset_store._load_checked) as checks,
+        patch.object(annotation_storage, "_load_checked", wraps=annotation_storage._load_checked) as checks,
     ):
         module.setup("fit")
         module.teardown("fit")
@@ -150,7 +150,7 @@ def test_changed_legacy_store_cannot_reuse_run_receipt(tmp_path):
 
 def test_model_discovery_does_not_hash_dna(tmp_path):
     store = _store(tmp_path / "data.zarr")
-    with patch.object(dataset_store, "_iter_stored_sequence_hashes", side_effect=AssertionError("DNA scanned")):
+    with patch.object(sequence_integrity, "_iter_stored_sequence_hashes", side_effect=AssertionError("DNA scanned")):
         names, length = _module(store).model_metadata()
     assert names and length == 12
 
@@ -173,7 +173,7 @@ def test_model_discovery_honors_annotation_verification(tmp_path, species, verif
     else:
         with (
             patch.object(validation, "_file_fingerprint", side_effect=AssertionError("Certificate discovery")),
-            patch.object(dataset_store, "_load_checked", side_effect=AssertionError("Integrity verification")),
+            patch.object(annotation_storage, "_load_checked", side_effect=AssertionError("Integrity verification")),
         ):
             names, length = module.model_metadata()
         assert names == (expected[species[0]] if len(species) == 1 else expected)
@@ -218,7 +218,7 @@ def test_fingerprint_traversal_errors_are_not_silently_ignored(tmp_path, monkeyp
 def test_explicit_run_shares_verification_across_fits_but_not_next_run(tmp_path):
     module = _module(_store(tmp_path / "data.zarr"))
     with patch.object(
-        dataset_store, "_iter_stored_sequence_hashes", wraps=dataset_store._iter_stored_sequence_hashes
+        sequence_integrity, "_iter_stored_sequence_hashes", wraps=sequence_integrity._iter_stored_sequence_hashes
     ) as scan:
         module.begin_validation_run()
         module.setup("fit")
@@ -234,7 +234,7 @@ def test_explicit_run_shares_verification_across_fits_but_not_next_run(tmp_path)
 def test_certificate_can_cover_a_superset_of_selected_species(tmp_path):
     store = _store(tmp_path / "data.zarr", ("human", "mouse"))
     finalize_dataset(store)
-    with patch.object(dataset_store, "_iter_stored_sequence_hashes", side_effect=AssertionError("DNA scanned")):
+    with patch.object(sequence_integrity, "_iter_stored_sequence_hashes", side_effect=AssertionError("DNA scanned")):
         module = _module(store, ("mouse",))
         module.setup("train")
     assert module.validation_report.validation_source == "certificate"
@@ -247,7 +247,7 @@ def test_copying_store_and_certificate_requires_fresh_verification(tmp_path):
     shutil.copytree(store, copied)
     shutil.copy2(certificate, copied.with_name(copied.name + ".validation.json"))
     with patch.object(
-        dataset_store, "_iter_stored_sequence_hashes", wraps=dataset_store._iter_stored_sequence_hashes
+        sequence_integrity, "_iter_stored_sequence_hashes", wraps=sequence_integrity._iter_stored_sequence_hashes
     ) as scan:
         module = _module(copied)
         module.setup("train")
@@ -290,7 +290,7 @@ def test_changed_certified_integrity_is_never_reused(tmp_path, change):
         payload = json.loads(certificate.read_text())
         payload["state"]["validator"] = validation.VALIDATOR_VERSION + 1
         certificate.write_text(json.dumps(payload))
-    with patch.object(dataset_store, "_load_checked", wraps=dataset_store._load_checked) as checks:
+    with patch.object(annotation_storage, "_load_checked", wraps=annotation_storage._load_checked) as checks:
         module = _module(store)
         if change == "validator":
             module.setup("train")
@@ -320,7 +320,7 @@ def test_reused_annotation_read_failure_is_not_hidden(tmp_path, monkeypatch):
     def fail(*args, **kwargs):
         raise OSError("annotation read failed")
 
-    monkeypatch.setattr(dataset_store, "_read_annotation", fail)
+    monkeypatch.setattr(annotation_storage, "_read_annotation", fail)
     with pytest.raises(OSError, match="annotation read failed"):
         module.setup("train")
     assert module.train_dataset is None and module.val_dataset is None
@@ -342,7 +342,7 @@ def test_certified_annotation_decoding_preserves_values_dtypes_and_metadata(tmp_
         {name: AnnotationVariable(array, description=name) for name, array in values.items()},
         produced_by="test",
     )
-    expected = dataset_store.resolve(store, "human", "sequences").dataset()
+    expected = annotation_storage.resolve(store, "human", "sequences").dataset()
     finalize_dataset(store)
     module = _module(store)
     with patch.object(annotations, "validate", side_effect=AssertionError("Schema checked")):

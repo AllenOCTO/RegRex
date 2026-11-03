@@ -19,10 +19,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from regrex.data.annotation_access import publish_frame
-from regrex.data.annotations import GEOMETRY_VARIABLES
-from regrex.data.dataset_store import write_species_arrays
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.storage.annotation_access import publish_frame
+from regrex.data.storage.annotations import GEOMETRY_VARIABLES
+from regrex.data.storage.store_arrays import write_species_arrays
+from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import NUM_BASES
 
@@ -48,7 +48,7 @@ class Geometry:
 GEOMETRIES = {
     "dilated_cnn": Geometry(input_length=128, output_bins=1),
     "enformer": Geometry(input_length=2048, output_bins=8),
-    "borzoi": Geometry(input_length=8192, output_bins=64),
+    "borzoi": Geometry(input_length=8192, output_bins=64, n_train=4, n_val=2),
     "alphagenome": Geometry(input_length=2048, output_bins=16, n_train=4, n_val=2),
 }
 

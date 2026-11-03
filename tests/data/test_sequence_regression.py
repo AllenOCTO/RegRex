@@ -7,9 +7,9 @@ import pandas as pd
 import pytest
 import torch
 
-from regrex.data.regression_sequence_data import RegressionSequenceData
-from regrex.data.sequence_regression import SequenceRegressionDataModule
-from regrex.data.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter
+from regrex.data.inputs.regression_sequence_data import RegressionSequenceData
+from regrex.data.loading.sequence_regression import SequenceRegressionDataModule
+from regrex.data.preparation.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter
 
 SEQ = "ACGTACGT"  # 8 bp
 

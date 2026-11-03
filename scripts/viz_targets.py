@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import zarr
 
-from regrex.data.dataset_store import resolve
+from regrex.data.storage.annotation_storage import resolve
 from regrex.plotting import SIGNAL_COLORS, publication_style
 
 # TODO: make it into a proper script to visualize different datasets

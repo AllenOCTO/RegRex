@@ -4,7 +4,7 @@ Downloads the original lentiMPRA tables from autosome-ru/human_legnet, rebuilds 
 reporter construct fed to the model (CRE + minimal promoter + barcode = 281 bp), and
 writes a comma-separated file with a train/val/test ``split`` column derived from the
 cross-validation ``fold`` (fold 10 -> test, fold 1 -> val, else train). The output feeds
-``regrex.data.sequence_regression.SequenceRegressionDataModule`` (columns: ``seq`` +
+``regrex.data.loading.sequence_regression.SequenceRegressionDataModule`` (columns: ``seq`` +
 ``mean_value`` + ``split``). ``scripts/mpra/prepare_lentimpra_store.py`` then writes this CSV to a
 persistent dataset store for ``regrex.Data``.
 
@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from regrex.data.mpra_preparation import LENTIMPRA_TEST_FOLDS, LENTIMPRA_VAL_FOLDS
+from regrex.data.preparation.mpra_preparation import LENTIMPRA_TEST_FOLDS, LENTIMPRA_VAL_FOLDS
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)

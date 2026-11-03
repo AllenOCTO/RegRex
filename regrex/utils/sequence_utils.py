@@ -457,7 +457,7 @@ def content_mask_for_padding(left_pad: np.ndarray, right_pad: np.ndarray, length
     """Build per-row content masks from stored fill lengths at either end of a window.
 
     This is the geometry of the ``left_pad``/``right_pad`` sequence variables
-    (:data:`~regrex.data.annotations.PADDING_VARIABLES`): row *i* is fill on
+    (:data:`~regrex.data.storage.annotations.PADDING_VARIABLES`): row *i* is fill on
     ``[0, left_pad[i])`` and ``[length - right_pad[i], length)`` and content in between,
     whatever nucleotide values the fill holds.
 

@@ -7,7 +7,7 @@ import pandas as pd
 import torch
 from omegaconf import DictConfig, OmegaConf
 
-from regrex.data.base import BaseSequenceData
+from regrex.data.inputs.base import BaseSequenceData
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 

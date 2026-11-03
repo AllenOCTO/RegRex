@@ -13,7 +13,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from regrex.data.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter, SplitIndices, split_assignments
+from regrex.data.preparation.splitters import (
+    ColumnSplitter,
+    KFoldSplitter,
+    RandomSplitter,
+    SplitIndices,
+    split_assignments,
+)
 
 N = 50  # dataset size used across parametric tests
 

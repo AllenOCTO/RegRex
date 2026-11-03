@@ -8,7 +8,7 @@ import pytest
 import yaml
 from omegaconf import OmegaConf
 
-from regrex.data.data_view import SplitChoice, check_positions, is_persistent, local_source, view_config
+from regrex.data.storage.data_view import SplitChoice, check_positions, is_persistent, local_source, view_config
 
 
 def test_local_sources_resolve_now_and_uris_keep_their_scheme(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

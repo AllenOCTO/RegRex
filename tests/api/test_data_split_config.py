@@ -12,12 +12,12 @@ import zarr
 from zarr.core.array import AsyncArray
 
 import regrex
-import regrex.data.dataset_store as dataset_store
 from regrex import Data
 from regrex._config import _ConfigContext
 from regrex.api import _config_context
-from regrex.data.annotation_access import add_annotation_variable, add_split
-from regrex.data.annotations import InvalidAnnotationError
+from regrex.data.storage import annotation_storage, sequence_integrity
+from regrex.data.storage.annotation_access import add_annotation_variable, add_split
+from regrex.data.storage.annotations import InvalidAnnotationError
 from regrex.utils.sequence_encoding import NUM_BASES
 from tests.data.store_helpers import make_store
 
@@ -64,8 +64,8 @@ def forbid_values(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
         def fail(*args: object, **kwargs: object) -> None:
             raise AssertionError("metadata-only Data operation read stored values")
 
-        monkeypatch.setattr(dataset_store, "_read_annotation", fail)
-        monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", fail)
+        monkeypatch.setattr(annotation_storage, "_read_annotation", fail)
+        monkeypatch.setattr(sequence_integrity, "_iter_stored_sequence_hashes", fail)
         monkeypatch.setattr(AsyncArray, "_get_selection", fail)
 
     return install
@@ -142,6 +142,36 @@ def test_explicit_parameters_replace_preset_values_as_python_values(store: str, 
     assert multi.species == ("mouse", "human")
     packaged = Data(config="single_species", zarr_root=Path(store), species="human")
     assert packaged.config == {"zarr_root": store, "mode": "single-species", "species": "human"}
+
+
+@pytest.mark.parametrize(
+    ("preset", "params"),
+    [
+        ("demo/narrow", {}),
+        ("demo/wide", {}),
+        ("demo/single_species", {"species": "toy"}),
+        ("demo/single_species_scalar_output", {"species": "toy"}),
+        ("demo/multi_species", {"species": ("toy",)}),
+    ],
+)
+def test_nested_demo_presets_open_through_data_config(tmp_path: Path, preset: str, params: dict[str, object]) -> None:
+    """Packaged ``data/demo/*`` presets pass name validation and read the declared store."""
+    ids = ["toy_a", "toy_b", "toy_c"]
+    windows = pd.DataFrame(
+        {"id": ids, "chromosome": ["chrA", "chrB", "chrC"], "start": [0, 10, 20], "end": [8, 18, 28]}
+    )
+    store = make_store(tmp_path / "toy.zarr", species="toy", sequences=windows, track_ids=("track1", "track2"), seed=3)
+    raw = zarr.open_group(store, mode="r")["toy"]
+
+    data = Data(config=preset, zarr_root=store, **params)
+
+    # A one-species selection of the multi-species preset normalizes to a single-species view.
+    assert data.config == {"zarr_root": store, "mode": "single-species", "species": "toy"}
+    assert data.species == ("toy",)
+    assert list(data.sequences["id"]) == ids
+    assert list(data.tracks["track_id"]) == ["track1", "track2"]
+    np.testing.assert_array_equal(np.asarray(data.seq()), raw["seq"][:])
+    np.testing.assert_array_equal(np.asarray(data.target()), raw["target"][:])
 
 
 def test_overrides_apply_before_dependent_preset_fields_resolve(tmp_path: Path) -> None:

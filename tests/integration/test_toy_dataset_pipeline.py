@@ -38,7 +38,7 @@ _spec.loader.exec_module(create_toy_dataset)
 # Chromosomes are intentionally smaller than the script defaults so the fixture
 # completes quickly in CI; window lengths and bin sizes are the script's own.
 _CHROM_SIZES: dict[str, int] = {
-    "chrA": 100_000,  # training chromosome (conf/datamodule/synthetic_toy.yaml)
+    "chrA": 100_000,  # training chromosome (conf/datamodule/demo/synthetic.yaml)
     "chrB": 100_000,  # validation chromosome
     "chrC": 100_000,  # test chromosome
 }
@@ -67,8 +67,8 @@ def _compose(preset: str, zarr_root: Path, overrides: list[str] | None = None) -
         return compose(
             config_name="config_train",
             overrides=[
-                f"data=synthetic_toy_{preset}",
-                "datamodule=synthetic_toy",
+                f"data=demo/{preset}",
+                "datamodule=demo/synthetic",
                 f"data.zarr_root={zarr_root}",
                 "data.num_workers=0",
                 "name=toy_pipeline",

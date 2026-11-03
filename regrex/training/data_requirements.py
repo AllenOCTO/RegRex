@@ -9,10 +9,10 @@ from regrex._config import _config_error
 from regrex._config.facts import SpeciesFacts, TargetFacts
 from regrex._config.requirements import evaluate_training, validate_training_requires
 from regrex._config.task import _requires
-from regrex.data.augmentations import ReverseComplement
-from regrex.data.dataset import open_dataset
-from regrex.data.lightning_datamodule import ZarrDataModule
-from regrex.data.zarr_dataset import MultiSpecieRandomDataset, SingleSpecieDataset
+from regrex.data.loading.augmentations import ReverseComplement
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
+from regrex.data.loading.zarr_dataset import MultiSpecieRandomDataset, SingleSpecieDataset
+from regrex.data.storage.dataset import open_dataset
 
 
 def validate_data_requirements(

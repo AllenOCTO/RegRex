@@ -34,6 +34,28 @@ the same extraction, padding, aggregation and annotation publication code.
 There is no hidden temporary dataset on disk for an in-memory build. FASTA
 indexing may still create an adjacent `.fai` input index.
 
+Construction always reads bigWigs with the Rust-based `pybigtools` core dependency.
+Scalar targets reuse the construction `batch_size` for temporary BED queries
+(including in-memory builds); profiles use exact raw-value reads, not zoom summaries.
+Each raw read is capped at 1,000,000 bases: float64 values require 8,000,000 bytes
+(about 8 MB) per worker. This conservative allocation guard is not a tuned optimum
+or a total-memory limit. `batch_size` bounds region count, not individual region
+length. The read cap does not change bin boundaries or aggregation denominators. Temporary files
+and readers are cleaned up on success or failure. With `n_workers > 1`, one process
+pool is reused across all batches of a species build; only the parent writes Zarr.
+The reader is recorded as `bigwig_backend: pybigtools` in annotation provenance.
+
+Uncovered bases contribute zero, and means divide by the **full bin width**:
+100 bp at signal 10 within a 500-bp window gives mean 2; an uncovered window gives
+zero. Bins overlapping synthetic padding are instead zero-valued **invalid** bins.
+Only BigWig signal files are accepted, not BigBed interval files. Explicitly stored
+NaN or infinite measurements overlapping queried biological bins fail with the
+track path and genomic coordinates, for both scalar/profile and mean/sum modes.
+This check reads original records before aggregation: missing-value filling must
+not turn a stored NaN into valid zero signal. Nonfinite records outside the queried
+spans are not inspected. Failed public construction does not publish a dataset.
+`pybigwig` remains available for writing tracks and independent signal utilities.
+
 | Concern | Behavior |
 | --- | --- |
 | Regions | BED first three columns, or a DataFrame with exactly `chromosome`, `start`, `end`; 0-based, half-open |
@@ -59,6 +81,11 @@ the selected values into memory. Use construction-time `output` for datasets too
 large for that export path. Preparation parameters and input-coordinate fingerprints
 are recorded in annotation provenance; in-memory `Data.config` cannot replay a
 process-local store, while the persisted object's config records its store path.
+
+Keep chunk defaults unchanged until representative local/NFS loader and training
+measurements justify a change. Larger extraction batches and hash reads remain
+bounded, but region metadata scales with dataset size. FASTA locality/coalescing
+and model-training throughput need separate evaluation.
 
 ## Prerequisites
 
@@ -127,9 +154,9 @@ For a verified continuous, unstranded assay:
 
 ```python
 from regrex import Data
-from regrex.data.annotation_access import add_annotation_variable
-from regrex.data.dataset_store import resolve
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.storage.annotation_access import add_annotation_variable
+from regrex.data.storage.annotation_storage import resolve
+from regrex.data.storage.target_storage import publish_target_metadata
 
 store, species = "/path/to/dataset.zarr", "human"
 tracks = resolve(store, species, "tracks").read()
@@ -210,7 +237,7 @@ so synthetic flank bases remain invalid even when shifted into the model input.
 Real genomic `N` bases remain valid content. A store with a `shift_pad` flank
 requires both wide-padding variables for every crop, centered or shifted; without
 them, rebuild the dataset or publish the variables with
-`regrex.data.annotation_access.set_annotation_variables`.
+`regrex.data.storage.annotation_access.set_annotation_variables`.
 
 If `target_length` is omitted, it defaults to `sequence_length`. If **both**
 `bin_size` and `target_length` are omitted, the existing BED-region mode scores
@@ -423,7 +450,7 @@ celltype_C.bw
 
 ### 4. Create Configuration File
 
-Create a YAML configuration file describing your dataset. Use `conf/preprocess/toy_single_species.yaml` as a template:
+Create a YAML configuration file describing your dataset. Use `conf/preprocess/demo/single_species.yaml` as a template:
 
 ```yaml
 sequence_length: 196608      # Length of sequences to extract
@@ -465,7 +492,7 @@ species:
 Run the preprocessing script with your configuration:
 
 ```bash
-uv run python -m regrex.data.zarr_build preprocess=single_species
+uv run python -m regrex.data.preparation.zarr_build preprocess=single_species
 ```
 
 This will:
@@ -566,7 +593,7 @@ docker run --rm -v /data/:/data \
   > tests/fixtures/toy_dataset/chr20-22_subset.fa
 
 # Build toy dataset
-uv run python -m regrex.data.zarr_build preprocess=toy_single_species
+uv run python -m regrex.data.preparation.zarr_build preprocess=demo/single_species
 ```
 
 See `tests/fixtures/toy_dataset/` for the complete example.
@@ -577,12 +604,12 @@ then builds a narrow scalar store and a wide binned store:
 
 ```bash
 uv run python scripts/create_toy_dataset.py --output-dir toy_dataset
-uv run python regrex/train.py data=synthetic_toy_narrow datamodule=synthetic_toy \
+uv run python regrex/train.py data=demo/narrow datamodule=demo/synthetic \
     model=dilated_cnn task=peak_regression name=toy \
     data.zarr_root=toy_dataset/narrow/narrow.zarr
 ```
 
-Use `data=synthetic_toy_wide` with `data.zarr_root=toy_dataset/wide/wide.zarr` for the binned store.
+Use `data=demo/wide` with `data.zarr_root=toy_dataset/wide/wide.zarr` for the binned store.
 
 ### Sanity Check (Optional)
 
@@ -607,7 +634,7 @@ Then check that the created dataset matches these summaries:
 import pandas as pd
 import zarr
 
-from regrex.data.dataset_store import resolve
+from regrex.data.storage.annotation_storage import resolve
 
 # Registered sequence annotation from the built dataset
 df = resolve("tests/fixtures/toy_dataset/dataset.zarr", "Homo_sapiens", "sequences").read()

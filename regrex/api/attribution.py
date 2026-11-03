@@ -15,7 +15,7 @@ from regrex.utils.logger import setup_logger
 if TYPE_CHECKING:
     import matplotlib.pyplot as plt
 
-    from regrex.data.base import BaseSequenceData
+    from regrex.data.inputs.base import BaseSequenceData
     from regrex.models.base import BaseModel
 
     from .data import Data
@@ -253,8 +253,8 @@ def _sequence_container(sequences: object, module: BaseModel) -> tuple[BaseSeque
     An existing container (SequenceData, GenomicData, VariantData) is used as is, keeping its
     geometry and metadata; the core methods check that it fits the model.
     """
-    from regrex.data.base import BaseSequenceData
-    from regrex.data.sequence_data import SequenceData
+    from regrex.data.inputs.base import BaseSequenceData
+    from regrex.data.inputs.sequence_data import SequenceData
 
     from .data import Data
 

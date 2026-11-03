@@ -58,8 +58,8 @@ import matplotlib.pyplot as plt
 import torch
 import torch.nn as nn
 
-from regrex.data.sequence_classification import SequenceClassificationDataModule
-from regrex.data.splitters import KFoldSplitter
+from regrex.data.loading.sequence_classification import SequenceClassificationDataModule
+from regrex.data.preparation.splitters import KFoldSplitter
 from regrex.models.head_adapters import DilatedCNNAdapter
 from regrex.models.model_zoo import load_model
 from regrex.plotting import plot_roc

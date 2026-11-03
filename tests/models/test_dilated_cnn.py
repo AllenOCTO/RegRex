@@ -548,6 +548,7 @@ class TestModelProperties:
 class TestIntegrationScenarios:
     """Test realistic integration scenarios."""
 
+    @pytest.mark.slow
     def test_typical_training_scenario(self):
         kwargs = _basic_kwargs(
             input_length=1024,

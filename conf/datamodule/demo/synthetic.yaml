@@ -1,0 +1,15 @@
+# @package data
+# Loading for the synthetic toy stores from scripts/create_toy_dataset.py (chrA/chrB/chrC).
+_target_: regrex.data.loading.lightning_datamodule.ZarrDataModule
+split_config:
+  method: chromosome
+  train_chroms: [chrA]
+  val_chroms: [chrB]
+  test_chroms: [chrC]
+batch_size: 8
+num_workers: 2
+drop_last: true
+pin_memory: false
+seed: ${seed}
+augmentations:
+  - reverse_complement

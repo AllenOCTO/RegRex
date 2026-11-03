@@ -1,5 +1,5 @@
 """
-Tests for ZarrDataModule in regrex.data.lightning_datamodule.
+Tests for ZarrDataModule in regrex.data.loading.lightning_datamodule.
 """
 
 import tempfile
@@ -8,9 +8,9 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, RandomSampler, SequentialSampler
 
-from regrex.data.lightning_datamodule import EnformerDataModule, ZarrDataModule
+from regrex.data.loading.lightning_datamodule import EnformerDataModule, ZarrDataModule
 
 
 class MockSingleSpecieDataset:
@@ -132,23 +132,23 @@ def split_config():
 @pytest.fixture(autouse=True)
 def mock_datasets(monkeypatch):
     """Automatically mock all dataset classes."""
-    monkeypatch.setattr("regrex.data.lightning_datamodule.resolve_store_path", str)
-    monkeypatch.setattr("regrex.data.lightning_datamodule.ValidationSession", MagicMock())
-    monkeypatch.setattr("regrex.data.lightning_datamodule.prepare_validation", MagicMock())
+    monkeypatch.setattr("regrex.data.loading.lightning_datamodule.resolve_store_path", str)
+    monkeypatch.setattr("regrex.data.loading.lightning_datamodule.ValidationSession", MagicMock())
+    monkeypatch.setattr("regrex.data.loading.lightning_datamodule.prepare_validation", MagicMock())
     monkeypatch.setattr(
-        "regrex.data.lightning_datamodule.SingleSpecieDataset",
+        "regrex.data.loading.lightning_datamodule.SingleSpecieDataset",
         MockSingleSpecieDataset,
     )
     monkeypatch.setattr(
-        "regrex.data.lightning_datamodule.MultiSpecieRandomDataset",
+        "regrex.data.loading.lightning_datamodule.MultiSpecieRandomDataset",
         MockMultiSpecieRandomDataset,
     )
     monkeypatch.setattr(
-        "regrex.data.lightning_datamodule.MultiSpecieEpochSampler",
+        "regrex.data.loading.lightning_datamodule.MultiSpecieEpochSampler",
         MockMultiSpecieEpochSampler,
     )
     monkeypatch.setattr(
-        "regrex.data.lightning_datamodule.collate_multispecies_random",
+        "regrex.data.loading.lightning_datamodule.collate_multispecies_random",
         mock_collate_multispecies_random,
     )
 
@@ -474,7 +474,7 @@ class TestSetup:
                 return super().__len__()
 
         monkeypatch.setattr(
-            "regrex.data.lightning_datamodule.SingleSpecieDataset",
+            "regrex.data.loading.lightning_datamodule.SingleSpecieDataset",
             EmptyAwareDataset,
         )
 
@@ -617,15 +617,9 @@ class TestDataLoaders:
 
         datamodule.setup(stage=None)
 
-        # Train should shuffle (or have sampler)
-        datamodule.train_dataloader()
-        # For single-species, shuffle should be True
-        # We can't directly check shuffle flag, but it's set in the code
-
-        # Val and test should not shuffle
-        datamodule.val_dataloader()
-        datamodule.test_dataloader()
-        # These don't shuffle in the code
+        assert isinstance(datamodule.train_dataloader().sampler, RandomSampler)
+        assert isinstance(datamodule.val_dataloader().sampler, SequentialSampler)
+        assert isinstance(datamodule.test_dataloader().sampler, SequentialSampler)
 
     def test_persistent_workers(self, temp_paths, split_config):
         """Test persistent workers configuration."""

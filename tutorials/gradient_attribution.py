@@ -70,9 +70,9 @@ from memelite import fimo
 
 import regrex as rr
 from regrex.interpretation import load_target_metadata
+from regrex.plotting import PUBLICATION_RC, plot_contribution_tracks
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_onehot, seq_to_indices
-from regrex.plotting import PUBLICATION_RC, plot_contribution_tracks
 
 logger = setup_logger("gradient_attribution")
 notebook_started = time.perf_counter()

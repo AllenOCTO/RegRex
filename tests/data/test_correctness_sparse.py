@@ -11,7 +11,7 @@ import numpy as np
 import pyBigWig
 import pytest
 
-from regrex.data.zarr_build import bigwig_bins_intervals
+from regrex.data.preparation.bigwig_signal import bigwig_bins_intervals
 
 
 @pytest.fixture

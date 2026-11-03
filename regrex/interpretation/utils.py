@@ -1,7 +1,7 @@
 """Shared utilities for the interpretation module.
 
 Per-sequence batching and one-hot/device handling now live on
-:class:`~regrex.data.base.BaseSequenceData`.  This module
+:class:`~regrex.data.inputs.base.BaseSequenceData`.  This module
 keeps only helpers that operate on pre-built tensors (model output
 reductions and integrated-gradients baselines).
 """

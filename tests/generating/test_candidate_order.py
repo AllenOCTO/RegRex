@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import torch
 
-from regrex.data.sequences import YamlSequenceProvider
+from regrex.data.inputs.sequences import YamlSequenceProvider
 from regrex.generating.generator import (
     CANDIDATE_ORDER_RANK,
     CANDIDATE_ORDER_SAMPLE,

@@ -15,7 +15,7 @@ import pytest
 import torch
 import torch.nn as nn
 
-from regrex.data.sequences import GenomicRegionProvider, RandomSequenceProvider
+from regrex.data.inputs.sequences import GenomicRegionProvider, RandomSequenceProvider
 from regrex.generating.generator import (
     DesignOracle,
     LedidiGenerator,
@@ -543,7 +543,7 @@ class TestIntegrationWithSequenceProviders:
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_with_yaml_provider(self, mock_ledidi_with_callback):
         """Test generator with YamlSequenceProvider."""
-        from regrex.data.sequences import YamlSequenceProvider
+        from regrex.data.inputs.sequences import YamlSequenceProvider
 
         model = MockEnformer()
         sequences = ["A" * 2048, "C" * 2048]
