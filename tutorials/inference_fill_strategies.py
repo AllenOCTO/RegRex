@@ -122,12 +122,15 @@ plt.show()
 
 # %%
 with torch.no_grad():
-    a = model.predict_on_design(design, reduce="mean", target_tracks=TRACKS, species=SPECIES,
-                                fill=FillConfig(strategy="random", seed=SEED))
-    b = model.predict_on_design(design, reduce="mean", target_tracks=TRACKS, species=SPECIES,
-                                fill=FillConfig(strategy="random", seed=SEED))
-    c = model.predict_on_design(design, reduce="mean", target_tracks=TRACKS, species=SPECIES,
-                                fill=FillConfig(strategy="random", seed=SEED + 1))
+    a = model.predict_on_design(
+        design, reduce="mean", target_tracks=TRACKS, species=SPECIES, fill=FillConfig(strategy="random", seed=SEED)
+    )
+    b = model.predict_on_design(
+        design, reduce="mean", target_tracks=TRACKS, species=SPECIES, fill=FillConfig(strategy="random", seed=SEED)
+    )
+    c = model.predict_on_design(
+        design, reduce="mean", target_tracks=TRACKS, species=SPECIES, fill=FillConfig(strategy="random", seed=SEED + 1)
+    )
 assert torch.equal(a, b), "same seed must reproduce"
 logger.info(f"same seed identical: {torch.equal(a, b)}; different seed differs: {not torch.equal(a, c)}")
 

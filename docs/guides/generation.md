@@ -9,6 +9,71 @@
         name=my_design
     ```
 
+## Python runs and CLI replay
+
+The [sequence design tutorial](../generated/tutorials/sequence_design.ipynb) runs a tiny
+real model through `regrex.experiments.Generation`, inspects candidates, and reopens
+saved results. Both entry points call the same generation engine.
+
+For a checkpoint-backed `regrex.Model`, export a configured `Generation` before running:
+
+```python
+experiment.to_yaml("jobs/design.yaml")
+result = experiment.run()
+```
+
+```bash
+uv run python regrex/generate.py --config-dir "$PWD/jobs" --config-name design
+```
+
+Export requires named objective/loss presets (or validated component recipes restored
+by `from_yaml`) and an unchanged model loaded with
+`Model.from_checkpoint`. Models with attached heads or selected output tracks must
+first be saved as their own checkpoint. Exported jobs verify the oracle's weight and
+structure fingerprints when loading, so replacing the source file cannot silently
+change a replay.
+Live models and losses remain usable in Python; export rejects inputs it cannot replay.
+The job retains custom config search paths. `Generation.from_yaml(path, model=model,
+sequences=sequences, config_dirs=[...])` can also recompose it in Python; omit
+`config_dirs` to recover the saved search path (also retained in run records).
+Python replay rejects CLI query settings, per-oracle fills/species, or frozen masks
+that its constructor cannot express; use the CLI to replay those jobs. It also rejects
+recorded `initial_weights` without a recoverable tensor representation.
+
+An omitted API seed is allocated once and recorded in `preview()` and the exported
+job. A supplied fill without its own seed inherits that seed. `fill=None` is rejected
+for short designs because its per-call padding draws from unrecorded entropy. Set
+`record_fill_context=True` to retain exact oracle flanks for later re-prediction;
+seeded fill alone does not guarantee identical context across different batch shapes.
+Omitted API output directories are unique, including Python replays. Explicit output
+directories may be replaced on reuse. An already-open result remains bound to its
+publication: artifact access rejects a replaced or partially overwritten publication,
+including another execution with the same run ID. Reopen the directory to use the new
+result. Legacy records without an artifact manifest snapshot artifact bytes when opened.
+
+For a multi-row source, `sequence_index` accepts Python indices, including `-1`, and
+normalizes and validates them before execution or export. An exported CLI job contains
+only the selected row; its local provider index is zero. `source_selection` separately
+retains the original-container index so `Generation.from_yaml(..., sequences=original)`
+selects the same row from exported jobs and completed Python or CLI records. Passing
+a single-row container explicitly binds that row as the replacement start (local index zero).
+
+The source container's `content_mask` is authoritative even where excluded positions
+contain ordinary bases. The same mask is placed into the model window during optimization,
+candidate scoring, re-prediction, selection and collection. Frozen positions preserve their
+exact encoding, including N and padding, during sampling. Returned containers retain the
+placed mask; pass both their `one_hot` and `content_mask` to a mask-aware model's
+`forward_onehot` to reproduce scalar predictions **when fill is excluded**. With
+`include_fill_in_signal=True`, the recorded query includes fill, so a masked forward
+intentionally answers a different question. Use `result.predict(model)` to replay the
+recorded query policy; keep the returned biological content mask unchanged. Binned
+outputs still follow the model's
+existing output-bin selection and reduction contract.
+
+CLI jobs with numeric `track_targets` retain those track/value pairs under
+`result.config["generation"]["track_targets"]`; they are not interpreted as threshold-free
+on/off-target declarations. Replay such jobs through the CLI.
+
 ## How generation works
 
 Generation uses [Ledidi](https://github.com/jmschrei/ledidi) to optimize DNA sequences.

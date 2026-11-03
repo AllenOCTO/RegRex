@@ -1,0 +1,563 @@
+"""A run designed by the CLI, read back through the Python API.
+
+This is the boundary neither side's unit tests cover: the CLI composes its run
+with Hydra and the Python API composes its own, and for a while each recorded
+what only it could read. A record from one path has to describe its run to the
+other, or a reader silently reports the wrong settings for a real design.
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import torch
+
+from regrex import GenerationResult
+from regrex.models.dilated_cnn import create_dilated_cnn
+from regrex.utils.fill_strategies import FillConfig
+
+ROOT = Path(__file__).resolve().parents[2]
+_LENGTH = 64
+_TRACKS = ["cellA", "cellB", "cellC"]
+
+_MODEL_YAML = """
+_target_: regrex.models.dilated_cnn.create_dilated_cnn
+target_names: [cellA, cellB, cellC]
+input_length: 64
+output_bins: 1
+first_conv_filters: 8
+first_conv_filter_size: 5
+first_conv_activation: {_target_: torch.nn.GELU}
+first_conv_normalization: null
+first_conv_pool: null
+first_conv_dropout: null
+n_dil_layers: 1
+num_filters: 8
+filter_size: 3
+activation: {_target_: torch.nn.ReLU}
+normalization: null
+dropout: null
+dense_bias: true
+output_activation: {_target_: torch.nn.Softplus}
+"""
+
+_GENERATOR_YAML = """
+_target_: regrex.generating.generator.LedidiGenerator
+target_configs:
+  track_targets: {cellA: 4.0}
+  sparsity_mode: "zero"
+  fuzzy_match: false
+  species: null
+  reduce: "mean"
+  padding_mode: "random"
+  fill: ${fill}
+ledidi_params:
+  input_loss: ???
+  output_loss: ???
+  n_repeats: 1
+  n_samples: 4
+  tau: 1.0
+  l: 0
+  batch_size: 2
+  max_iter: 10
+  early_stopping_iter: 5
+  min_improvement: 1e-4
+  lr: 0.5
+  report_iter: 10
+  input_mask: null
+  initial_weights: null
+  eps: 1e-4
+  verbose: false
+  return_history: true
+  trajectory_interval: null
+hard_edit_budget_fraction: null
+logging_config: {}
+log_all_predictions: false
+record_fill_context: true
+output_path: ${hydra:runtime.output_dir}/generated_sequences
+"""
+
+
+def _oracle():
+    """The same architecture the CLI config builds, for re-predicting its designs."""
+    return create_dilated_cnn(
+        _TRACKS,
+        input_length=_LENGTH,
+        output_bins=1,
+        first_conv_filters=8,
+        first_conv_filter_size=5,
+        first_conv_activation={"_target_": "torch.nn.GELU"},
+        first_conv_normalization=None,
+        first_conv_pool=None,
+        first_conv_dropout=None,
+        n_dil_layers=1,
+        num_filters=8,
+        filter_size=3,
+        activation={"_target_": "torch.nn.ReLU"},
+        normalization=None,
+        dropout=None,
+        dense_bias=True,
+        output_activation={"_target_": "torch.nn.Softplus"},
+    )
+
+
+@pytest.fixture(scope="module", params=["zero", "ignore"])
+def cli_run(tmp_path_factory, request) -> GenerationResult:
+    """Design once through a real ``regrex/generate.py`` process, and reopen it."""
+    root = tmp_path_factory.mktemp("cli")
+    conf = root / "conf"
+    (conf / "model").mkdir(parents=True)
+    (conf / "generator").mkdir(parents=True)
+    (conf / "model" / "tiny_cnn.yaml").write_text(_MODEL_YAML)
+    (conf / "generator" / "tiny.yaml").write_text(
+        _GENERATOR_YAML.replace('"zero"', f'"{request.param}"').replace("cellA: 4.0", "cellC: 4.0")
+    )
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "regrex/generate.py",
+            f"--config-dir={conf}",
+            "model=tiny_cnn",
+            "generator=tiny",
+            f"data.length={_LENGTH}",
+            "fill=n",
+            "seed=0",
+            "name=cli_roundtrip",
+            f"hydra.run.dir={root / 'run'}",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(root),
+            "WANDB_MODE": "disabled",
+            "MPLBACKEND": "Agg",
+            "CUDA_VISIBLE_DEVICES": "",
+            "OMP_NUM_THREADS": "2",
+            "MKL_NUM_THREADS": "2",
+        },
+        check=False,
+    )
+    if completed.returncode != 0:
+        pytest.fail(f"regrex/generate.py failed:\n{completed.stdout[-3000:]}\n{completed.stderr[-3000:]}")
+
+    records = list(root.rglob("generation.yaml"))
+    assert records, f"the CLI run wrote no record under {root}"
+    return GenerationResult.open(records[0].parent)
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_a_cli_run_reports_the_tracks_it_designed_for(cli_run):
+    """``on_target`` used to come back empty for every CLI run."""
+    assert cli_run.on_target == []
+    assert cli_run.off_target is None
+    assert cli_run.config["generation"]["track_targets"] == [{"cellC": 4.0}]
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_a_cli_run_reports_the_fill_it_resolved(cli_run):
+    """``fill=n`` is a preset name on the command line and a configuration in the run."""
+    fill = cli_run._recorded_fill(0)
+
+    assert isinstance(fill, FillConfig)
+    assert fill.strategy.lower() in {"n", "pad_token"}
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_a_cli_run_reports_how_it_queried_its_oracle(cli_run):
+    settings = cli_run._oracle_settings(0)
+
+    assert settings["reduce"] == "mean"
+    assert settings["padding_mode"] == "random"
+    assert isinstance(settings["fill"], FillConfig)
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_a_cli_run_records_the_oracle_that_answered(cli_run):
+    """The contract a reader has to agree with before re-predicting anything."""
+    (oracle,) = cli_run._recorded_oracles()
+
+    assert oracle["tracks"] == _TRACKS
+    assert oracle["input_length"] == _LENGTH
+    assert isinstance(oracle["weights"], str) and oracle["weights"]
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_a_cli_run_reopens_with_its_candidates_and_artifacts(cli_run):
+    assert len(cli_run) >= 1
+    selected = cli_run._recorded_oracles()[0]["settings"]["target_tracks"]
+    assert cli_run.track_names == [_TRACKS[index] for index in selected]
+    assert "candidates" in cli_run.artifacts
+    assert cli_run.fill_context() is not None
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_a_cli_run_refuses_an_oracle_it_did_not_use(cli_run):
+    """A differently shaped model answers a different question, and is told so."""
+    other = create_dilated_cnn(
+        _TRACKS,
+        input_length=_LENGTH * 2,
+        output_bins=1,
+        first_conv_filters=8,
+        first_conv_filter_size=5,
+        first_conv_activation={"_target_": "torch.nn.GELU"},
+        first_conv_normalization=None,
+        first_conv_pool=None,
+        first_conv_dropout=None,
+        n_dil_layers=1,
+        num_filters=8,
+        filter_size=3,
+        activation={"_target_": "torch.nn.ReLU"},
+        normalization=None,
+        dropout=None,
+        dense_bias=True,
+        output_activation={"_target_": "torch.nn.Softplus"},
+    )
+
+    with pytest.raises(ValueError, match="not an oracle of run"):
+        cli_run.predict(other)
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_a_cli_run_re_predicts_through_the_python_api(cli_run):
+    """The settings have to be usable, not merely present.
+
+    The CLI's oracle is built under the run's seed, so rebuilding it the same way
+    reproduces its weights; re-predicting then has to agree with what the run
+    recorded, under the fill the record carries.
+    """
+    import numpy as np
+
+    from regrex.models._model_state import state_fingerprint
+
+    torch.manual_seed(0)
+    oracle = _oracle()
+
+    (recorded,) = cli_run._recorded_oracles()
+    assert state_fingerprint(oracle) == recorded["weights"], "the CLI's oracle did not rebuild from its seed"
+
+    predicted = cli_run.predict(oracle)
+
+    assert list(predicted.columns) == list(cli_run.predictions.columns)
+    assert np.allclose(predicted.to_numpy(), cli_run.predictions.to_numpy(), atol=1e-6)
+
+
+# --------------------------------------------------------------------------- #
+# The other direction: a Python-composed design, replayed by the CLI
+# --------------------------------------------------------------------------- #
+
+_DESIGN_LENGTH = 32
+
+
+def _checkpoint(path: Path) -> Path:
+    """A real checkpoint, so the exported job loads the oracle's own weights back."""
+    from regrex.models.lightning_module import BaseLightningModule
+
+    torch.manual_seed(0)
+    module = BaseLightningModule(
+        mode="single-species",
+        species="human",
+        target_names=_TRACKS,
+        model_config={
+            "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
+            "input_length": _LENGTH,
+            "output_bins": 1,
+            "first_conv_filters": 8,
+            "first_conv_filter_size": 5,
+            "first_conv_activation": {"_target_": "torch.nn.GELU"},
+            "first_conv_normalization": None,
+            "first_conv_pool": None,
+            "first_conv_dropout": None,
+            "n_dil_layers": 1,
+            "num_filters": 8,
+            "filter_size": 3,
+            "activation": {"_target_": "torch.nn.ReLU"},
+            "normalization": None,
+            "dropout": None,
+            "dense_bias": True,
+            "output_activation": {"_target_": "torch.nn.Softplus"},
+        },
+        optimizer_config={"_target_": "torch.optim.Adam", "_partial_": True},
+        scheduler_config={},
+        loss_fn_config={"_target_": "torch.nn.MSELoss"},
+        learning_rate=1e-3,
+        train_metrics_config=[],
+        val_metrics_config=[],
+    )
+    torch.save({"hyper_parameters": dict(module.hparams), "state_dict": module.state_dict()}, path)
+    return path
+
+
+def _exported(tmp_path: Path, *, seed=0, padded=False):
+    """A short design composed in Python, written out as a CLI job."""
+    import regrex
+    from regrex.data.inputs.sequence_data import SequenceData
+    from regrex.experiments import Generation
+
+    oracle = regrex.Model.from_checkpoint(_checkpoint(tmp_path / "oracle.ckpt"))
+    design = Generation(
+        model=oracle,
+        # Half the oracle's window: the design is placed under the run's fill, which
+        # is the case a full-window design never exercises.
+        sequences=SequenceData.from_integer_encoded(
+            torch.tensor([([-1] * 14 + [0, 1, 2, 3] + [-1] * 14) if padded else [0, 1, 2, 3] * (_DESIGN_LENGTH // 4)]),
+            input_length=_DESIGN_LENGTH,
+            bin_size=1,
+        ),
+        on_target=["cellA"],
+        off_target="all",
+        objective="composite_specificity",
+        fill="n",
+        n_candidates=2,
+        seed=seed,
+        output_dir=tmp_path / "python",
+        record_fill_context=True,
+        ledidi={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+    )
+    return design, design.to_yaml(tmp_path / "job" / "replay.yaml")
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+@pytest.mark.parametrize("seed,padded", [(0, False), (17, True)])
+def test_an_exported_design_replays_in_a_fresh_cli_process(tmp_path, seed, padded):
+    """The gate this stack was asked for: Python composes it, the CLI runs it.
+
+    The exported file used to hold only the settings ``from_yaml`` reads, so handing
+    it to the CLI failed with ``Key 'generator' is not in struct`` — the two halves
+    of the API could not hand a run to each other.
+    """
+    design, exported = _exported(tmp_path, seed=seed, padded=padded)
+
+    completed = subprocess.run(
+        [sys.executable, "regrex/generate.py", f"--config-dir={exported.parent}", f"--config-name={exported.stem}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            "WANDB_MODE": "disabled",
+            "MPLBACKEND": "Agg",
+            "CUDA_VISIBLE_DEVICES": "",
+            "OMP_NUM_THREADS": "2",
+            "MKL_NUM_THREADS": "2",
+        },
+        check=False,
+    )
+    if completed.returncode != 0:
+        pytest.fail(f"the exported job did not run:\n{completed.stdout[-3000:]}\n{completed.stderr[-3000:]}")
+
+    replayed = GenerationResult.open(
+        next(iter(sorted((tmp_path / "python" / "replay").rglob("generation.yaml")))).parent
+    )
+    designed = design.run()
+
+    assert replayed.on_target == designed.on_target
+    assert replayed.sequences == designed.sequences
+    import numpy as np
+
+    for column in designed.candidates.select_dtypes(include="number").columns:
+        np.testing.assert_allclose(replayed.candidates[column], designed.candidates[column], rtol=1e-5, atol=1e-6)
+    for key, context in designed.fill_context().items():
+        np.testing.assert_array_equal(replayed.fill_context()[key], context)
+    assert len(replayed) == len(designed)
+    assert all(len(sequence) == _DESIGN_LENGTH for sequence in replayed.sequences)
+    # Same oracle weights, not merely the same architecture.
+    assert replayed._recorded_oracles()[0]["weights"] == designed._recorded_oracles()[0]["weights"]
+
+    from regrex.experiments import Generation
+
+    replay = Generation.from_yaml(
+        replayed.run_dir / "generation.yaml", model=design._models[0], sequences=design._sequences
+    )
+    assert replay.preview().generation.resolved_objective == design.preview().generation.resolved_objective
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_an_exported_job_reopens_in_python_as_the_run_it_describes(tmp_path):
+    """One file, both directions: what the CLI runs is what from_yaml composes."""
+    import regrex
+    from regrex.data.inputs.sequence_data import SequenceData
+    from regrex.experiments import Generation
+
+    design, exported = _exported(tmp_path)
+    oracle = regrex.Model.from_checkpoint(tmp_path / "oracle.ckpt")
+
+    reopened = Generation.from_yaml(
+        exported,
+        model=oracle,
+        sequences=SequenceData.from_integer_encoded(
+            torch.tensor([[0, 1, 2, 3] * (_DESIGN_LENGTH // 4)]), input_length=_DESIGN_LENGTH, bin_size=1
+        ),
+        output_dir=tmp_path / "reopened",
+    )
+
+    preview = reopened.preview()["generation"]
+    assert preview["on_target"] == ["cellA"]
+    assert preview["off_target"] == "all"
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_a_borrowed_oracle_is_refused_rather_than_exported(tmp_path):
+    """A live module's weights are not in the file, and a rebuilt architecture is another oracle."""
+    from regrex.data.inputs.sequence_data import SequenceData
+    from regrex.experiments import Generation
+
+    torch.manual_seed(0)
+    design = Generation(
+        model=_oracle(),
+        sequences=SequenceData.from_integer_encoded(
+            torch.tensor([[0, 1, 2, 3] * (_LENGTH // 4)]), input_length=_LENGTH, bin_size=1
+        ),
+        on_target=["cellA"],
+        off_target="all",
+        objective="composite_specificity",
+        n_candidates=2,
+        seed=0,
+        output_dir=tmp_path / "live",
+        ledidi={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+    )
+
+    with pytest.raises(ValueError, match="borrows a live module"):
+        design.to_yaml(tmp_path / "refused.yaml")
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+@pytest.mark.parametrize("index", [1, -1])
+def test_export_preserves_original_source_selection(tmp_path, index):
+    import numpy as np
+    import yaml
+    from hydra.utils import instantiate
+
+    import regrex
+    from regrex.data.inputs.sequence_data import SequenceData
+    from regrex.experiments import Generation
+    from regrex.utils.sequence_encoding import indices_to_seq
+
+    checkpoint_model = regrex.Model.from_checkpoint(_checkpoint(tmp_path / "oracle.ckpt"))
+    encoded = torch.tensor([[0] * 32, [1] * 32, [-1] * 32])
+    encoded[:, 10:14] = torch.tensor([[0, 1, 2, 3], [1, 2, 3, 0], [3, 2, 1, 0]])
+    masks = torch.zeros_like(encoded, dtype=torch.bool)
+    masks[:, 10:14] = True
+    sequences = SequenceData.from_integer_encoded(encoded, content_mask=masks, input_length=32, bin_size=1)
+    selected = index % len(sequences)
+    design = Generation(
+        model=checkpoint_model,
+        sequences=sequences,
+        sequence_index=index,
+        on_target=["cellA"],
+        off_target="all",
+        objective="composite_specificity",
+        fill=FillConfig(strategy="random", placement="right"),
+        record_fill_context=True,
+        design_window=(10, 13),
+        max_edit_fraction=1 / 32,
+        n_candidates=2,
+        seed=17,
+        output_dir=tmp_path / "selected",
+        ledidi={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+    )
+    exported = design.to_yaml(tmp_path / "job" / "selected.yaml")
+    job = yaml.safe_load(exported.read_text())
+    provider = instantiate(job["data"])
+    assert provider.index == 0
+    assert provider.source_selection["index"] == selected
+    torch.testing.assert_close(provider.get_sequences(), sequences.one_hot[selected : selected + 1].permute(0, 2, 1))
+    torch.testing.assert_close(provider.get_content_mask(), masks[selected : selected + 1])
+    baseline = design.run()
+    expected_original = indices_to_seq(encoded[selected].numpy())
+
+    def assert_run(result):
+        assert result.original == expected_original
+        assert result.sequences == baseline.sequences
+        np.testing.assert_allclose(result.predictions, baseline.predictions, rtol=1e-5, atol=1e-6)
+        for candidate in result.sequences:
+            assert candidate[:10] == expected_original[:10]
+            assert candidate[14:] == expected_original[14:]
+            assert sum(a != b for a, b in zip(candidate, expected_original, strict=True)) <= 1
+        container = result.to_sequence_data(model=checkpoint_model)
+        expected_mask = torch.zeros_like(container.content_mask)
+        expected_mask[:, 42:46] = True
+        torch.testing.assert_close(container.content_mask, expected_mask)
+        checkpoint_model.module.eval()
+        with torch.no_grad():
+            actual = checkpoint_model.module.forward_onehot(
+                container.one_hot, content_mask=container.content_mask
+            ).squeeze(1)
+        np.testing.assert_allclose(actual.numpy(), result.predictions, atol=1e-6)
+
+    def cli(path, label):
+        out = tmp_path / label
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "regrex/generate.py",
+                f"--config-dir={path.parent}",
+                f"--config-name={path.stem}",
+                f"hydra.run.dir={out}",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            env={
+                "PATH": "/usr/bin:/bin",
+                "HOME": str(tmp_path),
+                "WANDB_MODE": "disabled",
+                "MPLBACKEND": "Agg",
+                "CUDA_VISIBLE_DEVICES": "",
+                "OMP_NUM_THREADS": "2",
+                "MKL_NUM_THREADS": "2",
+            },
+        )
+        assert completed.returncode == 0, completed.stdout[-3000:] + completed.stderr[-3000:]
+        result = GenerationResult.open(out)
+        assert_run(result)
+        assert result.config["generation"]["input"]["index"] == 0
+        assert result.config["generation"]["input"]["source_selection"]["index"] == selected
+        return result
+
+    assert_run(baseline)
+    bound_row = Generation.from_yaml(
+        exported, model=checkpoint_model, sequences=sequences[selected], output_dir=tmp_path / "bound-row"
+    )
+    assert bound_row._index == 0
+    assert_run(bound_row.run())
+    cli_result = cli(exported, "cli-job")
+    for label, path in (
+        ("job", exported),
+        ("python-record", baseline.run_dir / "generation.yaml"),
+        ("cli-record", cli_result.run_dir / "generation.yaml"),
+    ):
+        replay = Generation.from_yaml(
+            path, model=checkpoint_model, sequences=sequences, output_dir=tmp_path / f"python-{label}"
+        )
+        assert replay._index == selected
+        assert replay._ledidi_params["input_mask"] == design._ledidi_params["input_mask"]
+        assert replay._config["hard_edit_budget_fraction"] == design._config["hard_edit_budget_fraction"]
+        replayed_python = replay.run()
+        assert_run(replayed_python)
+        if label == "cli-record":
+            # Keep the declarative recipe through another completed Python record.
+            replay = Generation.from_yaml(
+                replayed_python.run_dir / "generation.yaml",
+                model=checkpoint_model,
+                sequences=sequences,
+                output_dir=tmp_path / "nested-python",
+            )
+            assert_run(replay.run())
+        if label != "job":
+            cli(replay.to_yaml(tmp_path / f"job-{label}" / "replay.yaml"), f"cli-{label}")

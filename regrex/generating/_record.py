@@ -13,6 +13,10 @@ A run writes three machine-readable files beside the existing FASTA report:
     Per-iteration scalar losses. Always written, so the optimization is still
     readable after reopening a run; the opt-in ``optimization_trajectory.npz``
     holds the much larger per-position arrays.
+``fill_context.npz``
+    Opt-in. The flanks a short design's window was filled with, one array per
+    oracle. Without it a stochastic fill can only be re-measured; with it a
+    re-prediction replays the run's exact oracle input.
 
 ``sequences.fasta`` stays the human-facing report and is not replaced.
 """
@@ -23,7 +27,7 @@ import hashlib
 import inspect
 import json
 from collections.abc import Hashable, Mapping, Sequence
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass
 from functools import partial
 from io import BytesIO
 from pathlib import Path
@@ -37,6 +41,7 @@ import torch
 import yaml
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
+from regrex.models._model_state import tensor_digest
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_seq, one_hot_to_indices
 
@@ -47,10 +52,29 @@ _COMMIT_FILENAME = "record_commit.json"
 _WRITING_FILENAME = ".record-writing"
 CANDIDATES_FILENAME = "candidates.csv"
 LOSS_HISTORY_FILENAME = "loss_history.csv"
+FILL_CONTEXT_FILENAME = "fill_context.npz"
+
 #: Artifacts a run writes only when it has them. A reader finds them by existence,
 #: so writing a run must clear the ones it did not produce; see
 #: :func:`write_run_record`.
-OPTIONAL_ARTIFACT_FILENAMES = (LOSS_HISTORY_FILENAME,)
+OPTIONAL_ARTIFACT_FILENAMES = (
+    LOSS_HISTORY_FILENAME,
+    FILL_CONTEXT_FILENAME,
+    "sequence_evolution.txt",
+    "designed_sequence.txt",
+)
+
+#: Optional artifacts a run writes one of per repeat, so they are matched by shape
+#: rather than named: a second run with fewer repeats, or none, would otherwise
+#: leave the earlier run's files to be discovered beside its own.
+OPTIONAL_ARTIFACT_PATTERNS = (
+    "optimization_trajectory*.npz",
+    "designed_sequence_rank*.txt",
+    "designed_sequence_sample*.txt",
+)
+
+#: Key of the *n*-th oracle's fill context inside ``fill_context.npz``.
+FILL_CONTEXT_KEY = "oracle{index}"
 
 #: Column prefix for a candidate's prediction on one track. Matches the prefix
 #: :func:`~regrex.utils.generation_output_utils.parse_design_fasta` already uses,
@@ -106,7 +130,9 @@ def _fail_record(message: str) -> NoReturn:
 #: Configuration keys that record where output went, not what was run. Excluded
 #: from the run identity so repeating a design into a new directory — which every
 #: Hydra run does, since these resolve from the job's output dir — keeps its id.
-_LOCATION_KEYS = frozenset({"output_path", "output_dir", "save_dir", "run_dir", "log_dir", "working_dir"})
+_LOCATION_KEYS = frozenset(
+    {"output_path", "output_dir", "save_dir", "run_dir", "log_dir", "working_dir", "record_fill_context"}
+)
 
 
 def canonical_config(config: Mapping[str, Any] | DictConfig) -> dict[str, Any]:
@@ -137,6 +163,10 @@ def _canonical_value(value: Any) -> Any:
         return value
     if isinstance(value, Path):
         return str(value)
+    from pyfaidx import Fasta
+
+    if isinstance(value, Fasta):
+        return str(Path(value.filename).resolve())
     if isinstance(value, Mapping):
         return {
             str(key): _canonical_field(str(key), item) for key, item in sorted(value.items(), key=lambda kv: str(kv[0]))
@@ -208,16 +238,12 @@ def _type_name(value: Any) -> str:
 
 
 def _tensor_digest(value: torch.Tensor) -> str:
-    """Digest a tensor's dtype, shape and raw bytes.
+    """Digest a tensor through the model layer's own hashing; see :func:`tensor_digest`.
 
-    Hashes the bytes the way :func:`~regrex.models._model_state._state_digest` does,
-    rather than through a numpy view of the values, so ``bfloat16`` — which numpy
-    has no equivalent for — is covered like every other dtype.
+    Deciding twice when two tensors are the same tensor is how two parts of one
+    system come to disagree about whether two runs are the same run.
     """
-    data = value.detach().to("cpu").contiguous()
-    hasher = hashlib.sha256(f"{data.dtype}{tuple(data.shape)}".encode())
-    hasher.update(data.reshape(-1).view(torch.uint8).numpy())
-    return hasher.hexdigest()[:16]
+    return tensor_digest(value)[:16]
 
 
 def _array_digest(value: np.ndarray) -> str:
@@ -564,11 +590,41 @@ class RunRecord:
     candidates: pd.DataFrame
     loss_history: pd.DataFrame | None
     wandb: Mapping[str, Any] | None = None
+    _commit: bytes | None = field(default=None, repr=False)
+    _legacy_artifacts: Mapping[str, bytes] | None = field(default=None, repr=False)
+
+    def artifact_payloads(self, patterns: Sequence[str] | None = None) -> Mapping[str, bytes]:
+        """Read bytes belonging to this publication, never a replacement's files.
+
+        Modern records validate publication identity and checksums in the same read.
+        Old records lacking an artifact manifest retain the bytes captured at open.
+        """
+        if self._legacy_artifacts is not None:
+            return self._legacy_artifacts
+        if self._commit is None:
+            raise ValueError("Reopen this record to capture its publication before reading artifacts.")
+        return _record_payloads(self.run_dir, expected_commit=self._commit, artifacts=True, artifact_patterns=patterns)
 
     @property
     def wandb_url(self) -> str | None:
         """The W&B run this generation logged to, when it logged to one."""
         return self.wandb.get("url") if isinstance(self.wandb, Mapping) else None
+
+    def fill_context(self) -> dict[str, np.ndarray] | None:
+        """The flanks this run filled its oracles' windows with, or ``None``.
+
+        ``None`` for every run that did not opt in, and for every run written
+        before the artifact existed. New publications load validated bytes on call;
+        legacy records without artifact manifests snapshot bytes when opened. Each
+        oracle window has shape ``(1|B, input_length, 4)``.
+        """
+        return _decode_fill_context(self.artifact_payloads(patterns=()))
+
+
+def _artifact_digest(path: Path) -> str:
+    """Hash large trajectories without loading another full copy into memory."""
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def write_run_record(
@@ -579,8 +635,15 @@ def write_run_record(
     candidates: pd.DataFrame,
     loss_history: pd.DataFrame | None = None,
     wandb_info: Mapping[str, Any] | None = None,
+    fill_context: Mapping[str, Any] | None = None,
+    also_produced: Sequence[str] = (),
 ) -> dict[str, Path]:
     """Write the run's record and return the paths actually written.
+
+    *fill_context* maps an oracle key (:data:`FILL_CONTEXT_KEY`) to the window
+    that oracle filled around the design, as a ``(1|B, input_length, 4)`` array
+    or tensor. Compressed on the way out, since one-hot context compresses by
+    about two orders of magnitude.
 
     Writing a record *replaces* the run in that directory: the optional artifacts
     this run did not produce (:data:`OPTIONAL_ARTIFACT_FILENAMES`) are removed, so
@@ -598,21 +661,35 @@ def write_run_record(
         document["wandb"] = _canonical_value(dict(wandb_info))
 
     payloads = {
-        CONFIG_FILENAME: yaml.safe_dump(document, sort_keys=True, default_flow_style=False),
-        CANDIDATES_FILENAME: candidates.to_csv(index=False),
+        CONFIG_FILENAME: yaml.safe_dump(document, sort_keys=True, default_flow_style=False).encode("utf-8"),
+        CANDIDATES_FILENAME: candidates.to_csv(index=False).encode("utf-8"),
     }
     if loss_history is not None and not loss_history.empty:
-        payloads[LOSS_HISTORY_FILENAME] = loss_history.to_csv(index=False)
+        payloads[LOSS_HISTORY_FILENAME] = loss_history.to_csv(index=False).encode("utf-8")
+    if fill_context:
+        from io import BytesIO
+
+        buffer = BytesIO()
+        arrays: dict[str, Any] = {key: _as_array(value) for key, value in fill_context.items()}
+        np.savez_compressed(buffer, **arrays)
+        payloads[FILL_CONTEXT_FILENAME] = buffer.getvalue()
     publication = uuid4().hex
     commit = {
         "publication": publication,
-        "sha256": {name: hashlib.sha256(data.encode("utf-8")).hexdigest() for name, data in payloads.items()},
+        "sha256": {name: hashlib.sha256(data).hexdigest() for name, data in payloads.items()},
+        # These files are produced before core publication. Hashing them makes
+        # partial overwrites detectable even before the next writer acquires its marker.
+        "artifacts": {
+            Path(name).name: _artifact_digest(directory / Path(name).name)
+            for name in also_produced
+            if Path(name).name not in payloads
+        },
     }
     marker = directory / _WRITING_FILENAME
     with TemporaryDirectory(prefix=".record-", dir=directory) as staging:
         staged = Path(staging)
         for name, data in payloads.items():
-            (staged / (name + ".pending")).write_text(data, encoding="utf-8")
+            (staged / (name + ".pending")).write_bytes(data)
         (staged / _COMMIT_FILENAME).write_text(json.dumps(commit), encoding="utf-8")
         try:
             with marker.open("x") as handle:
@@ -626,8 +703,12 @@ def write_run_record(
         # Leave the marker on failure: readers must reject an interrupted replacement.
         for name in payloads:
             (staged / (name + ".pending")).replace(directory / name)
-        for name in set(OPTIONAL_ARTIFACT_FILENAMES).difference(payloads):
-            (directory / name).unlink(missing_ok=True)
+        produced = set(payloads) | {Path(name).name for name in also_produced}
+        stale = [directory / name for name in OPTIONAL_ARTIFACT_FILENAMES]
+        stale += [path for pattern in OPTIONAL_ARTIFACT_PATTERNS for path in directory.glob(pattern)]
+        for path in stale:
+            if path.name not in produced:
+                path.unlink(missing_ok=True)
         (staged / _COMMIT_FILENAME).replace(directory / _COMMIT_FILENAME)
         marker.unlink()
 
@@ -638,40 +719,70 @@ def write_run_record(
     }
     if LOSS_HISTORY_FILENAME in payloads:
         written["loss_history"] = directory / LOSS_HISTORY_FILENAME
+    if FILL_CONTEXT_FILENAME in payloads:
+        written["fill_context"] = directory / FILL_CONTEXT_FILENAME
 
     logger.info(f"Wrote generation record for run {run_id} to {directory}")
     return written
 
 
-def _record_payloads(directory: Path) -> dict[str, bytes]:
-    """Read one committed snapshot; legacy records still get run-ID validation."""
+def _record_payloads(
+    directory: Path,
+    *,
+    expected_commit: bytes | None = None,
+    artifacts: bool = False,
+    artifact_patterns: Sequence[str] | None = None,
+) -> dict[str, bytes]:
+    """Validate the bytes actually read between two identical publication markers."""
     marker = directory / _WRITING_FILENAME
     commit_path = directory / _COMMIT_FILENAME
     message = (
-        f"Record in {directory} is incomplete or changed during reading. "
-        "Wait for the writer to finish, or rewrite an interrupted run in a new directory."
+        f"Record publication in {directory} is incomplete or changed during reading (including replacement). "
+        "Reopen the completed run, or rewrite an interrupted run in a new directory."
     )
     if marker.exists():
         _fail_record(message)
     try:
         before = commit_path.read_bytes() if commit_path.exists() else None
+        if expected_commit is not None and before != expected_commit:
+            _fail_record(message)
+        manifest = json.loads(before) if before is not None else {}
         payloads = {name: (directory / name).read_bytes() for name in (CONFIG_FILENAME, CANDIDATES_FILENAME)}
-        history = directory / LOSS_HISTORY_FILENAME
-        if history.exists():
-            payloads[LOSS_HISTORY_FILENAME] = history.read_bytes()
+        for name in (LOSS_HISTORY_FILENAME, FILL_CONTEXT_FILENAME):
+            path = directory / name
+            if path.exists():
+                payloads[name] = path.read_bytes()
+        core_hashes = {name: hashlib.sha256(data).hexdigest() for name, data in payloads.items()}
+        if before is not None and manifest["sha256"] != core_hashes:
+            _fail_record(message)
+        if "artifacts" not in manifest:
+            # No publication-bound artifact identity in legacy records: take an
+            # eager snapshot at open instead of rereading a mutable directory later.
+            names = {"original_sequence.txt", "sequences.fasta", *OPTIONAL_ARTIFACT_FILENAMES}
+            names.update(path.name for pattern in OPTIONAL_ARTIFACT_PATTERNS for path in directory.glob(pattern))
+            for name in names - payloads.keys():
+                path = directory / name
+                if path.exists():
+                    payloads[name] = path.read_bytes()
+        elif artifacts:
+            for name, digest in manifest["artifacts"].items():
+                if Path(name).name != name:
+                    _fail_record(message)
+                if artifact_patterns is not None and not any(
+                    Path(name).match(pattern) for pattern in artifact_patterns
+                ):
+                    continue
+                data = (directory / name).read_bytes()
+                if hashlib.sha256(data).hexdigest() != digest:
+                    _fail_record(message)
+                payloads[name] = data
         after = commit_path.read_bytes() if commit_path.exists() else None
-    except FileNotFoundError:
+    except (FileNotFoundError, KeyError, TypeError, json.JSONDecodeError):
         _fail_record(message)
     if marker.exists() or before != after:
         _fail_record(message)
     if before is not None:
-        try:
-            hashes = json.loads(before)["sha256"]
-        except (ValueError, KeyError, TypeError):
-            _fail_record(message)
-        actual = {name: hashlib.sha256(data).hexdigest() for name, data in payloads.items()}
-        if hashes != actual:
-            _fail_record(message)
+        payloads[_COMMIT_FILENAME] = before
     return payloads
 
 
@@ -724,7 +835,35 @@ def read_run_record(run_dir: str | Path) -> RunRecord:
             pd.read_csv(BytesIO(payloads[LOSS_HISTORY_FILENAME])) if LOSS_HISTORY_FILENAME in payloads else None
         ),
         wandb=document.get("wandb"),
+        _commit=payloads.get(_COMMIT_FILENAME),
+        _legacy_artifacts=(payloads if "artifacts" not in json.loads(payloads.get(_COMMIT_FILENAME, b"{}")) else None),
     )
+
+
+def _as_array(value: Any) -> np.ndarray:
+    """Detach a tensor onto the CPU as an array, and pass an array through."""
+    if isinstance(value, torch.Tensor):
+        return value.detach().cpu().numpy()
+    return np.asarray(value)
+
+
+def read_fill_context(run_dir: str | Path) -> dict[str, np.ndarray] | None:
+    """Read a run's recorded fill context, or ``None`` when it recorded none.
+
+    Accepts the same paths as :func:`read_run_record`.
+    """
+    directory = _resolve_record_dir(run_dir)
+    if directory is None:
+        return None
+
+    return _decode_fill_context(_record_payloads(directory))
+
+
+def _decode_fill_context(payloads: Mapping[str, bytes]) -> dict[str, np.ndarray] | None:
+    if FILL_CONTEXT_FILENAME not in payloads:
+        return None
+    with np.load(BytesIO(payloads[FILL_CONTEXT_FILENAME])) as archive:
+        return {key: archive[key] for key in archive.files}
 
 
 def _resolve_record_dir(run_dir: str | Path) -> Path | None:

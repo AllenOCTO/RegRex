@@ -66,15 +66,27 @@ def matching_oracle_indices(
 ) -> list[int]:
     """Which of a run's recorded oracles *module* could be, by contract.
 
-    Empty when the run recorded no oracle contracts at all, which is how a caller
-    tells "no match" from "nothing to match against".
+    Equal contracts are disambiguated by recorded weights and structure. More
+    than one remaining match is ambiguous even if the query settings agree:
+    separately recorded random flanks can still differ.
     """
-    actual = oracle_contract(module, species)
-    return [
-        index
-        for index, entry in enumerate(recorded)
-        if all(entry.get(key) == value for key, value in actual.items() if value is not None)
-    ]
+    matches = []
+    for index, entry in enumerate(recorded):
+        query_species = entry.get("settings", {}).get("species", species)
+        available = getattr(module, "target_names", None)
+        if isinstance(available, Mapping) and query_species not in available:
+            continue
+        actual = oracle_contract(module, query_species)
+        if all(entry.get(key) == value for key, value in actual.items() if value is not None):
+            matches.append(index)
+    if len(matches) > 1:
+        weights, structure = _oracle_fingerprint(module), _structure_fingerprint(module)
+        matches = [
+            index
+            for index in matches
+            if recorded[index].get("weights") == weights and recorded[index].get("structure") == structure
+        ]
+    return matches
 
 
 def describe_contract_mismatch(recorded: Sequence[Mapping[str, Any]], module: Any, species: str | None = None) -> str:
@@ -110,6 +122,9 @@ def oracle_settings(target_config: Mapping[str, Any]) -> dict[str, Any]:
         "padding_mode": target_config.get("padding_mode", "random"),
         "species": target_config.get("species", "human"),
         "fill": target_config.get("fill"),
+        "target_names": target_config.get("target_names"),
+        "track_targets": target_config.get("track_targets"),
+        "sparsity_mode": target_config.get("sparsity_mode", "ignore"),
         "off_target": _OFF_TARGET_FOR_SPARSITY.get(
             target_config.get("sparsity_mode", "ignore"), target_config.get("sparsity_mode", "ignore")
         ),
@@ -119,23 +134,22 @@ def oracle_settings(target_config: Mapping[str, Any]) -> dict[str, Any]:
 def stated_targets(target_configs: Sequence[Mapping[str, Any]]) -> tuple[list[str], str | None]:
     """Which tracks a run designed for, and what competed with them.
 
-    Both paths say this, but not in the same words: the Python API states the
-    track names, while the CLI names them as the keys of ``track_targets``. What
-    competes is the sparsity mode in either case. Reading it back from the target
-    configurations is what lets one reader describe a run from either path.
-    A shared policy is None when the oracles use different sparsity modes.
+    Threshold-free declarations name on-target tracks and a competing scope.
+    Explicit CLI track/value targets are retained separately: a value of zero
+    can request suppression, so their keys cannot be inferred as on-targets.
     """
     names: list[str] = []
     modes: set[str] = set()
     for config in target_configs:
         stated = config.get("target_names")
         if not isinstance(stated, Sequence) or isinstance(stated, str):
-            targets = config.get("track_targets")
-            stated = list(targets) if isinstance(targets, Mapping) else []
+            stated = []
         for name in stated:
             if str(name) not in names:
                 names.append(str(name))
         modes.add(config.get("sparsity_mode", "ignore"))
+    if any(config.get("track_targets") for config in target_configs):
+        return names, None
     sparsity = next(iter(modes)) if len(modes) == 1 else "ignore" if not modes else None
     return names, None if sparsity is None else _OFF_TARGET_FOR_SPARSITY.get(sparsity, sparsity)
 
@@ -145,6 +159,7 @@ def composed_settings(
     models: Sequence[Any],
     target_configs: Sequence[Mapping[str, Any]],
     objective: Any = None,
+    resolved_objective: Any = None,
     declarations: Sequence[Mapping[str, Any] | None] | None = None,
     sequences: Any = None,
     initialization: Any = None,
@@ -180,7 +195,10 @@ def composed_settings(
     if target_metadata is not None:
         names = list(
             dict.fromkeys(
-                str(name) for metadata in target_metadata for name in (metadata["track_names_resolved"] or [])
+                str(name)
+                for config, metadata in zip(configs, target_metadata, strict=True)
+                if config.get("target_names") is not None
+                for name in (metadata["track_names_resolved"] or [])
             )
         )
         for settings, metadata in zip(per_oracle_settings, target_metadata, strict=True):
@@ -193,8 +211,10 @@ def composed_settings(
     declared = list(declarations or [None] * len(models))
     return {
         "on_target": names,
+        "track_targets": [config.get("track_targets") for config in target_configs],
         "off_target": off_target,
         "objective": _objective_name(objective),
+        "resolved_objective": _objective_name(resolved_objective if resolved_objective is not None else objective),
         "oracles": [
             {
                 "model_class": type(module).__name__,
@@ -218,8 +238,9 @@ def composed_settings(
 def _objective_name(objective: Any) -> Any:
     """Describe the objective that ranked the candidates.
 
-    A preset name is enough when one was asked for. A live objective is described
-    by what it composes instead: two objectives of different classes, or the same
+    Unexecuted previews may name a preset; executed records describe the resolved
+    objective structure. A live objective is described by
+    what it composes: two objectives of different classes, or the same
     class weighting its components differently, decide different candidates, and a
     name that cannot tell them apart merges two experiments into one identity.
     """

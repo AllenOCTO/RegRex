@@ -3,42 +3,22 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
 import torch
 
 from regrex.utils.logger import setup_logger
 
+from ._contracts import _ReadOnlyMapping
+
 if TYPE_CHECKING:
     from .model import Model
 
 
 logger = setup_logger(__name__)
-
-
-class _ReadOnlyMapping[K, V](Mapping[K, V]):
-    """Shallow snapshot with standard pickle/deepcopy support, including asdict."""
-
-    __slots__ = ("_data",)
-
-    def __init__(self, values: Mapping[K, V]) -> None:
-        self._data = MappingProxyType(dict(values))
-
-    def __getitem__(self, key: K) -> V:
-        return self._data[key]
-
-    def __iter__(self) -> Iterator[K]:
-        return iter(self._data)
-
-    def __len__(self) -> int:
-        return len(self._data)
-
-    def __reduce__(self) -> tuple[type[_ReadOnlyMapping[K, V]], tuple[dict[K, V]]]:
-        return type(self), (dict(self._data),)
 
 
 def _same_metric(actual: float | torch.Tensor, expected: float | torch.Tensor) -> bool:
