@@ -7,11 +7,13 @@ when no run is active. These exercise a real generation on a synthetic oracle.
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 import torch
+import wandb
 
 from regrex.generating import read_record
 from regrex.generating._artifacts import RunOutputContext, flat_paths, save_sequences
@@ -32,17 +34,33 @@ def run(tmp_path_factory):
     return engine, results
 
 
+@pytest.fixture
+def active_run(tmp_path):
+    """A genuinely active W&B run that uploads nothing and needs no credential.
+
+    Disabled mode gives a real ``Run``, so every reporting branch executes instead
+    of returning at the ``wandb.run`` guard; only the transport is inert.
+    """
+    started = wandb.init(mode="disabled", project="t55-reporting", dir=str(tmp_path))
+    try:
+        yield started
+    finally:
+        wandb.finish()
+
+
 def test_a_run_writes_its_outputs_with_no_wandb_run(run):
     """The files a design is for do not depend on reporting being configured."""
     engine, results = run
-    import wandb
 
     assert wandb.run is None
     produced = results["save_paths"]
     assert (engine.output_path / "sequences.fasta").exists()
     assert (engine.output_path / "original_sequence.txt").exists()
-    for path in flat_paths({key: produced[key] for key in ("original", "designed", "fasta")}):
-        assert str(path)
+    required = flat_paths({key: produced[key] for key in ("original", "designed", "fasta")})
+    # One file per designed candidate, plus the reference and the FASTA.
+    assert len(required) == len(results["designed_sequences"]) + 2
+    for path in required:
+        assert Path(path).is_file(), f"{path} was reported but not written"
     assert results["run_id"]
 
 
@@ -81,18 +99,28 @@ def test_reporting_is_silent_without_an_active_run(run, report):
     table.assert_not_called()
 
 
-def test_reporting_does_not_touch_the_candidates_or_their_order(run):
-    """Reporting observes the run; it never decides what the run produced."""
+def test_reporting_does_not_touch_the_candidates_or_their_order(run, active_run):
+    """Reporting observes the run; it never decides what the run produced.
+
+    The whole reporting path runs here, heatmaps and tables included, because a
+    check made with reporting switched off cannot see reporting corrupt anything.
+    """
     _engine_unused, results = run
     before_sequences = results["designed_sequences"].clone()
-    before_order = results["candidate_order"]
+    before_predictions = results["designed_predictions"].clone()
+    before_order = list(results["candidate_order"])
     before_losses = None if results.get("objective_losses") is None else results["objective_losses"].clone()
 
-    with patch("wandb.run", None):
-        log_results(results)
+    log_results(results)
+
+    # Reporting reached the end: without this, everything below would also hold
+    # for a run that returned at its first guard.
+    assert active_run.summary["design/design_length"] == results["model_info"]["design_length"]
+    assert "design/improvement" in active_run.summary
 
     torch.testing.assert_close(results["designed_sequences"], before_sequences)
-    assert results["candidate_order"] == before_order
+    torch.testing.assert_close(results["designed_predictions"], before_predictions)
+    assert list(results["candidate_order"]) == before_order
     if before_losses is not None:
         torch.testing.assert_close(results["objective_losses"], before_losses)
 

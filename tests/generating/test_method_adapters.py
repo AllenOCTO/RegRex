@@ -12,6 +12,11 @@ import pytest
 
 from regrex.generating._methods import METHODS, OWNED_METHOD_KEYS, method_adapter
 
+# The parameters the public API sets from its own arguments, spelled out here rather
+# than read from the implementation. A key dropped from OWNED_METHOD_KEYS then leaks
+# into a replay, and the leak has to fail a test instead of travelling with it.
+PUBLIC_ARGUMENT_KEYS = ("n_samples", "input_mask", "trajectory_interval", "return_history")
+
 
 def test_the_lookup_answers_for_every_configurable_method():
     """Every name a config may select resolves to an adapter that names itself."""
@@ -129,15 +134,20 @@ def test_ledidi_requires_a_zero_legacy_weight_only_under_a_composition():
     adapter.check_configuration(method_params={"l": 0.25}, generation_objective=object(), loss_balance=None)
 
 
+def test_the_owned_keys_are_exactly_the_arguments_the_public_api_sets():
+    """One list of them, so a new public argument cannot quietly stay replayable."""
+    assert set(OWNED_METHOD_KEYS) == set(PUBLIC_ARGUMENT_KEYS)
+
+
 @pytest.mark.parametrize("name", ["ledidi", "gradabeam"])
 def test_replay_reads_recorded_parameters_back_without_the_owned_keys(name, tmp_path):
     """Keys the public API sets from its own arguments are not replayed as parameters."""
-    recorded = dict.fromkeys(OWNED_METHOD_KEYS, "recorded") | {"max_iter": 5, "beam_size": 4}
+    recorded = dict.fromkeys(PUBLIC_ARGUMENT_KEYS, "recorded") | {"max_iter": 5, "beam_size": 4}
     method_params, recipes = method_adapter(name).replay_parameters(
         recorded, stated={}, chosen={}, executed=True, prepared_objective=False, path=tmp_path / "job.yaml"
     )
-    assert set(method_params) & set(OWNED_METHOD_KEYS) == set()
-    assert method_params["max_iter"] == 5
+    # The whole mapping, so a key that survives the filter is a failure here.
+    assert method_params == {"max_iter": 5, "beam_size": 4}
     assert recipes == {}
 
 
