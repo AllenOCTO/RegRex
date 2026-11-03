@@ -64,12 +64,16 @@ def test_negative_index_resolves_from_the_end():
 
 
 def test_padded_input_warns_and_stays_uniform(caplog):
-    """Padding is uniform N, editable like any other position, so it must be announced."""
+    """Uniform padding has method-specific edit protection, which the warning explains."""
     seq_data = SequenceData(["ACGTACGT"], input_length=16)
 
     with caplog.at_level(logging.WARNING, logger="regrex.data.inputs.sequences"):
         provider = SequenceDataProvider(seq_data)
     assert "padded at 8 of 16 positions" in caplog.text
+    assert "GrAdaBeam keeps fill positions fixed" in caplog.text
+    assert "Ledidi can edit fill" in caplog.text
+    assert "design_window (Python API)" in caplog.text
+    assert "generator.method_params.input_mask (CLI)" in caplog.text
 
     served = provider.get_sequences(1)
     padded = seq_data.padding_mask[0]

@@ -51,6 +51,10 @@ counts one changed position and A→C→A counts zero. Protected positions, N an
 remain fixed in GrAdaBeam independently of the cap. Zero budget or no mutable
 positions returns one unchanged reference with a recorded stopping reason.
 
+Ledidi does not automatically freeze fill in a padded starting sequence. Restrict
+its editable region with `design_window=(start, end)` in Python, or list the fill
+positions in `generator.method_params.input_mask` in CLI jobs.
+
 GrAdaBeam requires an explicit experiment seed and fixed fill. Its upstream
 `ModelWrapper` owns the bounded cache for one run; models, objectives and contexts
 never share that cache. The integration pins upstream 0.2.1 at

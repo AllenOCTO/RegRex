@@ -555,8 +555,10 @@ class SequenceDataProvider(SequenceProvider):
     layout ``(1, 4, L)``. Encoding, padding and cropping are handled by the container.
     An explicit *index* is required when the container contains multiple sequences.
 
-    Preserves the container's authoritative content mask so generation keeps fill
-    positions fixed. Padding uses ``0.25`` per base, distinct from ``N`` (all zeros).
+    Preserves the container's authoritative content mask. GrAdaBeam keeps fill
+    positions fixed. Ledidi can edit fill: restrict ``design_window`` in the
+    Python API or freeze fill via ``generator.method_params.input_mask`` in CLI
+    jobs. Padding uses ``0.25`` per base, distinct from ``N`` (all zeros).
 
     Parameters
     ----------
@@ -588,7 +590,8 @@ class SequenceDataProvider(SequenceProvider):
             logger.warning(
                 f"Starting sequence {self.index} is padded at {n_padded} of "
                 f"{seq_data.input_length} positions. Padding uses 0.25 per base, distinct "
-                "from N (all zeros). The content mask keeps fill positions fixed during generation."
+                "from N (all zeros). GrAdaBeam keeps fill positions fixed. Ledidi can edit fill: "
+                "restrict design_window (Python API) or freeze fill via generator.method_params.input_mask (CLI)."
             )
 
     def get_content_mask(self) -> torch.Tensor:
