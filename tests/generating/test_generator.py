@@ -49,7 +49,7 @@ class MockEnformer(nn.Module):
         self.output_shape = output_shape
         self.track_value = track_value
         self.target_names = [f"track_{i}" for i in range(output_shape[1])]
-        self.model = Mock()
+        self.model = torch.nn.Identity()
         self.model.use_checkpointing = False
 
     def forward(self, x):
@@ -400,7 +400,6 @@ class TestLedidiGenerator:
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_explicit_ledidi_device_controls_pipeline(self, mock_ledidi_with_callback):
         model = MockEnformer(output_shape=(1, 1))
-        model.to = Mock(return_value=model)
         provider = RandomSequenceProvider(length=16)
         captured = {}
 
@@ -421,10 +420,11 @@ class TestLedidiGenerator:
         with (
             patch("torch.cuda.is_available", return_value=True),
             patch("torch.cuda.device_count") as mock_device_count,
+            patch.object(MockEnformer, "to", return_value=model) as mock_to,
         ):
             generator.generate()
 
-        model.to.assert_called_once_with(torch.device("cpu"))
+        mock_to.assert_called_once_with(torch.device("cpu"))
         mock_device_count.assert_not_called()
         assert captured == {
             "sequence_device": torch.device("cpu"),
@@ -1798,12 +1798,12 @@ class TestPrepareTargetFromIndices:
     def test_missing_tracks_raises(self):
         gen = _make_generator(target_config={"signals": [1.0], "species": "human", "reduce": "mean"})
         with pytest.raises(ValueError, match="tracks"):
-            gen._prepare_target_from_indices(torch.device("cpu"), config=gen.target_configs[0])
+            gen._prepare_target_from_indices(torch.device("cpu"), config=gen.target_configs[0], model=gen.models[0])
 
     def test_missing_signals_raises(self):
         gen = _make_generator(target_config={"tracks": [0], "species": "human", "reduce": "mean"})
         with pytest.raises(ValueError, match="signals"):
-            gen._prepare_target_from_indices(torch.device("cpu"), config=gen.target_configs[0])
+            gen._prepare_target_from_indices(torch.device("cpu"), config=gen.target_configs[0], model=gen.models[0])
 
     def test_integer_tracks(self):
         gen = _make_generator(
@@ -1815,9 +1815,9 @@ class TestPrepareTargetFromIndices:
             }
         )
         target_tracks, y_bar, metadata = gen._prepare_target_from_indices(
-            torch.device("cpu"), config=gen.target_configs[0]
+            torch.device("cpu"), config=gen.target_configs[0], model=gen.models[0]
         )
-        assert target_tracks == 3
+        assert target_tracks == [0, 1, 2]
         assert metadata["selected_tracks"] == [0, 1, 2]
         assert y_bar.shape == (1, 3)
 
@@ -1831,7 +1831,7 @@ class TestPrepareTargetFromIndices:
             }
         )
         target_tracks, y_bar, metadata = gen._prepare_target_from_indices(
-            torch.device("cpu"), config=gen.target_configs[0]
+            torch.device("cpu"), config=gen.target_configs[0], model=gen.models[0]
         )
         assert target_tracks == [5, 10]
         assert metadata["selected_tracks"] == [5, 10]
@@ -2562,6 +2562,8 @@ class TestHeterogeneousMultiModelTrackNames:
         meta1 = {
             "track_names_resolved": ["a", "b"],
             "track_indices": [0, 1],
+            "on_target_prediction_indices": [0, 1],
+            "selected_tracks": [0, 1],
             "signal_values": [1.0, 2.0],
             "track_spec": {"a": 1.0, "b": 2.0},
             "sparsity_mode": "ignore",
@@ -2571,6 +2573,8 @@ class TestHeterogeneousMultiModelTrackNames:
         meta2 = {
             "track_names_resolved": ["c"],
             "track_indices": [0],
+            "on_target_prediction_indices": [0],
+            "selected_tracks": None,
             "signal_values": [3.0],
             "track_spec": {"c": 3.0},
             "sparsity_mode": "zero",
@@ -2580,11 +2584,12 @@ class TestHeterogeneousMultiModelTrackNames:
         agg = LedidiGenerator._aggregate_metadata([meta1, meta2])
 
         assert agg["track_names_resolved"] == ["a", "b", "c"]
-        # meta2 indices should be offset by meta1's n_total_tracks (5)
-        assert agg["track_indices"] == [0, 1, 5]
+        # meta2 indices are offset by the two predictions selected from meta1
+        assert agg["prediction_indices"] == [0, 1, 2]
         assert agg["signal_values"] == [1.0, 2.0, 3.0]
         assert agg["track_spec"] == {"a": 1.0, "b": 2.0, "c": 3.0}
-        assert agg["sparsity_mode"] == "zero"  # non-ignore wins
+        assert agg["sparsity_mode"] == "mixed"
+        assert agg["n_prediction_tracks"] == 5
         assert agg["n_specified_tracks"] == 3
         assert agg["n_total_tracks"] == 8  # 5 + 3
 
@@ -2592,7 +2597,7 @@ class TestHeterogeneousMultiModelTrackNames:
         """_aggregate_metadata with empty list returns sensible defaults."""
         agg = LedidiGenerator._aggregate_metadata([])
         assert agg["track_names_resolved"] is None
-        assert agg["track_indices"] == []
+        assert agg["prediction_indices"] == []
         assert agg["signal_values"] == []
         assert agg["sparsity_mode"] == "ignore"
 
@@ -2601,6 +2606,8 @@ class TestHeterogeneousMultiModelTrackNames:
         meta1 = {
             "track_names_resolved": ["a"],
             "track_indices": [0],
+            "on_target_prediction_indices": [0],
+            "selected_tracks": None,
             "signal_values": [1.0],
             "track_spec": {"a": 1.0},
             "sparsity_mode": "ignore",
@@ -2610,6 +2617,8 @@ class TestHeterogeneousMultiModelTrackNames:
         meta2 = {
             "track_names_resolved": None,
             "track_indices": [],
+            "on_target_prediction_indices": [],
+            "selected_tracks": None,
             "signal_values": [],
             "track_spec": {},
             "sparsity_mode": "ignore",
@@ -2618,7 +2627,7 @@ class TestHeterogeneousMultiModelTrackNames:
         }
         agg = LedidiGenerator._aggregate_metadata([meta1, meta2])
         assert agg["track_names_resolved"] == ["a"]
-        assert agg["track_indices"] == [0]
+        assert agg["prediction_indices"] == [0]
         assert agg["n_total_tracks"] == 13  # 3 + 10
 
 
@@ -2708,8 +2717,9 @@ class TestMultiModelTrackTargetsGenerate:
         assert results["target_predictions"].shape == (1, 2)
         # First model should have name-based metadata
         assert results["target_metadata"][0]["track_names_resolved"] == ["alpha"]
-        # Second model has index-based metadata (no track_names_resolved)
-        assert results["target_metadata"][1]["track_names_resolved"] is None
+        # Index selection is resolved against the second oracle, not the first.
+        assert results["target_metadata"][1]["track_names_resolved"] == ["gamma"]
+        assert results["target_metadata"][1]["track_indices"] == [0]
 
 
 class TestMultiModelFastaOutput:
@@ -2780,8 +2790,8 @@ class TestMultiModelFastaOutput:
         assert "optimized_predictions" in fasta
 
     @patch("regrex.generating.generator.ledidi_with_callback")
-    def test_single_model_fasta_backward_compat(self, mock_ledidi_with_callback, tmp_path):
-        """Single-model index-based FASTA output uses legacy format."""
+    def test_single_model_fasta_names_selected_tracks(self, mock_ledidi_with_callback, tmp_path):
+        """Index-selected FASTA predictions use their biological track names."""
         model = MockEnformer(track_value=1.0)
         provider = RandomSequenceProvider(length=256, random_state=42)
 
@@ -2802,9 +2812,9 @@ class TestMultiModelFastaOutput:
         fasta = (tmp_path / "sequences.fasta").read_text()
         assert ">original sequence" in fasta
         assert ">designed" in fasta
-        # Legacy format includes prediction and improvement
-        assert "prediction=" in fasta
-        assert "improvement=" in fasta
+        assert ">optimized_predictions: track_0: 1.00" in fasta
+        parsed = parse_design_fasta(str(tmp_path / "sequences.fasta"))
+        assert parsed["opt_track_0"].tolist() == [1.0]
 
 
 class TestEmptyModelsValidation:
@@ -3126,15 +3136,16 @@ class _TrackingObjective(WeightedCompositeObjective):
         return result
 
 
+def _first_three_a_prediction(x: torch.Tensor, **_kwargs) -> torch.Tensor:
+    return x[:, 0, :3] + 1
+
+
 class TestGenerationObjectiveIntegration:
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_objective_drives_optimization_ranking_and_diagnostics(self, mock_ledidi_with_callback, tmp_path) -> None:
         model = MockEnformer(output_shape=(1, 3))
 
-        def predict_on_design(x: torch.Tensor, **_kwargs) -> torch.Tensor:
-            return x[:, 0, :3] + 1
-
-        model.predict_on_design = predict_on_design
+        model.predict_on_design = _first_three_a_prediction
         optimized = torch.zeros(3, 4, 16)
         optimized[:, 1, :] = 1
         optimized[:, 0, 0] = torch.tensor([0.1, 0.9, 0.5])
@@ -3424,6 +3435,7 @@ class TestGenerationObjectiveIntegration:
             patch("regrex.generating.generator.wandb.run") as mock_run,
             patch("regrex.generating.generator.wandb.log") as mock_log,
         ):
+            mock_run.configure_mock(id="test", project="test", entity="test", url=None)
             mock_run.__bool__ = lambda _self: True
             generator.generate()
 

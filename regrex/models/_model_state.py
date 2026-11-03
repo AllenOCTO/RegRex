@@ -84,6 +84,20 @@ def _state_digest(module: BaseModel) -> dict[str, str]:
     return digests
 
 
+def state_fingerprint(module: BaseModel) -> str:
+    """Return one short digest of a module's whole state, for recording which oracle ran.
+
+    Built from :func:`_state_digest`, so every dtype a model can hold is covered:
+    hashing the raw bytes directly through numpy rejects ``bfloat16``, which has no
+    numpy equivalent, and a run should not fail over how its provenance is computed.
+    """
+    combined = hashlib.sha256()
+    for name, digest in sorted(_state_digest(module).items()):
+        combined.update(name.encode("utf-8"))
+        combined.update(digest.encode("ascii"))
+    return combined.hexdigest()[:16]
+
+
 class _ModelState:
     """Instance-owned Model state; see the module docstring.
 

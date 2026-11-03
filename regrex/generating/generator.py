@@ -9,7 +9,8 @@ import math
 import os
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -19,8 +20,17 @@ import wandb
 from ledidi import Ledidi
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
-from regrex.data.inputs.sequences import SequenceProvider
+from regrex.data.inputs.sequences import SequenceDataProvider, SequenceProvider
+from regrex.generating._randomness import content_fingerprint, execution_randomness, provider_sequences, stream_seed
+from regrex.generating._record import (
+    build_candidate_table,
+    build_loss_history,
+    run_id_for,
+    write_run_record,
+)
+from regrex.generating._settings import SETTINGS_KEY, composed_settings, oracle_track_names
 from regrex.generating.edit_policy import EditAccounting, HardEditBudget, validate_edit_fraction
+from regrex.generating.evaluation import rank_candidates, reorder, score_candidates
 from regrex.generating.loss_composition import NormalizedLossComposition
 from regrex.generating.objectives import WeightedCompositeObjective
 from regrex.models.base import BaseModel
@@ -752,6 +762,7 @@ class LoggingWrapper(torch.nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Forward pass through the oracle with periodic W&B logging."""
         self.call_count += 1
+        predictions = self.oracle(x)
 
         # Log periodically during optimization
         if self.call_count % self.log_every_n == 0:
@@ -760,8 +771,8 @@ class LoggingWrapper(torch.nn.Module):
                     # Calculate number of edits from original
                     n_edits = self.edit_accounting.edit_counts(x)
 
-                    # Get predictions
-                    y = self.oracle(x)  # (B, n_tracks)
+                    # Logging observes the same realization used for optimization.
+                    y = predictions.detach()  # (B, n_tracks)
 
                     # Compute sequence composition for first sample in batch
                     stats = compute_sequence_stats(x[0])
@@ -796,8 +807,7 @@ class LoggingWrapper(torch.nn.Module):
                             }
                         )
 
-        # Always call oracle
-        return self.oracle(x)
+        return predictions
 
 
 def _coerce_fill_config(raw: "Any") -> "FillConfig | None":
@@ -844,6 +854,12 @@ class DesignOracle(torch.nn.Module):
         self.padding_mode = padding_mode
         self.species = species
         self.fill = fill
+        self._fill_call_index = 0
+        self._fill_seed = fill.seed if fill is not None else None
+        if fill is not None and fill.resample_each_call and self._fill_seed is None:
+            # Engines resolve this seed before construction. Standalone oracles
+            # inherit the caller's Torch state without consuming global randomness.
+            self._fill_seed = stream_seed({"initial_state": content_fingerprint(torch.get_rng_state())}, "oracle-fill")
         self._fill_template: torch.Tensor | None
         self.register_buffer("_fill_template", None, persistent=False)
 
@@ -881,7 +897,16 @@ class DesignOracle(torch.nn.Module):
         # implementations that predate the `fill` parameter keep working.
         # `return_content_mask` is left False here, so the result is a Tensor.
         if self.fill is not None:
-            if isinstance(self.model, BaseModel) and not self.fill.resample_each_call:
+            fill = self.fill
+            if fill.resample_each_call:
+                # Every strategy receives the advancing seed, including shuffles
+                # that consume a seed directly rather than the fill's Torch RNG.
+                seed = self._fill_seed
+                if self._fill_call_index:
+                    seed = stream_seed({"initial_state": seed}, f"fill-call-{self._fill_call_index}")
+                fill = replace(fill, seed=seed)
+                self._fill_call_index += 1
+            if isinstance(self.model, BaseModel) and not fill.resample_each_call:
                 if self._fill_template is None:
                     from regrex.utils.fill_strategies import fill_design_to_length
 
@@ -889,7 +914,7 @@ class DesignOracle(torch.nn.Module):
                         x.permute(0, 2, 1),
                         self.model.input_length,
                         self.model.bin_size,
-                        self.fill,
+                        fill,
                     )
                     self._fill_template = template.detach()
                 out = self.model.predict_on_design(
@@ -897,7 +922,7 @@ class DesignOracle(torch.nn.Module):
                     reduce=self.reduce,
                     target_tracks=self.target_tracks,
                     species=self.species,
-                    fill=self.fill,
+                    fill=fill,
                     fill_template=self._fill_template,
                 )
             else:
@@ -911,7 +936,7 @@ class DesignOracle(torch.nn.Module):
                     reduce=self.reduce,
                     target_tracks=self.target_tracks,
                     species=self.species,
-                    fill=self.fill,
+                    fill=fill,
                 )
         else:
             out = self.model.predict_on_design(
@@ -971,6 +996,8 @@ class LedidiGenerator:
         loss_balance: NormalizedLossComposition | None = None,
         initialization_sequence_provider: SequenceProvider | None = None,
         hard_edit_budget_fraction: float | None = None,
+        run_config: Mapping[str, Any] | None = None,
+        seed: int | None = None,
     ):
         # Convert Hydra ListConfig/DictConfig to plain Python types
         if isinstance(models, ListConfig):
@@ -1017,6 +1044,13 @@ class LedidiGenerator:
             _validate_zero_legacy_weight(self.ledidi_params.get("l", 0.0), "ledidi_params.l")
         self.loss_balance = loss_balance
         self.logging_config = logging_config or {}
+        # The replayable configuration belongs to whoever composed the run: the CLI
+        # passes its Hydra config, the Python API passes what it composed. Falling
+        # back to this generator's own parameters keeps the record honest about what
+        # it actually knows, rather than inventing a config that was never composed.
+        # Stored as given; the record canonicalises it when writing.
+        self.run_config: Mapping[str, Any] | None = run_config
+        self.seed = seed
         self.output_path = Path(output_path)
         self.log_all_predictions = log_all_predictions
 
@@ -1204,6 +1238,9 @@ class LedidiGenerator:
         y_bar = y_bar.to(device).unsqueeze(0)  # (1, n_tracks)
 
         target_tracks = metadata["selected_tracks"]
+        metadata["on_target_prediction_indices"] = (
+            list(range(len(resolved_indices))) if sparsity_mode == "ignore" else list(resolved_indices)
+        )
         if self.generation_objective is not None:
             metadata["targets_derived_from_model"] = targets_derived_from_model
             metadata["n_objective_tracks"] = y_bar.shape[1]
@@ -1223,57 +1260,55 @@ class LedidiGenerator:
         return target_tracks, y_bar, metadata
 
     def _prepare_target_from_indices(
-        self,
-        device: torch.device,
-        config: dict,
+        self, device: torch.device, config: dict, model: BaseModel
     ) -> tuple[list[int], torch.Tensor, dict]:
-        """
-        Prepare target configuration using legacy track indices.
-
-        Args:
-            device: Target device for tensors.
-            config: Target config dict.
-
-        Returns:
-            Tuple of (target_tracks, y_bar, metadata)
-        """
-
+        """Resolve original-oracle indices, preserving their selected prediction order."""
         target_tracks = config.get("tracks")
-        if target_tracks is None:
-            msg = "'tracks' not specified in target_config"
-            logger.error(msg)
-            raise ValueError(msg)
-
         signals = config.get("signals")
-        if signals is None:
-            msg = "'signals' not specified in target_config"
-            logger.error(msg)
-            raise ValueError(msg)
+        if target_tracks is None or signals is None:
+            message = "Index-based targets require both tracks and signals."
+            logger.error(message)
+            raise ValueError(message)
+        names = oracle_track_names(model, config.get("species", "human"))
+        if isinstance(target_tracks, int) and not isinstance(target_tracks, bool):
+            selected = list(range(target_tracks))
+        else:
+            selected = target_tracks
 
-        # Convert to tensor
-        y_bar = torch.tensor(signals, device=device, dtype=torch.float32).unsqueeze(0)  # (1, n_tracks)
-
-        # Create minimal metadata for compatibility
+        error = None
+        if not isinstance(selected, (list, tuple)) or not selected:
+            error = "tracks must be a positive count or a nonempty list of oracle indices."
+        elif any(isinstance(index, bool) or not isinstance(index, int) for index in selected):
+            error = "Track indices must be integers; booleans are not track indices."
+        elif any(index < 0 or index >= len(names) for index in selected):
+            error = f"Track indices must be within [0, {len(names)})."
+        elif len(set(selected)) != len(selected):
+            error = "Track indices must be distinct."
+        if error is not None:
+            logger.error(error)
+            raise ValueError(error)
+        selected = list(selected)
+        if len(signals) != len(selected):
+            message = "signals must contain one value per selected oracle track, in the same order."
+            logger.error(message)
+            raise ValueError(message)
+        resolved = [names[index] for index in selected]
+        y_bar = torch.tensor(signals, device=device, dtype=torch.float32).unsqueeze(0)
         metadata = {
-            "track_spec": {f"track_{i}": v for i, v in enumerate(signals)},
-            "track_indices": list(range(len(signals))),
+            "track_spec": dict(zip(resolved, signals, strict=True)),
+            "track_indices": selected,
             "signal_values": signals,
-            "selected_tracks": list(target_tracks)
-            if not isinstance(target_tracks, int)
-            else list(range(target_tracks)),
+            "selected_tracks": selected,
             "sparsity_mode": "ignore",
-            "n_specified_tracks": len(signals),
-            "n_total_tracks": len(signals),
-            "track_names_resolved": None,
+            "n_specified_tracks": len(selected),
+            "n_total_tracks": len(names),
+            "track_names_resolved": resolved,
+            "on_target_prediction_indices": list(range(len(selected))),
         }
-
         if self.generation_objective is not None:
             metadata["targets_derived_from_model"] = False
-            metadata["n_objective_tracks"] = y_bar.shape[1]
-
-        logger.info(f"Using legacy index-based configuration with {len(signals)} tracks")
-
-        return target_tracks, y_bar, metadata
+            metadata["n_objective_tracks"] = len(selected)
+        return selected, y_bar, metadata
 
     @staticmethod
     def _objective_on_target_indices(metadata: list[dict]) -> list[int]:
@@ -1310,16 +1345,22 @@ class LedidiGenerator:
             :data:`CANDIDATE_ORDER_SAMPLE` for draws in the order they were taken.
             The saved filenames and headers use the same word.
         """
-        logger.info("Starting sequence generation workflow...")
-
         configured_device = self.ledidi_params.get("device")
         device = torch.device(
             configured_device if configured_device is not None else ("cuda" if torch.cuda.is_available() else "cpu")
         )
+        with execution_randomness(self.seed, device) as randomness:
+            return self._generate(target_indices, randomness, device)
+
+    def _generate(
+        self, target_indices: int | list | None, randomness: dict[str, Any], device: torch.device
+    ) -> dict[str, Any]:
+        """Execute after the randomness contract has been captured."""
+        logger.info("Starting sequence generation workflow...")
 
         # self.models and self.target_configs are already normalised to lists
         models = self.models
-        configs = self.target_configs
+        configs = [dict(config) for config in self.target_configs]
 
         if len(models) != len(configs):
             msg = (
@@ -1328,6 +1369,20 @@ class LedidiGenerator:
             )
             logger.error(msg)
             raise ValueError(msg)
+
+        # Resolve stochastic fill before the first oracle call. BaseModel's implicit
+        # fill otherwise seeds from entropy, independently of the experiment streams.
+        from regrex.utils.fill_strategies import FillConfig
+
+        for index, (model, config) in enumerate(zip(models, configs, strict=True)):
+            fill = _coerce_fill_config(config.get("fill"))
+            if fill is None and isinstance(model, BaseModel):
+                fill = FillConfig(strategy=config.get("padding_mode", "random"))
+                config["padding_mode"] = "random"
+            if fill is not None:
+                config["fill"] = (
+                    replace(fill, seed=stream_seed(randomness, f"oracle-{index}-fill")) if fill.seed is None else fill
+                )
 
         # Move all models to device
         for i, m in enumerate(models):
@@ -1349,11 +1404,11 @@ class LedidiGenerator:
                         f"Consider increasing to {suggested_batch_size} for better GPU utilization."
                     )
 
-        X = self.sequence_provider.get_sequences(1).to(device)  # natural sequence A
+        X = provider_sequences(self.sequence_provider, randomness, "reference").to(device)  # natural sequence A
         initialization = (
             X
             if self.initialization_sequence_provider is None
-            else self.initialization_sequence_provider.get_sequences(1).to(device)
+            else provider_sequences(self.initialization_sequence_provider, randomness, "initialization").to(device)
         )
         edit_accounting = EditAccounting(X)
         edit_accounting.diagnostics(initialization, initialization)
@@ -1383,7 +1438,7 @@ class LedidiGenerator:
             if "track_targets" in config_i or "target_names" in config_i:
                 tracks_i, y_bar_i, meta_i = self._prepare_target_from_names(device, model=model_i, config=config_i)
             else:
-                tracks_i, y_bar_i, meta_i = self._prepare_target_from_indices(device, config=config_i)
+                tracks_i, y_bar_i, meta_i = self._prepare_target_from_indices(device, config=config_i, model=model_i)
 
             per_model_oracles.append(
                 DesignOracle(
@@ -1547,48 +1602,41 @@ class LedidiGenerator:
                 dim=0,
             )
 
-        objective_losses = None
-        objective_component_losses = None
-        candidate_loss_contributions = None
+        # Scoring finished candidates and putting them in an order live in
+        # regrex.generating.evaluation. The objective stays here because it is what
+        # Ledidi optimized; judging the result of that optimization is a separate job.
+        scores = None
         # Without an objective nothing scores the candidates, so they stay in draw order.
         candidate_order = CANDIDATE_ORDER_SAMPLE
+        candidate_ranking = None
         if prepared_objective_loss is not None:
-            objective_losses = prepared_objective_loss.per_sequence_loss(y_hat, y_bar)
-            objective_component_losses = prepared_objective_loss.component_per_sequence_losses(y_hat, y_bar)
-            ranking_loss = objective_losses
-            if self.loss_balance is not None:
-                edit_fraction = edit_accounting.edit_counts(X_bar).to(objective_losses.dtype) / design_length
-                contributions = self.loss_balance.compose(objective_losses, edit_fraction)
-                ranking_loss = contributions.total_loss
-                candidate_loss_contributions = {
-                    "edit_fraction": edit_fraction,
-                    "normalized_output_loss": contributions.normalized_output_loss,
-                    "normalized_input_loss": contributions.normalized_input_loss,
-                    "weighted_output_contribution": contributions.weighted_output_contribution,
-                    "weighted_input_contribution": contributions.weighted_input_contribution,
-                    "total_loss": contributions.total_loss,
-                }
+            scores = score_candidates(
+                prepared_objective_loss,
+                y_hat,
+                y_bar,
+                loss_balance=self.loss_balance,
+                edit_fractions=(
+                    None
+                    if self.loss_balance is None
+                    else edit_accounting.edit_counts(X_bar).to(y_hat.dtype) / design_length
+                ),
+            )
             candidate_order = CANDIDATE_ORDER_RANK
-            ranking = torch.argsort(ranking_loss, stable=True)
-            X_bar = X_bar.index_select(0, ranking.to(X_bar.device))
-            y_hat = y_hat.index_select(0, ranking)
-            objective_losses = objective_losses.index_select(0, ranking)
-            objective_component_losses = {
-                name: component_losses.index_select(0, ranking)
-                for name, component_losses in objective_component_losses.items()
-            }
-            if candidate_loss_contributions is not None:
-                candidate_loss_contributions = {
-                    name: values.index_select(0, ranking) for name, values in candidate_loss_contributions.items()
-                }
-            if hard_budget is not None:
-                hard_budget = HardEditBudget(
-                    fraction=hard_budget.fraction,
-                    allowance=hard_budget.allowance,
-                    candidate_counts=hard_budget.candidate_counts.index_select(0, ranking),
-                    feasible=hard_budget.feasible.index_select(0, ranking),
-                    retained_indices=hard_budget.retained_indices.index_select(0, ranking),
-                )
+            ranking = rank_candidates(scores)
+            # Keep the permutation: sorting otherwise discards which draw each
+            # candidate came from, and that is the only order that never changes.
+            candidate_ranking = ranking.detach().cpu()
+            X_bar, y_hat, scores, hard_budget = reorder(
+                ranking,
+                sequences=X_bar,
+                predictions=y_hat,
+                scores=scores,
+                budget=hard_budget,
+            )
+
+        objective_losses = None if scores is None else scores.objective_losses
+        objective_component_losses = None if scores is None else scores.component_losses
+        candidate_loss_contributions = None if scores is None else scores.contributions
 
         leader = "best" if candidate_order == CANDIDATE_ORDER_RANK else f"{CANDIDATE_ORDER_SAMPLE} 1"
         logger.info(f"Final predictions ({leader}): {y_hat[0].squeeze().cpu().numpy()}")
@@ -1661,10 +1709,12 @@ class LedidiGenerator:
             logger.info(f"Captured {len(sequence_snapshots)} sequence snapshots during optimization")
 
         results = {
+            "prediction_track_names": self._prediction_track_names(per_model_oracles),
             "original_sequences": X,
             "initialization_sequences": initialization,
             "designed_sequences": X_bar,
             "candidate_order": candidate_order,
+            "candidate_ranking": candidate_ranking,
             "original_predictions": y_orig,
             "initialization_predictions": y_initial,
             "designed_predictions": y_hat,
@@ -1695,8 +1745,12 @@ class LedidiGenerator:
                 "model_class": [m.__class__.__name__ for m in self.models],
             },
             "generation_params": {
-                "target_configs": self.target_configs,
-                "ledidi_params": self.ledidi_params,
+                "target_configs": configs,
+                "randomness": randomness,
+                "ledidi_params": {
+                    **ledidi_params_with_history,
+                    "device": str(ledidi_params_with_history["device"]),
+                },
                 "hard_edit_budget_fraction": self.hard_edit_budget_fraction,
             },
         }
@@ -1716,6 +1770,10 @@ class LedidiGenerator:
             results["targets_derived_from_model"] = targets_derived_from_model
             results["objective_losses"] = objective_losses
             results["objective_component_losses"] = objective_component_losses
+            # The number the candidates were actually ordered by. It equals the
+            # objective loss only when no composition priced edits in, so it is
+            # reported rather than left to be re-derived from the other two.
+            results["candidate_ranking_loss"] = scores.ranking_loss
         if candidate_loss_contributions is not None:
             results["candidate_loss_contributions"] = candidate_loss_contributions
         if self.loss_balance is not None:
@@ -1730,8 +1788,17 @@ class LedidiGenerator:
             edit_pct = 100.0 * edit_counts[i].item() / design_length
             logger.info(f"  Seq {i + 1}: {edit_counts[i].item()} edits ({edit_pct:.1f}% of {design_length} bp)")
 
+        # The entry-state digest identifies stochastic execution; the realized values
+        # also distinguish providers/models with independently owned random generators.
+        results["generation_params"]["realization"] = content_fingerprint(
+            {
+                "sequences": results["designed_sequences"],
+                "predictions": results["designed_predictions"],
+            }
+        )
         # Save sequences to disk
         save_paths = self._save_sequences(results)
+        save_paths.update(self._save_run_record(results))
         results["save_paths"] = save_paths
 
         return results
@@ -1754,7 +1821,7 @@ class LedidiGenerator:
             return [one_hot_to_seq_torch(one_hot_tensor, channels_first=True)]
         return [one_hot_to_seq_torch(one_hot_tensor[i], channels_first=True) for i in range(one_hot_tensor.shape[0])]
 
-    def _get_all_track_names(self) -> list[list[str]]:
+    def _get_all_track_names(self, *, qualify_duplicates: bool = False) -> list[list[str]]:
         """Get track names from every model for the configured species.
 
         Returns one inner list per model so that per-model namespaces stay
@@ -1781,51 +1848,80 @@ class LedidiGenerator:
                 species = config.get("species", "human")
                 names = names.get(species, [])
             per_model_names.append(list(names))
+        if qualify_duplicates and any(
+            count > 1 for count in Counter(name for names in per_model_names for name in names).values()
+        ):
+            return [[f"model_{index + 1}/{name}" for name in names] for index, names in enumerate(per_model_names)]
         return per_model_names
+
+    def _prediction_track_names(self, oracles: Sequence[DesignOracle]) -> list[str] | None:
+        """Name the prediction axis the way the oracles actually produce it.
+
+        Each oracle contributes the tracks it was *asked* for, in that order —
+        not every track its model predicts. A run designing for ``cellC`` alone
+        records a one-column prediction, so handing the writer the model's whole
+        track list made the count disagree and the column reopen as ``track0``,
+        losing the biological label the run was about.
+
+        A name two oracles both predict is qualified with the oracle it came
+        from: those are different numbers from different models, and one column
+        cannot stand for both.
+
+        Returns ``None`` when a model names no tracks at all, so positional
+        labels stay the honest answer rather than a half-invented one.
+        """
+        per_oracle: list[list[str]] = []
+        for oracle, names in zip(oracles, self._get_all_track_names(qualify_duplicates=True), strict=True):
+            if not names:
+                return None
+            selected = names if oracle.target_tracks is None else [names[index] for index in oracle.target_tracks]
+            per_oracle.append([str(name) for name in selected])
+
+        return [name for names in per_oracle for name in names]
 
     @staticmethod
     def _aggregate_metadata(target_metadata: list[dict]) -> dict:
         """Aggregate per-model metadata dicts into a combined view.
 
-        Concatenates ``track_names_resolved``, ``track_indices``,
-        ``signal_values``, and ``track_spec`` across all models.  For scalar
-        fields the first model's value is used.
+        Concatenates biological names, prediction positions and signal values
+        across models. Original oracle indices remain in each model's metadata;
+        differing policies are reported as ``mixed``.
 
         Returns:
-            Combined metadata dict with the same keys as a single-model
-            metadata dict, suitable for downstream FASTA / W&B helpers.
+            Combined reporting metadata with prediction_indices in the concatenated
+            prediction axis; per-oracle track_indices remain original-oracle indices.
         """
         track_names_resolved: list[str] = []
-        track_indices: list[int] = []
+        prediction_indices: list[int] = []
         signal_values: list[float] = []
         track_spec: dict = {}
-        sparsity_mode = "ignore"
+        modes = {meta["sparsity_mode"] for meta in target_metadata}
+        sparsity_mode = next(iter(modes)) if len(modes) == 1 else "mixed" if modes else "ignore"
         offset = 0
 
         for meta in target_metadata:
             names = meta.get("track_names_resolved")
             if names:
                 track_names_resolved.extend(names)
-            indices = meta.get("track_indices", [])
+            indices = meta["on_target_prediction_indices"]
             # Offset indices so they refer to the concatenated prediction vector
-            track_indices.extend(idx + offset for idx in indices)
+            prediction_indices.extend(idx + offset for idx in indices)
             sigs = meta.get("signal_values", [])
             signal_values.extend(sigs)
             spec = meta.get("track_spec", {})
             track_spec.update(spec)
-            sm = meta.get("sparsity_mode", "ignore")
-            if sm != "ignore":
-                sparsity_mode = sm
-            offset += meta.get("n_total_tracks", len(indices))
+            selected = meta["selected_tracks"]
+            offset += len(selected) if selected is not None else meta["n_total_tracks"]
 
         return {
             "track_names_resolved": track_names_resolved or None,
-            "track_indices": track_indices,
+            "prediction_indices": prediction_indices,
             "signal_values": signal_values,
             "track_spec": track_spec,
             "sparsity_mode": sparsity_mode,
             "n_specified_tracks": sum(m.get("n_specified_tracks", 0) for m in target_metadata),
-            "n_total_tracks": offset,
+            "n_total_tracks": sum(meta["n_total_tracks"] for meta in target_metadata),
+            "n_prediction_tracks": offset,
         }
 
     @classmethod
@@ -1900,6 +1996,117 @@ class LedidiGenerator:
             paths.append(output_path)
             logger.info(f"Saved optimization trajectory to {output_path}")
         return paths
+
+    def _record_config(self, results: dict[str, Any]) -> dict[str, Any]:
+        """Return the configuration to record for this run.
+
+        A run composed by the CLI records the configuration Hydra composed. A run
+        constructed directly has no such document, so what is recorded has to be
+        assembled from what decided the design: the generation parameters, the
+        objective that ranked the candidates, the sequences the run started from
+        and the weights its oracles carried. Descriptive metadata alone is not
+        enough — two runs starting from different sequences, or scored by different
+        objectives, would otherwise share one identity and merge in a collection.
+
+        ``replay`` states what this record cannot reconstruct, rather than leaving
+        a reader to infer that from what is missing.
+
+        Whichever document is recorded, it carries the canonical settings block
+        under :data:`SETTINGS_KEY`. That block is what a reader reads: the two
+        paths spell their own documents differently, so describing a run from
+        either one means describing it from something neither of them invented.
+        """
+        if self.run_config is not None:
+            config = dict(self.run_config)
+            if SETTINGS_KEY in config:
+                config["generation_provenance"] = config[SETTINGS_KEY]
+            config[SETTINGS_KEY] = self._composed_settings(results)
+            return config
+        config = dict(results["generation_params"])
+        config[SETTINGS_KEY] = self._composed_settings(results)
+        config["model_info"] = results["model_info"]
+        config["sequence_metadata"] = results["sequence_metadata"]
+        config["generation_objective"] = self.generation_objective
+        config["initialization_sequence_metadata"] = results["initialization_sequence_metadata"]
+        config["replay"] = {
+            "source": "direct",
+            "unavailable": [
+                "models: borrowed live modules, identified here by a digest of their weights, not by a "
+                "configuration that could rebuild them",
+                "sequence_provider: identified by the sequences it served, not by a configuration",
+            ],
+        }
+        return config
+
+    def _composed_settings(self, results: dict[str, Any]) -> dict[str, Any]:
+        """The canonical settings block for this run; see :func:`composed_settings`."""
+        supplied = (self.run_config or {}).get(SETTINGS_KEY, {})
+        declared_oracles = supplied.get("oracles", []) if isinstance(supplied, Mapping) else []
+        declarations = [entry.get("checkpoint") for entry in declared_oracles]
+        source_index = 0
+        content_mask = None
+        if isinstance(self.sequence_provider, SequenceDataProvider):
+            source_index = self.sequence_provider.index
+            content_mask = self.sequence_provider.seq_data[source_index].content_mask[0]
+        settings = composed_settings(
+            models=self.models,
+            target_configs=results["generation_params"]["target_configs"],
+            target_metadata=results["target_metadata"],
+            declarations=declarations,
+            objective=self.generation_objective,
+            sequences=results.get("original_sequences"),
+            initialization=results.get("initialization_sequences"),
+            index=source_index,
+            content_mask=content_mask,
+        )
+        # Persist values, including large track vectors, rather than tensor digests.
+        settings["prediction_track_names"] = results["prediction_track_names"]
+        settings["original_predictions"] = results["original_predictions"].detach().cpu().tolist()
+        settings["initialization_predictions"] = results["initialization_predictions"].detach().cpu().tolist()
+        parameters = results["generation_params"]
+        settings["ledidi_params"] = parameters["ledidi_params"]
+        settings["hard_edit_budget_fraction"] = parameters["hard_edit_budget_fraction"]
+        settings["loss_balance"] = parameters.get("loss_balance")
+        settings["randomness"] = parameters["randomness"]
+        settings["realization"] = results["generation_params"]["realization"]
+        return settings
+
+    @staticmethod
+    def _wandb_pointer() -> dict[str, Any] | None:
+        """Identify the active W&B run, if any, as ids rather than a live object."""
+        run = wandb.run
+        if run is None:
+            return None
+        pointer = {"run_id": run.id, "project": run.project, "entity": run.entity}
+        url = getattr(run, "url", None)
+        if url:
+            pointer["url"] = url
+        return pointer
+
+    def _save_run_record(self, results: dict[str, Any]) -> dict[str, str]:
+        """Write the durable record of this run beside the FASTA report.
+
+        Runs after the sequences are saved, so a failure here cannot cost a
+        completed design: the FASTA and candidate files are already on disk. It
+        is deliberately not guarded — a reproducibility record that goes missing
+        without saying so is worse than a visible failure.
+        """
+        config = self._record_config(results)
+        run_id = run_id_for(config)
+        # The names of the axis the run predicted on, which is the tracks each
+        # oracle was asked for — not every track the models can predict.
+        track_names = results.get("prediction_track_names")
+
+        written = write_run_record(
+            self.output_path,
+            config=config,
+            run_id=run_id,
+            candidates=build_candidate_table(results, run_id=run_id, track_names=track_names),
+            loss_history=build_loss_history(results),
+            wandb_info=self._wandb_pointer(),
+        )
+        results["run_id"] = run_id
+        return {f"record_{name}": str(path) for name, path in written.items()}
 
     def _save_sequences(
         self,
@@ -1988,25 +2195,24 @@ class LedidiGenerator:
         agg_meta = self._aggregate_metadata(target_metadata)
         track_spec = agg_meta["track_spec"]
         track_names_resolved = agg_meta["track_names_resolved"]
-        track_indices = agg_meta["track_indices"]
+        track_indices = agg_meta["prediction_indices"]
         sparsity_mode = agg_meta["sparsity_mode"]
         per_model_track_names = self._get_all_track_names()
         all_track_names_flat = [name for names in per_model_track_names for name in names]
-        if (
-            targets_derived_from_model
-            and len(per_model_track_names) > 1
-            and any(count > 1 for count in Counter(all_track_names_flat).values())
-        ):
-            qualified_track_names = [
-                [f"model_{model_index + 1}/{name}" for name in names]
-                for model_index, names in enumerate(per_model_track_names)
-            ]
+        qualified_track_names = self._get_all_track_names(qualify_duplicates=True)
+        if qualified_track_names != per_model_track_names:
             all_track_names_flat = [name for names in qualified_track_names for name in names]
             track_names_resolved = [
                 qualified_track_names[model_index][track_index]
                 for model_index, metadata in enumerate(target_metadata)
                 for track_index in metadata["track_indices"]
             ]
+            track_spec = {
+                qualified_track_names[model_index][track_index]: signal
+                for model_index, metadata in enumerate(target_metadata)
+                if metadata["signal_values"]
+                for track_index, signal in zip(metadata["track_indices"], metadata["signal_values"], strict=True)
+            }
 
         fasta_path = self.output_path / "sequences.fasta"
         with open(fasta_path, "w") as f:
@@ -2049,7 +2255,7 @@ class LedidiGenerator:
                     # Optimized predictions: actual predictions for targeted tracks
                     opt_preds_parts = []
                     for j, name in enumerate(track_names_resolved):
-                        if sparsity_mode == "zero" and track_indices:
+                        if track_indices:
                             pred_val = float(des_pred[track_indices[j]])
                         else:
                             pred_val = float(des_pred[j])
@@ -2194,12 +2400,7 @@ class LedidiGenerator:
         track_names_resolved = agg_meta["track_names_resolved"]
         sparsity_mode = agg_meta["sparsity_mode"]
 
-        # Use selected names for sparse outputs and full model names for zero-mode outputs.
-        all_track_names = [name for names in self._get_all_track_names() for name in names]
-        if sparsity_mode == "ignore" and track_names_resolved:
-            display_track_names = track_names_resolved
-        else:
-            display_track_names = all_track_names
+        display_track_names = results["prediction_track_names"]
 
         # Create comparison data for heatmap
         n_tracks = len(original_pred)
@@ -2279,7 +2480,7 @@ class LedidiGenerator:
         # (Main heatmaps above already show only selected tracks when sparsity_mode="ignore")
         if sparsity_mode == "zero" and track_names_resolved and len(track_names_resolved) < n_tracks:
             # Extract only the targeted track columns from the full data matrix
-            track_indices = agg_meta["track_indices"]
+            track_indices = agg_meta["prediction_indices"]
             if track_indices:
                 data_matrix_focused = data_matrix[:, track_indices]
             else:
@@ -2388,14 +2589,13 @@ class LedidiGenerator:
         target_metadata = results.get("target_metadata", [])
         agg_meta = self._aggregate_metadata(target_metadata)
         track_names_resolved = agg_meta["track_names_resolved"] or []
-        track_indices = agg_meta["track_indices"]
-        sparsity_mode = agg_meta["sparsity_mode"]
+        track_indices = agg_meta["prediction_indices"]
 
         # Per-track design table
         design_per_track_rows = []
         if track_names_resolved:
             for j, name in enumerate(track_names_resolved):
-                if sparsity_mode == "zero" and track_indices:
+                if track_indices:
                     idx = track_indices[j]
                 else:
                     idx = j
