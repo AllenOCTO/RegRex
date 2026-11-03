@@ -39,7 +39,7 @@ fix/broken-dataloader
 refactor/simplify-checkpoint-loading
 ```
 
-Open the PR against `dev`. The repository squash-merges normal PRs, so the PR title becomes the commit that lands on `dev`. Releases from `main` and the subsequent `main` → `dev` back-merge are handled by repository automation.
+Open the PR against `dev`. The repository squash-merges normal PRs, so the PR title becomes the commit that lands on `dev`. Releases from `main` and the subsequent `main` → `dev` back-merge are handled by repository automation; the back-merge PR is the one PR into `dev` that lands as a merge commit (see [Generated changelog](#generated-changelog)).
 
 ### Stacked pull requests
 
@@ -133,6 +133,8 @@ Keep the subject under 72 characters and make it specific. Add a body when the r
 `CHANGELOG.md` is written by [Release Please](https://github.com/googleapis/release-please) (`.github/workflows/release-please.yaml`, with the sections configured in `release-please-config.json`) when a release is cut from `main`; the release files are then back-merged to `dev`. Do not edit it in a PR. A hand-written entry is not incorporated into the generated version sections; the updater keeps whatever text precedes them, so stray manual material sits above the releases and goes stale, which is why the earlier rule to put old-to-new mappings in the release notes is gone: mappings go in the PR description.
 
 Release Please reads each squash commit on `main`. The title gives the type, scope and entry text. `!` in the title, or a `BREAKING CHANGE:` footer in the commit body, lists the entry under breaking changes; the footer text becomes the note, and with `!` alone the title is used. With this repository's merge settings the squash title defaults to the PR title (the commit title when the PR has a single commit) and the body to the list of the PR's commit messages, not the PR description, so a footer written only in the PR description is not picked up. Two separate fixes exist. Editing the title and body in the squash dialog when merging changes the commit recorded in Git, and Release Please reads that. Putting a Conventional Commit message between `BEGIN_COMMIT_OVERRIDE` and `END_COMMIT_OVERRIDE` lines in the PR description changes only what Release Please parses for the changelog; the recorded squash commit is unchanged, so prefer the squash dialog when the commit message itself should be right.
+
+Releases keep `main` and `dev` sharing history. `dev` reaches `main` through a merge-commit PR, so Release Please reads each `dev` squash commit. After a release, the workflow opens a `release-back-merge/<tag>` PR into `dev` and the release app immediately merges it with a merge commit, bypassing review and CI. The app has pull-request-only bypass of the `dev` ruleset; normal PRs still require review and squash merging. If the automatic merge fails, resolve the issue and use **Create a merge commit**, never squash. A squash copies the release files without `main`'s history, so the next `dev` → `main` PR can conflict on `CHANGELOG.md` and `regrex/__init__.py` or merge `uv.lock` incorrectly. The `Release history` check reports whether a PR branch contains `main` when it runs; if it fails, merge `main` into that branch with a merge commit.
 
 ## Pull requests
 

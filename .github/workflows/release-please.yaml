@@ -87,7 +87,9 @@ jobs:
   back-merge:
     # After a release, propagate main's version bumps (pyproject.toml,
     # regrex/__init__.py, .release-please-manifest.json, CHANGELOG.md) back to
-    # dev by opening a PR. Without this, dev permanently lags main's version.
+    # dev by opening and immediately merging a PR. The app bypasses the dev
+    # ruleset; the back-merge does not wait for review or CI. A merge commit
+    # preserves main's history, unlike a squash.
     needs: release-please
     if: needs.release-please.outputs.release_created == 'true'
     runs-on: ubuntu-latest
@@ -95,8 +97,8 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      # App token so the PR triggers dev's required status checks (a plain
-      # GITHUB_TOKEN would open a PR that does not fire other workflows).
+      # Use the app with pull-request-only bypass on the dev ruleset. An app
+      # token also allows the PR and its merge to trigger other workflows.
       - uses: actions/create-github-app-token@v2
         id: app-token
         with:
@@ -114,23 +116,85 @@ jobs:
           TAG: ${{ needs.release-please.outputs.tag_name }}
         run: |
           set -euo pipefail
-          git fetch origin main dev
+          git fetch origin main dev "refs/tags/${TAG}:refs/tags/${TAG}"
           BRANCH="release-back-merge/${TAG}"
+          RELEASE_SHA="$(git rev-parse --verify "refs/tags/${TAG}^{commit}")"
 
-          if git diff --quiet origin/dev origin/main; then
-            echo "dev already matches main; nothing to back-merge"
+          if ! git merge-base --is-ancestor "$RELEASE_SHA" origin/main; then
+            echo "::error::Release ${TAG} is not in main's history; refusing to back-merge."
+            exit 1
+          fi
+          if git merge-base --is-ancestor "$RELEASE_SHA" origin/dev; then
+            echo "Release ${TAG} is already in dev's history; nothing to back-merge"
             exit 0
+          else
+            STATUS=$?
+            if [ "$STATUS" -ne 1 ]; then
+              echo "::error::Could not inspect dev's history."
+              exit "$STATUS"
+            fi
           fi
 
-          # Recreate the branch off the just-released main (force so re-runs of
-          # the same release are idempotent).
-          git push --force origin "origin/main:refs/heads/${BRANCH}"
-
-          if [ -n "$(gh pr list --head "$BRANCH" --base dev --state open --json number -q '.[0].number')" ]; then
-            echo "Back-merge PR for ${TAG} already open"
-            exit 0
+          # Never overwrite commits added to an existing back-merge branch.
+          if ! git push origin "${RELEASE_SHA}:refs/heads/${BRANCH}"; then
+            echo "::error::Could not push ${BRANCH}; inspect its existing history and the git error above."
+            exit 1
           fi
 
-          gh pr create --base dev --head "$BRANCH" \
-            --title "chore: back-merge ${TAG} into dev" \
-            --body "Automated back-merge of release \`${TAG}\` from \`main\` into \`dev\` so version files (\`pyproject.toml\`, \`regrex/__init__.py\`, \`.release-please-manifest.json\`, \`CHANGELOG.md\`) stay in sync. Opened by the release workflow."
+          PR="$(gh pr list --head "$BRANCH" --base dev --state open --json url -q '.[0].url')"
+          if [ -n "$PR" ]; then
+            echo "Back-merge PR for ${TAG} already open: ${PR}"
+          else
+            PR="$(gh pr create --base dev --head "$BRANCH" \
+              --title "chore: back-merge ${TAG} into dev" \
+              --body "Automated back-merge of release \`${TAG}\` from \`main\` into \`dev\`. The release app merges this PR immediately with a merge commit, without waiting for review or CI.
+
+          > [!IMPORTANT]
+          > If automatic merging fails, resolve the issue and merge with **Create a merge commit**, never squash.")"
+          fi
+
+          # GitHub can take time to calculate mergeability after PR creation.
+          for attempt in {1..12}; do
+            MERGEABILITY="$(gh pr view "$PR" --json mergeable --jq '.mergeable')"
+            case "$MERGEABILITY" in
+              MERGEABLE) break ;;
+              CONFLICTING)
+                echo "::error::${PR} has conflicts; resolve them and merge with a merge commit."
+                exit 1
+                ;;
+              UNKNOWN)
+                if [ "$attempt" -eq 12 ]; then
+                  echo "::error::GitHub could not determine whether ${PR} is mergeable."
+                  exit 1
+                fi
+                sleep 5
+                ;;
+              *)
+                echo "::error::Unexpected mergeability for ${PR}: ${MERGEABILITY}"
+                exit 1
+                ;;
+            esac
+          done
+
+          # --admin permits the app to use its ruleset bypass; the SHA guard
+          # prevents merging changes pushed to the PR after this job began.
+          if ! gh pr merge "$PR" --admin --merge --match-head-commit "$RELEASE_SHA"; then
+            echo "::error::Could not merge ${PR}; inspect it and merge with a merge commit."
+            exit 1
+          fi
+          for attempt in {1..5}; do
+            git fetch origin dev
+            if git merge-base --is-ancestor "$RELEASE_SHA" origin/dev; then
+              echo "Release ${TAG} is in dev's history."
+              exit 0
+            else
+              STATUS=$?
+              if [ "$STATUS" -ne 1 ]; then
+                echo "::error::Could not inspect dev's history after merging ${PR}."
+                exit "$STATUS"
+              fi
+            fi
+            if [ "$attempt" -lt 5 ]; then sleep 2; fi
+          done
+          echo "::error::Release ${TAG} is not in dev's history after merging ${PR}."
+          exit 1

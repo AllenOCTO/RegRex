@@ -27,7 +27,7 @@ if TYPE_CHECKING:
         set_config_dirs,
     )
 
-__version__ = "0.4.2"  # x-release-please-version
+__version__ = "0.5.0"  # x-release-please-version
 
 _MODULE_EXPORTS = ("evaluation", "experiments", "generating", "hub", "models", "training", "utils")
 _API_EXPORTS = (
