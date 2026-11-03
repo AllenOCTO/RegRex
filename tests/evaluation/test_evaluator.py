@@ -45,6 +45,28 @@ def _synthetic_bundle(split: str, species: str | None, target_names: list[str], 
     )
 
 
+def test_numpy_metrics_drop_rows_without_a_supervised_value() -> None:
+    """A fully excluded row (all fill, NaN target) is not an observation, not a (0, 0) point."""
+    kept = _synthetic_bundle("test", None, ["a", "b"], n_samples=6)
+    extra = np.full((1, 4, 2), np.nan, dtype=np.float32)
+    padded = PredBundle(
+        preds=np.concatenate([kept.preds, extra]),
+        targets=np.concatenate([kept.targets, extra]),
+        mask=np.concatenate([kept.mask, np.zeros_like(extra)]),
+        preds_collapsed=np.concatenate([kept.preds_collapsed, np.zeros((1, 2), dtype=np.float32)]),
+        targets_collapsed=np.concatenate([kept.targets_collapsed, np.zeros((1, 2), dtype=np.float32)]),
+        split="test",
+        target_names=["a", "b"],
+        species=None,
+    )
+    expected = _compute_metrics_for_bundle(kept, ["r2", "spearman"], torch.device("cpu"))
+    observed = _compute_metrics_for_bundle(padded, ["r2", "spearman"], torch.device("cpu"))
+    for want, got in zip(expected, observed, strict=True):
+        assert got["metric"] == want["metric"]
+        np.testing.assert_allclose(got["per_target_values"], want["per_target_values"])
+        assert np.isfinite(got["per_target_values"]).all()
+
+
 class TestComputeMetricsForBundle:
     @pytest.fixture()
     def bundle(self) -> PredBundle:
