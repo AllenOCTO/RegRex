@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from regrex.data.inputs.base import BaseSequenceData
-    from regrex.data.inputs.genomic_data import GenomicData
+    from regrex.data.inputs.genomic_data import GenomicData, GenomicRegionError
     from regrex.data.inputs.sequence_data import SequenceData
     from regrex.data.inputs.sequences import (
         FileSequenceProvider,
@@ -47,6 +47,7 @@ _EXPORT_MODULES = {
     "MissingAnnotationError": ".storage.annotations",
     "read_inventory": ".storage.dataset_store",
     "GenomicData": ".inputs.genomic_data",
+    "GenomicRegionError": ".inputs.genomic_data",
     "SequenceData": ".inputs.sequence_data",
     "VariantData": ".inputs.variant_data",
     "BorzoiSquashedScale": ".targets.target_transforms",
@@ -76,6 +77,7 @@ __all__ = [
     "MissingAnnotationError",
     "read_inventory",
     "GenomicData",
+    "GenomicRegionError",
     "SequenceData",
     "VariantData",
     "BorzoiSquashedScale",
