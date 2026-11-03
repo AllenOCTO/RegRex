@@ -331,10 +331,12 @@ def _draw_explainer(fig: plt.Figure, data: tuple[np.ndarray, ...], colors: list[
         axes=track_axes,
         xlabel="position (bins)",
     )
-    track_axes[0].set_title("a model reads the sequence…")
-    plot_measured_predicted(
-        measured, predicted, ax=scatter_ax, color=colors[0], size=18, title="…and we check it against data"
-    )
+    if stacked:  # the narrow canvas fits the titles only over two lines
+        track_title, scatter_title = "a model reads\nthe sequence…", "…and we check it\nagainst data"
+    else:
+        track_title, scatter_title = "a model reads the sequence…", "…and we check it against data"
+    track_axes[0].set_title(track_title)
+    plot_measured_predicted(measured, predicted, ax=scatter_ax, color=colors[0], size=18, title=scatter_title)
 
 
 def illustrated(out: Path, formats: list[str], rng: np.random.Generator) -> None:
