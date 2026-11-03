@@ -11,7 +11,7 @@ from torch.utils.data import DataLoader, Dataset
 
 import regrex
 from regrex.evaluation.prediction_cache import PredBundle, _cache_path
-from regrex.evaluation.predictor import _HeadSelectingModel, predict_and_cache
+from regrex.evaluation.predictor import _collapse_to_scalar, _HeadSelectingModel, predict_and_cache
 from regrex.models.base import BaseModel, ModelConstraints, model_output_geometry
 from regrex.utils.sequence_utils import content_mask_for_padding
 from tests.models.test_alphagenome_wrapper import mock_alphagenome_cls  # noqa: F401
@@ -296,6 +296,14 @@ def test_routing_wrapper_keeps_attached_head_geometry(ag_wrapper) -> None:  # no
     attached = _attach(ag_wrapper, _MEAN)
     assert model_output_geometry(attached) == "scalar"
     assert model_output_geometry(_HeadSelectingModel(attached, None)) == "scalar"
+
+
+def test_scalar_collapse_ignores_excluded_values() -> None:
+    """Excluded bins may hold NaN; the bin average selects valid bins instead of multiplying by the mask."""
+    values = np.array([[[1.0], [np.nan]], [[np.nan], [np.nan]]])
+    mask = np.array([[[True], [False]], [[False], [False]]])
+    collapsed = _collapse_to_scalar(values, mask)
+    np.testing.assert_array_equal(collapsed, [[1.0], [0.0]])
 
 
 def test_routing_wrapper_does_not_invent_geometry() -> None:

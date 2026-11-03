@@ -39,7 +39,10 @@ def _collapse_to_scalar(
     Returns:
         ``(N, C)`` bin-averaged values.
     """
-    masked = tensor * mask
+    # Excluded bins may hold NaN or Inf; select rather than multiply so they cannot
+    # leak into the average. A row with no valid bin collapses to 0 and is dropped
+    # from NumPy metrics by the evaluator.
+    masked = np.where(mask, tensor, 0.0)
     count = mask.sum(axis=1).clip(min=1)
     return masked.sum(axis=1) / count
 
