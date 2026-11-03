@@ -112,6 +112,7 @@ nav:
       - Installation: getting-started/installation.md
       - Quick Start: getting-started/quick-start.md
   - Tutorials:
+      - tutorials/index.md
       - Saving a sequence table as a dataset store: generated/tutorials/supervised_table_export.ipynb
       - Building a peak-regression dataset store: generated/tutorials/build_zarr_peak_regression.ipynb
       - Training a Dilated CNN for peak regression: generated/tutorials/train_dilated_cnn_peak_regression.ipynb
