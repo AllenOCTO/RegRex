@@ -223,6 +223,10 @@ Tutorials in `tutorials/` are maintained only as Jupytext percent-format `.py`
 scripts. Generated `.ipynb` files and their outputs are build artifacts and
 must not be committed.
 
+Update the [tutorial overview](../tutorials/index.md) when adding or changing a
+workflow, and keep its data/compute requirements aligned with the source and manifest.
+The Tutorials navigation entry opens this overview before any notebook.
+
 Add every tutorial to `tutorials/manifest.yaml`. The manifest records whether
 the tutorial can run on a CPU, requires a GPU, is blocked on non-public data, or
 has external side effects that require manual execution.
@@ -310,6 +314,21 @@ notebooks whose source hash is stale.
 The **Validate Tutorials** PR check validates the manifest, converts every
 percent-format source, and builds source-only documentation. It does not execute
 tutorials.
+
+For a clickable **source-only preview**, use **Publish Tutorial Preview** with the
+latest successful **Validate Tutorials** run ID for the PR, `preview_name=pr-N`,
+and `operation=publish`. When reviewing workflow changes, dispatch the publisher
+from the reviewed PR branch. Approve its `tutorial-preview` deployment environment
+in GitHub Actions. The publisher selects the source-docs artifact and preserves the
+rest of the Pages site. Confirm the Pages build completes before sharing the URL:
+
+`https://reimagined-lamp-kznyv6q.pages.github.io/previews/pr-N/`
+
+This preview includes the full navigation and tutorial source, but does not execute
+notebooks or provide newly computed results. It uses the repository's existing
+Pages access policy, so a private site requires GitHub sign-in. The downloaded
+source artifact has `index.html` at its root; for a local preview, serve the
+extracted directory with `python -m http.server 8000`.
 
 For a preview with outputs, run **Run GPU Tutorials on Beaker** with the PR
 number and its current full 40-character head SHA. Keep `dry_run` enabled first.

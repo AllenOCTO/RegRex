@@ -64,9 +64,10 @@ jobs:
       - name: Locate rendered site
         if: inputs.operation == 'publish'
         run: |
-          mapfile -t indexes < <(find downloaded -path '*/site/index.html' -type f)
+          mapfile -t indexes < <(find downloaded -mindepth 2 -maxdepth 2 \
+            -path 'downloaded/tutorial-source-docs-*/index.html' -type f)
           if [[ "${#indexes[@]}" -ne 1 ]]; then
-            echo "Expected exactly one rendered site artifact" >&2
+            echo "Expected exactly one source-only documentation artifact" >&2
             exit 1
           fi
           echo "SITE_DIR=$(dirname "${indexes[0]}")" >> "$GITHUB_ENV"
