@@ -748,13 +748,12 @@ def test_replay_refuses_actual_staged_execution(oracle, start, tmp_path, has_run
     assert not torch.equal(results["original_predictions"], design._objective.components[0].baseline)
     with pytest.raises(ValueError, match="initialization_sequence_provider.*CLI"):
         Generation.from_yaml(tmp_path / "staged" / "generation.yaml", model=oracle, sequences=start)
-    if not has_run_config:
-        older = yaml.safe_load((tmp_path / "staged" / "generation.yaml").read_text())
-        older["config"]["generation"]["input"].pop("separate_initialization")
-        legacy = tmp_path / "without-initialization-flag.yaml"
-        legacy.write_text(yaml.safe_dump(older))
-        with pytest.raises(ValueError, match="initialization_sequence_provider.*CLI"):
-            Generation.from_yaml(legacy, model=oracle, sequences=start)
+    older = yaml.safe_load((tmp_path / "staged" / "generation.yaml").read_text())
+    older["config"]["generation"]["input"].pop("separate_initialization")
+    legacy = tmp_path / "without-initialization-flag.yaml"
+    legacy.write_text(yaml.safe_dump(older))
+    with pytest.raises(ValueError, match="initialization_sequence_provider.*CLI"):
+        Generation.from_yaml(legacy, model=oracle, sequences=start)
 
 
 @pytest.mark.parametrize("layout", ["job", "preview"])
@@ -776,3 +775,24 @@ def test_replay_accepts_absent_optional_components(saved_oracle, start, tmp_path
     replay = Generation.from_yaml(path, model=saved_oracle, sequences=start)
     assert replay.preview().seed == 17
     assert replay.preview().target_configs == design.preview().target_configs
+
+
+@pytest.mark.parametrize("sequence_index", [1, -1])
+def test_legacy_single_input_record_checks_selected_reference(oracle, tmp_path, sequence_index):
+    pair = SequenceData.from_model(["ACGT" * (LENGTH // 4), "TTTT" * (LENGTH // 4)], model=oracle)
+    result = _generation(oracle, pair, tmp_path, sequence_index=sequence_index, seed=17).run()
+    document = yaml.safe_load((result.run_dir / "generation.yaml").read_text())
+    recorded = document["config"][SETTINGS_KEY]["input"]
+    assert recorded.pop("separate_initialization") is False
+    # Different serialization formats must not be mistaken for staged inputs.
+    assert recorded["reference"] != recorded["initialization"]
+    path = tmp_path / "legacy.yaml"
+    path.write_text(yaml.safe_dump(document))
+    for source in (pair, pair[1]):
+        replay = Generation.from_yaml(path, model=oracle, sequences=source)
+        actual = replay.run()
+        assert actual.original == result.original
+        assert actual.sequences == result.sequences
+        np.testing.assert_allclose(actual.predictions, result.predictions, atol=1e-6)
+    with pytest.raises(ValueError, match="Supply the original selected sequence.*CLI"):
+        Generation.from_yaml(path, model=oracle, sequences=pair[0])

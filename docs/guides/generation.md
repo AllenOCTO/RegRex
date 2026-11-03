@@ -42,7 +42,9 @@ recorded `initial_weights` without a recoverable tensor representation.
 Separate initialization (`initialization_sequence_provider`) and `loss_balance`
 remain CLI-only: Python replay rejects jobs declaring these features and records
 that executed them, instead of silently restarting from the reference or changing
-the objective/edit-cost weighting.
+the objective/edit-cost weighting. Older records without an explicit initialization-role
+flag may require the original selected sequence to distinguish separate initialization
+from differently encoded input digests; replay refuses an ambiguous replacement binding.
 
 An omitted API seed is allocated once and recorded in `preview()` and the exported
 job. A supplied fill without its own seed inherits that seed. `fill=None` is rejected

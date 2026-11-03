@@ -39,6 +39,7 @@ from regrex.generating._settings import (
     OFF_TARGET_ALL,
     OFF_TARGET_NONE,
     SETTINGS_KEY,
+    _sequence_identity,
     composed_settings,
     oracle_settings,
     oracle_track_names,
@@ -516,7 +517,12 @@ class Generation:
         executed = "ledidi_params" in settings
         chosen = _job_defaults(document)
         declared_packages = {key.partition("@")[2] for key in chosen}
-        separate_initialization = settings.get("input", {}).get("separate_initialization") if executed else None
+        recorded_input = settings.get("input", {})
+        sequence_index = _resolve_index(
+            sequences,
+            0 if len(sequences) == 1 else (recorded_input.get("source_selection") or recorded_input).get("index"),
+        )
+        separate_initialization = recorded_input.get("separate_initialization") if executed else None
         if separate_initialization is None:
             # Older direct records retain initializer metadata; CLI jobs/records
             # retain the provider declaration, possibly through a defaults group.
@@ -525,6 +531,8 @@ class Generation:
                 or source.get("initialization_sequence_metadata") is not None
                 or "generator.initialization_sequence_provider" in declared_packages
             )
+            if executed and not separate_initialization:
+                _validate_legacy_initialization(recorded_input, sequences, sequence_index)
         if separate_initialization:
             _fail(
                 "This configuration uses initialization_sequence_provider, which Generation cannot represent. "
@@ -600,11 +608,7 @@ class Generation:
         replay = cls(
             model=model,
             sequences=sequences,
-            sequence_index=(
-                0
-                if len(sequences) == 1
-                else (settings.get("input", {}).get("source_selection") or settings.get("input", {})).get("index")
-            ),
+            sequence_index=sequence_index,
             on_target=settings.get("on_target") or targets[0].get("target_names") or [],
             # Absent from the record means the run stated none, not that "all" is safe.
             off_target=settings.get("off_target", _OMITTED),
@@ -812,6 +816,27 @@ def _resolve_index(sequences: BaseSequenceData, sequence_index: int | None) -> i
     from regrex.data.inputs.sequences import resolve_sequence_index
 
     return resolve_sequence_index(len(sequences), sequence_index, label="sequence_index")
+
+
+def _validate_legacy_initialization(recorded: Mapping[str, Any], sequences: BaseSequenceData, index: int) -> None:
+    """Disambiguate old container/tensor digests using the supplied reference row."""
+    reference, initialization = recorded.get("reference"), recorded.get("initialization")
+    if initialization is None or initialization == reference:
+        return
+    # Ordinary runs also have unequal digests: their reference used integer
+    # encoding while initialization used a channels-first one-hot tensor.
+    reference_identity = _sequence_identity(sequences, index)["sequence"]
+    tensor_identity = _sequence_identity(sequences[index].one_hot.permute(0, 2, 1), 0)["sequence"]
+    if reference not in (reference_identity, tensor_identity):
+        _fail(
+            "This older record cannot establish whether initialization_sequence_provider was used with a replacement "
+            "reference. Supply the original selected sequence or replay through the CLI."
+        )
+    if initialization != tensor_identity:
+        _fail(
+            "This older record used a different initialization_sequence_provider, which Generation cannot represent. "
+            "Replay the staged design through the CLI."
+        )
 
 
 def _required_off_target(
