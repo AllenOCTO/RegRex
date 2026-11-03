@@ -87,7 +87,7 @@ def main(cfg: DictConfig):
         # Support two patterns for specifying the oracle model(s):
         #   1. Multi-model: a ``model`` list is embedded directly in the generator
         #      config (e.g. ``generator=ledidi_brain``).  Each element is
-        #      instantiated separately and passed as a list to LedidiGenerator.
+        #      instantiated separately and passed as a list to SequenceGenerator.
         #   2. Single-model (default): ``model`` is a top-level config group
         #      (e.g. ``model=enformer_pretrained``).
         gen_model_cfg = cfg.generator.get("models", None)
@@ -123,12 +123,7 @@ def main(cfg: DictConfig):
 
         # Run generation workflow
         logger.info("Running generation workflow...")
-        results = generator.generate()
-
-        # Log results if W&B is configured
-        if wandb_logger:
-            logger.info("Logging results to W&B...")
-            generator.log_results(results)
+        generator.generate()
 
         logger.info("Generation workflow completed successfully!")
 

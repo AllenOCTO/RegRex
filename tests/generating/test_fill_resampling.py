@@ -10,7 +10,7 @@ import torch
 
 from regrex.data.inputs.sequences import YamlSequenceProvider
 from regrex.generating._record import read_run_record
-from regrex.generating.generator import DesignOracle, LedidiGenerator
+from regrex.generating.generator import DesignOracle, SequenceGenerator
 from regrex.generating.objectives import MeanOnStrength, WeightedCompositeObjective
 from regrex.models.base import BaseModel
 from regrex.utils.fill_strategies import FillConfig
@@ -81,12 +81,12 @@ def test_seeded_run_fill_sequence_repeats_without_freezing_resampling(tmp_path, 
         }
         for i in range(2)
     ]
-    engine = LedidiGenerator(
+    engine = SequenceGenerator(
         models=models,
         sequence_provider=YamlSequenceProvider([_sequence(fill_config.strategy)]),
         target_configs=configs,
         generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
-        ledidi_params={
+        method_params={
             "device": "cpu",
             "max_iter": 3,
             "batch_size": 2,

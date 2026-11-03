@@ -24,7 +24,7 @@ def test_logged_predictions_are_the_differentiable_predictions_returned(monkeypa
     wrapper = LoggingWrapper(oracle, x[:1].detach(), log_every_n=1)
     predictions = wrapper(x)
     assert len(model._observed) == 1
-    assert logged[0]["ledidi_realtime__mean_prediction"] == predictions.detach().mean().item()
+    assert logged[0]["generation_realtime__mean_prediction"] == predictions.detach().mean().item()
     predictions.sum().backward()
     assert x.grad is not None and torch.isfinite(x.grad).all() and x.grad.abs().sum() > 0
 

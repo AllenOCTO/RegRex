@@ -5,9 +5,198 @@
     uv run python regrex/generate.py \
         generator=ledidi_example \
         model=enformer_pretrained \
-        loss@generator.ledidi_params.output_loss=poisson \
+        loss@generator.method_params.output_loss=poisson \
         name=my_design
     ```
+
+## Choose an optimizer in Python
+
+Both methods use the same inputs and return a `GenerationResult`:
+
+```python
+from regrex.experiments import Generation
+
+result = Generation(
+    model=model,                       # a trained DilatedCNN for meaningful designs
+    sequences=sequences,               # SequenceData, GenomicData or VariantData
+    on_target=["cellA"],
+    off_target="all",
+    objective="composite_specificity",
+    method="gradabeam",                # or "ledidi"
+    method_params={"max_iter": 10, "beam_size": 8, "device": "cpu"},
+    max_edits=6,
+    n_candidates=8,
+    seed=7,
+    record_fill_context=True,
+).run()
+result.candidates[["rank", "objective_loss", "edit_count", "sequence"]]
+result.loss_history
+```
+
+See the [executed sequence-design tutorial](../generated/tutorials/sequence_design.ipynb)
+for a complete example with both methods and a small synthetic oracle.
+
+| Behavior | Ledidi | GrAdaBeam |
+| --- | --- | --- |
+| Method settings | `max_iter`, `lr`, `batch_size`, input/output losses | `max_iter`, `beam_size`, `max_rollout_len`, `mutations_per_sequence`, `exploration_alpha`, `use_pbt` |
+| Candidates | Draws from the fitted distribution | Up to `n_candidates` retained beam members; at most `beam_size` |
+| Hard budget | Filters final candidates, failing if none is feasible | Constrains expansions and validates retained candidates |
+| Supported oracle | Existing supported generation models | Initially float32 DilatedCNN with standard PyTorch layers and fixed seeded context |
+| History | Optimizer loss and edit diagnostics | Initialization plus each beam update, objective loss and edit diagnostics |
+
+`max_edits` is a nonnegative integer cap. Alternatively, `max_edit_fraction`
+resolves to `floor(fraction * design_length)`; specifying both is an error.
+Budgets use each run's persistent original sequence, including restarts: A→C→G
+counts one changed position and A→C→A counts zero. Protected positions, N and fill
+remain fixed in GrAdaBeam independently of the cap. Zero budget or no mutable
+positions returns one unchanged reference with a recorded stopping reason.
+
+GrAdaBeam requires an explicit experiment seed and fixed fill. Its upstream
+`ModelWrapper` owns the bounded cache for one run; models, objectives and contexts
+never share that cache. The integration pins upstream 0.2.1 at
+`111589175d726a8c2bf3a2d06db820a189c2e13c` through `uv.lock`; install with `uv sync`.
+Upstream accepts one rollout parent at a time. Increasing `batch_size` only changes
+oracle scoring chunks, including initialization/history and final scoring. A smaller
+last chunk contributes in proportion to its sequence count. The tutorial validates
+a small CPU workload; no L40S/H200 throughput claim is made. Soft `loss_balance` and per-position trajectory capture
+currently require Ledidi. Ledidi defaults to the same `l1` input-loss preset
+as the CLI; `l=0` keeps that diagnostic out of the optimization objective unless
+you explicitly set an edit penalty.
+
+`mutations_per_sequence` must be positive and, after upstream rounds it to four
+decimals, fall in `(0, mutable_position_count]`. Protected positions,
+N and fill do not contribute to that count. This validation is skipped
+when a zero budget, zero iterations or no mutable positions returns without sampling.
+At a binding edit cap, feasible actions are sampled from the conditioned proposal;
+PBT uses the original mixture likelihood for its exploration posterior. Adaptive
+mutation rates use the bounded action count; initialization retains the configured
+rate, as upstream does. These are actions, which can include repeated substitutions
+at one position, rather than the final number of edits against the reference.
+
+Both methods write the same record, candidate table, loss history and FASTA.
+`result.config["generation"]` describes the method, resolved parameters and oracle
+context in the same format for Python and CLI runs.
+For GrAdaBeam, `input_loss` is the mean edit fraction diagnostic and
+`total_loss` equals the minimized `output_loss`; its budget is a hard constraint.
+Ledidi's input and total losses follow its configured loss composition.
+The candidate table includes the requested budget, resolved edit allowance,
+reference identity and actual edits. `ranking_loss` is the minimized score used
+for ordering. Beam members have no stochastic `draw_index`. W&B loss metrics
+use `generation_realtime__*` during execution and `generation__*` for history,
+including `generation__component_loss__{name}` for each objective component.
+Optimizer iteration is a separate plot axis, so history never rewinds W&B's step.
+
+A self-contained command-line example uses the same engine:
+
+```bash
+WANDB_MODE=disabled uv run python regrex/generate.py \
+    generator=gradabeam_example \
+    generation_objective@generator.generation_objective=composite_specificity \
+    data=generate/random data.length=128
+```
+
+### Optimizer configuration
+
+Use `Generation(method="ledidi", method_params={...})` or select GrAdaBeam.
+Hydra generator presets target `regrex.generating.generator.SequenceGenerator`, and optimizer options
+live under `generator.method_params`.
+Loss overrides use `loss@generator.method_params.input_loss` and
+`loss@generator.method_params.output_loss`. Existing W&B dashboards should use
+the shared `generation_realtime__*` and `generation__*` metric names.
+
+An explicit `off_target=["cellB"]` scores only the named on-targets and
+competitors. Other model outputs are excluded from the objective and saved
+predictions. Use `off_target="all"` for all remaining outputs, or `"none"` for an
+on-target-only objective. Names must be unique and the two groups must not overlap.
+CLI target configs express a subset with `target_names`, `off_target_names`,
+`sparsity_mode: zero` and `fuzzy_match: false`.
+
+## Compare methods in W&B
+
+Use one project and the same checkpoint, starting sequence, objective, fill, seed
+and edit budget for both methods. An active W&B run receives optimizer losses,
+objective components, edit counts and sequence artifacts from `Generation.run()`.
+Authentication comes from your environment; keep tokens out of configurations.
+
+```python
+import wandb
+
+for method in ("ledidi", "gradabeam"):
+    with wandb.init(
+        entity="RegRex-dev",
+        project="generation-duet-2026-11",
+        name=f"{method}-seed-7",
+        group="paired-design",
+        config={"method": method, "seed": 7},
+        settings=wandb.Settings(
+            x_disable_meta=False,
+            x_disable_stats=False,
+            x_stats_sampling_interval=1.0,
+        ),
+    ):
+        result = Generation(
+            model=model,
+            sequences=sequences,
+            on_target=["cellA"],
+            off_target="all",
+            objective="composite_specificity",
+            method=method,
+            n_candidates=4,
+            seed=7,
+            record_fill_context=True,
+        ).run()
+        result.wandb_url
+```
+
+Set `method_params` for the desired search effort. Compare the saved candidates'
+`ranking_loss` under a common objective, rather than treating the optimizers'
+iteration counts or differently composed total losses as equivalent. Keep each
+run's full generation record and checkpoint when sharing a replayable experiment.
+
+W&B records machine details in `wandb-metadata.json` and samples CPU/GPU metrics
+for the run's **System** view. Its default sampling interval is 15 seconds, so a
+short run can finish without a system-metric sample. The example uses a one-second
+interval and explicitly enables metadata and system metrics. Check the run's
+files for `wandb-metadata.json`; with the W&B public API,
+`run.history(stream="system", pandas=False)` returns sampled system metrics.
+
+For strict GPU comparisons, configure float32 math before loading and running the
+models, and record these settings in W&B:
+
+```python
+import torch
+
+torch.backends.cudnn.allow_tf32 = False
+torch.backends.cuda.matmul.allow_tf32 = False
+torch.set_float32_matmul_precision("highest")
+```
+
+With the public BG checkpoint, TF32 produced small prediction differences when
+changing scoring batch size. Disabling it allowed saved predictions and fresh
+single-candidate predictions to agree within `rtol=1e-4, atol=1e-5`. Check this
+agreement for your model and record the precision settings alongside its revision.
+
+The [public BG-human comparison](https://wandb.ai/RegRex-dev/bg-human-design-duet)
+runs both methods on `AllenInstitute/BG-human-dilatedCNN`, with Astrocyte,
+`SN_SOX6_Dopa` and `STRd_D1_Matrix_MSN` as separate targets. Each trial scores all
+58 other cell types as competitors. Run artifacts include the pinned checkpoint
+recipe, executable driver, saved generation record and predictions in a second
+fixed context. Analysis runs contain paired comparison tables and downloadable
+plots; each generation run has native CPU/GPU readings.
+
+Inspect on-target gain, off-target activity and the target-versus-strongest-competitor
+log gap together. A lower weighted loss can accompany higher off-target activity:
+`MeanOnStrength` rewards continued activity gains after `AllOn` reaches its goal.
+The BG comparison retains both the initial objective and a second configuration
+with stronger suppression penalties. Optimizer iteration counts, batch sizes and
+runtimes are recorded; these trials do not establish equal-compute performance.
+
+For pretrained Enformer, use Ledidi and select matching assays across cell lines.
+For example, target untreated K562 DNase tracks against untreated HepG2 and
+GM12878 DNase tracks; keep treated K562 tracks out of that comparison. Use a fixed
+fill seed during optimization, then evaluate the saved designs with another
+fixed context to check context sensitivity. These are model-predicted activity
+changes; experimental enhancer specificity requires separate validation.
 
 ## Python runs and CLI replay
 
@@ -36,12 +225,16 @@ Live models and losses remain usable in Python; export rejects inputs it cannot 
 The job retains custom config search paths. `Generation.from_yaml(path, model=model,
 sequences=sequences, config_dirs=[...])` can also recompose it in Python; omit
 `config_dirs` to recover the saved search path (also retained in run records).
-Python replay rejects CLI query settings, per-oracle fills/species, or frozen masks
-that its constructor cannot express; use the CLI to replay those jobs. It also rejects
-recorded `initial_weights` without a recoverable tensor representation.
-Separate initialization (`initialization_sequence_provider`) and `loss_balance`
-remain CLI-only: Python replay rejects jobs declaring these features and records
-that executed them, instead of silently restarting from the reference or changing
+Python replay rejects CLI query settings, per-oracle target/competitor scopes,
+fills/species, or frozen masks that its constructor cannot express; use the CLI to
+replay those jobs. A global competitor subset may narrow differently across models
+with different track inventories, including an empty local competitor set. It must
+still reproduce each oracle's selected outputs and on-target prediction positions.
+It also rejects recorded `initial_weights` without a recoverable tensor representation.
+Separate initialization (`initialization_sequence_provider`) remains CLI-only for
+both methods. `loss_balance` remains CLI-only and requires Ledidi. Python replay
+rejects jobs declaring these features and records that executed them, instead of
+silently restarting from the reference or changing
 the objective/edit-cost weighting. Older records without an explicit initialization-role
 flag may require the original selected sequence to distinguish separate initialization
 from differently encoded input digests; replay refuses an ambiguous replacement binding.
@@ -82,7 +275,7 @@ on/off-target declarations. Replay such jobs through the CLI.
 
 ## How generation works
 
-Generation uses [Ledidi](https://github.com/jmschrei/ledidi) to optimize DNA sequences.
+Generation uses [Ledidi](https://github.com/jmschrei/ledidi) or [GrAdaBeam](https://github.com/move37-labs/gradabeam) to optimize DNA sequences.
 
 The workflow:
 
@@ -103,7 +296,7 @@ Design a 256 bp sequence that maximizes DNASE in HepG2 and minimizes it in HCT11
 uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
-    loss@generator.ledidi_params.output_loss=poisson \
+    loss@generator.method_params.output_loss=poisson \
     name=hepg2_high_hct116_low
 ```
 
@@ -148,7 +341,7 @@ Use top-level `model=...` and any generator config without embedded `models`.
 uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
-    loss@generator.ledidi_params.output_loss=poisson \
+    loss@generator.method_params.output_loss=poisson \
     name=single_model_generation
 ```
 
@@ -160,8 +353,8 @@ uses two DilatedCNN models (human and macaque Basal Ganglia) from HuggingFace Hu
 ```bash
 uv run python regrex/generate.py \
     generator=ledidi_multi_model_example \
-    loss@generator.ledidi_params.input_loss=l1 \
-    loss@generator.ledidi_params.output_loss=poisson \
+    loss@generator.method_params.input_loss=l1 \
+    loss@generator.method_params.output_loss=poisson \
     name=multi_model_generation
 ```
 
@@ -176,7 +369,7 @@ directly from architecture-specific classes. For custom configs, use `hydra.sear
 uv run python regrex/generate.py \
     hydra.searchpath=[file:///path/to/my/configs] \
     generator=my_multi_model_generator \
-    loss@generator.ledidi_params.output_loss=mse \
+    loss@generator.method_params.output_loss=mse \
     name=custom_multi_model
 ```
 
@@ -190,7 +383,7 @@ The example config (`conf/generator/ledidi_example.yaml`) targets two DNASE trac
 uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
-    loss@generator.ledidi_params.output_loss=poisson \
+    loss@generator.method_params.output_loss=poisson \
     "++generator.target_configs.track_targets={DNASE\:K562__ENCFF413AHU: 4.0, DNASE\:GM12878__ENCFF915DFR: 0.0}" \
     name=k562_high_gm12878_low
 ```
@@ -203,13 +396,13 @@ Target values are the desired model predictions for each track. Tracks not liste
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `generator.ledidi_params.max_iter` | Max optimization steps | `2000` |
-| `generator.ledidi_params.lr` | Learning rate | `0.1` |
-| `generator.ledidi_params.n_samples` | Draws from the fitted best distribution, per repeat; `null` returns the retained optimization batch of `batch_size` candidates | `10` |
-| `generator.ledidi_params.batch_size` | Batch size | `4` |
-| `generator.ledidi_params.early_stopping_iter` | Stop if no improvement for N steps | `500` |
-| `generator.ledidi_params.min_improvement` | Minimum loss improvement threshold | `1e-4` |
-| `generator.ledidi_params.trajectory_interval` | Capture sampled pre-update states every N steps; iteration 1 is always included | `null` (off) |
+| `generator.method_params.max_iter` | Max optimization steps | `2000` |
+| `generator.method_params.lr` | Learning rate | `0.1` |
+| `generator.method_params.n_samples` | Draws from the fitted best distribution, per repeat; `null` returns the retained optimization batch of `batch_size` candidates | `10` |
+| `generator.method_params.batch_size` | Batch size | `4` |
+| `generator.method_params.early_stopping_iter` | Stop if no improvement for N steps | `500` |
+| `generator.method_params.min_improvement` | Minimum loss improvement threshold | `1e-4` |
+| `generator.method_params.trajectory_interval` | Capture sampled pre-update states every N steps; iteration 1 is always included | `null` (off) |
 | `generator.hard_edit_budget_fraction` | Strict cumulative edit cap relative to the natural input sequence | `null` (unbound) |
 
 ### Target configuration
@@ -243,7 +436,7 @@ uv run python regrex/generate.py \
     model=enformer_pretrained \
     data=generate/fasta \
     data.file_path=/path/to/sequence.fa \
-    loss@generator.ledidi_params.output_loss=poisson \
+    loss@generator.method_params.output_loss=poisson \
     "++generator.target_configs.track_targets={DNASE\:K562__ENCFF413AHU: 4.0, DNASE\:GM12878__ENCFF915DFR: 0.0}" \
     name=k562_high_gm12878_low
 ```
@@ -257,7 +450,7 @@ uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_from_checkpoint \
     model.checkpoint_path=/path/to/checkpoint.ckpt \
-    loss@generator.ledidi_params.output_loss=poisson \
+    loss@generator.method_params.output_loss=poisson \
     name=custom_model_generation
 ```
 
@@ -267,7 +460,7 @@ uv run python regrex/generate.py \
 uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
-    loss@generator.ledidi_params.output_loss=poisson \
+    loss@generator.method_params.output_loss=poisson \
     name=pretrained_generation
 ```
 
@@ -304,7 +497,7 @@ A single candidate is always written as plain `designed_sequence.txt`. `sequence
 records the mode once as `>candidate order: sample|rank`, and `parse_design_fasta`
 returns it as a `candidate_order` column.
 
-`generator.ledidi_params.n_samples` means draws from the fitted best distribution,
+`generator.method_params.n_samples` means draws from the fitted best distribution,
 taken after the best weights are restored; it costs `ceil(n_samples / batch_size)`
 batches. Setting it to `null` returns the retained optimization batch instead: all
 `batch_size` sequences from the iteration with the lowest mean total loss, kept
@@ -332,7 +525,7 @@ is supplied. Logging reuses the optimization forward pass, so changing logging
 frequency does not change the sampled contexts or gradients.
 
 The CLI passes the root `seed` to the engine. Direct Python callers can pass
-`LedidiGenerator(..., seed=7)` to reproduce execution without changing the caller's
+`SequenceGenerator(..., seed=7)` to reproduce execution without changing the caller's
 Python, NumPy or Torch streams. Without an explicit engine seed, generation inherits
 and advances the caller's streams. The record captures their fingerprint **before**
 providers, padding or optimization run. Built-in providers and unseeded fill use
@@ -390,7 +583,7 @@ A `--multirun` sweep gives every job its own directory under
 uv run python regrex/generate.py --multirun \
     generator=ledidi_example \
     model=enformer_pretrained \
-    loss@generator.ledidi_params.output_loss=poisson \
+    loss@generator.method_params.output_loss=poisson \
     seed=1,2,3 \
     name=my_sweep
 ```
@@ -458,7 +651,7 @@ components or weights between runs to implement stages such as “increase on
 signal, then quiet off signal.” This is deliberate manual chaining rather than
 a built-in stage scheduler.
 
-Set `generator.ledidi_params.trajectory_interval=N` to also write compressed
+Set `generator.method_params.trajectory_interval=N` to also write compressed
 `optimization_trajectory*.npz` archives. Each captured pre-update state includes
 all sampled sequence indices, nucleotide probabilities, Ledidi weights, edit
 counts, input/output/total losses, and named component losses when the configured
@@ -501,7 +694,7 @@ See the `parse_design_fasta` [API reference](../api/utils.md) for all options.
 
 The generation pipeline uses these components:
 
-- **`LedidiGenerator`** — orchestrates the workflow: sequence provider → oracle → Ledidi → results
+- **`SequenceGenerator`** — orchestrates the workflow: sequence provider → oracle → Ledidi → results
 - **`DesignOracle`** — wraps any `BaseModel` and delegates to `model.predict_on_design()` for padding + inference
 - **`LedidiWithCallback`** — extends Ledidi with callback support and configurable early stopping
 - **`LoggingWrapper`** — optional wrapper for real-time W&B logging during optimization

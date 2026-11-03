@@ -1,0 +1,64 @@
+# Real GrAdaBeam on a small untrained CNN; sequences have no biological meaning.
+# WANDB_MODE=disabled uv run python regrex/generate.py generator=gradabeam_example \
+#   generation_objective@generator.generation_objective=composite_specificity \
+#   data=generate/random data.length=128
+# batch_size chunks oracle scoring; upstream rollouts still use one parent.
+_target_: regrex.generating.generator.SequenceGenerator
+method: gradabeam
+seed: ${seed}
+models:
+- _target_: regrex.models.dilated_cnn.create_dilated_cnn
+  target_names:
+  - cellA
+  - cellB
+  - cellC
+  input_length: 128
+  output_bins: 1
+  first_conv_filters: 16
+  first_conv_filter_size: 7
+  first_conv_activation:
+    _target_: torch.nn.GELU
+  first_conv_normalization: null
+  first_conv_pool: null
+  first_conv_dropout: null
+  n_dil_layers: 2
+  num_filters: 16
+  filter_size: 3
+  activation:
+    _target_: torch.nn.ReLU
+  normalization: null
+  dropout: null
+  output_activation:
+    _target_: torch.nn.Softplus
+  dense_bias: true
+target_configs:
+- target_names:
+  - cellA
+  sparsity_mode: zero
+  fuzzy_match: false
+  species: human
+  reduce: mean
+  padding_mode: random
+  fill: ${fill}
+method_params:
+  device: cpu
+  max_iter: 10
+  beam_size: 8
+  n_samples: 8
+  mutations_per_sequence: 1.0
+  n_rollouts_per_root: 2
+  exploration_alpha: 0.05
+  use_pbt: true
+  max_rollout_len: 10
+  gradient_prob_cap: 0.1
+  max_logit: 3.0
+  batch_size: 16
+  input_mask:
+    ranges:
+    - - 0
+      - 31
+    - - 96
+      - 127
+max_edits: 6
+record_fill_context: true
+output_path: ${hydra:runtime.output_dir}/generated_sequences

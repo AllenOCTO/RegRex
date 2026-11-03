@@ -9,7 +9,7 @@ import torch
 
 from regrex.data.inputs.sequences import YamlSequenceProvider
 from regrex.generating._record import canonical_config, read_run_record, run_id_for, write_run_record
-from regrex.generating.generator import LedidiGenerator
+from regrex.generating.generator import SequenceGenerator
 from regrex.generating.objectives import MeanOnStrength, WeightedCompositeObjective
 from regrex.models.base import BaseModel
 from regrex.utils.sequence_encoding import indices_to_onehot
@@ -77,12 +77,12 @@ class TinyOracle(BaseModel):
 
 
 def _engine(path, *, config=None, model=None, targets=None, start="AAAAAAAAAAAAAAAA", seed=None):
-    return LedidiGenerator(
+    return SequenceGenerator(
         models=[TinyOracle() if model is None else model],
         sequence_provider=YamlSequenceProvider([start]),
         target_configs=targets or [{"target_names": ["G_track"], "sparsity_mode": "zero", "fuzzy_match": False}],
         generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
-        ledidi_params={
+        method_params={
             "device": "cpu",
             "max_iter": 6,
             "batch_size": 8,
@@ -121,7 +121,7 @@ def test_precomposed_block_is_provenance_not_execution_truth(tmp_path):
             "on_target": ["stale"],
             "off_target": "none",
             "objective": "stale",
-            "ledidi_params": {"max_iter": 999},
+            "method_params": {"max_iter": 999},
             "hard_edit_budget_fraction": 0.0,
             "oracles": [{"tracks": ["stale"], "weights": "stale", "checkpoint": {"reference": "fixture"}}],
             "input": {"reference": "stale"},
@@ -133,9 +133,9 @@ def test_precomposed_block_is_provenance_not_execution_truth(tmp_path):
     settings = record.config["generation"]
     assert settings["on_target"] == ["G_track"]
     assert settings["off_target"] == "all"
-    assert settings["ledidi_params"]["max_iter"] == 6
-    assert settings["ledidi_params"]["return_history"] is True
-    assert settings["ledidi_params"]["output_loss"]["_target_"] == (
+    assert settings["method_params"]["max_iter"] == 6
+    assert settings["method_params"]["return_history"] is True
+    assert settings["method_params"]["output_loss"]["_target_"] == (
         "regrex.generating.generator._PreparedObjectiveLoss"
     )
     assert settings["hard_edit_budget_fraction"] is None
@@ -314,7 +314,7 @@ def test_api_provider_handoff_refreshes_authoritative_source_mask(tmp_path):
     config = {"generation": {"input": {"content_ranges": [[0, 16]], "index": 0}}}
     engine = _engine(tmp_path, config=config, seed=42)
     engine.sequence_provider = SequenceDataProvider(data, index=1)
-    engine.ledidi_params["input_mask"] = [0, 1, 2, 3, 12, 13, 14, 15]
+    engine.method_params["input_mask"] = [0, 1, 2, 3, 12, 13, 14, 15]
     engine.generate()
     record = read_run_record(tmp_path)
     assert record.config["generation"]["input"]["content_ranges"] == [[4, 12]]

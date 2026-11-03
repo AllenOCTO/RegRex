@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 import torch
+import yaml
 
 from regrex import GenerationResult
 from regrex.models.dilated_cnn import create_dilated_cnn
@@ -43,7 +44,12 @@ output_activation: {_target_: torch.nn.Softplus}
 """
 
 _GENERATOR_YAML = """
-_target_: regrex.generating.generator.LedidiGenerator
+defaults:
+  - /loss@method_params.input_loss: l1
+  - /loss@method_params.output_loss: poisson
+  - _self_
+method: ledidi
+_target_: regrex.generating.generator.SequenceGenerator
 target_configs:
   track_targets: {cellA: 4.0}
   sparsity_mode: "zero"
@@ -52,7 +58,7 @@ target_configs:
   reduce: "mean"
   padding_mode: "random"
   fill: ${fill}
-ledidi_params:
+method_params:
   input_loss: ???
   output_loss: ???
   n_repeats: 1
@@ -102,7 +108,9 @@ def _oracle():
     )
 
 
-@pytest.fixture(scope="module", params=["zero", "ignore"])
+@pytest.fixture(
+    scope="module", params=[(method, sparsity) for method in ("ledidi", "gradabeam") for sparsity in ("zero", "ignore")]
+)
 def cli_run(tmp_path_factory, request) -> GenerationResult:
     """Design once through a real ``regrex/generate.py`` process, and reopen it."""
     root = tmp_path_factory.mktemp("cli")
@@ -110,9 +118,29 @@ def cli_run(tmp_path_factory, request) -> GenerationResult:
     (conf / "model").mkdir(parents=True)
     (conf / "generator").mkdir(parents=True)
     (conf / "model" / "tiny_cnn.yaml").write_text(_MODEL_YAML)
-    (conf / "generator" / "tiny.yaml").write_text(
-        _GENERATOR_YAML.replace('"zero"', f'"{request.param}"').replace("cellA: 4.0", "cellC: 4.0")
-    )
+    method, sparsity = request.param
+    config = yaml.safe_load(_GENERATOR_YAML.replace('"zero"', f'"{sparsity}"').replace("cellA: 4.0", "cellC: 4.0"))
+    objective_override = []
+    if method == "gradabeam":
+        config.pop("defaults")
+        config["method"] = method
+        config["max_edits"] = 4
+        config["method_params"] = {
+            "device": "cpu",
+            "max_iter": 2,
+            "beam_size": 4,
+            "n_samples": 4,
+            "max_rollout_len": 2,
+            "n_rollouts_per_root": 1,
+        }
+        if sparsity == "zero":
+            objective_override = ["generation_objective@generator.generation_objective=composite_specificity"]
+        else:
+            config["generation_objective"] = {
+                "_target_": "regrex.generating.objectives.WeightedCompositeObjective",
+                "components": [{"_target_": "regrex.generating.objectives.MeanOnStrength"}],
+            }
+    (conf / "generator" / "tiny.yaml").write_text(yaml.safe_dump(config))
 
     completed = subprocess.run(
         [
@@ -121,6 +149,7 @@ def cli_run(tmp_path_factory, request) -> GenerationResult:
             f"--config-dir={conf}",
             "model=tiny_cnn",
             "generator=tiny",
+            *objective_override,
             f"data.length={_LENGTH}",
             "fill=n",
             "seed=0",
@@ -298,7 +327,7 @@ def _checkpoint(path: Path) -> Path:
     return path
 
 
-def _exported(tmp_path: Path, *, seed=0, padded=False):
+def _exported(tmp_path: Path, *, seed=0, padded=False, method="ledidi", off_target="all"):
     """A short design composed in Python, written out as a CLI job."""
     import regrex
     from regrex.data.inputs.sequence_data import SequenceData
@@ -315,29 +344,42 @@ def _exported(tmp_path: Path, *, seed=0, padded=False):
             bin_size=1,
         ),
         on_target=["cellA"],
-        off_target="all",
+        off_target=off_target,
         objective="composite_specificity",
         fill="n",
         n_candidates=2,
         seed=seed,
         output_dir=tmp_path / "python",
         record_fill_context=True,
-        ledidi={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+        method=method,
+        method_params=(
+            {"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"}
+            if method == "ledidi"
+            else {"max_iter": 3, "beam_size": 4, "max_rollout_len": 2, "n_rollouts_per_root": 1}
+        ),
     )
     return design, design.to_yaml(tmp_path / "job" / "replay.yaml")
 
 
 @pytest.mark.integration
 @pytest.mark.slow
-@pytest.mark.parametrize("seed,padded", [(0, False), (17, True)])
-def test_an_exported_design_replays_in_a_fresh_cli_process(tmp_path, seed, padded):
+@pytest.mark.parametrize(
+    "seed,padded,off_target",
+    [
+        (0, False, "all"),
+        (17, True, "all"),
+        pytest.param(7, False, ["cellB"], id="subset"),
+    ],
+)
+@pytest.mark.parametrize("method", ["ledidi", "gradabeam"])
+def test_an_exported_design_replays_in_a_fresh_cli_process(tmp_path, seed, padded, method, off_target):
     """The gate this stack was asked for: Python composes it, the CLI runs it.
 
     The exported file used to hold only the settings ``from_yaml`` reads, so handing
     it to the CLI failed with ``Key 'generator' is not in struct`` — the two halves
     of the API could not hand a run to each other.
     """
-    design, exported = _exported(tmp_path, seed=seed, padded=padded)
+    design, exported = _exported(tmp_path, seed=seed, padded=padded, method=method, off_target=off_target)
 
     completed = subprocess.run(
         [sys.executable, "regrex/generate.py", f"--config-dir={exported.parent}", f"--config-name={exported.stem}"],
@@ -364,6 +406,9 @@ def test_an_exported_design_replays_in_a_fresh_cli_process(tmp_path, seed, padde
     designed = design.run()
 
     assert replayed.on_target == designed.on_target
+    assert replayed.off_target == designed.off_target
+    if isinstance(off_target, list):
+        assert list(replayed.predictions.columns) == ["cellA", "cellB"]
     assert replayed.sequences == designed.sequences
     import numpy as np
 
@@ -428,7 +473,7 @@ def test_a_borrowed_oracle_is_refused_rather_than_exported(tmp_path):
         n_candidates=2,
         seed=0,
         output_dir=tmp_path / "live",
-        ledidi={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+        method_params={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
     )
 
     with pytest.raises(ValueError, match="borrows a live module"):
@@ -469,7 +514,7 @@ def test_export_preserves_original_source_selection(tmp_path, index):
         n_candidates=2,
         seed=17,
         output_dir=tmp_path / "selected",
-        ledidi={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+        method_params={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
     )
     exported = design.to_yaml(tmp_path / "job" / "selected.yaml")
     job = yaml.safe_load(exported.read_text())
@@ -546,7 +591,7 @@ def test_export_preserves_original_source_selection(tmp_path, index):
             path, model=checkpoint_model, sequences=sequences, output_dir=tmp_path / f"python-{label}"
         )
         assert replay._index == selected
-        assert replay._ledidi_params["input_mask"] == design._ledidi_params["input_mask"]
+        assert replay._method_params["input_mask"] == design._method_params["input_mask"]
         assert replay._config["hard_edit_budget_fraction"] == design._config["hard_edit_budget_fraction"]
         replayed_python = replay.run()
         assert_run(replayed_python)
@@ -566,15 +611,17 @@ def test_export_preserves_original_source_selection(tmp_path, index):
 @pytest.mark.integration
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "component",
+    "method,component",
     [
-        "initialization_sequence_provider",
-        "initialization_sequence_provider_preset",
-        "loss_balance",
-        "loss_balance_preset",
+        ("ledidi", "initialization_sequence_provider"),
+        ("ledidi", "initialization_sequence_provider_preset"),
+        ("gradabeam", "initialization_sequence_provider"),
+        ("gradabeam", "initialization_sequence_provider_preset"),
+        ("ledidi", "loss_balance"),
+        ("ledidi", "loss_balance_preset"),
     ],
 )
-def test_cli_only_components_execute_but_python_replay_refuses_them(tmp_path, component):
+def test_cli_only_components_execute_but_python_replay_refuses_them(tmp_path, method, component):
     from copy import deepcopy
 
     import hydra
@@ -583,7 +630,7 @@ def test_cli_only_components_execute_but_python_replay_refuses_them(tmp_path, co
 
     from regrex.experiments import Generation
 
-    design, exported = _exported(tmp_path, seed=17)
+    design, exported = _exported(tmp_path, seed=17, method=method)
     document = yaml.safe_load(exported.read_text())
     field = component.removesuffix("_preset")
     if field == "initialization_sequence_provider":

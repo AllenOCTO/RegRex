@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from regrex.generating._composition import (
-    build_ledidi_params,
+    build_method_params,
     build_target_config,
     resolve_preset,
 )
@@ -67,18 +67,37 @@ def test_naming_every_competing_track_is_accepted():
     assert _target(off_target=["cellB", "cellC"])["sparsity_mode"] == "zero"
 
 
-def test_naming_a_subset_of_competing_tracks_is_rejected():
-    """The objective penalises every non-on-target track, so a subset would mislead."""
-    with pytest.raises(ValueError, match="exactly the tracks that compete"):
-        _target(off_target=["cellB"])
+def test_explicit_competitors_select_only_named_outputs():
+    target = _target(off_target=["cellB"])
+    assert target["off_target_names"] == ["cellB"]
+    assert target["sparsity_mode"] == "zero"
 
 
-def test_subset_rejection_points_at_the_two_honest_spellings():
-    with pytest.raises(ValueError) as error:
-        _target(off_target=["cellB"])
+@pytest.mark.parametrize(
+    "competitors,match",
+    [
+        (["cellA"], "disjoint"),
+        (["cellB", "cellB"], "repeats a track"),
+        (["unknown"], "does not predict"),
+    ],
+)
+def test_explicit_competitors_are_known_unique_and_disjoint(competitors, match):
+    with pytest.raises(ValueError, match=match):
+        _target(off_target=competitors)
 
-    assert "'none'" in str(error.value)
-    assert "'all'" in str(error.value)
+
+def test_competitor_subset_is_narrowed_per_oracle_without_mixing_policies():
+    from regrex.generating._composition import build_target_configs
+
+    configs = build_target_configs(
+        on_target=["cellA"],
+        off_target=["cellB"],
+        oracle_tracks=[["cellA", "unrelated"], ["cellB", "cellA"]],
+        species="human",
+        fill=None,
+    )
+    assert [config["off_target_names"] for config in configs] == [[], ["cellB"]]
+    assert {config["sparsity_mode"] for config in configs} == {"zero"}
 
 
 def test_unknown_track_names_are_rejected():
@@ -115,7 +134,7 @@ def _params(design_window=None, design_length=8, **kwargs):
         "extra": None,
     }
     defaults.update(kwargs)
-    return build_ledidi_params(design_window=design_window, design_length=design_length, **defaults)
+    return build_method_params(design_window=design_window, design_length=design_length, **defaults)
 
 
 def test_design_window_freezes_everything_outside_it():

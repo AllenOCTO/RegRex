@@ -75,9 +75,9 @@ def temp_config_dir():
                 "random_state": 42,
             },
             "generator": {
-                "_target_": "regrex.generating.generator.LedidiGenerator",
+                "_target_": "regrex.generating.generator.SequenceGenerator",
                 "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
-                "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
+                "method_params": {"learning_rate": 0.01, "num_steps": 5},
             },
         }
 
@@ -158,9 +158,9 @@ class TestGenerateMainFunction:
                     "length": 2048,
                 },
                 "generator": {
-                    "_target_": "regrex.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.SequenceGenerator",
                     "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
-                    "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
+                    "method_params": {"learning_rate": 0.01, "num_steps": 5},
                 },
             }
         )
@@ -184,9 +184,9 @@ class TestGenerateMainFunction:
                     "length": 2048,
                 },
                 "generator": {
-                    "_target_": "regrex.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.SequenceGenerator",
                     "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
-                    "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
+                    "method_params": {"learning_rate": 0.01, "num_steps": 5},
                 },
             }
         )
@@ -234,14 +234,14 @@ class TestConfigurationValidation:
     def test_generator_instantiation(self):
         """Test that generator can be instantiated from config."""
         from regrex.data.inputs.sequences import RandomSequenceProvider
-        from regrex.generating.generator import LedidiGenerator
+        from regrex.generating.generator import SequenceGenerator
 
         # Test direct instantiation without OmegaConf (it doesn't support non-primitive objects)
         model = MockEnformerModel()
         provider = RandomSequenceProvider(length=2048)
 
         target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
-        generator = LedidiGenerator(models=[model], sequence_provider=provider, target_configs=target_config)
+        generator = SequenceGenerator(models=[model], sequence_provider=provider, target_configs=target_config)
 
         assert generator.target_configs == [target_config]
         assert generator.models == [model]
@@ -273,9 +273,9 @@ class TestEndToEndWorkflow:
                     "random_state": 42,
                 },
                 "generator": {
-                    "_target_": "regrex.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.SequenceGenerator",
                     "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
-                    "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
+                    "method_params": {"learning_rate": 0.01, "num_steps": 5},
                 },
             }
         )
@@ -308,9 +308,9 @@ class TestEndToEndWorkflow:
                     "sequences": ["A" * 2048, "C" * 2048],
                 },
                 "generator": {
-                    "_target_": "regrex.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.SequenceGenerator",
                     "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
-                    "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
+                    "method_params": {"learning_rate": 0.01, "num_steps": 5},
                 },
             }
         )
@@ -349,9 +349,9 @@ class TestLoggingAndOutput:
                     "length": 2048,
                 },
                 "generator": {
-                    "_target_": "regrex.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.SequenceGenerator",
                     "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
-                    "ledidi_params": {"return_history": True},
+                    "method_params": {"return_history": True},
                 },
                 "logger": {"project": "test", "name": "test-run"},
             }
@@ -384,7 +384,7 @@ class TestLoggingAndOutput:
                     "length": 2048,
                 },
                 "generator": {
-                    "_target_": "regrex.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.SequenceGenerator",
                     "target_improvement": 2.0,
                 },
             }
@@ -417,7 +417,7 @@ class TestEdgeCasesAndErrors:
                     "length": 2048,
                 },
                 "generator": {
-                    "_target_": "regrex.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.SequenceGenerator",
                     "target_improvement": 2.0,
                 },
             }
@@ -437,7 +437,7 @@ class TestEdgeCasesAndErrors:
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 # Missing data
                 "generator": {
-                    "_target_": "regrex.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.SequenceGenerator",
                     "target_improvement": 2.0,
                 },
             }
@@ -484,9 +484,9 @@ class TestEdgeCasesAndErrors:
                     "length": 2048,
                 },
                 "generator": {
-                    "_target_": "regrex.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.SequenceGenerator",
                     "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
-                    "ledidi_params": {"learning_rate": 0.01, "num_steps": 5},
+                    "method_params": {"learning_rate": 0.01, "num_steps": 5},
                 },
                 "logger": {"project": "test", "name": "test"},
             }

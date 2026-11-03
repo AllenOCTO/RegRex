@@ -1,5 +1,5 @@
 """
-Sequence generator using ledidi optimization.
+Sequence generation with interchangeable optimization methods.
 
 This module contains the main generator class that orchestrates the sequence
 design workflow using any model as an oracle and various sequence providers.
@@ -24,6 +24,7 @@ from regrex.data.inputs.sequences import SequenceDataProvider, SequenceProvider
 from regrex.generating._randomness import content_fingerprint, execution_randomness, provider_sequences, stream_seed
 from regrex.generating._record import (
     FILL_CONTEXT_KEY,
+    _sequences_from_one_hot,
     build_candidate_table,
     build_loss_history,
     run_id_for,
@@ -39,7 +40,7 @@ from regrex.utils.logger import setup_logger
 
 if TYPE_CHECKING:
     from regrex.utils.fill_strategies import FillConfig
-from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX, indices_to_seq, one_hot_to_indices
+from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX, one_hot_to_indices
 from regrex.utils.track_utils import (
     create_target_vector,
     format_fasta_header,
@@ -796,17 +797,17 @@ class LoggingWrapper(torch.nn.Module):
                     # Log metrics
                     wandb.log(
                         {
-                            "ledidi_realtime__call_count": self.call_count,
-                            "ledidi_realtime__mean_edits": n_edits.to(torch.float32).mean().item(),
-                            "ledidi_realtime__min_edits": n_edits.min().item(),
-                            "ledidi_realtime__max_edits": n_edits.max().item(),
-                            "ledidi_realtime__mean_prediction": y.mean().item(),
-                            "ledidi_realtime__std_prediction": y.std().item(),
-                            "ledidi_realtime__gc_content": stats["gc_content"],
-                            "ledidi_realtime__frac_A": stats["frac_A"],
-                            "ledidi_realtime__frac_C": stats["frac_C"],
-                            "ledidi_realtime__frac_G": stats["frac_G"],
-                            "ledidi_realtime__frac_T": stats["frac_T"],
+                            "generation_realtime__call_count": self.call_count,
+                            "generation_realtime__mean_edits": n_edits.to(torch.float32).mean().item(),
+                            "generation_realtime__min_edits": n_edits.min().item(),
+                            "generation_realtime__max_edits": n_edits.max().item(),
+                            "generation_realtime__mean_prediction": y.mean().item(),
+                            "generation_realtime__std_prediction": y.std().item(),
+                            "generation_realtime__gc_content": stats["gc_content"],
+                            "generation_realtime__frac_A": stats["frac_A"],
+                            "generation_realtime__frac_C": stats["frac_C"],
+                            "generation_realtime__frac_G": stats["frac_G"],
+                            "generation_realtime__frac_T": stats["frac_T"],
                         }
                     )
 
@@ -1041,8 +1042,8 @@ class MultiModelDesignOracle(torch.nn.Module):
         return context
 
 
-class LedidiGenerator:
-    """Optimizes short sequences using one or more oracle models via Ledidi.
+class SequenceGenerator:
+    """Optimizes short sequences using a selected method and one or more oracle models.
 
     Multiple models are wrapped in a :class:`MultiModelDesignOracle` that
     concatenates their predictions before computing the loss.
@@ -1053,7 +1054,7 @@ class LedidiGenerator:
         models: list[BaseModel],
         sequence_provider,
         target_configs: list[dict],
-        ledidi_params: dict | None = None,
+        method_params: dict | None = None,
         logging_config: dict | None = None,
         output_path: str = "generated_sequences",
         log_all_predictions: bool = False,
@@ -1063,6 +1064,9 @@ class LedidiGenerator:
         hard_edit_budget_fraction: float | None = None,
         run_config: Mapping[str, Any] | None = None,
         record_fill_context: bool = False,
+        *,
+        method: str = "ledidi",
+        max_edits: int | None = None,
         seed: int | None = None,
     ):
         # Convert Hydra ListConfig/DictConfig to plain Python types
@@ -1085,11 +1089,24 @@ class LedidiGenerator:
         # (the prepared objective loss, the loss composition), and assigning a dataclass
         # such as NormalizedLossComposition into a DictConfig silently turns it back into
         # a config node, which the designer then rejects.
-        if isinstance(ledidi_params, DictConfig):
-            ledidi_params = dict(ledidi_params)
-        self.ledidi_params = ledidi_params or {}
-        if initialization_sequence_provider is not None and self.ledidi_params.get("initial_weights") is not None:
-            msg = "initialization_sequence_provider and ledidi_params.initial_weights cannot both be configured"
+        if isinstance(method_params, DictConfig):
+            method_params = dict(method_params)
+        self.method_params = dict(method_params or {})
+        if method not in {"ledidi", "gradabeam"}:
+            msg = f"Unknown generation method {method!r}; choose ledidi or gradabeam"
+            logger.error(msg)
+            raise ValueError(msg)
+        self.method = method
+        self.max_edits = max_edits
+        from regrex.generating.edit_policy import validate_edit_budget
+
+        validate_edit_budget(max_edits=max_edits, max_edit_fraction=hard_edit_budget_fraction)
+        if method == "gradabeam" and (generation_objective is None or loss_balance is not None):
+            msg = "GrAdaBeam requires generation_objective and currently does not support loss_balance"
+            logger.error(msg)
+            raise ValueError(msg)
+        if initialization_sequence_provider is not None and self.method_params.get("initial_weights") is not None:
+            msg = "initialization_sequence_provider and method_params.initial_weights cannot both be configured"
             logger.error(msg)
             raise ValueError(msg)
         self.hard_edit_budget_fraction = (
@@ -1107,7 +1124,7 @@ class LedidiGenerator:
             logger.error(msg)
             raise ValueError(msg)
         if loss_balance is not None:
-            _validate_zero_legacy_weight(self.ledidi_params.get("l", 0.0), "ledidi_params.l")
+            _validate_zero_legacy_weight(self.method_params.get("l", 0.0), "method_params.l")
         self.loss_balance = loss_balance
         self.logging_config = logging_config or {}
         # The replayable configuration belongs to whoever composed the run: the CLI
@@ -1124,10 +1141,10 @@ class LedidiGenerator:
         self.record_fill_context = record_fill_context
 
         # Resolve range-based input_mask early so downstream code sees a plain list
-        if self.ledidi_params.get("input_mask") is not None:
-            self.ledidi_params["input_mask"] = self._resolve_input_mask(self.ledidi_params["input_mask"])
+        if self.method_params.get("input_mask") is not None:
+            self.method_params["input_mask"] = self._resolve_input_mask(self.method_params["input_mask"])
 
-        logger.debug("Initialized LedidiGenerator")
+        logger.debug("Initialized SequenceGenerator")
         for m in self.models:
             m.eval()
 
@@ -1274,11 +1291,27 @@ class LedidiGenerator:
         default_value = config.get("default_value", 0.0)
         fuzzy_match = config.get("fuzzy_match", True)
 
+        # Explicit competitors select a prediction axis while retaining original
+        # model indices separately for records and subsequent oracle queries.
+        selected_model_indices = None
+        objective_track_names = all_track_names
+        if "off_target_names" in config:
+            from regrex.generating._composition import _named_competitors
+
+            if not targets_derived_from_model or sparsity_mode != "zero" or fuzzy_match:
+                msg = "off_target_names requires target_names, sparsity_mode='zero' and fuzzy_match=False"
+                logger.error(msg)
+                raise ValueError(msg)
+            competitors = _named_competitors(target_names, config["off_target_names"], all_track_names)
+            included = set(target_names) | set(competitors)
+            selected_model_indices = [index for index, name in enumerate(all_track_names) if name in included]
+            objective_track_names = [all_track_names[index] for index in selected_model_indices]
+
         # Create target vector
-        assert isinstance(all_track_names, list)
+        assert isinstance(objective_track_names, list)
         y_bar, metadata = create_target_vector(
             track_spec=track_targets,
-            all_track_names=all_track_names,
+            all_track_names=objective_track_names,
             sparsity_mode=sparsity_mode,
             default_value=default_value,
             fuzzy_match=fuzzy_match,
@@ -1311,6 +1344,11 @@ class LedidiGenerator:
         metadata["on_target_prediction_indices"] = (
             list(range(len(resolved_indices))) if sparsity_mode == "ignore" else list(resolved_indices)
         )
+        if selected_model_indices is not None:
+            target_tracks = selected_model_indices
+            metadata["selected_tracks"] = selected_model_indices
+            metadata["track_indices"] = [selected_model_indices[index] for index in resolved_indices]
+            metadata["n_total_tracks"] = len(all_track_names)
         if self.generation_objective is not None:
             metadata["targets_derived_from_model"] = targets_derived_from_model
             metadata["n_objective_tracks"] = y_bar.shape[1]
@@ -1391,7 +1429,9 @@ class LedidiGenerator:
             if sparsity_mode == "ignore":
                 local_indices = list(range(num_outputs))
             elif sparsity_mode == "zero":
-                local_indices = [int(index) for index in item.get("track_indices", [])]
+                local_indices = [
+                    int(index) for index in item.get("on_target_prediction_indices", item.get("track_indices", []))
+                ]
             else:
                 msg = f"generation_objective does not support sparsity_mode={sparsity_mode!r}"
                 logger.error(msg)
@@ -1415,7 +1455,7 @@ class LedidiGenerator:
             :data:`CANDIDATE_ORDER_SAMPLE` for draws in the order they were taken.
             The saved filenames and headers use the same word.
         """
-        configured_device = self.ledidi_params.get("device")
+        configured_device = self.method_params.get("device")
         device = torch.device(
             configured_device if configured_device is not None else ("cuda" if torch.cuda.is_available() else "cpu")
         )
@@ -1466,7 +1506,7 @@ class LedidiGenerator:
             if n_gpus > 1:
                 logger.info("Multi-GPU support will be enabled for oracle")
                 # Suggest batch size for multi-GPU
-                current_batch_size = self.ledidi_params.get("batch_size", 16)
+                current_batch_size = self.method_params.get("batch_size", 16)
                 if current_batch_size < n_gpus * 8:
                     suggested_batch_size = n_gpus * 16
                     logger.warning(
@@ -1487,7 +1527,8 @@ class LedidiGenerator:
             if self.initialization_sequence_provider is None
             else provider_sequences(self.initialization_sequence_provider, randomness, "initialization").to(device)
         )
-        edit_accounting = EditAccounting(X)
+        edit_accounting = EditAccounting(X, content_mask=source_mask)
+        content_mask = edit_accounting.valid_position_mask.unsqueeze(0)
         edit_accounting.diagnostics(initialization, initialization)
         initialization.requires_grad = True
 
@@ -1495,7 +1536,7 @@ class LedidiGenerator:
         logger.info(f"Design sequence length: {design_length} bp")
 
         # Validate input_mask indices against actual sequence length
-        input_mask = self.ledidi_params.get("input_mask")
+        input_mask = self.method_params.get("input_mask")
         if input_mask:
             oob = [i for i in input_mask if i < 0 or i >= design_length]
             if oob:
@@ -1551,6 +1592,10 @@ class LedidiGenerator:
         if len(per_model_oracles) > 1:
             logger.info(f"Using {len(models)} models for multi-model oracle")
         oracle = MultiModelDesignOracle(per_model_oracles)
+        if self.method == "gradabeam":
+            from regrex.generating._gradabeam import validate_context
+
+            validate_context(oracle)
         y_bar = torch.cat(all_y_bars, dim=1)  # (1, total_n_tracks)
         target_metadata: list[dict] = all_metadata
 
@@ -1599,13 +1644,18 @@ class LedidiGenerator:
             logger.info(f"Target predictions: {y_bar.squeeze().cpu().numpy()}")
 
         # Ensure return_history is enabled for logging and instantiate loss functions
-        ledidi_params_with_history = self.ledidi_params.copy()
-        ledidi_params_with_history.setdefault("device", device)
-        ledidi_params_with_history["return_history"] = True
-        if prepared_objective_loss is not None:
-            ledidi_params_with_history["output_loss"] = prepared_objective_loss
-        if self.loss_balance is not None:
-            ledidi_params_with_history["loss_balance"] = self.loss_balance
+        method_params_with_history = self.method_params.copy()
+        method_params_with_history.setdefault("device", device)
+        if self.method == "ledidi":
+            method_params_with_history["return_history"] = True
+            if prepared_objective_loss is not None:
+                method_params_with_history["output_loss"] = prepared_objective_loss
+            if self.loss_balance is not None:
+                method_params_with_history["loss_balance"] = self.loss_balance
+
+        # Keep optimizer iterations separate from W&B's monotonically increasing step.
+        if wandb.run:
+            wandb.run.define_metric("generation_realtime__*", step_metric="generation_realtime__iteration")
 
         # Create callback for real-time loss logging
         def loss_callback(
@@ -1620,44 +1670,63 @@ class LedidiGenerator:
             """Callback to log losses and edit count in real-time during optimization."""
             if wandb.run:
                 metrics = {
-                    "ledidi_realtime__iteration": iteration,
-                    "ledidi_realtime__input_loss": input_loss,
-                    "ledidi_realtime__output_loss": output_loss,
-                    "ledidi_realtime__total_loss": total_loss,
-                    "ledidi_realtime__mean_edits": mean_edits,
-                    "ledidi_realtime__patience_used": n_iter_wo_improvement,
+                    "generation_realtime__iteration": iteration,
+                    "generation_realtime__input_loss": input_loss,
+                    "generation_realtime__output_loss": output_loss,
+                    "generation_realtime__total_loss": total_loss,
+                    "generation_realtime__mean_edits": mean_edits,
+                    "generation_realtime__patience_used": n_iter_wo_improvement,
                 }
                 if loss_diagnostics is not None:
-                    metrics.update({f"ledidi_realtime__{name}": value for name, value in loss_diagnostics.items()})
-                wandb.log(metrics, step=iteration)
+                    metrics.update({f"generation_realtime__{name}": value for name, value in loss_diagnostics.items()})
+                wandb.log(metrics)
 
-        logger.info(f"Running ledidi optimization on {design_length} bp sequence...")
-        result = ledidi_with_callback(
-            oracle_wrapped,
-            initialization,
-            y_bar,
-            callback=loss_callback,
-            edit_reference=X if self.initialization_sequence_provider is not None else None,
-            **ledidi_params_with_history,
-        )
+        if self.method == "gradabeam":
+            from regrex.generating._gradabeam import optimize_gradabeam
 
-        # Handle result - ledidi (history is always returned now)
-        if isinstance(result, list):
-            # List format: check what's included based on params
-            if self.ledidi_params.get("return_designer", False):
-                X_bar, _, history = result  # X_bar, designers, history // not used atm tho
-            else:
-                X_bar, history = result
+            X_bar, history = optimize_gradabeam(
+                oracle,
+                initialization,
+                y_bar,
+                objective=prepared_objective_loss,
+                reference=X,
+                content_mask=content_mask,
+                protected_positions=input_mask or [],
+                seed=self.seed,
+                max_edits=self.max_edits,
+                max_edit_fraction=self.hard_edit_budget_fraction,
+                parameters=self.method_params,
+                callback=loss_callback,
+            )
+            method_params_with_history = history["parameters"]
         else:
-            # Single tensor returned (shouldn't happen since we force return_history)
-            X_bar = result
-            history = None
+            logger.info(f"Running ledidi optimization on {design_length} bp sequence...")
+            result = ledidi_with_callback(
+                oracle_wrapped,
+                initialization,
+                y_bar,
+                callback=loss_callback,
+                edit_reference=X if self.initialization_sequence_provider is not None else None,
+                **method_params_with_history,
+            )
 
+            # Handle result - ledidi (history is always returned now)
+            if isinstance(result, list):
+                # List format: check what's included based on params
+                if self.method_params.get("return_designer", False):
+                    X_bar, _, history = result  # X_bar, designers, history // not used atm tho
+                else:
+                    X_bar, history = result
+            else:
+                # Single tensor returned (shouldn't happen since we force return_history)
+                X_bar = result
+                history = None
         X_bar = X_bar.to(device)
         hard_budget: HardEditBudget | None
         X_bar, hard_budget = edit_accounting.apply_hard_budget(
             X_bar,
             self.hard_edit_budget_fraction,
+            max_edits=self.max_edits,
         )
 
         # Log how many sequences were generated
@@ -1668,9 +1737,9 @@ class LedidiGenerator:
         logger.info(f"Optimized sequence shape: {X_bar.shape}")
 
         # Get final predictions in batches to avoid OOM for large models/many sequences
-        inference_batch_size = self.ledidi_params.get("batch_size", 16)
+        inference_batch_size = self.method_params.get("batch_size", 16)
         if not isinstance(inference_batch_size, int) or inference_batch_size <= 0:
-            msg = f"ledidi_params.batch_size must be a positive int, got {inference_batch_size!r}"
+            msg = f"method_params.batch_size must be a positive int, got {inference_batch_size!r}"
             logger.error(msg)
             raise ValueError(msg)
 
@@ -1729,11 +1798,8 @@ class LedidiGenerator:
         # Compute all-track predictions if needed
         all_predictions_original = None
         all_predictions_designed = None
-        # Check sparsity mode across all per-model metadata
-        sparsity_modes = {m.get("sparsity_mode", "ignore") for m in target_metadata}
-
-        if all(s == "zero" for s in sparsity_modes):
-            # Oracle already returns all tracks
+        if all(oracle.target_tracks is None for oracle in per_model_oracles):
+            # Oracles already return all model tracks
             all_predictions_original = y_orig
             all_predictions_designed = y_hat
         elif self.log_all_predictions and len(models) == 1:
@@ -1831,12 +1897,18 @@ class LedidiGenerator:
                 "design_length": design_length,
                 "model_class": [m.__class__.__name__ for m in self.models],
             },
+            "method": self.method,
+            "content_mask": content_mask,
+            "method_stop_reason": history.get("stop_reason") if isinstance(history, dict) else None,
             "generation_params": {
+                "method": self.method,
+                "max_edits": self.max_edits,
+                "seed": self.seed,
                 "target_configs": configs,
                 "randomness": randomness,
-                "ledidi_params": {
-                    **ledidi_params_with_history,
-                    "device": str(ledidi_params_with_history["device"]),
+                "method_params": {
+                    **method_params_with_history,
+                    "device": str(method_params_with_history["device"]),
                 },
                 "hard_edit_budget_fraction": self.hard_edit_budget_fraction,
             },
@@ -1845,6 +1917,7 @@ class LedidiGenerator:
         if hard_budget is not None:
             results["hard_edit_budget"] = {
                 "fraction": hard_budget.fraction,
+                "max_edits": hard_budget.max_edits,
                 "allowance": hard_budget.allowance,
                 "candidate_counts": hard_budget.candidate_counts.cpu(),
                 "feasible": hard_budget.feasible.cpu(),
@@ -1887,6 +1960,10 @@ class LedidiGenerator:
         save_paths = self._save_sequences(results)
         save_paths.update(self._save_run_record(results, produced=save_paths))
         results["save_paths"] = save_paths
+        for run_index, run_history in enumerate(self._history_runs(history)):
+            self._log_optimization_history(run_history, run_index=run_index)
+        if wandb.run:
+            self.log_results(results)
 
         return results
 
@@ -1909,8 +1986,7 @@ class LedidiGenerator:
         Returns:
             List of nucleotide sequence strings
         """
-        batched = one_hot_tensor if one_hot_tensor.dim() == 3 else one_hot_tensor.unsqueeze(0)
-        return [indices_to_seq(one_hot_to_indices(row.detach().cpu().permute(1, 0))) for row in batched]
+        return _sequences_from_one_hot(one_hot_tensor)
 
     def _get_all_track_names(self, *, qualify_duplicates: bool = False) -> list[list[str]]:
         """Get track names from every model for the configured species.
@@ -2140,6 +2216,7 @@ class LedidiGenerator:
             source_index = self.sequence_provider.index
             content_mask = self.sequence_provider.seq_data[source_index].content_mask[0]
         settings = composed_settings(
+            method=self.method,
             models=self.models,
             target_configs=results["generation_params"]["target_configs"],
             target_metadata=results["target_metadata"],
@@ -2158,7 +2235,8 @@ class LedidiGenerator:
         # unequal digests alone cannot tell a reader whether this run was staged.
         settings["input"]["separate_initialization"] = self.initialization_sequence_provider is not None
         parameters = results["generation_params"]
-        settings["ledidi_params"] = parameters["ledidi_params"]
+        settings["method_params"] = parameters["method_params"]
+        settings["max_edits"] = parameters["max_edits"]
         settings["hard_edit_budget_fraction"] = parameters["hard_edit_budget_fraction"]
         settings["loss_balance"] = parameters.get("loss_balance")
         settings["randomness"] = parameters["randomness"]
@@ -2340,7 +2418,7 @@ class LedidiGenerator:
                 if track_names_resolved and (track_spec or targets_derived_from_model):
                     # Main header with targeted tracks
                     if targets_derived_from_model:
-                        suffix = " & sparsity otherwise" if sparsity_mode == "zero" else ""
+                        suffix = " & suppress competing tracks" if sparsity_mode == "zero" else ""
                         names = ", ".join(track_names_resolved)
                         header = f"designed seq {i + 1} | selected tracks: {names}{suffix}"
                     else:
@@ -2408,7 +2486,7 @@ class LedidiGenerator:
         logger.info("Generation Summary:")
         logger.info(f"  Improvement: {improvements}")
 
-    def _log_optimization_history(self, history: dict[str, Any]):
+    def _log_optimization_history(self, history: dict[str, Any], *, run_index: int = 0):
         """Log the complete optimization trajectory to wandb."""
 
         if not wandb.run or not history:
@@ -2416,24 +2494,30 @@ class LedidiGenerator:
 
         logger.info("Logging optimization history to W&B...")
 
+        wandb.run.define_metric("generation__*", step_metric="generation__iteration")
+
         # Log each iteration's metrics
         mean_edits_list = history.get("mean_edits", [])
         for i, (input_loss, output_loss, total_loss) in enumerate(
             zip(history["input_loss"], history["output_loss"], history["total_loss"], strict=False)
         ):
             entry = {
-                "ledidi__iteration": i + 1,
-                "ledidi__input_loss": input_loss,
-                "ledidi__output_loss": output_loss,
-                "ledidi__total_loss": total_loss,
+                "generation__iteration": i + 1,
+                "generation__optimization_run": run_index,
+                "generation__input_loss": input_loss,
+                "generation__output_loss": output_loss,
+                "generation__total_loss": total_loss,
             }
             for field in _LOSS_DIAGNOSTIC_NAMES:
                 values = history.get(field, [])
                 if i < len(values):
-                    entry[f"ledidi__{field}"] = values[i]
+                    entry[f"generation__{field}"] = values[i]
             if i < len(mean_edits_list):
-                entry["ledidi__mean_edits"] = mean_edits_list[i]
-            wandb.log(entry, step=i + 1)
+                entry["generation__mean_edits"] = mean_edits_list[i]
+            for name, values in history.get("component_losses", {}).items():
+                if i < len(values):
+                    entry[f"generation__component_loss__{name}"] = values[i]
+            wandb.log(entry)
 
         logger.info(f"Logged {len(history['input_loss'])} optimization steps")
 
@@ -2518,7 +2602,7 @@ class LedidiGenerator:
 
         # Create heatmap
         heatmap_title = (
-            "Signal Comparison: All Tracks"
+            "Signal Comparison: Objective Tracks"
             if sparsity_mode == "zero"
             else f"Signal Comparison: Selected Tracks ({len(display_track_names)})"
         )
@@ -2551,7 +2635,7 @@ class LedidiGenerator:
                 data_matrix_norm[i] = (row - row_min) / (row_max - row_min)
 
         normalized_title = (
-            "Normalized Signal: All Tracks (Per-Sequence Scaling)"
+            "Normalized Signal: Objective Tracks (Per-Sequence Scaling)"
             if sparsity_mode == "zero"
             else "Normalized Signal: Selected Tracks (Per-Sequence Scaling)"
         )
@@ -2745,10 +2829,10 @@ class LedidiGenerator:
                 ["gc_content_delta", f"{best_stats['gc_content'] - orig_stats['gc_content']:+.4f}"]
             )
 
-        # --- Ledidi optimization summary table ---
-        ledidi_rows = []
+        # --- Optimization summary table ---
+        optimization_rows = []
         if history and "input_loss" in history:
-            ledidi_rows.extend(
+            optimization_rows.extend(
                 [
                     ["num_iterations", str(len(history["input_loss"]))],
                     ["initial_input_loss", f"{history['input_loss'][0]:.6f}"],
@@ -2760,7 +2844,7 @@ class LedidiGenerator:
                 ]
             )
         if history and "mean_edits" in history and history["mean_edits"]:
-            ledidi_rows.extend(
+            optimization_rows.extend(
                 [
                     ["final_mean_edits", f"{history['mean_edits'][-1]:.1f}"],
                     ["max_mean_edits", f"{max(history['mean_edits']):.1f}"],
@@ -2789,7 +2873,7 @@ class LedidiGenerator:
         # Log all tables
         tables_to_log = {
             "design/summary": wandb.Table(columns=["Metric", "Value"], data=design_summary_rows),
-            "ledidi/summary": wandb.Table(columns=["Metric", "Value"], data=ledidi_rows),
+            "generation__summary": wandb.Table(columns=["Metric", "Value"], data=optimization_rows),
         }
         if design_per_track_rows:
             tables_to_log["design/per_track"] = wandb.Table(
@@ -2811,8 +2895,8 @@ class LedidiGenerator:
         wandb.run.summary["design/improvement"] = mean_improvement
         wandb.run.summary["design/design_length"] = results["model_info"]["design_length"]
         if history and "input_loss" in history:
-            wandb.run.summary["ledidi/num_iterations"] = len(history["input_loss"])
-            wandb.run.summary["ledidi/final_total_loss"] = history["total_loss"][-1]
+            wandb.run.summary["generation__num_iterations"] = len(history["input_loss"])
+            wandb.run.summary["generation__final_total_loss"] = history["total_loss"][-1]
         if results.get("edit_counts") is not None:
             wandb.run.summary["design/total_edits"] = int(results["edit_counts"][0].item())
             wandb.run.summary["design/edit_fraction"] = results["edit_counts"][0].item() / seq_len

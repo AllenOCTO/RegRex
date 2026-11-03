@@ -1,9 +1,9 @@
-"""Public Generation: binds a Model and a sequence container to one Ledidi design run.
+"""Public Generation: binds a Model and a sequence container to one sequence-design run.
 
-Composition happens here; execution is ``LedidiGenerator.generate()``, the same
+Composition happens here; execution is ``SequenceGenerator.generate()``, the same
 call the CLI makes. There is no second design path and no scientific logic in
 this facade: a reviewer traces ``Generation.run()`` into the generator, into
-``ledidi``, and out into ``candidates.csv``.
+the selected optimizer, and out into ``candidates.csv``.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from regrex.api._config_context import _capture_config_context
 from regrex.api._contracts import _OMITTED, _Omitted
 from regrex.api.generation import GenerationResult
 from regrex.generating._composition import (
-    build_ledidi_params,
+    build_method_params,
     build_target_configs,
     composed_preview,
     generation_config,
@@ -56,9 +56,9 @@ if TYPE_CHECKING:
 
 logger = setup_logger(__name__)
 
-#: Keys of *ledidi* this API owns, so a caller cannot set the same thing twice
+#: Optimizer keys this API owns, so a caller cannot set the same thing twice
 #: under two names and then wonder which one the run used.
-_OWNED_LEDIDI_KEYS = {
+_OWNED_METHOD_KEYS = {
     "n_samples": "n_candidates",
     "input_mask": "design_window",
     "trajectory_interval": "trajectory",
@@ -81,7 +81,7 @@ def _fail(message: str, error: type[Exception] = ValueError) -> Any:
 
 
 class Generation:
-    """Bind a Model and a starting sequence into one Ledidi design run.
+    """Bind a Model and a starting sequence into one sequence-design run.
 
     Construction composes and validates the run from explicit arguments and
     builds nothing: no optimization starts, no directory is created, no random
@@ -107,7 +107,7 @@ class Generation:
         "_declarations",
         "_fill",
         "_index",
-        "_ledidi_params",
+        "_method_params",
         "_models",
         "_model_states",
         "_objective",
@@ -132,6 +132,7 @@ class Generation:
         output_dir: str | Path | None = None,
         design_window: tuple[int, int] | None = None,
         max_edit_fraction: float | None = None,
+        max_edits: int | None = None,
         n_candidates: int | None = None,
         seed: int | None = None,
         trajectory: int | None = None,
@@ -139,7 +140,8 @@ class Generation:
         record_fill_context: bool = False,
         species: str | None = None,
         sequence_index: int | None = None,
-        ledidi: Mapping[str, Any] | None = None,
+        method: str = "ledidi",
+        method_params: Mapping[str, Any] | None = None,
         config_dirs: Sequence[str | Path] | _Omitted = _OMITTED,
     ) -> None:
         """Compose the run; see the class docstring.
@@ -152,21 +154,20 @@ class Generation:
         ``on_target`` names the tracks the design is *for*. ``off_target`` says
         what competes with it and is **required whenever an objective is set**,
         with no default: ``"all"`` for every other track the oracle predicts,
-        ``"none"`` to keep them out of the objective, or the full list of
-        competing tracks, which is checked rather than trusted. A design that
-        silently penalised every other track because the scope was omitted is
-        the mistake this prevents.
+        ``"none"`` to keep them out of the objective, or an explicit list of
+        competing tracks. An explicit list excludes every unlisted output from
+        the objective. On-target and off-target names must be disjoint and unique.
 
         ``objective`` is a ``generation_objective/`` preset name or a live
         objective, and is required: it is what turns the named tracks into the
         targets the engine optimizes. ``design_window`` is the inclusive region that may be
         edited; everything outside it is frozen. ``max_edit_fraction`` caps how
-        much of the design may change. ``n_candidates`` draws that many
-        candidates from the fitted distribution; omitted, the run returns the
-        whole retained optimization batch instead, in which nothing was
-        individually selected. An omitted ``seed`` is allocated at composition and
+        much of the design may change. For Ledidi, ``n_candidates`` draws that
+        many candidates from the fitted distribution; omitted, it returns the
+        retained optimization batch. For GrAdaBeam, it limits retained beam
+        members. An omitted ``seed`` is allocated at composition and
         recorded in preview/export. An omitted ``output_dir`` allocates a fresh
-        run directory; explicit directories may be replaced by subsequent runs. ``trajectory`` captures per-position state every
+        run directory; explicit directories may be replaced by subsequent runs. ``trajectory`` captures Ledidi per-position state every
         *n* iterations, which is off by default because it writes one array per
         capture.
 
@@ -183,15 +184,25 @@ class Generation:
         write; it needs a fill that stays fixed for the run, which the default
         preset is.
 
-        ``ledidi`` passes further Ledidi parameters through (``max_iter``,
-        ``lr``, ``batch_size``, ``input_loss``, ``output_loss``, …); a loss may
-        be a ``loss/`` preset name. Keys this API already owns under another name
-        are rejected rather than silently overridden.
+        ``method`` selects ``"ledidi"`` (default) or ``"gradabeam"``.
+        ``method_params`` configures that optimizer: for example ``max_iter`` and
+        ``lr`` for Ledidi, or ``max_iter``, ``beam_size`` and ``max_rollout_len``
+        for GrAdaBeam. Ledidi losses may be ``loss/`` preset names; its input
+        diagnostics default to the CLI's ``l1`` preset. GrAdaBeam
+        requires an objective, a recorded seed and fixed deterministic CNN
+        evaluation. It retains up to ``n_candidates`` beam members, so that
+        number cannot exceed ``beam_size``. Both methods return the same
+        recorded result with ranked losses, edits and scalar loss history.
+
+        ``max_edits`` is an integer substitution cap against the original
+        sequence; supply it or ``max_edit_fraction``, never both. Repeatedly
+        changing one position counts once; reverting it removes that edit.
+        Keys this API already owns are rejected in ``method_params``.
 
         Raises:
             TypeError: An argument of the wrong kind.
             ValueError: An unknown track or preset name, a window outside the
-                design, an invalid edit fraction, or a ``ledidi`` key this API owns.
+                design, an invalid edit fraction, or a ``method_params`` key this API owns.
             RuntimeError: A Model that is only a declaration, with no live module.
         """
         from regrex.data.inputs.base import BaseSequenceData
@@ -268,14 +279,17 @@ class Generation:
 
         validate_objective_scope(self._objective, target_configs, oracle_tracks)
 
-        extra = _checked_ledidi(ledidi)
+        extra = _checked_method_params(method_params)
         named_losses = {name: extra.pop(name, None) for name in ("input_loss", "output_loss")}
+        if method == "ledidi" and named_losses["input_loss"] is None:
+            named_losses["input_loss"] = "l1"
         self._live |= {
-            f"ledidi[{name!r}]"
+            f"method_params[{name!r}]"
             for name, value in named_losses.items()
             if value is not None and not isinstance(value, str)
         }
-        self._ledidi_params = build_ledidi_params(
+        self._method_params = build_method_params(
+            method=method,
             design_window=design_window,
             design_length=sequences.input_length,
             n_candidates=_checked_candidates(n_candidates),
@@ -287,8 +301,10 @@ class Generation:
         )
 
         self._config = generation_config(
+            method=method,
+            max_edits=max_edits,
             target_configs=target_configs,
-            ledidi_params=self._ledidi_params,
+            method_params=self._method_params,
             objective=objective if isinstance(objective, str) else None,
             stated={
                 **{name: value for name, value in named_losses.items() if isinstance(value, str)},
@@ -301,6 +317,7 @@ class Generation:
             output_dir=str(self._output_dir),
             max_edit_fraction=_checked_edit_fraction(max_edit_fraction),
             model_context=composed_settings(
+                method=method,
                 models=self._models,
                 target_configs=target_configs,
                 objective=self._stated_objective,
@@ -339,7 +356,7 @@ class Generation:
         It names the objective, the losses and a named fill in ``defaults`` so they
         compose from the same ``conf/`` groups the Python call used, records the
         caller's config directories in ``hydra.searchpath``, and writes the oracle,
-        the starting sequence and the Ledidi settings inline. :meth:`from_yaml`
+        the starting sequence and optimizer settings inline. :meth:`from_yaml`
         reads it back, so the same file replays either way.
 
         A borrowed live module, a live objective or loss, and a tensor-valued Ledidi
@@ -388,10 +405,10 @@ class Generation:
                 replay = state.replay()
                 if replay.recipe is None:
                     blockers.append(f"oracle {index} cannot replay its current weights: {replay.reason}")
-        for name, value in sorted(self._ledidi_params.items()):
+        for name, value in sorted(self._method_params.items()):
             if isinstance(value, torch.Tensor) or isinstance(value, np.ndarray):
                 blockers.append(
-                    f"ledidi[{name!r}] is a {type(value).__name__}, which a config records as a digest of "
+                    f"method_params[{name!r}] is a {type(value).__name__}, which a config records as a digest of "
                     "its contents rather than its values; a replay would read that digest back as a string."
                 )
         return blockers
@@ -404,20 +421,22 @@ class Generation:
             defaults.append({"generation_objective@generator.generation_objective": self._stated_objective})
         for name in ("input_loss", "output_loss"):
             if isinstance(stated.get(name), str):
-                defaults.append({f"loss@generator.ledidi_params.{name}": stated[name]})
+                defaults.append({f"loss@generator.method_params.{name}": stated[name]})
         if isinstance(stated.get("fill"), str):
             defaults.append({"fill": stated["fill"]})
         defaults.append("_self_")
 
-        ledidi = {
+        method_params = {
             name: value
-            for name, value in self._ledidi_params.items()
+            for name, value in self._method_params.items()
             if name not in ("input_loss", "output_loss") or not isinstance(stated.get(name), str)
         }
         generator: dict[str, Any] = {
-            "_target_": "regrex.generating.generator.LedidiGenerator",
+            "_target_": "regrex.generating.generator.SequenceGenerator",
+            "method": self._config["method"],
+            "max_edits": self._config["max_edits"],
             "target_configs": [_as_config(dict(config)) for config in self._config["target_configs"]],
-            "ledidi_params": _as_config(ledidi),
+            "method_params": _as_config(method_params),
             "hard_edit_budget_fraction": self._config["hard_edit_budget_fraction"],
             "record_fill_context": self._record_fill_context,
             "output_path": "${hydra:runtime.output_dir}/generated_sequences",
@@ -426,7 +445,7 @@ class Generation:
             if name == "objective":
                 generator["generation_objective"] = deepcopy(recipe)
             else:
-                generator["ledidi_params"][name] = deepcopy(recipe)
+                generator["method_params"][name] = deepcopy(recipe)
         models = [
             _oracle_config(declaration, module)
             for declaration, module in zip(self._declarations, self._models, strict=True)
@@ -514,7 +533,7 @@ class Generation:
         # An unrun CLI job has no settings block: the run composes one. What the
         # block would have said is in the job itself, said the CLI's way.
         settings = document.get(SETTINGS_KEY) or _settings_of_a_job(document, targets)
-        executed = "ledidi_params" in settings
+        executed = "method_params" in settings
         chosen = _job_defaults(document)
         declared_packages = {key.partition("@")[2] for key in chosen}
         recorded_input = settings.get("input", {})
@@ -550,9 +569,15 @@ class Generation:
             )
         from regrex.generating._composition import validate_replay_queries
 
-        validate_replay_queries(settings, targets)
         first_query = (settings.get("oracles") or [{"settings": oracle_settings(targets[0])}])[0].get("settings", {})
-        recorded = dict((settings if executed else source).get("ledidi_params") or {})
+        validate_replay_queries(
+            settings,
+            targets,
+            oracle_tracks=[
+                oracle_track_names(_as_module(entry), first_query.get("species")) for entry in _as_sequence(model)
+            ],
+        )
+        recorded = dict((settings if executed else source).get("method_params") or {})
         if recorded.get("initial_weights") is not None:
             _fail(
                 "Recorded initial_weights cannot be replayed without their tensor type and values. Pass the tensor to Generation directly."
@@ -561,26 +586,26 @@ class Generation:
         # Composed values that cannot be read back: the losses became live modules
         # the record stores as descriptors, and the window became its complement.
         # `stated` carries what the caller said, so those come from there.
-        ledidi = {key: value for key, value in recorded.items() if key not in _OWNED_LEDIDI_KEYS}
+        method_params = {key: value for key, value in recorded.items() if key not in _OWNED_METHOD_KEYS}
         for name in ("input_loss", "output_loss"):
-            written = ledidi.pop(name, None)
-            named = chosen.get(f"loss@generator.ledidi_params.{name}")
+            written = method_params.pop(name, None)
+            named = chosen.get(f"loss@generator.method_params.{name}")
             if executed:
                 if written is not None:
-                    ledidi[name] = written
+                    method_params[name] = written
             elif name in stated:
-                ledidi[name] = stated[name]
+                method_params[name] = stated[name]
             elif named is not None:
-                ledidi[name] = named
+                method_params[name] = named
             elif written is not None:
-                ledidi[name] = written
+                method_params[name] = written
         objective_recipe = None
         objective = settings.get("objective")
         if executed and isinstance(objective, Mapping):
             objective_recipe = _executed_module_recipe(objective, path)
             objective = _replayable_setting("generation_objective", objective_recipe, path)
             # The engine prepares this derived loss against the replay's baseline.
-            prepared_loss = ledidi.pop("output_loss", None)
+            prepared_loss = method_params.pop("output_loss", None)
             if isinstance(prepared_loss, Mapping) and prepared_loss.get("state"):
                 _fail(f"{path} records objective weights as digests; supply the original objective explicitly.")
         elif not isinstance(objective, str) and isinstance(source.get("generation_objective"), Mapping):
@@ -590,14 +615,16 @@ class Generation:
             objective = _replayable_objective(objective, path)
         if executed:
             for name in ("input_loss", "output_loss"):
-                if isinstance(ledidi.get(name), Mapping):
-                    ledidi[name] = _executed_module_recipe(ledidi[name], path)
+                if isinstance(method_params.get(name), Mapping):
+                    method_params[name] = _executed_module_recipe(method_params[name], path)
         loss_recipes = {
             name: deepcopy(value)
-            for name, value in ledidi.items()
+            for name, value in method_params.items()
             if name in ("input_loss", "output_loss") and isinstance(value, Mapping) and "_target_" in value
         }
-        ledidi = {name: _replayable_setting(f"ledidi[{name!r}]", value, path) for name, value in ledidi.items()}
+        method_params = {
+            name: _replayable_setting(f"method_params[{name!r}]", value, path) for name, value in method_params.items()
+        }
         window = None if executed else stated.get("design_window")
         if window is None:
             # A CLI job states the window as the positions it froze, which is what
@@ -620,19 +647,21 @@ class Generation:
             max_edit_fraction=(settings if executed else source).get(
                 "hard_edit_budget_fraction", document.get("hard_edit_budget_fraction")
             ),
+            method=settings.get("method", source.get("method", "ledidi")),
+            max_edits=(settings if executed else source).get("max_edits"),
             n_candidates=recorded.get("n_samples"),
             seed=settings.get("randomness", {}).get("seed") if executed else document.get("seed"),
             trajectory=recorded.get("trajectory_interval"),
             fill=_recorded_fill(settings) or _stated_fill(stated, chosen),
             species=first_query.get("species"),
-            ledidi=ledidi,
+            method_params=method_params,
         )
         # Only declarations validated and instantiated above may be re-exported.
         # Arbitrary caller-supplied live objects remain non-exportable.
         for name, recipe in loss_recipes.items():
             replay._replay_components[name] = recipe
-            replay._config["ledidi_params"][name] = deepcopy(recipe)
-            replay._live.discard(f"ledidi[{name!r}]")
+            replay._config["method_params"][name] = deepcopy(recipe)
+            replay._live.discard(f"method_params[{name!r}]")
         if objective_recipe is not None:
             replay._replay_components["objective"] = deepcopy(objective_recipe)
             replay._config["generation_objective"] = deepcopy(objective_recipe)
@@ -646,7 +675,7 @@ class Generation:
     def run(self) -> GenerationResult:
         """Design the sequences and return the run as it was recorded.
 
-        Runs the CLI's own core (``LedidiGenerator.generate()``) and then reads
+        Runs the CLI's own core (``SequenceGenerator.generate()``) and then reads
         the record back from ``output_dir``, so the returned result is the one a
         later ``GenerationResult.open`` gives: the API cannot report a candidate
         the run did not durably write.
@@ -679,17 +708,19 @@ class Generation:
     def _design(self) -> GenerationResult:
         """Build the engine and run it, with the caller's state already protected."""
         from regrex.data.inputs.sequences import SequenceDataProvider
-        from regrex.generating.generator import LedidiGenerator
+        from regrex.generating.generator import SequenceGenerator
 
         # The oracle belongs to the caller. Design freezes it — the generator's own
         # constructor is already one of the places that does — and a Model left in
         # eval with no gradients cannot be trained afterwards, with nothing in the
         # later failure pointing back at the design that caused it.
-        generator = LedidiGenerator(
+        generator = SequenceGenerator(
             models=self._models,
             sequence_provider=SequenceDataProvider(self._sequences, index=self._index),
             target_configs=[dict(config) for config in self._config["target_configs"]],
-            ledidi_params=dict(self._ledidi_params),
+            method=self._config["method"],
+            method_params=dict(self._method_params),
+            max_edits=self._config["max_edits"],
             output_path=str(self._output_dir),
             generation_objective=self._objective,
             hard_edit_budget_fraction=self._config["hard_edit_budget_fraction"],
@@ -710,6 +741,7 @@ class Generation:
         one oracle while the design was made by another.
         """
         refreshed = composed_settings(
+            method=self._config["method"],
             models=self._models,
             target_configs=self._config.get("target_configs", []),
             objective=self._stated_objective,
@@ -875,9 +907,9 @@ def _window_from_frozen(frozen: Any, design_length: int) -> tuple[int, int] | No
     """
     if frozen is None:
         return None
-    from regrex.generating.generator import LedidiGenerator
+    from regrex.generating.generator import SequenceGenerator
 
-    positions = set(LedidiGenerator._resolve_input_mask(frozen))
+    positions = set(SequenceGenerator._resolve_input_mask(frozen))
     if any(index < 0 or index >= design_length for index in positions):
         _fail("Recorded input_mask contains positions outside the supplied sequence.")
     free = sorted(set(range(design_length)) - positions)
@@ -1069,19 +1101,21 @@ def _checked_edit_fraction(max_edit_fraction: float | None) -> float | None:
     return validate_edit_fraction(max_edit_fraction, "max_edit_fraction")
 
 
-def _checked_ledidi(ledidi: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Copy *ledidi* through, rejecting keys this API already owns under another name."""
-    if ledidi is None:
+def _checked_method_params(method_params: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Copy method parameters through, rejecting keys this API already owns under another name."""
+    if method_params is None:
         return {}
-    supplied: Any = OmegaConf.to_container(ledidi, resolve=True) if isinstance(ledidi, DictConfig) else ledidi
+    supplied: Any = (
+        OmegaConf.to_container(method_params, resolve=True) if isinstance(method_params, DictConfig) else method_params
+    )
     if not isinstance(supplied, Mapping):
-        _fail(f"ledidi must be a mapping of Ledidi parameters, got {type(supplied).__name__}.", TypeError)
+        _fail(f"method_params must be a mapping of optimizer parameters, got {type(supplied).__name__}.", TypeError)
 
     extra = {name: _snapshot(value) for name, value in supplied.items()}
-    for owned, argument in _OWNED_LEDIDI_KEYS.items():
+    for owned, argument in _OWNED_METHOD_KEYS.items():
         if owned in extra:
             instead = f"Use {argument} instead." if argument else "It is always on, so the run keeps its history."
-            _fail(f"ledidi[{owned!r}] is set by this API. {instead}")
+            _fail(f"method_params[{owned!r}] is set by this API. {instead}")
     return extra
 
 

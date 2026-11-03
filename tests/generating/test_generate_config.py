@@ -19,8 +19,8 @@ CONF = Path(__file__).resolve().parents[2] / "conf"
 _DESIGN_LENGTH = 32
 
 _LOSS_OVERRIDES = [
-    "loss@generator.ledidi_params.input_loss=l1",
-    "loss@generator.ledidi_params.output_loss=poisson",
+    "loss@generator.method_params.input_loss=l1",
+    "loss@generator.method_params.output_loss=poisson",
 ]
 
 
@@ -94,9 +94,9 @@ def test_detaching_without_resolving_first_loses_the_root(monkeypatch):
 
 
 def test_a_mandatory_value_left_unset_fails_with_its_key():
-    cfg = OmegaConf.create("generator:\n  ledidi_params:\n    output_loss: ???\n")
+    cfg = OmegaConf.create("generator:\n  method_params:\n    output_loss: ???\n")
 
-    with pytest.raises(Exception, match="generator.ledidi_params.output_loss"):
+    with pytest.raises(Exception, match="generator.method_params.output_loss"):
         _detached_generator_config(cfg)
 
 
@@ -113,7 +113,7 @@ def test_multi_model_entries_resolve_root_references_and_build_once(tmp_path):
                 "random_state": "${seed}",
             },
             "generator": {
-                "_target_": "regrex.generating.generator.LedidiGenerator",
+                "_target_": "regrex.generating.generator.SequenceGenerator",
                 "models": [
                     {"_target_": f"{__name__}._RecordingModel", "target_names": ["a"], "tag": "${seed}"},
                     {"_target_": f"{__name__}._RecordingModel", "target_names": ["b"], "tag": "${design_length}"},
@@ -122,7 +122,7 @@ def test_multi_model_entries_resolve_root_references_and_build_once(tmp_path):
                     {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
                     {"tracks": [0], "signals": [0.0], "species": "human", "reduce": "mean"},
                 ],
-                "ledidi_params": {"max_iter": 2, "batch_size": 2, "lr": 0.5, "verbose": False},
+                "method_params": {"max_iter": 2, "batch_size": 2, "lr": 0.5, "verbose": False},
                 "output_path": str(tmp_path / "generated_sequences"),
             },
         }

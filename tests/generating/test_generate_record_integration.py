@@ -19,7 +19,7 @@ from regrex.generating._record import (
     read_run_record,
 )
 from regrex.generating._settings import SETTINGS_KEY, composed_settings
-from regrex.generating.generator import CANDIDATE_ORDER_RANK, LedidiGenerator
+from regrex.generating.generator import CANDIDATE_ORDER_RANK, SequenceGenerator
 from regrex.generating.loss_composition import NormalizedLossComposition
 from regrex.generating.objectives import MeanOnStrength, WeightedCompositeObjective
 from regrex.utils.generation_output_utils import parse_design_fasta
@@ -81,8 +81,8 @@ def _one_hot(seq: str) -> torch.Tensor:
 
 def _generator(
     tmp_path: Path, objective=None, run_config=None, oracle=None, start=None, initialization=None, target_configs=None
-) -> LedidiGenerator:
-    generator = LedidiGenerator(
+) -> SequenceGenerator:
+    generator = SequenceGenerator(
         models=[oracle if oracle is not None else _GcOracle()],
         sequence_provider=YamlSequenceProvider([start or "A" * _LENGTH]),
         initialization_sequence_provider=(None if initialization is None else YamlSequenceProvider([initialization])),
@@ -96,7 +96,7 @@ def _generator(
                 "reduce": "mean",
             }
         ],
-        ledidi_params={"batch_size": 3, "device": "cpu"},
+        method_params={"batch_size": 3, "device": "cpu"},
         output_path=str(tmp_path),
         generation_objective=objective,
     )
@@ -104,7 +104,7 @@ def _generator(
     return generator
 
 
-def _run(monkeypatch, generator: LedidiGenerator, candidates=_CANDIDATES):
+def _run(monkeypatch, generator: SequenceGenerator, candidates=_CANDIDATES):
     stacked = torch.cat([_one_hot(seq) for seq in candidates], dim=0)
     monkeypatch.setattr(
         "regrex.generating.generator.ledidi_with_callback",
@@ -236,7 +236,7 @@ def test_without_a_supplied_config_the_generator_records_what_it_knows(monkeypat
     _run(monkeypatch, _generator(tmp_path))
 
     config = read_run_record(tmp_path).config
-    assert "ledidi_params" in config
+    assert "method_params" in config
     assert "model_info" in config
 
 
@@ -336,7 +336,7 @@ def test_each_ranked_candidate_still_carries_its_own_sequence_under_a_budget(mon
 # --------------------------------------------------------------------------- #
 
 
-def _balanced_generator(tmp_path: Path) -> LedidiGenerator:
+def _balanced_generator(tmp_path: Path) -> SequenceGenerator:
     """A run that prices edits in, so the composed total decides the order."""
     generator = _generator(tmp_path, objective=WeightedCompositeObjective([MeanOnStrength(weight=1.0)]))
     generator.loss_balance = NormalizedLossComposition(output_weight=0.01, edit_budget_fraction=1.0)
@@ -501,7 +501,7 @@ def test_multispecies_generation_records_effective_species(monkeypatch, tmp_path
 
 def test_real_ledidi_unknown_sequence_survives_record_readback(tmp_path):
     generator = _generator(tmp_path, start="NA")
-    generator.ledidi_params.update(
+    generator.method_params.update(
         max_iter=1,
         batch_size=1,
         input_loss=torch.nn.L1Loss(reduction="sum"),
@@ -542,14 +542,14 @@ def test_fuzzy_target_record_uses_resolved_name(monkeypatch, tmp_path):
 
 
 def test_mixed_off_target_policies_are_recorded_per_oracle(monkeypatch, tmp_path):
-    generator = LedidiGenerator(
+    generator = SequenceGenerator(
         models=[_GcOracle(), _GcOracle()],
         sequence_provider=YamlSequenceProvider(["A" * _LENGTH]),
         target_configs=[
             {"track_targets": {"gc": 1.0}, "sparsity_mode": "zero"},
             {"track_targets": {"gc": 1.0}, "sparsity_mode": "ignore"},
         ],
-        ledidi_params={"batch_size": 3, "device": "cpu"},
+        method_params={"batch_size": 3, "device": "cpu"},
         output_path=str(tmp_path),
     )
     _run(monkeypatch, generator)

@@ -10,13 +10,20 @@
 # Usage:
 #   uv run python regrex/generate.py \
 #       generator=ledidi_multi_model_example \
-#       loss@generator.ledidi_params.input_loss=l1 \
-#       loss@generator.ledidi_params.output_loss=poisson
+#       loss@generator.method_params.input_loss=l1 \
+#       loss@generator.method_params.output_loss=poisson
 #
 # Note: top-level model= is ignored in multi-model mode. Models are defined
 # below under `models:`.
 
-_target_: regrex.generating.generator.LedidiGenerator
+defaults:
+  - /loss@method_params.input_loss: l1
+  - /loss@method_params.output_loss: poisson
+  - _self_
+
+method: ledidi
+
+_target_: regrex.generating.generator.SequenceGenerator
 models:
   - _target_: regrex.models.model_zoo.load_model
     name: "AllenInstitute/BG-human-dilatedCNN"
@@ -43,9 +50,9 @@ target_configs:
     padding_mode: "random"
     fill: ${fill}
 
-ledidi_params:
-  input_loss: ???   # set via loss@ override (e.g. loss@generator.ledidi_params.input_loss=l1)
-  output_loss: ???  # set via loss@ override (e.g. loss@generator.ledidi_params.output_loss=poisson)
+method_params:
+  input_loss: ???   # set via loss@ override (e.g. loss@generator.method_params.input_loss=l1)
+  output_loss: ???  # set via loss@ override (e.g. loss@generator.method_params.output_loss=poisson)
   n_repeats: 1
   n_samples: 10        # draws from the fitted best distribution; null returns the
                        # retained optimization batch (batch_size candidates) instead

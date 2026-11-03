@@ -19,7 +19,14 @@
 #
 # Add --multirun with, for example, seed=1,2 to check per-job output isolation.
 
-_target_: regrex.generating.generator.LedidiGenerator
+defaults:
+  - /loss@method_params.input_loss: l1
+  - /loss@method_params.output_loss: poisson
+  - _self_
+
+method: ledidi
+
+_target_: regrex.generating.generator.SequenceGenerator
 
 # A single inline oracle: no top-level model= group is used.
 models:
@@ -57,9 +64,9 @@ target_configs:
     padding_mode: "random"
     fill: ${fill}
 
-ledidi_params:
-  input_loss: ???   # set via loss@ override (e.g. loss@generator.ledidi_params.input_loss=l1)
-  output_loss: ???  # set via loss@ override (e.g. loss@generator.ledidi_params.output_loss=poisson)
+method_params:
+  input_loss: ???   # set via loss@ override (e.g. loss@generator.method_params.input_loss=l1)
+  output_loss: ???  # set via loss@ override (e.g. loss@generator.method_params.output_loss=poisson)
   n_repeats: 1
   n_samples: 8      # draws from the fitted best distribution; null returns the
                     # retained optimization batch (batch_size candidates) instead

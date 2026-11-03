@@ -91,7 +91,13 @@ def _generation(oracle, start, tmp_path: Path, **kwargs) -> Generation:
         "objective": "composite_specificity",
         "off_target": "all",
         "output_dir": tmp_path / "design",
-        "ledidi": {"max_iter": 2, "batch_size": 2, "input_loss": "l1", "output_loss": "poisson", "verbose": False},
+        "method_params": {
+            "max_iter": 2,
+            "batch_size": 2,
+            "input_loss": "l1",
+            "output_loss": "poisson",
+            "verbose": False,
+        },
     }
     settings.update(kwargs)
     return Generation(**settings)
@@ -118,10 +124,12 @@ def test_preview_is_read_only(oracle, start, tmp_path):
 
 def test_preview_survives_the_live_objects_a_composed_run_holds(oracle, start, tmp_path):
     """input_loss is a torch module; a config node rejects one and its repr carries an address."""
-    preview = _generation(oracle, start, tmp_path, ledidi={"input_loss": "l1", "output_loss": "poisson"}).preview()
+    preview = _generation(
+        oracle, start, tmp_path, method_params={"input_loss": "l1", "output_loss": "poisson"}
+    ).preview()
 
-    assert "L1Loss" in str(preview["ledidi_params"]["input_loss"])
-    assert "0x" not in str(preview["ledidi_params"]["input_loss"])
+    assert "L1Loss" in str(preview["method_params"]["input_loss"])
+    assert "0x" not in str(preview["method_params"]["input_loss"])
 
 
 def test_the_oracle_is_part_of_what_the_run_was_composed_from(oracle, start, tmp_path):
@@ -215,21 +223,21 @@ def test_candidate_count_must_be_a_positive_integer(oracle, start, tmp_path):
 def test_setting_an_owned_ledidi_key_is_rejected_rather_than_overridden(oracle, start, tmp_path):
     """n_samples is n_candidates under Ledidi's name; two spellings would hide which won."""
     with pytest.raises(ValueError, match="n_candidates instead"):
-        _generation(oracle, start, tmp_path, ledidi={"n_samples": 4})
+        _generation(oracle, start, tmp_path, method_params={"n_samples": 4})
 
 
 def test_input_mask_is_rejected_in_favour_of_design_window(oracle, start, tmp_path):
     with pytest.raises(ValueError, match="design_window instead"):
-        _generation(oracle, start, tmp_path, ledidi={"input_mask": [0, 1]})
+        _generation(oracle, start, tmp_path, method_params={"input_mask": [0, 1]})
 
 
 def test_history_cannot_be_turned_off(oracle, start, tmp_path):
     with pytest.raises(ValueError, match="always on"):
-        _generation(oracle, start, tmp_path, ledidi={"return_history": False})
+        _generation(oracle, start, tmp_path, method_params={"return_history": False})
 
 
 def test_design_window_becomes_the_frozen_complement(oracle, start, tmp_path):
-    params = _generation(oracle, start, tmp_path, design_window=(16, 47)).preview()["ledidi_params"]
+    params = _generation(oracle, start, tmp_path, design_window=(16, 47)).preview()["method_params"]
 
     assert list(params["input_mask"]) == [*range(16), *range(48, LENGTH)]
 
@@ -293,9 +301,9 @@ def test_settings_written_and_read_back_compose_the_same_run(saved_oracle, start
 
     assert replayed.preview()[SETTINGS_KEY]["on_target"] == ["cellA"]
     assert replayed.preview()["seed"] == 7
-    assert replayed.preview()["ledidi_params"]["n_samples"] == 3
-    assert list(replayed.preview()["ledidi_params"]["input_mask"]) == [*range(16), *range(48, LENGTH)]
-    assert "L1Loss" in str(replayed.preview()["ledidi_params"]["input_loss"])
+    assert replayed.preview()["method_params"]["n_samples"] == 3
+    assert list(replayed.preview()["method_params"]["input_mask"]) == [*range(16), *range(48, LENGTH)]
+    assert "L1Loss" in str(replayed.preview()["method_params"]["input_loss"])
 
 
 def test_replaying_settings_does_not_write_into_the_first_runs_directory(saved_oracle, start, tmp_path):
@@ -313,7 +321,7 @@ def test_a_tensor_ledidi_setting_is_refused_rather_than_exported_as_a_digest(sav
     the original run had weights, under a file that claimed to describe the run.
     """
     design = _generation(
-        saved_oracle, start, tmp_path, ledidi={"initial_weights": torch.zeros(1, 4, LENGTH), "max_iter": 2}
+        saved_oracle, start, tmp_path, method_params={"initial_weights": torch.zeros(1, 4, LENGTH), "max_iter": 2}
     )
 
     with pytest.raises(ValueError, match="initial_weights"):
@@ -353,7 +361,7 @@ def test_a_live_loss_in_a_record_comes_back_as_that_loss(oracle, start, tmp_path
     ran under Ledidi's own default loss while the file said otherwise.
     """
     design = _generation(
-        oracle, start, tmp_path, ledidi={"max_iter": 2, "batch_size": 2, "input_loss": torch.nn.MSELoss()}
+        oracle, start, tmp_path, method_params={"max_iter": 2, "batch_size": 2, "input_loss": torch.nn.MSELoss()}
     )
     design.run()
 
@@ -361,7 +369,7 @@ def test_a_live_loss_in_a_record_comes_back_as_that_loss(oracle, start, tmp_path
         tmp_path / "design" / "generation.yaml", model=oracle, sequences=start, output_dir=tmp_path / "again"
     )
 
-    assert "MSELoss" in str(replayed.preview()["ledidi_params"]["input_loss"])
+    assert "MSELoss" in str(replayed.preview()["method_params"]["input_loss"])
 
 
 def test_a_record_reopens_at_the_sequence_the_run_designed_from(oracle, tmp_path):
@@ -529,7 +537,7 @@ def test_short_design_with_entropy_fill_is_refused(oracle, tmp_path):
 @pytest.mark.parametrize("mask", [[1, 3], list(range(LENGTH))])
 def test_replay_refuses_masks_that_are_not_one_editable_window(oracle, start, tmp_path, mask):
     design = _generation(oracle, start, tmp_path)
-    design._config["ledidi_params"]["input_mask"] = mask
+    design._config["method_params"]["input_mask"] = mask
     path = _record_settings(design, tmp_path / "settings.yaml")
     with pytest.raises(ValueError, match="input_mask.*design_window"):
         Generation.from_yaml(path, model=oracle, sequences=start)
@@ -537,14 +545,14 @@ def test_replay_refuses_masks_that_are_not_one_editable_window(oracle, start, tm
 
 def test_replay_normalizes_cli_mask_ranges(oracle, start, tmp_path):
     design = _generation(oracle, start, tmp_path)
-    design._config["ledidi_params"]["input_mask"] = {"ranges": [[0, 15], [48, 63]]}
+    design._config["method_params"]["input_mask"] = {"ranges": [[0, 15], [48, 63]]}
     path = _record_settings(design, tmp_path / "settings.yaml")
     replay = Generation.from_yaml(path, model=oracle, sequences=start)
-    assert list(replay.preview().ledidi_params.input_mask) == [*range(16), *range(48, 64)]
+    assert list(replay.preview().method_params.input_mask) == [*range(16), *range(48, 64)]
 
 
 def test_replay_refuses_small_tensor_descriptions(oracle, start, tmp_path):
-    design = _generation(oracle, start, tmp_path, ledidi={"initial_weights": torch.zeros(1, 4, 4)})
+    design = _generation(oracle, start, tmp_path, method_params={"initial_weights": torch.zeros(1, 4, 4)})
     path = _record_settings(design, tmp_path / "settings.yaml")
     with pytest.raises(ValueError, match="initial_weights.*tensor"):
         Generation.from_yaml(path, model=oracle, sequences=start)
@@ -645,7 +653,7 @@ def test_completed_replay_uses_executed_settings_not_stale_provenance(oracle, st
     config["seed"] = 99
     config["hard_edit_budget_fraction"] = 1.0
     config["target_configs"] = [{"track_targets": {"cellB": 100.0}}]
-    config["ledidi_params"] = {"n_samples": 9, "input_mask": []}
+    config["method_params"] = {"n_samples": 9, "input_mask": []}
     config["stated"] = {"design_window": [0, 63], "input_loss": "mse"}
     config["generation_objective"] = {"_target_": "invalid.stale.Objective"}
     config["initialization_sequence_provider"] = {"_target_": "invalid.stale.Provider"}
@@ -657,9 +665,9 @@ def test_completed_replay_uses_executed_settings_not_stale_provenance(oracle, st
     preview = replay.preview()
     assert preview.seed == 17
     assert preview.hard_edit_budget_fraction == 0.125
-    assert preview.ledidi_params.n_samples == 2
-    assert list(preview.ledidi_params.input_mask) == [*range(16), *range(48, 64)]
-    assert isinstance(replay._ledidi_params["input_loss"], torch.nn.L1Loss)
+    assert preview.method_params.n_samples == 2
+    assert list(preview.method_params.input_mask) == [*range(16), *range(48, 64)]
+    assert isinstance(replay._method_params["input_loss"], torch.nn.L1Loss)
     assert module_structure(replay._objective) == expected_objective
     actual = replay.run()
     assert actual.sequences == result.sequences
@@ -676,15 +684,184 @@ def test_executed_objective_reconstruction_refuses_unrepresented_semantics(oracl
         Generation.from_yaml(path, model=oracle, sequences=start)
 
 
+@pytest.mark.parametrize("method", ["ledidi", "gradabeam"])
+def test_explicit_competitors_preserve_indices_predictions_and_replay(saved_oracle, start, tmp_path, method):
+    """A subset excludes unrelated assays and keeps original model indices on disk."""
+    import pandas as pd
+
+    from regrex import GenerationResult
+    from regrex.utils.fill_strategies import FillConfig
+
+    params = {"device": "cpu", "max_iter": 2, "batch_size": 2}
+    if method == "ledidi":
+        params["verbose"] = False
+    else:
+        params.update(beam_size=2, max_rollout_len=1, n_rollouts_per_root=1)
+    design = _generation(
+        saved_oracle,
+        start,
+        tmp_path,
+        on_target=["cellC"],
+        off_target=["cellB"],
+        method=method,
+        method_params=params,
+        seed=7,
+        n_candidates=2,
+        design_window=(16, 19),
+        max_edits=4,
+        fill=FillConfig(strategy="random", seed=7),
+        record_fill_context=True,
+    )
+    job = design.to_yaml(tmp_path / "job.yaml")
+    assert Generation.from_yaml(job, model=saved_oracle, sequences=start).preview()["generation"]["off_target"] == [
+        "cellB"
+    ]
+    result = design.run()
+    query = result.config["generation"]["oracles"][0]["settings"]
+    assert query["track_indices"] == [2]
+    assert query["target_tracks"] == [1, 2]
+    assert query["on_target_prediction_indices"] == [1]
+    assert list(result.predictions.columns) == ["cellB", "cellC"]
+    assert result.off_target == ["cellB"]
+    opened = GenerationResult.open(tmp_path / "design")
+    pd.testing.assert_frame_equal(opened.predict(saved_oracle), result.predictions, check_dtype=False)
+    replay = Generation.from_yaml(
+        tmp_path / "design" / "generation.yaml", model=saved_oracle, sequences=start, output_dir=tmp_path / "replay"
+    ).run()
+    columns = [column for column in result.candidates if column not in {"run_id", "candidate_id"}]
+    pd.testing.assert_frame_equal(replay.candidates[columns], result.candidates[columns])
+    pd.testing.assert_frame_equal(replay.loss_history, result.loss_history)
+
+
+@pytest.mark.parametrize("method", ["ledidi", "gradabeam"])
+@pytest.mark.parametrize("completed", [False, True])
+def test_replay_rejects_unrepresentable_per_oracle_scopes(oracle, start, tmp_path, method, completed):
+    """The CLI can ask A versus B and A versus C of identical track inventories."""
+    from copy import deepcopy
+
+    from omegaconf import OmegaConf
+
+    models = [oracle, deepcopy(oracle)]
+    params = {"device": "cpu", "max_iter": 1, "batch_size": 1}
+    params.update({"verbose": False} if method == "ledidi" else {"beam_size": 1, "max_rollout_len": 1})
+    design = _generation(models, start, tmp_path, method=method, method_params=params, seed=7)
+    # These are valid CLI queries; the public constructor only has a global scope.
+    for config, competitor in zip(design._config["target_configs"], ["cellB", "cellC"], strict=True):
+        config["off_target_names"] = [competitor]
+    if completed:
+        result = design.run()
+        assert result.predictions.shape[1] == 4
+        path = result.run_dir / "generation.yaml"
+    else:
+        path = tmp_path / "job.yaml"
+        document = OmegaConf.to_container(design.preview(), resolve=True)
+        document.pop("generation")
+        document["defaults"] = [{"generation_objective@generator.generation_objective": "composite_specificity"}]
+        document["method_params"].pop("input_loss", None)
+        document["method_params"].pop("output_loss", None)
+        OmegaConf.save(OmegaConf.create(document), path)
+    with pytest.raises(ValueError, match="[Pp]er-oracle.*scopes.*CLI"):
+        Generation.from_yaml(path, model=models, sequences=start)
+
+
+@pytest.mark.parametrize("method", ["ledidi", "gradabeam"])
+@pytest.mark.parametrize("local_competitor", [True, False])
+def test_replay_global_subset_narrows_by_inventory(oracle, start, tmp_path, method, local_competitor):
+    """A missing competitor differs from deliberately excluding an available one."""
+    import pandas as pd
+    from omegaconf import OmegaConf
+
+    tracks = ["cellD", "cellA", "cellB"] if local_competitor else ["cellD", "cellA"]
+    second = create_dilated_cnn(tracks, input_length=LENGTH, output_bins=1, **_ARCHITECTURE, **_TINY)
+    models = [oracle, second]
+    params = {"device": "cpu", "max_iter": 1, "batch_size": 2}
+    params.update({"verbose": False} if method == "ledidi" else {"beam_size": 2, "max_rollout_len": 1})
+    design = _generation(
+        models,
+        start,
+        tmp_path,
+        on_target=["cellA"],
+        off_target=["cellB", "cellC"],
+        method=method,
+        method_params=params,
+        seed=7,
+        n_candidates=2,
+    )
+    path = tmp_path / "job.yaml"
+    document = OmegaConf.to_container(design.preview(), resolve=True)
+    document.pop("generation")
+    document["defaults"] = [{"generation_objective@generator.generation_objective": "composite_specificity"}]
+    document["method_params"].pop("input_loss", None)
+    document["method_params"].pop("output_loss", None)
+    OmegaConf.save(OmegaConf.create(document), path)
+    original = design.run()
+    for index, query in enumerate(original.config["generation"]["oracles"]):
+        settings = query["settings"]
+        assert settings["track_indices"] == ([0] if index == 0 else [1])
+        assert settings["target_tracks"] == ([0, 1, 2] if index == 0 else [1, 2] if local_competitor else [1])
+        assert settings["on_target_prediction_indices"] == [0]
+    from regrex.generating._composition import resolve_objective
+    from regrex.utils.sequence_encoding import seq_to_one_hot_torch
+
+    encoded = torch.stack([seq_to_one_hot_torch(seq).T for seq in original.sequences])
+    baseline_encoded = seq_to_one_hot_torch("ACGT" * (LENGTH // 4)).T.unsqueeze(0)
+    second_indices = [1, 2] if local_competitor else [1]
+    expected_labels = ["model_1/cellA", "model_1/cellB", "model_1/cellC", "model_2/cellA"]
+    if local_competitor:
+        expected_labels.append("model_2/cellB")
+    assert list(original.predictions.columns) == expected_labels
+    with torch.no_grad():
+        predictions = torch.cat(
+            [oracle.forward_onehot(encoded)[:, 0], second.forward_onehot(encoded)[:, 0, second_indices]], dim=1
+        )
+        baseline = torch.cat(
+            [
+                oracle.forward_onehot(baseline_encoded)[:, 0],
+                second.forward_onehot(baseline_encoded)[:, 0, second_indices],
+            ],
+            dim=1,
+        )
+    torch.testing.assert_close(torch.tensor(original.predictions.to_numpy(), dtype=torch.float32), predictions)
+    objective = resolve_objective("composite_specificity")
+    objective.prepare(baseline, [0, 3])
+    torch.testing.assert_close(
+        torch.tensor(original.candidates["objective_loss"].to_numpy(), dtype=torch.float32),
+        objective.per_sequence_loss(predictions),
+    )
+    for source in [path, original.run_dir / "generation.yaml"]:
+        replay = Generation.from_yaml(source, model=models, sequences=start, output_dir=tmp_path / source.stem).run()
+        assert replay.sequences == original.sequences
+        pd.testing.assert_frame_equal(
+            replay.predictions.reset_index(drop=True), original.predictions.reset_index(drop=True)
+        )
+        pd.testing.assert_frame_equal(replay.loss_history, original.loss_history)
+        assert replay.config["generation"]["oracles"] == original.config["generation"]["oracles"]
+
+
+@pytest.fixture(params=["ledidi", "gradabeam"])
+def generation_for_replay(request):
+    """Exercise parent replay guards through both implementations of the common API."""
+    from functools import partial
+
+    parameters = {"device": "cpu", "max_iter": 2, "batch_size": 2}
+    if request.param == "ledidi":
+        parameters["verbose"] = False
+    else:
+        parameters.update(beam_size=2, max_rollout_len=1, n_rollouts_per_root=1)
+    return partial(_generation, method=request.param, method_params=parameters)
+
+
 @pytest.mark.parametrize("layout", ["job", "preview"])
 @pytest.mark.parametrize("component", ["initialization_sequence_provider", "loss_balance"])
-def test_replay_refuses_unsupported_components_before_execution(saved_oracle, start, tmp_path, layout, component):
+def test_replay_refuses_unsupported_components_before_execution(
+    saved_oracle, start, tmp_path, layout, component, generation_for_replay
+):
     from copy import deepcopy
 
     import hydra
     from omegaconf import OmegaConf
 
-    design = _generation(saved_oracle, start, tmp_path, seed=17)
+    design = generation_for_replay(saved_oracle, start, tmp_path, seed=17)
     exported = yaml.safe_load(design.to_yaml(tmp_path / "job.yaml").read_text())
     if component == "initialization_sequence_provider":
         value = deepcopy(exported["data"])
@@ -708,8 +885,8 @@ def test_replay_refuses_unsupported_components_before_execution(saved_oracle, st
         Generation.from_yaml(path, model=saved_oracle, sequences=start)
 
 
-def test_replay_refuses_loss_balance_selected_in_job_defaults(saved_oracle, start, tmp_path):
-    design = _generation(saved_oracle, start, tmp_path, seed=17)
+def test_replay_refuses_loss_balance_selected_in_job_defaults(saved_oracle, start, tmp_path, generation_for_replay):
+    design = generation_for_replay(saved_oracle, start, tmp_path, seed=17)
     path = design.to_yaml(tmp_path / "job.yaml")
     document = yaml.safe_load(path.read_text())
     document["defaults"].insert(0, {"loss_balance@generator.loss_balance": "normalized"})
@@ -719,23 +896,24 @@ def test_replay_refuses_loss_balance_selected_in_job_defaults(saved_oracle, star
 
 
 @pytest.mark.parametrize("has_run_config", [False, True])
-def test_replay_refuses_actual_staged_execution(oracle, start, tmp_path, has_run_config):
+def test_replay_refuses_actual_staged_execution(oracle, start, tmp_path, has_run_config, generation_for_replay):
     from regrex.data.inputs.sequences import SequenceDataProvider
-    from regrex.generating.generator import LedidiGenerator
+    from regrex.generating.generator import SequenceGenerator
     from regrex.utils.global_state import preserved_module_state
 
     encoded = start.integer_encoded.clone()
     encoded[:, 16] = 3
     initialization = SequenceData.from_integer_encoded(encoded, input_length=LENGTH, bin_size=1)
-    design = _generation(oracle, start, tmp_path, seed=17, n_candidates=2)
+    design = generation_for_replay(oracle, start, tmp_path, seed=17, n_candidates=2)
     with preserved_module_state([oracle]):
-        results = LedidiGenerator(
+        results = SequenceGenerator(
             models=[oracle],
             sequence_provider=SequenceDataProvider(start),
             initialization_sequence_provider=SequenceDataProvider(initialization),
             target_configs=design._config["target_configs"],
             generation_objective=design._objective,
-            ledidi_params=design._ledidi_params,
+            method=design._config["method"],
+            method_params=design._method_params,
             seed=17,
             output_path=str(tmp_path / "staged"),
             # The executed record must describe the separate input even when its
@@ -757,10 +935,10 @@ def test_replay_refuses_actual_staged_execution(oracle, start, tmp_path, has_run
 
 
 @pytest.mark.parametrize("layout", ["job", "preview"])
-def test_replay_accepts_absent_optional_components(saved_oracle, start, tmp_path, layout):
+def test_replay_accepts_absent_optional_components(saved_oracle, start, tmp_path, layout, generation_for_replay):
     from omegaconf import OmegaConf
 
-    design = _generation(saved_oracle, start, tmp_path, seed=17)
+    design = generation_for_replay(saved_oracle, start, tmp_path, seed=17)
     if layout == "job":
         document = yaml.safe_load(design.to_yaml(tmp_path / "export.yaml").read_text())
         document["defaults"].insert(0, {"optional loss_balance@generator.loss_balance": None})
@@ -778,9 +956,9 @@ def test_replay_accepts_absent_optional_components(saved_oracle, start, tmp_path
 
 
 @pytest.mark.parametrize("sequence_index", [1, -1])
-def test_legacy_single_input_record_checks_selected_reference(oracle, tmp_path, sequence_index):
+def test_legacy_single_input_record_checks_selected_reference(oracle, tmp_path, sequence_index, generation_for_replay):
     pair = SequenceData.from_model(["ACGT" * (LENGTH // 4), "TTTT" * (LENGTH // 4)], model=oracle)
-    result = _generation(oracle, pair, tmp_path, sequence_index=sequence_index, seed=17).run()
+    result = generation_for_replay(oracle, pair, tmp_path, sequence_index=sequence_index, seed=17).run()
     document = yaml.safe_load((result.run_dir / "generation.yaml").read_text())
     recorded = document["config"][SETTINGS_KEY]["input"]
     assert recorded.pop("separate_initialization") is False
