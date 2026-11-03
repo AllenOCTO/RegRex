@@ -40,15 +40,37 @@ def test_fit_start_verifies_pairing_used_to_swap_target_channels():
         targets = source.targets
         specie_group = source.specie_group
         augmentations = [augmentation]
+        species = "human"
+        celltype_names = ["t_plus", "t_minus", "t_dot"]
 
         def __len__(self):
             return 1
 
     trainer = SimpleNamespace(datamodule=SimpleNamespace(train_dataset=Dataset(), val_dataset=Dataset()))
-    _BatchContract({}, {}, strand_pairing=True).on_fit_start(trainer, None)
+    module = SimpleNamespace(model=SimpleNamespace(target_names=list(Dataset.celltype_names)))
+    _BatchContract({}, {}, strand_pairing=True).on_fit_start(trainer, module)
     target = torch.arange(12).reshape(4, 3)
     result = augmentation({"seq": torch.tensor([0, 1, 2, 3]), "target": target})
     torch.testing.assert_close(result["target"], target.flip(0)[:, [1, 0, 2]])
+
+
+@pytest.mark.parametrize(
+    "names", [["t_minus", "t_plus", "t_dot"], ["t_plus", "t_minus"], {"mouse": ["t_plus", "t_minus", "t_dot"]}]
+)
+def test_fit_start_requires_the_loaded_tracks_to_be_the_model_targets_in_order(names):
+    class Dataset:
+        species = "human"
+        celltype_names = ["t_plus", "t_minus", "t_dot"]
+
+        def __len__(self):
+            return 1
+
+    trainer = SimpleNamespace(datamodule=SimpleNamespace(train_dataset=Dataset(), val_dataset=Dataset()))
+    module = SimpleNamespace(model=SimpleNamespace(target_names=names))
+    with pytest.raises(ValueError, match=r"binding\.target_names"):
+        _BatchContract({}, {}).on_fit_start(trainer, module)
+    module.model.target_names = {"human": list(Dataset.celltype_names)}
+    _BatchContract({}, {}).on_fit_start(trainer, module)  # species-keyed names resolve to the loaded species
 
 
 class _Profile(torch.nn.Module):
