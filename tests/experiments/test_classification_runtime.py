@@ -24,7 +24,7 @@ import zarr
 
 import regrex as rr
 import regrex.experiments as rexp
-from regrex.data.storage.annotation_access import add_split
+from regrex.data.storage.annotation_access import add_split, publish_frame
 from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.utils.sequence_encoding import N_INDEX
 from tests.data.store_helpers import make_store, publish_annotations
@@ -110,18 +110,33 @@ def _logits_config(conf: Path) -> None:
 
 
 def _assert_classifier(result, data: rr.Data) -> torch.Tensor:
-    """Finite loss and logits, class identity in order, and an equal independent best reload."""
+    """Class identity in order, an equal independent best reload, and the run's validation loss
+    and balanced accuracy recomputed from the fixture's own labels on the validation rows."""
     module = result.model.module
     assert list(module.target_names) == list(CLASSES)
-    assert np.isfinite(result.metrics["val__loss"])
     reloaded = result.load_model("best").module
     assert list(reloaded.target_names) == list(CLASSES)
-    seq = torch.as_tensor(data.seq()[:4])
+    val_rows = [row for row, split in enumerate(FOLD) if split == "val"]
+    seq = torch.as_tensor(data.seq()[val_rows])
+    labels = torch.as_tensor(LABELS[val_rows])
     module.eval()
     with torch.no_grad():
         logits = module(seq)
-        assert logits.shape == (4, 1, len(CLASSES)) and bool(torch.isfinite(logits).all()) and logits.std() > 0
+        assert logits.shape == (len(val_rows), 1, len(CLASSES)) and logits.std() > 0
         torch.testing.assert_close(reloaded.eval()(seq), logits)
+    # One epoch: the restored best checkpoint is the state the validation epoch scored, so the
+    # logged loss must be the cross-entropy of these logits against the original class indices.
+    scores = logits[:, 0, :]
+    expected_loss = torch.nn.functional.cross_entropy(scores, labels)
+    assert torch.isfinite(expected_loss)
+    torch.testing.assert_close(
+        torch.as_tensor(result.metrics["val__loss"], dtype=expected_loss.dtype), expected_loss, rtol=1e-4, atol=1e-5
+    )
+    predicted = scores.argmax(dim=-1)
+    recall = torch.stack([(predicted[labels == c] == c).float().mean() for c in labels.unique()])
+    torch.testing.assert_close(
+        torch.as_tensor(result.metrics["val__balanced_acc"], dtype=torch.float32), recall.mean(), rtol=1e-5, atol=1e-6
+    )
     return logits
 
 
@@ -246,6 +261,33 @@ def test_run_checks_the_loaded_class_order_before_any_batch(setup, tmp_path, dec
     publish_target_metadata(store, "human", {"target": declared}, replace=True)
     initial = _initial(training)
     with pytest.raises(ValueError, match=error):
+        training.run()
+    for name, value in initial.items():  # no batch updated the built weights
+        torch.testing.assert_close(training._composition.model.state.module().state_dict()[name], value, msg=name)
+    assert not list((tmp_path / "run").rglob("*.ckpt"))
+
+
+def test_run_rejects_a_store_consistently_reordered_after_composition(setup, tmp_path):
+    """Target columns, track IDs and class_order all permuted after construction: every stored record
+    agrees with the others, but the model built from the captured names would label other classes."""
+    store = _store(tmp_path, "reordered")
+    training = _training(rr.Model("tiny_logits", config_dirs=[setup.conf]), _open(store), setup.conf, tmp_path / "run")
+    assert training.preview()["compatibility"]["status"] == "pending"
+    reordered = sorted(CLASSES)
+    group = zarr.open_group(store)["human"]
+    group["target"][:] = group["target"][:][:, :, [CLASSES.index(name) for name in reordered]]
+    publish_frame(
+        store,
+        "human",
+        "tracks",
+        pd.DataFrame({"track_id": reordered}),
+        description="Reordered tracks.",
+        produced_by="tests",
+        relabel_tracks=True,
+    )
+    publish_target_metadata(store, "human", {"target": {"kind": "categorical", "class_order": reordered}}, replace=True)
+    initial = _initial(training)
+    with pytest.raises(ValueError, match=r"binding\.target_names"):
         training.run()
     for name, value in initial.items():  # no batch updated the built weights
         torch.testing.assert_close(training._composition.model.state.module().state_dict()[name], value, msg=name)

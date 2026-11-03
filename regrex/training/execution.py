@@ -66,9 +66,10 @@ _TARGET_CHECKS: dict[str, _Check] = {
 }
 _PREDICTION_CHECKS: dict[str, _Check] = {"predictions.nonnegative": _nonnegative}
 # Obligations the run itself enforces: apply_freezing_config rejects unknown groups,
-# _BatchContract.on_fit_start requires train and validation rows, and the datamodule's setup
-# re-evaluates the task's data rules (regrex.training.data_requirements), among them the
-# declared class_order against the loaded training dataset's track axis, before any batch.
+# _BatchContract.on_fit_start requires train and validation rows whose track axis is the built
+# model's target_names in order (binding.target_names on the loaded datasets), and the
+# datamodule's setup re-evaluates the task's data rules (regrex.training.data_requirements),
+# among them the declared class_order against the loaded training dataset's track axis.
 _ENFORCED_BY_RUN = frozenset({"freezing.groups", "partitions.membership", "targets.class_order_labels"})
 # Checked by _BatchContract outside the per-value tables: the effective mask of every batch.
 _VALID_SCALAR_BINS = "target_mask.valid_scalar_bins"
@@ -279,10 +280,13 @@ class _BatchContract(L.Callback):
 
     def on_fit_start(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
         datamodule: Any = getattr(trainer, "datamodule", None)
+        model = cast(BaseModel, pl_module.model)
         for split in ("train", "val"):
             dataset = getattr(datamodule, f"{split}_dataset", None)
             if dataset is None or len(dataset) == 0:
                 raise _config_error(ValueError, f"Training.run: the Data split selects no {split} rows.")
+            for species_dataset in _species_datasets(dataset):
+                _require_bound_targets(model, species_dataset, split)
         if self.strand_pairing:
             dataset = datamodule.train_dataset
             augmentations = [aug for aug in dataset.augmentations if isinstance(aug, ReverseComplement)]
@@ -339,6 +343,33 @@ class _BatchContract(L.Callback):
             problem = check(values)
             if problem is not None:
                 raise _config_error(ValueError, f"Training.run: a {label} batch breaks {name}: it holds {problem}.")
+
+
+def _species_datasets(dataset: Any) -> list[Any]:
+    """The per-species datasets behind a loaded split: one for a single species."""
+    datasets = getattr(dataset, "datasets", None)
+    return list(datasets.values()) if isinstance(datasets, Mapping) else [dataset]
+
+
+def _require_bound_targets(model: BaseModel, dataset: Any, split: str) -> None:
+    """Re-evaluate ``binding.target_names`` on a loaded split: its track axis is the model's names, in order.
+
+    The composition bound the model to the Data's tracks as captured at construction; the
+    loaded store is authoritative for the columns the loss and metrics see. A store whose
+    tracks were reordered or renamed since would otherwise train under the captured names
+    and save checkpoints whose outputs mean other tracks than they are labelled.
+    """
+    names = model.target_names
+    if isinstance(names, Mapping):
+        names = names.get(dataset.species, [])
+    tracks = list(dataset.celltype_names)
+    if list(names) != tracks:
+        raise _config_error(
+            ValueError,
+            f"Training.run [{dataset.species}]: the loaded {split} rows' tracks {tracks[:10]} differ from the "
+            f"model's target names {list(names)[:10]} (binding.target_names). The store's tracks changed after "
+            "this Training was composed; compose it again on the current store.",
+        )
 
 
 def _effective_targets(batch: dict[str, torch.Tensor], model: BaseModel) -> tuple[torch.Tensor, torch.Tensor]:

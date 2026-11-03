@@ -835,9 +835,10 @@ preview's `pending` list are enforced too: target requirements (`targets.finite_
 being supervised (`target_mask.valid_scalar_bins`) on every training and validation batch,
 before it reaches the loss, an optimizer step or a metric; `predictions.nonnegative` on every
 forward pass; the declared `class_order` against the loaded training dataset's track axis
-(`targets.class_order_labels`, re-read from the store at datamodule setup) and train and
-validation rows on the split, before the first batch; and `freezing` groups when they are
-applied. A requirement the runner cannot check yet stops the run before it starts: a Data
+(`targets.class_order_labels`, re-read from the store at datamodule setup), train and
+validation rows on the split whose track axis is the built model's `target_names` in order
+(`binding.target_names`, re-evaluated on each loaded split), before the first batch; and
+`freezing` groups when they are applied. A requirement the runner cannot check yet stops the run before it starts: a Data
 `selection` and in-memory Data (`Data.from_arrays`).
 So does a Model that attaches a `head=` to an untrained architecture, before the Model is
 built or anything is written: train an architecture whose config emits the task's outputs
