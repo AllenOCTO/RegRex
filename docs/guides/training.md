@@ -23,12 +23,16 @@ The [Enformer training tutorial](../generated/tutorials/train_enformer.ipynb) us
 scratch on the full human barnyard dataset. It runs only four training batches,
 reloads the best checkpoint and checks predictions on an untouched test window.
 It reuses a prepared dataset by default and includes explicitly opt-in
-TFRecord preparation for this recipe. It was developed using an NVIDIA H200
-and teaches the API, not a converged model or a parity benchmark.
+TFRecord preparation for this recipe. A CUDA GPU with BF16 support is required.
+The example teaches the API, not a converged model or a parity benchmark.
 The public Python API currently supports one species per training run, so this
 example is human-only even when the input store also contains mouse.
-The final section loads the public pretrained Enformer and plots measured versus
+The pretrained-model section loads the public Enformer and plots measured versus
 predicted profiles as a separate example of a model trained at large scale.
+The advanced CLI section shows illustrative one-epoch human/mouse training
+followed by a one-epoch human-only warm start. Adapt the epoch budget, learning
+rate and scheduler to your experiment. Its multi-GPU examples identify the
+device count, per-GPU batch size, accumulation and DDP strategy settings to change.
 
 ### Scientific metadata requirements
 

@@ -26,8 +26,8 @@
 #
 # Start with a human barnyard Zarr store with continuous target metadata, or
 # convert the TFRecords below. Set the input path to your store and choose a fresh
-# training output directory. This tutorial was developed using an NVIDIA H200
-# with approximately 140 GiB of VRAM.
+# training output directory. The executable cells require a CUDA GPU with BF16
+# support and sufficient memory for the full Enformer architecture.
 
 # %%
 from pathlib import Path
@@ -310,32 +310,32 @@ plot_pretrained_profiles(
 # %% [markdown]
 # ## More complicated training recipes
 #
-# The training API shown above implements relatively straightforward training
-# recipes, but if you are interested in training recipes that are more complicated
-# (for example, the recipe that was used to train the published Enformer model)
-# you will need to use the `RegRex` CLI, which uses `hydra` to be highly configurable.
+# The Python API above supports one species per run. For two-phase human/mouse
+# training, use the Hydra-based RegRex CLI.
 #
-# As an example, we will reproduce the published Enformer training recipe belows.
-# Here, we use the CLI to train in the first phase using human and mouse sequences
-# simultaneously and then continue in the second phase with human sequences alone.
+# These illustrative configs train for one epoch per phase. Replace the epoch,
+# learning-rate and batch settings, and tune the scheduler for your experiment.
+# They demonstrate configuration and checkpoint handoff, not a published training
+# recipe or an accuracy benchmark. One epoch on the full barnyard store can still
+# be expensive; these CLI commands are not launched by the notebook.
+#
+# Phase 1 averages human and mouse losses within each optimizer update.
 # Phase 2 loads the final phase-1 weights, keeps both species heads, and starts
 # with a fresh optimizer, scheduler and step counter. It does not resume the
 # phase-1 training state.
 #
-# These are long runs. Phase 1 composes the standard training presets;
-# phase 2 inherits it and changes the species, learning-rate schedule and update budget.
+# Phase 1 composes the standard training presets; phase 2 inherits it and changes
+# the species and learning-rate schedule.
 #
 # | Setting | Phase 1 | Phase 2 |
 # |---|---|---|
 # | Training species | human and mouse | human |
-# | Optimizer updates | 80,250 | 30,000 new updates |
-# | Adam learning rate | 0.0005, warming up over 5,000 updates | constant 0.0001 |
-# | Batch size / accumulation | 1 / 64 | 1 / 64 |
+# | Epochs | 1 | 1 |
+# | Adam learning rate | 0.0001 with the warmup preset | constant 0.00001 |
+# | Batch size per GPU / accumulation | 1 / 1 | 1 / 1 |
 #
 # Both examples use one GPU, BF16, seed 2137 and activation checkpointing.
-# Accumulating 64 batches preserves the reference optimizer batch per species,
-# but not the BatchNorm statistics of physical batches across eight GPUs.
-# These settings alone therefore do not establish parity.
+# The multi-GPU section below identifies the settings to change for your hardware.
 #
 # Set `ZARR_ROOT` to a complete human/mouse barnyard store and `RUN_ROOT` to a
 # fresh, absolute output location of your choice. The human-only store prepared above is not
@@ -367,20 +367,18 @@ plot_pretrained_profiles(
 # Keep both files together: phase 2 inherits `enformer_phase1` from this directory.
 # The commands use `--config-dir "$CONFIG_DIR"` to find them and still load the
 # bundled RegRex presets. No package config files need to be copied or edited.
-# The notebook does not create these files or launch these long training jobs.
+# The notebook does not create these files or launch these training jobs.
 #
 # ### Phase 1: train on human and mouse
 #
-# Adam reaches 0.0005 after linear warmup from 0.0001 of that rate. Validation
-# runs each epoch. Besides the usual epoch checkpoints, a step-based callback
-# saves the exact final weights even when training stops mid-epoch.
+# Adam uses the bundled warmup scheduler. Validation runs each epoch, and the
+# standard checkpoint callback saves the latest weights as `checkpoints/last.ckpt`.
 #
 # `enformer_phase1.yaml`:
 #
 # ```yaml
 # defaults:
 #   - /config_train
-#   - /callbacks@callbacks.final_checkpoint: model_checkpoint
 #   - override /data: enformer_barnyard
 #   - override /datamodule: published
 #   - override /optimizer: adam
@@ -388,7 +386,7 @@ plot_pretrained_profiles(
 #
 # name: enformer_phase1
 # seed: 2137
-# learning_rate: 0.0005
+# learning_rate: 0.0001
 # logger: null
 #
 # model:
@@ -403,22 +401,13 @@ plot_pretrained_profiles(
 #   accelerator: gpu
 #   devices: 1
 #   strategy: auto
-#   max_epochs: -1
-#   max_steps: 80250
-#   accumulate_grad_batches: 64
+#   max_epochs: 1
+#   accumulate_grad_batches: 1
 #
 # callbacks:
 #   early_stopping: null
 #   visualize_tracks: null
 #   correlation_heatmap: null
-#   final_checkpoint:
-#     filename: "final-{step}"
-#     monitor: null
-#     save_top_k: 1
-#     save_last: false
-#     every_n_epochs: null
-#     every_n_train_steps: ${trainer.max_steps}
-#     save_on_train_epoch_end: false
 # ```
 #
 # ```bash
@@ -429,10 +418,10 @@ plot_pretrained_profiles(
 #
 # ### Phase 2: continue on human
 #
-# Start a new run at a constant learning rate of 0.0001. `warm_start_from`
+# Start a new one-epoch run at a constant learning rate of 0.00001. `warm_start_from`
 # strictly reloads the phase-1 architecture and weights without restoring its
 # optimizer state. Use fresh output directories to avoid automatic full-state
-# resume. The final checkpoint records 30,000 phase-2 updates, not 110,250.
+# resume.
 #
 # `enformer_phase2.yaml`:
 #
@@ -444,25 +433,24 @@ plot_pretrained_profiles(
 #
 # name: enformer_phase2
 # warm_start_from: ???
-# learning_rate: 0.0001
+# learning_rate: 0.00001
 #
 # data:
 #   species: [human]
 #
 # trainer:
-#   max_steps: 30000
+#   max_epochs: 1
 # ```
 #
 # ```bash
 # uv run python -m regrex.train \
 #   --config-dir "$CONFIG_DIR" --config-name enformer_phase2 \
 #   "data.zarr_root=$ZARR_ROOT" "hydra.run.dir=$RUN_ROOT/phase2" \
-#   "warm_start_from='$RUN_ROOT/phase1/checkpoints/final-step=80250.ckpt'"
+#   "warm_start_from='$RUN_ROOT/phase1/checkpoints/last.ckpt'"
 # ```
 #
-# The phase-2 weights are saved as `phase2/checkpoints/final-step=30000.ckpt`
-# under `RUN_ROOT`. Evaluate them on held-out data before drawing conclusions;
-# full benchmark protocols and results belong in the manuscript repository.
+# The phase-2 weights are saved as `phase2/checkpoints/last.ckpt` under `RUN_ROOT`.
+# Evaluate them on held-out data before drawing conclusions.
 #
 # ### Optional: use multiple GPUs
 #
@@ -472,32 +460,43 @@ plot_pretrained_profiles(
 # retains the trainable mouse head but computes the loss only on human data.
 # Without it, ordinary DDP fails after the first optimizer update.
 #
-# Set `NUM_GPUS` to the number of GPUs on one node and
-# `ACCUMULATE_GRAD_BATCHES` to the accumulation count. The example below uses
-# four GPUs and accumulation 16; adjust both values for your hardware.
+# Adapt these settings when moving from one GPU to multiple GPUs on one node:
+#
+# | Setting | Single GPU | Multiple GPUs |
+# |---|---|---|
+# | `trainer.devices` | `1` | Number of GPUs to use |
+# | `trainer.strategy` | `auto` | `ddp` for phase 1; `ddp_find_unused_parameters_true` for phase 2 |
+# | `data.batch_size` | `1` per GPU | Choose a per-GPU batch that fits memory |
+# | `trainer.accumulate_grad_batches` | `1` | Adjust for the desired effective batch |
+#
+# The values below are placeholders for a two-GPU example. Change `NUM_GPUS`,
+# `BATCH_SIZE_PER_GPU` and `ACCUMULATE_GRAD_BATCHES` for your hardware.
 #
 # ```bash
-# NUM_GPUS=4
-# ACCUMULATE_GRAD_BATCHES=16
+# NUM_GPUS=2
+# BATCH_SIZE_PER_GPU=1
+# ACCUMULATE_GRAD_BATCHES=1
 #
 # uv run python -m regrex.train \
 #   --config-dir "$CONFIG_DIR" --config-name enformer_phase1 \
 #   "data.zarr_root=$ZARR_ROOT" "hydra.run.dir=$RUN_ROOT/phase1" \
 #   trainer.devices="$NUM_GPUS" trainer.strategy=ddp \
+#   data.batch_size="$BATCH_SIZE_PER_GPU" \
 #   trainer.accumulate_grad_batches="$ACCUMULATE_GRAD_BATCHES"
 #
 # uv run python -m regrex.train \
 #   --config-dir "$CONFIG_DIR" --config-name enformer_phase2 \
 #   "data.zarr_root=$ZARR_ROOT" "hydra.run.dir=$RUN_ROOT/phase2" \
 #   trainer.devices="$NUM_GPUS" trainer.strategy=ddp_find_unused_parameters_true \
+#   data.batch_size="$BATCH_SIZE_PER_GPU" \
 #   trainer.accumulate_grad_batches="$ACCUMULATE_GRAD_BATCHES" \
-#   "warm_start_from='$RUN_ROOT/phase1/checkpoints/final-step=80250.ckpt'"
+#   "warm_start_from='$RUN_ROOT/phase1/checkpoints/last.ckpt'"
 # ```
 #
 # The effective batch per species is
 # `batch_size_per_gpu x NUM_GPUS x ACCUMULATE_GRAD_BATCHES`.
-# With batch size 1, keep `NUM_GPUS x ACCUMULATE_GRAD_BATCHES = 64` to preserve
-# the single-GPU recipe's effective batch. GPU counts that do not divide 64
-# require a different effective batch with fixed accumulation. These settings
-# still do not reproduce the BatchNorm statistics of the reference run's
-# physical batches.
+# Adding GPUs while keeping the per-GPU batch and accumulation unchanged increases
+# the effective batch. Review the learning rate, scheduler and epoch budget when
+# changing it. If you want BatchNorm statistics aggregated across GPUs, also set
+# `trainer.sync_batchnorm=true` in the DDP commands. Gradient accumulation does
+# not make BatchNorm equivalent to using larger physical batches.
