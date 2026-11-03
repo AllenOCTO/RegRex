@@ -459,6 +459,7 @@ class DilatedCNN(BaseModel):
                 raise ValueError(msg)
             # Match x's device and dtype: the mask may arrive on CPU while x is on GPU.
             mask = content_mask.unsqueeze(1).to(device=x.device, dtype=x.dtype)  # (B, 1, L)
+            has_content = (mask > 0).any(dim=2).squeeze(1)  # (B,), before the pool and crops
 
         # First conv block
         x = self.first_conv(x)
@@ -505,6 +506,20 @@ class DilatedCNN(BaseModel):
         # GAP -> linear -> activation. With a content mask, average over real
         # positions only (de-diluted); otherwise the plain unmasked mean.
         if mask is not None:
+            # A row whose content lies entirely in the receptive-field margin cropped above
+            # would be pooled over nothing and predicted from the bias alone, while the
+            # support mask (a fact about the data) still supervises it. Refuse such rows.
+            # An all-fill row has nothing to see and is excluded downstream, so it passes.
+            hidden = has_content & ~(mask.squeeze(1) > 0).any(dim=1)
+            if hidden.any():
+                rows = torch.nonzero(hidden).flatten().tolist()
+                msg = (
+                    f"Rows {rows} have content only in the receptive-field margin that DilatedCNN "
+                    "crops before pooling, so their prediction cannot depend on it. Trim the fill so "
+                    "the content reaches the pooled region, or drop these rows."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
             x = masked_mean(x, mask, dim=2)  # (B, num_filters)
         else:
             x = self.gap(x).squeeze(-1)  # (B, num_filters)
