@@ -231,7 +231,11 @@ Data("dataset.zarr").preview()["species"]["mouse"]["undeclared"]  # e.g. ("stran
   needs essentially all of its bases, including the single bin of a one-bin profile; a
   one-bin output without `ModelConstraints.output_geometry` is refused. An all-fill row
   stays out of the loss even when its value is marked valid, so an invalid (NaN) value there
-  never reaches the target checks, while a NaN in a supervised bin stops the run.
+  never reaches the target checks, while a NaN in a supervised bin stops the run. The logged
+  `train__loss` and `val__loss` epoch means weight each batch by its supervised values (or
+  windows, for a structure-aware loss), not by its row count. `DilatedCNN` refuses a row
+  whose content lies only in the receptive-field margin it crops before pooling: the data
+  rule would supervise it, but its prediction could not depend on the content.
 - Undeclared metadata still opens and previews: `preview()` reports `kind: None` or
   `stranded: None` and lists the field in `undeclared`. `target_metadata` and `stranded` raise
   `ValueError` naming the species, arrays and the declaring call. Invalid declarations

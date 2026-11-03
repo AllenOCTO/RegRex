@@ -1,10 +1,13 @@
 """Input support for pooled and binned predictions follows recorded geometry, not shape or bases."""
 
+import lightning as L
 import pytest
 import torch
+from torch.utils.data import DataLoader, Dataset
 
 from regrex.losses.poisson_multinomial import PoissonMultinomial
 from regrex.models.dilated_cnn import DilatedCNN
+from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.batch_utils import (
     compute_masked_loss,
     prepare_targets,
@@ -109,8 +112,8 @@ def test_real_pooled_model_loss_covers_exactly_the_supported_rows():
     assert not torch.isclose(((prediction - target)[centre] ** 2).mean(), expected)
     # Support is a fact about the data, but every supervised row here must also be one the
     # model can see: changing a content base moves its prediction. (DilatedCNN crops its
-    # receptive-field margin before pooling, so content in the outermost bases alone is
-    # invisible to it; that model-side limit is not what this rule describes.)
+    # receptive-field margin before pooling and refuses rows whose content lies only there;
+    # see test_content_hidden_in_the_cropped_margin_is_refused.)
     for row in torch.nonzero(expected_rows).flatten().tolist():
         mutated = seq.clone()
         base = patterns[row].index("X") + patterns[row].count("X") // 2
@@ -147,6 +150,83 @@ def test_excluded_invalid_targets_do_not_poison_a_structured_loss():
     assert torch.isfinite(loss)
     loss.backward()
     assert output.grad is not None and torch.isfinite(output.grad).all()
+
+
+def test_excluded_invalid_predictions_do_not_poison_a_structured_loss():
+    """A model may leave excluded bins undefined; such predictions must not reach the loss arithmetic."""
+    output = torch.tensor([[[0.5], [1.5], [float("nan")], [2.5]]], requires_grad=True)
+    target = torch.tensor([[[1.0], [2.0], [0.0], [3.0]]])
+    mask = torch.tensor([[[True], [True], [False], [True]]])
+    loss = compute_masked_loss(PoissonMultinomial(), output, target, mask)
+    assert torch.isfinite(loss)
+    loss.backward()
+    assert output.grad is not None and torch.isfinite(output.grad).all()
+
+
+def test_content_hidden_in_the_cropped_margin_is_refused():
+    """The tiny DilatedCNN crops two bases per side; content only there is supported by the data yet invisible."""
+    model = _tiny_dilated_cnn()
+    content_mask = torch.cat([content(p) for p in ["XX..............", "XXX.............", "................"]])
+    seq = torch.randint(0, 4, (3, 16))
+    with pytest.raises(ValueError, match=r"Rows \[0\] have content only in the receptive-field margin"):
+        model(seq, content_mask=content_mask)
+    model(seq[1:], content_mask=content_mask[1:])  # a visible row and an all-fill row both pass
+
+
+class _Rows(Dataset):
+    def __init__(self, seq: torch.Tensor, target: torch.Tensor, content_mask: torch.Tensor) -> None:
+        self.seq, self.target, self.content_mask = seq, target, content_mask
+
+    def __len__(self) -> int:
+        return self.seq.size(0)
+
+    def __getitem__(self, i: int) -> dict[str, torch.Tensor]:
+        return {"seq": self.seq[i], "target": self.target[i], "content_mask": self.content_mask[i]}
+
+
+def test_epoch_validation_loss_is_the_mean_over_supervised_values_not_rows():
+    """Three batches of 8 rows: fully supervised, 2 supervised + 6 fill, all fill. Lightning must weight
+    them 16 : 4 : 0 (supervised values), not 8 : 8 : 8 (rows)."""
+    model = _tiny_dilated_cnn()
+    patterns = ["XXXXXXXXXXXXXXXX"] * 8 + ["XXXXXXXX........"] * 2 + ["................"] * 14
+    content_mask = torch.cat([content(p) for p in patterns])
+    torch.manual_seed(1)
+    seq = torch.randint(0, 4, (24, 16))
+    target = torch.randn(24, 1, 2)
+    supported = content_mask.any(dim=1)
+    with torch.no_grad():
+        squared_error = (model(seq, content_mask=content_mask) - target) ** 2
+    expected = squared_error[supported].mean()
+    per_batch = torch.stack([squared_error[i : i + 8][supported[i : i + 8]].mean() for i in (0, 8)])
+    row_weighted = per_batch.sum() / 3  # equal batch weights; the all-fill batch contributes a zero loss
+    assert not torch.isclose(expected, row_weighted), "test data must separate the two weightings"
+
+    module = BaseLightningModule(
+        mode="single-species",
+        species="test",
+        target_names=["a", "b"],
+        model_config={},
+        optimizer_config={},
+        scheduler_config=None,
+        loss_fn_config=None,
+        learning_rate=1e-3,
+        train_metrics_config=[],
+        val_metrics_config=[],
+        network=model,
+        loss_fn=torch.nn.MSELoss(),
+    )
+    trainer = L.Trainer(
+        accelerator="cpu",
+        devices=1,
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+    )
+    (result,) = trainer.validate(
+        module, dataloaders=DataLoader(_Rows(seq, target, content_mask), batch_size=8), verbose=False
+    )
+    torch.testing.assert_close(torch.tensor(result["val__loss"]), expected)
 
 
 def _tiny_dilated_cnn() -> DilatedCNN:

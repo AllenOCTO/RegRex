@@ -291,12 +291,20 @@ def compute_masked_loss(
 
     Returns:
         Scalar loss. Zero (with graph) when ``mask`` excludes every value; excluded
-        targets are replaced by zero before a structure-aware loss sees them.
+        targets and predictions are replaced by zero before a structure-aware loss
+        sees them.
+
+    A zero loss still runs the optimizer step: weight decay and stale momentum move
+    the parameters once, with no gradient. Skipping the step safely would need every
+    distributed rank to agree first, so the one decay step is accepted.
     """
     if getattr(loss_fn, "needs_window_structure", False):
-        # Excluded values may be NaN or Inf. A structured loss weights by the mask, and
-        # NaN * 0 is NaN, so neutralise them before any arithmetic.
-        return loss_fn(output, torch.where(mask, target, torch.zeros_like(target)), mask=mask)
+        # Excluded values may be NaN or Inf, in the target (stored invalid) or in the
+        # prediction (a model that leaves fill bins undefined). A structured loss weights
+        # by the mask, and NaN * 0 is NaN, so neutralise both before any arithmetic.
+        output = torch.where(mask, output, torch.zeros_like(output))
+        target = torch.where(mask, target, torch.zeros_like(target))
+        return loss_fn(output, target, mask=mask)
     output_valid, target_valid = select_valid_bins(output, target, mask)
     if output_valid.numel() == 0:
         # Nothing is supervised (for example every row is fill). An empty reduction is
@@ -307,6 +315,28 @@ def compute_masked_loss(
         )
         return output.sum() * 0.0
     return loss_fn(output_valid, target_valid)
+
+
+def supervised_count(loss_fn: torch.nn.Module, mask: torch.Tensor) -> int:
+    """Number of units :func:`compute_masked_loss` averaged over, for epoch-weighted logging.
+
+    A structure-aware loss averages over the windows with any valid bin; an element-wise
+    loss averages over the valid values. Passed as ``batch_size`` to
+    ``LightningModule.log``, this count makes the epoch mean of per-batch losses equal
+    the mean over every supervised unit of the epoch, instead of weighting each batch
+    by its row count. It is zero when nothing is supervised, so the zero loss of such a
+    batch drops out of the epoch mean.
+
+    Args:
+        loss_fn: The loss ``compute_masked_loss`` dispatched on.
+        mask: Boolean validity mask ``(B, L, C)``.
+
+    Returns:
+        Python int; the host transfer belongs at the logging boundary only.
+    """
+    if getattr(loss_fn, "needs_window_structure", False):
+        return int(mask.reshape(mask.size(0), -1).any(dim=1).sum().item())
+    return int(mask.sum().item())
 
 
 def forward_batch(
