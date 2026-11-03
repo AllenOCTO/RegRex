@@ -689,12 +689,15 @@ def test_run_checks_every_unmasked_target(tmp_path, value, error, mask_source):
             training.run()
 
 
-def test_pooled_scalar_training_supervises_every_row_with_content(tmp_path):
+@pytest.mark.parametrize("mask_source", ["content", "target"])
+def test_pooled_scalar_training_supervises_every_row_with_content(tmp_path, mask_source):
     """Chromosome-end fill through persist -> reopen -> loader -> ``Training.run`` on a pooled DilatedCNN.
 
     Rows whose central base is fill stay supervised; an all-fill row whose stored value is
-    NaN never reaches the loss or the target checks. The loss is checked against values
-    computed independently from the recorded padding, not from the training mask helpers.
+    NaN never reaches the loss or the target checks, whether the store derives supervision
+    from content alone or also emits an all-valid ``target_mask`` (as table exports do).
+    The loss is checked against values computed independently from the recorded padding,
+    not from the training mask helpers.
     """
     family = replace(FAMILIES["dilated_cnn"], task="mpra_regression")  # MSE, a scalar task
     conf = _config_dir(tmp_path, "dilated_cnn", family)
@@ -703,8 +706,7 @@ def test_pooled_scalar_training_supervises_every_row_with_content(tmp_path):
     n, length = family.n_train + family.n_val, family.input_length
     # Fill in bp at each end of the 128 bp window; the central base (63) is fill when
     # left_pad > 63 or right_pad >= 65. Train rows 1, 3 and 6 and val rows 9 and 11 lose
-    # their centre; val row 10 is all fill. No target-invalidity variables are stored, so
-    # the loader derives supervision from the content mask alone.
+    # their centre; val row 10 is all fill.
     left_pad = np.array([0, 100, 0, 120, 0, 0, 64, 0, 0, 96, length, 0])
     right_pad = np.array([0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 100])
     sequences = pd.DataFrame(
@@ -717,6 +719,10 @@ def test_pooled_scalar_training_supervises_every_row_with_content(tmp_path):
             "right_pad": right_pad,
         }
     )
+    if mask_source == "target":
+        # The store also declares every scalar value valid; input support must still exclude the all-fill row.
+        sequences["tgt_n_left_invalid"] = np.zeros(n, dtype=np.int64)
+        sequences["tgt_n_right_invalid"] = np.zeros(n, dtype=np.int64)
     store = make_store(
         tmp_path / "s.zarr",
         species="human",
