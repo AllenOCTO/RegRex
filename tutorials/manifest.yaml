@@ -52,8 +52,14 @@ tutorials:
     gpu_count: 1
 
   - name: gradient_attribution
-    minimum_figures: 1
-    title: Gradient attribution
+    minimum_figures: 3
+    title: "Enformer attribution at a promoter, by cell type"
+    execution: gpu
+    gpu_count: 1
+
+  - name: attribution_validation_ldlr
+    minimum_figures: 4
+    title: "Enformer attribution against experiment: LDLR saturation mutagenesis"
     execution: gpu
     gpu_count: 1
 
