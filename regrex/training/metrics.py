@@ -50,6 +50,30 @@ from regrex.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
+def select_supervised_rows(
+    preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Drop the rows of a batch that have no supervised value.
+
+    Row-level metrics (scalar correlation, CCC, zero penalty, classification) have no
+    bin to exclude; the only exclusion the mask can express for them is a whole row,
+    such as an all-fill window. Those rows carry placeholder or invalid targets and
+    must not be scored.
+
+    Args:
+        preds: ``(B, ...)`` predictions.
+        target: ``(B, ...)`` targets, same leading size.
+        mask: ``(B, ...)`` validity mask broadcastable to ``target``, or ``None``.
+
+    Returns:
+        ``(preds, target)`` restricted to rows where ``mask`` has any truthy value.
+    """
+    if mask is None:
+        return preds, target
+    keep = mask.reshape(mask.shape[0], -1).any(dim=1)  # (B,)
+    return preds[keep], target[keep]
+
+
 def pearson_correlation_across_batch(
     pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor = None
 ) -> torch.Tensor:
@@ -135,7 +159,10 @@ def pearson_correlation_per_sequence_per_target(
     """
     # Handle masked case
     if mask is not None:
+        # Excluded bins may hold NaN or Inf, and NaN * 0 is NaN: neutralise them first.
         mask_bool = mask.bool()
+        pred = torch.where(mask_bool, pred, torch.zeros_like(pred))
+        target = torch.where(mask_bool, target, torch.zeros_like(target))
         pred_masked = pred * mask
         target_masked = target * mask
         n_valid = mask_bool.sum(dim=1).clamp(min=1)  # (B, C)
@@ -205,8 +232,12 @@ class PearsonCorrMeanPerTarget(torchmetrics.Metric):
         Args:
             preds: ``(B, L, C)`` predictions.
             target: ``(B, L, C)`` targets.
-            mask: Optional ``(B, L, C)`` validity mask.
+            mask: Optional ``(B, L, C)`` validity mask; rows with no valid bin are dropped.
         """
+        preds, target = select_supervised_rows(preds, target, mask)
+        if preds.shape[0] == 0:
+            return
+        mask = None if mask is None else mask[mask.reshape(mask.shape[0], -1).any(dim=1)]
         corr = pearson_correlation_per_sequence_per_target(preds, target, mask)  # (B, C)
         self.corr_sum += corr.mean()
         self.count += 1
@@ -243,8 +274,12 @@ class PearsonCorrPerSequencePerTarget(torchmetrics.Metric):
         Args:
             preds: ``(B, L, C)`` predictions.
             target: ``(B, L, C)`` targets.
-            mask: Optional ``(B, L, C)`` validity mask.
+            mask: Optional ``(B, L, C)`` validity mask; rows with no valid bin are dropped.
         """
+        preds, target = select_supervised_rows(preds, target, mask)
+        if preds.shape[0] == 0:
+            return
+        mask = None if mask is None else mask[mask.reshape(mask.shape[0], -1).any(dim=1)]
         corr = pearson_correlation_per_sequence_per_target(preds, target, mask)  # (B, C)
         self.corrs.append(corr)
 
@@ -318,8 +353,9 @@ class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
         Args:
             preds: ``(B, 1, C)`` or ``(B, C)`` predictions.
             target: ``(B, 1, C)`` or ``(B, C)`` targets.
-            mask: Ignored (GAP models have no bin-level padding).
+            mask: Optional ``(B, 1, C)`` validity mask; rows with no supervised value are dropped.
         """
+        preds, target = select_supervised_rows(preds, target, mask)
         if preds.dim() == 3:
             preds = preds.squeeze(1)  # (B, C)
         if target.dim() == 3:
@@ -555,8 +591,9 @@ class ConcordanceCorrelationCoefficient(torchmetrics.Metric):
         Args:
             preds: ``(B, 1, C)`` or ``(B, C)`` predictions.
             target: ``(B, 1, C)`` or ``(B, C)`` targets.
-            mask: Ignored (GAP models have no bin-level padding).
+            mask: Optional ``(B, 1, C)`` validity mask; rows with no supervised value are dropped.
         """
+        preds, target = select_supervised_rows(preds, target, mask)
         if preds.dim() == 3:
             preds = preds.squeeze(1)  # (B, C)
         if target.dim() == 3:
@@ -632,8 +669,9 @@ class ZeroPenaltyMetric(torchmetrics.Metric):
         Args:
             preds: ``(B, 1, C)`` or ``(B, C)`` predictions.
             target: ``(B, 1, C)`` or ``(B, C)`` targets.
-            mask: Ignored.
+            mask: Optional ``(B, 1, C)`` validity mask; rows with no supervised value are dropped.
         """
+        preds, target = select_supervised_rows(preds, target, mask)
         if preds.dim() == 3:
             preds = preds.squeeze(1)  # (B, C)
         if target.dim() == 3:
@@ -765,8 +803,11 @@ class _ClassificationMetric(torchmetrics.Metric):
         Args:
             preds: ``(B, 1, C)`` or ``(B, C)`` logits.
             target: ``(B, 1, C)`` or ``(B, C)`` one-hot / multi-hot targets.
-            mask: Ignored.
+            mask: Optional ``(B, 1, C)`` validity mask; rows with no supervised value are dropped.
         """
+        preds, target = select_supervised_rows(preds, target, mask)
+        if preds.shape[0] == 0:
+            return
         preds = self._squeeze(preds).float()
         target = self._squeeze(target)
         num_classes = preds.shape[-1]

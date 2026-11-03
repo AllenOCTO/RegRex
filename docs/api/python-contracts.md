@@ -235,7 +235,10 @@ Data("dataset.zarr").preview()["species"]["mouse"]["undeclared"]  # e.g. ("stran
   `train__loss` and `val__loss` epoch means weight each batch by its supervised values (or
   windows, for a structure-aware loss), not by its row count. `DilatedCNN` refuses a row
   whose content lies only in the receptive-field margin it crops before pooling: the data
-  rule would supervise it, but its prediction could not depend on the content.
+  rule would supervise it, but its prediction could not depend on the content. Training-time
+  metrics apply the same mask: row-level metrics (scalar correlation, CCC, zero penalty,
+  classification) drop rows with no supervised value, and per-sequence correlation ignores
+  excluded bins, including invalid values stored there.
 - Undeclared metadata still opens and previews: `preview()` reports `kind: None` or
   `stranded: None` and lists the field in `undeclared`. `target_metadata` and `stranded` raise
   `ValueError` naming the species, arrays and the declaring call. Invalid declarations
