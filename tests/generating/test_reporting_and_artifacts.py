@@ -13,6 +13,7 @@ from unittest.mock import patch
 import pytest
 import torch
 
+from regrex.generating import read_record
 from regrex.generating._artifacts import RunOutputContext, flat_paths, save_sequences
 from regrex.generating._reporting import (
     log_optimization_history,
@@ -111,3 +112,21 @@ def test_the_generator_reports_through_the_reporting_module(run):
         engine.log_results(results)
     analysed.assert_called_once()
     assert active.summary["design/design_length"] == results["model_info"]["design_length"]
+
+
+def test_a_repeated_run_writes_every_trajectory_and_still_records(tmp_path):
+    """Two restarts write two archives, and the run still publishes its record.
+
+    Each archive is named for its restart, so writing the second must not depend on
+    where the first one landed.
+    """
+    engine = _engine(tmp_path, seed=3)
+    engine.method_params.update(n_repeats=2, trajectory_interval=1, max_iter=2)
+    engine.generate()
+
+    archives = sorted(path.name for path in tmp_path.glob("optimization_trajectory*.npz"))
+    assert archives == ["optimization_trajectory_run1.npz", "optimization_trajectory_run2.npz"]
+    record = read_record(tmp_path)
+    assert len(record.candidates) == 16
+    # Both restarts reach the reopened history, which is the flattening the record reads.
+    assert sorted(record.loss_history["optimization_run"].unique().tolist()) == [0, 1]

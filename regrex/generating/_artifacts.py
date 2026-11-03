@@ -141,11 +141,13 @@ def save_optimization_trajectories(history: object, *, output_path: Path) -> lis
                 [entry["sampled_component_losses"][name].numpy() for entry in trajectory]
             ).astype(np.float32)
 
+        # Named for its restart, and resolved against the run directory every time:
+        # a second archive must not be placed inside the first one.
         suffix = "" if len(runs) == 1 else f"_run{run_index + 1}"
-        output_path = output_path / f"optimization_trajectory{suffix}.npz"
-        np.savez_compressed(output_path, **cast(dict[str, Any], arrays))
-        paths.append(output_path)
-        logger.info(f"Saved optimization trajectory to {output_path}")
+        archive_path = output_path / f"optimization_trajectory{suffix}.npz"
+        np.savez_compressed(archive_path, **cast(dict[str, Any], arrays))
+        paths.append(archive_path)
+        logger.info(f"Saved optimization trajectory to {archive_path}")
     return paths
 
 
