@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import textwrap
 import warnings
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -241,7 +242,57 @@ def legend_below(
         columns -= 1
         legend.remove()
         legend = make(columns)
+    if legend.get_window_extent(renderer).width > available:
+        _wrap_legend_labels(legend, [str(label) for label in labels], renderer, available)
     return legend
+
+
+MIN_LABEL_WRAP_CHARACTERS = 8
+
+
+def _wrap_legend_labels(legend: Legend, labels: Sequence[str], renderer: Any, available: float) -> None:
+    """Break the labels of a one-column *legend* over several lines until it fits *available* pixels.
+
+    Only line breaks are inserted, so every label keeps its full text (a long checkpoint path stays
+    distinguishable). Wrapping stops at ``MIN_LABEL_WRAP_CHARACTERS`` per line.
+    """
+    texts = legend.get_texts()
+    width_characters = max(len(label) for label in labels)
+    while width_characters > MIN_LABEL_WRAP_CHARACTERS:
+        extent = legend.get_window_extent(renderer).width
+        if extent <= available:
+            return
+        estimate = int(width_characters * available / extent)
+        width_characters = max(MIN_LABEL_WRAP_CHARACTERS, min(width_characters - 1, estimate))
+        for text, label in zip(texts, labels, strict=True):
+            lines = textwrap.wrap(label, width_characters, break_long_words=True, break_on_hyphens=False)
+            text.set_text("\n".join(lines) or label)
+
+
+def _warn_if_content_overflows(fig: plt.Figure, tolerance_points: float = 2.0) -> None:
+    """Log a warning when an artist of *fig* extends beyond the canvas that :func:`export_figure` saves."""
+    renderer = _renderer(fig)
+    if renderer is None:
+        return
+    content = fig.get_tightbbox(renderer)  # in inches
+    width, height = fig.get_size_inches()
+    tolerance = tolerance_points / 72.0
+    if (
+        content.x0 < -tolerance
+        or content.y0 < -tolerance
+        or content.x1 > width + tolerance
+        or content.y1 > height + tolerance
+    ):
+        logger.warning(
+            "Figure content spans %.2f-%.2f x %.2f-%.2f in but the canvas is %.2f x %.2f in; the excess is cut off. "
+            "Call fig.tight_layout(), shorten labels or export with a larger width/height.",
+            content.x0,
+            content.x1,
+            content.y0,
+            content.y1,
+            width,
+            height,
+        )
 
 
 def _renderer(fig: plt.Figure) -> Any | None:
@@ -305,9 +356,10 @@ def export_figure(
 
     *width*/*height* (inches) resize the figure first, so a tutorial can draw at screen size and
     export at manuscript size; subplot layouts are re-fitted to the new canvas. The file has exactly
-    the figure's size (``width * dpi`` pixels for PNG, ``width`` inches for PDF/SVG pages): nothing
-    is cropped, so a column-width request yields a column-width figure. Vector formats ignore *dpi*
-    except for rasterised artists.
+    the figure's size (``width * dpi`` pixels for PNG, ``width`` inches for PDF/SVG pages) whatever
+    ``savefig.bbox`` the active style sets: nothing is cropped, so a column-width request yields a
+    column-width figure. Content that still lies outside the canvas is reported with a warning
+    rather than cut away silently. Vector formats ignore *dpi* except for rasterised artists.
     """
     stem = Path(stem)
     if width is not None or height is not None:
@@ -316,10 +368,12 @@ def export_figure(
         if fig.axes and all(ax.get_subplotspec() is not None for ax in fig.axes):
             fig.tight_layout()
     stem.parent.mkdir(parents=True, exist_ok=True)
+    _warn_if_content_overflows(fig)
     paths = []
     for fmt in formats:
         path = stem.with_suffix(f".{fmt}")
-        fig.savefig(path, dpi=dpi)
+        with mpl.rc_context({"savefig.bbox": None}):  # a style's ``tight`` setting would crop the canvas
+            fig.savefig(path, dpi=dpi, bbox_inches=None)
         paths.append(path)
     logger.info("Exported figure to %s", ", ".join(str(p) for p in paths))
     return paths
