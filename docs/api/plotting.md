@@ -6,11 +6,27 @@ draws on caller-supplied axes or a new styled figure, returns the figure (or
 `(figure, axes)` for multi-row layouts), never writes files and never changes global
 Matplotlib state.
 
+A first plot needs nothing but arrays. Helpers that create their own figure apply the
+publication style while they draw and return the figure for export:
+
+```python
+import numpy as np
+from regrex.plotting import export_figure, plot_tracks
+
+rng = np.random.default_rng(0)
+x = np.arange(0, 4096, 128) + 64  # bin centres in bp
+profiles = rng.gamma(2.0, 1.0, size=(x.size, 2))  # (L, C): two tracks over 32 bins
+fig, axes = plot_tracks(profiles, ["Microglia", "Astrocytes"], x=x, highlight=[(1024, 1536)], highlight_labels=["enhancer"])
+export_figure(fig, "tracks", formats=("png",), dpi=150)
+```
+
 ## Style contract
 
-- **Opt in once.** Helpers style the figures they create. For figures you compose yourself,
-  call `plt.style.use(PUBLICATION_RC)` at the top of a notebook or wrap a block in
-  `with publication_style():`. Neither leaks into other code paths.
+- **Opt in once.** Helpers style the figures they create and leave global settings alone. For
+  figures you compose yourself, wrap the block in `with publication_style():`, which restores
+  the previous settings on exit and is the form to use in reusable code. In a notebook you may
+  instead call `plt.style.use(PUBLICATION_RC)` once at the top; that deliberately changes the
+  process-wide Matplotlib settings for everything drawn afterwards.
 - **Sizes.** `COLUMN_WIDTH` (3.5 in) and `DOUBLE_COLUMN_WIDTH` (7.2 in) match common journal
   limits; fonts are 7–9 pt so a figure saved at these widths reads at print size.
 - **Colours by job.** `NUCLEOTIDE_COLORS` identify displayed bases (C is always blue),
@@ -39,15 +55,23 @@ Matplotlib state.
   palette; `scripts/plotting_gallery.py` renders every family with protan, deutan and tritan
   swatches for review.
 
+Composing several helpers on your own axes: `scores` are `(L, 4)` contribution scores with
+their `(L,)` integer `sequence` starting at input position `start`, `tss` is the input
+position of the transcription start site, and `measured` / `predicted` are paired effects with
+a boolean `significant` mask. Caller-owned figures are not laid out by the helpers, so call
+`fig.tight_layout()` before exporting; otherwise the legend under the right panel falls below
+the canvas (and `export_figure` warns).
+
 ```python
 import matplotlib.pyplot as plt
-from regrex.plotting import PUBLICATION_RC, export_figure, plot_contribution_scores, plot_measured_predicted
+from regrex.plotting import export_figure, plot_contribution_scores, plot_measured_predicted, publication_style
 
-plt.style.use(PUBLICATION_RC)
-fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.4), gridspec_kw={"width_ratios": [2, 1]})
-plot_contribution_scores(scores, sequence, ax=axes[0], start=start, origin=tss, strand="-", mark=tss, tick_step=25)
-plot_measured_predicted(measured, predicted, ax=axes[1], highlight=significant, highlight_label="P < 1e-5")
-export_figure(fig, "figure_2", formats=("pdf", "png"))
+with publication_style():
+    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.4), gridspec_kw={"width_ratios": [2, 1]})
+    plot_contribution_scores(scores, sequence, ax=axes[0], start=start, origin=tss, strand="-", mark=tss, tick_step=25)
+    plot_measured_predicted(measured, predicted, ax=axes[1], highlight=significant, highlight_label="P < 1e-5")
+    fig.tight_layout()
+    export_figure(fig, "figure_2", formats=("pdf", "png"))
 ```
 
 ## Gallery
