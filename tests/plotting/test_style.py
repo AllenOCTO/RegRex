@@ -8,6 +8,7 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+from matplotlib.font_manager import FontProperties, findfont
 
 from regrex.plotting import (
     PUBLICATION_RC,
@@ -210,8 +211,14 @@ def test_styled_text_keeps_the_resolved_font_when_drawn_outside_the_style():
         fig.set_dpi(300)  # export resolution, drawn outside the style like a writer's savefig
         fig.canvas.draw()
         legend = fig.axes[0].get_legend()
-        for text in [*legend.get_texts(), fig.axes[0].title, fig.axes[0].xaxis.label, *fig.axes[0].get_xticklabels()]:
-            assert text.get_fontfamily() == ["DejaVu Sans"], text.get_text()  # concrete family, not the alias
+        texts = [*legend.get_texts(), fig.axes[0].title, fig.axes[0].xaxis.label, *fig.axes[0].get_xticklabels()]
+        families = {tuple(text.get_fontfamily()) for text in texts}
+        assert len(families) == 1, families  # every text resolved to the same concrete family under the style
+        (family,) = families.pop()
+        assert family != "sans-serif" and family in PUBLICATION_RC["font.sans-serif"], (
+            family
+        )  # installed, not the alias
+        assert findfont(FontProperties(family=family), fallback_to_default=False)  # and still resolvable outside it
         box = legend.get_window_extent(fig.canvas.get_renderer())
         assert box.x0 >= 0 and box.x1 <= fig.bbox.width and box.y0 >= 0
     plt.close(fig)
