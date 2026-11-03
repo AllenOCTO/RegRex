@@ -332,8 +332,8 @@ def test_a_track_two_oracles_both_predict_keeps_both_columns(tmp_path):
 
     designed = _generation(oracles, tmp_path / "design", on_target=["cellA"]).run()
 
-    assert sorted(designed.track_names) == ["cellA@oracle0", "cellA@oracle1", "cellB", "cellC"]
-    assert designed.predictions["cellA@oracle0"].to_list() != designed.predictions["cellA@oracle1"].to_list()
+    assert sorted(designed.track_names) == ["model_1/cellA", "model_1/cellB", "model_2/cellA", "model_2/cellC"]
+    assert designed.predictions["model_1/cellA"].to_list() != designed.predictions["model_2/cellA"].to_list()
 
 
 def test_a_run_for_one_track_records_that_track_by_name(tmp_path):

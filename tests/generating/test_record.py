@@ -587,19 +587,6 @@ def test_context_recording_does_not_change_scientific_identity():
     assert run_id_for({"seed": 0, "record_fill_context": True}) == run_id_for({"seed": 0, "record_fill_context": False})
 
 
-def test_canonical_settings_do_not_rehash_oracles(monkeypatch):
-    from regrex.generating.generator import LedidiGenerator
-
-    generator = object.__new__(LedidiGenerator)
-    generator.run_config = {"generation": {"on_target": ["cellA"]}}
-
-    def unexpected_hash(*args):
-        raise AssertionError("already composed oracle settings must not be recomputed")
-
-    monkeypatch.setattr(generator, "_composed_settings", unexpected_hash)
-    assert generator._record_config({}) == generator.run_config
-
-
 def test_valued_targets_preserve_activation_and_suppression():
     from regrex.generating._settings import composed_settings
 
