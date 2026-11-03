@@ -174,7 +174,7 @@ extra:
 
 extra_css:
   # Refresh this hash when editing the stylesheet so previews do not reuse stale CSS.
-  - stylesheets/extra.css?v=5a6d7fe5e438
+  - stylesheets/extra.css?v=62e877638d95
 
 extra_javascript:
   - javascripts/tutorial-code.js

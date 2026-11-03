@@ -318,6 +318,11 @@
   overflow-x: auto;
 }
 
+/* Notebook scrollbars can overlay the final line; leave room inside the scroller. */
+.jupyter-wrapper .jp-InputArea .highlight-ipynb > pre {
+  padding-bottom: 1.25rem;
+}
+
 .jupyter-wrapper img,
 .jupyter-wrapper svg {
   height: auto;
