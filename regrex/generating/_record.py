@@ -558,9 +558,9 @@ def build_loss_history(results: Mapping[str, Any]) -> pd.DataFrame | None:
     single call can produce (repeats, or one per target), which are otherwise
     concatenated.
     """
-    from regrex.generating.generator import SequenceGenerator
+    from regrex.generating._methods import history_runs
 
-    runs = SequenceGenerator._history_runs(results.get("optimization_history"))
+    runs = history_runs(results.get("optimization_history"))
     frames: list[pd.DataFrame] = []
     for run_index, run in enumerate(runs):
         scalars = {

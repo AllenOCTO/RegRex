@@ -16,14 +16,14 @@ import torch
 import torch.nn as nn
 
 from regrex.data.inputs.sequences import GenomicRegionProvider, RandomSequenceProvider
+from regrex.generating._ledidi import LedidiWithCallback, ledidi_with_callback
+from regrex.generating.edit_policy import resolve_input_mask
 from regrex.generating.generator import (
     DesignOracle,
-    LedidiWithCallback,
     LoggingWrapper,
     MultiModelDesignOracle,
     SequenceGenerator,
     compute_sequence_stats,
-    ledidi_with_callback,
 )
 from regrex.generating.objectives import (
     MeanOnStrength,
@@ -143,7 +143,7 @@ class TestSequenceGenerator:
         assert generator.log_all_predictions is True
         assert generator.generation_objective is None
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_generate_basic(self, mock_ledidi_with_callback):
         """Test basic generation workflow."""
         model = MockEnformer(track_value=1.0)
@@ -176,7 +176,7 @@ class TestSequenceGenerator:
         assert results["original_predictions"].shape == (1, 1)
         assert results["designed_predictions"].shape == (1, 1)
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_generate_with_genomic_region_provider(self, mock_ledidi_with_callback, tmp_path):
         """Test that genomic regions reach generation as channels-first sequences."""
         genome_path = tmp_path / "genome.fasta"
@@ -197,7 +197,7 @@ class TestSequenceGenerator:
         assert results["original_sequences"].shape == (1, 4, 50)
         assert results["designed_sequences"].shape == (1, 4, 50)
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_generate_with_history(self, mock_ledidi_with_callback):
         """Test generation workflow with optimization history."""
         model = MockEnformer()
@@ -220,7 +220,7 @@ class TestSequenceGenerator:
 
         assert results["optimization_history"] == history
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_generate_multiple_sequences(self, mock_ledidi_with_callback):
         """Test handling when ledidi returns multiple sequences."""
         model = MockEnformer(track_value=1.0)
@@ -241,7 +241,7 @@ class TestSequenceGenerator:
         # Should keep all sequences returned by ledidi
         assert results["designed_sequences"].shape == (5, 4, 2048)
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_generate_custom_target(self, mock_ledidi_with_callback):
         """Test generation with custom target value."""
         model = MockEnformer(track_value=1.0)
@@ -289,7 +289,7 @@ class TestSequenceGenerator:
         # Should not raise error
         generator._log_summary_stats(results)
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_log_results(self, mock_ledidi_with_callback):
         """Test W&B logging functionality with tables."""
         model = MockEnformer(output_shape=(896, 3))
@@ -321,7 +321,7 @@ class TestSequenceGenerator:
             # Check that wandb.Table was called for summary tables
             assert mock_table.called
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_log_results_no_wandb(self, mock_ledidi_with_callback):
         """Test that logging handles missing W&B gracefully."""
         model = MockEnformer()
@@ -340,7 +340,7 @@ class TestSequenceGenerator:
             # Should not raise error when wandb.run is None
             generator.log_results(results)
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_results_structure(self, mock_ledidi_with_callback):
         """Test that results have the expected structure."""
         model = MockEnformer()
@@ -378,7 +378,7 @@ class TestSequenceGenerator:
         # edit_counts should be a tensor with shape [n_seqs]
         assert results["edit_counts"].shape == (1,)
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_cuda_availability(self, mock_ledidi_with_callback):
         """Test that generator handles CUDA availability."""
         model = MockEnformer()
@@ -397,7 +397,7 @@ class TestSequenceGenerator:
         assert results is not None
         assert mock_ledidi_with_callback.call_args.kwargs["device"] == torch.device("cpu")
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_explicit_ledidi_device_controls_pipeline(self, mock_ledidi_with_callback):
         model = MockEnformer(output_shape=(1, 1))
         provider = RandomSequenceProvider(length=16)
@@ -432,7 +432,7 @@ class TestSequenceGenerator:
             "ledidi_device": torch.device("cpu"),
         }
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_improvements_calculation(self, mock_ledidi_with_callback):
         """Test that improvements are calculated correctly."""
         model = MockEnformer(track_value=1.0)
@@ -455,7 +455,7 @@ class TestSequenceGenerator:
 class TestGeneratorEdgeCases:
     """Test edge cases and error conditions."""
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_zero_improvement_target(self, mock_ledidi_with_callback):
         """Test generation with zero improvement target."""
         model = MockEnformer()
@@ -471,7 +471,7 @@ class TestGeneratorEdgeCases:
 
         assert results is not None
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_negative_improvement_target(self, mock_ledidi_with_callback):
         """Test generation with negative improvement (decrease activity)."""
         model = MockEnformer()
@@ -487,7 +487,7 @@ class TestGeneratorEdgeCases:
 
         assert results is not None
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_very_small_sequence(self, mock_ledidi_with_callback):
         """Test with very small design sequences."""
         model = MockEnformer()
@@ -503,7 +503,7 @@ class TestGeneratorEdgeCases:
 
         assert results["designed_sequences"].shape == (1, 4, 128)
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_different_track_indices(self, mock_ledidi_with_callback):
         """Test that different track indices work correctly."""
         model = MockEnformer()
@@ -524,7 +524,7 @@ class TestGeneratorEdgeCases:
 class TestIntegrationWithSequenceProviders:
     """Test generator integration with different sequence providers."""
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_with_random_provider(self, mock_ledidi_with_callback):
         """Test generator with RandomSequenceProvider."""
         model = MockEnformer()
@@ -540,7 +540,7 @@ class TestIntegrationWithSequenceProviders:
 
         assert results["sequence_metadata"]["source"] == "random"
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_with_yaml_provider(self, mock_ledidi_with_callback):
         """Test generator with YamlSequenceProvider."""
         from regrex.data.inputs.sequences import YamlSequenceProvider
@@ -769,7 +769,7 @@ class TestDesignOracle:
 class TestEditCounts:
     """Test edit count computation in generate()."""
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_edit_counts_present(self, mock_ledidi_with_callback):
         """Test that edit counts are computed."""
         model = MockEnformer(track_value=1.0)
@@ -787,7 +787,7 @@ class TestEditCounts:
         assert results["edit_counts"].shape == (1,)
         assert results["edit_counts"][0].item() >= 0
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_edit_counts_multiple_sequences(self, mock_ledidi_with_callback):
         """Test edit counts with multiple designed sequences."""
         model = MockEnformer(track_value=1.0)
@@ -813,7 +813,7 @@ class TestEditCounts:
         # Should be symmetric
         assert results["pairwise_edit_counts"][0, 1] == results["pairwise_edit_counts"][1, 0]
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_pairwise_edit_counts_none_for_single(self, mock_ledidi_with_callback):
         """Test pairwise edit counts is None for single sequence."""
         model = MockEnformer(track_value=1.0)
@@ -833,7 +833,7 @@ class TestEditCounts:
 class TestFastaOutput:
     """Test the new FASTA output format."""
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_fasta_with_target_names(self, mock_ledidi_with_callback, tmp_path):
         """Test FASTA output includes target names header."""
         model = MockEnformer(track_value=1.0)
@@ -871,7 +871,7 @@ class TestFastaOutput:
         # Should have edits line
         assert ">edits:" in content
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_fasta_no_all_predictions_by_default(self, mock_ledidi_with_callback, tmp_path):
         """Test FASTA output does not include all_predictions by default."""
         model = MockEnformer(track_value=1.0)
@@ -902,7 +902,7 @@ class TestFastaOutput:
         content = fasta_path.read_text()
         assert ">all_predictions:" not in content
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_fasta_with_all_predictions(self, mock_ledidi_with_callback, tmp_path):
         """Test FASTA output includes all_predictions when enabled."""
         model = MockEnformer(track_value=1.0)
@@ -935,7 +935,7 @@ class TestFastaOutput:
         # sparsity_mode="zero" gives all predictions in designed_predictions
         assert ">all_predictions:" in content
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_fasta_legacy_format_still_works(self, mock_ledidi_with_callback, tmp_path):
         """Test that legacy (index-based) config still produces valid FASTA."""
         model = MockEnformer(track_value=1.0)
@@ -1059,7 +1059,7 @@ class TestComputeSequenceStats:
 class TestSequenceStatsInResults:
     """Test that sequence stats are included in generate() results."""
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_stats_in_results(self, mock_ledidi_with_callback):
         """Test that original_stats and designed_stats are in results."""
         model = MockEnformer(track_value=1.0)
@@ -1519,7 +1519,7 @@ class TestMultiModelDesignOracle:
 class TestMultiModelSequenceGenerator:
     """Test SequenceGenerator with multiple models."""
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_multimodel_generate_basic(self, mock_ledidi_with_callback):
         """Two models with separate index-based configs run to completion."""
         model1 = MockEnformer(track_value=1.0)
@@ -1548,7 +1548,7 @@ class TestMultiModelSequenceGenerator:
         # Combined target: 1 track from model1 + 2 tracks from model2 = 3
         assert results["target_predictions"].shape == (1, 3)
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_multimodel_combined_y_bar(self, mock_ledidi_with_callback):
         """Combined y_bar is the concatenation of per-model targets."""
         model1 = MockEnformer(track_value=1.0)
@@ -1575,7 +1575,7 @@ class TestMultiModelSequenceGenerator:
         assert y_bar.shape == (1, 2)
         assert torch.allclose(y_bar, torch.tensor([[5.0, 7.0]]))
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_multimodel_shared_config(self, mock_ledidi_with_callback):
         """A single target_config dict is broadcast to all models."""
         model1 = MockEnformer(track_value=1.0)
@@ -1616,7 +1616,7 @@ class TestMultiModelSequenceGenerator:
         with pytest.raises(ValueError, match="Number of models"):
             generator.generate()
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_multimodel_target_metadata_is_list(self, mock_ledidi_with_callback):
         """target_metadata in results is a list when multiple models are used."""
         model1 = MockEnformer(track_value=1.0)
@@ -1641,7 +1641,7 @@ class TestMultiModelSequenceGenerator:
         assert isinstance(results["target_metadata"], list)
         assert len(results["target_metadata"]) == 2
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_single_model_unchanged(self, mock_ledidi_with_callback):
         """Single-model path is unchanged by the refactoring."""
         model = MockEnformer(track_value=1.0)
@@ -1659,7 +1659,7 @@ class TestMultiModelSequenceGenerator:
         assert isinstance(results["target_metadata"], list)
         assert len(results["target_metadata"]) == 1
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_multimodel_model_info_contains_list(self, mock_ledidi_with_callback):
         """model_info.model_class is a list of class names for multi-model."""
         model1 = MockEnformer(track_value=1.0)
@@ -1684,7 +1684,7 @@ class TestMultiModelSequenceGenerator:
         assert isinstance(results["model_info"]["model_class"], list)
         assert results["model_info"]["model_class"] == ["MockEnformer", "MockEnformer"]
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_multimodel_log_results_does_not_crash(self, mock_ledidi_with_callback):
         """log_results must not raise when target_metadata is a list (multi-model case).
 
@@ -2112,7 +2112,7 @@ class TestLedidiWithCallbackFunction:
         assert len(history["trajectory"]) == 1
         assert history["total_loss"] == []
 
-    @patch("regrex.generating.generator.LedidiWithCallback")
+    @patch("regrex.generating._ledidi.LedidiWithCallback")
     def test_n_repeats_greater_than_one_returns_3d(self, MockLedidi):
         """Regression: n_repeats > 1 must not produce a 4D output tensor.
 
@@ -2136,7 +2136,7 @@ class TestLedidiWithCallbackFunction:
         assert result.dim() == 3, f"Expected 3D tensor, got {result.dim()}D with shape {result.shape}"
         assert result.shape == (n_repeats * per_run_shape[0], 4, L)
 
-    @patch("regrex.generating.generator.LedidiWithCallback")
+    @patch("regrex.generating._ledidi.LedidiWithCallback")
     def test_ny_greater_than_one_with_n_repeats_greater_than_one(self, MockLedidi):
         """ny > 1 combined with n_repeats > 1 returns a 4D tensor (ny, n_repeats, 4, L).
 
@@ -2203,7 +2203,7 @@ class TestOptimizationTrajectoryPersistence:
             np.testing.assert_allclose(trajectory["component__signal"], np.array([0.4]))
             assert trajectory["sampled_component__signal"].shape == (1, 2)
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_generate_persists_captured_trajectory(self, mock_ledidi_with_callback, tmp_path) -> None:
         generator = _make_generator()
         generator.output_path = tmp_path
@@ -2271,7 +2271,7 @@ class TestOptimizationTrajectoryPersistence:
 class TestSaveSequences:
     """Test _save_sequences output file contents."""
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_sequence_evolution_saved(self, mock_ledidi_with_callback, tmp_path):
         model = MockEnformer(track_value=1.0)
         provider = RandomSequenceProvider(length=256, random_state=42)
@@ -2308,7 +2308,7 @@ class TestSaveSequences:
         assert "[pred: 1.5000]" in content
         assert paths["evolution"] is not None
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_multiple_designed_sequences_saved(self, mock_ledidi_with_callback, tmp_path):
         model = MockEnformer(track_value=1.0)
         provider = RandomSequenceProvider(length=256, random_state=42)
@@ -2335,7 +2335,7 @@ class TestSaveSequences:
         assert (tmp_path / "designed_sequence_sample3.txt").exists()
         assert len(results["save_paths"]["designed"]) == 3
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_multimodel_fasta_legacy_format(self, mock_ledidi_with_callback, tmp_path):
         model1 = MockEnformer(track_value=1.0)
         model2 = MockEnformer(track_value=2.0)
@@ -2423,7 +2423,7 @@ class TestPrepareTargetFromNamesSparsityIgnore:
 class TestGenerateReturnDesigner:
     """Test generate() handling of return_designer ledidi param."""
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_return_designer_result_parsing(self, mock_ledidi_with_callback):
         model = MockEnformer(track_value=1.0)
         provider = RandomSequenceProvider(length=256, random_state=42)
@@ -2486,7 +2486,7 @@ class TestNormalisedListContract:
         assert len(gen.target_configs) == 2
         assert gen.target_configs[0] == gen.target_configs[1]
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_target_metadata_always_list(self, mock_ledidi_with_callback):
         """target_metadata in results is always list[dict], even for a single model."""
         model = MockEnformer(track_value=1.0)
@@ -2504,7 +2504,7 @@ class TestNormalisedListContract:
         assert len(results["target_metadata"]) == 1
         assert isinstance(results["target_metadata"][0], dict)
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_model_class_always_list(self, mock_ledidi_with_callback):
         """model_info['model_class'] is always a list, even for a single model."""
         model = MockEnformer(track_value=1.0)
@@ -2641,7 +2641,7 @@ class TestHeterogeneousMultiModelTrackNames:
 class TestMultiModelTrackTargetsGenerate:
     """Test multi-model generate() with track_targets name-based configs."""
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_heterogeneous_name_based_generate(self, mock_ledidi_with_callback):
         """Two models with different track_targets configs generate successfully."""
         m1 = MockEnformerWithTracks(target_names=["alpha", "beta", "gamma"])
@@ -2685,7 +2685,7 @@ class TestMultiModelTrackTargetsGenerate:
         assert results["target_metadata"][0]["track_names_resolved"] == ["beta"]
         assert results["target_metadata"][1]["track_names_resolved"] == ["delta", "epsilon"]
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_mixed_config_styles_raises_or_works(self, mock_ledidi_with_callback):
         """Model 1 uses track_targets, model 2 uses legacy tracks indices."""
         m1 = MockEnformerWithTracks(target_names=["alpha", "beta"])
@@ -2732,7 +2732,7 @@ class TestMultiModelTrackTargetsGenerate:
 class TestMultiModelFastaOutput:
     """Test FASTA output with multi-model track-name metadata."""
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_fasta_includes_per_model_track_names(self, mock_ledidi_with_callback, tmp_path):
         """FASTA header lists track names from all models."""
         m1 = MockEnformerWithTracks(target_names=["brain_D1", "brain_D2"])
@@ -2762,7 +2762,7 @@ class TestMultiModelFastaOutput:
         assert "brain_D2" in fasta
         assert "liver_Hep" in fasta
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_fasta_track_name_header_with_name_based_config(self, mock_ledidi_with_callback, tmp_path):
         """FASTA uses track-aware headers when track_targets config is used."""
         m1 = MockEnformerWithTracks(target_names=["alpha", "beta", "gamma"])
@@ -2796,7 +2796,7 @@ class TestMultiModelFastaOutput:
         assert "beta" in fasta
         assert "optimized_predictions" in fasta
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_single_model_fasta_names_selected_tracks(self, mock_ledidi_with_callback, tmp_path):
         """Index-selected FASTA predictions use their biological track names."""
         model = MockEnformer(track_value=1.0)
@@ -2835,7 +2835,7 @@ class TestEmptyModelsValidation:
         gen = SequenceGenerator(models=[], sequence_provider=provider, target_configs=tc)
         assert len(gen.models) == 0
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_empty_models_generate_raises(self, mock_ledidi_with_callback):
         """generate() with empty models raises due to config/model mismatch."""
         provider = RandomSequenceProvider(length=256, random_state=42)
@@ -2848,68 +2848,50 @@ class TestEmptyModelsValidation:
 
 
 class TestResolveInputMask:
-    """Tests for SequenceGenerator._resolve_input_mask."""
-
-    def _make_generator(self) -> SequenceGenerator:
-        """Create a minimal SequenceGenerator instance for testing _resolve_input_mask."""
-        model = MockEnformer()
-        provider = RandomSequenceProvider(length=256)
-        tc = {"tracks": [0], "signals": [1.0], "species": "human", "reduce": "mean"}
-        return SequenceGenerator(models=[model], sequence_provider=provider, target_configs=tc)
+    """Tests for edit_policy.resolve_input_mask, which the generator applies to ``input_mask``."""
 
     def test_none_returns_empty(self):
-        gen = self._make_generator()
-        assert gen._resolve_input_mask(None) == []
+        assert resolve_input_mask(None) == []
 
     def test_plain_list(self):
-        gen = self._make_generator()
-        result = gen._resolve_input_mask([5, 2, 8, 2])
+        result = resolve_input_mask([5, 2, 8, 2])
         assert result == [2, 5, 8]
 
     def test_plain_tuple(self):
-        gen = self._make_generator()
-        result = gen._resolve_input_mask((3, 1, 1))
+        result = resolve_input_mask((3, 1, 1))
         assert result == [1, 3]
 
     def test_ranges_single(self):
-        gen = self._make_generator()
-        result = gen._resolve_input_mask({"ranges": [[0, 4]]})
+        result = resolve_input_mask({"ranges": [[0, 4]]})
         assert result == [0, 1, 2, 3, 4]
 
     def test_ranges_multiple_merged(self):
-        gen = self._make_generator()
-        result = gen._resolve_input_mask({"ranges": [[0, 2], [5, 7]]})
+        result = resolve_input_mask({"ranges": [[0, 2], [5, 7]]})
         assert result == [0, 1, 2, 5, 6, 7]
 
     def test_ranges_overlapping(self):
-        gen = self._make_generator()
-        result = gen._resolve_input_mask({"ranges": [[0, 5], [3, 8]]})
+        result = resolve_input_mask({"ranges": [[0, 5], [3, 8]]})
         assert result == [0, 1, 2, 3, 4, 5, 6, 7, 8]
 
     def test_ranges_single_position(self):
-        gen = self._make_generator()
-        result = gen._resolve_input_mask({"ranges": [[10, 10]]})
+        result = resolve_input_mask({"ranges": [[10, 10]]})
         assert result == [10]
 
     def test_invalid_type_raises(self):
-        gen = self._make_generator()
         with pytest.raises(ValueError, match="must be null, a list"):
-            gen._resolve_input_mask("bad")
+            resolve_input_mask("bad")
 
     def test_dict_missing_ranges_key_raises(self):
-        gen = self._make_generator()
         with pytest.raises(ValueError, match="must contain a 'ranges' key"):
-            gen._resolve_input_mask({"bad_key": [[0, 5]]})
+            resolve_input_mask({"bad_key": [[0, 5]]})
 
     def test_range_start_gt_end_raises(self):
-        gen = self._make_generator()
         with pytest.raises(ValueError, match="must be <= end"):
-            gen._resolve_input_mask({"ranges": [[10, 5]]})
+            resolve_input_mask({"ranges": [[10, 5]]})
 
     def test_range_wrong_length_raises(self):
-        gen = self._make_generator()
         with pytest.raises(ValueError, match="must be \\[start, end\\]"):
-            gen._resolve_input_mask({"ranges": [[1, 2, 3]]})
+            resolve_input_mask({"ranges": [[1, 2, 3]]})
 
     def test_init_resolves_mask(self):
         """input_mask in method_params is resolved during __init__."""
@@ -2929,16 +2911,14 @@ class TestResolveInputMask:
         """ListConfig (Hydra-instantiated list) is accepted like a plain list."""
         from omegaconf import ListConfig
 
-        gen = self._make_generator()
-        result = gen._resolve_input_mask(ListConfig([5, 2, 8, 2]))
+        result = resolve_input_mask(ListConfig([5, 2, 8, 2]))
         assert result == [2, 5, 8]
 
     def test_omegaconf_dictconfig_ranges(self):
         """DictConfig (Hydra-instantiated dict) with ranges is accepted."""
         from omegaconf import DictConfig
 
-        gen = self._make_generator()
-        result = gen._resolve_input_mask(DictConfig({"ranges": [[0, 4]]}))
+        result = resolve_input_mask(DictConfig({"ranges": [[0, 4]]}))
         assert result == [0, 1, 2, 3, 4]
 
     def test_generate_raises_on_out_of_range_mask(self):
@@ -2973,7 +2953,7 @@ class TestResolveInputMask:
 class TestBatchedInference:
     """Test that X_bar inference is chunked into ceil(N / batch_size) oracle calls."""
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_oracle_called_ceil_n_over_batch_size(self, mock_ledidi_with_callback):
         """oracle is called ceil(N / batch_size) times for X_bar when N > batch_size."""
         n_seqs = 5
@@ -3148,7 +3128,7 @@ def _first_three_a_prediction(x: torch.Tensor, **_kwargs) -> torch.Tensor:
 
 
 class TestGenerationObjectiveIntegration:
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_objective_drives_optimization_ranking_and_diagnostics(self, mock_ledidi_with_callback, tmp_path) -> None:
         model = MockEnformer(output_shape=(1, 3))
 
@@ -3242,7 +3222,7 @@ class TestGenerationObjectiveIntegration:
         assert mock_heatmap.call_args_list[0].kwargs["col_labels"] == model.target_names
         assert mock_heatmap.call_args_list[1].kwargs["col_labels"] == model.target_names
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_objective_registered_state_moves_to_generation_device(self, mock_ledidi_with_callback, tmp_path) -> None:
         component = _StatefulComponent()
         objective = _TrackingObjective(component)
@@ -3267,7 +3247,7 @@ class TestGenerationObjectiveIntegration:
         assert component.scale.device == generation_device
         assert component.bias.device == generation_device
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_canonical_ledidi_losses_and_weight_are_untouched(self, mock_ledidi_with_callback, tmp_path) -> None:
         output_loss = torch.nn.MSELoss()
         input_loss = torch.nn.L1Loss(reduction="sum")
@@ -3289,7 +3269,7 @@ class TestGenerationObjectiveIntegration:
         assert "objective_losses" not in results
         assert "objective_component_losses" not in results
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_objective_rejects_mixed_threshold_free_and_valued_models(
         self, mock_ledidi_with_callback, tmp_path
     ) -> None:
@@ -3309,7 +3289,7 @@ class TestGenerationObjectiveIntegration:
 
         mock_ledidi_with_callback.assert_not_called()
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_objective_rejects_mixed_sparsity_modes(self, mock_ledidi_with_callback, tmp_path) -> None:
         generator = SequenceGenerator(
             models=[MockEnformer(output_shape=(1, 2)), MockEnformer(output_shape=(1, 2))],
@@ -3327,7 +3307,7 @@ class TestGenerationObjectiveIntegration:
 
         mock_ledidi_with_callback.assert_not_called()
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_threshold_free_multimodel_duplicate_tracks_round_trip(self, mock_ledidi_with_callback, tmp_path) -> None:
         mock_ledidi_with_callback.side_effect = lambda _oracle, x, _targets, **_kwargs: x.detach()
         generator = SequenceGenerator(
@@ -3352,7 +3332,7 @@ class TestGenerationObjectiveIntegration:
         assert row["opt_model_1/track_0"] == pytest.approx(1.0)
         assert row["opt_model_2/track_0"] == pytest.approx(2.0)
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_threshold_free_multimodel_duplicate_tracks_zero_mode_round_trip(
         self, mock_ledidi_with_callback, tmp_path
     ) -> None:
@@ -3378,7 +3358,7 @@ class TestGenerationObjectiveIntegration:
         assert row["opt_model_1/track_1"] == pytest.approx(1.0)
         assert row["opt_model_2/track_1"] == pytest.approx(2.0)
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_off_target_component_rejects_ignore_mode_without_off_outputs(
         self, mock_ledidi_with_callback, tmp_path
     ) -> None:
@@ -3420,7 +3400,7 @@ class TestGenerationObjectiveIntegration:
             "quiet_off",
         ]
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_iteration_callback_uses_project_wandb_keys(self, mock_ledidi_with_callback, tmp_path) -> None:
         def run_optimizer(_oracle, x, _targets, callback, **_kwargs):
             callback(1, 0.2, -0.4, -0.2, 3.0, 0)

@@ -5,11 +5,9 @@ This module contains the main generator class that orchestrates the sequence
 design workflow using any model as an oracle and various sequence providers.
 """
 
-import math
 import os
-import time
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -18,12 +16,13 @@ import numpy as np
 import torch
 import wandb
 from hydra.utils import instantiate
-from ledidi import Ledidi
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from regrex.api._contracts import _OMITTED, _Omitted
 from regrex.data.inputs.sequences import SequenceDataProvider, SequenceProvider
+from regrex.generating._ledidi import _LOSS_DIAGNOSTIC_NAMES
 from regrex.generating._method_config import compose_method
+from regrex.generating._methods import MethodRun, history_runs, method_adapter
 from regrex.generating._randomness import content_fingerprint, execution_randomness, provider_sequences, stream_seed
 from regrex.generating._record import (
     FILL_CONTEXT_KEY,
@@ -34,7 +33,14 @@ from regrex.generating._record import (
     write_run_record,
 )
 from regrex.generating._settings import SETTINGS_KEY, composed_settings, oracle_track_names
-from regrex.generating.edit_policy import EditAccounting, HardEditBudget, validate_edit_fraction
+from regrex.generating.edit_policy import (
+    EditAccounting,
+    HardEditBudget,
+    resolve_input_mask,
+    validate_edit_budget,
+    validate_edit_fraction,
+    validate_protected_positions,
+)
 from regrex.generating.evaluation import rank_candidates, reorder, score_candidates
 from regrex.generating.loss_composition import NormalizedLossComposition
 from regrex.generating.objectives import WeightedCompositeObjective
@@ -43,7 +49,7 @@ from regrex.utils.logger import setup_logger
 
 if TYPE_CHECKING:
     from regrex.utils.fill_strategies import FillConfig
-from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX, one_hot_to_indices
+from regrex.utils.sequence_encoding import PADDING_INDEX, one_hot_to_indices
 from regrex.utils.track_utils import (
     create_target_vector,
     format_fasta_header,
@@ -59,29 +65,14 @@ logger = setup_logger(__name__)
 CANDIDATE_ORDER_RANK = "rank"
 CANDIDATE_ORDER_SAMPLE = "sample"
 
-_LOSS_DIAGNOSTIC_NAMES = (
-    "edit_fraction",
-    "normalized_output_loss",
-    "normalized_input_loss",
-    "weighted_output_contribution",
-    "weighted_input_contribution",
-)
-
-
-def _validate_zero_legacy_weight(raw_weight: Any, parameter_name: str) -> None:
-    """Require a finite numeric zero for Ledidi legacy input-loss weighting."""
-    try:
-        legacy_weight = float(raw_weight)
-    except (TypeError, ValueError):
-        legacy_weight = math.nan
-    if not math.isfinite(legacy_weight) or legacy_weight != 0.0:
-        msg = f"{parameter_name} must be 0 (a finite numeric value) when loss_balance is configured, got {raw_weight!r}"
-        logger.error(msg)
-        raise ValueError(msg)
-
 
 class _PreparedObjectiveLoss(torch.nn.Module):
-    """Adapt a prepared generation objective to Ledidi's two-input loss API."""
+    """Adapt a prepared generation objective to Ledidi's two-input loss API.
+
+    Both methods optimize and score through this module. It stays in this module
+    because its import path is recorded in run settings (``method_params.output_loss``)
+    and digested into run ids; moving it would change candidate identity.
+    """
 
     def __init__(
         self,
@@ -109,625 +100,6 @@ class _PreparedObjectiveLoss(torch.nn.Module):
     def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         """Return mean composite loss using Ledidi's loss signature."""
         return self.per_sequence_loss(predictions, targets).mean()
-
-
-class LedidiWithCallback(Ledidi):
-    """Extended Ledidi with callback and optional trajectory capture."""
-
-    def __init__(
-        self,
-        *args: Any,
-        callback: Callable | None = None,
-        min_improvement: float = 1e-4,
-        trajectory_interval: int | None = None,
-        loss_balance: NormalizedLossComposition | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Initialize Ledidi observability options.
-
-        Args:
-            callback: Optional callable invoked after every optimization step.
-            min_improvement: Minimum relative total-loss improvement required
-                to reset early stopping.
-            trajectory_interval: Capture sampled pre-update state at iteration
-                1 and every N iterations. ``None`` disables capture.
-            loss_balance: Optional normalized output/edit-loss composition.
-                Omission preserves Ledidi's canonical ``output_loss + l * input_loss``.
-        """
-        if not math.isfinite(min_improvement) or min_improvement < 0:
-            msg = "min_improvement must be finite and non-negative"
-            logger.error(msg)
-            raise ValueError(msg)
-        if trajectory_interval is not None and (
-            isinstance(trajectory_interval, bool)
-            or not isinstance(trajectory_interval, int)
-            or trajectory_interval <= 0
-        ):
-            msg = f"trajectory_interval must be a positive integer or null, got {trajectory_interval!r}"
-            logger.error(msg)
-            raise ValueError(msg)
-
-        if loss_balance is not None and not isinstance(loss_balance, NormalizedLossComposition):
-            msg = f"loss_balance must be NormalizedLossComposition or null, got {type(loss_balance).__name__}"
-            logger.error(msg)
-            raise TypeError(msg)
-        self.weights: torch.Tensor | None = None
-        super().__init__(*args, **kwargs)
-        if loss_balance is not None:
-            _validate_zero_legacy_weight(self.l, "l")
-        if loss_balance is not None and not isinstance(self.output_loss, _PreparedObjectiveLoss):
-            msg = "loss_balance requires a prepared generation_objective"
-            logger.error(msg)
-            raise ValueError(msg)
-        self.callback = callback
-        self.min_improvement = min_improvement
-        self.trajectory_interval = trajectory_interval
-        self.loss_balance = loss_balance
-        if self.trajectory_interval is not None:
-            self._trajectory_output_loss_reduction()
-
-    def forward(self, X: torch.Tensor) -> torch.Tensor:
-        """Freeze encoded positions, including N and padding, through every sample.
-
-        Freezing logits only fixes a categorical base. Uniform padding still draws
-        a base, and all-zero N has no categorical state to freeze. Restoring the
-        actual input here also applies during optimization and trajectory capture.
-        """
-        sampled = super().forward(X)
-        if self.input_mask is None:
-            return sampled
-        frozen = torch.zeros(X.shape[-1], dtype=torch.bool, device=X.device)
-        frozen[self.input_mask] = True
-        return torch.where(frozen[None, None, :], X.expand_as(sampled), sampled)
-
-    def _trajectory_output_loss_reduction(self) -> str:
-        """Return the explicit scalar aggregation used by the output loss."""
-        reduction = getattr(self.output_loss, "reduction", None)
-        if reduction in {"sum", "mean"}:
-            return reduction
-        msg = f"trajectory capture requires output_loss.reduction='sum' or 'mean'; got {reduction!r}"
-        logger.error(msg)
-        raise ValueError(msg)
-
-    def _per_sequence_output_loss(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
-        """Return candidate output contributions whose mean is Ledidi's batch loss."""
-        per_sequence_fn = getattr(self.output_loss, "per_sequence_loss", None)
-        reduction = self._trajectory_output_loss_reduction()
-        if callable(per_sequence_fn):
-            losses = per_sequence_fn(predictions, targets)
-            if losses.shape != (predictions.shape[0],):
-                msg = (
-                    "output_loss.per_sequence_loss must return shape "
-                    f"(B,), got {tuple(losses.shape)} for B={predictions.shape[0]}"
-                )
-                logger.error(msg)
-                raise ValueError(msg)
-            return losses * predictions.shape[0] if reduction == "sum" else losses
-
-        losses = torch.stack(
-            [
-                self.output_loss(predictions[index : index + 1], targets[index : index + 1]).reshape(())
-                for index in range(predictions.shape[0])
-            ]
-        )
-        return losses * predictions.shape[0] if reduction == "sum" else losses
-
-    @staticmethod
-    def _per_sequence_edit_count(
-        sampled_sequences: torch.Tensor,
-        references: torch.Tensor,
-        inpainting_mask: torch.Tensor,
-    ) -> torch.Tensor:
-        """Return differentiable edit-count proxies shaped ``(B,)``."""
-        differences = torch.abs(sampled_sequences[:, :, inpainting_mask] - references[:, :, inpainting_mask])
-        per_position_differences = differences.sum(dim=1)
-        reference_indices = EditAccounting.discrete_indices(references)[:, inpainting_mask]
-        candidate_indices = EditAccounting.discrete_indices(sampled_sequences)[:, inpainting_mask]
-        n_positions = (reference_indices == N_INDEX) | (candidate_indices == N_INDEX)
-        per_position_scale = torch.where(
-            n_positions,
-            torch.ones_like(per_position_differences),
-            torch.full_like(per_position_differences, 0.5),
-        )
-        return (per_position_differences * per_position_scale).sum(dim=1)
-
-    def _per_sequence_input_loss(
-        self,
-        sampled_sequences: torch.Tensor,
-        references: torch.Tensor,
-        inpainting_mask: torch.Tensor,
-    ) -> torch.Tensor:
-        """Evaluate the active input penalty separately for each sample."""
-        if self.loss_balance is not None:
-            return self._per_sequence_edit_count(sampled_sequences, references, inpainting_mask)
-        reduction = getattr(self.input_loss, "reduction", None)
-        if reduction not in {"sum", "mean"}:
-            msg = f"trajectory capture requires an input_loss with reduction='sum' or 'mean'; got {reduction!r}"
-            logger.error(msg)
-            raise ValueError(msg)
-        selected_samples = sampled_sequences[:, :, inpainting_mask]
-        selected_references = references[:, :, inpainting_mask]
-        if selected_samples.shape[-1] == 0:
-            # Mean reductions on an empty slice are undefined; no content has zero cost.
-            return selected_samples.sum(dim=(1, 2))
-        batch_size = sampled_sequences.shape[0]
-        normalizer = 2 if reduction == "sum" else batch_size * 2
-        per_sequence_losses = torch.stack(
-            [
-                self.input_loss(
-                    selected_samples[index : index + 1],
-                    selected_references[index : index + 1],
-                ).reshape(())
-                / normalizer
-                for index in range(batch_size)
-            ]
-        )
-        if not isinstance(self.input_loss, torch.nn.L1Loss):
-            return per_sequence_losses
-
-        reference_indices = EditAccounting.discrete_indices(references)[:, inpainting_mask]
-        candidate_indices = EditAccounting.discrete_indices(sampled_sequences)[:, inpainting_mask]
-        n_positions = (reference_indices == N_INDEX) | (candidate_indices == N_INDEX)
-        n_differences = torch.abs(selected_samples - selected_references)
-        n_differences = (n_differences.sum(dim=1) * n_positions).sum(dim=1)
-        if reduction == "mean":
-            n_differences = n_differences / (sampled_sequences.shape[1] * inpainting_mask.sum())
-        return per_sequence_losses + n_differences / normalizer
-
-    def _compose_losses(
-        self,
-        output_loss: torch.Tensor,
-        input_loss: torch.Tensor,
-        edit_fraction: torch.Tensor,
-    ) -> dict[str, torch.Tensor]:
-        """Apply either normalized composition or Ledidi's canonical equation."""
-        if self.loss_balance is None:
-            weighted_input = self.l * input_loss
-            return {
-                "input_loss": input_loss,
-                "output_loss": output_loss,
-                "edit_fraction": edit_fraction,
-                "normalized_output_loss": output_loss,
-                "normalized_input_loss": input_loss,
-                "weighted_output_contribution": output_loss,
-                "weighted_input_contribution": weighted_input,
-                "total_loss": output_loss + weighted_input,
-            }
-        contributions = self.loss_balance.compose(output_loss, edit_fraction)
-        return {
-            "input_loss": input_loss,
-            "output_loss": output_loss,
-            "edit_fraction": edit_fraction,
-            "normalized_output_loss": contributions.normalized_output_loss,
-            "normalized_input_loss": contributions.normalized_input_loss,
-            "weighted_output_contribution": contributions.weighted_output_contribution,
-            "weighted_input_contribution": contributions.weighted_input_contribution,
-            "total_loss": contributions.total_loss,
-        }
-
-    @staticmethod
-    def _trajectory_loss_diagnostics(
-        batch_losses: dict[str, torch.Tensor],
-        sampled_losses: dict[str, torch.Tensor],
-        best_sample_index: int,
-    ) -> dict[str, float | torch.Tensor]:
-        """Format normalized loss terms for one trajectory record."""
-        diagnostics: dict[str, float | torch.Tensor] = {}
-        for name in _LOSS_DIAGNOSTIC_NAMES:
-            diagnostics[f"batch_{name}"] = float(batch_losses[name].item())
-            diagnostics[name] = float(sampled_losses[name][best_sample_index].item())
-            diagnostics[f"sampled_{name}"] = sampled_losses[name].detach().cpu()
-        return diagnostics
-
-    def _component_per_sequence_losses(
-        self,
-        predictions: torch.Tensor,
-        targets: torch.Tensor,
-    ) -> dict[str, torch.Tensor]:
-        """Read optional named component losses exposed by an output loss."""
-        component_fn = getattr(self.output_loss, "component_per_sequence_losses", None)
-        if not callable(component_fn):
-            return {}
-        components = component_fn(predictions, targets)
-        if not isinstance(components, dict):
-            msg = "output_loss.component_per_sequence_losses must return a dict"
-            logger.error(msg)
-            raise TypeError(msg)
-        for name, losses in components.items():
-            if not isinstance(name, str) or not isinstance(losses, torch.Tensor):
-                msg = "component loss names must be strings and values must be tensors"
-                logger.error(msg)
-                raise TypeError(msg)
-            if losses.shape != (predictions.shape[0],):
-                msg = (
-                    f"component loss {name!r} must return shape (B,), "
-                    f"got {tuple(losses.shape)} for B={predictions.shape[0]}"
-                )
-                logger.error(msg)
-                raise ValueError(msg)
-        return components
-
-    def _is_improvement(self, candidate: float, best: float) -> bool:
-        """Return whether candidate improves best by the configured relative tolerance."""
-        scale = max(abs(best), torch.finfo(torch.float32).eps)
-        return candidate < best - self.min_improvement * scale
-
-    def fit_transform(
-        self,
-        X: torch.Tensor,
-        y_bar: torch.Tensor,
-        edit_reference: torch.Tensor | None = None,
-        *,
-        content_mask: torch.Tensor | None = None,
-    ) -> torch.Tensor | tuple[torch.Tensor, dict]:
-        """Apply Ledidi with optional scalar history and sampled trajectories.
-
-        Args:
-            X: One-hot stage initialization ``B`` of shape ``(1, 4, L)``.
-            y_bar: Target predictions of shape ``(1, C)``.
-            edit_reference: Optional persistent original sequence ``A`` of shape
-                ``(1, 4, L)`` used for all edit penalties. Defaults to ``X`` for
-                canonical single-stage Ledidi use.
-            content_mask: Authoritative biological positions, shape ``(1, L)``.
-                This controls edit accounting; ``input_mask`` controls freezing.
-
-        Returns:
-            Best designed sequence, or ``(sequence, history)`` when scalar
-            history or trajectory capture is enabled.
-        """
-        has_distinct_edit_reference = edit_reference is not None
-        edit_reference = X if edit_reference is None else edit_reference
-        edit_accounting = EditAccounting(edit_reference, content_mask=content_mask)
-        edit_accounting.diagnostics(X, X)
-
-        optimizer = torch.optim.AdamW((self.weights,), lr=self.lr)
-        history = {
-            "mean_edits": [],
-            "input_loss": [],
-            "output_loss": [],
-            "total_loss": [],
-            "component_losses": {},
-            "trajectory": [],
-            "batch_size": self.batch_size,
-        }
-        if self.loss_balance is not None:
-            history.update({name: [] for name in _LOSS_DIAGNOSTIC_NAMES})
-
-        if self.input_mask is not None:
-            self.weights.requires_grad = False
-            # The forward mask enforces freezing; finite logits avoid NaNs for N.
-            self.weights[:, :, self.input_mask] = 0
-            self.weights[X.type(torch.bool)] = 0
-            self.weights.requires_grad = True
-
-        inpainting_mask = edit_accounting.valid_position_mask
-        y_hat = self.model(X)
-        if hasattr(self, "target") and self.target is not None:
-            y_hat = y_hat[:, self.target]
-
-        n_iter_wo_improvement = 0
-        initial_output_loss = self.output_loss(y_hat, y_bar)
-        if getattr(self.output_loss, "reduction", None) == "sum":
-            initial_output_loss = initial_output_loss * self.batch_size
-        initial_edit_count = initial_output_loss.new_zeros(())
-        initial_edit_fraction = initial_output_loss.new_zeros(())
-        initial_input_loss = initial_output_loss.new_zeros(())
-        if has_distinct_edit_reference:
-            initial_edit_count = self._per_sequence_edit_count(X, edit_reference, inpainting_mask).mean()
-            initial_edit_fraction = initial_edit_count / X.shape[-1]
-            if self.loss_balance is None:
-                initial_input_loss = self._per_sequence_input_loss(X, edit_reference, inpainting_mask).mean()
-            else:
-                initial_input_loss = initial_edit_count
-        initial_losses = self._compose_losses(
-            initial_output_loss,
-            initial_input_loss,
-            initial_edit_fraction,
-        )
-        output_loss = float(initial_output_loss.item())
-        if has_distinct_edit_reference:
-            history.update(
-                {
-                    "initial_input_loss": float(initial_input_loss.item()),
-                    "initial_output_loss": output_loss,
-                    "initial_edit_fraction": float(initial_edit_fraction.item()),
-                    "initial_total_loss": float(initial_losses["total_loss"].item()),
-                }
-            )
-
-        best_input_loss = float(initial_input_loss.item())
-        best_output_loss = output_loss
-        best_total_loss = float(initial_losses["total_loss"].item())
-        best_sequence = X
-        best_weights = torch.clone(self.weights)
-
-        X_ = edit_reference.expand(self.batch_size, *edit_reference.shape[1:])
-        y_bar = y_bar.expand(self.batch_size, *y_bar.shape[1:])
-
-        tic = time.time()
-        initial_tic = time.time()
-        if self.verbose:
-            logger.info(
-                ("iter=I\tinput_loss={:4.4}\toutput_loss={:4.4}\t" + "total_loss={:4.4}\ttime=0.0").format(
-                    best_input_loss, output_loss, best_total_loss
-                )
-            )
-
-        for iteration in range(1, self.max_iter + 1):
-            X_hat = self(X)
-            y_hat = self.model(X_hat)
-            if hasattr(self, "target") and self.target is not None:
-                y_hat = y_hat[:, self.target]
-
-            per_sequence_edit_count: torch.Tensor | None = None
-            if self.loss_balance is None:
-                input_loss = self._per_sequence_input_loss(X_hat, X_, inpainting_mask).mean()
-                edit_fraction = input_loss.new_zeros(())
-            else:
-                per_sequence_edit_count = self._per_sequence_edit_count(X_hat, X_, inpainting_mask)
-                input_loss = per_sequence_edit_count.mean()
-                edit_fraction = input_loss / X_hat.shape[-1]
-            output_loss_tensor = self.output_loss(y_hat, y_bar)
-            losses = self._compose_losses(output_loss_tensor, input_loss, edit_fraction)
-            total_loss = losses["total_loss"]
-
-            should_capture = self.trajectory_interval is not None and (
-                iteration == 1 or iteration % self.trajectory_interval == 0
-            )
-            with torch.no_grad():
-                components = (
-                    self._component_per_sequence_losses(y_hat, y_bar) if self.return_history or should_capture else {}
-                )
-                if should_capture:
-                    sampled_output_loss = self._per_sequence_output_loss(y_hat, y_bar)
-                    sampled_input_loss = self._per_sequence_input_loss(X_hat, X_, inpainting_mask)
-                    sampled_edit_fraction = (
-                        sampled_input_loss.new_zeros(sampled_input_loss.shape)
-                        if per_sequence_edit_count is None
-                        else per_sequence_edit_count / X_hat.shape[-1]
-                    )
-                    sampled_losses = self._compose_losses(
-                        sampled_output_loss,
-                        sampled_input_loss,
-                        sampled_edit_fraction,
-                    )
-                    sampled_total_loss = sampled_losses["total_loss"]
-                    sampled_sequence_indices = torch.as_tensor(one_hot_to_indices(X_hat.permute(0, 2, 1)))
-                    sampled_edit_count = edit_accounting.edit_counts(X_hat)
-                    best_sample_index = int(sampled_total_loss.argmin().item())
-                    probabilities = torch.softmax((torch.log(X + self.eps) + self.weights) / self.tau, dim=1)
-                    history["trajectory"].append(
-                        {
-                            "iteration": iteration,
-                            "best_sample_index": best_sample_index,
-                            "sequence_indices": sampled_sequence_indices[best_sample_index],
-                            "sampled_sequence_indices": sampled_sequence_indices,
-                            "nucleotide_probabilities": probabilities[0].cpu(),
-                            "weights": self.weights[0].cpu().clone(),
-                            "batch_input_loss": float(input_loss.item()),
-                            "batch_output_loss": float(output_loss_tensor.item()),
-                            "batch_total_loss": float(total_loss.item()),
-                            "input_loss": float(sampled_input_loss[best_sample_index].item()),
-                            "sampled_input_loss": sampled_input_loss.cpu(),
-                            "output_loss": float(sampled_output_loss[best_sample_index].item()),
-                            "sampled_output_loss": sampled_output_loss.cpu(),
-                            **(
-                                self._trajectory_loss_diagnostics(losses, sampled_losses, best_sample_index)
-                                if self.loss_balance is not None
-                                else {}
-                            ),
-                            "edit_count": int(sampled_edit_count[best_sample_index].item()),
-                            "sampled_edit_count": sampled_edit_count.cpu(),
-                            "total_loss": float(sampled_total_loss[best_sample_index].item()),
-                            "sampled_total_loss": sampled_total_loss.cpu(),
-                            "component_losses": {
-                                name: float(component_losses[best_sample_index].item())
-                                for name, component_losses in components.items()
-                            },
-                            "sampled_component_losses": {
-                                name: component_losses.cpu() for name, component_losses in components.items()
-                            },
-                        }
-                    )
-
-            optimizer.zero_grad()
-            total_loss.backward()
-            optimizer.step()
-
-            input_loss_val = input_loss.item()
-            output_loss_val = output_loss_tensor.item()
-            total_loss_val = total_loss.item()
-            mean_edits_val = edit_accounting.edit_counts(X_hat).float().mean().item()
-
-            if self.callback is not None:
-                callback_args = (
-                    iteration,
-                    input_loss_val,
-                    output_loss_val,
-                    total_loss_val,
-                    mean_edits_val,
-                    n_iter_wo_improvement,
-                )
-                if self.loss_balance is None:
-                    self.callback(*callback_args)
-                else:
-                    self.callback(
-                        *callback_args,
-                        loss_diagnostics={name: float(losses[name].item()) for name in _LOSS_DIAGNOSTIC_NAMES},
-                    )
-
-            if self.verbose and iteration % self.report_iter == 0:
-                logger.info(
-                    f"iter={iteration}\tmean_edits={mean_edits_val:4.1f}\tinput_loss={input_loss_val:4.4}\t"
-                    f"output_loss={output_loss_val:4.4}\ttotal_loss={total_loss_val:4.4}\t"
-                    f"patience={n_iter_wo_improvement}/{self.early_stopping_iter}\ttime={time.time() - tic:4.4}"
-                )
-                tic = time.time()
-
-            if self.return_history:
-                history["mean_edits"].append(mean_edits_val)
-                history["input_loss"].append(input_loss_val)
-                history["output_loss"].append(output_loss_val)
-                if self.loss_balance is not None:
-                    for name in _LOSS_DIAGNOSTIC_NAMES:
-                        history[name].append(float(losses[name].item()))
-                history["total_loss"].append(total_loss_val)
-                for name, component_losses in components.items():
-                    history["component_losses"].setdefault(name, []).append(float(component_losses.mean().item()))
-
-            if self._is_improvement(total_loss_val, best_total_loss):
-                best_input_loss = input_loss_val
-                best_output_loss = output_loss_val
-                best_total_loss = total_loss_val
-                best_sequence = torch.clone(X_hat)
-                best_weights = torch.clone(self.weights)
-                n_iter_wo_improvement = 0
-            else:
-                n_iter_wo_improvement += 1
-                if n_iter_wo_improvement == self.early_stopping_iter:
-                    break
-
-        optimizer.zero_grad()
-        self.weights = torch.nn.Parameter(best_weights)
-
-        if self.verbose:
-            logger.info(
-                ("iter=F\tinput_loss={:4.4}\toutput_loss={:4.4}\t" + "total_loss={:4.4}\ttime={:4.4}").format(
-                    best_input_loss, best_output_loss, best_total_loss, time.time() - initial_tic
-                )
-            )
-
-        if self.return_history or self.trajectory_interval is not None:
-            return best_sequence, history
-        return best_sequence
-
-
-def ledidi_with_callback(
-    model: torch.nn.Module,
-    X: torch.Tensor,
-    y_bar: torch.Tensor | list[torch.Tensor],
-    callback: Callable | None = None,
-    edit_reference: torch.Tensor | None = None,
-    content_mask: torch.Tensor | None = None,
-    **kwargs: Any,
-) -> torch.Tensor | list:
-    """
-    Wrapper around ledidi that uses LedidiWithCallback for real-time logging.
-
-    Two different things can come back, and ``n_samples`` chooses between them:
-
-    - Without ``n_samples`` the result is the whole optimization batch that
-      ``fit_transform`` retained: all ``batch_size`` sequences from the iteration
-      with the lowest *mean* total loss. The batch is kept or discarded together,
-      so no candidate in it is individually selected or marked best. If no
-      iteration improved on the starting point, the single input sequence comes
-      back instead.
-    - With ``n_samples`` the result is ``n_samples`` fresh draws from the fitted
-      distribution, taken *after* the best weights are restored. They are samples
-      around the optimum, not ranked candidates: only a generation objective can
-      order them (see :data:`CANDIDATE_ORDER_RANK`). Drawing consumes
-      ``ceil(n_samples / batch_size)`` batches from the global torch RNG, so a run
-      reproduces only under the same seed.
-
-    Args:
-        model: Oracle model.
-        X: One-hot stage initialization ``B`` of shape ``(1, 4, L)``.
-        y_bar: Target prediction(s).
-        callback: Optional per-iteration logging callable.
-        edit_reference: Optional persistent original sequence ``A`` used for
-            cumulative edit penalties; defaults to ``X`` for single-stage use.
-        content_mask: Authoritative biological positions of shape ``(1, L)``
-            used for edit penalties and diagnostics against the persistent reference.
-        **kwargs: Passed to ``LedidiWithCallback``.
-
-    Returns:
-        Designed sequence(s), optionally with designers and/or histories.
-
-    Raises:
-        ValueError: If ``n_repeats`` or ``n_samples`` is not a positive integer.
-    """
-    return_designer = kwargs.pop("return_designer", False)
-    return_history = kwargs.pop("return_history", False)
-    n_repeats = kwargs.pop("n_repeats", 1)
-    n_samples = kwargs.pop("n_samples", None)
-    device = kwargs.pop("device", "cuda")
-    capture_history = return_history or kwargs.get("trajectory_interval") is not None
-
-    if not isinstance(n_repeats, int) or n_repeats <= 0:
-        msg = f"n_repeats must be a positive integer, not `{n_repeats}`"
-        logger.error(msg)
-        raise ValueError(msg)
-
-    if n_samples is not None and (not isinstance(n_samples, int) or n_samples <= 0):
-        msg = f"n_samples must be a positive integer, not `{n_samples}`"
-        logger.error(msg)
-        raise ValueError(msg)
-
-    if not isinstance(y_bar, list):
-        y_bar = [y_bar]
-
-    ny = len(y_bar)
-
-    X = X.to(device)
-    if edit_reference is not None:
-        edit_reference = edit_reference.to(device)
-    if content_mask is not None:
-        content_mask = content_mask.to(device)
-    X_bar: list[Any] = [[] for _ in range(ny)]
-    designers: list[Any] = [[] for _ in range(ny)]
-    histories: list[Any] = [[] for _ in range(ny)]
-
-    for i, y_bar_i in enumerate(y_bar):
-        y_bar_i = y_bar_i.to(device)
-
-        for _j in range(n_repeats):
-            designer = LedidiWithCallback(
-                model, shape=X.shape[-2:], return_history=return_history, callback=callback, **kwargs
-            ).to(device)
-            X_bar_ = designer.fit_transform(X, y_bar_i, edit_reference=edit_reference, content_mask=content_mask)
-
-            if capture_history:
-                X_bar_, history = X_bar_
-                histories[i].append(history)
-
-            designers[i].append(designer)
-
-            if n_samples is not None:
-                # The designer draws one batch per call from the restored best weights,
-                # so ceiling division asks for exactly as many batches as are needed.
-                n_iter = math.ceil(n_samples / designer.batch_size)
-                X_bar_ = torch.cat([designer(X) for _ in range(n_iter)], dim=0)[:n_samples]
-
-            X_bar[i].append(X_bar_)
-
-        X_bar[i] = torch.stack(X_bar[i])
-
-    X_bar = torch.stack(X_bar)  # type: ignore[assignment]
-
-    if n_repeats == 1:
-        X_bar = X_bar[:, 0]  # type: ignore[call-overload]
-        designers = [d[0] for d in designers]
-        histories = None if not capture_history else [h[0] for h in histories]
-    else:
-        # Flatten repeat and sample dims: (ny, n_repeats, n_samples, 4, L) -> (ny, n_repeats * n_samples, 4, L).
-        # The block below further squeezes ny to 3D when len(y_bar) == 1.
-        X_bar_t: torch.Tensor = X_bar  # type: ignore[assignment]
-        X_bar = X_bar_t.flatten(1, 2)  # type: ignore[assignment]
-
-    if len(y_bar) == 1:
-        X_bar = X_bar[0]
-        designers = designers[0]
-        histories = None if not capture_history else histories[0]
-
-    ledidi_output = [X_bar]
-
-    if return_designer:
-        ledidi_output.append(designers)
-
-    if capture_history:
-        ledidi_output.append(histories)
-
-    return ledidi_output[0] if len(ledidi_output) == 1 else ledidi_output
 
 
 def compute_sequence_stats(x: torch.Tensor) -> dict[str, float]:
@@ -1125,15 +497,13 @@ class SequenceGenerator:
                 from regrex.generating._composition import resolve_loss
 
                 self.method_params[name] = resolve_loss(value)
+        self._method = method_adapter(method)
         self.method = method
         self.max_edits = max_edits
-        from regrex.generating.edit_policy import validate_edit_budget
-
         validate_edit_budget(max_edits=max_edits, max_edit_fraction=hard_edit_budget_fraction)
-        if method == "gradabeam" and (generation_objective is None or loss_balance is not None):
-            msg = "GrAdaBeam requires generation_objective and currently does not support loss_balance"
-            logger.error(msg)
-            raise ValueError(msg)
+        self._method.check_configuration(
+            method_params=self.method_params, generation_objective=generation_objective, loss_balance=loss_balance
+        )
         if initialization_sequence_provider is not None and self.method_params.get("initial_weights") is not None:
             msg = "initialization_sequence_provider and method_params.initial_weights cannot both be configured"
             logger.error(msg)
@@ -1152,8 +522,6 @@ class SequenceGenerator:
             msg = "loss_balance requires generation_objective"
             logger.error(msg)
             raise ValueError(msg)
-        if loss_balance is not None:
-            _validate_zero_legacy_weight(self.method_params.get("l", 0.0), "method_params.l")
         self.loss_balance = loss_balance
         self.logging_config = logging_config or {}
         # The replayable configuration belongs to whoever composed the run: the CLI
@@ -1171,79 +539,11 @@ class SequenceGenerator:
 
         # Resolve range-based input_mask early so downstream code sees a plain list
         if self.method_params.get("input_mask") is not None:
-            self.method_params["input_mask"] = self._resolve_input_mask(self.method_params["input_mask"])
+            self.method_params["input_mask"] = resolve_input_mask(self.method_params["input_mask"])
 
         logger.debug("Initialized SequenceGenerator")
         for m in self.models:
             m.eval()
-
-    @staticmethod
-    def _resolve_input_mask(mask_cfg: Any) -> list[int]:
-        """Expand an ``input_mask`` config value into a flat sorted list of indices.
-
-        Accepted formats:
-
-        * **Plain list of ints** – returned as-is after validation.
-        * **Dict with ``ranges`` key** – each range is ``[start, end]``
-          (inclusive on both ends) and all ranges are expanded and merged.
-
-        Examples (YAML)::
-
-            # Plain list
-            input_mask: [0, 1, 2, 500, 501]
-
-            # Range-based
-            input_mask:
-              ranges: [[0, 100], [900, 1023]]
-
-        Args:
-            mask_cfg: Raw config value for ``input_mask``.
-
-        Returns:
-            Sorted, deduplicated list of integer position indices.
-
-        Raises:
-            ValueError: On invalid format or range bounds.
-        """
-        if mask_cfg is None:
-            return []
-
-        # Convert omegaconf containers to plain Python so isinstance checks work
-        if isinstance(mask_cfg, (DictConfig, ListConfig)):
-            mask_cfg = OmegaConf.to_container(mask_cfg, resolve=True)
-
-        # Dict with "ranges" key
-        if isinstance(mask_cfg, dict):
-            ranges = mask_cfg.get("ranges")
-            if ranges is None:
-                msg = f"input_mask dict must contain a 'ranges' key, got keys: {list(mask_cfg.keys())}"
-                logger.error(msg)
-                raise ValueError(msg)
-            indices: set[int] = set()
-            for r in ranges:
-                if not isinstance(r, (list, tuple)) or len(r) != 2:
-                    msg = f"Each range must be [start, end], got: {r}"
-                    logger.error(msg)
-                    raise ValueError(msg)
-                start, end = int(r[0]), int(r[1])
-                if start > end:
-                    msg = f"Range start ({start}) must be <= end ({end})"
-                    logger.error(msg)
-                    raise ValueError(msg)
-                indices.update(range(start, end + 1))
-            resolved = sorted(indices)
-            logger.info(f"Resolved input_mask ranges into {len(resolved)} frozen positions")
-            return resolved
-
-        # Plain list / tuple of ints
-        if isinstance(mask_cfg, (list, tuple)):
-            resolved = sorted({int(i) for i in mask_cfg})
-            logger.info(f"input_mask: {len(resolved)} frozen positions")
-            return resolved
-
-        msg = f"input_mask must be null, a list of indices, or a dict with 'ranges'. Got: {type(mask_cfg).__name__}"
-        logger.error(msg)
-        raise ValueError(msg)
 
     def _prepare_target_from_names(
         self,
@@ -1568,14 +868,7 @@ class SequenceGenerator:
         # Validate input_mask indices against actual sequence length
         input_mask = self.method_params.get("input_mask")
         if input_mask:
-            oob = [i for i in input_mask if i < 0 or i >= design_length]
-            if oob:
-                msg = (
-                    f"input_mask contains out-of-range indices for sequence length {design_length}. "
-                    f"Out-of-bounds indices: {oob}"
-                )
-                logger.error(msg)
-                raise ValueError(msg)
+            validate_protected_positions(input_mask, design_length)
 
         # Build per-model oracles and prepare combined target
         per_model_oracles: list[DesignOracle] = []
@@ -1622,10 +915,7 @@ class SequenceGenerator:
         if len(per_model_oracles) > 1:
             logger.info(f"Using {len(models)} models for multi-model oracle")
         oracle = MultiModelDesignOracle(per_model_oracles)
-        if self.method == "gradabeam":
-            from regrex.generating._gradabeam import validate_context
-
-            validate_context(oracle)
+        self._method.check_oracle(oracle)
         y_bar = torch.cat(all_y_bars, dim=1)  # (1, total_n_tracks)
         target_metadata: list[dict] = all_metadata
 
@@ -1674,15 +964,9 @@ class SequenceGenerator:
         if not targets_derived_from_model:
             logger.info(f"Target predictions: {y_bar.squeeze().cpu().numpy()}")
 
-        # Ensure return_history is enabled for logging and instantiate loss functions
-        method_params_with_history = self.method_params.copy()
-        method_params_with_history.update(max_iter=self.max_iter, device=device)
-        if self.method == "ledidi":
-            method_params_with_history["return_history"] = True
-            if prepared_objective_loss is not None:
-                method_params_with_history["output_loss"] = prepared_objective_loss
-            if self.loss_balance is not None:
-                method_params_with_history["loss_balance"] = self.loss_balance
+        # The method's own adapter adds what only it needs; these two belong to the run.
+        parameters = dict(self.method_params)
+        parameters.update(max_iter=self.max_iter, device=device)
 
         # Keep optimizer iterations separate from W&B's monotonically increasing step.
         if wandb.run:
@@ -1712,48 +996,30 @@ class SequenceGenerator:
                     metrics.update({f"generation_realtime__{name}": value for name, value in loss_diagnostics.items()})
                 wandb.log(metrics)
 
-        if self.method == "gradabeam":
-            from regrex.generating._gradabeam import optimize_gradabeam
-
-            X_bar, history = optimize_gradabeam(
-                oracle,
-                initialization,
-                y_bar,
-                objective=prepared_objective_loss,
+        outcome = self._method.run(
+            MethodRun(
+                oracle=oracle,
+                logged_oracle=oracle_wrapped,
+                initialization=initialization,
                 reference=X,
+                targets=y_bar,
+                objective=prepared_objective_loss,
+                loss_balance=self.loss_balance,
                 content_mask=content_mask,
                 protected_positions=input_mask or [],
                 seed=self.seed,
                 max_edits=self.max_edits,
                 max_edit_fraction=self.hard_edit_budget_fraction,
-                parameters=method_params_with_history,
+                parameters=parameters,
+                device=device,
+                staged=self.initialization_sequence_provider is not None,
                 callback=loss_callback,
             )
-            method_params_with_history = history["parameters"]
-        else:
-            logger.info(f"Running ledidi optimization on {design_length} bp sequence...")
-            result = ledidi_with_callback(
-                oracle_wrapped,
-                initialization,
-                y_bar,
-                callback=loss_callback,
-                edit_reference=X if self.initialization_sequence_provider is not None else None,
-                content_mask=content_mask,
-                **method_params_with_history,
-            )
-
-            # Handle result - ledidi (history is always returned now)
-            if isinstance(result, list):
-                # List format: check what's included based on params
-                if self.method_params.get("return_designer", False):
-                    X_bar, _, history = result  # X_bar, designers, history // not used atm tho
-                else:
-                    X_bar, history = result
-            else:
-                # Single tensor returned (shouldn't happen since we force return_history)
-                X_bar = result
-                history = None
-        X_bar = X_bar.to(device)
+        )
+        X_bar = outcome.candidates.to(device)
+        history = outcome.history
+        # What the method actually ran with, recorded as this run's method_params.
+        method_params_with_history = outcome.effective_parameters
         hard_budget: HardEditBudget | None
         X_bar, hard_budget = edit_accounting.apply_hard_budget(
             X_bar,
@@ -1993,7 +1259,7 @@ class SequenceGenerator:
         save_paths = self._save_sequences(results)
         save_paths.update(self._save_run_record(results, produced=save_paths))
         results["save_paths"] = save_paths
-        for run_index, run_history in enumerate(self._history_runs(history)):
+        for run_index, run_history in enumerate(history_runs(history)):
             self._log_optimization_history(run_history, run_index=run_index)
         if wandb.run:
             self.log_results(results)
@@ -2124,18 +1390,9 @@ class SequenceGenerator:
             "n_prediction_tracks": offset,
         }
 
-    @classmethod
-    def _history_runs(cls, history: object) -> list[dict[str, Any]]:
-        """Flatten histories produced by targets and repeated Ledidi runs."""
-        if isinstance(history, dict):
-            return [history]
-        if isinstance(history, list):
-            return [run for item in history for run in cls._history_runs(item)]
-        return []
-
     def _save_optimization_trajectories(self, history: object) -> list[Path]:
         """Persist sampled Ledidi trajectories as compressed NumPy archives."""
-        runs = [run for run in self._history_runs(history) if run.get("trajectory")]
+        runs = [run for run in history_runs(history) if run.get("trajectory")]
         paths: list[Path] = []
         for run_index, run in enumerate(runs):
             trajectory = run["trajectory"]
