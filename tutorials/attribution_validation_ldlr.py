@@ -71,6 +71,12 @@
 
 # %% [markdown]
 # ## Setup
+#
+# The inputs are published as version 1 of the public bundle
+# `s3://regrex-data/tutorial/attribution/v1/`; its
+# [README](https://regrex-data.s3.amazonaws.com/tutorial/attribution/v1/README.md) lists
+# the sources, licences and the checks made while preparing them. `pooch` downloads each
+# file once, checks its SHA-256 and caches it.
 
 # %%
 import matplotlib.pyplot as plt
@@ -96,20 +102,7 @@ if not torch.cuda.is_available() or torch.cuda.get_device_properties(0).total_me
     logger.error(message)
     raise RuntimeError(message)
 
-# %% [markdown]
-# ## Inputs
-#
-# The *LDLR* sequence and the measured effects of both MPRA libraries are published as
-# version 1 of the public bundle `s3://regrex-data/tutorial/attribution/v1/`; its
-# [README](https://regrex-data.s3.amazonaws.com/tutorial/attribution/v1/README.md) lists
-# the sources, licences and checks. `pooch` downloads each file once, checks its
-# SHA-256 and caches it. Preparation checked that every reference allele in
-# the variant table equals the GRCh38 base. `enformer_split` records that the input
-# window overlaps only Enformer test regions, so the model was not trained on this human
-# locus (the mouse *Ldlr* ortholog may be in its mouse data). The MPRA was not used for
-# training.
-
-# %%
+# %% jupyter={"source_hidden": true}
 inputs = pooch.create(
     path=pooch.os_cache("regrex") / "tutorial-attribution-v1",
     base_url="https://regrex-data.s3.amazonaws.com/tutorial/attribution/v1/",
@@ -118,6 +111,17 @@ inputs = pooch.create(
         "ldlr_mpra.tsv": "sha256:67f42d67f95e41009340477f26f50374030aa399733b55f5a7fe3c89fa2ee7e8",
     },
 )
+
+# %% [markdown]
+# ## Inputs
+#
+# The *LDLR* sequence and the measured effects of both MPRA libraries. Preparation
+# checked that every reference allele in the variant table equals the GRCh38 base.
+# `enformer_split` records that the input window overlaps only Enformer test regions, so
+# the model was not trained on this human locus (the mouse *Ldlr* ortholog may be in its
+# mouse data). The MPRA was not used for training.
+
+# %%
 ldlr = pd.read_csv(inputs.fetch("loci.tsv"), sep="\t", index_col="name").loc["LDLR"]
 sequence = ldlr["sequence"]
 tss_input = ldlr["tss"] - ldlr["window_start"]  # input position of the TSS
