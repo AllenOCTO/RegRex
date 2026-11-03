@@ -1,20 +1,20 @@
-/* Rex's paper, lab coat, and greens are the shared documentation palette. */
+/* Quiet paper surfaces and sage accents keep the Rex artwork prominent. */
 [data-md-color-scheme="default"] {
-  --md-default-bg-color: #fcedcd;
+  --md-default-bg-color: #f7f6f0;
   --md-default-fg-color: #090b0a;
   --md-default-fg-color--light: #3f493b;
   --md-default-fg-color--lighter: #68705e;
-  --md-default-fg-color--lightest: #d8c698;
-  --md-primary-fg-color: #315133;
-  --md-primary-fg-color--light: #4b8028;
+  --md-default-fg-color--lightest: #d9d7ca;
+  --md-primary-fg-color: #384a3d;
+  --md-primary-fg-color--light: #526853;
   --md-primary-fg-color--dark: #243d26;
-  --md-primary-bg-color: #fff8ea;
-  --md-primary-bg-color--light: #fbe7bc;
+  --md-primary-bg-color: #f7f6f0;
+  --md-primary-bg-color--light: #e5e5da;
   --md-accent-fg-color: #315133;
-  --md-accent-fg-color--transparent: #4b80281a;
-  --md-accent-bg-color: #fff8ea;
+  --md-accent-fg-color--transparent: #52685312;
+  --md-accent-bg-color: #f7f6f0;
   --md-typeset-a-color: #315133;
-  --md-code-bg-color: #fff8ea;
+  --md-code-bg-color: #efeee6;
   --md-code-fg-color: #090b0a;
   --md-code-hl-comment-color: #62664e;
   --md-code-hl-name-color: #090b0a;
@@ -27,42 +27,61 @@
   --md-code-hl-operator-color: #3f493b;
   --md-code-hl-punctuation-color: #3f493b;
   --md-code-hl-generic-color: #3f493b;
-  --regrex-paper: #fff8ea;
-  --regrex-border: #d8c698;
+  --regrex-paper: #fcfaf5;
+  --regrex-border: #d9d7ca;
+  --regrex-rule: #879781;
   --regrex-focus: #315133;
 }
 
 [data-md-color-scheme="slate"] {
-  --md-default-bg-color: #182019;
-  --md-default-fg-color: #fcedcd;
-  --md-default-fg-color--light: #d8c698;
-  --md-default-fg-color--lighter: #b5ad94;
-  --md-default-fg-color--lightest: #52604c;
-  --md-primary-fg-color: #315133;
-  --md-primary-fg-color--light: #4b8028;
+  --md-default-bg-color: #1c211e;
+  --md-default-fg-color: #e7e7de;
+  --md-default-fg-color--light: #cbcdbf;
+  --md-default-fg-color--lighter: #b5b9aa;
+  --md-default-fg-color--lightest: #4b554c;
+  --md-primary-fg-color: #384a3d;
+  --md-primary-fg-color--light: #526853;
   --md-primary-fg-color--dark: #243d26;
-  --md-primary-bg-color: #fff8ea;
-  --md-primary-bg-color--light: #fbe7bc;
-  --md-accent-fg-color: #b6d497;
-  --md-accent-fg-color--transparent: #b6d4971a;
-  --md-accent-bg-color: #182019;
-  --md-typeset-a-color: #b6d497;
-  --md-code-bg-color: #222d23;
-  --md-code-fg-color: #fff8ea;
-  --md-code-hl-comment-color: #b5ad94;
-  --md-code-hl-name-color: #fff8ea;
+  --md-primary-bg-color: #f7f6f0;
+  --md-primary-bg-color--light: #e5e5da;
+  --md-accent-fg-color: #b9cbb0;
+  --md-accent-fg-color--transparent: #b9cbb01a;
+  --md-accent-bg-color: #1c211e;
+  --md-typeset-a-color: #b9cbb0;
+  --md-code-bg-color: #252c27;
+  --md-code-fg-color: #f7f6f0;
+  --md-code-hl-comment-color: #b5b9aa;
+  --md-code-hl-name-color: #f7f6f0;
   --md-code-hl-number-color: #e9c383;
-  --md-code-hl-string-color: #b6d497;
-  --md-code-hl-keyword-color: #b6d497;
+  --md-code-hl-string-color: #b9cbb0;
+  --md-code-hl-keyword-color: #b9cbb0;
   --md-code-hl-function-color: #e9c383;
-  --md-code-hl-constant-color: #b6d497;
+  --md-code-hl-constant-color: #b9cbb0;
   --md-code-hl-special-color: #efa895;
-  --md-code-hl-operator-color: #d8c698;
-  --md-code-hl-punctuation-color: #d8c698;
-  --md-code-hl-generic-color: #d8c698;
-  --regrex-paper: #222d23;
-  --regrex-border: #52604c;
-  --regrex-focus: #b6d497;
+  --md-code-hl-operator-color: #cbcdbf;
+  --md-code-hl-punctuation-color: #cbcdbf;
+  --md-code-hl-generic-color: #cbcdbf;
+  --regrex-paper: #252c27;
+  --regrex-border: #4b554c;
+  --regrex-rule: #768870;
+  --regrex-focus: #b9cbb0;
+}
+
+/* Distinguish the current page and section without relying on color alone. */
+.md-nav__link--active {
+  font-weight: 700;
+}
+
+.md-nav--secondary .md-nav__link {
+  border-inline-start: 3px solid transparent;
+  padding: 0.25rem 0.5rem;
+  margin-block: 0.1rem;
+}
+
+.md-nav--secondary .md-nav__link--active {
+  background: var(--md-accent-fg-color--transparent);
+  border-inline-start-color: var(--md-typeset-a-color);
+  color: var(--md-typeset-a-color);
 }
 
 .md-typeset {
@@ -180,7 +199,7 @@
   padding: 1.15rem;
   background: var(--regrex-paper);
   border: 1px solid var(--regrex-border);
-  border-top: 3px solid #5f8442;
+  border-top: 3px solid var(--regrex-rule);
   border-radius: 0.35rem;
 }
 
@@ -203,7 +222,7 @@
 }
 
 .md-typeset :is(.admonition.tip, details.tip, .admonition.example, details.example) {
-  border-color: #5f8442;
+  border-color: var(--regrex-rule);
 }
 
 .md-typeset :is(.tip, .example) > :is(.admonition-title, summary) {
