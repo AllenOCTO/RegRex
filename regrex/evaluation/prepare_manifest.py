@@ -66,6 +66,8 @@ def _build_manifest_yaml(
         "# shared field); an optional `name` labels it (defaults to `model`). Sequences",
         "# come from `sequence_column` when set, otherwise they are fetched from `fasta`",
         "# using the `coord_column` of `enhancer_table`.",
+        "# To compare several models on one matched population, give their entries the",
+        "# same `cohort`; entries without `cohort` are evaluated independently.",
         "# Map target_to_track values to model track names. Each value may be:",
         "#   - a single track name string (one-to-one mapping)",
         "#   - a list of track names (one label collapses across multiple model tracks)",
