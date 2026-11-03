@@ -87,10 +87,11 @@ def test_content_mask_fallback_matches_loss_supervision(hook, value, supervised,
         torch.testing.assert_close(mask[:, :, 0], torch.tensor([[False, True]]))
 
 
-def test_validation_crops_targets_and_prefers_explicit_target_mask():
+def test_validation_crops_targets_and_requires_both_target_mask_and_content():
+    """Explicit assay validity excludes a NaN bin; input support excludes a bin over fill."""
     batch = {
         "seq": torch.zeros(1, 8, dtype=torch.long),
-        "content_mask": torch.zeros(1, 8, dtype=torch.bool),
+        "content_mask": torch.ones(1, 8, dtype=torch.bool),
         "target": torch.tensor([[[float("nan"), -1.0], [1.0, 2.0], [float("nan"), -1.0], [-1.0, -1.0]]]),
         "target_mask": torch.tensor([[True, True, False, True]]),
     }
@@ -100,3 +101,9 @@ def test_validation_crops_targets_and_prefers_explicit_target_mask():
     loss, _, _, mask = process_single_batch(batch, model, torch.nn.MSELoss(), torch.device("cpu"))
     assert torch.isfinite(loss)
     torch.testing.assert_close(mask[:, :, 0], torch.tensor([[True, False]]))
+
+    # The store marks bin 1 valid, but its input is all fill: no content supports it.
+    batch["content_mask"][:, 2:4] = False
+    contract.on_train_batch_start(None, SimpleNamespace(model=model), batch, 0)  # nothing left to check
+    _, _, _, mask = process_single_batch(batch, model, torch.nn.MSELoss(), torch.device("cpu"))
+    assert not mask.any()
