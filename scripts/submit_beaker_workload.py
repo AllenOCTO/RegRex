@@ -42,6 +42,15 @@ GPU_TEST_PASSES = (
 GPU_TEST_MAX_WORKERS = 8  # as many pytest workers as the hosted all-cpu runner has CPUs
 GPU_INFO_FILE = "gpus.txt"
 WALL_SECONDS_FILE = "wall-seconds.txt"
+COMMIT_SHA_FILE = "commit-sha.txt"
+# Files the summary reads; removed from the output directory before each download so that a
+# workload which leaves some of them out is reported as missing them, never with stale values.
+MANAGED_RESULT_FILES = (
+    COMMIT_SHA_FILE,
+    GPU_INFO_FILE,
+    WALL_SECONDS_FILE,
+    *(report for _, report, _ in GPU_TEST_PASSES),
+)
 
 
 @dataclass(frozen=True)
@@ -162,10 +171,16 @@ mkdir -p /work/RegRex /output
 test -f /source/regrex-source.tar
 tar --extract --file /source/regrex-source.tar --directory /work/RegRex
 cd /work/RegRex
-echo {config.commit_sha} > /output/commit-sha.txt
+echo {config.commit_sha} > /output/{COMMIT_SHA_FILE}
 """
     body = _tutorials_command() if config.workload == TUTORIALS else _gpu_tests_command()
     return prelude + body
+
+
+def clear_managed_results(output_dir: Path) -> None:
+    """Remove the files the summary reads, so a download never mixes two workloads' results."""
+    for name in MANAGED_RESULT_FILES:
+        (output_dir / name).unlink(missing_ok=True)
 
 
 def _result_destination(output_dir: Path, result_path: str) -> Path:
@@ -264,6 +279,7 @@ def run_beaker_job(
                 raise RuntimeError(f"Beaker workload left no results, status {status.name}: {workload_url}")
 
             output_dir.mkdir(parents=True, exist_ok=True)
+            clear_managed_results(output_dir)
             for result_file in beaker.dataset.list_files(results):
                 destination = _result_destination(output_dir, result_file.path)
                 destination.parent.mkdir(parents=True, exist_ok=True)
@@ -308,6 +324,8 @@ def read_pass_counts(report_path: Path, name: str) -> PassCounts:
 def summarize_gpu_tests(output_dir: Path, run: BeakerRun, commit_sha: str) -> tuple[str, bool]:
     """Render the gpu-tests outcome as Markdown and say whether every pass passed completely."""
     counts = [read_pass_counts(output_dir / report, name) for name, report, _ in GPU_TEST_PASSES]
+    sha_file = output_dir / COMMIT_SHA_FILE
+    reported_sha = sha_file.read_text().strip() if sha_file.is_file() else None
     gpu_info = output_dir / GPU_INFO_FILE
     gpus = [line.strip() for line in gpu_info.read_text().splitlines() if line.strip()] if gpu_info.is_file() else []
     wall_file = output_dir / WALL_SECONDS_FILE
@@ -329,7 +347,13 @@ def summarize_gpu_tests(output_dir: Path, run: BeakerRun, commit_sha: str) -> tu
     lines += ["", "A skipped test was not run. Skip reasons:", ""]
     reasons = [(count.name, reason, times) for count in counts for reason, times in count.skip_reasons]
     lines += [f"- `{name}`: {reason} ({times})" for name, reason, times in reasons] or ["- none"]
-    complete = run.succeeded and all(not count.missing and count.failed == 0 for count in counts)
+    if reported_sha != commit_sha:
+        lines += ["", f"The results report commit `{reported_sha}`, not the requested one."]
+    complete = (
+        run.succeeded
+        and reported_sha == commit_sha
+        and all(not count.missing and count.failed == 0 for count in counts)
+    )
     return "\n".join(lines) + "\n", complete
 
 

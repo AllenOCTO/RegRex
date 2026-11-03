@@ -43,20 +43,30 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
+      # The submitter and the package build run on this runner with BEAKER_TOKEN_TEMP in the
+      # environment, so they come from the revision that carries this workflow file, which a
+      # dispatcher with write access chose. The `ref` input only selects the source that is
+      # archived and tested inside the credential-free Beaker container.
+      - name: Checkout trusted submission tooling
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
       - name: Checkout the ref under test
         uses: actions/checkout@v6
         with:
           ref: ${{ env.TEST_REF }}
+          path: target-source
           persist-credentials: false
 
       - name: Create exact source archive
         id: source
         run: |
-          commit_sha="$(git rev-parse HEAD)"
+          commit_sha="$(git -C target-source rev-parse HEAD)"
           echo "Testing $TEST_REF at $commit_sha"
           echo "commit_sha=$commit_sha" >> "$GITHUB_OUTPUT"
           mkdir -p build/source
-          git archive --format=tar --output="$GITHUB_WORKSPACE/build/source/regrex-source.tar" HEAD
+          git -C target-source archive --format=tar --output="$GITHUB_WORKSPACE/build/source/regrex-source.tar" HEAD
 
       - name: Set up Python
         uses: actions/setup-python@v6

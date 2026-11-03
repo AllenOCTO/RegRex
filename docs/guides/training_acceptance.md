@@ -70,7 +70,8 @@ Two AlphaGenome facts shape its row:
 Not covered:
 
 - pretrained weights;
-- GPU and mixed precision;
+- GPU and mixed precision on hosted runners; the nightly Beaker job runs every acceptance case
+  with `trainer.accelerator=gpu trainer.precision=bf16-mixed`;
 - padded windows;
 - multi-species finetuning, which the core rejects explicitly;
 - selecting a subset of pretrained output tracks.

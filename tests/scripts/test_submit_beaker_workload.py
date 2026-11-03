@@ -176,9 +176,30 @@ def _run(succeeded: bool = True) -> object:
     )
 
 
+def test_clear_managed_results_removes_only_report_files(tmp_path: Path) -> None:
+    for name in ("junit-suite.xml", "junit-heavy.xml", "gpus.txt", "wall-seconds.txt", "commit-sha.txt", "notes.md"):
+        (tmp_path / name).write_text("old")
+
+    submit_beaker_workload.clear_managed_results(tmp_path)
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["notes.md"]
+
+
+def test_summary_rejects_results_from_another_commit(tmp_path: Path) -> None:
+    _junit(tmp_path / "junit-suite.xml", [""])
+    _junit(tmp_path / "junit-heavy.xml", [""])
+    (tmp_path / "commit-sha.txt").write_text("a" * 40 + "\n")
+
+    markdown, complete = submit_beaker_workload.summarize_gpu_tests(tmp_path, _run(), "b" * 40)
+
+    assert not complete
+    assert f"report commit `{'a' * 40}`" in markdown
+
+
 def test_summary_reports_counts_gpus_and_wall_time(tmp_path: Path) -> None:
     _junit(tmp_path / "junit-suite.xml", ["", '<skipped type="pytest.skip" message="needs TensorFlow"/>'])
     _junit(tmp_path / "junit-heavy.xml", ["", ""])
+    (tmp_path / "commit-sha.txt").write_text("b" * 40 + "\n")
     (tmp_path / "gpus.txt").write_text("NVIDIA L40S, 46068 MiB\nNVIDIA L40S, 46068 MiB\n")
     (tmp_path / "wall-seconds.txt").write_text("1500\n")
 
@@ -199,6 +220,7 @@ def test_summary_is_incomplete_on_failure_missing_report_or_failed_workload(tmp_
     _junit(
         tmp_path / "junit-suite.xml", ['<failure message="boom">trace</failure>' if problem == "failed_test" else ""]
     )
+    (tmp_path / "commit-sha.txt").write_text("b" * 40 + "\n")
     if problem != "missing_report":
         _junit(tmp_path / "junit-heavy.xml", [""])
 
