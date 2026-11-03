@@ -463,3 +463,41 @@ plot_pretrained_profiles(
 # The phase-2 weights are saved as `phase2/checkpoints/final-step=30000.ckpt`
 # under `RUN_ROOT`. Evaluate them on held-out data before drawing conclusions;
 # full benchmark protocols and results belong in the manuscript repository.
+#
+# ### Optional: use multiple GPUs
+#
+# Use these commands instead of the single-GPU commands above, with a fresh
+# `RUN_ROOT` and the same config files. Phase 1 uses ordinary distributed data
+# parallel (DDP) training. Phase 2 needs unused-parameter detection because it
+# retains the trainable mouse head but computes the loss only on human data.
+# Without it, ordinary DDP fails after the first optimizer update.
+#
+# Set `NUM_GPUS` to the number of GPUs on one node and
+# `ACCUMULATE_GRAD_BATCHES` to the accumulation count. The example below uses
+# four GPUs and accumulation 16; adjust both values for your hardware.
+#
+# ```bash
+# NUM_GPUS=4
+# ACCUMULATE_GRAD_BATCHES=16
+#
+# uv run python -m regrex.train \
+#   --config-dir "$CONFIG_DIR" --config-name enformer_phase1 \
+#   "data.zarr_root=$ZARR_ROOT" "hydra.run.dir=$RUN_ROOT/phase1" \
+#   trainer.devices="$NUM_GPUS" trainer.strategy=ddp \
+#   trainer.accumulate_grad_batches="$ACCUMULATE_GRAD_BATCHES"
+#
+# uv run python -m regrex.train \
+#   --config-dir "$CONFIG_DIR" --config-name enformer_phase2 \
+#   "data.zarr_root=$ZARR_ROOT" "hydra.run.dir=$RUN_ROOT/phase2" \
+#   trainer.devices="$NUM_GPUS" trainer.strategy=ddp_find_unused_parameters_true \
+#   trainer.accumulate_grad_batches="$ACCUMULATE_GRAD_BATCHES" \
+#   "warm_start_from='$RUN_ROOT/phase1/checkpoints/final-step=80250.ckpt'"
+# ```
+#
+# The effective batch per species is
+# `batch_size_per_gpu x NUM_GPUS x ACCUMULATE_GRAD_BATCHES`.
+# With batch size 1, keep `NUM_GPUS x ACCUMULATE_GRAD_BATCHES = 64` to preserve
+# the single-GPU recipe's effective batch. GPU counts that do not divide 64
+# require a different effective batch with fixed accumulation. These settings
+# still do not reproduce the BatchNorm statistics of the reference run's
+# physical batches.
