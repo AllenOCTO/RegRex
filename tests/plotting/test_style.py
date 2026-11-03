@@ -1,5 +1,6 @@
 """Style contract: no global state changes, axes ownership, budgets and exports."""
 
+import contextlib
 import re
 import warnings
 
@@ -112,21 +113,51 @@ def test_legend_below_without_entries_or_with_mismatched_labels():
     plt.close(fig)
 
 
-def test_export_keeps_the_requested_canvas(tmp_path):
-    fig, ax = plt.subplots()
-    ax.plot([0, 1], [0, 1], label="trend")
-    ax.set_xlabel("a long x label that must fit inside the canvas")
-    legend_below(ax)
-    png, pdf = export_figure(fig, tmp_path / "fig", formats=("png", "pdf"), dpi=72, width=3.5, height=2.5)
+@pytest.mark.parametrize("ambient", ["default", "publication_style", "style_use"])
+def test_export_keeps_the_requested_canvas(tmp_path, ambient):
+    """3.5 x 2.5 in at 72 dpi is 252 x 180 whatever ``savefig.bbox`` the surrounding style sets."""
     from PIL import Image
 
-    assert Image.open(png).size == (252, 180)
-    media_box = re.search(rb"/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)", pdf.read_bytes())
-    assert media_box and (float(media_box.group(1)), float(media_box.group(2))) == (252.0, 180.0)
+    with mpl.rc_context():
+        if ambient == "style_use":
+            plt.style.use(PUBLICATION_RC)
+        with publication_style() if ambient == "publication_style" else contextlib.nullcontext():
+            ambient_bbox = mpl.rcParams["savefig.bbox"]
+            fig, ax = plt.subplots()
+            ax.plot([0, 1], [0, 1], label="trend")
+            ax.set_xlabel("a long x label that must fit inside the canvas")
+            legend_below(ax)
+            png, pdf = export_figure(fig, tmp_path / "fig", formats=("png", "pdf"), dpi=72, width=3.5, height=2.5)
+            assert mpl.rcParams["savefig.bbox"] == ambient_bbox  # the surrounding settings are untouched
+            assert Image.open(png).size == (252, 180)
+            media_box = re.search(rb"/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)", pdf.read_bytes())
+            assert media_box and (float(media_box.group(1)), float(media_box.group(2))) == (252.0, 180.0)
+            fig.canvas.draw()
+            renderer = fig.canvas.get_renderer()
+            for box in (ax.get_legend().get_window_extent(renderer), ax.xaxis.label.get_window_extent(renderer)):
+                assert box.y0 >= 0 and box.x0 >= 0 and box.x1 <= fig.bbox.width  # inside, not cropped away
+            plt.close(fig)
+    assert mpl.rcParams["savefig.bbox"] is None  # back to the matplotlib default after the test's own context
+
+
+def test_legend_below_wraps_long_labels_inside_the_figure():
+    labels = [
+        f"experiments/2026-10/very_long_run_name_{name}/checkpoints/best (n=200) (AUC = 0.50)"
+        for name in ("alpha", "beta")
+    ]
+    fig, ax = plt.subplots(figsize=(3.5, 3.5))
+    for label in labels:
+        ax.plot([0, 1], [0, 1], label=label)
+    ax.set_xlabel("False positive rate")
+    legend = legend_below(ax, max_columns=3)
+    fig.tight_layout()
+    fig.set_dpi(300)  # export resolution
     fig.canvas.draw()
-    renderer = fig.canvas.get_renderer()
-    legend_box = ax.get_legend().get_window_extent(renderer)
-    assert legend_box.y0 >= 0 and legend_box.x0 >= 0 and legend_box.x1 <= fig.bbox.width  # inside the canvas
+    box = legend.get_window_extent(fig.canvas.get_renderer())
+    assert box.x0 >= 0 and box.x1 <= fig.bbox.width and box.y0 >= 0
+    texts = [text.get_text() for text in legend.get_texts()]
+    assert ["".join(text.split()) for text in texts] == ["".join(label.split()) for label in labels]  # nothing lost
+    assert all("\n" in text for text in texts)
     plt.close(fig)
 
 

@@ -106,6 +106,68 @@ def test_single_bin_is_drawn_one_bin_wide():
     plt.close(fig)
 
 
+def _intervals(ax):
+    """Sorted ``(left, right, values)`` of every stairs patch on *ax*."""
+    out = []
+    for patch in _step_patches(ax):
+        values, edges, _ = patch.get_data()
+        out.append((float(edges[0]), float(edges[-1]), list(np.asarray(values))))
+    return sorted(out)
+
+
+@pytest.mark.parametrize("target_first", [True, False])
+def test_shared_axes_cover_both_windows_in_either_drawing_order(target_first):
+    target_x, prediction_x = np.arange(16, 1024, 32), np.arange(272, 768, 32)  # [0, 1024] and [256, 768]
+    target, prediction = np.full((32, 1), 8.0), np.ones((16, 1))
+    fig, axes = plt.subplots(2, 1, sharex=True)
+    calls = [(target, target_x, axes[0]), (prediction, prediction_x, axes[1])]
+    for values, x, ax in calls if target_first else calls[::-1]:
+        plot_tracks(values, ["row"], x=x, axes=[ax])
+    assert axes[0].get_xlim() == axes[1].get_xlim() == (0, 1024)
+    plt.close(fig)
+
+
+def test_same_axes_grow_to_both_windows_and_caller_limits_win():
+    target_x, prediction_x = np.arange(16, 1024, 32), np.arange(272, 768, 32)
+    target, prediction = np.full((32, 1), 8.0), np.ones((16, 1))
+    fig, ax = plt.subplots()
+    plot_tracks(prediction, ["p"], x=prediction_x, axes=[ax])
+    plot_tracks(target, ["t"], x=target_x, axes=[ax])
+    assert ax.get_xlim() == (0, 1024)
+    assert ax.get_ylim()[1] >= 8.0  # the taller first-drawn signal is still in view
+    plt.close(fig)
+
+    fig, ax = plt.subplots()
+    ax.set_xlim(100, 900)
+    plot_tracks(target, ["t"], x=target_x, axes=[ax])
+    assert ax.get_xlim() == (100, 900)
+    plt.close(fig)
+
+    fig, axes = plot_tracks(prediction, ["p"], x=prediction_x)  # standalone: exactly its own window
+    assert axes[0].get_xlim() == (256, 768)
+    plt.close(fig)
+
+
+def test_explicit_bin_width_draws_the_actual_intervals_and_keeps_the_gap():
+    fig, axes = plot_tracks(np.array([[1.0], [2.0]]), ["a"], x=np.array([1000.0, 2000.0]), bin_width=128)
+    assert _intervals(axes[0]) == [(936.0, 1064.0, [1.0]), (1936.0, 2064.0, [2.0])]
+    assert axes[0].get_xlim() == (936.0, 2064.0)
+    plt.close(fig)
+
+    fig, axes = plot_tracks(np.array([[3.0]]), ["a"], x=np.array([1000.0]), bin_width=128)
+    assert _intervals(axes[0]) == [(936.0, 1064.0, [3.0])]
+    plt.close(fig)
+
+    values = np.arange(4, dtype=float)[:, None]
+    fig, axes = plot_tracks(values, ["a"], x=np.arange(64, 512, 128, dtype=float), bin_width=128)
+    assert _intervals(axes[0]) == [(0.0, 512.0, [0.0, 1.0, 2.0, 3.0])]  # one contiguous run
+    np.testing.assert_allclose(_step(axes[0])[0], [0, 128, 256, 384, 512])
+    plt.close(fig)
+
+    with pytest.raises(ValueError, match="overlap"):
+        plot_tracks(np.ones((2, 1)), ["a"], x=np.array([1000.0, 1100.0]), bin_width=128)
+
+
 def test_plot_tracks_validates_shapes_and_budget(profiles):
     with pytest.raises(ValueError, match="labels"):
         plot_tracks(profiles, ["a"])

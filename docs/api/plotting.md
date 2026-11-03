@@ -22,16 +22,19 @@ Matplotlib state.
   stay with their owner module.
 - **Legends under the panel.** `legend_below(ax)` places a frameless horizontal key centred
   under the x label, as ggplot does, so nothing sits on the data. Entries wrap after four
-  columns, and earlier when fewer fit the figure width, so the key always lies inside the saved
-  canvas. Stacked figures (tracks, per-track logos, genomic browsers) carry one key under the
+  columns, earlier when fewer fit the figure width, and labels still too long for one column
+  break over several lines, so the key always lies inside the saved canvas with every label
+  intact. Stacked figures (tracks, per-track logos, genomic browsers) carry one key under the
   bottom row.
 - **Budgets.** Helpers emit a `PlotBudgetWarning` (and a log warning) when asked to draw more
   points than is readable or fast: 50 000 scatter points, 2 000 logo positions, 200 000 track
   points or 250 000 heatmap cells. Aggregate or crop, or raise the `max_*` argument on purpose.
 - **Export.** `export_figure(fig, "figure", formats=("pdf", "svg", "png"), dpi=300, width=3.5)`
-  writes vector and raster files at exactly the requested dimensions: a 3.5 in request gives a
-  3.5 in PDF page and a `3.5 * dpi` pixel PNG, with subplot layouts re-fitted to the canvas
-  rather than cropped. Fonts are embedded as TrueType so text stays editable.
+  writes vector and raster files at exactly the requested dimensions, whatever `savefig.bbox`
+  the active style sets: a 3.5 in request gives a 3.5 in PDF page and a `3.5 * dpi` pixel PNG,
+  with subplot layouts re-fitted to the canvas rather than cropped. Content that would still
+  fall outside the canvas is reported with a warning. Fonts are embedded as TrueType so text
+  stays editable.
 - **Accessibility.** `simulate_color_vision_deficiency` and `contrast_ratio` let you check a
   palette; `scripts/plotting_gallery.py` renders every family with protan, deutan and tritan
   swatches for review.
@@ -73,9 +76,13 @@ on asymmetric synthetic data, so every family can be checked at a glance.
 ## Genomic tracks
 
 Tracks are drawn as full bins around their centres, so the first and last bins keep their
-outer halves and a single bin is visible; pass `bin_width` when the spacing cannot be inferred.
-Both y limits come from the predictions and the reference underlay together, shared across rows
-by default (`share_y=True`) or per row.
+outer halves and a single bin is visible. Without `bin_width`, neighbouring bins meet halfway
+between their centres. With `bin_width`, every bin is exactly that wide: centres further apart
+leave a gap with no signal, and centres closer together are rejected because the bins would
+overlap. Both y limits come from the predictions and the reference underlay together, shared
+across rows by default (`share_y=True`) or per row. On axes you supply, limits fixed before the
+call are kept; otherwise the x and y ranges grow to cover every window drawn so far, shared axes
+included, so a prediction over part of a locus never trims the full-length target beside it.
 
 ::: regrex.plotting.tracks
     options:

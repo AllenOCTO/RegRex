@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Sequence
 
 import matplotlib.pyplot as plt
@@ -24,6 +25,9 @@ logger = setup_logger(__name__)
 
 #: Coordinates at least this large are formatted as full integers with thousands separators.
 GENOMIC_COORDINATE_THRESHOLD = 100_000
+
+
+BIN_SPACING_TOLERANCE = 1e-6  # relative slack when comparing centre spacing with an explicit bin_width
 
 
 @styled
@@ -63,9 +67,15 @@ def plot_tracks(
         share_y: Use one y range for every row so heights are comparable (the default). Both
             limits come from the predictions and the reference together, globally or per row.
         step: Draw each value as a flat step of one bin (``True``) or join values linearly.
-        bin_width: Width of one bin in *x* units for *step* drawing; defaults to the spacing of
-            *x* and to ``1`` for a single bin.
-        axes: ``C`` existing axes to draw on; a new figure is created when ``None``.
+        bin_width: Width of one bin in *x* units for *step* drawing. Without it neighbouring bins
+            meet halfway between their centres and the outer bins are as wide as the median spacing
+            (``1`` for a single bin). With it every bin is exactly that wide: centres further apart
+            leave a gap with no signal, and centres closer together raise ``ValueError`` because the
+            bins would overlap.
+        axes: ``C`` existing axes to draw on; a new figure is created when ``None``. Limits fixed
+            on an empty axes before the call are kept; otherwise the x and y ranges grow to cover
+            everything the axes (and axes sharing an axis with it) already show, so a shorter
+            prediction window drawn beside a full-length target keeps the target's flanks.
         figsize: Figure size when a figure is created.
         xlabel: Label of the bottom axis.
         title: Figure title.
@@ -114,34 +124,35 @@ def plot_tracks(
         owns_figure = False
 
     shared_bottom, shared_top = _signal_limits(profiles, reference)
-    edges = _bin_edges(x, bin_width) if step else None
+    runs = _bin_runs(x, bin_width) if step else None
 
     def fill(ax: plt.Axes, values: np.ndarray, color: str, alpha: float) -> None:
-        if edges is not None:
-            ax.stairs(values, edges, baseline=0, fill=True, color=color, alpha=alpha, linewidth=0)
-        else:
+        if runs is None:
             ax.fill_between(x, 0, values, color=color, alpha=alpha, linewidth=0)
+            return
+        for positions, edges in runs:
+            ax.stairs(values[positions], edges, baseline=0, fill=True, color=color, alpha=alpha, linewidth=0)
 
     for index, (ax, label, color) in enumerate(zip(axes_list, labels, track_colors, strict=True)):
+        showed_x, showed_y = _shows_data(ax, "x"), _shows_data(ax, "y")
         if reference is not None:
             fill(ax, reference[:, index], SIGNAL_COLORS["observed"], 0.35)
         fill(ax, profiles[:, index], color, 0.85)
         if share_y:
-            ax.set_ylim(shared_bottom, shared_top)
+            bottom, top = shared_bottom, shared_top
         else:
-            ax.set_ylim(
-                *_signal_limits(
-                    profiles[:, index : index + 1], None if reference is None else reference[:, index : index + 1]
-                )
+            bottom, top = _signal_limits(
+                profiles[:, index : index + 1], None if reference is None else reference[:, index : index + 1]
             )
-        if edges is not None:
-            ax.set_xlim(edges[0], edges[-1])
         ax.set_ylabel(label, rotation=0, ha="right", va="center", color=color)
         style_axis(ax)
         if highlight:
             shade_regions(
                 ax, highlight, labels=highlight_labels if index == 0 else None, colors=SIGNAL_COLORS["highlight"]
             )
+        _cover_range(ax, "y", bottom, top, showed_y)
+        if runs is not None:
+            _cover_range(ax, "x", runs[0][1][0], runs[-1][1][-1], showed_x)
     axes_list[-1].set_xlabel(xlabel)
     if np.nanmax(np.abs(x)) >= GENOMIC_COORDINATE_THRESHOLD:  # genomic coordinates: no scientific offset
         axes_list[-1].xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
@@ -174,18 +185,63 @@ def _signal_limits(profiles: np.ndarray, reference: np.ndarray | None) -> tuple[
     return bottom, top
 
 
-def _bin_edges(x: np.ndarray, bin_width: float | None) -> np.ndarray:
-    """Return the ``L + 1`` bin edges around the centres *x*."""
+def _shows_data(ax: plt.Axes, axis: str) -> bool:
+    """Whether *ax*, or an axes sharing its *axis*, already has data (so its limits mean something)."""
+    siblings = (ax.get_shared_x_axes() if axis == "x" else ax.get_shared_y_axes()).get_siblings(ax)
+    return any(sibling.has_data() for sibling in siblings)
+
+
+def _cover_range(ax: plt.Axes, axis: str, low: float, high: float, showed_data: bool) -> None:
+    """Show at least ``[low, high]`` along *axis* (``"x"`` or ``"y"``) of *ax*.
+
+    Limits the caller fixed on an empty axes (``set_xlim`` before plotting) are kept. Otherwise the
+    range grows to include what the axes, and any axes sharing that axis, already showed, so a
+    prediction window drawn after a longer target keeps the target's flanks whichever comes first.
+    """
+    autoscale_on = ax.get_autoscalex_on() if axis == "x" else ax.get_autoscaley_on()
+    if not autoscale_on and not showed_data:
+        return
+    get_limits, set_limits = (ax.get_xlim, ax.set_xlim) if axis == "x" else (ax.get_ylim, ax.set_ylim)
+    if showed_data:
+        current_low, current_high = get_limits()
+        low, high = min(low, current_low), max(high, current_high)
+    set_limits(low, high)
+
+
+def _bin_runs(x: np.ndarray, bin_width: float | None) -> list[tuple[slice, np.ndarray]]:
+    """Return ``(positions, edges)`` for each contiguous run of bins around the centres *x*.
+
+    Without *bin_width* neighbouring bins meet halfway between their centres and the outer bins are
+    as wide as the median spacing (``1`` for a single centre): one run. With *bin_width* every bin is
+    exactly that wide; centres further apart start a new run so nothing is drawn across the gap, and
+    centres closer together are rejected because their bins would overlap.
+    """
     if bin_width is None:
-        bin_width = float(np.median(np.diff(x))) if x.size > 1 else 1.0
+        width = float(np.median(np.diff(x))) if x.size > 1 else 1.0
+        if x.size == 1:
+            return [(slice(0, 1), np.array([x[0] - width / 2, x[0] + width / 2]))]
+        inner = (x[:-1] + x[1:]) / 2
+        return [(slice(0, x.size), np.concatenate([[x[0] - width / 2], inner, [x[-1] + width / 2]]))]
     if bin_width <= 0:
         msg = f"bin_width must be positive, got {bin_width}"
         logger.error(msg)
         raise ValueError(msg)
-    if x.size == 1:
-        return np.array([x[0] - bin_width / 2, x[0] + bin_width / 2])
-    inner = (x[:-1] + x[1:]) / 2
-    return np.concatenate([[x[0] - bin_width / 2], inner, [x[-1] + bin_width / 2]])
+    spacing = np.diff(x)
+    if np.any(spacing < bin_width * (1 - BIN_SPACING_TOLERANCE)):
+        msg = (
+            f"bin_width={bin_width:g} is wider than the smallest spacing between consecutive x values "
+            f"({spacing.min():g}), so the bins would overlap. Pass increasing x with bin_width <= spacing, "
+            "or omit bin_width to draw bins that meet halfway between neighbours."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    gaps = np.flatnonzero(spacing > bin_width * (1 + BIN_SPACING_TOLERANCE)) + 1
+    runs = []
+    for start, stop in itertools.pairwise([0, *gaps.tolist(), x.size]):
+        centres = x[start:stop]
+        edges = np.concatenate([centres - bin_width / 2, [centres[-1] + bin_width / 2]])
+        runs.append((slice(start, stop), edges))
+    return runs
 
 
 def create_track_plot(

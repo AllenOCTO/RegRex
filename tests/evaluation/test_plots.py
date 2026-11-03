@@ -259,3 +259,28 @@ def test_accuracy_plot_handles_nine_models(tmp_path: Path) -> None:
     assert out.exists()
     legend_labels = [t.get_text() for t in figures[0].axes[0].get_legend().get_texts()]
     assert legend_labels == [f"model_{index}" for index in range(9)]
+
+
+def test_roc_overall_keeps_long_disambiguated_labels_inside_the_saved_canvas(tmp_path: Path) -> None:
+    models = [f"experiments/2026-10/very_long_run_name_{name}/checkpoints/best.ckpt" for name in ("alpha", "beta")]
+    figures: list = []
+    real_plot_roc = regrex.evaluation.plots.plot_roc
+
+    def capture(curves, **kwargs):
+        figures.append(real_plot_roc(curves, **kwargs))
+        return figures[-1]
+
+    out = tmp_path / "roc_overall.png"
+    with patch("regrex.evaluation.plots.plot_roc", side_effect=capture):
+        plot_roc_overall(_roc_df_for(models), out)
+    assert out.exists()
+    fig = figures[0]
+    fig.set_dpi(300)  # the writer saves at 300 dpi
+    fig.canvas.draw()
+    legend = fig.axes[0].get_legend()
+    box = legend.get_window_extent(fig.canvas.get_renderer())
+    assert box.x0 >= 0 and box.x1 <= fig.bbox.width and box.y0 >= 0, "legend lies inside the saved canvas"
+    labels = ["".join(t.get_text().split()) for t in legend.get_texts() if t.get_text() != "chance"]
+    assert len(labels) == 2
+    assert "very_long_run_name_alpha" in labels[0] and labels[0].endswith("(AUC=1.00)")
+    assert "very_long_run_name_beta" in labels[1] and labels[1].endswith("(AUC=0.00)")
