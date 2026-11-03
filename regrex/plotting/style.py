@@ -20,7 +20,7 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 from cycler import cycler
 from matplotlib.artist import Artist
-from matplotlib.font_manager import FontProperties
+from matplotlib.font_manager import FontProperties, findfont
 from matplotlib.legend import Legend
 from matplotlib.transforms import ScaledTranslation
 
@@ -90,10 +90,37 @@ def publication_style(**overrides: Any) -> Iterator[None]:
 _active_styles = 0  # depth of regrex style blocks currently applied; see style_active()
 
 
+@functools.cache
+def _installed_family(preferences: tuple[str, ...]) -> str:
+    """Return the first of *preferences* that is installed, else matplotlib's bundled DejaVu Sans."""
+    for family in preferences:
+        try:
+            findfont(FontProperties(family=family), fallback_to_default=False)
+        except ValueError:
+            continue
+        return family
+    return "DejaVu Sans"
+
+
+def _pin_font_family(rc: dict[str, Any]) -> dict[str, Any]:
+    """Replace a generic ``font.family`` alias in *rc* with the installed family it resolves to.
+
+    Text created under the style then carries that concrete family, so a figure laid out inside a
+    style block renders with the same font when a writer saves it after the block has ended. With
+    the alias, matplotlib would re-resolve it against the ambient ``font.<alias>`` list at save
+    time and a wider font could push wrapped legend labels past the canvas.
+    """
+    alias = rc.get("font.family")
+    preferences = rc.get(f"font.{alias}") if isinstance(alias, str) else None
+    if not preferences:
+        return rc
+    return {**rc, "font.family": [_installed_family(tuple(preferences))]}
+
+
 @contextmanager
 def _style_context(rc: dict[str, Any]) -> Iterator[None]:
     global _active_styles  # noqa: PLW0603 - explicit, process-wide drawing state like matplotlib's own rc
-    with mpl.rc_context(rc):
+    with mpl.rc_context(_pin_font_family(rc)):
         _active_styles += 1
         try:
             yield
