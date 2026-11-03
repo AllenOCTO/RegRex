@@ -315,6 +315,19 @@ class TestRowPreservation:
         assert "row 0" not in message
         assert "row 2" not in message
 
+    def test_nullable_index_with_valid_regions_constructs(self, single_genome):
+        """A nullable-string index with ``pd.NA`` labels never enters a boolean comparison."""
+        df = pd.DataFrame(
+            {"Coordinates": ["chr1:0-10", "chr1:1-11"]},
+            index=pd.Index([pd.NA, "ok"], dtype="string"),
+        )
+        gd = GenomicData(df, single_genome, input_length=10)
+        assert len(gd) == 2
+        assert gd.names == ["<NA>", "ok"]
+        genome = "ACGT" * 50
+        np.testing.assert_array_equal(gd.integer_encoded[0].numpy(), seq_to_indices(genome[0:10]))
+        np.testing.assert_array_equal(gd.integer_encoded[1].numpy(), seq_to_indices(genome[1:11]))
+
     def test_unparseable_region_raises_naming_the_row(self, single_genome):
         with pytest.raises(GenomicRegionError) as excinfo:
             GenomicData(["chr1:10-20", "bad_region", "chr2:10-20"], single_genome, input_length=50)
@@ -482,10 +495,38 @@ class TestUnfetchableRows:
 
     def test_removing_reported_rows_makes_construction_succeed(self, single_genome):
         df = pd.DataFrame({"Coordinates": ["chr1:10-20", "chrZ:10-20", "chr1:30-40"]}, index=["a", "b", "c"])
-        positions = [position for position, _ in unfetchable_rows(df, single_genome, input_length=50)]
-        kept = df.drop(index=df.index[positions])
-        gd = GenomicData(kept, single_genome, input_length=50)
+        keep = np.ones(len(df), dtype=bool)
+        keep[[position for position, _ in unfetchable_rows(df, single_genome, input_length=50)]] = False
+        gd = GenomicData(df.iloc[keep], single_genome, input_length=50)
         assert gd.names == ["a", "c"]
+
+    def test_duplicate_index_labels_are_removed_by_position(self, single_genome):
+        """The documented removal pattern keeps a valid row that shares its label with a bad one."""
+        df = pd.DataFrame(
+            {"Coordinates": ["chr1:0-10", "chrZ:0-10", "chr1:1-11"]},
+            index=["dup", "dup", "keep"],
+        )
+        failures = unfetchable_rows(df, single_genome, input_length=10)
+        assert [position for position, _ in failures] == [1]
+        keep = np.ones(len(df), dtype=bool)
+        keep[[position for position, _ in failures]] = False
+        gd = GenomicData(df.iloc[keep], single_genome, input_length=10)
+        assert gd.names == ["dup", "keep"]
+        genome = "ACGT" * 50
+        np.testing.assert_array_equal(gd.integer_encoded[0].numpy(), seq_to_indices(genome[0:10]))
+        np.testing.assert_array_equal(gd.integer_encoded[1].numpy(), seq_to_indices(genome[1:11]))
+
+    def test_nullable_index_label_is_reported(self, single_genome):
+        df = pd.DataFrame(
+            {"Coordinates": ["chrZ:0-10", "chr1:0-10"]},
+            index=pd.Index([pd.NA, "ok"], dtype="string"),
+        )
+        failures = unfetchable_rows(df, single_genome, input_length=10)
+        assert len(failures) == 1
+        assert failures[0][0] == 0
+        assert "row 0 (index <NA>), region 'chrZ:0-10': chromosome 'chrZ' is not in" in failures[0][1]
+        with pytest.raises(GenomicRegionError, match="row 0 \\(index <NA>\\), region 'chrZ:0-10'"):
+            GenomicData(df, single_genome, input_length=10)
 
     def test_input_validation_matches_constructor(self, genome_dir, single_genome):
         with pytest.raises(ValueError, match="assembly_column"):

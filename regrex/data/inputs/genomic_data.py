@@ -218,6 +218,10 @@ def _resolve_regions(
     keep the row order of *df*.
     """
     default_key = None if assembly_column is not None else _default_genome_key(genomes)
+    # Only show index labels when they add information beyond the position. The
+    # check is made once on the whole index, not per label, so nullable labels
+    # such as ``pd.NA`` never enter a boolean comparison.
+    show_labels = not df.index.equals(pd.RangeIndex(len(df)))
     labels = df.index.tolist()
     coords = df[coord_column].tolist()
     assemblies = df[assembly_column].tolist() if assembly_column is not None else [None] * len(df)
@@ -226,7 +230,7 @@ def _resolve_regions(
     failures: list[tuple[int, str]] = []
     for position, (label, coord, assembly) in enumerate(zip(labels, coords, assemblies, strict=True)):
         context = f"row {position}"
-        if label != position:
+        if show_labels:
             context += f" (index {label!r})"
         context += f", region {coord!r}"
         if assembly_column is not None:

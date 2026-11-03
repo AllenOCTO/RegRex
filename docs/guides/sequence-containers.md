@@ -136,14 +136,20 @@ If your workflow records and removes bad rows under its own policy, run the same
 check first and build the container from the rows that remain:
 
 ```python
+import numpy as np
+
 from regrex.data.inputs.genomic_data import unfetchable_rows
 
 failures = unfetchable_rows(df, genome_path, input_length=model.input_length)
 for position, reason in failures:
     logger.warning(reason)
-kept = df.drop(index=df.index[[position for position, _ in failures]])
-gd = GenomicData.from_model(kept, genome_path=genome_path, model=model)
+keep = np.ones(len(df), dtype=bool)
+keep[[position for position, _ in failures]] = False
+gd = GenomicData.from_model(df.iloc[keep], genome_path=genome_path, model=model)
 ```
+
+Remove rows by position, as above, not by label: `df.drop(index=...)` removes
+every row sharing a label, so duplicate labels would silently drop valid rows.
 
 The validated-enhancer evaluation uses this to report `fetch_failed` rows.
 Earlier releases skipped such rows with a warning and returned a shorter

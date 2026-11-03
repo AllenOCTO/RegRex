@@ -318,7 +318,9 @@ def _score_from_fasta(
             drop_reason="fetch_failed",
             skipped=skipped,
         )
-        table = table.drop(index=table.index[dropped_positions]).reset_index(drop=True)
+        keep_mask = np.ones(len(table), dtype=bool)
+        keep_mask[dropped_positions] = False
+        table = table.iloc[keep_mask].reset_index(drop=True)
 
     if table.empty:
         msg = "No enhancer rows could be fetched from the FASTA genomes; see the fetch_failed reasons above."
