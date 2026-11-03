@@ -3,8 +3,14 @@
 import pytest
 import torch
 
+from regrex.losses.poisson_multinomial import PoissonMultinomial
 from regrex.models.dilated_cnn import DilatedCNN
-from regrex.training.batch_utils import prepare_targets, process_single_batch, support_mask_from_content
+from regrex.training.batch_utils import (
+    compute_masked_loss,
+    prepare_targets,
+    process_single_batch,
+    support_mask_from_content,
+)
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
 
 # Eight positions 0..7. A one-bin crop of eight 1 bp bins selects position 3
@@ -85,7 +91,7 @@ def test_assay_validity_and_input_support_are_both_required():
 def test_real_pooled_model_loss_covers_exactly_the_supported_rows():
     """Through the real DilatedCNN: rows with fill at the centre are supervised, an all-fill NaN row is not."""
     model = _tiny_dilated_cnn()
-    patterns = ["XXXXXXXXXXXXXXXX", "XXXXXXXX........", "........XXXXXXXX", "...............X", "................"]
+    patterns = ["XXXXXXXXXXXXXXXX", "XXXXXXXX........", "........XXXXXXXX", "............XXXX", "................"]
     expected_rows = torch.tensor([True, True, True, True, False])  # by hand: any content, not the centre base
     content_mask = torch.cat([content(p) for p in patterns])
     seq = torch.randint(0, 4, (5, 16))
@@ -101,6 +107,46 @@ def test_real_pooled_model_loss_covers_exactly_the_supported_rows():
     torch.testing.assert_close(loss, expected)
     centre = torch.tensor([p[7] == "X" for p in patterns])  # center_crop_bins_to_bp(16, 1, 1) == (7, 8)
     assert not torch.isclose(((prediction - target)[centre] ** 2).mean(), expected)
+    # Support is a fact about the data, but every supervised row here must also be one the
+    # model can see: changing a content base moves its prediction. (DilatedCNN crops its
+    # receptive-field margin before pooling, so content in the outermost bases alone is
+    # invisible to it; that model-side limit is not what this rule describes.)
+    for row in torch.nonzero(expected_rows).flatten().tolist():
+        mutated = seq.clone()
+        base = patterns[row].index("X") + patterns[row].count("X") // 2
+        mutated[row, base] = (mutated[row, base] + 1) % 4
+        with torch.no_grad():
+            moved = model(mutated, content_mask=content_mask)[row]
+        assert not torch.allclose(moved, prediction[row]), f"row {row} prediction ignores its content"
+
+
+def test_batch_with_nothing_supervised_contributes_zero_loss(caplog):
+    """An all-fill batch marked valid by the store yields a finite zero loss, not NaN."""
+    model = _tiny_dilated_cnn().train()
+    batch = {
+        "seq": torch.randint(0, 4, (2, 16)),
+        "target": torch.ones(2, 1, 2),
+        "content_mask": torch.zeros(2, 16, dtype=torch.bool),
+        "target_mask": torch.ones(2, 1, dtype=torch.bool),
+    }
+    with caplog.at_level("WARNING"):
+        loss, _, _, mask = process_single_batch(batch, model, torch.nn.MSELoss(), torch.device("cpu"))
+    assert not mask.any()
+    torch.testing.assert_close(loss, torch.tensor(0.0))
+    assert loss.requires_grad, "the zero loss must keep the graph so every rank steps"
+    loss.backward()
+    assert "No supervised values in this batch" in caplog.text
+
+
+def test_excluded_invalid_targets_do_not_poison_a_structured_loss():
+    """A structure-aware loss receives the full window; excluded NaN targets must not reach its arithmetic."""
+    output = torch.rand(1, 4, 1, requires_grad=True)
+    target = torch.tensor([[[1.0], [2.0], [float("nan")], [3.0]]])
+    mask = torch.tensor([[[True], [True], [False], [True]]])
+    loss = compute_masked_loss(PoissonMultinomial(), output, target, mask)
+    assert torch.isfinite(loss)
+    loss.backward()
+    assert output.grad is not None and torch.isfinite(output.grad).all()
 
 
 def _tiny_dilated_cnn() -> DilatedCNN:
