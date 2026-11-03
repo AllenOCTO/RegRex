@@ -213,7 +213,7 @@ Conventional Commit prefixes include `feat:`, `fix:`, `refactor:`, `docs:`, `tes
 * When editing prompts or skills, keep one clear purpose, remove repetition, and preserve contracts and exceptions.
   Check a realistic triggering request, a non-triggering request, and an edge case; distinguish static checks from model evaluations.
 * Keep shared guidance model-independent. Load task-specific detail through skills; verify discovery in the clients actually used.
-* Humans merge PRs and decide review disagreements. Follow the thread-resolution rules in `CONTRIBUTING.md`.
+* Humans merge PRs and decide review disagreements, except the release workflow automatically merges its `main` → `dev` back-merge PR without review or CI. Follow the thread-resolution rules in `CONTRIBUTING.md`.
 
 ## Instruction and execution boundaries
 
