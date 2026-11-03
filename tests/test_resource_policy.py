@@ -225,12 +225,15 @@ def _step(job: str, name: str) -> dict:
 
 
 def _run_step(tmp_path: Path, step: dict, context: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    """Run ``step`` with its env expressions resolved from ``context`` (unset ones are empty)."""
+    """Run ``step`` with its env expressions resolved from ``context`` (unset ones are empty); literals pass through."""
     env = {**os.environ}
     for name, value in step.get("env", {}).items():
         match = re.fullmatch(r"\$\{\{\s*(?:github\.)?([\w.]+)\s*\}\}", value)
-        assert match, value
-        env[name] = context.get(match.group(1), "")
+        if match is None:
+            assert "${{" not in value, value
+            env[name] = value
+        else:
+            env[name] = context.get(match.group(1), "")
     stub = tmp_path / "bin" / "uv"
     stub.parent.mkdir(exist_ok=True)
     stub.write_text('#!/usr/bin/env bash\nprintf "%s|" "$@"\n')
