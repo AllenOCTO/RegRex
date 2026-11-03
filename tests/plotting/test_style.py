@@ -196,3 +196,22 @@ def test_styled_helpers_keep_the_style_while_drawing_and_honour_caller_overrides
         == mpl.font_manager.FontProperties(size=mpl.rcParams["axes.labelsize"]).get_size_in_points()
     )
     plt.close(fig)
+
+
+def test_styled_text_keeps_the_resolved_font_when_drawn_outside_the_style():
+    """Layout under the style and export after it must use the same font, or wrapped labels clip."""
+    from regrex.plotting import plot_roc
+
+    labels = [f"experiments/2026-10/very_long_run_name_{name}/checkpoints/best (n=200)" for name in ("alpha", "beta")]
+    rng = np.random.default_rng(0)
+    curves = {label: (rng.integers(0, 2, 200), rng.random(200)) for label in labels}
+    with mpl.rc_context({"font.sans-serif": ["DejaVu Serif"]}):  # a machine whose default sans-serif differs
+        fig = plot_roc(curves, title="held-out")  # styled helper: fonts resolved under PUBLICATION_RC
+        fig.set_dpi(300)  # export resolution, drawn outside the style like a writer's savefig
+        fig.canvas.draw()
+        legend = fig.axes[0].get_legend()
+        for text in [*legend.get_texts(), fig.axes[0].title, fig.axes[0].xaxis.label, *fig.axes[0].get_xticklabels()]:
+            assert text.get_fontfamily() == ["DejaVu Sans"], text.get_text()  # concrete family, not the alias
+        box = legend.get_window_extent(fig.canvas.get_renderer())
+        assert box.x0 >= 0 and box.x1 <= fig.bbox.width and box.y0 >= 0
+    plt.close(fig)

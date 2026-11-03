@@ -80,9 +80,11 @@ outer halves and a single bin is visible. Without `bin_width`, neighbouring bins
 between their centres. With `bin_width`, every bin is exactly that wide: centres further apart
 leave a gap with no signal, and centres closer together are rejected because the bins would
 overlap. Both y limits come from the predictions and the reference underlay together, shared
-across rows by default (`share_y=True`) or per row. On axes you supply, limits fixed before the
-call are kept; otherwise the x and y ranges grow to cover every window drawn so far, shared axes
-included, so a prediction over part of a locus never trims the full-length target beside it.
+across rows by default (`share_y=True`) or per row. Limits you fix with `set_xlim`/`set_ylim`,
+before a call or between calls, are kept: the helper leaves matplotlib's autoscaling on, so the
+x range covers every bin drawn on the axes and on axes sharing its x axis, and the y range grows
+over earlier content. A prediction over part of a locus therefore never trims the full-length
+target beside it.
 
 ::: regrex.plotting.tracks
     options:

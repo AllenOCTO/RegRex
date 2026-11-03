@@ -148,6 +148,26 @@ def test_same_axes_grow_to_both_windows_and_caller_limits_win():
     plt.close(fig)
 
 
+def test_caller_fixed_limits_survive_every_row_and_later_overlays():
+    target_x, prediction_x = np.arange(16, 1024, 32), np.arange(272, 768, 32)
+    target, prediction = np.full((32, 1), 8.0), np.ones((16, 1))
+
+    fig, axes = plt.subplots(2, 1, sharex=True)
+    axes[0].set_xlim(100, 900)  # fixed before any row is drawn
+    plot_tracks(prediction, ["p"], x=prediction_x, axes=[axes[0]])
+    plot_tracks(target, ["t"], x=target_x, axes=[axes[1]])  # the wider second row must not widen the view
+    assert axes[0].get_xlim() == axes[1].get_xlim() == (100, 900)
+    plt.close(fig)
+
+    fig, ax = plt.subplots()
+    plot_tracks(prediction, ["p"], x=prediction_x, axes=[ax])
+    ax.set_xlim(400, 600)  # zoom between calls
+    ax.set_ylim(0, 2)
+    plot_tracks(target, ["t"], x=target_x, axes=[ax])
+    assert ax.get_xlim() == (400, 600) and ax.get_ylim() == (0, 2)
+    plt.close(fig)
+
+
 def test_explicit_bin_width_draws_the_actual_intervals_and_keeps_the_gap():
     fig, axes = plot_tracks(np.array([[1.0], [2.0]]), ["a"], x=np.array([1000.0, 2000.0]), bin_width=128)
     assert _intervals(axes[0]) == [(936.0, 1064.0, [1.0]), (1936.0, 2064.0, [2.0])]

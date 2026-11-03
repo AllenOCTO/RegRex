@@ -72,10 +72,11 @@ def plot_tracks(
             (``1`` for a single bin). With it every bin is exactly that wide: centres further apart
             leave a gap with no signal, and centres closer together raise ``ValueError`` because the
             bins would overlap.
-        axes: ``C`` existing axes to draw on; a new figure is created when ``None``. Limits fixed
-            on an empty axes before the call are kept; otherwise the x and y ranges grow to cover
-            everything the axes (and axes sharing an axis with it) already show, so a shorter
-            prediction window drawn beside a full-length target keeps the target's flanks.
+        axes: ``C`` existing axes to draw on; a new figure is created when ``None``. Limits you fix
+            with ``set_xlim``/``set_ylim`` (before the call or between calls) are kept, as
+            matplotlib's autoscaling is left on otherwise: the x range covers every bin drawn on the
+            axes and on axes sharing its x axis, and the y range grows over earlier content, so a
+            shorter prediction window drawn beside a full-length target keeps the target's flanks.
         figsize: Figure size when a figure is created.
         xlabel: Label of the bottom axis.
         title: Figure title.
@@ -134,7 +135,7 @@ def plot_tracks(
             ax.stairs(values[positions], edges, baseline=0, fill=True, color=color, alpha=alpha, linewidth=0)
 
     for index, (ax, label, color) in enumerate(zip(axes_list, labels, track_colors, strict=True)):
-        showed_x, showed_y = _shows_data(ax, "x"), _shows_data(ax, "y")
+        earlier_y = _automatic_view(ax, "y")  # what the axes showed before this call, if it chose it itself
         if reference is not None:
             fill(ax, reference[:, index], SIGNAL_COLORS["observed"], 0.35)
         fill(ax, profiles[:, index], color, 0.85)
@@ -144,15 +145,17 @@ def plot_tracks(
             bottom, top = _signal_limits(
                 profiles[:, index : index + 1], None if reference is None else reference[:, index : index + 1]
             )
+        if earlier_y is not None:
+            bottom, top = min(bottom, earlier_y[0]), max(top, earlier_y[1])
+        if ax.get_autoscaley_on():  # a caller's set_ylim turns this off and is kept
+            ax.set_ylim(bottom, top, auto=True)
+        ax.set_xmargin(0)  # autoscaling then shows exactly the union of bins on this and any x-sharing axes
         ax.set_ylabel(label, rotation=0, ha="right", va="center", color=color)
         style_axis(ax)
         if highlight:
             shade_regions(
                 ax, highlight, labels=highlight_labels if index == 0 else None, colors=SIGNAL_COLORS["highlight"]
             )
-        _cover_range(ax, "y", bottom, top, showed_y)
-        if runs is not None:
-            _cover_range(ax, "x", runs[0][1][0], runs[-1][1][-1], showed_x)
     axes_list[-1].set_xlabel(xlabel)
     if np.nanmax(np.abs(x)) >= GENOMIC_COORDINATE_THRESHOLD:  # genomic coordinates: no scientific offset
         axes_list[-1].xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
@@ -185,27 +188,30 @@ def _signal_limits(profiles: np.ndarray, reference: np.ndarray | None) -> tuple[
     return bottom, top
 
 
-def _shows_data(ax: plt.Axes, axis: str) -> bool:
-    """Whether *ax*, or an axes sharing its *axis*, already has data (so its limits mean something)."""
-    siblings = (ax.get_shared_x_axes() if axis == "x" else ax.get_shared_y_axes()).get_siblings(ax)
-    return any(sibling.has_data() for sibling in siblings)
+def _automatic_view(ax: plt.Axes, axis: str) -> tuple[float, float] | None:
+    """The limits *ax* currently shows along *axis* when matplotlib (or this helper) chose them.
 
-
-def _cover_range(ax: plt.Axes, axis: str, low: float, high: float, showed_data: bool) -> None:
-    """Show at least ``[low, high]`` along *axis* (``"x"`` or ``"y"``) of *ax*.
-
-    Limits the caller fixed on an empty axes (``set_xlim`` before plotting) are kept. Otherwise the
-    range grows to include what the axes, and any axes sharing that axis, already showed, so a
-    prediction window drawn after a longer target keeps the target's flanks whichever comes first.
+    ``None`` when the caller fixed the limits (autoscaling is off) or when nothing has been drawn
+    on *ax* or on an axes sharing that axis, so the default ``(0, 1)`` is not mistaken for content.
     """
-    autoscale_on = ax.get_autoscalex_on() if axis == "x" else ax.get_autoscaley_on()
-    if not autoscale_on and not showed_data:
-        return
-    get_limits, set_limits = (ax.get_xlim, ax.set_xlim) if axis == "x" else (ax.get_ylim, ax.set_ylim)
-    if showed_data:
-        current_low, current_high = get_limits()
-        low, high = min(low, current_low), max(high, current_high)
-    set_limits(low, high)
+    if axis == "x":
+        autoscale_on, siblings, get_limits = (
+            ax.get_autoscalex_on(),
+            ax.get_shared_x_axes().get_siblings(ax),
+            ax.get_xlim,
+        )
+        extents = [sibling.dataLim.intervalx for sibling in siblings]
+    else:
+        autoscale_on, siblings, get_limits = (
+            ax.get_autoscaley_on(),
+            ax.get_shared_y_axes().get_siblings(ax),
+            ax.get_ylim,
+        )
+        extents = [sibling.dataLim.intervaly for sibling in siblings]
+    if not autoscale_on or not any(np.isfinite(extent).all() for extent in extents):
+        return None
+    low, high = get_limits()
+    return float(low), float(high)
 
 
 def _bin_runs(x: np.ndarray, bin_width: float | None) -> list[tuple[slice, np.ndarray]]:
