@@ -11,8 +11,12 @@ from torch.utils.data import DataLoader, Dataset
 
 import regrex
 from regrex.evaluation.prediction_cache import PredBundle, _cache_path
-from regrex.evaluation.predictor import predict_and_cache
-from regrex.models.base import BaseModel
+from regrex.evaluation.predictor import _HeadSelectingModel, predict_and_cache
+from regrex.models.base import BaseModel, ModelConstraints, model_output_geometry
+from regrex.utils.sequence_utils import content_mask_for_padding
+from tests.models.test_alphagenome_wrapper import mock_alphagenome_cls  # noqa: F401
+from tests.models.test_head_builder import _MEAN, _attach, ag_wrapper  # noqa: F401
+from tests.training.test_support_mask import _tiny_dilated_cnn
 
 
 class _PredictionDataset(Dataset):
@@ -35,12 +39,37 @@ class _PredictionDataset(Dataset):
         }
 
 
+class _PaddedScalarDataset(Dataset):
+    """Three 16-bp rows whose content masks come from recorded fill lengths, not nucleotides.
+
+    Row 0 is all content, row 1 keeps content only in its last four bases (the centre base is
+    fill), and row 2 is all fill.
+    """
+
+    LEFT_PAD = np.array([0, 12, 16])
+    RIGHT_PAD = np.array([0, 0, 0])
+    LENGTH = 16
+
+    def __init__(self) -> None:
+        self.content = torch.from_numpy(content_mask_for_padding(self.LEFT_PAD, self.RIGHT_PAD, self.LENGTH))
+        self.sequences = torch.zeros((3, self.LENGTH), dtype=torch.long)
+        self.targets = torch.ones((3, 1, 2))
+        self.indices = [0, 1, 2]
+        self.celltype_names = ["a", "b"]
+
+    def __len__(self) -> int:
+        return len(self.sequences)
+
+    def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
+        return {"seq": self.sequences[index], "target": self.targets[index], "content_mask": self.content[index]}
+
+
 class _PredictionDataModule(L.LightningDataModule):
     """Data module exposing one deterministic test split."""
 
-    def __init__(self) -> None:
+    def __init__(self, dataset: Dataset | None = None) -> None:
         super().__init__()
-        self.test_dataset = _PredictionDataset()
+        self.test_dataset = _PredictionDataset() if dataset is None else dataset
 
     def test_dataloader(self) -> DataLoader:
         return DataLoader(self.test_dataset, batch_size=2)
@@ -48,6 +77,8 @@ class _PredictionDataModule(L.LightningDataModule):
 
 class _CountingModel(BaseModel):
     """Model whose output and invocation count expose cache reuse."""
+
+    constraints = ModelConstraints("scalar", bin_size=4)
 
     def __init__(self, value: float = 1.0, scale: float = 1.0) -> None:
         super().__init__()
@@ -83,6 +114,8 @@ class _CountingModel(BaseModel):
 
 
 class _TensorHeadModel(BaseModel):
+    constraints = ModelConstraints("scalar", bin_size=4)
+
     def __init__(self, target_names: list[str] | dict[str, list[str]]) -> None:
         super().__init__()
         self.weight = torch.nn.Parameter(torch.tensor(1.0))
@@ -145,6 +178,8 @@ class _MultiSpeciesDataModule(L.LightningDataModule):
 
 
 class _MultiHeadModel(BaseModel):
+    constraints = ModelConstraints("scalar", bin_size=4)
+
     def __init__(self, vocabularies: dict[str, list[str]] | list[str]) -> None:
         super().__init__()
         self.weight = torch.nn.Parameter(torch.tensor(1.0))
@@ -222,6 +257,54 @@ def _predict(
     assert bundles["test"].split == "test"
     assert bundles["test"].species is None
     return bundles["test"].preds
+
+
+def test_scalar_evaluation_keeps_declared_geometry_through_routing(tmp_path: Path) -> None:
+    """A real pooled model keeps its scalar geometry through evaluation routing (#607).
+
+    Every evaluation route wraps the model, so the wrapper must carry the declared
+    geometry; otherwise target preparation refuses the one-bin output. The pooled
+    prediction is supported by any recorded content, so the row whose centre base is
+    fill stays supervised and only the all-fill row is masked out.
+    """
+    model = _tiny_dilated_cnn()
+    assert model_output_geometry(model) == "scalar"
+    assert model_output_geometry(_HeadSelectingModel(model, None)) == "scalar"
+
+    dataset = _PaddedScalarDataset()
+    bundles = predict_and_cache(
+        model=model,
+        datamodule=_PredictionDataModule(dataset),
+        entry_name="scalar_entry",
+        splits=["test"],
+        device=torch.device("cpu"),
+        cache_dir=tmp_path,
+        model_reference="scalar-model.ckpt",
+        data_config={"seed": 0},
+    )
+    bundle = bundles["test"]
+    assert bundle.preds.shape == (3, 1, 2)
+
+    supported = dataset.content.any(dim=1).numpy()
+    np.testing.assert_array_equal(supported, [True, True, False])
+    assert not dataset.content[1, dataset.LENGTH // 2 - 1], "row 1 must have fill at the centre base"
+    np.testing.assert_array_equal(bundle.mask[:, 0, :], np.repeat(supported[:, None], 2, axis=1))
+
+
+def test_routing_wrapper_keeps_attached_head_geometry(ag_wrapper) -> None:  # noqa: F811
+    """An attached scalar head resolves by module type; routing must not lose that."""
+    attached = _attach(ag_wrapper, _MEAN)
+    assert model_output_geometry(attached) == "scalar"
+    assert model_output_geometry(_HeadSelectingModel(attached, None)) == "scalar"
+
+
+def test_routing_wrapper_does_not_invent_geometry() -> None:
+    """A model without declared geometry stays undeclared through the wrapper."""
+
+    class _Undeclared(_CountingModel):
+        constraints = None
+
+    assert model_output_geometry(_HeadSelectingModel(_Undeclared(), None)) is None
 
 
 def test_matching_identity_reuses_cache(tmp_path: Path) -> None:
