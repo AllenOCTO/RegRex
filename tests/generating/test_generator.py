@@ -16,14 +16,26 @@ import torch
 import torch.nn as nn
 
 from regrex.data.inputs.sequences import GenomicRegionProvider, RandomSequenceProvider
+from regrex.generating._artifacts import (
+    aggregate_target_metadata,
+    save_optimization_trajectories,
+    save_sequences,
+)
 from regrex.generating._ledidi import LedidiWithCallback, ledidi_with_callback
+from regrex.generating._record import _sequences_from_one_hot
+from regrex.generating._reporting import (
+    LoggingWrapper,
+    analyze_sequence_changes,
+    compute_sequence_stats,
+    log_optimization_history,
+    log_sequence_analysis,
+    log_summary_stats,
+)
 from regrex.generating.edit_policy import resolve_input_mask
 from regrex.generating.generator import (
     DesignOracle,
-    LoggingWrapper,
     MultiModelDesignOracle,
     SequenceGenerator,
-    compute_sequence_stats,
 )
 from regrex.generating.objectives import (
     MeanOnStrength,
@@ -274,11 +286,6 @@ class TestSequenceGenerator:
 
     def test_log_summary_stats(self):
         """Test summary statistics logging."""
-        model = MockEnformer()
-        provider = RandomSequenceProvider(length=2048)
-        target_config = {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"}
-        generator = SequenceGenerator(models=[model], sequence_provider=provider, target_configs=target_config)
-
         # Create mock results
         results = {
             "improvements": torch.tensor([[2.5]]),
@@ -287,7 +294,7 @@ class TestSequenceGenerator:
         }
 
         # Should not raise error
-        generator._log_summary_stats(results)
+        log_summary_stats(results)
 
     @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_log_results(self, mock_ledidi_with_callback):
@@ -310,7 +317,7 @@ class TestSequenceGenerator:
 
         results = generator.generate()
 
-        # Patch wandb where it's imported (inside log_results method)
+        # Patch the wandb module itself, which the reporting module also uses
         mock_summary = {}
         with patch("wandb.run") as mock_run, patch("wandb.log") as mock_log, patch("wandb.Table") as mock_table:
             mock_run.__bool__ = lambda self: True
@@ -335,7 +342,7 @@ class TestSequenceGenerator:
         generator = SequenceGenerator(models=[model], sequence_provider=provider, target_configs=target_config)
         results = generator.generate()
 
-        # Patch wandb where it's imported (inside log_results method)
+        # Patch the wandb module itself, which the reporting module also uses
         with patch("wandb.run", None):
             # Should not raise error when wandb.run is None
             generator.log_results(results)
@@ -1689,7 +1696,7 @@ class TestMultiModelSequenceGenerator:
         """log_results must not raise when target_metadata is a list (multi-model case).
 
         Regression test for AttributeError: 'list' object has no attribute 'get'
-        that occurred in _log_sequence_analysis and log_results when called after
+        that occurred in log_sequence_analysis and log_results when called after
         a multi-model generation run.
         """
         model1 = MockEnformer(output_shape=(896, 3), track_value=1.0)
@@ -1744,7 +1751,7 @@ def _make_generator(model=None, target_config=None):
 
 
 class TestOneHotToSequence:
-    """Test one_hot_to_seq_torch and _one_hot_to_sequences."""
+    """Test one_hot_to_seq_torch and the record's sequence decoding."""
 
     def test_2d_all_a(self):
         x = torch.zeros(4, 10)
@@ -1767,18 +1774,16 @@ class TestOneHotToSequence:
         assert one_hot_to_seq_torch(x[0]) == "A" * 5
 
     def test_sequences_batch(self):
-        gen = _make_generator()
         x = torch.zeros(3, 4, 4)
         x[0, 0, :] = 1.0
         x[1, 1, :] = 1.0
         x[2, 2, :] = 1.0
-        assert gen._one_hot_to_sequences(x) == ["AAAA", "CCCC", "GGGG"]
+        assert _sequences_from_one_hot(x) == ["AAAA", "CCCC", "GGGG"]
 
     def test_sequences_2d_returns_list(self):
-        gen = _make_generator()
         x = torch.zeros(4, 3)
         x[3, :] = 1.0
-        assert gen._one_hot_to_sequences(x) == ["TTT"]
+        assert _sequences_from_one_hot(x) == ["TTT"]
 
 
 class TestComputeTarget:
@@ -1838,27 +1843,24 @@ class TestPrepareTargetFromIndices:
 
 
 class TestAnalyzeSequenceChanges:
-    """Test _analyze_sequence_changes."""
+    """Test analyze_sequence_changes."""
 
     def test_identical_sequences(self):
-        gen = _make_generator()
         x = torch.zeros(1, 4, 10)
         x[0, 0, :] = 1.0
-        changes = gen._analyze_sequence_changes(x, x.clone())
+        changes = analyze_sequence_changes(x, x.clone())
         assert changes["n_changes"] == 0
         assert changes["positions"] == []
 
     def test_all_positions_changed(self):
-        gen = _make_generator()
         orig = torch.zeros(1, 4, 10)
         orig[0, 0, :] = 1.0
         designed = torch.zeros(1, 4, 10)
         designed[0, 3, :] = 1.0
-        changes = gen._analyze_sequence_changes(orig, designed)
+        changes = analyze_sequence_changes(orig, designed)
         assert changes["n_changes"] == 10
 
     def test_with_snapshots(self):
-        gen = _make_generator()
         L = 20
         orig = torch.zeros(1, 4, L)
         orig[0, 0, :] = 1.0
@@ -1867,16 +1869,15 @@ class TestAnalyzeSequenceChanges:
         snap_seq = torch.zeros(4, L)
         snap_seq[2, :] = 1.0
         snapshots = [{"sequence": snap_seq}]
-        changes = gen._analyze_sequence_changes(orig, designed, sequence_snapshots=snapshots)
+        changes = analyze_sequence_changes(orig, designed, sequence_snapshots=snapshots)
         assert "mutation_frequency" in changes
         assert "most_mutated_positions" in changes
         assert len(changes["mutation_frequency"]) == L
 
     def test_n_is_counted_and_padding_is_excluded(self):
-        gen = _make_generator()
         reference, candidate = _reference_and_candidate_with_n_and_padding()
 
-        changes = gen._analyze_sequence_changes(
+        changes = analyze_sequence_changes(
             reference,
             candidate,
             sequence_snapshots=[{"sequence": candidate[0]}],
@@ -1888,7 +1889,6 @@ class TestAnalyzeSequenceChanges:
         assert changes["mutation_frequency"] == [0, 1, 0]
 
     def test_partial_changes(self):
-        gen = _make_generator()
         orig = torch.zeros(1, 4, 5)
         orig[0, 0, :] = 1.0
         designed = orig.clone()
@@ -1896,7 +1896,7 @@ class TestAnalyzeSequenceChanges:
         designed[0, 1, 3] = 1.0  # pos 3: A→C
         designed[0, :, 4] = 0.0
         designed[0, 1, 4] = 1.0  # pos 4: A→C
-        changes = gen._analyze_sequence_changes(orig, designed)
+        changes = analyze_sequence_changes(orig, designed)
         assert changes["n_changes"] == 2
         assert changes["positions"] == [3, 4]
 
@@ -2018,22 +2018,19 @@ class TestLoggingWrapper:
 
 
 class TestLogOptimizationHistory:
-    """Test _log_optimization_history."""
+    """Test log_optimization_history."""
 
     def test_no_wandb_run(self):
-        gen = _make_generator()
         with patch("wandb.run", None):
-            gen._log_optimization_history({"input_loss": [1.0], "output_loss": [1.0], "total_loss": [2.0]})
+            log_optimization_history({"input_loss": [1.0], "output_loss": [1.0], "total_loss": [2.0]})
 
     def test_empty_history(self):
-        gen = _make_generator()
         with patch("wandb.run") as mock_run:
             mock_run.__bool__ = lambda self: True
-            gen._log_optimization_history({})
-            gen._log_optimization_history(None)
+            log_optimization_history({})
+            log_optimization_history(None)
 
     def test_logs_iterations(self):
-        gen = _make_generator()
         history = {
             "input_loss": [1.0, 0.5],
             "output_loss": [2.0, 1.0],
@@ -2043,7 +2040,7 @@ class TestLogOptimizationHistory:
         }
         with patch("wandb.run") as mock_run, patch("wandb.log") as mock_log:
             mock_run.__bool__ = lambda self: True
-            gen._log_optimization_history(history)
+            log_optimization_history(history)
             assert mock_log.call_count == 2
             for iteration, call in enumerate(mock_log.call_args_list, start=1):
                 assert "step" not in call.kwargs  # Never rewind W&B after live metrics.
@@ -2055,7 +2052,6 @@ class TestLogOptimizationHistory:
             mock_run.define_metric.assert_called_once_with("generation__*", step_metric="generation__iteration")
 
     def test_missing_mean_edits(self):
-        gen = _make_generator()
         history = {
             "input_loss": [1.0],
             "output_loss": [2.0],
@@ -2063,7 +2059,7 @@ class TestLogOptimizationHistory:
         }
         with patch("wandb.run") as mock_run, patch("wandb.log") as mock_log:
             mock_run.__bool__ = lambda self: True
-            gen._log_optimization_history(history)
+            log_optimization_history(history)
             assert mock_log.call_count == 1
             logged_entry = mock_log.call_args_list[0][0][0]
             assert "generation__mean_edits" not in logged_entry
@@ -2192,7 +2188,7 @@ class TestOptimizationTrajectoryPersistence:
             ]
         }
 
-        paths = generator._save_optimization_trajectories(history)
+        paths = save_optimization_trajectories(history, output_path=generator.output_path)
 
         assert paths == [tmp_path / "optimization_trajectory.npz"]
         with np.load(paths[0]) as trajectory:
@@ -2245,7 +2241,7 @@ class TestOptimizationTrajectoryPersistence:
         assert (tmp_path / "optimization_trajectory.npz").exists()
 
         with (
-            patch.object(generator, "_log_sequence_analysis"),
+            patch("regrex.generating._reporting.log_sequence_analysis"),
             patch("regrex.generating.generator.wandb.run") as mock_run,
             patch("regrex.generating.generator.wandb.log"),
             patch("regrex.generating.generator.wandb.Table"),
@@ -2263,13 +2259,15 @@ class TestOptimizationTrajectoryPersistence:
         generator = _make_generator()
         generator.output_path = tmp_path
 
-        paths = generator._save_optimization_trajectories([[{"trajectory": []}], [{"trajectory": []}]])
+        paths = save_optimization_trajectories(
+            [[{"trajectory": []}], [{"trajectory": []}]], output_path=generator.output_path
+        )
 
         assert paths == []
 
 
 class TestSaveSequences:
-    """Test _save_sequences output file contents."""
+    """Test save_sequences output file contents."""
 
     @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_sequence_evolution_saved(self, mock_ledidi_with_callback, tmp_path):
@@ -2298,7 +2296,7 @@ class TestSaveSequences:
         results["sequence_snapshots"] = [
             {"call_count": 10, "sequence": snap_seq, "prediction": 1.5, "n_edits": 3},
         ]
-        paths = gen._save_sequences(results)
+        paths = save_sequences(results, gen._output_context())
 
         evo_path = tmp_path / "sequence_evolution.txt"
         assert evo_path.exists()
@@ -2565,7 +2563,7 @@ class TestHeterogeneousMultiModelTrackNames:
         assert names == [["h1", "h2"], ["m2", "m3"]]
 
     def test_aggregate_metadata_concatenates(self):
-        """_aggregate_metadata merges per-model metadata correctly."""
+        """aggregate_target_metadata merges per-model metadata correctly."""
         meta1 = {
             "track_names_resolved": ["a", "b"],
             "track_indices": [0, 1],
@@ -2588,7 +2586,7 @@ class TestHeterogeneousMultiModelTrackNames:
             "n_specified_tracks": 1,
             "n_total_tracks": 3,
         }
-        agg = SequenceGenerator._aggregate_metadata([meta1, meta2])
+        agg = aggregate_target_metadata([meta1, meta2])
 
         assert agg["track_names_resolved"] == ["a", "b", "c"]
         # meta2 indices are offset by the two predictions selected from meta1
@@ -2601,15 +2599,15 @@ class TestHeterogeneousMultiModelTrackNames:
         assert agg["n_total_tracks"] == 8  # 5 + 3
 
     def test_aggregate_metadata_empty_list(self):
-        """_aggregate_metadata with empty list returns sensible defaults."""
-        agg = SequenceGenerator._aggregate_metadata([])
+        """aggregate_target_metadata with empty list returns sensible defaults."""
+        agg = aggregate_target_metadata([])
         assert agg["track_names_resolved"] is None
         assert agg["prediction_indices"] == []
         assert agg["signal_values"] == []
         assert agg["sparsity_mode"] == "ignore"
 
     def test_aggregate_metadata_zero_specified_tracks(self):
-        """_aggregate_metadata when a model contributes zero specified tracks."""
+        """aggregate_target_metadata when a model contributes zero specified tracks."""
         meta1 = {
             "track_names_resolved": ["a"],
             "track_indices": [0],
@@ -2632,7 +2630,7 @@ class TestHeterogeneousMultiModelTrackNames:
             "n_specified_tracks": 0,
             "n_total_tracks": 10,
         }
-        agg = SequenceGenerator._aggregate_metadata([meta1, meta2])
+        agg = aggregate_target_metadata([meta1, meta2])
         assert agg["track_names_resolved"] == ["a"]
         assert agg["prediction_indices"] == [0]
         assert agg["n_total_tracks"] == 13  # 3 + 10
@@ -2754,7 +2752,7 @@ class TestMultiModelFastaOutput:
             output_path=str(tmp_path),
         )
         results = gen.generate()
-        gen._save_sequences(results)
+        save_sequences(results, gen._output_context())
 
         fasta = (tmp_path / "sequences.fasta").read_text()
         # Header should contain track names from both models
@@ -2789,7 +2787,7 @@ class TestMultiModelFastaOutput:
             output_path=str(tmp_path),
         )
         results = gen.generate()
-        gen._save_sequences(results)
+        save_sequences(results, gen._output_context())
 
         fasta = (tmp_path / "sequences.fasta").read_text()
         # Should contain track-aware header with resolved name
@@ -2814,7 +2812,7 @@ class TestMultiModelFastaOutput:
             output_path=str(tmp_path),
         )
         results = gen.generate()
-        gen._save_sequences(results)
+        save_sequences(results, gen._output_context())
 
         fasta = (tmp_path / "sequences.fasta").read_text()
         assert ">original sequence" in fasta
@@ -3192,7 +3190,7 @@ class TestGenerationObjectiveIntegration:
 
         reporting_results = dict(results, save_paths=None)
         with (
-            patch.object(generator, "_log_sequence_analysis"),
+            patch("regrex.generating._reporting.log_sequence_analysis"),
             patch("regrex.generating.generator.wandb.run") as mock_run,
             patch("regrex.generating.generator.wandb.log"),
             patch("regrex.generating.generator.wandb.Table") as mock_table,
@@ -3216,7 +3214,7 @@ class TestGenerationObjectiveIntegration:
             patch("matplotlib.pyplot.close"),
         ):
             mock_run.__bool__ = lambda _self: True
-            generator._log_sequence_analysis(results)
+            log_sequence_analysis(results)
 
         assert all("Target" not in call.kwargs["row_labels"] for call in mock_heatmap.call_args_list)
         assert mock_heatmap.call_args_list[0].kwargs["col_labels"] == model.target_names

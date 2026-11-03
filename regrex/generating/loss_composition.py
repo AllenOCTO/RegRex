@@ -10,6 +10,18 @@ from regrex.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
+#: The composed-loss terms a run reports per iteration, in report order.
+#: ``edit_fraction`` is the reported name of :attr:`LossContributions.cumulative_edit_fraction`;
+#: the total is reported separately, so it is not one of these.
+LOSS_DIAGNOSTIC_NAMES = (
+    "edit_fraction",
+    "normalized_output_loss",
+    "normalized_input_loss",
+    "weighted_output_contribution",
+    "weighted_input_contribution",
+)
+
+
 @dataclass(frozen=True)
 class LossContributions:
     """Terms produced by normalized generation-loss composition."""

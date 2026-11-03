@@ -5,14 +5,12 @@ This module contains the main generator class that orchestrates the sequence
 design workflow using any model as an oracle and various sequence providers.
 """
 
-import os
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-import numpy as np
 import torch
 import wandb
 from hydra.utils import instantiate
@@ -20,17 +18,24 @@ from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from regrex.api._contracts import _OMITTED, _Omitted
 from regrex.data.inputs.sequences import SequenceDataProvider, SequenceProvider
-from regrex.generating._ledidi import _LOSS_DIAGNOSTIC_NAMES
+from regrex.generating._artifacts import RunOutputContext, flat_paths, save_sequences
 from regrex.generating._method_config import compose_method
 from regrex.generating._methods import MethodRun, history_runs, method_adapter
 from regrex.generating._randomness import content_fingerprint, execution_randomness, provider_sequences, stream_seed
 from regrex.generating._record import (
     FILL_CONTEXT_KEY,
-    _sequences_from_one_hot,
     build_candidate_table,
     build_loss_history,
     run_id_for,
     write_run_record,
+)
+from regrex.generating._reporting import (
+    LoggingWrapper,
+    compute_sequence_stats,
+    log_optimization_history,
+)
+from regrex.generating._reporting import (
+    log_results as report_run_to_wandb,
 )
 from regrex.generating._settings import SETTINGS_KEY, composed_settings, oracle_track_names
 from regrex.generating.edit_policy import (
@@ -41,7 +46,13 @@ from regrex.generating.edit_policy import (
     validate_edit_fraction,
     validate_protected_positions,
 )
-from regrex.generating.evaluation import rank_candidates, reorder, score_candidates
+from regrex.generating.evaluation import (
+    CANDIDATE_ORDER_RANK,
+    CANDIDATE_ORDER_SAMPLE,
+    rank_candidates,
+    reorder,
+    score_candidates,
+)
 from regrex.generating.loss_composition import NormalizedLossComposition
 from regrex.generating.objectives import WeightedCompositeObjective
 from regrex.models.base import BaseModel
@@ -52,18 +63,9 @@ if TYPE_CHECKING:
 from regrex.utils.sequence_encoding import PADDING_INDEX, one_hot_to_indices
 from regrex.utils.track_utils import (
     create_target_vector,
-    format_fasta_header,
 )
 
 logger = setup_logger(__name__)
-
-#: How the returned candidates are ordered. ``"rank"`` means a generation objective
-#: scored every candidate and they are sorted best first. ``"sample"`` means nothing
-#: scored them, so they keep the order they were produced in — draws from the fitted
-#: distribution under ``n_samples``, or one optimized result per ``n_repeats`` restart.
-#: Candidate 1 is then simply the first, not the best.
-CANDIDATE_ORDER_RANK = "rank"
-CANDIDATE_ORDER_SAMPLE = "sample"
 
 
 class _PreparedObjectiveLoss(torch.nn.Module):
@@ -100,123 +102,6 @@ class _PreparedObjectiveLoss(torch.nn.Module):
     def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         """Return mean composite loss using Ledidi's loss signature."""
         return self.per_sequence_loss(predictions, targets).mean()
-
-
-def compute_sequence_stats(x: torch.Tensor) -> dict[str, float]:
-    """Compute GC content and nucleotide composition from a one-hot tensor.
-
-    Args:
-        x (torch.Tensor): One-hot encoded sequence tensor of shape ``(4, L)`` or ``(B, 4, L)``.
-            Channels are ordered A, C, G, T.
-            If batched, stats are computed for the first sequence only.
-
-    Returns:
-        Dict with keys ``gc_content``, ``frac_A``, ``frac_C``, ``frac_G``, ``frac_T``.
-        All values are fractions in [0, 1].
-    """
-    if x.dim() == 3:
-        x = x[0]
-    # x: (4, L) — channels are A=0, C=1, G=2, T=3
-    indices = x.argmax(dim=0)  # (L,)
-    length = indices.shape[0]
-    counts_A = (indices == 0).sum().item()
-    counts_C = (indices == 1).sum().item()
-    counts_G = (indices == 2).sum().item()
-    counts_T = (indices == 3).sum().item()
-    gc = (counts_G + counts_C) / length if length > 0 else 0.0
-    return {
-        "gc_content": gc,
-        "frac_A": counts_A / length if length > 0 else 0.0,
-        "frac_C": counts_C / length if length > 0 else 0.0,
-        "frac_G": counts_G / length if length > 0 else 0.0,
-        "frac_T": counts_T / length if length > 0 else 0.0,
-    }
-
-
-class LoggingWrapper(torch.nn.Module):
-    """Wrapper that logs oracle predictions, edit counts, and GC content to W&B.
-
-    Args:
-        oracle: The underlying oracle module.
-        original_sequence: Starting sequence for edit-count computation.
-        log_every_n: Log every N forward calls.
-        log_sequences: Whether to store sequence snapshots.
-        content_mask: Authoritative biological positions for edit counts, shape ``(1, L)``.
-    """
-
-    def __init__(
-        self,
-        oracle: torch.nn.Module,
-        original_sequence: torch.Tensor,
-        log_every_n: int = 10,
-        log_sequences: bool = True,
-        *,
-        content_mask: torch.Tensor | None = None,
-    ):
-        super().__init__()
-        self.oracle = oracle
-        self.original_sequence = original_sequence
-        self.edit_accounting = EditAccounting(original_sequence, content_mask=content_mask)
-        self.log_every_n = log_every_n
-        self.log_sequences = log_sequences
-        self.call_count = 0
-        self.iteration = 0
-        self.sequence_snapshots: list[dict[str, Any]] = []  # Store sequences at intervals
-
-        # Check if oracle or its inner model uses DataParallel
-        self.is_data_parallel = isinstance(oracle, torch.nn.DataParallel) or (
-            hasattr(oracle, "model") and isinstance(oracle.model, torch.nn.DataParallel)
-        )
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Forward pass through the oracle with periodic W&B logging."""
-        self.call_count += 1
-        predictions = self.oracle(x)
-
-        # Log periodically during optimization
-        if self.call_count % self.log_every_n == 0:
-            if wandb.run:
-                with torch.no_grad():
-                    # Calculate number of edits from original
-                    n_edits = self.edit_accounting.edit_counts(x)
-
-                    # Logging observes the same realization used for optimization.
-                    y = predictions.detach()  # (B, n_tracks)
-
-                    # Compute sequence composition for first sample in batch
-                    stats = compute_sequence_stats(x[0])
-
-                    # Log metrics
-                    wandb.log(
-                        {
-                            "generation_realtime__call_count": self.call_count,
-                            "generation_realtime__mean_edits": n_edits.to(torch.float32).mean().item(),
-                            "generation_realtime__min_edits": n_edits.min().item(),
-                            "generation_realtime__max_edits": n_edits.max().item(),
-                            "generation_realtime__mean_prediction": y.mean().item(),
-                            "generation_realtime__std_prediction": y.std().item(),
-                            "generation_realtime__gc_content": stats["gc_content"],
-                            "generation_realtime__frac_A": stats["frac_A"],
-                            "generation_realtime__frac_C": stats["frac_C"],
-                            "generation_realtime__frac_G": stats["frac_G"],
-                            "generation_realtime__frac_T": stats["frac_T"],
-                        }
-                    )
-
-                    # Store sequence snapshot (just the first in batch)
-                    if self.log_sequences:
-                        # Handle both single-track (B, 1) and multi-track (B, n_tracks)
-                        pred_value = y[0].mean().item() if y[0].numel() > 1 else y[0].item()
-                        self.sequence_snapshots.append(
-                            {
-                                "call_count": self.call_count,
-                                "sequence": x[0].detach().cpu().clone(),
-                                "prediction": pred_value,  # Mean across tracks for multi-track
-                                "n_edits": n_edits[0].item(),
-                            }
-                        )
-
-        return predictions
 
 
 def _coerce_fill_config(raw: "Any") -> "FillConfig | None":
@@ -1256,11 +1141,11 @@ class SequenceGenerator:
             }
         )
         # Save sequences to disk
-        save_paths = self._save_sequences(results)
+        save_paths = save_sequences(results, self._output_context())
         save_paths.update(self._save_run_record(results, produced=save_paths))
         results["save_paths"] = save_paths
         for run_index, run_history in enumerate(history_runs(history)):
-            self._log_optimization_history(run_history, run_index=run_index)
+            log_optimization_history(run_history, run_index=run_index)
         if wandb.run:
             self.log_results(results)
 
@@ -1270,22 +1155,6 @@ class SequenceGenerator:
         self, y_orig: torch.Tensor, target_improvement: torch.Tensor, target_indices=None
     ) -> torch.Tensor:
         return y_orig + target_improvement
-
-    def _one_hot_to_sequences(self, one_hot_tensor: torch.Tensor) -> list[str]:
-        """Convert batch of one-hot tensors to list of nucleotide strings.
-
-        Decoded through indices, so a column the design never set stays what it is:
-        an all-zero column is ``N`` and a uniform column is padding, and taking the
-        argmax reads both as ``A``. A run that protected every position would
-        otherwise be reported as a sequence of adenines it never produced.
-
-        Args:
-            one_hot_tensor: (B, 4, L) tensor
-
-        Returns:
-            List of nucleotide sequence strings
-        """
-        return _sequences_from_one_hot(one_hot_tensor)
 
     def _get_all_track_names(self, *, qualify_duplicates: bool = False) -> list[list[str]]:
         """Get track names from every model for the configured species.
@@ -1345,114 +1214,18 @@ class SequenceGenerator:
 
         return [name for names in per_oracle for name in names]
 
-    @staticmethod
-    def _aggregate_metadata(target_metadata: list[dict]) -> dict:
-        """Aggregate per-model metadata dicts into a combined view.
+    def _output_context(self) -> RunOutputContext:
+        """What this run's writers and reporting need to know about it."""
+        return RunOutputContext(
+            output_path=self.output_path,
+            per_model_track_names=self._get_all_track_names(),
+            qualified_track_names=self._get_all_track_names(qualify_duplicates=True),
+            log_all_predictions=self.log_all_predictions,
+        )
 
-        Concatenates biological names, prediction positions and signal values
-        across models. Original oracle indices remain in each model's metadata;
-        differing policies are reported as ``mixed``.
-
-        Returns:
-            Combined reporting metadata with prediction_indices in the concatenated
-            prediction axis; per-oracle track_indices remain original-oracle indices.
-        """
-        track_names_resolved: list[str] = []
-        prediction_indices: list[int] = []
-        signal_values: list[float] = []
-        track_spec: dict = {}
-        modes = {meta["sparsity_mode"] for meta in target_metadata}
-        sparsity_mode = next(iter(modes)) if len(modes) == 1 else "mixed" if modes else "ignore"
-        offset = 0
-
-        for meta in target_metadata:
-            names = meta.get("track_names_resolved")
-            if names:
-                track_names_resolved.extend(names)
-            indices = meta["on_target_prediction_indices"]
-            # Offset indices so they refer to the concatenated prediction vector
-            prediction_indices.extend(idx + offset for idx in indices)
-            sigs = meta.get("signal_values", [])
-            signal_values.extend(sigs)
-            spec = meta.get("track_spec", {})
-            track_spec.update(spec)
-            selected = meta["selected_tracks"]
-            offset += len(selected) if selected is not None else meta["n_total_tracks"]
-
-        return {
-            "track_names_resolved": track_names_resolved or None,
-            "prediction_indices": prediction_indices,
-            "signal_values": signal_values,
-            "track_spec": track_spec,
-            "sparsity_mode": sparsity_mode,
-            "n_specified_tracks": sum(m.get("n_specified_tracks", 0) for m in target_metadata),
-            "n_total_tracks": sum(meta["n_total_tracks"] for meta in target_metadata),
-            "n_prediction_tracks": offset,
-        }
-
-    def _save_optimization_trajectories(self, history: object) -> list[Path]:
-        """Persist sampled Ledidi trajectories as compressed NumPy archives."""
-        runs = [run for run in history_runs(history) if run.get("trajectory")]
-        paths: list[Path] = []
-        for run_index, run in enumerate(runs):
-            trajectory = run["trajectory"]
-            component_names = sorted(trajectory[0].get("component_losses", {}))
-            arrays: dict[str, np.ndarray] = {
-                "iterations": np.asarray([entry["iteration"] for entry in trajectory], dtype=np.int64),
-                "best_sample_index": np.asarray([entry["best_sample_index"] for entry in trajectory], dtype=np.int64),
-                "sequence_indices": np.stack([entry["sequence_indices"].numpy() for entry in trajectory]).astype(
-                    np.int8
-                ),
-                "sampled_sequence_indices": np.stack(
-                    [entry["sampled_sequence_indices"].numpy() for entry in trajectory]
-                ).astype(np.int8),
-                "nucleotide_probabilities": np.stack(
-                    [entry["nucleotide_probabilities"].numpy() for entry in trajectory]
-                ).astype(np.float32),
-                "weights": np.stack([entry["weights"].numpy() for entry in trajectory]).astype(np.float32),
-                "batch_input_loss": np.asarray([entry["batch_input_loss"] for entry in trajectory], dtype=np.float32),
-                "batch_output_loss": np.asarray([entry["batch_output_loss"] for entry in trajectory], dtype=np.float32),
-                "batch_total_loss": np.asarray([entry["batch_total_loss"] for entry in trajectory], dtype=np.float32),
-                "input_loss": np.asarray([entry["input_loss"] for entry in trajectory], dtype=np.float32),
-                "sampled_input_loss": np.stack([entry["sampled_input_loss"].numpy() for entry in trajectory]).astype(
-                    np.float32
-                ),
-                "output_loss": np.asarray([entry["output_loss"] for entry in trajectory], dtype=np.float32),
-                "sampled_output_loss": np.stack([entry["sampled_output_loss"].numpy() for entry in trajectory]).astype(
-                    np.float32
-                ),
-                "edit_count": np.asarray([entry["edit_count"] for entry in trajectory], dtype=np.int64),
-                "sampled_edit_count": np.stack([entry["sampled_edit_count"].numpy() for entry in trajectory]).astype(
-                    np.int64
-                ),
-                "total_loss": np.asarray([entry["total_loss"] for entry in trajectory], dtype=np.float32),
-                "sampled_total_loss": np.stack([entry["sampled_total_loss"].numpy() for entry in trajectory]).astype(
-                    np.float32
-                ),
-            }
-            scalar_loss_fields = tuple(f"batch_{name}" for name in _LOSS_DIAGNOSTIC_NAMES) + _LOSS_DIAGNOSTIC_NAMES
-            sampled_loss_fields = tuple(f"sampled_{name}" for name in _LOSS_DIAGNOSTIC_NAMES)
-            for field in scalar_loss_fields:
-                if field in trajectory[0]:
-                    arrays[field] = np.asarray([entry[field] for entry in trajectory], dtype=np.float32)
-            for field in sampled_loss_fields:
-                if field in trajectory[0]:
-                    arrays[field] = np.stack([entry[field].numpy() for entry in trajectory]).astype(np.float32)
-            for name in component_names:
-                arrays[f"component__{name}"] = np.asarray(
-                    [entry["component_losses"][name] for entry in trajectory],
-                    dtype=np.float32,
-                )
-                arrays[f"sampled_component__{name}"] = np.stack(
-                    [entry["sampled_component_losses"][name].numpy() for entry in trajectory]
-                ).astype(np.float32)
-
-            suffix = "" if len(runs) == 1 else f"_run{run_index + 1}"
-            output_path = self.output_path / f"optimization_trajectory{suffix}.npz"
-            np.savez_compressed(output_path, **cast(dict[str, Any], arrays))
-            paths.append(output_path)
-            logger.info(f"Saved optimization trajectory to {output_path}")
-        return paths
+    def log_results(self, results: dict[str, Any]) -> None:
+        """Report this run to W&B when a run is active; see :mod:`regrex.generating._reporting`."""
+        report_run_to_wandb(results)
 
     def _record_config(self, results: dict[str, Any]) -> dict[str, Any]:
         """Return the configuration to record for this run.
@@ -1573,718 +1346,7 @@ class SequenceGenerator:
             loss_history=build_loss_history(results),
             wandb_info=self._wandb_pointer(),
             fill_context=results.get("fill_context"),
-            also_produced=[str(path) for path in _flat_paths(produced)],
+            also_produced=[str(path) for path in flat_paths(produced)],
         )
         results["run_id"] = run_id
         return {f"record_{name}": str(path) for name, path in written.items()}
-
-    def _save_sequences(
-        self,
-        results: dict[str, Any],
-    ):
-        """Save designed sequences to simple text files.
-
-        Candidate files are named for how they are ordered: ``designed_sequence_rank{i}.txt``
-        only when ``results["candidate_order"]`` is :data:`CANDIDATE_ORDER_RANK`, and
-        ``designed_sequence_sample{i}.txt`` otherwise. A single candidate keeps the plain
-        ``designed_sequence.txt`` name.
-
-        Args:
-            results: Results dictionary from generate()
-        """
-
-        self.output_path.mkdir(parents=True, exist_ok=True)
-
-        logger.info(f"Saving sequences to {self.output_path}...")
-
-        # Convert sequences to strings
-        original_seq = self._one_hot_to_sequences(results["original_sequences"])[0]
-        designed_seqs = self._one_hot_to_sequences(results["designed_sequences"])
-        n_designed = len(designed_seqs)
-        targets_derived_from_model = bool(results.get("targets_derived_from_model", False))
-        # Unranked is the honest default: only a generation objective can order candidates.
-        candidate_order = results.get("candidate_order", CANDIDATE_ORDER_SAMPLE)
-        order_label = candidate_order.capitalize()
-
-        # Save original sequence
-        original_path = self.output_path / "original_sequence.txt"
-        with open(original_path, "w") as f:
-            orig_pred = results["original_predictions"].squeeze().cpu().numpy()
-            f.write(f"# Original Sequence (prediction: {orig_pred})\n")
-            f.write(original_seq + "\n")
-
-        logger.info(f"Saved original sequence to {original_path}")
-
-        # Save designed sequences (one file per sequence if multiple)
-        designed_paths = []
-        for i, designed_seq in enumerate(designed_seqs):
-            suffix = "" if n_designed == 1 else f"_{candidate_order}{i + 1}"
-            designed_path = self.output_path / f"designed_sequence{suffix}.txt"
-
-            with open(designed_path, "w") as f:
-                des_pred = (
-                    results["designed_predictions"][i].cpu().numpy()
-                    if n_designed > 1
-                    else results["designed_predictions"].squeeze().cpu().numpy()
-                )
-                improvements = (
-                    results["improvements"][i].cpu().numpy()
-                    if n_designed > 1
-                    else results["improvements"].squeeze().cpu().numpy()
-                )
-
-                f.write(f"# Designed Sequence ({order_label} {i + 1}/{n_designed})\n")
-                f.write(f"# Prediction: {des_pred}\n")
-                if not targets_derived_from_model:
-                    target_pred = results["target_predictions"].squeeze().cpu().numpy()
-                    f.write(f"# Target: {target_pred}\n")
-                f.write(f"# Improvement: {improvements}\n")
-                f.write(designed_seq + "\n")
-
-            designed_paths.append(designed_path)
-            logger.info(f"Saved designed sequence ({order_label} {i + 1}/{n_designed}) to {designed_path}")
-
-        # Save sequence evolution if snapshots available
-        if results.get("sequence_snapshots"):
-            evolution_path = self.output_path / "sequence_evolution.txt"
-            with open(evolution_path, "w") as f:
-                f.write("# Sequence Evolution Throughout Optimization\n")
-                f.write("# Format: [call_count] [n_edits] [prediction] sequence\n\n")
-
-                for snapshot in results["sequence_snapshots"]:
-                    seq = self._one_hot_to_sequences(snapshot["sequence"])[0]
-                    f.write(f"[{snapshot['call_count']}] ")
-                    f.write(f"[edits: {int(snapshot['n_edits'])}] ")
-                    f.write(f"[pred: {snapshot['prediction']:.4f}] ")
-                    f.write(seq + "\n")
-
-            logger.info(f"Saved {len(results['sequence_snapshots'])} sequence snapshots to {evolution_path}")
-
-        # Also save as FASTA for convenience
-        target_metadata = results.get("target_metadata", [])
-        agg_meta = self._aggregate_metadata(target_metadata)
-        track_spec = agg_meta["track_spec"]
-        track_names_resolved = agg_meta["track_names_resolved"]
-        track_indices = agg_meta["prediction_indices"]
-        sparsity_mode = agg_meta["sparsity_mode"]
-        per_model_track_names = self._get_all_track_names()
-        all_track_names_flat = [name for names in per_model_track_names for name in names]
-        qualified_track_names = self._get_all_track_names(qualify_duplicates=True)
-        if qualified_track_names != per_model_track_names:
-            all_track_names_flat = [name for names in qualified_track_names for name in names]
-            track_names_resolved = [
-                qualified_track_names[model_index][track_index]
-                for model_index, metadata in enumerate(target_metadata)
-                for track_index in metadata["track_indices"]
-            ]
-            track_spec = {
-                qualified_track_names[model_index][track_index]: signal
-                for model_index, metadata in enumerate(target_metadata)
-                if metadata["signal_values"]
-                for track_index, signal in zip(metadata["track_indices"], metadata["signal_values"], strict=True)
-            }
-
-        fasta_path = self.output_path / "sequences.fasta"
-        with open(fasta_path, "w") as f:
-            # Header: all track names from the oracle model
-            if all_track_names_flat:
-                label = "track names" if targets_derived_from_model else "target names"
-                f.write(f">{label}: {', '.join(all_track_names_flat)}\n")
-
-            # What "designed seq i" means for this file: a ranking or a draw order.
-            f.write(f">candidate order: {candidate_order}\n")
-
-            # Original sequence
-            f.write(">original sequence\n")
-            f.write(original_seq + "\n")
-
-            # Write all designed sequences with predictions
-            for i, designed_seq in enumerate(designed_seqs):
-                des_pred = np.atleast_1d(
-                    results["designed_predictions"][i].cpu().numpy()
-                    if n_designed > 1
-                    else results["designed_predictions"].squeeze().cpu().numpy()
-                )
-
-                # Use track-aware header formatting if metadata available
-                if track_names_resolved and (track_spec or targets_derived_from_model):
-                    # Main header with targeted tracks
-                    if targets_derived_from_model:
-                        suffix = " & suppress competing tracks" if sparsity_mode == "zero" else ""
-                        names = ", ".join(track_names_resolved)
-                        header = f"designed seq {i + 1} | selected tracks: {names}{suffix}"
-                    else:
-                        header = format_fasta_header(
-                            seq_id=i + 1,
-                            track_spec=track_spec,
-                            track_names_resolved=track_names_resolved,
-                            sparsity_mode=sparsity_mode,
-                        )
-                    f.write(f">{header}\n")
-
-                    # Optimized predictions: actual predictions for targeted tracks
-                    opt_preds_parts = []
-                    for j, name in enumerate(track_names_resolved):
-                        if track_indices:
-                            pred_val = float(des_pred[track_indices[j]])
-                        else:
-                            pred_val = float(des_pred[j])
-                        opt_preds_parts.append(f"{name}: {pred_val:.2f}")
-                    f.write(f">optimized_predictions: {', '.join(opt_preds_parts)}\n")
-
-                    # All predictions (optional, controlled by log_all_predictions)
-                    if self.log_all_predictions and results.get("all_predictions_designed") is not None:
-                        all_preds = results["all_predictions_designed"]
-                        all_preds_vec = (
-                            all_preds[i].cpu().numpy() if all_preds.shape[0] > 1 else all_preds.squeeze().cpu().numpy()
-                        )
-                        all_preds_str = ", ".join(f"{v:.2f}" for v in all_preds_vec)
-                        f.write(f">all_predictions: {all_preds_str}\n")
-
-                    # Edit count
-                    if results.get("edit_counts") is not None:
-                        edit_count = results["edit_counts"][i].item()
-                        seq_len = len(designed_seq)
-                        edit_pct = 100.0 * edit_count / seq_len
-                        f.write(f">edits: {int(edit_count)} ({edit_pct:.1f}% of {seq_len} bp)\n")
-
-                else:
-                    # Legacy format
-                    improvements_vec = (
-                        results["improvements"][i].cpu() if n_designed > 1 else results["improvements"].squeeze().cpu()
-                    )
-                    order_suffix = f" | {candidate_order}={i + 1}/{n_designed}" if n_designed > 1 else ""
-                    header = f"designed{order_suffix} | prediction={des_pred} | improvement={improvements_vec.numpy()}"
-                    f.write(f">{header}\n")
-
-                f.write(designed_seq + "\n")
-
-        logger.info(f"Saved FASTA to {fasta_path}")
-        trajectory_paths = self._save_optimization_trajectories(results.get("optimization_history"))
-        logger.info("Sequence saving complete!")
-
-        return {
-            "original": str(original_path),
-            "designed": [str(p) for p in designed_paths],
-            "fasta": str(fasta_path),
-            "trajectory": [str(path) for path in trajectory_paths],
-            "evolution": str(self.output_path / "sequence_evolution.txt")
-            if results.get("sequence_snapshots")
-            else None,
-        }
-
-    def _log_summary_stats(self, results: dict[str, Any]):
-        improvements = results["improvements"].squeeze().cpu().numpy()
-        logger.info("Generation Summary:")
-        logger.info(f"  Improvement: {improvements}")
-
-    def _log_optimization_history(self, history: dict[str, Any], *, run_index: int = 0):
-        """Log the complete optimization trajectory to wandb."""
-
-        if not wandb.run or not history:
-            return
-
-        logger.info("Logging optimization history to W&B...")
-
-        wandb.run.define_metric("generation__*", step_metric="generation__iteration")
-
-        # Log each iteration's metrics
-        mean_edits_list = history.get("mean_edits", [])
-        for i, (input_loss, output_loss, total_loss) in enumerate(
-            zip(history["input_loss"], history["output_loss"], history["total_loss"], strict=False)
-        ):
-            entry = {
-                "generation__iteration": i + 1,
-                "generation__optimization_run": run_index,
-                "generation__input_loss": input_loss,
-                "generation__output_loss": output_loss,
-                "generation__total_loss": total_loss,
-            }
-            for field in _LOSS_DIAGNOSTIC_NAMES:
-                values = history.get(field, [])
-                if i < len(values):
-                    entry[f"generation__{field}"] = values[i]
-            if i < len(mean_edits_list):
-                entry["generation__mean_edits"] = mean_edits_list[i]
-            for name, values in history.get("component_losses", {}).items():
-                if i < len(values):
-                    entry[f"generation__component_loss__{name}"] = values[i]
-            wandb.log(entry)
-
-        logger.info(f"Logged {len(history['input_loss'])} optimization steps")
-
-    def _analyze_sequence_changes(self, original_seq, designed_seq, sequence_snapshots=None):
-        """Analyze which positions changed during optimization."""
-
-        original_seq = original_seq.detach().cpu()
-        designed_seq = designed_seq.detach().cpu()
-        edit_accounting = EditAccounting(original_seq)
-        orig_indices = edit_accounting.discrete_indices(original_seq)[0]
-        designed_indices = edit_accounting.discrete_indices(designed_seq)[0]
-        changed_mask = (orig_indices != designed_indices) & edit_accounting.valid_position_mask
-        changed_positions = torch.nonzero(changed_mask, as_tuple=False).flatten()
-
-        changes = {
-            "n_changes": int(edit_accounting.edit_counts(designed_seq)[0].item()),
-            "positions": changed_positions.cpu().tolist(),
-            "changes_per_position": changed_mask.to(torch.int).cpu().tolist(),
-        }
-
-        if sequence_snapshots:
-            mutation_frequency = torch.zeros_like(orig_indices)
-            for snapshot in sequence_snapshots:
-                snapshot_sequence = snapshot["sequence"].detach().cpu()
-                if snapshot_sequence.ndim == 2:
-                    snapshot_sequence = snapshot_sequence.unsqueeze(0)
-                snap_indices = edit_accounting.discrete_indices(snapshot_sequence)[0]
-                mutation_frequency += ((snap_indices != orig_indices) & edit_accounting.valid_position_mask).to(
-                    mutation_frequency.dtype
-                )
-
-            mutation_frequency_array = mutation_frequency.cpu().numpy()
-            changes["mutation_frequency"] = mutation_frequency_array.tolist()
-            changes["most_mutated_positions"] = np.argsort(mutation_frequency_array)[-10:].tolist()
-
-        return changes
-
-    def _display_track_names(self, target_metadata: list[dict], sparsity_mode: str, n_tracks: int) -> list[str]:
-        """Name the ``n_tracks`` prediction columns model by model, in output order.
-
-        Sparse (``"ignore"``) outputs hold only each model's selected tracks, named by
-        ``track_names_resolved`` or, for index-based targets, by looking each model's
-        ``selected_tracks`` up in that model's own track names. Zero-mode outputs hold every track
-        of every model. When the metadata cannot account for every column, the columns are
-        numbered rather than given a plausible name.
-        """
-        per_model_names = self._get_all_track_names()
-        names: list[str] = []
-        if sparsity_mode != "ignore":
-            names = [name for model_names in per_model_names for name in model_names]
-        elif len(target_metadata) != len(per_model_names):
-            logger.warning(
-                "Cannot name prediction columns: %d metadata entries for %d models",
-                len(target_metadata),
-                len(per_model_names),
-            )
-        else:
-            for meta, model_names in zip(target_metadata, per_model_names, strict=True):
-                resolved = meta.get("track_names_resolved")
-                if resolved:
-                    names.extend(resolved)
-                    continue
-                for selected in meta.get("selected_tracks", []):
-                    in_range = isinstance(selected, int) and 0 <= selected < len(model_names)
-                    names.append(model_names[selected] if in_range else str(selected))
-        if len(names) != n_tracks:
-            logger.warning(
-                "Metadata names %d tracks but predictions have %d columns; numbering them", len(names), n_tracks
-            )
-            return [f"track {i}" for i in range(n_tracks)]
-        return names
-
-    @staticmethod
-    def _log_signal_heatmap(
-        data: np.ndarray,
-        *,
-        columns: list[str],
-        rows: list[str],
-        key: str,
-        title: str,
-        xlabel: str,
-        colorbar_label: str,
-        kind: str,
-        vmin: float | None = None,
-        vmax: float | None = None,
-        center: float = 0.0,
-    ) -> None:
-        """Log a sequences x tracks heatmap to W&B; diverging maps are centred on ``center``."""
-        import matplotlib.pyplot as plt
-
-        from regrex.plotting import plot_heatmap
-
-        if kind == "diverging" and vmin is None and vmax is None:
-            half_range = float(np.max(np.abs(np.asarray(data, dtype=float) - center))) or 1.0
-            vmin, vmax = center - half_range, center + half_range
-        fig = plot_heatmap(
-            np.asarray(data, dtype=float),
-            row_labels=rows,
-            col_labels=columns,
-            kind=kind,  # type: ignore[arg-type]
-            vmin=vmin,
-            vmax=vmax,
-            colorbar_label=colorbar_label,
-            xlabel=xlabel,
-            ylabel="Sequence",
-            title=title,
-            max_tick_labels=max(len(columns), len(rows)),  # the figure grows with the track count
-            figsize=(max(6.0, len(columns) * 0.18), len(rows) * 0.45 + 1.4),
-        )
-        wandb.log({key: wandb.Image(fig)})
-        plt.close(fig)
-
-    def _log_sequence_analysis(self, results: dict[str, Any], sequence_snapshots=None):
-        """Log signal heatmaps comparing original, target, and designed sequences."""
-
-        if not wandb.run:
-            return
-
-        logger.info("Creating signal heatmaps for W&B...")
-
-        # Get predictions — ensure at least 1-D after squeeze for single-track cases
-        original_pred = np.atleast_1d(results["original_predictions"].squeeze().cpu().numpy())  # (n_tracks,)
-        targets_derived_from_model = bool(results.get("targets_derived_from_model", False))
-        target_pred = (
-            None if targets_derived_from_model else np.atleast_1d(results["target_predictions"].squeeze().cpu().numpy())
-        )
-        designed_preds = results["designed_predictions"].cpu().numpy()  # (n_seqs, n_tracks) or (n_tracks,)
-
-        # Handle single vs multiple sequences
-        if designed_preds.ndim == 1:
-            designed_preds = designed_preds[np.newaxis, :]  # (1, n_tracks)
-
-        # Get track names if available
-        target_metadata = results.get("target_metadata", [])
-        agg_meta = self._aggregate_metadata(target_metadata)
-        track_names_resolved = agg_meta["track_names_resolved"]
-        sparsity_mode = agg_meta["sparsity_mode"]
-
-        n_tracks = len(original_pred)
-        n_seqs = designed_preds.shape[0]
-        # The run records the names its oracles produce; fall back to the targets' metadata
-        # when that record is missing or does not cover every prediction column.
-        display_track_names = results["prediction_track_names"]
-        if display_track_names is None or len(display_track_names) != n_tracks:
-            display_track_names = self._display_track_names(target_metadata, sparsity_mode, n_tracks)
-
-        comparison_rows = [original_pred[np.newaxis, :]]
-        row_labels = ["Original"]
-        if target_pred is not None:
-            comparison_rows.append(target_pred[np.newaxis, :])
-            row_labels.append("Target")
-        n_shown = min(5, n_seqs)
-        comparison_rows.append(designed_preds[:n_shown])
-        row_labels.extend(f"Designed_{i + 1}" for i in range(n_shown))
-        data_matrix = np.vstack(comparison_rows)
-
-        # Create heatmap
-        heatmap_title = (
-            "Signal Comparison: Objective Tracks"
-            if sparsity_mode == "zero"
-            else f"Signal Comparison: Selected Tracks ({len(display_track_names)})"
-        )
-        self._log_signal_heatmap(
-            data_matrix,
-            columns=display_track_names,
-            rows=row_labels,
-            key="signals/heatmap_all_tracks",
-            title=heatmap_title,
-            xlabel="Tracks",
-            colorbar_label="Signal Value",
-            kind="diverging",
-        )
-
-        # Create normalized version (per-sequence scaling)
-        data_matrix_norm = data_matrix.copy()
-        for i in range(data_matrix_norm.shape[0]):
-            row = data_matrix_norm[i]
-            row_min, row_max = row.min(), row.max()
-            if row_max - row_min > 1e-10:  # Avoid division by zero
-                data_matrix_norm[i] = (row - row_min) / (row_max - row_min)
-
-        normalized_title = (
-            "Normalized Signal: Objective Tracks (Per-Sequence Scaling)"
-            if sparsity_mode == "zero"
-            else "Normalized Signal: Selected Tracks (Per-Sequence Scaling)"
-        )
-        self._log_signal_heatmap(
-            data_matrix_norm,
-            columns=display_track_names,
-            rows=row_labels,
-            key="signals/heatmap_all_tracks_normalized",
-            title=normalized_title,
-            xlabel="Tracks",
-            colorbar_label="Normalized Signal (0-1 per sequence)",
-            kind="sequential",
-            vmin=0.0,
-            vmax=1.0,
-        )
-
-        # If sparsity_mode="zero", create focused heatmaps for just the targeted tracks
-        # (Main heatmaps above already show only selected tracks when sparsity_mode="ignore")
-        if sparsity_mode == "zero" and track_names_resolved and len(track_names_resolved) < n_tracks:
-            # Extract only the targeted track columns from the full data matrix
-            track_indices = agg_meta["prediction_indices"]
-            if track_indices:
-                data_matrix_focused = data_matrix[:, track_indices]
-            else:
-                data_matrix_focused = data_matrix
-            targeted_track_names = track_names_resolved
-            signal_values = agg_meta["signal_values"]
-            center_val = 0.0 if targets_derived_from_model else float(np.mean(signal_values)) if signal_values else 0.0
-
-            self._log_signal_heatmap(
-                data_matrix_focused,
-                columns=targeted_track_names,
-                rows=row_labels,
-                key="signals/heatmap_targeted_tracks",
-                title="Signal Comparison: Targeted Tracks",
-                xlabel="Targeted Tracks",
-                colorbar_label="Signal Value",
-                kind="diverging",
-                center=center_val,
-            )
-
-            # Create normalized version for targeted tracks
-            data_matrix_focused_norm = data_matrix_focused.copy()
-            for i in range(data_matrix_focused_norm.shape[0]):
-                row = data_matrix_focused_norm[i]
-                row_min, row_max = row.min(), row.max()
-                if row_max - row_min > 1e-10:
-                    data_matrix_focused_norm[i] = (row - row_min) / (row_max - row_min)
-
-            self._log_signal_heatmap(
-                data_matrix_focused_norm,
-                columns=targeted_track_names,
-                rows=row_labels,
-                key="signals/heatmap_targeted_tracks_normalized",
-                title="Normalized Signal: Targeted Tracks (Per-Sequence Scaling)",
-                xlabel="Targeted Tracks",
-                colorbar_label="Normalized Signal (0-1 per sequence)",
-                kind="sequential",
-                vmin=0.0,
-                vmax=1.0,
-            )
-
-            # Log per-track comparison as table for targeted tracks
-            comparison_data = []
-            for j, track_name in enumerate(targeted_track_names):
-                idx = track_indices[j] if track_indices else j
-                orig_val = original_pred[idx]
-                best_designed_val = designed_preds[0, idx]
-                improvement = best_designed_val - orig_val
-                row = [track_name, f"{orig_val:.4f}"]
-                if target_pred is not None:
-                    row.append(f"{target_pred[idx]:.4f}")
-                row.extend([f"{best_designed_val:.4f}", f"{improvement:+.4f}"])
-                comparison_data.append(row)
-
-            wandb.log(
-                {
-                    "signals/track_comparison_table": wandb.Table(
-                        columns=(
-                            ["Track", "Original", "Designed (Best)", "Improvement"]
-                            if targets_derived_from_model
-                            else ["Track", "Original", "Target", "Designed (Best)", "Improvement"]
-                        ),
-                        data=comparison_data,
-                    )
-                }
-            )
-
-        logger.info("Signal heatmaps logged to W&B")
-
-    def log_results(self, results: dict[str, Any]):
-        """Log results to wandb as tables and summary metrics."""
-
-        if not wandb.run:  # Check if wandb is initialized
-            logger.info("W&B not initialized, skipping logging")
-            return
-
-        logger.info("Logging results to W&B...")
-
-        # Log sequence analysis and changes
-        self._log_sequence_analysis(results, results.get("sequence_snapshots"))
-
-        # --- Design summary table ---
-        history = results["optimization_history"]
-        improvements = results["improvements"]
-        orig_pred = results["original_predictions"]
-        des_pred = results["designed_predictions"]
-        targets_derived_from_model = bool(results.get("targets_derived_from_model", False))
-        target_pred = None if targets_derived_from_model else results["target_predictions"]
-
-        target_metadata = results.get("target_metadata", [])
-        agg_meta = self._aggregate_metadata(target_metadata)
-        track_names_resolved = agg_meta["track_names_resolved"] or []
-        track_indices = agg_meta["prediction_indices"]
-
-        # Per-track design table
-        design_per_track_rows = []
-        if track_names_resolved:
-            for j, name in enumerate(track_names_resolved):
-                if track_indices:
-                    idx = track_indices[j]
-                else:
-                    idx = j
-                o_val = orig_pred[0, idx].item()
-                d_val = des_pred[0, idx].item()
-                imp_val = d_val - o_val
-                row = [name, f"{o_val:.4f}"]
-                if target_pred is not None:
-                    row.append(f"{target_pred[0, idx].item():.4f}")
-                row.extend([f"{d_val:.4f}", f"{imp_val:+.4f}"])
-                design_per_track_rows.append(row)
-
-        # Design aggregate summary
-        mean_improvement = improvements.mean().item()
-        design_summary_rows = [
-            ["improvement (mean)", f"{mean_improvement:.4f}"],
-            ["original_prediction (mean)", f"{orig_pred.mean().item():.4f}"],
-            ["designed_prediction (mean)", f"{des_pred.mean().item():.4f}"],
-            ["design_length", str(results["model_info"]["design_length"])],
-        ]
-        if target_pred is not None:
-            design_summary_rows.insert(3, ["target_prediction (mean)", f"{target_pred.mean().item():.4f}"])
-
-        # Add sequence composition to summary
-        orig_stats = results.get("original_stats", {})
-        des_stats_list = results.get("designed_stats", [])
-        if orig_stats:
-            design_summary_rows.append(["original_gc_content", f"{orig_stats['gc_content']:.4f}"])
-            design_summary_rows.append(
-                [
-                    "original_composition",
-                    f"A={orig_stats['frac_A']:.3f} C={orig_stats['frac_C']:.3f} "
-                    f"G={orig_stats['frac_G']:.3f} T={orig_stats['frac_T']:.3f}",
-                ]
-            )
-        if des_stats_list:
-            best_stats = des_stats_list[0]
-            design_summary_rows.append(["designed_gc_content", f"{best_stats['gc_content']:.4f}"])
-            design_summary_rows.append(
-                [
-                    "designed_composition",
-                    f"A={best_stats['frac_A']:.3f} C={best_stats['frac_C']:.3f} "
-                    f"G={best_stats['frac_G']:.3f} T={best_stats['frac_T']:.3f}",
-                ]
-            )
-            design_summary_rows.append(
-                ["gc_content_delta", f"{best_stats['gc_content'] - orig_stats['gc_content']:+.4f}"]
-            )
-
-        # --- Optimization summary table ---
-        optimization_rows = []
-        if history and "input_loss" in history:
-            optimization_rows.append(["num_iterations", str(len(history["input_loss"]))])
-            if history["input_loss"]:
-                optimization_rows.extend(
-                    [
-                        ["initial_input_loss", f"{history['input_loss'][0]:.6f}"],
-                        ["initial_output_loss", f"{history['output_loss'][0]:.6f}"],
-                        ["initial_total_loss", f"{history['total_loss'][0]:.6f}"],
-                        ["final_input_loss", f"{history['input_loss'][-1]:.6f}"],
-                        ["final_output_loss", f"{history['output_loss'][-1]:.6f}"],
-                        ["final_total_loss", f"{history['total_loss'][-1]:.6f}"],
-                    ]
-                )
-        if history and "mean_edits" in history and history["mean_edits"]:
-            optimization_rows.extend(
-                [
-                    ["final_mean_edits", f"{history['mean_edits'][-1]:.1f}"],
-                    ["max_mean_edits", f"{max(history['mean_edits']):.1f}"],
-                ]
-            )
-
-        # --- Edit count table ---
-        edit_count_rows = []
-        seq_len = results["model_info"]["design_length"]
-        if results.get("edit_counts") is not None:
-            edit_counts = results["edit_counts"]
-            for i in range(edit_counts.shape[0]):
-                n_edits = int(edit_counts[i].item())
-                edit_pct = 100.0 * n_edits / seq_len
-                edit_count_rows.append([f"Original vs Designed_{i + 1}", n_edits, f"{edit_pct:.1f}%"])
-
-        if results.get("pairwise_edit_counts") is not None:
-            pairwise = results["pairwise_edit_counts"]
-            n_seqs = pairwise.shape[0]
-            for i in range(n_seqs):
-                for j in range(i + 1, n_seqs):
-                    n_edits = int(pairwise[i, j].item())
-                    edit_pct = 100.0 * n_edits / seq_len
-                    edit_count_rows.append([f"Designed_{i + 1} vs Designed_{j + 1}", n_edits, f"{edit_pct:.1f}%"])
-
-        # Log all tables
-        tables_to_log = {
-            "design/summary": wandb.Table(columns=["Metric", "Value"], data=design_summary_rows),
-            "generation__summary": wandb.Table(columns=["Metric", "Value"], data=optimization_rows),
-        }
-        if design_per_track_rows:
-            tables_to_log["design/per_track"] = wandb.Table(
-                columns=(
-                    ["Track", "Original", "Designed (Best)", "Improvement"]
-                    if targets_derived_from_model
-                    else ["Track", "Original", "Target", "Designed (Best)", "Improvement"]
-                ),
-                data=design_per_track_rows,
-            )
-        if edit_count_rows:
-            tables_to_log["design/edit_counts"] = wandb.Table(
-                columns=["Comparison", "Edit Count", "Edit %"], data=edit_count_rows
-            )
-
-        wandb.log(tables_to_log)
-
-        # Set key metrics as run summary for cross-run comparison
-        wandb.run.summary["design/improvement"] = mean_improvement
-        wandb.run.summary["design/design_length"] = results["model_info"]["design_length"]
-        if history and "input_loss" in history:
-            wandb.run.summary["generation__num_iterations"] = len(history["input_loss"])
-            if history["total_loss"]:
-                wandb.run.summary["generation__final_total_loss"] = history["total_loss"][-1]
-            elif "generation__final_total_loss" in wandb.run.summary.keys():
-                del wandb.run.summary["generation__final_total_loss"]
-        if results.get("edit_counts") is not None:
-            wandb.run.summary["design/total_edits"] = int(results["edit_counts"][0].item())
-            wandb.run.summary["design/edit_fraction"] = results["edit_counts"][0].item() / seq_len
-        if orig_stats:
-            wandb.run.summary["design/original_gc_content"] = orig_stats["gc_content"]
-        if des_stats_list:
-            wandb.run.summary["design/designed_gc_content"] = des_stats_list[0]["gc_content"]
-
-        # Log saved files as artifacts if available
-        if results.get("save_paths"):
-            try:
-                artifact = wandb.Artifact("designed_sequences", type="sequences")
-                save_paths = results["save_paths"]
-
-                # Add original sequence
-                if save_paths.get("original") and os.path.exists(save_paths["original"]):
-                    artifact.add_file(save_paths["original"])
-
-                # Add designed sequences (handle list)
-                if save_paths.get("designed"):
-                    designed_paths = save_paths["designed"]
-                    if isinstance(designed_paths, list):
-                        for path in designed_paths:
-                            if path and os.path.exists(path):
-                                artifact.add_file(path)
-                    elif os.path.exists(designed_paths):
-                        artifact.add_file(designed_paths)
-
-                # Add FASTA
-                if save_paths.get("fasta") and os.path.exists(save_paths["fasta"]):
-                    artifact.add_file(save_paths["fasta"])
-
-                # Add evolution if exists
-                if save_paths.get("evolution") and save_paths["evolution"] and os.path.exists(save_paths["evolution"]):
-                    artifact.add_file(save_paths["evolution"])
-
-                for trajectory_path in save_paths.get("trajectory", []):
-                    if trajectory_path and os.path.exists(trajectory_path):
-                        artifact.add_file(trajectory_path)
-
-                wandb.log_artifact(artifact)
-                logger.info("Uploaded sequence files as W&B artifacts")
-            except Exception as e:
-                logger.warning(f"Could not upload artifacts to W&B: {e}")
-
-        logger.info("W&B logging complete")
-
-
-def _flat_paths(produced: Mapping[str, Any]) -> list[Any]:
-    """Every path in a save-paths mapping, whether it holds one or a list."""
-    paths: list[Any] = []
-    for value in produced.values():
-        paths.extend(value if isinstance(value, list | tuple) else [value])
-    return [path for path in paths if path]

@@ -21,19 +21,11 @@ from ledidi import Ledidi
 from regrex.generating._composition import executed_module_recipe, replayable_setting
 from regrex.generating._methods import OWNED_METHOD_KEYS, MethodResult, MethodRun
 from regrex.generating.edit_policy import EditAccounting, frozen_positions
-from regrex.generating.loss_composition import NormalizedLossComposition
+from regrex.generating.loss_composition import LOSS_DIAGNOSTIC_NAMES, NormalizedLossComposition
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX, one_hot_to_indices
 
 logger = setup_logger(__name__)
-
-_LOSS_DIAGNOSTIC_NAMES = (
-    "edit_fraction",
-    "normalized_output_loss",
-    "normalized_input_loss",
-    "weighted_output_contribution",
-    "weighted_input_contribution",
-)
 
 
 def _validate_zero_legacy_weight(raw_weight: Any, parameter_name: str) -> None:
@@ -254,7 +246,7 @@ class LedidiWithCallback(Ledidi):
     ) -> dict[str, float | torch.Tensor]:
         """Format normalized loss terms for one trajectory record."""
         diagnostics: dict[str, float | torch.Tensor] = {}
-        for name in _LOSS_DIAGNOSTIC_NAMES:
+        for name in LOSS_DIAGNOSTIC_NAMES:
             diagnostics[f"batch_{name}"] = float(batch_losses[name].item())
             diagnostics[name] = float(sampled_losses[name][best_sample_index].item())
             diagnostics[f"sampled_{name}"] = sampled_losses[name].detach().cpu()
@@ -332,7 +324,7 @@ class LedidiWithCallback(Ledidi):
             "batch_size": self.batch_size,
         }
         if self.loss_balance is not None:
-            history.update({name: [] for name in _LOSS_DIAGNOSTIC_NAMES})
+            history.update({name: [] for name in LOSS_DIAGNOSTIC_NAMES})
 
         if self.input_mask is not None:
             self.weights.requires_grad = False
@@ -494,7 +486,7 @@ class LedidiWithCallback(Ledidi):
                 else:
                     self.callback(
                         *callback_args,
-                        loss_diagnostics={name: float(losses[name].item()) for name in _LOSS_DIAGNOSTIC_NAMES},
+                        loss_diagnostics={name: float(losses[name].item()) for name in LOSS_DIAGNOSTIC_NAMES},
                     )
 
             if self.verbose and iteration % self.report_iter == 0:
@@ -510,7 +502,7 @@ class LedidiWithCallback(Ledidi):
                 history["input_loss"].append(input_loss_val)
                 history["output_loss"].append(output_loss_val)
                 if self.loss_balance is not None:
-                    for name in _LOSS_DIAGNOSTIC_NAMES:
+                    for name in LOSS_DIAGNOSTIC_NAMES:
                         history[name].append(float(losses[name].item()))
                 history["total_loss"].append(total_loss_val)
                 for name, component_losses in components.items():
