@@ -29,6 +29,9 @@ ENFORMER_DEFAULT_OUTPUT_BINS: int = 896
 ENFORMER_DEFAULT_DIM: int = 1536
 
 
+# Upstream (enformer-pytorch) does not expose use_reentrant; this shim enables
+# non-reentrant checkpointing for DDP with unused-parameter detection. Keep
+# until upstream supports selecting that mode.
 def _trunk_checkpointed_non_reentrant(model: Any, x: torch.Tensor) -> torch.Tensor:
     x = rearrange(x, "B L C -> B C L")
     x = model.stem(x)

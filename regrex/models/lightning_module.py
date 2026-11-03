@@ -151,7 +151,7 @@ class BaseLightningModule(L.LightningModule):
             self.model = build_model_from_config(
                 model_config,
                 target_names=target_names,
-                species_list=list(target_names) if isinstance(target_names, Mapping) else self.species,
+                species_list=None if isinstance(target_names, Mapping) else self.species,
             )
 
         # Copy configs so Hydra doesn't mutate them later
