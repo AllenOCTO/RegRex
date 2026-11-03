@@ -1,0 +1,111 @@
+/* Custom styles for RegRex documentation */
+
+:root {
+  --md-primary-fg-color: #673ab7;
+  --md-primary-fg-color--light: #9575cd;
+  --md-primary-fg-color--dark: #512da8;
+}
+
+.md-typeset .admonition.example {
+  border-color: #00b8d4;
+}
+
+.md-typeset .example > .admonition-title {
+  background-color: #00b8d414;
+}
+
+.md-typeset .example > .admonition-title::before {
+  background-color: #00b8d4;
+}
+
+/* Feature grid on home page */
+.feature-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 1rem;
+  margin: 2rem 0;
+}
+
+.feature-card {
+  padding: 1.5rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 0.5rem;
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+
+.feature-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+}
+
+.feature-card h3 {
+  margin-top: 0;
+  color: var(--md-primary-fg-color);
+}
+
+.tutorial-code-controls {
+  margin-bottom: 1rem;
+}
+
+.jupyter-wrapper .jp-Notebook,
+.jupyter-wrapper .jp-Notebook-cell,
+.jupyter-wrapper .jp-Cell-inputWrapper,
+.jupyter-wrapper .jp-Cell-outputWrapper,
+.jupyter-wrapper .jp-InputArea,
+.jupyter-wrapper .jp-OutputArea {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.jupyter-wrapper .jp-Cell-inputWrapper.tutorial-code {
+  align-items: stretch;
+  flex-direction: column;
+}
+
+.tutorial-code-toggle {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  color: var(--md-primary-fg-color);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.35rem 0.6rem;
+}
+
+.tutorial-code-toggle:hover,
+.tutorial-code-toggle:focus-visible {
+  text-decoration: underline;
+}
+
+.jupyter-wrapper .tutorial-code > .jp-InputArea {
+  width: 100%;
+}
+
+.jupyter-wrapper .tutorial-code > .jp-InputArea[hidden] {
+  display: none;
+}
+
+.jupyter-wrapper .highlight,
+.jupyter-wrapper .highlight pre,
+.jupyter-wrapper .jp-OutputArea-child {
+  max-width: 100%;
+}
+
+.jupyter-wrapper .highlight pre,
+.jupyter-wrapper .jp-OutputArea-child {
+  overflow-x: auto;
+}
+
+.jupyter-wrapper img,
+.jupyter-wrapper svg {
+  height: auto;
+  max-width: 100%;
+}
+
+/* The mascot logo is a full-body figure; the default 1.2rem header height makes it unreadable. */
+.md-header__button.md-logo img {
+  height: 1.8rem;
+}
