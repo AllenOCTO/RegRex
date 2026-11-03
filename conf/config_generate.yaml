@@ -3,6 +3,9 @@ defaults:
   - model: enformer_pretrained
   - fill: random
   - generator: ledidi_example
+  - data@generator.initialization_sequence_provider: null
+  - generation_objective@generator.generation_objective: null
+  - loss_balance@generator.loss_balance: null
   - loss@generator.ledidi_params.input_loss: l1
   - loss@generator.ledidi_params.output_loss: poisson
   - logger: wandb
@@ -20,3 +23,8 @@ hydra:
     chdir: false
   run:
     dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${now:%Y-%m-%d}/${now:%H-%M-%S}
+  # A --multirun sweep gives every job its own directory under the sweep, so
+  # parallel designs never overwrite each other's sequences.
+  sweep:
+    dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    subdir: job${hydra.job.num}

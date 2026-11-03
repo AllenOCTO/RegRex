@@ -9,8 +9,8 @@ _target_: regrex.models.dilated_cnn.create_dilated_cnn
 # For pretrained/inference configs, set explicitly.
 target_names: null
 
-seq_len: 2114
-output_length: 1  # scalar (GAP) prediction
+input_length: 2114
+output_bins: 1  # scalar (GAP) prediction
 
 # --- first conv block ---
 first_conv_filters: 512
@@ -60,11 +60,7 @@ dense_bias: true
 # CREsted dilated_cnn description.
 weight_init: he_normal
 
-# The published architecture applies Keras l2(1e-5) on conv/dense kernels.
-# Keras l2(lambda) adds lambda * sum(w^2) to the loss (gradient 2*lambda*w),
-# while PyTorch Adam weight_decay=wd adds wd*w to the gradient. To match CREsted
-# exactly, use weight_decay = 2 * 1e-5 = 2e-5: set optimizer.weight_decay: 2e-5.
-# Use plain Adam, not AdamW (Keras l2 is coupled into the adaptive update, not
-# decoupled). Note: PyTorch applies weight_decay to all params (incl. biases and
-# BatchNorm affine), whereas Keras regularizes kernels only — a negligible
-# difference at this scale.
+# Matches Keras regularizers.l2(1e-5) on the stem and dilated Conv1D kernels.
+# Keep optimizer.weight_decay=0 so regularization is neither duplicated nor
+# applied to BatchNorm or the dense head.
+kernel_l2: 1e-5

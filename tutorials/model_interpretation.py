@@ -139,7 +139,8 @@ EMBED_LAYER = "model.transformer"  # the final transformer block output
 color_cols = ["Primary TCP", "Class", "enformer_species"]
 emb_cfg = OmegaConf.create(
     {
-        "embeddings": {
+        "method": {
+            "name": "embeddings",
             "layer": EMBED_LAYER,
             "batch_size": BATCH_SIZE,
             "umap": {"enabled": True, "n_neighbors": 2, "min_dist": 0.3, "color_by": color_cols},

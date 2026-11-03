@@ -38,9 +38,9 @@ import torch
 import torch.nn.functional as F
 from pyfaidx import Fasta
 
+from regrex.utils.crop_geometry import output_bins_covering_span
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import (
-    CONTENT_MASK_CONTENT,
     CONTENT_MASK_FILL,
     NUM_BASES,
     ONEHOT_N,
@@ -114,22 +114,33 @@ class PlacementGeometry:
         """Number of complete output bins covering the adjusted insert region."""
         return self.adjusted_design_length // self.bin_size
 
+    @property
+    def adjusted_insert_end(self) -> int:
+        """Base-pair offset (exclusive) where the bin-aligned insert region ends."""
+        return self.left_pad + self.adjusted_design_length
+
     def output_bin_slice(self, output_bins: int, placement: str) -> tuple[int, int]:
-        """Return the output-bin interval corresponding to the adjusted insert region."""
-        if placement == PLACEMENT_CENTER:
-            bin_start = (output_bins - self.design_bins) // 2
-        else:
-            if output_bins * self.bin_size != self.target_length:
-                msg = (
-                    f"placement='{placement}' requires the model output to span the full input "
-                    f"(output_bins*bin_size == input_length); "
-                    f"{output_bins}*{self.bin_size} != {self.target_length}. "
-                    "Use placement='center' for this model."
-                )
-                logger.error(msg)
-                raise ValueError(msg)
-            bin_start = self.left_pad // self.bin_size
-        return bin_start, bin_start + self.design_bins
+        """Return the output-bin interval covering the adjusted insert region.
+
+        The interval is translated from the recorded insert position (``left_pad``) through the
+        model's bin-grid centre crop (:func:`~regrex.utils.crop_geometry.output_bins_covering_span`),
+        not re-centred in the output: for a 256 bp insert centred in a 2048 bp / 128 bp / 7-bin
+        model the insert sits at input bins ``[7, 9)`` and the output keeps bins ``[4, 11)``, so the
+        insert maps to output bins ``[3, 5)``. The interval is not clipped; the caller validates
+        it against ``output_bins``.
+        """
+        if placement != PLACEMENT_CENTER and output_bins * self.bin_size != self.target_length:
+            msg = (
+                f"placement='{placement}' requires the model output to span the full input "
+                f"(output_bins*bin_size == input_length); "
+                f"{output_bins}*{self.bin_size} != {self.target_length}. "
+                "Use placement='center' for this model."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        return output_bins_covering_span(
+            self.left_pad, self.adjusted_insert_end, self.bin_size, self.target_length, output_bins
+        )
 
 
 @dataclass
@@ -412,6 +423,7 @@ def fill_design_to_length(
     bin_size: int,
     config: FillConfig,
     fill_template: torch.Tensor | None = None,
+    source_mask: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Fill a short design out to ``target_length`` using the configured strategy.
 
@@ -434,6 +446,8 @@ def fill_design_to_length(
         target_length: Full model window length in bp (must be a multiple of ``bin_size``).
         bin_size: Model output bin size in bp.
         config: Fill configuration (strategy, placement, seed, kwargs).
+        source_mask: Optional authoritative bool mask (1|B, L_design). False insert
+            positions remain excluded even if their encoding contains ordinary bases.
         fill_template: Optional pre-materialized ``(1|B, target_length, 4)`` context.
             The current insert replaces the template's insert positions while its
             flanks remain fixed. Used by generation oracles, not one-shot inference.
@@ -454,6 +468,19 @@ def fill_design_to_length(
 
     batch_size, design_length, _ = design.shape
     device, dtype = design.device, design.dtype
+    if source_mask is None:
+        source_mask = torch.ones((batch_size, design_length), dtype=torch.bool, device=device)
+    elif (
+        source_mask.dtype != torch.bool
+        or source_mask.ndim != 2
+        or source_mask.shape[1] != design_length
+        or source_mask.shape[0] not in (1, batch_size)
+    ):
+        raise ValueError(
+            f"source_mask must be bool (1|{batch_size}, {design_length}), got {source_mask.shape} / {source_mask.dtype}."
+        )
+    else:
+        source_mask = source_mask.to(device=device).expand(batch_size, -1)
 
     geometry = compute_placement_geometry(design_length, target_length, bin_size, config.placement)
     left_pad, right_pad = geometry.left_pad, geometry.right_pad
@@ -478,7 +505,7 @@ def fill_design_to_length(
         insert_start = geometry.insert_start
         padded = torch.cat([template[:, :insert_start], design, template[:, insert_start + design_length :]], dim=1)
         content_mask = torch.full((batch_size, target_length), CONTENT_MASK_FILL, dtype=torch.bool, device=device)
-        content_mask[:, insert_start : insert_start + design_length] = CONTENT_MASK_CONTENT
+        content_mask[:, insert_start : insert_start + design_length] = source_mask
         return padded, content_mask
 
     # Reproducibility: seed a CPU generator; log the seed for stochastic strategies.
@@ -534,6 +561,6 @@ def fill_design_to_length(
 
     content_mask = torch.full((batch_size, target_length), CONTENT_MASK_FILL, dtype=torch.bool, device=device)
     insert_start = geometry.insert_start
-    content_mask[:, insert_start : insert_start + design_length] = CONTENT_MASK_CONTENT
+    content_mask[:, insert_start : insert_start + design_length] = source_mask
 
     return padded, content_mask

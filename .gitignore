@@ -1,4 +1,5 @@
 *.png
+!docs/assets/*.png
 prediction_visualizations/
 interpretability_plots/
 run_inference_tests*.sh
@@ -57,6 +58,9 @@ htmlcov/
 *.swp
 *.swo
 *~
+
+# Local git worktrees
+.worktrees/
 
 # OS
 .DS_Store

@@ -21,7 +21,7 @@ The top-level config is `conf/config_evaluate.yaml`:
 ```yaml
 defaults:
   - eval: example        # which manifest to use
-  - data: single_species_toy
+  - data: demo/single_species
   - _self_
 
 seed: 42
@@ -39,7 +39,10 @@ wandb:
 
 A manifest (`conf/eval/*.yaml`) declares **what to evaluate** — a `manifest`
 mapping holding optional shared fields plus an `entries` list, each entry
-specifying a `model` (checkpoint path), dataset, splits, and metrics:
+specifying a `model` (checkpoint path), dataset, splits, and metrics. `model`
+is resolved like [`load_model`](huggingface-hub.md#from-a-local-checkpoint-or-s3):
+write local checkpoints as `./path.ckpt` or an absolute path, because a relative
+spelling such as `checkpoints/model.ckpt` is looked up on the Hugging Face Hub first.
 
 ```yaml
 manifest:
@@ -47,6 +50,7 @@ manifest:
     - name: my_model                    # optional label (defaults to `model`)
       model: /path/to/checkpoint.ckpt
       dataset: single_species           # references conf/data/single_species.yaml
+      datamodule: profile               # references conf/datamodule/profile.yaml
       splits: [test]
       metrics:
         - pearson_per_target
@@ -59,14 +63,82 @@ manifest:
 
 **Required fields:** `model`, `dataset`. (`name` is optional, defaulting to `model`.)
 
+Dataset-only Zarr configs also require an explicit `datamodule` selector.
+Dataset identity and loading settings compose into one resolved data config;
+the full config, including seed, splits and augmentation, contributes to cache
+identity. Composition is isolated from an enclosing Hydra application's state.
+Complete table-data configs (`lentimpra`, `sequence_classification`) need no
+loading selector.
+
 **Optional fields:**
 
 | Field | Default | Description |
 |-------|---------|-------------|
+| `datamodule` | `null` | Loading preset; required for dataset-only configs, omitted for complete data configs |
 | `splits` | `[test]` | Which data splits to evaluate |
 | `metrics` | `[pearson_per_target, mae, mse, cosine]` | Metrics to compute |
-| `eval_species` | `null` | Species to evaluate (multi-species datasets) |
-| `model_species` | `null` | Head to route predictions (multi-species models) |
+| `eval_species` | `null` | Dataset species to evaluate; matching model heads are selected |
+| `model_species` | `null` | Reserved for future cross-species routing; currently unused |
+| `inverse_transform` | `null` | Report metrics in raw coverage space (see below) |
+
+`datamodule` can be a shared `manifest` field or an entry-specific selection.
+An entry with `datamodule: null` opts out of a shared selector, for example for
+a complete table-data config. The preparation helper exposes the same selector:
+omit its `datamodule` argument to inherit the shared value, or pass
+`datamodule=None` to disable that selection.
+
+```python
+from regrex.evaluation.prepare_manifest import build_stage1_entry
+
+entry = build_stage1_entry(
+    dataset="demo/single_species",
+    datamodule="demo/default",
+    model="/path/to/checkpoint.ckpt",
+)
+```
+
+### Multi-species entries
+
+Each `eval_species` value produces a separate cache, prediction bundle, and
+result row with its ordered `target_names`, preventing semantically different
+heads from being pooled. Requested species must exist in both the dataset and
+per-species model vocabulary; a flat vocabulary can serve only one species.
+
+### Reporting in coverage space
+
+Models trained on squashed targets (Borzoi, or any dataset built with a `target_transform`)
+predict in that compressed space, so metrics computed on them describe compressed units. Set
+`inverse_transform` to score in raw coverage instead:
+
+```yaml
+- model: /path/to/borzoi.ckpt
+  dataset: borzoi_paper
+  datamodule: published
+  eval_species: [human]
+  inverse_transform: auto          # invert using the params recorded on the dataset
+```
+
+`auto` reads the per-track parameters stored on the zarr `target` array and raises if the
+dataset has none — targets that are already raw coverage need no `inverse_transform`. For data
+without those attrs, pass an explicit spec instead (same shape as the `target_transform` build
+config, see [Target space](data-preparation/published-tfrecords.md#target-space)):
+
+```yaml
+  inverse_transform:
+    name: borzoi_squashed_scale
+    params: {sum_stat: mean, clip_soft: 32, scale: 2.0, clip: 128}
+```
+
+Two things to expect:
+
+- The inverse is applied **after** the prediction cache, so cached predictions stay in native
+  model space and the same cache serves both reporting spaces.
+- Correlations change. The transform is non-linear, so Pearson in coverage space is not the
+  Pearson you saw in squashed space — and coverage-space numbers are usually worse, because the
+  compression that made large values comparable is gone.
+
+Each species is inverted independently in its own bundle, so `inverse_transform` composes with
+multi-species entries without extra configuration.
 
 ## Available Metrics
 
@@ -122,15 +194,30 @@ and `classification_multilabel` presets under `conf/metrics/`.
 The evaluator produces:
 
 - **`summary.parquet`** — Tidy table with columns: `model`, `dataset`, `split`,
-  `metric`, `mean`, `median`, `std`, `n_tracks`
-- **`summary.csv`** — Same data in CSV format
-- **W&B logging** (opt-in) — Metrics logged as `eval__{metric}__{model}__{split}`
+  `species`, `metric`, `mean`, `median`, `std`, `n_tracks`, `target_names`, `reporting_space`
+  (`species` is empty and `target_names` holds the model's flat vocabulary for single-head
+  entries; `reporting_space` is `model` unless the entry set `inverse_transform`, in which case
+  it is `coverage` — values from the two spaces are not comparable, so filter on it before
+  comparing rows)
+- **`summary.csv`** — Same data in CSV format, with `target_names` joined by `;`
+- **W&B logging** (opt-in) — Metrics logged as `eval__{metric}__{model}__{split}`, suffixed with
+  `__{species}` for multi-species entries and `__{reporting_space}` when set
 
 ## Prediction Caching
 
-Predictions are cached to `cache/eval/<entry_name>__<split>.npz`. On subsequent
-runs with `use_cache: true`, cached predictions are loaded directly without
-re-running inference. Delete the cache directory to force re-computation.
+Predictions are cached to `cache/eval/<entry_name>__<split>.npz`, or
+`cache/eval/<entry_name>__<split>__<species>.npz` for multi-species entries —
+one file per head. On subsequent runs with `use_cache: true`, cached
+predictions are loaded directly without re-running inference. A cache is reused
+only when the model, data, code, split, species, and ordered target vocabulary
+all match; otherwise that head is re-predicted. Delete the cache directory to
+force re-computation.
+
+### Programmatic prediction access
+
+``predict_and_cache()`` returns an ordered dictionary. Single-head runs retain
+split keys such as ``bundles["test"]``; multi-head runs use exact keys such as
+``bundles[("test", "human")]``. Iterate over ``values()`` to process every bundle.
 
 ## Architecture
 
@@ -161,14 +248,16 @@ The evaluation harness is structured as:
 manifest:
   entries:
     - name: enformer_human
-      model: checkpoints/enformer_human.ckpt
+      model: ./checkpoints/enformer_human.ckpt
       dataset: single_species
+      datamodule: profile
       splits: [test, val]
       metrics: [pearson_per_target, spearman_per_target, mae, r2]
 
     - name: dcnn_human
-      model: checkpoints/dcnn_human.ckpt
-      dataset: single_species_scalar
+      model: ./checkpoints/dcnn_human.ckpt
+      dataset: single_species
+      datamodule: scalar
       splits: [test]
       metrics: [pearson_across_batch, ccc, zero_penalty]
 ```

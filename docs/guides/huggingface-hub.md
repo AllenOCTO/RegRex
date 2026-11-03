@@ -29,6 +29,12 @@ model = load_model("enformer-pretrained")
 model = load_model("BG-human-enformer", hf_token="hf_...")
 ```
 
+`regrex.list_models()` lists the registered names with a description, and
+`regrex.Model.from_checkpoint(name)` loads one as a public-API `Model`
+([Pretrained models](../api/python-contracts.md#model-declarations)). A name is the
+only way to load third-party weights such as Enformer's: a bare repo ID loads a
+Lightning `.ckpt` only.
+
 ### Directly from a HuggingFace repo
 
 Models not in the registry can be loaded by passing the full repo ID:
@@ -51,8 +57,31 @@ For private repos, ensure `HF_TOKEN` is set or pass `hf_token=` explicitly.
 
 ```python
 model = load_model("/data/zoo/V1_human_DCNN_2048.ckpt")
+model = load_model("./checkpoints/best.ckpt")
 model = load_model("s3://my-bucket/checkpoints/best.ckpt")
 ```
+
+Names are resolved in one order: registered name, `conf/checkpoint/` config,
+`s3://` URI, Hugging Face repo ID, then local file. A relative spelling such as
+`best.ckpt` or `checkpoints/best.ckpt` is also a valid repo ID, so it is looked up
+on the Hub first. A Hub error (missing, gated or private repo, no network) is
+raised unchanged and never falls back to a local file. Write local files as
+`./best.ckpt` or an absolute path to skip the Hub. Evaluation manifests and the
+`alphagenome_from_checkpoint`/`borzoi_from_checkpoint` model configs resolve their
+checkpoint strings the same way; `enformer_from_checkpoint` takes a local path only.
+
+This order is `checkpoint_source="auto"`, the default. To name the source
+yourself, pass one of `"zoo"`, `"config"`, `"s3"`, `"huggingface"` or `"local"`:
+the name is read as that source only, and a mismatch is an error rather than a
+fallback. `"local"` never contacts the Hub:
+
+```python
+model = load_model("best.ckpt", checkpoint_source="local")
+model = load_model("AllenInstitute/BG-human-dilatedCNN", checkpoint_source="huggingface")
+```
+
+The two model configs expose the same option, for example
+`model=borzoi_from_checkpoint model.name=best.ckpt model.checkpoint_source=local`.
 
 !!! note "S3 needs the `s3` group"
     Loading from `s3://` requires the optional `s3` dependency group

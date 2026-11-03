@@ -7,12 +7,12 @@ import pandas as pd
 import zarr
 from numpy.typing import NDArray
 
+from regrex.data.storage.annotation_storage import resolve
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
 zarr_base_path = "/scratch1/basal_ganglia/dataset.zarr"
-tables_base_path = "/scratch1/basal_ganglia/tables"
 
 # Open zarr as a group (avoids Array|Group union)
 root: zarr.Group = zarr.open_group(zarr_base_path, mode="r")
@@ -39,9 +39,9 @@ if "similarity" in human:
     logger.info("  similarity: %s", sim_arr.shape)
     logger.info("  targets: %s", human["similarity"].attrs.get("target_species"))
 
-# Load coords table
-coords: pd.DataFrame = pd.read_parquet(f"{tables_base_path}/Homo_sapiens_coords.parquet")
-logger.info("\nCoords sample:\n%s", coords.head(3))
+# Load the sequence annotation
+coords: pd.DataFrame = resolve(zarr_base_path, "Homo_sapiens", "sequences").read()
+logger.info("\nSequences sample:\n%s", coords.head(3))
 
 # Check one sequence
 i = 2

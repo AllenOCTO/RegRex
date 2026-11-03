@@ -3,8 +3,11 @@ import numpy as np
 import pandas as pd
 import zarr
 
+from regrex.data.storage.annotation_storage import resolve
+
 # TODO: make it into a proper script to visualize different datasets
-dataset = zarr.open("/scratch1/basal_ganglia_overlap/dataset.zarr", mode="r")
+_ZARR_PATH = "/scratch1/basal_ganglia_overlap/dataset.zarr"
+dataset = zarr.open(_ZARR_PATH, mode="r")
 # read in the Homo_sapiens target data
 targets = dataset["Homo_sapiens"]["target"][:]
 # Compute statistics per cell type
@@ -32,7 +35,7 @@ for cell_type_idx in range(targets.shape[2]):
 
 stats_df = pd.DataFrame(stats_list)
 
-celltype_names = dataset["Homo_sapiens"].attrs["celltype_names"]
+celltype_names = resolve(_ZARR_PATH, "Homo_sapiens", "tracks").read()["track_id"].tolist()
 stats_df["cell_type_name"] = celltype_names
 
 print(stats_df.head())

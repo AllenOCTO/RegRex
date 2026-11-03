@@ -10,11 +10,12 @@ Test coverage includes:
 
 from unittest.mock import Mock, patch
 
+import numpy as np
 import pytest
 import torch
 import torch.nn as nn
 
-from regrex.data.sequences import GenomicRegionProvider, RandomSequenceProvider
+from regrex.data.inputs.sequences import GenomicRegionProvider, RandomSequenceProvider
 from regrex.generating.generator import (
     DesignOracle,
     LedidiGenerator,
@@ -24,8 +25,15 @@ from regrex.generating.generator import (
     compute_sequence_stats,
     ledidi_with_callback,
 )
+from regrex.generating.objectives import (
+    MeanOnStrength,
+    ObjectiveComponent,
+    QuietOff,
+    WeightedCompositeObjective,
+)
 from regrex.models.base import BaseModel
-from regrex.utils.sequence_encoding import one_hot_to_seq_torch
+from regrex.utils.generation_output_utils import parse_design_fasta
+from regrex.utils.sequence_encoding import ONEHOT_N, ONEHOT_PAD, one_hot_to_seq_torch
 
 
 class MockEnformer(nn.Module):
@@ -41,7 +49,7 @@ class MockEnformer(nn.Module):
         self.output_shape = output_shape
         self.track_value = track_value
         self.target_names = [f"track_{i}" for i in range(output_shape[1])]
-        self.model = Mock()
+        self.model = torch.nn.Identity()
         self.model.use_checkpointing = False
 
     def forward(self, x):
@@ -71,6 +79,18 @@ class MockEnformer(nn.Module):
 
     def parameters(self):
         return []
+
+
+def _reference_and_candidate_with_n_and_padding() -> tuple[torch.Tensor, torch.Tensor]:
+    reference = torch.zeros(1, 4, 3)
+    reference[0, 0, 0] = 1.0
+    reference[0, :, 1] = torch.tensor(ONEHOT_N)
+    reference[0, :, 2] = torch.tensor(ONEHOT_PAD)
+    candidate = reference.clone()
+    candidate[0, 0, 1] = 1.0
+    candidate[0, :, 2] = 0.0
+    candidate[0, 1, 2] = 1.0
+    return reference, candidate
 
 
 class TestLedidiGenerator:
@@ -106,6 +126,22 @@ class TestLedidiGenerator:
 
         assert generator.ledidi_params == ledidi_params
         assert generator.logging_config == logging_config
+
+    def test_positional_logging_config_is_preserved(self, tmp_path):
+        """The composite objective addition keeps existing positional callers valid."""
+        model = MockEnformer()
+        provider = RandomSequenceProvider(length=16)
+        target_config = {"tracks": [0], "signals": [5.0]}
+        logging_config = {"log_interval": 10}
+
+        generator = LedidiGenerator(
+            [model], provider, target_config, {"max_iter": 1}, logging_config, str(tmp_path), True
+        )
+
+        assert generator.logging_config == logging_config
+        assert generator.output_path == tmp_path
+        assert generator.log_all_predictions is True
+        assert generator.generation_objective is None
 
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_generate_basic(self, mock_ledidi_with_callback):
@@ -357,7 +393,44 @@ class TestLedidiGenerator:
 
         with patch("torch.cuda.is_available", return_value=False):
             results = generator.generate()
-            assert results is not None
+
+        assert results is not None
+        assert mock_ledidi_with_callback.call_args.kwargs["device"] == torch.device("cpu")
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_explicit_ledidi_device_controls_pipeline(self, mock_ledidi_with_callback):
+        model = MockEnformer(output_shape=(1, 1))
+        provider = RandomSequenceProvider(length=16)
+        captured = {}
+
+        def capture_inputs(_oracle, sequence, targets, **kwargs):
+            captured["sequence_device"] = sequence.device
+            captured["target_device"] = targets.device
+            captured["ledidi_device"] = kwargs["device"]
+            return sequence.detach()
+
+        mock_ledidi_with_callback.side_effect = capture_inputs
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=provider,
+            target_configs={"tracks": [0], "signals": [2.0]},
+            ledidi_params={"device": "cpu"},
+        )
+
+        with (
+            patch("torch.cuda.is_available", return_value=True),
+            patch("torch.cuda.device_count") as mock_device_count,
+            patch.object(MockEnformer, "to", return_value=model) as mock_to,
+        ):
+            generator.generate()
+
+        mock_to.assert_called_once_with(torch.device("cpu"))
+        mock_device_count.assert_not_called()
+        assert captured == {
+            "sequence_device": torch.device("cpu"),
+            "target_device": torch.device("cpu"),
+            "ledidi_device": "cpu",
+        }
 
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_improvements_calculation(self, mock_ledidi_with_callback):
@@ -470,7 +543,7 @@ class TestIntegrationWithSequenceProviders:
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_with_yaml_provider(self, mock_ledidi_with_callback):
         """Test generator with YamlSequenceProvider."""
-        from regrex.data.sequences import YamlSequenceProvider
+        from regrex.data.inputs.sequences import YamlSequenceProvider
 
         model = MockEnformer()
         sequences = ["A" * 2048, "C" * 2048]
@@ -540,6 +613,21 @@ class TestPrepareTargetFromNames:
         assert y_bar.shape[1] == 3  # all 3 tracks
         assert metadata["n_specified_tracks"] == 1
         assert metadata["track_indices"] == [1]  # track_B is at index 1
+
+    def test_fuzzy_names_resolving_to_same_track_raise(self):
+        """Distinct requested names cannot select the same model output."""
+        model = MockEnformer()
+        model.target_names = ["ATAC:sample"]
+        generator = self._make_generator(model, {"ATAC": 1.0, "atac:sample": 2.0})
+        generator.target_configs[0]["fuzzy_match"] = True
+
+        with pytest.raises(
+            ValueError,
+            match="Colliding requested/resolved names: 'ATAC' -> 'ATAC:sample'; 'atac:sample' -> 'ATAC:sample'",
+        ):
+            generator._prepare_target_from_names(
+                torch.device("cpu"), model=generator.models[0], config=generator.target_configs[0]
+            )
 
     def test_dict_target_names(self):
         """Test with dict target_names (pretrained/retrained model style)."""
@@ -1012,6 +1100,275 @@ class _ConstantOracle(nn.Module):
         return torch.full((batch_size, self._n_tracks), self._value)
 
 
+class TestTrajectoryCapture:
+    def test_captures_pre_update_state_at_first_and_interval_iterations(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(value=1.0),
+            shape=(4, 8),
+            trajectory_interval=2,
+            return_history=True,
+            max_iter=4,
+            early_stopping_iter=10,
+            batch_size=3,
+            verbose=False,
+        )
+        sequence = torch.zeros(1, 4, 8)
+        sequence[:, 0, :] = 1.0
+
+        _, history = designer.fit_transform(sequence, torch.tensor([[2.0]]))
+
+        assert [entry["iteration"] for entry in history["trajectory"]] == [1, 2, 4]
+        entry = history["trajectory"][0]
+        assert entry["sequence_indices"].shape == (8,)
+        assert entry["sampled_sequence_indices"].shape == (3, 8)
+        assert entry["nucleotide_probabilities"].shape == (4, 8)
+        assert entry["weights"].shape == (4, 8)
+        assert entry["sampled_input_loss"].shape == (3,)
+        assert entry["sampled_output_loss"].shape == (3,)
+        assert entry["sampled_total_loss"].shape == (3,)
+
+    def test_capture_is_off_by_default(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(value=1.0),
+            shape=(4, 8),
+            return_history=True,
+            max_iter=1,
+            early_stopping_iter=10,
+            verbose=False,
+        )
+        sequence = torch.zeros(1, 4, 8)
+        sequence[:, 0, :] = 1.0
+
+        _, history = designer.fit_transform(sequence, torch.tensor([[2.0]]))
+
+        assert history["trajectory"] == []
+
+    def test_mean_input_loss_preserves_batch_scale_and_candidate_ranking(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(),
+            shape=(4, 1),
+            input_loss=torch.nn.L1Loss(reduction="mean"),
+            batch_size=2,
+        )
+        references = torch.zeros(2, 4, 1)
+        references[:, 0, :] = 1
+        samples = references.clone()
+        samples[1, 0, :] = 0
+        samples[1, 1, :] = 1
+
+        penalties = designer._per_sequence_input_loss(samples, references, torch.ones(1, dtype=torch.bool))
+        batch_penalty = designer.input_loss(samples, references) / (samples.shape[0] * 2)
+        sampled_totals = torch.tensor([0.2, 0.0]) + penalties
+
+        torch.testing.assert_close(penalties, torch.tensor([0.0, 0.125]))
+        torch.testing.assert_close(penalties.mean(), batch_penalty)
+        assert sampled_totals.argmin().item() == 1
+
+    def test_sum_input_loss_preserves_canonical_edit_count_scale(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(),
+            shape=(4, 1),
+            input_loss=torch.nn.L1Loss(reduction="sum"),
+            batch_size=2,
+        )
+        references = torch.zeros(2, 4, 1)
+        references[:, 0, :] = 1
+        samples = references.clone()
+        samples[1, 0, :] = 0
+        samples[1, 1, :] = 1
+
+        penalties = designer._per_sequence_input_loss(samples, references, torch.ones(1, dtype=torch.bool))
+        batch_penalty = designer.input_loss(samples, references) / (samples.shape[0] * 2)
+
+        torch.testing.assert_close(penalties, torch.tensor([0.0, 1.0]))
+        torch.testing.assert_close(penalties.mean(), batch_penalty)
+
+    def test_sum_output_loss_matches_batch_scale_and_candidate_ranking(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(),
+            shape=(4, 1),
+            output_loss=torch.nn.MSELoss(reduction="sum"),
+            batch_size=2,
+        )
+        predictions = torch.tensor([[1.0], [2.0]])
+        targets = torch.zeros_like(predictions)
+
+        output_contributions = designer._per_sequence_output_loss(predictions, targets)
+        input_contributions = torch.tensor([4.0, 0.0])
+        candidate_totals = output_contributions + input_contributions
+
+        torch.testing.assert_close(output_contributions, torch.tensor([2.0, 8.0]))
+        torch.testing.assert_close(candidate_totals.mean(), designer.output_loss(predictions, targets) + 2.0)
+        assert candidate_totals.argmin().item() == 0
+
+    def test_sum_output_loss_can_replace_baseline_with_batched_candidate(self) -> None:
+        class FixedEditOracle(nn.Module):
+            def forward(self, sequence: torch.Tensor) -> torch.Tensor:
+                return sequence[:, 1, :1] * (1 - 0.75**0.5)
+
+        initial_weights = torch.zeros(1, 4, 1)
+        initial_weights[:, 1, :] = 100.0
+        designer = LedidiWithCallback(
+            FixedEditOracle(),
+            shape=(4, 1),
+            output_loss=torch.nn.MSELoss(reduction="sum"),
+            initial_weights=initial_weights,
+            l=0.0,
+            batch_size=2,
+            max_iter=1,
+            early_stopping_iter=2,
+            return_history=True,
+            verbose=False,
+        )
+        sequence = torch.zeros(1, 4, 1)
+        sequence[:, 0, :] = 1.0
+
+        designed, history = designer.fit_transform(sequence, torch.ones(1, 1))
+
+        torch.testing.assert_close(torch.tensor(history["output_loss"]), torch.tensor([1.5]))
+        assert designed.shape == (2, 4, 1)
+        assert torch.equal(designed.argmax(dim=1), torch.ones(2, 1, dtype=torch.long))
+
+    def test_sum_per_sequence_output_loss_matches_scalar_candidate_scale(self) -> None:
+        class SumPerSequenceLoss(torch.nn.Module):
+            reduction = "sum"
+
+            def per_sequence_loss(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+                return (predictions - targets).square().mean(dim=-1)
+
+            def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+                return self.per_sequence_loss(predictions, targets).sum()
+
+        loss = SumPerSequenceLoss()
+        designer = LedidiWithCallback(_ConstantOracle(), shape=(4, 1), output_loss=loss, batch_size=2)
+        predictions = torch.tensor([[1.0], [2.0]])
+        targets = torch.zeros_like(predictions)
+
+        output_contributions = designer._per_sequence_output_loss(predictions, targets)
+        candidate_totals = output_contributions + torch.tensor([4.0, 0.0])
+
+        torch.testing.assert_close(output_contributions, torch.tensor([2.0, 8.0]))
+        torch.testing.assert_close(candidate_totals.mean(), loss(predictions, targets) + 2.0)
+        assert candidate_totals.argmin().item() == 0
+
+    def test_ambiguous_per_sequence_output_loss_is_rejected_before_optimization(self) -> None:
+        class AmbiguousPerSequenceLoss(torch.nn.Module):
+            def per_sequence_loss(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+                return (predictions - targets).square().mean(dim=-1)
+
+            def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+                return self.per_sequence_loss(predictions, targets).mean()
+
+        with pytest.raises(ValueError, match="output_loss.reduction='sum' or 'mean'"):
+            LedidiWithCallback(
+                _ConstantOracle(),
+                shape=(4, 1),
+                output_loss=AmbiguousPerSequenceLoss(),
+                trajectory_interval=1,
+            )
+
+    def test_non_decomposable_output_loss_is_rejected_before_optimization(self) -> None:
+        with pytest.raises(ValueError, match="trajectory capture requires output_loss"):
+            LedidiWithCallback(
+                _ConstantOracle(n_tracks=2),
+                shape=(4, 1),
+                output_loss=torch.nn.MSELoss(reduction="none"),
+                trajectory_interval=1,
+            )
+
+    def test_non_decomposable_output_loss_is_rejected_for_trajectories(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(),
+            shape=(4, 1),
+            output_loss=torch.nn.MSELoss(reduction="none"),
+            batch_size=2,
+        )
+        predictions = torch.zeros(2, 1)
+
+        with pytest.raises(ValueError, match="trajectory capture requires output_loss"):
+            designer._per_sequence_output_loss(predictions, predictions)
+
+    def test_non_decomposable_input_loss_is_rejected_for_trajectories(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(),
+            shape=(4, 1),
+            input_loss=torch.nn.L1Loss(reduction="none"),
+            batch_size=2,
+        )
+        references = torch.zeros(2, 4, 1)
+
+        with pytest.raises(ValueError, match="reduction='sum' or 'mean'"):
+            designer._per_sequence_input_loss(
+                references,
+                references,
+                torch.ones(1, dtype=torch.bool),
+            )
+
+    def test_trajectory_does_not_require_scalar_history(self) -> None:
+        designer = LedidiWithCallback(
+            _ConstantOracle(value=1.0),
+            shape=(4, 8),
+            trajectory_interval=1,
+            return_history=False,
+            max_iter=1,
+            early_stopping_iter=10,
+            verbose=False,
+        )
+        sequence = torch.zeros(1, 4, 8)
+        sequence[:, 0, :] = 1.0
+
+        _, history = designer.fit_transform(sequence, torch.tensor([[2.0]]))
+
+        assert len(history["trajectory"]) == 1
+        assert history["input_loss"] == []
+
+    def test_captures_named_component_losses(self) -> None:
+        class ComponentObjective(torch.nn.Module):
+            reduction = "mean"
+
+            def forward(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+                return self.per_sequence_loss(predictions, targets).mean()
+
+            def per_sequence_loss(self, predictions: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+                return (predictions - targets).square().mean(dim=-1)
+
+            def component_per_sequence_losses(
+                self,
+                predictions: torch.Tensor,
+                targets: torch.Tensor,
+            ) -> dict[str, torch.Tensor]:
+                return {"signal": self.per_sequence_loss(predictions, targets)}
+
+        designer = LedidiWithCallback(
+            _ConstantOracle(value=1.0, n_tracks=2),
+            shape=(4, 8),
+            output_loss=ComponentObjective(),
+            trajectory_interval=1,
+            return_history=True,
+            max_iter=1,
+            early_stopping_iter=10,
+            batch_size=2,
+            verbose=False,
+        )
+        sequence = torch.zeros(1, 4, 8)
+        sequence[:, 0, :] = 1.0
+
+        _, history = designer.fit_transform(sequence, torch.ones(1, 2))
+
+        assert set(history["component_losses"]) == {"signal"}
+        assert set(history["trajectory"][0]["component_losses"]) == {"signal"}
+        assert history["trajectory"][0]["sampled_component_losses"]["signal"].shape == (2,)
+
+    @pytest.mark.parametrize("value", [0, -1, 1.5, True])
+    def test_interval_must_be_positive_integer(self, value: object) -> None:
+        with pytest.raises(ValueError, match="trajectory_interval"):
+            LedidiWithCallback(
+                _ConstantOracle(),
+                shape=(4, 8),
+                trajectory_interval=value,
+            )
+
+
 class TestEarlyStoppingTolerance:
     """Test that LedidiWithCallback uses min_improvement for early stopping."""
 
@@ -1026,6 +1383,18 @@ class TestEarlyStoppingTolerance:
         oracle = _ConstantOracle()
         designer = LedidiWithCallback(oracle, shape=(4, 100))
         assert designer.min_improvement == 1e-4
+
+    @pytest.mark.parametrize("min_improvement", [-0.1, float("nan"), float("inf"), float("-inf")])
+    def test_non_finite_or_negative_min_improvement_raises(self, min_improvement):
+        with pytest.raises(ValueError, match="min_improvement must be finite and non-negative"):
+            LedidiWithCallback(_ConstantOracle(), shape=(4, 100), min_improvement=min_improvement)
+
+    def test_improvement_tolerance_is_sign_safe(self):
+        designer = LedidiWithCallback(_ConstantOracle(), shape=(4, 100), min_improvement=0.1)
+
+        assert designer._is_improvement(-11.1, -10.0)
+        assert not designer._is_improvement(-10.5, -10.0)
+        assert designer._is_improvement(8.9, 10.0)
 
     def test_callback_receives_n_iter_wo_improvement(self):
         """Callback receives n_iter_wo_improvement as 6th argument."""
@@ -1429,12 +1798,12 @@ class TestPrepareTargetFromIndices:
     def test_missing_tracks_raises(self):
         gen = _make_generator(target_config={"signals": [1.0], "species": "human", "reduce": "mean"})
         with pytest.raises(ValueError, match="tracks"):
-            gen._prepare_target_from_indices(torch.device("cpu"), config=gen.target_configs[0])
+            gen._prepare_target_from_indices(torch.device("cpu"), config=gen.target_configs[0], model=gen.models[0])
 
     def test_missing_signals_raises(self):
         gen = _make_generator(target_config={"tracks": [0], "species": "human", "reduce": "mean"})
         with pytest.raises(ValueError, match="signals"):
-            gen._prepare_target_from_indices(torch.device("cpu"), config=gen.target_configs[0])
+            gen._prepare_target_from_indices(torch.device("cpu"), config=gen.target_configs[0], model=gen.models[0])
 
     def test_integer_tracks(self):
         gen = _make_generator(
@@ -1446,9 +1815,9 @@ class TestPrepareTargetFromIndices:
             }
         )
         target_tracks, y_bar, metadata = gen._prepare_target_from_indices(
-            torch.device("cpu"), config=gen.target_configs[0]
+            torch.device("cpu"), config=gen.target_configs[0], model=gen.models[0]
         )
-        assert target_tracks == 3
+        assert target_tracks == [0, 1, 2]
         assert metadata["selected_tracks"] == [0, 1, 2]
         assert y_bar.shape == (1, 3)
 
@@ -1462,7 +1831,7 @@ class TestPrepareTargetFromIndices:
             }
         )
         target_tracks, y_bar, metadata = gen._prepare_target_from_indices(
-            torch.device("cpu"), config=gen.target_configs[0]
+            torch.device("cpu"), config=gen.target_configs[0], model=gen.models[0]
         )
         assert target_tracks == [5, 10]
         assert metadata["selected_tracks"] == [5, 10]
@@ -1502,6 +1871,21 @@ class TestAnalyzeSequenceChanges:
         assert "mutation_frequency" in changes
         assert "most_mutated_positions" in changes
         assert len(changes["mutation_frequency"]) == L
+
+    def test_n_is_counted_and_padding_is_excluded(self):
+        gen = _make_generator()
+        reference, candidate = _reference_and_candidate_with_n_and_padding()
+
+        changes = gen._analyze_sequence_changes(
+            reference,
+            candidate,
+            sequence_snapshots=[{"sequence": candidate[0]}],
+        )
+
+        assert changes["n_changes"] == 1
+        assert changes["positions"] == [1]
+        assert changes["changes_per_position"] == [0, 1, 0]
+        assert changes["mutation_frequency"] == [0, 1, 0]
 
     def test_partial_changes(self):
         gen = _make_generator()
@@ -1577,11 +1961,31 @@ class TestLoggingWrapper:
             mock_run.__bool__ = lambda self: True
             wrapper(x)
         assert mock_log.called
+        logged_keys = set(mock_log.call_args.args[0])
+        assert logged_keys
+        assert all(key.startswith("ledidi_realtime__") for key in logged_keys)
+        assert all("/" not in key for key in logged_keys)
         assert len(wrapper.sequence_snapshots) == 1
         snap = wrapper.sequence_snapshots[0]
         assert snap["call_count"] == 1
         assert "prediction" in snap
         assert "n_edits" in snap
+
+    def test_edit_logging_counts_n_and_excludes_padding(self):
+        model = MockEnformer(output_shape=(1, 2))
+        oracle = DesignOracle(model=model, target_tracks=[0, 1], reduce="mean")
+        reference, candidate = _reference_and_candidate_with_n_and_padding()
+        wrapper = LoggingWrapper(oracle, reference, log_every_n=1, log_sequences=True)
+
+        with patch("wandb.run") as mock_run, patch("wandb.log") as mock_log:
+            mock_run.__bool__ = lambda self: True
+            wrapper(candidate)
+
+        metrics = mock_log.call_args.args[0]
+        assert metrics["ledidi_realtime__mean_edits"] == 1
+        assert metrics["ledidi_realtime__min_edits"] == 1
+        assert metrics["ledidi_realtime__max_edits"] == 1
+        assert wrapper.sequence_snapshots[0]["n_edits"] == 1
 
     def test_no_snapshot_when_log_sequences_false(self):
         oracle = DesignOracle(model=MockEnformer(track_value=1.0), target_tracks=[0], reduce="mean")
@@ -1655,7 +2059,7 @@ class TestLogOptimizationHistory:
             gen._log_optimization_history(history)
             assert mock_log.call_count == 1
             logged_entry = mock_log.call_args_list[0][0][0]
-            assert "ledidi/mean_edits" not in logged_entry
+            assert "ledidi__mean_edits" not in logged_entry
 
 
 class TestLedidiWithCallbackFunction:
@@ -1680,6 +2084,26 @@ class TestLedidiWithCallbackFunction:
     def test_invalid_n_samples_negative(self):
         with pytest.raises(ValueError, match="n_samples"):
             ledidi_with_callback(Mock(), torch.zeros(1, 4, 10), torch.tensor([[1.0]]), n_samples=-5)
+
+    def test_trajectory_returns_records_without_scalar_history(self) -> None:
+        sequence = torch.zeros(1, 4, 8)
+        sequence[:, 0, :] = 1.0
+
+        result = ledidi_with_callback(
+            _ConstantOracle(value=1.0),
+            sequence,
+            torch.tensor([[2.0]]),
+            trajectory_interval=1,
+            return_history=False,
+            max_iter=1,
+            early_stopping_iter=10,
+            verbose=False,
+            device="cpu",
+        )
+
+        _, history = result
+        assert len(history["trajectory"]) == 1
+        assert history["total_loss"] == []
 
     @patch("regrex.generating.generator.LedidiWithCallback")
     def test_n_repeats_greater_than_one_returns_3d(self, MockLedidi):
@@ -1729,6 +2153,112 @@ class TestLedidiWithCallbackFunction:
 
         assert result.dim() == 4, f"Expected 4D tensor, got {result.dim()}D with shape {result.shape}"
         assert result.shape == (ny, n_repeats * per_run_shape[0], 4, L)
+
+
+class TestOptimizationTrajectoryPersistence:
+    def test_saves_analysis_ready_archive(self, tmp_path) -> None:
+        generator = _make_generator()
+        generator.output_path = tmp_path
+        history = {
+            "trajectory": [
+                {
+                    "iteration": 1,
+                    "best_sample_index": 0,
+                    "sequence_indices": torch.tensor([0, 1, 2, 3]),
+                    "sampled_sequence_indices": torch.tensor([[0, 1, 2, 3], [0, 1, 1, 3]]),
+                    "nucleotide_probabilities": torch.full((4, 4), 0.25),
+                    "weights": torch.zeros(4, 4),
+                    "batch_input_loss": 1.0,
+                    "batch_output_loss": 0.5,
+                    "batch_total_loss": 0.7,
+                    "input_loss": 1.0,
+                    "sampled_input_loss": torch.tensor([1.0, 2.0]),
+                    "output_loss": 0.5,
+                    "sampled_output_loss": torch.tensor([0.5, 0.6]),
+                    "edit_count": 1,
+                    "sampled_edit_count": torch.tensor([1, 2]),
+                    "total_loss": 0.7,
+                    "sampled_total_loss": torch.tensor([0.7, 1.0]),
+                    "component_losses": {"signal": 0.4},
+                    "sampled_component_losses": {"signal": torch.tensor([0.4, 0.5])},
+                }
+            ]
+        }
+
+        paths = generator._save_optimization_trajectories(history)
+
+        assert paths == [tmp_path / "optimization_trajectory.npz"]
+        with np.load(paths[0]) as trajectory:
+            np.testing.assert_array_equal(trajectory["iterations"], np.array([1]))
+            assert trajectory["sampled_sequence_indices"].shape == (1, 2, 4)
+            assert trajectory["nucleotide_probabilities"].shape == (1, 4, 4)
+            assert trajectory["sampled_input_loss"].shape == (1, 2)
+            np.testing.assert_allclose(trajectory["component__signal"], np.array([0.4]))
+            assert trajectory["sampled_component__signal"].shape == (1, 2)
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_generate_persists_captured_trajectory(self, mock_ledidi_with_callback, tmp_path) -> None:
+        generator = _make_generator()
+        generator.output_path = tmp_path
+        designed = torch.zeros(1, 4, 256)
+        designed[:, 0, :] = 1.0
+        mock_ledidi_with_callback.return_value = [
+            designed,
+            {
+                "trajectory": [
+                    {
+                        "iteration": 1,
+                        "best_sample_index": 0,
+                        "sequence_indices": torch.zeros(256, dtype=torch.long),
+                        "sampled_sequence_indices": torch.zeros(1, 256, dtype=torch.long),
+                        "nucleotide_probabilities": torch.full((4, 256), 0.25),
+                        "weights": torch.zeros(4, 256),
+                        "batch_input_loss": 0.0,
+                        "batch_output_loss": 1.0,
+                        "batch_total_loss": 1.0,
+                        "input_loss": 0.0,
+                        "sampled_input_loss": torch.zeros(1),
+                        "output_loss": 1.0,
+                        "sampled_output_loss": torch.ones(1),
+                        "edit_count": 0,
+                        "sampled_edit_count": torch.zeros(1, dtype=torch.long),
+                        "total_loss": 1.0,
+                        "sampled_total_loss": torch.ones(1),
+                        "component_losses": {},
+                        "sampled_component_losses": {},
+                    }
+                ]
+            },
+        ]
+
+        results = generator.generate()
+
+        trajectory_path = str(tmp_path / "optimization_trajectory.npz")
+        assert results["save_paths"]["trajectory"] == [trajectory_path]
+        assert (tmp_path / "optimization_trajectory.npz").exists()
+
+        with (
+            patch.object(generator, "_log_sequence_analysis"),
+            patch("regrex.generating.generator.wandb.run") as mock_run,
+            patch("regrex.generating.generator.wandb.log"),
+            patch("regrex.generating.generator.wandb.Table"),
+            patch("regrex.generating.generator.wandb.Artifact") as mock_artifact,
+            patch("regrex.generating.generator.wandb.log_artifact") as mock_log_artifact,
+        ):
+            mock_run.__bool__ = lambda _self: True
+            mock_run.summary = {}
+            generator.log_results(results)
+
+        mock_artifact.return_value.add_file.assert_any_call(trajectory_path)
+        mock_log_artifact.assert_called_once_with(mock_artifact.return_value)
+
+    def test_flattens_repeated_and_multi_target_histories(self, tmp_path) -> None:
+        generator = _make_generator()
+        generator.output_path = tmp_path
+
+        paths = generator._save_optimization_trajectories([[{"trajectory": []}], [{"trajectory": []}]])
+
+        assert paths == []
 
 
 class TestSaveSequences:
@@ -1792,9 +2322,10 @@ class TestSaveSequences:
             output_path=str(tmp_path),
         )
         results = gen.generate()
-        assert (tmp_path / "designed_sequence_rank1.txt").exists()
-        assert (tmp_path / "designed_sequence_rank2.txt").exists()
-        assert (tmp_path / "designed_sequence_rank3.txt").exists()
+        # No generation_objective, so the candidates are unordered draws, not ranks.
+        assert (tmp_path / "designed_sequence_sample1.txt").exists()
+        assert (tmp_path / "designed_sequence_sample2.txt").exists()
+        assert (tmp_path / "designed_sequence_sample3.txt").exists()
         assert len(results["save_paths"]["designed"]) == 3
 
     @patch("regrex.generating.generator.ledidi_with_callback")
@@ -2031,6 +2562,8 @@ class TestHeterogeneousMultiModelTrackNames:
         meta1 = {
             "track_names_resolved": ["a", "b"],
             "track_indices": [0, 1],
+            "on_target_prediction_indices": [0, 1],
+            "selected_tracks": [0, 1],
             "signal_values": [1.0, 2.0],
             "track_spec": {"a": 1.0, "b": 2.0},
             "sparsity_mode": "ignore",
@@ -2040,6 +2573,8 @@ class TestHeterogeneousMultiModelTrackNames:
         meta2 = {
             "track_names_resolved": ["c"],
             "track_indices": [0],
+            "on_target_prediction_indices": [0],
+            "selected_tracks": None,
             "signal_values": [3.0],
             "track_spec": {"c": 3.0},
             "sparsity_mode": "zero",
@@ -2049,11 +2584,12 @@ class TestHeterogeneousMultiModelTrackNames:
         agg = LedidiGenerator._aggregate_metadata([meta1, meta2])
 
         assert agg["track_names_resolved"] == ["a", "b", "c"]
-        # meta2 indices should be offset by meta1's n_total_tracks (5)
-        assert agg["track_indices"] == [0, 1, 5]
+        # meta2 indices are offset by the two predictions selected from meta1
+        assert agg["prediction_indices"] == [0, 1, 2]
         assert agg["signal_values"] == [1.0, 2.0, 3.0]
         assert agg["track_spec"] == {"a": 1.0, "b": 2.0, "c": 3.0}
-        assert agg["sparsity_mode"] == "zero"  # non-ignore wins
+        assert agg["sparsity_mode"] == "mixed"
+        assert agg["n_prediction_tracks"] == 5
         assert agg["n_specified_tracks"] == 3
         assert agg["n_total_tracks"] == 8  # 5 + 3
 
@@ -2061,7 +2597,7 @@ class TestHeterogeneousMultiModelTrackNames:
         """_aggregate_metadata with empty list returns sensible defaults."""
         agg = LedidiGenerator._aggregate_metadata([])
         assert agg["track_names_resolved"] is None
-        assert agg["track_indices"] == []
+        assert agg["prediction_indices"] == []
         assert agg["signal_values"] == []
         assert agg["sparsity_mode"] == "ignore"
 
@@ -2070,6 +2606,8 @@ class TestHeterogeneousMultiModelTrackNames:
         meta1 = {
             "track_names_resolved": ["a"],
             "track_indices": [0],
+            "on_target_prediction_indices": [0],
+            "selected_tracks": None,
             "signal_values": [1.0],
             "track_spec": {"a": 1.0},
             "sparsity_mode": "ignore",
@@ -2079,6 +2617,8 @@ class TestHeterogeneousMultiModelTrackNames:
         meta2 = {
             "track_names_resolved": None,
             "track_indices": [],
+            "on_target_prediction_indices": [],
+            "selected_tracks": None,
             "signal_values": [],
             "track_spec": {},
             "sparsity_mode": "ignore",
@@ -2087,7 +2627,7 @@ class TestHeterogeneousMultiModelTrackNames:
         }
         agg = LedidiGenerator._aggregate_metadata([meta1, meta2])
         assert agg["track_names_resolved"] == ["a"]
-        assert agg["track_indices"] == [0]
+        assert agg["prediction_indices"] == [0]
         assert agg["n_total_tracks"] == 13  # 3 + 10
 
 
@@ -2177,8 +2717,9 @@ class TestMultiModelTrackTargetsGenerate:
         assert results["target_predictions"].shape == (1, 2)
         # First model should have name-based metadata
         assert results["target_metadata"][0]["track_names_resolved"] == ["alpha"]
-        # Second model has index-based metadata (no track_names_resolved)
-        assert results["target_metadata"][1]["track_names_resolved"] is None
+        # Index selection is resolved against the second oracle, not the first.
+        assert results["target_metadata"][1]["track_names_resolved"] == ["gamma"]
+        assert results["target_metadata"][1]["track_indices"] == [0]
 
 
 class TestMultiModelFastaOutput:
@@ -2249,8 +2790,8 @@ class TestMultiModelFastaOutput:
         assert "optimized_predictions" in fasta
 
     @patch("regrex.generating.generator.ledidi_with_callback")
-    def test_single_model_fasta_backward_compat(self, mock_ledidi_with_callback, tmp_path):
-        """Single-model index-based FASTA output uses legacy format."""
+    def test_single_model_fasta_names_selected_tracks(self, mock_ledidi_with_callback, tmp_path):
+        """Index-selected FASTA predictions use their biological track names."""
         model = MockEnformer(track_value=1.0)
         provider = RandomSequenceProvider(length=256, random_state=42)
 
@@ -2271,9 +2812,9 @@ class TestMultiModelFastaOutput:
         fasta = (tmp_path / "sequences.fasta").read_text()
         assert ">original sequence" in fasta
         assert ">designed" in fasta
-        # Legacy format includes prediction and improvement
-        assert "prediction=" in fasta
-        assert "improvement=" in fasta
+        assert ">optimized_predictions: track_0: 1.00" in fasta
+        parsed = parse_design_fasta(str(tmp_path / "sequences.fasta"))
+        assert parsed["opt_track_0"].tolist() == [1.0]
 
 
 class TestEmptyModelsValidation:
@@ -2570,3 +3111,340 @@ class TestDesignOracleFill:
         configs = target_configs if isinstance(target_configs, ListConfig) else [target_configs]
         assert all(isinstance(config, DictConfig) for config in configs)
         assert all(config.fill.strategy == "dinucleotide_shuffle" for config in configs)
+
+
+class _StatefulComponent(ObjectiveComponent):
+    def __init__(self) -> None:
+        super().__init__(name="stateful")
+        self.register_buffer("scale", torch.tensor(1.0))
+        self.bias = torch.nn.Parameter(torch.tensor(0.0), requires_grad=False)
+
+    def per_sequence_loss(self, predictions: torch.Tensor) -> torch.Tensor:
+        self._validate_predictions(predictions)
+        selected = predictions.index_select(1, self.on_target_indices)
+        return -(selected * self.scale + self.bias).mean(dim=-1)
+
+
+class _TrackingObjective(WeightedCompositeObjective):
+    def __init__(self, component: ObjectiveComponent) -> None:
+        super().__init__([component])
+        self.moved_to: torch.device | None = None
+
+    def to(self, device: torch.device) -> "_TrackingObjective":
+        result = super().to(device)
+        self.moved_to = device
+        return result
+
+
+def _first_three_a_prediction(x: torch.Tensor, **_kwargs) -> torch.Tensor:
+    return x[:, 0, :3] + 1
+
+
+class TestGenerationObjectiveIntegration:
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_objective_drives_optimization_ranking_and_diagnostics(self, mock_ledidi_with_callback, tmp_path) -> None:
+        model = MockEnformer(output_shape=(1, 3))
+
+        model.predict_on_design = _first_three_a_prediction
+        optimized = torch.zeros(3, 4, 16)
+        optimized[:, 1, :] = 1
+        optimized[:, 0, 0] = torch.tensor([0.1, 0.9, 0.5])
+        optimized[:, 1, 0] = 1 - optimized[:, 0, 0]
+        mock_ledidi_with_callback.return_value = optimized
+        objective = WeightedCompositeObjective([MeanOnStrength()])
+        generator = LedidiGenerator(
+            models=[model],
+            sequence_provider=RandomSequenceProvider(length=16, random_state=42),
+            target_configs={
+                "target_names": ["track_0"],
+                "sparsity_mode": "zero",
+                "fuzzy_match": False,
+            },
+            generation_objective=objective,
+            output_path=str(tmp_path),
+        )
+
+        results = generator.generate()
+
+        torch.testing.assert_close(
+            results["designed_predictions"][:, 0],
+            torch.tensor([1.9, 1.5, 1.1], device=results["designed_predictions"].device),
+        )
+        assert results["targets_derived_from_model"] is True
+        assert results["target_predictions"] is None
+        assert results["target_metadata"][0]["track_spec"] == {}
+        assert results["target_metadata"][0]["signal_values"] == []
+        assert results["target_metadata"][0]["track_names_resolved"] == ["track_0"]
+        assert results["objective_losses"] is not None
+        assert set(results["objective_component_losses"]) == {"mean_on_strength"}
+        assert generator._objective_on_target_indices(results["target_metadata"]) == [0]
+        adapted_loss = mock_ledidi_with_callback.call_args.kwargs["output_loss"]
+        torch.testing.assert_close(
+            adapted_loss(results["designed_predictions"], mock_ledidi_with_callback.call_args.args[2]),
+            objective(results["designed_predictions"]),
+        )
+        internal_targets = mock_ledidi_with_callback.call_args.args[2]
+        per_sequence_losses = adapted_loss.per_sequence_loss(
+            results["designed_predictions"],
+            internal_targets,
+        )
+        component_losses = adapted_loss.component_per_sequence_losses(
+            results["designed_predictions"],
+            internal_targets,
+        )
+        torch.testing.assert_close(per_sequence_losses, results["objective_losses"])
+        assert set(component_losses) == {"mean_on_strength"}
+        torch.testing.assert_close(component_losses["mean_on_strength"], results["objective_losses"])
+
+        designed_text = (tmp_path / "designed_sequence_rank1.txt").read_text()
+        fasta = (tmp_path / "sequences.fasta").read_text()
+        assert "# Target:" not in designed_text
+        assert "selected tracks: track_0" in fasta
+        assert "track_0: 0.0" not in fasta
+        assert "optimized_predictions: track_0: 1.90" in fasta
+
+        reporting_results = dict(results, save_paths=None)
+        with (
+            patch.object(generator, "_log_sequence_analysis"),
+            patch("regrex.generating.generator.wandb.run") as mock_run,
+            patch("regrex.generating.generator.wandb.log"),
+            patch("regrex.generating.generator.wandb.Table") as mock_table,
+        ):
+            mock_run.__bool__ = lambda _self: True
+            mock_run.summary = {}
+            generator.log_results(reporting_results)
+
+        per_track_call = next(call for call in mock_table.call_args_list if call.kwargs["columns"][0] == "Track")
+        assert "Target" not in per_track_call.kwargs["columns"]
+        assert per_track_call.kwargs["data"][0][0] == "track_0"
+        assert per_track_call.kwargs["data"][0][2] == "1.9000"
+        summary_call = next(call for call in mock_table.call_args_list if call.kwargs["columns"] == ["Metric", "Value"])
+        assert all(row[0] != "target_prediction (mean)" for row in summary_call.kwargs["data"])
+
+        with (
+            patch("regrex.generating.generator.wandb.run") as mock_run,
+            patch("regrex.generating.generator.wandb.log"),
+            patch("regrex.generating.generator.wandb.Image"),
+            patch("matplotlib.pyplot.subplots", return_value=(Mock(), Mock())),
+            patch("matplotlib.pyplot.close"),
+            patch("matplotlib.pyplot.xticks"),
+            patch("matplotlib.pyplot.yticks"),
+            patch("matplotlib.pyplot.tight_layout"),
+            patch("seaborn.heatmap") as mock_heatmap,
+        ):
+            mock_run.__bool__ = lambda _self: True
+            generator._log_sequence_analysis(results)
+
+        assert all("Target" not in call.kwargs["yticklabels"] for call in mock_heatmap.call_args_list)
+        assert mock_heatmap.call_args_list[0].kwargs["xticklabels"] == model.target_names
+        assert mock_heatmap.call_args_list[1].kwargs["xticklabels"] == model.target_names
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_objective_registered_state_moves_to_generation_device(self, mock_ledidi_with_callback, tmp_path) -> None:
+        component = _StatefulComponent()
+        objective = _TrackingObjective(component)
+        mock_ledidi_with_callback.side_effect = lambda _oracle, x, _targets, **_kwargs: x.detach()
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 1))],
+            sequence_provider=RandomSequenceProvider(length=16, random_state=42),
+            target_configs={
+                "target_names": ["track_0"],
+                "sparsity_mode": "ignore",
+                "fuzzy_match": False,
+            },
+            generation_objective=objective,
+            output_path=str(tmp_path),
+        )
+
+        results = generator.generate()
+
+        generation_device = results["original_predictions"].device
+        assert objective.moved_to is not None
+        assert objective.moved_to.type == generation_device.type
+        assert component.scale.device == generation_device
+        assert component.bias.device == generation_device
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_canonical_ledidi_losses_and_weight_are_untouched(self, mock_ledidi_with_callback, tmp_path) -> None:
+        output_loss = torch.nn.MSELoss()
+        input_loss = torch.nn.L1Loss(reduction="sum")
+        mock_ledidi_with_callback.side_effect = lambda _oracle, x, _targets, **_kwargs: x.detach()
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 1))],
+            sequence_provider=RandomSequenceProvider(length=16, random_state=42),
+            target_configs={"tracks": [0], "signals": [2.0]},
+            ledidi_params={"output_loss": output_loss, "input_loss": input_loss, "l": 0.37},
+            output_path=str(tmp_path),
+        )
+
+        results = generator.generate()
+
+        kwargs = mock_ledidi_with_callback.call_args.kwargs
+        assert kwargs["output_loss"] is output_loss
+        assert kwargs["input_loss"] is input_loss
+        assert kwargs["l"] == 0.37
+        assert "objective_losses" not in results
+        assert "objective_component_losses" not in results
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_objective_rejects_mixed_threshold_free_and_valued_models(
+        self, mock_ledidi_with_callback, tmp_path
+    ) -> None:
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 1)), MockEnformer(output_shape=(1, 1))],
+            sequence_provider=RandomSequenceProvider(length=16, random_state=42),
+            target_configs=[
+                {"target_names": ["track_0"], "sparsity_mode": "ignore", "fuzzy_match": False},
+                {"track_targets": {"track_0": 2.0}, "sparsity_mode": "ignore", "fuzzy_match": False},
+            ],
+            generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
+            output_path=str(tmp_path),
+        )
+
+        with pytest.raises(ValueError, match="mixing threshold-free target_names with valued target configurations"):
+            generator.generate()
+
+        mock_ledidi_with_callback.assert_not_called()
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_objective_rejects_mixed_sparsity_modes(self, mock_ledidi_with_callback, tmp_path) -> None:
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 2)), MockEnformer(output_shape=(1, 2))],
+            sequence_provider=RandomSequenceProvider(length=16, random_state=42),
+            target_configs=[
+                {"track_targets": {"track_0": 2.0}, "sparsity_mode": "ignore", "fuzzy_match": False},
+                {"track_targets": {"track_0": 2.0}, "sparsity_mode": "zero", "fuzzy_match": False},
+            ],
+            generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
+            output_path=str(tmp_path),
+        )
+
+        with pytest.raises(ValueError, match="mixing sparsity_mode='ignore' and 'zero'"):
+            generator.generate()
+
+        mock_ledidi_with_callback.assert_not_called()
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_threshold_free_multimodel_duplicate_tracks_round_trip(self, mock_ledidi_with_callback, tmp_path) -> None:
+        mock_ledidi_with_callback.side_effect = lambda _oracle, x, _targets, **_kwargs: x.detach()
+        generator = LedidiGenerator(
+            models=[
+                MockEnformer(output_shape=(1, 1), track_value=1.0),
+                MockEnformer(output_shape=(1, 1), track_value=2.0),
+            ],
+            sequence_provider=RandomSequenceProvider(length=16, random_state=42),
+            target_configs=[
+                {"target_names": ["track_0"], "sparsity_mode": "ignore", "fuzzy_match": False},
+                {"target_names": ["track_0"], "sparsity_mode": "ignore", "fuzzy_match": False},
+            ],
+            generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
+            output_path=str(tmp_path),
+        )
+
+        generator.generate()
+        row = parse_design_fasta(str(tmp_path / "sequences.fasta")).iloc[0]
+
+        assert row["target_names"] == ["model_1/track_0", "model_2/track_0"]
+        assert row["selected_tracks"] == ["model_1/track_0", "model_2/track_0"]
+        assert row["opt_model_1/track_0"] == pytest.approx(1.0)
+        assert row["opt_model_2/track_0"] == pytest.approx(2.0)
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_threshold_free_multimodel_duplicate_tracks_zero_mode_round_trip(
+        self, mock_ledidi_with_callback, tmp_path
+    ) -> None:
+        mock_ledidi_with_callback.side_effect = lambda _oracle, x, _targets, **_kwargs: x.detach()
+        generator = LedidiGenerator(
+            models=[
+                MockEnformer(output_shape=(1, 3), track_value=1.0),
+                MockEnformer(output_shape=(1, 3), track_value=2.0),
+            ],
+            sequence_provider=RandomSequenceProvider(length=16, random_state=42),
+            target_configs=[
+                {"target_names": ["track_1"], "sparsity_mode": "zero", "fuzzy_match": False},
+                {"target_names": ["track_1"], "sparsity_mode": "zero", "fuzzy_match": False},
+            ],
+            generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
+            output_path=str(tmp_path),
+        )
+
+        generator.generate()
+        row = parse_design_fasta(str(tmp_path / "sequences.fasta")).iloc[0]
+
+        assert row["selected_tracks"] == ["model_1/track_1", "model_2/track_1"]
+        assert row["opt_model_1/track_1"] == pytest.approx(1.0)
+        assert row["opt_model_2/track_1"] == pytest.approx(2.0)
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_off_target_component_rejects_ignore_mode_without_off_outputs(
+        self, mock_ledidi_with_callback, tmp_path
+    ) -> None:
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 3))],
+            sequence_provider=RandomSequenceProvider(length=16, random_state=42),
+            target_configs={
+                "target_names": ["track_0"],
+                "sparsity_mode": "ignore",
+                "fuzzy_match": False,
+            },
+            generation_objective=WeightedCompositeObjective([QuietOff()]),
+            output_path=str(tmp_path),
+        )
+
+        with pytest.raises(ValueError, match="at least one off-target"):
+            generator.generate()
+
+        mock_ledidi_with_callback.assert_not_called()
+
+    def test_hydra_composes_objective_preset(self) -> None:
+        from pathlib import Path
+
+        from hydra import compose, initialize_config_dir
+        from hydra.utils import instantiate
+
+        config_dir = str(Path(__file__).parents[2] / "conf")
+        with initialize_config_dir(config_dir=config_dir, version_base=None):
+            cfg = compose(
+                config_name="config_generate",
+                overrides=["generation_objective@generator.generation_objective=composite_specificity"],
+            )
+
+        objective = instantiate(cfg.generator.generation_objective)
+        assert isinstance(objective, WeightedCompositeObjective)
+        assert [component.name for component in objective.components] == [
+            "all_on",
+            "mean_on_strength",
+            "quiet_off",
+        ]
+
+    @patch("regrex.generating.generator.ledidi_with_callback")
+    def test_iteration_callback_uses_project_wandb_keys(self, mock_ledidi_with_callback, tmp_path) -> None:
+        def run_optimizer(_oracle, x, _targets, callback, **_kwargs):
+            callback(1, 0.2, -0.4, -0.2, 3.0, 0)
+            return x.detach()
+
+        mock_ledidi_with_callback.side_effect = run_optimizer
+        generator = LedidiGenerator(
+            models=[MockEnformer(output_shape=(1, 1))],
+            sequence_provider=RandomSequenceProvider(length=16, random_state=42),
+            target_configs={"tracks": [0], "signals": [2.0]},
+            output_path=str(tmp_path),
+        )
+
+        with (
+            patch("regrex.generating.generator.wandb.run") as mock_run,
+            patch("regrex.generating.generator.wandb.log") as mock_log,
+        ):
+            mock_run.configure_mock(id="test", project="test", entity="test", url=None)
+            mock_run.__bool__ = lambda _self: True
+            generator.generate()
+
+        logged = mock_log.call_args.args[0]
+        assert set(logged) == {
+            "ledidi_realtime__iteration",
+            "ledidi_realtime__input_loss",
+            "ledidi_realtime__output_loss",
+            "ledidi_realtime__total_loss",
+            "ledidi_realtime__mean_edits",
+            "ledidi_realtime__patience_used",
+        }

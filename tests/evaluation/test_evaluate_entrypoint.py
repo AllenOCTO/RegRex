@@ -19,7 +19,7 @@ def test_build_manifest_returns_unified_mixed_manifest() -> None:
             "eval": {
                 "manifest": {
                     "entries": [
-                        {"entry_type": "stage1", "model": "/tmp/a.ckpt", "dataset": "single_species_toy"},
+                        {"entry_type": "stage1", "model": "/tmp/a.ckpt", "dataset": "demo/single_species"},
                         {
                             "entry_type": "validated_enhancer_eval",
                             "model": "/tmp/b.ckpt",

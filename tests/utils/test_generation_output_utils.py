@@ -113,6 +113,14 @@ class TestParseDesignHeader:
         assert result["target_tracks"] == {"A": 1.0, "B:C": 2.0, "D:E:F": 3.0}
         assert result["design_id"] == 2
 
+    def test_selected_tracks_without_target_values(self):
+        header = ">designed seq 2 | selected tracks: DNASE:muscle, H3K27ac:liver & sparsity otherwise"
+        result = parse_design_header(header)
+
+        assert result["target_tracks"] == {}
+        assert result["selected_tracks"] == ["DNASE:muscle", "H3K27ac:liver"]
+        assert result["sparsity_mode"] == "zero"
+
     def test_bad_header_raises(self):
         """Unrecognized header format raises ValueError."""
         with pytest.raises(ValueError, match="Header format unexpected"):
@@ -173,6 +181,24 @@ class TestParseFasta:
         assert row["edits"] == "15 (3.2% of 470 bp)"
         # target_names is a list by default
         assert row["target_names"] == ["DNASE:muscle", "DNASE:prostate", "H3K27ac:liver"]
+
+    def test_threshold_free_selected_tracks_round_trip(self, tmp_path: Path):
+        fasta = tmp_path / "threshold_free.fasta"
+        fasta.write_text(
+            ">track names: DNASE:muscle, H3K27ac:liver, CTCF:K562\n"
+            ">original sequence\n"
+            "AAAA\n"
+            ">designed seq 1 | selected tracks: DNASE:muscle, H3K27ac:liver & sparsity otherwise\n"
+            ">optimized_predictions: DNASE:muscle: 3.8, H3K27ac:liver: 1.9\n"
+            ">edits: 1 (25.0% of 4 bp)\n"
+            "AAAT\n"
+        )
+
+        row = parse_design_fasta(str(fasta)).iloc[0]
+        assert row["target_names"] == ["DNASE:muscle", "H3K27ac:liver", "CTCF:K562"]
+        assert row["target_tracks"] == {}
+        assert row["selected_tracks"] == ["DNASE:muscle", "H3K27ac:liver"]
+        assert row["sparsity_mode"] == "zero"
 
     def test_target_names_as_string(self, minimal_fasta: Path):
         df = parse_design_fasta(str(minimal_fasta), target_names_as_string=True)

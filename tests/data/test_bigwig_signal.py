@@ -9,7 +9,7 @@ import pyBigWig
 import pytest
 import yaml
 
-from regrex.data.bigwig_signal import BigWigSignalReader, load_bigwig_reader
+from regrex.data.preparation.bigwig_signal import BigWigSignalReader, load_bigwig_reader
 from regrex.evaluation.score_source import BigWigScoreSource, SequenceScoreSource, build_score_source
 from regrex.models.base import BaseModel
 

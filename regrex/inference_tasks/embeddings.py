@@ -8,7 +8,7 @@ import seaborn as sns
 import torch
 from omegaconf import DictConfig, OmegaConf
 
-from regrex.data.base import BaseSequenceData
+from regrex.data.inputs.base import BaseSequenceData
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
@@ -25,13 +25,13 @@ def run_embeddings(
 
     Output filenames default to ``embeddings.pt``, ``metadata_with_embeddings.tsv``,
     and ``{umap,tsne,pca}.png`` but can be overridden via the config:
-    ``embeddings.embeddings_filename``, ``embeddings.metadata_filename``, and
-    ``embeddings.{umap,tsne,pca}.filename``.
+    ``method.embeddings_filename``, ``method.metadata_filename``, and
+    ``method.{umap,tsne,pca}.filename``.
 
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying encoded sequences and optional metadata.
-        cfg: Full inference config.
+        cfg: Full config with embedding parameters in ``method``.
         output_dir: Directory for saved outputs.
 
     Returns:
@@ -39,7 +39,7 @@ def run_embeddings(
     """
     from regrex.interpretation import extract_layer_embeddings
 
-    emb_cfg = cfg.embeddings
+    emb_cfg = cfg.method
     species_col = cfg.data.get("species_column")
     default_species = cfg.get("species")
     meta = seq_data.metadata_df if seq_data.metadata_df is not None else pd.DataFrame(index=range(len(seq_data)))

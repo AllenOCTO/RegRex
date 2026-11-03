@@ -5,7 +5,7 @@ from pathlib import Path
 import torch
 from omegaconf import DictConfig
 
-from regrex.data.base import BaseSequenceData
+from regrex.data.inputs.base import BaseSequenceData
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
@@ -27,13 +27,13 @@ def run_marginalization(
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying the encoded sequences.
-        cfg: Full inference config.
+        cfg: Full config with marginalization parameters in ``method``.
         device: Torch device string.
         output_dir: Directory for saved outputs.
     """
     from regrex.interpretation import run_marginalization_analysis
 
-    marg_cfg = cfg.marginalization
+    marg_cfg = cfg.method
     motifs = marg_cfg.get("motifs", [])
 
     if not motifs:

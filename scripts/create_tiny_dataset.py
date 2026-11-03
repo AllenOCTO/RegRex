@@ -16,116 +16,322 @@ python scripts/create_tiny_dataset.py \
 """
 
 import argparse
+import hashlib
+import json
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
+from uuid import uuid4
 
 import numpy as np
 import pandas as pd
+import xarray as xr
 import zarr
 
+from regrex.data.storage.annotation_storage import publish, resolve
+from regrex.data.storage.annotations import PROVENANCE_ATTR, AxisName, MissingAnnotationError
+from regrex.data.storage.dataset_store import (
+    DATASET_ZARR_FORMAT,
+    AnnotationInventory,
+    open_store,
+    read_inventory,
+    species_group,
+    stamp_schema_version,
+)
+from regrex.data.storage.store_arrays import validate_species_arrays
 from regrex.utils.logger import setup_logger
+
+_TRACK_NAME_ATTRS = ("celltype_names", "n_celltypes", "descriptions")
+"""Group/array attrs describing track identity; that identity lives in the ``tracks`` annotation,
+so these are never copied into the tiny store."""
 
 logger = setup_logger(__name__, level="DEBUG")
 
 
-def verify_dataset_integrity(
-    zarr_path: Path,
-    tables_dir: Path,
-    species: str,
-) -> bool:
-    """
-    Verify dataset integrity between zarr and parquet.
+@dataclass(frozen=True)
+class _PreparedSpecies:
+    """Verified source metadata and sampled positions for one species."""
+
+    name: str
+    indices: list[int]
+    sequences: xr.Dataset | None
+    sequence_dim: str | None
+    tracks: xr.Dataset | None
+    sequence_source: dict[str, object] | None
+    track_source: dict[str, object] | None
+    split: pd.Series | None
+    sampling: dict[str, object]
+
+
+def verify_dataset_integrity(zarr_path: Path, species: str) -> bool:
+    """Verify core arrays and sequence-annotation alignment for one species.
 
     Args:
-        zarr_path: Path to zarr store
-        tables_dir: Path to tables directory
-        species: Species name
+        zarr_path: Path to Zarr store.
+        species: Species name.
+
     Returns:
-        bool: True if integrity checks pass
+        True if integrity checks pass.
     """
     logger.info(f"[{species}] Verifying dataset integrity...")
+    root = open_store(zarr_path)
+    try:
+        group = species_group(root, species)
+        n_rows, _output_bins, _n_tracks = validate_species_arrays(group, label=f"[{species}]")
+        inventory = read_inventory(root)
+        try:
+            coords = resolve(zarr_path, species, "sequences", root=root, inventory=inventory).read()
+        except MissingAnnotationError:
+            logger.warning(f"[{species}] No sequence annotation in the tiny dataset; skipping annotation checks.")
+            return True
 
-    # Load zarr
-    zarr_group = zarr.open(str(zarr_path), mode="r")
-    if species not in zarr_group:
-        logger.error(f"[{species}] species not found in zarr!")
-        return False
-
-    specie_group = zarr_group[species]
-
-    # Load coords
-    coords_path = tables_dir / f"{species}_coords.parquet"
-    if not coords_path.exists():
-        logger.error(f"[{species}] Coords file not found: {coords_path}")
-        return False
-
-    coords = pd.read_parquet(coords_path)
-
-    # Check if lengths match
-    zarr_len = specie_group["seq"].shape[0]
-    coords_len = len(coords)
-
-    if zarr_len != coords_len:
-        logger.error(f"[{species}] Length mismatch! zarr: {zarr_len}, parquet: {coords_len}")
-        return False
-
-    logger.info(f"[{species}] ✓ Lengths match: {zarr_len} samples")
-
-    # Check if index is sequential 0-based
-    if not coords.index.equals(pd.RangeIndex(len(coords))):
-        logger.error(
-            f"[{species}] Parquet index is not sequential 0-based! "
-            f"Index: min={coords.index.min()}, max={coords.index.max()}, len={len(coords)}"
-        )
-        return False
-
-    logger.info(f"[{species}] ✓ Index is sequential 0-based")
-
-    # Check if id in parquet matches id in zarr
-    if "id" not in specie_group:
-        logger.warning(f"[{species}] No 'id' array in zarr, skipping ID verification")
-        logger.info(f"[{species}] ✓ Basic integrity verified")
+        if not coords.index.equals(pd.RangeIndex(len(coords))):
+            logger.error(f"[{species}] sequence annotation index is not sequential 0-based.")
+            return False
+        ids = np.asarray(cast(zarr.Array, group["id"])[:])
+        annotation_ids = np.asarray(coords["id"])
+        if not np.array_equal(ids, annotation_ids):
+            logger.error(f"[{species}] Stored and annotated IDs differ.")
+            return False
+        if "split" in coords.columns:
+            split_counts = coords["split"].value_counts()
+            logger.info(
+                "[%s] Found splits: %s",
+                species,
+                ", ".join(f"{name}={count}" for name, count in sorted(split_counts.items())),
+            )
+        logger.info(f"[{species}] All integrity checks passed for {n_rows} samples.")
         return True
+    finally:
+        root.store.close()
 
-    # Load all IDs at once (more efficient than individual lookups)
-    zarr_ids = specie_group["id"][:]
-    coords_ids = coords["id"].values
 
-    # Compare all IDs
-    logger.info(f"[{species}] Comparing {zarr_len} IDs...")
-    mismatches = []
-
-    for idx in range(zarr_len):
-        if zarr_ids[idx] != coords_ids[idx]:
-            mismatches.append((idx, zarr_ids[idx], coords_ids[idx]))
-            # Only collect first 10 mismatches for reporting
-            if len(mismatches) >= 10:
-                break
-
-    if mismatches:
-        logger.error(f"[{species}] Found ID mismatches (showing first {len(mismatches)}):")
-        for idx, zarr_id, coords_id in mismatches:
-            logger.error(f"  Position {idx}: zarr='{zarr_id}', parquet='{coords_id}'")
-
-        # Count total mismatches if we stopped early
-        if len(mismatches) >= 10:
-            total_mismatches = sum(1 for i in range(zarr_len) if zarr_ids[i] != coords_ids[i])
-            logger.error(f"  Total mismatches: {total_mismatches}/{zarr_len}")
-
-        return False
-
-    logger.info(f"[{species}] ✓ All {zarr_len} IDs match perfectly!")
-
-    # Check if split column exists and has valid values
-    if "split" in coords.columns:
-        splits = coords["split"].unique()
-        split_counts = coords["split"].value_counts()
-        logger.info(f"[{species}] ✓ Found splits: {', '.join(f'{s}={split_counts[s]}' for s in sorted(splits))}")
+def _sample_positions(
+    n_rows: int, split: pd.Series | None, *, fraction: float, n_samples: int | None, seed: int
+) -> list[int]:
+    """Row positions to keep: sampled per split group when ``split`` is given, as one group
+    otherwise (no split scheme to sample within)."""
+    frame = pd.DataFrame({"_split": split if split is not None else pd.Series(["all"] * n_rows)})
+    if n_samples is not None:
+        sampled = frame.groupby("_split", group_keys=False).apply(
+            lambda x: x.sample(n=min(n_samples, len(x)), random_state=seed)
+        )
     else:
-        logger.warning(f"[{species}] No 'split' column in coords (might be chromosome-split mode)")
+        sampled = frame.groupby("_split", group_keys=False).sample(frac=fraction, random_state=seed)
+    return sorted(sampled.index.tolist())
 
-    logger.info(f"[{species}] ✓ All integrity checks passed!")
-    return True
+
+def _selection_digest(group: zarr.Group, indices: list[int]) -> str:
+    """Stable SHA-256 over the exact ordered source positions and IDs selected."""
+    source_ids = np.asarray(cast(zarr.Array, group["id"]).oindex[np.asarray(indices, dtype=np.int64)])
+    selected = [
+        {"position": int(position), "id": str(source_id)}
+        for position, source_id in zip(indices, source_ids.tolist(), strict=True)
+    ]
+    payload = json.dumps(selected, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _source_annotation(identity: dict[str, object], dataset: xr.Dataset) -> dict[str, object]:
+    """JSON-serializable identity and prior provenance of a source annotation."""
+    return {"identity": identity, "provenance": dataset.attrs.get(PROVENANCE_ATTR)}
+
+
+def _preflight_source(
+    input_zarr: Path,
+    input_root: zarr.Group,
+    inventory: AnnotationInventory,
+    species_list: list[str],
+    *,
+    fraction: float,
+    n_samples: int | None,
+    seed: int,
+) -> list[_PreparedSpecies]:
+    """Validate every requested source species and annotation before destination writes."""
+    unknown = [name for name in species_list if not isinstance(input_root.get(name), zarr.Group)]
+    if unknown:
+        available = sorted(name for name in input_root.group_keys() if isinstance(input_root.get(name), zarr.Group))
+        msg = f"Species {unknown} not found in the source store; available groups: {available}."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    prepared: list[_PreparedSpecies] = []
+    for name in species_list:
+        group = species_group(input_root, name)
+        n_rows, _output_bins, _n_tracks = validate_species_arrays(group, label=f"[{name}]")
+
+        sequences_entry = inventory.entry_for(name, "sequences")
+        if sequences_entry is None:
+            logger.warning(f"[{name}] No sequence annotation in the source; sampling uniformly.")
+            sequences_ds = None
+            sequence_dim = None
+            sequence_source = None
+        else:
+            sequences_ref = resolve(input_zarr, name, "sequences", root=input_root, inventory=inventory)
+            sequences_ds = sequences_ref.dataset()
+            sequence_dim = sequences_ref.axis.dim
+            sequence_source = _source_annotation(sequences_ref.identity(), sequences_ds)
+
+        tracks_entry = inventory.entry_for(name, "tracks")
+        if tracks_entry is None:
+            tracks_ds = None
+            track_source = None
+        else:
+            tracks_ref = resolve(input_zarr, name, "tracks", root=input_root, inventory=inventory)
+            tracks_ds = tracks_ref.dataset()
+            track_source = _source_annotation(tracks_ref.identity(), tracks_ds)
+
+        split = None
+        if sequences_ds is not None:
+            if "split" in sequences_ds.data_vars:
+                split = pd.Series(np.asarray(sequences_ds["split"].values))
+            else:
+                logger.warning(f"[{name}] sequence annotation has no 'split' column; sampling uniformly.")
+        indices = _sample_positions(n_rows, split, fraction=fraction, n_samples=n_samples, seed=seed)
+        sampling: dict[str, object] = {
+            "seed": int(seed),
+            "selected_rows_sha256": _selection_digest(group, indices),
+        }
+        if n_samples is None:
+            sampling["fraction"] = float(fraction)
+        else:
+            sampling["n_samples"] = int(n_samples)
+        prepared.append(
+            _PreparedSpecies(
+                name,
+                indices,
+                sequences_ds,
+                sequence_dim,
+                tracks_ds,
+                sequence_source,
+                track_source,
+                split,
+                sampling,
+            )
+        )
+    return prepared
+
+
+def _write_staged_store(
+    input_zarr: Path,
+    input_root: zarr.Group,
+    staged_zarr: Path,
+    prepared: list[_PreparedSpecies],
+) -> None:
+    """Write a fully preflighted subset to a new staged store."""
+    destination_root = zarr.open_group(str(staged_zarr), mode="w", zarr_format=DATASET_ZARR_FORMAT)
+    if not isinstance(destination_root, zarr.Group):
+        msg = f"Expected a Zarr group at {staged_zarr}, got {type(destination_root).__name__}."
+        logger.error(msg)
+        raise TypeError(msg)
+    stamp_schema_version(destination_root)
+    try:
+        for item in prepared:
+            logger.info(f"Processing {item.name}...")
+            source_group = species_group(input_root, item.name)
+            destination_group = destination_root.create_group(item.name)
+            destination_group.attrs.update(
+                {key: value for key, value in source_group.attrs.items() if key not in _TRACK_NAME_ATTRS}
+            )
+            for array_name in source_group.array_keys():
+                logger.debug(f"  Subsetting {item.name}/{array_name}...")
+                source_array = cast(zarr.Array, source_group[array_name])
+                indices = np.asarray(item.indices, dtype=np.int64)
+                subsetted_data = np.asarray(source_array.oindex[indices])
+                destination_array = destination_group.create_array(
+                    array_name, data=subsetted_data, chunks=source_array.chunks
+                )
+                destination_array.attrs.update(
+                    {key: value for key, value in source_array.attrs.items() if key not in _TRACK_NAME_ATTRS}
+                )
+
+            source = {"store": str(input_zarr), "species": item.name}
+            provenance: dict[str, object] = {
+                "n_sampled_rows": len(item.indices),
+                "sampling": item.sampling,
+            }
+            if item.sequences is not None:
+                assert item.sequence_dim is not None
+                assert item.sequence_source is not None
+                publish(
+                    staged_zarr,
+                    item.name,
+                    "sequences",
+                    item.sequences.isel({item.sequence_dim: item.indices}),
+                    produced_by="scripts/create_tiny_dataset.py",
+                    provenance={
+                        **provenance,
+                        "subsetted_from": {**source, "annotation": item.sequence_source},
+                    },
+                )
+            else:
+                logger.info(f"[{item.name}] No sequence annotation to copy.")
+            if item.tracks is not None:
+                assert item.track_source is not None
+                publish(
+                    staged_zarr,
+                    item.name,
+                    "tracks",
+                    item.tracks,
+                    produced_by="scripts/create_tiny_dataset.py",
+                    provenance={
+                        **provenance,
+                        "subsetted_from": {**source, "annotation": item.track_source},
+                    },
+                )
+            else:
+                logger.info(f"[{item.name}] No tracks annotation to copy.")
+
+            if item.split is not None:
+                subset_split = item.split.iloc[np.asarray(item.indices, dtype=np.int64)]
+                logger.info(f"SUCCESS: {item.name} complete: {len(item.indices)} samples total.")
+                logger.info(
+                    f"train: {int((subset_split == 'train').sum())}, "
+                    f"val: {int((subset_split == 'val').sum())}, "
+                    f"test: {int((subset_split == 'test').sum())}"
+                )
+            else:
+                logger.info(f"SUCCESS: {item.name} complete: {len(item.indices)} samples total (no split scheme).")
+    finally:
+        destination_root.store.close()
+
+
+def _verify_staged_store(staged_zarr: Path, prepared: list[_PreparedSpecies]) -> None:
+    """Verify core arrays and every registered annotation in the staged result."""
+    root = open_store(staged_zarr)
+    try:
+        inventory = read_inventory(root)
+        for item in prepared:
+            validate_species_arrays(species_group(root, item.name), label=f"[{item.name}]")
+            expected: dict[AxisName, bool] = {
+                "sequences": item.sequences is not None,
+                "tracks": item.tracks is not None,
+            }
+            for axis, should_exist in expected.items():
+                entry = inventory.entry_for(item.name, axis)
+                if (entry is not None) != should_exist:
+                    raise ValueError(f"[{item.name}] staged {axis} annotation presence differs from the source.")
+                if entry is not None:
+                    resolve(staged_zarr, item.name, axis, root=root, inventory=inventory)
+    finally:
+        root.store.close()
+
+
+def _install_staged_store(staged_zarr: Path, output_zarr: Path) -> None:
+    """Replace the destination only after staging succeeds, restoring it if installation fails."""
+    backup = output_zarr.with_name(f".{output_zarr.name}.{uuid4().hex}.backup")
+    had_destination = output_zarr.exists()
+    if had_destination:
+        output_zarr.replace(backup)
+    try:
+        staged_zarr.replace(output_zarr)
+    except BaseException:
+        if had_destination:
+            backup.replace(output_zarr)
+        raise
+    if had_destination:
+        shutil.rmtree(backup, ignore_errors=True)
 
 
 def create_tiny_multispecie_zarr(
@@ -133,9 +339,9 @@ def create_tiny_multispecie_zarr(
     output_path: Path,
     species_list: list[str],
     fraction: float = 0.1,
-    n_samples: int = None,
+    n_samples: int | None = None,
     seed: int = 42,
-):
+) -> None:
     """
     Create a tiny zarr dataset by sampling from full dataset.
 
@@ -148,121 +354,42 @@ def create_tiny_multispecie_zarr(
         seed: Random seed
 
     """
-    np.random.seed(seed)
-
-    # Open input zarr
     input_zarr = input_path / "dataset.zarr"
-    input_tables_dir = input_path / "tables"
-    for dname, dpath in {
-        "input_zarr": input_zarr,
-        "input_tables_dir": input_tables_dir,
-    }.items():
-        if not dpath.exists():
-            msg = f"Expecting {dname} at {dpath}, but not found."
-            logger.error(msg)
-            raise FileNotFoundError(msg)
+    if not input_zarr.exists():
+        msg = f"Expecting input_zarr at {input_zarr}, but not found."
+        logger.error(msg)
+        raise FileNotFoundError(msg)
 
-    # Create output directories
     output_zarr = output_path / "dataset.zarr"
-    output_tables_dir = output_path / "tables"
-    output_tables_dir.mkdir(parents=True, exist_ok=True)
-
-    if output_zarr.exists():
-        logger.warning(f"Output zarr exists, removing: {output_zarr}")
-        shutil.rmtree(output_zarr)
-
-    # Open zarr stores (no context manager needed)
-    input_root = zarr.open(str(input_zarr), mode="r")
-    destination_root = zarr.open(str(output_zarr), mode="w")
-    processed_species = []
+    staged_zarr = output_path / f".{output_zarr.name}.{uuid4().hex}.tmp"
     try:
-        # Process each specie
-        for specie in species_list:
-            logger.info(f"Processing {specie}...")
-
-            if specie not in input_root:
-                logger.warning(f"Specie {specie} not found in input zarr, skipping")
-                continue
-
-            # read in the parquet splits
-            species_table_parquet = input_tables_dir / f"{specie}_coords.parquet"
-
-            # check if table parquet exists
-            if not species_table_parquet.exists():
-                msg = f"Table parquet for specie {specie} not found at {species_table_parquet}"
-                logger.error(msg)
-                raise FileNotFoundError(msg)
-
-            splits_df = pd.read_parquet(species_table_parquet)
-            # check if 'split' column exists
-            if "split" not in splits_df.columns:
-                msg = f"'split' column not found in {species_table_parquet}"
-                logger.error(msg)
-                raise ValueError(msg)
-
-            if n_samples is not None:
-                splits_df = splits_df.groupby("split", group_keys=False).apply(
-                    lambda x: x.sample(n=min(n_samples, len(x)), random_state=seed)
-                )
-            else:
-                splits_df = splits_df.groupby("split", group_keys=False).sample(frac=fraction, random_state=seed)
-
-            new_indices = sorted(splits_df.index.tolist())
-            splits_df = splits_df.sort_index()
-
-            # add original index for verification later
-            splits_df["original_index"] = splits_df.index
-
-            # Create the species group in destination
-            specie_group = input_root[specie]
-            dest_specie_group = destination_root.create_group(specie)
-            dest_specie_group.attrs.update(specie_group.attrs)
-
-            # Iterate through all arrays in the species group
-            for array_name in specie_group.array_keys():
-                logger.debug(f"  Subsetting {specie}/{array_name}...")
-                arr = specie_group[array_name]
-                subsetted_data = arr.oindex[new_indices]
-                dest_arr = dest_specie_group.create_array(array_name, data=subsetted_data, chunks=arr.chunks)
-                # Copy array-level attributes
-                dest_arr.attrs.update(arr.attrs)
-
-            # save new splits
-            splits_df.reset_index(drop=True).to_parquet(output_tables_dir / f"{specie}_coords.parquet", index=False)
-
-            logger.info(f"SUCCESS: {specie} complete: {len(splits_df)} samples total.")
-            logger.info(
-                f"train: {len(splits_df[splits_df['split'] == 'train'])}, "
-                f"val: {len(splits_df[splits_df['split'] == 'val'])}, "
-                f"test: {len(splits_df[splits_df['split'] == 'test'])}"
+        input_root = open_store(input_zarr)
+        try:
+            inventory = read_inventory(input_root)
+            prepared = _preflight_source(
+                input_zarr,
+                input_root,
+                inventory,
+                species_list,
+                fraction=fraction,
+                n_samples=n_samples,
+                seed=seed,
             )
-            processed_species.append(specie)
-
-    finally:
-        # Close zarr stores
-        if hasattr(input_root, "store"):
+            output_path.mkdir(parents=True, exist_ok=True)
+            _write_staged_store(input_zarr, input_root, staged_zarr, prepared)
+        finally:
             input_root.store.close()
-        if hasattr(destination_root, "store"):
-            destination_root.store.close()
 
-    logger.info("=" * 80)
-    logger.info("VERIFYING DATA INTEGRITY")
-    logger.info("=" * 80)
+        logger.info("=" * 80)
+        logger.info("VERIFYING DATA INTEGRITY")
+        logger.info("=" * 80)
+        _verify_staged_store(staged_zarr, prepared)
+        _install_staged_store(staged_zarr, output_zarr)
+    finally:
+        if staged_zarr.exists():
+            shutil.rmtree(staged_zarr, ignore_errors=True)
 
-    # Verify integrity of the created tiny dataset
-    all_valid = True
-    for specie in processed_species:
-        is_valid = verify_dataset_integrity(output_zarr, output_tables_dir, specie)
-        if not is_valid:
-            all_valid = False
-
-    if not all_valid:
-        logger.error("Verification FAILED! Dataset may be corrupted.")
-        raise ValueError("Dataset verification failed - alignment issues detected")
-
-    logger.info("SUCCESS: All species verified successfully!")
-
-    # Create summary
+    logger.info("SUCCESS: All species verified and installed successfully!")
     logger.info("=" * 80)
     logger.info("SUMMARY")
     logger.info("=" * 80)

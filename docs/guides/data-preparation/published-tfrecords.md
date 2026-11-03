@@ -2,7 +2,7 @@
 
 Design note for ingesting the published **Enformer** (Basenji2 "barnyard") and **Borzoi**
 TFRecord training sets into the RegRex zarr layout, so models can be trained/benchmarked on the
-*same* data and splits as the released models. Converter: `regrex/data/tfr_to_zarr.py`; one-shot
+*same* data and splits as the released models. Converter: `regrex/data/preparation/tfr_to_zarr.py`; one-shot
 reproduction: `scripts/convert_published_tfrecords.py`; fidelity check: `scripts/validate_tfr_zarr.py`.
 
 ## Datasets
@@ -16,7 +16,8 @@ reproduction: `scripts/convert_published_tfrecords.py`; fidelity check: `scripts
 | Records (h / m) | 38,171 / 33,521 | 55,497 / 49,369 |
 
 Output: `gs://s2f-data/datasets/multi-species/{enformer_barnyard,borzoi_paper}/dataset.zarr`
-(one group per species; `tables/<species>_coords.parquet` sidecar).
+(one group per species, with its `sequences` annotation registered under
+`<species>/annotations/sequences`).
 
 ## Design decisions (Borzoi, `needs-design`)
 
@@ -31,8 +32,9 @@ Output: `gs://s2f-data/datasets/multi-species/{enformer_barnyard,borzoi_paper}/d
 - **Splits are cross-validation, not a fixed partition.** The 8 folds are a homology-blocked
   partition; all four released replicates share **test=fold3 / val=fold4** and differ only by seed.
   The ground-truth `fold` column is stored, and `split` is derived from it, so any other replicate's
-  split is a one-line rewrite via `assign_splits_from_folds` (in `regrex/data/tfr_to_zarr.py`) — no
-  re-conversion of the multi-TB arrays. Enformer keeps its published train/valid/test split.
+  split is a one-line rewrite via `assign_dataset_splits_from_folds` (in `regrex/data/preparation/tfr_to_zarr.py`;
+  it rewrites the `split` variable of the dataset's registered `sequences` annotation and re-registers
+  it) — no re-conversion of the multi-TB arrays. Enformer keeps its published train/valid/test split.
 
 ## What is stored
 
@@ -40,10 +42,58 @@ Output: `gs://s2f-data/datasets/multi-species/{enformer_barnyard,borzoi_paper}/d
   is re-extracted from the genome FASTA to the full 196,608 bp window; the central 131,072 bp is
   verified base-for-base against the record. Borzoi records carry the full 524,288 bp integer
   sequence, used directly.
-- `target` `(N, bins, tracks)` float16, plus per-track attrs `celltype_names`, `descriptions`, and
-  (Borzoi) the soft-clip params `clip`/`clip_soft`/`scale`/`sum_stat`/`strand_pair` needed to invert
-  the squashed-scale transform (see #325).
-- Coords parquet: `chrom,start,end,id,left_pad,right_pad,fold,split`.
+- `target` `(N, bins, tracks)` float16, plus (Borzoi) the soft-clip params
+  `track_clip`/`track_clip_soft`/`track_scale`/`track_sum_stat`/`track_strand_pair` attrs needed
+  to invert the squashed-scale transform (see [Target space](#target-space)).
+- `tracks` annotation: `track_id`, `description`.
+- `sequences` annotation: `chromosome, start, end, id, left_pad, right_pad, wide_left_pad,
+  wide_right_pad, tgt_n_left_invalid, tgt_n_right_invalid, fold, split`. `left_pad`/`right_pad`
+  count contig-end fill in the central model-input window; `wide_left_pad`/`wide_right_pad` count
+  it over the whole stored row, including any `shift_pad` flank (equal to the central pads when
+  `shift_pad` is 0).
+
+## Target space
+
+Borzoi targets are not raw coverage. Coverage spans orders of magnitude, so baskerville
+compresses it at data-writing time (`hound_data_read.py`, `--transform_old`) and stores the
+compressed values. A Borzoi head therefore predicts in that compressed space, and its loss
+expects targets there too. Per track:
+
+```text
+v = pooled_coverage ** power                                  # power 0.75 for sum_sqrt only
+v = v if v <= clip_soft else clip_soft + sqrt(v - clip_soft)  # soft clip
+v = clip(v, -clip, clip)                                      # hard clip (lossy)
+y = scale * v
+```
+
+`regrex.data.targets.target_transforms.BorzoiSquashedScale` implements this and its inverse, driven by
+`SoftClipParams` built either from the zarr `target` attrs or from a packaged `targets.txt`
+(`load_target_metadata(species, source="borzoi")`).
+
+Three things to know:
+
+- **Parameters are per track and must not be hard-coded.** The published human tracks use at
+  least 14 distinct `(sum_stat, clip_soft, scale, clip)` combinations. `borzoi-pytorch`'s
+  `undo_squashed_scale` defaults (`clip_soft=384, track_scale=0.01, track_transform=3/4`)
+  describe 89 of 7611 tracks; applied to the 4401 `mean` ATAC/DNase/ChIP tracks they are wrong.
+  Any track subsetting must carry the parameters along via `SoftClipParams.select()`.
+- **Zarrs built from these TFRecords are already squashed** — nothing to apply. Targets binned
+  from bigWigs by `zarr_build.py` are *not*, and must be squashed before they can train or
+  fine-tune a Borzoi head.
+- **The inverse amplifies.** Undoing the compression stretches errors along with values: a 1%
+  error in model space becomes roughly 3–5% in coverage space near the ceiling, and the hard
+  clip is not recoverable at all. Predictions are deliberately not clamped to the target
+  ceiling — that ceiling is an artifact of how targets were written, not a bound on the signal,
+  and clamping would flatter metrics in exactly the high-signal regions. The inverse runs at
+  float32 or better regardless of input dtype.
+
+Two recipes exist upstream. Only `published` is implemented — the one the released Borzoi data
+and weights were built with (baskerville `--transform_old`). The `smoothed` recipe applies the
+scale before the power and adds ±1 offsets that remove the infinite derivatives `published` has
+at zero and at the soft-clip knee; requesting it raises rather than silently producing a
+different target space.
+AlphaGenome uses a third parameterization, already implemented upstream in
+`alphagenome_pytorch.heads`.
 
 ## Reproduce & verify
 

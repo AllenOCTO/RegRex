@@ -1,6 +1,6 @@
 """Tests for the shared :class:`SequenceTableDataModule` base.
 
-Split behaviour is exercised through the injected :class:`~regrex.data.splitters.Splitter`;
+Split behaviour is exercised through the injected :class:`~regrex.data.preparation.splitters.Splitter`;
 see ``test_splitters.py`` for splitter-in-isolation tests.  Here we cover the base
 directly via a minimal concrete subclass, verifying table reading, cleaning, and
 dataloader assembly with all three splitter types.
@@ -12,23 +12,10 @@ import logging
 
 import pandas as pd
 import pytest
-import torch
-from torch.utils.data import Dataset
 
-from regrex.data.sequence_table import SequenceTableDataModule
-from regrex.data.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter
-
-
-class _TinyDataset(Dataset):
-    def __init__(self, df: pd.DataFrame) -> None:
-        self.seqs = df["seq"].tolist()
-        self.tgts = df["y"].astype(float).tolist()
-
-    def __len__(self) -> int:
-        return len(self.seqs)
-
-    def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
-        return {"seq": self.seqs[idx], "target": torch.tensor(self.tgts[idx])}
+from regrex.data.loading.sequence_table import SequenceTableDataModule
+from regrex.data.preparation.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter
+from regrex.data.preparation.table_preparation import ContinuousTargets
 
 
 class _TableDM(SequenceTableDataModule):
@@ -43,11 +30,12 @@ class _TableDM(SequenceTableDataModule):
             **kwargs,
         )
 
-    def _target_columns(self) -> list[str]:
-        return ["y"]
+    def _target_recipe(self) -> ContinuousTargets:
+        return ContinuousTargets(["y"])
 
-    def _build_dataset(self, df: pd.DataFrame) -> _TinyDataset:
-        return _TinyDataset(df)
+
+def _targets(dataset) -> list[float]:
+    return [round(float(dataset[i]["target"][0, 0]), 6) for i in range(len(dataset))]
 
 
 def _write(tmp_path, rows) -> str:
@@ -160,7 +148,7 @@ def test_random_mode_different_folds_give_different_splits(tmp_path):
     for fold in range(3):
         dm = _TableDM(_write(tmp_path, rows), splitter=RandomSplitter(val_fraction=0.2, n_splits=5, fold=fold))
         dm.setup()
-        val_fingerprints.add(frozenset(dm.val_dataset.tgts))
+        val_fingerprints.add(frozenset(_targets(dm.val_dataset)))
     assert len(val_fingerprints) >= 2
 
 
@@ -178,10 +166,10 @@ def test_random_mode_no_test_split(tmp_path):
 
 def test_split_column_overlapping_sequence_column(tmp_path):
     """A split_column that collides with the sequence column must not crash on duplicate
-    df columns; the keep-list is deduped so cleaning runs and the clear domain error wins."""
+    df columns; the columns are deduplicated so cleaning runs and the clear domain error wins."""
     rows = [{"seq": "ACGTACGT", "y": 1.0}] * 4
     dm = _TableDM(_write(tmp_path, rows), splitter=ColumnSplitter("seq"))
-    # DNA values match no train/val/test label -> every row dropped -> clear empty-train error
+    # DNA values match no train/val/test label -> every row left out -> clear empty-train error
     # (not a pandas "duplicate columns" / .str-on-DataFrame failure).
     with pytest.raises(ValueError, match="Training split is empty"):
         dm.setup()
@@ -196,3 +184,36 @@ def test_blank_sequence_row_dropped(tmp_path):
     dm = _TableDM(_write(tmp_path, rows), splitter=ColumnSplitter("split"), batch_size=2)
     dm.setup()
     assert len(dm.train_dataset) == 1  # blank-sequence row dropped
+
+
+# ---------------------------------------------------------------------------
+# Shared lossless reading: the in-memory path now rejects what pandas would silently alter
+# ---------------------------------------------------------------------------
+
+
+def test_nul_byte_in_a_field_is_rejected_not_truncated(tmp_path):
+    path = tmp_path / "table.csv"
+    path.write_text("seq,y,split\nACGTACGT,1.0,train\nACGT\x00ACGT,2.0,train\nACGTACGT,3.0,val\n")
+    dm = _TableDM(str(path), splitter=ColumnSplitter("split"), batch_size=2)
+    with pytest.raises(ValueError, match=r"row 1 \(line 3\) column 'seq' contains a NUL byte"):
+        dm.setup()
+
+
+def test_repeated_header_names_are_rejected_not_renamed(tmp_path):
+    path = tmp_path / "table.csv"
+    path.write_text("seq,y,y,split\nACGTACGT,1.0,2.0,train\n")
+    dm = _TableDM(str(path), splitter=ColumnSplitter("split"), batch_size=2)
+    with pytest.raises(ValueError, match=r"header repeats column name\(s\) \['y'\]"):
+        dm.setup()
+
+
+def test_legacy_normalization_is_preserved_after_shared_reading(tmp_path, caplog):
+    """Whitespace in sequences, trimmed targets and blank-row dropping still apply on this path."""
+    path = tmp_path / "table.tsv"
+    path.write_text("seq\ty\tsplit\nACGT ACGT\t 1.0 \ttrain\n\t2.0\ttrain\nACGTACGT\t3.0\tval\n")
+    dm = _TableDM(str(path), splitter=ColumnSplitter("split"), batch_size=2)
+    with caplog.at_level(logging.WARNING):
+        dm.setup()
+    assert len(dm.train_dataset) == 1 and len(dm.val_dataset) == 1
+    assert dm.train_dataset[0]["seq"].tolist() == [0, 1, 2, 3, 0, 1, 2, 3] and _targets(dm.train_dataset) == [1.0]
+    assert "Removed internal whitespace" in caplog.text

@@ -5,6 +5,21 @@ defaults:
   timeout_minutes: 30
 
 tutorials:
+  - name: supervised_table_export
+    title: Saving a sequence table as a dataset store
+    execution: cpu
+    timeout_minutes: 10
+
+  - name: build_zarr_peak_regression
+    title: Building a peak-regression dataset store
+    execution: manual
+    reason: Requires the human M1 tutorial data (genome FASTA, merged-peaks BED and per-cell-type bigWigs) synced from s3://regrex-data/.
+
+  - name: train_dilated_cnn_peak_regression
+    title: Training a Dilated CNN for peak regression
+    execution: manual
+    reason: Requires the human M1 Zarr store from the dataset-building tutorial, a CUDA GPU with BF16 support for a full 100-epoch training run, and W&B authentication to upload metrics and run configuration to the selected project.
+
   - name: dilated_cnn_finetuning
     title: Dilated CNN finetuning
     execution: cpu
@@ -37,8 +52,14 @@ tutorials:
     gpu_count: 1
 
   - name: gradient_attribution
-    minimum_figures: 1
-    title: Gradient attribution
+    minimum_figures: 3
+    title: "Enformer attribution at a promoter, by cell type"
+    execution: gpu
+    gpu_count: 1
+
+  - name: attribution_validation_ldlr
+    minimum_figures: 4
+    title: "Enformer attribution against experiment: LDLR saturation mutagenesis"
     execution: gpu
     gpu_count: 1
 
@@ -53,6 +74,11 @@ tutorials:
     title: Model interpretation
     execution: gpu
     gpu_count: 1
+
+  - name: sequence_design
+    title: Designing sequences from Python
+    execution: cpu
+    timeout_minutes: 10
 
   - name: dilated_cnn_inference
     title: Dilated CNN inference

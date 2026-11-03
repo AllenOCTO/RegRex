@@ -4,13 +4,14 @@ import numpy as np
 import pytest
 import torch
 
-from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
+from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX, seq_to_indices, to_one_hot
 from regrex.utils.sequence_utils import (
     calculate_output_bins,
     calculate_padding,
     center_pad_or_crop,
     compute_output_bin_mapping,
     content_mask_for_length,
+    content_mask_for_padding,
     extract_sequence_signal,
     fetch_sequence,
     pad_sequence,
@@ -84,68 +85,63 @@ class TestCalculatePadding:
 class TestExtractSequenceSignal:
     """Tests for extract_sequence_signal function."""
 
-    def test_extract_centered_signal(self):
-        """Test extracting signal from centered sequence."""
-        # Mock model output: [1, 896, 5313]
-        model_output = torch.randn(1, 896, 5313)
+    # Enformer geometry: 196608 bp input, 896 output bins of 128 bp, so the outputs start 320 bins in.
+    @pytest.mark.parametrize(
+        "original_length, left_pad, bins",
+        [
+            (256, 98176, (447, 449)),  # input bins 767-768
+            (128, 98176, (447, 448)),
+            (512, 98048, (446, 450)),
+            (200, 98176, (447, 449)),  # a partly covered bin is included
+        ],
+    )
+    def test_extracts_the_output_bins_under_the_region(self, original_length, left_pad, bins):
+        model_output = torch.arange(2 * 896 * 3, dtype=torch.float32).view(2, 896, 3)
+        expected = model_output[:, bins[0] : bins[1]].clone()
+        metadata = {"original_length": original_length, "left_pad": left_pad}
 
-        # Metadata for 256bp region (2 bins) centered in 196608bp input
-        metadata = {
-            "original_length": 256,
-            "left_pad": 98176,  # divisible by 128
-        }
+        signal = extract_sequence_signal(model_output, metadata, bin_size=128, input_length=196608)
 
-        signal = extract_sequence_signal(model_output, metadata, bin_size=128)
+        torch.testing.assert_close(signal, expected)
 
-        # Should extract 2 bins (256 / 128 = 2)
-        expected_bins = 2
-        assert signal.shape == (1, expected_bins, 5313)
+    def test_borzoi_center_crop_offset(self):
+        """Test that Borzoi input bins map to center-cropped output bins."""
+        model_output = torch.arange(6144).reshape(1, 6144)
+        metadata = {"original_length": 64, "left_pad": 262112}
 
-    def test_extract_single_bin(self):
-        """Test extracting signal for single bin."""
-        model_output = torch.randn(1, 896, 5313)
-        metadata = {"original_length": 128, "left_pad": 98176}
+        signal = extract_sequence_signal(model_output, metadata, bin_size=32, input_length=524288)
+        mapping = compute_output_bin_mapping(metadata, 32, 6144, 524288)
 
-        signal = extract_sequence_signal(model_output, metadata, bin_size=128)
-        assert signal.shape == (1, 1, 5313)
-
-    def test_extract_multiple_bins(self):
-        """Test extracting signal for multiple bins."""
-        model_output = torch.randn(2, 896, 100)
-        metadata = {"original_length": 512, "left_pad": 98048}  # 4 bins
-
-        signal = extract_sequence_signal(model_output, metadata, bin_size=128)
-        assert signal.shape == (2, 4, 100)
+        torch.testing.assert_close(signal, torch.tensor([[3071, 3072]]))
+        assert mapping["design_bin_start"] == 3071
+        assert mapping["design_bin_end"] == 3073
 
     def test_extract_without_left_pad(self):
         """Test extraction when sequence starts at beginning."""
         model_output = torch.randn(1, 896, 10)
         metadata = {"original_length": 256, "left_pad": 0}
 
-        signal = extract_sequence_signal(model_output, metadata, bin_size=128)
+        signal = extract_sequence_signal(model_output, metadata, bin_size=128, input_length=114688)
         # Should extract first 2 bins
         assert signal.shape == (1, 2, 10)
         # Verify it's actually the first bins
         torch.testing.assert_close(signal, model_output[:, 0:2, :])
 
-    def test_partial_bin_coverage(self):
-        """Test when sequence doesn't align perfectly to bin boundaries."""
-        model_output = torch.randn(1, 896, 5313)
-        # 200bp region should cover 2 bins (ceiling division)
-        metadata = {"original_length": 200, "left_pad": 98176}
+    def test_missing_left_pad_means_no_left_padding(self):
+        model_output = torch.randn(1, 896, 10)
+        metadata = {"original_length": 256}
 
-        signal = extract_sequence_signal(model_output, metadata, bin_size=128)
-        # Ceiling division: (200 + 127) // 128 = 2
-        assert signal.shape == (1, 2, 5313)
+        signal = extract_sequence_signal(model_output, metadata, bin_size=128, input_length=114688)
 
-    def test_bin_clamping_at_edges(self):
-        """Test that extraction doesn't exceed model output dimensions."""
-        model_output = torch.randn(1, 10, 100)  # Small output
+        torch.testing.assert_close(signal, model_output[:, 0:2, :])
+
+    def test_rejects_region_outside_output_coverage(self):
+        """Test that extraction rejects regions removed by center cropping."""
+        model_output = torch.randn(1, 10, 100)
         metadata = {"original_length": 1000, "left_pad": 5}
 
-        # Should clamp to available bins
-        signal = extract_sequence_signal(model_output, metadata, bin_size=128)
-        assert signal.shape[1] <= 10
+        with pytest.raises(ValueError, match="outside the available range"):
+            extract_sequence_signal(model_output, metadata, bin_size=128, input_length=2560)
 
 
 class TestComputeOutputBinMapping:
@@ -154,10 +150,10 @@ class TestComputeOutputBinMapping:
     def test_basic_mapping(self):
         """Test basic bin mapping computation."""
         metadata = {"original_length": 256, "left_pad": 98176}
-        mapping = compute_output_bin_mapping(metadata, bin_size=128, model_output_bins=896)
+        mapping = compute_output_bin_mapping(metadata, bin_size=128, model_output_bins=896, input_length=196608)
 
-        assert mapping["design_bin_start"] == 767  # 98176 // 128
-        assert mapping["design_bin_end"] == 769  # ceiling of (98176 + 256) / 128
+        assert mapping["design_bin_start"] == 447  # 767 input bin - 320-bin crop offset
+        assert mapping["design_bin_end"] == 449
         assert mapping["design_bins_count"] == 2
         assert mapping["bin_size"] == 128
         assert mapping["total_bins"] == 896
@@ -165,7 +161,7 @@ class TestComputeOutputBinMapping:
     def test_mapping_at_start(self):
         """Test mapping when sequence is at the start."""
         metadata = {"original_length": 128, "left_pad": 0}
-        mapping = compute_output_bin_mapping(metadata, bin_size=128, model_output_bins=896)
+        mapping = compute_output_bin_mapping(metadata, bin_size=128, model_output_bins=896, input_length=114688)
 
         assert mapping["design_bin_start"] == 0
         assert mapping["design_bin_end"] == 1
@@ -175,7 +171,7 @@ class TestComputeOutputBinMapping:
     def test_mapping_with_partial_bins(self):
         """Test mapping with non-aligned sequence."""
         metadata = {"original_length": 200, "left_pad": 100}
-        mapping = compute_output_bin_mapping(metadata, bin_size=128, model_output_bins=896)
+        mapping = compute_output_bin_mapping(metadata, bin_size=128, model_output_bins=896, input_length=114688)
 
         # 100 // 128 = 0
         assert mapping["design_bin_start"] == 0
@@ -215,19 +211,21 @@ class TestPadSequence:
         assert padded.shape == (1, 100, 4)
         torch.testing.assert_close(padded, seq)
 
-    def test_asymmetric_padding(self):
-        """Test asymmetric padding."""
-        seq = torch.randn(2, 50, 4).softmax(dim=2)
-        padded = pad_sequence(seq, left_pad=100, right_pad=50, mode="random")
+    @pytest.mark.parametrize("mode", ["random", "N"])
+    @pytest.mark.parametrize("left_pad, right_pad", [(100, 50), (1000, 10), (10, 1000)])
+    def test_asymmetric_padding_keeps_each_side(self, mode, left_pad, right_pad):
+        """Each side gets its own pad width; the sequence sits between them unchanged."""
+        seq = torch.randn(3, 50, 4).softmax(dim=2)
+        padded = pad_sequence(seq, left_pad=left_pad, right_pad=right_pad, mode=mode)
 
-        assert padded.shape == (2, 200, 4)
-
-    def test_batch_padding(self):
-        """Test padding works with batches."""
-        seq = torch.randn(5, 100, 4).softmax(dim=2)
-        padded = pad_sequence(seq, left_pad=50, right_pad=50, mode="N")
-
-        assert padded.shape == (5, 200, 4)
+        assert padded.shape == (3, left_pad + 50 + right_pad, 4)
+        torch.testing.assert_close(padded[:, left_pad : left_pad + 50], seq)
+        pads = torch.cat([padded[:, :left_pad], padded[:, left_pad + 50 :]], dim=1)
+        if mode == "N":
+            torch.testing.assert_close(pads, torch.zeros_like(pads))
+        else:  # random bases: every position is exactly one base
+            torch.testing.assert_close(pads.sum(dim=2), torch.ones(pads.shape[:2]))
+            assert set(pads.unique().tolist()) == {0.0, 1.0}
 
 
 class TestCalculateOutputBins:
@@ -275,9 +273,9 @@ class TestIntegration:
 
     def test_full_padding_and_extraction_pipeline(self):
         """Test complete workflow from padding calculation to signal extraction."""
-        # Setup: 200bp sequence, need to pad to 1000bp with 128bp bins
+        # Setup: 200bp sequence, need to pad to 1024bp (eight 128bp bins)
         sequence_length = 200
-        target_length = 1000
+        target_length = 1024
         bin_size = 128
 
         # Step 1: Calculate padding
@@ -301,13 +299,13 @@ class TestIntegration:
 
         # Step 4: Extract signal for original sequence
         metadata = {"original_length": adjusted_length, "left_pad": left_pad}
-        extracted = extract_sequence_signal(model_output, metadata, bin_size)
+        extracted = extract_sequence_signal(model_output, metadata, bin_size, target_length)
 
         # Should extract 2 bins (256 / 128)
         assert extracted.shape == (1, 2, 100)
 
         # Step 5: Verify bin mapping
-        mapping = compute_output_bin_mapping(metadata, bin_size, output_bins)
+        mapping = compute_output_bin_mapping(metadata, bin_size, output_bins, target_length)
         assert mapping["design_bins_count"] == 2
         assert mapping["design_bin_start"] == left_pad // bin_size
         assert mapping["design_bin_end"] == mapping["design_bin_start"] + 2
@@ -331,7 +329,7 @@ class TestIntegration:
 
         # Extract signal
         metadata = {"original_length": adjusted, "left_pad": left}
-        signal = extract_sequence_signal(model_output, metadata, bin_size)
+        signal = extract_sequence_signal(model_output, metadata, bin_size, target_length)
 
         # Should extract 4 bins
         assert signal.shape == (1, 4, 5313)
@@ -464,7 +462,7 @@ class TestGenomicPadding:
                 fai_path.unlink()
 
     def test_genomic_padding_at_chromosome_boundary(self):
-        """Test genomic padding behavior at chromosome boundaries."""
+        """Flanks overhanging either chromosome end are filled with padding on the outer side."""
         from pathlib import Path
         from tempfile import NamedTemporaryFile
 
@@ -472,18 +470,18 @@ class TestGenomicPadding:
 
         with NamedTemporaryFile(mode="w", suffix=".fasta", delete=False) as f:
             f.write(">chr1\n")
-            f.write("AAAA" * 10 + "\n")  # 40 bp
+            f.write("A" * 10 + "C" * 10 + "G" * 10 + "T" * 10 + "\n")  # 40 bp
             genome_path = f.name
 
         try:
             genome = Fasta(genome_path)
             seq = torch.randn(1, 20, 4).softmax(dim=2)
 
-            # Try to pad beyond chromosome start
+            # Both flanks need more bases than the chromosome has beyond [10, 30).
             padded = pad_sequence(
                 seq,
-                left_pad=30,  # More than available
-                right_pad=10,
+                left_pad=30,
+                right_pad=20,
                 mode="genomic",
                 genome=genome,
                 chrom="chr1",
@@ -492,7 +490,12 @@ class TestGenomicPadding:
                 chrom_length=40,
             )
 
-            assert padded.shape == (1, 60, 4)
+            assert padded.shape == (1, 70, 4)
+            left = torch.from_numpy(to_one_hot(seq_to_indices("." * 20 + "A" * 10)))
+            right = torch.from_numpy(to_one_hot(seq_to_indices("T" * 10 + "." * 10)))
+            torch.testing.assert_close(padded[0, :30], left)
+            torch.testing.assert_close(padded[:, 30:50], seq)
+            torch.testing.assert_close(padded[0, 50:], right)
         finally:
             Path(genome_path).unlink()
             fai_path = Path(genome_path + ".fai")
@@ -522,18 +525,6 @@ class TestPaddingModeConsistency:
                 middle = padded[:, 50:150, :]
                 assert torch.allclose(middle.sum(dim=2), torch.ones(1, 100))
 
-    def test_batch_consistency(self):
-        """Test that padding works consistently across batches."""
-        seq = torch.randn(5, 100, 4).softmax(dim=2)
-
-        for mode in ["random", "N"]:
-            padded = pad_sequence(seq, left_pad=25, right_pad=25, mode=mode)
-            assert padded.shape == (5, 150, 4)
-
-            # Check that all batch items have same shape
-            for i in range(5):
-                assert padded[i].shape == (150, 4)
-
 
 class TestBackwardCompatibility:
     """Tests for backward compatibility aliases."""
@@ -548,42 +539,12 @@ class TestBackwardCompatibility:
 class TestSequenceUtilsEdgeCases:
     """Test edge cases across all sequence utils functions."""
 
-    def test_zero_padding(self):
-        """Test behavior with zero padding."""
-        seq = torch.randn(1, 100, 4).softmax(dim=2)
-        padded = pad_sequence(seq, left_pad=0, right_pad=0, mode="random")
-
-        assert padded.shape == (1, 100, 4)
-
-    def test_very_large_padding(self):
-        """Test with very large padding amounts."""
-        seq = torch.randn(1, 10, 4).softmax(dim=2)
-        padded = pad_sequence(seq, left_pad=10000, right_pad=10000, mode="random")
-
-        assert padded.shape == (1, 20010, 4)
-
-    def test_asymmetric_extreme_padding(self):
-        """Test with highly asymmetric padding."""
-        seq = torch.randn(1, 50, 4).softmax(dim=2)
-        padded = pad_sequence(seq, left_pad=1000, right_pad=10, mode="N")
-
-        assert padded.shape == (1, 1060, 4)
-
     def test_calculate_padding_bin_size_one(self):
         """Test calculate_padding with bin_size=1 (no rounding)."""
         adjusted, left, right = calculate_padding(123, 1000, bin_size=1, align_to_bins=True)
 
         assert adjusted == 123  # No rounding
         assert left + right == 877
-
-    def test_extract_signal_empty_metadata(self):
-        """Test extract_sequence_signal with minimal metadata."""
-        model_output = torch.randn(1, 896, 100)
-        metadata = {"original_length": 256}  # No left_pad specified
-
-        signal = extract_sequence_signal(model_output, metadata, bin_size=128)
-        # Should assume left_pad=0
-        assert signal.shape == (1, 2, 100)
 
 
 class TestRealWorldScenarios:
@@ -613,7 +574,7 @@ class TestRealWorldScenarios:
 
         # Step 5: Extract design signal
         metadata = {"original_length": adjusted, "left_pad": left}
-        design_signal = extract_sequence_signal(model_output, metadata, bin_size)
+        design_signal = extract_sequence_signal(model_output, metadata, bin_size, model_input)
 
         expected_bins = adjusted // bin_size
         assert design_signal.shape == (1, expected_bins, 5313)
@@ -634,7 +595,7 @@ class TestRealWorldScenarios:
         # Simulate extracting the signal
         metadata = {"original_length": adjusted, "left_pad": left}
         model_output = torch.randn(1, 896, 5313)
-        signal = extract_sequence_signal(model_output, metadata, bin_size)
+        signal = extract_sequence_signal(model_output, metadata, bin_size, target_length)
 
         assert signal.shape == (1, 2, 5313)  # 256bp = 2 bins
 
@@ -659,7 +620,7 @@ class TestRealWorldScenarios:
         # Extract signals
         model_output = torch.randn(batch_size, 896, 5313)
         metadata = {"original_length": adjusted, "left_pad": left}
-        signals = extract_sequence_signal(model_output, metadata, bin_size)
+        signals = extract_sequence_signal(model_output, metadata, bin_size, 196608)
 
         assert signals.shape == (batch_size, 4, 5313)
 
@@ -860,3 +821,60 @@ class TestContentMaskForLength:
         original = np.arange(3, dtype=np.int64)  # values 0, 1, 2 (all real)
         padded = center_pad_or_crop(original, 7, pad_value=PADDING_INDEX)
         assert content_mask_for_length(3, 7).tolist() == (padded != PADDING_INDEX).tolist()
+
+
+class TestSharedCentering:
+    """Sequence and genomic-window centring select the same positions."""
+
+    def test_genomic_crop_matches_sequence_crop(self):
+        from regrex.utils.sequence_utils import adjust_sequence_to_length
+
+        values = np.arange(16)
+        new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length("chr1", 0, 16, 7, 100)
+        assert (new_start, new_end, left_pad, right_pad, success) == (4, 11, 0, 0, True)
+        assert center_pad_or_crop(values, 7).tolist() == values[new_start:new_end].tolist() == list(range(4, 11))
+
+    def test_genomic_extension_matches_sequence_padding(self):
+        from regrex.utils.sequence_utils import adjust_sequence_to_length
+
+        # Extending chr1:10-17 (7 bp) to 16 bp puts the region at window offset 4, as centre padding does.
+        new_start, new_end, left_pad, right_pad, success = adjust_sequence_to_length("chr1", 10, 17, 16, 100)
+        assert (new_start, new_end, left_pad, right_pad, success) == (6, 22, 0, 0, True)
+        assert 10 - new_start == calculate_padding(7, 16, 1, align_to_bins=False)[1] == 4
+        assert content_mask_for_length(7, 16).nonzero()[0].tolist() == list(range(4, 11))
+
+    def test_extension_over_the_chromosome_start_pads_instead_of_shifting(self):
+        from regrex.utils.sequence_utils import adjust_sequence_to_length
+
+        assert adjust_sequence_to_length("chr1", 0, 7, 16, 100) == (0, 12, 4, 0, True)
+
+    def test_extension_over_both_ends_of_a_short_chromosome(self):
+        from regrex.utils.sequence_utils import adjust_sequence_to_length
+
+        assert adjust_sequence_to_length("chr1", 20, 30, 100, 50) == (0, 50, 25, 25, True)
+
+    def test_window_outside_the_chromosome_fails_softly(self, caplog):
+        from regrex.utils.sequence_utils import adjust_sequence_to_length
+
+        assert adjust_sequence_to_length("chr1", 500, 510, 20, 100) == (500, 510, 0, 0, False)
+        assert "cannot be adjusted" in caplog.text
+
+    def test_pad_and_crop_round_trip_keeps_positions(self):
+        values = np.arange(7)
+        padded = center_pad_or_crop(values, 16)
+        assert padded[4:11].tolist() == values.tolist()
+        assert center_pad_or_crop(np.arange(16), 7).tolist() == list(range(4, 11))
+
+
+def test_content_mask_for_padding_marks_fill_at_both_ends():
+    mask = content_mask_for_padding(np.array([2, 0, 0]), np.array([1, 0, 5]), 5)
+    np.testing.assert_array_equal(
+        mask,
+        [[False, False, True, True, False], [True] * 5, [False] * 5],
+    )
+
+
+@pytest.mark.parametrize(("left", "right"), [([-1], [0]), ([3], [3]), ([0, 1], [0])])
+def test_content_mask_for_padding_rejects_invalid_fill(left, right):
+    with pytest.raises(ValueError, match="left_pad and right_pad"):
+        content_mask_for_padding(np.array(left), np.array(right), 5)

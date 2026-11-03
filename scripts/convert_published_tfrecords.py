@@ -1,6 +1,6 @@
 """Reproduce the Enformer / Borzoi training zarr datasets from their published TFRecords.
 
-Self-contained entry point for :func:`regrex.data.tfr_to_zarr.convert_species` that records the
+Self-contained entry point for :func:`regrex.data.preparation.tfr_to_zarr.convert_species` that records the
 exact parameters used to build the canonical GCS datasets, so the conversion is reproducible and
 documented in one place (rather than in ad-hoc run scripts).
 
@@ -13,7 +13,7 @@ Datasets:
   * ``borzoi`` (``borzoi-paper``): human 7611 / mouse 2608 stranded tracks, 524,288 bp input
     (integer sequence read directly), 6144x32 bp bins, 8-fold CV. The stored ``split`` uses the
     released-replicate assignment test=fold3 / val=fold4; the ground-truth ``fold`` column lets
-    ``regrex.data.tfr_to_zarr.assign_splits_from_folds`` re-derive any other replicate's split
+    ``regrex.data.preparation.tfr_to_zarr.assign_dataset_splits_from_folds`` re-derive any other replicate's split
     without re-converting.
 
 Sequences are FASTA-verified against the records on a sampled subset during the run
@@ -40,7 +40,7 @@ import os
 os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
 
-from regrex.data.tfr_to_zarr import convert_species
+from regrex.data.preparation.tfr_to_zarr import convert_species
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger("convert_published_tfrecords")

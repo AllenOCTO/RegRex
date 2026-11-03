@@ -1,13 +1,14 @@
 """AlphaGenome wrapper for single-organism pretraining and finetuning."""
 
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Literal
 
 import torch
 import torch.nn as nn
 from alphagenome_pytorch import AlphaGenome
 
-from regrex.models.base import BaseModel
+from regrex.models.base import BaseModel, CutPoint, ModelConstraints
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -32,6 +33,13 @@ ALPHAGENOME_VARIANT_SCORING_INPUT_LENGTH: int = 131_072  # 2^17
 # sequence by 2048 bp (alphagenome_pytorch: pair embeddings are (B, S//2048, S//2048, C)),
 # so a window below 2048 bp / 16 bins of 128 bp collapses the pair-bias grid.
 ALPHAGENOME_MIN_INPUT_LENGTH: int = 2_048
+
+# SequenceEncoder output: seven kernel-2 SAME pools give ceil(L / 128) bins of 1536
+# channels at any input length (verified against the real module in
+# tests/models/test_alphagenome_encoder_geometry.py). The 2048 bp minimum above belongs to
+# the transformer, so it does not apply to a head attached at the encoder.
+ALPHAGENOME_ENCODER_BIN_SIZE: int = 128
+ALPHAGENOME_ENCODER_CHANNELS: int = 1536
 
 # Published pretrained weights on HuggingFace Hub.
 ALPHAGENOME_HF_REPO: str = "gtca/alphagenome_pytorch"
@@ -92,7 +100,25 @@ class AlphaGenomeWrapper(BaseModel):
         Prediction space returned by both forward paths. ``"experimental"``
         matches RegRex's raw BigWig target and inference contract; ``"model"``
         is for losses that also scale targets into AlphaGenome model space.
+
+    Cut points
+    ----------
+    ``encoder``: the CNN sequence encoder trunk, ``(B, ceil(L / 128), 1536)`` from
+    :meth:`embed`. A head attached here takes any input length; the full-model
+    ``min_input_length`` does not apply.
     """
+
+    constraints = ModelConstraints("profile", min_input_length=ALPHAGENOME_MIN_INPUT_LENGTH)
+    cut_points = MappingProxyType(
+        {
+            "encoder": CutPoint(
+                bin_size=ALPHAGENOME_ENCODER_BIN_SIZE,
+                channels=ALPHAGENOME_ENCODER_CHANNELS,
+                constraints=ModelConstraints("profile"),
+                freezing={"backbone": ("model.encoder",), "encoder": ("model.encoder",)},
+            )
+        }
+    )
 
     def __init__(
         self,
@@ -282,10 +308,15 @@ class AlphaGenomeWrapper(BaseModel):
             "heads": ["model.heads"],
         }
 
-    @property
-    def min_input_length(self) -> int:
-        """Architectural minimum context (2048 bp) set by the transformer pair-bias grid."""
-        return ALPHAGENOME_MIN_INPUT_LENGTH
+    def embed(self, x: torch.Tensor, at: str) -> torch.Tensor:
+        """Return the encoder trunk for one-hot ``x`` ``(B, L, 4)`` as ``(B, ceil(L / 128), 1536)``.
+
+        Differentiable with respect to ``x``. ``at`` must be ``"encoder"``.
+        """
+        if at != "encoder":
+            return super().embed(x, at)
+        trunk, _ = self.model.encoder(x)  # (B, channels, input_bins), channels-first
+        return trunk.transpose(1, 2)
 
     @property
     def receptive_field(self) -> int:
@@ -335,9 +366,9 @@ class AlphaGenomeWrapper(BaseModel):
         output = self.forward(seq)
 
         if extract_design:
-            output = extract_sequence_signal(output, metadata, self._bin_size)
+            output = extract_sequence_signal(output, metadata, self._bin_size, self._input_length)
 
-        bin_info = compute_output_bin_mapping(metadata, self._bin_size, self._output_bins)
+        bin_info = compute_output_bin_mapping(metadata, self._bin_size, self._output_bins, self._input_length)
         info = {
             "extracted_design": extract_design,
             "bin_mapping": bin_info,
@@ -359,6 +390,7 @@ class AlphaGenomeWrapper(BaseModel):
         repo_id: str = ALPHAGENOME_HF_REPO,
         filename: str = ALPHAGENOME_HF_DEFAULT_FILE,
         cache_dir: str | Path | None = None,
+        token: str | None = None,
         prediction_space: AlphaGenomePredictionSpace = ALPHAGENOME_DEFAULT_PREDICTION_SPACE,
         **kwargs,
     ) -> "AlphaGenomeWrapper":
@@ -389,6 +421,9 @@ class AlphaGenomeWrapper(BaseModel):
                 Passed as ``local_dir`` to :func:`~huggingface_hub.hf_hub_download`.
                 If ``None``, uses the HuggingFace default cache
                 (``~/.cache/huggingface/hub``).
+            token: HuggingFace Hub token passed to
+                :func:`~huggingface_hub.hf_hub_download` for private repositories.
+                If ``None``, the Hub's default credentials apply.
             prediction_space: Output space for both forward paths. ``"experimental"``
                 matches measured signal; ``"model"`` requires scaled targets.
             **kwargs: Additional kwargs (ignored, for interface compatibility).
@@ -424,6 +459,8 @@ class AlphaGenomeWrapper(BaseModel):
             hf_kwargs: dict[str, Any] = {"repo_id": repo_id, "filename": filename}
             if cache_dir is not None:
                 hf_kwargs["local_dir"] = str(cache_dir)
+            if token is not None:
+                hf_kwargs["token"] = token
             local_path = hf_hub_download(**hf_kwargs)
             weights_path = Path(local_path)
         else:

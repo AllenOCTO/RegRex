@@ -1,0 +1,6 @@
+# Official Enformer weights from HuggingFace.
+_target_: regrex.models.checkpoint_utils.load_model_from_pretrained
+model_name: EleutherAI/enformer-official-rough
+source: huggingface
+model_type: enformer
+use_tf_gamma: true

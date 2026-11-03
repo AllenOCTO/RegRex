@@ -103,27 +103,10 @@ tracks/
 
 ### Output Format
 
-The data preparation pipeline creates a Zarr dataset:
-
-```console
-dataset.zarr/
-├── sequence/          # One-hot encoded DNA sequences
-│   ├── chr1/
-│   ├── chr2/
-│   └── ...
-├── target/            # Signal values from BigWig files
-│   ├── celltype1/
-│   ├── celltype2/
-│   └── ...
-├── metadata/          # Dataset metadata
-│   ├── chromosome_sizes
-│   ├── celltype_names
-│   └── bin_size
-└── indices/           # Train/val/test splits
-    ├── train.txt
-    ├── val.txt
-    └── test.txt
-```
+Builders write one self-contained Zarr store per dataset: per species `seq`, `target` and `id`
+arrays plus Xarray `sequences` and `tracks` annotations. See [Datasets](../datasets.md) for the
+layout, how to explore and change a dataset, and good practices. To convert a dataset with
+Parquet annotations, see the [conversion instructions](conversion.md).
 
 ## Quick Comparison
 
@@ -162,25 +145,17 @@ dataset.zarr/
 
 ## Data Preparation Tools
 
-RegRex provides tools for building Zarr datasets:
+Datasets are built through the Hydra-configured `zarr_build` entry point, not a direct
+function call: the build reads a `preprocess` config (genome, regions, bigWigs, window and
+bin sizes) from `conf/` and writes the store with its registered `sequences`/`tracks` annotations.
 
-```python
-from regrex.data.zarr_build import build_zarr_dataset
-
-# Build dataset from raw files
-build_zarr_dataset(
-    output_path="dataset.zarr",
-    fasta_file="genome.fa",
-    bed_file="regions.bed",
-    bigwig_files=[
-        "celltype1.bw",
-        "celltype2.bw",
-    ],
-    celltype_names=["celltype1", "celltype2"],
-    sequence_length=196_608,
-    bin_size=128,
-)
+```bash
+uv run python -m regrex.data.preparation.zarr_build preprocess=single_species
 ```
+
+See the [single-species](single-species.md), [multi-species](multi-species.md), and
+[published TFRecords](published-tfrecords.md) guides for the config fields and end-to-end
+steps; use `open_dataset` (above) to load and inspect the result.
 
 ## Best Practices
 

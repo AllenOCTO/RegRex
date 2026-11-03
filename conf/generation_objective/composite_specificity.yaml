@@ -1,0 +1,8 @@
+_target_: regrex.generating.objectives.WeightedCompositeObjective
+components:
+  - _target_: regrex.generating.objectives.AllOn
+    weight: 1.0
+  - _target_: regrex.generating.objectives.MeanOnStrength
+    weight: 1.0
+  - _target_: regrex.generating.objectives.QuietOff
+    weight: 1.0

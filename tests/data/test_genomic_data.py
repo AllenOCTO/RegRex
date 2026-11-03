@@ -9,12 +9,14 @@ Covers:
 - Edge cases (chromosome boundaries, skipped rows)
 """
 
+import numpy as np
 import pandas as pd
 import pytest
 import torch
 
-from regrex.data.base import BaseSequenceData
-from regrex.data.genomic_data import GenomicData
+from regrex.data.inputs.base import BaseSequenceData
+from regrex.data.inputs.genomic_data import GenomicData
+from regrex.utils.sequence_encoding import seq_to_indices
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -326,10 +328,10 @@ class TestCropToRegions:
         assert len(crops) == 1
         start, end = crops[0]
         assert end - start == 20
-        # Centre of the original region within the padded sequence
-        # pad_total=40, left_pad=20, centre=20+5=25
-        assert start == 15
-        assert end == 35
+        # The centred 50 bp window would start at -10, so it is shifted to [0, 50) and the
+        # region occupies input positions [10, 20); a 20 bp crop centred on it is [5, 25).
+        assert (start, end) == (5, 25)
+        np.testing.assert_array_equal(gd.integer_encoded[0, 10:20].numpy(), seq_to_indices(("ACGT" * 50)[10:20]))
 
     def test_crop_subset_indices(self, single_genome):
         gd = GenomicData(
@@ -348,3 +350,46 @@ class TestCropToRegions:
         assert start >= 0
         assert end <= 50
         assert end - start == 48
+
+
+class TestWindowOriginIsPreserved:
+    """Metadata and crops follow the fetched window's real origin, including chromosome-end shifts."""
+
+    def test_crop_at_chromosome_start(self, single_genome):
+        gd = GenomicData("chr1:0-20", single_genome, input_length=100)
+        assert gd.crop_to_regions(20) == [(0, 20)]
+        meta = gd.metadata()[0]
+        assert (meta["window_start"], meta["window_end"]) == (0, 100)
+        assert (meta["left_pad"], meta["right_pad"]) == (0, 80)
+        # Position check: the region's bases are the first 20 of the window.
+        np.testing.assert_array_equal(gd.integer_encoded[0, :20].numpy(), seq_to_indices("ACGT" * 5))
+
+    def test_crop_at_chromosome_end(self, single_genome):
+        gd = GenomicData("chr1:180-200", single_genome, input_length=100)
+        assert gd.crop_to_regions(20) == [(80, 100)]
+        meta = gd.metadata()[0]
+        assert (meta["window_start"], meta["window_end"]) == (100, 200)
+        assert (meta["left_pad"], meta["right_pad"]) == (80, 0)
+
+    def test_interior_region_uses_the_shared_centering(self, single_genome):
+        # chr1:50-57 (7 bp) in a 16 bp window: window starts at 50 - (16 - 7) // 2 = 46.
+        gd = GenomicData("chr1:50-57", single_genome, input_length=16)
+        meta = gd.metadata()[0]
+        assert (meta["window_start"], meta["left_pad"], meta["right_pad"]) == (46, 4, 5)
+        assert gd.crop_to_regions(7) == [(4, 11)]
+        np.testing.assert_array_equal(gd.integer_encoded[0].numpy(), seq_to_indices(("ACGT" * 50)[46:62]))
+
+    def test_region_longer_than_the_window(self, single_genome):
+        # chr1:0-100 cropped to 50 bp keeps genome [25, 75); the region start is at input -25.
+        gd = GenomicData("chr1:0-100", single_genome, input_length=50)
+        meta = gd.metadata()[0]
+        assert (meta["window_start"], meta["window_end"]) == (25, 75)
+        assert (meta["left_pad"], meta["right_pad"]) == (0, 0)
+        # The region centre (genome 50) is input position 25; a 20 bp crop around it is [15, 35).
+        assert gd.crop_to_regions(20) == [(15, 35)]
+        np.testing.assert_array_equal(gd.integer_encoded[0].numpy(), seq_to_indices(("ACGT" * 50)[25:75]))
+
+    def test_chromosome_shorter_than_window_is_skipped_with_reason(self, single_genome, caplog):
+        with pytest.raises(ValueError, match="No valid sequences"):
+            GenomicData("chr1:0-20", single_genome, input_length=300)
+        assert "shorter than input_length" in caplog.text

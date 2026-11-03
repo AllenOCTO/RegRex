@@ -134,7 +134,7 @@ def test_derive_dilated_cnn_config():
     keras_model = _make_fake_dilated_cnn(seq_len=64, fc_filters=8, fc_size=5, num_filters=8, filter_size=3, n_dil=2)
     config = porting._derive_dilated_cnn_config(keras_model)
 
-    assert config["seq_len"] == 64
+    assert config["input_length"] == 64
     assert config["first_conv_filters"] == 8
     assert config["first_conv_filter_size"] == 5
     assert config["n_dil_layers"] == 2
@@ -212,6 +212,7 @@ def test_port_dilated_cnn_transfers_weights():
 
 @pytest.mark.integration
 @pytest.mark.slow
+@pytest.mark.heavy("downloads the CRESTED DeepPBMC model; needs the optional crested and tensorflow packages")
 def test_port_crested_deeppbmc_end_to_end():
     """Download a real CRESTED model, infer its architecture, port it, and check output parity.
 

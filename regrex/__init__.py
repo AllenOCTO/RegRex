@@ -7,9 +7,81 @@ train and evaluate sequence-to-function models, interpret their predictions
 cell-type-specific enhancers, and predict the effects of non-coding variants.
 """
 
+from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from . import evaluation, experiments, generating, hub, models, training, utils
+    from .api import (
+        ContributionScores,
+        Data,
+        GenerationCollection,
+        GenerationResult,
+        Model,
+        TargetMetadata,
+        Task,
+        TrainingResult,
+        TrainingStageResult,
+        contributions,
+        list_models,
+        set_config_dirs,
+    )
+
 __version__ = "0.4.2"  # x-release-please-version
 
-# Import main submodules to make them accessible
-from . import evaluation, generating, hub, models, training, utils
+_MODULE_EXPORTS = ("evaluation", "experiments", "generating", "hub", "models", "training", "utils")
+_API_EXPORTS = (
+    "ContributionScores",
+    "contributions",
+    "Data",
+    "GenerationCollection",
+    "GenerationResult",
+    "TargetMetadata",
+    "Model",
+    "Task",
+    "TrainingResult",
+    "TrainingStageResult",
+    "list_models",
+    "set_config_dirs",
+)
 
-__all__ = ["evaluation", "generating", "hub", "models", "training", "utils"]
+__all__ = [
+    "evaluation",
+    "experiments",
+    "generating",
+    "hub",
+    "models",
+    "training",
+    "utils",
+    "ContributionScores",
+    "contributions",
+    "Data",
+    "GenerationCollection",
+    "GenerationResult",
+    "TargetMetadata",
+    "Model",
+    "Task",
+    "TrainingResult",
+    "TrainingStageResult",
+    "list_models",
+    "set_config_dirs",
+]
+
+
+def __getattr__(name: str) -> object:
+    """Load public modules and API declarations on access, without hiding dependency errors."""
+    if name in _MODULE_EXPORTS:
+        module = import_module(f".{name}", __name__)
+        globals()[name] = module
+        return module
+    if name in _API_EXPORTS:
+        exported = getattr(import_module(".api", __name__), name)
+        globals()[name] = exported
+        return exported
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    """List the public exports and the module's dunder attributes."""
+    dunders = {name for name in globals() if name.startswith("__") and name.endswith("__")}
+    return sorted({*__all__, *dunders})

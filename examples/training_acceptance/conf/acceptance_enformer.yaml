@@ -1,0 +1,16 @@
+# Scratch reduced Enformer: 2048 bp in, 16 bins of 128 bp center-cropped to 8.
+# target_length is the upstream crop; EnformerWrapper does not derive it from output_bins.
+defaults:
+  - config_train
+  - acceptance_runtime
+  - _self_
+name: acceptance_enformer
+model:
+  input_length: 2048
+  output_bins: 8
+  target_length: 8
+  dim: 48
+  dim_divisible_by: 8
+  depth: 1
+  heads: 2
+  attn_dim_key: 8

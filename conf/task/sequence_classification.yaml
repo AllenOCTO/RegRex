@@ -1,0 +1,20 @@
+# @package _global_
+defaults:
+  - /loss: cross_entropy
+  - /metrics: classification_multiclass
+  - _self_
+
+task:
+  name: sequence_classification
+  target_array: target
+  requires:
+    data:
+      target_kind: [categorical]
+      output_bins: 1
+      num_tracks: {min: 2}
+      class_axis: tracks
+    model:
+      output: scalar
+    augment:
+      reverse_complement:
+        stranded: false

@@ -14,16 +14,16 @@ Usage examples::
         data.file_path=my_enhancers.tsv \\
         data.sequence_column=enhancer_sequence \\
         data.metadata_columns=[class,primary_tcp] \\
-        task=embeddings \\
-        embeddings.layer=model.transformer \\
-        embeddings.umap.color_by=[class,primary_tcp]
+        method=embeddings \\
+        method.layer=model.transformer \\
+        method.umap.color_by=[class,primary_tcp]
 
     # Embeddings from a FASTA file
     uv run python regrex/inference.py \\
         model=enformer_pretrained \\
         data=inference/fasta \\
         data.file_path=my_sequences.fa \\
-        task=embeddings
+        method=embeddings
 """
 
 import os
@@ -40,8 +40,10 @@ from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
-from regrex.data.sequence_data import SequenceData
+from regrex._config import _config_path
+from regrex.data.inputs.sequence_data import SequenceData
 from regrex.inference_tasks import run_embeddings
+from regrex.inference_tasks._common import _get_method_name
 from regrex.utils.logger import setup_logger
 
 matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
@@ -138,9 +140,8 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
     Returns:
         Tuple of integer-encoded sequences (N, L) and metadata DataFrame.
     """
-    from pathlib import Path as _Path
-
-    from regrex.data.zarr_dataset import SingleSpecieDataset
+    from regrex.data.loading.zarr_dataset import SingleSpecieDataset
+    from regrex.data.storage.annotation_storage import resolve as resolve_annotation
 
     split = cfg_data.get("split", "test")
     species = cfg_data.get("species", "Homo_sapiens")
@@ -161,7 +162,6 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
         split=split,
         species=species,
         split_config=split_config,
-        verify_on_init=False,
     )
 
     rng = np.random.default_rng(cfg_data.get("seed", 42))
@@ -176,13 +176,9 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
         [dataset[i]["seq"] for i in tqdm(range(len(dataset)), desc="Loading sequences", unit="seq")]
     )
 
-    tables_dir = _Path(cfg_data.zarr_root).parent / "tables"
-    coords_path = tables_dir / f"{species}_coords.parquet"
-    if coords_path.exists():
-        coords_df = pd.read_parquet(coords_path)
-        meta = coords_df.iloc[dataset.indices].reset_index(drop=True)
-    else:
-        meta = pd.DataFrame({"zarr_index": dataset.indices})
+    # The dataset above already resolved its registered sequence annotation.
+    sequences_ref = resolve_annotation(dataset.zarr_root, species, "sequences", verify=False)
+    meta = sequences_ref.read().iloc[dataset.indices].reset_index(drop=True)
 
     return sequences, meta
 
@@ -197,7 +193,7 @@ def load_sequences_from_synthetic(cfg_data: DictConfig, target_length: int) -> t
     Returns:
         Tuple of integer-encoded sequences (N, L) and metadata DataFrame.
     """
-    from regrex.data.synthetic import generate_synthetic_sequence
+    from regrex.data.inputs.synthetic import generate_synthetic_sequence
     from regrex.utils.sequence_encoding import seq_to_indices
 
     n_sequences = cfg_data.get("n_sequences", 1)
@@ -234,10 +230,12 @@ def load_sequences_from_synthetic(cfg_data: DictConfig, target_length: int) -> t
 # ---------------------------------------------------------------------------
 
 
-@hydra.main(version_base=None, config_path="../conf", config_name="config_inference")
+@hydra.main(version_base=None, config_path=_config_path(), config_name="config_inference")
 def main(cfg: DictConfig) -> None:
-    """Run inference tasks on sequences from a tabular file."""
+    """Run embedding inference selected by ``method.name``."""
     load_dotenv()
+    runners = {"embeddings": run_embeddings}
+    method = _get_method_name(cfg, runners)
 
     logger.info("Configuration:\n%s", OmegaConf.to_yaml(cfg))
 
@@ -273,29 +271,20 @@ def main(cfg: DictConfig) -> None:
     # Load and encode sequences
     seq_data = _load_seq_data(cfg, model)
 
-    # Run task
-    task = cfg.get("task", None)
-    if task is None:
-        task = "embeddings" if "embeddings" in cfg else None
-    if task is None:
-        msg = "No task config found. Add embeddings config or set task=embeddings."
-        logger.error(msg)
-        raise ValueError(msg)
-    logger.info(f"Running task: {task}")
-
-    if task == "embeddings":
-        run_embeddings(model, seq_data, cfg, output_dir)
-    else:
-        msg = f"Unknown task: {task!r}. Valid tasks: embeddings"
-        logger.error(msg)
-        raise ValueError(msg)
+    logger.info(f"Running method: {method}")
+    runners[method](model, seq_data, cfg, output_dir)
 
     logger.info("Inference complete.")
 
 
 def _load_seq_data(cfg: DictConfig, model) -> SequenceData:
     """Load sequences into a SequenceData container based on config."""
-    _genomic_region_fasta = "genomic_region" in cfg and cfg.genomic_region.get("fasta_file") is not None
+    method_cfg = cfg.get("method")
+    _genomic_region_fasta = (
+        isinstance(method_cfg, DictConfig)
+        and method_cfg.get("name") == "genomic_region"
+        and method_cfg.get("fasta_file") is not None
+    )
 
     if _genomic_region_fasta:
         logger.info("Skipping sequence encoding: genomic_region will fetch sequences from FASTA")

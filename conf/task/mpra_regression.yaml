@@ -1,0 +1,17 @@
+# @package _global_
+defaults:
+  - /loss: mse
+  - /metrics: scalar_regression
+  - _self_
+
+task:
+  name: mpra_regression
+  target_array: target
+  requires:
+    data:
+      target_kind: [continuous]
+      output_bins: 1
+    model:
+      output: scalar
+    augment:
+      reverse_complement: false

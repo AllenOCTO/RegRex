@@ -1,0 +1,6 @@
+# @package data
+defaults:
+  - profile
+  - _self_
+
+batch_size: 8

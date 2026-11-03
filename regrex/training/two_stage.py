@@ -19,7 +19,7 @@ from typing import cast
 import lightning as L
 import torch.nn as nn
 
-from regrex.training.freezing import unfreeze_named_groups
+from regrex.training.freezing import set_train_modes, unfreeze_named_groups
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -70,7 +70,9 @@ def run_second_stage[ModuleT: L.LightningModule](
     # Unfreeze the backbone group(s); the head is already trainable from Stage 1, so the
     # Stage-2 optimizer (built in configure_optimizers from requires_grad params) covers
     # the whole model at second_stage_lr.
-    unfreeze_named_groups(cast(nn.Module, model.model), unfreeze_groups)
+    network = cast(nn.Module, model.model)
+    unfreeze_named_groups(network, unfreeze_groups)
+    set_train_modes(network)  # unfrozen groups leave eval mode
 
     trainer = make_trainer(second_stage_epochs)
     logger.info(f"Stage 2: fitting for up to {second_stage_epochs} epochs (unfroze {unfreeze_groups})")

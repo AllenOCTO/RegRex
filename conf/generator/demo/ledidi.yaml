@@ -1,0 +1,85 @@
+# Self-contained demo run that verifies the generation pipeline.
+#
+# The oracle is a small, randomly initialised DilatedCNN defined inline, so this
+# needs no checkpoint, no download and no GPU. It exercises the real pipeline —
+# real Ledidi optimization, real ranking, real artifacts — on an untrained oracle, so
+# its sequences carry no biological meaning. Use it to check an environment, a
+# config change or a sweep layout, not to design enhancers.
+#
+# Two constraints are visible in the result: only the central 64 bp may be edited
+# (input_mask freezes both flanks) and at most 64 positions may change.
+#
+# Usage (WANDB_MODE=disabled because generation logs to W&B by default, and an
+# environment check should not need credentials):
+#   WANDB_MODE=disabled uv run python regrex/generate.py \
+#       generator=demo/ledidi \
+#       generation_objective@generator.generation_objective=composite_specificity \
+#       data=generate/random data.length=128 \
+#       name=generation_demo
+#
+# Add --multirun with, for example, seed=1,2 to check per-job output isolation.
+
+_target_: regrex.generating.generator.LedidiGenerator
+
+# A single inline oracle: no top-level model= group is used.
+models:
+  - _target_: regrex.models.dilated_cnn.create_dilated_cnn
+    target_names: ["cellA", "cellB", "cellC"]
+    input_length: 128
+    output_bins: 1
+    first_conv_filters: 16
+    first_conv_filter_size: 7
+    first_conv_activation:
+      _target_: torch.nn.GELU
+    first_conv_normalization: null
+    first_conv_pool: null
+    first_conv_dropout: null
+    n_dil_layers: 2
+    num_filters: 16
+    filter_size: 3
+    activation:
+      _target_: torch.nn.ReLU
+    normalization: null
+    dropout: null
+    output_activation:
+      _target_: torch.nn.Softplus
+    dense_bias: true
+
+target_configs:
+  # Threshold-free: the objective decides what "better" means, so no target values
+  # are invented. sparsity_mode=zero keeps every track visible to the objective, so
+  # cellB and cellC act as off-targets.
+  - target_names: ["cellA"]
+    sparsity_mode: "zero"
+    fuzzy_match: false
+    species: "human"
+    reduce: "mean"
+    padding_mode: "random"
+    fill: ${fill}
+
+ledidi_params:
+  input_loss: ???   # set via loss@ override (e.g. loss@generator.ledidi_params.input_loss=l1)
+  output_loss: ???  # set via loss@ override (e.g. loss@generator.ledidi_params.output_loss=poisson)
+  n_repeats: 1
+  n_samples: 8      # draws from the fitted best distribution; null returns the
+                    # retained optimization batch (batch_size candidates) instead
+  tau: 1.0
+  l: 0
+  batch_size: 4
+  max_iter: 200
+  early_stopping_iter: 25
+  min_improvement: 1e-4
+  lr: 0.5
+  report_iter: 25
+  # Freeze both flanks: only the central 64 bp may be edited.
+  input_mask:
+    ranges: [[0, 31], [96, 127]]
+  initial_weights: null
+  eps: 1e-4
+  verbose: true
+  return_history: true
+  trajectory_interval: null
+hard_edit_budget_fraction: 0.5  # at most 64 of the 128 positions, the editable window
+logging_config: {}
+log_all_predictions: true
+output_path: ${hydra:runtime.output_dir}/generated_sequences

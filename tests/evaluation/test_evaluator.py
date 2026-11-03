@@ -17,12 +17,30 @@ from omegaconf import OmegaConf
 from regrex.evaluation.evaluator import (
     EvaluationResults,
     _compute_metrics_for_bundle,
+    _resolve_data_config,
     _resolve_shared_enhancer_ids,
     _resolve_shared_labels,
     run_evaluation,
 )
 from regrex.evaluation.manifest import EvaluationManifest, ValidatedEnhancerEntry
 from regrex.evaluation.predictor import PredBundle
+
+
+def _synthetic_bundle(split: str, species: str | None, target_names: list[str], n_samples: int = 8) -> PredBundle:
+    rng = np.random.default_rng(len(target_names))
+    shape = (n_samples, 4, len(target_names))
+    preds = rng.standard_normal(shape).astype(np.float32)
+    targets = rng.standard_normal(shape).astype(np.float32)
+    return PredBundle(
+        preds=preds,
+        targets=targets,
+        mask=np.ones(shape, dtype=np.float32),
+        preds_collapsed=preds.mean(axis=1),
+        targets_collapsed=targets.mean(axis=1),
+        split=split,
+        target_names=target_names,
+        species=species,
+    )
 
 
 class TestComputeMetricsForBundle:
@@ -45,6 +63,8 @@ class TestComputeMetricsForBundle:
             mask=mask,
             preds_collapsed=preds_collapsed,
             targets_collapsed=targets_collapsed,
+            split="test",
+            target_names=[f"track_{index}" for index in range(C)],
         )
 
     def test_torchmetrics_produces_results(self, bundle: PredBundle) -> None:
@@ -97,7 +117,8 @@ class TestRunEvaluation:
                         {
                             "name": "test_model",
                             "model": str(ckpt),
-                            "dataset": "single_species_toy",
+                            "dataset": "demo/single_species",
+                            "datamodule": "demo/default",
                             "splits": ["test"],
                             "metrics": ["mae", "mse"],
                         }
@@ -124,7 +145,7 @@ class TestRunEvaluation:
         mock_load_model.return_value = model
 
         # Mock data config
-        mock_resolve_cfg.return_value = OmegaConf.create({"_target_": "unittest.mock.MagicMock"})
+        mock_resolve_cfg.return_value = _resolve_data_config("demo/single_species", 42, datamodule="demo/default")
 
         # Mock predictions
         rng = np.random.default_rng(42)
@@ -135,6 +156,8 @@ class TestRunEvaluation:
             mask=np.ones((N, output_bins, C), dtype=np.float32),
             preds_collapsed=rng.standard_normal((N, C)).astype(np.float32),
             targets_collapsed=rng.standard_normal((N, C)).astype(np.float32),
+            split="test",
+            target_names=[f"track_{index}" for index in range(C)],
         )
         mock_predict.return_value = {"test": bundle}
 
@@ -150,13 +173,125 @@ class TestRunEvaluation:
         assert not result.empty
         expected_columns = {"model", "dataset", "split", "metric", "mean", "median", "std", "n_tracks"}
         assert expected_columns.issubset(set(result.columns))
+        assert set(result["reporting_space"]) == {"model"}
 
         # Should have 2 rows (mae + mse)
         assert len(result) == 2
         assert set(result["metric"]) == {"mae", "mse"}
         assert all(np.isfinite(result["mean"]))
+        assert result["species"].isna().all()
+        assert result["target_names"].iloc[0] == ["track_0", "track_1", "track_2"]
         assert mock_predict.call_args.kwargs["model_reference"].endswith("model.ckpt")
-        assert mock_predict.call_args.kwargs["data_config"]["_target_"] == "unittest.mock.MagicMock"
+        mock_resolve_cfg.assert_called_once_with("demo/single_species", 42, datamodule="demo/default")
+        assert mock_predict.call_args.kwargs["data_config"] == OmegaConf.to_container(
+            mock_resolve_cfg.return_value, resolve=True
+        )
+
+    @patch("regrex.evaluation.evaluator.load_model")
+    @patch("regrex.evaluation.evaluator._resolve_data_config")
+    @patch("regrex.evaluation.evaluator.predict_and_cache")
+    def test_multi_species_rows_carry_head_identity(
+        self,
+        mock_predict: MagicMock,
+        mock_resolve_cfg: MagicMock,
+        mock_load_model: MagicMock,
+        mock_cfg: dict,
+        mock_manifest: EvaluationManifest,
+    ) -> None:
+        mock_load_model.return_value = MagicMock()
+        mock_resolve_cfg.return_value = OmegaConf.create({"_target_": "unittest.mock.MagicMock"})
+        mock_predict.return_value = {
+            ("test", "hg38"): _synthetic_bundle(split="test", species="hg38", target_names=["h0", "h1", "h2"]),
+            ("test", "mm10"): _synthetic_bundle(split="test", species="mm10", target_names=["m0", "m1"]),
+        }
+
+        with patch("regrex.evaluation.evaluator.instantiate"):
+            result = run_evaluation(mock_manifest, mock_cfg).stage1
+
+        assert result is not None
+        assert len(result) == 4  # 2 heads x (mae + mse)
+        assert set(result["species"]) == {"hg38", "mm10"}
+        hg38_row = result[result["species"] == "hg38"].iloc[0]
+        mm10_row = result[result["species"] == "mm10"].iloc[0]
+        assert hg38_row["target_names"] == ["h0", "h1", "h2"]
+        assert mm10_row["target_names"] == ["m0", "m1"]
+        assert (hg38_row["n_tracks"], mm10_row["n_tracks"]) == (3, 2)
+
+
+class TestReportingSpace:
+    """Metrics computed in coverage space must be labelled as such in the output."""
+
+    @patch("regrex.evaluation.evaluator.load_model")
+    @patch("regrex.evaluation.evaluator._resolve_data_config")
+    @patch("regrex.evaluation.evaluator.predict_and_cache")
+    def test_coverage_space_rows_are_labelled_and_differ(
+        self,
+        mock_predict: MagicMock,
+        mock_resolve_cfg: MagicMock,
+        mock_load_model: MagicMock,
+        tmp_path: Path,
+    ) -> None:
+        ckpt = tmp_path / "model.ckpt"
+        ckpt.touch()
+        tracks = ["t0", "t1", "t2"]
+        entry = {
+            "name": "test_model",
+            "model": str(ckpt),
+            "dataset": "demo/single_species",
+            "splits": ["test"],
+            "metrics": ["mae"],
+        }
+        inverse_transform = {
+            "name": "borzoi_squashed_scale",
+            "params": {"sum_stat": "mean", "clip_soft": 32, "scale": 2.0, "clip": 128},
+        }
+
+        model = MagicMock()
+        model.eval = MagicMock(return_value=model)
+        model.to = MagicMock(return_value=model)
+        model.target_names = tracks
+        mock_load_model.return_value = model
+        mock_resolve_cfg.return_value = OmegaConf.create({"_target_": "unittest.mock.MagicMock"})
+
+        rng = np.random.default_rng(0)
+        N, output_bins, C = 8, 16, len(tracks)
+        preds = rng.uniform(0.0, 80.0, (N, output_bins, C)).astype(np.float32)
+        targets = rng.uniform(0.0, 80.0, (N, output_bins, C)).astype(np.float32)
+        mask = np.ones((N, output_bins, C), dtype=np.float32)
+        bundle = PredBundle(
+            preds=preds,
+            targets=targets,
+            mask=mask,
+            preds_collapsed=preds.mean(axis=1),
+            targets_collapsed=targets.mean(axis=1),
+            split="test",
+            target_names=tracks,
+            species=None,
+        )
+        mock_predict.return_value = {"test": bundle}
+
+        cfg = OmegaConf.create(
+            {
+                "seed": 42,
+                "device": "cpu",
+                "cache_dir": str(tmp_path / "cache"),
+                "output_dir": str(tmp_path / "output"),
+                "use_cache": False,
+            }
+        )
+
+        with patch("regrex.evaluation.evaluator.instantiate", return_value=MagicMock()):
+            plain = run_evaluation(EvaluationManifest.from_config({"manifest": {"entries": [entry]}}), cfg).stage1
+            converted = run_evaluation(
+                EvaluationManifest.from_config(
+                    {"manifest": {"entries": [{**entry, "inverse_transform": inverse_transform}]}}
+                ),
+                cfg,
+            ).stage1
+
+        assert set(plain["reporting_space"]) == {"model"}
+        assert set(converted["reporting_space"]) == {"coverage"}
+        assert float(plain["mean"].iloc[0]) != float(converted["mean"].iloc[0])
 
 
 class TestRunEvaluationCombined:
@@ -180,7 +315,7 @@ class TestRunEvaluationCombined:
         ckpt.touch()
         entries: list[dict] = []
         if stage1:
-            entries.append({"entry_type": "stage1", "model": str(ckpt), "dataset": "single_species_toy"})
+            entries.append({"entry_type": "stage1", "model": str(ckpt), "dataset": "demo/single_species"})
         if validated:
             entries.append(
                 {

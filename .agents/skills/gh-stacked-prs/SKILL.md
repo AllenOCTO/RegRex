@@ -21,7 +21,7 @@ Before changing branches, state the proposed stack bottom to top and what each l
 
 ## Inspect first
 
-* Read applicable `AGENTS.md`, `CONTRIBUTING.md`, and PR instructions.
+* Apply repository guidance already supplied in the session. Open `CONTRIBUTING.md` or PR instructions only when their mechanics are needed and have not already been supplied.
 * Inspect `git status --short`, current branch, and relevant history.
 * Preserve unrelated working-tree changes.
 * Stage paths explicitly; never use `git add -A` in a dirty worktree.
@@ -62,11 +62,11 @@ gh stack init --base dev feat/foundation feat/dependent-layer
 Review each layer independently, not only the aggregate top diff:
 
 ```bash
-git diff dev...feat/foundation
-git diff feat/foundation...feat/dependent-layer
+git diff --stat dev...feat/foundation
+git diff --stat feat/foundation...feat/dependent-layer
 ```
 
-Run the tests/checks appropriate to each layer and follow repository review requirements.
+Then cover each layer's changed hunks in bounded, targeted excerpts. Run the tests/checks appropriate to each layer and follow repository review requirements.
 
 ## Submit
 
@@ -112,14 +112,12 @@ Use `gh stack modify` only when the requested stack structure changes.
 
 ## Merge or unstack
 
-Merging and unstacking are explicit external actions. Do not run `gh stack merge` or `gh stack unstack` unless requested.
+Humans merge PRs and decide review disagreements. Never run `gh stack merge`.
+Unstack only when explicitly requested.
 
-Before merging:
-
-* resolve the exact target and bottom-to-top merge extent;
-* inspect approvals and required checks;
-* confirm the repository merge method.
+For a human merge handoff, identify the bottom-to-top merge order and report approvals,
+required checks, and unresolved threads. Follow `CONTRIBUTING.md` for thread resolution.
 
 After lower layers merge, run `gh stack sync`, verify the next PR now targets `dev`, and recheck its diff.
 
-Use `gh stack <command> --help` whenever exact current CLI flags or behavior are needed.
+Use `gh stack <command> --help` when an exact current flag or behavior remains unresolved.

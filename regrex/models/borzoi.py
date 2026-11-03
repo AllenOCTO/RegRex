@@ -7,8 +7,9 @@ import torch
 import torch.nn as nn
 from borzoi_pytorch import Borzoi
 
-from regrex.models.base import BaseModel
+from regrex.models.base import BaseModel, ModelConstraints
 from regrex.models.enformer import load_pretrained_target_names
+from regrex.models.output_crop import ExactOutputCrop
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -23,6 +24,26 @@ BORZOI_DEFAULT_OUTPUT_BINS: int = 6_144
 BORZOI_DEFAULT_DIM: int = 1536  # This is the default model dimension used in the original Borzoi architecture
 
 
+def _set_output_crop(borzoi: Borzoi, output_bins: int) -> None:
+    """Make *borzoi* return exactly ``output_bins`` bins, in place of its upstream crop.
+
+    The upstream ``TargetLengthCrop`` trims both ends equally and so returns one bin fewer
+    than requested for an odd difference (and none for one bin from an even count).
+    ``Borzoi.forward`` and ``Borzoi.predict`` read ``self.crop`` / ``self.crop.target_length``,
+    which :class:`~regrex.models.output_crop.ExactOutputCrop` provides.
+    """
+    from borzoi_pytorch.pytorch_borzoi_utils import TargetLengthCrop
+
+    if not isinstance(borzoi.crop, TargetLengthCrop | ExactOutputCrop):
+        msg = (
+            f"Expected the upstream Borzoi crop at model.crop, found {type(borzoi.crop).__name__}; "
+            "the installed borzoi-pytorch layout changed."
+        )
+        logger.error(msg)
+        raise TypeError(msg)
+    borzoi.crop = ExactOutputCrop(output_bins)
+
+
 class BorzoiWrapper(BaseModel):
     """
     Borzoi wrapper that provides a consistent interface for both
@@ -30,6 +51,9 @@ class BorzoiWrapper(BaseModel):
 
     Inherits from :class:`BaseModel` to satisfy the common model API.
     """
+
+    # Crop rule: output_bins <= input_length // bin_size.
+    constraints = ModelConstraints("profile")
 
     def __init__(
         self,
@@ -96,6 +120,9 @@ class BorzoiWrapper(BaseModel):
         self._input_length = input_length
         self._bin_size = bin_size
         self._output_bins = output_bins
+        self.constraints.check(
+            input_length=input_length, bin_size=bin_size, output_bins=output_bins, subject="BorzoiWrapper"
+        )
 
         # Enable mouse head if it's in output_heads
         enable_mouse_head = "mouse" in output_heads
@@ -116,6 +143,7 @@ class BorzoiWrapper(BaseModel):
             bins_to_return=self._output_bins,  # This configures the output dimensions
             **borzoi_kwargs,
         )
+        _set_output_crop(self.model, self._output_bins)
 
     def forward(self, x):
         """
@@ -285,7 +313,7 @@ class BorzoiWrapper(BaseModel):
                 if extract_design:
                     extracted = {}
                     for sp, sp_output in output.items():
-                        extracted[sp] = extract_sequence_signal(sp_output, metadata, self._bin_size)
+                        extracted[sp] = extract_sequence_signal(sp_output, metadata, self._bin_size, self._input_length)
                     output = extracted
             else:
                 # Return specific species
@@ -295,14 +323,14 @@ class BorzoiWrapper(BaseModel):
                     raise ValueError(msg)
                 output = output[species]
                 if extract_design:
-                    output = extract_sequence_signal(output, metadata, self._bin_size)
+                    output = extract_sequence_signal(output, metadata, self._bin_size, self._input_length)
         else:
             # Single-species output
             if extract_design:
-                output = extract_sequence_signal(output, metadata, self._bin_size)
+                output = extract_sequence_signal(output, metadata, self._bin_size, self._input_length)
 
         # Compute bin mapping info
-        bin_info = compute_output_bin_mapping(metadata, self._bin_size, self._output_bins)
+        bin_info = compute_output_bin_mapping(metadata, self._bin_size, self._output_bins, self._input_length)
 
         info = {
             "extracted_design": extract_design,
@@ -430,20 +458,19 @@ class BorzoiWrapper(BaseModel):
         wrapper.is_single_head = len(wrapper.output_heads) == 1
         wrapper._target_names = target_names
 
-        # Resolve output_bins from the pretrained model's config when possible.
-        # The pretrained Borzoi may crop to fewer bins (e.g. 6144) via
-        # return_center_bins_only / bins_to_return; we must use the actual
-        # value so that predict_on_design computes correct bin indices.
-        actual_output_bins = output_bins
-        if hasattr(borzoi_model, "config"):
-            cfg = borzoi_model.config
-            if getattr(cfg, "return_center_bins_only", False) and hasattr(cfg, "bins_to_return"):
-                actual_output_bins = cfg.bins_to_return
-                if actual_output_bins != output_bins:
-                    logger.warning(
-                        f"Pretrained model crops to {actual_output_bins} center bins "
-                        f"(return_center_bins_only=True), overriding output_bins={output_bins}."
-                    )
+        # The pretrained Borzoi decides its own crop (``bins_to_return`` when
+        # ``return_center_bins_only``, else the upstream default). The declared
+        # ``output_bins`` must be the crop actually applied, so predict_on_design and
+        # the training mask compute the right bin indices.
+        actual_output_bins = int(borzoi_model.crop.target_length)
+        if actual_output_bins != output_bins:
+            logger.warning(
+                f"Pretrained model crops to {actual_output_bins} center bins, overriding output_bins={output_bins}."
+            )
+        _set_output_crop(borzoi_model, actual_output_bins)
+        cls.constraints.check(
+            input_length=input_length, bin_size=bin_size, output_bins=actual_output_bins, subject="BorzoiWrapper"
+        )
 
         wrapper._input_length = input_length
         wrapper._bin_size = bin_size

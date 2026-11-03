@@ -1,26 +1,26 @@
-"""Prediction and caching for evaluation.
+"""Evaluation prediction caching with explicit split and head identity."""
 
-Runs model inference over dataloader splits using the same batch processing
-logic as training (``process_single_batch`` / ``process_multi_batch``) to
-ensure identical center-cropping and masking behavior.
-"""
-
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import lightning as L
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from regrex.data.targets.target_processing import TargetPipeline, TargetTransform
+from regrex.data.targets.target_transforms import BorzoiSquashedScale, build_target_transform
 from regrex.evaluation.cache_identity import (
     build_dataset_cache_identity,
     build_prediction_cache_identity,
     finalize_prediction_cache_identity,
 )
-from regrex.evaluation.prediction_cache import PredBundle, _cache_path, _load_cache, _save_cache
+from regrex.evaluation.prediction_cache import PredBundle, _cache_path, _load_cache, _save_cache, _validate_bundle
 from regrex.models.base import BaseModel
-from regrex.training.batch_utils import process_multi_batch, process_single_batch
+from regrex.training.batch_utils import process_single_batch
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -39,10 +39,216 @@ def _collapse_to_scalar(
     Returns:
         ``(N, C)`` bin-averaged values.
     """
-    # Sum valid bins, divide by count
     masked = tensor * mask
-    count = mask.sum(axis=1).clip(min=1)  # (N, C)
+    count = mask.sum(axis=1).clip(min=1)
     return masked.sum(axis=1) / count
+
+
+@dataclass(frozen=True)
+class _PredictionRoute:
+    """Connect one dataset species to one model output head.
+
+    ``species`` identifies the nested dataset batch and the result bundle.
+    ``model_head`` selects a named output when ``model.forward`` returns a
+    mapping. Keeping them separate allows future cross-species routing without
+    changing prediction or caching orchestration.
+    """
+
+    species: str | None
+    model_head: str | None
+    target_names: tuple[str, ...]
+
+
+def _resolve_prediction_routes(model: BaseModel, species_list: list[str] | None) -> list[_PredictionRoute]:
+    """Resolve dataset species, model heads, and ordered track vocabularies.
+
+    Args:
+        model: Loaded model whose ``target_names`` declares the vocabularies.
+        species_list: Species requested by the manifest entry, or ``None`` for
+            single-head evaluation.
+
+    Returns:
+        Routes in ``species_list`` order, or one identity-free route for a flat
+        single-species evaluation.
+
+    Raises:
+        ValueError: If ``species_list`` is empty, blank, or repeats a species, or
+            if the model's vocabulary cannot be attributed to the requested heads
+            without guessing.
+    """
+    target_names = model.target_names
+
+    if species_list is None:
+        if isinstance(target_names, dict):
+            msg = (
+                f"Model declares per-species target vocabularies {sorted(target_names)} but the entry "
+                "sets no 'eval_species'; name the head(s) to evaluate so predictions keep their identity."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        return [_PredictionRoute(species=None, model_head=None, target_names=tuple(target_names))]
+
+    if not species_list:
+        msg = "'eval_species' must name at least one species when it is set."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    if any(not species.strip() for species in species_list):
+        # Blank names collide with the cache sentinel for an unspecified head.
+        msg = f"'eval_species' entries must be non-blank names; got {species_list}."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    duplicates = sorted({species for species, count in Counter(species_list).items() if count > 1})
+    if duplicates:
+        msg = f"'eval_species' must list each species once; duplicated: {duplicates}."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    if isinstance(target_names, dict):
+        missing = [species for species in species_list if species not in target_names]
+        if missing:
+            msg = (
+                f"Requested eval_species {missing} have no head in the model; available heads: {sorted(target_names)}."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        return [
+            _PredictionRoute(species=species, model_head=species, target_names=tuple(target_names[species]))
+            for species in species_list
+        ]
+
+    if len(species_list) > 1:
+        msg = (
+            f"Model declares a single flat target vocabulary of {len(target_names)} tracks, which cannot be "
+            f"attributed to the {len(species_list)} requested eval_species {species_list}."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    species = species_list[0]
+    return [_PredictionRoute(species=species, model_head=species, target_names=tuple(target_names))]
+
+
+class _HeadSelectingModel(torch.nn.Module):
+    def __init__(self, model: BaseModel, model_head: str | None) -> None:
+        super().__init__()
+        self.model = model
+        self.model_head = model_head
+
+    @property
+    def consumes_content_mask(self) -> bool:
+        return self.model.consumes_content_mask
+
+    @property
+    def bin_size(self) -> int:
+        return self.model.bin_size
+
+    def forward(self, x: torch.Tensor, content_mask: torch.Tensor | None = None) -> torch.Tensor:
+        if content_mask is None:
+            output = self.model(x)
+        else:
+            output = self.model(x, content_mask=content_mask)
+
+        if not isinstance(output, Mapping):
+            return output
+        if self.model_head is None or self.model_head not in output:
+            msg = f"Model output has heads {sorted(output)} but head {self.model_head!r} was requested."
+            logger.error(msg)
+            raise ValueError(msg)
+        return output[self.model_head]
+
+
+def _select_species_batch(
+    batch: object,
+    species: str | None,
+    split: str,
+) -> dict[str, torch.Tensor]:
+    if species is None:
+        if not isinstance(batch, dict):
+            msg = f"Split {split!r} produced {type(batch).__name__}, expected a batch dictionary."
+            logger.error(msg)
+            raise ValueError(msg)
+        return batch
+
+    if not isinstance(batch, Mapping) or species not in batch:
+        msg = f"Species {species!r} produced no batch in split {split!r}; the dataset provides no data for it."
+        logger.error(msg)
+        raise ValueError(msg)
+    species_batch = batch[species]
+    if not isinstance(species_batch, dict):
+        msg = f"Species {species!r} batch must be a dictionary, got {type(species_batch).__name__}."
+        logger.error(msg)
+        raise ValueError(msg)
+    return species_batch
+
+
+def _run_inference(
+    model: BaseModel,
+    loader: DataLoader,
+    device: torch.device,
+    routes: list[_PredictionRoute],
+    split: str,
+) -> dict[str | None, tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    # The batch helper requires a two-argument loss even though evaluation discards it.
+    dummy_loss = torch.nn.MSELoss()
+    collected: dict[str | None, list[tuple[np.ndarray, np.ndarray, np.ndarray]]] = {
+        route.species: [] for route in routes
+    }
+    routed_models = {route.species: _HeadSelectingModel(model, route.model_head) for route in routes}
+
+    model.eval()
+    with torch.no_grad():
+        for batch in loader:
+            for route in routes:
+                selected_batch = _select_species_batch(batch, route.species, split)
+                _, output, target, mask = process_single_batch(
+                    selected_batch, routed_models[route.species], dummy_loss, device
+                )
+                collected[route.species].append(
+                    (output.cpu().float().numpy(), target.cpu().float().numpy(), mask.cpu().float().numpy())
+                )
+
+    results: dict[str | None, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    for species, batches in collected.items():
+        if not batches:
+            msg = f"Species {species!r} produced no batches in split {split!r}; the dataset provides no data for it."
+            logger.error(msg)
+            raise ValueError(msg)
+        results[species] = (
+            np.concatenate([preds for preds, _, _ in batches], axis=0),
+            np.concatenate([targets for _, targets, _ in batches], axis=0),
+            np.concatenate([mask for _, _, mask in batches], axis=0),
+        )
+    return results
+
+
+def _build_bundle(
+    arrays: tuple[np.ndarray, np.ndarray, np.ndarray],
+    split: str,
+    species: str | None,
+    target_names: Sequence[str],
+) -> PredBundle:
+    preds, targets, mask = arrays
+    bundle = PredBundle(
+        preds=preds,
+        targets=targets,
+        mask=mask,
+        preds_collapsed=_collapse_to_scalar(preds, mask),
+        targets_collapsed=_collapse_to_scalar(targets, mask),
+        split=split,
+        target_names=list(target_names),
+        species=species,
+    )
+    _validate_bundle(bundle)
+    return bundle
+
+
+@dataclass
+class _PendingHead:
+    cache_file: Path
+    identity: dict[str, object]
+    fingerprint: str
+    route: _PredictionRoute
 
 
 def _get_eval_dataloader(datamodule: L.LightningDataModule, split: str) -> DataLoader:
@@ -85,8 +291,7 @@ def _get_eval_dataloader(datamodule: L.LightningDataModule, split: str) -> DataL
             f"Datamodule returned None for split '{split}'. Ensure setup() is called with the correct stage."
         )
 
-    # Override settings for deterministic evaluation
-    # DataLoader doesn't allow direct mutation, so we recreate it
+    # DataLoader settings are immutable; recreate it to prevent shuffled or dropped samples.
     new_loader = DataLoader(
         dataset=loader.dataset,
         batch_size=loader.batch_size,
@@ -113,11 +318,8 @@ def predict_and_cache(
     *,
     model_reference: str | None = None,
     data_config: Mapping[str, object] | None = None,
-) -> dict[str, PredBundle]:
-    """Run model predictions on specified splits, caching results.
-
-    Uses ``process_single_batch`` / ``process_multi_batch`` from training
-    utilities to ensure identical center-cropping and mask construction.
+) -> dict[str | tuple[str, str], PredBundle]:
+    """Predict and cache each requested split and head without merging identities.
 
     Args:
         model: Trained model implementing :class:`BaseModel`.
@@ -126,94 +328,192 @@ def predict_and_cache(
         splits: List of splits to predict on.
         device: Device to run inference on.
         cache_dir: Directory for ``.npz`` cache files.
-        species_list: Species list for multi-species models (None for single).
+        species_list: Species/heads to evaluate (None for single-head models).
         use_cache: Whether to load from cache if available.
         model_reference: Manifest model reference used to load ``model``.
         data_config: Fully resolved data-module configuration. Cache reuse is
             disabled when omitted because the dataset identity is incomplete.
 
     Returns:
-        Dict mapping split name to :class:`PredBundle`.
+        Bundles ordered by split and species. Single-head runs use split keys;
+        multi-head runs use ``(split, species)`` keys.
+
+    Raises:
+        ValueError: If the requested heads cannot be resolved against the
+            model's target vocabulary, or a requested species has no data.
     """
+    routes = _resolve_prediction_routes(model, species_list)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    results: dict[str, PredBundle] = {}
+    results: dict[str | tuple[str, str], PredBundle] = {}
     cache_reuse_enabled = use_cache and data_config is not None
     if use_cache and data_config is None:
         logger.warning("Prediction cache reuse disabled because data_config was not provided.")
     base_cache_identity = build_prediction_cache_identity(model, model_reference, data_config or {})
 
-    # Dummy loss for process_*_batch — we discard the loss value.
-    # Cannot use nn.Identity() because loss_fn is called as loss_fn(preds, targets).
-    dummy_loss = torch.nn.MSELoss()
-
     for split in splits:
-        cache_file = _cache_path(cache_dir, entry_name, split)
         loader = _get_eval_dataloader(datamodule, split)
-        cache_identity, cache_fingerprint = finalize_prediction_cache_identity(
-            base_cache_identity,
-            split,
-            build_dataset_cache_identity(loader.dataset),
-            species_list,
-        )
+        dataset_identity = build_dataset_cache_identity(loader.dataset)
 
-        # Try loading from cache
-        if cache_reuse_enabled and cache_file.exists():
-            cached_bundle = _load_cache(cache_file, cache_fingerprint)
-            if cached_bundle is not None:
-                results[split] = cached_bundle
-                continue
+        split_bundles: dict[str | None, PredBundle] = {}
+        pending: dict[str | None, _PendingHead] = {}
+        for route in routes:
+            species = route.species
+            target_names = list(route.target_names)
+            cache_file = _cache_path(cache_dir, entry_name, split, species)
+            cache_identity, cache_fingerprint = finalize_prediction_cache_identity(
+                base_cache_identity,
+                split,
+                dataset_identity,
+                species,
+                target_names,
+            )
+            if cache_reuse_enabled and cache_file.exists():
+                cached_bundle = _load_cache(cache_file, cache_fingerprint, split, species, target_names)
+                if cached_bundle is not None:
+                    split_bundles[species] = cached_bundle
+                    continue
+            pending[species] = _PendingHead(cache_file, cache_identity, cache_fingerprint, route)
 
-        logger.info("Running predictions for entry='%s', split='%s'", entry_name, split)
+        if pending:
+            logger.info(
+                "Running predictions for entry='%s', split='%s', heads=%s",
+                entry_name,
+                split,
+                list(pending),
+            )
+            predictions = _run_inference(model, loader, device, [head.route for head in pending.values()], split)
+            for species, head in pending.items():
+                bundle = _build_bundle(predictions[species], split, species, head.route.target_names)
+                logger.info(
+                    "Predictions complete for head %r: %d samples, shape %s",
+                    species,
+                    bundle.preds.shape[0],
+                    bundle.preds.shape,
+                )
+                _save_cache(head.cache_file, bundle, head.identity, head.fingerprint)
+                logger.info("Cached predictions to: %s", head.cache_file)
+                split_bundles[species] = bundle
 
-        all_preds = []
-        all_targets = []
-        all_masks = []
-
-        model.eval()
-        with torch.no_grad():
-            for batch in loader:
-                if species_list is not None:
-                    # Multi-species path
-                    _, sp_outputs, sp_targets, sp_masks = process_multi_batch(
-                        batch, model, dummy_loss, device, species_list
-                    )
-                    # Concatenate species outputs for now (stage 1 = same-species eval)
-                    for sp in species_list:
-                        if sp in sp_outputs:
-                            all_preds.append(sp_outputs[sp].cpu().float().numpy())
-                            all_targets.append(sp_targets[sp].cpu().float().numpy())
-                            all_masks.append(sp_masks[sp].cpu().float().numpy())
-                else:
-                    # Single-species path
-                    _, batch_output, batch_target, batch_mask = process_single_batch(batch, model, dummy_loss, device)
-                    all_preds.append(batch_output.cpu().float().numpy())
-                    all_targets.append(batch_target.cpu().float().numpy())
-                    all_masks.append(batch_mask.cpu().float().numpy())
-
-        preds = np.concatenate(all_preds, axis=0)
-        targets = np.concatenate(all_targets, axis=0)
-        mask = np.concatenate(all_masks, axis=0)
-
-        preds_collapsed = _collapse_to_scalar(preds, mask)
-        targets_collapsed = _collapse_to_scalar(targets, mask)
-
-        logger.info(
-            "Predictions complete: %d samples, shape %s",
-            preds.shape[0],
-            preds.shape,
-        )
-
-        # Save to cache
-        bundle = PredBundle(
-            preds=preds,
-            targets=targets,
-            mask=mask,
-            preds_collapsed=preds_collapsed,
-            targets_collapsed=targets_collapsed,
-        )
-        _save_cache(cache_file, bundle, cache_identity, cache_fingerprint)
-        logger.info("Cached predictions to: %s", cache_file)
-
-        results[split] = bundle
+        for route in routes:
+            if len(routes) == 1:
+                key: str | tuple[str, str] = split
+            else:
+                assert route.species is not None
+                key = (split, route.species)
+            results[key] = split_bundles[route.species]
 
     return results
+
+
+def inverse_transform_bundle(bundle: PredBundle, transform: TargetTransform) -> PredBundle:
+    """Return a bundle with predictions and targets mapped back to coverage space.
+
+    Applied after prediction and caching, never before: the cache holds raw model output, so
+    the same cached predictions can be scored in either space and the cache identity does not
+    depend on the reporting space.
+
+    Collapsed arrays are recomputed from the un-transformed bins rather than un-transformed
+    directly -- the transform is non-linear, so the mean of un-squashed bins is not the
+    un-squashed mean.
+
+    The inverse runs through a :class:`~regrex.data.targets.target_processing.TargetPipeline`, so the
+    direction and applicable inverses come from each stage's recorded provenance (reverse order,
+    with unavailable inverses rejected) rather than being assumed at this call site.
+
+    Args:
+        bundle: Predictions in the model's target space.
+        transform: Transform whose track axis matches ``bundle.preds``.
+
+    Returns:
+        A new bundle in coverage space; ``mask`` is unchanged.
+    """
+    pipeline = TargetPipeline([transform])
+    # Invalid bins can hold values outside the transform's domain (e.g. negative fill), which the
+    # inverse rejects. They cannot affect any metric, so neutralize them to zero before inverting.
+    # Valid bins are left untouched, so a genuinely out-of-domain prediction there still fails loudly.
+    valid = bundle.mask.astype(bool)
+    preds = pipeline.inverse(torch.from_numpy(np.where(valid, bundle.preds, 0.0))).numpy()
+    targets = pipeline.inverse(torch.from_numpy(np.where(valid, bundle.targets, 0.0))).numpy()
+    return PredBundle(
+        preds=preds,
+        targets=targets,
+        mask=bundle.mask,
+        preds_collapsed=_collapse_to_scalar(preds, bundle.mask),
+        targets_collapsed=_collapse_to_scalar(targets, bundle.mask),
+        split=bundle.split,
+        target_names=bundle.target_names,
+        species=bundle.species,
+    )
+
+
+def _species_dataset(dataset: object, species: str | None) -> object:
+    """Unwrap a multi-species split dataset down to one species' dataset.
+
+    ``MultiSpecieRandomDataset`` holds a ``datasets`` mapping rather than exposing the
+    zarr-backed API itself, so the parameters live one level down.
+
+    Raises:
+        ValueError: If a multi-species dataset is reached without a species to select, or with
+            one it does not hold.
+    """
+    per_species = getattr(dataset, "datasets", None)
+    if not isinstance(per_species, Mapping):
+        return dataset
+    if species is None:
+        msg = (
+            f"inverse_transform='auto' on a multi-species dataset needs one species to read parameters "
+            f"from; available: {sorted(per_species)}. Set eval_species to a single species."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    if species not in per_species:
+        msg = f"species {species!r} is not in the dataset; available: {sorted(per_species)}"
+        logger.error(msg)
+        raise ValueError(msg)
+    return per_species[species]
+
+
+def resolve_inverse_transform(
+    spec: str | Mapping[str, object] | None,
+    datamodule: L.LightningDataModule,
+    split: str,
+    track_names: Sequence[str],
+    species: str | None = None,
+) -> TargetTransform | None:
+    """Resolve an entry's ``inverse_transform`` setting into a transform, or ``None``.
+
+    Args:
+        spec: ``None`` (report in model space), ``"auto"`` (read the params recorded on the
+            dataset, which is what a zarr built by ``tfr_to_zarr`` or a transformed
+            ``zarr_build`` carries), or an explicit
+            :func:`~regrex.data.targets.target_transforms.build_target_transform` spec.
+        datamodule: Datamodule whose dataset is consulted by ``"auto"``.
+        split: Split whose dataset to read.
+        track_names: Track order of the predictions being scored.
+        species: Species whose dataset holds the parameters. Required by ``"auto"`` on a
+            multi-species datamodule, whose split dataset wraps one dataset per species.
+
+    Returns:
+        The transform, or ``None`` when ``spec`` is ``None``.
+
+    Raises:
+        ValueError: If ``"auto"`` is requested but the dataset records no target-space params.
+    """
+    if spec is None:
+        return None
+    if spec != "auto":
+        return build_target_transform(cast("Mapping[str, object]", spec), track_names)
+
+    dataset = _species_dataset(_get_eval_dataloader(datamodule, split).dataset, species)
+    params = getattr(dataset, "target_transform_params", lambda: None)()
+    if params is None:
+        msg = (
+            f"inverse_transform='auto' needs the target-space parameters recorded on the {split} dataset, "
+            "but it has none. Datasets built from published TFRecords carry them; ones built from "
+            "bigWigs carry them only when zarr_build applied a target transform. Note that a zarr "
+            "converted before the parameters were persisted may still hold squashed targets -- in "
+            "that case give an explicit transform spec rather than assuming raw coverage."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    return BorzoiSquashedScale(params.select(list(track_names)))

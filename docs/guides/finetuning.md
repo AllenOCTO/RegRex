@@ -10,7 +10,7 @@
         data.zarr_root=/path/to/data.zarr name=finetuned_borzoi
     # AlphaGenome
     uv run python regrex/train.py --config-name config_finetune_alphagenome \
-        data.zarr_root=/path/to/data.zarr data.split_config.tables_dir=/path/to/tables name=finetuned_alphagenome
+        data.zarr_root=/path/to/data.zarr name=finetuned_alphagenome
     ```
 
 ## How finetuning works
@@ -22,6 +22,17 @@ The three-step process configured in each `config_finetune_*.yaml`:
 1. **Load** — download or load pretrained weights
 2. **Adapt** — replace the output head with a new randomly-initialized one
 3. **Freeze** — freeze all parameters except the new head (or a configurable subset)
+
+Each fine-tuning configuration selects a [prediction task](training.md#prediction-task)
+for its loss, metrics and diagnostic callbacks. The `task` selector is independent
+of the `finetuning` and `two_stage` settings.
+
+Named pretrained weights live in `conf/checkpoint/` and output heads in `conf/head/`.
+Each configuration places its selections at `finetuning.pretrained_model` and
+`finetuning.adapter`. Individual keys under those nodes can still be overridden. To
+swap a whole block, override its selection, for example
+`checkpoint@finetuning.pretrained_model=<name>` or `head@finetuning.adapter=<name>`.
+The weights and head you choose must match the data's input length.
 
 ## Supported models
 
@@ -35,7 +46,7 @@ The three-step process configured in each `config_finetune_*.yaml`:
 
 ```bash
 uv run python regrex/train.py --config-name config_finetune \
-    data=single_species \
+    data=single_species datamodule=profile \
     data.zarr_root=/path/to/data.zarr \
     trainer.max_epochs=10 \
     name=finetuned_enformer
@@ -54,12 +65,12 @@ Key `finetuning` options in `conf/config_finetune.yaml`:
 ```bash
 uv run python regrex/train.py --config-name config_finetune_borzoi \
     data.zarr_root=/path/to/data.zarr \
-    data.split_config.tables_dir=/path/to/borzoi_tables \
     trainer.max_epochs=10 \
     name=finetuned_borzoi
 ```
 
-This config defaults to `loss=poisson_multinomial` (`total_weight=0.2`) to match
+This config selects `task=profile_regression_multinomial`, with
+`loss=poisson_multinomial` (`total_weight=0.2`), to match
 Borzoi's published training objective — a Poisson term on the per-track total plus a
 multinomial term on the per-bin profile shape (see the [Loss](training.md#loss) section
 in the training guide). Override with `loss=poisson` for a per-element Poisson NLL.
@@ -71,7 +82,6 @@ AlphaGenome uses 1 Mbp input windows and is pretrained on multiple assay modalit
 ```bash
 uv run python regrex/train.py --config-name config_finetune_alphagenome \
     data.zarr_root=/path/to/alphagenome_data.zarr \
-    data.split_config.tables_dir=/path/to/alphagenome_tables \
     trainer.max_epochs=10 \
     name=finetuned_alphagenome
 ```
@@ -94,7 +104,6 @@ uv run python regrex/train.py --config-name config_finetune_alphagenome \
     finetuning.pretrained_model.primary_modality=rna_seq \
     finetuning.adapter.modality=rna_seq \
     data.zarr_root=/path/to/data.zarr \
-    data.split_config.tables_dir=/path/to/tables \
     name=finetuned_alphagenome_rnaseq
 ```
 
@@ -104,7 +113,6 @@ To partially unfreeze (embedders + head, transformer stays frozen):
 uv run python regrex/train.py --config-name config_finetune_alphagenome \
     'finetuning.freezing.unfreeze_groups=[embedders,head]' \
     data.zarr_root=/path/to/data.zarr \
-    data.split_config.tables_dir=/path/to/tables \
     name=finetuned_alphagenome_partial
 ```
 
@@ -112,7 +120,7 @@ uv run python regrex/train.py --config-name config_finetune_alphagenome \
 
 By default the adapter replaces the pretrained head with a single linear layer sized to your tracks (a linear probe). To install a richer head — e.g. a deeper MLP for a new regression or classification task — pass a `head_factory(in_features, num_tracks) -> nn.Module`. The factory builds the head directly; `in_features` is inferred from the pretrained head so it slots in cleanly, and the `(B, output_bins, num_tracks)` output contract is unchanged.
 
-The same argument flows through the model-agnostic entry point `get_adapter_for_model(...)`, so it is reachable from a Hydra `finetuning.adapter` config (`_partial_: true`) without any model-specific code.
+A head block (`finetuning.adapter`) can name an importable factory as `head_factory: {_target_: my_module.mlp_head, _partial_: true}`; the shared head builder instantiates it and passes it to the adapter named in the block's `_target_`.
 
 For a runnable, fully synthetic walkthrough (linear probe vs. custom MLP head, freezing vs. full finetune, and a short training loop) see `tutorials/dilated_cnn_finetuning.py`:
 
@@ -130,7 +138,7 @@ The default configs use `unfreeze_groups` (freeze everything except listed group
 uv run python regrex/train.py --config-name config_finetune \
     '~finetuning.freezing.unfreeze_groups' \
     '+finetuning.freezing.freeze_groups=[conv_tower]' \
-    data=single_species data.zarr_root=/path/to/data.zarr \
+    data=single_species datamodule=profile data.zarr_root=/path/to/data.zarr \
     name=enformer_freeze_conv
 ```
 
@@ -143,7 +151,8 @@ This is necessary because Hydra's struct mode does not allow adding undeclared k
 | AlphaGenome | `backbone`, `encoder`, `transformer`, `embedders`, `head` |
 | DilatedCNN | `backbone`, `conv_blocks`, `head` |
 
-Alternatively, edit the YAML config directly to use `freeze_groups` without any CLI gymnastics.
+Alternatively, in a YAML config that selects `training: finetune`, set `freeze_groups` and disable the
+setup's default with `unfreeze_groups: null`.
 
 ## Differences from training from scratch
 

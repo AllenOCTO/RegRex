@@ -1,5 +1,5 @@
 """
-Tests for regrex.data.augmentations
+Tests for regrex.data.loading.augmentations
 """
 
 from types import SimpleNamespace
@@ -9,7 +9,7 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from regrex.data.augmentations import (
+from regrex.data.loading.augmentations import (
     AUGMENTATION_REGISTRY,
     Augmentation,
     CenterCrop,
@@ -21,11 +21,35 @@ from regrex.data.augmentations import (
 )
 
 
-def _dataset(shift_pad=0, input_length=10, species="human", strand_pair=None, num_tracks=3):
+class _Group(dict):
+    """Dict-like stand-in for a zarr group: supports ``in``/``[]`` plus an ``attrs`` mapping."""
+
+    def __init__(self, attrs=None, **arrays):
+        super().__init__(**arrays)
+        self.attrs = attrs or {}
+
+
+def _dataset(
+    shift_pad=0,
+    input_length=10,
+    species="human",
+    strand_pair=None,
+    num_tracks=3,
+    source_strand_pair=None,
+):
     """Minimal stand-in for SingleSpecieDataset — validate() only reads these attrs."""
     target_attrs = {} if strand_pair is None else {"track_strand_pair": strand_pair}
     targets = SimpleNamespace(shape=(1, 1, num_tracks), attrs=target_attrs)
-    return SimpleNamespace(species=species, shift_pad=shift_pad, input_length=input_length, targets=targets)
+    source_attrs = {} if source_strand_pair is None else {"track_strand_pair": source_strand_pair}
+    source = SimpleNamespace(shape=(1, 1, num_tracks), attrs=source_attrs)
+    specie_group = _Group(attrs={}, target=source)
+    return SimpleNamespace(
+        species=species,
+        shift_pad=shift_pad,
+        input_length=input_length,
+        targets=targets,
+        specie_group=specie_group,
+    )
 
 
 class TestRegistry:
@@ -103,6 +127,29 @@ class TestBuildAugmentations:
 
 
 class TestReverseComplement:
+    @pytest.mark.parametrize("bin_size", [True, 0, -1, 128.0, "128", {}, [128]])
+    def test_invalid_bin_size_metadata_raises(self, bin_size):
+        dataset = _dataset(input_length=2048)
+        dataset.targets.attrs.update({"bin_size": bin_size, "target_mode": "central_window"})
+        with pytest.raises(ValueError, match="positive integer target bin_size"):
+            ReverseComplement(p=1).validate(dataset)
+
+    def test_derived_targets_use_source_geometry(self):
+        dataset = _dataset(input_length=2048)
+        dataset.targets.shape = (1, 7, 3)
+        dataset.specie_group["target"].attrs.update({"bin_size": 128, "target_mode": "central_window"})
+        with pytest.raises(ValueError, match="asymmetric.*target.*span"):
+            ReverseComplement(p=1).validate(dataset)
+
+    def test_bed_region_scalar_target_is_not_a_central_bin(self):
+        dataset = _dataset(input_length=2048)
+        dataset.targets.attrs.update({"bin_size": None, "target_mode": "bed_region"})
+        aug = ReverseComplement(p=1)
+        aug.validate(dataset)
+        target = torch.tensor([[1.0, 2.0, 3.0]])
+        sample = {"seq": torch.zeros(2048, dtype=torch.long), "target": target.clone()}
+        torch.testing.assert_close(aug(sample)["target"], target)
+
     def test_invalid_p_raises(self):
         with pytest.raises(ValueError, match=r"must be in \[0, 1\]"):
             ReverseComplement(p=1.5)
@@ -124,6 +171,18 @@ class TestReverseComplement:
     def test_swaps_stranded_target_tracks(self):
         aug = ReverseComplement(p=1.0)
         aug.validate(_dataset(strand_pair=[1, 0, 2]))
+        target = torch.arange(12).reshape(4, 3)
+
+        out = aug({"seq": torch.tensor([0, 1, 2, 3]), "target": target})
+
+        torch.testing.assert_close(out["target"], target.flip(0)[:, [1, 0, 2]])
+
+    def test_falls_back_to_source_strand_pair_for_derived_array(self):
+        # A published derived array may omit track_strand_pair; because selection guarantees it
+        # shares the source track order, the source metadata still applies and swapping must
+        # not silently stop.
+        aug = ReverseComplement(p=1.0)
+        aug.validate(_dataset(strand_pair=None, source_strand_pair=[1, 0, 2]))
         target = torch.arange(12).reshape(4, 3)
 
         out = aug({"seq": torch.tensor([0, 1, 2, 3]), "target": target})

@@ -14,10 +14,16 @@ import numpy as np
 import torch
 
 import regrex
+from regrex.data.storage.target_storage import TARGET_PIPELINE_FINGERPRINT_ATTR
+from regrex.data.targets.target_processing import TargetPipeline
+from regrex.data.targets.target_transforms import BorzoiSquashedScale
 from regrex.models.base import BaseModel
 from regrex.utils.versioning import get_git_info
 
-PREDICTION_CACHE_SCHEMA_VERSION = 3
+PREDICTION_CACHE_SCHEMA_VERSION = 5
+"""Schema version of the prediction cache identity payload. Dataset identity reports a
+dataset's annotation (sequences/tracks) content under an "annotations" key; this version is part
+of the identity, so changing it invalidates existing caches."""
 _HASH_CHUNK_SIZE_BYTES = 1024 * 1024
 _PATH_KEY_SUFFIXES = ("_path", "_root", "_dir")
 _ZARR_METADATA_NAMES = {".zarray", ".zattrs", ".zgroup", ".zmetadata", "zarr.json"}
@@ -245,6 +251,62 @@ def _attribute(value: object, name: str) -> object:
     return getattr(value, name)
 
 
+def _target_view_identity(dataset: object) -> dict[str, object]:
+    """Identity of the stored target view and space, or empty when it is unrecorded.
+
+    The prediction cache stores the dataset's raw targets, so a changed target view or space must
+    invalidate it: a rebuilt store with different transform parameters, or one read from a
+    different array, produces different cached targets. This adds the target-processing pipeline
+    ``.fingerprint`` (the recorded stored-target provenance) and the target array name.
+
+    A published derived array carries the authoritative fingerprint as an attr but need not
+    carry the legacy Borzoi ``track_*`` params, so that attr is read first and only legacy
+    squashed source arrays fall back to reconstructing the fingerprint from their params.
+
+    Both keys are omitted when neither is available -- a legacy or untransformed store whose
+    space cannot be inferred. That keeps the identity byte-for-byte unchanged for such
+    datasets, so their existing caches are not spuriously invalidated.
+    """
+    targets = getattr(dataset, "targets", None)
+    attrs = getattr(targets, "attrs", None)
+    stored_fingerprint = attrs.get(TARGET_PIPELINE_FINGERPRINT_ATTR) if hasattr(attrs, "get") else None
+
+    if stored_fingerprint is not None:
+        fingerprint: str | None = str(stored_fingerprint)
+    else:
+        params_fn = getattr(dataset, "target_transform_params", None)
+        params = params_fn() if callable(params_fn) else None
+        fingerprint = None if params is None else TargetPipeline([BorzoiSquashedScale(params)]).fingerprint
+
+    if fingerprint is None:
+        return {}
+    identity: dict[str, object] = {"target_processing": fingerprint}
+    array_name = getattr(targets, "name", None)
+    if array_name is not None:
+        identity["target_array"] = str(array_name)
+    return identity
+
+
+def _annotation_identity(dataset: object) -> dict[str, object]:
+    """Content identity of the sequence/tracks annotations the dataset actually read.
+
+    The sequence annotation determines split membership and the padding-derived masks; its
+    ``is_specific`` variable, when the filter is enabled, determines which rows are selected.
+    Both therefore change what a cache holds and must be part of its identity. A verified
+    annotation contributes its registered logical digest. With verification disabled, it is
+    digested from what is on disk and marked unverified. Only content -- rows, digest, axis, and
+    verification status -- contributes, never filesystem paths, so a relocated dataset still hits
+    its cache.
+
+    Datasets that expose no annotation identity at all (for example non-Zarr or mock datasets)
+    contribute nothing, leaving those cache identities byte-for-byte unchanged.
+    """
+    annotations = getattr(dataset, "annotation_identity", None)
+    if not isinstance(annotations, Mapping) or not annotations:
+        return {}
+    return {"annotations": _canonical_value(dict(annotations))}
+
+
 def build_dataset_cache_identity(dataset: object) -> dict[str, object]:
     """Identify resolved split membership and target metadata for a dataset."""
     try:
@@ -267,6 +329,8 @@ def build_dataset_cache_identity(dataset: object) -> dict[str, object]:
             identity["sampling_indices"] = {
                 str(species): _indices_identity(indices) for species, indices in sorted(sampling_indices.items())
             }
+    identity.update(_target_view_identity(dataset))
+    identity.update(_annotation_identity(dataset))
     nested_datasets = getattr(dataset, "datasets", None)
     if isinstance(nested_datasets, Mapping):
         identity["datasets"] = {
@@ -322,15 +386,17 @@ def finalize_prediction_cache_identity(
     base_identity: Mapping[str, object],
     split: str,
     dataset_identity: Mapping[str, object],
-    species_list: list[str] | None,
+    species: str | None,
+    target_names: Sequence[str],
 ) -> tuple[dict[str, object], str]:
-    """Add split-specific inputs and return the identity with its SHA-256 digest."""
+    """Fingerprint the split, dataset, head, and ordered vocabulary."""
     identity = {
         **base_identity,
         "evaluation": {
             "split": split,
             "dataset": dataset_identity,
-            "species_list": species_list,
+            "species": species,
+            "target_names": list(target_names),
         },
     }
     fingerprint = hashlib.sha256(_canonical_json(identity).encode()).hexdigest()

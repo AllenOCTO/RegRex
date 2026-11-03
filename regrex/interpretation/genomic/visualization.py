@@ -16,6 +16,7 @@ from matplotlib.lines import Line2D
 from matplotlib.transforms import blended_transform_factory
 from omegaconf import DictConfig
 
+from regrex.utils.crop_geometry import center_crop_bins_to_bp
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -140,15 +141,17 @@ def _compute_coordinates(
     input_length = end - start
     n_pred_bins = len(predictions)
     output_length = n_pred_bins * model_bin_size
-    edge_crop = (input_length - output_length) // 2
-    pred_start = start + edge_crop
-    pred_end = end - edge_crop
+    # The model crops its binned output on the bin grid, so locate the predicted span
+    # from the bin-grid crop rather than halving the bp difference.
+    crop_bp_start, crop_bp_end = center_crop_bins_to_bp(input_length, model_bin_size, n_pred_bins)
+    pred_start = start + crop_bp_start
+    pred_end = start + crop_bp_end
     n_input_bins = input_length // model_bin_size
 
     logger.info("Coordinate system:")
     logger.info(f"  Full region: {start:,} - {end:,} ({input_length:,} bp)")
     logger.info(f"  Central region: {pred_start:,} - {pred_end:,} ({output_length:,} bp)")
-    logger.info(f"  Edge crop: {edge_crop:,} bp on each side")
+    logger.info(f"  Edge crop: {crop_bp_start:,} bp before, {input_length - crop_bp_end:,} bp after")
     logger.info(f"  Full input bins: {n_input_bins} (each {model_bin_size} bp)")
     logger.info(f"  Prediction bins: {n_pred_bins} (each {model_bin_size} bp)")
 
@@ -505,12 +508,14 @@ def plot_genomic_region(
     attributions: np.ndarray,
     genes: list,
     phylop_scores: np.ndarray,
-    cfg: DictConfig,
+    viz_cfg: DictConfig,
     output_dir: Path,
     cell_type: str = None,
     enhancers: list = None,
     ccre_tracks: list = None,
-):
+    *,
+    bin_size: int = 128,
+) -> None:
     """Create a comprehensive multi-panel plot of a genomic region.
 
     Args:
@@ -522,28 +527,21 @@ def plot_genomic_region(
         attributions: Attribution scores, shape (seq_length,) - aggregated across nucleotides
         genes: List of gene dictionaries with keys: gene_name, start, end, strand, exons
         phylop_scores: Conservation scores over full region, shape (n_input_bins,)
-        cfg: Configuration object
+        viz_cfg: Visualization settings, such as output_file, dpi and track visibility.
         output_dir: Output directory for saving plots
         cell_type: Cell type name to display (optional)
         enhancers: List of enhancer dictionaries with keys: start, end, gene, celltypes (optional)
         ccre_tracks: List of (label, elements) tuples where elements is a list of cCRE dicts.
             Each entry renders as a separate track row. Example:
             [("All cCREs", all_ccres), ("Immune B/T", immune_ccres)]
+        bin_size: Base pairs per prediction/target bin (default: 128).
 
     Examples:
         >>> plot_genomic_region(
         ...     "chr1", 1000000, 1196608, predictions, targets, attributions,
-        ...     genes, phylop, cfg, output_dir
+        ...     genes, phylop, viz_cfg, output_dir, bin_size=128
         ... )
     """
-    # Support both config hierarchies:
-    # - scripts/interpret_model.py: cfg.analysis.visualization
-    # - inference.py: cfg.genomic_region.visualization
-    if hasattr(cfg, "analysis") and hasattr(cfg.analysis, "visualization"):
-        viz_cfg = cfg.analysis.visualization
-    else:
-        viz_cfg = cfg.genomic_region.visualization
-
     tracks_to_show = _determine_tracks(viz_cfg, attributions, ccre_tracks, genes, enhancers, phylop_scores)
     n_tracks = len(tracks_to_show)
     if n_tracks == 0:
@@ -556,8 +554,7 @@ def plot_genomic_region(
     if n_tracks == 1:
         axes = [axes]
 
-    model_bin_size = cfg.model.get("bin_size", 128)
-    coords = _compute_coordinates(start, end, model_bin_size, predictions, attributions)
+    coords = _compute_coordinates(start, end, bin_size, predictions, attributions)
 
     logger.info("Data shapes:")
     logger.info(f"  targets_full: {targets_full.shape}")

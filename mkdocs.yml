@@ -8,6 +8,8 @@ edit_uri: !ENV [DOCS_EDIT_URI, edit/main/docs/]
 theme:
   name: material
   custom_dir: docs/overrides
+  logo: assets/regrex-logo.png
+  favicon: assets/favicon.png
   palette:
     - scheme: slate
       primary: deep purple
@@ -110,14 +112,19 @@ nav:
       - Installation: getting-started/installation.md
       - Quick Start: getting-started/quick-start.md
   - Tutorials:
+      - Saving a sequence table as a dataset store: generated/tutorials/supervised_table_export.ipynb
+      - Building a peak-regression dataset store: generated/tutorials/build_zarr_peak_regression.ipynb
+      - Training a Dilated CNN for peak regression: generated/tutorials/train_dilated_cnn_peak_regression.ipynb
       - Dilated CNN finetuning: generated/tutorials/dilated_cnn_finetuning.ipynb
       - AlphaGenome lentiMPRA finetuning: generated/tutorials/alphagenome_mpra_finetuning.ipynb
       - Implement a new model: generated/tutorials/implement_new_model.ipynb
       - Inference fill strategies: generated/tutorials/inference_fill_strategies.ipynb
       - Genomic region visualization: generated/tutorials/genomic_region_visualization.ipynb
-      - Gradient attribution: generated/tutorials/gradient_attribution.ipynb
+      - "Enformer attribution at a promoter, by cell type": generated/tutorials/gradient_attribution.ipynb
+      - "Enformer attribution against experiment: LDLR saturation mutagenesis": generated/tutorials/attribution_validation_ldlr.ipynb
       - Marginalization analysis: generated/tutorials/marginalization_analysis.ipynb
       - Model interpretation: generated/tutorials/model_interpretation.ipynb
+      - Designing sequences from Python: generated/tutorials/sequence_design.ipynb
       - Dilated CNN inference: generated/tutorials/dilated_cnn_inference.ipynb
       - Dilated CNN classification finetuning: generated/tutorials/dilated_cnn_classification_finetuning.ipynb
       - Push a model to Hugging Face Hub: generated/tutorials/push_model_to_hub.ipynb
@@ -130,11 +137,13 @@ nav:
       - Generation: guides/generation.md
       - HuggingFace Hub: guides/huggingface-hub.md
       - Sequence Containers: guides/sequence-containers.md
+      - Datasets: guides/datasets.md
       - Data Preparation:
           - Overview: guides/data-preparation/overview.md
           - Single-Species: guides/data-preparation/single-species.md
           - Multi-Species: guides/data-preparation/multi-species.md
           - Published TFRecords (Enformer/Borzoi): guides/data-preparation/published-tfrecords.md
+          - Supervised Sequence Tables: guides/data-preparation/tables.md
   - Infrastructure:
       - infrastructure/index.md
       - Docker: infrastructure/docker.md
@@ -145,6 +154,7 @@ nav:
       - Editing Docs: contributing/editing-docs.md
   - API Reference:
       - api/index.md
+      - Python API Contracts (Contract-only): api/python-contracts.md
       - Data: api/data.md
       - Models: api/models.md
       - Training: api/training.md

@@ -53,6 +53,14 @@ docs/
 - **TLDR first.** Every page should start with a `!!! tip "TL;DR"` admonition showing the most common command or pattern.
 - **Short and correct.** No filler. Say it once, say it right.
 - **Code over prose.** Runnable examples are better than paragraphs of explanation.
+- **Show the result early.** Start from a biological or modeling question, a minimal example,
+  and a visible result. Keep setup short; collapse or link advanced detail.
+- **Make exploration useful.** Let readers change a parameter or selection and compare the
+  outcome when that teaches the concept. Explain the difference; avoid decorative widgets.
+  Keep a useful static rendering, readable labels, and a short interpretation of each figure.
+- **Separate exploration from expensive execution.** State when a step launches training or
+  requires downloads or a GPU. Build on the existing notebook/MkDocs workflow; a new UI
+  framework is a separate design choice.
 - **Tables for options.** Use tables for parameter lists, not bullet lists.
 - **Link to docstrings.** API docs are auto-generated from docstrings via `mkdocstrings`. Keep docstrings as the source of truth.
 
@@ -126,7 +134,8 @@ expected results, bounded resource requirements, and no implicit side effects.
 | Implement a new model | CPU | Self-contained `BaseModel` contract and gradient checks | Add a short expected-output summary; otherwise portable. |
 | Inference fill strategies | GPU | Reproducible synthetic comparison with a pretrained model | Record model-download/cache requirements, expected runtime and memory, and the interpretation of the plotted differences. |
 | Genomic region visualization | GPU | Exercises the complete plotting API with synthetic tracks | Keep the synthetic-data warning prominent; add a small public real-locus example when versioned public annotations are available. |
-| Gradient attribution | GPU | Compares attribution methods on deterministic synthetic motifs | Record runtime and peak GPU memory; add assertions or captions describing the expected motif-localized signal. |
+| Enformer attribution at a promoter, by cell type | GPU | Explains K562 CAGE at the HBE1 promoter with one integrated-gradients call, checks the completeness residual and annotates JASPAR 2024 motif hits; an optional ALB example and descriptive motif comparison follow. Reads checksum-pinned inputs from `s3://regrex-data/tutorial/attribution/v1/` | Needs a ~14 GB GPU and about 4 minutes; rebuild the inputs with `scripts/prepare_attribution_tutorial_data.py` and publish changed contents as a new version; the loci are chosen as clear examples, so keep motif overlap described as overlap, not factor identification, and keep the link to the LDLR page. |
+| Enformer attribution against experiment: LDLR saturation mutagenesis | GPU | Compares Enformer ISM at the LDLR promoter with saturation-mutagenesis MPRA data from the same pinned inputs, followed by an optional, labelled post-hoc DNase check (track pinned by ENCODE accession) | Needs a ~24 GB GPU and about 4 minutes; keep the chosen-first result separate from the post-hoc check and report disagreements alongside agreement. |
 | Marginalization analysis | GPU | Demonstrates motif and position effects using synthetic sequences | Record runtime and peak GPU memory; state which qualitative result is expected from each plot. |
 | Model interpretation | GPU | Exercises embeddings and dimensionality-reduction APIs | Six synthetic sequences are not scientifically interpretable; replace them with a versioned public example dataset or label the page as an API mechanics demo. |
 | Dilated CNN inference | Blocked | Real AnnData-region inference workflow | Replace the private AnnData, hg38 FASTA, and checkpoint inputs with versioned public downloads. Prefer a small licensed reference slice over downloading a whole genome; pin checksums and cache paths. |

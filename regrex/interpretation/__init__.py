@@ -26,9 +26,12 @@ from regrex.interpretation.genomic import (
     style_track_axis,
 )
 from regrex.interpretation.gradient import (
+    center_ism,
     contribution_scores,
     in_silico_mutagenesis,
     integrated_gradients,
+    integrated_gradients_with_residual,
+    observed_scores,
     saliency_map,
 )
 
@@ -60,6 +63,9 @@ __all__ = [
     "integrated_gradients",
     "in_silico_mutagenesis",
     "contribution_scores",
+    "integrated_gradients_with_residual",
+    "center_ism",
+    "observed_scores",
     # Tangermeme-based methods
     "deep_lift_shap",
     "marginalize",

@@ -103,8 +103,10 @@ def log_to_wandb(
 ) -> None:
     """Log evaluation metrics to W&B.
 
-    Creates a new W&B run (or resumes) and logs each metric row as a summary
-    value keyed as ``eval__{metric}__{model}``.
+    Creates a new W&B run (or resumes) and logs each metric row as a summary value keyed as
+    ``eval__{metric}__{model}__{split}``, extended with ``__{species}`` for rows carrying a head
+    identity and ``__{reporting_space}`` when present, so multi-species heads and the same entry
+    scored in model vs coverage space do not overwrite each other.
 
     Args:
         results_df: Tidy DataFrame from :func:`run_evaluation`.
@@ -125,6 +127,12 @@ def log_to_wandb(
 
     for _, row in results_df.iterrows():
         key = f"eval__{row['metric']}__{row['model']}__{row['split']}"
+        species = row.get("species")
+        if species is not None and not pd.isna(species):
+            key = f"{key}__{species}"
+        space = row.get("reporting_space")
+        if isinstance(space, str) and space:
+            key = f"{key}__{space}"
         run.summary[key] = row["mean"]
 
     # Log full table

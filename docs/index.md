@@ -1,6 +1,17 @@
 # RegRex
 
-RegRex is a modular framework for training sequence-to-function models and designing cell-type-specific enhancer sequences.
+![RegRex logo: a T. rex in a lab coat playing a DNA double helix like a guitar](assets/regrex-logo.png){ align=right width="200" }
+
+**Decoding the regex of regulatory DNA.**
+
+RegRex is a modular framework for regulatory genomics: train and evaluate sequence-to-function models
+(Enformer, Borzoi, AlphaGenome, DilatedCNN and others), interpret their predictions (attribution,
+in silico mutagenesis, motif analysis), design synthetic cell-type-specific enhancers, and predict the
+effects of non-coding variants.
+
+**Why RegRex?** Regex is short for *regular expression*, a pattern that matches text.
+RegRex is the *regulatory regex*, mapping nature's regular expressions: the transcription factor
+binding motifs written into regulatory DNA. The T. rex is our mascot, here jamming on a DNA guitar.
 
 !!! warning "Work in progress (beta)"
     This codebase is actively evolving.
@@ -24,7 +35,7 @@ Choose your workflow:
 
     ```bash
     uv run python regrex/train.py \
-        data=single_species_toy \
+        data=demo/single_species datamodule=demo/default \
         trainer.max_epochs=5 \
         name=my_first_train_run
     ```
@@ -36,7 +47,7 @@ Choose your workflow:
         model=enformer_pretrained \
         data.file_path=/path/to/sequences.tsv \
         data.sequence_column=sequence \
-        task=embeddings \
+        method=embeddings \
         name=my_first_inference_run
     ```
 
@@ -63,7 +74,7 @@ Choose your workflow:
 
 Use the [Adding a new model guide](contributing/development.md#adding-a-new-model), then wire it into Hydra config in `conf/model/` and add regression tests in `tests/models/`.
 
-For registry-based loading, update `conf/model_zoo.yaml` so `load_model()` and `list_models()` discover it.
+For registry-based loading, add a checkpoint descriptor and zoo name under `conf/checkpoint/` so `load_model()` and `list_models()` discover it.
 
 ## Documentation map
 

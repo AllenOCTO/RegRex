@@ -1,0 +1,17 @@
+# Scratch AlphaGenome at full width (~450M parameters; the upstream model has no
+# size options): 2048 bp, the wrapper minimum, in; 16 ATAC bins of 128 bp out,
+# experimental prediction space with the Poisson profile loss.
+defaults:
+  - config_train
+  - acceptance_runtime
+  - override model: alphagenome
+  - _self_
+name: acceptance_alphagenome
+# From random weights, two Adam steps at 1e-4 push the ATAC head's softplus into underflow:
+# every prediction becomes exactly 0 and every later gradient vanishes. 1e-6 stays live.
+learning_rate: 1e-6
+data:
+  batch_size: 2
+model:
+  input_length: 2048
+  output_bins: 16

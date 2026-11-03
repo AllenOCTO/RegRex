@@ -34,6 +34,8 @@ def generate_config(
     chrom_mapping: dict[str, Path] | None = None,
     agg_name: Literal["mean", "sum", "max", "min", "cov"] = "mean",
     alignment_dir: Path | None = None,
+    target_kind: Literal["continuous", "counts", "binary"] | None = None,
+    track_strand: Literal["+", "-", "."] | None = None,
 ):
     """
     Generate config from directory structure.
@@ -45,6 +47,9 @@ def generate_config(
         bed_dir: Directory with BED files
         fasta_dir: Directory with FASTA files
         output_path: Where to save YAML config
+        target_kind: Explicit shared kind for every species; omitted means unknown.
+        track_strand: Explicit strand shared by every track; omitted means unknown.
+            For mixed strands, edit each species' track_strands mapping in the output.
     """
     config: dict[str, Any] = {
         "sequence_length": sequence_length,
@@ -108,6 +113,10 @@ def generate_config(
             else None,
             "bigwigs": bigwigs,
         }
+        if target_kind is not None:
+            config["species"][species_name]["target_metadata"] = {"target": {"kind": target_kind}}
+        if track_strand is not None:
+            config["species"][species_name]["track_strands"] = dict.fromkeys(bigwigs, track_strand)
 
         logger.info(f"{species_name}: {len(bigwigs)} cell types")
 
@@ -226,5 +235,7 @@ if __name__ == "__main__":
         alignment_dir=Path("/data/datasets/sequence_models/alignments/3species_196kb_overlap/filtered"),
         bed_file_suffix="windows",
         agg_name="sum",
+        target_kind="continuous",  # Aggregated ATAC signal, not a declaration of integer counts.
+        track_strand=".",  # This ATAC assay is unstranded.
         batch_size=32,
     )

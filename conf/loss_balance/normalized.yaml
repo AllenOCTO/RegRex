@@ -1,0 +1,3 @@
+_target_: regrex.generating.loss_composition.NormalizedLossComposition
+output_weight: 0.5
+edit_budget_fraction: 0.1

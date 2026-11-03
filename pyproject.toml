@@ -14,7 +14,8 @@ dependencies = [
     "enformer-pytorch>=0.8.11",
     "gputil>=1.4.0",
     "huggingface-hub>=0.36.2",
-    "hydra-core>=1.3.2",
+    # Instance-local composition uses Hydra's private loader API; keep within the 1.3 line.
+    "hydra-core>=1.3.2,<1.4",
     "jinja2>=3.1.2",
     "kipoiseq>=0.7.1",
     "ledidi>=2.1.0",
@@ -26,6 +27,7 @@ dependencies = [
     "numpy>=2.3.2",
     "pandas>=2.3.2",
     "psutil>=7.0.0",
+    "pybigtools>=0.2.5",
     "pybigwig>=0.3.24",
     "pyfaidx>=0.9.0.3",
     "pysam>=0.23.3",
@@ -40,7 +42,11 @@ dependencies = [
     "wandb>=0.21.1",
     "zarr>=3.1.3",
     "pyranges1>=1.3.9",
+    "xarray>=2026.7.0",
 ]
+
+[project.scripts]
+regrex-train = "regrex.train:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -54,7 +60,12 @@ default-groups = []
 no-build-isolation-package = ["flash-attn"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["regrex"]
+packages = ["regrex", "conf"]
+# Editable installs use the source layout, not the wheel-only conf prefix rewrite.
+dev-mode-dirs = ["."]
+
+[tool.hatch.build.targets.wheel.sources]
+"conf" = "regrex/conf"
 
 [[tool.uv.index]]
 name = "pytorch-cu128"
@@ -161,11 +172,14 @@ addopts = [
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "integration: marks tests as integration tests",
+    "heavy(resources): builds a full-width model or downloads pretrained weights; skipped unless --run-heavy (tests/conftest.py)",
 ]
 
 [tool.coverage.run]
 source = ["regrex"]
 omit = ["*/tests/*", "*/test_*.py"]
+# Python 3.12+ sys.monitoring: same line coverage at a fraction of the tracer's cost.
+core = "sysmon"
 
 [tool.coverage.report]
 fail_under = 55 # Fail CI if coverage drops below this; this is far from perfect but I want useful code before it's perfect
@@ -200,9 +214,9 @@ exclude = [
 # These represent technical debt - focus on typing new code properly
 [[tool.mypy.overrides]]
 module = [
-    "regrex.data.zarr_dataset",
-    "regrex.data.zarr_build",
-    "regrex.data.tfr_to_zarr",
+    "regrex.data.loading.zarr_dataset",
+    "regrex.data.preparation.zarr_build",
+    "regrex.data.preparation.tfr_to_zarr",
 ]
 ignore_errors = true
 

@@ -235,7 +235,8 @@ manifest:
   entries:
     - entry_type: stage1                      # model x dataset x split benchmarking
       name: bench
-      dataset: single_species_toy
+      dataset: demo/single_species
+      datamodule: demo/default
       splits: [test]
 
     - entry_type: validated_enhancer_eval     # rank metrics on validated enhancers
@@ -266,7 +267,7 @@ from regrex.evaluation.prepare_manifest import (
 )
 
 entries = [
-    build_stage1_entry(dataset="single_species_toy", splits=["test"], name="bench"),
+    build_stage1_entry(dataset="demo/single_species", datamodule="demo/default", splits=["test"], name="bench"),
     build_validated_enhancer_entry(
         csv_path=Path("data/enhancers/motor_cortex_enhancers.csv"),
         target_column="Primary TCP",

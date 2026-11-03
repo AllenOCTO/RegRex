@@ -10,6 +10,7 @@ input_length: 196608  # Input sequence length in base pairs
 bin_size: 128         # Base pairs per output bin
 output_bins: 896      # Number of output bins (target_length)
 dim: 1536      # Model dimension (hidden size)
+dim_divisible_by: 128  # conv-tower widths round to a multiple of this; lower it with dim for a small model
 
 # other model hyperparameters
 depth: 11

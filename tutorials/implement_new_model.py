@@ -70,10 +70,10 @@
 
 # %%
 from regrex.utils.sequence_encoding import (
-    NUM_BASES,          # 4 — number of standard DNA bases
-    N_INDEX,            # 4 — integer index for ambiguous base N
-    PADDING_INDEX,      # -1 — integer index for padding
-    NUC_TO_IDX,         # {"A": 0, "C": 1, "G": 2, "T": 3, "N": 4}
+    NUM_BASES,  # 4 — number of standard DNA bases
+    N_INDEX,  # 4 — integer index for ambiguous base N
+    PADDING_INDEX,  # -1 — integer index for padding
+    NUC_TO_IDX,  # {"A": 0, "C": 1, "G": 2, "T": 3, "N": 4}
     indices_to_onehot,  # the canonical integer → one-hot conversion
 )
 
@@ -134,7 +134,7 @@ class SimpleCNN(BaseModel):
     (``output_bins = 1``).
 
     Args:
-        seq_len: Input sequence length in base pairs.
+        input_length: Input sequence length in base pairs.
         num_filters: Number of filters (channels) in each conv block.
         kernel_size: Convolutional kernel size (same padding preserves length).
         num_tracks: Number of output tracks.
@@ -144,7 +144,7 @@ class SimpleCNN(BaseModel):
     def __init__(
         self,
         *,
-        seq_len: int,
+        input_length: int,
         num_filters: int,
         kernel_size: int,
         num_tracks: int,
@@ -157,7 +157,7 @@ class SimpleCNN(BaseModel):
             logger.error(msg)
             raise ValueError(msg)
 
-        self._seq_len = seq_len
+        self._input_length = input_length
         self._target_names = list(target_names)
 
         # Three convolutional blocks with same-padding so the sequence length
@@ -192,7 +192,7 @@ class SimpleCNN(BaseModel):
 
     @property
     def input_length(self) -> int:
-        return self._seq_len
+        return self._input_length
 
     @property
     def bin_size(self) -> int:
@@ -220,7 +220,7 @@ class SimpleCNN(BaseModel):
         # Output is (B, L, 4) channels-last.
         x_onehot = indices_to_onehot(x)
 
-        expected_shape = (x.size(0), self._seq_len, NUM_BASES)
+        expected_shape = (x.size(0), self._input_length, NUM_BASES)
         if x_onehot.shape != expected_shape:
             msg = f"Expected one-hot shape {expected_shape}, got {tuple(x_onehot.shape)}"
             logger.error(msg)
@@ -259,10 +259,10 @@ class SimpleCNN(BaseModel):
         Returns:
             Predictions of shape ``(B, 1, num_tracks)``.
         """
-        x = self.conv_blocks(x)              # (B, num_filters, L)
-        x = self.gap(x).squeeze(-1)          # (B, num_filters)
-        x = self.head(x)                     # (B, num_tracks)
-        return x.unsqueeze(1)                # (B, 1, num_tracks)
+        x = self.conv_blocks(x)  # (B, num_filters, L)
+        x = self.gap(x).squeeze(-1)  # (B, num_filters)
+        x = self.head(x)  # (B, num_tracks)
+        return x.unsqueeze(1)  # (B, 1, num_tracks)
 
 
 # %% [markdown]
@@ -278,7 +278,7 @@ KERNEL_SIZE = 9
 track_names = [f"track_{i}" for i in range(NUM_TRACKS)]
 
 model = SimpleCNN(
-    seq_len=SEQ_LEN,
+    input_length=SEQ_LEN,
     num_filters=NUM_FILTERS,
     kernel_size=KERNEL_SIZE,
     num_tracks=NUM_TRACKS,
@@ -375,14 +375,14 @@ print("Both paths agree: OK")
 #
 # target_names: null  # injected at runtime from the data module
 #
-# seq_len: 512
+# input_length: 512
 # num_filters: 64
 # kernel_size: 9
 # ```
 #
 # **`conf/metrics/my_model.yaml`** — pick the metric set that matches your
-# output type.  For a scalar/GAP model copy `conf/metrics/dilated_cnn.yaml`;
-# for a binned model copy `conf/metrics/enformer.yaml`.
+# output type.  For a scalar/GAP model copy `conf/metrics/scalar_regression.yaml`;
+# for a binned model copy `conf/metrics/profile_regression.yaml`.
 #
 # ### Training
 #

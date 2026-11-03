@@ -4,7 +4,7 @@ Thank you for contributing to RegRex. Contributions may include bug reports, doc
 
 ## Before you start
 
-For a bug or focused improvement, open an issue or draft PR early if the intended behavior is unclear. For a new interface, architecture change, or work spanning several concerns, first write a short design note covering the problem, proposed approach, and important alternatives.
+For a bug or focused improvement, open an issue or draft PR early if the intended behavior is unclear. For a new interface, architecture change, or work spanning several concerns, open a design proposal early. Before implementation, agree on a short design note covering the problem, proposed approach, and important alternatives.
 
 Keep changes small enough to review independently. Data handling, model architecture, losses, training, and evaluation are usually easier to review as separate PRs. If you find adjacent work, record it in an issue instead of expanding the current PR without discussion.
 
@@ -39,7 +39,7 @@ fix/broken-dataloader
 refactor/simplify-checkpoint-loading
 ```
 
-Open the PR against `dev`. The repository squash-merges normal PRs, so the PR title becomes the commit that lands on `dev`. Releases from `main` and the subsequent `main` → `dev` back-merge are handled by repository automation.
+Open the PR against `dev`. The repository squash-merges normal PRs, so the PR title becomes the commit that lands on `dev`. Releases from `main` and the subsequent `main` → `dev` back-merge are handled by repository automation; the back-merge PR is the one PR into `dev` that lands as a merge commit (see [Generated changelog](#generated-changelog)).
 
 ### Stacked pull requests
 
@@ -56,31 +56,28 @@ Explain the stack and merge order in each PR description. After a prerequisite m
 
 ## Opening issues
 
-Issues are the queue for work we may prioritize and execute, not a place to save empty
-ideas. Before opening one, search open and closed issues and check the current `dev`
-branch. Add evidence to an existing issue when it already represents the same outcome.
-
-Open an issue when you have at least one of the following:
-
-- Incorrect behavior in a supported workflow.
-- A concrete user, engineering, or scientific outcome worth scheduling.
-- A specific design decision that blocks planned work.
-
-Do not open an empty placeholder, copy a review comment without explaining its impact,
-or propose “investigate X” without stating the decision or evidence that would complete
-the investigation.
+Start with the problem and a concrete example. Short reports are welcome; you do not
+need an implementation plan, a diagnosis, or a regression test to open an issue.
+Search existing issues and add evidence there when they cover the same problem.
 
 ### Choose the smallest suitable form
 
 | Form | Use it for |
 |---|---|
-| **Bug report** | Existing supported behavior is incorrect. |
-| **Work proposal** | One feature, maintenance task, documentation item, integration, or experiment with a known outcome. |
-| **Design decision** | An unresolved interface, architecture, or scientific-method choice blocks implementation. |
+| **Bug report** | Something failed or produced an unexpected result. |
+| **Feature or task** | Something you want to accomplish or improve. |
+| **Design proposal** | Discussing how something should work before building it. |
 
-Every issue must explain the need, define one scoped outcome, state when it is done, and
-link relevant evidence or existing work. Maintainers assign priority and effort during
-triage; reporters should describe impact and constraints instead of guessing labels.
+Reporters provide the problem and an example of the behavior or result they need.
+Maintainers help establish scope, acceptance criteria, and implementation work during
+triage. They also assign priority and effort. Include relevant links and constraints
+when known; leave optional fields empty when they do not add useful information.
+
+For design proposals, start with a concrete workflow and a proposed approach or open
+question. Consider important alternatives before implementation. Once agreement is
+reached, record `Decided (@owner): <decision and main reason>` at the top and link the
+follow-up issues or PRs. Close the design issue when its questions are settled and
+follow-up work is linked; track delivery in that linked work.
 
 Use consistent, searchable titles such as:
 
@@ -108,8 +105,8 @@ design(models): define the custom-head adapter contract
 
 The submitter remains responsible for the issue, including an LLM-generated draft:
 
-- Verify claims against the current repository; do not file speculative diagnoses as fact.
-- Cite commands, configs, files/functions, runs, papers, or datasets that support the claim.
+- Check AI-generated claims before submitting; describe uncertain diagnoses as hypotheses.
+- Include commands, configs, files/functions, runs, papers, or datasets when available.
 - Separate observed facts, interpretation, and proposed changes.
 - Prefer one actionable issue over a broad inventory of loosely related work.
 - Do not invent severity, effort, publication priority, or `agent-friendly` status.
@@ -127,18 +124,30 @@ Use [Conventional Commits](https://www.conventionalcommits.org/) for commits and
 | `test:` | Tests only | `test: cover variable-length pooling` |
 | `chore:` | Maintenance, dependencies, or automation | `chore: update pre-commit hooks` |
 
-Use `!` or a `BREAKING CHANGE:` footer for an intentional breaking change, and document migration steps when checkpoints, configuration, or public interfaces are affected.
+Mark an intentional breaking change with `!` after the type or scope, for example `refactor(data)!: reorganize data package ownership`. Update every in-repo caller, config and tutorial in the same PR and put the old-to-new mapping in the PR description; the generated changelog names the change but does not carry the instructions. Shipped docs describe only the current interface. After the public release, a breaking change that affects users also adds its migration steps to `docs/guides/migration.md` (created with the first such change) and links them from the PR.
 
 Keep the subject under 72 characters and make it specific. Add a body when the reason or trade-off is not clear from the diff. Individual development commits may be imperfect while work is in progress, but the final PR title must be accurate because squash merge uses it for history and release notes.
 
+### Generated changelog
+
+`CHANGELOG.md` is written by [Release Please](https://github.com/googleapis/release-please) (`.github/workflows/release-please.yaml`, with the sections configured in `release-please-config.json`) when a release is cut from `main`; the release files are then back-merged to `dev`. Do not edit it in a PR. A hand-written entry is not incorporated into the generated version sections; the updater keeps whatever text precedes them, so stray manual material sits above the releases and goes stale, which is why the earlier rule to put old-to-new mappings in the release notes is gone: mappings go in the PR description.
+
+Release Please reads each squash commit on `main`. The title gives the type, scope and entry text. `!` in the title, or a `BREAKING CHANGE:` footer in the commit body, lists the entry under breaking changes; the footer text becomes the note, and with `!` alone the title is used. With this repository's merge settings the squash title defaults to the PR title (the commit title when the PR has a single commit) and the body to the list of the PR's commit messages, not the PR description, so a footer written only in the PR description is not picked up. Two separate fixes exist. Editing the title and body in the squash dialog when merging changes the commit recorded in Git, and Release Please reads that. Putting a Conventional Commit message between `BEGIN_COMMIT_OVERRIDE` and `END_COMMIT_OVERRIDE` lines in the PR description changes only what Release Please parses for the changelog; the recorded squash commit is unchanged, so prefer the squash dialog when the commit message itself should be right.
+
+Releases keep `main` and `dev` sharing history. `dev` reaches `main` through a merge-commit PR, so Release Please reads each `dev` squash commit. After a release, the workflow opens a `release-back-merge/<tag>` PR into `dev` and the release app immediately merges it with a merge commit, bypassing review and CI. The app has pull-request-only bypass of the `dev` ruleset; normal PRs still require review and squash merging. If the automatic merge fails, resolve the issue and use **Create a merge commit**, never squash. A squash copies the release files without `main`'s history, so the next `dev` → `main` PR can conflict on `CHANGELOG.md` and `regrex/__init__.py` or merge `uv.lock` incorrectly. The `Release history` check reports whether a PR branch contains `main` when it runs; if it fails, merge `main` into that branch with a merge commit.
+
 ## Pull requests
 
-Use `.github/PULL_REQUEST_TEMPLATE.md`. Every PR should explain:
+Use `.github/PULL_REQUEST_TEMPLATE.md`. Start with a human-written summary: two short
+sentences (three maximum) explaining why the work was needed and what it changes for
+a user or maintainer. Write this yourself rather than asking an agent to draft it.
+Agents preparing a draft PR should leave this section clearly marked as awaiting the
+author's summary until the author provides it.
 
-1. What changed.
-2. Why the change is needed, with a linked issue when applicable.
-3. How it was tested and what evidence supports correctness.
-4. Edge cases, performance concerns, compatibility implications, and intentionally deferred work.
+Describe what was tested and the result, including relevant checks that could not be
+run. Add change details only when the summary and diff need explanation. Add reviewer
+notes for compatibility or migration, important trade-offs, known limitations, deferred
+work, or prerequisite PRs and merge order. Delete unused optional sections.
 
 Also:
 
@@ -146,7 +155,12 @@ Also:
 - Search for existing implementations before adding a new model, loss, metric, data utility, or helper.
 - Integrate through existing interfaces and configuration rather than adding disconnected one-off paths.
 - Request a GitHub Copilot review as an initial automated pass, then obtain human review.
-- Resolve or explicitly discuss review threads; do not mark unresolved feedback as complete merely because CI passes.
+- After pushing a fix or requested addition that fully addresses a review comment, reply `Applied in <sha>`
+  (or `Fixed`/`Added in <sha>`) and resolve the thread.
+- If an agent pushes back, applies only part of a request, asks a question, or offers clarification, it must leave
+  the thread open for a human decision. Agents never resolve disagreements or merge PRs. Passing CI is not a resolution.
+- Agent-authored GitHub posts start with one accurate model-and-agent attribution line, for example
+  `🤖 **Opus 5.5 (Claude Code):**`. Use it once per post, with no footer; omit it from local files and commit messages.
 - Disclose AI or coding-agent assistance and what it was used for.
 - Flag backwards-compatibility and checkpoint implications explicitly.
 
@@ -160,17 +174,19 @@ During development, run the narrowest relevant test target without enforcing rep
 uv run pytest path/to/test_file.py -q --no-cov --tb=short
 ```
 
-Run the PR-equivalent quick suite when broader validation is warranted:
+CI runs one of two suites:
 
-```bash
-uv run pytest tests/ -m "not slow and not integration" --cov-fail-under=0
-```
+| Suite | When CI runs it | Command |
+|---|---|---|
+| `fast`: excludes `slow`, `integration` and `heavy`, no coverage | Every push to a PR into `dev` | `uv run pytest tests/ -m "not slow and not integration and not heavy" --no-cov` |
+| `all-cpu`: every test a CPU runner can run, all but `heavy` | Once when a PR is opened ready for review or marked ready; every push to a PR into `main`; every push to `dev` and `main` | `uv run pytest tests/` |
 
-The full suite includes tests marked `slow` and `integration` and runs when changes land on `main`:
+New lightweight tests enter `fast` automatically. Profile test execution and fixture setup
+before marking expensive tests `slow`; mark individual cases or parameters where a module
+also contains lightweight checks. Distributed launches, fresh-process training and costly
+real-model passes belong in `all-cpu`, which still runs slow tests with coverage.
 
-```bash
-uv run pytest tests/
-```
+To run the `all-cpu` suite again after late pushes to a ready PR, convert it to draft and mark it ready again (`gh pr ready --undo <number> && gh pr ready <number>`). Once the workflow is on `main`, `gh workflow run tests.yaml --ref <branch> -f suite=all-cpu` also works; its results appear on the branch's latest commit. Neither suite runs tests marked `heavy` (see [the acceptance guide](docs/guides/training_acceptance.md#resource-opt-in-heavy-tests)).
 
 Partial test runs do not exercise the whole package, so an overall coverage-threshold failure from a partial run is not evidence that the changed code failed. Add `@pytest.mark.slow` to expensive tests and `@pytest.mark.integration` to tests requiring external resources.
 
@@ -219,6 +235,6 @@ Commit the resulting `pyproject.toml` and `uv.lock` changes together, and explai
 
 ## Reporting bugs and asking questions
 
-Before opening an issue, check whether one already exists. Include the command or minimal code that reproduces the problem, the actual and expected behavior, relevant configuration, and environment details such as OS, Python version, accelerator, and package or checkpoint version.
+Use the [issue forms described above](#opening-issues) to report a problem or propose work. Include relevant version and environment details when known.
 
 If you are unsure how to structure a contribution, open an issue or draft PR early. Early alignment is preferable to reviewing a large change built on a different assumption.

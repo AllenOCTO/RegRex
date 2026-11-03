@@ -1,0 +1,16 @@
+# Scratch reduced Borzoi: 8192 bp in, 256 bins of 32 bp center-cropped to 64.
+defaults:
+  - config_train
+  - acceptance_runtime
+  - override model: borzoi
+  - override task: profile_regression_multinomial
+  - _self_
+name: acceptance_borzoi
+model:
+  input_length: 8192
+  output_bins: 64
+  dim: 48
+  depth: 1
+  heads: 1
+  attn_dim_key: 8
+  attn_dim_value: 8

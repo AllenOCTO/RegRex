@@ -10,7 +10,7 @@ import torch
 from omegaconf import DictConfig
 from tqdm import tqdm
 
-from regrex.data.base import BaseSequenceData
+from regrex.data.inputs.base import BaseSequenceData
 from regrex.inference_tasks._common import resolve_target_name
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
@@ -33,14 +33,14 @@ def run_saturation_mutagenesis(
     Args:
         model: Model implementing BaseModel.
         seq_data: Encoded sequences and optional metadata.
-        cfg: Full inference config.
+        cfg: Full config with saturation mutagenesis parameters in ``method``.
         output_dir: Directory for saved outputs.
     """
     from tangermeme.saturation_mutagenesis import saturation_mutagenesis
 
     from regrex.utils.sequence_encoding import indices_to_onehot
 
-    ism_cfg = cfg.saturation_mutagenesis
+    ism_cfg = cfg.method
     target_idx = ism_cfg.get("target_idx", 0)
     n = min(ism_cfg.get("n_sequences", len(seq_data)), len(seq_data))
     batch_size = ism_cfg.get("batch_size", 8)

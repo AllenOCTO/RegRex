@@ -11,10 +11,11 @@ from typing import cast
 import numpy as np
 import pandas as pd
 import torch
+from hydra.errors import HydraException
 from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
 
-from regrex.evaluation._config_helpers import get_config_dir
+from regrex._config import _compose_config, _config_root
 from regrex.evaluation.manifest import (
     EvalEntry,
     EvaluationManifest,
@@ -27,7 +28,12 @@ from regrex.evaluation.metrics_registry import (
     compute_numpy_metric,
     compute_torchmetrics_metric,
 )
-from regrex.evaluation.predictor import PredBundle, predict_and_cache
+from regrex.evaluation.predictor import (
+    PredBundle,
+    inverse_transform_bundle,
+    predict_and_cache,
+    resolve_inverse_transform,
+)
 from regrex.evaluation.score_source import build_score_source
 from regrex.evaluation.validated_enhancers import (
     ValidatedEnhancerResult,
@@ -57,36 +63,55 @@ class EvaluationResults:
     validated_enhancer: ValidatedEnhancerResult | None = None
 
 
-def _resolve_data_config(dataset_name: str, seed: int) -> DictConfig:
-    """Load a data config from conf/data/{dataset_name}.yaml.
-
-    Loads the YAML directly via OmegaConf (avoids GlobalHydra conflicts when
-    called inside a ``@hydra.main()`` process) and resolves the ``${seed}``
-    interpolation.
+def _resolve_data_config(dataset_name: str, seed: int, datamodule: str | None = None) -> DictConfig:
+    """Compose a dataset and its explicit loading preset without changing Hydra state.
 
     Args:
         dataset_name: Name matching a YAML file under ``conf/data/``.
         seed: Random seed to interpolate into the config.
+        datamodule: Loading preset from ``conf/datamodule/``. Required for dataset-only
+            configs; omit when the data config already defines a complete datamodule.
 
     Returns:
         Resolved DictConfig for the data module.
 
     Raises:
-        FileNotFoundError: If the data config file does not exist.
+        ValueError: If a selection cannot be composed or the loading selector is inappropriate.
     """
-    config_dir = get_config_dir()
-    data_config_path = config_dir / "data" / f"{dataset_name}.yaml"
-
-    if not data_config_path.exists():
-        logger.error("Data config not found: %s", data_config_path)
-        raise FileNotFoundError(f"Data config not found: {data_config_path}")
-
-    cfg = OmegaConf.load(data_config_path)
-    # Resolve ${seed} interpolation by providing it as a parent context
-    parent = OmegaConf.create({"seed": seed})
-    cfg = OmegaConf.merge(parent, {"data": cfg})
+    overrides = [f"+data={dataset_name}", f"+seed={seed}"]
+    if datamodule is not None:
+        # Data configs carry no defaults list, so the raw file shows whether a datamodule is built in.
+        # This reads the primary config tree only; a search-path override that shadows the file would
+        # bypass the guard. Custom data configs with a built-in datamodule are unsupported here.
+        identity_file = _config_root().joinpath("data", f"{dataset_name}.yaml")
+        if identity_file.is_file() and "_target_" in OmegaConf.create(identity_file.read_text(encoding="utf-8")):
+            msg = f"data={dataset_name} already defines a datamodule; omit the datamodule selector."
+            logger.error(msg)
+            raise ValueError(msg)
+        overrides.append(f"+datamodule={datamodule}")
+    try:
+        cfg = _compose_config(overrides=overrides)
+    except HydraException as exc:
+        msg = f"Cannot compose evaluation data={dataset_name}, datamodule={datamodule}: {exc}"
+        logger.error(msg)
+        raise ValueError(msg) from exc
+    if "_target_" not in cfg.data:
+        if "datamodule" in cfg:
+            msg = (
+                f"datamodule={datamodule} composed under cfg.datamodule instead of cfg.data; "
+                "its YAML must start with '# @package data'."
+            )
+        else:
+            msg = f"data={dataset_name} requires an explicit datamodule loading selector."
+        logger.error(msg)
+        raise ValueError(msg)
     resolved = OmegaConf.to_container(cfg.data, resolve=True)
     return cast(DictConfig, OmegaConf.create(resolved))
+
+
+#: Value of the ``reporting_space`` result column for each space metrics can be computed in.
+MODEL_SPACE = "model"
+COVERAGE_SPACE = "coverage"
 
 
 def _compute_metrics_for_bundle(
@@ -98,7 +123,7 @@ def _compute_metrics_for_bundle(
     """Compute requested metrics on a prediction bundle.
 
     Args:
-        bundle: Prediction results for one split.
+        bundle: Prediction results for one split and one model head.
         metric_names: List of metric keys from :data:`METRIC_REGISTRY`.
         device: Device for torchmetrics computation.
         metric_batch_size: Chunk size for torchmetrics updates (bounds peak memory).
@@ -185,6 +210,8 @@ def _run_stage1_evaluation(
 
     For each entry × split: loads model, instantiates datamodule, runs prediction
     (with caching), computes metrics, and collects results into a tidy DataFrame.
+    Each evaluated species/head contributes its own rows, tagged with the head
+    identity and its ordered target vocabulary.
 
     Args:
         entries: Parsed Stage 1 evaluation entries.
@@ -193,7 +220,9 @@ def _run_stage1_evaluation(
 
     Returns:
         Tidy DataFrame with columns: ``model``, ``dataset``, ``split``,
-        ``metric``, ``mean``, ``median``, ``std``, ``n_tracks``.
+        ``species``, ``metric``, ``mean``, ``median``, ``std``, ``n_tracks``, ``target_names``,
+        and ``reporting_space`` (``"model"`` or ``"coverage"``; values from different spaces are
+        not comparable).
     """
     device = torch.device(cfg.get("device", "cpu"))
     seed = cfg.get("seed", 42)
@@ -213,20 +242,16 @@ def _run_stage1_evaluation(
         logger.info("  Splits: %s", entry.splits)
         logger.info("  Metrics: %s", entry.metrics)
 
-        # Load model
         model = load_model(entry.model, device=str(device))
 
-        # Instantiate datamodule
-        data_cfg = _resolve_data_config(entry.dataset, seed)
+        data_cfg = _resolve_data_config(entry.dataset, seed, datamodule=entry.datamodule)
         datamodule = instantiate(data_cfg)
-        # setup(stage=None) creates all splits; stage="test" only creates test dataset
         needs_train_val = any(s in ("train", "val") for s in entry.splits)
         if needs_train_val:
             datamodule.setup(stage=None)
         else:
             datamodule.setup(stage="test")
 
-        # Run predictions
         bundles = predict_and_cache(
             model=model,
             datamodule=datamodule,
@@ -240,8 +265,37 @@ def _run_stage1_evaluation(
             use_cache=use_cache,
         )
 
-        # Compute metrics per split
-        for split, bundle in bundles.items():
+        for bundle in bundles.values():
+            # Optionally score in raw coverage space. Applied after caching so the cache always
+            # holds native model output and its identity is independent of the reporting space.
+            # Each bundle is already one (split, head), so invert it in its own species/vocabulary.
+            transform = None
+            if entry.inverse_transform is not None:
+                transform = resolve_inverse_transform(
+                    entry.inverse_transform, datamodule, bundle.split, bundle.target_names, bundle.species
+                )
+            reporting_space = MODEL_SPACE
+            if transform is not None:
+                logger.info(
+                    "  Reporting %s/%s metrics in coverage space (inverse_transform=%s)",
+                    bundle.split,
+                    bundle.species,
+                    entry.inverse_transform,
+                )
+                try:
+                    bundle = inverse_transform_bundle(bundle, transform)
+                except ValueError as exc:
+                    # The transform rejects values its target space cannot hold (notably negatives).
+                    # That aborts the run, so name the entry/split/species -- otherwise a sweep
+                    # fails with no indication of which one.
+                    msg = (
+                        f"could not un-transform entry '{entry.name}' split '{bundle.split}' "
+                        f"species {bundle.species!r} (model={entry.model}, dataset={entry.dataset}): {exc}"
+                    )
+                    logger.error(msg)
+                    raise ValueError(msg) from exc
+                reporting_space = COVERAGE_SPACE
+
             metric_results = _compute_metrics_for_bundle(bundle, entry.metrics, device, metric_batch_size)
 
             for result in metric_results:
@@ -249,16 +303,21 @@ def _run_stage1_evaluation(
                     {
                         "model": entry.name,
                         "dataset": entry.dataset,
-                        "split": split,
+                        "split": bundle.split,
+                        "species": bundle.species,
                         "metric": result["metric"],
                         "mean": result["mean"],
                         "median": result["median"],
                         "std": result["std"],
                         "n_tracks": result["n_tracks"],
+                        "target_names": list(bundle.target_names),
+                        # Values from different spaces are not comparable, and nothing else in
+                        # the row distinguishes them.
+                        "reporting_space": reporting_space,
                     }
                 )
 
-        # Free GPU memory between entries
+        # Avoid retaining one large model while the next entry loads.
         del model
         torch.cuda.empty_cache() if device.type == "cuda" else None
 

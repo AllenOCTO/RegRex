@@ -316,11 +316,11 @@ class TestBuildEntries:
         assert entry["target_to_track"] == {"L5_ET": None}
 
     def test_stage1_entry_defaults(self) -> None:
-        entry = build_stage1_entry(model="a.ckpt", dataset="single_species_toy")
+        entry = build_stage1_entry(model="a.ckpt", dataset="demo/single_species")
         assert entry == {
             "entry_type": "stage1",
             "model": "a.ckpt",
-            "dataset": "single_species_toy",
+            "dataset": "demo/single_species",
             "splits": ["test"],
         }
 
@@ -337,6 +337,14 @@ class TestBuildEntries:
         entry = build_stage1_entry(dataset="toy")
         assert "model" not in entry
         assert entry["dataset"] == "toy"
+
+    def test_stage1_entry_inverse_transform(self) -> None:
+        assert "inverse_transform" not in build_stage1_entry(dataset="toy")
+        assert build_stage1_entry(dataset="toy", inverse_transform="auto")["inverse_transform"] == "auto"
+        mapping = build_stage1_entry(dataset="toy", inverse_transform={"name": "borzoi_squashed_scale"})[
+            "inverse_transform"
+        ]
+        assert mapping == {"name": "borzoi_squashed_scale"}
 
     def test_stage1_entry_requires_dataset(self) -> None:
         with pytest.raises(ValueError, match="dataset"):
@@ -408,7 +416,7 @@ class TestCombinedManifest:
         validated = build_validated_enhancer_entry(
             csv_path=csv, target_column="Primary TCP", model="b.ckpt", fasta_map={"_default": fasta}
         )
-        stage1 = build_stage1_entry(model="a.ckpt", dataset="single_species_toy")
+        stage1 = build_stage1_entry(model="a.ckpt", dataset="demo/single_species")
         out = tmp_path / "combined.manifest.yaml"
 
         prepare_evaluation_manifest([stage1, validated], output_yaml=out)
@@ -416,7 +424,7 @@ class TestCombinedManifest:
 
         manifest = EvaluationManifest.from_config(OmegaConf.load(out))
         assert [type(e) for e in manifest.entries] == [EvalEntry, ValidatedEnhancerEntry]
-        assert manifest.entries[0].dataset == "single_species_toy"
+        assert manifest.entries[0].dataset == "demo/single_species"
         # null target tracks normalize to empty lists ("skip this label") after parsing.
         assert manifest.entries[1].target_to_track == {"Sst": []}
 
@@ -425,7 +433,7 @@ class TestCombinedManifest:
         validated = build_validated_enhancer_entry(
             csv_path=csv, target_column="Primary TCP", sequence_column="Sequence"
         )
-        stage1 = build_stage1_entry(dataset="single_species_toy")
+        stage1 = build_stage1_entry(dataset="demo/single_species")
         assert "model" not in validated and "model" not in stage1
         out = tmp_path / "shared.manifest.yaml"
 
