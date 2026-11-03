@@ -1,0 +1,36 @@
+name: Release history
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  main-in-history:
+    # A PR into main must already contain main's history. When it does not, a
+    # release back-merge was squashed into dev: the release files then conflict
+    # and uv.lock can merge cleanly but wrongly.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Check that main is in the PR branch's history
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin main
+          if git merge-base --is-ancestor origin/main HEAD; then
+            echo "main is in the history of ${HEAD_REF}"
+            exit 0
+          fi
+          echo "::error::${HEAD_REF} is missing these main commits:"
+          git log --oneline HEAD..origin/main
+          echo "::error::Merge main into ${HEAD_REF} with a merge commit (not a squash), then push. See CONTRIBUTING.md#generated-changelog."
+          exit 1
