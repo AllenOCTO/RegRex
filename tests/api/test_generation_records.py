@@ -759,9 +759,10 @@ def test_retained_result_rejects_directory_replacement(oracle, tmp_path, access,
 def _legacy_engine_run(oracle, output_dir, *, reverse=False):
     """Publish real executions using the historical configuration-only identity.
 
-    Modern records include RNG state and realization in their identity. Legacy
-    records do not: retaining this case tests publication binding independently of
-    that newer protection, without mocking optimization or captured contexts.
+    Modern records include RNG state, realization and baseline predictions in
+    their identity. Legacy records do not: retaining this case tests publication
+    binding independently of that newer protection, without mocking optimization
+    or captured contexts.
     """
     from regrex.data.inputs.sequences import SequenceDataProvider
     from regrex.generating.generator import LedidiGenerator
@@ -799,7 +800,8 @@ def _legacy_engine_run(oracle, output_dir, *, reverse=False):
             return {
                 key: legacy_config(item)
                 for key, item in value.items()
-                if key not in {"randomness", "realization", "seed"}
+                if key
+                not in {"randomness", "realization", "seed", "original_predictions", "initialization_predictions"}
             }
         if isinstance(value, list):
             return [legacy_config(item) for item in value]
