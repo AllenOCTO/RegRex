@@ -14,7 +14,12 @@ logger = setup_logger(__name__)
 
 
 def create_track_plot(
-    output: np.ndarray, target: np.ndarray, celltype_names: list, sample_idx: int = 0, title_prefix: str = ""
+    output: np.ndarray,
+    target: np.ndarray,
+    celltype_names: list,
+    sample_idx: int = 0,
+    title_prefix: str = "",
+    mask: np.ndarray | None = None,
 ) -> plt.Figure:
     """
     Create a track visualization plot comparing predictions to targets.
@@ -25,12 +30,21 @@ def create_track_plot(
         celltype_names: List of cell type names
         sample_idx: Sample index for the title
         title_prefix: Optional prefix for the title (e.g., species name, epoch)
+        mask: Optional boolean supervision mask, shape (n_bins, n_celltypes). Excluded
+            bins are left blank in both rows and ignored by the axis limits, so an
+            invalid stored value (NaN, Inf) there cannot distort or break the plot.
 
     Returns:
         matplotlib figure
     """
     n_bins = output.shape[0]
     n_celltypes = len(celltype_names)
+    if mask is not None:
+        if mask.shape != target.shape:
+            logger.error("mask shape %s does not match target shape %s", mask.shape, target.shape)
+            raise ValueError(f"mask shape {mask.shape} does not match target shape {target.shape}")
+        target = np.where(mask, target, np.nan)
+        output = np.where(mask, output, np.nan)
 
     if n_celltypes == 0:
         logger.error("celltype_names is empty; cannot create track plot with zero cell types")
@@ -75,8 +89,11 @@ def create_track_plot(
         pred_data = output[:, idx]
         x = np.arange(len(target_data))
 
-        # Shared y-axis range so target and prediction rows are directly comparable
-        y_max = max(1e-6, max(np.max(target_data), np.max(pred_data)) * 1.1)
+        # Shared y-axis range so target and prediction rows are directly comparable;
+        # excluded (NaN) bins do not take part.
+        shown = np.concatenate([target_data, pred_data])
+        shown = shown[np.isfinite(shown)]
+        y_max = max(1e-6, float(shown.max()) * 1.1) if shown.size else 1e-6
         ax_target.fill_between(x, 0, target_data, color="royalblue", linewidth=0, alpha=0.8)
         ax_target.set_title(f"{celltype_display} (Target)", fontsize=10, pad=5)
         ax_target.set_xlim(0, n_bins)

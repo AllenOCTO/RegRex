@@ -69,7 +69,7 @@ class VisualizeTracksCallback(L.Callback):
             predictions, content_mask = forward_batch(batch, pl_module.model, pl_module.device)
             assert isinstance(predictions, torch.Tensor), "Single-species model must return a tensor"
 
-            targets, _ = prepare_targets(
+            targets, mask = prepare_targets(
                 batch["target"],
                 batch.get("target_mask"),
                 content_mask,
@@ -85,6 +85,7 @@ class VisualizeTracksCallback(L.Callback):
                         {
                             "output": predictions[i].detach().float().cpu().numpy(),
                             "target": targets[i].cpu().numpy(),
+                            "mask": mask[i].cpu().numpy(),
                         }
                     )
                 else:
@@ -94,6 +95,7 @@ class VisualizeTracksCallback(L.Callback):
                         self.sample_data[j] = {
                             "output": predictions[i].detach().float().cpu().numpy(),
                             "target": targets[i].cpu().numpy(),
+                            "mask": mask[i].cpu().numpy(),
                         }
 
     def _process_multi_species_batch(self, pl_module, batch):
@@ -117,7 +119,7 @@ class VisualizeTracksCallback(L.Callback):
                 )
                 predictions = predictions_by_species[species]
 
-                targets, _ = prepare_targets(
+                targets, mask = prepare_targets(
                     species_batch["target"],
                     species_batch.get("target_mask"),
                     content_mask,
@@ -134,6 +136,7 @@ class VisualizeTracksCallback(L.Callback):
                             {
                                 "output": predictions[i].detach().float().cpu().numpy(),
                                 "target": targets[i].cpu().numpy(),
+                                "mask": mask[i].cpu().numpy(),
                             }
                         )
                     else:
@@ -143,6 +146,7 @@ class VisualizeTracksCallback(L.Callback):
                             self.sample_data[species][j] = {
                                 "output": predictions[i].detach().float().cpu().numpy(),
                                 "target": targets[i].cpu().numpy(),
+                                "mask": mask[i].cpu().numpy(),
                             }
 
     def on_validation_epoch_end(self, trainer, pl_module):
@@ -175,6 +179,7 @@ class VisualizeTracksCallback(L.Callback):
             fig = create_track_plot(
                 output=sample["output"],
                 target=sample["target"],
+                mask=sample["mask"],
                 celltype_names=celltype_names,
                 sample_idx=sample_idx,
                 title_prefix=title_prefix,
@@ -204,6 +209,7 @@ class VisualizeTracksCallback(L.Callback):
                 fig = create_track_plot(
                     output=sample["output"],
                     target=sample["target"],
+                    mask=sample["mask"],
                     celltype_names=celltype_names,
                     sample_idx=sample_idx,
                     title_prefix=title_prefix,
