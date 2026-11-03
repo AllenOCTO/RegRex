@@ -30,7 +30,6 @@ theme:
     - navigation.tracking
     - navigation.indexes
     - toc.follow
-    - toc.integrate
     - search.suggest
     - search.highlight
     - search.share
@@ -100,6 +99,7 @@ markdown_extensions:
   - md_in_html
   - toc:
       permalink: true
+      title: On this page
   - pymdownx.arithmatex:
       generic: true
   - pymdownx.emoji:

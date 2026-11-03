@@ -16,7 +16,7 @@ Learn how DNA sequence shapes regulatory activity. Train and compare models,
 interpret their predictions, and design candidate enhancers for specific cell types.
 
 [Try it yourself!](#try-it-yourself){ .md-button .md-button--primary }
-[Install & set up W&B](getting-started/installation.md){ .md-button }
+[Install & set up](getting-started/installation.md){ .md-button }
 
 </div>
 

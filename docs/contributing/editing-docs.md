@@ -88,9 +88,12 @@ Visual consistency with the logo matters more than exact hex values. Use the
 DNA guitar's yellow/blue A–T and green/red G–C pairings only as small accents,
 always accompanied by sequence letters or a legend. Sample the source asset if
 exact DNA or purple accent colors are needed; do not invent canonical hex values.
-The dark site theme uses dark earthy surfaces with cream text and lighter green
-links for readable contrast. Keep body text, links, controls, code, and focus
-indicators legible in both themes.
+These colors define the artwork. The interface uses quieter ivory surfaces and
+sage accents so large areas of color do not compete with the text or illustrations.
+Theme tokens live in `docs/stylesheets/extra.css`; the dark theme uses dark earthy
+surfaces and pale text. Keep body text, links, controls, code, and focus indicators
+legible in both themes. The “On this page” menu marks the active section with bold
+text, a subtle background, and a vertical line, including when readers scroll.
 
 ### Current illustration placements
 
