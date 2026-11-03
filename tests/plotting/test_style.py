@@ -222,3 +222,46 @@ def test_styled_text_keeps_the_resolved_font_when_drawn_outside_the_style():
         box = legend.get_window_extent(fig.canvas.get_renderer())
         assert box.x0 >= 0 and box.x1 <= fig.bbox.width and box.y0 >= 0
     plt.close(fig)
+
+
+def test_documented_composition_exports_with_labels_and_legend_inside(tmp_path, caplog):
+    """The `docs/api/plotting.md` two-panel composition on caller-owned axes, with its tight_layout call."""
+    from PIL import Image
+
+    from regrex.plotting import plot_contribution_scores, plot_measured_predicted
+
+    rng = np.random.default_rng(1)
+    start, tss, length = 1000, 1080, 161
+    scores = rng.normal(0, 1, size=(length, 4))
+    sequence = rng.integers(0, 4, size=length)
+    measured = rng.normal(0, 1, size=120)
+    predicted = 0.5 * measured + rng.normal(0, 0.5, size=120)
+    significant = np.abs(measured) > 1.2
+
+    def compose():
+        fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.4), gridspec_kw={"width_ratios": [2, 1]})
+        plot_contribution_scores(
+            scores, sequence, ax=axes[0], start=start, origin=tss, strand="-", mark=tss, tick_step=25
+        )
+        plot_measured_predicted(measured, predicted, ax=axes[1], highlight=significant, highlight_label="P < 1e-5")
+        return fig, axes
+
+    with publication_style():
+        fig, axes = compose()
+        fig.tight_layout()
+        with caplog.at_level("WARNING", logger="regrex.plotting.style"):
+            (png,) = export_figure(fig, tmp_path / "figure_2", formats=("png",), dpi=100)
+        assert not caplog.records, [record.message for record in caplog.records]
+        assert Image.open(png).size == (720, 240)
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        for artist in (axes[1].get_legend(), axes[0].xaxis.label, axes[1].xaxis.label, *axes[1].get_xticklabels()):
+            box = artist.get_window_extent(renderer)
+            assert box.y0 >= 0 and box.x0 >= 0 and box.x1 <= fig.bbox.width, artist
+        plt.close(fig)
+
+        fig, _ = compose()  # without the documented layout call the overflow is reported, not silent
+        with caplog.at_level("WARNING", logger="regrex.plotting.style"):
+            export_figure(fig, tmp_path / "figure_2_unlaid", formats=("png",), dpi=100)
+        assert any("outside" in record.message or "cut off" in record.message for record in caplog.records)
+        plt.close(fig)
