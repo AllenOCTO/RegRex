@@ -1,4 +1,4 @@
-"""Tests for :mod:`regrex.data.dataset_store`: inventory, resolution and publication."""
+"""Tests for store inventory primitives, annotation resolution and publication."""
 
 from __future__ import annotations
 
@@ -12,25 +12,29 @@ import pytest
 import zarr
 import zarr.core.attributes as zattrs
 
-from regrex.data import annotations as ann
-from regrex.data import dataset_store
-from regrex.data.annotation_access import (
+from regrex.data.storage import annotation_storage, dataset_store, sequence_integrity, store_arrays
+from regrex.data.storage import annotations as ann
+from regrex.data.storage.annotation_access import (
     add_annotation_variable,
     add_split,
     publish_frame,
     set_annotation_variables,
     set_annotation_variables_many,
 )
-from regrex.data.annotations import PROVENANCE_ATTR, AnnotationVariable, InvalidAnnotationError, VariableInfo
-from regrex.data.dataset_store import (
+from regrex.data.storage.annotation_storage import check_entry, resolve
+from regrex.data.storage.annotations import (
+    PROVENANCE_ATTR,
+    AnnotationVariable,
+    InvalidAnnotationError,
+    MissingAnnotationError,
+    VariableInfo,
+)
+from regrex.data.storage.dataset_store import (
     DATASET_SCHEMA_VERSION,
     INVENTORY_ATTR,
     SCHEMA_VERSION_ATTR,
-    MissingAnnotationError,
     UnsupportedDatasetError,
-    check_entry,
     read_inventory,
-    resolve,
     stamp_schema_version,
 )
 from tests.data.store_helpers import make_store
@@ -192,7 +196,7 @@ class TestCheckEntry:
         def raise_os_error(*args: object, **kwargs: object) -> None:
             raise OSError("boom")
 
-        monkeypatch.setattr(dataset_store, "_read_annotation", raise_os_error)
+        monkeypatch.setattr(annotation_storage, "_read_annotation", raise_os_error)
         with pytest.raises(OSError, match="boom"):
             check_entry(root, entry)
 
@@ -220,8 +224,11 @@ class TestSequenceDuplicateContract:
         store, ids = self._duplicate_store(tmp_path)
         publish_frame(store, SPECIES, "sequences", self._frame(ids), description="Genomic windows.", produced_by="test")
         ds = resolve(store, SPECIES, "sequences").dataset()
-        assert ds.attrs[dataset_store.DUPLICATE_SEQUENCE_POLICY_ATTR] == "auto"
-        assert ds[dataset_store.SEQUENCE_HASH_VARIABLE].values[0] == ds[dataset_store.SEQUENCE_HASH_VARIABLE].values[1]
+        assert ds.attrs[sequence_integrity.DUPLICATE_SEQUENCE_POLICY_ATTR] == "auto"
+        assert (
+            ds[sequence_integrity.SEQUENCE_HASH_VARIABLE].values[0]
+            == ds[sequence_integrity.SEQUENCE_HASH_VARIABLE].values[1]
+        )
 
     def test_auto_rejects_coordinate_free_duplicate_with_conflicting_ids(self, tmp_path: Path) -> None:
         store, ids = self._duplicate_store(tmp_path)
@@ -260,7 +267,7 @@ class TestSequenceDuplicateContract:
             duplicate_sequence_policy="allow",
         )
         assert (
-            resolve(store, SPECIES, "sequences").dataset().attrs[dataset_store.DUPLICATE_SEQUENCE_POLICY_ATTR]
+            resolve(store, SPECIES, "sequences").dataset().attrs[sequence_integrity.DUPLICATE_SEQUENCE_POLICY_ATTR]
             == "allow"
         )
         with pytest.raises(InvalidAnnotationError, match="policy='reject'"):
@@ -281,12 +288,12 @@ class TestSequenceDuplicateContract:
         root = zarr.open_group(store, mode="a")
         entry = read_inventory(root).entry_for(SPECIES, "sequences")
         assert entry is not None
-        hashes = root[entry.path][dataset_store.SEQUENCE_HASH_VARIABLE]
+        hashes = root[entry.path][sequence_integrity.SEQUENCE_HASH_VARIABLE]
         hashes[0] = "0" * 64
         with pytest.raises(InvalidAnnotationError, match="does not match stored seq"):
             resolve(store, SPECIES, "sequences")
 
-        del root[entry.path][dataset_store.SEQUENCE_HASH_VARIABLE]
+        del root[entry.path][sequence_integrity.SEQUENCE_HASH_VARIABLE]
         with pytest.raises(InvalidAnnotationError, match="Republish the sequences annotation"):
             resolve(store, SPECIES, "sequences")
 
@@ -303,18 +310,18 @@ class TestSequenceDuplicateContract:
         root = zarr.open_group(store, mode="a")
         entry = read_inventory(root).entry_for(SPECIES, "sequences")
         assert entry is not None
-        root[entry.path].attrs[dataset_store.DUPLICATE_SEQUENCE_POLICY_ATTR] = "allow"
+        root[entry.path].attrs[sequence_integrity.DUPLICATE_SEQUENCE_POLICY_ATTR] = "allow"
         with pytest.raises(InvalidAnnotationError, match="content changed since registration"):
             resolve(store, SPECIES, "sequences")
 
     def test_annotation_updates_keep_generated_hashes_and_policy(self, tmp_path: Path) -> None:
         store = make_store(tmp_path / "ds", species=SPECIES, n_sequences=3)
         before = resolve(store, SPECIES, "sequences").dataset()
-        before_hashes = before[dataset_store.SEQUENCE_HASH_VARIABLE].values.copy()
+        before_hashes = before[sequence_integrity.SEQUENCE_HASH_VARIABLE].values.copy()
         add_split(store, SPECIES, "split", ["train", "val", "test"], description="Test split.")
         after = resolve(store, SPECIES, "sequences").dataset()
-        np.testing.assert_array_equal(after[dataset_store.SEQUENCE_HASH_VARIABLE].values, before_hashes)
-        assert after.attrs[dataset_store.DUPLICATE_SEQUENCE_POLICY_ATTR] == "auto"
+        np.testing.assert_array_equal(after[sequence_integrity.SEQUENCE_HASH_VARIABLE].values, before_hashes)
+        assert after.attrs[sequence_integrity.DUPLICATE_SEQUENCE_POLICY_ATTR] == "auto"
 
     def test_public_writers_reject_caller_supplied_sequence_hashes(self, tmp_path: Path) -> None:
         store = make_store(tmp_path / "ds", species=SPECIES, n_sequences=3)
@@ -324,9 +331,9 @@ class TestSequenceDuplicateContract:
                 store,
                 SPECIES,
                 "sequences",
-                pd.DataFrame({"id": ids, dataset_store.SEQUENCE_HASH_VARIABLE: ["0" * 64] * 3}),
+                pd.DataFrame({"id": ids, sequence_integrity.SEQUENCE_HASH_VARIABLE: ["0" * 64] * 3}),
                 description="Invalid hashes.",
-                variables={dataset_store.SEQUENCE_HASH_VARIABLE: "Caller hash."},
+                variables={sequence_integrity.SEQUENCE_HASH_VARIABLE: "Caller hash."},
                 produced_by="test",
             )
         with pytest.raises(InvalidAnnotationError, match="derived from stored seq"):
@@ -334,7 +341,7 @@ class TestSequenceDuplicateContract:
                 store,
                 SPECIES,
                 "sequences",
-                dataset_store.SEQUENCE_HASH_VARIABLE,
+                sequence_integrity.SEQUENCE_HASH_VARIABLE,
                 ["0" * 64] * 3,
                 description="Caller hash.",
                 overwrite=True,
@@ -345,7 +352,7 @@ class TestSequenceDuplicateContract:
         root = zarr.open_group(store, mode="a")
         entry = read_inventory(root).entry_for(SPECIES, "sequences")
         assert entry is not None
-        root[entry.path].attrs[dataset_store.DUPLICATE_SEQUENCE_POLICY_ATTR] = ["auto"]
+        root[entry.path].attrs[sequence_integrity.DUPLICATE_SEQUENCE_POLICY_ATTR] = ["auto"]
         with pytest.raises(InvalidAnnotationError, match="must be one of"):
             resolve(store, SPECIES, "sequences")
 
@@ -616,7 +623,7 @@ def test_malformed_non_mapping_inventory_entry_raises_contract_error(tmp_path):
 
 @pytest.mark.parametrize("remote", [False, True])
 def test_store_path_of_round_trips_local_and_fsspec_stores(tmp_path, remote):
-    from regrex.data.dataset_store import store_path_of
+    from regrex.data.storage.dataset_store import store_path_of
 
     url = f"memory://paths-{uuid.uuid4().hex}.zarr" if remote else str(tmp_path / "p.zarr")
     make_store(url)
@@ -757,7 +764,7 @@ class TestStoredRoundTrip:
                 zarr_format=3,
                 encoding={str(v): {"chunks": (chunk,)} for v in ds.variables},
             )
-            stored = dataset_store._read_annotation(store, "gen", ann.SEQUENCES, label=name)
+            stored = annotation_storage._read_annotation(store, "gen", ann.SEQUENCES, label=name)
             digests.append(ann.annotation_digest(stored, ann.SEQUENCES))
         assert digests[0] == digests[1]
 
@@ -798,9 +805,9 @@ class TestDevelopmentLayoutRejection:
         return store
 
     def test_survey_read_write_and_training_all_reject(self, tmp_path: Path) -> None:
-        from regrex.data.annotation_access import add_split
-        from regrex.data.dataset import open_dataset
-        from regrex.data.zarr_dataset import SingleSpecieDataset
+        from regrex.data.loading.zarr_dataset import SingleSpecieDataset
+        from regrex.data.storage.annotation_access import add_split
+        from regrex.data.storage.dataset import open_dataset
 
         store = self._store(tmp_path)
         before = zarr.open_group(store, mode="r").attrs.asdict()
@@ -825,8 +832,8 @@ class TestDevelopmentLayoutRejection:
 
 @pytest.mark.parametrize("entry_point", ["survey", "read", "write", "publish", "stamp", "training"])
 def test_zarr_v2_rejected_without_modification(tmp_path: Path, entry_point: str) -> None:
-    from regrex.data.dataset import open_dataset
-    from regrex.data.zarr_dataset import SingleSpecieDataset
+    from regrex.data.loading.zarr_dataset import SingleSpecieDataset
+    from regrex.data.storage.dataset import open_dataset
 
     store = tmp_path / "format2"
     root = zarr.open_group(str(store), mode="w", zarr_format=2)
@@ -855,7 +862,7 @@ def test_write_species_arrays_creates_a_stamped_species_group(tmp_path: Path) ->
     target = np.arange(2 * 3 * 2, dtype=np.float32).reshape(2, 3, 2)
     extra = np.zeros((2, 1, 2), dtype=np.int16)
 
-    dataset_store.write_species_arrays(
+    store_arrays.write_species_arrays(
         store, "human", seq=seq, targets={"target": target, "target__x": extra}, ids=["a", "b"]
     )
 
@@ -868,7 +875,7 @@ def test_write_species_arrays_creates_a_stamped_species_group(tmp_path: Path) ->
     np.testing.assert_array_equal(group["target"][:], target)
     assert group["target__x"].dtype == np.int16
     assert group["id"][:].tolist() == ["a", "b"]
-    assert dataset_store.target_array_names(group) == ("target", "target__x")
+    assert store_arrays.target_array_names(group) == ("target", "target__x")
 
 
 def test_write_species_arrays_refuses_an_existing_species(tmp_path: Path) -> None:
@@ -876,7 +883,7 @@ def test_write_species_arrays_refuses_an_existing_species(tmp_path: Path) -> Non
     before = zarr.open_group(store, mode="r")["human"]["seq"][:]
 
     with pytest.raises(ValueError, match=r"\[human\] species group already exists"):
-        dataset_store.write_species_arrays(
+        store_arrays.write_species_arrays(
             store, "human", seq=np.zeros((1, 3), dtype=np.int8), targets={"target": np.zeros((1, 1, 1))}, ids=["x"]
         )
     np.testing.assert_array_equal(zarr.open_group(store, mode="r")["human"]["seq"][:], before)
@@ -885,7 +892,7 @@ def test_write_species_arrays_refuses_an_existing_species(tmp_path: Path) -> Non
 def test_write_species_arrays_validates_primary_target_before_secondary(tmp_path: Path) -> None:
     store = tmp_path / "invalid.zarr"
     with pytest.raises(ValueError, match=r"target 'target' has shape"):
-        dataset_store.write_species_arrays(
+        store_arrays.write_species_arrays(
             store,
             "human",
             seq=np.zeros((2, 3), dtype=np.int8),

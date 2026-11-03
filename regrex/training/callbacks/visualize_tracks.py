@@ -10,7 +10,8 @@ import lightning as L
 import numpy as np
 import torch
 
-from regrex.training.batch_utils import center_crop_target, forward_batch
+from regrex.models.base import model_output_geometry
+from regrex.training.batch_utils import forward_batch, prepare_targets
 from regrex.training.callbacks._figure_logging import log_figure
 from regrex.utils.visualize_tracks import create_track_plot
 
@@ -65,20 +66,18 @@ class VisualizeTracksCallback(L.Callback):
         batch_size = batch["seq"].shape[0]
 
         with torch.no_grad():
-            predictions, _ = forward_batch(batch, pl_module.model, pl_module.device)
+            predictions, content_mask = forward_batch(batch, pl_module.model, pl_module.device)
             assert isinstance(predictions, torch.Tensor), "Single-species model must return a tensor"
 
-            # Get targets
-            targets = batch["target"]
-
-            # Center crop targets to match prediction length
-            if predictions.size(1) < targets.size(1):
-                targets, _ = center_crop_target(
-                    target=targets,
-                    mask=None,
-                    output_length=predictions.size(1),
-                    input_bins=batch["seq"].size(1) // pl_module.model.bin_size,
-                )
+            targets, _ = prepare_targets(
+                batch["target"],
+                batch.get("target_mask"),
+                content_mask,
+                output_bins=predictions.size(1),
+                bin_size=pl_module.model.bin_size,
+                target_coordinates=batch.get("target_coordinates"),
+                output_geometry=model_output_geometry(pl_module.model),
+            )
             for i in range(batch_size):
                 if len(self.sample_data) < self.n_samples:
                     # Fill up to n_samples
@@ -112,23 +111,21 @@ class VisualizeTracksCallback(L.Callback):
                 batch_size = species_batch["seq"].shape[0]
 
                 # Get predictions for this species
-                predictions_by_species, _ = forward_batch(species_batch, pl_module.model, pl_module.device)
+                predictions_by_species, content_mask = forward_batch(species_batch, pl_module.model, pl_module.device)
                 assert isinstance(predictions_by_species, dict), (
                     "Multi-species model must return a species-keyed mapping"
                 )
                 predictions = predictions_by_species[species]
 
-                # Get targets
-                targets = species_batch["target"]
-
-                # Center crop targets to match prediction length
-                if predictions.size(1) < targets.size(1):
-                    targets, _ = center_crop_target(
-                        target=targets,
-                        mask=None,
-                        output_length=predictions.size(1),
-                        input_bins=species_batch["seq"].size(1) // pl_module.model.bin_size,
-                    )
+                targets, _ = prepare_targets(
+                    species_batch["target"],
+                    species_batch.get("target_mask"),
+                    content_mask,
+                    output_bins=predictions.size(1),
+                    bin_size=pl_module.model.bin_size,
+                    target_coordinates=species_batch.get("target_coordinates"),
+                    output_geometry=model_output_geometry(pl_module.model),
+                )
 
                 for i in range(batch_size):
                     if len(self.sample_data[species]) < self.n_samples:

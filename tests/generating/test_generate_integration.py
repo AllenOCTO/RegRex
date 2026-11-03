@@ -65,11 +65,12 @@ def temp_config_dir():
 
         # Create main config
         main_config = {
+            "seed": 0,
             "model": {
                 "_target_": "tests.generating.test_generate_integration.MockEnformerModel",
             },
             "data": {
-                "_target_": "regrex.data.sequences.RandomSequenceProvider",
+                "_target_": "regrex.data.inputs.sequences.RandomSequenceProvider",
                 "length": 2048,
                 "random_state": 42,
             },
@@ -150,9 +151,10 @@ class TestGenerateMainFunction:
         # Create a minimal config
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.inputs.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
@@ -175,9 +177,10 @@ class TestGenerateMainFunction:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.inputs.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
@@ -216,7 +219,7 @@ class TestConfigurationValidation:
         """Test that sequence provider can be instantiated from config."""
         cfg = OmegaConf.create(
             {
-                "_target_": "regrex.data.sequences.RandomSequenceProvider",
+                "_target_": "regrex.data.inputs.sequences.RandomSequenceProvider",
                 "length": 2048,
                 "random_state": 42,
             }
@@ -230,7 +233,7 @@ class TestConfigurationValidation:
 
     def test_generator_instantiation(self):
         """Test that generator can be instantiated from config."""
-        from regrex.data.sequences import RandomSequenceProvider
+        from regrex.data.inputs.sequences import RandomSequenceProvider
         from regrex.generating.generator import LedidiGenerator
 
         # Test direct instantiation without OmegaConf (it doesn't support non-primitive objects)
@@ -262,9 +265,10 @@ class TestEndToEndWorkflow:
         # Create complete config
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.inputs.sequences.RandomSequenceProvider",
                     "length": 2048,
                     "random_state": 42,
                 },
@@ -297,9 +301,10 @@ class TestEndToEndWorkflow:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "regrex.data.sequences.YamlSequenceProvider",
+                    "_target_": "regrex.data.inputs.sequences.YamlSequenceProvider",
                     "sequences": ["A" * 2048, "C" * 2048],
                 },
                 "generator": {
@@ -337,9 +342,10 @@ class TestLoggingAndOutput:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.inputs.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
@@ -371,9 +377,10 @@ class TestLoggingAndOutput:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.inputs.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
@@ -406,7 +413,7 @@ class TestEdgeCasesAndErrors:
             {
                 # Missing model
                 "data": {
-                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.inputs.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
@@ -426,6 +433,7 @@ class TestEdgeCasesAndErrors:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 # Missing data
                 "generator": {
@@ -445,9 +453,10 @@ class TestEdgeCasesAndErrors:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.inputs.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 # Missing generator
@@ -468,9 +477,10 @@ class TestEdgeCasesAndErrors:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
                 "data": {
-                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.inputs.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {

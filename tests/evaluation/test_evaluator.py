@@ -117,8 +117,8 @@ class TestRunEvaluation:
                         {
                             "name": "test_model",
                             "model": str(ckpt),
-                            "dataset": "single_species_toy",
-                            "datamodule": "toy",
+                            "dataset": "demo/single_species",
+                            "datamodule": "demo/default",
                             "splits": ["test"],
                             "metrics": ["mae", "mse"],
                         }
@@ -145,7 +145,7 @@ class TestRunEvaluation:
         mock_load_model.return_value = model
 
         # Mock data config
-        mock_resolve_cfg.return_value = _resolve_data_config("single_species_toy", 42, datamodule="toy")
+        mock_resolve_cfg.return_value = _resolve_data_config("demo/single_species", 42, datamodule="demo/default")
 
         # Mock predictions
         rng = np.random.default_rng(42)
@@ -182,7 +182,7 @@ class TestRunEvaluation:
         assert result["species"].isna().all()
         assert result["target_names"].iloc[0] == ["track_0", "track_1", "track_2"]
         assert mock_predict.call_args.kwargs["model_reference"].endswith("model.ckpt")
-        mock_resolve_cfg.assert_called_once_with("single_species_toy", 42, datamodule="toy")
+        mock_resolve_cfg.assert_called_once_with("demo/single_species", 42, datamodule="demo/default")
         assert mock_predict.call_args.kwargs["data_config"] == OmegaConf.to_container(
             mock_resolve_cfg.return_value, resolve=True
         )
@@ -237,7 +237,7 @@ class TestReportingSpace:
         entry = {
             "name": "test_model",
             "model": str(ckpt),
-            "dataset": "single_species_toy",
+            "dataset": "demo/single_species",
             "splits": ["test"],
             "metrics": ["mae"],
         }
@@ -315,7 +315,7 @@ class TestRunEvaluationCombined:
         ckpt.touch()
         entries: list[dict] = []
         if stage1:
-            entries.append({"entry_type": "stage1", "model": str(ckpt), "dataset": "single_species_toy"})
+            entries.append({"entry_type": "stage1", "model": str(ckpt), "dataset": "demo/single_species"})
         if validated:
             entries.append(
                 {

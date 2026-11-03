@@ -11,7 +11,7 @@ from typing import Any
 import matplotlib.pyplot as plt
 import torch
 
-from regrex.data.base import BaseSequenceData
+from regrex.data.inputs.base import BaseSequenceData
 from regrex.interpretation.tangermeme import marginalize
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
@@ -40,7 +40,7 @@ def run_marginalization_analysis(
     model
         Model to analyze (must be a BaseModel).
     seq_data
-        Encoded sequences as a :class:`~regrex.data.base.BaseSequenceData`
+        Encoded sequences as a :class:`~regrex.data.inputs.base.BaseSequenceData`
         instance. Converted to channels-first one-hot internally.
     motifs
         List of motif sequences to test (e.g., ["GATAA", "CACGTG"]).

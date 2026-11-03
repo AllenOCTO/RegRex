@@ -11,7 +11,7 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from regrex.data.lightning_datamodule import ZarrDataModule
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
 from regrex.models.lightning_module import BaseLightningModule
 
 LEARNING_RATE = 1e-4
@@ -77,6 +77,7 @@ class MockSingleSpecieDataset:
         augmentations=None,
         target_array="target",
         verify_annotations=True,
+        _validation=None,
     ):
         self.zarr_root = zarr_root
         self.split_config = split_config
@@ -108,6 +109,7 @@ class MockMultiSpecieRandomDataset:
         augmentations=None,
         target_array="target",
         verify_annotations=True,
+        _validation=None,
     ):
         self.zarr_root = zarr_root
         self.split_config = split_config
@@ -182,6 +184,11 @@ def temp_paths():
 
 @pytest.fixture(autouse=True)
 def mock_all_components(monkeypatch):
+    from unittest.mock import MagicMock
+
+    monkeypatch.setattr("regrex.data.loading.lightning_datamodule.resolve_store_path", str)
+    monkeypatch.setattr("regrex.data.loading.lightning_datamodule.ValidationSession", MagicMock())
+    monkeypatch.setattr("regrex.data.loading.lightning_datamodule.prepare_validation", MagicMock())
     monkeypatch.setattr(
         "regrex.models.enformer.create_enformer",
         lambda target_names, species_list=None, **kwargs: MockEnformerModel(
@@ -190,19 +197,19 @@ def mock_all_components(monkeypatch):
         ),
     )
     monkeypatch.setattr(
-        "regrex.data.lightning_datamodule.SingleSpecieDataset",
+        "regrex.data.loading.lightning_datamodule.SingleSpecieDataset",
         MockSingleSpecieDataset,
     )
     monkeypatch.setattr(
-        "regrex.data.lightning_datamodule.MultiSpecieRandomDataset",
+        "regrex.data.loading.lightning_datamodule.MultiSpecieRandomDataset",
         MockMultiSpecieRandomDataset,
     )
     monkeypatch.setattr(
-        "regrex.data.lightning_datamodule.MultiSpecieEpochSampler",
+        "regrex.data.loading.lightning_datamodule.MultiSpecieEpochSampler",
         MockMultiSpecieEpochSampler,
     )
     monkeypatch.setattr(
-        "regrex.data.lightning_datamodule.collate_multispecies_random",
+        "regrex.data.loading.lightning_datamodule.collate_multispecies_random",
         mock_collate_multispecies_random,
     )
 

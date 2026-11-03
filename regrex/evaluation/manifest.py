@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pandas as pd
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
-from regrex.data.bigwig_signal import BIGWIG_SUMMARY_METHODS, BigWigSummary
+from regrex.data.preparation.bigwig_signal import BIGWIG_SUMMARY_METHODS, BigWigSummary
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
@@ -198,7 +198,7 @@ class EvalEntry:
             space. ``None`` (default) scores predictions as the model emits them;
             ``"auto"`` inverts using the target-space params recorded on the dataset; a
             mapping is an explicit
-            :func:`~regrex.data.target_transforms.build_target_transform` spec.
+            :func:`~regrex.data.targets.target_transforms.build_target_transform` spec.
     """
 
     name: str

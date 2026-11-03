@@ -13,13 +13,10 @@ import pytest
 import zarr
 from pyfaidx import Fasta
 
-from regrex.data import zarr_build as zarr_build_module
-from regrex.data.annotations import PROVENANCE_ATTR
-from regrex.data.dataset_store import DATASET_SCHEMA_VERSION, SCHEMA_VERSION_ATTR, resolve
-from regrex.data.zarr_build import (
+from regrex.data.preparation import zarr_build as zarr_build_module
+from regrex.data.preparation.zarr_build import (
     bigwig_bins_strict,
     build_from_cfg,
-    compute_target_window,
     load_chromosome_mapping,
     read_bigwig_for_windows,
     seq_to_indices,
@@ -27,6 +24,9 @@ from regrex.data.zarr_build import (
     translate_chromosome_name,
     write_species,
 )
+from regrex.data.storage.annotation_storage import resolve
+from regrex.data.storage.annotations import PROVENANCE_ATTR
+from regrex.data.storage.dataset_store import DATASET_SCHEMA_VERSION, SCHEMA_VERSION_ATTR
 from regrex.utils.sequence_encoding import PADDING_INDEX
 
 
@@ -291,6 +291,150 @@ class TestWriteSpeciesIntegration:
     """Integration test for full pipeline"""
 
     @pytest.fixture
+    def declared_cfg(self, temp_dir, test_files):
+        fasta, bed, bigwig = test_files
+        return {
+            "out_zarr": str(temp_dir / "declared.zarr"),
+            "sequence_length": 2114,
+            "target_length": 500,
+            "bin_size": 500,
+            "target_alignment": "bp_centered",
+            "species": {
+                "human": {
+                    "fasta": str(fasta),
+                    "bed": str(bed),
+                    "bigwigs": {"B": str(bigwig), "A": str(bigwig)},
+                    "target_metadata": {"target": {"kind": "continuous"}},
+                    "track_strands": {"A": ".", "B": "."},
+                }
+            },
+        }
+
+    @pytest.mark.parametrize("strands", [None, {"A": ".", "B": "."}, {"A": "-", "B": "+"}])
+    def test_build_declarations_reach_training(self, declared_cfg, strands, caplog):
+        from regrex import Data
+        from regrex._config.facts import data_facts
+        from regrex._config.requirements import evaluate_training
+
+        declared_cfg["species"]["human"]["track_strands"] = strands
+        if strands is None:
+            del declared_cfg["species"]["human"]["target_metadata"]
+            del declared_cfg["species"]["human"]["track_strands"]
+        build_from_cfg(declared_cfg)
+        data = Data(declared_cfg["out_zarr"])
+        assert data.tracks["track_id"].tolist() == ["B", "A"]
+        if strands is None:
+            species = data.preview()["species"]["human"]
+            assert species["target_metadata"]["target"]["kind"] is None
+            assert species["stranded"] is None
+            assert "strand" not in data.tracks
+            assert "target_metadata" in caplog.text and "track_strands" in caplog.text
+            assert "unknown" in caplog.text
+        else:
+            assert data.target_metadata["target"]["kind"] == "continuous"
+            assert data.tracks["strand"].tolist() == [strands["B"], strands["A"]]
+            assert data.stranded is (strands["A"] != ".")
+        results = evaluate_training(
+            {"data": {"target_kind": ["continuous"]}, "augment": {"reverse_complement": {"stranded": False}}},
+            target_array="target",
+            data=data_facts(data.preview(), {"human": ["B", "A"]}),
+            augment={"reverse_complement": True, "strand_pairing_verified": None},
+        )
+        expected = ["UNKNOWN", "UNKNOWN"] if strands is None else ["PASS", "FAIL" if data.stranded else "PASS"]
+        assert [result.outcome for result in results] == expected
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("target_metadata", {}),
+            ("target_metadata", {"target": {"kind": "unknown"}}),
+            ("target_metadata", {"target__other": {"kind": "continuous"}}),
+            ("target_metadata", {"target": {"kind": "categorical"}}),
+            ("track_strands", [".", "."]),
+            ("track_strands", {"A": "."}),
+            ("track_strands", {"A": ".", "B": ".", "extra": "."}),
+            ("track_strands", {"A": ".", "B": "unknown"}),
+        ],
+    )
+    def test_invalid_declarations_fail_before_any_species_write(self, declared_cfg, field, value):
+        spec = declared_cfg["species"]["human"]
+        declared_cfg["species"]["mouse"] = {**spec, field: value}
+        with pytest.raises((ValueError, TypeError)):
+            build_from_cfg(declared_cfg)
+        assert not Path(declared_cfg["out_zarr"]).exists()
+
+    def test_rebuild_preserves_matching_declarations(self, declared_cfg):
+        from regrex import Data
+
+        build_from_cfg(declared_cfg)
+        build_from_cfg(declared_cfg)
+        data = Data(declared_cfg["out_zarr"])
+        assert data.target_metadata["target"]["kind"] == "continuous"
+        assert data.stranded is False
+
+    def test_direct_writer_validates_before_reading_inputs(self, temp_dir):
+        root = zarr.open_group(str(temp_dir / "direct.zarr"), mode="w")
+        with pytest.raises(ValueError, match="track_strands"):
+            write_species(
+                root,
+                "human",
+                "missing.fa",
+                "missing.bed",
+                {"A": "missing.bw"},
+                L=2114,
+                bin_size=500,
+                B=2,
+                track_strands={"A": "unknown"},
+            )
+        assert "human" not in root
+
+    def test_direct_rebuild_with_shared_root_rejects_conflicting_strands(self, declared_cfg):
+        path = Path(declared_cfg["out_zarr"])
+        root = zarr.open_group(str(path), mode="w")
+        spec = declared_cfg["species"]["human"]
+        kwargs = {
+            "root": root,
+            "name": "human",
+            "fasta_path": spec["fasta"],
+            "bed_path": spec["bed"],
+            "bigwigs": spec["bigwigs"],
+            "L": declared_cfg["sequence_length"],
+            "target_length": declared_cfg["target_length"],
+            "bin_size": declared_cfg["bin_size"],
+            "target_alignment": declared_cfg["target_alignment"],
+            "B": 2,
+            "target_metadata": spec["target_metadata"],
+        }
+        write_species(**kwargs, track_strands=spec["track_strands"])
+        before = {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()}
+
+        with pytest.raises(ValueError, match="track_strands differs"):
+            write_species(**kwargs, track_strands={"A": "+", "B": "-"})
+
+        assert {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()} == before
+
+    @pytest.mark.parametrize("field", ["target_metadata", "track_strands"])
+    @pytest.mark.parametrize("omit", [False, True])
+    def test_rebuild_rejects_changed_or_omitted_declarations(self, declared_cfg, field, omit):
+        if omit:
+            declared_cfg["species"]["human"][field] = (
+                {"target": {"kind": "counts"}} if field == "target_metadata" else {"A": "+", "B": "-"}
+            )
+        build_from_cfg(declared_cfg)
+        path = Path(declared_cfg["out_zarr"])
+        before = {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()}
+        spec = declared_cfg["species"]["human"]
+        if omit:
+            del spec[field]
+        elif field == "target_metadata":
+            spec[field] = {"target": {"kind": "counts"}}
+        else:
+            spec[field] = {"A": "+", "B": "-"}
+        with pytest.raises(ValueError, match="new output"):
+            build_from_cfg(declared_cfg)
+        assert {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()} == before
+
+    @pytest.fixture
     def test_files(self, temp_dir):
         """Create test FASTA, BED, and BigWig files"""
         # FASTA
@@ -317,7 +461,7 @@ class TestWriteSpeciesIntegration:
         return fasta_path, bed_path, bw_path
 
     def test_format2_rejected_before_creating_species(self, temp_dir, test_files):
-        from regrex.data.dataset_store import UnsupportedDatasetError
+        from regrex.data.storage.dataset_store import UnsupportedDatasetError
 
         fasta_path, bed_path, bw_path = test_files
         path = temp_dir / "format2.zarr"
@@ -371,6 +515,8 @@ class TestWriteSpeciesIntegration:
         assert "celltype_names" not in test_group["target"].attrs
         tracks = resolve(str(zarr_path), "test", "tracks").read()
         assert tracks["track_id"].tolist() == ["Astrocyte"]
+        assert "strand" not in tracks
+        assert "regrex_target_metadata" not in test_group.attrs
 
         # Verify sequence annotation
         coords = resolve(str(zarr_path), "test", "sequences").read()
@@ -574,8 +720,8 @@ class TestWriteSpeciesIntegration:
 
     def test_written_coords_are_registered(self, temp_dir, test_files):
         """The builder publishes the sequences/tracks annotations to the annotation inventory."""
-        from regrex.data.annotations import SEQUENCES, annotation_digest
-        from regrex.data.dataset_store import read_inventory
+        from regrex.data.storage.annotations import SEQUENCES, annotation_digest
+        from regrex.data.storage.dataset_store import read_inventory
 
         fasta_path, bed_path, bw_path = test_files
         zarr_path = temp_dir / "test.zarr"
@@ -594,7 +740,7 @@ class TestWriteSpeciesIntegration:
 
         entry = read_inventory(zarr.open_group(str(zarr_path), mode="r")).entry_for("test", "sequences")
         assert entry is not None
-        assert entry.produced_by == "regrex.data.zarr_build.write_species"
+        assert entry.produced_by == "regrex.data.preparation.zarr_build.write_species"
         ref = resolve(str(zarr_path), "test", "sequences")
         digest = annotation_digest(ref.dataset(), SEQUENCES)
         assert (entry.sha256, entry.n_rows) == (digest.sha256, digest.n_rows)
@@ -855,43 +1001,6 @@ class TestChromosomeMappingInZarr:
         assert all("NC_000001.1" in str(id_val) for id_val in id_arr)
 
 
-class TestComputeTargetWindow:
-    """Unit tests for the central-target-window helper."""
-
-    def test_full_window_is_identity(self):
-        """target_length == seq_length returns the unchanged full window."""
-        assert compute_target_window(1000, 2000, 0, 0, 1000, 1000, 100) == (1000, 2000, 0, 0)
-
-    def test_full_window_identity_with_padding(self):
-        """Even with edge padding, target_length == L round-trips the window."""
-        assert compute_target_window(0, 100, 400, 0, 500, 500, 100) == (0, 100, 400, 0)
-
-    def test_central_slice_interior(self):
-        """A central slice of an interior window is symmetric about the center."""
-        assert compute_target_window(1000, 2000, 0, 0, 1000, 200, 100) == (1400, 1600, 0, 0)
-
-    def test_central_slice_clamps_to_real_bases(self):
-        """The slice is clamped to real bases and reports the padded remainder."""
-        # Left-padded window: real bases [0, 800), 200 bp of left padding.
-        tgt_start, tgt_end, lpad, rpad = compute_target_window(0, 800, 200, 0, 1000, 200, 100)
-        assert tgt_start >= 0 and tgt_end <= 800
-        assert lpad == 0 and rpad == 0
-
-    def test_target_window_is_cropped_on_the_bin_grid(self):
-        """16 input bins -> 7 target bins keeps bins [4, 11): the window starts 512 bp in, not 576."""
-        assert compute_target_window(10_000, 12_048, 0, 0, 2048, 896, 128) == (10_512, 11_408, 0, 0)
-
-    def test_target_window_padding_follows_the_bin_grid(self):
-        """Left padding up to the grid-aligned target start reaches the target by its true overlap."""
-        # Real bases [0, 1498), 550 bp of left padding: the target starts at stored index 512,
-        # so 38 bp of its first bin are padding.
-        assert compute_target_window(0, 1498, 550, 0, 2048, 896, 128) == (0, 896 - 38, 38, 0)
-
-    def test_target_length_must_be_a_bin_multiple(self):
-        with pytest.raises(ValueError, match="not a multiple of bin_size"):
-            compute_target_window(0, 2048, 0, 0, 2048, 900, 128)
-
-
 class TestTargetLengthBinning:
     """Integration: bigWig is binned over the central target region only."""
 
@@ -1015,6 +1124,7 @@ class TestBedRegionMode:
         assert grp["target"].attrs["target_mode"] == "bed_region"
         assert grp["target"].attrs["target_length"] is None
         assert grp["target"].attrs["bin_size"] is None
+        assert grp["target"].attrs["target_alignment"] is None
 
     def test_sum_aggregation_over_region(self, temp_dir, variable_region_files):
         """Sum aggregation returns area (value * region width)."""
@@ -1215,6 +1325,7 @@ class TestShiftPad:
 
         build_from_cfg(cfg)
         assert captured_kwargs["shift_pad"] == 0
+        assert captured_kwargs["target_alignment"] == "bin_grid"
 
     def test_build_from_cfg_respects_explicit_shift_pad(self, monkeypatch, temp_dir):
         """Provided shift_pad in config should be forwarded to write_species."""
@@ -1377,34 +1488,33 @@ class TestDP05CoordinateCorrection:
 
     def test_bigwig_query_error_raises_runtime_error(self, temp_dir):
         """A technical BigWig read failure must raise RuntimeError, not silently zero."""
-        from unittest.mock import patch
+        from unittest.mock import Mock, patch
 
-        import regrex.data.bigwig_signal as bw_signal
-
-        def bad_bigwig_bins(*args, **kwargs):
-            raise RuntimeError("disk I/O error")
+        import pybigtools
 
         bw_path = temp_dir / "dummy.bw"
         bw = pyBigWig.open(str(bw_path), "w")
         bw.addHeader([("chr1", 1000)])
+        bw.addEntries(["chr1"], [0], ends=[1000], values=[0.0])
         bw.close()
 
-        with patch.object(bw_signal, "bigwig_bins_intervals", side_effect=bad_bigwig_bins):
-            import regrex.data.zarr_build as zb
-
-            with patch.object(zb, "bigwig_bins_intervals", side_effect=bad_bigwig_bins):
-                with pytest.raises(RuntimeError, match="BigWig query failed"):
-                    read_bigwig_for_windows(
-                        bw_path=str(bw_path),
-                        chroms=["chr1"],
-                        starts=[0],
-                        ends=[1000],
-                        left_pads=[0],
-                        right_pads=[0],
-                        T=10,
-                        L=1000,
-                        agg_name="mean",
-                    )
+        reader = Mock(wraps=pybigtools.open(str(bw_path)))
+        reader.values.side_effect = OSError("disk I/O error")
+        with patch.object(pybigtools, "open", return_value=reader):
+            with pytest.raises(RuntimeError, match="BigWig query failed.*disk I/O error"):
+                read_bigwig_for_windows(
+                    bw_path=str(bw_path),
+                    chroms=["chr1"],
+                    starts=[0],
+                    ends=[1000],
+                    left_pads=[0],
+                    right_pads=[0],
+                    T=10,
+                    L=1000,
+                    agg_name="mean",
+                )
+        reader.values.assert_called_once()
+        reader.close.assert_called_once()
 
     def test_target_invalidity_in_sequence_annotation(self, temp_dir):
         """write_species stores tgt_n_left_invalid / tgt_n_right_invalid in the sequence annotation."""
@@ -1487,7 +1597,7 @@ class TestBuildFromCfgMultiSpeciesInventory:
 
         build_from_cfg(cfg)
 
-        from regrex.data.dataset_store import read_inventory
+        from regrex.data.storage.dataset_store import read_inventory
 
         inventory = read_inventory(zarr.open_group(str(zarr_path), mode="r"))
         registered_sequences = {e.species for e in inventory.entries if e.axis == "sequences"}

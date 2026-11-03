@@ -15,9 +15,9 @@ import pytest
 import torch
 
 import regrex
-from regrex.data.lightning_datamodule import ZarrDataModule
-from regrex.data.sequence_regression import SequenceRegressionDataModule
-from regrex.data.splitters import ColumnSplitter
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
+from regrex.data.loading.sequence_regression import SequenceRegressionDataModule
+from regrex.data.preparation.splitters import ColumnSplitter
 from regrex.utils.sequence_encoding import seq_to_indices
 from tests.data import table_fixtures as fx
 
@@ -115,8 +115,8 @@ def test_prepared_ids_annotations_and_per_split_values_agree_with_the_store_unde
     beyond the per-split datasets."""
     import dataclasses
 
-    from regrex.data.table_preparation import AnnotationColumn, prepare_table
-    from regrex.data.table_source import read_table
+    from regrex.data.preparation.table_preparation import AnnotationColumn, prepare_table
+    from regrex.data.preparation.table_source import read_table
 
     dm = datamodule(table, fx.ReorderingSplitter())
     annotations = {"note": AnnotationColumn(description="User note")}
@@ -182,8 +182,8 @@ def test_setup_prepares_each_retained_row_once_and_builds_no_container(
     table: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The datasets are views of the prepared arrays: one crop/pad per retained row, no SequenceData."""
-    import regrex.data.sequence_data as sequence_data
-    import regrex.data.table_preparation as table_preparation
+    import regrex.data.inputs.sequence_data as sequence_data
+    import regrex.data.preparation.table_preparation as table_preparation
 
     calls = {"crop_pad": 0, "containers": 0}
     original = table_preparation.center_pad_or_crop

@@ -6,7 +6,7 @@ compatibility with training, inference, generation, and finetuning pipelines.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 import torch
 import torch.nn as nn
 
+from regrex.models import tracks as track_helpers
 from regrex.utils.logger import setup_logger
 
 if TYPE_CHECKING:
@@ -40,6 +41,24 @@ class ModelSpec:
 
 OutputGeometry = Literal["scalar", "profile"]
 _OUTPUT_GEOMETRIES: tuple[OutputGeometry, ...] = ("scalar", "profile")
+
+
+def model_output_geometry(model: nn.Module) -> OutputGeometry | None:
+    """Resolve live output geometry through adapters, never from the number of bins."""
+    return resolve_output_geometry(model)[0]
+
+
+def resolve_output_geometry(model: nn.Module) -> tuple[OutputGeometry | None, str]:
+    """Return live geometry and its existing API provenance (module or constraints)."""
+    from regrex.models.head_adapters import BaseAdapter
+    from regrex.models.head_builder import AttachedHeadModel
+
+    while isinstance(model, BaseAdapter):
+        if isinstance(model, AttachedHeadModel):
+            return "scalar", "module"
+        model = model.base_model
+    constraints = getattr(model, "constraints", None)
+    return (None, "unresolved") if constraints is None else (constraints.output_geometry, "constraints")
 
 
 def raise_constraint_violations(subject: str, problems: list[str]) -> None:
@@ -322,6 +341,38 @@ class BaseModel(ABC, nn.Module):
         if isinstance(names, dict):
             return {sp: len(v) for sp, v in names.items()}
         return len(names)
+
+    def track_names_for_species(self, species: str | None = None) -> list[str]:
+        """Return output track names for the selected species as a fresh list.
+
+        Multi-species models require a known species, otherwise ``ValueError``
+        is raised. Single-species models accept and ignore ``species``.
+        """
+        return track_helpers.track_names_for_species(self.target_names, species)
+
+    def resolve_tracks(
+        self,
+        tracks: str | int | Sequence[str | int],
+        species: str | None = None,
+    ) -> tuple[list[int], list[str]]:
+        """Return exact track indices and names in the requested order.
+
+        Mixed names/indices, repetitions, and empty sequences are allowed;
+        explicit-selection and uniqueness policies belong to the caller.
+        Unknown names raise ``KeyError``, non-integer indices (including bools)
+        raise ``TypeError``, and out-of-range indices raise ``IndexError``.
+        Species validation follows :meth:`track_names_for_species`.
+        """
+        return track_helpers.resolve_tracks(tracks, self.track_names_for_species(species))
+
+    def validate_track_indices(self, indices: Sequence[int], species: str | None = None) -> list[int]:
+        """Validate indices for a species and return them in order, with repeats.
+
+        Non-integers (including bools) raise ``TypeError``; indices outside
+        ``[0, C)`` raise ``IndexError``. Species validation follows
+        :meth:`track_names_for_species`. Every validation error is logged.
+        """
+        return track_helpers.validate_track_indices(indices, len(self.track_names_for_species(species)))
 
     @property
     def consumes_content_mask(self) -> bool:

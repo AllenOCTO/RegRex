@@ -28,9 +28,9 @@ that centralise this logic:
 
 | Class | Source of sequences | Typical use |
 | --- | --- | --- |
-| [`BaseSequenceData`](../api/data.md#regrex.data.base) | abstract | Type-hint for functions that accept either concrete container |
-| [`SequenceData`](../api/data.md#regrex.data.sequence_data) | raw DNA strings or pre-encoded integer tensors | Custom / synthetic / generated sequences |
-| [`GenomicData`](../api/data.md#regrex.data.genomic_data) | genomic coordinates + FASTA | Real genomic regions, single- or multi-genome |
+| [`BaseSequenceData`](../api/data.md#regrex.data.inputs.base) | abstract | Type-hint for functions that accept either concrete container |
+| [`SequenceData`](../api/data.md#regrex.data.inputs.sequence_data) | raw DNA strings or pre-encoded integer tensors | Custom / synthetic / generated sequences |
+| [`GenomicData`](../api/data.md#regrex.data.inputs.genomic_data) | genomic coordinates + FASTA | Real genomic regions, single- or multi-genome |
 
 All containers share a common, read-only interface — see
 [Common interface](#common-interface) below.
@@ -119,7 +119,7 @@ also skipped.
 ## Common interface
 
 Both `SequenceData` and `GenomicData` expose the same read-only API
-inherited from [`BaseSequenceData`](../api/data.md#regrex.data.base).
+inherited from [`BaseSequenceData`](../api/data.md#regrex.data.inputs.base).
 Type-hint against the base class so functions accept either container.
 
 ### Encoded views

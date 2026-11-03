@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+from regrex.models.model_zoo import list_models
+
 from ._config_context import set_config_dirs
+from .attribution import ContributionScores, contributions
 from .data import Data, TargetMetadata
 from .model import Model
 from .task import Task
 from .training import TrainingResult, TrainingStageResult
 
 __all__ = [
+    "ContributionScores",
+    "contributions",
     "Data",
     "TargetMetadata",
     "Model",
     "Task",
     "TrainingResult",
     "TrainingStageResult",
+    "list_models",
     "set_config_dirs",
 ]

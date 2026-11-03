@@ -3,13 +3,14 @@
 ``Data(path)`` and ``Data(config=...)`` open a store from metadata only and expose species,
 track and sequence selection, split choice, per-species annotation metadata, and selected DNA
 and target values. ``Data.config`` records a view of a persistent store for replay.
-``Data.from_arrays`` writes caller arrays to a store held in memory and reads it the same way.
-Persistence, loading and statistics are not implemented yet and raise ``NotImplementedError``.
+``Data.from_arrays`` and ``Data.from_bigwigs`` can construct process-owned in-memory stores.
+``Data.to_zarr`` persists a view; ``Data.specificity`` scores selected regions and tracks.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NoReturn
 
@@ -18,13 +19,14 @@ import pandas as pd
 import zarr
 
 from regrex._config.data import _compose_data_config
-from regrex.data.annotations import (
+from regrex.data.storage.annotation_storage import resolve
+from regrex.data.storage.annotations import (
     SEQUENCES,
     TRACKS,
     UNSTRANDED,
     AxisName,
 )
-from regrex.data.data_view import (
+from regrex.data.storage.data_view import (
     SplitChoice,
     annotation_split,
     check_positions,
@@ -32,18 +34,14 @@ from regrex.data.data_view import (
     resolve_view,
     view_config,
 )
-from regrex.data.dataset import RegRexDataset, SpeciesInfo, open_dataset
-from regrex.data.dataset_store import (
-    open_store,
-    read_seq,
-    read_target,
-    resolve,
-    species_group,
-)
-from regrex.data.memory_store import MemoryStore, build_memory_store
-from regrex.data.store_assembly import publish_new_store, require_new_store_path
-from regrex.data.store_export import publication_from_store_view
-from regrex.data.target_storage import (  # TargetMetadata is re-exported as regrex.TargetMetadata.
+from regrex.data.storage.dataset import RegRexDataset, SpeciesInfo, open_dataset
+from regrex.data.storage.dataset_store import open_store, species_group
+from regrex.data.storage.memory_store import MemoryStore, build_memory_store
+from regrex.data.storage.sequence_inputs import read_sequence_inputs
+from regrex.data.storage.store_arrays import read_seq, read_target
+from regrex.data.storage.store_assembly import new_store_destination, publish_new_store, require_new_store_path
+from regrex.data.storage.store_export import publication_from_store_view
+from regrex.data.storage.target_storage import (  # TargetMetadata is re-exported as regrex.TargetMetadata.
     TargetMetadata,
     describe_targets,
     verify_materialization,
@@ -58,6 +56,8 @@ if TYPE_CHECKING:
     import numpy.typing as npt
     import torch
     import xarray as xr
+
+    from regrex.data.targets.target_geometry import TargetAlignment
 
 type _Array = npt.NDArray[np.generic] | torch.Tensor
 type _Selection = str | Sequence[str] | pd.Series
@@ -126,23 +126,6 @@ def _selected_labels(frame: pd.DataFrame, selector: _Selection, *, axis: AxisNam
     return frame.index[positions]
 
 
-def _positional_labels(frame: pd.DataFrame, positions: _Positions, *, axis: AxisName, label: str) -> pd.Index:
-    """Resolve zero-based positions within the current annotation ``frame`` to its row labels.
-
-    Positions keep the requested order and must be unique, non-negative integers below the
-    current row count. They count rows of this view, never stored row labels or IDs.
-    """
-    rows = check_positions(
-        positions,
-        len(frame),
-        axis=axis,
-        label=label,
-        within=f"this view of {len(frame)} {axis}",
-        hint=f"Use data.select({axis}=...) for IDs or a boolean Series.",
-    )
-    return frame.index[rows]
-
-
 def _as_numpy(value: object, name: str, *, label: str) -> npt.NDArray[np.generic]:
     """A NumPy view of a NumPy array or tensor; the store write makes the owned copy."""
     if isinstance(value, np.ndarray):
@@ -160,8 +143,9 @@ class Data:
     directories using ``set_config_dirs`` semantics; later global changes do not affect this
     declaration. Opening reads metadata only; selections and splits return new views.
 
-    Implemented: ``Data(path)``, ``Data(config=...)``, ``Data.from_arrays``, ``species``,
-    ``select``, ``isel``, ``split``, ``to_zarr``, ``config``, ``seq``, ``target``, ``preview`` and the
+    Implemented: ``Data(path)``, ``Data(config=...)``, ``Data.from_arrays``, ``Data.from_bigwigs``, ``species``,
+    ``select``, ``isel``, ``split``, ``to_zarr``, ``config``, ``seq``, ``sequence_inputs``,
+    ``target``, ``specificity``, ``preview`` and the
     per-species ``tracks``, ``sequences``,
     ``target_metadata``, ``split_options``, ``input_length``, ``stranded`` and
     ``has_target_mask``. Target kind and strand are declared, never inferred: undeclared
@@ -169,13 +153,14 @@ class Data:
     with the call that declares it, while invalid declarations fail at open. Every
     species in a store must register a tracks annotation. Per-species access on a
     multi-species view requires ``select(species=...)``. The first ``sequences`` access or
-    sequence selection applies the full annotation verification contract, which reads
+    sequence ID/boolean selection applies the full annotation verification contract, which reads
     stored ``seq`` values in row chunks to check sequence hashes; views derived for the same
-    species reuse tables their source already verified. Value reads touch only
+    species reuse tables their source already verified. Positional ``isel`` reads metadata
+    only and defers annotation verification until annotation or ID/boolean access. Value reads touch only
     the selected rows and tracks. All other construction, access and operations raise
     ``NotImplementedError``.
 
-    ``Data.from_arrays`` builds the same stored layout in this process's memory; that Data
+    In-memory constructors build the same stored layout in this process's memory; that Data
     cannot be pickled or sent to another process.
     """
 
@@ -301,17 +286,15 @@ class Data:
 
     def _select_axes(
         self,
-        tracks: _Selection | _Positions | None,
-        sequences: _Selection | _Positions | None,
+        tracks: _Selection | None,
+        sequences: _Selection | None,
         accessor: str,
-        *,
-        resolve: Callable[..., pd.Index] = _selected_labels,
     ) -> Data:
         """Narrow this single-species view by track and sequence selectors, relative to its rows."""
         if tracks is None and sequences is None:
             return self
         positions = dict(self._positions)
-        selectors: tuple[tuple[AxisName, _Selection | _Positions | None], ...] = (
+        selectors: tuple[tuple[AxisName, _Selection | None], ...] = (
             ("tracks", tracks),
             ("sequences", sequences),
         )
@@ -320,7 +303,7 @@ class Data:
                 continue
             frame = self._frame(axis, accessor)
             label = f"[{self._species_infos[0].name}] Data.{accessor}"
-            selected = np.array(resolve(frame, selector, axis=axis, label=label), dtype=np.intp)
+            selected = np.array(_selected_labels(frame, selector, axis=axis, label=label), dtype=np.intp)
             selected.flags.writeable = False
             positions[axis] = selected
         return self._view(self._species_infos, positions)
@@ -364,7 +347,7 @@ class Data:
                 ValueError,
                 f"[{info.name}] strandedness is undeclared; declare it with "
                 "Data.from_arrays(..., track_roles={column: 'strand'}) or, for a stored dataset, register a "
-                "tracks variable with role 'strand' via regrex.data.annotation_access.add_annotation_variable("
+                "tracks variable with role 'strand' via regrex.data.storage.annotation_access.add_annotation_variable("
                 f"store, {info.name!r}, 'tracks', 'strand', values, description=..., role='strand'), one '+', "
                 "'-' or '.' per track, as the only writer while nothing reads the store. Strand is never inferred.",
             )
@@ -454,6 +437,117 @@ class Data:
         data._owner = store
         return data
 
+    @classmethod
+    def from_bigwigs(
+        cls,
+        *,
+        regions: str | Path | pd.DataFrame,
+        genome: str | Path,
+        bigwigs: Mapping[str, str | Path],
+        species: str,
+        sequence_length: int,
+        target_length: int | None = None,
+        bin_size: int | None = None,
+        target_alignment: TargetAlignment = "bin_grid",
+        aggregation_method: Literal["mean", "sum"] = "mean",
+        shift_pad: int = 0,
+        chrom_mapping: Mapping[str, str] | None = None,
+        target_metadata: Mapping[str, TargetMetadata] | None = None,
+        track_strands: Mapping[str, str] | None = None,
+        batch_size: int = 64,
+        n_workers: int = 1,
+        chunk_size: int = 8,
+        output: str | Path | None = None,
+    ) -> Data:
+        """Build one species from FASTA, regions and bigWigs, in memory unless ``output`` is supplied.
+
+        Args:
+            regions: BED path (first three columns) or DataFrame with exactly
+                ``chromosome``, ``start`` and ``end``. Coordinates are 0-based, half-open;
+                input order is preserved. IDs derive from adjusted coordinates, which
+                must be unique. Unknown FASTA chromosomes are skipped with a warning.
+            genome: FASTA path. pyfaidx may create its adjacent ``.fai`` index.
+            bigwigs: Track name to bigWig path; mapping order defines the target track axis.
+            species: Single species group name.
+            sequence_length: Model-input length ``L``, excluding stored shift flanks.
+            target_length: Central scoring width in bp; defaults to ``sequence_length``
+                when ``bin_size`` is given. If both are omitted, score each original BED
+                region as one bin instead.
+            bin_size: Width of each output bin; required when ``target_length`` is given.
+            target_alignment: ``bin_grid`` aligns whole bins; ``bp_centered`` centers
+                the scoring region in bases, including scalar targets.
+            aggregation_method: Mean or sum signal within each bin. Uncovered bases
+                contribute zero; means divide by the full bin width.
+            shift_pad: Extra stored bases on either side for later stochastic shifts.
+            chrom_mapping: Optional chromosome-name mapping for stored annotations/IDs.
+            target_metadata: Optional declaration for ``"target"``; omitted kind remains unknown.
+            track_strands: Optional complete track-to-strand mapping; omitted strands remain unknown.
+            batch_size: Rows extracted per batch, independent of storage chunks.
+            n_workers: bigWig extraction processes; only the parent writes the destination.
+            chunk_size: Storage row chunk size; does not change biological values.
+            output: New local store path for direct, bounded-batch disk construction.
+                Omit for a process-owned in-memory store, with no temporary dataset files.
+
+        Returns:
+            A single-species Data with integer DNA ``(N, L)`` at access time and targets
+            ``(N, output_bins, C)``. Padding counts, stored shift flanks, target geometry
+            and provenance follow the same builder used by the configuration/CLI path.
+            No split, normalization or specificity annotation is created. In-memory
+            views retain their store owner and cannot be sent to another process;
+            use ``to_zarr`` or construct with ``output`` before multiprocessing.
+
+        Raises:
+            ValueError: Invalid coordinates, geometry, parameters, duplicate adjusted
+                regions or declarations. Signal extraction errors propagate.
+            FileExistsError: The destination exists; it is never overwritten.
+            MemoryError: Estimated memory does not fit. No automatic disk fallback occurs.
+
+        Failed builds remove their private destination. Disk publication is staged and
+        requires one exclusive writer. Memory estimates are not hard process limits;
+        disk builds retain region annotations in RAM but never all DNA/target values.
+        Signal extraction uses pybigtools: bounded temporary BED files for scalar
+        targets (also for memory builds), and bounded exact raw reads for profiles.
+        """
+        from regrex.data.preparation.zarr_build import write_species
+
+        if not isinstance(bigwigs, Mapping) or not bigwigs:
+            _fail(ValueError, "bigwigs must be a nonempty mapping of track names to paths.")
+        paths = {track: str(path) for track, path in bigwigs.items()}
+        owner = MemoryStore() if output is None else None
+        destination = (
+            nullcontext(owner.url) if owner is not None else new_store_destination(output, label="Data.from_bigwigs")
+        )
+        try:
+            with destination as source:
+                root = zarr.open_group(str(source), mode="a")
+                write_species(
+                    root=root,
+                    name=species,
+                    fasta_path=str(genome),
+                    bed_path=regions,
+                    bigwigs=paths,
+                    L=sequence_length,
+                    bin_size=bin_size,
+                    B=batch_size,
+                    target_length=target_length,
+                    chunk_size=chunk_size,
+                    agg_name=aggregation_method,
+                    n_workers=n_workers,
+                    chrom_mapping=dict(chrom_mapping) if chrom_mapping is not None else None,
+                    shift_pad=shift_pad,
+                    target_alignment=target_alignment,
+                    target_metadata=target_metadata,
+                    track_strands=track_strands,
+                )
+                data = cls(str(source))
+                data._owner = owner
+            return data if output is None else cls(output)
+        except BaseException:
+            logger.error("Data.from_bigwigs failed; no new dataset was published.")
+            if owner is not None:
+                owner.close()
+            raise
+
     def select(
         self,
         *,
@@ -494,17 +588,39 @@ class Data:
 
         Positions count the rows of the current ``tracks``/``sequences`` tables, so ``0`` is the
         first row shown, whatever its row label or ID; they keep the requested order. Use
-        ``select`` for IDs or boolean Series. Sequence selection applies the full sequence
-        annotation verification on first use.
+        ``select`` for IDs or boolean Series. Bounds are checked against metadata counts or
+        the current selection, without reading annotations or stored values. Full sequence
+        annotation/DNA verification is deferred until ``sequences`` access or selection by
+        sequence IDs/boolean Series; ``isel(...).preview()`` does not trigger it.
 
         Raises:
             ValueError: The view has several species, or a position is repeated.
             IndexError: A position is negative or not below the current row count.
             TypeError: The positions are not a sequence of integers.
         """
-        self._single_species("isel(tracks=..., sequences=...)")
-        narrowed = self._select_axes(tracks, sequences, "isel", resolve=_positional_labels)
-        return narrowed if narrowed is not self else self._view(self._species_infos, self._positions)
+        info = self._single_species("isel(tracks=..., sequences=...)")
+        positions = dict(self._positions)
+        selectors: tuple[tuple[AxisName, _Positions | None], ...] = (("tracks", tracks), ("sequences", sequences))
+        for axis, selector in selectors:
+            if selector is None:
+                continue
+            count = self._count(axis)
+            rows = np.array(
+                check_positions(
+                    selector,
+                    count,
+                    axis=axis,
+                    label=f"[{info.name}] Data.isel",
+                    within=f"this view of {count} {axis}",
+                    hint=f"Use data.select({axis}=...) for IDs or a boolean Series.",
+                ),
+                dtype=np.intp,
+            )
+            current = self._positions.get(axis)
+            selected = rows if current is None else current[rows]
+            selected.flags.writeable = False
+            positions[axis] = selected
+        return self._view(self._species_infos, positions)
 
     def split(self, column: str) -> Data:
         """Return a new view that chooses the sequences column ``column`` as its partition.
@@ -601,6 +717,25 @@ class Data:
             return [indices_to_seq(row) for row in indices]
         return indices
 
+    def sequence_inputs(self) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.bool_], tuple[str, ...]]:
+        """Read integer DNA, biological-content masks and IDs in this view's selected order.
+
+        Returns caller-owned ``int64`` sequences and boolean ``content_mask`` arrays of
+        shape ``(B, input_length)``, and a tuple of sequence IDs. Like ``seq()``, this
+        removes stored ``shift_pad`` flanks without random cropping or augmentation.
+        Masks use the padding annotation shared with training loading, never nucleotide
+        values: ambiguous N can be content and concrete bases can be fill. Without padding
+        metadata an unflanked store is all content; flanked stores require both central
+        and stored-window padding metadata. Select one species before calling.
+        """
+        info = self._single_species("sequence_inputs")
+        return read_sequence_inputs(
+            self._species_group(),
+            self._frame("sequences", "sequence_inputs"),
+            self._rows("sequences"),
+            label=f"[{info.name}]",
+        )
+
     def target(
         self,
         tracks: _Selection | None = None,
@@ -638,6 +773,62 @@ class Data:
     def to_xarray(self) -> xr.Dataset:
         """Return a lazy signal dataset with sequence, bin and track dimensions."""
         _unsupported("Data.to_xarray")
+
+    def specificity(
+        self,
+        *,
+        method: Literal["gini", "proportion"] = "gini",
+        rule: Literal["std"] = "std",
+        std_threshold: float = 1.0,
+        aggregator: Literal["mean_all", "max"] = "mean_all",
+        chunk_size: int = 8192,
+    ) -> tuple[pd.DataFrame, dict]:
+        """Return specificity scores and metadata for this view without modifying it.
+
+        Scores use exactly the selected tracks, and the standard-deviation cutoff
+        uses exactly the selected sequences, in view order. Targets are read in
+        batches of at most ``chunk_size`` rows; ID/annotation validation may scan the
+        full species. Negative values are clipped to zero; zero-signal rows score zero.
+
+        Args:
+            method: Gini inequality or maximum/sum proportion across selected tracks.
+            rule: Threshold rule; currently ``std`` only.
+            std_threshold: Finite number of population standard deviations above the mean.
+            aggregator: Mean or maximum over output bins before scoring tracks.
+            chunk_size: Positive maximum number of target rows read per batch.
+
+        Returns:
+            A frame with ``id``, ``specificity``, ``method`` and ``is_specific``,
+            plus parameters, selected track IDs and population statistics. These
+            are results, not published annotations or an automatic training filter.
+
+        Raises:
+            ValueError: Multiple species, empty row/track selection, non-finite
+                targets, or invalid scoring parameters.
+        """
+        from regrex.data.targets.specificity import score_specificity
+
+        info = self._single_species("specificity")
+        ids = self.sequences["id"].to_numpy()
+        track_ids = self.tracks["track_id"].tolist()
+        if not track_ids:
+            _fail(ValueError, "Specificity requires at least one selected track.")
+        scores, metadata = score_specificity(
+            ids,
+            lambda start, stop: np.asarray(self.isel(sequences=range(start, stop)).target()),
+            method=method,
+            rule=rule,
+            std_threshold=std_threshold,
+            aggregator=aggregator,
+            chunk_size=chunk_size,
+        )
+        metadata.update(
+            species=info.name,
+            track_ids=track_ids,
+            population="selected sequences",
+            zarr_root=self._dataset.store_path if self._owner is None else None,
+        )
+        return scores, metadata
 
     def preview(self) -> Mapping[str, object]:
         """Describe every species in this view from metadata, without reading stored values.
@@ -701,7 +892,7 @@ class Data:
         ``preview()['path']`` for the literal opened path. Reads metadata only.
 
         Raises:
-            ValueError: This Data is held in memory (``Data.from_arrays``), so no path replays it.
+            ValueError: This Data is held in memory, so no persistent path replays it.
         """
         return view_config(self._dataset.store_path, self.species, self._positions, self._split, label="Data.config")
 

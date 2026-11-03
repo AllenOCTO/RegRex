@@ -124,9 +124,15 @@ Use [Conventional Commits](https://www.conventionalcommits.org/) for commits and
 | `test:` | Tests only | `test: cover variable-length pooling` |
 | `chore:` | Maintenance, dependencies, or automation | `chore: update pre-commit hooks` |
 
-Use `!` or a `BREAKING CHANGE:` footer for an intentional breaking change, and document migration steps when checkpoints, configuration, or public interfaces are affected.
+Mark an intentional breaking change with `!` after the type or scope, for example `refactor(data)!: reorganize data package ownership`. Update every in-repo caller, config and tutorial in the same PR and put the old-to-new mapping in the PR description; the generated changelog names the change but does not carry the instructions. Shipped docs describe only the current interface. After the public release, a breaking change that affects users also adds its migration steps to `docs/guides/migration.md` (created with the first such change) and links them from the PR.
 
 Keep the subject under 72 characters and make it specific. Add a body when the reason or trade-off is not clear from the diff. Individual development commits may be imperfect while work is in progress, but the final PR title must be accurate because squash merge uses it for history and release notes.
+
+### Generated changelog
+
+`CHANGELOG.md` is written by [Release Please](https://github.com/googleapis/release-please) (`.github/workflows/release-please.yaml`, with the sections configured in `release-please-config.json`) when a release is cut from `main`; the release files are then back-merged to `dev`. Do not edit it in a PR. A hand-written entry is not incorporated into the generated version sections; the updater keeps whatever text precedes them, so stray manual material sits above the releases and goes stale, which is why the earlier rule to put old-to-new mappings in the release notes is gone: mappings go in the PR description.
+
+Release Please reads each squash commit on `main`. The title gives the type, scope and entry text. `!` in the title, or a `BREAKING CHANGE:` footer in the commit body, lists the entry under breaking changes; the footer text becomes the note, and with `!` alone the title is used. With this repository's merge settings the squash title defaults to the PR title (the commit title when the PR has a single commit) and the body to the list of the PR's commit messages, not the PR description, so a footer written only in the PR description is not picked up. Two separate fixes exist. Editing the title and body in the squash dialog when merging changes the commit recorded in Git, and Release Please reads that. Putting a Conventional Commit message between `BEGIN_COMMIT_OVERRIDE` and `END_COMMIT_OVERRIDE` lines in the PR description changes only what Release Please parses for the changelog; the recorded squash commit is unchanged, so prefer the squash dialog when the commit message itself should be right.
 
 ## Pull requests
 
@@ -166,17 +172,19 @@ During development, run the narrowest relevant test target without enforcing rep
 uv run pytest path/to/test_file.py -q --no-cov --tb=short
 ```
 
-Run the PR-equivalent quick suite when broader validation is warranted:
+CI runs one of two suites:
 
-```bash
-uv run pytest tests/ -m "not slow and not integration" --cov-fail-under=0
-```
+| Suite | When CI runs it | Command |
+|---|---|---|
+| `fast`: excludes `slow`, `integration` and `heavy`, no coverage | Every push to a PR into `dev` | `uv run pytest tests/ -m "not slow and not integration and not heavy" --no-cov` |
+| `all-cpu`: every test a CPU runner can run, all but `heavy` | Once when a PR is opened ready for review or marked ready; every push to a PR into `main`; every push to `dev` and `main` | `uv run pytest tests/` |
 
-The full suite includes tests marked `slow` and `integration` and runs when changes land on `main`:
+New lightweight tests enter `fast` automatically. Profile test execution and fixture setup
+before marking expensive tests `slow`; mark individual cases or parameters where a module
+also contains lightweight checks. Distributed launches, fresh-process training and costly
+real-model passes belong in `all-cpu`, which still runs slow tests with coverage.
 
-```bash
-uv run pytest tests/
-```
+To run the `all-cpu` suite again after late pushes to a ready PR, convert it to draft and mark it ready again (`gh pr ready --undo <number> && gh pr ready <number>`). Once the workflow is on `main`, `gh workflow run tests.yaml --ref <branch> -f suite=all-cpu` also works; its results appear on the branch's latest commit. Neither suite runs tests marked `heavy` (see [the acceptance guide](docs/guides/training_acceptance.md#resource-opt-in-heavy-tests)).
 
 Partial test runs do not exercise the whole package, so an overall coverage-threshold failure from a partial run is not evidence that the changed code failed. Add `@pytest.mark.slow` to expensive tests and `@pytest.mark.integration` to tests requiring external resources.
 

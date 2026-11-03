@@ -49,9 +49,8 @@ from regrex.models._model_declaration import (
     _supported_heads,
     _Value,
 )
-from regrex.models.base import BaseModel
-from regrex.models.head_adapters import BaseAdapter
-from regrex.models.head_builder import AttachedHeadModel, check_model_geometry
+from regrex.models.base import BaseModel, resolve_output_geometry
+from regrex.models.head_builder import check_model_geometry
 
 _Origin = Literal["declaration", "checkpoint", "module"]
 
@@ -261,14 +260,9 @@ class _ModelState:
             return _resolve(self.declaration, name)
         if name != "output_geometry":
             return _Value(copy.deepcopy(getattr(self._module, name)), "module")
-        module = self._module
-        while isinstance(module, BaseAdapter):
-            if isinstance(module, AttachedHeadModel):
-                return _Value("scalar", "module")
-            module = module.base_model
-        constraints = type(module).constraints
-        if constraints is not None:
-            return _Value(constraints.output_geometry, "constraints")
+        geometry, source = resolve_output_geometry(self._module)
+        if geometry is not None:
+            return _Value(geometry, source)
         if self.declaration is not None:
             declared = _resolve(self.declaration, name)
             if declared.reason is None:
@@ -276,7 +270,7 @@ class _ModelState:
         return _Value(
             None,
             "unresolved",
-            f"{self.describe()}.output_geometry: {type(module).__name__} declares no ModelConstraints.",
+            f"{self.describe()}.output_geometry: {type(self._module).__name__} declares no ModelConstraints.",
         )
 
     def get(self, name: str) -> Any:

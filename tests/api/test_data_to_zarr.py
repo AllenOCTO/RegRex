@@ -12,14 +12,15 @@ import zarr
 
 import regrex
 from regrex import Data
-from regrex.data import store_assembly
-from regrex.data.annotations import PROVENANCE_ATTR
-from regrex.data.dataset_store import resolve
-from regrex.data.lightning_datamodule import ZarrDataModule
-from regrex.data.splitters import ColumnSplitter
-from regrex.data.table_export import prepare_table_store
-from regrex.data.table_preparation import CategoricalTarget
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
+from regrex.data.loading.zarr_dataset import SingleSpecieDataset
+from regrex.data.preparation.splitters import ColumnSplitter
+from regrex.data.preparation.table_export import prepare_table_store
+from regrex.data.preparation.table_preparation import CategoricalTarget
+from regrex.data.storage import store_assembly
+from regrex.data.storage.annotation_storage import resolve
+from regrex.data.storage.annotations import PROVENANCE_ATTR
+from regrex.data.storage.target_storage import publish_target_metadata
 from tests.data.store_helpers import make_store
 from tests.data.test_table_export import LENGTH, SPECIES, messy_table, regression_dm, stored_masks
 
@@ -111,6 +112,51 @@ def test_track_selection_persists_the_selected_columns_in_order(tmp_path: Path) 
     assert saved.target_metadata["target"]["num_tracks"] == 2
     assert saved.sequences["chromosome"].tolist() == ["chr4", "chr2"]  # coordinates travel with their roles
     assert saved.split_options == ("chromosome",)
+
+
+@pytest.mark.parametrize(
+    "length,target_length,width,alignment,expected_coordinates",
+    [
+        (2048, 896, 128, "bin_grid", [2048, 512, 1408, 128]),
+        (2048, 896, 128, "bp_centered", [2048, 576, 1472, 128]),
+        (2114, 500, 500, "bp_centered", [2114, 807, 1307, 500]),
+    ],
+)
+def test_track_reorder_export_reopen_preserves_coordinate_contract(
+    tmp_path, length, target_length, width, alignment, expected_coordinates
+):
+    store = _continuous_store(
+        tmp_path / "geometry.zarr",
+        input_length=length,
+        output_bins=target_length // width,
+        n_sequences=3,
+        track_ids=("a", "b", "c"),
+    )
+    group = zarr.open_group(store, mode="a")["human"]
+    attrs = {
+        "sequence_length": length,
+        "target_length": target_length,
+        "bin_size": width,
+        "target_alignment": alignment,
+        "target_mode": "central_window",
+    }
+    group["target"].attrs.update({**attrs, "celltype_names": ["a", "b", "c"]})
+    values = np.arange(np.prod(group["target"].shape), dtype=np.float32).reshape(group["target"].shape)
+    group["target"][:] = values
+    selected = Data(store).select(tracks=["c", "a"], sequences=["human_2", "human_0"])
+    destination = tmp_path / "reordered.zarr"
+    saved = selected.to_zarr(destination)
+    for data in (selected, saved, Data(destination)):
+        np.testing.assert_array_equal(data.target(), values[[2, 0]][:, :, [2, 0]])
+        assert data.tracks["track_id"].tolist() == ["c", "a"]
+    exported = zarr.open_group(destination, mode="r")["human"]["target"]
+    assert {key: exported.attrs[key] for key in attrs} == attrs
+    assert exported.attrs["celltype_names"] == ["c", "a"]
+    dataset = SingleSpecieDataset(
+        destination, "train", "human", {"method": "chromosome", "train_chroms": ["chr1", "chr3"]}
+    )
+    torch.testing.assert_close(dataset[0]["target_coordinates"], torch.tensor(expected_coordinates))
+    torch.testing.assert_close(dataset[0]["target"], torch.from_numpy(values[2][:, [2, 0]]))
 
 
 def test_in_memory_data_persists_to_disk(tmp_path: Path) -> None:
@@ -222,7 +268,7 @@ def test_persisted_view_is_a_regular_store_for_the_table_datamodule_free_trainin
 
 def _shifted_store(path: Path) -> str:
     """A species whose stored rows carry a shift_pad=2 flank around an 8 bp model-input window."""
-    from regrex.data.annotations import split_info
+    from regrex.data.storage.annotations import split_info
 
     n, width, flank = 4, 12, 2
     sequences = pd.DataFrame(

@@ -1,4 +1,4 @@
-"""Tests for regrex.data.specificity and its integration with SingleSpecieDataset."""
+"""Tests for specificity scoring and its integration with SingleSpecieDataset."""
 
 from __future__ import annotations
 
@@ -7,18 +7,18 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data.annotation_access import publish_frame, set_annotation_variables
-from regrex.data.annotations import AnnotationVariable
-from regrex.data.dataset_store import stamp_schema_version
-from regrex.data.specificity import (
+from regrex.data.loading.zarr_dataset import SingleSpecieDataset
+from regrex.data.storage.annotation_access import publish_frame, set_annotation_variables
+from regrex.data.storage.annotations import AnnotationVariable
+from regrex.data.storage.dataset_store import stamp_schema_version
+from regrex.data.storage.specificity import compute_specificity
+from regrex.data.targets.specificity import (
     _gini_1d,
     aggregate_target,
     apply_std_rule,
     compute_gini,
     compute_proportion,
-    compute_specificity,
 )
-from regrex.data.zarr_dataset import SingleSpecieDataset
 
 # ---------------------------------------------------------------------------
 # Score functions
@@ -218,6 +218,31 @@ def test_compute_specificity_end_to_end(specific_zarr):
     assert meta["rule"] == "std"
     assert meta["std_threshold"] == 0.0
     assert meta["n_total"] == len(df)
+
+
+@pytest.mark.parametrize(
+    ("target_shape", "id_shape"),
+    [
+        ((4, 1, 2), (3,)),
+        ((4, 1, 2), (5,)),
+        ((4, 1, 2), (4, 1)),
+        ((4, 1, 2), ()),
+        ((4, 2), (4,)),
+        ((4, 1, 2, 1), (4,)),
+        ((), (4,)),
+    ],
+    ids=["short-ids", "long-ids", "2d-ids", "scalar-id", "2d-target", "4d-target", "scalar-target"],
+)
+def test_compute_specificity_rejects_mismatched_population_shapes(tmp_path, target_shape, id_shape, caplog):
+    zarr_root = tmp_path / "malformed.zarr"
+    grp = zarr.open_group(str(zarr_root), mode="w").create_group("human")
+    grp.create_array("target", data=np.ones(target_shape, dtype=np.float32))
+    grp.create_array("id", data=np.arange(np.prod(id_shape, dtype=int)).astype("U20").reshape(id_shape))
+
+    with pytest.raises(ValueError, match="must have shapes"):
+        compute_specificity(zarr_root, "human", chunk_size=2)
+
+    assert "same N" in caplog.text
 
 
 def test_compute_specificity_unknown_method_raises(specific_zarr):

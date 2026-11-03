@@ -20,13 +20,13 @@ Output layout under ``--output-dir``:
         └── wide.zarr/          (generic binned-output preset: output_bins = WIDE_SEQ_LEN // WIDE_BIN_SIZE bins per window)
 
 Each store holds the sequence and target arrays plus the ``sequences`` and ``tracks``
-annotations that ``build_from_cfg`` publishes inside the zarr (see ``regrex.data.dataset_store``).
+annotations that ``build_from_cfg`` publishes inside the zarr (see ``regrex.data.storage.annotation_storage``).
 
 Run:
     uv run python scripts/create_toy_dataset.py --output-dir /path/to/output
 
 Train on the narrow store with the matching Hydra presets:
-    uv run python regrex/train.py data=synthetic_toy_narrow datamodule=synthetic_toy \
+    uv run python regrex/train.py data=demo/narrow datamodule=demo/synthetic \
         model=dilated_cnn task=peak_regression name=toy \
         data.zarr_root=/path/to/output/narrow/narrow.zarr
 
@@ -53,7 +53,7 @@ import pyBigWig
 sys.path.insert(0, str(Path(__file__).parent))
 from create_synthetic_fasta import write_fasta  # noqa: E402
 
-from regrex.data.zarr_build import build_from_cfg  # noqa: E402
+from regrex.data.preparation.zarr_build import build_from_cfg  # noqa: E402
 from regrex.utils.logger import setup_logger  # noqa: E402
 
 logger = setup_logger(__name__)
@@ -197,6 +197,8 @@ def _zarr_cfg(
                 "bed": str(bed_path),
                 "chrom_mapping": None,
                 "bigwigs": bigwigs,
+                "target_metadata": {"target": {"kind": "continuous"}},
+                "track_strands": dict.fromkeys(bigwigs, "."),  # Synthetic ATAC-like, unstranded signal.
             }
         },
     }

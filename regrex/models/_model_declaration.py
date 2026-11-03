@@ -48,6 +48,7 @@ from regrex.models.head_builder import (
     resolve_head_config,
     select_outputs,
 )
+from regrex.models.model_factory import build_model_from_config
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -663,7 +664,7 @@ def _materialize(declaration: _Declaration, *, seed: int) -> BaseModel:
     with torch.random.fork_rng(devices=[]):
         torch.default_generator.manual_seed(seed)  # torch.manual_seed would also reseed CUDA
         if declaration.checkpoint is None:
-            built = hydra.utils.instantiate(dict(declaration.model_config), _convert_="all", _recursive_=False)
+            built = build_model_from_config(dict(declaration.model_config))
             if not isinstance(built, BaseModel):
                 _fail(TypeError, f"model config {declaration.name!r} built {type(built).__name__}, not a BaseModel.")
             backbone = built

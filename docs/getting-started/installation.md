@@ -48,7 +48,7 @@ regrex-train --config-name config_finetune --cfg job
 
 Omit `--cfg job` to train after supplying the required data/model settings.
 In a checkout, use `uv run regrex-train` or `uv run python regrex/train.py`.
-Select groups with overrides such as `data=single_species_toy datamodule=toy`.
+Select groups with overrides such as `data=demo/single_species datamodule=demo/default`.
 A `conf/` directory in the working directory is never selected implicitly.
 
 ### Extending the presets

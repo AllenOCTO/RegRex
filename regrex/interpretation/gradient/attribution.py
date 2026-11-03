@@ -2,36 +2,48 @@
 
 All methods accept any model implementing
 :class:`~regrex.models.base.BaseModel` and a
-:class:`~regrex.data.base.BaseSequenceData` instance.
+:class:`~regrex.data.inputs.base.BaseSequenceData` instance.
 Gradient-based methods use
 :meth:`~regrex.models.base.BaseModel.forward_onehot` to
 preserve gradient flow.
+
+Every method returns hypothetical scores ``(N, C, L, 4)``: a score for each of the four
+bases at every position. :func:`observed_scores` keeps the observed base, which is what a
+sequence logo shows. Only A/C/G/T positions are scored; N and padding are held fixed and
+score zero.
 """
 
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
 
-from regrex.data.base import BaseSequenceData
+from regrex.data.inputs.base import BaseSequenceData
 from regrex.interpretation.utils import (
-    _batched_gradients,
+    concrete_base_mask,
     eval_mode,
     make_baselines,
     reduce_output,
+    scored_positions,
 )
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import NUM_BASES
+from regrex.utils.sequence_encoding import NUM_BASES, indices_to_onehot
 
 logger = setup_logger(__name__)
 
+# Median |completeness residual| / |f(x) - mean_r f(r)| above which integrated gradients
+# warns that ``num_steps`` is too coarse for the model.
+COMPLETENESS_WARNING_FRACTION = 0.1
+
 
 # ---------------------------------------------------------------------------
-# Saliency map (gradient × input)
+# Saliency map (gradient)
 # ---------------------------------------------------------------------------
 
 
@@ -41,16 +53,19 @@ def saliency_map(
     target_idx: int | list[int] | None = None,
     species: str | None = None,
     reduce_bins: str = "sum",
+    bins: tuple[int, int] | None = None,
     batch_size: int = 8,
 ) -> torch.Tensor:
-    """Compute saliency maps (gradient × input).
+    """Compute hypothetical saliency scores: the gradient of each target w.r.t. the input.
+
+    Multiply by the observed bases (see :func:`observed_scores`) for gradient × input.
 
     Parameters
     ----------
     model
         Any model implementing :class:`BaseModel`.
     x
-        A :class:`~regrex.data.base.BaseSequenceData` instance.
+        A :class:`~regrex.data.inputs.base.BaseSequenceData` instance.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).
@@ -59,37 +74,38 @@ def saliency_map(
     reduce_bins
         How to reduce across output bins before backprop (``"sum"`` or
         ``"mean"``).
+    bins
+        Optional ``(start, end)`` window of output bins to reduce, end exclusive; ``None``
+        uses every bin. Use it to explain one locus of a profile model.
     batch_size
         Number of sequences per forward/backward pass.
 
     Returns
     -------
-    Scores on CPU, shape ``(N, C, L, 4)`` where *C* is the number of target
-    classes requested.
+    Hypothetical scores on CPU, shape ``(N, C, L, 4)`` where *C* is the number of target
+    classes requested; N and padding positions are zero.
     """
     target_indices = _normalise_target_idx(target_idx, model, species)
-    n_total = len(x)
-    L = model.input_length
-    C = len(target_indices)
-    scores = torch.zeros(n_total, C, L, NUM_BASES)  # CPU
+    integer_encoded = x.integer_encoded
+    content_mask = x.content_mask
+    scores = torch.zeros(len(x), len(target_indices), model.input_length, NUM_BASES)  # CPU
 
     x.assert_compatible_with(model)
 
     with eval_mode(model):
         for start, end, batch in x.iter_onehot_batches(batch_size, desc="Saliency"):
-            # batch: (B, L, 4) on device, no grad.
-            # grad_input: detached clone with grad enabled — the tensor
-            # w.r.t. which we compute the gradient.
             grad_input = batch.detach().clone().requires_grad_(True)
-            out = model.forward_onehot(grad_input, species=species)
-            for ci, tidx in enumerate(target_indices):
-                scalar = reduce_output(out, tidx, reduce_bins)
+            mask = content_mask[start:end].to(grad_input.device)
+            outputs = _target_outputs(model, grad_input, target_indices, species, reduce_bins, bins, mask)  # (B, C)
+            fixed = ~scored_positions(integer_encoded[start:end], content_mask[start:end])
+            for ci in range(len(target_indices)):
                 (grad,) = torch.autograd.grad(
-                    scalar.sum(),
+                    outputs[:, ci].sum(),
                     grad_input,
-                    retain_graph=(ci < C - 1),
+                    retain_graph=ci < len(target_indices) - 1,
                 )
-                scores[start:end, ci] = (grad.detach() * batch).cpu()
+                # Out of place: autograd may return an expanded gradient whose positions share storage.
+                scores[start:end, ci] = grad.detach().masked_fill(fixed[..., None].to(grad.device), 0.0).cpu()
 
     return scores
 
@@ -104,85 +120,192 @@ def integrated_gradients(
     x: BaseSequenceData,
     target_idx: int | list[int] | None = None,
     species: str | None = None,
-    baseline_type: str = "random",
+    baseline_type: str = "dinucleotide_shuffle",
     num_baselines: int = 25,
     num_steps: int = 25,
     reduce_bins: str = "sum",
+    bins: tuple[int, int] | None = None,
     batch_size: int = 128,
     seed: int = 42,
 ) -> torch.Tensor:
-    """Compute (expected) integrated gradients.
+    """Compute (expected) integrated gradients as hypothetical scores.
 
-    Use ``baseline_type="zeros"`` for standard IG or
-    ``baseline_type="random"`` (default) for expected IG.
+    Use ``baseline_type="zeros"`` for standard IG, or a shuffle (default
+    ``"dinucleotide_shuffle"``) for expected IG averaged over ``num_baselines``
+    baselines. Baselines come from :func:`~regrex.interpretation.utils.make_baselines`
+    and hold N and padding fixed.
+
+    For baseline *r* and path-integrated gradient *g*, the hypothetical score of base *c*
+    is ``g_c - sum_d r_d * g_d``, averaged over baselines. At each A/C/G/T position the
+    observed base's score (see :func:`observed_scores`) equals that position's raw
+    ``sum_d (x_d - r_d) * g_d``, so observed scores sum to ``f(x) - mean_r f(r)`` up to
+    the integration error. N and padding positions are zero.
 
     Parameters
     ----------
     model
         Any model implementing :class:`BaseModel`.
     x
-        A :class:`~regrex.data.base.BaseSequenceData` instance.
+        A :class:`~regrex.data.inputs.base.BaseSequenceData` instance.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).
     species
         Species head for multi-species models.
     baseline_type
-        ``"zeros"`` for standard IG, ``"random"`` for expected IG.
+        ``"zeros"``, ``"shuffle"`` or ``"dinucleotide_shuffle"``.
     num_baselines
-        Number of shuffled baselines (only for ``baseline_type="random"``).
+        Number of shuffled baselines (ignored for ``"zeros"``, which has one).
     num_steps
-        Number of interpolation steps between baseline and input.
+        Number of trapezoid intervals between baseline and input.
     reduce_bins
         How to reduce across output bins before backprop.
+    bins
+        Optional ``(start, end)`` window of output bins to reduce, end exclusive; ``None``
+        uses every bin. Use it to explain one locus of a profile model.
     batch_size
-        Maximum interpolation samples per forward/backward pass.
+        Maximum path points per forward/backward pass. Points from all baselines of a
+        sequence share batches.
     seed
-        Random seed for baseline generation.
+        Base seed for the shuffles; sequence *i* uses ``seed + i``.
 
     Returns
     -------
-    Scores on CPU, shape ``(N, C, L, 4)``.
+    Hypothetical scores on CPU, shape ``(N, C, L, 4)``.
     """
+    scores, _residual = integrated_gradients_with_residual(
+        model,
+        x,
+        target_idx=target_idx,
+        species=species,
+        baseline_type=baseline_type,
+        num_baselines=num_baselines,
+        num_steps=num_steps,
+        reduce_bins=reduce_bins,
+        bins=bins,
+        batch_size=batch_size,
+        seed=seed,
+    )
+    return scores
+
+
+def integrated_gradients_with_residual(
+    model: BaseModel,
+    x: BaseSequenceData,
+    target_idx: int | list[int] | None = None,
+    species: str | None = None,
+    baseline_type: str = "dinucleotide_shuffle",
+    num_baselines: int = 25,
+    num_steps: int = 25,
+    reduce_bins: str = "sum",
+    bins: tuple[int, int] | None = None,
+    batch_size: int = 128,
+    seed: int = 42,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Compute :func:`integrated_gradients` and its completeness residual.
+
+    Returns
+    -------
+    ``(scores, residual)`` on CPU. *scores* has shape ``(N, C, L, 4)``; *residual* has
+    shape ``(N, C)`` and equals ``sum(observed scores) - (f(x) - mean_r f(r))``, the
+    integration error in model-output units. A warning names each track whose median
+    magnitude over sequences exceeds ``COMPLETENESS_WARNING_FRACTION`` of
+    ``|f(x) - mean_r f(r)|``; increase ``num_steps`` then.
+    """
+    for name, value in (("num_steps", num_steps), ("num_baselines", num_baselines), ("batch_size", batch_size)):
+        if value < 1:
+            msg = f"{name} must be positive, got {value}"
+            logger.error(msg)
+            raise ValueError(msg)
     target_indices = _normalise_target_idx(target_idx, model, species)
-    n_total = len(x)
-    L = model.input_length
-    C = len(target_indices)
+    n_targets = len(target_indices)
+    integer_encoded = x.integer_encoded
+    content_mask = x.content_mask
     device = next(model.parameters()).device
-    scores = torch.zeros(n_total, C, L, NUM_BASES)  # CPU
-    steps = torch.linspace(0.0, 1.0, num_steps + 1, device=device)  # include both endpoints
+    scores = torch.zeros(len(x), n_targets, model.input_length, NUM_BASES)  # CPU
+    residual = torch.zeros(len(x), n_targets)  # CPU
+    output_change = torch.zeros(len(x), n_targets)  # CPU, f(x) - mean_r f(r)
+
+    # Trapezoid rule over num_steps intervals: endpoints weigh half.
+    alphas = torch.linspace(0.0, 1.0, num_steps + 1, device=device)
+    weights = torch.full((num_steps + 1,), 1.0 / num_steps, device=device)
+    weights[[0, -1]] *= 0.5
+    points_per_reference = num_steps + 1
 
     x.assert_compatible_with(model)
 
-    # Process one sequence at a time so only a single sequence's onehot,
-    # baselines, and interpolated path live on GPU at once.
     with eval_mode(model):
         for start, _end, batch in x.iter_onehot_batches(1, desc="IG"):
             seq = batch.detach()  # (1, L, 4)
-            # Use a per-sequence seed so different sequences get different
-            # baseline draws (otherwise every sequence shares the same
-            # shuffle pattern, which under-samples the baseline distribution).
-            seq_seed = seed + start if seed is not None else None
-            baselines = make_baselines(seq, baseline_type, num_baselines, seq_seed)
-            # baselines: (1, n_baselines, L, 4)
-            n_baselines = baselines.shape[1]
+            mask = content_mask[start : start + 1].to(device)  # (1, L), fixed for every path point
+            scored = scored_positions(integer_encoded[start].to(device), mask[0])
+            references = make_baselines(
+                integer_encoded[start].to(device), baseline_type, num_baselines, seed + start, scored=scored
+            )  # (R, L, 4)
+            n_points = len(references) * points_per_reference
+            hypothetical = torch.zeros(n_targets, *seq.shape[1:], device=device)  # (C, L, 4)
+            raw_total = torch.zeros(n_targets, device=device)
+            input_output = torch.zeros(n_targets, device=device)
+            reference_output = torch.zeros(n_targets, device=device)
 
-            for ci, tidx in enumerate(target_indices):
-                grads_per_baseline = []
+            for first in range(0, n_points, batch_size):
+                point = torch.arange(first, min(first + batch_size, n_points), device=device)
+                reference = references[point // points_per_reference]  # (b, L, 4)
+                step = point % points_per_reference
+                path = (reference + alphas[step, None, None] * (seq - reference)).requires_grad_(True)
+                outputs = _target_outputs(
+                    model, path, target_indices, species, reduce_bins, bins, mask.expand(len(point), -1)
+                )  # (b, C)
+                # The path endpoints are the baselines (step 0) and the input (last step).
+                reference_output += outputs[step == 0].detach().sum(dim=0)
+                input_output += outputs[step == num_steps].detach().sum(dim=0)
+                for ci in range(n_targets):
+                    (grad,) = torch.autograd.grad(outputs[:, ci].sum(), path, retain_graph=ci < n_targets - 1)
+                    weighted = grad * weights[step, None, None]
+                    # The projection is linear in the gradient, so it can be applied per point.
+                    hypothetical[ci] += (weighted - (weighted * reference).sum(dim=-1, keepdim=True)).sum(dim=0)
+                    raw_total[ci] += (weighted * (seq - reference)).sum()
 
-                for s in range(n_baselines):
-                    baseline = baselines[0, s : s + 1]  # (1, L, 4)
-                    delta = seq - baseline  # (1, L, 4)
-                    # Interpolated samples: (num_steps+1, L, 4)
-                    interp = baseline + steps[:, None, None] * delta
-                    path_grads = _batched_gradients(interp, model, tidx, species, reduce_bins, batch_size)
-                    # Trapezoidal integration: approximate ∫₀¹ ∇F(x' + α·Δ) dα
-                    integrated = ((path_grads[:-1] + path_grads[1:]) / 2.0).mean(dim=0)  # (L, 4)
-                    grads_per_baseline.append(integrated * delta.squeeze(0))
+            n_references = len(references)
+            hypothetical /= n_references
+            hypothetical[:, ~scored] = 0.0
+            scores[start] = hypothetical.cpu()
+            delta = input_output / n_references - reference_output / n_references
+            residual[start] = (raw_total / n_references - delta).cpu()
+            output_change[start] = delta.cpu()
 
-                scores[start, ci] = torch.stack(grads_per_baseline).mean(dim=0).cpu()
+    _warn_if_incomplete(residual, output_change, num_steps, target_indices)
+    return scores, residual
 
-    return scores
+
+def _warn_if_incomplete(
+    residual: torch.Tensor, output_change: torch.Tensor, num_steps: int, target_indices: list[int | None]
+) -> None:
+    """Warn for each track whose median relative completeness residual says ``num_steps`` is too coarse.
+
+    The median is taken over sequences, separately per track, so one complete track cannot
+    hide an incomplete one.
+    """
+    relative = residual.abs() / output_change.abs()  # (N, C)
+    incomplete = []
+    for ci, track in enumerate(target_indices):
+        values = relative[:, ci]
+        # 0/0 (no change, no error) carries no information; an error with no change is infinite.
+        values = values[~torch.isnan(values)]
+        if values.numel() == 0:
+            continue
+        median = float(values.median())
+        if median > COMPLETENESS_WARNING_FRACTION:
+            label = "all tracks" if track is None else f"track {track}"
+            incomplete.append(f"{label}: {100 * median:.0f}%")
+    if incomplete:
+        logger.warning(
+            "Integrated gradients scores miss part of f(x) - f(baseline) at num_steps=%d "
+            "(median per track, threshold %.0f%%): %s; increase num_steps until completeness_residual is small.",
+            num_steps,
+            100 * COMPLETENESS_WARNING_FRACTION,
+            ", ".join(incomplete),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -197,20 +320,22 @@ def in_silico_mutagenesis(
     target_idx: int | list[int] | None = None,
     species: str | None = None,
     reduce_bins: str = "sum",
+    bins: tuple[int, int] | None = None,
     batch_size: int = 256,
+    positions: tuple[int, int] | None = None,
 ) -> torch.Tensor:
     """Compute in-silico mutagenesis scores.
 
-    For each position and each alternative base, measures the change in
-    prediction relative to the wild-type sequence.  No gradients are
-    required.
+    For each A/C/G/T position and each alternative base, measures the change in
+    prediction relative to the wild-type sequence.  N and padding positions are never
+    mutated.  No gradients are required.
 
     Parameters
     ----------
     model
         Any model implementing :class:`BaseModel`.
     x
-        A :class:`~regrex.data.base.BaseSequenceData` instance.
+        A :class:`~regrex.data.inputs.base.BaseSequenceData` instance.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).
@@ -218,85 +343,186 @@ def in_silico_mutagenesis(
         Species head for multi-species models.
     reduce_bins
         How to reduce across output bins.
+    bins
+        Optional ``(start, end)`` window of output bins to reduce, end exclusive; ``None``
+        uses every bin. Use it to explain one locus of a profile model.
     batch_size
         Number of mutant sequences per forward pass.
+    positions
+        Optional ``(start, end)`` window of input positions to mutate, end exclusive;
+        ``None`` mutates the whole input. Use a window for long-input models.
 
     Returns
     -------
     Scores on CPU, shape ``(N, C, L, 4)`` where the value at
     ``[b, c, l, d]`` is the prediction change from mutating position
-    *l* to base *d*.
+    *l* to base *d*; wild-type bases, N, padding and positions outside the window are zero.
+    See :func:`center_ism` for a per-position mean-centred attribution.
     """
     target_indices = _normalise_target_idx(target_idx, model, species)
-    n_total = len(x)
     L = model.input_length
-    C = len(target_indices)
-    scores = torch.zeros(n_total, C, L, NUM_BASES)  # CPU
+    window_start, window_end = (0, L) if positions is None else positions
+    if not 0 <= window_start < window_end <= L:
+        msg = f"positions must satisfy 0 <= start < end <= {L}, got {positions}"
+        logger.error(msg)
+        raise ValueError(msg)
+    integer_encoded = x.integer_encoded
+    content_mask = x.content_mask
+    device = next(model.parameters()).device
+    scores = torch.zeros(len(x), len(target_indices), L, NUM_BASES)  # CPU
+    bases = torch.eye(NUM_BASES, device=device)
+    alternatives = torch.arange(1, NUM_BASES, device=device)
 
     x.assert_compatible_with(model)
 
     with eval_mode(model):
         for start, _end, batch in x.iter_onehot_batches(1, desc="ISM"):
             seq = batch.detach()  # (1, L, 4)
+            wild_type = integer_encoded[start].to(device)  # (L,)
+            mask = content_mask[start : start + 1].to(device)  # (1, L), the wild type's, for every mutant
+            mutable = scored_positions(wild_type, mask[0])
+            mutable[:window_start] = False
+            mutable[window_end:] = False
+            mutated = mutable.nonzero().squeeze(1)  # (P,)
+            # Each mutable position gets the three non-wild-type bases.
+            mut_pos = mutated.repeat_interleave(NUM_BASES - 1)  # (P*3,)
+            mut_base = ((wild_type[mutated, None] + alternatives) % NUM_BASES).reshape(-1)  # (P*3,)
 
-            # Wild-type prediction per target
-            wt_out = model.forward_onehot(seq, species=species)  # (1, bins, tracks)
-            wt_scores = {tidx: reduce_output(wt_out, tidx, reduce_bins).item() for tidx in target_indices}
+            wild_type_output = _target_outputs(model, seq, target_indices, species, reduce_bins, bins, mask)  # (1, C)
+            deltas = torch.zeros(len(target_indices), L, NUM_BASES, device=device)  # (C, L, 4)
+            # Stream mutants in chunks rather than materialising (P*3, L, 4).
+            for first in range(0, len(mut_pos), batch_size):
+                pos = mut_pos[first : first + batch_size]
+                base = mut_base[first : first + batch_size]
+                chunk = seq.expand(len(pos), -1, -1).clone()
+                chunk[torch.arange(len(pos), device=device), pos] = bases[base]
+                outputs = _target_outputs(
+                    model, chunk, target_indices, species, reduce_bins, bins, mask.expand(len(pos), -1)
+                )  # (b, C)
+                deltas[:, pos, base] = (outputs - wild_type_output).T
 
-            # Identify the wild-type base index per position so we can skip
-            # identity mutants (whose delta from wt is zero by definition).
-            # Only skip when the wild-type base is a concrete A/C/G/T:
-            # at ambiguous positions (N = all-zero one-hot) or padding
-            # (uniform 0.25s), every "mutation" produces a real change in
-            # the input encoding and must be evaluated.  A position is
-            # concrete iff exactly one channel equals 1.0.
-            is_concrete = (seq[0] == 1.0).any(dim=-1)  # (L,) on device
-            wt_bases = seq[0].argmax(dim=-1)  # (L,) on device; only meaningful where is_concrete
-
-            # Build the list of non-identity mutant (pos, base) pairs;
-            # identity entries stay at zero in the output tensor.
-            mut_pos: list[int] = []
-            mut_base: list[int] = []
-            wt_bases_cpu = wt_bases.tolist()
-            is_concrete_cpu = is_concrete.tolist()
-            for pos in range(L):
-                wt_b = wt_bases_cpu[pos] if is_concrete_cpu[pos] else -1
-                for base in range(NUM_BASES):
-                    if base == wt_b:
-                        continue
-                    mut_pos.append(pos)
-                    mut_base.append(base)
-            n_mut = len(mut_pos)
-
-            # Per-sequence accumulator on CPU; identity positions left at 0.
-            seq_scores = {tidx: torch.zeros(L, NUM_BASES) for tidx in target_indices}
-
-            # Stream mutants in chunks of *batch_size* rather than
-            # materialising the full ``(L*4, L, 4)`` tensor (which is
-            # ~600 GB at Enformer scale).
-            for chunk_start in range(0, n_mut, batch_size):
-                chunk_end = min(chunk_start + batch_size, n_mut)
-                n_chunk = chunk_end - chunk_start
-                chunk = seq.expand(n_chunk, -1, -1).clone()
-                for i in range(n_chunk):
-                    pos = mut_pos[chunk_start + i]
-                    base = mut_base[chunk_start + i]
-                    chunk[i, pos, :] = 0.0
-                    chunk[i, pos, base] = 1.0
-
-                out = model.forward_onehot(chunk, species=species)
-                for tidx in target_indices:
-                    pred = reduce_output(out, tidx, reduce_bins).detach().cpu()
-                    delta = pred - wt_scores[tidx]
-                    for i in range(n_chunk):
-                        pos = mut_pos[chunk_start + i]
-                        base = mut_base[chunk_start + i]
-                        seq_scores[tidx][pos, base] = delta[i]
-
-            for ci, tidx in enumerate(target_indices):
-                scores[start, ci] = seq_scores[tidx]
+            scores[start] = deltas.cpu()
 
     return scores
+
+
+def center_ism(scores: torch.Tensor) -> torch.Tensor:
+    """Mean-centre ISM deltas across the four bases at every position.
+
+    The observed base then scores ``-mean`` of the four deltas (its own delta is zero), and
+    differences between bases are unchanged, so ``centred[..., d] - centred[..., wt]`` is
+    still the prediction change from mutating to *d*. Positions that were not mutated stay
+    zero.
+
+    Parameters
+    ----------
+    scores
+        ISM deltas ``(N, C, L, 4)`` from :func:`in_silico_mutagenesis`.
+    """
+    return scores - scores.mean(dim=-1, keepdim=True)
+
+
+def observed_scores(scores: torch.Tensor, integer_encoded: torch.Tensor) -> torch.Tensor:
+    """Keep each position's observed-base score and zero the rest, N and padding included.
+
+    Parameters
+    ----------
+    scores
+        Hypothetical scores ``(N, C, L, 4)``.
+    integer_encoded
+        The scored sequences ``(N, L)``, on any device; the result is on ``scores``' device.
+    """
+    integer_encoded = integer_encoded.to(scores.device)
+    observed = indices_to_onehot(integer_encoded).to(scores.dtype)
+    observed[~concrete_base_mask(integer_encoded)] = 0.0
+    return scores * observed[:, None]
+
+
+# ---------------------------------------------------------------------------
+# Method dispatch
+# ---------------------------------------------------------------------------
+
+#: Attribution methods and the options each accepts besides ``reduce_bins``, ``bins`` and ``batch_size``.
+ATTRIBUTION_METHODS: dict[str, frozenset[str]] = {
+    "saliency": frozenset(),
+    "integrated_gradients": frozenset({"baseline_type", "num_baselines", "num_steps", "seed"}),
+    "ism": frozenset({"positions"}),
+}
+
+
+def attribute(
+    model: BaseModel,
+    x: BaseSequenceData,
+    target_idx: int | list[int] | None,
+    method: str,
+    *,
+    species: str | None = None,
+    **options: Any,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Run one attribution method and return hypothetical scores.
+
+    Parameters
+    ----------
+    model, x, target_idx, species
+        As for :func:`saliency_map`.
+    method
+        ``"saliency"`` (:func:`saliency_map`), ``"integrated_gradients"``
+        (:func:`integrated_gradients`) or ``"ism"`` (:func:`center_ism` of
+        :func:`in_silico_mutagenesis`).
+    **options
+        ``reduce_bins``, ``bins``, ``batch_size`` and the method's own options listed in
+        :data:`ATTRIBUTION_METHODS`; any other option raises.
+
+    Returns
+    -------
+    ``(scores, residual)`` on CPU: hypothetical scores ``(N, C, L, 4)`` and, for
+    integrated gradients, the completeness residual ``(N, C)``; ``None`` otherwise.
+    """
+    if method not in ATTRIBUTION_METHODS:
+        msg = f"Unknown attribution method {method!r}; choose from {sorted(ATTRIBUTION_METHODS)}."
+        logger.error(msg)
+        raise ValueError(msg)
+    allowed = ATTRIBUTION_METHODS[method] | {"reduce_bins", "bins", "batch_size"}
+    unknown = sorted(set(options) - allowed)
+    if unknown:
+        msg = f"Method {method!r} does not take {unknown}; its options are {sorted(allowed)}."
+        logger.error(msg)
+        raise ValueError(msg)
+    if method == "saliency":
+        return saliency_map(model, x, target_idx=target_idx, species=species, **options), None
+    if method == "integrated_gradients":
+        return integrated_gradients_with_residual(model, x, target_idx=target_idx, species=species, **options)
+    deltas = in_silico_mutagenesis(model, x, target_idx=target_idx, species=species, **options)
+    return center_ism(deltas), None
+
+
+def select_tracks(model: BaseModel, query: str, species: str | None = None) -> list[int]:
+    """Select track indices of *model* with a string query.
+
+    A track name of the model selects that track, ``"all"`` selects every track, and
+    any other string is a case-insensitive regular expression searched in the track
+    names, for example ``"K562"`` or ``"DNASE.*K562"``.
+    """
+    names = model.track_names_for_species(species)
+    if query in names:
+        return model.resolve_tracks(query, species)[0]
+    if query == "all":
+        return list(range(len(names)))
+    try:
+        pattern = re.compile(query, re.IGNORECASE)
+    except re.error as error:
+        msg = f"Track query {query!r} is neither a track name, 'all', nor a valid regular expression: {error}"
+        logger.error(msg)
+        raise ValueError(msg) from error
+    indices = [index for index, name in enumerate(names) if pattern.search(name)]
+    if not indices:
+        msg = (
+            f"Track query {query!r} matches none of the model's {len(names)} track names "
+            f"(first: {names[:5]}); use 'all', a track name, or a pattern found in the names."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    return indices
 
 
 # ---------------------------------------------------------------------------
@@ -308,7 +534,7 @@ def contribution_scores(
     model: BaseModel,
     x: BaseSequenceData,
     target_idx: int | list[int] | None = None,
-    method: str = "expected_integrated_grad",
+    method: str = "integrated_gradients",
     species: str | None = None,
     output_dir: str | os.PathLike | None = None,
     all_class_names: list[str] | None = None,
@@ -326,14 +552,14 @@ def contribution_scores(
     model
         Any model implementing :class:`BaseModel`.
     x
-        A :class:`~regrex.data.base.BaseSequenceData` instance.
+        A :class:`~regrex.data.inputs.base.BaseSequenceData` instance.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).  An empty list computes the "combined" score across all
         tracks (equivalent to ``None``).
     method
-        One of ``"saliency_map"``, ``"integrated_grad"``,
-        ``"expected_integrated_grad"``, ``"mutagenesis"``.
+        A key of :data:`ATTRIBUTION_METHODS`: ``"saliency"``, ``"integrated_gradients"``
+        or ``"ism"``; see :func:`attribute`.
     species
         Species head for multi-species models.
     output_dir
@@ -346,13 +572,15 @@ def contribution_scores(
         (default), each scoring method uses its own default and the
         one-hot reconstruction falls back to a small batch of ``8``.
     **kwargs
-        Forwarded to the underlying method function (e.g. ``num_steps``,
-        ``seed``).
+        Options of *method*, forwarded to :func:`attribute` (e.g. ``num_steps``,
+        ``baseline_type``).
 
     Returns
     -------
     ``(scores, one_hot)`` on CPU, where *scores* has shape
-    ``(N, C, L, 4)`` and *one_hot* has shape ``(N, L, 4)``.
+    ``(N, C, L, 4)`` and *one_hot* has shape ``(N, L, 4)``. *scores* are hypothetical
+    (``"ism"`` returns :func:`center_ism` deltas); :func:`observed_scores` keeps the
+    observed bases.
     """
     if isinstance(target_idx, list) and len(target_idx) == 0:
         target_idx = None
@@ -360,33 +588,7 @@ def contribution_scores(
     if batch_size is not None:
         kwargs["batch_size"] = batch_size
 
-    if method == "saliency_map":
-        scores = saliency_map(model, x, target_idx=target_idx, species=species, **kwargs)
-    elif method == "integrated_grad":
-        scores = integrated_gradients(
-            model,
-            x,
-            target_idx=target_idx,
-            species=species,
-            baseline_type="zeros",
-            **kwargs,
-        )
-    elif method == "expected_integrated_grad":
-        scores = integrated_gradients(
-            model,
-            x,
-            target_idx=target_idx,
-            species=species,
-            baseline_type="random",
-            **kwargs,
-        )
-    elif method == "mutagenesis":
-        scores = in_silico_mutagenesis(model, x, target_idx=target_idx, species=species, **kwargs)
-    else:
-        raise ValueError(
-            f"Unsupported method: {method!r}. Choose from: "
-            "'saliency_map', 'integrated_grad', 'expected_integrated_grad', 'mutagenesis'."
-        )
+    scores, _residual = attribute(model, x, target_idx, method, species=species, **kwargs)
 
     # Assemble one_hot on CPU by streaming batches (avoids materialising on GPU).
     # Use the caller's batch_size when supplied so memory tuning is consistent
@@ -407,6 +609,33 @@ def contribution_scores(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _target_outputs(
+    model: BaseModel,
+    onehot: torch.Tensor,
+    target_indices: list[int | None],
+    species: str | None,
+    reduce_bins: str,
+    bins: tuple[int, int] | None,
+    content_mask: torch.Tensor,
+) -> torch.Tensor:
+    """Run one forward pass and reduce it to one scalar per sample and target, ``(B, C)``.
+
+    *content_mask* ``(B, L)`` is the explained input's mask; a model that consumes content
+    masks gets it, so attribution explains the same calculation as its prediction.
+    """
+    from regrex.models.forward import forward_onehot_with_content_mask
+
+    output = forward_onehot_with_content_mask(model, onehot, species=species, content_mask=content_mask)
+    if bins is not None:
+        first, end = bins
+        if not 0 <= first < end <= output.shape[1]:
+            msg = f"bins must satisfy 0 <= start < end <= {output.shape[1]} output bins, got {bins}"
+            logger.error(msg)
+            raise ValueError(msg)
+        output = output[:, first:end]
+    return torch.stack([reduce_output(output, tidx, reduce_bins) for tidx in target_indices], dim=1)
 
 
 def _normalise_target_idx(
@@ -439,31 +668,10 @@ def _normalise_target_idx(
         If ``species`` is required but not provided for a multi-species model.
     """
     if target_idx is None:
-        return [None]
-
-    indices = [target_idx] if isinstance(target_idx, int) else list(target_idx)
-
-    # Resolve track count
-    num_tracks = model.num_tracks
-    if isinstance(num_tracks, dict):
-        if species is None:
-            raise ValueError(
-                f"species must be specified for multi-species models. Available species: {sorted(num_tracks.keys())}"
-            )
-        if species not in num_tracks:
-            raise ValueError(f"Species {species!r} not found in model. Available: {sorted(num_tracks.keys())}")
-        num_tracks = num_tracks[species]
-
-    for idx in indices:
-        if not isinstance(idx, int):
-            raise TypeError(f"target_idx must contain integers, got {type(idx).__name__}")
-        if idx < 0 or idx >= num_tracks:
-            raise IndexError(
-                f"target_idx {idx} is out of range for model with "
-                f"{num_tracks} output tracks (valid: 0..{num_tracks - 1})"
-            )
-
-    return indices
+        model.track_names_for_species(species)
+        return [None]  # Attribution policy: explain the sum of all selected-head tracks.
+    indices = [target_idx] if isinstance(target_idx, int) else target_idx
+    return list(model.validate_track_indices(indices, species))
 
 
 def _save_scores(

@@ -39,8 +39,7 @@ import pandas as pd
 import zarr
 from scipy.stats import pearsonr
 
-from regrex.data.dataset_store import resolve
-from regrex.data.tfr_to_zarr import (
+from regrex.data.preparation.tfr_to_zarr import (
     SOURCE_SPECS,
     _iter_examples,
     _list_shards,
@@ -49,6 +48,7 @@ from regrex.data.tfr_to_zarr import (
     decode_sequence,
     decode_target,
 )
+from regrex.data.storage.annotation_storage import resolve
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import rjoin
 

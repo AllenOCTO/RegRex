@@ -8,7 +8,7 @@ import torch
 from hydra import compose, initialize_config_dir
 from hydra.utils import instantiate
 
-from regrex.data.sequences import RandomSequenceProvider, YamlSequenceProvider
+from regrex.data.inputs.sequences import RandomSequenceProvider, YamlSequenceProvider
 from regrex.generating.generator import (
     LedidiGenerator,
     LedidiWithCallback,

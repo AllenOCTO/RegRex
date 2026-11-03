@@ -1,5 +1,5 @@
 """
-Tests for datasets in regrex.data.zarr_dataset
+Tests for datasets in regrex.data.loading.zarr_dataset
 """
 
 import numpy as np
@@ -10,24 +10,24 @@ import zarr
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
-from regrex.data.annotation_access import publish_frame
-from regrex.data.annotations import InvalidAnnotationError, MissingAnnotationError
-from regrex.data.augmentations import ReverseComplement, StochasticShift
-from regrex.data.dataset_store import read_inventory, stamp_schema_version
-from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
-from regrex.data.target_storage import (
-    TARGET_MATERIALIZATIONS_ATTR,
-    TARGET_PIPELINE_FINGERPRINT_ATTR,
-    TargetMaterializationData,
-    TargetMaterializationRecord,
-)
-from regrex.data.zarr_dataset import (
+from regrex.data.loading.augmentations import ReverseComplement, StochasticShift
+from regrex.data.loading.zarr_dataset import (
     MultiSpecieEpochSampler,
     MultiSpecieRandomDataset,
     SingleSpecieDataset,
     build_celltype_union_mapping,
     collate_multispecies_random,
 )
+from regrex.data.storage.annotation_access import publish_frame
+from regrex.data.storage.annotations import InvalidAnnotationError, MissingAnnotationError
+from regrex.data.storage.dataset_store import read_inventory, stamp_schema_version
+from regrex.data.storage.target_storage import (
+    TARGET_MATERIALIZATIONS_ATTR,
+    TARGET_PIPELINE_FINGERPRINT_ATTR,
+    TargetMaterializationData,
+    TargetMaterializationRecord,
+)
+from regrex.data.targets.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
 from regrex.utils.sequence_encoding import NUM_BASES, PADDING_INDEX
 from tests.data.store_helpers import make_store, publish_annotations
 
@@ -1609,10 +1609,24 @@ def test_specificity_filter_rejects_string_booleans(tmp_path):
         _open_runtime_metadata_store(store, specificity_filter=True)
 
 
+_NO_CENTRAL_PADDING = {"left_pad": [0, 0], "right_pad": [0, 0]}
+
+
 @pytest.mark.parametrize(
     ("metadata", "message"),
     [
         ({"left_pad": [0, 0]}, "incomplete padding metadata"),
+        ({"wide_left_pad": [0, 0]}, "incomplete stored-window padding metadata"),
+        ({"wide_right_pad": [0, 0]}, "incomplete stored-window padding metadata"),
+        ({**_NO_CENTRAL_PADDING, "wide_left_pad": [-1, 0], "wide_right_pad": [0, 0]}, "must be nonnegative"),
+        ({**_NO_CENTRAL_PADDING, "wide_left_pad": [0.5, 0.0], "wide_right_pad": [0, 0]}, "must contain integers"),
+        ({**_NO_CENTRAL_PADDING, "wide_left_pad": [True, False], "wide_right_pad": [0, 0]}, "must contain integers"),
+        ({**_NO_CENTRAL_PADDING, "wide_left_pad": [9, 0], "wide_right_pad": [0, 0]}, "exceeds its bound"),
+        ({**_NO_CENTRAL_PADDING, "wide_left_pad": [5, 0], "wide_right_pad": [4, 0]}, "exceeds the stored width"),
+        (
+            {**_NO_CENTRAL_PADDING, "wide_left_pad": [1, 0], "wide_right_pad": [0, 0]},
+            "disagrees with the central padding",
+        ),
         ({"left_pad": [0.5, 0.0], "right_pad": [0.0, 0.0]}, "must contain integers"),
         ({"left_pad": [True, False], "right_pad": [False, False]}, "must contain integers"),
         ({"left_pad": [-1, 0], "right_pad": [0, 0]}, "must be nonnegative"),
@@ -1649,6 +1663,29 @@ def test_runtime_count_metadata_fails_closed(tmp_path, metadata, message):
     store = _runtime_metadata_store(tmp_path, **metadata)
     with pytest.raises(InvalidAnnotationError, match=message):
         _open_runtime_metadata_store(store)
+
+
+@pytest.mark.parametrize(
+    "augmentations",
+    [
+        None,
+        [{"stochastic_shift": {"max_shift": 0}}],
+        [{"stochastic_shift": {"max_shift": 2, "p_no_shift": 1}}],
+        [StochasticShift(max_shift=2)],
+    ],
+)
+def test_shift_pad_flank_requires_wide_padding_for_every_cropper(tmp_path, augmentations):
+    """Nominal padding cannot describe fill inside a shift_pad flank, so even a centred crop needs wide padding."""
+    store = _runtime_metadata_store(tmp_path, left_pad=[1, 0], right_pad=[0, 1])
+    zarr.open_group(store, mode="a")["human"]["seq"].attrs["shift_pad"] = 2
+    with pytest.raises(InvalidAnnotationError, match="lacks 'wide_left_pad'/'wide_right_pad'"):
+        SingleSpecieDataset(
+            zarr_root=store,
+            split="train",
+            species="human",
+            split_config={"method": "chromosome", "train_chroms": ["chr1"]},
+            augmentations=augmentations,
+        )
 
 
 def test_sequences_row_count_must_match_zarr(tmp_path):
@@ -1835,7 +1872,7 @@ def test_split_by_annotation_column_without_split_role_raises(tmp_path):
     """A column present on the sequence annotation but not tagged role 'split' cannot be selected.
 
     Values under a split-role column are guaranteed valid by the annotation's own write-time
-    validation (see `regrex.data.annotations`), so this is the only unknown-split-value defense
+    validation (see `regrex.data.storage.annotations`), so this is the only unknown-split-value defense
     left in `SingleSpecieDataset`: rejecting a column that was never given the role at all.
     """
     store = _annotation_store(tmp_path)

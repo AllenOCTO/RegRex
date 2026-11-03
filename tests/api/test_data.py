@@ -12,19 +12,19 @@ import torch
 import zarr
 from zarr.core.array import AsyncArray
 
-import regrex.data.dataset_store as dataset_store
 import regrex.utils.memory as memory
 from regrex import Data
-from regrex.data.annotation_access import add_annotation_variable, add_split
-from regrex.data.annotations import InvalidAnnotationError, MissingAnnotationError
-from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
-from regrex.data.target_storage import (
+from regrex.data.storage import annotation_storage, dataset_store, sequence_integrity, store_arrays
+from regrex.data.storage.annotation_access import add_annotation_variable, add_split
+from regrex.data.storage.annotations import InvalidAnnotationError, MissingAnnotationError
+from regrex.data.storage.target_storage import (
     TARGET_MATERIALIZATIONS_ATTR,
     TARGET_METADATA_ATTR,
     TARGET_PIPELINE_FINGERPRINT_ATTR,
     TargetMaterializationRecord,
     publish_target_metadata,
 )
+from regrex.data.targets.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
 from regrex.utils.sequence_encoding import (
     N_INDEX,
     NUM_BASES,
@@ -77,8 +77,8 @@ def test_opening_and_metadata_accessors_read_no_values(store: str, monkeypatch: 
     def fail(*args: object, **kwargs: object) -> None:
         raise AssertionError("metadata-only Data access read stored values")
 
-    monkeypatch.setattr(dataset_store, "_read_annotation", fail)
-    monkeypatch.setattr(dataset_store, "_stored_sequence_hashes", fail)
+    monkeypatch.setattr(annotation_storage, "_read_annotation", fail)
+    monkeypatch.setattr(sequence_integrity, "_iter_stored_sequence_hashes", fail)
     monkeypatch.setattr(zarr.Array, "__getitem__", fail)
 
     data = Data(store)
@@ -543,7 +543,7 @@ def test_track_selection_and_target_need_no_sequence_verification(
     def fail(*args: object, **kwargs: object) -> None:
         raise AssertionError("track-only selection verified stored sequences")
 
-    monkeypatch.setattr(dataset_store, "_stored_sequence_hashes", fail)
+    monkeypatch.setattr(sequence_integrity, "_iter_stored_sequence_hashes", fail)
 
     view = Data(value_store).select(tracks=["t_w"])
 
@@ -569,11 +569,104 @@ def test_derived_views_reuse_the_verified_source_annotation(value_store: str, mo
     def fail(*args: object, **kwargs: object) -> None:
         raise AssertionError("derived view re-verified stored sequences")
 
-    monkeypatch.setattr(dataset_store, "_stored_sequence_hashes", fail)
+    monkeypatch.setattr(sequence_integrity, "_iter_stored_sequence_hashes", fail)
     view = data.select(sequences=["s_b", "s_c"])
 
     assert view.seq(ids=["s_c"]).shape == (1, INPUT_LENGTH)
     assert view.target(sequences=["s_b"]).shape == (1, OUTPUT_BINS, len(TRACK_IDS))
+
+
+@pytest.mark.parametrize("declare_strand", [False, True])
+def test_isel_preview_reads_no_sequence_annotations_or_payload(
+    value_store: str,
+    reads: list[tuple[str, tuple[int, ...]]],
+    monkeypatch: pytest.MonkeyPatch,
+    declare_strand: bool,
+) -> None:
+    if declare_strand:
+        add_annotation_variable(
+            value_store, "human", "tracks", "strand", ["+", ".", "-", "."], description="Strand.", role="strand"
+        )
+    reads.clear()
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError("positional selection scanned stored DNA")
+
+    monkeypatch.setattr(sequence_integrity, "_iter_stored_sequence_hashes", fail)
+    if not declare_strand:
+        monkeypatch.setattr(annotation_storage, "_read_annotation", fail)
+
+    view = Data(value_store).isel(sequences=[4, 1, 2], tracks=[3, 1]).isel(sequences=[2, 0])
+    assert reads == []
+    human = view.preview()["species"]["human"]  # type: ignore[index]
+
+    assert human["num_sequences"] == 2
+    assert human["num_tracks"] == 2
+    assert human["target_metadata"]["target"]["num_tracks"] == 2
+    assert human["stranded"] is (False if declare_strand else None)
+    if declare_strand:
+        assert reads
+        assert all(path.startswith("human/annotations/tracks/") for path, _ in reads), reads
+    else:
+        assert reads == []
+
+
+def test_nested_isel_keeps_order_and_owns_positions(value_store: str) -> None:
+    data = Data(value_store)
+    requested = np.array([4, 1, 2])
+    view = data.isel(sequences=requested, tracks=[3, 1, 2])
+    requested[:] = 0
+    nested = view.isel(sequences=[2, 0], tracks=[1, 0])
+    unchanged = nested.isel()
+
+    assert unchanged is not nested
+    assert unchanged.config == nested.config
+    assert nested.config["selection"]["sequences"] == [2, 4]  # type: ignore[index]
+    assert nested.config["selection"]["tracks"] == [1, 3]  # type: ignore[index]
+    assert nested.sequences["id"].tolist() == ["s_e", "s_d"]
+    assert nested.sequences.index.tolist() == [2, 4]
+    assert nested.tracks["track_id"].tolist() == ["t_x", "t_w"]
+    np.testing.assert_array_equal(nested.seq(), data.seq()[[2, 4]])
+    np.testing.assert_array_equal(nested.target(), data.target()[[2, 4]][:, :, [1, 3]])
+    assert view.sequences["id"].tolist() == ["s_d", "s_a", "s_e"]
+    assert view.tracks["track_id"].tolist() == ["t_w", "t_x", "t_y"]
+    assert data.sequences["id"].tolist() == list(SEQUENCE_IDS)
+
+
+def test_nested_empty_isel_keeps_empty_axes(value_store: str, reads: list[tuple[str, tuple[int, ...]]]) -> None:
+    data = Data(value_store)
+    empty = data.isel(sequences=[4, 1], tracks=[3, 1]).isel(sequences=[], tracks=[])
+    nested = empty.isel(sequences=[], tracks=[])
+
+    human = nested.preview()["species"]["human"]  # type: ignore[index]
+    assert human["num_sequences"] == human["num_tracks"] == 0
+    assert nested.config["selection"]["sequences"] == []  # type: ignore[index]
+    assert nested.config["selection"]["tracks"] == []  # type: ignore[index]
+    for axis in ("sequences", "tracks"):
+        with pytest.raises(IndexError, match=rf"this view of 0 {axis}"):
+            nested.isel(**{axis: [0]})
+    assert reads == []
+    assert nested.seq().shape == (0, INPUT_LENGTH)
+    assert nested.seq(as_str=True) == []
+    assert nested.target().shape == (0, OUTPUT_BINS, 0)
+    assert nested.sequences.empty and nested.tracks.empty
+    assert nested.sequences.columns.tolist() == data.sequences.columns.tolist()
+    assert nested.tracks.columns.tolist() == data.tracks.columns.tolist()
+
+
+def test_isel_defers_but_does_not_weaken_full_sequence_verification(value_store: str) -> None:
+    seq = zarr.open_group(value_store, mode="a")["human"]["seq"]
+    # Corruption outside the selection must still fail explicit annotation/ID access.
+    seq[0] = (np.asarray(seq[0]) + 1) % NUM_BASES
+    view = Data(value_store).isel(sequences=[4, 1])
+
+    assert view.preview()["species"]["human"]["num_sequences"] == 2  # type: ignore[index]
+    with pytest.raises(InvalidAnnotationError, match="does not match stored seq"):
+        _ = view.sequences
+    with pytest.raises(InvalidAnnotationError, match="does not match stored seq"):
+        view.select(sequences=["s_d"])
+    with pytest.raises(InvalidAnnotationError, match="does not match stored seq"):
+        view.seq(ids=["s_d"])
 
 
 def test_isel_selects_positions_within_the_current_view(value_store: str) -> None:
@@ -606,11 +699,18 @@ def test_isel_selects_positions_within_the_current_view(value_store: str) -> Non
         (pd.Series([0]), TypeError, r"Use data\.select\(sequences=\.\.\.\) for IDs or a boolean Series"),
     ],
 )
-def test_isel_rejects_invalid_positions(value_store: str, positions: object, error: type, match: str) -> None:
-    view = Data(value_store).select(sequences=["s_d", "s_a", "s_e"])
+def test_isel_rejects_invalid_positions(
+    value_store: str,
+    positions: object,
+    error: type,
+    match: str,
+    reads: list[tuple[str, tuple[int, ...]]],
+) -> None:
+    view = Data(value_store).isel(sequences=[4, 1, 2])
 
     with pytest.raises(error, match=match):
         view.isel(sequences=positions)  # type: ignore[arg-type]
+    assert reads == []
 
 
 def test_isel_is_per_species(multi_species_store: str) -> None:
@@ -634,23 +734,25 @@ def test_seq_memory_budget_matches_conversion_path(
     monkeypatch.setattr(memory, "available_memory_bytes", lambda: needed - 1)
     reads.clear()
     with pytest.raises(MemoryError, match="select fewer sequences"):
-        dataset_store.read_seq(group, slice(None), label="[human]")
+        store_arrays.read_seq(group, slice(None), label="[human]")
     assert reads == []
 
     monkeypatch.setattr(memory, "available_memory_bytes", lambda: needed)
-    actual = dataset_store.read_seq(group, slice(None), label="[human]")
+    actual = store_arrays.read_seq(group, slice(None), label="[human]")
     np.testing.assert_array_equal(actual, expected)
     assert actual.dtype == np.int64
 
 
 def test_positional_selection_scales_to_large_views() -> None:
-    from regrex.api.data import _positional_labels
+    from regrex.data.storage.data_view import check_positions
 
-    frame = pd.DataFrame(index=pd.RangeIndex(100_000))
+    count = 100_000
     start = perf_counter()
-    selected = _positional_labels(frame, range(len(frame) - 1, -1, -1), axis="sequences", label="isel")
+    selected = check_positions(
+        range(count - 1, -1, -1), count, axis="sequences", label="isel", within="this view", hint="Use positions."
+    )
     elapsed = perf_counter() - start
-    assert selected.equals(frame.index[::-1])
+    np.testing.assert_array_equal(selected, np.arange(count - 1, -1, -1))
     # A generous ceiling for a linear scan; repeated list.count takes about a minute.
     assert elapsed < 10, f"Selecting 100,000 positions took {elapsed:.1f}s"
 
@@ -736,7 +838,7 @@ def test_preview_spans_species_and_reads_only_the_tracks_annotation_with_a_stran
     def fail(*args: object, **kwargs: object) -> None:
         raise AssertionError("preview verified stored sequences")
 
-    monkeypatch.setattr(dataset_store, "_stored_sequence_hashes", fail)
+    monkeypatch.setattr(sequence_integrity, "_iter_stored_sequence_hashes", fail)
     data = Data(paper_store)
     reads.clear()
 

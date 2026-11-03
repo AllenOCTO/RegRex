@@ -32,10 +32,14 @@ the Hub, so ``best.ckpt`` resolves offline.
 Once a source is selected, its composition, download and load errors
 propagate; no other source is tried. A loader instantiated from a descriptor
 raises its own exception, not Hydra's ``InstantiationException`` wrapper. A
-Hugging Face probe failure, and a Hugging Face HTTP error while loading, keep
-their type and carry a note (logged and attached with ``add_note``) naming the
-reference and source that could not be reached, the likely causes and the
-local-path spelling.
+Hugging Face probe failure, a Hub error from any loader, and a connectivity
+``OSError`` from a loader that downloads its weights, keep their type and carry a note
+(logged and attached with ``add_note``) naming the reference and source that could not
+be reached, the likely causes and the local-path spelling. An ``OSError`` that carries
+an ``errno`` is an operating-system failure (a full disk, an unwritable cache directory,
+a missing file), not a reachability problem, and propagates unchanged from any loader;
+so does every error from a descriptor whose loader reads a local file, such as
+``load_lightning_checkpoint`` or AlphaGenome weights on disk.
 
 Public :func:`~regrex.models.model_zoo.load_model` uses this same order. Its
 settings reach both steps as optional keyword arguments: a caller *registry*
@@ -62,6 +66,7 @@ from regrex.models.checkpoint_utils import DEFAULT_CACHE_DIR, _load_checkpoint_s
 from regrex.models.model_zoo import (
     _CHECKPOINT_GROUP,
     _call_checkpoint_loader,
+    _downloads_weights,
     _load_bundled_registry,
     _load_checkpoint_alias,
     _load_registered,
@@ -254,14 +259,20 @@ def _probe_hf_repo(repo_id: str, hf_token: str | None = None) -> None:
 
 
 def _note_unreachable(exc: BaseException, reference: str, source: str) -> None:
-    """Log and attach reachability guidance to *exc* without changing its type."""
+    """Log and attach reachability guidance to *exc* without changing its type.
+
+    The local-file spelling is suggested only for a Hugging Face repo ID, the one
+    source whose string could also name a file; a zoo name, config name, S3 URI or
+    descriptor never does.
+    """
     note = (
         f"Checkpoint {reference!r} could not be reached from source {source!r} "
         f"({type(exc).__name__}); no other source is tried. Likely causes: a wrong name, "
         "no access to a gated or private repo, or missing credentials (set HF_TOKEN or run "
-        f"`hf auth login`). For a local file, pass checkpoint_source='local', spell it "
-        f"'./{reference}' or give an absolute path."
+        "`hf auth login`)."
     )
+    if source == "huggingface":
+        note += f" For a local file, pass checkpoint_source='local', spell it './{reference}' or give an absolute path."
     logger.error("%s Original error: %s", note, exc)
     exc.add_note(note)
 
@@ -277,33 +288,95 @@ def _load_checkpoint_reference(
 ) -> BaseModel:
     """Build a new model from *reference* with the existing leaf loaders.
 
-    Every call constructs a fresh module; no model is cached. *device* maps
-    checkpoint weights when loading; the final mode and placement are left to
-    the caller. Pass the *registry* the reference was resolved with. Loader
-    errors propagate; Hugging Face HTTP errors carry the reachability note.
+    Every call constructs a fresh module in eval mode, whichever loader built it;
+    no model is cached. *device* maps checkpoint weights when loading; placement
+    is left to the caller. Pass the *registry* the reference was resolved with. Loader
+    errors propagate; an ``OSError`` that :func:`_looks_unreachable` from a loader
+    that downloads its weights carries the reachability note. A zoo name, S3 URI or
+    repo ID always downloads; a ``checkpoint/`` config downloads only when its
+    descriptor selects such a loader.
     """
-    from huggingface_hub.errors import HfHubHTTPError
-
     try:
-        return _load_reference(
+        loaded = _load_reference(
             reference, registry=registry, cache_dir=cache_dir, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
         )
-    except HfHubHTTPError as exc:
-        _note_unreachable(exc, reference.location, reference.kind)
+    except OSError as exc:
+        if _looks_unreachable(exc, downloads=reference.kind in _REMOTE_KINDS):
+            _note_unreachable(exc, reference.location, reference.kind)
         raise
+    return _in_eval_mode(loaded)
 
 
 def _load_checkpoint_descriptor(descriptor: Mapping[str, Any]) -> BaseModel:
-    """Build a new model from an inline ``conf/checkpoint/`` loader descriptor.
+    """Build a new model in eval mode from an inline ``conf/checkpoint/`` loader descriptor.
 
-    Errors propagate as for :func:`_load_checkpoint_reference`, including the note.
+    Errors propagate as for :func:`_load_checkpoint_reference`, including the note
+    when the descriptor selects a loader that downloads its weights.
     """
-    from huggingface_hub.errors import HfHubHTTPError
+    with _remote_descriptor_note(descriptor, str(descriptor.get("path", descriptor["_target_"])), "mapping"):
+        loaded = _instantiate_loader(descriptor)
+    return _in_eval_mode(loaded)
 
+
+def _in_eval_mode(loaded: BaseModel) -> BaseModel:
+    """Return *loaded* in eval mode.
+
+    The Lightning loader already returns eval mode, but the native Enformer, Borzoi
+    and AlphaGenome ``from_pretrained`` paths set it on the inner library model only,
+    leaving the wrapper's own flag in training mode. Normalizing here gives every
+    checkpoint reference the same mode; the model zoo's ``load_model`` then applies
+    its ``mode`` argument on top.
+    """
+    if not isinstance(loaded, BaseModel):
+        return loaded  # the callers report the type error themselves
+    loaded.eval()
+    return loaded
+
+
+# Reference kinds whose loader always downloads its weights. A ``checkpoint/`` config
+# or inline mapping downloads only when its own source selection says so; see
+# :func:`_remote_descriptor_note`.
+_REMOTE_KINDS = frozenset({"zoo", "s3", "huggingface"})
+
+
+def _is_hub_error(exc: BaseException) -> bool:
+    """Return whether *exc* unequivocally comes from a Hugging Face Hub request."""
+    from huggingface_hub.errors import HfHubHTTPError, OfflineModeIsEnabled
+
+    return isinstance(exc, (HfHubHTTPError, OfflineModeIsEnabled))
+
+
+def _looks_unreachable(exc: OSError, *, downloads: bool) -> bool:
+    """Return whether *exc* says a remote source could not be reached.
+
+    A Hub error does, from any loader. Any other ``OSError`` does only when the loader
+    *downloads* its weights and the error carries no ``errno``: connectivity errors from
+    ``requests`` and ``transformers`` (which raises a plain ``OSError`` when the Hub
+    cannot be reached) leave ``errno`` unset, while operating-system failures such as a
+    full disk (``ENOSPC``), an unwritable cache directory (``EACCES``) or a missing file
+    (``ENOENT``) set it. A downloading loader can fail on its own disk, and that failure
+    must not be blamed on the network or on credentials.
+    """
+    if _is_hub_error(exc):
+        return True
+    return downloads and exc.errno is None
+
+
+@contextmanager
+def _remote_descriptor_note(descriptor: Mapping[str, Any], reference: str, source: str) -> Iterator[None]:
+    """Attach the reachability note to an ``OSError`` raised while downloading a descriptor's weights.
+
+    The note is attached when the error :func:`_looks_unreachable` given whether the
+    descriptor's source selection downloads
+    (:func:`~regrex.models.model_zoo._downloads_weights`). A descriptor whose loader
+    reads a local file raises that loader's error unchanged: a missing file has no Hub
+    to reach.
+    """
     try:
-        return _instantiate_loader(descriptor)
-    except HfHubHTTPError as exc:
-        _note_unreachable(exc, str(descriptor.get("path", descriptor["_target_"])), "mapping")
+        yield
+    except OSError as exc:
+        if _looks_unreachable(exc, downloads=_downloads_weights(descriptor)):
+            _note_unreachable(exc, reference, source)
         raise
 
 
@@ -358,9 +431,10 @@ def _load_reference(
         cfg = _compose_config(
             overrides=[f"+{_CHECKPOINT_GROUP}={reference.location}"], context=reference.config_context
         )
-        with _loader_errors():
+        descriptor = cfg[_CHECKPOINT_GROUP]
+        with _remote_descriptor_note(descriptor, reference.location, "config"), _loader_errors():
             return _call_checkpoint_loader(
-                cfg[_CHECKPOINT_GROUP], cache=cache, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
+                descriptor, cache=cache, device=device, s3_kwargs=s3_kwargs, hf_token=hf_token
             )
     if reference.kind in ("s3", "huggingface"):
         return _load_checkpoint_source(

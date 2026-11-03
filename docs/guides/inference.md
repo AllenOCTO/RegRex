@@ -33,8 +33,8 @@ All outputs are written to `hydraruns/<name>/<date>/<time>/`.
 ## Data handling
 
 All Python-API inference flows in this guide funnel sequences through the
-[`SequenceData`](../api/data.md#regrex.data.sequence_data) and
-[`GenomicData`](../api/data.md#regrex.data.genomic_data)
+[`SequenceData`](../api/data.md#regrex.data.inputs.sequence_data) and
+[`GenomicData`](../api/data.md#regrex.data.inputs.genomic_data)
 containers rather than building tensors by hand. The containers own:
 
 - integer / one-hot encoding,
@@ -95,7 +95,7 @@ loading the selected runner's preset.
 
 For interpretation, use `method=contributions method.n_shuffles=20`.
 Contributions and seqlets select their inner algorithm with `method.algorithm`,
-such as `method.algorithm=saliency_map`.
+such as `method.algorithm=saliency` (`saliency`, `integrated_gradients` or `ism`).
 Genomic visualization settings live under `method.visualization`.
 Run the five interpretation methods with `interpret.py`, and embeddings with
 `inference.py`. Dataset splitting has its own `data.split_config.method` setting.
@@ -124,9 +124,29 @@ uv run python regrex/interpret.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     method=contributions \
-    method.algorithm=saliency_map \
+    method.algorithm=saliency \
     method.n_sequences=10
 ```
+
+The preset takes the same methods and options as
+[`regrex.contributions`](../api/python-contracts.md#contribution-scores):
+`method.algorithm` is `saliency`, `integrated_gradients` or `ism`, and
+`method.reduce_bins`, `method.bins`, `method.positions` (ISM), `method.baseline_type`,
+`method.num_steps` and `method.num_baselines` (integrated gradients) mean what they mean
+there. Sequence *i* uses baseline seed `seed + i` from the root `seed`, as one Python call
+over all sequences would.
+
+| Earlier `method.algorithm` | Now |
+|---|---|
+| `saliency_map` | `saliency` |
+| `integrated_grad` | `integrated_gradients method.baseline_type=zeros` |
+| `expected_integrated_grad` | `integrated_gradients` |
+| `mutagenesis` | `ism` |
+
+`method.targets` takes indices, `all`, a track name or a pattern searched in the track
+names of the species the rows are predicted with: the root `species`, or
+`data.species_column`. The preset has no separate `method.species`; rows from several
+species of a per-species model raise, so run them one species at a time.
 
 ### Interpretation: Seqlet discovery (motif patterns)
 
@@ -293,8 +313,8 @@ The rest of the inference workflow is the same as the pretrained Enformer exampl
 ## Batched inference
 
 For large-scale inference, prefer the
-[`SequenceData`](../api/data.md#regrex.data.sequence_data) /
-[`GenomicData`](../api/data.md#regrex.data.genomic_data)
+[`SequenceData`](../api/data.md#regrex.data.inputs.sequence_data) /
+[`GenomicData`](../api/data.md#regrex.data.inputs.genomic_data)
 containers — they handle integer encoding, padding to `model.input_length`,
 device transfers, and per-sequence metadata in one place. See the
 [Sequence Containers guide](sequence-containers.md) for the full API.

@@ -1,5 +1,5 @@
 """
-Tests for regrex.data.augmentations
+Tests for regrex.data.loading.augmentations
 """
 
 from types import SimpleNamespace
@@ -9,7 +9,7 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from regrex.data.augmentations import (
+from regrex.data.loading.augmentations import (
     AUGMENTATION_REGISTRY,
     Augmentation,
     CenterCrop,

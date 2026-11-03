@@ -916,7 +916,7 @@ class TestBigWigSignalScoring:
     """End-to-end validated-enhancer scoring against a bigWig-signal oracle."""
 
     def _model(self, tmp_path: Path):
-        from regrex.data.bigwig_signal import BigWigSignalReader
+        from regrex.data.preparation.bigwig_signal import BigWigSignalReader
         from regrex.evaluation.score_source import BigWigScoreSource
 
         # track_a peaks on [10,20); track_b peaks on [100,110); flat 1.0 elsewhere.

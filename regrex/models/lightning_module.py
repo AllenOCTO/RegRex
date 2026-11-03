@@ -3,8 +3,9 @@ Base Lightning module for all sequence-to-function models.
 
 All model architectures (Enformer, DilatedCNN, etc.) use this single
 Lightning module.  The underlying ``nn.Module`` is built via
-``hydra.utils.instantiate`` on the ``model_config`` dict, which must
-contain a ``_target_`` key pointing to the model factory function.
+:func:`regrex.models.model_factory.build_model_from_config` on the
+``model_config`` dict, which must contain a ``_target_`` key pointing to
+the model factory function.
 
 Metrics
 -------
@@ -42,6 +43,7 @@ from omegaconf import ListConfig, OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from regrex.models.base import BaseModel
+from regrex.models.model_factory import build_model_from_config
 from regrex.training.batch_utils import (
     process_multi_batch,
     process_single_batch,
@@ -64,9 +66,10 @@ class BaseLightningModule(L.LightningModule):
     Shared Lightning module for training any sequence-to-function model.
 
     Handles single-species and multi-species modes.
-    The underlying ``nn.Module`` is built via ``hydra.utils.instantiate``
-    on the ``model_config`` dict, which must contain a ``_target_`` key
-    pointing to the model factory function.
+    The underlying ``nn.Module`` is built via
+    :func:`regrex.models.model_factory.build_model_from_config` on the
+    ``model_config`` dict, which must contain a ``_target_`` key pointing
+    to the model factory function.
     """
 
     def __init__(
@@ -142,20 +145,12 @@ class BaseLightningModule(L.LightningModule):
         elif finetuning_config is not None:
             self.model = self._build_finetuning_model(finetuning_config, target_names, input_length)
         else:
-            # Training from scratch: build model via Hydra instantiate
-            # The model_config must contain _target_ pointing to the factory.
+            # Training from scratch: build model via the shared model-config builder.
             # target_names (and species_list for Enformer) are injected as overrides.
-            # _convert_="all" ensures Hydra passes plain Python dicts/lists,
-            # not OmegaConf DictConfig/ListConfig, to the factory function.
-            # _recursive_=False prevents Hydra from eagerly instantiating nested
-            # _target_ dicts (e.g. BatchNorm1d, Dropout configs in DilatedCNN)
-            # before the factory can inject required args like num_features.
-            self.model = hydra.utils.instantiate(
+            self.model = build_model_from_config(
                 model_config,
                 target_names=target_names,
                 species_list=self.species,
-                _convert_="all",
-                _recursive_=False,
             )
 
         # Copy configs so Hydra doesn't mutate them later

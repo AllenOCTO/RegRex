@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Convert a dataset's legacy Parquet coords/specificity sidecars into Xarray annotations.
 
-Before the ``sequences``/``tracks`` annotations (see :mod:`regrex.data.annotations`) existed, a
+Before the ``sequences``/``tracks`` annotations (see :mod:`regrex.data.storage.annotations`) existed, a
 RegRex dataset kept its per-window metadata as Parquet sidecars next to the Zarr store::
 
     <dataset_dir>/
@@ -21,7 +21,7 @@ For each requested species this script:
 * publishes both as the ``sequences``/``tracks`` annotations with
   ``provenance={"converted_from": {"path": ..., "sha256": ...}}``;
 * sets the root schema version to 2 (this conversion is the one sanctioned upgrade path -- see
-  :mod:`regrex.data.dataset_store`) and removes the superseded ``regrex_table_inventory`` root
+    :mod:`regrex.data.storage.dataset_store`) and removes the superseded ``regrex_table_inventory`` root
   attr and the now-duplicated ``celltype_names``/``n_celltypes``/``descriptions`` attrs.
 
 The Parquet files, and the ``seq``/``target``/``id`` arrays, are never modified or deleted. A
@@ -29,7 +29,7 @@ species already carrying registered ``sequences``/``tracks`` annotations is veri
 ``check_entry``) and skipped, not silently re-converted; an invalid registration is a clear error,
 not a silent skip. Re-running after a failure partway through succeeds: writing an annotation
 generation and registering it is already retry-safe (see
-:func:`regrex.data.dataset_store.publish`).
+:func:`regrex.data.storage.annotation_storage.publish`).
 
 The first upgrade from an unset/schema-1 store converts every species with ``seq``+``target``
 together. ``--species`` can select a subset only when resuming an already schema-2 store.
@@ -54,8 +54,9 @@ from typing import Literal, NoReturn
 import pandas as pd
 import zarr
 
-from regrex.data.annotation_access import publish_frame
-from regrex.data.annotations import (
+from regrex.data.storage.annotation_access import publish_frame
+from regrex.data.storage.annotation_storage import check_entry, check_store_alignment
+from regrex.data.storage.annotations import (
     PROVENANCE_ATTR,
     SEQUENCES,
     SPLIT_NAMES,
@@ -67,16 +68,15 @@ from regrex.data.annotations import (
     from_frame,
     split_info,
 )
-from regrex.data.dataset_store import (
+from regrex.data.storage.dataset_store import (
     DATASET_SCHEMA_VERSION,
     SCHEMA_VERSION_ATTR,
-    check_entry,
-    check_sequence_integrity,
-    check_store_alignment,
     read_inventory,
     read_schema_version,
     require_supported_layout,
 )
+from regrex.data.storage.sequence_integrity import check_sequence_integrity
+from regrex.data.storage.validation import invalidate_validation
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import open_binary, path_exists, rjoin, rparent, rrelative
 
@@ -393,6 +393,9 @@ def _set_schema_version(store: str) -> None:
             f"unexpected existing schema version {version}; refusing to convert "
             f"(expected unset, 1, or {DATASET_SCHEMA_VERSION}).",
         )
+    invalidate_validation(root)
+    # Root attrs write the whole snapshot; do not restore the old validation marker.
+    root = zarr.open_group(store, mode="a")
     root.attrs[SCHEMA_VERSION_ATTR] = DATASET_SCHEMA_VERSION
     logger.info(f"Set root schema version {version} -> {DATASET_SCHEMA_VERSION}.")
 
@@ -401,16 +404,22 @@ def _clear_legacy_attrs(store: str, species: str) -> None:
     """Remove the ``celltype_names``/``n_celltypes``/``descriptions`` attrs the tracks annotation now owns."""
     root = zarr.open_group(store, mode="a")
     species_group = root[species]
-    for key in ("celltype_names", "n_celltypes"):
-        species_group.attrs.pop(key, None)
     target_arr = species_group["target"]  # type: ignore[index]
-    for key in ("celltype_names", "n_celltypes", "descriptions"):
+    group_keys = ("celltype_names", "n_celltypes")
+    target_keys = (*group_keys, "descriptions")
+    if any(key in species_group.attrs for key in group_keys) or any(key in target_arr.attrs for key in target_keys):
+        invalidate_validation(root)
+    for key in group_keys:
+        species_group.attrs.pop(key, None)
+    for key in target_keys:
         target_arr.attrs.pop(key, None)  # type: ignore[union-attr]
 
 
 def _remove_table_inventory_attr(store: str) -> None:
     root = zarr.open_group(store, mode="a")
     if _TABLE_INVENTORY_ATTR in root.attrs:
+        invalidate_validation(root)
+        root = zarr.open_group(store, mode="a")
         root.attrs.pop(_TABLE_INVENTORY_ATTR, None)
         logger.info(f"Removed legacy {_TABLE_INVENTORY_ATTR!r} root attr.")
 

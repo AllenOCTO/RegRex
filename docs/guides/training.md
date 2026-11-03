@@ -2,7 +2,7 @@
 
 !!! tip "TL;DR"
     ```bash
-    uv run python regrex/train.py data=single_species_toy datamodule=toy trainer.max_epochs=5 name=test
+    uv run python regrex/train.py data=demo/single_species datamodule=demo/default trainer.max_epochs=5 name=test
     ```
 
 ## How training works
@@ -16,13 +16,255 @@
 
 All parameters come from `conf/config_train.yaml` and its referenced config groups.
 
+### Scientific metadata requirements
+
+Omitted declarations remain unknown: neither `continuous` nor unstranded is inferred.
+The API preview reports missing declarations only when the requested operation needs
+them. API execution and CLI training enforce the same dataset requirements.
+
+Both execution paths require an explicit `task.requires` declaration. For a task
+with no constraints, declare `requires: {data: {}, model: {}, augment: {}}` and
+disable RC. Omitting `requires` or setting it to null leaves compatibility unknown
+and blocks execution.
+
+| Operation | Required declarations |
+| --- | --- |
+| Training without RC (including `reverse_complement: {p: 0}`) | No strand declaration needed. |
+| Training with RC | Explicit strandedness and task RC compatibility. Unstranded tracks still undergo geometry checks; stranded tracks also require valid `track_strand_pair` metadata. |
+| Task with `requires.data.target_kind` | Explicit kind of the selected target array. |
+
+Scalar `peak_regression` accepts declared `continuous` or `counts` targets, not a
+kind guessed from storage dtype. Its packaged RC policy accepts only explicitly
+unstranded tracks. `counts` retains the selected loss's integer/nonnegative value
+checks; floating-point storage alone does not imply continuous measurements.
+
+Checkpoint `data_metadata` provenance records current target declarations (unknown
+kinds as null) and the strand annotation variable (null when absent), not assumed
+defaults. Source data is unchanged. See
+[repairing missing declarations](data-preparation/single-species.md#repair-missing-declarations-without-rebuilding)
+to annotate an existing store, then reconstruct the Data and Training objects.
+
+## Startup validation and opt-in benchmarking
+
+Measure an **existing** store from the repository environment; this does not build
+data or start training. Stop all writers before running it. Start with a small
+existing store, then explicitly opt into a representative store. The baseline
+hashes **all stored DNA rows** twice. Shared setup performs full dataset-integrity
+checks once unless a current certificate already proves them.
+
+```bash
+uv run python scripts/benchmark_data_startup.py --help
+uv run python scripts/benchmark_data_startup.py \
+        --store /path/to/existing.zarr --species human \
+        --split-column split --preview-rows 100 --repeats 3
+```
+
+The split column must already have annotation role `split` and use the stored
+`train`/`val`/`test`/`unassigned` assignments. Training startup requires at least
+one train row; an empty validation split is allowed. `--preview-rows` defaults
+to 100 and must be between zero and the species row count. It limits only the
+preview/projection scenarios, **not** the training startup integrity checks.
+
+| Scenario (`--scenario`) | Work measured |
+|-------------------------|---------------|
+| `independent_train_val` | Two independent `SingleSpecieDataset` constructors, train then val, with full verification enabled and both datasets alive together; baseline without a shared session. |
+| `shared_setup_train` | Fresh `ZarrDataModule` construction plus `setup("train")`, sharing one `ValidationSession` across train and val; no test dataset or data-loader iteration. |
+| `positional_preview` | Fresh `Data(path).select(species=...).isel(sequences=range(k)).preview()`. No sequence values, IDs or sequence annotations are needed; a declared strand role can require verified tracks. |
+| `training_data_projection` | Fresh positional selection plus split choice, preview, verified track IDs, and `training_data(...)`; exact partition counts from the selected rows of the split column. No model construction. |
+
+Shared setup discovers the sibling certificate automatically.
+Use `--validation-certificate /path/to/certificate.json` for an external one.
+The benchmark never creates certificates.
+
+All four run in table order by default. Isolate the baseline/shared comparison or
+request only lightweight previews:
+
+```bash
+uv run python scripts/benchmark_data_startup.py \
+        --store /path/to/existing.zarr --species human --split-column split \
+        --scenario independent_train_val shared_setup_train --repeats 3
+uv run python scripts/benchmark_data_startup.py \
+        --store /path/to/existing.zarr --species human --split-column split \
+        --preview-rows 10 --scenario positional_preview training_data_projection
+```
+
+### Reading the evidence
+
+Each operation emits one JSON line through `logger.info` to stdout; library logs
+remain on stderr. Records include elapsed `perf_counter` seconds,
+`peak_traced_python_bytes` from a fresh `tracemalloc` interval, counters, and a
+small result summary. **This is not RSS or overall peak memory:** tracing does
+not include all native allocations or pre-existing allocations. Imports, explicit
+garbage collection, patch installation and JSON logging are outside the timed
+operation; instrumentation/tracing overhead is inside. Disable pre-existing
+tracemalloc tracing when launching the script.
+
+Temporary wrappers count real sequence-hash traversals and yielded hash
+rows, `_read_annotation` calls and successful loads, annotation schema checks,
+`annotation_digest` calls, and `check_store_alignment` calls. `alignment_id_rows` counts the already-loaded
+IDs passed to the sequence alignment check, not an extra read or an estimate from
+array shape. Projection counters record returned rows and values, not physical
+I/O: Zarr may decode full chunks. Call counters include failed attempts; hash-row,
+annotation-load and projection-row counters count successful returns only.
+Hash rows count successfully yielded batches, including batches completed before
+a later read failure; batch count and peak batch rows are recorded separately. On
+failure, the script logs a partial record and exits nonzero; patches are restored.
+`file_fingerprint_calls` and `file_fingerprint_seconds` separately measure the
+filesystem walks used to establish version identity, including failed attempts.
+These walks inspect file metadata, not DNA contents, but remain O(number of
+filesystem objects). Certified startup is not constant-time or I/O-free.
+
+Metadata counters expose the cost of metadata consistency checks alongside the saved scans:
+`root_metadata_opens` counts successful `zarr.open_group` calls returning a root,
+`layout_species_visits` counts root children yielded by `Group.group_keys`,
+`array_metadata_visits` counts array entries yielded by `Group.arrays`, and
+`annotation_presence_checks` counts registered-generation presence checks.
+These are logical operations, **not** physical requests, bytes transferred, or a
+complete accounting of metadata I/O. In particular, a remote backend may perform
+multiple requests for one operation. Shared setup can open more metadata handles
+than standalone construction even though it hashes fewer DNA rows.
+
+The shared scenario also records `validation_report` (`statuses`, `reused_annotations`,
+`cache_hits`, `elapsed_seconds`, `completed`, `validation_source`).
+`statuses` records checks executed by this process; `reused_annotations` lists
+entries whose integrity was established by a certificate, run receipt or another
+rank instead. Certified shared setup performs zero DNA hashes, annotation schema
+checks, annotation digests, and ID-alignment reads. It still loads annotation
+values needed for track names, splits and masks.
+The report describes that setup, not a reusable
+certificate; its elapsed interval differs from the outer benchmark interval.
+Compare actual counters before interpreting timings. Repeats create fresh objects
+and validation sessions but share process, OS and filesystem caches. Run scenarios
+in separate invocations or reverse their order to investigate order effects;
+neither provides a guaranteed cold-cache measurement. There are no CI timing
+thresholds or recorded performance claims here.
+
+### Dataset certificates and run-scoped validation
+
+Call `regrex.data.storage.validation.finalize_dataset(store_path)` after preparation,
+with no readers or other writers. It verifies every species' sequence hashes,
+duplicate policy, annotation schemas, digests and alignment, then atomically
+publishes `<store>.validation.json` beside the store. It also records a version
+marker in the store. A failed finalization does not publish a new certificate.
+Target values are not scanned or certified beyond the existing structural checks.
+
+For a read-only store, pass `read_only=True` and an explicit external
+`certificate_path`. This leaves store files unchanged. Pass that path as the
+`ZarrDataModule.validation_certificate` option when training; its default is
+`None`, which discovers the sibling certificate.
+
+| Report source | Dataset integrity evidence |
+|---------------|------------------------|
+| `fresh` | The process performed full integrity checks during this setup. |
+| `certificate` | A current local certificate supplied DNA and annotation integrity; those checks were not repeated. |
+| `run` | An unchanged local store reused a successful check from this training invocation. |
+| `distributed` | Rank 0 supplied the evidence after all ranks agreed on dataset state and scope. |
+
+Standalone `setup("train")` calls start fresh sessions. Lightning `fit` starts a
+new run and may reuse its receipt for the following held-out `test`; a subsequent
+independent `fit` checks afresh. API/CLI training explicitly manages one run
+across both finetuning stages. Custom multi-fit workflows can pair
+`begin_validation_run()` and `end_validation_run()` in a `try`/`finally`.
+Receipts remain in memory, never in a global cache.
+Pre-launch model metadata discovery also reuses a matching certificate. Without
+one, it verifies track annotations only; DNA verification stays in distributed setup.
+With `verify_annotations=False`, metadata discovery skips certificate lookup and
+track digest/alignment checks, matching setup's opt-out. Annotation schema and
+model geometry requirements still apply when loading the metadata.
+
+Distributed setup uses a Gloo control group after Lightning initializes the
+process group. With matching filesystem fingerprints, rank 0 performs full integrity
+checks once or accepts a current certificate; other ranks reuse that evidence.
+Without fingerprints, every rank performs full checks on its own store and reports
+`fresh` validation; matching metadata alone cannot establish identical DNA.
+All ranks still load required
+annotation values and check run-specific requirements, including requested splits,
+target selection, geometry and augmentations. Read errors and setup failures are
+exchanged before datasets become available. `validation_timeout` defaults to
+300 seconds and must be positive and finite; increase it for a fresh scan that
+takes longer. It bounds collective waits, not a stalled filesystem call.
+
+### Required-scan memory (Phase 3)
+
+`tqdm` reports DNA rows (updated per batch) and annotation columns, including the
+current column name, during validation, publication and finalization. Bars are
+hidden when stderr is not a terminal. Certificate/receipt reuse skips these
+scans; distributed setup runs them only on the validating leader. Metadata,
+schema/alignment checks and duplicate indexing have no bars, so scan progress
+is not an overall validation percentage.
+
+Changed or uncertified stores still receive full verification. Those scans now:
+
+- Compare DNA hashes in batches; only publication materializes all computed hashes.
+- Budget sequence bytes **and hash output** at 64 MiB per batch, with at least
+    one complete row. Zarr may decode larger physical chunks.
+- Hash numeric annotation columns in 64 MiB blocks without whole-column byte
+    copies. Conversion buffers may coexist; strings are encoded individually.
+- Use array-based duplicate indexes instead of per-row Python dictionaries/lists.
+
+Duplicate checking stays entirely in RAM: there is no temporary-disk spill.
+Indexes and loaded annotations grow with row count. These are **buffer budgets,
+not total-memory limits or out-of-core validation**.
+Hash/digest formats (including little-endian bytes and canonical NaNs), duplicate
+policies, conflict/ID ordering and mismatch counts are unchanged. Existing
+certificates do not need regeneration solely because of these optimizations.
+
+The synthetic regression tests cover numeric buffer bounds, integer/one-hot hash
+serialization, cross-batch mismatch reporting, duplicate diagnostic ordering,
+and a 4 MiB auxiliary-allocation budget for 20,000 preloaded coordinate-aware rows.
+That budget measures `tracemalloc` allocations during duplicate checking only;
+it excludes the input annotations, DNA reads and some native allocations.
+Use the existing-store startup benchmark to measure your actual workload.
+
+### Trust boundary and limits
+
+- Certificates cover full registered sequence and track integrity: DNA hashes,
+    duplicate policy, annotation schemas/digests, row counts and stored ID
+    alignment. Startup checks dataset identity and scope before reusing that proof.
+    No checks are sampled. Bounded metadata guards remain when opening arrays;
+    current model/configuration compatibility is not certified by a dataset certificate.
+- Certificates are trusted local artifacts, **not content signatures or enforced
+    immutability**. Identity includes source path, validator version, scope,
+    metadata, annotation inventory, and local file names, inodes, sizes, and
+    nanosecond modification/change times. This detects ordinary out-of-band writes;
+    it is not protection against a malicious writer or unreliable filesystem
+    metadata. Keep certificate files under the same trust boundary as the data.
+- Supported writers revoke the version before mutation, including writes that
+    subsequently fail. Missing, malformed or stale certificates trigger a fresh
+    check. Copies and path changes require re-finalization.
+- Remote stores and stores with symlinks cannot use certificates or cross-stage
+    receipts: without a reliable file fingerprint they check afresh at each setup.
+    In distributed setup every rank checks its own data in this case; a failure
+    aborts setup on all ranks. Ranks must still agree on source path, scope and
+    metadata. When fingerprints are available, differing filesystem identities
+    (such as rank-local copies or different inode views) fail closed rather than
+    sharing evidence.
+- Concurrent writers are unsupported. Keep the store unchanged throughout
+    finalization, benchmarking and training. A file fingerprint is not a snapshot.
+- `ValidationSession` and `ValidationReport` live in `regrex.data.storage.validation_session`;
+    the full validator remains in `annotation_storage`. Intermediate metadata consistency checks
+    inspect only the species being constructed; the final check covers all selected species.
+    Other store responsibilities are left for a separate refactor.
+- Certificates do not declare scientific meaning. Missing target kind and strand
+    remain unknown. API/CLI training checks task requirements on every rank before
+    exposing training datasets, even when a certificate or run receipt is reused.
+    RC with positive probability requires explicit strands, compatible geometry,
+    task permission, and valid channel pairing; disabled RC does not require strands.
+- Positional preview is **not certified**. It defers full sequence validation to
+    execution. Exact training partition counts still read the selected split-column
+    values (all rows when the full view is selected); they are not inferred from
+    inventory metadata. Execution requires full integrity evidence, either freshly
+    verified or supplied by a matching certificate or coordinated run receipt.
+- The script only reads existing stores. It never builds, publishes, converts or
+    changes dataset layouts, and never starts workers or trains a model.
+
 ## Basic training
 
 ### Enformer (default)
 
 ```bash
 uv run python regrex/train.py \
-    data=single_species_toy datamodule=toy \
+    data=demo/single_species datamodule=demo/default \
     trainer.max_epochs=5 \
     name=enformer_test
 ```
@@ -33,7 +275,7 @@ uv run python regrex/train.py \
 uv run python regrex/train.py \
     model=dilated_cnn \
     task=peak_regression_poisson \
-    data=single_species_toy datamodule=toy \
+    data=demo/single_species datamodule=demo/default \
     trainer.max_epochs=5 \
     scheduler=linear_warmup_linear_decay \
     name=dilated_cnn_test
@@ -49,7 +291,7 @@ uv run python regrex/train.py \
         model=crested \
         task=peak_regression_poisson \
         optimizer=adam \
-        data=single_species_toy datamodule=toy \
+        data=demo/single_species datamodule=demo/default \
         trainer.max_epochs=5 \
         name=crested_test
 ```
@@ -143,15 +385,21 @@ such as `data.batch_size=4` and `data.zarr_root=/path/to/dataset.zarr` apply the
 | `data=single_species datamodule=scalar` | Human dataset, chromosome splits, batch size 1024 |
 | `data=single_species datamodule=profile_small_batch` | Human dataset, chromosome splits, batch size 8 |
 | `data=single_species_specific datamodule=scalar_specific` | Mouse specificity-filtered chromosome splits, no augmentation |
-| `data=single_species_toy datamodule=toy` | Profile toy store, chr20/21/22 splits |
-| `data=single_species_toy_scalar_output datamodule=toy` | Scalar toy store, chr20/21/22 splits |
-| `data=synthetic_toy_narrow datamodule=synthetic_toy` | Synthetic scalar store (2,114 bp), chrA/B/C splits |
-| `data=synthetic_toy_wide datamodule=synthetic_toy` | Synthetic binned store (16,384 bp, 128 bins), chrA/B/C splits |
-| `data=multi_species_toy datamodule=multi_species_toy` | Primate dataset, annotation splits |
+| `data=demo/single_species datamodule=demo/default` | Profile toy store, chr20/21/22 splits |
+| `data=demo/single_species_scalar_output datamodule=demo/default` | Scalar toy store, chr20/21/22 splits |
+| `data=demo/narrow datamodule=demo/synthetic` | Synthetic scalar store (2,114 bp), chrA/B/C splits |
+| `data=demo/wide datamodule=demo/synthetic` | Synthetic binned store (16,384 bp, 128 bins), chrA/B/C splits |
+| `data=demo/multi_species datamodule=demo/multi_species` | Primate dataset, annotation splits |
 | `data=basenji_barnyard_131k datamodule=published` | Basenji2 windows, annotation splits and shift augmentation |
 | `data=enformer_barnyard datamodule=published` | Enformer windows, annotation splits and shift augmentation |
 | `data=borzoi_paper datamodule=published` | Borzoi windows, annotation splits and shift augmentation |
 | `data.batch_size=N` | Override batch size |
+
+Presets under `demo/` (`data=demo/...`, `datamodule=demo/...`, `preprocess=demo/...`)
+use the bundled test fixture, the synthetic stores from `scripts/create_toy_dataset.py`
+or a small toy store you supply. They verify an installation or a config change rather
+than train a useful model, and the nested group keeps them apart from the real example
+presets, as `generator=demo/ledidi` does for generation.
 
 Set the mandatory `data.zarr_root` for datasets without a bundled store.
 Complete table-data presets (`lentimpra`, `sequence_classification`) supply

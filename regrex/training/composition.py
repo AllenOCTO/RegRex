@@ -26,8 +26,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
-import numpy as np
-from omegaconf import DictConfig, ListConfig, OmegaConf, open_dict
+from omegaconf import MISSING, DictConfig, ListConfig, OmegaConf, open_dict
 from omegaconf.errors import OmegaConfBaseException
 
 from regrex._config import _compose_config, _config_error, _ConfigContext
@@ -37,7 +36,7 @@ from regrex._config.obligations import Obligation
 from regrex._config.recipes import _obligations
 from regrex._config.requirements import RuleResult, evaluate_training
 from regrex._config.task import _mapping, _requires, _task_keys, _validate_task_config
-from regrex.data.data_view import escape_config_literals
+from regrex.data.storage.data_view import escape_config_literals
 from regrex.models._model_binding import BoundModel, ModelConfig, bind_model, model_config, replay_reason
 from regrex.models._model_state import _ModelState
 from regrex.utils.logger import setup_logger
@@ -120,26 +119,30 @@ def training_data(
     """Snapshot a Data view's metadata, counting its selected rows per split partition.
 
     For a persistent single-species view with a chosen split, reads only the split's sequences
-    annotation column (the split column, or ``chromosome``), without the sequence-hash
-    verification; no sequence or target values are read. Chromosome splits assign rows as the
+    annotation column (the split column, or ``chromosome``), selecting rows before reading
+    values. This unverified preview reads no IDs, sequence or target values and does not replace
+    full annotation validation at execution. Chromosome splits assign rows as the
     loader does: listed ``val_chroms``/``test_chroms``, then ``train_chroms`` or, for ``"auto"``,
     every other chromosome.
+
+    Missing target kinds and strandedness remain unknown. Task and augmentation requirements
+    decide whether those declarations are needed; neither the snapshot nor the store invents them.
     """
+    preview = copy.deepcopy(dict(preview))
     partitions = None
     species = list(preview["species"])
     split = preview["species"][species[0]]["split"] if len(species) == 1 else None
     if config is not None and split is not None:
-        from regrex.data.dataset_store import resolve
+        from regrex.data.storage.annotation_storage import _read_partition_column
 
         column = split["column"] if split["method"] == "annotation" else "chromosome"
-        values = resolve(preview["path"], species[0], "sequences", verify=False).read([column])[column]
         rows = (config.get("selection") or {}).get("sequences")
-        values = values if rows is None else values.iloc[np.asarray(rows, dtype=np.intp)]
+        values = _read_partition_column(preview["path"], species[0], column, rows=rows)
         if split["method"] == "annotation":
             partitions = {name: int((values == name).sum()) for name in _PARTITIONS}
         else:
             partitions = {name: int(values.isin(_chromosomes(split, name, values)).sum()) for name in _PARTITIONS}
-    return TrainingData(copy.deepcopy(dict(preview)), dict(track_ids), copy.deepcopy(config), config_reason, partitions)
+    return TrainingData(preview, dict(track_ids), copy.deepcopy(config), config_reason, partitions)
 
 
 @dataclass(frozen=True)
@@ -276,6 +279,7 @@ class TrainingComposition:
                     "split": self.data.preview["species"][self.species]["split"],
                     "target_array": OmegaConf.select(self.task.config, "task.target_array"),
                     "target_metadata": copy.deepcopy(self.data.preview["species"][self.species]["target_metadata"]),
+                    "stranded": self.data.preview["species"][self.species]["stranded"],
                 },
                 "task": {"name": self.task.label, "live_loss": self.task.live_loss is not None},
             },
@@ -568,7 +572,7 @@ def _control_problem(name: str, value: object) -> tuple[type[Exception], str] | 
 
 
 def _augment_problem(value: object) -> str | None:
-    from regrex.data.augmentations import AUGMENTATION_REGISTRY
+    from regrex.data.loading.augmentations import AUGMENTATION_REGISTRY
 
     if isinstance(value, str | bytes) or not isinstance(value, Sequence):
         return f"must be a list of augmentation names or {{name: params}} mappings, got {value!r}"
@@ -823,8 +827,16 @@ def _data_results(data: TrainingData, species: str, config: DictConfig) -> list[
 
 def _task_results(config: DictConfig, task: TrainingTask, data: TrainingData, bound: BoundModel) -> list[RuleResult]:
     augmentations = _select(config, "data.augmentations") or []
-    names = [next(iter(entry)) if isinstance(entry, Mapping) else entry for entry in augmentations]
-    augment: AugmentFacts = {"reverse_complement": "reverse_complement" in names, "strand_pairing_verified": None}
+    rc_enabled = any(
+        entry == "reverse_complement"
+        or (
+            isinstance(entry, Mapping)
+            and "reverse_complement" in entry
+            and ((probability := (entry["reverse_complement"] or {}).get("p", 0.5)) == MISSING or probability > 0)
+        )
+        for entry in augmentations
+    )
+    augment: AugmentFacts = {"reverse_complement": rc_enabled, "strand_pairing_verified": None}
     return list(
         evaluate_training(
             _requires(config, "task"),

@@ -24,7 +24,7 @@ from omegaconf import OmegaConf
 from regrex._config import _ConfigContext, _group_options
 from regrex._config.facts import ModelFacts, model_facts
 from regrex._config.requirements import RuleResult, UnknownCause
-from regrex.data.data_view import escape_config_literals
+from regrex.data.storage.data_view import escape_config_literals
 from regrex.models._model_declaration import (
     GEOMETRY_KEYS,
     PROPERTIES,

@@ -100,6 +100,7 @@ def test_prepare_tutorials_adds_source_status_and_hash(tmp_path: Path) -> None:
     assert notebook.metadata["regrex_tutorial"]["environment"] == {}
 
 
+@pytest.mark.slow
 def test_prepare_tutorials_rejects_stale_executed_notebook(tmp_path: Path) -> None:
     manifest = _write_tutorial(tmp_path)
     executed_dir = tmp_path / "executed"
@@ -112,6 +113,7 @@ def test_prepare_tutorials_rejects_stale_executed_notebook(tmp_path: Path) -> No
     assert executed.is_file()
 
 
+@pytest.mark.slow
 def test_prepare_tutorials_rejects_notebook_from_different_environment(tmp_path: Path) -> None:
     manifest = _write_tutorial(tmp_path, "import os\nprint(os.environ['TUTORIAL_MODE'])")
     manifest.write_text(
@@ -128,6 +130,7 @@ def test_prepare_tutorials_rejects_notebook_from_different_environment(tmp_path:
         tutorial_docs.prepare_tutorials(manifest, tmp_path / "generated", executed_dir)
 
 
+@pytest.mark.slow
 def test_execute_tutorials_captures_outputs(tmp_path: Path) -> None:
     manifest = _write_tutorial(tmp_path, "print(1 + 1)")
 
@@ -137,6 +140,7 @@ def test_execute_tutorials_captures_outputs(tmp_path: Path) -> None:
     assert notebook.cells[-1].outputs[0].text.strip() == "2"
 
 
+@pytest.mark.slow
 def test_execute_tutorials_sets_manifest_environment(tmp_path: Path) -> None:
     manifest = _write_tutorial(tmp_path, "import os\nprint(os.environ['TUTORIAL_MODE'])")
     manifest.write_text(
@@ -152,6 +156,7 @@ def test_execute_tutorials_sets_manifest_environment(tmp_path: Path) -> None:
     assert notebook.cells[-1].outputs[0].text.strip() == "preview"
 
 
+@pytest.mark.slow
 def test_execute_tutorials_embeds_saved_figures(tmp_path: Path) -> None:
     artifacts_dir = tmp_path / "artifacts"
     figure_dir = artifacts_dir / "example"
@@ -175,6 +180,7 @@ def test_execute_tutorials_embeds_saved_figures(tmp_path: Path) -> None:
     assert notebook.cells[-1].attachments["figure-2.svg"]["image/svg+xml"].startswith("<svg")
 
 
+@pytest.mark.slow
 def test_execute_tutorials_captures_inline_figures(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -202,6 +208,7 @@ def test_execute_tutorials_captures_inline_figures(
     assert "image/png" in mime_types
 
 
+@pytest.mark.slow
 def test_execute_tutorials_rejects_missing_expected_figures(tmp_path: Path) -> None:
     manifest = _write_tutorial(tmp_path, "print('no figure')")
     manifest.write_text(

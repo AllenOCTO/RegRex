@@ -64,11 +64,12 @@ class TestGenerateRealExecution:
         # Create configuration
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {
                     "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
                 },
                 "data": {
-                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.inputs.sequences.RandomSequenceProvider",
                     "length": 2048,
                     "random_state": 42,
                 },
@@ -101,11 +102,12 @@ class TestGenerateRealExecution:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {
                     "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
                 },
                 "data": {
-                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.inputs.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
@@ -143,11 +145,12 @@ class TestGenerateRealExecution:
 
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "model": {
                     "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
                 },
                 "data": {
-                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.inputs.sequences.RandomSequenceProvider",
                     "length": 2048,
                 },
                 "generator": {
@@ -180,8 +183,9 @@ class TestGenerateRealExecution:
         # ledidi_brain_multi-model.yaml pattern.
         cfg = OmegaConf.create(
             {
+                "seed": 0,
                 "data": {
-                    "_target_": "regrex.data.sequences.RandomSequenceProvider",
+                    "_target_": "regrex.data.inputs.sequences.RandomSequenceProvider",
                     "length": 2048,
                     "random_state": 42,
                 },

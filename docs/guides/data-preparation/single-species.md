@@ -2,11 +2,97 @@
 
 This guide walks you through preparing a single-species zarr dataset for training sequence models.
 
+!!! tip "Python first"
+    Construct a dataset in memory from existing FASTA, BED and bigWig inputs:
+
+    ```python
+    from regrex import Data
+
+    data = Data.from_bigwigs(
+        regions="peaks.bed",
+        genome="genome.fa",
+        bigwigs={"Astro": "Astro.bw", "Vip": "Vip.bw"},
+        species="human",
+        sequence_length=2114,
+        target_length=500,
+        bin_size=500,
+        target_alignment="bp_centered",
+        shift_pad=3,
+        target_metadata={"target": {"kind": "continuous"}},
+    )
+    scores, metadata = data.specificity(method="proportion")
+    saved = data.to_zarr("prepared.zarr")  # optional; does not change data
+    ```
+
+    For a large build, pass `output="prepared.zarr"` directly to `from_bigwigs`
+    to stream DNA and targets to disk instead of constructing the full store in RAM.
+
+## Python construction boundaries
+
+Both Python construction destinations and the configuration builder below use
+the same extraction, padding, aggregation and annotation publication code.
+There is no hidden temporary dataset on disk for an in-memory build. FASTA
+indexing may still create an adjacent `.fai` input index.
+
+Construction always reads bigWigs with the Rust-based `pybigtools` core dependency.
+Scalar targets reuse the construction `batch_size` for temporary BED queries
+(including in-memory builds); profiles use exact raw-value reads, not zoom summaries.
+Each raw read is capped at 1,000,000 bases: float64 values require 8,000,000 bytes
+(about 8 MB) per worker. This conservative allocation guard is not a tuned optimum
+or a total-memory limit. `batch_size` bounds region count, not individual region
+length. The read cap does not change bin boundaries or aggregation denominators. Temporary files
+and readers are cleaned up on success or failure. With `n_workers > 1`, one process
+pool is reused across all batches of a species build; only the parent writes Zarr.
+The reader is recorded as `bigwig_backend: pybigtools` in annotation provenance.
+
+Uncovered bases contribute zero, and means divide by the **full bin width**:
+100 bp at signal 10 within a 500-bp window gives mean 2; an uncovered window gives
+zero. Bins overlapping synthetic padding are instead zero-valued **invalid** bins.
+Only BigWig signal files are accepted, not BigBed interval files. Explicitly stored
+NaN or infinite measurements overlapping queried biological bins fail with the
+track path and genomic coordinates, for both scalar/profile and mean/sum modes.
+This check reads original records before aggregation: missing-value filling must
+not turn a stored NaN into valid zero signal. Nonfinite records outside the queried
+spans are not inspected. Failed public construction does not publish a dataset.
+`pybigwig` remains available for writing tracks and independent signal utilities.
+
+| Concern | Behavior |
+| --- | --- |
+| Regions | BED first three columns, or a DataFrame with exactly `chromosome`, `start`, `end`; 0-based, half-open |
+| Identity and order | Input row order and bigWig mapping order are preserved; IDs derive from adjusted coordinates |
+| Invalid input | Invalid coordinates and duplicate adjusted regions fail; missing FASTA chromosomes are skipped with warnings |
+| Geometry | Stored shift flanks and padding/invalid-target counts survive `to_zarr` and reopen |
+| Scientific declarations | Missing target kind and strand remain unknown; declare them with `target_metadata` and `track_strands` when required by the task or augmentation |
+| Execution | `batch_size` and `n_workers` control extraction; one parent process writes; `chunk_size` controls storage only |
+| Persistence | `output` must be a new local path; staged publication cleans up on failure; no concurrent writers |
+| Memory | Estimates include the memory destination and extraction buffers; no silent disk fallback or hard RSS guarantee |
+| Large builds | Direct disk construction keeps DNA/target buffers bounded, but region tables and annotations still grow with row count |
+| Training | Declare a split explicitly and persist before multiprocessing; in-memory `Data` is process-owned |
+
+`data.specificity()` reads selected targets in row batches and returns scores,
+flags and parameters without writing annotations. Scores use the selected tracks;
+the standard-deviation cutoff uses the selected sequence population. Selecting
+different tracks or rows can therefore change both scores and flags. Negative
+targets are clipped to zero, silent rows score zero, and empty selections or
+non-finite targets are rejected. It is not an automatic finetuning filter.
+
+`Data.to_zarr()` exports already prepared values and geometry; it currently loads
+the selected values into memory. Use construction-time `output` for datasets too
+large for that export path. Preparation parameters and input-coordinate fingerprints
+are recorded in annotation provenance; in-memory `Data.config` cannot replay a
+process-local store, while the persisted object's config records its store path.
+
+Keep chunk defaults unchanged until representative local/NFS loader and training
+measurements justify a change. Larger extraction batches and hash reads remain
+bounded, but region metadata scales with dataset size. FASTA locality/coalescing
+and model-training throughput need separate evaluation.
+
 ## Prerequisites
 
 ### Required Software
 
-- Docker installed and running
+- Docker installed and running for the optional input-preparation commands below;
+  the Python constructor itself does not require Docker.
 - `uv` environment synced from the repository
 
 ### Required Docker Images
@@ -28,6 +114,188 @@ You will need the following input files:
 3. **Signal tracks (bigWig files)**: One file per cell type/assay
 
 ## Step-by-Step Guide
+
+### Declare target kind and track strands
+
+Declare scientific meaning under each species, alongside its input paths:
+
+```yaml
+species:
+  human:
+    fasta: /path/to/genome.fa
+    bed: /path/to/peaks.bed
+    bigwigs:
+      Astro: /path/to/Astro.bw
+    target_metadata:
+      target: {kind: continuous}
+    track_strands:
+      Astro: "."
+```
+
+Omitted or null declarations remain unknown and emit an actionable warning.
+Neither `continuous` nor unstranded is inferred. Builds are allowed without them;
+training requires kind only when the selected task depends on it, and requires
+strandedness when reverse-complement (RC) augmentation is enabled.
+Kinds are `counts`, `continuous`, `binary`, or `categorical` (which also requires
+`class_order`). Strands must cover exactly the bigWig track IDs: `+`, `-`, or `.`
+(explicitly unstranded, not unknown). The builder validates and publishes these
+declarations; training reads them automatically. In-place rebuilds must resolve to
+the same declarations as the existing store; use a new output path to change them.
+Explicit incomplete or invalid mappings are rejected rather than filled in.
+Strand declarations do not establish reverse-complement
+pairing for stranded tracks.
+
+### Repair missing declarations without rebuilding
+
+First verify the assay's meaning from its source; do not infer it from filenames
+or array dtype. Stop all readers and writers (training workers included) and back
+up the store. Publication requires **one writer and no concurrent readers**.
+For a verified continuous, unstranded assay:
+
+```python
+from regrex import Data
+from regrex.data.storage.annotation_access import add_annotation_variable
+from regrex.data.storage.annotation_storage import resolve
+from regrex.data.storage.target_storage import publish_target_metadata
+
+store, species = "/path/to/dataset.zarr", "human"
+tracks = resolve(store, species, "tracks").read()
+publish_target_metadata(store, species, {"target": {"kind": "continuous"}})
+add_annotation_variable(
+  store, species, "tracks", "strand", ["."] * len(tracks),
+  description="Verified unstranded assay.", role="strand",
+)
+# Reopen after publication; reconstruct Training as well, since it captures a snapshot.
+data = Data(store).select(species=species)
+assert data.stranded is False
+assert data.target_metadata["target"]["kind"] == "continuous"
+```
+
+Publish only the missing fields; existing declarations are not silently overwritten.
+For stranded data supply `+`/`-` values **in the stored track order** shown by
+`tracks["track_id"]`, not a list sorted independently. Before RC, also publish
+`track_strand_pair` on the source target array: one zero-based reciprocal partner
+index per stored track. For example, tracks `[assay_plus, assay_minus, atac]` with
+strands `["+", "-", "."]` use `[1, 0, 2]`. Partners must measure the same assay on
+opposite strands; unstranded tracks pair to themselves. RegRex checks indices and
+strand compatibility, but cannot infer biological assay pairing. Use a task whose
+RC policy permits stranded tracks; the packaged scalar peak tasks do not.
+
+```python
+import zarr
+
+# Only for the verified three-track example above, under the same exclusive access.
+zarr.open_group(store, mode="a")[species]["target"].attrs["track_strand_pair"] = [1, 0, 2]
+```
+
+If a prior build already wrote inferred `continuous` / `.` metadata, it cannot be
+distinguished automatically from a user declaration. Audit those stores against
+their producing configuration and assay documentation. For corrections use
+`publish_target_metadata(..., replace=True)` and
+`add_annotation_variable(..., overwrite=True)` deliberately, or rebuild to a new
+path. Keep the repaired declarations in the build configuration for reproducibility.
+
+### Choose target-window alignment
+
+`sequence_length` is the nominal DNA input width. `target_length` is the measured
+region's width, and preprocessing `bin_size` is its signal aggregation width.
+Choose `target_alignment` explicitly when preparing cropped targets:
+
+- **`bin_grid` (default):** crop on the model-output bin grid. Both input and
+  target lengths must be divisible by `bin_size`. For 2048 bp of input, 128-bp
+  bins and seven output bins, the target span is `[512, 1408)`, not the
+  bp-centred `[576, 1472)`.
+- **`bp_centered`:** centre the measurement in base pairs with
+  `start = (sequence_length - target_length) // 2`. Only the target length must
+  be divisible by `bin_size`; the input need not cover whole aggregation bins.
+  An odd excess base is dropped on the right. This is appropriate for scalar
+  measurements such as a central peak mean, not a substitute for profile alignment.
+
+For M1 DilatedCNN, add these fields to your preprocessing preset alongside the
+FASTA, BED, BigWig and output paths:
+
+```yaml
+sequence_length: 2114
+target_length: 500
+bin_size: 500
+target_alignment: bp_centered
+aggregation_method: mean
+shift_pad: 3
+```
+
+This scores exactly `[807, 1307)` relative to the nominal input start and produces
+targets shaped `(N, 1, C)`. The stored sequence contains 2120 bases; the loader
+serves the nominal 2114-bp crop. `shift_pad` does not move the target interval.
+DilatedCNN's model-interface `bin_size=1` describes its scalar output contract,
+not the experimental aggregation width: keep preprocessing `bin_size=500`.
+Target bins overlapping chromosome padding remain invalid and are masked.
+
+The sequence annotation records `left_pad`/`right_pad` for the nominal input
+and `wide_left_pad`/`wide_right_pad` for the full stored window, including shift
+flanks. The loader masks the full window before cropping and reverse complement,
+so synthetic flank bases remain invalid even when shifted into the model input.
+Real genomic `N` bases remain valid content. A store with a `shift_pad` flank
+requires both wide-padding variables for every crop, centered or shifted; without
+them, rebuild the dataset or publish the variables with
+`regrex.data.storage.annotation_access.set_annotation_variables`.
+
+If `target_length` is omitted, it defaults to `sequence_length`. If **both**
+`bin_size` and `target_length` are omitted, the existing BED-region mode scores
+each original BED interval as one value; alignment is not applicable.
+
+New stores record `target_alignment` (`null` for BED-region mode), nominal
+`sequence_length`, `target_length`, and `bin_size` on the target array. Sequence
+annotation provenance records alignment and `shift_pad` as well. These fields
+allow the nominal target span to be reconstructed independently of storage
+flanks. Stores without alignment metadata must not be assumed to be bp-centred;
+consult their producing configuration/revision or rebuild them. Never switch
+to bp centering automatically when a profile configuration fails divisibility.
+
+### Coordinate contract: preparation to loss and export
+
+The contract uses the existing crop helpers and model geometry, without renaming
+configuration keys or adding a second model grid:
+
+| Concept | Representation | Meaning |
+| --- | --- | --- |
+| Input length | `sequence_length` | Nominal model input in bp, excluding stored shift flanks. |
+| Measured region | `[start, end)` | Half-open bp interval relative to the nominal input. |
+| Aggregation width | Preprocessing `bin_size` | Experimental bp aggregated into each stored target bin. |
+| Placement | `target_alignment` | Explicit `bp_centered` measurement or `bin_grid` placement. |
+| Predictions | Model `output_geometry`, `bin_size`, `output_bins` | Scalar response or spatial bins on the existing model-output grid. |
+
+The loader resolves the measured region from `target_length`, `bin_size`,
+`target_alignment`, and `sequence_length` using the same helper as preparation.
+It emits `target_coordinates = [input_length, start, end, aggregation_width]`
+per sample (batched shape `(B, 4)`). No redundant coordinate attributes need to
+be persisted. Derived target arrays inherit source geometry; conflicting geometry
+is invalid, since target transformations do not move bins.
+
+For spatial outputs, training requires equal bin widths, compatible bin origins,
+and coverage of the entire prediction interval. Target and target-mask indices
+come from the same input-relative mapping, including crops of pre-cropped targets.
+A seven-bin `[576, 1472)` measurement is therefore rejected against predictions
+over `[512, 1408)`, despite identical shapes. Fine-tuning checks this **before**
+the adapter receives targets for its loss. Scalar outputs require one measured
+value but do not equate the model interface `bin_size=1` with experimental bp.
+Without an explicit target mask, scalar measurement validity is computed over
+the measured region, not a one-bp model-interface bin.
+
+Storage flanks do not change this nominal coordinate frame. Stochastic shifting
+remains input jitter with fixed labels, not a remeasurement or rebinning of signal;
+the served `shift` records that intentional perturbation. Reverse complement is
+allowed only for symmetric stored spans and flips targets and masks together.
+Existing full-window padding validation remains mandatory.
+
+**Incomplete metadata:** a store without explicit placement cannot establish this
+coordinate contract. The loader warns and retains the historical model-grid
+assumption for such stores; it does not write inferred placement back to disk.
+This compatibility path cannot detect an incorrectly placed legacy target. Verify
+the producing configuration/revision and publish the complete geometry, or rebuild,
+before relying on coordinate validation. An explicitly declared placement with
+missing or inconsistent companion fields is rejected. BED-region/table scalar
+responses have no fixed spatial grid and are not assigned an invented interval.
+Track selection, reordering, and export preserve geometry attributes unchanged.
 
 ### 1. Index the FASTA File
 
@@ -182,7 +450,7 @@ celltype_C.bw
 
 ### 4. Create Configuration File
 
-Create a YAML configuration file describing your dataset. Use `conf/preprocess/toy_single_species.yaml` as a template:
+Create a YAML configuration file describing your dataset. Use `conf/preprocess/demo/single_species.yaml` as a template:
 
 ```yaml
 sequence_length: 196608      # Length of sequences to extract
@@ -199,6 +467,12 @@ species:
     fasta: /path/to/genome.fa
     bed: /path/to/windows.bed
     chrom_mapping: null      # Optional chromosome name mapping
+    target_metadata:
+      target: {kind: continuous}  # This example uses continuous, unstranded signal.
+    track_strands:
+      celltype_A: "."
+      celltype_B: "."
+      celltype_C: "."
     bigwigs:
       celltype_A: /path/to/celltype_A.bw
       celltype_B: /path/to/celltype_B.bw
@@ -218,7 +492,7 @@ species:
 Run the preprocessing script with your configuration:
 
 ```bash
-uv run python -m regrex.data.zarr_build preprocess=single_species
+uv run python -m regrex.data.preparation.zarr_build preprocess=single_species
 ```
 
 This will:
@@ -319,7 +593,7 @@ docker run --rm -v /data/:/data \
   > tests/fixtures/toy_dataset/chr20-22_subset.fa
 
 # Build toy dataset
-uv run python -m regrex.data.zarr_build preprocess=toy_single_species
+uv run python -m regrex.data.preparation.zarr_build preprocess=demo/single_species
 ```
 
 See `tests/fixtures/toy_dataset/` for the complete example.
@@ -330,12 +604,12 @@ then builds a narrow scalar store and a wide binned store:
 
 ```bash
 uv run python scripts/create_toy_dataset.py --output-dir toy_dataset
-uv run python regrex/train.py data=synthetic_toy_narrow datamodule=synthetic_toy \
+uv run python regrex/train.py data=demo/narrow datamodule=demo/synthetic \
     model=dilated_cnn task=peak_regression name=toy \
     data.zarr_root=toy_dataset/narrow/narrow.zarr
 ```
 
-Use `data=synthetic_toy_wide` with `data.zarr_root=toy_dataset/wide/wide.zarr` for the binned store.
+Use `data=demo/wide` with `data.zarr_root=toy_dataset/wide/wide.zarr` for the binned store.
 
 ### Sanity Check (Optional)
 
@@ -360,7 +634,7 @@ Then check that the created dataset matches these summaries:
 import pandas as pd
 import zarr
 
-from regrex.data.dataset_store import resolve
+from regrex.data.storage.annotation_storage import resolve
 
 # Registered sequence annotation from the built dataset
 df = resolve("tests/fixtures/toy_dataset/dataset.zarr", "Homo_sapiens", "sequences").read()

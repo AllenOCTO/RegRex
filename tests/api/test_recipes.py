@@ -17,8 +17,8 @@ import regrex.models._model_declaration as model_declaration
 from regrex import Data, Model, Task
 from regrex._config import _ConfigContext
 from regrex.api import _config_context
-from regrex.data.annotation_access import add_annotation_variable
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.storage.annotation_access import add_annotation_variable
+from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.experiments import InferenceTask, TrainingTask
 from regrex.experiments._recipes import _as_recipe
 from tests.data.store_helpers import make_store

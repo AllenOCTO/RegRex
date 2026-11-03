@@ -528,6 +528,7 @@ class TestFreezingStructureWithRealModels:
     """Validate adapter freezing_structure paths against real pretrained models."""
 
     @pytest.mark.slow
+    @pytest.mark.heavy("downloads the pretrained Enformer weights from the Hugging Face Hub")
     def test_enformer_adapter_freezing_structure_names_are_valid(self):
         from regrex.models.enformer import EnformerWrapper
         from regrex.models.head_adapters import EnformerAdapter
@@ -542,6 +543,7 @@ class TestFreezingStructureWithRealModels:
                 )
 
     @pytest.mark.slow
+    @pytest.mark.heavy("downloads the pretrained Borzoi weights from the Hugging Face Hub")
     def test_borzoi_adapter_freezing_structure_names_are_valid(self):
         from regrex.models.borzoi import BorzoiWrapper
         from regrex.models.head_adapters import BorzoiAdapter
@@ -599,6 +601,7 @@ class TestAlphaGenomeAdapterFreezingStructure:
         assert any("embedder_1bp" in p for p in embedder_paths)
 
     @pytest.mark.slow
+    @pytest.mark.heavy("downloads the pretrained AlphaGenome weights (multi-GB) from the Hugging Face Hub")
     def test_alphagenome_adapter_freezing_structure_names_are_valid(self):
         """All freezing_structure paths must match real named modules (requires download)."""
         from regrex.models.alphagenome import AlphaGenomeWrapper

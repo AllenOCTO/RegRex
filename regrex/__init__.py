@@ -13,12 +13,15 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from . import evaluation, experiments, generating, hub, models, training, utils
     from .api import (
+        ContributionScores,
         Data,
         Model,
         TargetMetadata,
         Task,
         TrainingResult,
         TrainingStageResult,
+        contributions,
+        list_models,
         set_config_dirs,
     )
 
@@ -26,12 +29,15 @@ __version__ = "0.4.2"  # x-release-please-version
 
 _MODULE_EXPORTS = ("evaluation", "experiments", "generating", "hub", "models", "training", "utils")
 _API_EXPORTS = (
+    "ContributionScores",
+    "contributions",
     "Data",
     "TargetMetadata",
     "Model",
     "Task",
     "TrainingResult",
     "TrainingStageResult",
+    "list_models",
     "set_config_dirs",
 )
 
@@ -43,12 +49,15 @@ __all__ = [
     "models",
     "training",
     "utils",
+    "ContributionScores",
+    "contributions",
     "Data",
     "TargetMetadata",
     "Model",
     "Task",
     "TrainingResult",
     "TrainingStageResult",
+    "list_models",
     "set_config_dirs",
 ]
 

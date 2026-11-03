@@ -2,7 +2,7 @@
 
 Takes the CSV written by ``scripts/mpra/prepare_lentimpra.py`` (281 bp constructs with ``seq``,
 ``mean_value``, ``split`` and ``fold`` columns) and writes a new Zarr store. Constructs, row order
-and splits are kept as supplied; see ``regrex.data.mpra_preparation.prepare_mpra_store`` and
+and splits are kept as supplied; see ``regrex.data.preparation.mpra_preparation.prepare_mpra_store`` and
 ``docs/guides/data-preparation/tables.md``.
 
 Example:
@@ -13,7 +13,7 @@ Example:
 import argparse
 from pathlib import Path
 
-from regrex.data.mpra_preparation import (
+from regrex.data.preparation.mpra_preparation import (
     LENTIMPRA_CONSTRUCT_LENGTH,
     LENTIMPRA_TEST_FOLDS,
     LENTIMPRA_VAL_FOLDS,

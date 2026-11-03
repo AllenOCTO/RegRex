@@ -263,11 +263,16 @@ PRETRAINED_NAMES = {
 # zoo name -> (checkpoint descriptor, HuggingFace repo holding a Lightning .ckpt)
 CHECKPOINT_NAMES = {
     "BG-human-enformer": ("bg_human_enformer", "AllenInstitute/BG-human-enformer"),
-    "BG-human-dilatedCNN": ("bg_human_dilated_cnn", "AllenInstitute/BG-human-dilatedCNN-v2"),
-    "BG-macaque-dilatedCNN": ("bg_macaque_dilated_cnn", "AllenInstitute/BG-macaque-dilatedCNN-v2"),
-    "DeepBICCN": ("deep_biccn", "AllenInstitute/DeepBICCN-v2"),
-    "DeepBICCN2": ("deep_biccn2", "AllenInstitute/DeepBICCN2-v2"),
+    "BG-human-dilatedCNN": ("bg_human_dilated_cnn", "AllenInstitute/BG-human-dilatedCNN"),
+    "BG-macaque-dilatedCNN": ("bg_macaque_dilated_cnn", "AllenInstitute/BG-macaque-dilatedCNN"),
+    "DeepBICCN": ("deep_biccn", "AllenInstitute/DeepBICCN"),
+    "DeepBICCN2": ("deep_biccn2", "AllenInstitute/DeepBICCN2"),
 }
+# zoo name -> (checkpoint descriptor, HuggingFace repo and file the AlphaGenome wrapper downloads itself)
+ALPHAGENOME_NAMES = {
+    "alphagenome-pretrained": ("alphagenome_all_folds", "gtca/alphagenome_pytorch", "model_all_folds.safetensors"),
+}
+DOCS = CONF.parent / "docs"
 
 
 def _effective_arguments(func, recorded) -> dict:
@@ -293,12 +298,28 @@ class TestBundledRegistry:
             "borzoi-pretrained-1",
             "borzoi-pretrained-2",
             "borzoi-pretrained-3",
+            "alphagenome-pretrained",
         ]
         assert all(isinstance(description, str) and description for description in models.values())
 
+    def test_docs_table_lists_every_name(self):
+        """The pretrained-models table in the API contracts names exactly the zoo names."""
+        text = (DOCS / "api" / "python-contracts.md").read_text(encoding="utf-8")
+        start = text.index("<!-- pretrained-models-table")
+        table = text[start : text.index("<!-- end pretrained-models-table", start)]
+        documented = {
+            cell.strip("` ")
+            for line in table.splitlines()
+            if line.startswith("| `")
+            for cell in line.split("|")[1].split(",")
+        }
+        assert documented == set(list_models())
+
     def test_names_select_unchanged_descriptors(self):
         registry = _load_bundled_registry()
-        expected = {name: spec[0] for name, spec in {**PRETRAINED_NAMES, **CHECKPOINT_NAMES}.items()}
+        expected = {
+            name: spec[0] for name, spec in {**PRETRAINED_NAMES, **CHECKPOINT_NAMES, **ALPHAGENOME_NAMES}.items()
+        }
         assert {name: alias.checkpoint for name, alias in registry.items()} == expected
         for alias in registry.values():
             descriptor_file = CONF / "checkpoint" / f"{alias.checkpoint}.yaml"
@@ -366,7 +387,7 @@ class TestBundledRegistry:
         with patch("regrex.models.checkpoint_utils.load_hf_checkpoint", return_value=model) as hf_repo:
             load_model("DeepBICCN")
         hf_repo.assert_called_once_with(
-            "AllenInstitute/DeepBICCN-v2", token=None, cache_dir=DEFAULT_CACHE_DIR, device=None
+            "AllenInstitute/DeepBICCN", token=None, cache_dir=DEFAULT_CACHE_DIR, device=None
         )
         assert not model.training
 
@@ -399,7 +420,7 @@ class TestBundledRegistry:
         with patch("regrex.models.checkpoint_utils.load_hf_checkpoint", return_value=model) as hf_repo:
             result = hydra.utils.instantiate(saved, _convert_="all")
         hf_repo.assert_called_once_with(
-            "AllenInstitute/BG-human-dilatedCNN-v2", token=None, cache_dir=DEFAULT_CACHE_DIR, device=None
+            "AllenInstitute/BG-human-dilatedCNN", token=None, cache_dir=DEFAULT_CACHE_DIR, device=None
         )
         assert result is model and model.training
 
@@ -412,7 +433,7 @@ class TestBundledRegistry:
         with patch("regrex.models.checkpoint_utils.load_hf_checkpoint", return_value=nn.Linear(1, 1)) as hf_repo:
             hydra.utils.instantiate(OmegaConf.load(CONF / "checkpoint" / "bg_human_dilated_cnn.yaml"))
         hf_repo.assert_called_once_with(
-            "AllenInstitute/BG-human-dilatedCNN-v2", token=None, cache_dir=DEFAULT_CACHE_DIR, device=None
+            "AllenInstitute/BG-human-dilatedCNN", token=None, cache_dir=DEFAULT_CACHE_DIR, device=None
         )
 
     def test_custom_registry_replaces_bundled_names(self, sample_registry, hub_probe):
@@ -446,7 +467,7 @@ class TestBundledRegistry:
         with patch("regrex.models.checkpoint_utils.load_hf_checkpoint", return_value=model) as hf_repo:
             result = load_model("bg_human_dilated_cnn", mode="train", device="cpu", cache_dir=tmp_path, hf_token="tok")
         hf_repo.assert_called_once_with(
-            "AllenInstitute/BG-human-dilatedCNN-v2", token="tok", cache_dir=tmp_path, device="cpu"
+            "AllenInstitute/BG-human-dilatedCNN", token="tok", cache_dir=tmp_path, device="cpu"
         )
         hub_probe.assert_not_called()
         assert result is model and model.training
@@ -473,6 +494,23 @@ class TestBundledRegistry:
             token="tok",
         )
         alphagenome_cls.from_pretrained.assert_called_once_with(str(weights))
+        hub_probe.assert_not_called()
+        assert model.model is pretrained and not model.training
+
+    @pytest.mark.parametrize("name", list(ALPHAGENOME_NAMES))
+    def test_alphagenome_zoo_name_downloads_like_its_descriptor(self, name, tmp_path, hub_probe):
+        """The AlphaGenome zoo name forwards the caller's token and cache directory, like the config name."""
+        _, repo, filename = ALPHAGENOME_NAMES[name]
+        pretrained = MagicMock()
+        pretrained.heads = {"atac": MagicMock()}
+        weights = tmp_path / filename
+        with (
+            patch("regrex.models.alphagenome.AlphaGenome") as alphagenome_cls,
+            patch("huggingface_hub.hf_hub_download", return_value=str(weights)) as download,
+        ):
+            alphagenome_cls.from_pretrained.return_value = pretrained
+            model = load_model(name, cache_dir=tmp_path, hf_token="tok")
+        download.assert_called_once_with(repo_id=repo, filename=filename, local_dir=str(tmp_path), token="tok")
         hub_probe.assert_not_called()
         assert model.model is pretrained and not model.training
 
@@ -555,11 +593,24 @@ class TestBundledRegistryValidation:
                 {
                     "c": {
                         "_target_": "regrex.models.checkpoint_utils.load_model_from_pretrained",
-                        "source": "alphagenome",
+                        "source": "huggingface_checkpoint",
                     }
                 },
                 ValueError,
-                "only source 'huggingface'",
+                "zoo names support sources",
+            ),
+            (
+                {"m": {"checkpoint": "c", "description": "d"}},
+                {
+                    "c": {
+                        "_target_": "regrex.models.checkpoint_utils.load_model_from_pretrained",
+                        "source": "alphagenome",
+                        "model_name": "org/x",
+                        "cache_dir": "/elsewhere",
+                    }
+                },
+                ValueError,
+                "call-time arguments",
             ),
             (
                 {"m": {"checkpoint": "c", "description": "d"}},

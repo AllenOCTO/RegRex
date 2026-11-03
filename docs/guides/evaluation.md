@@ -21,7 +21,7 @@ The top-level config is `conf/config_evaluate.yaml`:
 ```yaml
 defaults:
   - eval: example        # which manifest to use
-  - data: single_species_toy
+  - data: demo/single_species
   - _self_
 
 seed: 42
@@ -91,8 +91,8 @@ omit its `datamodule` argument to inherit the shared value, or pass
 from regrex.evaluation.prepare_manifest import build_stage1_entry
 
 entry = build_stage1_entry(
-    dataset="single_species_toy",
-    datamodule="toy",
+    dataset="demo/single_species",
+    datamodule="demo/default",
     model="/path/to/checkpoint.ckpt",
 )
 ```

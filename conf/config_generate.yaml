@@ -23,3 +23,8 @@ hydra:
     chdir: false
   run:
     dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${now:%Y-%m-%d}/${now:%H-%M-%S}
+  # A --multirun sweep gives every job its own directory under the sweep, so
+  # parallel designs never overwrite each other's sequences.
+  sweep:
+    dir: ${oc.env:HYDRA_OUTPUT_DIR,hydraruns}/${name}/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    subdir: job${hydra.job.num}

@@ -50,6 +50,7 @@ from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
 from regrex._config import _config_path
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
 from regrex.models.base import BaseModel
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume
@@ -187,148 +188,149 @@ def fit(
     logger.info("Initializing data module...")
     datamodule = hydra.utils.instantiate(cfg.data)
 
-    # Setup data to get target_names for model initialization
-    datamodule.setup(stage="train")
-    target_names = datamodule.train_dataset.celltype_names
-
-    # Use target_names from model config if explicitly set (training only)
-    if not is_finetuning and cfg.model.get("target_names") is not None:
-        target_names = cfg.model.target_names
-        logger.info(f"Using target_names from model config ({len(target_names)} tracks)")
-    else:
-        logger.info(f"Using target_names from data module ({len(target_names)} tracks)")
-
-    if is_finetuning:
-        logger.info(
-            f"Finetuning for {len(target_names)} tracks: {target_names[:5]}{'...' if len(target_names) > 5 else ''}"
-        )
-        logger.info("Initializing model for finetuning...")
-        logger.info("Finetuning configuration:")
-        pretrained_cfg = cfg.finetuning.get("pretrained_model") or {}  # null: a supplied network
-        for key, label in (
-            ("name", "Pretrained model"),
-            ("model_name", "Pretrained model"),
-            ("checkpoint_path", "Checkpoint"),
-        ):
-            if key in pretrained_cfg:
-                logger.info(f"  {label}: {pretrained_cfg.get(key)}")
-                break
-        if cfg.finetuning.get("adapter"):
-            logger.info(f"  Head: {cfg.finetuning.adapter.get('_target_')}")
+    try:
+        # Discover model metadata without constructing Zarr datasets before worker launch.
+        if isinstance(datamodule, ZarrDataModule):
+            datamodule.set_training_requirements(cfg)
+            datamodule.begin_validation_run()
+            target_names, input_length = datamodule.model_metadata()
         else:
-            logger.info("  Adapter: none (pretrained model is used unchanged)")
-        freezing = cfg.finetuning.get("freezing") or {}  # null freezing: everything trains
-        if "freeze_groups" in freezing:
-            logger.info(f"  Freeze groups: {freezing.get('freeze_groups')}")
-        elif "unfreeze_groups" in freezing:
-            logger.info(f"  Unfreeze groups: {freezing.get('unfreeze_groups')}")
-        model_config = cfg.get("model_config", {})
-    else:
-        logger.info(f"Initializing {model_choice} model in {cfg.mode} mode...")
-        model_config = cfg.model
+            datamodule.setup(stage="train")
+            target_names = datamodule.train_dataset.celltype_names
+            input_length = datamodule.input_length
 
-    model = BaseLightningModule(
-        mode=cfg.mode,
-        species=cfg.data.species,
-        target_names=target_names,
-        model_config=model_config,
-        optimizer_config=cfg.optimizer,
-        scheduler_config=cfg.get("scheduler"),
-        loss_fn_config=None if loss is not None else cfg.get("loss"),  # a live loss is not rebuilt on reload
-        learning_rate=cfg.learning_rate,
-        train_metrics_config=cfg.metrics.train_metrics,
-        val_metrics_config=cfg.metrics.val_metrics,
-        finetuning_config=cfg.get("finetuning"),
-        input_length=datamodule.input_length,
-        network=network,
-        loss_fn=loss,
-    )
+        # Use target_names from model config if explicitly set (training only)
+        if not is_finetuning and cfg.model.get("target_names") is not None:
+            target_names = cfg.model.target_names
+            logger.info(f"Using target_names from model config ({len(target_names)} tracks)")
+        else:
+            logger.info(f"Using target_names from data module ({len(target_names)} tracks)")
 
-    # Instantiate callbacks
-    logger.info("Setting up callbacks...")
-    metadata = RunMetadata(cfg, extra=provenance)
-    callbacks = [metadata, *callbacks]
-    configured = [*_instantiate_callbacks(cfg), *callbacks]
+        if is_finetuning:
+            logger.info(
+                f"Finetuning for {len(target_names)} tracks: {list(target_names)[:5]}{'...' if len(target_names) > 5 else ''}"
+            )
+            logger.info("Initializing model for finetuning...")
+            logger.info("Finetuning configuration:")
+            pretrained_cfg = cfg.finetuning.get("pretrained_model") or {}  # null: a supplied network
+            for key, label in (
+                ("name", "Pretrained model"),
+                ("model_name", "Pretrained model"),
+                ("checkpoint_path", "Checkpoint"),
+            ):
+                if key in pretrained_cfg:
+                    logger.info(f"  {label}: {pretrained_cfg.get(key)}")
+                    break
+            if cfg.finetuning.get("adapter"):
+                logger.info(f"  Head: {cfg.finetuning.adapter.get('_target_')}")
+            else:
+                logger.info("  Adapter: none (pretrained model is used unchanged)")
+            freezing = cfg.finetuning.get("freezing") or {}  # null freezing: everything trains
+            if "freeze_groups" in freezing:
+                logger.info(f"  Freeze groups: {freezing.get('freeze_groups')}")
+            elif "unfreeze_groups" in freezing:
+                logger.info(f"  Unfreeze groups: {freezing.get('unfreeze_groups')}")
+            model_config = cfg.get("model_config", {})
+        else:
+            logger.info(f"Initializing {model_choice} model in {cfg.mode} mode...")
+            model_config = cfg.model
 
-    # Instantiate logger (with W&B run continuity when a previous run_id exists)
-    lightning_logger = setup_logger_with_wandb_resume(cfg, run_dir, resume=resume)
-
-    # Instantiate trainer
-    logger.info("Initializing trainer...")
-    trainer = hydra.utils.instantiate(
-        cfg.trainer,
-        callbacks=configured,
-        logger=lightning_logger,
-    )
-
-    # Log configuration summary
-    logger.info(f"{'Finetuning' if is_finetuning else 'Training'} configuration:")
-    logger.info(f"  Max epochs: {trainer.max_epochs}")
-    logger.info(f"  Devices: {trainer.num_devices}")
-    logger.info(f"  Accelerator: {trainer.accelerator}")
-    logger.info(f"  Precision: {trainer.precision}")
-    if cfg.matmul_precision is not None:
-        logger.info(f"  Matmul precision: {cfg.matmul_precision}")
-    logger.info(f"  Gradient clip: {trainer.gradient_clip_val}")
-    logger.info(f"  Seed: {cfg.seed}")
-    logger.info(f"  Learning rate: {cfg.learning_rate}")
-    logger.info(f"  Batch size: {cfg.data.batch_size}")
-
-    # Log dataset sizes
-    logger.info("Dataset sizes:")
-    if datamodule.train_dataset is not None:
-        logger.info(f"  Train dataset size: {len(datamodule.train_dataset)}")
-    if datamodule.val_dataset is not None:
-        logger.info(f"  Validation dataset size: {len(datamodule.val_dataset)}")
-    if datamodule.test_dataset is not None:
-        logger.info(f"  Test dataset size: {len(datamodule.test_dataset)}")
-
-    # Fit (Stage 1 when two-stage finetuning is enabled)
-    logger.info(f"Starting {'finetuning' if is_finetuning else 'training'}...")
-    # Reseed after construction, so training draws the same stream whether the model was built
-    # here, loaded, or supplied already built (Training.run builds it under its own seeded scope).
-    L.seed_everything(cfg.seed, workers=True)
-    trainer.fit(
-        model=model,
-        datamodule=datamodule,
-        ckpt_path=resolve_ckpt_path(cfg, run_dir) if resume else None,
-    )
-
-    # Stage 2 (two-stage finetuning): reload the best Stage-1 checkpoint, unfreeze the
-    # backbone group(s), and continue training the whole model at second_stage_lr.
-    two_stage = cfg.get("two_stage")
-    if two_stage is not None and two_stage.get("enabled", False):
-        # Config was preflighted before Stage 1 (see _validate_two_stage_config); only the
-        # best-checkpoint existence can fail here, and that is guarded in run_second_stage.
-        stage1_best = trainer.checkpoint_callback.best_model_path if trainer.checkpoint_callback else ""
-        model, trainer = run_second_stage(
-            stage1_best_ckpt=stage1_best,
-            module_class=BaseLightningModule,
-            second_stage_lr=two_stage.second_stage_lr,
-            second_stage_epochs=two_stage.second_stage_epochs,
-            unfreeze_groups=list(two_stage.get("unfreeze_groups", ["encoder"])),
-            datamodule=datamodule,
-            # Stage 2 gets fresh callbacks in a stage2/ subdir so its checkpoints don't
-            # collide with Stage 1's (which stay in the run's base checkpoint dir).
-            make_trainer=lambda max_epochs: hydra.utils.instantiate(
-                cfg.trainer,
-                callbacks=[*_instantiate_callbacks(cfg, ckpt_subdir="stage2"), *callbacks],
-                logger=lightning_logger,
-                max_epochs=max_epochs,
-            ),
+        model = BaseLightningModule(
+            mode=cfg.mode,
+            species=cfg.data.species,
+            target_names=target_names,
+            model_config=model_config,
+            optimizer_config=cfg.optimizer,
+            scheduler_config=cfg.get("scheduler"),
+            loss_fn_config=None if loss is not None else cfg.get("loss"),  # a live loss is not rebuilt on reload
+            learning_rate=cfg.learning_rate,
+            train_metrics_config=cfg.metrics.train_metrics,
+            val_metrics_config=cfg.metrics.val_metrics,
+            finetuning_config=cfg.get("finetuning"),
+            input_length=input_length,
+            network=network,
+            loss_fn=loss,
         )
 
-    # Held-out evaluation lives in regrex/inference.py; only run an in-loop test if the
-    # model defines a test_step (BaseLightningModule does not).
-    _run_inloop_test(trainer, model, datamodule)
+        # Instantiate callbacks
+        logger.info("Setting up callbacks...")
+        metadata = RunMetadata(cfg, extra=provenance)
+        callbacks = [metadata, *callbacks]
+        configured = [*_instantiate_callbacks(cfg), *callbacks]
 
-    logger.info(f"{'Finetuning' if is_finetuning else 'Training'} complete!")
+        # Instantiate logger (with W&B run continuity when a previous run_id exists)
+        lightning_logger = setup_logger_with_wandb_resume(cfg, run_dir, resume=resume)
 
-    # Log final checkpoint paths
-    if trainer.checkpoint_callback:
-        logger.info(f"Best model checkpoint: {trainer.checkpoint_callback.best_model_path}")
-        logger.info(f"Last checkpoint: {trainer.checkpoint_callback.last_model_path}")
-    return FitOutcome(model, trainer, datamodule, metadata)
+        # Instantiate trainer
+        logger.info("Initializing trainer...")
+        trainer = hydra.utils.instantiate(
+            cfg.trainer,
+            callbacks=configured,
+            logger=lightning_logger,
+        )
+
+        # Log configuration summary
+        logger.info(f"{'Finetuning' if is_finetuning else 'Training'} configuration:")
+        logger.info(f"  Max epochs: {trainer.max_epochs}")
+        logger.info(f"  Devices: {trainer.num_devices}")
+        logger.info(f"  Accelerator: {trainer.accelerator}")
+        logger.info(f"  Precision: {trainer.precision}")
+        if cfg.matmul_precision is not None:
+            logger.info(f"  Matmul precision: {cfg.matmul_precision}")
+        logger.info(f"  Gradient clip: {trainer.gradient_clip_val}")
+        logger.info(f"  Seed: {cfg.seed}")
+        logger.info(f"  Learning rate: {cfg.learning_rate}")
+        logger.info(f"  Batch size: {cfg.data.batch_size}")
+
+        # Fit (Stage 1 when two-stage finetuning is enabled)
+        logger.info(f"Starting {'finetuning' if is_finetuning else 'training'}...")
+        # Reseed after construction, so training draws the same stream whether the model was built
+        # here, loaded, or supplied already built (Training.run builds it under its own seeded scope).
+        L.seed_everything(cfg.seed, workers=True)
+        trainer.fit(
+            model=model,
+            datamodule=datamodule,
+            ckpt_path=resolve_ckpt_path(cfg, run_dir) if resume else None,
+        )
+
+        # Stage 2 (two-stage finetuning): reload the best Stage-1 checkpoint, unfreeze the
+        # backbone group(s), and continue training the whole model at second_stage_lr.
+        two_stage = cfg.get("two_stage")
+        if two_stage is not None and two_stage.get("enabled", False):
+            # Config was preflighted before Stage 1 (see _validate_two_stage_config); only the
+            # best-checkpoint existence can fail here, and that is guarded in run_second_stage.
+            stage1_best = trainer.checkpoint_callback.best_model_path if trainer.checkpoint_callback else ""
+            model, trainer = run_second_stage(
+                stage1_best_ckpt=stage1_best,
+                module_class=BaseLightningModule,
+                second_stage_lr=two_stage.second_stage_lr,
+                second_stage_epochs=two_stage.second_stage_epochs,
+                unfreeze_groups=list(two_stage.get("unfreeze_groups", ["encoder"])),
+                datamodule=datamodule,
+                # Stage 2 gets fresh callbacks in a stage2/ subdir so its checkpoints don't
+                # collide with Stage 1's (which stay in the run's base checkpoint dir).
+                make_trainer=lambda max_epochs: hydra.utils.instantiate(
+                    cfg.trainer,
+                    callbacks=[*_instantiate_callbacks(cfg, ckpt_subdir="stage2"), *callbacks],
+                    logger=lightning_logger,
+                    max_epochs=max_epochs,
+                ),
+            )
+
+        # Held-out evaluation lives in regrex/inference.py; only run an in-loop test if the
+        # model defines a test_step (BaseLightningModule does not).
+        _run_inloop_test(trainer, model, datamodule)
+
+        logger.info(f"{'Finetuning' if is_finetuning else 'Training'} complete!")
+
+        # Log final checkpoint paths
+        if trainer.checkpoint_callback:
+            logger.info(f"Best model checkpoint: {trainer.checkpoint_callback.best_model_path}")
+            logger.info(f"Last checkpoint: {trainer.checkpoint_callback.last_model_path}")
+        return FitOutcome(model, trainer, datamodule, metadata)
+    finally:
+        if isinstance(datamodule, ZarrDataModule):
+            datamodule.end_validation_run()
 
 
 @hydra.main(version_base=None, config_path=_config_path(), config_name="config_train")

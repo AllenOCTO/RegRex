@@ -17,14 +17,14 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data.annotations import InvalidAnnotationError
-from regrex.data.dataset_store import (
+from regrex.data.storage.annotation_storage import resolve
+from regrex.data.storage.annotations import InvalidAnnotationError
+from regrex.data.storage.dataset_store import (
     DATASET_SCHEMA_VERSION,
     INVENTORY_ATTR,
     UnsupportedDatasetError,
     read_inventory,
     read_schema_version,
-    resolve,
 )
 from regrex.utils.sequence_encoding import NUM_BASES
 from tests.data.store_helpers import make_store
@@ -358,9 +358,9 @@ def test_already_converted_but_invalid_annotation_raises(tmp_path, convert):
 
 def test_retry_after_registration_failure_succeeds(tmp_path, convert, monkeypatch):
     store = _build_legacy(tmp_path / "ds")
-    import regrex.data.dataset_store as dataset_store_module
+    from regrex.data.storage import annotation_storage
 
-    original = dataset_store_module._load_checked
+    original = annotation_storage._load_checked
     calls = {"n": 0}
 
     def flaky(*args, **kwargs):
@@ -369,7 +369,7 @@ def test_retry_after_registration_failure_succeeds(tmp_path, convert, monkeypatc
             raise RuntimeError("simulated registration failure")
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(dataset_store_module, "_load_checked", flaky)
+    monkeypatch.setattr(annotation_storage, "_load_checked", flaky)
 
     with pytest.raises(RuntimeError, match="simulated registration failure"):
         convert.convert_parquet_annotations(store)

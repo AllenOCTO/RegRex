@@ -6,9 +6,9 @@ import pandas as pd
 import pytest
 import torch
 
-from regrex.data.sequence_data import SequenceData
-from regrex.data.variant_data import _normalise_chrom
-from regrex.data.variant_data import _parse_gwas_allele as _parse_risk_allele
+from regrex.data.inputs.sequence_data import SequenceData
+from regrex.data.inputs.variant_data import _normalise_chrom
+from regrex.data.inputs.variant_data import _parse_gwas_allele as _parse_risk_allele
 from regrex.inference import _load_seq_data, load_sequences_from_fasta, load_sequences_from_tabular
 from regrex.inference_tasks import (
     run_contributions,
@@ -22,7 +22,7 @@ from regrex.inference_tasks import (
 from regrex.utils.sequence_encoding import PADDING_INDEX
 
 # Re-use the ConvScalarModel from interpretation tests — it has hookable layers
-from tests.interpretation.conftest import ConvScalarModel
+from tests.interpretation.conftest import ConvScalarModel, MultiSpeciesModel
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -563,7 +563,7 @@ class TestRunContributions:
                 },
                 "method": {
                     "name": "contributions",
-                    "algorithm": "saliency_map",
+                    "algorithm": "saliency",
                     "target_idx": None,
                     "style": "bar",
                     "n_sequences": 2,
@@ -577,6 +577,126 @@ class TestRunContributions:
         assert (tmp_path / "contributions_1.png").exists()
         # Only asked for 2
         assert not (tmp_path / "contributions_2.png").exists()
+
+    @pytest.mark.parametrize(
+        ("algorithm", "expected"),
+        [
+            ("integrated_gradients", {"baseline_type": "zeros", "num_steps": 3, "num_baselines": 2}),
+            ("ism", {"positions": (4, 12)}),
+        ],
+    )
+    def test_contributions_pass_python_api_options(self, conv_model, tmp_path: Path, algorithm, expected):
+        """The CLI passes bins, reduce_bins, method options and a per-row seed like regrex.contributions."""
+        from unittest.mock import patch
+
+        from omegaconf import OmegaConf
+
+        from regrex.interpretation import contribution_scores
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)] * 2
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=pd.DataFrame({"sequence": seqs}))
+        cfg = OmegaConf.create(
+            {
+                "seed": 7,
+                "species": None,
+                "plot": {"dpi": 50, "max_plot_points": 50000},
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
+                "method": {
+                    "name": "contributions",
+                    "algorithm": algorithm,
+                    "target_idx": 0,
+                    "style": "bar",
+                    "n_sequences": 2,
+                    "batch_size": 1,
+                    "reduce_bins": "mean",
+                    "bins": [0, 1],
+                    "positions": [4, 12],
+                    "baseline_type": "zeros",
+                    "num_steps": 3,
+                    "num_baselines": 2,
+                },
+            }
+        )
+        with patch("regrex.interpretation.contribution_scores", wraps=contribution_scores) as spy:
+            run_contributions(conv_model, seq_data, cfg, tmp_path)
+
+        assert spy.call_count == 2
+        for row, call in enumerate(spy.call_args_list):
+            options = {
+                key: value for key, value in call.kwargs.items() if key not in ("target_idx", "method", "species")
+            }
+            seeded = {"seed": 7 + row} if algorithm == "integrated_gradients" else {}
+            assert options == {"batch_size": 1, "reduce_bins": "mean", "bins": (0, 1), **expected, **seeded}
+
+    @pytest.mark.parametrize(("targets", "expected"), [("all", [0, 1, 2]), ("track_[12]", [1, 2])])
+    def test_contributions_string_targets(self, conv_model, tmp_path: Path, targets, expected):
+        """``targets`` as "all" or a track-name pattern explains each matching track (#478)."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=pd.DataFrame({"sequence": seqs}))
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "plot": {"dpi": 50, "max_plot_points": 50000},
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
+                "method": {
+                    "name": "contributions",
+                    "algorithm": "saliency",
+                    "targets": targets,
+                    "style": "bar",
+                    "n_sequences": 1,
+                    "batch_size": 1,
+                },
+            }
+        )
+
+        run_contributions(conv_model, seq_data, cfg, tmp_path)
+        written = sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("contributions_*.png"))
+        assert written == [f"by_target/target_{i}/contributions_seq0_target{i}.png" for i in expected]
+
+    def test_contributions_string_targets_use_the_prediction_species(self, tmp_path: Path):
+        """targets="all" with species=mouse selects the mouse head's tracks, not the human ones."""
+        from omegaconf import OmegaConf
+
+        model = MultiSpeciesModel(seq_len=SEQ_LEN).eval()
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        seq_data = SequenceData.from_model(seqs, model=model, metadata_df=pd.DataFrame({"sequence": seqs}))
+        cfg = OmegaConf.create(
+            {
+                "species": "mouse",
+                "plot": {"dpi": 50, "max_plot_points": 50000},
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
+                "method": {
+                    "name": "contributions",
+                    "algorithm": "saliency",
+                    "targets": "all",
+                    "style": "bar",
+                    "n_sequences": 1,
+                    "batch_size": 1,
+                },
+            }
+        )
+
+        run_contributions(model, seq_data, cfg, tmp_path)
+        written = sorted(path.parent.name for path in tmp_path.rglob("contributions_*.png"))
+        assert written == ["target_0", "target_1", "target_2"]
+
+        mixed = pd.DataFrame({"sequence": seqs * 2, "species": ["human", "mouse"]})
+        cfg.data.species_column = "species"
+        cfg.method.n_sequences = 2
+        mixed_data = SequenceData.from_model(seqs * 2, model=model, metadata_df=mixed)
+        with pytest.raises(ValueError, match="run one species at a time"):
+            run_contributions(model, mixed_data, cfg, tmp_path)
+
+        # Index modes name the same positions in every head, so mixed rows are fine.
+        cfg.method.targets = {"mode": "range", "start": 0, "end": 2}
+        by_index = tmp_path / "by_index"
+        by_index.mkdir()
+        run_contributions(model, mixed_data, cfg, by_index)
+        written = {path.parent.name for path in by_index.rglob("contributions_*.png")}
+        assert written == {"target_0", "target_1"}
+        assert len(list(by_index.rglob("contributions_*.png"))) == 4  # 2 rows x 2 targets
 
     def test_contributions_respects_n_sequences_cap(self, conv_model, tmp_path: Path):
         """When n_sequences > len(sequences), process all without error."""
@@ -597,7 +717,7 @@ class TestRunContributions:
                 },
                 "method": {
                     "name": "contributions",
-                    "algorithm": "saliency_map",
+                    "algorithm": "saliency",
                     "target_idx": None,
                     "style": "bar",
                     "n_sequences": 100,
@@ -664,7 +784,10 @@ class TestRunContributions:
                 "method": {
                     "name": "contributions",
                     "backend": "gradient",
-                    "algorithm": "integrated_grad",
+                    "algorithm": "integrated_gradients",
+                    "baseline_type": "zeros",
+                    "num_steps": 4,
+                    "num_baselines": 2,
                     "target_idx": 0,
                     "style": "bar",
                     "n_sequences": 1,

@@ -25,12 +25,12 @@ import torch
 import yaml
 
 import regrex as rr
-from regrex.data.lightning_datamodule import ZarrDataModule
-from regrex.data.mpra_preparation import prepare_mpra_store
-from regrex.data.sequence_regression import SequenceRegressionDataModule
-from regrex.data.splitters import ColumnSplitter, KFoldSplitter
-from regrex.data.table_export import prepare_table_store
-from regrex.data.table_preparation import AnnotationColumn, CategoricalTarget, ContinuousTargets
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
+from regrex.data.loading.sequence_regression import SequenceRegressionDataModule
+from regrex.data.preparation.mpra_preparation import prepare_mpra_store
+from regrex.data.preparation.splitters import ColumnSplitter, KFoldSplitter
+from regrex.data.preparation.table_export import prepare_table_store
+from regrex.data.preparation.table_preparation import AnnotationColumn, CategoricalTarget, ContinuousTargets
 from regrex.training.run_metadata import RUN_METADATA_KEY
 from tests.data.mpra_fixtures import write_lentimpra_table
 from tests.experiments.test_training_run import (
@@ -44,6 +44,9 @@ from tests.experiments.test_training_run import (
     _state,
     _training,
 )
+
+# Every case prepares a store, launches training in a fresh process and reloads a checkpoint.
+pytestmark = pytest.mark.slow
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SPECIES = "Homo_sapiens"

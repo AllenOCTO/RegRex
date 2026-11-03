@@ -54,3 +54,7 @@ borzoi-pretrained-2:
 borzoi-pretrained-3:
   checkpoint: borzoi_replicate_3
   description: "Pretrained Borzoi from Calico (https://doi.org/10.1038/s41588-024-02053-6), ported to Pytorch https://huggingface.co/collections/johahi/borzoi-models"
+
+alphagenome-pretrained:
+  checkpoint: alphagenome_all_folds
+  description: "Pretrained AlphaGenome from DeepMind (https://doi.org/10.1038/s41586-025-09956-y), all-folds weights ported to PyTorch https://huggingface.co/gtca/alphagenome_pytorch"

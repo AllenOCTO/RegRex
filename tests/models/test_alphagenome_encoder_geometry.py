@@ -14,6 +14,9 @@ from regrex.models.head_builder import attach_head, resolve_head_config
 
 from .test_alphagenome_wrapper import _BIN_SIZE, _TEST_BINS, _TEST_INPUT, mock_alphagenome_cls  # noqa: F401
 
+# All cases execute the real encoder; lightweight geometry contracts live in the wrapper tests.
+pytestmark = pytest.mark.slow
+
 _FLATTEN_AUTO = {
     "_target_": "regrex.models.readout_head.ScalarReadoutHead",
     "attach": "encoder",

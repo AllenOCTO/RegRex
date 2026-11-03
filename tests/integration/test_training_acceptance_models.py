@@ -9,9 +9,10 @@ ModelCheckpoint callback. The selected checkpoint is reloaded through the shared
 validation batch.
 
 Enformer and Borzoi run reduced-width real wrappers. AlphaGenome has no size options, so
-its cases build the full ~450M-parameter architecture with random weights and are
-marked ``slow``. Nothing here downloads weights; pretrained launches and the evidence
-matrix are in ``docs/guides/training_acceptance.md``.
+its cases build the full ~450M-parameter architecture with random weights and are marked
+``slow`` and ``heavy``: they run only with ``--run-heavy`` (see ``tests/conftest.py``).
+Nothing here downloads weights; pretrained launches and the evidence matrix are in
+``docs/guides/training_acceptance.md``.
 """
 
 import importlib.util
@@ -86,8 +87,15 @@ FAMILIES = {
         batch_norm=False,  # its RMSBatchNorm always normalizes with the stored running_var
     ),
 }
-_SLOW = {"alphagenome": "full-width AlphaGenome: ~450M parameters, multi-GB checkpoints"}
-FAMILY_PARAMS = [pytest.param(name, marks=[pytest.mark.slow] if name in _SLOW else []) for name in FAMILIES]
+_HEAVY = {"alphagenome": "full-width AlphaGenome (~450M parameters): ~38 GB RAM, ~10 GB of temporary checkpoints"}
+FAMILY_PARAMS = [
+    pytest.param(
+        name,
+        marks=([pytest.mark.slow] if name != "dilated_cnn" else [])
+        + ([pytest.mark.heavy(_HEAVY[name])] if name in _HEAVY else []),
+    )
+    for name in FAMILIES
+]
 
 
 def _compose(config_name: str, overrides: list[str]) -> DictConfig:

@@ -19,9 +19,9 @@
 _target_: regrex.generating.generator.LedidiGenerator
 models:
   - _target_: regrex.models.model_zoo.load_model
-    name: "AllenInstitute/BG-human-dilatedCNN-v2"
+    name: "AllenInstitute/BG-human-dilatedCNN"
   - _target_: regrex.models.model_zoo.load_model
-    name: "AllenInstitute/BG-macaque-dilatedCNN-v2"
+    name: "AllenInstitute/BG-macaque-dilatedCNN"
 
 target_configs:
   - track_targets:
@@ -47,7 +47,8 @@ ledidi_params:
   input_loss: ???   # set via loss@ override (e.g. loss@generator.ledidi_params.input_loss=l1)
   output_loss: ???  # set via loss@ override (e.g. loss@generator.ledidi_params.output_loss=poisson)
   n_repeats: 1
-  n_samples: 10
+  n_samples: 10        # draws from the fitted best distribution; null returns the
+                       # retained optimization batch (batch_size candidates) instead
   tau: 1.0
   l: 0              # input loss weight (0 = focus entirely on output loss)
   batch_size: 4
@@ -67,4 +68,4 @@ ledidi_params:
 hard_edit_budget_fraction: null  # strict cumulative cap versus the natural sequence; null is unbound
 logging_config: {}
 log_all_predictions: false
-output_path: ${hydra:run.dir}/generated_sequences
+output_path: ${hydra:runtime.output_dir}/generated_sequences

@@ -62,8 +62,8 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import torch
 
-from regrex.data.sequence_regression import SequenceRegressionDataModule
-from regrex.data.splitters import ColumnSplitter
+from regrex.data.loading.sequence_regression import SequenceRegressionDataModule
+from regrex.data.preparation.splitters import ColumnSplitter
 from regrex.models.model_zoo import load_model
 from regrex.training.metrics import PearsonCorrAcrossBatchPerTarget
 from regrex.utils.logger import setup_logger

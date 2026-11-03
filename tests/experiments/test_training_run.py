@@ -2,7 +2,8 @@
 
 Each family's model config is the packaged one at reduced width (written to a temporary
 ``model/`` directory), trained on a small synthetic store on the CPU. AlphaGenome has no size
-options, so its cases build the full ~450M-parameter architecture and are ``slow``. The
+options, so its cases build the full ~450M-parameter architecture and are ``slow`` and
+``heavy``: they run only with ``--run-heavy`` (see ``tests/conftest.py``). The
 oracle for "the run trained these weights" is the same declaration built under the run seed,
 which reproduces the run's initial weights exactly.
 """
@@ -29,8 +30,8 @@ import regrex as rr
 import regrex.experiments as rexp
 import regrex.train as train_module
 from regrex._config import _config_path
-from regrex.data.annotation_access import add_annotation_variable, add_split
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.storage.annotation_access import add_annotation_variable, add_split
+from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.models._model_state import _ModelState
 from regrex.models.alphagenome import AlphaGenomeWrapper
 from regrex.models.borzoi import BorzoiWrapper
@@ -68,6 +69,8 @@ class Family:
     width: dict  # packaged model config values replaced for a small CPU model
     learning_rate: float = 1e-3
     batch_norm: bool = True  # torch BatchNorm, whose statistics update in train mode
+    n_train: int = 8  # one batch of 4 still steps, updates statistics and selects a checkpoint
+    n_val: int = 4
 
 
 FAMILIES = {
@@ -95,24 +98,35 @@ FAMILIES = {
         8192,
         64,
         {"dim": 48, "depth": 1, "heads": 1, "attn_dim_key": 8, "attn_dim_value": 8},
+        n_train=4,  # each 8192 bp window costs ~37 GFLOP forward through the fixed-width tower
+        n_val=2,
     ),
     # From random weights, Adam at 1e-4 underflows the ATAC head's softplus to all-zero output.
     # Its RMSBatchNorm always normalizes with the stored running_var.
     "alphagenome": Family(AlphaGenomeWrapper, AlphaGenomeAdapter, "profile_regression", 2048, 16, {}, 1e-6, False),
 }
-FAMILY_PARAMS = [pytest.param(name, marks=[pytest.mark.slow] if name == "alphagenome" else []) for name in FAMILIES]
+_HEAVY = {"alphagenome": "full-width AlphaGenome (~450M parameters): tens of GB of RAM, GBs of temporary checkpoints"}
+FAMILY_PARAMS = [
+    pytest.param(
+        name,
+        marks=([pytest.mark.slow] if name != "dilated_cnn" else [])
+        + ([pytest.mark.heavy(_HEAVY[name])] if name in _HEAVY else []),
+    )
+    for name in FAMILIES
+]
 
 
 def _data(root: Path, family: Family, tracks: tuple[str, ...], name: str) -> rr.Data:
     store = make_store(
         root / f"{name}.zarr",
         species="human",
-        n_sequences=12,
+        n_sequences=family.n_train + family.n_val,
         input_length=family.input_length,
         output_bins=family.output_bins,
         track_ids=tracks,
     )
-    add_split(store, "human", "fold_0", ["train"] * 8 + ["val"] * 4, description="Synthetic fold.")
+    split = ["train"] * family.n_train + ["val"] * family.n_val
+    add_split(store, "human", "fold_0", split, description="Synthetic fold.")
     publish_target_metadata(store, "human", {"target": {"kind": "continuous"}})
     return rr.Data(store).select(species="human").split("fold_0")
 
@@ -452,13 +466,18 @@ def _replay_in_cli(exported: Path, out: Path) -> dict:
 
 
 @pytest.mark.parametrize("start", ["declaration", "head_only_checkpoint"])
-def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start):
+@pytest.mark.parametrize("certified", [False, True])
+@pytest.mark.slow
+def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start, certified):
     """Same seed, same experiment: the API run and the CLI run of its YAML end with equal weights.
 
     ``head_only_checkpoint`` starts a full run (``freezing=None``) from a checkpoint saved by a
     head-only run, whose saved freezing must not leak into either path. The scheduler is removed
     (``~scheduler``) for a constant learning rate on both paths.
     """
+    from regrex.data.storage.validation import finalize_dataset
+    from scripts.benchmark_data_startup import _count_work
+
     family = FAMILIES["dilated_cnn"]
     conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
     overrides = [*OVERRIDES, "~scheduler"]
@@ -471,13 +490,23 @@ def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start):
             rr.Model.from_checkpoint(frozen.best_checkpoint, checkpoint_source="local"),
             {"freezing": None},
         )
+    if certified:
+        finalize_dataset(data.config["zarr_root"])
     training = _training(model, data, family, conf, tmp_path / "api", max_epochs=2, overrides=overrides, **freezing)
     exported = training.to_yaml(tmp_path / "replay.yaml")
-    api = training.run()
+    with _count_work() as api_work:
+        api = training.run()
     assert "scheduler" not in api.config
     assert all(p.requires_grad for p in model.module.parameters())
 
-    cli = _replay_in_cli(exported, tmp_path / "cli")
+    with _count_work() as cli_work:
+        cli = _replay_in_cli(exported, tmp_path / "cli")
+    if certified:
+        for counts in (api_work, cli_work):
+            assert counts.stored_sequence_hash_calls == 0
+            assert counts.annotation_schema_calls == 0
+            assert counts.annotation_digest_calls == 0
+            assert counts.check_store_alignment_calls == 0
     last = torch.load(api.last_checkpoint, map_location="cpu", weights_only=False)
     assert cli["global_step"] == last["global_step"] > 0
     # Both paths embed the run metadata; the data identity is the same experiment's.
@@ -491,6 +520,101 @@ def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start):
         torch.testing.assert_close(cli["state_dict"][name], value, rtol=0, atol=0, msg=name)
 
 
+def test_fresh_and_certified_training_have_identical_checkpoints(tmp_path):
+    from regrex.data.storage.validation import finalize_dataset
+    from scripts.benchmark_data_startup import _count_work
+
+    family = FAMILIES["dilated_cnn"]
+    conf = _config_dir(tmp_path, "dilated_cnn", family)
+    data = _data(tmp_path, family, TRACKS, "data")
+    checkpoints = []
+    for certified in (False, True):
+        if certified:
+            finalize_dataset(data.config["zarr_root"])
+        training = _training(
+            rr.Model("tiny_dilated_cnn", config_dirs=[conf]),
+            data,
+            family,
+            conf,
+            tmp_path / ("certified" if certified else "fresh"),
+            seed=123,
+            max_epochs=2,
+        )
+        with _count_work() as work:
+            result = training.run()
+        assert (work.stored_sequence_hash_calls == 0) is certified
+        checkpoints.append(
+            {
+                name: torch.load(path, map_location="cpu", weights_only=False)
+                for name, path in (("best", result.best_checkpoint), ("last", result.last_checkpoint))
+            }
+        )
+    for name in ("best", "last"):
+        fresh, certified = (saved[name] for saved in checkpoints)
+        assert fresh["global_step"] == certified["global_step"] > 0
+        assert fresh["state_dict"].keys() == certified["state_dict"].keys()
+        for key, tensor in fresh["state_dict"].items():
+            torch.testing.assert_close(tensor, certified["state_dict"][key], rtol=0, atol=0, msg=key)
+
+
+@pytest.mark.parametrize("failure", ["callback", "training", "stage2_load"])
+def test_validation_run_is_cleared_after_post_setup_failure(tmp_path, monkeypatch, failure):
+    family = FAMILIES["dilated_cnn"]
+    conf = _config_dir(tmp_path, "dilated_cnn", family)
+    data = _data(tmp_path, family, TRACKS, "data")
+    model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
+    if failure == "stage2_load":
+        initial = _training(model, data, family, conf, tmp_path / "initial").run()
+        model = rr.Model.from_checkpoint(initial.best_checkpoint, checkpoint_source="local")
+    training = _training(model, data, family, conf, tmp_path / "run")
+    exported = training.to_yaml(tmp_path / "failure.yaml")
+    if failure == "stage2_load":
+        config = yaml.safe_load(exported.read_text())
+        config["two_stage"] = {"enabled": True, "second_stage_lr": 1e-4, "second_stage_epochs": 1}
+        exported.write_text(yaml.safe_dump(config))
+
+    modules = []
+
+    class ObserveSetup(train_module.L.Callback):
+        def on_train_start(self, trainer, pl_module):
+            module = trainer.datamodule
+            assert module.validation_report.completed
+            assert module._run_validation is not None
+            assert module._validation_run_active and module._validation_run_managed
+            modules.append(module)
+            if failure == "callback":
+                raise RuntimeError("post-setup failure")
+
+    original_callbacks = train_module._instantiate_callbacks
+    monkeypatch.setattr(
+        train_module, "_instantiate_callbacks", lambda *a, **kw: [*original_callbacks(*a, **kw), ObserveSetup()]
+    )
+    if failure == "training":
+
+        def failed_step(self, *args, **kwargs):
+            raise RuntimeError("post-setup failure")
+
+        monkeypatch.setattr(train_module.BaseLightningModule, "training_step", failed_step)
+    elif failure == "stage2_load":
+        original_stage2 = train_module.run_second_stage
+
+        def failed_stage2(**kwargs):
+            with patch.object(
+                train_module.BaseLightningModule, "load_from_checkpoint", side_effect=RuntimeError("post-setup failure")
+            ):
+                return original_stage2(**kwargs)
+
+        monkeypatch.setattr(train_module, "run_second_stage", failed_stage2)
+
+    with pytest.raises(RuntimeError, match="post-setup failure"):
+        _replay_in_cli(exported, tmp_path / "cli")
+    assert len(modules) == 1
+    assert modules[0]._run_validation is None
+    assert not modules[0]._validation_run_active
+    assert not modules[0]._validation_run_managed
+
+
+@pytest.mark.slow
 def test_first_run_keeps_the_callers_random_state(tmp_path):
     """In a fresh process that has imported only what a user imports, so ``run()`` does the rest."""
     family = FAMILIES["dilated_cnn"]
@@ -571,6 +695,90 @@ def test_default_regression_rejects_non_finite_targets(tmp_path, row, value):
         _training(model, data, family, conf, tmp_path / "run", task="peak_regression").run()
 
 
+@pytest.mark.parametrize(
+    ("kind", "strand", "probability", "error"),
+    [
+        (None, None, 0, "target_kind"),
+        ("continuous", None, 1, "strandedness is undeclared"),
+        ("continuous", None, 0, None),
+        ("continuous", ".", 1, None),
+    ],
+)
+def test_metadata_safety_boundary_in_api_and_cli(tmp_path, kind, strand, probability, error):
+    family = FAMILIES["dilated_cnn"]
+    conf = _config_dir(tmp_path, "dilated_cnn", family)
+    store = make_store(
+        tmp_path / "undeclared.zarr",
+        n_sequences=12,
+        input_length=family.input_length,
+        output_bins=1,
+        track_ids=TRACKS,
+    )
+    add_split(store, "human", "fold_0", ["train"] * 8 + ["val"] * 4, description="Synthetic fold.")
+    if kind is not None:
+        publish_target_metadata(store, "human", {"target": {"kind": kind}})
+    if strand is not None:
+        add_annotation_variable(
+            store, "human", "tracks", "strand", [strand] * len(TRACKS), description="Strand.", role="strand"
+        )
+    data = rr.Data(store).select(species="human").split("fold_0")
+    training = rexp.Training(
+        model=rr.Model("tiny_dilated_cnn", config_dirs=[conf]),
+        data=data,
+        task="peak_regression",
+        max_epochs=1,
+        batch_size=4,
+        num_workers=0,
+        augment=[{"reverse_complement": {"p": probability}}],
+        output_dir=tmp_path / "run",
+        config_dirs=[conf],
+        overrides=OVERRIDES,
+    )
+    exported = training.to_yaml(tmp_path / "undeclared-replay.yaml")
+    if error is not None:
+        with pytest.raises(ValueError, match=error):
+            training.run()
+        with pytest.raises(ValueError, match=error):
+            _replay_in_cli(exported, tmp_path / "cli")
+        assert not list(tmp_path.rglob("*.ckpt"))
+        return
+    result = training.run()
+    assert np.isfinite(result.metrics["val__loss"])
+    declarations = {
+        "human": {"target_metadata": {"target": {"kind": kind}}, "strand_variable": "strand" if strand else None}
+    }
+    assert result.provenance["data_metadata"] == declarations
+    checkpoint = torch.load(result.best_checkpoint, map_location="cpu", weights_only=False)
+    assert checkpoint[RUN_METADATA_KEY]["provenance"]["data_metadata"] == declarations
+    cli = _replay_in_cli(exported, tmp_path / "cli")
+    assert cli["global_step"] > 0
+    assert cli[RUN_METADATA_KEY]["provenance"]["data_metadata"] == declarations
+    source = rr.Data(store).preview()["species"]["human"]
+    assert source["stranded"] is (False if strand else None)
+    assert source["target_metadata"]["target"]["kind"] == kind
+
+
+def test_undeclared_task_requirements_block_api_and_cli(tmp_path):
+    family = FAMILIES["dilated_cnn"]
+    conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
+    training = _training(
+        rr.Model("tiny_dilated_cnn", config_dirs=[conf]),
+        data,
+        family,
+        conf,
+        tmp_path / "run",
+    )
+    exported = training.to_yaml(tmp_path / "undeclared-requirements.yaml")
+    config = yaml.safe_load(exported.read_text())
+    del config["task"]["requires"]
+    exported.write_text(yaml.safe_dump(config))
+    with pytest.raises(ValueError, match="task declares no requirements"):
+        rexp.Training.from_yaml(exported).run()
+    with pytest.raises(ValueError, match="task declares no requirements"):
+        _replay_in_cli(exported, tmp_path / "cli")
+    assert not list(tmp_path.rglob("*.ckpt"))
+
+
 def test_null_config_group_points_to_removal(tmp_path):
     family = FAMILIES["dilated_cnn"]
     conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
@@ -623,7 +831,7 @@ def test_run_refuses_requirements_it_cannot_check(tmp_path):
     assert not (tmp_path / "run").exists()
 
 
-@pytest.mark.parametrize("pairing", [None, [1, 2, 0], [1, 0, 2]])
+@pytest.mark.parametrize("pairing", [None, [1, 2, 0], [0, 1, 2], [1, 0, 2]])
 def test_stranded_reverse_complement_requires_verified_pairing(tmp_path, pairing):
     family = FAMILIES["dilated_cnn"]
     conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
@@ -655,12 +863,69 @@ def test_stranded_reverse_complement_requires_verified_pairing(tmp_path, pairing
     assert any(
         r["rule"] == "requires.augment.reverse_complement" for r in training.preview()["compatibility"]["deferred"]
     )
+    exported = training.to_yaml(tmp_path / "stranded.yaml")
     if pairing == [1, 0, 2]:
         assert np.isfinite(training.run().metrics["val__loss"])
+        assert _replay_in_cli(exported, tmp_path / "cli")["global_step"] > 0
     else:
         with pytest.raises(ValueError, match="track_strand_pair"):
             training.run()
+        with pytest.raises(ValueError, match="track_strand_pair"):
+            _replay_in_cli(exported, tmp_path / "cli")
         assert not list((tmp_path / "run").rglob("*.ckpt"))
+
+
+@pytest.mark.parametrize("allow_stranded", [False, True])
+def test_run_rechecks_strands_published_after_composition(tmp_path, allow_stranded):
+    """A formerly unstranded snapshot cannot bypass current task or pairing requirements."""
+    family = FAMILIES["dilated_cnn"]
+    conf, data = _config_dir(tmp_path, "dilated_cnn", family), _data(tmp_path, family, TRACKS, "data")
+    store = data.config["zarr_root"]
+    add_annotation_variable(
+        store, "human", "tracks", "strand", ["."] * len(TRACKS), description="Initial declaration.", role="strand"
+    )
+    data = rr.Data(store).select(species="human").split("fold_0")
+    task = rexp.TrainingTask(
+        "peak_regression",
+        requires={
+            "data": {"target_kind": ["continuous"]},
+            "model": {"output": "scalar"},
+            "augment": {"reverse_complement": {"stranded": [False, True] if allow_stranded else False}},
+        },
+    )
+    training = rexp.Training(
+        model=rr.Model("tiny_dilated_cnn", config_dirs=[conf]),
+        data=data,
+        task=task,
+        max_epochs=1,
+        batch_size=4,
+        num_workers=0,
+        augment=[{"reverse_complement": {"p": 1.0}}],
+        output_dir=tmp_path / "run",
+        config_dirs=[conf],
+        overrides=OVERRIDES,
+    )
+    assert training.preview()["components"]["data"]["stranded"] is False
+    assert training.preview()["compatibility"]["status"] == "pending"
+
+    # Correct the store after construction, before execution; no worker is reading it.
+    add_annotation_variable(
+        store,
+        "human",
+        "tracks",
+        "strand",
+        ["+", "-", "."],
+        description="Corrected declaration.",
+        role="strand",
+        overwrite=True,
+    )
+    error = "track_strand_pair" if allow_stranded else "not allowed on stranded"
+    # Lightning setup now runs after workers launch; no training batch may execute.
+    with patch.object(train_module.BaseLightningModule, "training_step", autospec=True) as step:
+        with pytest.raises(ValueError, match=error):
+            training.run()
+        step.assert_not_called()
+    assert not list((tmp_path / "run").rglob("*.ckpt"))
 
 
 def test_preconstructed_training_rejects_changed_shared_model_recipe(tmp_path):

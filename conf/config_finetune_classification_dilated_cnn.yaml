@@ -8,7 +8,7 @@
 #   uv run python regrex/train.py --config-name config_finetune_classification_dilated_cnn \
 #     data.table_path=/path/L5ET_scoring_complete.csv \
 #     data.sequence_column=enhancer_sequence data.label_column=strength \
-#     finetuning.pretrained_model.name=AllenInstitute/BG-human-dilatedCNN-v2
+#     finetuning.pretrained_model.name=AllenInstitute/BG-human-dilatedCNN
 defaults:
   - data: sequence_classification
   - logger: wandb
