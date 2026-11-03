@@ -94,6 +94,10 @@ Theme tokens live in `docs/stylesheets/extra.css`; the dark theme uses dark eart
 surfaces and pale text. Keep body text, links, controls, code, and focus indicators
 legible in both themes. The “On this page” menu marks the active section with bold
 text, a subtle background, and a vertical line, including when readers scroll.
+Keep section headings nested under the current page in the navigation. After
+editing the stylesheet, update its `?v=` value in `mkdocs.yml` to the first 12
+characters from `sha256sum docs/stylesheets/extra.css`; this prevents browsers
+from reusing an older stylesheet at the preview URL.
 
 ### Current illustration placements
 

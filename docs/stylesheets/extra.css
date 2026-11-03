@@ -88,10 +88,6 @@
   line-height: 1.65;
 }
 
-.md-content__inner > p {
-  max-width: 80ch;
-}
-
 .md-code__button {
   color: var(--md-default-fg-color--light);
 }

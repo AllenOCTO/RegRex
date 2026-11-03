@@ -30,6 +30,7 @@ theme:
     - navigation.tracking
     - navigation.indexes
     - toc.follow
+    - toc.integrate
     - search.suggest
     - search.highlight
     - search.share
@@ -172,9 +173,10 @@ extra:
     alias: true
 
 extra_css:
-  - stylesheets/extra.css
+  # Refresh this hash when editing the stylesheet so previews do not reuse stale CSS.
+  - stylesheets/extra.css?v=5a6d7fe5e438
 
 extra_javascript:
   - javascripts/tutorial-code.js
 
-copyright: Copyright &copy; 2025 Allen Institute
+copyright: Copyright &copy; 2025-2026 Allen Institute

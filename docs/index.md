@@ -110,10 +110,10 @@ downloaded data and weights, and are not yet part of this documentation version.
 
 ## Before you run
 
-[Install RegRex and set up W&B](getting-started/installation.md#experiment-tracking-with-wb)
-to keep configurations and results together. Put your API key in your local `.env`
-file and select an account or team that can write to the chosen project. W&B tracking
-is recommended; the setup guide also explains how to opt out.
+[Install & set up](getting-started/installation.md) to prepare your environment.
+For W&B tracking, put your API key in your local `.env` file and select an account
+or team that can write to the chosen project. W&B tracking is recommended; the
+setup guide also explains how to opt out.
 
 For the M1 workflow, **prepare the dataset first, then train the DilatedCNN**.
 These are full data and training workflows, not short CPU demonstrations.
