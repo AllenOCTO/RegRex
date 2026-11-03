@@ -167,9 +167,25 @@ steps; use `open_dataset` (above) to load and inspect the result.
 
 ### Data Splits
 
-- **Train/Val/Test**: Use chromosome-based splits (recommended)
-- **Held-out Chromosomes**: Reserve chr1-chr3 for validation/testing
-- **Balance**: Ensure similar amounts of data per split
+<div class="regrex-guide-intro" markdown="1">
+
+<div markdown="1">
+
+- **Train/Val/Test**: Use separate chromosome groups, chosen for your dataset and model.
+- **Validation**: Use validation data for tuning and model selection.
+- **Test**: Keep test data out of fitting and model selection; evaluate after those choices are fixed.
+- **Balance**: Check the size and target coverage of each split.
+
+</div>
+
+<figure class="regrex-pose" markdown="1">
+
+![Professor Rex raises a hand beside two sample boxes, with one behind a striped barrier](../../assets/rex-held-out-display.png){ width="340" height="320" loading="lazy" }
+
+<figcaption>Keep test data out of fitting and model selection.</figcaption>
+</figure>
+
+</div>
 
 ### Quality Control
 

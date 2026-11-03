@@ -11,7 +11,12 @@
 
 ## How generation works
 
+<div class="regrex-guide-intro" markdown="1">
+
+<div markdown="1">
+
 Generation uses [Ledidi](https://github.com/jmschrei/ledidi) to optimize DNA sequences.
+The outputs are model-guided candidates; they still need experimental testing.
 
 The workflow:
 
@@ -19,6 +24,17 @@ The workflow:
 2. The sequence is padded to the model's input length (e.g., 196,608 bp for Enformer)
 3. Ledidi iteratively modifies the design region to push the model's predictions toward target values
 4. Optimized sequences and history are saved
+
+</div>
+
+<figure class="regrex-pose" markdown="1">
+
+![Professor Rex uses tweezers to place a block into a row on a lab bench](../assets/rex-edit-display.png){ width="332" height="320" loading="lazy" }
+
+<figcaption>Optimize predictions, then test the candidates.</figcaption>
+</figure>
+
+</div>
 
 ```console
 Sequence Provider → Padding → Oracle (Model) → Ledidi Optimization → Designed Sequences

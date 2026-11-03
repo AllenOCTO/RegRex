@@ -101,17 +101,28 @@ from reusing an older stylesheet at the preview URL.
 
 ### Current illustration placements
 
-These supplied Rex poses add a small visual cue beside guide prose. Each keeps
-its original transparent PNG, has descriptive alt text and an editable caption,
-and uses `regrex-guide-intro` / `regrex-pose` for responsive layout. Dark mode adds
-a cream backing so the ink outlines remain visible. Keep illustrations outside
-code blocks and scientific plots.
+Rex poses add a small visual cue beside guide prose, with descriptive alt text
+and editable captions. Reuse `regrex-guide-intro` / `regrex-pose` for responsive layout.
+Dark mode adds a cream backing so the ink outlines remain visible. Keep Rex
+beside documentation prose, outside code blocks, scientific plots, and Python APIs.
 
 | Page | Asset | Purpose |
 | --- | --- | --- |
 | [Quick Start](../getting-started/quick-start.md) — before Configuration system | [Rex with pointer](../assets/rex-guide.png) | Introduce real-data tutorials, W&B setup, and the path into configuration. |
 | [Evaluation](../guides/evaluation.md) — before Quick Start | [Rex comparing results](../assets/rex-compare.png) | Reinforce comparison on shared held-out data without implying a winner. |
 | [Finetuning](../guides/finetuning.md#how-finetuning-works) — How finetuning works | [Rex tuning a model](../assets/rex-tune.png) | Illustrate adaptation of pretrained weights without claiming better performance. |
+| [Data preparation](../guides/data-preparation/overview.md#data-splits) — Data Splits | [Held-out Rex](../assets/rex-held-out-display.png) | Separate test data from fitting and model selection. |
+| [Sequence generation](../guides/generation.md#how-generation-works) — How generation works | [Edit Rex](../assets/rex-edit-display.png) | Connect sequence edits to predictions while retaining the need for experiments. |
+
+Guide, Compare, and Tune retain the supplied original transparent PNGs. The two
+`*-display.png` additions are unmodified, reduced, palette-quantized copies from
+[commit `7dd1b3bb`](https://github.com/AllenOCTO/RegRex/commit/7dd1b3bbb5adac1c667a37e411ccb0e8e9b91735)
+in #603: `regrex/plotting/assets/rex_held_out.png` (340 × 320) and
+`regrex/plotting/assets/rex_edit.png` (332 × 320). Their original drawings were not
+available in this checkout. These copies are display assets, not editable source
+artwork; preserve any originals under `docs/assets/` if they become available.
+Only the two PNGs are reused from #603. Review and Samples are not used; the
+existing logo already supplies the guitar pose.
 
 ### Recurring comic universe
 

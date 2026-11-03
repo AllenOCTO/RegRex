@@ -115,5 +115,4 @@ Real-data Enformer attribution tutorials are in review in
 [PR #600](https://github.com/AllenOCTO/RegRex/pull/600): explain HBE1/ALB promoter
 predictions for K562 and HepG2, then compare LDLR mutation effects with measured
 HepG2 MPRA results. These revisions are not yet included in the tutorial pages
-above. The illustrated plotting style is being developed in
-[PR #603](https://github.com/AllenOCTO/RegRex/pull/603).
+above.
