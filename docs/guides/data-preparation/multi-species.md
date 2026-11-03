@@ -230,7 +230,7 @@ Missing declarations remain unknown; see the
 Run the preprocessing script:
 
 ```bash
-uv run python -m regrex.data.zarr_build preprocess=overlap
+uv run python -m regrex.data.preparation.zarr_build preprocess=overlap
 ```
 
 This creates:
@@ -294,6 +294,9 @@ Select it for training with `split_config: {method: annotation, column: <name>}`
 
 <details>
 <summary>Orthology graph details</summary>
+
+The following is historical output from the recorded run, not an import or CLI
+example. Its logger names reflect the package layout at that time.
 
 ```console
 2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
@@ -390,7 +393,7 @@ Select it for training with `split_config: {method: annotation, column: <name>}`
 Create a data module configuration file (e.g., in your own config directory):
 
 ```yaml
-_target_: regrex.data.lightning_datamodule.ZarrDataModule
+_target_: regrex.data.loading.lightning_datamodule.ZarrDataModule
 zarr_root: "/scratch1/basal_ganglia_overlap/dataset.zarr"
 mode: multi-species
 species:
@@ -509,7 +512,7 @@ batch = {
 ### Check split assignments
 
 ```python
-from regrex.data.dataset_store import resolve
+from regrex.data.storage.annotation_storage import resolve
 
 store = "/scratch1/basal_ganglia_overlap/dataset.zarr"
 
@@ -532,7 +535,7 @@ for species in ['Homo_sapiens', 'Macaca_mulatta', 'Callithrix_jacchus']:
 ### Check orthology relationships
 
 ```python
-from regrex.data.dataset_store import resolve
+from regrex.data.storage.annotation_storage import resolve
 
 store = "/scratch1/basal_ganglia_overlap/dataset.zarr"
 

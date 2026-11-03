@@ -2,7 +2,8 @@
 
 Each family's model config is the packaged one at reduced width (written to a temporary
 ``model/`` directory), trained on a small synthetic store on the CPU. AlphaGenome has no size
-options, so its cases build the full ~450M-parameter architecture and are ``slow``. The
+options, so its cases build the full ~450M-parameter architecture and are ``slow`` and
+``heavy``: they run only with ``--run-heavy`` (see ``tests/conftest.py``). The
 oracle for "the run trained these weights" is the same declaration built under the run seed,
 which reproduces the run's initial weights exactly.
 """
@@ -29,8 +30,8 @@ import regrex as rr
 import regrex.experiments as rexp
 import regrex.train as train_module
 from regrex._config import _config_path
-from regrex.data.annotation_access import add_annotation_variable, add_split
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.storage.annotation_access import add_annotation_variable, add_split
+from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.models._model_state import _ModelState
 from regrex.models.alphagenome import AlphaGenomeWrapper
 from regrex.models.borzoi import BorzoiWrapper
@@ -68,6 +69,8 @@ class Family:
     width: dict  # packaged model config values replaced for a small CPU model
     learning_rate: float = 1e-3
     batch_norm: bool = True  # torch BatchNorm, whose statistics update in train mode
+    n_train: int = 8  # one batch of 4 still steps, updates statistics and selects a checkpoint
+    n_val: int = 4
 
 
 FAMILIES = {
@@ -95,24 +98,35 @@ FAMILIES = {
         8192,
         64,
         {"dim": 48, "depth": 1, "heads": 1, "attn_dim_key": 8, "attn_dim_value": 8},
+        n_train=4,  # each 8192 bp window costs ~37 GFLOP forward through the fixed-width tower
+        n_val=2,
     ),
     # From random weights, Adam at 1e-4 underflows the ATAC head's softplus to all-zero output.
     # Its RMSBatchNorm always normalizes with the stored running_var.
     "alphagenome": Family(AlphaGenomeWrapper, AlphaGenomeAdapter, "profile_regression", 2048, 16, {}, 1e-6, False),
 }
-FAMILY_PARAMS = [pytest.param(name, marks=[pytest.mark.slow] if name == "alphagenome" else []) for name in FAMILIES]
+_HEAVY = {"alphagenome": "full-width AlphaGenome (~450M parameters): tens of GB of RAM, GBs of temporary checkpoints"}
+FAMILY_PARAMS = [
+    pytest.param(
+        name,
+        marks=([pytest.mark.slow] if name != "dilated_cnn" else [])
+        + ([pytest.mark.heavy(_HEAVY[name])] if name in _HEAVY else []),
+    )
+    for name in FAMILIES
+]
 
 
 def _data(root: Path, family: Family, tracks: tuple[str, ...], name: str) -> rr.Data:
     store = make_store(
         root / f"{name}.zarr",
         species="human",
-        n_sequences=12,
+        n_sequences=family.n_train + family.n_val,
         input_length=family.input_length,
         output_bins=family.output_bins,
         track_ids=tracks,
     )
-    add_split(store, "human", "fold_0", ["train"] * 8 + ["val"] * 4, description="Synthetic fold.")
+    split = ["train"] * family.n_train + ["val"] * family.n_val
+    add_split(store, "human", "fold_0", split, description="Synthetic fold.")
     publish_target_metadata(store, "human", {"target": {"kind": "continuous"}})
     return rr.Data(store).select(species="human").split("fold_0")
 
@@ -453,6 +467,7 @@ def _replay_in_cli(exported: Path, out: Path) -> dict:
 
 @pytest.mark.parametrize("start", ["declaration", "head_only_checkpoint"])
 @pytest.mark.parametrize("certified", [False, True])
+@pytest.mark.slow
 def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start, certified):
     """Same seed, same experiment: the API run and the CLI run of its YAML end with equal weights.
 
@@ -460,7 +475,7 @@ def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start, cer
     head-only run, whose saved freezing must not leak into either path. The scheduler is removed
     (``~scheduler``) for a constant learning rate on both paths.
     """
-    from regrex.data.validation import finalize_dataset
+    from regrex.data.storage.validation import finalize_dataset
     from scripts.benchmark_data_startup import _count_work
 
     family = FAMILIES["dilated_cnn"]
@@ -506,7 +521,7 @@ def test_exported_yaml_replays_the_same_training_in_the_cli(tmp_path, start, cer
 
 
 def test_fresh_and_certified_training_have_identical_checkpoints(tmp_path):
-    from regrex.data.validation import finalize_dataset
+    from regrex.data.storage.validation import finalize_dataset
     from scripts.benchmark_data_startup import _count_work
 
     family = FAMILIES["dilated_cnn"]
@@ -599,6 +614,7 @@ def test_validation_run_is_cleared_after_post_setup_failure(tmp_path, monkeypatc
     assert not modules[0]._validation_run_managed
 
 
+@pytest.mark.slow
 def test_first_run_keeps_the_callers_random_state(tmp_path):
     """In a fresh process that has imported only what a user imports, so ``run()`` does the rest."""
     family = FAMILIES["dilated_cnn"]

@@ -18,7 +18,7 @@ import hydra
 import torch
 from omegaconf import DictConfig, OmegaConf
 
-from regrex.data.zarr_dataset import create_dataloader
+from regrex.data.loading.zarr_dataset import create_dataloader
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)

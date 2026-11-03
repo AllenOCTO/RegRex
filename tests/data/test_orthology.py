@@ -1,5 +1,5 @@
 """
-Tests for regrex.data.orthology module.
+Tests for regrex.data.preparation.orthology module.
 """
 
 import networkx as nx
@@ -8,16 +8,16 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data.annotation_access import publish_frame
-from regrex.data.annotations import MissingAnnotationError
-from regrex.data.dataset_store import stamp_schema_version
-from regrex.data.orthology import (
+from regrex.data.preparation.orthology import (
     build_orthology_index,
     create_component_splits,
     get_split_indices,
     load_orthology_index,
     save_orthology_index,
 )
+from regrex.data.storage.annotation_access import publish_frame
+from regrex.data.storage.annotations import MissingAnnotationError
+from regrex.data.storage.dataset_store import stamp_schema_version
 
 
 @pytest.fixture

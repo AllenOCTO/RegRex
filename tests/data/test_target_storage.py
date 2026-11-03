@@ -6,9 +6,8 @@ import numpy as np
 import pytest
 import zarr
 
-from regrex.data.dataset_store import UnsupportedDatasetError
-from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
-from regrex.data.target_storage import (
+from regrex.data.storage.dataset_store import UnsupportedDatasetError
+from regrex.data.storage.target_storage import (
     TARGET_MATERIALIZATIONS_ATTR,
     TARGET_METADATA_ATTR,
     TARGET_PIPELINE_FINGERPRINT_ATTR,
@@ -21,6 +20,7 @@ from regrex.data.target_storage import (
     resolve_target_array,
     verify_materialization,
 )
+from regrex.data.targets.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
 from tests.data.store_helpers import make_store
 
 

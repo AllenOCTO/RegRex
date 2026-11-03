@@ -7,8 +7,8 @@ from hydra.core.hydra_config import HydraConfig
 from omegaconf import open_dict
 
 import regrex.train as train_module
-from regrex.data.annotation_access import add_annotation_variable
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.storage.annotation_access import add_annotation_variable
+from regrex.data.storage.target_storage import publish_target_metadata
 from tests.data.store_helpers import make_store
 
 CONF = Path(__file__).resolve().parents[2] / "conf"

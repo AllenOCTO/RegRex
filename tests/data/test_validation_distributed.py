@@ -1,5 +1,6 @@
 """Real two-rank CPU validation, with bounded workers and no external services."""
 
+import functools
 import json
 import multiprocessing
 import os
@@ -19,14 +20,18 @@ import torch.distributed as dist
 import zarr
 from omegaconf import OmegaConf
 
-from regrex.data import annotations, dataset_store, validation
-from regrex.data.validation_session import ValidationSession
+from regrex.data.storage import annotation_storage, annotations, dataset_store, sequence_integrity, validation
+from regrex.data.storage.validation_session import ValidationSession
 from regrex.utils.sequence_encoding import NUM_BASES
 from tests.data.test_validation_session import _module, _store
 
-pytestmark = pytest.mark.skipif(
-    not dist.is_available() or not dist.is_gloo_available(), reason="CPU Gloo distributed support is required"
-)
+# Every case launches fresh CPU ranks and imports the training stack in each process.
+pytestmark = [
+    pytest.mark.slow,
+    pytest.mark.skipif(
+        not dist.is_available() or not dist.is_gloo_available(), reason="CPU Gloo distributed support is required"
+    ),
+]
 
 _WORLD_SIZE = 2
 _PROCESS_TIMEOUT = 90
@@ -51,11 +56,11 @@ class _TrainingProbe(L.LightningModule):
 def _rank_worker(rank, store, rendezvous, output, scenario):
     """Importable spawn target; only setup errors count as validation outcomes."""
     result = {"rank": rank, "pid": os.getpid(), "scans": 0, "checks": 0, "schemas": 0}
-    original_hash = dataset_store._iter_stored_sequence_hashes
+    original_hash = sequence_integrity._iter_stored_sequence_hashes
     original_state = validation._state
     original_make = ValidationSession._snapshot
-    original_load = dataset_store._load_checked
-    original_read = dataset_store._read_annotation
+    original_load = annotation_storage._load_checked
+    original_read = annotation_storage._read_annotation
     original_schema = annotations.validate
 
     def hashed(group, **kwargs):
@@ -112,11 +117,11 @@ def _rank_worker(rank, store, rendezvous, output, scenario):
         species = ("mouse",) if scenario == "scope" and rank == 1 else ("human",)
         timeout = _VALIDATION_TIMEOUT if scenario == "timeout" else _GROUP_TIMEOUT
         with (
-            patch.object(dataset_store, "_iter_stored_sequence_hashes", side_effect=hashed),
+            patch.object(sequence_integrity, "_iter_stored_sequence_hashes", side_effect=hashed),
             patch.object(validation, "_state", side_effect=state),
             patch.object(ValidationSession, "_snapshot", snapshot),
-            patch.object(dataset_store, "_load_checked", side_effect=loaded),
-            patch.object(dataset_store, "_read_annotation", side_effect=read),
+            patch.object(annotation_storage, "_load_checked", side_effect=loaded),
+            patch.object(annotation_storage, "_read_annotation", side_effect=read),
             patch.object(annotations, "validate", side_effect=schema),
         ):
             local_store = Path(store).with_name(f"rank-{rank}.zarr") if scenario == "rank_local" else store
@@ -214,6 +219,19 @@ def _rank_worker(rank, store, rendezvous, output, scenario):
         Path(output).write_text(json.dumps(result), encoding="utf-8")
 
 
+@functools.cache
+def _rank_context() -> multiprocessing.context.BaseContext:
+    """Fork each rank from one server that has already imported this module.
+
+    Each rank still starts as a fresh child process with no test state, but it skips the ~10 s
+    of torch, Lightning and regrex imports a ``spawn`` start pays per rank. The server inherits
+    the environment of the first ``_run_ranks`` call, which every call sets the same way.
+    """
+    context = multiprocessing.get_context("forkserver")
+    context.set_forkserver_preload([__name__])
+    return context
+
+
 def _run_ranks(tmp_path, store, scenario, monkeypatch):
     """Use one wall-clock join deadline, then terminate/kill any stranded child."""
     monkeypatch.setenv("OMP_NUM_THREADS", "1")
@@ -222,7 +240,7 @@ def _run_ranks(tmp_path, store, scenario, monkeypatch):
     monkeypatch.setenv("GLOO_SOCKET_IFNAME", "lo")
     rendezvous = tmp_path / "rendezvous"
     outputs = [tmp_path / f"rank-{rank}.json" for rank in range(_WORLD_SIZE)]
-    context = multiprocessing.get_context("spawn")
+    context = _rank_context()
     processes = []
     try:
         deadline = time.monotonic() + _PROCESS_TIMEOUT
@@ -264,6 +282,18 @@ def _run_ranks(tmp_path, store, scenario, monkeypatch):
             if not process.is_alive():
                 process.close()
         rendezvous.unlink(missing_ok=True)
+
+
+def test_ranks_start_with_this_module_already_imported(tmp_path):
+    """A failed forkserver preload is silent; it would only make every rank import from scratch."""
+    report = tmp_path / "modules.json"
+    # ``exec`` comes from builtins, so starting the child imports nothing from this module.
+    code = f"import json, sys; json.dump({__name__!r} in sys.modules, open({str(report)!r}, 'w'))"
+    process = _rank_context().Process(target=exec, args=(code,))
+    process.start()
+    process.join(timeout=_PROCESS_TIMEOUT)
+    assert process.exitcode == 0
+    assert json.loads(report.read_text()) is True
 
 
 def _assert_failed_without_datasets(results):

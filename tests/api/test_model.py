@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import functools
 import logging
 from collections.abc import Iterator
@@ -18,6 +19,8 @@ from huggingface_hub.errors import RepositoryNotFoundError
 import regrex.api._config_context as config_context
 from regrex import Data, Model, set_config_dirs
 from regrex.models import _checkpoint_reference as ref_module
+from regrex.models import checkpoint_utils, model_zoo
+from regrex.models.alphagenome import ALPHAGENOME_DEFAULT_INPUT_LENGTH
 from regrex.models.base import BaseModel, CutPoint, ModelConstraints
 from regrex.models.dilated_cnn import DilatedCNN, create_dilated_cnn
 from regrex.models.lightning_module import BaseLightningModule
@@ -541,23 +544,217 @@ def test_repo_id_is_unprobed_until_build_and_keeps_error_type(data32: Data, monk
     assert "HF_TOKEN" in note and "hf auth login" in note and "./org/private-model" in note
 
 
-def failing_loader(**params: object) -> BaseModel:
-    """A checkpoint loader whose download is refused."""
-    raise RepositoryNotFoundError("401 private repo")
-
-
+@pytest.mark.parametrize(
+    "error",
+    [
+        RepositoryNotFoundError("401 private repo"),
+        # A wrapper that downloads through ``transformers`` raises a plain OSError offline.
+        OSError("We couldn't connect to 'https://huggingface.co' to load the files"),
+    ],
+    ids=["hub-error", "plain-oserror"],
+)
 @pytest.mark.parametrize("named", [True, False], ids=["checkpoint-config", "mapping"])
-def test_descriptor_loader_errors_keep_their_type_and_note(tmp_path: Path, data32: Data, named: bool) -> None:
-    descriptor = {"_target_": f"{__name__}.failing_loader", "path": "org/private-model"}
+def test_descriptor_loader_errors_keep_their_type_and_note(
+    tmp_path: Path, data32: Data, monkeypatch: pytest.MonkeyPatch, named: bool, error: OSError
+) -> None:
+    def refused(path: str, **call_kwargs: object) -> BaseModel:
+        raise error
+
+    monkeypatch.setattr(checkpoint_utils, "_load_checkpoint_source", refused)
+    descriptor = {"_target_": model_zoo._CHECKPOINT_TARGET, "path": "org/private-model"}
     root = _write_config(tmp_path / "lab", "checkpoint", "lab_private", descriptor)
     checkpoint = "lab_private" if named else descriptor
     model = Model("dilated_cnn", checkpoint=checkpoint, data=data32, config_dirs=[root])
 
-    with pytest.raises(RepositoryNotFoundError) as raised:
+    with pytest.raises(OSError) as raised:
         model._build(seed=0)
+    assert raised.value is error
     note = "\n".join(raised.value.__notes__)
     assert K6_NOTE in note and "HF_TOKEN" in note
     assert ("'lab_private'" if named else "'org/private-model'") in note
+    assert "./" not in note  # only a bare repo ID could also spell a local file
+
+
+class TinyAlphaGenome(torch.nn.Module):
+    """A deterministic stand-in for ``alphagenome_pytorch.AlphaGenome`` with the call contract the wrapper uses.
+
+    Each bin's prediction is its per-base counts times ``weight``, so a test can state
+    the expected output from the input alone. ``forward`` accepts only the call the
+    ``alphagenome_all_folds`` descriptor should produce: the ATAC head at 128 bp in
+    experimental (unscaled) prediction space, channels last.
+    """
+
+    modality = "atac"
+    resolution = 128
+    num_tracks = 3
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.weight = torch.nn.Parameter(torch.zeros(NUM_BASES, self.num_tracks))
+        self.heads: dict[str, object] = {"atac": object()}
+
+    def forward(
+        self,
+        dna_sequence: torch.Tensor,
+        organism_index: torch.Tensor,
+        *,
+        resolutions: tuple[int, ...],
+        heads: tuple[str, ...],
+        channels_last: bool = True,
+        return_scaled_predictions: bool = False,
+    ) -> dict[str, dict[int, torch.Tensor]]:
+        assert heads == (self.modality,), heads
+        assert resolutions == (self.resolution,), resolutions
+        assert channels_last is True and return_scaled_predictions is False
+        batch, length, _ = dna_sequence.shape
+        counts = dna_sequence.reshape(batch, length // self.resolution, self.resolution, NUM_BASES).sum(dim=2)
+        return {self.modality: {self.resolution: counts @ self.weight}}
+
+    @classmethod
+    def from_pretrained(cls, path: str) -> TinyAlphaGenome:
+        """Read *path* as ``torch.load`` does, so a missing file raises ``FileNotFoundError``."""
+        model = cls()
+        model.load_state_dict(torch.load(path, weights_only=True))
+        return model
+
+
+def _local_lightning_descriptor(missing: Path) -> dict[str, Any]:
+    return {"_target_": "regrex.models.checkpoint_utils.load_lightning_checkpoint", "checkpoint_path": str(missing)}
+
+
+def _local_alphagenome_descriptor(missing: Path) -> dict[str, Any]:
+    return {"_target_": model_zoo._PRETRAINED_TARGET, "model_name": str(missing), "source": "alphagenome"}
+
+
+def _alphagenome_weights_path_descriptor(missing: Path) -> dict[str, Any]:
+    """A Hub repo as ``model_name`` with an explicit local ``weights_path`` the wrapper reads instead."""
+    return {
+        "_target_": model_zoo._PRETRAINED_TARGET,
+        "model_name": "org/alphagenome-weights",
+        "source": "alphagenome",
+        "weights_path": str(missing),
+    }
+
+
+@pytest.mark.parametrize(
+    ("describe", "suffix"),
+    [
+        (_local_lightning_descriptor, "best.ckpt"),
+        (_local_alphagenome_descriptor, "alphagenome.pt"),
+        (_alphagenome_weights_path_descriptor, "alphagenome.pt"),
+    ],
+    ids=["lightning", "alphagenome", "alphagenome-weights-path"],
+)
+@pytest.mark.parametrize("named", [True, False], ids=["checkpoint-config", "mapping"])
+def test_local_descriptor_errors_carry_no_hub_note(
+    tmp_path: Path, data32: Data, monkeypatch: pytest.MonkeyPatch, named: bool, describe: Any, suffix: str
+) -> None:
+    """A descriptor whose loader reads a local file has no Hub to reach."""
+    monkeypatch.setattr("regrex.models.alphagenome.AlphaGenome", TinyAlphaGenome)
+    missing = tmp_path / "runs" / suffix
+    descriptor = describe(missing)
+    root = _write_config(tmp_path / "lab", "checkpoint", "lab_local", descriptor)
+    checkpoint = "lab_local" if named else descriptor
+    model = Model("dilated_cnn", checkpoint=checkpoint, data=data32, config_dirs=[root])
+
+    with pytest.raises(FileNotFoundError) as raised:
+        model._build(seed=0)
+    assert str(missing) in str(raised.value)
+    assert not getattr(raised.value, "__notes__", [])
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["checkpoint-config", "mapping"])
+def test_null_alphagenome_weights_path_still_downloads_and_carries_the_note(
+    tmp_path: Path, data32: Data, monkeypatch: pytest.MonkeyPatch, named: bool
+) -> None:
+    """``weights_path: null`` leaves the wrapper downloading, so an offline OSError keeps the note."""
+    error = OSError("We couldn't connect to 'https://huggingface.co' to load the files")
+
+    def offline(**kwargs: object) -> str:
+        raise error
+
+    monkeypatch.setattr("regrex.models.alphagenome.AlphaGenome", TinyAlphaGenome)
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", offline)
+    descriptor = {**_alphagenome_weights_path_descriptor(tmp_path / "unused.pt"), "weights_path": None}
+    root = _write_config(tmp_path / "lab", "checkpoint", "lab_null", descriptor)
+    checkpoint = "lab_null" if named else descriptor
+    model = Model("dilated_cnn", checkpoint=checkpoint, data=data32, config_dirs=[root])
+
+    with pytest.raises(OSError) as raised:
+        model._build(seed=0)
+    assert raised.value is error
+    assert K6_NOTE in "\n".join(raised.value.__notes__)
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["checkpoint-config", "mapping"])
+def test_hub_errors_from_any_descriptor_loader_carry_the_note(
+    tmp_path: Path, data32: Data, monkeypatch: pytest.MonkeyPatch, named: bool
+) -> None:
+    """A Hub error is a download failure whichever loader a descriptor names."""
+    error = RepositoryNotFoundError("401 private repo")
+
+    def refused(repo_id: str, **kwargs: object) -> BaseModel:
+        raise error
+
+    monkeypatch.setattr(checkpoint_utils, "load_hf_checkpoint", refused)
+    descriptor = {"_target_": "regrex.models.checkpoint_utils.load_hf_checkpoint", "repo_id": "org/private-model"}
+    root = _write_config(tmp_path / "lab", "checkpoint", "lab_hub", descriptor)
+    checkpoint = "lab_hub" if named else descriptor
+    model = Model("dilated_cnn", checkpoint=checkpoint, data=data32, config_dirs=[root])
+
+    with pytest.raises(RepositoryNotFoundError) as raised:
+        model._build(seed=0)
+    assert raised.value is error
+    assert K6_NOTE in "\n".join(raised.value.__notes__)
+
+
+def test_alphagenome_pretrained_name_predicts_through_the_public_api(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``Model.from_checkpoint("alphagenome-pretrained")`` yields a live module whose predictions follow its weights."""
+    torch.manual_seed(0)
+    source = TinyAlphaGenome()
+    with torch.no_grad():
+        source.weight.copy_(torch.arange(NUM_BASES * source.num_tracks, dtype=torch.float32).reshape(NUM_BASES, -1))
+    weights = tmp_path / "model_all_folds.safetensors"
+    torch.save(source.state_dict(), weights)
+    monkeypatch.setattr("regrex.models.alphagenome.AlphaGenome", TinyAlphaGenome)
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", lambda **kwargs: str(weights))
+
+    model = Model.from_checkpoint("alphagenome-pretrained")
+    module = model.module
+
+    assert isinstance(module, BaseModel)
+    assert module.input_length == ALPHAGENOME_DEFAULT_INPUT_LENGTH
+    assert module.bin_size == TinyAlphaGenome.resolution
+    assert module.output_bins == ALPHAGENOME_DEFAULT_INPUT_LENGTH // TinyAlphaGenome.resolution
+    assert not module.training and not module.model.training  # the wrapper, not only the inner model, is in eval mode
+
+    x = torch.randint(0, NUM_BASES, (2, module.input_length))
+    predictions = module(x)
+    assert predictions.shape == (2, module.output_bins, TinyAlphaGenome.num_tracks)
+    counts = torch.nn.functional.one_hot(x.reshape(2, module.output_bins, module.bin_size), NUM_BASES).sum(dim=2)
+    expected = counts.float() @ source.weight.detach()
+    torch.testing.assert_close(predictions, expected)
+
+    onehot = indices_to_onehot(x).float().requires_grad_(True)
+    onehot_predictions = module.forward_onehot(onehot)
+    torch.testing.assert_close(onehot_predictions, expected)
+    onehot_predictions.sum().backward()
+    assert onehot.grad is not None and torch.any(onehot.grad != 0)
+
+
+def test_local_checkpoint_read_errors_carry_no_hub_note(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    local = tmp_path / "best.ckpt"
+    local.write_bytes(b"")
+
+    def unreadable(path: Path, *, device: str | None = None) -> BaseModel:
+        raise OSError("disk read failed")
+
+    monkeypatch.setattr(ref_module, "load_lightning_checkpoint", unreadable)
+    with pytest.raises(OSError, match="disk read failed") as raised:
+        Model.from_checkpoint(local)
+    assert not getattr(raised.value, "__notes__", [])  # a local file has no Hub to reach
 
 
 def test_hf_load_errors_carry_the_note(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -566,6 +763,39 @@ def test_hf_load_errors_carry_the_note(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(RepositoryNotFoundError) as raised:
         ref_module._load_checkpoint_reference(ref_module._CheckpointReference("huggingface", "org/repo"))
     assert raised.value is error and K6_NOTE in "\n".join(error.__notes__)
+
+
+_DISK_FAILURES = [
+    PermissionError(errno.EACCES, "Permission denied", "/cache/models--org--repo"),
+    OSError(errno.ENOSPC, "No space left on device", "/cache/blobs/partial"),
+]
+
+
+@pytest.mark.parametrize("error", _DISK_FAILURES, ids=["permission-denied", "disk-full"])
+def test_download_disk_failures_carry_no_hub_note(monkeypatch: pytest.MonkeyPatch, error: OSError) -> None:
+    """A downloading loader can fail on its own disk; that is not a reachability problem."""
+    monkeypatch.setattr(ref_module, "_load_checkpoint_source", MagicMock(side_effect=error))
+    with pytest.raises(OSError) as raised:
+        ref_module._load_checkpoint_reference(ref_module._CheckpointReference("huggingface", "org/repo"))
+    assert raised.value is error
+    assert not getattr(error, "__notes__", [])
+
+
+@pytest.mark.parametrize("error", _DISK_FAILURES, ids=["permission-denied", "disk-full"])
+def test_remote_descriptor_disk_failures_carry_no_hub_note(
+    tmp_path: Path, data32: Data, monkeypatch: pytest.MonkeyPatch, error: OSError
+) -> None:
+    def refused(path: str, **call_kwargs: object) -> BaseModel:
+        raise error
+
+    monkeypatch.setattr(checkpoint_utils, "_load_checkpoint_source", refused)
+    descriptor = {"_target_": model_zoo._CHECKPOINT_TARGET, "path": "org/private-model"}
+    model = Model("dilated_cnn", checkpoint=descriptor, data=data32)
+
+    with pytest.raises(OSError) as raised:
+        model._build(seed=0)
+    assert raised.value is error
+    assert not getattr(error, "__notes__", [])
 
 
 def test_explicit_local_paths_must_exist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

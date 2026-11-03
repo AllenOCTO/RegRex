@@ -11,9 +11,9 @@ import torch
 from hydra import compose, initialize_config_dir
 from hydra.utils import instantiate
 
-from regrex.data.sequence_classification import SequenceClassificationDataModule
-from regrex.data.sequence_regression import SequenceRegressionDataModule
-from regrex.data.splitters import ColumnSplitter, KFoldSplitter
+from regrex.data.loading.sequence_classification import SequenceClassificationDataModule
+from regrex.data.loading.sequence_regression import SequenceRegressionDataModule
+from regrex.data.preparation.splitters import ColumnSplitter, KFoldSplitter
 from regrex.utils.sequence_encoding import IDX_TO_NUC
 from tests.data.mpra_fixtures import write_lentimpra_table
 

@@ -14,7 +14,7 @@ prepare the table once and reuse the store. Two entry points run one shared oper
 | Entry point | When |
 | --- | --- |
 | `SequenceRegressionDataModule.to_store` / `SequenceClassificationDataModule.to_store` | You already describe the table through a datamodule; the sequence column, input length, targets, species, splitter and seed come from it. |
-| `regrex.data.table_export.prepare_table_store` | The same operation with flat arguments and no Lightning. The lentiMPRA recipe (`regrex.data.mpra_preparation.prepare_mpra_store`) wraps it with the assay's defaults. |
+| `regrex.data.preparation.table_export.prepare_table_store` | The same operation with flat arguments and no Lightning. The lentiMPRA recipe (`regrex.data.preparation.mpra_preparation.prepare_mpra_store`) wraps it with the assay's defaults. |
 
 Both take an explicit **preparation policy**:
 
@@ -121,8 +121,8 @@ An already prepared peak table, stored exactly:
 
 ```python
 import regrex
-from regrex.data.sequence_regression import SequenceRegressionDataModule
-from regrex.data.splitters import ColumnSplitter
+from regrex.data.loading.sequence_regression import SequenceRegressionDataModule
+from regrex.data.preparation.splitters import ColumnSplitter
 
 dm = SequenceRegressionDataModule(
     table_path="peaks.tsv",
@@ -194,8 +194,8 @@ report = dm.to_store(
 ### Classification
 
 ```python
-from regrex.data.sequence_classification import SequenceClassificationDataModule
-from regrex.data.splitters import KFoldSplitter
+from regrex.data.loading.sequence_classification import SequenceClassificationDataModule
+from regrex.data.preparation.splitters import KFoldSplitter
 
 dm = SequenceClassificationDataModule(
     table_path="enhancers.tsv",
@@ -218,9 +218,9 @@ reports `kind="categorical"` with the class order, and the tracks are the classe
 required exact length under `strict` and the crop/pad length under `configured`.
 
 ```python
-from regrex.data.splitters import ColumnSplitter
-from regrex.data.table_export import prepare_table_store
-from regrex.data.table_preparation import AnnotationColumn, ContinuousTargets
+from regrex.data.preparation.splitters import ColumnSplitter
+from regrex.data.preparation.table_export import prepare_table_store
+from regrex.data.preparation.table_preparation import AnnotationColumn, ContinuousTargets
 
 report = prepare_table_store(
     "constructs.tsv",
@@ -258,7 +258,7 @@ data.tracks          # one track: track_id "mean_value"
 data.config          # replayable data config for this split view
 ```
 
-The recipe (`regrex.data.mpra_preparation.prepare_mpra_store`) adds only the assay's
+The recipe (`regrex.data.preparation.mpra_preparation.prepare_mpra_store`) adds only the assay's
 policies and keeps `preparation="strict"` as its default: constructs must be exactly 281 bp,
 so a table that already holds the promoter and barcode is never extended again; with a
 `fold` column, every row's split must agree with the fold mapping (`--test-fold 10`,

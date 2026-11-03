@@ -725,6 +725,7 @@ class TestFreezingStructure:
     """Validate that freezing_structure paths match actual submodule names."""
 
     @pytest.mark.slow
+    @pytest.mark.heavy("downloads the pretrained Enformer weights from the Hugging Face Hub")
     def test_freezing_structure_names_are_valid(self):
         wrapper = EnformerWrapper.from_pretrained()
         named = dict(wrapper.named_modules())
@@ -744,6 +745,7 @@ class TestOutputBinsSetTheCrop:
 
     # 2048 bp / 128 bp = 16 bins before the crop; odd counts and 1 differ in parity from 16.
     @pytest.mark.parametrize("output_bins", [16, 15, 8, 7, 4, 1])
+    @pytest.mark.slow
     def test_forward_output_has_the_declared_bins(self, output_bins: int) -> None:
         from regrex.models.enformer import create_enformer
 
@@ -796,6 +798,7 @@ class TestOutputBinsSetTheCrop:
         with pytest.raises(ValueError, match="target_length must be at least 1"):
             ExactOutputCrop(0)
 
+    @pytest.mark.slow
     def test_matching_target_length_is_accepted(self) -> None:
         from regrex.models.enformer import create_enformer
 
@@ -837,6 +840,7 @@ class TestOutputCropState:
         assert model.model._trunk[-2] is crop
         assert crop.target_length == 7
 
+    @pytest.mark.slow
     def test_checkpointed_forward_onehot_keeps_exact_crop_and_gradients(self) -> None:
         from regrex.models.enformer import create_enformer
         from regrex.utils.sequence_encoding import indices_to_onehot

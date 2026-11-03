@@ -29,18 +29,17 @@ import pandas as pd
 import xarray as xr
 import zarr
 
-from regrex.data.annotations import PROVENANCE_ATTR, AxisName, MissingAnnotationError
-from regrex.data.dataset_store import (
+from regrex.data.storage.annotation_storage import publish, resolve
+from regrex.data.storage.annotations import PROVENANCE_ATTR, AxisName, MissingAnnotationError
+from regrex.data.storage.dataset_store import (
     DATASET_ZARR_FORMAT,
     AnnotationInventory,
     open_store,
-    publish,
     read_inventory,
-    resolve,
     species_group,
     stamp_schema_version,
-    validate_species_arrays,
 )
+from regrex.data.storage.store_arrays import validate_species_arrays
 from regrex.utils.logger import setup_logger
 
 _TRACK_NAME_ATTRS = ("celltype_names", "n_celltypes", "descriptions")

@@ -1,4 +1,4 @@
-"""Tests for :mod:`regrex.data.annotations`: schema validation, digesting and I/O."""
+"""Tests for :mod:`regrex.data.storage.annotations`: schema validation, digesting and I/O."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ import pandas as pd
 import pytest
 import xarray as xr
 
-from regrex.data import annotations as ann
-from regrex.data.annotations import SEQUENCES, InvalidAnnotationError
+from regrex.data.storage import annotations as ann
+from regrex.data.storage.annotations import SEQUENCES, InvalidAnnotationError
 
 LABEL = "test"
 

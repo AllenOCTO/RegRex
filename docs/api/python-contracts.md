@@ -33,6 +33,7 @@ Data.from_arrays(
 Model(config, *, data=None, checkpoint=None, head=None, output_tracks=None, config_dirs=<omitted>, **config_params)
 Model.from_checkpoint(path) -> Model
 Model.from_module(module: BaseModel) -> Model
+list_models() -> dict[str, str]
 Task(config=None, *, config_dirs=<omitted>, **config_params)
 Task.list(*, model=None, data=None, config_dirs=<omitted>) -> list[Task]
 Task.from_yaml(path) -> Task
@@ -195,8 +196,8 @@ Target kind and strand are declared by the data owner and never inferred from va
 names, filenames or `track_strand_pair`:
 
 ```python
-from regrex.data.annotation_access import add_annotation_variable
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.storage.annotation_access import add_annotation_variable
+from regrex.data.storage.target_storage import publish_target_metadata
 
 publish_target_metadata("dataset.zarr", "human", {"target": {"kind": "continuous"}})
 add_annotation_variable("dataset.zarr", "human", "tracks", "strand", [".", "+", "-"],
@@ -298,7 +299,7 @@ subset.config
     ```
 
     The config form is `split_config={"method": "annotation", "column": "fold_0"}`.
-    Add a split column with `regrex.data.annotation_access.add_split`.
+    Add a split column with `regrex.data.storage.annotation_access.add_split`.
 
 - `split(column)` requires one selected species and a sequences column with role `split`
   (in `split_options`). A column's name never implies the role. It keeps every row with its
@@ -498,8 +499,45 @@ Model("crested").target_names                     # ValueError: filled from Data
   them, so they are `None` for every Model today.
 
 `Model.from_checkpoint(path, checkpoint_source="auto")` loads now, without another
-training run, using the same resolver and loaders; each call loads another module.
-Resolution and loader errors propagate without trying another source.
+training run, using the same resolver and loaders; each call loads another module,
+returned in eval mode whichever loader built it. Resolution and loader errors
+propagate without trying another source.
+
+**Pretrained models.** `regrex.list_models()` returns `{name: description}` for every
+published model the package knows, and `Model.from_checkpoint(name)` loads one by that
+name. Each name selects a `conf/checkpoint/` config that knows the weights' format and
+loader; a bare Hugging Face repo ID loads a Lightning `.ckpt` only, so third-party
+weights such as Enformer's are reached by name, never by their repo ID.
+
+```python
+import regrex as rr
+
+rr.list_models()                                   # {"enformer-pretrained": "...", ...}
+model = rr.Model.from_checkpoint("enformer-pretrained")
+outputs = model.module(sequences)                  # Enformer and Borzoi: {species: (B, output_bins, C)}
+predictions = outputs["human"]                     # single-species models return the tensor directly
+```
+
+<!-- pretrained-models-table: tests/models/test_model_zoo.py checks these names against list_models() -->
+
+| Name | Model | Weights | Access |
+|---|---|---|---|
+| `enformer-pretrained` | Enformer, official DeepMind weights | `EleutherAI/enformer-official-rough` | public |
+| `borzoi-pretrained`, `borzoi-pretrained-1`, `borzoi-pretrained-2`, `borzoi-pretrained-3` | Borzoi replicates 0 to 3 (Calico) | `johahi/borzoi-replicate-{0,1,2,3}` | public |
+| `alphagenome-pretrained` | AlphaGenome, all-folds weights | `gtca/alphagenome_pytorch` | public |
+| `BG-human-enformer` | Enformer retrained on human basal ganglia | `AllenInstitute/BG-human-enformer` | `HF_TOKEN` with Allen Institute access |
+| `BG-human-dilatedCNN`, `BG-macaque-dilatedCNN` | Dilated CNN, human and macaque basal ganglia | `AllenInstitute/BG-{human,macaque}-dilatedCNN` | public |
+| `DeepBICCN`, `DeepBICCN2` | CREsted DeepBICCN ports, mouse cortex | `AllenInstitute/DeepBICCN{,2}` | `HF_TOKEN` until the public release |
+
+<!-- end pretrained-models-table -->
+
+Enformer and Borzoi carry human and mouse heads: their `module(x)` returns a species
+dict, `forward_onehot(x, species=...)` selects one head, and consumers such as
+`contributions` take `species=`. A load that cannot reach its weights raises the
+Hub's or the wrapper's own `OSError` with a note naming the source and the likely
+causes. An operating-system failure during a download, such as a full disk or an
+unwritable cache directory, and any error from a config whose loader reads a local
+file, propagate unchanged.
 `Model.from_module(module)` **borrows** a live `BaseModel`: construction and preview
 do not mutate, move, copy, detach or adapt it, or change its mode, gradients or
 frozen parameters, but execution may train that same instance. The experiment seed
@@ -861,9 +899,9 @@ import zarr
 
 import regrex as rr
 import regrex.experiments as rexp
-from regrex.data.annotation_access import add_split, publish_frame
-from regrex.data.dataset_store import stamp_schema_version
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.storage.annotation_access import add_split, publish_frame
+from regrex.data.storage.dataset_store import stamp_schema_version
+from regrex.data.storage.target_storage import publish_target_metadata
 
 # A stored dataset: 4 human sequences of 1,024 bp, 2 tracks with one scalar bin each.
 root = Path(tempfile.mkdtemp())
@@ -987,8 +1025,9 @@ so checkpoints still load with `weights_only=True`.
 
 Attribution owns input-type dispatch, explicit track selection, and output-bin reduction,
 not storage or model capabilities. `Data` exposes sequence values, content masks, and row
-IDs through one data-layer operation that shares padding interpretation with the training
-loader. The model layer adapts integer and differentiable one-hot forward calls to a
+IDs through `Data.sequence_inputs()`. Its reader and shared padding validation live in
+`regrex.data.storage.sequence_inputs`, used by both the API and training loaders in
+`regrex.data.loading`. The model layer adapts integer and differentiable one-hot forward calls to a
 uniform mask-aware entry point, so consumers need not branch on model capabilities.
 `BaseModel` owns species selection and generic track mapping/validation; configuration
 utilities reuse the same mapping while retaining their fuzzy-matching policy.

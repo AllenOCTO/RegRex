@@ -2,7 +2,7 @@
 
 !!! tip "TL;DR"
     ```bash
-    uv run python regrex/train.py data=single_species_toy datamodule=toy trainer.max_epochs=5 name=test
+    uv run python regrex/train.py data=demo/single_species datamodule=demo/default trainer.max_epochs=5 name=test
     ```
 
 ## How training works
@@ -141,7 +141,7 @@ thresholds or recorded performance claims here.
 
 ### Dataset certificates and run-scoped validation
 
-Call `regrex.data.validation.finalize_dataset(store_path)` after preparation,
+Call `regrex.data.storage.validation.finalize_dataset(store_path)` after preparation,
 with no readers or other writers. It verifies every species' sequence hashes,
 duplicate policy, annotation schemas, digests and alignment, then atomically
 publishes `<store>.validation.json` beside the store. It also records a version
@@ -241,8 +241,8 @@ Use the existing-store startup benchmark to measure your actual workload.
     sharing evidence.
 - Concurrent writers are unsupported. Keep the store unchanged throughout
     finalization, benchmarking and training. A file fingerprint is not a snapshot.
-- `ValidationSession` and `ValidationReport` live in `regrex.data.validation_session`;
-    the full validator remains in `dataset_store`. Intermediate metadata consistency checks
+- `ValidationSession` and `ValidationReport` live in `regrex.data.storage.validation_session`;
+    the full validator remains in `annotation_storage`. Intermediate metadata consistency checks
     inspect only the species being constructed; the final check covers all selected species.
     Other store responsibilities are left for a separate refactor.
 - Certificates do not declare scientific meaning. Missing target kind and strand
@@ -264,7 +264,7 @@ Use the existing-store startup benchmark to measure your actual workload.
 
 ```bash
 uv run python regrex/train.py \
-    data=single_species_toy datamodule=toy \
+    data=demo/single_species datamodule=demo/default \
     trainer.max_epochs=5 \
     name=enformer_test
 ```
@@ -275,7 +275,7 @@ uv run python regrex/train.py \
 uv run python regrex/train.py \
     model=dilated_cnn \
     task=peak_regression_poisson \
-    data=single_species_toy datamodule=toy \
+    data=demo/single_species datamodule=demo/default \
     trainer.max_epochs=5 \
     scheduler=linear_warmup_linear_decay \
     name=dilated_cnn_test
@@ -291,7 +291,7 @@ uv run python regrex/train.py \
         model=crested \
         task=peak_regression_poisson \
         optimizer=adam \
-        data=single_species_toy datamodule=toy \
+        data=demo/single_species datamodule=demo/default \
         trainer.max_epochs=5 \
         name=crested_test
 ```
@@ -385,15 +385,21 @@ such as `data.batch_size=4` and `data.zarr_root=/path/to/dataset.zarr` apply the
 | `data=single_species datamodule=scalar` | Human dataset, chromosome splits, batch size 1024 |
 | `data=single_species datamodule=profile_small_batch` | Human dataset, chromosome splits, batch size 8 |
 | `data=single_species_specific datamodule=scalar_specific` | Mouse specificity-filtered chromosome splits, no augmentation |
-| `data=single_species_toy datamodule=toy` | Profile toy store, chr20/21/22 splits |
-| `data=single_species_toy_scalar_output datamodule=toy` | Scalar toy store, chr20/21/22 splits |
-| `data=synthetic_toy_narrow datamodule=synthetic_toy` | Synthetic scalar store (2,114 bp), chrA/B/C splits |
-| `data=synthetic_toy_wide datamodule=synthetic_toy` | Synthetic binned store (16,384 bp, 128 bins), chrA/B/C splits |
-| `data=multi_species_toy datamodule=multi_species_toy` | Primate dataset, annotation splits |
+| `data=demo/single_species datamodule=demo/default` | Profile toy store, chr20/21/22 splits |
+| `data=demo/single_species_scalar_output datamodule=demo/default` | Scalar toy store, chr20/21/22 splits |
+| `data=demo/narrow datamodule=demo/synthetic` | Synthetic scalar store (2,114 bp), chrA/B/C splits |
+| `data=demo/wide datamodule=demo/synthetic` | Synthetic binned store (16,384 bp, 128 bins), chrA/B/C splits |
+| `data=demo/multi_species datamodule=demo/multi_species` | Primate dataset, annotation splits |
 | `data=basenji_barnyard_131k datamodule=published` | Basenji2 windows, annotation splits and shift augmentation |
 | `data=enformer_barnyard datamodule=published` | Enformer windows, annotation splits and shift augmentation |
 | `data=borzoi_paper datamodule=published` | Borzoi windows, annotation splits and shift augmentation |
 | `data.batch_size=N` | Override batch size |
+
+Presets under `demo/` (`data=demo/...`, `datamodule=demo/...`, `preprocess=demo/...`)
+use the bundled test fixture, the synthetic stores from `scripts/create_toy_dataset.py`
+or a small toy store you supply. They verify an installation or a config change rather
+than train a useful model, and the nested group keeps them apart from the real example
+presets, as `generator=demo/ledidi` does for generation.
 
 Set the mandatory `data.zarr_root` for datasets without a bundled store.
 Complete table-data presets (`lentimpra`, `sequence_classification`) supply

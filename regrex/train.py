@@ -50,7 +50,7 @@ from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
 from regrex._config import _config_path
-from regrex.data.lightning_datamodule import ZarrDataModule
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
 from regrex.models.base import BaseModel
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.checkpoint_utils import resolve_ckpt_path, setup_logger_with_wandb_resume

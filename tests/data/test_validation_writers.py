@@ -9,15 +9,15 @@ import numpy as np
 import pytest
 import zarr
 
-from regrex.data import tfr_to_zarr
-from regrex.data.dataset_store import (
+from regrex.data.preparation import tfr_to_zarr
+from regrex.data.storage.dataset_store import (
     DATASET_SCHEMA_VERSION,
     SCHEMA_VERSION_ATTR,
     stamp_schema_version,
-    write_species_arrays,
 )
-from regrex.data.target_storage import TARGET_METADATA_ATTR, publish_target_metadata
-from regrex.data.validation import VALIDATION_ATTR
+from regrex.data.storage.store_arrays import write_species_arrays
+from regrex.data.storage.target_storage import TARGET_METADATA_ATTR, publish_target_metadata
+from regrex.data.storage.validation import VALIDATION_ATTR
 from regrex.utils.sequence_encoding import seq_to_indices
 
 FINALIZED = {"id": "writer-test", "state": "finalized"}

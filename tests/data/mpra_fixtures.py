@@ -13,7 +13,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from regrex.data.mpra_preparation import LENTIMPRA_CONSTRUCT_LENGTH, LENTIMPRA_TEST_FOLDS, LENTIMPRA_VAL_FOLDS
+from regrex.data.preparation.mpra_preparation import (
+    LENTIMPRA_CONSTRUCT_LENGTH,
+    LENTIMPRA_TEST_FOLDS,
+    LENTIMPRA_VAL_FOLDS,
+)
 
 TRAIN_FOLDS = (2, 3, 4)
 

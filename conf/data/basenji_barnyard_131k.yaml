@@ -2,7 +2,7 @@
 # native Basenji2 input length. Human (5313 tracks) + mouse (1643 tracks); 131,072 bp input;
 # 896 bins x 128 bp. Same records/targets/splits as conf/data/enformer_barnyard.yaml -- only the
 # stored input window differs (131,072 here vs Enformer's 196,608).
-# Built by regrex.data.tfr_to_zarr; splits are the official train/valid/test partition.
+# Built by regrex.data.preparation.tfr_to_zarr; splits are the official train/valid/test partition.
 zarr_root: ???
 mode: multi-species
 species:

@@ -22,8 +22,8 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 
 import regrex
-from regrex.data.dataset import open_dataset
-from regrex.data.lightning_datamodule import ZarrDataModule
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
+from regrex.data.storage.dataset import open_dataset
 from regrex.utils.logger import setup_logger
 from regrex.utils.versioning import get_git_info
 

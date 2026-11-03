@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from regrex.data.sequence_data import SequenceData
+from regrex.data.inputs.sequence_data import SequenceData
 from regrex.interpretation import extract_layer_embeddings
 from regrex.utils.sequence_encoding import NUM_BASES, indices_to_seq
 from tests.interpretation.conftest import ConvScalarModel, ReusedModuleModel, TupleLayerModel

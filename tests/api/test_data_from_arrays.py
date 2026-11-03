@@ -16,11 +16,11 @@ import zarr
 
 import regrex.utils.memory as memory
 from regrex import Data
-from regrex.data import annotations as ann
-from regrex.data.annotation_access import add_annotation_variable, add_split, publish_frame
-from regrex.data.annotations import InvalidAnnotationError
-from regrex.data.dataset_store import SEQUENCE_HASH_VARIABLE
-from regrex.data.target_storage import publish_target_metadata
+from regrex.data.storage import annotations as ann
+from regrex.data.storage.annotation_access import add_annotation_variable, add_split, publish_frame
+from regrex.data.storage.annotations import InvalidAnnotationError
+from regrex.data.storage.sequence_integrity import SEQUENCE_HASH_VARIABLE
+from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
 from tests.data.store_helpers import make_store
 

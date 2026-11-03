@@ -10,12 +10,12 @@ import torch
 import zarr
 from torch.utils.data import DataLoader
 
-from regrex.data import dataset_store
-from regrex.data.annotation_access import add_split
-from regrex.data.annotations import InvalidAnnotationError, MissingAnnotationError
-from regrex.data.lightning_datamodule import ZarrDataModule
-from regrex.data.validation_session import ValidationSession
-from regrex.data.zarr_dataset import SingleSpecieDataset
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
+from regrex.data.loading.zarr_dataset import SingleSpecieDataset
+from regrex.data.storage import annotation_storage, dataset_store, sequence_integrity
+from regrex.data.storage.annotation_access import add_split
+from regrex.data.storage.annotations import InvalidAnnotationError, MissingAnnotationError
+from regrex.data.storage.validation_session import ValidationSession
 from regrex.utils.sequence_encoding import NUM_BASES
 from scripts.benchmark_data_startup import _count_work
 from tests.data.store_helpers import make_store
@@ -48,8 +48,8 @@ def _module(store, species=("human",), **kwargs):
 def test_setup_verifies_each_annotation_once(tmp_path, monkeypatch, stage, species):
     store = _store(tmp_path / "data.zarr", species)
     checks, scans = Counter(), Counter()
-    original_check = dataset_store._load_checked
-    original_hash = dataset_store._iter_stored_sequence_hashes
+    original_check = annotation_storage._load_checked
+    original_hash = sequence_integrity._iter_stored_sequence_hashes
 
     def checked(root, entry):
         checks[entry.species, entry.axis] += 1
@@ -59,8 +59,8 @@ def test_setup_verifies_each_annotation_once(tmp_path, monkeypatch, stage, speci
         scans[group.name] += 1
         return original_hash(group, **kwargs)
 
-    monkeypatch.setattr(dataset_store, "_load_checked", checked)
-    monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", hashed)
+    monkeypatch.setattr(annotation_storage, "_load_checked", checked)
+    monkeypatch.setattr(sequence_integrity, "_iter_stored_sequence_hashes", hashed)
     dm = _module(store, species)
     dm.setup(stage)
     assert checks == {(name, axis): 1 for name in species for axis in ("sequences", "tracks")}
@@ -190,12 +190,13 @@ def test_unverified_setup_never_reports_full_verification(tmp_path, monkeypatch)
     def fail(*args, **kwargs):
         raise AssertionError("unverified setup ran integrity scans")
 
-    monkeypatch.setattr(dataset_store, "_load_checked", fail)
+    monkeypatch.setattr(annotation_storage, "_load_checked", fail)
     dm.setup("train")
     assert dm.validation_report.statuses == ()
     assert not dm.train_dataset._sequences_ref.verified
 
 
+@pytest.mark.slow
 def test_shared_dataset_can_be_sent_to_spawned_worker(tmp_path):
     dm = _module(_store(tmp_path / "data.zarr"))
     dm.setup("train")
@@ -206,14 +207,14 @@ def test_shared_dataset_can_be_sent_to_spawned_worker(tmp_path):
 
 def test_standalone_dataset_still_verifies_each_construction(tmp_path, monkeypatch):
     store = _store(tmp_path / "data.zarr")
-    original = dataset_store._iter_stored_sequence_hashes
+    original = sequence_integrity._iter_stored_sequence_hashes
     scans = []
 
     def hashed(group, **kwargs):
         scans.append(group.name)
         return original(group, **kwargs)
 
-    monkeypatch.setattr(dataset_store, "_iter_stored_sequence_hashes", hashed)
+    monkeypatch.setattr(sequence_integrity, "_iter_stored_sequence_hashes", hashed)
     for split in ("train", "val"):
         SingleSpecieDataset(store, split, "human", {"method": "annotation"})
     assert len(scans) == 2

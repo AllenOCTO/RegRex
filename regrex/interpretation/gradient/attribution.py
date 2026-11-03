@@ -2,7 +2,7 @@
 
 All methods accept any model implementing
 :class:`~regrex.models.base.BaseModel` and a
-:class:`~regrex.data.base.BaseSequenceData` instance.
+:class:`~regrex.data.inputs.base.BaseSequenceData` instance.
 Gradient-based methods use
 :meth:`~regrex.models.base.BaseModel.forward_onehot` to
 preserve gradient flow.
@@ -23,7 +23,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from regrex.data.base import BaseSequenceData
+from regrex.data.inputs.base import BaseSequenceData
 from regrex.interpretation.utils import (
     concrete_base_mask,
     eval_mode,
@@ -65,7 +65,7 @@ def saliency_map(
     model
         Any model implementing :class:`BaseModel`.
     x
-        A :class:`~regrex.data.base.BaseSequenceData` instance.
+        A :class:`~regrex.data.inputs.base.BaseSequenceData` instance.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).
@@ -146,7 +146,7 @@ def integrated_gradients(
     model
         Any model implementing :class:`BaseModel`.
     x
-        A :class:`~regrex.data.base.BaseSequenceData` instance.
+        A :class:`~regrex.data.inputs.base.BaseSequenceData` instance.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).
@@ -335,7 +335,7 @@ def in_silico_mutagenesis(
     model
         Any model implementing :class:`BaseModel`.
     x
-        A :class:`~regrex.data.base.BaseSequenceData` instance.
+        A :class:`~regrex.data.inputs.base.BaseSequenceData` instance.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).
@@ -552,7 +552,7 @@ def contribution_scores(
     model
         Any model implementing :class:`BaseModel`.
     x
-        A :class:`~regrex.data.base.BaseSequenceData` instance.
+        A :class:`~regrex.data.inputs.base.BaseSequenceData` instance.
     target_idx
         Track index/indices to explain.  ``None`` explains all tracks
         (summed).  An empty list computes the "combined" score across all

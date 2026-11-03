@@ -1,4 +1,4 @@
-"""Tests for the self-describing dataset format in regrex.data.dataset."""
+"""Tests for the self-describing dataset format in regrex.data.storage.dataset."""
 
 import itertools
 import pickle
@@ -9,8 +9,9 @@ import pytest
 import torch
 import zarr
 
-from regrex.data.annotation_access import add_annotation_variable, add_split, set_annotation_variables
-from regrex.data.annotations import (
+from regrex.data.loading.zarr_dataset import SingleSpecieDataset
+from regrex.data.storage.annotation_access import add_annotation_variable, add_split, set_annotation_variables
+from regrex.data.storage.annotations import (
     GEOMETRY_VARIABLES,
     ROLE_ATTR,
     AnnotationVariable,
@@ -18,16 +19,15 @@ from regrex.data.annotations import (
     MissingAnnotationError,
     declared_target_invalidity,
 )
-from regrex.data.dataset import open_dataset, resolve_store_path
-from regrex.data.dataset_store import (
+from regrex.data.storage.dataset import open_dataset, resolve_store_path
+from regrex.data.storage.dataset_store import (
     DATASET_SCHEMA_VERSION,
     SCHEMA_VERSION_ATTR,
     UnsupportedDatasetError,
     read_inventory,
     stamp_schema_version,
 )
-from regrex.data.target_storage import TARGET_METADATA_ATTR, publish_target_metadata
-from regrex.data.zarr_dataset import SingleSpecieDataset
+from regrex.data.storage.target_storage import TARGET_METADATA_ATTR, publish_target_metadata
 from regrex.utils.sequence_encoding import NUM_BASES
 from tests.data.store_helpers import make_store, publish_annotations
 
@@ -271,17 +271,17 @@ def test_open_dataset_lists_split_variables(tiny_dataset):
 
 def test_open_dataset_reads_no_annotation_values(tiny_dataset, monkeypatch):
     """Surveying a dataset uses annotation metadata only."""
-    import regrex.data.dataset_store as dataset_store
+    from regrex.data.storage import annotation_storage
 
     def fail(*args, **kwargs):
         raise AssertionError("open_dataset loaded annotation values")
 
-    monkeypatch.setattr(dataset_store, "_read_annotation", fail)
+    monkeypatch.setattr(annotation_storage, "_read_annotation", fail)
     assert open_dataset(tiny_dataset["store"]).species
 
 
 def test_split_options_list_chromosome_and_split_variables(tmp_path):
-    from regrex.data.annotations import split_info
+    from regrex.data.storage.annotations import split_info
 
     sequences = pd.DataFrame(
         {

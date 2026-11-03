@@ -11,9 +11,10 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data import dataset_store
-from regrex.data.annotations import InvalidAnnotationError, MissingAnnotationError
-from regrex.data.dataset_store import INVENTORY_ATTR, read_inventory, resolve
+from regrex.data.storage import annotation_storage, dataset_store
+from regrex.data.storage.annotation_storage import resolve
+from regrex.data.storage.annotations import InvalidAnnotationError, MissingAnnotationError
+from regrex.data.storage.dataset_store import INVENTORY_ATTR, read_inventory
 from regrex.training.composition import training_data
 from regrex.utils.sequence_encoding import NUM_BASES
 from tests.data.store_helpers import make_store
@@ -47,7 +48,7 @@ def _generation(store: str) -> zarr.Group:
 
 
 def _read(store: str, rows: list[int] | None = None) -> pd.DataFrame:
-    return dataset_store._read_partition_column(store, "human", "fold_0", rows=rows).to_frame()
+    return annotation_storage._read_partition_column(store, "human", "fold_0", rows=rows).to_frame()
 
 
 def _guard_reads(monkeypatch: pytest.MonkeyPatch, allowed: set[str]) -> list[tuple[str, Any]]:
@@ -93,7 +94,7 @@ def test_only_requested_column_and_positions_are_read(
 def test_chromosome_reads_only_selected_values(store: str, monkeypatch: pytest.MonkeyPatch) -> None:
     group = _generation(store)
     _guard_reads(monkeypatch, {group["chromosome"].path})
-    result = dataset_store._read_partition_column(store, "human", "chromosome", rows=[4, 1])
+    result = annotation_storage._read_partition_column(store, "human", "chromosome", rows=[4, 1])
     assert result.name == "chromosome"
     assert result.tolist() == ["chr1", "chr2"]
 
@@ -101,7 +102,7 @@ def test_chromosome_reads_only_selected_values(store: str, monkeypatch: pytest.M
 def test_non_partition_column_is_rejected_before_reading(store: str, monkeypatch: pytest.MonkeyPatch) -> None:
     _guard_reads(monkeypatch, set())
     with pytest.raises(InvalidAnnotationError, match="expected role 'split'"):
-        dataset_store._read_partition_column(store, "human", "other")
+        annotation_storage._read_partition_column(store, "human", "other")
 
 
 @pytest.mark.parametrize("corruption", ["dna", "ids", "annotation_ids", "other", "hash", "coordinates"])
@@ -181,7 +182,7 @@ def test_malformed_requested_variable_fails(store: str, malformation: str) -> No
 def test_chromosome_must_be_nonempty(store: str, value: str) -> None:
     _generation(store)["chromosome"][1] = value
     with pytest.raises(InvalidAnnotationError, match="chromosome must be non-empty"):
-        dataset_store._read_partition_column(store, "human", "chromosome", rows=[1])
+        annotation_storage._read_partition_column(store, "human", "chromosome", rows=[1])
 
 
 @pytest.mark.parametrize("registered", [False, True])

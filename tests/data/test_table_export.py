@@ -10,15 +10,15 @@ import pytest
 import torch
 
 import regrex
-from regrex.data.annotations import PROVENANCE_ATTR
-from regrex.data.dataset_store import resolve
-from regrex.data.lightning_datamodule import ZarrDataModule
-from regrex.data.mpra_preparation import prepare_mpra_store
-from regrex.data.sequence_classification import SequenceClassificationDataModule
-from regrex.data.sequence_regression import SequenceRegressionDataModule
-from regrex.data.splitters import ColumnSplitter, KFoldSplitter
-from regrex.data.table_export import SOURCE_ROW_VARIABLE, prepare_table_store
-from regrex.data.table_preparation import ContinuousTargets
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
+from regrex.data.loading.sequence_classification import SequenceClassificationDataModule
+from regrex.data.loading.sequence_regression import SequenceRegressionDataModule
+from regrex.data.preparation.mpra_preparation import prepare_mpra_store
+from regrex.data.preparation.splitters import ColumnSplitter, KFoldSplitter
+from regrex.data.preparation.table_export import SOURCE_ROW_VARIABLE, prepare_table_store
+from regrex.data.preparation.table_preparation import ContinuousTargets
+from regrex.data.storage.annotation_storage import resolve
+from regrex.data.storage.annotations import PROVENANCE_ATTR
 from regrex.utils.sequence_encoding import N_INDEX
 from tests.data.mpra_fixtures import write_lentimpra_table
 

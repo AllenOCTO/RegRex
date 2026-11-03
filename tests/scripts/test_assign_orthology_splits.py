@@ -11,9 +11,10 @@ import pandas as pd
 import pytest
 import zarr
 
-from regrex.data import dataset_store
-from regrex.data.annotations import InvalidAnnotationError
-from regrex.data.dataset_store import read_inventory, resolve
+from regrex.data.storage import annotation_storage
+from regrex.data.storage.annotation_storage import resolve
+from regrex.data.storage.annotations import InvalidAnnotationError
+from regrex.data.storage.dataset_store import read_inventory
 from tests.data.store_helpers import make_store
 
 _SCRIPT = Path(__file__).parents[2] / "scripts" / "assign_orthology_splits.py"
@@ -88,7 +89,7 @@ def test_multi_species_publication_is_atomic_and_retryable(tmp_path, monkeypatch
     assign_orthology_splits.assign_splits_to_sequences(["human", "mouse"], old_splits, store)
     before = read_inventory(zarr.open_group(store, mode="r"))
     old_entries = {species: before.entry_for(species, "sequences") for species in ("human", "mouse")}
-    original_write = dataset_store._write_annotation
+    original_write = annotation_storage._write_annotation
     calls = 0
 
     def fail_second_write(*args, **kwargs):
@@ -98,7 +99,7 @@ def test_multi_species_publication_is_atomic_and_retryable(tmp_path, monkeypatch
             raise RuntimeError("injected second-species failure")
         return original_write(*args, **kwargs)
 
-    monkeypatch.setattr(dataset_store, "_write_annotation", fail_second_write)
+    monkeypatch.setattr(annotation_storage, "_write_annotation", fail_second_write)
     with pytest.raises(RuntimeError, match="second-species"):
         assign_orthology_splits.assign_splits_to_sequences(["human", "mouse"], new_splits, store, overwrite=True)
 
@@ -109,7 +110,7 @@ def test_multi_species_publication_is_atomic_and_retryable(tmp_path, monkeypatch
         assert isinstance(zarr.open_group(store, mode="r").get(old.path), zarr.Group)
         assert resolve(store, species, "sequences").read()["split"].tolist() == ["train", "train", "val", "test"]
 
-    monkeypatch.setattr(dataset_store, "_write_annotation", original_write)
+    monkeypatch.setattr(annotation_storage, "_write_annotation", original_write)
     assign_orthology_splits.assign_splits_to_sequences(["human", "mouse"], new_splits, store, overwrite=True)
 
     after = read_inventory(zarr.open_group(store, mode="r"))
