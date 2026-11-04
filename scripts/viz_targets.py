@@ -4,7 +4,7 @@ import pandas as pd
 import zarr
 
 from regrex.data.storage.annotation_storage import resolve
-from regrex.plotting import SIGNAL_COLORS, publication_style
+from regrex.plotting import SIGNAL_COLORS, plot_distributions
 
 # TODO: make it into a proper script to visualize different datasets
 _ZARR_PATH = "/scratch1/basal_ganglia_overlap/dataset.zarr"
@@ -42,10 +42,6 @@ stats_df["cell_type_name"] = celltype_names
 print(stats_df.head())
 stats_df.to_csv("celltype_statistics.csv", index=False)
 
-# Create boxplot
-with publication_style():
-    fig, ax = plt.subplots(figsize=(7.2, 2.8))
-
 # Sample data for boxplot (all values would be too many points)
 # Take a random sample of 10000 values per cell type for visualization
 sample_size = 10000
@@ -58,29 +54,39 @@ for cell_type_idx in range(targets.shape[2]):
         sampled = values
     boxplot_data.append(sampled)
 
-bp = ax.boxplot(
-    boxplot_data, showfliers=False, medianprops={"color": SIGNAL_COLORS["predicted"]}
-)  # Hide outliers for cleaner plot
-ax.set_xlabel("Cell Type Index")
-ax.set_ylabel("Signal Value")
-ax.set_title("Signal Distribution per Cell Type (mean per bin)")
+fig = plot_distributions(
+    boxplot_data,
+    [str(index + 1) for index in range(len(boxplot_data))],
+    kind="box",
+    colors=[SIGNAL_COLORS["predicted"]] * len(boxplot_data),
+    showfliers=False,
+    label_rotation=90 if targets.shape[2] > 20 else 0,
+    xlabel="Cell Type Index",
+    ylabel="Signal Value",
+    title="Signal Distribution per Cell Type (mean per bin)",
+    figsize=(7.2, 2.8),
+)
+ax = fig.axes[0]
 ax.grid(axis="y", alpha=0.2, linewidth=0.5)
-
-# Rotate x-labels if you have many cell types
-if targets.shape[2] > 20:
-    plt.xticks(rotation=90)
 
 plt.tight_layout()
 plt.savefig("celltype_boxplots.png", dpi=150, bbox_inches="tight")
 plt.show()
 
 # Alternative: violin plot (often better for comparing distributions)
-with publication_style():
-    fig, ax = plt.subplots(figsize=(7.2, 2.8))
-parts = ax.violinplot(boxplot_data, showmeans=True, showmedians=True)
-ax.set_xlabel("Cell Type Index")
-ax.set_ylabel("Signal Value")
-ax.set_title("Signal Distribution per Cell Type (violin plot)")
+fig = plot_distributions(
+    boxplot_data,
+    [str(index + 1) for index in range(len(boxplot_data))],
+    kind="violin",
+    colors=[SIGNAL_COLORS["predicted"]] * len(boxplot_data),
+    showmeans=True,
+    showmedians=True,
+    xlabel="Cell Type Index",
+    ylabel="Signal Value",
+    title="Signal Distribution per Cell Type (violin plot)",
+    figsize=(7.2, 2.8),
+)
+ax = fig.axes[0]
 ax.grid(axis="y", alpha=0.2, linewidth=0.5)
 plt.tight_layout()
 plt.savefig("celltype_violinplots.png", dpi=150, bbox_inches="tight")

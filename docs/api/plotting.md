@@ -86,6 +86,8 @@ on asymmetric synthetic data, so every family can be checked at a glance.
 | Stacked genomic tracks over a target underlay with a highlighted interval | ![Tracks](../assets/plotting/tracks.png) |
 | Measured versus predicted with highlighted subset and metrics on the drawn points | ![Scatter](../assets/plotting/scatter.png) |
 | Diverging heatmap with a missing cell | ![Heatmap](../assets/plotting/heatmap_diverging.png) |
+| Unequal column groups with hidden individual labels | ![Grouped heatmap](../assets/plotting/heatmap_grouped.png) |
+| Box and violin views of identical prepared groups, with deterministic points and empty/constant groups | ![Distributions](../assets/plotting/distributions.png) |
 | Grouped and signed bars | ![Grouped bars](../assets/plotting/grouped_bars.png) ![Signed bars](../assets/plotting/signed_bars_categories.png) |
 | ROC curves | ![ROC](../assets/plotting/roc.png) |
 | Two-panel manuscript export at double-column width | ![Manuscript panel](../assets/plotting/manuscript_two_panel.png) |
@@ -126,11 +128,82 @@ target beside it.
     options:
       show_source: true
 
+### Grouped heatmaps
+
+`column_groups` annotates the matrix exactly as supplied; it never sorts columns or
+normalizes scores. Each tuple is `(label, start, end)`, a half-open column-index span.
+For example, `[0, 3)` covers columns 0, 1 and 2: the label is at 1 and its right
+separator is at 2.5, between cells. Spans must be nonempty, ordered, non-overlapping
+integer intervals within the matrix; gaps are allowed. Interior edges are drawn once.
+Group labels remain visible when individual column labels are omitted or hidden by
+`max_tick_labels`.
+
+```python
+from regrex.plotting import plot_heatmap
+
+fig = plot_heatmap(
+    np.arange(24).reshape(3, 8),
+    column_groups=[("Glia", 0, 3), ("Neurons", 3, 8)],
+    group_xlabel="Annotated target group",
+    group_label_rotation=0,
+    colorbar_label="Prepared activity",
+)
+```
+
+| Option | Meaning |
+|---|---|
+| `column_groups=None` | No top axis or separators; existing ungrouped behaviour is unchanged |
+| `group_xlabel=""` | Optional label above the group axis |
+| `group_label_rotation=90` | Group-label rotation in degrees |
+
+The evaluation wrapper owns `PredictionMatrix`, `GroupSpan`, normalization, ordering,
+CSV data and file naming. It converts spans to plain tuples for this helper and keeps
+its existing write/close/return-path contract; the plotting package imports no
+evaluation types. On supplied axes the caller owns final layout, as with other helpers.
+
 ::: regrex.plotting.heatmaps
     options:
       show_source: true
 
 ::: regrex.plotting.curves
+    options:
+      show_source: true
+
+## Grouped distributions
+
+Pass already-prepared one-dimensional arrays and ordered display labels. The helper
+draws descriptive box/violin summaries, but never loads datasets, samples, filters,
+normalizes, computes evaluation scores or writes files. Callers retain statistics,
+sample-count labels and domain-specific decorations such as the confidence-gap zero line.
+
+```python
+from regrex.plotting import plot_distributions
+
+groups = [np.array([0.2, 0.8, 0.4]), np.array([0.5]), np.array([])]
+fig = plot_distributions(
+    groups, ["Glia (n=3)", "Neuron (n=1)", "Empty (n=0)"],
+    kind="violin", points=True, seed=7, ylabel="Prepared activity",
+)
+```
+
+| Input or option | Behaviour |
+|---|---|
+| Empty array | Labelled blank slot; no observations invented |
+| No groups, mismatched labels, non-1-D arrays | `ValueError` |
+| NaN or infinity | `ValueError`; the caller must explicitly choose a filtering policy |
+| Singleton or constant array | Horizontal mark for violin (no KDE); degenerate Matplotlib box for box view |
+| `colors` | One colour per group; defaults to the shared ordered palette |
+| `showmedians`, `showmeans`, `showextrema`, `showfliers` | Control descriptive summaries; fliers apply to boxes only |
+| `points=True`, `jitter=0.15`, `seed=0` | All supplied observations, with reproducible local jitter; no global random-state changes |
+| `point_color`, `point_size`, `point_alpha` | Overlay appearance; independent of summary visibility |
+| `label_rotation`, `ax`, `figsize` | Tick orientation and the usual axes/figure ownership contract |
+
+Counts and group order are never inferred from a table. Empty slots keep their position,
+and both views and point overlays use the exact supplied arrays. Large overlays warn
+via `max_points` without downsampling. Singleton/constant violin marks remain visible
+even with all summary options disabled.
+
+::: regrex.plotting.distributions
     options:
       show_source: true
 

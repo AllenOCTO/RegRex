@@ -24,10 +24,10 @@ import pandas as pd
 from regrex.plotting import (
     SIGNAL_COLORS,
     ordered_colors,
+    plot_distributions,
     plot_grouped_bars,
     plot_heatmap,
     plot_roc,
-    publication_style,
 )
 from regrex.utils.logger import setup_logger
 
@@ -222,30 +222,24 @@ def plot_min_gap_per_celltype(per_row_positives: pd.DataFrame, out: Path) -> Non
         logger.warning("Skipping min_gap_per_celltype: no positive rows")
         return
 
-    with publication_style():  # stays active while drawing, so every font matches
-        fig, ax = plt.subplots(figsize=(max(3.5, 0.4 * len(kept_labels) + 1.5), 3.0))
-        positions = np.arange(len(kept_labels)) + 1
-        parts = ax.violinplot(data, positions=positions, showmeans=False, showmedians=True, showextrema=True)
-        bodies = parts["bodies"]
-        assert isinstance(bodies, list)
-        for body in bodies:
-            body.set_facecolor(SIGNAL_COLORS["predicted"])
-            body.set_edgecolor("none")
-            body.set_alpha(0.5)
-        rng = np.random.default_rng(0)
-        for pos, values in zip(positions, data, strict=True):
-            jitter = rng.uniform(-0.15, 0.15, size=values.size)
-            ax.scatter(pos + jitter, values, color=SIGNAL_COLORS["neutral"], s=5, alpha=0.6, zorder=3, linewidths=0)
-        ax.set_xticks(positions)
-        ax.set_xticklabels(
-            [f"{label}\n(n={n})" for label, n in zip(kept_labels, counts, strict=True)], rotation=45, ha="right"
-        )
-        ax.axhline(0, color="gray", linestyle=":", linewidth=0.6)
-        ax.set_ylabel("min-gap")
-        ax.set_title("Per cell type prediction-confidence gap (positives only)")
-        fig.tight_layout()
-        fig.savefig(out, dpi=300)
-        plt.close(fig)
+    fig = plot_distributions(
+        data,
+        [f"{label}\n(n={n})" for label, n in zip(kept_labels, counts, strict=True)],
+        kind="violin",
+        colors=[SIGNAL_COLORS["predicted"]] * len(data),
+        showmeans=False,
+        showmedians=True,
+        showextrema=True,
+        points=True,
+        seed=0,
+        label_rotation=45,
+        ylabel="min-gap",
+        title="Per cell type prediction-confidence gap (positives only)",
+        figsize=(max(3.5, 0.4 * len(kept_labels) + 1.5), 3.0),
+    )
+    fig.axes[0].axhline(0, color="gray", linestyle=":", linewidth=0.6)
+    fig.savefig(out, dpi=300)
+    plt.close(fig)
 
 
 def plot_accuracy_per_celltype_by_model(per_row_full: pd.DataFrame, out: Path, model_col: str = "model") -> None:
@@ -570,6 +564,8 @@ def plot_prediction_heatmap(
         values,
         row_labels=matrix.celltypes,
         col_labels=matrix.enhancer_ids,
+        column_groups=[(span.label, span.start, span.end) for span in spans],
+        group_xlabel="Target cell type (annotated)",
         kind="sequential" if normalize == "none" else "diverging",
         cmap=cmap,
         colorbar_label=cbar_label,
@@ -582,15 +578,6 @@ def plot_prediction_heatmap(
     ax = fig.axes[0]
     if n_cols > max_xticklabels:
         ax.set_xticks([])
-
-    for span in spans[1:]:
-        ax.axvline(span.start - 0.5, color="white", linewidth=0.6)
-
-    if spans:
-        secax = ax.secondary_xaxis("top")
-        secax.set_xticks([(span.start + span.end - 1) / 2 for span in spans])
-        secax.set_xticklabels([span.label for span in spans], rotation=90, fontsize=7)
-        secax.set_xlabel("Target cell type (annotated)")
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, dpi=dpi)

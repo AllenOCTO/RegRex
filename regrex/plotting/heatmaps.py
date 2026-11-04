@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from numbers import Integral
 from typing import Literal
 
 import matplotlib as mpl
@@ -31,6 +32,9 @@ def plot_heatmap(
     *,
     row_labels: Sequence[str] | None = None,
     col_labels: Sequence[str] | None = None,
+    column_groups: Sequence[tuple[str, int, int]] | None = None,
+    group_xlabel: str = "",
+    group_label_rotation: float = 90,
     kind: Literal["sequential", "diverging"] = "sequential",
     vmin: float | None = None,
     vmax: float | None = None,
@@ -53,6 +57,12 @@ def plot_heatmap(
         values: ``(rows, cols)`` matrix; ``NaN`` cells are drawn in light grey.
         row_labels: ``rows`` tick labels. col_labels: ``cols`` tick labels. Labels are hidden
             along an axis with more than *max_tick_labels* entries.
+        column_groups: Ordered ``(label, start, end)`` tuples with half-open column-index spans.
+            Spans must be nonempty, in bounds and non-overlapping; gaps are allowed. The matrix
+            is never reordered. Interior span edges get white separators at cell boundaries;
+            labels are centred above spans, independently of individual column tick visibility.
+        group_xlabel: Label for the optional top group axis.
+        group_label_rotation: Rotation of group labels in degrees (default 90).
         kind: ``"sequential"`` for magnitudes (viridis, data range) or ``"diverging"`` for signed
             values (RdBu, symmetric about zero unless *vmin*/*vmax* are given).
         vmin: Lower colour limit. vmax: Upper colour limit.
@@ -85,6 +95,26 @@ def plot_heatmap(
         msg = f"kind must be 'sequential' or 'diverging', got {kind!r}"
         logger.error(msg)
         raise ValueError(msg)
+    groups = list(column_groups) if column_groups is not None else []
+    previous_end = 0
+    for group in groups:
+        if len(group) != 3:
+            msg = "column_groups entries must be (label, start, end) tuples"
+            logger.error(msg)
+            raise ValueError(msg)
+        _, start, end = group
+        if (
+            not isinstance(start, Integral)
+            or not isinstance(end, Integral)
+            or isinstance(start, (bool, np.bool_))
+            or isinstance(end, (bool, np.bool_))
+            or not 0 <= start < end <= n_cols
+            or start < previous_end
+        ):
+            msg = f"column_groups must have ordered, non-overlapping integer spans within [0, {n_cols}): {group!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+        previous_end = end
     check_point_budget(n_rows * n_cols, max_cells, "heatmap")
 
     finite = values[np.isfinite(values)]
@@ -112,6 +142,14 @@ def plot_heatmap(
     for spine in ax.spines.values():
         spine.set_visible(False)
     ax.tick_params(length=0)
+    if groups:
+        boundaries = {edge for _, start, end in groups for edge in (start, end) if 0 < edge < n_cols}
+        for edge in sorted(boundaries):
+            ax.axvline(edge - 0.5, color="white", linewidth=0.6)
+        group_axis = ax.secondary_xaxis("top")
+        group_axis.set_xticks([(start + end - 1) / 2 for _, start, end in groups])
+        group_axis.set_xticklabels([label for label, _, _ in groups], rotation=group_label_rotation, fontsize=7)
+        group_axis.set_xlabel(group_xlabel)
     if annotate:
         norm = image.norm
         for row in range(n_rows):

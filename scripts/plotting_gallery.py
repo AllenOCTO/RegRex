@@ -2,7 +2,7 @@
 
 Usage::
 
-    uv run python scripts/plotting_gallery.py --output-dir build/plotting-gallery [--formats png pdf]
+    uv run python scripts/plotting_gallery.py [--output-dir build/plotting-gallery] [--formats png pdf]
 
 Writes one file per family plus palette swatches with colour-vision-deficiency simulations, and
 a two-panel manuscript-size export. Nothing here touches tutorials or repository assets.
@@ -32,6 +32,7 @@ from regrex.plotting import (
     export_figure,
     plot_contribution_scores,
     plot_contribution_tracks,
+    plot_distributions,
     plot_grouped_bars,
     plot_heatmap,
     plot_measured_predicted,
@@ -281,6 +282,50 @@ def roc(out: Path, formats: list[str], rng: np.random.Generator) -> None:
     plt.close(fig)
 
 
+def grouped_heatmap(out: Path, formats: list[str], rng: np.random.Generator) -> None:
+    """Unequal spans make cell-boundary and group-centre alignment visible."""
+    fig = plot_heatmap(
+        rng.gamma(2, 1, size=(4, 14)),
+        row_labels=["Astrocytes", "Microglia", "D1 MSN", "D2 MSN"],
+        column_groups=[("Glial targets", 0, 3), ("D1 targets", 3, 8), ("D2 targets", 8, 14)],
+        group_xlabel="Annotated target group",
+        group_label_rotation=0,
+        colorbar_label="prepared activity",
+        xlabel="Enhancers (individual labels hidden)",
+        title="Grouped columns, supplied order",
+        figsize=(DOUBLE_COLUMN_WIDTH, 3.4),
+    )
+    export_figure(fig, out / "heatmap_grouped", formats=formats, dpi=DPI)
+    plt.close(fig)
+
+
+def distributions(out: Path, formats: list[str], rng: np.random.Generator) -> None:
+    """The same prepared values in two views, including explicit empty/degenerate groups."""
+    values = [rng.gamma(2, 0.5, 35), rng.normal(1.4, 0.25, 23), np.array([0.7]), np.full(4, 1.2), np.array([])]
+    labels = [
+        f"{label}\n(n={group.size})"
+        for label, group in zip(["Glia", "Neurons", "Singleton", "Constant", "Empty"], values, strict=True)
+    ]
+    fig, axes = plt.subplots(1, 2, figsize=(DOUBLE_COLUMN_WIDTH, 3.2), sharey=True)
+    for ax, kind in zip(axes, ("box", "violin"), strict=True):
+        plot_distributions(
+            values,
+            labels,
+            kind=kind,
+            ax=ax,
+            showfliers=False,
+            showmeans=True,
+            points=True,
+            seed=7,
+            label_rotation=35,
+            ylabel="Prepared activity" if kind == "box" else "",
+            title=f"{kind}: identical groups and points",
+        )
+    fig.tight_layout()
+    export_figure(fig, out / "distributions", formats=formats, dpi=DPI)
+    plt.close(fig)
+
+
 def manuscript_panel(out: Path, formats: list[str], rng: np.random.Generator) -> None:
     scores, sequence = _synthetic_scores(rng, 41)
     fig, axes = plt.subplots(1, 2, figsize=(DOUBLE_COLUMN_WIDTH, 2.4), gridspec_kw={"width_ratios": [2, 1]})
@@ -296,7 +341,7 @@ def manuscript_panel(out: Path, formats: list[str], rng: np.random.Generator) ->
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, default=Path("build/plotting-gallery"))
     parser.add_argument("--formats", nargs="+", default=["png"])
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--dpi", type=int, default=300, help="raster resolution for PNG output")
@@ -315,6 +360,8 @@ def main() -> None:
         heatmaps(args.output_dir, args.formats, rng)
         roc(args.output_dir, args.formats, rng)
         manuscript_panel(args.output_dir, args.formats, rng)
+        grouped_heatmap(args.output_dir, args.formats, rng)
+        distributions(args.output_dir, args.formats, rng)
     logger.info("Gallery written to %s", args.output_dir)
 
 

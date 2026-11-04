@@ -8,6 +8,7 @@ state. Opt in to the style for your own figures with ``plt.style.use(PUBLICATION
 from regrex.plotting.annotations import mark_position, relative_ticks, shade_regions
 from regrex.plotting.bars import plot_grouped_bars, plot_signed_bars
 from regrex.plotting.curves import plot_roc
+from regrex.plotting.distributions import plot_distributions
 from regrex.plotting.heatmaps import plot_heatmap
 from regrex.plotting.logos import plot_contribution_scores, plot_contribution_tracks
 from regrex.plotting.palettes import (
@@ -60,6 +61,7 @@ __all__ = [
     "ordered_colors",
     "paired_metrics",
     "plot_contribution_scores",
+    "plot_distributions",
     "plot_grouped_bars",
     "plot_heatmap",
     "plot_measured_predicted",

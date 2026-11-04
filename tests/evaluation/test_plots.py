@@ -5,10 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
 import torch
+from matplotlib.collections import PathCollection
 
 import regrex.evaluation.plots
 from regrex.evaluation.plots import (
@@ -17,6 +19,7 @@ from regrex.evaluation.plots import (
     normalize_scores,
     order_enhancers_by_target,
     plot_accuracy_per_celltype_by_model,
+    plot_min_gap_per_celltype,
     plot_prediction_heatmap,
     plot_roc_overall,
     sort_celltypes,
@@ -284,3 +287,95 @@ def test_roc_overall_keeps_long_disambiguated_labels_inside_the_saved_canvas(tmp
     assert len(labels) == 2
     assert "very_long_run_name_alpha" in labels[0] and labels[0].endswith("(AUC=1.00)")
     assert "very_long_run_name_beta" in labels[1] and labels[1].endswith("(AUC=0.00)")
+
+
+@pytest.mark.parametrize("normalize", ["none", "per_enhancer", "per_celltype"])
+@pytest.mark.parametrize("max_xticklabels", [1, 60])
+def test_prediction_heatmap_delegates_groups_without_changing_values_or_contract(tmp_path, normalize, max_xticklabels):
+    matrix, spans = order_enhancers_by_target(sort_celltypes(_matrix()))
+    before = matrix_to_dataframe(matrix).copy(deep=True)
+    csv_before = before.to_csv()
+    expected, label = normalize_scores(matrix.scores, normalize)
+    figures = []
+    real = regrex.evaluation.plots.plot_heatmap
+
+    def capture(values, **kwargs):
+        np.testing.assert_array_equal(values, expected)
+        assert kwargs["column_groups"] == [("Astro", 0, 2), ("Vip", 2, 3)]
+        assert kwargs["row_labels"] == ["Astro", "Vip"]
+        assert kwargs["col_labels"] == ["e0", "e2", "e1"]
+        assert kwargs["colorbar_label"] == label
+        figures.append(real(values, **kwargs))
+        return figures[-1]
+
+    output = tmp_path / "nested" / f"heatmap_{normalize}.png"
+    with patch("regrex.evaluation.plots.plot_heatmap", side_effect=capture):
+        result = plot_prediction_heatmap(
+            matrix,
+            spans,
+            output_path=output,
+            title="Prediction matrix",
+            normalize=normalize,
+            dpi=130,
+            max_xticklabels=max_xticklabels,
+        )
+    assert result == output and output.stat().st_size > 0
+    assert list(output.parent.iterdir()) == [output]
+    fig = figures[0]
+    assert not plt.fignum_exists(fig.number)
+    ax = fig.axes[0]
+    np.testing.assert_array_equal(ax.images[0].get_array(), expected)
+    assert [tick.get_text() for tick in ax.get_yticklabels()] == ["Astro", "Vip"]
+    assert [tick.get_text() for tick in ax.get_xticklabels()] == ([] if max_xticklabels == 1 else ["e0", "e2", "e1"])
+    top = ax.child_axes[0]
+    np.testing.assert_allclose(top.get_xticks(), [0.5, 2])
+    assert [tick.get_text() for tick in top.get_xticklabels()] == ["Astro", "Vip"]
+    assert len(ax.lines) == 1  # no duplicate wrapper separators
+    np.testing.assert_allclose(ax.lines[0].get_xdata(), [1.5, 1.5])
+    pd.testing.assert_frame_equal(matrix_to_dataframe(matrix), before)
+    assert matrix_to_dataframe(matrix).to_csv() == csv_before
+
+
+def test_min_gap_delegates_prepared_values_counts_and_preserves_overlay_and_output(tmp_path):
+    frame = pd.DataFrame({"target_label": ["Z", "A", "Z", "A", "A"], "top1_top2_gap": [0.9, 0.4, 0.2, 0.1, 0.3]})
+    before = frame.copy(deep=True)
+    figures = []
+    real = regrex.evaluation.plots.plot_distributions
+    expected = [np.array([0.4, 0.1, 0.3]), np.array([0.9, 0.2])]
+
+    def capture(values, labels, **kwargs):
+        for actual, wanted in zip(values, expected, strict=True):
+            np.testing.assert_array_equal(actual, wanted)
+        assert labels == ["A\n(n=3)", "Z\n(n=2)"]
+        assert kwargs["kind"] == "violin" and kwargs["points"]
+        figures.append(real(values, labels, **kwargs))
+        return figures[-1]
+
+    output = tmp_path / "min_gap_per_celltype.png"
+    with patch("regrex.evaluation.plots.plot_distributions", side_effect=capture):
+        assert plot_min_gap_per_celltype(frame, output) is None
+    assert output.stat().st_size > 0
+    fig = figures[0]
+    assert not plt.fignum_exists(fig.number)
+    ax = fig.axes[0]
+    overlays = [artist for artist in ax.collections if isinstance(artist, PathCollection)]
+    rng = np.random.default_rng(0)
+    for pos, artist, values in zip([1, 2], overlays, expected, strict=True):
+        np.testing.assert_allclose(artist.get_offsets()[:, 0], pos + rng.uniform(-0.15, 0.15, values.size))
+        np.testing.assert_array_equal(artist.get_offsets()[:, 1], values)
+    assert len(ax.lines) == 1
+    np.testing.assert_array_equal(ax.lines[0].get_ydata(), [0, 0])
+    assert ax.lines[0].get_linestyle() == ":"
+    pd.testing.assert_frame_equal(frame, before)
+
+
+def test_min_gap_empty_input_skips_file_and_singleton_constant_groups_write(tmp_path):
+    output = tmp_path / "min_gap_per_celltype.png"
+    empty = pd.DataFrame({"target_label": [], "top1_top2_gap": []})
+    with patch("regrex.evaluation.plots.plot_distributions") as drawing:
+        assert plot_min_gap_per_celltype(empty, output) is None
+    drawing.assert_not_called()
+    assert not output.exists()
+    frame = pd.DataFrame({"target_label": ["one", "constant", "constant"], "top1_top2_gap": [0.4, 0.2, 0.2]})
+    assert plot_min_gap_per_celltype(frame, output) is None
+    assert output.stat().st_size > 0
