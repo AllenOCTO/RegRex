@@ -88,10 +88,20 @@ from scipy import stats
 
 import regrex as rr
 from regrex.interpretation import load_target_metadata, search_targets
+from regrex.plotting import (
+    PUBLICATION_RC,
+    SIGNAL_COLORS,
+    mark_position,
+    plot_measured_predicted,
+    plot_signed_bars,
+    plot_tracks,
+    shade_regions,
+)
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import seq_to_indices
 
 logger = setup_logger("attribution_validation_ldlr")
+plt.style.use(PUBLICATION_RC)  # the shared publication style for figures composed in this notebook
 
 TRACK_INDEX = 5109  # FANTOM5 CAGE, HepG2 (CNhs12328)
 BINS = (447, 450)  # TSS bin 448 +/- 1, end exclusive
@@ -183,17 +193,22 @@ reference_window = float(profile[BINS[0] : BINS[1]].sum())
 logger.info(f"Predicted HepG2 CAGE, bins {BINS[0]}-{BINS[1] - 1} summed: {reference_window:.1f}")
 
 bin_centres_kb = (output_start + (np.arange(len(profile)) + 0.5) * bin_size - tss_input) / 1e3
-fig, axes = plt.subplots(1, 2, figsize=(14, 3), gridspec_kw={"width_ratios": [2, 1]})
-for ax, half_width in zip(axes, (57.3, 3.0), strict=True):
+window_kb = tuple((output_start + b * bin_size - tss_input) / 1e3 for b in BINS)
+fig, axes = plt.subplots(1, 2, figsize=(7.2, 1.9), gridspec_kw={"width_ratios": [2, 1]})
+for ax, half_width, label in zip(axes, (57.3, 3.0), ("Predicted CAGE", ""), strict=True):
     shown = np.abs(bin_centres_kb) <= half_width
-    ax.fill_between(bin_centres_kb[shown], profile[shown], step="mid", color="tab:blue")
-    window_kb = [(output_start + b * bin_size - tss_input) / 1e3 for b in BINS]
-    ax.axvspan(*window_kb, color="tab:orange", alpha=0.3, label="explained window")
-    ax.set_xlabel("Distance from LDLR TSS (kb)")
-axes[0].set_ylabel("Predicted CAGE")
+    plot_tracks(
+        profile[shown, None],
+        [label],
+        x=bin_centres_kb[shown],
+        colors=SIGNAL_COLORS["predicted"],
+        highlight=[window_kb],
+        highlight_labels=["explained window"] if ax is axes[1] else None,
+        axes=[ax],
+        xlabel="Distance from LDLR TSS (kb)",
+    )
 axes[0].set_title(f"HepG2 CAGE ({metadata.loc[TRACK_INDEX, 'identifier']}), whole output")
-axes[1].set_title("+/- 3 kb")
-axes[1].legend(loc="upper right")
+axes[1].set_title("+/- 3 kb", pad=14)  # leave room for the window label
 plt.tight_layout()
 plt.show()
 
@@ -260,25 +275,27 @@ assert relative_residual < 0.10, "Integration is inadequate: raise num_steps"
 # %%
 fragment_sequence = sequence[slice(*fragment)]
 REPEATS = {"R1": "AAACTCCTCCTCTTGC", "R2 (SRE-1)": "AAAATCACCCCACTGC", "R3": "AAACTCCTCCCCCTGC"}
-repeat_starts = {name: fragment_sequence.index(motif) for name, motif in REPEATS.items()}
-tss_offset = tss_input - fragment[0]
+# Half-open input-position intervals of the repeats, for shading on every fragment figure.
+REPEAT_REGIONS = {
+    name: (fragment[0] + fragment_sequence.index(motif), fragment[0] + fragment_sequence.index(motif) + len(motif))
+    for name, motif in REPEATS.items()
+}
 
-
-def mark_fragment(ax: plt.Axes) -> None:
-    """Shade the repeats, mark the TSS and label ticks relative to the TSS."""
-    for name, start in repeat_starts.items():
-        ax.axvspan(start - 0.5, start + len(REPEATS[name]) - 0.5, color="grey", alpha=0.15)
-        ax.text(start + len(REPEATS[name]) / 2, 1.0, name, transform=ax.get_xaxis_transform(), ha="center", va="bottom")
-    ax.axvline(tss_offset, color="black", linestyle=":", linewidth=1)
-    ticks = np.arange(-225, 86, 25)
-    ax.set_xticks(ticks + tss_offset, [str(t) for t in ticks])
-
-
-fig, ax = plt.subplots(figsize=(16, 3.2))
-ig.plot(0, track, start=fragment[0], end=fragment[1], ax=ax)
-mark_fragment(ax)
-ax.set_title(f"IG, HepG2 CAGE at the LDLR TSS (residual {100 * relative_residual:.1f}%)", pad=18)
-ax.set_xlabel("Position relative to the LDLR TSS (bp); dotted line: TSS")
+fig, ax = plt.subplots(figsize=(14, 2.8))
+ig.plot(
+    0,
+    track,
+    start=fragment[0],
+    end=fragment[1],
+    ax=ax,
+    origin=tss_input,
+    regions=list(REPEAT_REGIONS.values()),
+    region_labels=list(REPEAT_REGIONS),
+    mark=tss_input,
+    tick_step=25,
+    title=f"IG, HepG2 CAGE at the LDLR TSS (residual {100 * relative_residual:.1f}%)",
+    xlabel="Position relative to the LDLR TSS (bp); dotted line: TSS",
+)
 plt.tight_layout()
 plt.show()
 
@@ -362,20 +379,20 @@ logger.info(
 
 # %%
 by_position = mpra.groupby("input_position")[["log2_effect", "predicted_log2"]].mean()
-offsets = by_position.index.to_numpy() - fragment[0]
-fig, axes = plt.subplots(2, 1, figsize=(16, 5), sharex=True)
+offsets = by_position.index.to_numpy() - tss_input
+repeat_extents = [(a - tss_input - 0.5, b - tss_input - 0.5) for a, b in REPEAT_REGIONS.values()]
+fig, axes = plt.subplots(2, 1, figsize=(14, 4), sharex=True)
 for ax, column, label, colour in zip(
     axes,
     ("predicted_log2", "log2_effect"),
     ("Enformer ISM\n(predicted log2)", "MPRA\n(measured log2)"),
-    ("tab:blue", "tab:green"),
+    (SIGNAL_COLORS["predicted"], SIGNAL_COLORS["observed"]),
     strict=True,
 ):
-    ax.bar(offsets, by_position[column], width=1.0, color=colour)
-    ax.axhline(0, color="black", linewidth=0.5)
-    ax.set_ylabel(label)
-    mark_fragment(ax)
-axes[0].set_xlim(-0.5, len(fragment_sequence) - 0.5)
+    plot_signed_bars(by_position[column].to_numpy(), x=offsets, color=colour, value_label=label, ax=ax)
+    shade_regions(ax, repeat_extents, labels=list(REPEAT_REGIONS) if ax is axes[0] else None)
+    mark_position(ax, 0)
+axes[0].set_xlim(fragment[0] - tss_input - 0.5, fragment[1] - tss_input - 0.5)
 axes[-1].set_xlabel("Position relative to the LDLR TSS (bp); mean effect of the three substitutions")
 plt.tight_layout()
 plt.show()
@@ -416,16 +433,19 @@ logger.info(
 pd.DataFrame({"HepG2 CAGE (track 5109)": agreement(predicted[0])}).T.round(3)
 
 # %%
-fig, ax = plt.subplots(figsize=(6, 5.5))
-for subset, colour, size, label in ((~significant, "grey", 8, "P >= 1e-5"), (significant, "tab:red", 12, "P < 1e-5")):
-    ax.scatter(measured[subset], mpra["predicted_log2"][subset], s=size, color=colour, alpha=0.6, label=label)
-ax.axhline(0, color="black", linewidth=0.5)
-ax.axvline(0, color="black", linewidth=0.5)
-ax.set_xlabel("Measured effect, MPRA log2(alt / ref)")
-ax.set_ylabel("Predicted effect, Enformer log2(alt / ref)")
-ax.set_title(f"LDLR promoter substitutions, n = {len(mpra)}, Pearson r = {pearson:.2f}")
-ax.legend(loc="upper left", fontsize=8, title="measured")
-plt.tight_layout()
+fig = plot_measured_predicted(
+    measured,
+    mpra["predicted_log2"].to_numpy(),
+    identity=False,  # reporter and CAGE log2 effects are on different scales
+    zero_lines=True,
+    highlight=significant,
+    highlight_label="P < 1e-5",
+    base_label="P >= 1e-5",
+    xlabel="Measured effect, MPRA log2(alt / ref)",
+    ylabel="Predicted effect, Enformer log2(alt / ref)",
+    title="LDLR promoter substitutions",
+    figsize=(4.0, 3.8),
+)
 plt.show()
 
 # %% [markdown]

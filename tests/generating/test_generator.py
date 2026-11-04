@@ -3225,19 +3225,15 @@ class TestGenerationObjectiveIntegration:
             patch("regrex.generating.generator.wandb.run") as mock_run,
             patch("regrex.generating.generator.wandb.log"),
             patch("regrex.generating.generator.wandb.Image"),
-            patch("matplotlib.pyplot.subplots", return_value=(Mock(), Mock())),
+            patch("regrex.plotting.plot_heatmap", return_value=Mock()) as mock_heatmap,
             patch("matplotlib.pyplot.close"),
-            patch("matplotlib.pyplot.xticks"),
-            patch("matplotlib.pyplot.yticks"),
-            patch("matplotlib.pyplot.tight_layout"),
-            patch("seaborn.heatmap") as mock_heatmap,
         ):
             mock_run.__bool__ = lambda _self: True
             generator._log_sequence_analysis(results)
 
-        assert all("Target" not in call.kwargs["yticklabels"] for call in mock_heatmap.call_args_list)
-        assert mock_heatmap.call_args_list[0].kwargs["xticklabels"] == model.target_names
-        assert mock_heatmap.call_args_list[1].kwargs["xticklabels"] == model.target_names
+        assert all("Target" not in call.kwargs["row_labels"] for call in mock_heatmap.call_args_list)
+        assert mock_heatmap.call_args_list[0].kwargs["col_labels"] == model.target_names
+        assert mock_heatmap.call_args_list[1].kwargs["col_labels"] == model.target_names
 
     @patch("regrex.generating.generator.ledidi_with_callback")
     def test_objective_registered_state_moves_to_generation_device(self, mock_ledidi_with_callback, tmp_path) -> None:
@@ -3448,3 +3444,38 @@ class TestGenerationObjectiveIntegration:
             "ledidi_realtime__mean_edits",
             "ledidi_realtime__patience_used",
         }
+
+
+class TestDisplayTrackNames:
+    """Prediction columns are named from each model's own selected tracks, never by local index."""
+
+    @staticmethod
+    def _generator(*models):
+        return LedidiGenerator(
+            models=list(models),
+            sequence_provider=RandomSequenceProvider(length=16, random_state=0),
+            target_configs={"tracks": [0], "signals": [1.0]},
+        )
+
+    def test_index_selection_resolves_against_the_model_track_names(self):
+        model = MockEnformerWithTracks(target_names=["track_A", "track_B", "track_C", "track_D", "track_E"])
+        generator = self._generator(model)
+        metadata = [{"track_indices": [0, 1], "selected_tracks": [4, 1], "track_names_resolved": None}]
+        assert generator._display_track_names(metadata, "ignore", 2) == ["track_E", "track_B"]
+
+    def test_two_models_keep_their_boundaries_and_resolved_names(self):
+        first = MockEnformerWithTracks(target_names=["alpha", "beta"])
+        second = MockEnformerWithTracks(target_names=["gamma", "delta", "epsilon"])
+        generator = self._generator(first, second)
+        metadata = [
+            {"selected_tracks": [1], "track_names_resolved": None},
+            {"selected_tracks": [0, 2], "track_names_resolved": ["gamma", "epsilon"]},
+        ]
+        assert generator._display_track_names(metadata, "ignore", 3) == ["beta", "gamma", "epsilon"]
+        assert generator._display_track_names(metadata, "zero", 5) == ["alpha", "beta", "gamma", "delta", "epsilon"]
+
+    def test_unaccounted_columns_are_numbered_not_guessed(self):
+        model = MockEnformerWithTracks(target_names=["track_A", "track_B", "track_C"])
+        generator = self._generator(model)
+        metadata = [{"selected_tracks": [2], "track_names_resolved": None}]
+        assert generator._display_track_names(metadata, "ignore", 2) == ["track 0", "track 1"]

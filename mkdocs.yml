@@ -164,6 +164,7 @@ nav:
       - Evaluation: api/evaluation.md
       - Generating: api/generating.md
       - Interpretation: api/interpretation.md
+      - Plotting: api/plotting.md
       - Utils: api/utils.md
 
 extra:

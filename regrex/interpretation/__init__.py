@@ -23,7 +23,6 @@ from regrex.interpretation.genomic import (
     load_genes_from_gtf,
     plot_genomic_region,
     plot_variant_effect,
-    style_track_axis,
 )
 from regrex.interpretation.gradient import (
     center_ism,
@@ -86,7 +85,6 @@ __all__ = [
     "extract_cell_type_from_bigwig",
     "plot_genomic_region",
     "plot_variant_effect",
-    "style_track_axis",
     # Marginalization analysis
     "run_marginalization_analysis",
     "compare_motif_effects",
