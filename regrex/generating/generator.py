@@ -1225,7 +1225,7 @@ class SequenceGenerator:
 
     def log_results(self, results: dict[str, Any]) -> None:
         """Report this run to W&B when a run is active; see :mod:`regrex.generating._reporting`."""
-        report_run_to_wandb(results)
+        report_run_to_wandb(results, self._output_context())
 
     def _record_config(self, results: dict[str, Any]) -> dict[str, Any]:
         """Return the configuration to record for this run.
