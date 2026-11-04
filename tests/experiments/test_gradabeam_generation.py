@@ -742,6 +742,54 @@ def test_protected_restart_preserves_initialization_and_cumulative_budget(
         assert not expanded
 
 
+@pytest.mark.parametrize("budget", [None, 2])
+def test_rollout_edit_accounting_only_runs_with_a_budget(model, tmp_path, monkeypatch, budget):
+    """Unbounded sampling needs no tensor edit counts; final diagnostics remain exact."""
+    from gradabeam.gradabeam_optimizer import GradaBeam
+
+    from regrex.generating.edit_policy import EditAccounting
+
+    rollout, edit_counts = GradaBeam.rollout, EditAccounting.edit_counts
+    in_rollout = False
+    rollout_calls, accounting_calls = [], []
+
+    def observe_rollout(self, *args, **kwargs):
+        nonlocal in_rollout
+        rollout_calls.append(True)
+        in_rollout = True
+        try:
+            return rollout(self, *args, **kwargs)
+        finally:
+            in_rollout = False
+
+    def observe_counts(self, candidates, **kwargs):
+        if in_rollout:
+            accounting_calls.append(candidates.shape[0])
+        return edit_counts(self, candidates, **kwargs)
+
+    monkeypatch.setattr(GradaBeam, "rollout", observe_rollout)
+    monkeypatch.setattr(EditAccounting, "edit_counts", observe_counts)
+    result = _run(
+        model,
+        tmp_path,
+        max_edits=budget,
+        n_candidates=2,
+        method_params={
+            "device": "cpu",
+            "max_iter": 2,
+            "beam_size": 2,
+            "max_rollout_len": 2,
+            "n_rollouts_per_root": 1,
+        },
+    ).run()
+    assert rollout_calls  # observe real upstream sampling and adaptation
+    assert bool(accounting_calls) is (budget is not None)
+    expected = [sum(base != "T" for base in seq) for seq in result.sequences]
+    assert result.candidates["edit_count"].tolist() == expected
+    if budget is not None:
+        assert all(count <= budget for count in expected)
+
+
 def test_unconstrained_gradabeam_matches_pinned_upstream(model, tmp_path, monkeypatch):
     from gradabeam.gradabeam_optimizer import GradaBeam
 

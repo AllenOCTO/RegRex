@@ -409,8 +409,10 @@ def optimize_gradabeam(
         def mutate_nodes_gradabeam(self, nodes, num_edit_locs, new_rates):
             feasible_nodes, bounded_edits, bounded_rates, masks = [], [], [], []
             for node, requested, new_rate in zip(nodes, num_edit_locs, new_rates, strict=True):
-                current_count = int(adapter.accounting.edit_counts(adapter.encode([node.seq]))[0])
-                remaining = None if allowance is None else allowance - current_count
+                remaining = None
+                if allowance is not None:
+                    current_count = int(adapter.accounting.edit_counts(adapter.encode([node.seq]))[0])
+                    remaining = allowance - current_count
                 allowed = None
                 bound = requested if remaining is None or remaining == 0 else min(requested, remaining)
                 if remaining == 0:
