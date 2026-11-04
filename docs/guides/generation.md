@@ -48,8 +48,13 @@ for a complete example with both methods and a small synthetic oracle.
 resolves to `floor(fraction * design_length)`; specifying both is an error.
 Budgets use each run's persistent original sequence, including restarts: A→C→G
 counts one changed position and A→C→A counts zero. Protected positions, N and fill
-remain fixed in GrAdaBeam independently of the cap. Zero budget or no mutable
-positions returns one unchanged reference with a recorded stopping reason.
+remain fixed in GrAdaBeam independently of the cap. A zero budget returns the
+original sequence when compatible with stage protection; no mutable positions returns the stage initialization. Both record a
+stopping reason.
+For staged restarts, protected bases retain their initialization values while
+edits still count against the original sequence. If those protected edits consume
+the entire budget, GrAdaBeam returns the initialization with
+`no_feasible_mutations`; an insufficient budget is rejected before optimization.
 
 Ledidi does not automatically freeze fill in a padded starting sequence. Restrict
 its editable region with `design_window=(start, end)` in Python, or list the fill

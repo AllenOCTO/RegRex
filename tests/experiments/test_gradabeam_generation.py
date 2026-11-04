@@ -667,6 +667,81 @@ def test_real_pbt_restart_respects_original_reference_and_reproduces(model, tmp_
     assert any(parent == original and child[4] == "A" and child != original for parent, child, _, _ in runs[0])
 
 
+@pytest.mark.parametrize(
+    ("budget", "iterations", "freeze_all", "reason"),
+    [
+        (2, 3, False, "iteration_limit"),
+        (1, 3, False, "no_feasible_mutations"),
+        (2, 0, False, "zero_iterations"),
+        (2, 3, True, "no_mutable_positions"),
+        (0, 3, False, "infeasible_protection"),
+    ],
+)
+def test_protected_restart_preserves_initialization_and_cumulative_budget(
+    model, tmp_path, monkeypatch, budget, iterations, freeze_all, reason
+):
+    """A prior A-to-C edit is frozen for this stage but still costs one edit."""
+    from gradabeam.gradabeam_optimizer import GradaBeam
+
+    from regrex.data.inputs.sequences import SequenceDataProvider
+    from regrex.generating.generator import SequenceGenerator
+    from regrex.utils.sequence_encoding import one_hot_to_seq_torch
+
+    original, initialization = "A" * 16, "AAAAC" + "A" * 11
+    expanded = []
+    mutate = GradaBeam.mutate_nodes_gradabeam
+
+    def observe(self, nodes, counts, rates):
+        children = mutate(self, nodes, counts, rates)
+        for child in children:
+            assert child.seq[4] == "C"
+            assert sum(a != b for a, b in zip(original, child.seq, strict=True)) <= budget
+            expanded.append(child.seq)
+        return children
+
+    monkeypatch.setattr(GradaBeam, "mutate_nodes_gradabeam", observe)
+    generator = SequenceGenerator(
+        models=[model],
+        sequence_provider=SequenceDataProvider(SequenceData([original], input_length=16, bin_size=1)),
+        initialization_sequence_provider=SequenceDataProvider(
+            SequenceData([initialization], input_length=16, bin_size=1)
+        ),
+        target_configs=[{"target_names": ["cellA"], "sparsity_mode": "zero", "fill": FillConfig(seed=7)}],
+        generation_objective=resolve_objective("composite_specificity"),
+        method="gradabeam",
+        seed=7,
+        max_edits=budget,
+        output_path=str(tmp_path / "restart"),
+        method_params={
+            "device": "cpu",
+            "max_iter": iterations,
+            "beam_size": 2,
+            "batch_size": 1,
+            "max_rollout_len": 2,
+            "n_rollouts_per_root": 1,
+            "input_mask": list(range(16)) if freeze_all else [4],
+        },
+    )
+    if budget == 0:
+        with pytest.raises(ValueError, match="protected initialization exceeds.*budget"):
+            generator.generate()
+        assert not expanded
+        return
+    result = generator.generate()
+    sequences = [one_hot_to_seq_torch(row, channels_first=True) for row in result["designed_sequences"]]
+    expected = [sum(a != b for a, b in zip(original, seq, strict=True)) for seq in sequences]
+    assert all(seq[4] == "C" for seq in sequences)
+    assert result["edit_counts"].tolist() == expected
+    assert result["stage_edit_counts"].tolist() == [count - 1 for count in expected]
+    assert all(1 <= count <= budget for count in expected)
+    assert result["method_stop_reason"] == reason
+    if reason == "iteration_limit":
+        assert expanded  # real upstream sampling and adaptation executed
+    else:
+        assert sequences == [initialization]
+        assert not expanded
+
+
 def test_unconstrained_gradabeam_matches_pinned_upstream(model, tmp_path, monkeypatch):
     from gradabeam.gradabeam_optimizer import GradaBeam
 

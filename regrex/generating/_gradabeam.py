@@ -71,6 +71,7 @@ class GrAdaBeamOracle(TISMModelClass):
         reference: torch.Tensor,
         *,
         content_mask: torch.Tensor,
+        initialization: torch.Tensor | None = None,
         protected_positions: Sequence[int] = (),
         score_batch_size: int = 1,
     ) -> None:
@@ -81,6 +82,9 @@ class GrAdaBeamOracle(TISMModelClass):
         self.targets = targets.detach().clone()
         self.reference = reference.detach().clone()
         self.accounting = EditAccounting(self.reference, content_mask=content_mask)
+        self.fixed_reference = self.reference.clone()
+        if initialization is not None:
+            self.accounting.edit_counts(initialization)  # validate shape/device before indexing
         self.score_batch_size = score_batch_size
         indices = EditAccounting.discrete_indices(self.reference)[0]
         self.reference_sequence = "".join(IDX_TO_NUC[index] for index in indices.tolist())
@@ -88,7 +92,15 @@ class GrAdaBeamOracle(TISMModelClass):
         for position in protected_positions:
             if isinstance(position, bool) or not isinstance(position, int) or not 0 <= position < len(indices):
                 _fail(f"Protected position {position!r} is outside the design or is not an integer")
-            mutable[position] = False
+        protected = torch.zeros_like(mutable)
+        protected[list(protected_positions)] = True
+        # Only stage-protected bases take their frozen value from B. Reference
+        # N/fill stay unchanged; vectorization avoids a GPU sync per position.
+        if initialization is not None:
+            self.fixed_reference = torch.where(
+                (protected & mutable)[None, None, :], initialization.detach(), self.reference
+            )
+        mutable &= ~protected
         self.mutable_positions = mutable.nonzero(as_tuple=False).flatten().tolist()
         self._mutable = mutable
         self.vocab = IDX_TO_NUC[:NUM_BASES]
@@ -96,7 +108,7 @@ class GrAdaBeamOracle(TISMModelClass):
         self.vocab_to_idx = {base: index for index, base in enumerate(self.vocab)}
 
     def encode(self, sequences: Sequence[str]) -> torch.Tensor:
-        """Encode candidates as ``(B, 4, L)``, preserving fixed reference vectors."""
+        """Encode candidates as ``(B, 4, L)``, preserving stage-fixed vectors and reference N/fill."""
         if not sequences:
             _fail("GrAdaBeam requires at least one candidate sequence")
         for sequence in sequences:
@@ -107,13 +119,13 @@ class GrAdaBeamOracle(TISMModelClass):
         indices = torch.as_tensor(
             np.stack([seq_to_indices(sequence) for sequence in sequences]), device=self.reference.device
         )
-        reference_indices = EditAccounting.discrete_indices(self.reference)
-        if torch.any(indices[:, ~self._mutable] != reference_indices[:, ~self._mutable]):
+        fixed_indices = EditAccounting.discrete_indices(self.fixed_reference)
+        if torch.any(indices[:, ~self._mutable] != fixed_indices[:, ~self._mutable]):
             _fail("GrAdaBeam candidate changed a protected, N or fill position")
         if torch.any(indices[:, self._mutable] == N_INDEX):
             _fail("GrAdaBeam mutations must produce A, C, G or T")
         onehot = indices_to_onehot(indices).transpose(1, 2).to(self.reference.dtype)
-        return torch.where(self._mutable[None, None, :], onehot, self.reference)
+        return torch.where(self._mutable[None, None, :], onehot, self.fixed_reference)
 
     def inference_on_tensor(self, x: torch.Tensor) -> torch.Tensor:
         """Return differentiable minimized losses of shape ``(B,)``."""
@@ -297,6 +309,7 @@ def optimize_gradabeam(
         targets,
         reference,
         content_mask=content_mask,
+        initialization=initialization,
         protected_positions=protected_positions,
         score_batch_size=score_batch_size,
     )
@@ -305,6 +318,11 @@ def optimize_gradabeam(
     initial_text = "".join(IDX_TO_NUC[index] for index in initial_indices.tolist())
     adapter.encode([initial_text])
     counts = adapter.accounting.edit_counts(initialization)
+    if allowance is not None and adapter.accounting.edit_counts(adapter.fixed_reference).item() > allowance:
+        _fail(
+            "GrAdaBeam protected initialization exceeds the persistent edit budget; "
+            "increase the budget or change protected positions"
+        )
     if allowance is not None and counts.item() > allowance and allowance != 0:
         _fail("GrAdaBeam initialization exceeds the persistent edit budget; use a feasible starting sequence")
 
@@ -347,9 +365,17 @@ def optimize_gradabeam(
         if callback is not None:
             callback(len(history["total_loss"]), edit_fraction, output_loss, output_loss, mean_edits, 0)
 
+    # At the cap, only changed mutable positions can be substituted or reverted.
+    budget_locked = (
+        allowance is not None
+        and counts.item() == allowance
+        and not any(
+            initial_text[position] != adapter.reference_sequence[position] for position in adapter.mutable_positions
+        )
+    )
     # Upstream interprets an empty mutation list as unrestricted mutation.
-    if allowance == 0 or not adapter.mutable_positions or max_iter == 0:
-        unchanged = adapter.reference_sequence if allowance == 0 or not adapter.mutable_positions else initial_text
+    if allowance == 0 or not adapter.mutable_positions or max_iter == 0 or budget_locked:
+        unchanged = adapter.reference_sequence if allowance == 0 else initial_text
         record([unchanged])
         history["stop_reason"] = (
             "zero_budget"
@@ -357,6 +383,8 @@ def optimize_gradabeam(
             else "no_mutable_positions"
             if not adapter.mutable_positions
             else "zero_iterations"
+            if max_iter == 0
+            else "no_feasible_mutations"
         )
         return adapter.encode([unchanged]), history
 
