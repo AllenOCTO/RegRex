@@ -99,12 +99,21 @@ wandb_secret = BeakerEnvVar(name="WANDB_API_KEY", secret="<WANDB_SECRET_NAME>")
 github_secret = BeakerEnvVar(name="GITHUB_TOKEN", secret="RR_GITHUB_TOKEN")
 ```
 
-Copy a rotated token between workspaces through standard input. Do not use command
-substitution, which puts the token in the destination command's arguments:
+Copy a rotated token between workspaces through a private temporary file. Require
+a successful, non-empty read before invoking the destination writer, so a failed
+read cannot replace the existing secret. Pass the token through standard input,
+not as a command argument:
 
 ```bash
-beaker secret read RR_GITHUB_TOKEN --workspace SOURCE_WORKSPACE | \
-  beaker secret write RR_GITHUB_TOKEN --workspace DESTINATION_WORKSPACE
+(
+  set -euo pipefail
+  umask 077
+  token_file=$(mktemp)
+  trap 'rm -f "$token_file"' EXIT
+  beaker secret read RR_GITHUB_TOKEN --workspace SOURCE_WORKSPACE > "$token_file"
+  test -s "$token_file"
+  beaker secret write RR_GITHUB_TOKEN --workspace DESTINATION_WORKSPACE < "$token_file"
+)
 ```
 
 **4. Write the setup script** that runs before your command. Replace `COMMIT_SHA`
@@ -343,6 +352,16 @@ beaker image rename <USERNAME>/rr-experiment-candidate rr-experiment
 beaker image delete <USERNAME>/rr-experiment-legacy-<YYYYMMDD>
 ```
 
+For the first migration from an image with an embedded PAT, test the rollback
+startup before promotion. Run the legacy image at its installed revision: omit
+`git fetch`, `git checkout`, and `uv sync` from the setup script, and launch the
+workload with `uv run --no-sync` so its existing environment is used. Record
+`git rev-parse HEAD` and keep the embedded PAT revoked. Injecting `GITHUB_TOKEN`
+does not enable private fetches in that image because its credential helper does
+not read the environment. If rollback needs another revision or dependencies,
+prepare and test a known-good revision with the new credential-free image recipe
+instead.
+
 !!! warning
     Rebuilding does not remove credentials from existing images or build caches.
     When migrating from an image with an embedded PAT, replace it with a new
@@ -363,12 +382,14 @@ beaker secret read RR_GITHUB_TOKEN --workspace <WORKSPACE_NAME> | \
   : "${GITHUB_TOKEN:?No GitHub token received on standard input}"
   export GITHUB_TOKEN
   cd /work/RegRex
-  test -z "$(git status --porcelain)"
+  worktree_status=$(git status --porcelain)
+  test -z "$worktree_status"
   git fetch origin dev
   unset GITHUB_TOKEN
   git checkout -B dev origin/dev
   uv sync --frozen
-  test -z "$(git status --porcelain)"
+  worktree_status=$(git status --porcelain)
+  test -z "$worktree_status"
   uv run --no-sync python -c "import regrex, torch; print(torch.__version__)"
 '
 ```
