@@ -104,6 +104,60 @@ def test_protected_n_and_noncentral_fill_are_never_editable() -> None:
     torch.testing.assert_close(adapter.encode(["ANATA"])[0, :, [0, 1, 3, 4]], adapter.reference[0, :, [0, 1, 3, 4]])
 
 
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param(
+            "cuda",
+            marks=[
+                pytest.mark.heavy("requires a CUDA GPU"),
+                pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable"),
+            ],
+        ),
+    ],
+)
+def test_encoding_reuses_fixed_metadata_and_preserves_restart_vectors(monkeypatch, device) -> None:
+    from regrex.generating.edit_policy import EditAccounting
+
+    reference = seq_to_one_hot_torch("AN.GT").unsqueeze(0).to(device)
+    initialization = seq_to_one_hot_torch("AN.CT").unsqueeze(0).to(device)
+    weights = torch.arange(NUM_BASES * 5, dtype=torch.float32).reshape(NUM_BASES, 5) ** 2
+    adapter = GrAdaBeamOracle(
+        LinearOracle(weights.to(device)),
+        ScalarLoss(),
+        torch.zeros(1, 1, device=device),
+        reference,
+        initialization=initialization,
+        content_mask=torch.tensor([[True, True, False, True, True]]),
+        protected_positions=[3],
+    )
+    conversions = []
+    convert = EditAccounting.discrete_indices
+
+    def observe(tensor):
+        conversions.append(tensor.shape)
+        return convert(tensor)
+
+    monkeypatch.setattr(EditAccounting, "discrete_indices", staticmethod(observe))
+    encoded = adapter.encode(["TNACA", "CNACG"])
+    expected = torch.stack([seq_to_one_hot_torch("TN.CA"), seq_to_one_hot_torch("CN.CG")]).to(device)
+    torch.testing.assert_close(encoded, expected, rtol=0, atol=0)
+    assert conversions == []  # fixed reference metadata must not be rebuilt per scoring batch
+    actions, derivatives = adapter.get_tism("TNACA", [4, 0])
+    for (position, base), derivative in zip(actions, derivatives, strict=True):
+        assert derivative == float(
+            weights[NUC_TO_IDX[base], position] - weights[NUC_TO_IDX["TNACA"[position]], position]
+        )
+    for invalid in ("TNAGA", "TNCCA", "TAACA"):
+        with pytest.raises(ValueError, match="protected, N or fill"):
+            adapter.encode([invalid])
+    with pytest.raises(ValueError, match="must produce A, C, G or T"):
+        adapter.encode(["NNACA"])
+    with pytest.raises(ValueError, match="canonical uppercase"):
+        adapter.encode(["tNACA"])
+
+
 def test_all_protected_gradient_is_empty() -> None:
     adapter = _analytic(protected=[0, 1, 2, 3])
     assert adapter.get_tism("ACGT")[0] == []

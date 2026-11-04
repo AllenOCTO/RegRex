@@ -102,7 +102,13 @@ class GrAdaBeamOracle(TISMModelClass):
             )
         mutable &= ~protected
         self.mutable_positions = mutable.nonzero(as_tuple=False).flatten().tolist()
-        self._mutable = mutable
+        # Strings arrive on the host. Keep immutable validation/encoding metadata
+        # there too, avoiding GPU kernels and synchronizations for discrete input.
+        self._encoding_reference = self.fixed_reference.cpu()
+        self._encoding_mutable = mutable.cpu()
+        self._mutable_columns = self._encoding_mutable.numpy()
+        self._fixed_indices = EditAccounting.discrete_indices(self._encoding_reference)[0].numpy()
+        self._mutable_positions_set = frozenset(self.mutable_positions)
         self.vocab = IDX_TO_NUC[:NUM_BASES]
         self.vocab_array = np.array(self.vocab)
         self.vocab_to_idx = {base: index for index, base in enumerate(self.vocab)}
@@ -114,18 +120,16 @@ class GrAdaBeamOracle(TISMModelClass):
         for sequence in sequences:
             if len(sequence) != self.accounting.design_length:
                 _fail("GrAdaBeam candidate length differs from the persistent reference")
-            if any(base not in IDX_TO_NUC for base in sequence):
+            if not set(sequence).issubset(IDX_TO_NUC):
                 _fail("GrAdaBeam candidates must use canonical uppercase DNA bases")
-        indices = torch.as_tensor(
-            np.stack([seq_to_indices(sequence) for sequence in sequences]), device=self.reference.device
-        )
-        fixed_indices = EditAccounting.discrete_indices(self.fixed_reference)
-        if torch.any(indices[:, ~self._mutable] != fixed_indices[:, ~self._mutable]):
+        indices = np.stack([seq_to_indices(sequence) for sequence in sequences])
+        if np.any(indices[:, ~self._mutable_columns] != self._fixed_indices[~self._mutable_columns]):
             _fail("GrAdaBeam candidate changed a protected, N or fill position")
-        if torch.any(indices[:, self._mutable] == N_INDEX):
+        if np.any(indices[:, self._mutable_columns] == N_INDEX):
             _fail("GrAdaBeam mutations must produce A, C, G or T")
-        onehot = indices_to_onehot(indices).transpose(1, 2).to(self.reference.dtype)
-        return torch.where(self._mutable[None, None, :], onehot, self.fixed_reference)
+        onehot = indices_to_onehot(torch.from_numpy(indices)).transpose(1, 2).to(self.reference.dtype)
+        encoded = torch.where(self._encoding_mutable[None, None, :], onehot, self._encoding_reference)
+        return encoded.to(self.reference.device)
 
     def inference_on_tensor(self, x: torch.Tensor) -> torch.Tensor:
         """Return differentiable minimized losses of shape ``(B,)``."""
@@ -141,15 +145,16 @@ class GrAdaBeamOracle(TISMModelClass):
         with torch.no_grad():
             for start in range(0, len(sequences), self.score_batch_size):
                 losses = self.inference_on_tensor(self.encode(sequences[start : start + self.score_batch_size]))
-                if not torch.isfinite(losses).all():
+                losses_cpu = losses.detach().cpu()
+                if not torch.isfinite(losses_cpu).all():
                     _fail("GrAdaBeam objective returned a non-finite loss; check the model and objective")
-                values.extend(losses.detach().cpu().tolist())
+                values.extend(losses_cpu.tolist())
         return values
 
     def _positions(self, idxs: list[int] | None) -> list[int]:
         positions = self.mutable_positions if idxs is None else list(idxs)
         if len(set(positions)) != len(positions) or any(
-            position not in self.mutable_positions for position in positions
+            position not in self._mutable_positions_set for position in positions
         ):
             _fail("GrAdaBeam gradient positions must be distinct mutable design positions")
         return positions
@@ -167,10 +172,11 @@ class GrAdaBeamOracle(TISMModelClass):
             x = self.encode([sequence]).detach().clone().requires_grad_(True)
             losses = self.inference_on_tensor(x)
             gradients = torch.autograd.grad(losses.sum(), x)[0][0, :, positions]
-        if not torch.isfinite(gradients).all():
+        gradients_cpu = gradients.detach().cpu()
+        if not torch.isfinite(gradients_cpu).all():
             _fail("GrAdaBeam objective returned a non-finite mutation gradient")
         current = torch.as_tensor([self.vocab_to_idx[sequence[position]] for position in positions])
-        return grad_torch_to_tism_torch(gradients.detach().cpu(), current)
+        return grad_torch_to_tism_torch(gradients_cpu, current)
 
     def get_tism(self, sequence: str, idxs: list[int] | None = None) -> tuple[list[tuple[int, str]], np.ndarray]:
         """Use upstream action enumeration with RegRex's canonical derivatives."""
