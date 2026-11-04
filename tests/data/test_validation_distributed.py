@@ -1,4 +1,8 @@
-"""Real two-rank CPU validation, with bounded workers and no external services."""
+"""Real two-rank validation, with bounded workers and no external services.
+
+Every case runs on CPU ranks over Gloo; one case repeats the Lightning DDP fit on two CUDA
+devices over NCCL and skips without them.
+"""
 
 import functools
 import json
@@ -35,6 +39,7 @@ pytestmark = [
 
 _WORLD_SIZE = 2
 _PROCESS_TIMEOUT = 90
+_NCCL_PROCESS_TIMEOUT = 180  # spawned ranks import torch and Lightning from scratch, then initialize CUDA
 _GROUP_TIMEOUT = 30
 _VALIDATION_TIMEOUT = 1
 _HASH_DELAY = 4
@@ -53,9 +58,10 @@ class _TrainingProbe(L.LightningModule):
         return torch.optim.SGD(self.parameters(), lr=0.01)
 
 
-def _rank_worker(rank, store, rendezvous, output, scenario):
+def _rank_worker(rank, store, rendezvous, output, scenario, backend):
     """Importable spawn target; only setup errors count as validation outcomes."""
     result = {"rank": rank, "pid": os.getpid(), "scans": 0, "checks": 0, "schemas": 0}
+    on_gpu = backend == "nccl"
     original_hash = sequence_integrity._iter_stored_sequence_hashes
     original_state = validation._state
     original_make = ValidationSession._snapshot
@@ -105,8 +111,11 @@ def _rank_worker(rank, store, rendezvous, output, scenario):
 
     try:
         torch.set_num_threads(1)
+        if on_gpu:
+            torch.cuda.set_device(rank)
+            result["device"] = torch.cuda.get_device_name(rank)
         dist.init_process_group(
-            backend="gloo",
+            backend=backend,
             init_method=Path(rendezvous).as_uri(),
             rank=rank,
             world_size=_WORLD_SIZE,
@@ -162,7 +171,7 @@ def _rank_worker(rank, store, rendezvous, output, scenario):
                     L.seed_everything(module.seed)
                     model = _TrainingProbe()
                     trainer = L.Trainer(
-                        accelerator="cpu",
+                        accelerator="gpu" if on_gpu else "cpu",
                         devices=_WORLD_SIZE,
                         strategy=DDPStrategy(cluster_environment=TorchElasticEnvironment()),
                         max_epochs=1,
@@ -232,22 +241,31 @@ def _rank_context() -> multiprocessing.context.BaseContext:
     return context
 
 
-def _run_ranks(tmp_path, store, scenario, monkeypatch):
-    """Use one wall-clock join deadline, then terminate/kill any stranded child."""
+def _run_ranks(tmp_path, store, scenario, monkeypatch, backend="gloo"):
+    """Use one wall-clock join deadline, then terminate/kill any stranded child.
+
+    Gloo ranks fork from the cached server without GPUs. NCCL ranks are spawned instead, so
+    they see the GPUs of this process rather than the environment the server started with.
+    """
     monkeypatch.setenv("OMP_NUM_THREADS", "1")
     monkeypatch.setenv("MKL_NUM_THREADS", "1")
-    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
     monkeypatch.setenv("GLOO_SOCKET_IFNAME", "lo")
+    if backend == "nccl":
+        context = multiprocessing.get_context("spawn")
+        timeout = _NCCL_PROCESS_TIMEOUT
+    else:
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
+        context = _rank_context()
+        timeout = _PROCESS_TIMEOUT
     rendezvous = tmp_path / "rendezvous"
     outputs = [tmp_path / f"rank-{rank}.json" for rank in range(_WORLD_SIZE)]
-    context = _rank_context()
     processes = []
     try:
-        deadline = time.monotonic() + _PROCESS_TIMEOUT
+        deadline = time.monotonic() + timeout
         for rank, output in enumerate(outputs):
             process = context.Process(
                 target=_rank_worker,
-                args=(rank, str(store), str(rendezvous), str(output), scenario),
+                args=(rank, str(store), str(rendezvous), str(output), scenario, backend),
                 name=f"validation-{scenario}-rank-{rank}",
             )
             process.start()
@@ -255,7 +273,7 @@ def _run_ranks(tmp_path, store, scenario, monkeypatch):
         for process in processes:
             process.join(timeout=max(0, deadline - time.monotonic()))
         diagnostics = {path.name: path.read_text() for path in outputs if path.exists()}
-        assert not any(p.is_alive() for p in processes), f"Workers exceeded {_PROCESS_TIMEOUT}s: {diagnostics}"
+        assert not any(p.is_alive() for p in processes), f"Workers exceeded {timeout}s: {diagnostics}"
         assert [p.exitcode for p in processes] == [0, 0], diagnostics
         assert all(path.exists() for path in outputs), diagnostics
         results = [json.loads(path.read_text()) for path in outputs]
@@ -263,7 +281,7 @@ def _run_ranks(tmp_path, store, scenario, monkeypatch):
             assert "worker_error" not in result, result
             assert "cleanup_error" not in result, result
             assert result["rank"] == rank
-            assert result["backend"] == "gloo"
+            assert result["backend"] == backend
             assert result["world_size"] == _WORLD_SIZE
             assert result["scans_before_setup"] == 0, result
         assert len({result["pid"] for result in results} | {os.getpid()}) == 3
@@ -436,6 +454,24 @@ def test_lightning_ddp_fits_after_one_coordinated_dna_scan(tmp_path, monkeypatch
     assert [result["scans"] for result in results] == [1, 0], results
     for result in results:
         assert result["error"] is None, result
+        assert result["steps"] == 1
+        assert result["weight"] != 1
+        assert result["report"]["completed"]
+    assert results[0]["weight"] == results[1]["weight"]
+
+
+@pytest.mark.skipif(
+    not dist.is_nccl_available() or torch.cuda.device_count() < _WORLD_SIZE,
+    reason=f"NCCL distributed support and {_WORLD_SIZE} CUDA devices are required",
+)
+def test_lightning_ddp_fits_on_two_gpus_over_nccl(tmp_path, monkeypatch):
+    """The Gloo fit above, on two CUDA ranks: the validation group stays Gloo, the fit uses NCCL."""
+    store = _store(tmp_path / "data.zarr")
+    results = _run_ranks(tmp_path, store, "lightning", monkeypatch, backend="nccl")
+    assert [result["scans"] for result in results] == [1, 0], results
+    for result in results:
+        assert result["error"] is None, result
+        assert result["device"], result
         assert result["steps"] == 1
         assert result["weight"] != 1
         assert result["report"]["completed"]

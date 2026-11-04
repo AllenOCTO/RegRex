@@ -57,7 +57,8 @@ The `regrex/` package is organized by concern:
 * `evaluation/` — manifest-driven benchmarking, predictors, metrics, and reporting
 * `losses/` — loss functions
 * `hub/` — model hub integration and model cards
-* `utils/` — logging, sequence encoding, versioning, and visualization
+* `plotting/` — publication style, semantic palettes, and shared figure primitives
+* `utils/` — logging, sequence encoding, and versioning
 
 Entry points live under `regrex/*.py`, including `train.py`, `evaluate.py`, `inference.py`, and `generate.py`. Hydra configuration lives in `conf/`; `tests/` mirrors package structure; utilities live in `scripts/`; documentation lives in `docs/`; and percent-format tutorial sources live in `tutorials/`.
 
@@ -213,7 +214,7 @@ Conventional Commit prefixes include `feat:`, `fix:`, `refactor:`, `docs:`, `tes
 * When editing prompts or skills, keep one clear purpose, remove repetition, and preserve contracts and exceptions.
   Check a realistic triggering request, a non-triggering request, and an edge case; distinguish static checks from model evaluations.
 * Keep shared guidance model-independent. Load task-specific detail through skills; verify discovery in the clients actually used.
-* Humans merge PRs and decide review disagreements, except the release workflow automatically merges its `main` → `dev` back-merge PR without review or CI. Follow the thread-resolution rules in `CONTRIBUTING.md`.
+* Humans merge PRs and decide review disagreements, except the release workflow automatically pushes its `main` → `dev` back-merge without review or CI. Follow the thread-resolution rules in `CONTRIBUTING.md`.
 
 ## Instruction and execution boundaries
 

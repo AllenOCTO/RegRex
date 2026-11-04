@@ -32,9 +32,8 @@ def run_seqlets(
         cfg: Full config with seqlet parameters in ``method``.
         output_dir: Directory for saved outputs.
     """
-    from tangermeme.plot import plot_logo
-
     from regrex.interpretation import analyze_seqlets, deep_lift_shap
+    from regrex.plotting import plot_contribution_scores as plot_logo
     from regrex.utils.sequence_encoding import indices_to_onehot
 
     sequences = seq_data.integer_encoded
@@ -140,10 +139,10 @@ def _plot_seqlet(attributions, row, rank, motif_name, count, target_name, output
     end = int(row["end"])
     example_idx = int(row["example_idx"])
 
-    fig, ax = plt.subplots(figsize=(10, 3))
-    plot_logo(attributions[example_idx].cpu().numpy(), ax=ax, start=start, end=end)
-    ax.set_xlabel("Position")
-    ax.set_ylabel("Attribution Score")
+    # Attributions are channels-first (4, L); the logo takes (L, 4) of the plotted window.
+    window = attributions[example_idx].cpu().numpy().T[start:end]
+    fig = plot_logo(window, start=start, ylabel="Attribution score", figsize=(10, 3))
+    ax = fig.axes[0]
     ax.set_title(
         f"#{rank} {motif_name}  (n={count})  [{target_name}]\n"
         f"seq={example_idx}, pos={start}-{end}, score={row['attribution']:.3f}"
@@ -164,10 +163,10 @@ def _plot_seqlet_unannotated(attributions, row, idx, target_name, output_dir, pl
     end = int(row["end"])
     example_idx = int(row["example_idx"])
 
-    fig, ax = plt.subplots(figsize=(10, 3))
-    plot_logo(attributions[example_idx].cpu().numpy(), ax=ax, start=start, end=end)
-    ax.set_xlabel("Position")
-    ax.set_ylabel("Attribution Score")
+    # Attributions are channels-first (4, L); the logo takes (L, 4) of the plotted window.
+    window = attributions[example_idx].cpu().numpy().T[start:end]
+    fig = plot_logo(window, start=start, ylabel="Attribution score", figsize=(10, 3))
+    ax = fig.axes[0]
     ax.set_title(
         f"Seqlet {idx + 1}: seq={example_idx}, pos={start}-{end}, score={row['attribution']:.3f}  [{target_name}]"
     )

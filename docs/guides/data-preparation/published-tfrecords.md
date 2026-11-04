@@ -5,6 +5,9 @@ TFRecord training sets into the RegRex zarr layout, so models can be trained/ben
 *same* data and splits as the released models. Converter: `regrex/data/preparation/tfr_to_zarr.py`; one-shot
 reproduction: `scripts/convert_published_tfrecords.py`; fidelity check: `scripts/validate_tfr_zarr.py`.
 
+For this conversion as an optional step in a Python training recipe, see
+[Training Enformer from scratch](../../generated/tutorials/train_enformer.ipynb).
+
 ## Datasets
 
 | | Enformer (`basenji_barnyard`) | Borzoi (`borzoi-paper`) |

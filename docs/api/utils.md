@@ -27,12 +27,6 @@ The canonical encoding for DNA sequences used throughout the codebase.
     options:
       show_source: true
 
-## Visualization
-
-::: regrex.utils.visualize_tracks
-    options:
-      show_source: true
-
 ## Versioning
 
 ::: regrex.utils.versioning

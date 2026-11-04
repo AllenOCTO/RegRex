@@ -2555,6 +2555,81 @@ class SequenceGenerator:
 
         return changes
 
+    def _display_track_names(self, target_metadata: list[dict], sparsity_mode: str, n_tracks: int) -> list[str]:
+        """Name the ``n_tracks`` prediction columns model by model, in output order.
+
+        Sparse (``"ignore"``) outputs hold only each model's selected tracks, named by
+        ``track_names_resolved`` or, for index-based targets, by looking each model's
+        ``selected_tracks`` up in that model's own track names. Zero-mode outputs hold every track
+        of every model. When the metadata cannot account for every column, the columns are
+        numbered rather than given a plausible name.
+        """
+        per_model_names = self._get_all_track_names()
+        names: list[str] = []
+        if sparsity_mode != "ignore":
+            names = [name for model_names in per_model_names for name in model_names]
+        elif len(target_metadata) != len(per_model_names):
+            logger.warning(
+                "Cannot name prediction columns: %d metadata entries for %d models",
+                len(target_metadata),
+                len(per_model_names),
+            )
+        else:
+            for meta, model_names in zip(target_metadata, per_model_names, strict=True):
+                resolved = meta.get("track_names_resolved")
+                if resolved:
+                    names.extend(resolved)
+                    continue
+                for selected in meta.get("selected_tracks", []):
+                    in_range = isinstance(selected, int) and 0 <= selected < len(model_names)
+                    names.append(model_names[selected] if in_range else str(selected))
+        if len(names) != n_tracks:
+            logger.warning(
+                "Metadata names %d tracks but predictions have %d columns; numbering them", len(names), n_tracks
+            )
+            return [f"track {i}" for i in range(n_tracks)]
+        return names
+
+    @staticmethod
+    def _log_signal_heatmap(
+        data: np.ndarray,
+        *,
+        columns: list[str],
+        rows: list[str],
+        key: str,
+        title: str,
+        xlabel: str,
+        colorbar_label: str,
+        kind: str,
+        vmin: float | None = None,
+        vmax: float | None = None,
+        center: float = 0.0,
+    ) -> None:
+        """Log a sequences x tracks heatmap to W&B; diverging maps are centred on ``center``."""
+        import matplotlib.pyplot as plt
+
+        from regrex.plotting import plot_heatmap
+
+        if kind == "diverging" and vmin is None and vmax is None:
+            half_range = float(np.max(np.abs(np.asarray(data, dtype=float) - center))) or 1.0
+            vmin, vmax = center - half_range, center + half_range
+        fig = plot_heatmap(
+            np.asarray(data, dtype=float),
+            row_labels=rows,
+            col_labels=columns,
+            kind=kind,  # type: ignore[arg-type]
+            vmin=vmin,
+            vmax=vmax,
+            colorbar_label=colorbar_label,
+            xlabel=xlabel,
+            ylabel="Sequence",
+            title=title,
+            max_tick_labels=max(len(columns), len(rows)),  # the figure grows with the track count
+            figsize=(max(6.0, len(columns) * 0.18), len(rows) * 0.45 + 1.4),
+        )
+        wandb.log({key: wandb.Image(fig)})
+        plt.close(fig)
+
     def _log_sequence_analysis(self, results: dict[str, Any], sequence_snapshots=None):
         """Log signal heatmaps comparing original, target, and designed sequences."""
 
@@ -2562,9 +2637,6 @@ class SequenceGenerator:
             return
 
         logger.info("Creating signal heatmaps for W&B...")
-
-        import matplotlib.pyplot as plt
-        import seaborn as sns
 
         # Get predictions — ensure at least 1-D after squeeze for single-track cases
         original_pred = np.atleast_1d(results["original_predictions"].squeeze().cpu().numpy())  # (n_tracks,)
@@ -2584,11 +2656,13 @@ class SequenceGenerator:
         track_names_resolved = agg_meta["track_names_resolved"]
         sparsity_mode = agg_meta["sparsity_mode"]
 
-        display_track_names = results["prediction_track_names"]
-
-        # Create comparison data for heatmap
         n_tracks = len(original_pred)
         n_seqs = designed_preds.shape[0]
+        # The run records the names its oracles produce; fall back to the targets' metadata
+        # when that record is missing or does not cover every prediction column.
+        display_track_names = results["prediction_track_names"]
+        if display_track_names is None or len(display_track_names) != n_tracks:
+            display_track_names = self._display_track_names(target_metadata, sparsity_mode, n_tracks)
 
         comparison_rows = [original_pred[np.newaxis, :]]
         row_labels = ["Original"]
@@ -2606,25 +2680,16 @@ class SequenceGenerator:
             if sparsity_mode == "zero"
             else f"Signal Comparison: Selected Tracks ({len(display_track_names)})"
         )
-        fig, ax = plt.subplots(figsize=(max(12, len(display_track_names) * 0.3), len(row_labels) * 0.8))
-        sns.heatmap(
+        self._log_signal_heatmap(
             data_matrix,
-            xticklabels=display_track_names,
-            yticklabels=row_labels,
-            cmap="RdYlBu_r",
-            center=0,
-            cbar_kws={"label": "Signal Value"},
-            ax=ax,
+            columns=display_track_names,
+            rows=row_labels,
+            key="signals/heatmap_all_tracks",
+            title=heatmap_title,
+            xlabel="Tracks",
+            colorbar_label="Signal Value",
+            kind="diverging",
         )
-        ax.set_xlabel("Tracks", fontsize=10)
-        ax.set_ylabel("Sequence", fontsize=10)
-        ax.set_title(heatmap_title, fontsize=12, fontweight="bold")
-        plt.xticks(rotation=90, ha="right", fontsize=8)
-        plt.yticks(rotation=0, fontsize=10)
-        plt.tight_layout()
-
-        wandb.log({"signals/heatmap_all_tracks": wandb.Image(fig)})
-        plt.close(fig)
 
         # Create normalized version (per-sequence scaling)
         data_matrix_norm = data_matrix.copy()
@@ -2639,26 +2704,18 @@ class SequenceGenerator:
             if sparsity_mode == "zero"
             else "Normalized Signal: Selected Tracks (Per-Sequence Scaling)"
         )
-        fig, ax = plt.subplots(figsize=(max(12, len(display_track_names) * 0.3), len(row_labels) * 0.8))
-        sns.heatmap(
+        self._log_signal_heatmap(
             data_matrix_norm,
-            xticklabels=display_track_names,
-            yticklabels=row_labels,
-            cmap="viridis",
-            vmin=0,
-            vmax=1,
-            cbar_kws={"label": "Normalized Signal (0-1 per sequence)"},
-            ax=ax,
+            columns=display_track_names,
+            rows=row_labels,
+            key="signals/heatmap_all_tracks_normalized",
+            title=normalized_title,
+            xlabel="Tracks",
+            colorbar_label="Normalized Signal (0-1 per sequence)",
+            kind="sequential",
+            vmin=0.0,
+            vmax=1.0,
         )
-        ax.set_xlabel("Tracks", fontsize=10)
-        ax.set_ylabel("Sequence", fontsize=10)
-        ax.set_title(normalized_title, fontsize=12, fontweight="bold")
-        plt.xticks(rotation=90, ha="right", fontsize=8)
-        plt.yticks(rotation=0, fontsize=10)
-        plt.tight_layout()
-
-        wandb.log({"signals/heatmap_all_tracks_normalized": wandb.Image(fig)})
-        plt.close(fig)
 
         # If sparsity_mode="zero", create focused heatmaps for just the targeted tracks
         # (Main heatmaps above already show only selected tracks when sparsity_mode="ignore")
@@ -2673,25 +2730,17 @@ class SequenceGenerator:
             signal_values = agg_meta["signal_values"]
             center_val = 0.0 if targets_derived_from_model else float(np.mean(signal_values)) if signal_values else 0.0
 
-            fig, ax = plt.subplots(figsize=(max(8, len(targeted_track_names) * 0.8), len(row_labels) * 0.8))
-            sns.heatmap(
+            self._log_signal_heatmap(
                 data_matrix_focused,
-                xticklabels=targeted_track_names,
-                yticklabels=row_labels,
-                cmap="RdYlBu_r",
+                columns=targeted_track_names,
+                rows=row_labels,
+                key="signals/heatmap_targeted_tracks",
+                title="Signal Comparison: Targeted Tracks",
+                xlabel="Targeted Tracks",
+                colorbar_label="Signal Value",
+                kind="diverging",
                 center=center_val,
-                cbar_kws={"label": "Signal Value"},
-                ax=ax,
             )
-            ax.set_xlabel("Targeted Tracks", fontsize=10)
-            ax.set_ylabel("Sequence", fontsize=10)
-            ax.set_title("Signal Comparison: Targeted Tracks", fontsize=12, fontweight="bold")
-            plt.xticks(rotation=45, ha="right", fontsize=9)
-            plt.yticks(rotation=0, fontsize=10)
-            plt.tight_layout()
-
-            wandb.log({"signals/heatmap_targeted_tracks": wandb.Image(fig)})
-            plt.close(fig)
 
             # Create normalized version for targeted tracks
             data_matrix_focused_norm = data_matrix_focused.copy()
@@ -2701,26 +2750,18 @@ class SequenceGenerator:
                 if row_max - row_min > 1e-10:
                     data_matrix_focused_norm[i] = (row - row_min) / (row_max - row_min)
 
-            fig, ax = plt.subplots(figsize=(max(8, len(targeted_track_names) * 0.8), len(row_labels) * 0.8))
-            sns.heatmap(
+            self._log_signal_heatmap(
                 data_matrix_focused_norm,
-                xticklabels=targeted_track_names,
-                yticklabels=row_labels,
-                cmap="viridis",
-                vmin=0,
-                vmax=1,
-                cbar_kws={"label": "Normalized Signal (0-1 per sequence)"},
-                ax=ax,
+                columns=targeted_track_names,
+                rows=row_labels,
+                key="signals/heatmap_targeted_tracks_normalized",
+                title="Normalized Signal: Targeted Tracks (Per-Sequence Scaling)",
+                xlabel="Targeted Tracks",
+                colorbar_label="Normalized Signal (0-1 per sequence)",
+                kind="sequential",
+                vmin=0.0,
+                vmax=1.0,
             )
-            ax.set_xlabel("Targeted Tracks", fontsize=10)
-            ax.set_ylabel("Sequence", fontsize=10)
-            ax.set_title("Normalized Signal: Targeted Tracks (Per-Sequence Scaling)", fontsize=12, fontweight="bold")
-            plt.xticks(rotation=45, ha="right", fontsize=9)
-            plt.yticks(rotation=0, fontsize=10)
-            plt.tight_layout()
-
-            wandb.log({"signals/heatmap_targeted_tracks_normalized": wandb.Image(fig)})
-            plt.close(fig)
 
             # Log per-track comparison as table for targeted tracks
             comparison_data = []

@@ -70,12 +70,13 @@ from memelite import fimo
 
 import regrex as rr
 from regrex.interpretation import load_target_metadata
+from regrex.plotting import PUBLICATION_RC, plot_contribution_tracks
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_onehot, seq_to_indices
-from regrex.utils.visualize_contributions import plot_contribution_scores
 
 logger = setup_logger("gradient_attribution")
 notebook_started = time.perf_counter()
+plt.style.use(PUBLICATION_RC)  # the shared publication style for figures composed in this notebook
 
 if not torch.cuda.is_available() or torch.cuda.get_device_properties(0).total_memory < 14e9:
     message = "This tutorial needs a CUDA GPU with at least 14 GB of memory; run it on a GPU machine."
@@ -167,10 +168,17 @@ logger.info(
 # *HBE1* is on the minus strand, so its upstream region is to the right of the TSS.
 
 # %%
-fig, ax = plt.subplots(figsize=(16, 2.6))
-k562.plot(start=hbe1["tss_input"] - 150, end=hbe1["tss_input"] + 151, ax=ax)
-ax.axvline(150, color="black", linestyle=":", linewidth=1)
-ax.set_xlabel("Input position from 150 bp before to 150 bp after the HBE1 TSS (dotted line), genome orientation")
+fig, ax = plt.subplots(figsize=(14, 2.4))
+k562.plot(
+    start=hbe1["tss_input"] - 150,
+    end=hbe1["tss_input"] + 151,
+    ax=ax,
+    origin=hbe1["tss_input"],
+    mark=hbe1["tss_input"],
+    mark_label="TSS",
+    tick_step=25,
+    xlabel="Position relative to the HBE1 TSS (bp), genome orientation",
+)
 plt.show()
 
 # %% [markdown]
@@ -219,6 +227,12 @@ assert abs(residual / change) < 0.10, "Integration is inadequate: raise num_step
 # to zero, even a residual below one output unit is a large fraction of it, and the
 # contrast is read only as "almost no signal".
 
+# %% [markdown]
+# `plot_contribution_tracks` stacks one logo row per cell type on a shared x axis and y scale, so a
+# flat row means a small contribution rather than a different scale. The rows here come from
+# separate `rr.contributions` calls (fewer IG steps for the contrast cell type); for tracks scored
+# in one call, `scores.plot(track=None)` draws the same figure.
+
 # %%
 motif_table = pd.read_csv(inputs.fetch("motifs.tsv"), sep="\t")
 motifs = {name: rows[list("ACGT")].to_numpy().T for name, rows in motif_table.groupby("motif", sort=False)}
@@ -245,59 +259,39 @@ def scan(name: str) -> pd.DataFrame:
 
 
 def plot_logos(name: str, results: dict[str, rr.ContributionScores], half_width: int = 150) -> None:
-    """Plot each track's IG logo over the core promoter, in the gene's direction, with motif hits."""
+    """Plot one IG logo row per cell type over the core promoter, in the gene's direction, with motif hits."""
     locus = loci.loc[name]
-    forward = locus["strand"] == "+"
     start, end = locus["tss_input"] - half_width, locus["tss_input"] + half_width + 1
-    # Distinct motif intervals overlapping the logo (a palindrome hits both strands once).
+    # Distinct motif intervals overlapping the logo (a palindrome hits both strands once), clipped to it.
     boxes = scan(name).drop_duplicates(["factor", "start", "end"])
     boxes = boxes[(boxes["end"] > start) & (boxes["start"] < end)]
-    # Plot coordinates of each box, left to right in the gene's direction.
-    if forward:
-        boxes = boxes.assign(a=boxes["start"] - start, b=boxes["end"] - start)
-    else:
-        boxes = boxes.assign(a=end - boxes["end"], b=end - boxes["start"])
-    boxes = boxes.assign(a=boxes["a"].clip(lower=0), b=boxes["b"].clip(upper=end - start)).sort_values("a")
-    fig, axes = plt.subplots(len(results), 1, figsize=(16, 2.6 * len(results)), sharex=True)
-    for ax, (cell, result) in zip(axes, results.items(), strict=True):
-        scores, sequence = result.scores[0, 0, start:end], result.sequences[0, start:end]
-        if forward:
-            plot_contribution_scores(scores, sequence, ax=ax)
-        else:  # reverse complement: reversing both axes maps base b at i to base 3 - b at L - 1 - i
-            plot_contribution_scores(scores[::-1, ::-1], 3 - sequence[::-1], ax=ax)
-        level_ends: list[float] = []
-        for hit in boxes.itertuples():
-            a, b = hit.a, hit.b
-            ax.axvspan(a - 0.5, b - 0.5, color=COLOURS[hit.set], alpha=0.15, lw=0)
-            half_label = 0.8 * len(hit.factor) + 1  # label half-width in positions at fontsize 8
-            left, right = (a + b) / 2 - half_label, (a + b) / 2 + half_label
-            level = next((i for i, e in enumerate(level_ends) if e < left), len(level_ends))
-            if level == len(level_ends):
-                level_ends.append(right)
-            level_ends[level] = right  # stack overlapping labels on separate rows
-            ax.text(
-                (a + b) / 2,
-                1.02 + 0.13 * level,
-                hit.factor,
-                transform=ax.get_xaxis_transform(),
-                ha="center",
-                va="bottom",
-                fontsize=8,
-                color=COLOURS[hit.set],
-            )
-        ax.axvline(half_width, color="black", linestyle=":", linewidth=1)
-        role = "active" if cell == locus["cell_type"] else "contrast"
-        total = float(result.observed[0, 0].sum())
-        ax.set_ylabel(f"{cell} CAGE, {role}\nIG sum {total:+.1f}", color=COLOURS[cell])
-        ax.set_xlabel("")
-    ticks = np.arange(-half_width, half_width + 1, 25)
-    axes[-1].set_xticks(ticks + half_width, [str(t) for t in ticks])
-    axes[-1].set_xlabel(
-        f"Position relative to the {name} TSS (bp), in the gene's direction; dotted line: TSS. "
-        "Boxes: motif hits (purple erythroid, brown liver). y scales differ between rows."
+    regions = list(zip(boxes["start"].clip(lower=start), boxes["end"].clip(upper=end), strict=True))
+    labels = [
+        f"{cell} CAGE, {'active' if cell == locus['cell_type'] else 'contrast'}\nIG sum {float(result.observed[0, 0].sum()):+.1f}"
+        for cell, result in results.items()
+    ]
+    plot_contribution_tracks(
+        np.stack([result.scores[0, 0, start:end] for result in results.values()]),
+        next(iter(results.values())).sequences[0, start:end],
+        labels,
+        label_colors=[COLOURS[cell] for cell in results],
+        figsize=(14, 2.4 * len(results)),
+        start=start,
+        origin=locus["tss_input"],
+        strand=locus["strand"],  # "-" shows the reverse complement, reading in the gene's direction
+        regions=regions,
+        region_labels=list(boxes["factor"]),
+        region_colors=[COLOURS[motif_set] for motif_set in boxes["set"]],
+        mark=locus["tss_input"],
+        mark_label="TSS",
+        tick_step=25,
+        title=f"IG at the {name} promoter",
+        xlabel=(
+            f"Position relative to the {name} TSS (bp), in the gene's direction. "
+            "Boxes: motif hits (purple erythroid, brown liver); rows share the y scale."
+        ),
+        ylabel="",
     )
-    fig.suptitle(f"IG at the {name} promoter", y=1.0)
-    plt.tight_layout()
     plt.show()
 
 

@@ -16,6 +16,24 @@
 
 All parameters come from `conf/config_train.yaml` and its referenced config groups.
 
+### Worked Python example
+
+The [Enformer training tutorial](../generated/tutorials/train_enformer.ipynb) uses
+`regrex.Data`, `regrex.Model` and `regrex.experiments.Training` to train from
+scratch on the full human barnyard dataset. It runs only four training batches,
+reloads the best checkpoint and checks predictions on an untouched test window.
+It reuses a prepared dataset by default and includes explicitly opt-in
+TFRecord preparation for this recipe. A CUDA GPU with BF16 support is required.
+The example teaches the API, not a converged model or a parity benchmark.
+The public Python API currently supports one species per training run, so this
+example is human-only even when the input store also contains mouse.
+The pretrained-model section loads the public Enformer and plots measured versus
+predicted profiles as a separate example of a model trained at large scale.
+The advanced CLI section shows illustrative one-epoch human/mouse training
+followed by a one-epoch human-only warm start. Adapt the epoch budget, learning
+rate and scheduler to your experiment. Its multi-GPU examples identify the
+device count, per-GPU batch size, accumulation and DDP strategy settings to change.
+
 ### Scientific metadata requirements
 
 Omitted declarations remain unknown: neither `continuous` nor unstranded is inferred.
@@ -538,6 +556,23 @@ uv run python regrex/train.py \
     resume_from_checkpoint=/path/to/checkpoint.ckpt \
     name=resumed_run
 ```
+
+### Weights-only warm starts
+
+The CLI also accepts `+warm_start_from=<checkpoint>` for a trusted checkpoint
+with a declared model architecture. Lightning strictly restores its network;
+a fresh optimizer, scheduler and training step counter come from the new run.
+The checkpoint supplies the architecture and complete track identities, while
+`data.species` selects which species to train. Active-species track order and
+input geometry must match the data. Use the existing finetuning path for adapted
+models.
+
+A warm start is rejected if a full-state resume checkpoint is selected, either
+through `resume_from_checkpoint` or an existing `last.ckpt` in the run's or
+configured checkpoint directory. To warm-start, clear the explicit resume path
+and use fresh output and checkpoint directories; Python callers of `fit` can
+instead pass `resume=False`. To resume an interrupted run with its optimizer
+and step state, remove `warm_start_from`.
 
 ### Stable checkpoints and auto-resume
 

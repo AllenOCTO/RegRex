@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import matplotlib.pyplot as plt
+import numpy as np
 import torch
 
 from regrex.data.inputs.base import BaseSequenceData
@@ -219,31 +220,20 @@ def run_marginalization_analysis(
 
 def _plot_position_effects(motif: str, position_effects: dict, output_dir: Path):
     """Create a bar plot of motif effects at different positions."""
+    from regrex.plotting import plot_signed_bars
+
     effects = [data["mean_effect"] for data in position_effects.values()]
     names = list(position_effects.keys())
-
-    fig, ax = plt.subplots(figsize=(10, 6))
-    bars = ax.bar(range(len(names)), effects, color="steelblue", alpha=0.7)
-
-    # Color bars by effect magnitude
-    for _i, (bar, effect) in enumerate(zip(bars, effects, strict=True)):
-        if effect > 0:
-            bar.set_color("forestgreen")
-        else:
-            bar.set_color("crimson")
-
-    ax.set_xlabel("Position")
-    ax.set_ylabel("Mean Effect")
-    ax.set_title(f"Marginalization Effect of {motif} at Different Positions")
-    ax.set_xticks(range(len(names)))
-    ax.set_xticklabels(names, rotation=45, ha="right")
-    ax.axhline(y=0, color="black", linestyle="-", linewidth=0.5)
-    ax.grid(axis="y", alpha=0.3)
-
-    plt.tight_layout()
+    fig = plot_signed_bars(
+        np.asarray(effects, dtype=float),
+        names,
+        value_label="Mean effect",
+        axis_label="Position",
+        title=f"Marginalization effect of {motif} at different positions",
+    )
     plot_path = output_dir / f"marginalization_position_effects_{motif}.png"
-    plt.savefig(plot_path, dpi=300, bbox_inches="tight")
-    plt.close()
+    fig.savefig(plot_path, dpi=300, bbox_inches="tight")
+    plt.close(fig)
 
     logger.info(f"Saved position effects plot to {plot_path}")
 
@@ -302,30 +292,21 @@ def compare_motif_effects(
     motifs = [item[0] for item in top_items]
     effects = [item[1]["mean_effect"] for item in top_items]
 
-    fig, ax = plt.subplots(figsize=(12, 6))
-    bars = ax.barh(range(len(motifs)), effects, color="steelblue", alpha=0.7)
+    from regrex.plotting import plot_signed_bars
 
-    # Color by direction
-    for bar, effect in zip(bars, effects, strict=True):
-        if effect > 0:
-            bar.set_color("forestgreen")
-        else:
-            bar.set_color("crimson")
-
-    ax.set_yticks(range(len(motifs)))
-    ax.set_yticklabels(motifs)
-    ax.set_xlabel("Mean Effect on Predictions")
-    ax.set_title(f"Top {top_k} Motif Effects (Marginalization Analysis)")
-    ax.axvline(x=0, color="black", linestyle="-", linewidth=0.5)
-    ax.grid(axis="x", alpha=0.3)
-
-    plt.tight_layout()
+    fig = plot_signed_bars(
+        np.asarray(effects, dtype=float),
+        motifs,
+        horizontal=True,
+        value_label="Mean effect on predictions",
+        title=f"Top {top_k} motif effects (marginalization analysis)",
+    )
 
     if output_dir:
         output_dir.mkdir(parents=True, exist_ok=True)
         plot_path = output_dir / "motif_effects_comparison.png"
-        plt.savefig(plot_path, dpi=300, bbox_inches="tight")
-        plt.close()
+        fig.savefig(plot_path, dpi=300, bbox_inches="tight")
+        plt.close(fig)
         logger.info(f"Saved motif comparison plot to {plot_path}")
     else:
         plt.show()

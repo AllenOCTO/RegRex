@@ -49,6 +49,7 @@ from regrex.data.preparation.tfr_to_zarr import (
     decode_target,
 )
 from regrex.data.storage.annotation_storage import resolve
+from regrex.plotting import plot_measured_predicted, plot_tracks
 from regrex.utils.logger import setup_logger
 from regrex.utils.remote_paths import rjoin
 
@@ -247,19 +248,17 @@ def _plot_coverage_overlay(
     top_tracks = np.argsort(s_tgt.sum(0))[::-1][:3]  # tracks with most signal
     x = np.arange(target_bins) * bin_size / 1000.0  # kb along the target window
 
-    fig, axes = plt.subplots(len(top_tracks), 1, figsize=(9, 2.1 * len(top_tracks)), sharex=True)
     names = track_ids if track_ids else [f"t{i}" for i in range(num_targets)]
-    for ax, ti in zip(np.atleast_1d(axes), top_tracks, strict=False):
-        ax.fill_between(x, s_tgt[:, ti], color="#94a3b8", label="source TFRecord", step="mid")
-        ax.plot(x, z_tgt[:, ti], color="#2563eb", lw=0.7, label="zarr", drawstyle="steps-mid")
-        ax.set_ylabel(f"track {ti}\n{str(names[ti])[:22]}", fontsize=8)
-        ax.legend(fontsize=7, loc="upper right")
-    axes_flat = np.atleast_1d(axes)
-    axes_flat[-1].set_xlabel("position in target window (kb)")
-    axes_flat[0].set_title(
-        f"{species}: source vs zarr coverage (region {off}) — curves overlap = identical", fontsize=9
+    fig, axes = plot_tracks(
+        z_tgt[:, top_tracks],
+        [f"track {ti}\n{str(names[ti])[:22]}" for ti in top_tracks],
+        x=x,
+        reference=s_tgt[:, top_tracks],
+        reference_label="source TFRecord (zarr drawn on top; identical when hidden)",
+        xlabel="position in target window (kb)",
+        title=f"{species}: source vs zarr coverage (region {off})",
+        figsize=(7.2, 1.6 * len(top_tracks) + 0.6),
     )
-    fig.tight_layout()
     fig.savefig(out_dir / f"{species}_coverage_overlay.png", dpi=130)
     plt.close(fig)
 
@@ -271,15 +270,13 @@ def _plot_track_scatter(seq_arr, tgt_arr, tfr_dir, genome_index, first_split, ta
     s_tgt = decode_target(tgt_raw, target_bins, num_targets).astype(np.float32)
     z_tgt = np.asarray(tgt_arr[off]).astype(np.float32)
     s_sum, z_sum = s_tgt.sum(0), z_tgt.sum(0)
-    fig, ax = plt.subplots(figsize=(4.6, 4.6))
-    lim = float(max(s_sum.max(), z_sum.max())) * 1.02
-    ax.plot([0, lim], [0, lim], color="#ef4444", lw=1, ls="--", label="y = x")
-    ax.scatter(s_sum, z_sum, s=4, alpha=0.4, color="#2563eb")
-    ax.set_xlabel("source per-track total signal")
-    ax.set_ylabel("zarr per-track total signal")
-    ax.set_title(f"all {num_targets} tracks (region {off})", fontsize=9)
-    ax.legend(fontsize=8)
-    fig.tight_layout()
+    fig = plot_measured_predicted(
+        s_sum,
+        z_sum,
+        xlabel="source per-track total signal",
+        ylabel="zarr per-track total signal",
+        title=f"all {num_targets} tracks (region {off})",
+    )
     fig.savefig(out_dir / "track_total_scatter.png", dpi=130)
     plt.close(fig)
 
