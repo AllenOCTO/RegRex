@@ -233,6 +233,15 @@ class TestInitialization:
         assert module.model is not None
         assert module.loss_fn is not None
 
+    def test_target_names_preserve_checkpoint_heads(self, multi_species_config: DictConfig):
+        """Training one species can retain every head represented in a checkpoint."""
+        multi_species_config.species = ["human"]
+
+        module = BaseLightningModule(**multi_species_config)
+
+        assert module.species == ["human"]
+        assert module.model.species_list == ["human", "mouse"]
+
     def test_hyperparameters_saved(self, single_species_config: DictConfig):
         """Test that hyperparameters are saved."""
         module = BaseLightningModule(**single_species_config)

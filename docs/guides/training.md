@@ -539,6 +539,23 @@ uv run python regrex/train.py \
     name=resumed_run
 ```
 
+### Weights-only warm starts
+
+The CLI also accepts `+warm_start_from=<checkpoint>` for a trusted checkpoint
+with a declared model architecture. Lightning strictly restores its network;
+a fresh optimizer, scheduler and training step counter come from the new run.
+The checkpoint supplies the architecture and complete track identities, while
+`data.species` selects which species to train. Active-species track order and
+input geometry must match the data. Use the existing finetuning path for adapted
+models.
+
+A warm start is rejected if a full-state resume checkpoint is selected, either
+through `resume_from_checkpoint` or an existing `last.ckpt` in the run's or
+configured checkpoint directory. To warm-start, clear the explicit resume path
+and use fresh output and checkpoint directories; Python callers of `fit` can
+instead pass `resume=False`. To resume an interrupted run with its optimizer
+and step state, remove `warm_start_from`.
+
 ### Stable checkpoints and auto-resume
 
 Checkpoints are saved to a **stable directory** derived from config:
