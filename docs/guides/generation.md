@@ -36,7 +36,8 @@ result.loss_history
 ```
 
 See the [executed sequence-design tutorial](../generated/tutorials/sequence_design.ipynb)
-for a complete example with both methods and a small synthetic oracle.
+for a complete example: a supplied 200 bp sequence designed with both methods against
+the public `AllenInstitute/BG-human-dilatedCNN` checkpoint on a CPU.
 
 | Behavior | Ledidi | GrAdaBeam |
 | --- | --- | --- |
@@ -258,9 +259,10 @@ changes; experimental enhancer specificity requires separate validation.
 
 ## Python runs and CLI replay
 
-The [sequence design tutorial](../generated/tutorials/sequence_design.ipynb) runs a tiny
-real model through `regrex.experiments.Generation`, inspects candidates, and reopens
-saved results. Both entry points call the same generation engine.
+The [sequence design tutorial](../generated/tutorials/sequence_design.ipynb) runs a
+pretrained public checkpoint through `regrex.experiments.Generation`, compares the two
+methods, inspects candidates and reopens saved results. Both entry points call the same
+generation engine.
 
 For a checkpoint-backed `regrex.Model`, export a configured `Generation` before running:
 

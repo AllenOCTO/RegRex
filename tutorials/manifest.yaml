@@ -83,9 +83,10 @@ tutorials:
     gpu_count: 1
 
   - name: sequence_design
-    title: Designing sequences from Python
+    title: Designing a sequence for one cell type
     execution: cpu
-    timeout_minutes: 10
+    timeout_minutes: 20
+    minimum_figures: 1
 
   - name: dilated_cnn_inference
     title: Dilated CNN inference
