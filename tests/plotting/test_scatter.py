@@ -71,3 +71,20 @@ def test_scatter_validates_and_warns(pairs):
     assert plot_measured_predicted(measured, predicted, ax=ax, identity=False) is outer
     assert not [line for line in ax.lines if line.get_linestyle() == "--"]
     plt.close(outer)
+
+
+def test_scatter_density_bins_replace_markers(pairs):
+    measured, predicted = pairs
+    fig = plot_measured_predicted(measured, predicted, density=8, max_points=5)  # no budget warning for bins
+    ax = fig.axes[0]
+    (hexagons,) = ax.collections
+    assert hexagons.get_array().sum() == 38  # every finite pair lands in exactly one hexagon
+    assert len(hexagons.get_offsets()) < 38
+    assert ax.texts[0].get_text().startswith("n = 38")
+    assert fig.axes[1].get_ylabel() == "Points per hexagon (log scale)"
+    plt.close(fig)
+    for bad in (0, True, 2.5):
+        with pytest.raises(ValueError, match="density must be a positive integer"):
+            plot_measured_predicted(measured, predicted, density=bad)
+    with pytest.raises(ValueError, match="highlight or density, not both"):
+        plot_measured_predicted(measured, predicted, density=8, highlight=np.ones(40, dtype=bool))
