@@ -53,7 +53,7 @@ class _CountingDesigner:
         self.calls = 0
         self.best_weights_restored = False
 
-    def fit_transform(self, X, y_bar, edit_reference=None):
+    def fit_transform(self, X, y_bar, edit_reference=None, *, content_mask=None):
         self.best_weights_restored = True
         # Shaped like the real optimizer's retained batch, so no test can read a
         # singleton contract out of the fake.

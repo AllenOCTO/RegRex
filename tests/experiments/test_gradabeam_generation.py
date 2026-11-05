@@ -894,3 +894,151 @@ def test_both_methods_record_full_baselines_and_initialization_role(model, tmp_p
         torch.testing.assert_close(torch.tensor(settings[name]), expected)
     reopened = GenerationResult.open(result.run_dir)
     assert reopened.config["generation"] == settings
+
+
+@pytest.mark.parametrize("normalized", [False, True], ids=["canonical", "normalized"])
+@pytest.mark.parametrize("case", ["frozen_content", "mutable_content", "restart", "empty_content"])
+def test_ledidi_penalties_and_records_use_authoritative_content(model, tmp_path, normalized, case):
+    """Real sampled bases define edits independently of the optimizer's accounting."""
+    from regrex.data.inputs.sequences import SequenceDataProvider
+    from regrex.generating.generator import SequenceGenerator
+    from regrex.generating.loss_composition import NormalizedLossComposition
+    from regrex.generating.objectives import MeanOnStrength, WeightedCompositeObjective
+
+    encoded = torch.zeros((1, 16), dtype=torch.long)
+    mask = torch.zeros_like(encoded, dtype=torch.bool)
+    if case != "empty_content":
+        mask[:, :8] = True
+    data = SequenceData.from_integer_encoded(encoded, content_mask=mask, input_length=16)
+    initialization = None
+    if case == "restart":
+        initial_encoded = encoded.clone()
+        initial_encoded[:, 0] = 1  # A persistent biological edit, frozen in the restart.
+        initial_encoded[:, 15] = 3  # A changed fill base must not count.
+        initialization = SequenceDataProvider(
+            SequenceData.from_integer_encoded(initial_encoded, content_mask=mask, input_length=16)
+        )
+    protected = list(range(4 if case == "mutable_content" else 8)) if mask.any() else []
+    generator = SequenceGenerator(
+        models=[model],
+        sequence_provider=SequenceDataProvider(data),
+        initialization_sequence_provider=initialization,
+        target_configs=[{"target_names": ["cellA"], "sparsity_mode": "zero", "fill": FillConfig(seed=11)}],
+        generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
+        loss_balance=NormalizedLossComposition(output_weight=0.5, edit_budget_fraction=0.5) if normalized else None,
+        method="ledidi",
+        device="cpu",
+        max_iter=3,
+        seed=7,
+        output_path=str(tmp_path),
+        method_params={
+            "batch_size": 4,
+            "eps": 1.0,
+            "input_mask": protected,
+            "input_loss": torch.nn.L1Loss(reduction="mean" if case == "empty_content" else "sum"),
+            "l": 0.0 if normalized else 0.25,
+            "trajectory_interval": 1,
+            "verbose": False,
+        },
+    )
+    result = generator.generate()
+    history = result["optimization_history"]
+    expected_means = []
+    for row in history["trajectory"]:
+        samples = row["sampled_sequence_indices"]
+        expected = ((samples != encoded) & mask).sum(dim=1).float()
+        assert (samples[:, 8:] != encoded[:, 8:]).any(), "Sampling still explores fill positions"
+        if case == "frozen_content" or case == "empty_content":
+            assert expected.tolist() == [0, 0, 0, 0]
+        elif case == "restart":
+            assert expected.tolist() == [1, 1, 1, 1]
+        expected_means.append(expected.mean())
+        # These must describe the sampled batch, not just the retained final candidate.
+        torch.testing.assert_close(row["sampled_edit_count"].float(), expected)
+        torch.testing.assert_close(row["sampled_input_loss"], expected)
+        assert row["batch_input_loss"] == pytest.approx(float(expected.mean()))
+        if normalized:
+            torch.testing.assert_close(row["sampled_weighted_input_contribution"], expected / 16)
+        else:
+            torch.testing.assert_close(row["sampled_total_loss"] - row["sampled_output_loss"], 0.25 * expected)
+    torch.testing.assert_close(torch.tensor(history["mean_edits"]), torch.stack(expected_means))
+    if case == "mutable_content":
+        assert any(value > 0 for value in expected_means), "Biological edits still incur a penalty"
+    if case == "restart":
+        assert history["initial_input_loss"] == 1
+        assert history["initial_edit_fraction"] == 1 / 16
+    final_counts = ((result["designed_sequences"].argmax(dim=1) != encoded) & mask).sum(dim=1)
+    reopened = GenerationResult.open(tmp_path)
+    assert reopened.candidates["edit_count"].tolist() == final_counts.tolist()
+    if normalized:
+        np.testing.assert_allclose(
+            reopened.candidates["balance_weighted_input_contribution"], final_counts.numpy() / 16
+        )
+    np.testing.assert_allclose(reopened.loss_history["mean_edits"], torch.stack(expected_means).numpy())
+
+
+@pytest.mark.parametrize("method", ["ledidi", "gradabeam"])
+def test_zero_iterations_returns_same_result_with_offline_wandb(model, tmp_path, method):
+    """Tracking observes a zero-step result without inventing a loss history."""
+    plain = _run(model, tmp_path / "plain", method=method, max_iter=0, method_params={}, max_edits=None).run()
+    with wandb.init(
+        project="regrex-generation-tests", mode="offline", dir=tmp_path, settings=wandb.Settings(silent=True)
+    ) as run:
+        # A reused tracking run may contain the preceding design's summary.
+        run.summary["generation__final_total_loss"] = 123.0
+        tracked = _run(model, tmp_path / "tracked", method=method, max_iter=0, method_params={}, max_edits=None).run()
+        pd.testing.assert_frame_equal(tracked.candidates, plain.candidates)
+        pd.testing.assert_frame_equal(tracked.predictions, plain.predictions)
+        if method == "ledidi":
+            assert tracked.loss_history is plain.loss_history is None
+            assert run.summary["generation__num_iterations"] == 0
+            assert "generation__final_total_loss" not in run.summary.keys()
+        else:
+            # GrAdaBeam records an initialization row even with zero beam updates.
+            pd.testing.assert_frame_equal(tracked.loss_history, plain.loss_history)
+            assert len(tracked.loss_history) == 1
+            assert run.summary["generation__num_iterations"] == 1
+            assert run.summary["generation__final_total_loss"] == pytest.approx(
+                tracked.loss_history.iloc[0]["total_loss"]
+            )
+        assert run.summary["generation__summary"]["_type"] == "table-file"
+    reopened = GenerationResult.open(tracked.run_dir)
+    pd.testing.assert_frame_equal(reopened.candidates, tracked.candidates)
+
+
+def test_ledidi_offline_logging_uses_authoritative_edit_counts(model, tmp_path, monkeypatch):
+    """Periodic oracle logs and optimizer callbacks share biological edit counts."""
+    encoded = torch.zeros((1, 16), dtype=torch.long)
+    mask = torch.zeros_like(encoded, dtype=torch.bool)
+    mask[:, :8] = True
+    data = SequenceData.from_integer_encoded(encoded, content_mask=mask, input_length=16)
+    logged = []
+
+    def observe(values, *args, **kwargs):
+        if "generation_realtime__mean_edits" in values:
+            logged.append(dict(values))
+        return original_log(values, *args, **kwargs)
+
+    with wandb.init(
+        project="regrex-generation-tests", mode="offline", dir=tmp_path, settings=wandb.Settings(silent=True)
+    ):
+        original_log = wandb.log
+        with monkeypatch.context() as observer:
+            observer.setattr(wandb, "log", observe)
+            result = _run(
+                model,
+                tmp_path / "design",
+                method="ledidi",
+                sequences=data,
+                design_window=(8, 15),
+                max_edits=None,
+                max_iter=10,
+                n_candidates=2,
+                method_params={"eps": 1.0, "batch_size": 4, "l": 0.25, "early_stopping_iter": 20, "verbose": False},
+            ).run()
+    assert result.candidates["edit_count"].tolist() == [0, 0]
+    periodic = [entry for entry in logged if "generation_realtime__call_count" in entry]
+    callbacks = [entry for entry in logged if "generation_realtime__iteration" in entry]
+    assert periodic and len(callbacks) == 10, "Observe both real logging paths"
+    assert all(entry["generation_realtime__mean_edits"] == 0 for entry in periodic)
+    assert all(entry["generation_realtime__mean_edits"] == 0 for entry in callbacks)

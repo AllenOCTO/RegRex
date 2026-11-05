@@ -52,6 +52,8 @@ for a complete example with both methods and a small synthetic oracle.
 `max_iter` bounds each method's native iterations: a Ledidi optimizer step and a
 GrAdaBeam beam-search round perform different amounts of work. Equal iteration
 counts are not equal compute budgets. Candidate generation also remains method-specific.
+A zero iteration budget is valid: Ledidi returns `loss_history=None`; GrAdaBeam retains
+its initialization row. W&B records zero Ledidi steps without a final-loss summary.
 
 Hydra owns the method defaults under `conf/generator/method/`. Omitting `max_iter`
 or `device` preserves the selected preset's value. The shipped defaults are 1,000
@@ -317,7 +319,10 @@ selects the same row from exported jobs and completed Python or CLI records. Pas
 a single-row container explicitly binds that row as the replacement start (local index zero).
 
 The source container's `content_mask` is authoritative even where excluded positions
-contain ordinary bases. The same mask is placed into the model window during optimization,
+contain ordinary bases. It also governs edit counts in optimization histories, logging
+and final candidates. Ledidi's edit penalties use these same biological positions;
+fractional budgets still use the full design length.
+The same mask is placed into the model window during optimization,
 candidate scoring, re-prediction, selection and collection. Frozen positions preserve their
 exact encoding, including N and padding, during sampling. Returned containers retain the
 placed mask; pass both their `one_hot` and `content_mask` to a mask-aware model's

@@ -502,8 +502,8 @@ def test_multispecies_generation_records_effective_species(monkeypatch, tmp_path
 
 def test_real_ledidi_unknown_sequence_survives_record_readback(tmp_path):
     generator = _generator(tmp_path, start="NA")
+    generator.max_iter = 1
     generator.method_params.update(
-        max_iter=1,
         batch_size=1,
         input_loss=torch.nn.L1Loss(reduction="sum"),
         output_loss=torch.nn.MSELoss(),
@@ -513,6 +513,9 @@ def test_real_ledidi_unknown_sequence_survives_record_readback(tmp_path):
     results = generator.generate()
     record = read_run_record(tmp_path)
     assert record.run_id == results["run_id"]
+    assert results["generation_params"]["max_iter"] == 1
+    assert record.config[SETTINGS_KEY]["max_iter"] == 1
+    assert len(results["optimization_history"]["total_loss"]) == 1
     assert record.candidates["sequence"].tolist() == ["NA"]
     assert record.candidates["edit_count"].tolist() == [0]
 

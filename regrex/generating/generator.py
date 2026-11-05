@@ -245,13 +245,18 @@ class LedidiWithCallback(Ledidi):
             msg = f"trajectory capture requires an input_loss with reduction='sum' or 'mean'; got {reduction!r}"
             logger.error(msg)
             raise ValueError(msg)
+        selected_samples = sampled_sequences[:, :, inpainting_mask]
+        selected_references = references[:, :, inpainting_mask]
+        if selected_samples.shape[-1] == 0:
+            # Mean reductions on an empty slice are undefined; no content has zero cost.
+            return selected_samples.sum(dim=(1, 2))
         batch_size = sampled_sequences.shape[0]
         normalizer = 2 if reduction == "sum" else batch_size * 2
         per_sequence_losses = torch.stack(
             [
                 self.input_loss(
-                    sampled_sequences[index : index + 1, :, inpainting_mask],
-                    references[index : index + 1, :, inpainting_mask],
+                    selected_samples[index : index + 1],
+                    selected_references[index : index + 1],
                 ).reshape(())
                 / normalizer
                 for index in range(batch_size)
@@ -263,7 +268,7 @@ class LedidiWithCallback(Ledidi):
         reference_indices = EditAccounting.discrete_indices(references)[:, inpainting_mask]
         candidate_indices = EditAccounting.discrete_indices(sampled_sequences)[:, inpainting_mask]
         n_positions = (reference_indices == N_INDEX) | (candidate_indices == N_INDEX)
-        n_differences = torch.abs(sampled_sequences[:, :, inpainting_mask] - references[:, :, inpainting_mask])
+        n_differences = torch.abs(selected_samples - selected_references)
         n_differences = (n_differences.sum(dim=1) * n_positions).sum(dim=1)
         if reduction == "mean":
             n_differences = n_differences / (sampled_sequences.shape[1] * inpainting_mask.sum())
@@ -352,6 +357,8 @@ class LedidiWithCallback(Ledidi):
         X: torch.Tensor,
         y_bar: torch.Tensor,
         edit_reference: torch.Tensor | None = None,
+        *,
+        content_mask: torch.Tensor | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, dict]:
         """Apply Ledidi with optional scalar history and sampled trajectories.
 
@@ -361,6 +368,8 @@ class LedidiWithCallback(Ledidi):
             edit_reference: Optional persistent original sequence ``A`` of shape
                 ``(1, 4, L)`` used for all edit penalties. Defaults to ``X`` for
                 canonical single-stage Ledidi use.
+            content_mask: Authoritative biological positions, shape ``(1, L)``.
+                This controls edit accounting; ``input_mask`` controls freezing.
 
         Returns:
             Best designed sequence, or ``(sequence, history)`` when scalar
@@ -368,7 +377,7 @@ class LedidiWithCallback(Ledidi):
         """
         has_distinct_edit_reference = edit_reference is not None
         edit_reference = X if edit_reference is None else edit_reference
-        edit_accounting = EditAccounting(edit_reference)
+        edit_accounting = EditAccounting(edit_reference, content_mask=content_mask)
         edit_accounting.diagnostics(X, X)
 
         optimizer = torch.optim.AdamW((self.weights,), lr=self.lr)
@@ -599,6 +608,7 @@ def ledidi_with_callback(
     y_bar: torch.Tensor | list[torch.Tensor],
     callback: Callable | None = None,
     edit_reference: torch.Tensor | None = None,
+    content_mask: torch.Tensor | None = None,
     **kwargs: Any,
 ) -> torch.Tensor | list:
     """
@@ -626,6 +636,8 @@ def ledidi_with_callback(
         callback: Optional per-iteration logging callable.
         edit_reference: Optional persistent original sequence ``A`` used for
             cumulative edit penalties; defaults to ``X`` for single-stage use.
+        content_mask: Authoritative biological positions of shape ``(1, L)``
+            used for edit penalties and diagnostics against the persistent reference.
         **kwargs: Passed to ``LedidiWithCallback``.
 
     Returns:
@@ -659,6 +671,8 @@ def ledidi_with_callback(
     X = X.to(device)
     if edit_reference is not None:
         edit_reference = edit_reference.to(device)
+    if content_mask is not None:
+        content_mask = content_mask.to(device)
     X_bar: list[Any] = [[] for _ in range(ny)]
     designers: list[Any] = [[] for _ in range(ny)]
     histories: list[Any] = [[] for _ in range(ny)]
@@ -670,7 +684,7 @@ def ledidi_with_callback(
             designer = LedidiWithCallback(
                 model, shape=X.shape[-2:], return_history=return_history, callback=callback, **kwargs
             ).to(device)
-            X_bar_ = designer.fit_transform(X, y_bar_i, edit_reference=edit_reference)
+            X_bar_ = designer.fit_transform(X, y_bar_i, edit_reference=edit_reference, content_mask=content_mask)
 
             if capture_history:
                 X_bar_, history = X_bar_
@@ -755,6 +769,7 @@ class LoggingWrapper(torch.nn.Module):
         original_sequence: Starting sequence for edit-count computation.
         log_every_n: Log every N forward calls.
         log_sequences: Whether to store sequence snapshots.
+        content_mask: Authoritative biological positions for edit counts, shape ``(1, L)``.
     """
 
     def __init__(
@@ -763,11 +778,13 @@ class LoggingWrapper(torch.nn.Module):
         original_sequence: torch.Tensor,
         log_every_n: int = 10,
         log_sequences: bool = True,
+        *,
+        content_mask: torch.Tensor | None = None,
     ):
         super().__init__()
         self.oracle = oracle
         self.original_sequence = original_sequence
-        self.edit_accounting = EditAccounting(original_sequence)
+        self.edit_accounting = EditAccounting(original_sequence, content_mask=content_mask)
         self.log_every_n = log_every_n
         self.log_sequences = log_sequences
         self.call_count = 0
@@ -1618,6 +1635,7 @@ class SequenceGenerator:
             oracle_wrapped = LoggingWrapper(
                 oracle=oracle,
                 original_sequence=X,
+                content_mask=content_mask,
                 log_every_n=10,  # Log every 10 forward passes
                 log_sequences=True,
             )
@@ -1720,6 +1738,7 @@ class SequenceGenerator:
                 y_bar,
                 callback=loss_callback,
                 edit_reference=X if self.initialization_sequence_provider is not None else None,
+                content_mask=content_mask,
                 **method_params_with_history,
             )
 
@@ -2889,17 +2908,18 @@ class SequenceGenerator:
         # --- Optimization summary table ---
         optimization_rows = []
         if history and "input_loss" in history:
-            optimization_rows.extend(
-                [
-                    ["num_iterations", str(len(history["input_loss"]))],
-                    ["initial_input_loss", f"{history['input_loss'][0]:.6f}"],
-                    ["initial_output_loss", f"{history['output_loss'][0]:.6f}"],
-                    ["initial_total_loss", f"{history['total_loss'][0]:.6f}"],
-                    ["final_input_loss", f"{history['input_loss'][-1]:.6f}"],
-                    ["final_output_loss", f"{history['output_loss'][-1]:.6f}"],
-                    ["final_total_loss", f"{history['total_loss'][-1]:.6f}"],
-                ]
-            )
+            optimization_rows.append(["num_iterations", str(len(history["input_loss"]))])
+            if history["input_loss"]:
+                optimization_rows.extend(
+                    [
+                        ["initial_input_loss", f"{history['input_loss'][0]:.6f}"],
+                        ["initial_output_loss", f"{history['output_loss'][0]:.6f}"],
+                        ["initial_total_loss", f"{history['total_loss'][0]:.6f}"],
+                        ["final_input_loss", f"{history['input_loss'][-1]:.6f}"],
+                        ["final_output_loss", f"{history['output_loss'][-1]:.6f}"],
+                        ["final_total_loss", f"{history['total_loss'][-1]:.6f}"],
+                    ]
+                )
         if history and "mean_edits" in history and history["mean_edits"]:
             optimization_rows.extend(
                 [
@@ -2953,7 +2973,10 @@ class SequenceGenerator:
         wandb.run.summary["design/design_length"] = results["model_info"]["design_length"]
         if history and "input_loss" in history:
             wandb.run.summary["generation__num_iterations"] = len(history["input_loss"])
-            wandb.run.summary["generation__final_total_loss"] = history["total_loss"][-1]
+            if history["total_loss"]:
+                wandb.run.summary["generation__final_total_loss"] = history["total_loss"][-1]
+            elif "generation__final_total_loss" in wandb.run.summary.keys():
+                del wandb.run.summary["generation__final_total_loss"]
         if results.get("edit_counts") is not None:
             wandb.run.summary["design/total_edits"] = int(results["edit_counts"][0].item())
             wandb.run.summary["design/edit_fraction"] = results["edit_counts"][0].item() / seq_len

@@ -19,8 +19,9 @@ class _PositionOracle(torch.nn.Module):
         return (x * self.coefficients).sum(dim=(1, 2)).unsqueeze(1)
 
 
+@pytest.mark.parametrize("explicit_content", [False, True])
 @pytest.mark.parametrize("seed", [0, 7, 23])
-def test_ledidi_matches_upstream_without_regrex_extensions(seed):
+def test_ledidi_matches_upstream_without_regrex_extensions(seed, explicit_content):
     x = seq_to_one_hot_torch("ACGTACGT").unsqueeze(0)
     target = torch.tensor([[7.0]])
     kwargs = {
@@ -38,7 +39,9 @@ def test_ledidi_matches_upstream_without_regrex_extensions(seed):
     expected, upstream_history = upstream.fit_transform(x, target)
     torch.manual_seed(seed)
     adapter = LedidiWithCallback(_PositionOracle(), min_improvement=0, **kwargs)
-    actual, history = adapter.fit_transform(x, target)
+    actual, history = adapter.fit_transform(
+        x, target, content_mask=torch.ones((1, 8), dtype=torch.bool) if explicit_content else None
+    )
     torch.testing.assert_close(actual, expected, atol=0, rtol=0)
     torch.testing.assert_close(adapter.weights, upstream.weights, atol=0, rtol=0)
     assert torch.count_nonzero(adapter.weights).item() > 0
