@@ -752,18 +752,22 @@ def test_pooled_scalar_training_supervises_every_row_with_content(tmp_path, mask
     np.testing.assert_array_equal(content, content_mask_for_padding(left_pad, right_pad, length))
     supported = torch.as_tensor(content.any(axis=1))
     assert supported.tolist() == [True] * 10 + [False, True]
-    module = result.model.module.eval()
+    module = result.model.module.eval().cpu()
     stored = torch.as_tensor(target[:])
     with torch.no_grad():
         prediction = module(torch.as_tensor(seq), content_mask=torch.as_tensor(content))
     squared = (prediction - stored) ** 2
     val = slice(family.n_train, n)
     expected_val_loss = squared[val][supported[val]].mean()
-    torch.testing.assert_close(torch.tensor(result.metrics["val__loss"]), expected_val_loss, rtol=1e-4, atol=1e-6)
+    # On a CUDA host the fit keeps the packaged ``bf16-mixed`` precision (see OVERRIDES), so the
+    # logged value carries bf16 rounding that this fp32 recomputation does not. The centre-base
+    # alternative below differs by far more than that tolerance.
+    tolerance = {"rtol": 1e-2, "atol": 1e-3} if _ON_GPU else {"rtol": 1e-4, "atol": 1e-6}
+    torch.testing.assert_close(torch.tensor(result.metrics["val__loss"]), expected_val_loss, **tolerance)
     # Supervision by the central base alone would give a different validation loss.
     centre = torch.as_tensor(content[:, length // 2 - 1])
     assert centre.tolist() == [True, False, True, False, True, True, False, True, True, False, False, False]
-    assert not torch.isclose(squared[val][centre[val]].mean(), expected_val_loss)
+    assert not torch.isclose(squared[val][centre[val]].mean(), expected_val_loss, **tolerance)
     # The training step on the stored loader's rows covers the same supported rows.
     datamodule = ZarrDataModule(**dict(data.config), batch_size=family.n_train, num_workers=0, pin_memory=False)
     datamodule.setup("train")
