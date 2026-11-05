@@ -128,6 +128,52 @@ def _drop_blank_rows(
     return table[~mask].copy()
 
 
+def validate_cohort_enhancer_ids(table: pd.DataFrame, *, cohort: str, entry: ValidatedEnhancerEntry) -> None:
+    """Check that a matched cohort's enhancer table identifies every row once.
+
+    Cohort members are matched on ``entry.enhancer_id_column``, so the check
+    runs on the table as loaded, before any member-specific filter
+    (``species_filter``, the member's ``target_to_track``, ...). Checking only
+    the rows each member retains would accept two different input rows that
+    share an ID as "the same enhancer" whenever the members keep different ones.
+
+    Raises:
+        ValueError: If the ID column is absent or any ID is missing or repeated.
+            The message names the cohort, the table and the column.
+    """
+    column = entry.enhancer_id_column
+    where = f"Cohort '{cohort}': enhancer table {entry.enhancer_table}"
+    if column not in table.columns:
+        msg = f"{where} has no '{column}' column to match cohort members on."
+        logger.error(msg)
+        raise ValueError(msg)
+    ids = table[column]
+    n_missing = int(ids.isna().sum())
+    if n_missing:
+        msg = f"{where} has {n_missing} row(s) with a missing '{column}'; matched comparison needs an ID on every row."
+        logger.error(msg)
+        raise ValueError(msg)
+    duplicated = sorted(map(str, ids[ids.duplicated()].unique()))
+    if duplicated:
+        shown = duplicated[:5] + (["..."] if len(duplicated) > 5 else [])
+        msg = (
+            f"{where} repeats {len(duplicated)} '{column}' value(s) ({shown}); matched comparison needs one row per "
+            "enhancer ID. Give each row a unique ID, or split the table so every cohort member sees one row per ID."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+
+def _ids_as_strings(values: pd.Series) -> pd.Series:
+    """Serialize enhancer IDs as nullable strings.
+
+    Entries in one manifest may draw IDs of different native types (integers in
+    one table, strings in another); their tables are concatenated and written to
+    one Parquet file, which needs a single column type.
+    """
+    return values.map(lambda value: pd.NA if pd.isna(value) else str(value)).astype("string")
+
+
 def _filter_input_table(
     entry: ValidatedEnhancerEntry,
     skipped: list[dict[str, object]],
@@ -746,8 +792,10 @@ def finalize_validated_enhancer_entry(
 
     if entry.class_column is not None:
         _compute_auroc_summary(per_row_df=per_row_df, summary=summary)
+    per_row_df["enhancer_id"] = _ids_as_strings(per_row_df["enhancer_id"])
 
     skipped_df = pd.DataFrame(skipped_rows, columns=["enhancer_id", "target_label", "drop_reason"])
+    skipped_df["enhancer_id"] = _ids_as_strings(skipped_df["enhancer_id"])
     skipped_df.insert(0, "model", model_name)
 
     summary_df = pd.DataFrame(
@@ -759,7 +807,8 @@ def finalize_validated_enhancer_entry(
                 "value": metric_value,
             }
             for metric_name, metric_value in summary.items()
-        ]
+        ],
+        columns=["model", "entry_type", "metric", "value"],
     )
 
     n_evaluated_rows = len(per_row_df)

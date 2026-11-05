@@ -466,3 +466,44 @@ class TestParseFastaArg:
     def test_mixing_keyed_then_bare_raises(self) -> None:
         with pytest.raises(ValueError, match="Cannot mix"):
             _parse_fasta_arg(["hg38=/keyed.fa", "/bare/path.fa"])
+
+
+class TestGuideRecipesParse:
+    """The Python recipes in docs/guides/validated_enhancers.md must yield manifests that parse."""
+
+    @staticmethod
+    def _parse(yaml_path: Path) -> EvaluationManifest:
+        return EvaluationManifest.from_config(OmegaConf.load(yaml_path))
+
+    def test_combined_recipe_fans_out_one_matched_cohort(self, tmp_path: Path, fasta: Path) -> None:
+        csv = _write_csv(tmp_path, [{"Enhancer ID": "e1", "Primary TCP": "Sst"}])
+        entries = [
+            build_stage1_entry(dataset="demo/single_species", datamodule="demo/default", splits=["test"], name="bench"),
+            build_validated_enhancer_entry(csv_path=csv, target_column="Primary TCP", fasta_map={"hg38": fasta}),
+        ]
+        output = tmp_path / "combined.manifest.yaml"
+        prepare_evaluation_manifest(
+            entries,
+            output_yaml=output,
+            shared={"model": ["model_a", "model_b"], "cohort": "motor_cortex", "restrict_to_shared_targets": True},
+        )
+        validated = self._parse(output).validated_enhancer_entries
+        assert [e.name for e in validated] == ["model_a", "model_b"]
+        assert {e.cohort for e in validated} == {"motor_cortex"}
+        assert all(e.restrict_to_shared_targets for e in validated)
+
+    def test_model_groups_recipe_fans_out_one_matched_cohort(self, tmp_path: Path, fasta: Path) -> None:
+        csv = _write_csv(tmp_path, [{"Enhancer ID": "e1", "Primary TCP": "Sst"}])
+        entry = build_validated_enhancer_entry(
+            csv_path=csv,
+            target_column="Primary TCP",
+            fasta_map={"hg38": fasta},
+            cohort="motor_cortex",
+            model_groups=[["enformer_a", "enformer_b"], ["dilatedcnn_1", "dilatedcnn_2"]],
+        )
+        assert entry["cohort"] == "motor_cortex"
+        output = tmp_path / "grouped.manifest.yaml"
+        prepare_evaluation_manifest([entry], output_yaml=output)
+        validated = self._parse(output).validated_enhancer_entries
+        assert [e.name for e in validated] == ["enformer_a", "enformer_b", "dilatedcnn_1", "dilatedcnn_2"]
+        assert {e.cohort for e in validated} == {"motor_cortex"}

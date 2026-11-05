@@ -29,6 +29,7 @@ from regrex.evaluation.validated_enhancers import (
     model_output_subdir,
     run_validated_enhancer_eval,
     supported_labels,
+    validate_cohort_enhancer_ids,
 )
 from regrex.models.base import BaseModel
 
@@ -1035,3 +1036,30 @@ def test_as_score_source_rejects_non_score_source() -> None:
 
     with pytest.raises(TypeError, match="ScoreSource or BaseModel"):
         as_score_source(object())
+
+
+class TestValidateCohortEnhancerIds:
+    """A matched cohort's input table must identify every row once, before any filtering."""
+
+    @staticmethod
+    def _check(table: pd.DataFrame) -> None:
+        validate_cohort_enhancer_ids(table, cohort="pair", entry=_shared_entry({"L0": ["t0"]}))
+
+    def test_unique_ids_pass(self) -> None:
+        self._check(pd.DataFrame({"Enhancer ID": ["e1", "e2"], "Primary TCP": "L0"}))
+
+    def test_missing_id_is_rejected(self) -> None:
+        with pytest.raises(
+            ValueError, match=r"Cohort 'pair': enhancer table .* has 1 row\(s\) with a missing 'Enhancer ID'"
+        ):
+            self._check(pd.DataFrame({"Enhancer ID": ["e1", None], "Primary TCP": "L0"}))
+
+    def test_repeated_id_is_rejected_whatever_the_rows_hold(self) -> None:
+        # Different labels on the two e1 rows do not disambiguate them: the ID is the match key.
+        table = pd.DataFrame({"Enhancer ID": ["e1", "e1", "e2"], "Primary TCP": ["L0", "L1", "L0"]})
+        with pytest.raises(ValueError, match=r"repeats 1 'Enhancer ID' value\(s\) \(\['e1'\]\)"):
+            self._check(table)
+
+    def test_missing_id_column_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match=r"has no 'Enhancer ID' column"):
+            self._check(pd.DataFrame({"Primary TCP": ["L0"]}))

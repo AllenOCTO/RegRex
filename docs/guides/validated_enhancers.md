@@ -288,7 +288,6 @@ entries = [
         csv_path=Path("data/enhancers/motor_cortex_enhancers.csv"),
         target_column="Primary TCP",
         fasta_map={"hg38": "/path/to/hg38.fa"},
-        name="motor_cortex",
     ),
 ]
 # A shared `model` (string or list) is merged into every entry; a list fans each
@@ -322,6 +321,7 @@ manifest:
       enhancer_table: data/enhancers/motor_cortex_enhancers.csv
       target_column: Primary TCP
       sequence_column: enhancer_sequence
+      cohort: motor_cortex
       model_groups:
         - models: [enformer_a, enformer_b]
           target_to_track: { L5_ET: ENF_X, Pvalb: ENF_Y }
@@ -346,7 +346,7 @@ entry = build_validated_enhancer_entry(
     csv_path=Path("data/enhancers/motor_cortex_enhancers.csv"),
     target_column="Primary TCP",
     fasta_map={"hg38": "/path/to/hg38.fa"},
-    name="motor_cortex",
+    cohort="motor_cortex",
     model_groups=[["enformer_a", "enformer_b"], ["dilatedcnn_1", "dilatedcnn_2"]],
 )
 prepare_evaluation_manifest([entry], output_yaml=Path("conf/eval/grouped.manifest.yaml"))
@@ -367,10 +367,12 @@ row that one model skips (`fetch_failed`, `unmapped_target`, ...) is removed fro
 the other members too, with `drop_reason="not_shared_enhancer"`. The members
 must evaluate the same rows: they share `enhancer_table`, `enhancer_id_column`,
 `target_column` and `restrict_to_shared_targets`, otherwise the manifest is
-rejected before any model loads. A cohort member whose scored table repeats an
-enhancer ID, or a cohort whose intersection is empty, is an error that names the
-cohort and the entries. A manifest may declare several cohorts; they do not
-interact.
+rejected before any model loads. The cohort's table must identify every row
+once: a missing or repeated `enhancer_id_column` value is rejected before any
+model loads, because two input rows with one ID cannot be matched as the same
+enhancer, whichever of them a member's filters keep. An empty intersection is an
+error naming the cohort and its entries. A manifest may declare several cohorts;
+they do not interact.
 
 ```yaml
 manifest:
@@ -476,7 +478,8 @@ Tables (parquet **and** CSV):
 
 Every table starts with ``model`` (the entry's ``name``, which defaults to its
 ``model`` reference) and ``cohort`` (the entry's matched cohort, empty for an
-independent entry).
+independent entry). ``enhancer_id`` is written as text, so entries whose tables
+use numeric and string IDs combine in one file.
 
 - ``validated_enhancers__per_row.{parquet,csv}`` — per-enhancer scores,
   ranks, predicted top-1 track and its target label

@@ -25,6 +25,7 @@ from regrex.evaluation.evaluator import (
 )
 from regrex.evaluation.manifest import EvaluationManifest, ValidatedEnhancerEntry
 from regrex.evaluation.predictor import PredBundle
+from regrex.evaluation.reporter import write_validated_enhancer_summary
 
 
 def _synthetic_bundle(split: str, species: str | None, target_names: list[str], n_samples: int = 8) -> PredBundle:
@@ -417,16 +418,6 @@ class TestResolveSharedEnhancerIds:
         with pytest.raises(ValueError, match=r"Cohort 'pair': no enhancer row.*\['a', 'b'\]"):
             _resolve_shared_enhancer_ids(scored, "pair")
 
-    def test_missing_id_in_member_is_ambiguous(self) -> None:
-        scored = [self._scored("a", ["e1", None, "e2"]), self._scored("b", ["e1", "e2"])]
-        with pytest.raises(ValueError, match=r"Cohort 'pair': entry 'a' scores 1 row\(s\) with a missing enhancer ID"):
-            _resolve_shared_enhancer_ids(scored, "pair")
-
-    def test_duplicate_id_in_member_is_ambiguous(self) -> None:
-        scored = [self._scored("a", ["e1", "e1", "e2"]), self._scored("b", ["e1", "e2"])]
-        with pytest.raises(ValueError, match=r"Cohort 'pair': entry 'a' scores 1 enhancer ID\(s\) more than once"):
-            _resolve_shared_enhancer_ids(scored, "pair")
-
 
 # ---------------------------------------------------------------------------
 # Cohort-scoped finalization through the real evaluator path (issue #345)
@@ -482,10 +473,12 @@ SOURCES = {
     "m_no_t1": _TableScoreSource(["t0", "t2"], SCORES_NO_T1),
     "m_only_t1": _TableScoreSource(["t1"], SCORES_ONLY_T1),
     "m_t0_t1": _TableScoreSource(["t0", "t1"], {k: v[:2] for k, v in SCORES_FULL.items()}),
+    # Integer enhancer IDs, as read back from a CSV whose ID column holds numbers.
+    "m_int": _TableScoreSource(TRACKS, {1: SCORES_FULL["e1"], 2: SCORES_FULL["e2"], 3: SCORES_FULL["e3"]}),
 }
 
 
-def _write_table(path: Path, rows: list[tuple[str, str]]) -> str:
+def _write_table(path: Path, rows: list[tuple[object, str]]) -> str:
     pd.DataFrame({"Enhancer ID": [r[0] for r in rows], "Primary TCP": [r[1] for r in rows], "Sequence": "ACGT"}).to_csv(
         path, index=False
     )
@@ -718,5 +711,79 @@ class TestValidatedEnhancerCohorts:
         independent = _run([_ve_entry("m_full", table)], tmp_path / "independent")
         assert _ids(independent, "m_full") == ["e1", "e2", "e3", "e4", "e5", "e1"]
 
-        with pytest.raises(ValueError, match=r"entry 'm_full' scores 1 enhancer ID\(s\) more than once \(\['e1'\]\)"):
+        with pytest.raises(
+            ValueError,
+            match=r"Cohort 'pair': enhancer table .*dup\.csv repeats 1 'Enhancer ID' value\(s\) \(\['e1'\]\)",
+        ):
             _run([_ve_entry("m_full", table, cohort="pair"), _ve_entry("m_full_b", table, cohort="pair")], tmp_path)
+
+    def test_ambiguous_id_hidden_by_member_filters_is_rejected_before_any_model_loads(self, tmp_path: Path) -> None:
+        # Two different input rows share ID e1 and each member's species filter keeps one of
+        # them. Per-member uniqueness would match them as the same enhancer; the input table
+        # is checked instead, before any model is built.
+        table = tmp_path / "species.csv"
+        pd.DataFrame(
+            {
+                "Enhancer ID": ["e1", "e1", "e2"],
+                "Primary TCP": ["L0", "L1", "L2"],
+                "Species": ["human", "mouse", "human"],
+                "Sequence": "ACGT",
+            }
+        ).to_csv(table, index=False)
+        entries = [
+            _ve_entry("m_full", str(table), cohort="pair", species_filter=["human"]),
+            _ve_entry("m_full_b", str(table), cohort="pair", species_filter=["mouse"]),
+        ]
+        manifest = EvaluationManifest.from_config({"manifest": {"entries": entries}})
+        cfg = OmegaConf.create({"seed": 0, "device": "cpu", "output_dir": str(tmp_path / "out")})
+        with (
+            patch("regrex.evaluation.evaluator.build_score_source") as build_source,
+            pytest.raises(ValueError, match=r"Cohort 'pair': enhancer table .*species\.csv repeats 1 'Enhancer ID'"),
+        ):
+            _run_validated_enhancer_evaluation(manifest.validated_enhancer_entries, cfg)
+        build_source.assert_not_called()
+
+    def test_two_cohorts_are_matched_separately(self, tables: dict[str, str], tmp_path: Path) -> None:
+        # Cohort "a" shrinks to the rows both members keep; cohort "b" on a disjoint table is
+        # untouched by it (an all-cohort intersection would be empty and fail).
+        entries = [
+            _ve_entry("m_full", tables["T"], cohort="a"),
+            _ve_entry("m_no_t1", tables["T"], cohort="a", target_to_track={"L0": "t0", "L1": None, "L2": "t2"}),
+            _ve_entry("m_full", tables["V"], name="full_on_v", cohort="b"),
+            _ve_entry("m_full_b", tables["V"], name="full_b_on_v", cohort="b"),
+        ]
+        result = _run(entries, tmp_path)
+        assert _ids(result, "m_full") == ["e1", "e3", "e4"]
+        assert _ids(result, "m_no_t1") == ["e1", "e3", "e4"]
+        assert _ids(result, "full_on_v") == ["f1", "f2", "f3"]
+        assert _ids(result, "full_b_on_v") == ["f1", "f2", "f3"]
+        assert _accounting(result, "m_full") == (5, 5, 3, 3)
+        assert _accounting(result, "m_no_t1") == (5, 3, 3, 3)
+        assert _accounting(result, "full_on_v") == (3, 3, 3, 3)
+        assert _accounting(result, "full_b_on_v") == (3, 3, 3, 3)
+        cohorts = result.accounting_table.set_index("model")["cohort"].to_dict()
+        assert cohorts == {"m_full": "a", "m_no_t1": "a", "full_on_v": "b", "full_b_on_v": "b"}
+        _assert_accounting_reconciles(result)
+
+    def test_mixed_id_types_across_independent_entries_write_through_the_reporter(
+        self, tables: dict[str, str], tmp_path: Path
+    ) -> None:
+        int_table = _write_table(tmp_path / "int.csv", [(1, "L0"), (2, "L1"), (3, "L2")])
+        result = _run([_ve_entry("m_int", int_table), _ve_entry("m_full", tables["T"])], tmp_path)
+        assert _accounting(result, "m_int") == (3, 3, 3, 3)
+
+        report_dir = tmp_path / "report"
+        write_validated_enhancer_summary(result, report_dir)
+        per_row = pd.read_parquet(report_dir / "validated_enhancers__per_row.parquet")
+        assert per_row["enhancer_id"].tolist() == ["1", "2", "3", "e1", "e2", "e3", "e4", "e5"]
+        for name in ("summary", "skipped", "row_accounting"):
+            assert (report_dir / f"validated_enhancers__{name}.parquet").exists()
+
+    def test_single_entry_without_summary_metrics_still_reports_rows(
+        self, tables: dict[str, str], tmp_path: Path
+    ) -> None:
+        result = _run([_ve_entry("m_full", tables["T"], metrics=[])], tmp_path)
+        assert result.summary_table.empty
+        assert result.summary_table.columns.tolist() == ["model", "cohort", "entry_type", "metric", "value"]
+        assert _ids(result, "m_full") == ["e1", "e2", "e3", "e4", "e5"]
+        assert _accounting(result, "m_full") == (5, 5, 5, 5)

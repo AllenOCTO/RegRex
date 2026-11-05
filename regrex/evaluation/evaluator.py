@@ -41,6 +41,7 @@ from regrex.evaluation.validated_enhancers import (
     finalize_validated_enhancer_entry,
     score_validated_enhancer_entry,
     supported_labels,
+    validate_cohort_enhancer_ids,
 )
 from regrex.models import load_model
 from regrex.utils.logger import setup_logger
@@ -364,35 +365,15 @@ def _resolve_shared_labels(scored_entries: list, entries: list[ValidatedEnhancer
 def _resolve_shared_enhancer_ids(scored_entries: list, cohort: str) -> set[object]:
     """Intersect the enhancer IDs retained by every member of one matched cohort.
 
-    Every member's scored table must identify each enhancer once; a repeated ID
-    would make "the same enhancer in every model" ambiguous. An empty
+    The cohort's input table was checked by
+    :func:`~regrex.evaluation.validated_enhancers.validate_cohort_enhancer_ids`
+    before scoring, so every ID here names exactly one input row. An empty
     intersection is an error because no head-to-head metric can be computed.
 
     Raises:
-        ValueError: If a member has a missing or repeated enhancer ID, or no ID is
-            shared by all members.
+        ValueError: If no ID is shared by all members.
     """
-    per_source: list[set[object]] = []
-    for scored in scored_entries:
-        ids = scored.table[scored.entry.enhancer_id_column]
-        n_missing = int(ids.isna().sum())
-        if n_missing:
-            msg = (
-                f"Cohort '{cohort}': entry '{scored.entry.name}' scores {n_missing} row(s) with a missing enhancer ID "
-                f"in '{scored.entry.enhancer_id_column}'; matched comparison needs an ID on every row."
-            )
-            logger.error(msg)
-            raise ValueError(msg)
-        duplicated = sorted(map(str, ids[ids.duplicated()].unique()))
-        if duplicated:
-            shown = duplicated[:5] + (["..."] if len(duplicated) > 5 else [])
-            msg = (
-                f"Cohort '{cohort}': entry '{scored.entry.name}' scores {len(duplicated)} enhancer ID(s) more than "
-                f"once ({shown}); matched comparison needs one row per enhancer ID in '{scored.entry.enhancer_id_column}'."
-            )
-            logger.error(msg)
-            raise ValueError(msg)
-        per_source.append(set(ids.tolist()))
+    per_source = [set(scored.table[scored.entry.enhancer_id_column].tolist()) for scored in scored_entries]
     shared = set.intersection(*per_source)
     logger.info("Cohort '%s': %d enhancer rows shared by all %d members", cohort, len(shared), len(scored_entries))
     for scored, enhancer_ids in zip(scored_entries, per_source, strict=True):
@@ -462,6 +443,20 @@ def _finalize_scored_entries(scored_entries: list, output_dir: Path) -> Validate
     )
 
 
+def _validate_cohort_tables(entries: list[ValidatedEnhancerEntry]) -> None:
+    """Check each matched cohort's enhancer table identifies every row once, before any model loads.
+
+    Cohort members share ``enhancer_table`` and ``enhancer_id_column`` (enforced
+    by :func:`validate_validated_enhancer_cohorts`), so one table per cohort is read.
+    """
+    checked: set[str] = set()
+    for entry in entries:
+        if entry.cohort is None or entry.cohort in checked:
+            continue
+        validate_cohort_enhancer_ids(load_table(entry.enhancer_table), cohort=entry.cohort, entry=entry)
+        checked.add(entry.cohort)
+
+
 def _run_validated_enhancer_evaluation(
     entries: list[ValidatedEnhancerEntry],
     cfg: DictConfig,
@@ -490,6 +485,7 @@ def _run_validated_enhancer_evaluation(
     # Manifest parsing already ran this; repeat it so programmatically built entries get
     # the same unique-name and cohort checks before any model is loaded.
     validate_validated_enhancer_cohorts(entries)
+    _validate_cohort_tables(entries)
 
     scored_entries = []
     for entry in entries:

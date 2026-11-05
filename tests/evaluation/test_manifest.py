@@ -7,6 +7,7 @@ from regrex.evaluation.manifest import (
     EvalEntry,
     EvaluationManifest,
     ValidatedEnhancerEntry,
+    validate_validated_enhancer_cohorts,
 )
 
 
@@ -423,3 +424,18 @@ class TestValidatedEnhancerCohortDeclarations:
         }
         entries = EvaluationManifest.from_config(cfg).validated_enhancer_entries
         assert [e.cohort for e in entries] == ["a", "a", "b"]
+
+    def test_directly_constructed_entries_normalize_cohort_like_config(self) -> None:
+        def entry(name: str, cohort: str, **overrides: object) -> ValidatedEnhancerEntry:
+            return ValidatedEnhancerEntry(
+                entry_type="validated_enhancer_eval", model=name, name=name, cohort=cohort, **overrides
+            )
+
+        assert entry("a", " pair ").cohort == "pair"
+        with pytest.raises(ValueError, match=r"Entry 'a': 'cohort' must be a non-blank string"):
+            entry("a", "   ")
+        # Padded and unpadded spellings name one cohort, so its shared-field check applies.
+        with pytest.raises(ValueError, match=r"Cohort 'pair' members disagree on 'target_column'"):
+            validate_validated_enhancer_cohorts(
+                [entry("a", "pair", target_column="x"), entry("b", " pair ", target_column="y")]
+            )

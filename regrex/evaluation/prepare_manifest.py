@@ -251,6 +251,7 @@ def build_validated_enhancer_entry(
     batch_size: int = 16,
     topk: int = 5,
     model_groups: list[list[str]] | None = None,
+    cohort: str | None = None,
 ) -> dict[str, object]:
     """Build a single validated-enhancer manifest entry as a plain dict.
 
@@ -282,6 +283,10 @@ def build_validated_enhancer_entry(
             the entry emits a ``model_groups`` block instead of a flat ``model`` +
             ``target_to_track``; each group gets its own seeded mapping to fill
             in. Mutually exclusive with ``model``.
+        cohort: Matched-comparison cohort written into the entry. Models fanned
+            out from this entry (a ``model`` list or ``model_groups``) inherit it
+            and are evaluated on the enhancer rows every one of them retains;
+            omit it for an independent job.
 
     Returns:
         Entry dict ready to drop into ``manifest.entries``.
@@ -315,6 +320,8 @@ def build_validated_enhancer_entry(
     entry: dict[str, object] = {"entry_type": VALIDATED_ENHANCER_ENTRY_TYPE}
     if name:
         entry["name"] = name
+    if cohort:
+        entry["cohort"] = cohort
     if model:
         entry["model"] = model
     entry["enhancer_table"] = str(csv_path)

@@ -383,6 +383,11 @@ class ValidatedEnhancerEntry:
     cohort: str | None = None
     signal_summary: BigWigSummary = "mean"
 
+    def __post_init__(self) -> None:
+        # One normalization for config-parsed and directly constructed entries, so
+        # ``" pair "`` and ``"pair"`` always name the same cohort.
+        self.cohort = _normalize_cohort(self.cohort, repr(self.name))
+
 
 def load_table(table_path: Path) -> pd.DataFrame:
     """Load a CSV or parquet enhancer table from disk."""
@@ -573,8 +578,10 @@ def _normalize_positive_class_prefixes(raw: Mapping[str, object]) -> list[str]:
     raise ValueError(msg)
 
 
-def _normalize_cohort(value: object, index: int) -> str | None:
-    """Return the entry's ``cohort`` name, or ``None`` for an independent entry.
+def _normalize_cohort(value: object, where: str) -> str | None:
+    """Return the stripped ``cohort`` name, or ``None`` for an independent entry.
+
+    ``where`` identifies the entry in the error (its manifest index or name).
 
     Raises:
         ValueError: If ``cohort`` is set but is not a non-blank string.
@@ -582,7 +589,7 @@ def _normalize_cohort(value: object, index: int) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str) or not value.strip():
-        msg = f"Entry {index}: 'cohort' must be a non-blank string naming the comparison cohort; got {value!r}."
+        msg = f"Entry {where}: 'cohort' must be a non-blank string naming the comparison cohort; got {value!r}."
         logger.error(msg)
         raise ValueError(msg)
     return value.strip()
@@ -703,7 +710,7 @@ def _build_validated_enhancer_entry(
         logger.error(msg)
         raise ValueError(msg)
     model = str(raw["model"])
-    cohort = _normalize_cohort(raw.get("cohort"), index)
+    cohort = _normalize_cohort(raw.get("cohort"), str(index))
     signal_summary = str(raw.get("signal_summary", "mean"))
     if signal_summary not in BIGWIG_SUMMARY_METHODS:
         msg = f"'signal_summary' must be 'mean' or 'max'; got {signal_summary!r}"
