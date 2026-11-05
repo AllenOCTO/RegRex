@@ -152,10 +152,10 @@ ledidi = Generation(
 ledidi.candidates[["candidate_id", "rank", "objective_loss", "edit_count", f"opt_{TARGET}"]]
 
 # %% [markdown]
-# Candidates come back ranked best first because an objective scored them, and
-# `opt_{TARGET}` is what the oracle predicted for each one during the run. `candidate_id`
-# is built from the **draw**, not the rank, so re-ranking under a different comparison
-# keeps every candidate's name.
+# Candidates come back ranked best first because an objective scored them, and each
+# `opt_` column holds what the oracle predicted for that candidate during the run.
+# `candidate_id` is built from the **draw**, not the rank, so re-ranking under a
+# different comparison keeps every candidate's name.
 
 # %% [markdown]
 # ## 3. The same design with GrAdaBeam
@@ -181,8 +181,11 @@ gradabeam.candidates[["candidate_id", "rank", "objective_loss", "edit_count", f"
 #
 # `predictions` is what the oracle said during the run; `predict()` runs it again now,
 # which is the same thing only when the model and the context are. Because both runs
-# recorded their fill, re-predicting replays the exact window the optimizer saw, and the
-# starting sequence can be scored in that same window for an honest before-and-after.
+# recorded their fill, re-predicting replays the exact window the optimizer saw.
+#
+# The starting sequence is not a candidate of either run, so it is scored with
+# `predict_designs`, the call `predict()` makes underneath, handed the same recorded
+# window. That is what makes the three columns below comparable.
 
 # %%
 before = predict_designs(
@@ -211,11 +214,10 @@ fig = plot_grouped_bars(
 plt.show()
 
 # %% [markdown]
-# Read it as a change, not as a verdict. Both methods take the target cell type from
-# essentially silent to clearly predicted, with well under half the budget spent. The
-# competitors are a different story: they started high on this arbitrary sequence and
-# neither method made them quiet, so what came out is an *active* sequence rather than a
-# *specific* one. Specificity comes from weighting the objective towards suppression and
+# Read it as a change, not as a verdict. Within the 40-substitution budget, both methods
+# take the target cell type from essentially silent to clearly predicted. The competitors
+# are a different story: they started high on this arbitrary sequence and neither method
+# made them quiet, so what came out is an *active* sequence rather than a *specific* one. Specificity comes from weighting the objective towards suppression and
 # giving the search more room, which the
 # [generation guide](../../../guides/generation/) works through.
 #
@@ -263,7 +265,8 @@ print("files:          ", sorted(p.name for p in (workdir / "gradabeam").iterdir
 
 # %% [markdown]
 # `sequences.fasta` and the per-rank `designed_sequence_*.txt` files are the ones to
-# hand to a synthesis order; `candidates.csv` is the table above at full precision.
+# hand to a synthesis order; `candidates.csv` holds that run's candidate table at full
+# precision, and `generation.yaml` holds every setting it ran under.
 #
 # `GenerationCollection` reads every run under one root and joins each run's settings
 # onto its candidates, so two methods — or a whole afternoon of sweeps — are one table.
