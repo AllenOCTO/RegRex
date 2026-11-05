@@ -17,7 +17,7 @@
 #
 # This tutorial covers the `regrex.interpretation.genomic` module:
 #
-# - `style_track_axis` — apply consistent styling to any matplotlib axis
+# - `regrex.plotting.plot_tracks` — stack any signals as browser-style tracks
 # - `plot_genomic_region` — render a multi-track browser-style locus plot
 # - `plot_variant_effect` — compare WT and ALT model predictions at a SNP
 # - `load_genes_from_gtf`, `load_enhancers_from_tsv`, `extract_bigwig_values`,
@@ -46,12 +46,13 @@ from regrex.interpretation import (
     contribution_scores,
     plot_genomic_region,
     plot_variant_effect,
-    style_track_axis,
 )
 from regrex.models.enformer import EnformerWrapper
+from regrex.plotting import PUBLICATION_RC, SIGNAL_COLORS, plot_tracks
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger("genomic_region_visualization")
+plt.style.use(PUBLICATION_RC)  # the shared publication style for figures composed in this notebook
 
 # %% [markdown]
 # ## Configuration
@@ -215,29 +216,30 @@ genes = [
 logger.info(f"Created {len(genes)} synthetic gene annotations")
 
 # %% [markdown]
-# ## Custom track styling with `style_track_axis`
+# ## Stacked tracks with `plot_tracks`
 #
-# `style_track_axis` removes the top/right spines and adds a faint y-grid —
-# the same styling `plot_genomic_region` applies internally.
+# `regrex.plotting.plot_tracks` draws one filled row per track with the same
+# styling `plot_genomic_region` applies internally. The target and the
+# prediction live on different bin grids here, so each gets its own call on a
+# shared pair of axes.
 
 # %%
 pred_start_coord = REGION_START + edge_crop
 bin_centers = pred_start_coord + (np.arange(OUTPUT_BINS) + 0.5) * BIN_SIZE
 input_bin_centers = REGION_START + (np.arange(n_input_bins) + 0.5) * BIN_SIZE
 
-fig, axes = plt.subplots(2, 1, figsize=(14, 5), sharex=True)
-
-axes[0].fill_between(input_bin_centers, 0, targets_full, color="royalblue", alpha=0.7, linewidth=0)
-axes[0].set_ylabel("Simulated target", rotation=0, ha="right", va="center")
-axes[0].yaxis.set_label_coords(-0.12, 0.5)
-style_track_axis(axes[0])
-
-axes[1].fill_between(bin_centers, 0, pred_track, color="darkorange", alpha=0.7, linewidth=0)
-axes[1].set_ylabel("Prediction", rotation=0, ha="right", va="center")
-axes[1].yaxis.set_label_coords(-0.12, 0.5)
-style_track_axis(axes[1])
-
-axes[-1].set_xlabel(f"{CHROM} position (bp)")
+fig, axes = plt.subplots(2, 1, figsize=(7.2, 2.6), sharex=True)
+plot_tracks(
+    targets_full[:, None], ["Simulated target"], x=input_bin_centers, colors=SIGNAL_COLORS["observed"], axes=[axes[0]], xlabel=""
+)
+plot_tracks(
+    pred_track[:, None],
+    ["Prediction"],
+    x=bin_centers,
+    colors=SIGNAL_COLORS["predicted"],
+    axes=[axes[1]],
+    xlabel=f"{CHROM} position (bp)",
+)
 fig.suptitle(f"Synthetic locus — {CHROM}:{REGION_START:,}–{REGION_END:,}")
 plt.tight_layout()
 plt.show()

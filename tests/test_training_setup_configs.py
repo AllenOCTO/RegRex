@@ -1,5 +1,6 @@
 """Training-setup presets and their selection by the top-level training configs."""
 
+import re
 from pathlib import Path
 from shutil import copytree
 
@@ -240,3 +241,53 @@ def test_downstream_yaml_precedence(
     assert cfg.learning_rate == learning_rate
     assert cfg.matmul_precision.precision == precision
     assert cfg.finetuning.freezing.unfreeze_groups == unfreeze_groups
+
+
+@pytest.mark.parametrize("devices", [1, 2])
+@pytest.mark.parametrize(
+    ("config_name", "species", "distributed_strategy"),
+    [
+        ("enformer_phase1", ["human", "mouse"], "ddp"),
+        ("enformer_phase2", ["human"], "ddp_find_unused_parameters_true"),
+    ],
+)
+def test_enformer_tutorial_training_configs(
+    tmp_path: Path,
+    devices: int,
+    config_name: str,
+    species: list[str],
+    distributed_strategy: str,
+) -> None:
+    source = (CONF.parent / "tutorials" / "train_enformer.py").read_text()
+    yaml_blocks = re.findall(r"^# ```yaml\n(.*?)^# ```$", source, flags=re.MULTILINE | re.DOTALL)
+    assert len(yaml_blocks) == 2
+    config_dir = tmp_path / "configs"
+    config_dir.mkdir()
+    for phase, block in enumerate(yaml_blocks, start=1):
+        yaml = "\n".join(line[2:] if line.startswith("# ") else "" for line in block.splitlines())
+        (config_dir / f"enformer_phase{phase}.yaml").write_text(yaml + "\n")
+
+    strategy = "auto" if devices == 1 else distributed_strategy
+    overrides = [
+        f"hydra.searchpath=[file://{CONF}]",
+        f"data.zarr_root={tmp_path / 'dataset.zarr'}",
+        f"trainer.devices={devices}",
+        f"trainer.strategy={strategy}",
+    ]
+    warm_start = tmp_path / "phase1" / "checkpoints" / "last.ckpt"
+    if config_name == "enformer_phase2":
+        overrides.append(f"warm_start_from={warm_start}")
+    with initialize_config_dir(config_dir=str(config_dir), version_base=None):
+        cfg = compose(config_name=config_name, overrides=overrides)
+
+    assert cfg.data.species == species
+    assert cfg.trainer.max_epochs == 1
+    assert cfg.trainer.devices == devices
+    assert cfg.trainer.strategy == strategy
+    assert cfg.data.batch_size == 1
+    assert cfg.trainer.accumulate_grad_batches == 1
+    assert cfg.callbacks.model_checkpoint.save_last is True
+    assert cfg.callbacks.model_checkpoint.every_n_epochs == 1
+    if config_name == "enformer_phase2":
+        assert cfg.warm_start_from == str(warm_start)
+        assert cfg.scheduler.start_factor == cfg.scheduler.end_factor == 1.0

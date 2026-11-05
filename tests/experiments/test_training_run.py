@@ -48,12 +48,14 @@ from tests.data.store_helpers import make_store
 
 TRACKS = ("track_c", "track_a", "track_b")  # unsorted, to expose reordering
 NEW_TRACKS = ("new_b", "new_a")
-# Bounded CPU runs: no W&B, no plotting callbacks, fp32.
+# Bounded runs: no W&B, no plotting callbacks. Without a CUDA device the fits stay on the CPU in
+# fp32; with one (the nightly Beaker job) they keep the packaged trainer defaults, `accelerator:
+# auto` and `precision: bf16-mixed`, so the GPU and mixed-precision paths are the ones tested.
+_ON_GPU = torch.cuda.is_available()
 OVERRIDES = (
     "~logger",
-    "trainer.accelerator=cpu",
+    *(() if _ON_GPU else ("trainer.accelerator=cpu", "trainer.precision=32")),
     "trainer.devices=1",
-    "trainer.precision=32",
     "trainer.enable_progress_bar=false",
     "trainer.enable_model_summary=false",
     "data.pin_memory=false",

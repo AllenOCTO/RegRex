@@ -10,7 +10,7 @@ Test coverage includes:
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 import torch
@@ -28,7 +28,7 @@ class MockEnformerModel(torch.nn.Module):
         super().__init__()
         self.conv = torch.nn.Conv1d(4, 4, 1)
         self.target_names = [f"track_{i}" for i in range(5313)]
-        self.model = Mock()
+        self.model = torch.nn.Identity()
         self.model.use_checkpointing = False
 
     def forward(self, x):

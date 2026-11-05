@@ -4,6 +4,7 @@ from collections import OrderedDict
 from types import SimpleNamespace
 
 import lightning as L
+import matplotlib.pyplot as plt
 import pytest
 import torch
 from lightning.pytorch.loggers import CSVLogger
@@ -53,8 +54,8 @@ def test_multi_species_heatmap_separates_panels_and_preserves_order(monkeypatch)
 
     assert len(captured_figures) == 1
     figure = captured_figures[0]
-    panel_axes = [axis for axis in figure.axes if axis.get_title()]
-    assert [axis.get_title() for axis in panel_axes] == ["human - Epoch 0", "mouse - Epoch 0"]
+    panel_axes = [axis for axis in figure.axes if axis.get_title(loc="left")]
+    assert [axis.get_title(loc="left") for axis in panel_axes] == ["human - Epoch 0", "mouse - Epoch 0"]
     assert [[label.get_text() for label in axis.get_yticklabels()] for axis in panel_axes] == [
         ["h_second", "h_first__extra"],
         ["m_first", "m_second"],
@@ -105,7 +106,7 @@ def test_single_species_heatmap_keeps_logged_track_order(monkeypatch):
     )
 
     assert len(captured_figures) == 1
-    panel_axis = next(axis for axis in captured_figures[0].axes if axis.get_title())
+    panel_axis = next(axis for axis in captured_figures[0].axes if axis.get_title(loc="left"))
     assert [label.get_text() for label in panel_axis.get_yticklabels()] == [
         "track_b",
         "track_a",
@@ -202,3 +203,13 @@ def test_real_fit_with_csv_logger_saves_heatmap_beside_metrics(tmp_path):
     log_dir = tmp_path / "lightning_logs" / "version_0"
     assert (log_dir / "metrics.csv").is_file()
     assert [path.name for path in (log_dir / "figures").iterdir()] == ["val__correlation_heatmap_epoch000.png"]
+
+
+def test_single_species_heatmap_labels_every_track_above_sixty():
+    callback = CorrelationHeatmapCallback()
+    correlations = {f"track_{index:02d}": 0.5 for index in range(61)}
+    figure = callback._create_single_species_heatmap(correlations, epoch=0)
+    panel_axis = next(axis for axis in figure.axes if axis.get_title(loc="left"))
+    assert [label.get_text() for label in panel_axis.get_yticklabels()] == list(correlations)
+    assert len(panel_axis.texts) == 61  # one annotation per track
+    plt.close(figure)

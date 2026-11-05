@@ -357,18 +357,19 @@ def create_random_one_hot_torch(
         >>> seqs.shape
         torch.Size([2, 4, 10])
     """
+    generator = None
     if random_state is not None:
-        torch.manual_seed(random_state)
+        generator = torch.Generator(device=device).manual_seed(random_state)
 
     # Determine dimensions
     if len(shape) == 3:
         batch_size, channels, length = shape
-        indices = torch.randint(0, NUM_BASES, (batch_size, length), device=device)
+        indices = torch.randint(0, NUM_BASES, (batch_size, length), device=device, generator=generator)
         one_hot = F.one_hot(indices, num_classes=NUM_BASES).float()
         return one_hot.permute(0, 2, 1)  # (B, L, 4) -> (B, 4, L)
     elif len(shape) == 2:
         channels, length = shape
-        indices = torch.randint(0, NUM_BASES, (length,), device=device)
+        indices = torch.randint(0, NUM_BASES, (length,), device=device, generator=generator)
         one_hot = F.one_hot(indices, num_classes=NUM_BASES).float()
         return one_hot.transpose(0, 1)  # (L, 4) -> (4, L)
     else:

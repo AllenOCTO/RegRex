@@ -9,6 +9,77 @@
         name=my_design
     ```
 
+## Python runs and CLI replay
+
+The [sequence design tutorial](../generated/tutorials/sequence_design.ipynb) runs a tiny
+real model through `regrex.experiments.Generation`, inspects candidates, and reopens
+saved results. Both entry points call the same generation engine.
+
+For a checkpoint-backed `regrex.Model`, export a configured `Generation` before running:
+
+```python
+experiment.to_yaml("jobs/design.yaml")
+result = experiment.run()
+```
+
+```bash
+uv run python regrex/generate.py --config-dir "$PWD/jobs" --config-name design
+```
+
+Export requires named objective/loss presets (or validated component recipes restored
+by `from_yaml`) and an unchanged model loaded with
+`Model.from_checkpoint`. Models with attached heads or selected output tracks must
+first be saved as their own checkpoint. Exported jobs verify the oracle's weight and
+structure fingerprints when loading, so replacing the source file cannot silently
+change a replay.
+Live models and losses remain usable in Python; export rejects inputs it cannot replay.
+The job retains custom config search paths. `Generation.from_yaml(path, model=model,
+sequences=sequences, config_dirs=[...])` can also recompose it in Python; omit
+`config_dirs` to recover the saved search path (also retained in run records).
+Python replay rejects CLI query settings, per-oracle fills/species, or frozen masks
+that its constructor cannot express; use the CLI to replay those jobs. It also rejects
+recorded `initial_weights` without a recoverable tensor representation.
+Separate initialization (`initialization_sequence_provider`) and `loss_balance`
+remain CLI-only: Python replay rejects jobs declaring these features and records
+that executed them, instead of silently restarting from the reference or changing
+the objective/edit-cost weighting. Older records without an explicit initialization-role
+flag may require the original selected sequence to distinguish separate initialization
+from differently encoded input digests; replay refuses an ambiguous replacement binding.
+
+An omitted API seed is allocated once and recorded in `preview()` and the exported
+job. A supplied fill without its own seed inherits that seed. `fill=None` is rejected
+for short designs because its per-call padding draws from unrecorded entropy. Set
+`record_fill_context=True` to retain exact oracle flanks for later re-prediction;
+seeded fill alone does not guarantee identical context across different batch shapes.
+Omitted API output directories are unique, including Python replays. Explicit output
+directories may be replaced on reuse. An already-open result remains bound to its
+publication: artifact access rejects a replaced or partially overwritten publication,
+including another execution with the same run ID. Reopen the directory to use the new
+result. Legacy records without an artifact manifest snapshot artifact bytes when opened.
+
+For a multi-row source, `sequence_index` accepts Python indices, including `-1`, and
+normalizes and validates them before execution or export. An exported CLI job contains
+only the selected row; its local provider index is zero. `source_selection` separately
+retains the original-container index so `Generation.from_yaml(..., sequences=original)`
+selects the same row from exported jobs and completed Python or CLI records. Passing
+a single-row container explicitly binds that row as the replacement start (local index zero).
+
+The source container's `content_mask` is authoritative even where excluded positions
+contain ordinary bases. The same mask is placed into the model window during optimization,
+candidate scoring, re-prediction, selection and collection. Frozen positions preserve their
+exact encoding, including N and padding, during sampling. Returned containers retain the
+placed mask; pass both their `one_hot` and `content_mask` to a mask-aware model's
+`forward_onehot` to reproduce scalar predictions **when fill is excluded**. With
+`include_fill_in_signal=True`, the recorded query includes fill, so a masked forward
+intentionally answers a different question. Use `result.predict(model)` to replay the
+recorded query policy; keep the returned biological content mask unchanged. Binned
+outputs still follow the model's
+existing output-bin selection and reduction contract.
+
+CLI jobs with numeric `track_targets` retain those track/value pairs under
+`result.config["generation"]["track_targets"]`; they are not interpreted as threshold-free
+on/off-target declarations. Replay such jobs through the CLI.
+
 ## How generation works
 
 Generation uses [Ledidi](https://github.com/jmschrei/ledidi) to optimize DNA sequences.
@@ -240,6 +311,75 @@ batches. Setting it to `null` returns the retained optimization batch instead: a
 together, with none of them singled out as best. A run that never improves on its
 starting point returns that one input sequence. All sampling derives from the run's
 `seed`.
+
+### Execution and record contracts
+
+Reopen a saved run without loading its models:
+
+```python
+from regrex.generating import read_record
+
+record = read_record("runs/design-a/generated_sequences")
+record.candidates[["candidate_id", "objective_loss", "ranking_loss", "sequence"]]
+```
+
+The `generation` settings include full-precision `original_predictions` and
+`initialization_predictions`, each retaining its `(1, C)` shape for reduced
+predictions. `prediction_track_names` names their ordered track axis, matching
+candidate prediction columns. Baseline-relative objectives use initialization
+predictions; these equal the original predictions when no separate initialization
+is supplied. Logging reuses the optimization forward pass, so changing logging
+frequency does not change the sampled contexts or gradients.
+
+The CLI passes the root `seed` to the engine. Direct Python callers can pass
+`LedidiGenerator(..., seed=7)` to reproduce execution without changing the caller's
+Python, NumPy or Torch streams. Without an explicit engine seed, generation inherits
+and advances the caller's streams. The record captures their fingerprint **before**
+providers, padding or optimization run. Built-in providers and unseeded fill use
+named substreams derived from that starting state; a provider's explicit seed does
+not reseed the optimizer. With `resample_each_call=False`, each oracle keeps its
+first background throughout the run. With `True`, it advances deterministic call
+seeds independently of other oracles, starting from the explicit or run-derived
+fill seed. Repeating a seeded run reproduces the sequence of backgrounds as well
+as the results. This applies to random fill, dinucleotide shuffling and quiet-locus
+sampling with an offset range; a fixed genomic locus remains fixed.
+Model construction happens before this boundary, so
+borrowed model weights must also be held fixed for a reproducible comparison.
+
+Run identity includes the executed settings, starting RNG state and realized designs
+and predictions. Different stochastic outcomes cannot silently reuse candidate IDs;
+equivalent seeded runs retain identity across output directories. Custom providers
+and models must manage any independently owned random sources themselves; their
+realized inputs and outputs still contribute to the record. This does not promise
+identical numerical results across library versions or hardware.
+
+`generation.yaml` keeps supplied configuration as provenance. Its `generation` block
+is refreshed from execution, including resolved tracks, effective fill and species,
+objective, optimizer parameters, oracle fingerprints and inputs. A supplied canonical block is retained as
+`generation_provenance`; checkpoint declarations and replay information are preserved.
+For sequence containers, the selected row and its authoritative content mask are
+recorded from the actual provider, independently of nucleotide values.
+Credential fields become Hydra mandatory values (`???`) before persistence and
+identity hashing, including named callable defaults and partial arguments. Callables
+whose argument names cannot be identified safely are rejected; credentials must be
+supplied again for replay.
+
+Each oracle's settings distinguish these axes:
+
+| Field | Meaning for a selection `[2, 0]` |
+| --- | --- |
+| `track_indices` | Original oracle indices: `[2, 0]` |
+| `target_names` | Biological names at original indices 2 and 0, in that order |
+| `target_tracks` | Prediction-axis selection: `[2, 0]`; `null` means all oracle tracks |
+| `on_target_prediction_indices` | Positions in this oracle's selected predictions: `[0, 1]` |
+
+Prediction columns, objective inputs, FASTA output and reporting preserve this order.
+When biological names overlap across oracles, CSV and FASTA use the same
+`model_1/name`, `model_2/name` qualification; canonical per-oracle metadata retains
+biological names and original indices.
+Policies remain per oracle; a mixed-policy run has no single shared `off_target`
+value. Records publish with a checksum commit file, and readers reject incomplete
+replacements rather than combine one run's configuration with another run's data.
 
 ### Sweeps
 
