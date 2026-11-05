@@ -48,6 +48,7 @@ from regrex.training.batch_utils import (
     process_multi_batch,
     process_single_batch,
     supervised_count,
+    supervised_weighted_mean,
 )
 from regrex.training.freezing import set_train_modes
 from regrex.utils.logger import setup_logger
@@ -574,9 +575,11 @@ class BaseLightningModule(L.LightningModule):
                     metric.update(outputs[sp], targets[sp], masks[sp])  # type: ignore[operator]
 
         avg_loss = total_loss / len(losses)
+        # The optimisation loss stays the plain mean over species. The logged value is
+        # weighted by supervised count so that it agrees with its epoch weight.
         self.log(
             f"{prefix}__loss",
-            avg_loss,
+            supervised_weighted_mean(losses, counts).detach(),
             prog_bar=True,
             on_step=is_train,
             on_epoch=True,
