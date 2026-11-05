@@ -14,6 +14,7 @@ from matplotlib import colormaps
 from scipy.stats import pearsonr, rankdata
 
 from regrex.evaluation.prediction_cache import PredBundle, _validate_bundle
+from regrex.evaluation.predictor import masked_bin_mean
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -163,14 +164,12 @@ def compute_accessibility_correlations(bundle: PredBundle, config: Accessibility
         logger.error(msg)
         raise ValueError(msg)
     indices = [bundle.target_names.index(name) for name in names]
-    valid = bundle.mask[:, :, indices].astype(bool)
-    counts = valid.sum(axis=1)
-    # Recompute rather than trust collapsed caches: masked NaN * 0 remains NaN,
-    # and an entirely masked peak must not be interpreted as zero accessibility.
-    measured = np.where(valid, bundle.targets[:, :, indices], 0).sum(axis=1, dtype=np.float64)
-    predicted = np.where(valid, bundle.preds[:, :, indices], 0).sum(axis=1, dtype=np.float64)
-    measured /= counts.clip(min=1)
-    predicted /= counts.clip(min=1)
+    # Reduce the selected tracks again in float64 rather than trusting collapsed caches,
+    # and keep the support counts: an entirely masked peak is "no support", not zero
+    # accessibility, and complete-case filtering below is this report's own policy.
+    mask = bundle.mask[:, :, indices]
+    measured, counts = masked_bin_mean(bundle.targets[:, :, indices], mask, dtype=np.float64)
+    predicted, _ = masked_bin_mean(bundle.preds[:, :, indices], mask, dtype=np.float64)
     keep = ((counts > 0) & np.isfinite(measured) & np.isfinite(predicted)).all(axis=1)
     measured, predicted = measured[keep], predicted[keep]
     n_input = bundle.preds.shape[0]

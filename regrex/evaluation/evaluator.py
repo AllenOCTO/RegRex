@@ -278,7 +278,6 @@ def _run_stage1_evaluation(
             data_config=resolved_data,
             species_list=entry.eval_species,
             use_cache=use_cache,
-            validate_target_names=entry.accessibility is not None,
         )
 
         for bundle in bundles.values():
