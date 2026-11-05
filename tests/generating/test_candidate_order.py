@@ -16,7 +16,7 @@ from regrex.data.inputs.sequences import YamlSequenceProvider
 from regrex.generating.generator import (
     CANDIDATE_ORDER_RANK,
     CANDIDATE_ORDER_SAMPLE,
-    LedidiGenerator,
+    SequenceGenerator,
     ledidi_with_callback,
 )
 from regrex.generating.objectives import MeanOnStrength, WeightedCompositeObjective
@@ -53,7 +53,7 @@ class _CountingDesigner:
         self.calls = 0
         self.best_weights_restored = False
 
-    def fit_transform(self, X, y_bar, edit_reference=None):
+    def fit_transform(self, X, y_bar, edit_reference=None, *, content_mask=None):
         self.best_weights_restored = True
         # Shaped like the real optimizer's retained batch, so no test can read a
         # singleton contract out of the fake.
@@ -243,8 +243,8 @@ def test_invalid_sample_counts_are_rejected(n_samples):
 # ---------------------------------------------------------------------------
 # Naming and content of the saved candidates
 # ---------------------------------------------------------------------------
-def _generator(tmp_path: Path, objective) -> LedidiGenerator:
-    return LedidiGenerator(
+def _generator(tmp_path: Path, objective) -> SequenceGenerator:
+    return SequenceGenerator(
         models=[_DistinguishableOracle()],
         sequence_provider=_sequences("A" * _LENGTH),
         target_configs=[
@@ -256,13 +256,14 @@ def _generator(tmp_path: Path, objective) -> LedidiGenerator:
                 "reduce": "mean",
             }
         ],
-        ledidi_params={"batch_size": 3, "device": "cpu"},
+        device="cpu",
+        method_params={"batch_size": 3},
         output_path=str(tmp_path),
         generation_objective=objective,
     )
 
 
-def _run_with_candidates(monkeypatch, generator: LedidiGenerator, candidates: list[str]):
+def _run_with_candidates(monkeypatch, generator: SequenceGenerator, candidates: list[str]):
     """Run generate() with a fixed, distinguishable candidate batch."""
     stacked = torch.cat([_one_hot(seq) for seq in candidates], dim=0)
     monkeypatch.setattr(

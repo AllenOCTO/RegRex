@@ -555,9 +555,8 @@ class SequenceDataProvider(SequenceProvider):
     layout ``(1, 4, L)``. Encoding, padding and cropping are handled by the container.
     An explicit *index* is required when the container contains multiple sequences.
 
-    Padded positions remain editable. Padding uses ``0.25`` per base, distinct
-    from ``N`` (all zeros). The adapter warns about padding; restrict the editable
-    window to biological content when padded positions should remain unchanged.
+    Preserves the container's authoritative content mask. Padding uses ``0.25``
+    per base, distinct from ``N`` (all zeros).
 
     Parameters
     ----------
@@ -588,10 +587,8 @@ class SequenceDataProvider(SequenceProvider):
         if n_padded:
             logger.warning(
                 f"Starting sequence {self.index} is padded at {n_padded} of "
-                f"{seq_data.input_length} positions. Padding is encoded as uniform N "
-                "(0.25 per base), so an unconstrained design may turn those positions "
-                "into invented bases. Pass a full-length sequence, or restrict the "
-                "editable window to the unpadded region."
+                f"{seq_data.input_length} positions. Padding uses 0.25 per base, distinct "
+                "from N (all zeros)."
             )
 
     def get_content_mask(self) -> torch.Tensor:

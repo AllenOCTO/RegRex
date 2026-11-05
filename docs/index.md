@@ -57,7 +57,7 @@ Choose your workflow:
     uv run python regrex/generate.py \
         generator=ledidi_example \
         model=enformer_pretrained \
-        loss@generator.ledidi_params.output_loss=poisson \
+        loss@generator.method_params.output_loss=poisson \
         name=my_first_generation_run
     ```
 
@@ -109,5 +109,5 @@ Auto-generated from docstrings:
 - [Data](api/data.md) — DataModule, datasets, sequence providers
 - [Models](api/models.md) — BaseModel, EnformerWrapper, BorzoiWrapper, AlphaGenomeWrapper, DilatedCNN, Lightning modules
 - [Training](api/training.md) — Callbacks, schedulers, metrics
-- [Generating](api/generating.md) — LedidiGenerator, oracle, callbacks
+- [Generating](api/generating.md) — SequenceGenerator, oracle, callbacks
 - [Utils](api/utils.md) — Sequence encoding, logging, versioning

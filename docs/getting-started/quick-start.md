@@ -107,7 +107,7 @@ uv run python regrex/inference.py \
 uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
-    loss@generator.ledidi_params.output_loss=poisson \
+    loss@generator.method_params.output_loss=poisson \
     name=quick_generation
 ```
 
@@ -119,8 +119,8 @@ An included example uses two DilatedCNN models from HuggingFace Hub:
 ```bash
 uv run python regrex/generate.py \
     generator=ledidi_multi_model_example \
-    loss@generator.ledidi_params.input_loss=l1 \
-    loss@generator.ledidi_params.output_loss=poisson \
+    loss@generator.method_params.input_loss=l1 \
+    loss@generator.method_params.output_loss=poisson \
     name=quick_multi_model_generation
 ```
 

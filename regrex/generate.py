@@ -7,7 +7,6 @@ sequence providers, generator classes, and configurable models.
 
 import hydra
 import lightning as L
-import torch
 import wandb
 from dotenv import load_dotenv
 from omegaconf import DictConfig, ListConfig, OmegaConf
@@ -81,26 +80,23 @@ def main(cfg: DictConfig):
         )
 
     try:
-        device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
-        logger.info(f"Device: {device}")
-
         # Support two patterns for specifying the oracle model(s):
         #   1. Multi-model: a ``model`` list is embedded directly in the generator
         #      config (e.g. ``generator=ledidi_brain``).  Each element is
-        #      instantiated separately and passed as a list to LedidiGenerator.
+        #      instantiated separately and passed as a list to SequenceGenerator.
         #   2. Single-model (default): ``model`` is a top-level config group
         #      (e.g. ``model=enformer_pretrained``).
         gen_model_cfg = cfg.generator.get("models", None)
         if isinstance(gen_model_cfg, ListConfig):
             logger.info(f"Multi-model configuration detected ({len(gen_model_cfg)} models)...")
-            models = [build_model_from_config(m).to(device) for m in gen_model_cfg]
+            models = [build_model_from_config(m) for m in gen_model_cfg]
             logger.info(f"Instantiated {len(models)} models: {[type(m).__name__ for m in models]}")
         else:
             # Create oracle model
             logger.info("Creating oracle model...")
             model = build_model_from_config(cfg.model)
             logger.info(f"Model type: {type(model).__name__}")
-            models = [model.to(device)]
+            models = [model]
 
         # Instantiate sequence provider
         logger.info("Creating sequence provider...")
@@ -123,12 +119,7 @@ def main(cfg: DictConfig):
 
         # Run generation workflow
         logger.info("Running generation workflow...")
-        results = generator.generate()
-
-        # Log results if W&B is configured
-        if wandb_logger:
-            logger.info("Logging results to W&B...")
-            generator.log_results(results)
+        generator.generate()
 
         logger.info("Generation workflow completed successfully!")
 

@@ -7,13 +7,20 @@
 #   uv run python regrex/generate.py \
 #       generator=ledidi_example \
 #       model=enformer_pretrained \
-#       loss@generator.ledidi_params.output_loss=poisson
+#       loss@generator.method_params.output_loss=poisson
 #
 # You can override track_targets on the command line to design for any
 # combination of Enformer's 5313 human output tracks:
 #   "++generator.target_configs.track_targets={DNASE_HepG2__ENCFF136DBS: 4.0}"
 
-_target_: regrex.generating.generator.LedidiGenerator
+defaults:
+  - /generator/method@_here_: ledidi
+  - override /loss@method_params.output_loss: poisson
+  - _self_
+
+method: ledidi
+
+_target_: regrex.generating.generator.SequenceGenerator
 target_configs:
   track_targets:
     "DNASE_HepG2__ENCFF136DBS": 4.0    # maximize DNASE in HepG2
@@ -26,16 +33,16 @@ target_configs:
   padding_mode: "random"
   fill: ${fill}
 
-ledidi_params:
-  input_loss: ???   # set via loss@ override (e.g. loss@generator.ledidi_params.input_loss=l1)
-  output_loss: ???  # set via loss@ override (e.g. loss@generator.ledidi_params.output_loss=poisson)
+max_iter: 100
+method_params:
+  input_loss: ???   # set via loss@ override (e.g. loss@generator.method_params.input_loss=l1)
+  output_loss: ???  # set via loss@ override (e.g. loss@generator.method_params.output_loss=poisson)
   n_repeats: 1
   n_samples: 10        # draws from the fitted best distribution; null returns the
                        # retained optimization batch (batch_size candidates) instead
   tau: 1.0
   l: 0              # input loss weight (0 = focus entirely on output loss)
   batch_size: 4
-  max_iter: 100
   early_stopping_iter: 10
   min_improvement: 1e-4
   lr: 0.1

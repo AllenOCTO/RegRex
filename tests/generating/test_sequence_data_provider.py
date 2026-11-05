@@ -64,7 +64,7 @@ def test_negative_index_resolves_from_the_end():
 
 
 def test_padded_input_warns_and_stays_uniform(caplog):
-    """Padding is uniform N, editable like any other position, so it must be announced."""
+    """Uniform padding is announced without changing canonical encoding."""
     seq_data = SequenceData(["ACGTACGT"], input_length=16)
 
     with caplog.at_level(logging.WARNING, logger="regrex.data.inputs.sequences"):
