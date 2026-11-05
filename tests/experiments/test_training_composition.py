@@ -1005,10 +1005,11 @@ def test_head_at_a_cut_point_is_bound_by_the_cut_point_minimum(data: Data) -> No
         "pooling": {"_target_": "regrex.models.pooling.FlattenPool", "n_bins": 4},
     }
     attached, _ = attach_head(_CutMinimumModel(list(TRACKS)), head, num_tracks=len(TRACKS), input_length=LENGTH)
+    attached.target_names = list(TRACKS)
     assert attached.cut_point.constraints is not None and attached.cut_point.constraints.min_input_length == 16
 
     preview = _training(Model.from_module(attached), data, task="mpra_regression", config="finetune").preview()
-    assert "binding.min_input_length" not in _rules(preview, "failures")
+    assert not _rules(preview, "failures"), _rules(preview, "failures")
     assert _rules(preview, "passed")["binding.min_input_length"]["reason"] == (
         f"input_length={LENGTH} >= the model's minimum 16 bp"
     )
