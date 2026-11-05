@@ -40,6 +40,7 @@ from regrex.models._model_declaration import (
 )
 from regrex.models._model_state import _ModelState
 from regrex.models.head_adapters import BaseAdapter
+from regrex.models.head_builder import AttachedHeadModel
 
 # The loader every non-config checkpoint reference replays through; config references use the
 # ``checkpoint`` group so external config directories stay on Hydra's search path.
@@ -189,14 +190,20 @@ def _checkpoint_argument(checkpoint: _Checkpoint) -> str | Path | Mapping[str, A
 
 
 def _minimum_input_length(state: _ModelState, declaration: _Declaration | None) -> int | None:
-    """Return the backbone's minimum input length from its declared config or live module, if known.
+    """Return the minimum input length of the network the Data feeds, if known.
 
-    Every head reads the backbone's output, so the backbone's minimum applies with any head.
+    A head at the backbone's output reads the whole backbone, so the backbone's minimum
+    applies. A head at a cut point reads only the layers up to that point, so the cut
+    point's own declared minimum applies instead (AlphaGenome's 2,048 bp floor belongs to
+    its transformer, not to the encoder an MPRA head is attached to).
     A checkpoint's architecture is known only after loading; its saved length is checked then.
     """
     if state.live:
         module = state.module()
         while isinstance(module, BaseAdapter):
+            if isinstance(module, AttachedHeadModel):
+                constraints = module.cut_point.constraints
+                return None if constraints is None else constraints.min_input_length
             module = module.base_model
         return module.min_input_length if type(module).constraints is not None else None
     if declaration is None or declaration.checkpoint is not None or declaration.model_class is None:

@@ -8,6 +8,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import hydra.utils
@@ -27,8 +28,10 @@ from regrex._config import _ConfigContext
 from regrex.data.storage.annotation_access import add_annotation_variable, add_split
 from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.models import _checkpoint_reference, _model_declaration
+from regrex.models.base import CutPoint, ModelConstraints
 from regrex.models.dilated_cnn import create_dilated_cnn
-from tests.api.test_model import ARCHITECTURE, TINY, _save_dilated_cnn
+from regrex.models.head_builder import attach_head
+from tests.api.test_model import ARCHITECTURE, TINY, TinyEncoderModel, _save_dilated_cnn
 from tests.data.store_helpers import make_store
 
 LENGTH = 32
@@ -975,6 +978,39 @@ def test_input_shorter_than_the_receptive_field_fails_from_metadata(data: Data, 
     assert "needs input_length >= 61 bp" in _rules(live, "failures")["binding.min_input_length"]["reason"]
     assert _rules(_training(_tiny(), data).preview(), "passed")["binding.min_input_length"]["reason"] == (
         "input_length=32 >= the model's minimum 5 bp"
+    )
+
+
+class _CutMinimumModel(TinyEncoderModel):
+    """The tiny encoder backbone (minimum 64 bp) with its own 16 bp minimum at the ``encoder`` cut point."""
+
+    cut_points = MappingProxyType(
+        {
+            "encoder": CutPoint(
+                bin_size=8, channels=4, constraints=ModelConstraints("profile", min_input_length=16), freezing={}
+            )
+        }
+    )
+
+
+def test_head_at_a_cut_point_is_bound_by_the_cut_point_minimum(data: Data) -> None:
+    """A head at a cut point runs only the layers up to it: the backbone's deeper minimum does not apply.
+
+    The Data is 32 bp, below the backbone's 64 bp floor and above the cut point's 16 bp floor
+    (the AlphaGenome case: a 281 bp MPRA head at the encoder, under the transformer's 2,048 bp floor).
+    """
+    head = {
+        "_target_": "regrex.models.readout_head.ScalarReadoutHead",
+        "attach": "encoder",
+        "pooling": {"_target_": "regrex.models.pooling.FlattenPool", "n_bins": 4},
+    }
+    attached, _ = attach_head(_CutMinimumModel(list(TRACKS)), head, num_tracks=len(TRACKS), input_length=LENGTH)
+    assert attached.cut_point.constraints is not None and attached.cut_point.constraints.min_input_length == 16
+
+    preview = _training(Model.from_module(attached), data, task="mpra_regression", config="finetune").preview()
+    assert "binding.min_input_length" not in _rules(preview, "failures")
+    assert _rules(preview, "passed")["binding.min_input_length"]["reason"] == (
+        f"input_length={LENGTH} >= the model's minimum 16 bp"
     )
 
 
