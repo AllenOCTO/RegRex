@@ -204,7 +204,9 @@ class TestRunEvaluation:
         assert result["species"].isna().all()
         assert result["target_names"].iloc[0] == ["track_0", "track_1", "track_2"]
         assert mock_predict.call_args.kwargs["model_reference"].endswith("model.ckpt")
-        mock_resolve_cfg.assert_called_once_with("demo/single_species", 42, datamodule="demo/default")
+        mock_resolve_cfg.assert_called_once_with(
+            "demo/single_species", 42, datamodule="demo/default", data_overrides={}
+        )
         assert mock_predict.call_args.kwargs["data_config"] == OmegaConf.to_container(
             mock_resolve_cfg.return_value, resolve=True
         )

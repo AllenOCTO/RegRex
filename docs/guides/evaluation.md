@@ -80,15 +80,21 @@ loading selector.
 | `eval_species` | `null` | Dataset species to evaluate; matching model heads are selected |
 | `model_species` | `null` | Reserved for future cross-species routing; currently unused |
 | `inverse_transform` | `null` | Report metrics in raw coverage space (see below) |
-| `data_overrides` | `{}` | Entry-specific settings merged into its data preset, e.g. `zarr_root`, `target_array`, `batch_size`, or `split_config` |
+| `data_overrides` | `{}` | Entry-specific settings merged into the composed data config, e.g. `zarr_root`, `target_array`, `batch_size`, or `split_config` |
 | `accessibility` | `null` | Opt-in peak accessibility correlation report (`true` or an options mapping; see below) |
 
-`dataset` also accepts a path to a standalone data-module YAML, for model-specific
-datasets outside `conf/data`. These YAML files are loaded directly (not Hydra
-defaults-composed); `${seed}` is available. Entry-specific data overrides are
-merged **before** resolving dependent interpolations, so a derived setting such
-as `${data.batch_size}` sees the overridden value. The resolved configuration
-participates in prediction-cache identity.
+`data_overrides` are merged into the composed `data` node **before** its
+interpolations resolve, so a derived setting such as `${data.batch_size}` sees
+the overridden value and `${seed}` still refers to the run seed. Use them to
+point a shipped data config at another store or target array without adding a
+config file; the resolved configuration participates in prediction-cache identity.
+
+Before any prediction or cache reuse, every Stage 1 entry is checked split by
+split and head by head: the dataset's `celltype_names` must equal the model's
+`target_names` in the same order. Same-width reorderings, renamed tracks and
+datasets without a track vocabulary are rejected with an explicit error; tracks
+are never aligned by position. Evaluate a checkpoint on its original measured
+target matrix, or prepare a store whose tracks follow the checkpoint's order.
 
 ## Model-specific peak accessibility correlations
 
@@ -104,7 +110,9 @@ The problem is comparing cell-type correlation structure and per-track predictio
 accuracy without building a second inference pipeline. The approach is an optional
 report on existing `PredBundle` objects: configuration/parsing stays in the manifest,
 inference and track-identity checks stay in the predictor, numerical reporting is in
-`accessibility.py`, and rendering reuses `plots.py`. SciPy computes paired correlations;
+`accessibility.py`, and rendering goes through the shared `regrex.plotting` helpers
+(`plot_heatmap`, `plot_measured_predicted` with hexagonal density, `export_figure`),
+so the figures follow the project style. SciPy computes paired correlations;
 the existing registry's Spearman helper is not reused because it converts undefined
 constant-track correlations to zero, unlike this report's explicit `NaN` contract.
 
@@ -112,8 +120,9 @@ Alternatives considered were a new evaluation entry type and a standalone CREste
 wrapper. Both duplicate data/inference/reporting responsibilities unnecessarily.
 No training, `BaseModel`, sequence encoding, checkpoint weights or cache schema is
 changed. New parameters have defaults; older manifests retain their existing
-behavior. Accessibility entries deliberately reject mismatched vocabularies and
-invalid plot options. Their extra summary rows have distinct metric/space labels.
+behavior. Invalid plot options are rejected before inference, and the extra summary
+rows have distinct metric/space labels. The ordered-vocabulary check is not specific
+to this report: it guards every Stage 1 entry (see the manifest section above).
 
 The implementation stays within the existing Stage 1 interface; any future
 cross-cutting dataset adapter or new evaluation mode should be proposed separately
@@ -121,24 +130,35 @@ through the repository's issue/draft-PR design workflow.
 
 ### Configuration example
 
+`conf/eval/example_accessibility.yaml` is a complete, shipped manifest: the demo
+data config and loading preset plus an `accessibility` block. Run it on the demo
+store with your checkpoint, or point the same entry at another store through
+`data_overrides` (keep that store's tracks in the checkpoint's order):
+
+```bash
+uv run python regrex/evaluate.py eval=example_accessibility \
+    eval.manifest.entries.0.model=/path/to/checkpoint.ckpt \
+    '+eval.manifest.entries.0.data_overrides={zarr_root: /path/to/dataset.zarr, num_workers: 0}'
+```
+
+The same entry written out in a manifest of your own:
+
 ```yaml
 manifest:
   entries:
     - name: my_peak_model
       model: /path/to/checkpoint.ckpt
-      dataset: single_species_scalar
+      dataset: demo/single_species        # any conf/data config
+      datamodule: demo/default            # loading preset for dataset-only configs
       data_overrides:
         zarr_root: /path/to/original_training_targets.zarr
-        species: human
-        batch_size: 16
-        augmentations: []
         split_config:
           method: chromosome
           train_chroms: auto
           val_chroms: [chr8, chr20]
           test_chroms: [chr1, chr3, chr6]  # use THIS model's original held-out split
       splits: [test]
-      metrics: [pearson_across_batch, mae, mse]
+      metrics: [pearson_per_target, mae, mse]
       accessibility:
         correlation_method: pearson      # or spearman
         log_transform: true             # log1p applied to both arrays
@@ -152,6 +172,11 @@ manifest:
         # tracks: [cell_type_A, cell_type_B]  # optional ordered subset
 ```
 
+`tests/evaluation/test_accessibility_workflow.py` runs exactly this manifest
+through `regrex.evaluate` on a synthetic store with a tiny trained DilatedCNN
+checkpoint, checking the written numbers against the store and the checkpoint
+directly, cache miss and hit, report on/off parity and the transform settings.
+
 ### What the plots mean
 
 - **One split-triangle heatmap per entry × dataset × split × head**: both axes
@@ -162,9 +187,10 @@ manifest:
   self-correlations of one. A model can reproduce inter-cell-type structure but
   still have poor per-cell-type accuracy; inspect the diagonal and scatter too.
 - **Pooled measured-vs-predicted scatter**: optional hexagonal density counts,
-  identity line, and equal x/y scales. The annotation is the median **per-track**
-  Pearson, not pooled correlation. `scatter_per_track: true` writes one additional
-  PDF page per cell type, annotated with full-data Pearson and Spearman.
+  identity line, and equal x/y scales. The title carries the median **per-track**
+  Pearson over all retained peaks, not a pooled correlation; the in-axes annotation
+  only counts the plotted pairs. `scatter_per_track: true` writes one additional
+  PDF page per cell type, titled with that track's full-data Pearson and Spearman.
 - **Quantitative exports**: both full correlation matrices, the combined matrix,
   and a per-track table (`pearson`, `spearman`, `mae`, `mse`, `n_peaks`). Statistics
   use all retained peaks, even when only a seeded sample is plotted.
@@ -174,8 +200,9 @@ the report uses a masked **mean over bins** `(N, C)`, not per-bin correlation.
 All selected tracks must have valid, finite measured and predicted values for a
 peak to be retained; excluded counts are written to metadata. Constant tracks
 yield `NaN` correlations (grey in the heatmap), never fabricated zero/one values.
-The strict dataset/model vocabulary-and-order check runs **before inference or
-cache reuse**. It does not silently match tracks by position or rename cell types.
+The masked bin mean is the same reduction the predictor uses for its scalar
+metrics; this report keeps the support counts to drop peaks without any valid bin
+and applies its own complete-case and finite filtering on top.
 
 `log_transform: true` means `log1p` of bin-averaged values **after** any configured
 `inverse_transform`; it does not reconstruct raw counts or change training-target
@@ -190,7 +217,7 @@ Full-data density scatter bins every pair rather than drawing individual markers
 Run with `accessibility.log_transform` false and true for native and log1p reports;
 report identities keep the artifacts separate for the same paired predictions.
 
-Other options are `cmap: viridis` (heatmap and density scatter),
+Other options are `cmap: viridis` (heatmap; density bins use the shared sequential palette),
 `scatter_gridsize: 60`, `heatmap_size: 12`, `label_fontsize: 5`,
 `title_fontsize: 10`, `scatter_size: [7, 6]` (inches), `scatter_fontsize: 9`,
 `scatter_point_size: 3`, `scatter_alpha: 0.3`, `scatter_padding: 0.03`, and
@@ -202,68 +229,13 @@ Use the datamodule's existing specificity filter
 via `data_overrides.split_config` if you need a cell-type-specific peak subset
 analogous to CREsted's `adata_specific`; this report does not redefine that subset.
 
-### Whole-brain checkpoint presets
+### Real checkpoints
 
-For the available notebook run `CRESted_Adam_explicit_L2`, use
-`eval=whole_brain_human_crested_cpm`. Its epoch-99 `last.ckpt` records the existing
-`whole_brain_human_DCNN_CPM_250hw.zarr` dataset with 386 exactly matching ordered
-tracks. Both inputs are read in place. The current notebook's filtered variant
-has 368 tracks and is not the saved checkpoint's training target matrix.
-The preset evaluates **172,666 validation peaks on chr8/chr18**, with no test
-split. Report these as validation diagnostics, not independent test performance.
-`MODEL_ZOO` and `WB_HUMAN_CPM_ZARR` can relocate the inputs without copying them.
-
-```bash
-uv run python regrex/evaluate.py eval=whole_brain_human_crested_cpm \
-  seed=2137 device=cuda:0 output_dir=eval_output/wb_human_crested_cpm
-```
-
-Two presets cover the four checkpoints in the WB analysis:
-
-- `eval=whole_brain_accessibility`: human DCNN epoch 22 and human CRESted epoch 17.
-  `MODEL_ZOO` defaults to `/s3_data/data/nelson/DNASeq-model/model-zoo`.
-  The checkpoints record **386 tracks**, validation chromosomes `chr8, chr20`,
-  and test chromosomes `chr1, chr3, chr6`. These settings, verified from those
-  checkpoints rather than newer training runs, are in
-  `conf/data/whole_brain_human_accessibility.yaml`.
-- `eval=whole_brain_mouse_accessibility`: mouse WB AIT33 fine-tuned epoch 97
-  (**414 tracks**) and WMB AIT21 epoch 90 (**338 tracks**). Their ported checkpoints
-  contain no dataset/split metadata. Set `WB_AIT33_DATA_CONFIG` and
-  `WB_AIT21_DATA_CONFIG` to separate data-module YAML paths (or preset names),
-  preserving each model's original targets, normalization, and held-out split.
-  The preset uses existing `*_pytorch_ported.ckpt` copies because the originals
-  embed the retired `enhancerdesigner` namespace. Their state dictionaries and
-  track names were verified identical to the originals. Both ported copies and
-  both human checkpoints passed a one-sequence GPU load/forward smoke test.
-  No checkpoint files were modified. For other legacy files, the existing
-  `scripts/model_porting/port_legacy_targets.py` utility writes a compatible copy.
-
-**Data availability:** the human checkpoints' original
-`whole_brain_human_DCNN.zarr` store was absent on the development machine when
-these presets were added. Set `WB_HUMAN_ZARR` to the restored original or a verified
-equivalent. The newer CPM-filtered store is **not** a drop-in replacement: its
-track vocabulary differs. An AIT33 AnnData file exists next to the mouse
-checkpoints, but is not directly loadable by `ZarrDataModule`; prepare a compatible
-dataset or datamodule with the original peak/track layout and scale. AIT21 needs
-its own verified measured matrix. Do not substitute enhancer hit labels or raw
-bigWigs on an arbitrary scale for these training targets.
-
-Once those data bindings are available:
-
-```bash
-WB_HUMAN_ZARR=/path/to/original_human.zarr \
-uv run python regrex/evaluate.py eval=whole_brain_accessibility \
-    seed=2137 device=cuda:0 output_dir=eval_output/wb_human
-
-WB_AIT33_DATA_CONFIG=/path/to/ait33_data.yaml \
-WB_AIT21_DATA_CONFIG=/path/to/ait21_data.yaml \
-uv run python regrex/evaluate.py eval=whole_brain_mouse_accessibility \
-    device=cuda:0 output_dir=eval_output/wb_mouse
-```
-
-These runs have not been claimed as validated checkpoint benchmarks: unit tests
-use synthetic paired arrays and test the plotting/integration contracts. Missing
-measured datasets must be supplied before a scientific evaluation can run.
+The shipped example is the complete generic workflow; it makes no claim about any
+particular trained model. A scientific run needs the checkpoint's own measured
+target store and held-out split. Record the checkpoint, target vocabulary,
+dataset/split and transform provenance with the resulting figures, and keep
+private paths in that experiment record rather than in a shipped preset.
 
 ### Accessibility artifacts
 

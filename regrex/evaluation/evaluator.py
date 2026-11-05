@@ -4,6 +4,7 @@ Iterates over manifest entries, loads models and data, runs predictions,
 computes metrics, and produces a tidy results DataFrame.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -13,7 +14,7 @@ import pandas as pd
 import torch
 from hydra.errors import HydraException
 from hydra.utils import instantiate
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig, OmegaConf, open_dict
 
 from regrex._config import _compose_config, _config_root
 from regrex.evaluation.accessibility import write_accessibility_report
@@ -64,14 +65,23 @@ class EvaluationResults:
     validated_enhancer: ValidatedEnhancerResult | None = None
 
 
-def _resolve_data_config(dataset_name: str, seed: int, datamodule: str | None = None) -> DictConfig:
+def _resolve_data_config(
+    dataset_name: str,
+    seed: int,
+    datamodule: str | None = None,
+    *,
+    data_overrides: Mapping[str, object] | None = None,
+) -> DictConfig:
     """Compose a dataset and its explicit loading preset without changing Hydra state.
 
     Args:
-        dataset_name: Name under ``conf/data/`` or path to a data-module YAML.
+        dataset_name: Name of a ``conf/data/*`` config.
         seed: Random seed to interpolate into the config.
         datamodule: Loading preset from ``conf/datamodule/``. Required for dataset-only
             configs; omit when the data config already defines a complete datamodule.
+        data_overrides: Entry-specific data settings merged into the composed ``data`` node
+            before its interpolations resolve, so a derived setting such as
+            ``${data.batch_size}`` sees the overridden value.
 
     Returns:
         Resolved DictConfig for the data module.
@@ -106,6 +116,10 @@ def _resolve_data_config(dataset_name: str, seed: int, datamodule: str | None = 
             msg = f"data={dataset_name} requires an explicit datamodule loading selector."
         logger.error(msg)
         raise ValueError(msg)
+    if data_overrides:
+        # Entry overrides may add datamodule parameters the preset leaves at their defaults.
+        with open_dict(cfg):
+            cfg.merge_with({"data": dict(data_overrides)})
     resolved = OmegaConf.to_container(cfg.data, resolve=True)
     return cast(DictConfig, OmegaConf.create(resolved))
 
@@ -258,7 +272,9 @@ def _run_stage1_evaluation(
 
         model = load_model(entry.model, device=str(device))
 
-        data_cfg = _resolve_data_config(entry.dataset, seed, datamodule=entry.datamodule)
+        data_cfg = _resolve_data_config(
+            entry.dataset, seed, datamodule=entry.datamodule, data_overrides=entry.data_overrides
+        )
         resolved_data = cast(dict[str, object], OmegaConf.to_container(data_cfg, resolve=True))
         datamodule = instantiate(data_cfg)
         needs_train_val = any(s in ("train", "val") for s in entry.splits)

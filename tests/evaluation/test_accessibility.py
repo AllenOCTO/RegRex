@@ -18,7 +18,7 @@ from regrex.evaluation.accessibility import (
 )
 from regrex.evaluation.evaluator import _resolve_data_config, run_evaluation
 from regrex.evaluation.manifest import EvaluationManifest
-from regrex.evaluation.plots import plot_accessibility_scatter
+from regrex.evaluation.plots import _accessibility_scatter_figure, plot_accessibility_scatter
 from regrex.evaluation.prediction_cache import PredBundle
 
 
@@ -163,18 +163,24 @@ def test_manifest_opt_in_shared_options_and_overrides() -> None:
                 "entries": [
                     {
                         "model": "m1.ckpt",
-                        "dataset": "single_species_scalar",
+                        "dataset": "demo/single_species",
+                        "datamodule": "demo/default",
                         "data_overrides": {"zarr_root": "/data/m1.zarr", "batch_size": 16},
                     },
-                    {"model": "m2.ckpt", "dataset": "toy", "accessibility": False},
+                    {"model": "m2.ckpt", "dataset": "demo/single_species", "accessibility": False},
                 ],
             }
         }
     ).stage1_entries
     assert parsed[0].accessibility.tracks == ["B", "A"]
     assert parsed[0].accessibility.scatter_per_track is True
-    assert parsed[0].data_overrides["batch_size"] == 16
+    assert parsed[0].data_overrides == {"zarr_root": "/data/m1.zarr", "batch_size": 16}
     assert parsed[1].accessibility is None
+    assert parsed[1].data_overrides == {}
+    with pytest.raises(ValueError, match="'data_overrides' must be a mapping"):
+        EvaluationManifest.from_config(
+            {"manifest": {"entries": [{"model": "m.ckpt", "dataset": "demo/single_species", "data_overrides": [1]}]}}
+        )
 
 
 def test_manifest_default_unchanged_and_boolean_enable() -> None:
@@ -235,9 +241,12 @@ def test_report_artifacts_sampling_and_identity(tmp_path: Path) -> None:
     assert plt.get_fignums() == []
 
 
-def test_stage1_writes_reports_and_labels_transformed_metrics(tmp_path: Path) -> None:
-    data_path = tmp_path / "data.yaml"
-    data_path.write_text("batch_size: 8\nsamples_per_specie: ${data.batch_size}\n")
+def test_stage1_wiring_labels_report_rows_and_applies_data_overrides(tmp_path: Path) -> None:
+    """Report rows carry their own space/track labels; overrides reach the datamodule and cache identity.
+
+    Model loading and prediction are mocked here; ``test_accessibility_workflow.py`` runs
+    the public entry point end to end.
+    """
     manifest = EvaluationManifest.from_config(
         {
             "manifest": {
@@ -245,9 +254,10 @@ def test_stage1_writes_reports_and_labels_transformed_metrics(tmp_path: Path) ->
                     {
                         "name": "model_A",
                         "model": "checkpoint.ckpt",
-                        "dataset": str(data_path),
+                        "dataset": "demo/single_species",
+                        "datamodule": "demo/default",
                         "metrics": [],
-                        "data_overrides": {"batch_size": 2},
+                        "data_overrides": {"batch_size": 2, "samples_per_specie": "${data.batch_size}"},
                         "accessibility": {"tracks": ["C", "A"], "dpi": 50, "heatmap_size": 5},
                     }
                 ]
@@ -263,7 +273,6 @@ def test_stage1_writes_reports_and_labels_transformed_metrics(tmp_path: Path) ->
         result = run_evaluation(manifest, cfg).stage1
     assert instantiate.call_args.args[0].batch_size == 2
     assert instantiate.call_args.args[0].samples_per_specie == 2
-    assert predict.call_args.kwargs["validate_target_names"] is True
     assert predict.call_args.kwargs["data_config"]["batch_size"] == 2
     assert set(result["metric"]) == {"accessibility_pearson", "accessibility_spearman"}
     assert result["n_tracks"].tolist() == [2, 2]
@@ -272,10 +281,18 @@ def test_stage1_writes_reports_and_labels_transformed_metrics(tmp_path: Path) ->
     assert len(list((tmp_path / "accessibility").glob("*/correlation_heatmap.png"))) == 1
 
 
-def test_external_data_config_resolves_seed(tmp_path: Path) -> None:
-    path = tmp_path / "data.yaml"
-    path.write_text("seed: ${seed}\nbatch_size: 16\n")
-    assert _resolve_data_config(str(path), seed=2137).seed == 2137
+def test_data_overrides_merge_before_interpolations_resolve() -> None:
+    resolved = _resolve_data_config(
+        "demo/single_species",
+        seed=2137,
+        datamodule="demo/default",
+        data_overrides={"batch_size": 2, "samples_per_specie": "${data.batch_size}", "zarr_root": "/elsewhere.zarr"},
+    )
+    assert resolved.seed == 2137
+    assert resolved.batch_size == 2
+    assert resolved.samples_per_specie == 2
+    assert resolved.zarr_root == "/elsewhere.zarr"
+    assert resolved.split_config.test_chroms == ["chr22"]  # the composed preset is kept
 
 
 def test_large_finite_pearson_uses_stable_library_calculation() -> None:
@@ -298,8 +315,6 @@ def test_unknown_plot_option_logged_before_raising(caplog: pytest.LogCaptureFixt
 
 @pytest.mark.parametrize("density", [True, False])
 def test_scatter_null_limit_plots_every_value(density: bool) -> None:
-    from regrex.evaluation.plots import _draw_accessibility_scatter
-
     entry = EvaluationManifest.from_config(
         {
             "manifest": {
@@ -310,16 +325,17 @@ def test_scatter_null_limit_plots_every_value(density: bool) -> None:
     assert entry.accessibility.max_scatter_points is None
     config = AccessibilityConfig(max_scatter_points=None, density_indication=density)
     values = np.arange(100, dtype=float)
-    fig, ax = plt.subplots()
+    fig = _accessibility_scatter_figure(
+        values, values, config, np.random.default_rng(42), title="all", reporting_space="model"
+    )
     try:
-        _draw_accessibility_scatter(
-            ax, values, values, config, np.random.default_rng(42), title="all", reporting_space="model"
-        )
+        ax = fig.axes[0]
         if density:
             assert ax.collections[0].get_array().sum() == 100
         else:
             assert len(ax.collections[0].get_offsets()) == 100
-        assert "Plotted 100 / 100 values" in ax.get_title()
+        assert "Plotted 100 / 100 values" in ax.get_title(loc="left")
+        assert ax.get_xlabel() == "Measured accessibility [log1p(model)]"
     finally:
         plt.close(fig)
 

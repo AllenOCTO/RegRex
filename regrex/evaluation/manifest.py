@@ -191,6 +191,9 @@ class EvalEntry:
         dataset: Name of a ``conf/data/*`` config (resolved by Hydra compose).
         datamodule: Loading preset from ``conf/datamodule/*`` for dataset-only configs.
             Omit for data configs that already define a complete datamodule.
+        data_overrides: Entry-specific data settings merged into the composed data config
+            before its interpolations resolve, e.g. ``zarr_root``, ``target_array`` or
+            ``batch_size``. They participate in prediction-cache identity.
         accessibility: Opt-in paired peak accessibility plots and correlations.
         splits: Which data splits to evaluate on.
         metrics: Which metrics to compute (keys into :data:`METRIC_REGISTRY`).
@@ -213,12 +216,18 @@ class EvalEntry:
     model_species: str | None = None
     inverse_transform: str | Mapping[str, object] | None = None
     datamodule: str | None = None
+    data_overrides: dict[str, object] = field(default_factory=dict)
     accessibility: AccessibilityConfig | None = None
 
 
 def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
     """Construct an :class:`EvalEntry` from an expanded entry config dict."""
     _require_entry_fields(raw, ("model", "dataset"), index)
+
+    if str(raw["dataset"]).strip() in ("", "??", "???"):
+        msg = f"Entry {index}: set 'dataset' to a conf/data config name with this model's measured targets and splits"
+        logger.error(msg)
+        raise ValueError(msg)
 
     datamodule = raw.get("datamodule")
     if datamodule is not None and (not isinstance(datamodule, str) or not datamodule.strip()):
@@ -272,6 +281,17 @@ def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
     )
 
     model = str(raw["model"])
+    overrides_raw = raw.get("data_overrides", {})
+    if not isinstance(overrides_raw, Mapping):
+        msg = f"Entry {index} 'data_overrides' must be a mapping; got {type(overrides_raw).__name__}"
+        logger.error(msg)
+        raise ValueError(msg)
+    overrides = cast(
+        dict[str, object],
+        OmegaConf.to_container(overrides_raw, resolve=False)
+        if isinstance(overrides_raw, DictConfig)
+        else dict(overrides_raw),
+    )
     accessibility_raw = raw.get("accessibility")
     accessibility = None
     if accessibility_raw is not None and accessibility_raw is not False:
@@ -297,6 +317,7 @@ def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
         eval_species=eval_species,
         model_species=model_species,
         inverse_transform=cast("str | Mapping[str, object] | None", inverse_transform),
+        data_overrides=overrides,
         accessibility=accessibility,
     )
 
