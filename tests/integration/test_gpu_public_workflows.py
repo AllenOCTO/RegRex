@@ -5,7 +5,7 @@ an expectation computed outside that path:
 
 - **Pretrained finetuning**: ``Model("enformer", checkpoint="enformer_official", head=...)`` through
   ``Training.run`` at Enformer's native 196,608 bp window. The backbone it starts from is compared
-  tensor by tensor with the raw Hugging Face file; after the fit only the new head has changed, the
+  tensor by tensor with the pinned Hugging Face file; after the fit only the new head has changed, the
   logged ``val__loss`` is the Poisson NLL of the best weights on the validation rows, and the best
   checkpoint reloads to the same state and predictions.
 - **Distributed training**: a user's rank script (``tests/integration/training_run_witness.py``)
@@ -17,13 +17,17 @@ an expectation computed outside that path:
   path on CUDA in fp32, compared with the upstream ``enformer_pytorch`` model fed its own one-hot
   encoding, with the same weights on the CPU, and with the ``Model`` declaration API.
 
-The pretrained cases are ``heavy`` (they download ~1 GB of weights) and run only with
+The pretrained weights are pinned to one immutable Hub commit by revision and content hash
+(``ENFORMER_REVISION``, ``ENFORMER_SHA256``). The public loaders take no revision, so each pretrained
+module they produce is compared tensor by tensor with that file and the cases fail if the Hub
+default drifts. The pretrained cases are ``heavy`` (they download ~1 GB of weights) and run only with
 ``--run-heavy``; the nightly Beaker job is the CI run that passes it. ``record_property`` puts the
 device, precision, tolerances observed and peak memory into the JUnit report of that job.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -58,6 +62,9 @@ from tests.integration import training_run_witness as witness
 ENFORMER_REPO = "EleutherAI/enformer-official-rough"
 ENFORMER_CHECKPOINT = "enformer_official"  # conf/checkpoint/enformer_official.yaml -> ENFORMER_REPO
 ENFORMER_FILE = "pytorch_model.bin"
+ENFORMER_REVISION = "affe5713ae9017460706a44108289b13c5fee16c"  # Hub commit of the accepted weights (2022-06-12)
+ENFORMER_SHA256 = "99b09d602e195d89c7d4debe144bb2f43907ba0d74006e97098e99d9171c439c"  # of ENFORMER_FILE at that commit
+ENFORMER_IDENTITY = f"{ENFORMER_REPO}@{ENFORMER_REVISION} {ENFORMER_FILE} sha256:{ENFORMER_SHA256}"
 ENFORMER_INPUT_LENGTH, ENFORMER_OUTPUT_BINS, ENFORMER_BIN_SIZE, ENFORMER_HUMAN_TRACKS = 196_608, 896, 128, 5313
 TRACKS = witness.TRACKS
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -127,10 +134,31 @@ def _canonical_names(module: torch.nn.Module) -> dict[str, str]:
     return canonical
 
 
-def _pretrained_file() -> tuple[Path, str, str]:
-    """The cached Hub file of the pretrained weights with its revision and content hash."""
-    path = Path(hf_hub_download(ENFORMER_REPO, ENFORMER_FILE))
-    return path, path.parent.name, Path(os.path.realpath(path)).name  # snapshots/<revision>/, blobs/<sha256>
+def _pinned_pretrained_tensors() -> dict[str, torch.Tensor]:
+    """The accepted pretrained weights: ``ENFORMER_FILE`` at the immutable Hub commit ``ENFORMER_REVISION``,
+    verified by content hash. The public loaders resolve the Hub's mutable default revision and take no
+    revision argument, so every module they load is compared with these tensors (:func:`_assert_pinned_weights`)
+    and the tests fail, instead of following, if the default moves."""
+    path = Path(hf_hub_download(ENFORMER_REPO, ENFORMER_FILE, revision=ENFORMER_REVISION))
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 24), b""):
+            digest.update(chunk)
+    assert digest.hexdigest() == ENFORMER_SHA256, f"{path} is not the pinned file: sha256 {digest.hexdigest()}"
+    return torch.load(path, map_location="cpu", weights_only=True)
+
+
+def _assert_pinned_weights(
+    state: dict[str, torch.Tensor], module: torch.nn.Module, prefix: str, pinned: dict[str, torch.Tensor], label: str
+) -> dict[str, str]:
+    """Every tensor of the pinned file is in ``state`` (``module``'s deduplicated tensors; the pretrained network
+    sits under ``prefix``) with its pinned value. Returns the state name of each pinned tensor."""
+    canonical = _canonical_names(module)
+    names = {name: canonical[f"{prefix}{name}"] for name in pinned}
+    missing = sorted(set(names.values()) - state.keys())
+    assert not missing, f"{label}: {len(missing)} pinned tensors are not in the state, e.g. {missing[:3]}"
+    _assert_same_state({name: state[names[name]] for name in pinned}, pinned, label)
+    return names
 
 
 def _record(request: pytest.FixtureRequest, **properties: object) -> None:
@@ -187,17 +215,13 @@ def test_pretrained_enformer_head_finetune_through_training_run(tmp_path, reques
     )
     head = tuple(module.freezing_structure["head"])
 
-    # The fit started from the published weights: at fit start, before any update, every tensor of
-    # the Hub file is in the backbone unchanged (the probe records that state on the rank itself).
+    # The fit started from the accepted weights: at fit start, before any update, every tensor of the
+    # pinned Hub file is in the backbone unchanged (the probe records that state on the rank itself).
     probe = json.loads((tmp_path / "probe" / witness.PROBE_FILE.format(rank=0)).read_text())
     assert witness.FitProbe.latest is not None
     initial = witness.FitProbe.latest.tensors["state_start"]
-    hub_file, revision, sha256 = _pretrained_file()
-    published = torch.load(hub_file, map_location="cpu", weights_only=True)
-    canonical = _canonical_names(module)
-    backbone = {name: canonical[f"base_model.model.{name}"] for name in published}  # the adapter's name of each tensor
-    assert set(backbone.values()) <= initial.keys(), sorted(set(backbone.values()) - initial.keys())[:5]
-    _assert_same_state({n: initial[backbone[n]] for n in published}, published, "pretrained initialization")
+    pinned = _pinned_pretrained_tensors()
+    backbone = _assert_pinned_weights(initial, module, "base_model.model.", pinned, "pretrained initialization")
     head_names = {n for n in initial if n.startswith(head)}
     assert head_names and not any(name.startswith(head) for name in backbone.values())
 
@@ -219,7 +243,7 @@ def test_pretrained_enformer_head_finetune_through_training_run(tmp_path, reques
     trainable = {n for n, p in module.named_parameters() if p.requires_grad}
     assert trainable == head_names
     assert _changed(initial, final) == head_names
-    _assert_same_state({n: final[backbone[n]] for n in published}, published, "frozen backbone after the fit")
+    _assert_pinned_weights(final, module, "base_model.model.", pinned, "frozen backbone after the fit")
     head_parameters = sum(p.numel() for n, p in module.named_parameters() if n in head_names)
     assert head_parameters == 2 * module.base_model.model.dim * len(TRACKS) + len(TRACKS)
 
@@ -253,7 +277,7 @@ def test_pretrained_enformer_head_finetune_through_training_run(tmp_path, reques
 
     _record(
         request,
-        checkpoint=f"{ENFORMER_REPO}@{revision} {ENFORMER_FILE} sha256:{sha256}",
+        checkpoint=ENFORMER_IDENTITY,
         device=probe["device_name"] or probe["device"],
         precision=probe["precision"],
         trainable_parameters=head_parameters,
@@ -447,6 +471,7 @@ def test_pretrained_enformer_inference_on_cuda_matches_independent_references(re
     from enformer_pytorch.data import str_to_one_hot
     from enformer_pytorch.modeling_enformer import from_pretrained as upstream_from_pretrained
 
+    pinned = _pinned_pretrained_tensors()
     tf32 = torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32
     torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = False  # fp32 means fp32 here
     torch.cuda.reset_peak_memory_stats()
@@ -454,6 +479,7 @@ def test_pretrained_enformer_inference_on_cuda_matches_independent_references(re
     try:
         # The inference guide's path: pretrained wrapper, SequenceData geometry, forward_onehot on CUDA.
         model = EnformerWrapper.from_pretrained(model_name=ENFORMER_REPO).eval().to("cuda")
+        _assert_pinned_weights(witness.network_state(model), model, "model.", pinned, "EnformerWrapper.from_pretrained")
         full, short = _random_dna(ENFORMER_INPUT_LENGTH, seed=1), _random_dna(131_072, seed=2)
         seqs = SequenceData.from_model([full, short], model=model)
         onehot = seqs.prepare_onehot()
@@ -494,9 +520,10 @@ def test_pretrained_enformer_inference_on_cuda_matches_independent_references(re
             reversed_predictions = model.forward_onehot(onehot.flip(0), species="human")
         torch.testing.assert_close(reversed_predictions.flip(0), predictions)
 
-        # Reference 1: the upstream enformer_pytorch model, loaded and encoded by upstream code; the
-        # padded window is the centre-padded string with upstream's uniform "." fill.
-        upstream = upstream_from_pretrained(ENFORMER_REPO, use_tf_gamma=True).eval().to("cuda")
+        # Reference 1: the upstream enformer_pytorch model at the pinned commit, loaded and encoded by
+        # upstream code; the padded window is the centre-padded string with upstream's uniform "." fill.
+        upstream = upstream_from_pretrained(ENFORMER_REPO, use_tf_gamma=True, revision=ENFORMER_REVISION)
+        upstream = upstream.eval().to("cuda")
         padded = "." * left + short + "." * (ENFORMER_INPUT_LENGTH - left - len(short))
         upstream_input = str_to_one_hot([full, padded]).to("cuda")
         torch.testing.assert_close(upstream_input, onehot)
@@ -509,6 +536,7 @@ def test_pretrained_enformer_inference_on_cuda_matches_independent_references(re
         # Reference 2: the Model API resolves the same checkpoint name to the same predictions.
         declared = rr.Model.from_checkpoint(ENFORMER_CHECKPOINT).module.eval().to("cuda")
         assert type(declared) is EnformerWrapper
+        _assert_pinned_weights(witness.network_state(declared), declared, "model.", pinned, "Model.from_checkpoint")
         with torch.no_grad():
             torch.testing.assert_close(declared.forward_onehot(onehot, species="human"), predictions)
         del declared
@@ -526,10 +554,9 @@ def test_pretrained_enformer_inference_on_cuda_matches_independent_references(re
     finally:
         torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32 = tf32
 
-    _, revision, sha256 = _pretrained_file()
     _record(
         request,
-        checkpoint=f"{ENFORMER_REPO}@{revision} {ENFORMER_FILE} sha256:{sha256}",
+        checkpoint=ENFORMER_IDENTITY,
         device=torch.cuda.get_device_name(0),
         precision="fp32, TF32 disabled",
         max_abs_diff_vs_upstream=upstream_abs,

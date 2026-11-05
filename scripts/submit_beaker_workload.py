@@ -155,8 +155,10 @@ ENABLE_GIT_COMMITTERS=false ENABLE_GIT_REVISION_DATE=false uv run mkdocs build -
 
 
 def _gpu_tests_command(gpu_count: int, tests: tuple[str, ...]) -> str:
-    # Each pass keeps going after failures so that both JUnit reports exist; the final exit
-    # status is the last non-zero pytest status. `tf` and `crested` provide TensorFlow for the
+    # Each pass keeps going after failures so that both JUnit reports exist; the final exit status is
+    # the last non-zero pytest status, except that status 5 (nothing collected) from one pass is not
+    # a failure: a `--tests` selection of heavy-only or ordinary-only cases leaves the other marker
+    # pass empty. A selection that neither pass collects fails. `tf` and `crested` provide TensorFlow for the
     # TFRecord conversion and CRESTED porting tests; `s3` matches the hosted all-cpu suite.
     # The archive carries no .git, yet tests/test_config_discovery.py lists tracked configs with
     # `git ls-files`, so the extracted tree becomes a throwaway repository with everything staged.
@@ -164,6 +166,7 @@ def _gpu_tests_command(gpu_count: int, tests: tuple[str, ...]) -> str:
     # every requested GPU and NCCL is present, so CUDA tests cannot skip their way to a green run.
     (_, suite_report, _), (_, heavy_report, _) = GPU_TEST_PASSES
     selection = " ".join(shlex.quote(test) for test in tests)
+    on_exit = "code=$?; if (( code == 5 )); then empty=$(( empty + 1 )); else status=$code; fi;"
     return f"""\
 git init --quiet . && git add --all
 uv sync --group dev --group s3 --group tf --group crested
@@ -172,10 +175,12 @@ export OMP_NUM_THREADS=1
 workers=$(nproc)
 if (( workers > {GPU_TEST_MAX_WORKERS} )); then workers={GPU_TEST_MAX_WORKERS}; fi
 status=0
+empty=0
 start=$(date +%s)
-uv run pytest {selection} -m "not heavy" -n "$workers" --dist loadscope --no-cov -rs --junitxml=/output/{suite_report} || status=$?
-uv run pytest {selection} -m heavy --run-heavy --no-cov -rs --junitxml=/output/{heavy_report} || status=$?
+uv run pytest {selection} -m "not heavy" -n "$workers" --dist loadscope --no-cov -rs --junitxml=/output/{suite_report} || {{ {on_exit} }}
+uv run pytest {selection} -m heavy --run-heavy --no-cov -rs --junitxml=/output/{heavy_report} || {{ {on_exit} }}
 echo $(( $(date +%s) - start )) > /output/{WALL_SECONDS_FILE}
+if (( empty == 2 )); then echo "no test matched the selection in either pass: {selection}" >&2; status=5; fi
 exit "$status"
 """
 

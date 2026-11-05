@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import shutil
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -85,7 +88,7 @@ def test_gpu_tests_command_runs_heavy_pass_serially_after_the_suite() -> None:
     assert suite < heavy
     assert "--junitxml=/output/junit-suite.xml" in command
     assert "--junitxml=/output/junit-heavy.xml" in command
-    assert command.count("|| status=$?") == 2
+    assert command.count("|| { code=$?;") == 2
     assert command.rstrip().endswith('exit "$status"')
     assert "tutorial_docs.py" not in command
     assert "TOKEN" not in command
@@ -101,6 +104,48 @@ def test_gpu_tests_selection_narrows_both_passes() -> None:
     selection = "tests/integration/test_gpu_public_workflows.py 'tests/scripts/test_x.py::test_y[a-b]'"
     assert f'pytest {selection} -m "not heavy"' in command and f"pytest {selection} -m heavy --run-heavy" in command
     assert "pytest tests/ " not in command
+
+
+@pytest.mark.parametrize(
+    ("suite_status", "heavy_status", "expected"),
+    [(0, 0, 0), (5, 0, 0), (0, 5, 0), (1, 0, 1), (0, 1, 1), (5, 1, 1), (1, 5, 1), (5, 5, 5)],
+)
+def test_gpu_tests_command_allows_one_empty_pass_but_not_two(
+    tmp_path: Path, suite_status: int, heavy_status: int, expected: int
+) -> None:
+    """pytest exits 5 when a pass collects nothing, which a heavy-only or ordinary-only `--tests` selection
+    does for one of the two marker passes. The command is executed with a stub `uv` that returns the
+    given status for each pass and succeeds for everything else (sync, preflight)."""
+    if shutil.which("bash") is None:
+        pytest.skip("bash is required to execute the task command")
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    (stubs / "uv").write_text(
+        "#!/usr/bin/env bash\n"
+        '[[ "$2" == pytest ]] || exit 0\n'
+        'case " $* " in *" --run-heavy "*) exit "$HEAVY_STATUS" ;; *) exit "$SUITE_STATUS" ;; esac\n'
+    )
+    (stubs / "uv").chmod(0o755)
+    output, repo = tmp_path / "output", tmp_path / "repo"
+    output.mkdir()
+    repo.mkdir()
+    command = submit_beaker_workload._gpu_tests_command(2, ("tests/integration/test_x.py",))
+    result = subprocess.run(
+        ["bash", "-c", "set -euo pipefail\n" + command.replace("/output/", f"{output}/")],
+        cwd=repo,
+        env={
+            **os.environ,
+            "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+            "SUITE_STATUS": str(suite_status),
+            "HEAVY_STATUS": str(heavy_status),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == expected, result.stderr
+    assert ("no test matched the selection" in result.stderr) == (expected == 5), result.stderr
+    assert (output / "wall-seconds.txt").is_file()
 
 
 @pytest.mark.parametrize(
