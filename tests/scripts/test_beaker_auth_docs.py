@@ -3,6 +3,7 @@
 import os
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -112,3 +113,151 @@ beaker() {
     expected = "replacement-synthetic-token" if succeeds else "existing-synthetic-token"
     assert destination.read_text() == expected
     assert list(scratch.iterdir()) == []
+
+
+@pytest.fixture
+def isolated_env(tmp_path: Path) -> dict[str, str]:
+    """Keep Git configuration and uv dependencies local to the synthetic project."""
+    env = {
+        **os.environ,
+        "GIT_CONFIG_SYSTEM": str(tmp_path / "gitconfig"),
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_COUNT": "0",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_ASKPASS": "/bin/false",
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.invalid",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.invalid",
+        "UV_OFFLINE": "1",
+        "UV_NO_CONFIG": "1",
+        "UV_PYTHON": sys.executable,
+        "UV_CACHE_DIR": str(tmp_path / "uv-cache"),
+    }
+    for key in ("GIT_CONFIG_NOSYSTEM", "GITHUB_TOKEN", "UV_PROJECT_ENVIRONMENT"):
+        env.pop(key, None)
+    return env
+
+
+def test_documented_credential_helper_protocol(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    text = DOC.read_text()
+    start = text.index("    RUN printf '%s")
+    end = text.index("    RUN mkdir -p /work", start)
+    # Execute the recipe's installation and registration, redirecting only its path.
+    helper = tmp_path / "git-credential-github-token"
+    install = (
+        text[start:end]
+        .strip()
+        .removeprefix("RUN ")
+        .replace(
+            "/usr/local/bin/git-credential-github-token",
+            shlex.quote(str(helper)),
+        )
+    )
+    subprocess.run(["bash", "-ec", install], env=isolated_env, check=True)
+    env = {**isolated_env, "GITHUB_TOKEN": "synthetic-token"}
+    github_request = "protocol=https\nhost=github.com\n\n"
+
+    def credential(action: str, request: str, environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "credential", action],
+            input=request,
+            env=environment,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+    result = credential("fill", github_request, env)
+    assert result.returncode == 0, result.stderr
+    assert "username=x-access-token\npassword=synthetic-token\n" in result.stdout
+    for request, environment in [
+        (github_request, isolated_env),
+        ("protocol=https\nhost=example.invalid\n\n", env),
+        ("protocol=http\nhost=github.com\n\n", env),
+    ]:
+        result = credential("fill", request, environment)
+        assert result.returncode != 0
+        assert "synthetic-token" not in result.stdout + result.stderr
+    for action in ("store", "erase"):
+        result = subprocess.run(
+            [str(helper), action],
+            input=github_request,
+            env=isolated_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        assert result.stdout == ""
+    request = "protocol=https\nhost=github.com\nusername=x-access-token\npassword=synthetic-token\n\n"
+    assert credential("approve", request, env).returncode == 0
+    assert credential("fill", github_request, isolated_env).returncode != 0
+    assert credential("reject", request, env).returncode == 0
+
+
+def test_image_smoke_check_executes_fetched_revision(
+    tmp_path: Path,
+    isolated_env: dict[str, str],
+) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    checkout = tmp_path / "checkout"
+    result_file = tmp_path / "executed-revision"
+    env = {**isolated_env, "RESULT_PATH": str(result_file)}
+
+    def git(*args: str, cwd: Path = source) -> str:
+        return subprocess.run(
+            ["git", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+            cwd=cwd,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.strip()
+
+    git("init", "--initial-branch=main")
+    (source / ".gitignore").write_text(".venv/\n__pycache__/\n")
+    (source / "pyproject.toml").write_text(
+        '[project]\nname = "beaker-smoke-fixture"\nversion = "0.0.0"\n'
+        f'requires-python = ">={sys.version_info.major}.{sys.version_info.minor}"\n'
+        "dependencies = []\n"
+    )
+    (source / "regrex.py").write_text(
+        "import os\nfrom pathlib import Path\n"
+        'assert "GITHUB_TOKEN" not in os.environ\n'
+        'Path(os.environ["RESULT_PATH"]).write_text("main")\n'
+    )
+    (source / "torch.py").write_text('__version__ = "synthetic-main"\n')
+    subprocess.run(["uv", "lock"], cwd=source, env=env, capture_output=True, check=True)
+    git("add", ".")
+    git("commit", "-m", "Synthetic main revision")
+    git("branch", "dev")
+    git("clone", "--branch", "main", str(source), str(checkout))
+    git("checkout", "dev")
+    module = source / "regrex.py"
+    module.write_text(module.read_text().replace('write_text("main")', 'write_text("dev")'))
+    (source / "torch.py").write_text('__version__ = "synthetic-dev"\n')
+    git("add", ".")
+    git("commit", "-m", "Synthetic dev revision after clone")
+    expected_commit = git("rev-parse", "HEAD")
+    assert git("rev-parse", "origin/dev", cwd=checkout) != expected_commit
+
+    section = DOC.read_text().split("## Verifying your setup", 1)[1]
+    block = section.split("```bash\n", 1)[1].split("```", 1)[0]
+    arguments = shlex.split(block)
+    script = arguments[arguments.index("-c") + 1].replace("/work/RegRex", shlex.quote(str(checkout)))
+    result = subprocess.run(
+        ["bash", "-c", script],
+        input="synthetic-token",
+        env=env,
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    assert git("rev-parse", "HEAD", cwd=checkout) == expected_commit
+    assert git("status", "--porcelain", cwd=checkout) == ""
+    assert result_file.read_text() == "dev"
+    assert result.stdout.splitlines()[-1] == "synthetic-dev"
