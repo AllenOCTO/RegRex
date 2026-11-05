@@ -1,8 +1,8 @@
 # Generating API
 
-## LedidiGenerator
+## SequenceGenerator
 
-::: regrex.generating.generator.LedidiGenerator
+::: regrex.generating.generator.SequenceGenerator
     options:
       show_source: true
       members_order: source

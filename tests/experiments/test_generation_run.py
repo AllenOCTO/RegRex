@@ -107,8 +107,8 @@ def _generation(oracle, output_dir, **kwargs) -> Generation:
         "n_candidates": 4,
         "seed": 0,
         "output_dir": output_dir,
-        "ledidi": {
-            "max_iter": 20,
+        "max_iter": 20,
+        "method_params": {
             "early_stopping_iter": 1000,
             "batch_size": 2,
             "lr": 0.5,
@@ -187,7 +187,7 @@ def test_the_design_is_the_length_it_started(designed):
 
 # Loaded as the CLI loads it: OmegaConf parses `1e-4` as a float where yaml.safe_load
 # leaves it a string, and the comparison has to be against what the CLI really composes.
-_DEMO_LEDIDI = OmegaConf.load(CONF / "generator" / "demo" / "ledidi.yaml").ledidi_params
+_DEMO_LEDIDI = OmegaConf.load(CONF / "generator" / "demo" / "ledidi.yaml").method_params
 
 #: Parameters that change how the optimization behaves and that a caller has no
 #: reason to set. The API owns the rest under its own names (``n_samples`` is
@@ -213,7 +213,7 @@ def test_python_and_the_shipped_config_agree_on(name, oracle, tmp_path):
     shipped configs set it to 0, and inheriting Ledidi's value made the Python API
     return designs with no edits at all.
     """
-    composed = _generation(oracle, tmp_path / "design").preview()["ledidi_params"]
+    composed = _generation(oracle, tmp_path / "design").preview()["method_params"]
 
     assert _effective(composed, name) == pytest.approx(_DEMO_LEDIDI[name])
 
@@ -269,7 +269,7 @@ def test_a_failed_run_also_gives_the_oracle_back(oracle, tmp_path):
     design = _generation(oracle, tmp_path / "design", n_candidates=2)
     # Rejected inside the optimizer call, which is past the point where the
     # generator has already put the oracle in eval and detached its parameters.
-    design._ledidi_params["n_samples"] = -5
+    design._method_params["n_samples"] = -5
 
     with pytest.raises(ValueError, match="n_samples"):
         design.run()
@@ -448,7 +448,8 @@ def short_design(tmp_path_factory):
         n_candidates=2,
         seed=0,
         output_dir=tmp_path_factory.mktemp("short") / "design",
-        ledidi={"max_iter": 10, "batch_size": 2, "input_loss": "l1", "output_loss": "poisson", "verbose": False},
+        max_iter=10,
+        method_params={"batch_size": 2, "input_loss": "l1", "output_loss": "poisson", "verbose": False},
     ).run()
     return result, oracle
 
@@ -491,7 +492,8 @@ def _stochastically_filled(output_dir, *, record_fill_context, fill="random"):
         n_candidates=2,
         seed=0,
         output_dir=output_dir,
-        ledidi={"max_iter": 10, "batch_size": 2, "input_loss": "l1", "output_loss": "poisson", "verbose": False},
+        max_iter=10,
+        method_params={"batch_size": 2, "input_loss": "l1", "output_loss": "poisson", "verbose": False},
     )
     return design, oracle
 
@@ -648,7 +650,7 @@ def test_editing_a_supplied_tensor_after_composing_does_not_change_the_run(oracl
     """preview() states what the run will do, so its settings cannot be the caller's object."""
     weights = torch.zeros(1, 4, LENGTH)
     design = _generation(
-        oracle, tmp_path / "design", ledidi={"max_iter": 2, "batch_size": 2, "initial_weights": weights}
+        oracle, tmp_path / "design", max_iter=2, method_params={"batch_size": 2, "initial_weights": weights}
     )
     composed = design.preview()
 
@@ -725,7 +727,8 @@ def test_two_live_objectives_that_score_differently_are_different_runs(oracle, t
             n_candidates=2,
             seed=0,
             output_dir=tmp_path / name,
-            ledidi={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+            max_iter=3,
+            method_params={"batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
         ).run()
         ids.append(result.run_id)
 

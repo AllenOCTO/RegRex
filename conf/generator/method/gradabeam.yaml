@@ -1,0 +1,16 @@
+# One iteration is an upstream beam-search round, including its rollouts.
+method: gradabeam
+max_iter: 10
+device: null
+method_params:
+  beam_size: 8
+  n_samples: null
+  mutations_per_sequence: 1.0
+  n_rollouts_per_root: 2
+  exploration_alpha: 0.05
+  use_pbt: true
+  max_rollout_len: 10
+  gradient_prob_cap: 0.1
+  max_logit: 3.0
+  batch_size: 16
+  input_mask: null

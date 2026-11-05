@@ -74,14 +74,14 @@ class TestGenerateRealExecution:
                     "random_state": 42,
                 },
                 "generator": {
-                    "_target_": "regrex.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.SequenceGenerator",
                     "target_configs": {
                         "tracks": [0],
                         "signals": [2.0],
                         "species": "human",
                         "reduce": "mean",
                     },
-                    "ledidi_params": {},
+                    "method_params": {},
                 },
             }
         )
@@ -111,14 +111,14 @@ class TestGenerateRealExecution:
                     "length": 2048,
                 },
                 "generator": {
-                    "_target_": "regrex.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.SequenceGenerator",
                     "target_configs": {
                         "tracks": [0],
                         "signals": [2.0],
                         "species": "human",
                         "reduce": "mean",
                     },
-                    "ledidi_params": {"return_history": True},
+                    "method_params": {"return_history": True},
                 },
                 "logger": {
                     "project": "test-project",
@@ -154,7 +154,7 @@ class TestGenerateRealExecution:
                     "length": 2048,
                 },
                 "generator": {
-                    "_target_": "regrex.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.SequenceGenerator",
                     "target_configs": {
                         "tracks": [0],
                         "signals": [2.0],
@@ -190,7 +190,7 @@ class TestGenerateRealExecution:
                     "random_state": 42,
                 },
                 "generator": {
-                    "_target_": "regrex.generating.generator.LedidiGenerator",
+                    "_target_": "regrex.generating.generator.SequenceGenerator",
                     "models": [
                         {
                             "_target_": "tests.generating.test_generate_simple.SimpleMockEnformer",
@@ -213,7 +213,7 @@ class TestGenerateRealExecution:
                             "reduce": "mean",
                         },
                     ],
-                    "ledidi_params": {},
+                    "method_params": {},
                 },
             }
         )

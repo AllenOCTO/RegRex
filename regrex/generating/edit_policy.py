@@ -3,7 +3,7 @@
 import math
 from dataclasses import dataclass
 from decimal import ROUND_FLOOR, Decimal
-from numbers import Real
+from numbers import Integral, Real
 
 import torch
 
@@ -25,17 +25,18 @@ class EditDiagnostics:
 
 @dataclass(frozen=True)
 class HardEditBudget:
-    """Metadata aligned with candidates retained by a strict fractional edit cap.
+    """Metadata aligned with candidates retained by a strict nucleotide edit cap.
 
     ``retained_indices`` records each returned candidate's position in the
     unfiltered optimizer output.
     """
 
-    fraction: float
+    fraction: float | None
     allowance: int
     candidate_counts: torch.Tensor
     feasible: torch.Tensor
     retained_indices: torch.Tensor
+    max_edits: int | None = None
 
 
 def validate_edit_fraction(value: object, name: str = "edit_fraction") -> float:
@@ -66,17 +67,55 @@ def hard_edit_allowance(fraction: float, design_length: int) -> int:
     return int((Decimal(str(validated)) * design_length).to_integral_value(rounding=ROUND_FLOOR))
 
 
+def validate_edit_budget(*, max_edits: int | None, max_edit_fraction: float | None) -> None:
+    """Validate a requested hard cap before the design length is materialized."""
+    if max_edits is not None and max_edit_fraction is not None:
+        msg = "Specify max_edits or max_edit_fraction, not both"
+        logger.error(msg)
+        raise ValueError(msg)
+    if max_edits is not None and (isinstance(max_edits, bool) or not isinstance(max_edits, Integral) or max_edits < 0):
+        msg = f"max_edits must be a nonnegative integer, got {max_edits!r}"
+        logger.error(msg)
+        raise ValueError(msg)
+    if max_edit_fraction is not None:
+        validate_edit_fraction(max_edit_fraction, "max_edit_fraction")
+
+
+def resolve_edit_allowance(
+    design_length: int,
+    *,
+    max_edits: int | None = None,
+    max_edit_fraction: float | None = None,
+) -> int | None:
+    """Resolve one hard cap against the complete persistent design length."""
+    validate_edit_budget(max_edits=max_edits, max_edit_fraction=max_edit_fraction)
+    if max_edits is not None:
+        return int(max_edits)
+    if max_edit_fraction is not None:
+        return hard_edit_allowance(max_edit_fraction, design_length)
+    return None
+
+
 class EditAccounting:
     """Measure discrete edits against one persistent original sequence.
 
     Args:
         edit_reference: Channels-first one-hot original of shape ``(1, 4, L)``.
+        content_mask: Authoritative biological-content geometry, shape ``(1, L)``.
     """
 
-    def __init__(self, edit_reference: torch.Tensor) -> None:
+    def __init__(self, edit_reference: torch.Tensor, *, content_mask: torch.Tensor | None = None) -> None:
         self._validate_reference(edit_reference)
         self._edit_reference = edit_reference.detach().clone()
-        self._valid_position_mask = self._position_mask(self._edit_reference)[0]
+        self._explicit_content_mask = content_mask is not None
+        if content_mask is None:
+            self._valid_position_mask = self._position_mask(self._edit_reference)[0]
+        else:
+            if content_mask.dtype != torch.bool or content_mask.shape != (1, self.design_length):
+                msg = f"content_mask must be boolean with shape (1, {self.design_length})"
+                logger.error(msg)
+                raise ValueError(msg)
+            self._valid_position_mask = content_mask[0].to(edit_reference.device).clone()
 
     @property
     def design_length(self) -> int:
@@ -129,6 +168,8 @@ class EditAccounting:
         self,
         candidates: torch.Tensor,
         hard_edit_budget_fraction: float | None,
+        *,
+        max_edits: int | None = None,
     ) -> tuple[torch.Tensor, HardEditBudget | None]:
         """Retain candidates within a cumulative hard edit cap, preserving order.
 
@@ -139,19 +180,25 @@ class EditAccounting:
             ValueError: If no candidate satisfies the configured cap.
         """
         self._validate_candidates(candidates)
-        if hard_edit_budget_fraction is None:
+        allowance = resolve_edit_allowance(
+            self.design_length, max_edits=max_edits, max_edit_fraction=hard_edit_budget_fraction
+        )
+        if allowance is None:
             return candidates, None
 
-        fraction = validate_edit_fraction(hard_edit_budget_fraction, "hard_edit_budget_fraction")
-        allowance = hard_edit_allowance(fraction, self.design_length)
+        fraction = (
+            None
+            if hard_edit_budget_fraction is None
+            else validate_edit_fraction(hard_edit_budget_fraction, "hard_edit_budget_fraction")
+        )
         candidate_counts = self.edit_counts(candidates)
         feasible = candidate_counts <= allowance
         retained_indices = feasible.nonzero(as_tuple=False).flatten()
         if retained_indices.numel() == 0:
             best_observed = int(candidate_counts.min().item()) if candidate_counts.numel() else None
+            requested = f"max_edits={max_edits}" if max_edits is not None else f"hard_edit_budget_fraction={fraction}"
             msg = (
-                "No generated candidate satisfies hard_edit_budget_fraction="
-                f"{fraction}; integer edit allowance={allowance}; "
+                f"No generated candidate satisfies {requested}; integer edit allowance={allowance}; "
                 f"best observed edit count={best_observed}"
             )
             logger.error(msg)
@@ -159,6 +206,7 @@ class EditAccounting:
 
         budget = HardEditBudget(
             fraction=fraction,
+            max_edits=None if max_edits is None else int(max_edits),
             allowance=allowance,
             candidate_counts=candidate_counts.index_select(0, retained_indices),
             feasible=torch.ones_like(retained_indices, dtype=torch.bool),
@@ -215,7 +263,9 @@ class EditAccounting:
             msg = f"{name} and edit_reference must be on the same device"
             logger.error(msg)
             raise ValueError(msg)
-        if not torch.equal(self._position_mask(comparison)[0], self._valid_position_mask):
+        if not self._explicit_content_mask and not torch.equal(
+            self._position_mask(comparison)[0], self._valid_position_mask
+        ):
             msg = f"{name} and edit_reference must have the same valid-position mask"
             logger.error(msg)
             raise ValueError(msg)

@@ -32,7 +32,7 @@ def _one_hot(sequences):
 
 
 def _results(**overrides):
-    """A result mapping shaped like ``LedidiGenerator.generate()`` returns."""
+    """A result mapping shaped like ``SequenceGenerator.generate()`` returns."""
     results = {
         "designed_sequences": _one_hot(SEQUENCES),
         "candidate_order": "sample",
@@ -446,6 +446,13 @@ def test_writing_a_run_clears_a_loss_history_an_earlier_run_left_behind(tmp_path
     assert not (run / LOSS_HISTORY_FILENAME).exists()
 
 
+@pytest.mark.parametrize("sequence", ["NA", "NAN", "NN", ".NA."])
+def test_dna_strings_survive_csv_missing_value_inference(tmp_path, sequence):
+    candidates = pd.DataFrame({"run_id": ["abc"], "candidate_id": ["abc-p000"], "sequence": [sequence]})
+    write_run_record(tmp_path, config={}, run_id="abc", candidates=candidates)
+    assert read_run_record(tmp_path).candidates["sequence"].tolist() == [sequence]
+
+
 # --------------------------------------------------------------------------- #
 # Identity follows what was configured, not what type it was
 # --------------------------------------------------------------------------- #
@@ -459,8 +466,8 @@ def test_two_runs_that_differ_only_in_their_initial_weights_are_different_runs()
     identity and merges them in a collection.
     """
     torch.manual_seed(0)
-    one = {"seed": 0, "ledidi_params": {"initial_weights": torch.randn(4, 64)}}
-    other = {"seed": 0, "ledidi_params": {"initial_weights": torch.randn(4, 64)}}
+    one = {"seed": 0, "method_params": {"initial_weights": torch.randn(4, 64)}}
+    other = {"seed": 0, "method_params": {"initial_weights": torch.randn(4, 64)}}
 
     assert run_id_for(one) != run_id_for(other)
 
@@ -469,14 +476,14 @@ def test_the_same_initial_weights_keep_one_identity():
     """The digest is of the contents, so repeating a run still reproduces its id."""
     weights = torch.randn(4, 64)
 
-    assert run_id_for({"ledidi_params": {"initial_weights": weights}}) == run_id_for(
-        {"ledidi_params": {"initial_weights": weights.clone()}}
+    assert run_id_for({"method_params": {"initial_weights": weights}}) == run_id_for(
+        {"method_params": {"initial_weights": weights.clone()}}
     )
 
 
 def test_an_unsupported_dtype_does_not_break_the_identity():
     """bfloat16 has no numpy equivalent; a run must not fail over its own provenance."""
-    config = {"ledidi_params": {"initial_weights": torch.ones(4, 64, dtype=torch.bfloat16)}}
+    config = {"method_params": {"initial_weights": torch.ones(4, 64, dtype=torch.bfloat16)}}
 
     assert len(run_id_for(config)) == 12
 

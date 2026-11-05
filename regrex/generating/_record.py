@@ -374,6 +374,8 @@ def draw_order_for(results: Mapping[str, Any], n_candidates: int) -> list[int] |
         One draw index per stored candidate, or ``None`` when the mapping cannot
         be established. Never a guess.
     """
+    if results.get("method") == "gradabeam":
+        return None  # Beam members were selected, not drawn from a fitted distribution.
     budget = results.get("hard_edit_budget")
     retained = None
     if isinstance(budget, Mapping):
@@ -446,7 +448,7 @@ def build_candidate_table(
     the budget's own facts belong in the run configuration.
 
     Args:
-        results: The mapping returned by ``LedidiGenerator.generate()``.
+        results: The mapping returned by ``SequenceGenerator.generate()``.
         run_id: Identity from :func:`run_id_for`.
         track_names: Oracle track names in order, used to name the prediction
             columns. Positional names are used when omitted.
@@ -456,7 +458,7 @@ def build_candidate_table(
     n_candidates = len(sequences)
 
     draw_order = draw_order_for(results, n_candidates)
-    if draw_order is None:
+    if draw_order is None and results.get("method") != "gradabeam":
         logger.info(
             "Draw order is unavailable for this run, so candidate ids use stored position. "
             "A ranked run records the sort permutation; one produced before that was "
@@ -531,6 +533,20 @@ def build_candidate_table(
         for column, name in enumerate(names):
             table[f"{TRACK_PREFIX}{name}"] = [float(value) for value in matrix[:, column]]
 
+    budget = results.get("hard_edit_budget")
+    if isinstance(budget, Mapping):
+        table["max_edits"] = [budget.get("max_edits")] * n_candidates
+        table["max_edit_fraction"] = [budget.get("fraction")] * n_candidates
+        table["edit_allowance"] = [budget["allowance"]] * n_candidates
+    reference = results.get("original_sequences")
+    if isinstance(reference, torch.Tensor):
+        digest = hashlib.sha256(reference.detach().cpu().contiguous().numpy().tobytes())
+        content_mask = results.get("content_mask")
+        if isinstance(content_mask, torch.Tensor):
+            digest.update(content_mask.detach().cpu().contiguous().numpy().tobytes())
+        table["edit_reference_id"] = [digest.hexdigest()[:16]] * n_candidates
+    table["method"] = [results.get("method", "ledidi")] * n_candidates
+    table["stop_reason"] = [results.get("method_stop_reason")] * n_candidates
     table["sequence"] = sequences
     return pd.DataFrame(table)
 
@@ -542,9 +558,9 @@ def build_loss_history(results: Mapping[str, Any]) -> pd.DataFrame | None:
     single call can produce (repeats, or one per target), which are otherwise
     concatenated.
     """
-    from regrex.generating.generator import LedidiGenerator
+    from regrex.generating.generator import SequenceGenerator
 
-    runs = LedidiGenerator._history_runs(results.get("optimization_history"))
+    runs = SequenceGenerator._history_runs(results.get("optimization_history"))
     frames: list[pd.DataFrame] = []
     for run_index, run in enumerate(runs):
         scalars = {

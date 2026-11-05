@@ -33,6 +33,7 @@
 # ## Setup
 
 # %%
+import logging
 import tempfile
 from pathlib import Path
 
@@ -42,6 +43,9 @@ import regrex
 from regrex.data.inputs.sequence_data import SequenceData
 from regrex.experiments import Generation
 from regrex.models.dilated_cnn import create_dilated_cnn
+
+# Keep the worked example focused on its tables; warnings and errors remain visible.
+logging.disable(logging.INFO)
 
 TRACKS = ["cellA", "cellB", "cellC"]
 LENGTH = 128
@@ -78,7 +82,7 @@ print(f"Oracle predicts {TRACKS} over {LENGTH} bp; writing runs under {workdir}"
 
 # %%
 start = SequenceData.from_model(["ACGT" * (LENGTH // 4)], model=oracle)
-start
+start  # noqa: B018 - notebook display
 
 # %% [markdown]
 # Two things have to be said rather than inherited from a preset:
@@ -106,33 +110,35 @@ design = Generation(
     n_candidates=8,
     seed=0,
     output_dir=workdir / "design-a",
-    ledidi={
-        "max_iter": 200,
-        "early_stopping_iter": 25,
-        "batch_size": 4,
-        "lr": 0.5,
-        "input_loss": "l1",
-        "output_loss": "poisson",
-        "verbose": False,
-    },
+    method="ledidi",
+    device="cpu",
+    max_iter=200,
+    overrides=[
+        "generator.method_params.early_stopping_iter=25",
+        "generator.method_params.batch_size=4",
+        "generator.method_params.lr=0.5",
+        "generator.method_params.input_loss=l1",
+        "generator.method_params.output_loss=poisson",
+        "generator.method_params.verbose=false",
+    ],
 )
 
 # %% [markdown]
 # `preview()` composes and validates the run and builds nothing: no optimization
 # starts, no directory is created. An unknown track name, an unknown preset, a window
-# outside the sequence or an edit fraction outside `(0, 1]` fails *here*, not an hour
+# outside the sequence or an edit fraction outside `[0, 1]` fails *here*, not an hour
 # into an optimization.
 
 # %%
 preview = design.preview()
 print("on target: ", preview["generation"]["on_target"])
 print("sparsity:  ", preview["target_configs"][0]["sparsity_mode"])
-print("frozen:    ", len(preview["ledidi_params"]["input_mask"]), "of", LENGTH, "positions")
+print("frozen:    ", len(preview["method_params"]["input_mask"]), "of", LENGTH, "positions")
 
 # %% [markdown]
 # ## 2. Run it
 #
-# `run()` calls the same core the command line calls (`LedidiGenerator.generate()`),
+# `run()` calls the same core the command line calls (`SequenceGenerator.generate()`),
 # so there is one execution path and one set of artifacts.
 
 # %%
@@ -176,6 +182,61 @@ print(result.predict(oracle))
 result.loss_history.head()
 
 # %% [markdown]
+# ### Compare GrAdaBeam through the same API
+#
+# Keep the oracle, starting sequence and objective fixed, then select another
+# method. GrAdaBeam returns retained beam members, so `n_candidates` cannot exceed
+# `beam_size`. The integer budget counts substitutions from the original sequence,
+# including after a position changes repeatedly. A reversion removes an edit.
+#
+# This is a small CPU demonstration on an untrained CNN, with no biological claim.
+# The initial supported workload uses float32 DilatedCNN oracles, fixed seeded fill
+# and built-in objectives. Upstream currently rolls out one parent at a time;
+# `batch_size` chunks scoring and does not make the search a batched GPU algorithm.
+
+# %%
+beam_result = Generation(
+    model=oracle,
+    sequences=start,
+    on_target=["cellA"],
+    off_target="all",
+    objective="composite_specificity",
+    method="gradabeam",
+    device="cpu",
+    max_iter=4,
+    overrides=[
+        "generator.method_params.beam_size=8",
+        "generator.method_params.n_rollouts_per_root=1",
+        "generator.method_params.max_rollout_len=4",
+    ],
+    design_window=(32, 95),
+    max_edits=6,
+    n_candidates=8,
+    seed=0,
+    output_dir=workdir / "design-gradabeam",
+    record_fill_context=True,
+).run()
+beam_result.candidates[["rank", "objective_loss", "edit_count", "edit_allowance", "method"]]
+
+# %% [markdown]
+# Both methods expose `candidates`, `predictions` and `loss_history`. Compare
+# objective losses only when their oracle, fill, tracks and objective agree.
+# GrAdaBeam's history includes beam initialization (`beam_iteration=0`) followed by
+# the requested beam updates. Its input-loss column reports the edit fraction;
+# its total loss is the objective loss because this method has no soft edit penalty.
+# The hard edit budget is enforced while proposing candidates.
+
+# %%
+beam_result.loss_history[["beam_iteration", "output_loss", "mean_edits"]]
+
+# %%
+assert beam_result.candidates["edit_count"].le(6).all()
+assert beam_result.candidates["ranking_loss"].is_monotonic_increasing
+assert beam_result.candidates["draw_index"].isna().all()  # beam selection has no draw index
+beam_reopened = regrex.GenerationResult.open(workdir / "design-gradabeam")
+assert beam_reopened.candidates.equals(beam_result.candidates)
+
+# %% [markdown]
 # ## 3. Reopen the run
 #
 # This is the part that replaces recovering run settings from a directory name. The
@@ -206,7 +267,7 @@ print("artifacts:      ", sorted(reopened.artifacts))
 # %%
 picked = result.candidates.sort_values("opt_cellA", ascending=False).head(2)
 chosen = result.select(picked["candidate_id"], model=oracle)
-chosen
+chosen  # noqa: B018 - notebook display
 
 # %% [markdown]
 # `select` returns a `SequenceData`, which is what `regrex.interpretation` already
@@ -241,14 +302,14 @@ for seed in (1, 2):
         n_candidates=8,
         seed=seed,
         output_dir=workdir / f"design-seed{seed}",
-        ledidi={
-            "max_iter": 200,
-            "early_stopping_iter": 25,
-            "batch_size": 4,
-            "input_loss": "l1",
-            "output_loss": "poisson",
-            "verbose": False,
-        },
+        max_iter=200,
+        overrides=[
+            "generator.method_params.early_stopping_iter=25",
+            "generator.method_params.batch_size=4",
+            "generator.method_params.input_loss=l1",
+            "generator.method_params.output_loss=poisson",
+            "generator.method_params.verbose=false",
+        ],
     ).run()
 
 runs = regrex.GenerationCollection.open(workdir)
@@ -281,3 +342,6 @@ print(f"{len(selected)} candidates from {len(set(best['run_id']))} runs, in one 
 # - The same run is available from the command line
 #   (`python regrex/generate.py generator=demo/ledidi ...`); both write the same record,
 #   so `GenerationResult.open` reads CLI runs too.
+
+# %%
+logging.disable(logging.NOTSET)
