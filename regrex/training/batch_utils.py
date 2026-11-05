@@ -2,6 +2,8 @@
 Training utilities for batch processing and logging.
 """
 
+from collections.abc import Mapping
+
 import torch
 
 from regrex.models.base import OutputGeometry, model_output_geometry
@@ -307,13 +309,14 @@ def compute_masked_loss(
         return loss_fn(output, target, mask=mask)
     output_valid, target_valid = select_valid_bins(output, target, mask)
     if output_valid.numel() == 0:
-        # Nothing is supervised (for example every row is fill). An empty reduction is
-        # NaN; a zero loss keeps the graph so every distributed rank still steps.
+        # Nothing is supervised (for example every row is fill). The loss of an empty
+        # selection would be NaN; its sum is zero, keeps the graph so every distributed
+        # rank still steps, and never reads an excluded (possibly non-finite) prediction.
         logger.warning(
             "No supervised values in this batch: all %d rows are excluded; contributing a zero loss.",
             output.size(0),
         )
-        return output.sum() * 0.0
+        return output_valid.sum()
     return loss_fn(output_valid, target_valid)
 
 
@@ -337,6 +340,31 @@ def supervised_count(loss_fn: torch.nn.Module, mask: torch.Tensor) -> int:
     if getattr(loss_fn, "needs_window_structure", False):
         return int(mask.reshape(mask.size(0), -1).any(dim=1).sum().item())
     return int(mask.sum().item())
+
+
+def supervised_weighted_mean(losses: Mapping[str, torch.Tensor], counts: Mapping[str, int]) -> torch.Tensor:
+    """Mean of per-group losses weighted by their supervised counts, for logging.
+
+    Each group's loss (one species, say) already averages over its own supervised units,
+    so weighting by ``counts`` gives the mean over every supervised unit of the batch.
+    Logged with ``batch_size=sum(counts.values())`` the epoch mean is then exact, which
+    an unweighted mean of the groups is not when their counts differ.
+
+    Args:
+        losses: Scalar loss per group.
+        counts: :func:`supervised_count` per group, same keys.
+
+    Returns:
+        Scalar tensor; zero when nothing is supervised.
+    """
+    first = next(iter(losses.values()))
+    total = sum(counts.values())
+    if total == 0:
+        return first * 0.0
+    weighted = torch.zeros((), device=first.device, dtype=first.dtype)
+    for name, loss in losses.items():
+        weighted = weighted + loss * counts[name]
+    return weighted / total
 
 
 def forward_batch(

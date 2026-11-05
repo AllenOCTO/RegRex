@@ -12,6 +12,7 @@ from regrex.training.batch_utils import (
     compute_masked_loss,
     prepare_targets,
     process_single_batch,
+    supervised_weighted_mean,
     support_mask_from_content,
 )
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
@@ -139,6 +140,56 @@ def test_batch_with_nothing_supervised_contributes_zero_loss(caplog):
     assert loss.requires_grad, "the zero loss must keep the graph so every rank steps"
     loss.backward()
     assert "No supervised values in this batch" in caplog.text
+
+
+def test_nothing_supervised_stays_zero_with_non_finite_predictions():
+    """The zero-loss fallback must not read excluded predictions: NaN * 0 would be NaN."""
+    output = torch.full((2, 4, 1), float("nan"), requires_grad=True)
+    mask = torch.zeros(2, 4, 1, dtype=torch.bool)
+    loss = compute_masked_loss(torch.nn.MSELoss(), output, torch.zeros(2, 4, 1), mask)
+    torch.testing.assert_close(loss, torch.tensor(0.0))
+    loss.backward()
+    assert output.grad is not None and torch.isfinite(output.grad).all()
+
+
+def test_logged_multi_species_loss_is_weighted_by_supervised_count():
+    """8 human values at loss 1 and 2 mouse values at loss 5 average to 1.8, not 3."""
+    losses = {"human": torch.tensor(1.0), "mouse": torch.tensor(5.0)}
+    torch.testing.assert_close(supervised_weighted_mean(losses, {"human": 8, "mouse": 2}), torch.tensor(1.8))
+    torch.testing.assert_close(supervised_weighted_mean(losses, {"human": 0, "mouse": 0}), torch.tensor(0.0))
+
+
+def test_multi_species_step_logs_the_weighted_loss_and_returns_the_plain_mean(monkeypatch):
+    import regrex.models.lightning_module as lightning_module
+
+    module = BaseLightningModule(
+        mode="single-species",
+        species="test",
+        target_names=["a", "b"],
+        model_config={},
+        optimizer_config={},
+        scheduler_config=None,
+        loss_fn_config=None,
+        learning_rate=1e-3,
+        train_metrics_config=[],
+        val_metrics_config=[],
+        network=_tiny_dilated_cnn(),
+        loss_fn=torch.nn.MSELoss(),
+    )
+    module.val_metrics_per_species = torch.nn.ModuleDict(
+        {"human": torch.nn.ModuleList(), "mouse": torch.nn.ModuleList()}
+    )
+    masks = {"human": torch.ones(8, 1, 1, dtype=torch.bool), "mouse": torch.ones(2, 1, 1, dtype=torch.bool)}
+    canned = ({"human": torch.tensor(1.0), "mouse": torch.tensor(5.0)}, {}, {}, masks)
+    monkeypatch.setattr(lightning_module, "process_multi_batch", lambda *args: canned)
+    logged: dict[str, tuple[torch.Tensor, int]] = {}
+    monkeypatch.setattr(module, "log", lambda name, value, **kw: logged.__setitem__(name, (value, kw["batch_size"])))
+    returned = module._multi_species_step({}, "val")
+    torch.testing.assert_close(returned, torch.tensor(3.0))
+    value, weight = logged["val__loss"]
+    torch.testing.assert_close(value, torch.tensor(1.8))
+    assert weight == 10
+    assert logged["val__loss__human"][1] == 8 and logged["val__loss__mouse"][1] == 2
 
 
 def test_excluded_invalid_targets_do_not_poison_a_structured_loss():
