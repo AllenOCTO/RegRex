@@ -223,6 +223,24 @@ class TestCreateTrackPlot:
         assert all(ax.get_ylim()[1] == pytest.approx(shared) for ax in rows)
         plt.close(fig)
 
+    def test_excluded_bins_are_blank_and_do_not_set_limits(self):
+        """An excluded bin may hold Inf or NaN; it must neither break nor stretch the axes."""
+        output = np.ones((8, 2))
+        target = np.ones((8, 2))
+        target[2, 0] = np.inf
+        target[5, 1] = np.nan
+        mask = np.ones((8, 2), dtype=bool)
+        mask[2, 0] = False
+        mask[5, 1] = False
+        fig = create_track_plot(output, target, ["a", "b"], mask=mask)
+        for ax in fig.axes:
+            low, high = ax.get_ylim()
+            assert np.isfinite([low, high]).all() and high <= 1.1 + 1e-6
+        plt.close(fig)
+
+        with pytest.raises(ValueError, match="mask shape"):
+            create_track_plot(output, target, ["a", "b"], mask=mask[:4])
+
     def test_empty_celltype_names_raises(self):
         with pytest.raises(ValueError, match="must not be empty"):
             create_track_plot(np.zeros((10, 0)), np.zeros((10, 0)), [])

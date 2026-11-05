@@ -19,7 +19,7 @@ from regrex.evaluation.cache_identity import (
     finalize_prediction_cache_identity,
 )
 from regrex.evaluation.prediction_cache import PredBundle, _cache_path, _load_cache, _save_cache, _validate_bundle
-from regrex.models.base import BaseModel
+from regrex.models.base import BaseModel, ModelConstraints, model_output_geometry
 from regrex.training.batch_utils import process_single_batch
 from regrex.utils.logger import setup_logger
 
@@ -39,7 +39,10 @@ def _collapse_to_scalar(
     Returns:
         ``(N, C)`` bin-averaged values.
     """
-    masked = tensor * mask
+    # Excluded bins may hold NaN or Inf; select rather than multiply so they cannot
+    # leak into the average. A row with no valid bin collapses to 0 and is dropped
+    # from NumPy metrics by the evaluator.
+    masked = np.where(mask, tensor, 0.0)
     count = mask.sum(axis=1).clip(min=1)
     return masked.sum(axis=1) / count
 
@@ -142,6 +145,18 @@ class _HeadSelectingModel(torch.nn.Module):
     @property
     def bin_size(self) -> int:
         return self.model.bin_size
+
+    @property
+    def constraints(self) -> ModelConstraints | None:
+        """Carry the routed model's resolved output geometry.
+
+        Target preparation reads geometry from the model it is handed, so this routing
+        wrapper declares the geometry of the model it routes, including geometry an
+        attached head resolves by module type rather than through ``constraints``.
+        ``None`` keeps a one-bin output without declared geometry refused.
+        """
+        geometry = model_output_geometry(self.model)
+        return None if geometry is None else ModelConstraints(geometry)
 
     def forward(self, x: torch.Tensor, content_mask: torch.Tensor | None = None) -> torch.Tensor:
         if content_mask is None:

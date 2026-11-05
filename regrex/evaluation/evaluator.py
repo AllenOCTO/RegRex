@@ -151,7 +151,20 @@ def _compute_metrics_for_bundle(
             value_np = value.cpu().numpy()
 
         elif spec.engine == "numpy":
-            metric_result = compute_numpy_metric(spec, bundle.preds_collapsed, bundle.targets_collapsed)
+            # The supervision mask is uniform across tracks, so a row either has a
+            # supervised value for every track or for none; collapsed rows without
+            # one are not observations and must not enter the metric as (0, 0).
+            valid_rows = bundle.mask.reshape(bundle.mask.shape[0], -1).any(axis=1)
+            if not valid_rows.all():
+                logger.info(
+                    "Metric '%s': dropping %d of %d rows with no supervised value",
+                    metric_name,
+                    int((~valid_rows).sum()),
+                    valid_rows.size,
+                )
+            metric_result = compute_numpy_metric(
+                spec, bundle.preds_collapsed[valid_rows], bundle.targets_collapsed[valid_rows]
+            )
             if isinstance(metric_result, (int, float)):
                 value_np = np.array([metric_result])
             else:

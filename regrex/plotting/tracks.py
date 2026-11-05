@@ -251,7 +251,12 @@ def _bin_runs(x: np.ndarray, bin_width: float | None) -> list[tuple[slice, np.nd
 
 
 def create_track_plot(
-    output: np.ndarray, target: np.ndarray, celltype_names: list, sample_idx: int = 0, title_prefix: str = ""
+    output: np.ndarray,
+    target: np.ndarray,
+    celltype_names: list,
+    sample_idx: int = 0,
+    title_prefix: str = "",
+    mask: np.ndarray | None = None,
 ) -> plt.Figure:
     """Draw one validation sample: each cell type's prediction over its target underlay.
 
@@ -261,6 +266,8 @@ def create_track_plot(
         celltype_names: ``C`` cell-type names; underscores are shown as spaces.
         sample_idx: Sample index for the title.
         title_prefix: Optional prefix such as a species name or epoch.
+        mask: Optional ``(output_bins, C)`` validity mask. Excluded bins are left blank
+            and do not set the y range; they may hold NaN or Inf.
 
     Returns:
         A figure with one row per cell type and a shared y range.
@@ -268,14 +275,24 @@ def create_track_plot(
     if len(celltype_names) == 0:
         logger.error("celltype_names is empty; cannot create track plot with zero cell types")
         raise ValueError("celltype_names must not be empty")
+    output = np.asarray(output, dtype=float)
+    target = np.asarray(target, dtype=float)
+    if mask is not None:
+        mask = np.asarray(mask, dtype=bool)
+        if mask.shape != target.shape:
+            msg = f"mask shape {mask.shape} must match target shape {target.shape}"
+            logger.error(msg)
+            raise ValueError(msg)
+        output = np.where(mask, output, np.nan)
+        target = np.where(mask, target, np.nan)
     title = f"Sample {sample_idx}"
     if title_prefix:
         title = f"{title_prefix} - {title}"
     labels = [name.replace("_", " ") for name in celltype_names]
     fig, _ = plot_tracks(
-        np.asarray(output),
+        output,
         labels,
-        reference=np.asarray(target),
+        reference=target,
         colors=SIGNAL_COLORS["predicted"],
         xlabel="Output bin",
         title=title,
