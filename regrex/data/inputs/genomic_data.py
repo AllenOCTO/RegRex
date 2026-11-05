@@ -20,7 +20,7 @@ Example
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -99,15 +99,36 @@ class GenomicRegionError(ValueError):
 
     :class:`GenomicData` never drops rows: either every requested row is fetched or
     the constructor raises this error, naming each failing row by position, index
-    label, region and cause. Callers that record and remove such rows themselves
-    find them beforehand with :func:`unfetchable_rows`.
+    label, region and cause. ``failures`` holds the same rows as ``(position, reason)``
+    pairs, positions counted from 0 over the rows as passed, so callers with their
+    own skip policy can record and remove exactly those rows and construct again.
+    Rows that fail before any sequence is read (see :func:`unfetchable_rows`) are
+    all listed in one error; a failed or short FASTA read raises for that row.
     """
+
+    def __init__(self, message: str, failures: Sequence[tuple[int, str]] = ()) -> None:
+        super().__init__(message)
+        self.failures: list[tuple[int, str]] = list(failures)
+
+
+def _failure_error(failures: Sequence[tuple[int, str]], total_rows: int) -> GenomicRegionError:
+    """Log and build the :class:`GenomicRegionError` listing *failures* out of *total_rows*."""
+    listed = [f"  - {reason}" for _, reason in failures[:_MAX_LISTED_FAILURES]]
+    if len(failures) > _MAX_LISTED_FAILURES:
+        listed.append(f"  ... and {len(failures) - _MAX_LISTED_FAILURES} more rows")
+    msg = (
+        f"GenomicData cannot fetch {len(failures)} of {total_rows} requested rows; correct or remove them:\n"
+        + "\n".join(listed)
+    )
+    logger.error(msg)
+    return GenomicRegionError(msg, failures)
 
 
 @dataclass(frozen=True)
 class _ResolvedRegion:
     """A requested row resolved against its genome and ready to fetch."""
 
+    position: int
     context: str
     genome_key: str
     chrom: str
@@ -268,7 +289,7 @@ def _resolve_regions(
             failures.append((position, f"{context}: {reason}"))
             continue
         assert genome_key is not None
-        resolved.append(_ResolvedRegion(context, genome_key, chrom, start, end))
+        resolved.append(_ResolvedRegion(position, context, genome_key, chrom, start, end))
     return resolved, failures
 
 
@@ -282,11 +303,13 @@ def unfetchable_rows(
     """Report the rows :class:`GenomicData` would refuse, without fetching sequence.
 
     Takes the same inputs as :class:`GenomicData` and returns ``(position, reason)``
-    pairs in row order, one per row that would make construction raise
-    :class:`GenomicRegionError`; an empty list means construction will succeed.
-    Use it when the caller records and removes unfetchable rows under its own
-    explicit policy, then build :class:`GenomicData` from the remaining rows.
-    Positions index the rows of *regions* positionally, independent of its index.
+    pairs in row order for every row that fails before any sequence is read: unknown
+    assembly, malformed or inverted region, chromosome missing or shorter than
+    *input_length*, region beyond the chromosome end. It cannot see a failed or short
+    FASTA read, which only surfaces as :class:`GenomicRegionError` during construction;
+    callers with their own skip policy should recover from that error's ``failures``
+    rather than rely on an empty result here. Positions index the rows of *regions*
+    positionally, independent of its index.
     """
     BaseSequenceData._validate_geometry(input_length, 1)
     df, genome_paths, assembly_column = _prepare_inputs(regions, genome_path, coord_column, assembly_column)
@@ -624,15 +647,7 @@ class GenomicData(BaseSequenceData):
         target_length = self._input_length
         resolved, failures = _resolve_regions(df, genomes, target_length, coord_column, assembly_column)
         if failures:
-            listed = [f"  - {reason}" for _, reason in failures[:_MAX_LISTED_FAILURES]]
-            if len(failures) > _MAX_LISTED_FAILURES:
-                listed.append(f"  ... and {len(failures) - _MAX_LISTED_FAILURES} more rows")
-            msg = (
-                f"GenomicData cannot fetch {len(failures)} of {len(df)} requested rows; "
-                "correct or remove them:\n" + "\n".join(listed)
-            )
-            logger.error(msg)
-            raise GenomicRegionError(msg)
+            raise _failure_error(failures, len(df))
 
         encoded_sequences: list[torch.Tensor] = []
         chroms: list[str] = []
@@ -662,17 +677,14 @@ class GenomicData(BaseSequenceData):
                 seq, window_start = _centre_and_fetch(
                     genomes[region.genome_key], region.chrom, region.start, region.end, target_length
                 )
-            except (KeyError, ValueError) as exc:
-                msg = f"GenomicData failed to fetch {region.context}: {exc}"
-                logger.error(msg)
-                raise GenomicRegionError(msg) from exc
+            except (KeyError, ValueError, OSError) as exc:
+                raise _failure_error([(region.position, f"{region.context}: fetch failed: {exc}")], len(df)) from exc
             if len(seq) != target_length:
-                msg = (
-                    f"GenomicData fetched {len(seq)} bp instead of input_length {target_length} bp for "
-                    f"{region.context}; the FASTA or its index may be inconsistent."
+                reason = (
+                    f"{region.context}: fetched {len(seq)} bp instead of input_length {target_length} bp; "
+                    "the FASTA or its index may be inconsistent"
                 )
-                logger.error(msg)
-                raise GenomicRegionError(msg)
+                raise _failure_error([(region.position, reason)], len(df))
 
             encoded_sequences.append(torch.from_numpy(seq.astype(np.int64)))
             chroms.append(region.chrom)

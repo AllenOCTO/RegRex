@@ -447,10 +447,12 @@ class TestRowPreservation:
             return seq[:-1] if chrom == "chr2" else seq
 
         monkeypatch.setattr(genomic_data_module, "fetch_sequence", short_for_chr2)
-        with pytest.raises(
-            GenomicRegionError, match="fetched 49 bp instead of input_length 50 bp for row 1, region 'chr2:10-20'"
-        ):
+        with pytest.raises(GenomicRegionError) as excinfo:
             GenomicData(["chr1:10-20", "chr2:10-20", "chr1:30-40"], single_genome, input_length=50)
+        message = str(excinfo.value)
+        assert "cannot fetch 1 of 3 requested rows" in message
+        assert "row 1, region 'chr2:10-20': fetched 49 bp instead of input_length 50 bp" in message
+        assert [position for position, _ in excinfo.value.failures] == [1]
 
     def test_fetch_error_raises_with_row_context(self, single_genome, monkeypatch):
         def failing_fetch(genome, chrom, start, end):
@@ -459,9 +461,42 @@ class TestRowPreservation:
 
         monkeypatch.setattr(genomic_data_module, "fetch_sequence", failing_fetch)
         with pytest.raises(
-            GenomicRegionError, match="failed to fetch row 0, region 'chr1:10-20': simulated read failure"
+            GenomicRegionError, match="row 0, region 'chr1:10-20': fetch failed: simulated read failure"
         ):
             GenomicData("chr1:10-20", single_genome, input_length=50)
+
+    def test_fetch_oserror_raises_with_row_context_and_cause(self, single_genome, monkeypatch):
+        """An I/O failure while reading the FASTA is part of the same error contract."""
+        real_fetch = genomic_data_module.fetch_sequence
+
+        def failing_for_chr2(genome, chrom, start, end):
+            if chrom == "chr2":
+                msg = "simulated I/O failure"
+                raise OSError(msg)
+            return real_fetch(genome, chrom, start, end)
+
+        monkeypatch.setattr(genomic_data_module, "fetch_sequence", failing_for_chr2)
+        with pytest.raises(GenomicRegionError) as excinfo:
+            GenomicData(["chr1:10-20", "chr2:10-20", "chr1:30-40"], single_genome, input_length=50)
+        assert "row 1, region 'chr2:10-20': fetch failed: simulated I/O failure" in str(excinfo.value)
+        assert excinfo.value.failures == [(1, "row 1, region 'chr2:10-20': fetch failed: simulated I/O failure")]
+        assert isinstance(excinfo.value.__cause__, OSError)
+
+    def test_failures_attribute_lists_resolution_failures_by_position(self, genome_dir):
+        df = pd.DataFrame(
+            {
+                "Coordinates": ["chrZ:10-20", "chr1:10-20", "chr1:10-20", "chr1:20-10"],
+                "Species": ["hg38", "unknown", "mm10", "mm10"],
+            },
+            index=["w", "x", "y", "z"],
+        )
+        with pytest.raises(GenomicRegionError) as excinfo:
+            GenomicData(df, genome_dir, input_length=50, assembly_column="Species")
+        failures = excinfo.value.failures
+        assert [position for position, _ in failures] == [0, 1, 3]
+        for _, reason in failures:
+            assert f"  - {reason}" in str(excinfo.value)
+        assert failures == unfetchable_rows(df, genome_dir, input_length=50, assembly_column="Species")
 
 
 class TestUnfetchableRows:
@@ -489,8 +524,7 @@ class TestUnfetchableRows:
         failures = unfetchable_rows(regions, single_genome, input_length=50)
         with pytest.raises(GenomicRegionError) as excinfo:
             GenomicData(regions, single_genome, input_length=50)
-        for _, reason in failures:
-            assert f"  - {reason}" in str(excinfo.value)
+        assert excinfo.value.failures == failures
         assert len(failures) == 3
 
     def test_removing_reported_rows_makes_construction_succeed(self, single_genome):
