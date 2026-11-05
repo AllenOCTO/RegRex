@@ -36,11 +36,23 @@ logger = setup_logger(__name__)
 
 @dataclass
 class ValidatedEnhancerResult:
-    """Outputs from a validated enhancer evaluation run."""
+    """Outputs from a validated enhancer evaluation run.
+
+    Every table carries ``model`` (the entry name) and ``cohort`` (the entry's
+    matched cohort, or ``None`` for an independent entry) as its first columns.
+    ``accounting_table`` has one row per entry with ``n_input_rows`` (rows in the
+    loaded enhancer table), ``n_scored_rows`` (rows that survived input filtering
+    and scoring), ``n_matched_rows`` (rows whose enhancer ID is retained by every
+    cohort member; equals ``n_scored_rows`` for an independent entry) and
+    ``n_evaluated_rows`` (rows that entered the metrics after any shared-target
+    restriction). ``n_input_rows`` equals ``n_evaluated_rows`` plus the entry's
+    rows in ``skipped_table``.
+    """
 
     summary_table: pd.DataFrame
     per_row_table: pd.DataFrame
     skipped_table: pd.DataFrame
+    accounting_table: pd.DataFrame
 
 
 def model_output_subdir(model_ref: str) -> str:
@@ -116,6 +128,52 @@ def _drop_blank_rows(
     return table[~mask].copy()
 
 
+def validate_cohort_enhancer_ids(table: pd.DataFrame, *, cohort: str, entry: ValidatedEnhancerEntry) -> None:
+    """Check that a matched cohort's enhancer table identifies every row once.
+
+    Cohort members are matched on ``entry.enhancer_id_column``, so the check
+    runs on the table as loaded, before any member-specific filter
+    (``species_filter``, the member's ``target_to_track``, ...). Checking only
+    the rows each member retains would accept two different input rows that
+    share an ID as "the same enhancer" whenever the members keep different ones.
+
+    Raises:
+        ValueError: If the ID column is absent or any ID is missing or repeated.
+            The message names the cohort, the table and the column.
+    """
+    column = entry.enhancer_id_column
+    where = f"Cohort '{cohort}': enhancer table {entry.enhancer_table}"
+    if column not in table.columns:
+        msg = f"{where} has no '{column}' column to match cohort members on."
+        logger.error(msg)
+        raise ValueError(msg)
+    ids = table[column]
+    n_missing = int(ids.isna().sum())
+    if n_missing:
+        msg = f"{where} has {n_missing} row(s) with a missing '{column}'; matched comparison needs an ID on every row."
+        logger.error(msg)
+        raise ValueError(msg)
+    duplicated = sorted(map(str, ids[ids.duplicated()].unique()))
+    if duplicated:
+        shown = duplicated[:5] + (["..."] if len(duplicated) > 5 else [])
+        msg = (
+            f"{where} repeats {len(duplicated)} '{column}' value(s) ({shown}); matched comparison needs one row per "
+            "enhancer ID. Give each row a unique ID, or split the table so every cohort member sees one row per ID."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+
+def _ids_as_strings(values: pd.Series) -> pd.Series:
+    """Serialize enhancer IDs as nullable strings.
+
+    Entries in one manifest may draw IDs of different native types (integers in
+    one table, strings in another); their tables are concatenated and written to
+    one Parquet file, which needs a single column type.
+    """
+    return values.map(lambda value: pd.NA if pd.isna(value) else str(value)).astype("string")
+
+
 def _filter_input_table(
     entry: ValidatedEnhancerEntry,
     skipped: list[dict[str, object]],
@@ -125,7 +183,8 @@ def _filter_input_table(
 
     ``table`` is loaded from ``entry.enhancer_table`` when omitted; pass an
     already-loaded frame to avoid re-reading it. Applies, in order:
-      1. Optional species filter (``entry.species_filter``).
+      1. Optional species filter (``entry.species_filter``), recorded as
+         ``species_filter`` skips.
       2. Missing-target filter on ``entry.target_column`` (null/blank labels).
       3. Missing-sequence filter when ``entry.sequence_column`` is set, else
          a missing-coordinate filter on ``entry.coord_column``.
@@ -135,7 +194,18 @@ def _filter_input_table(
     table = load_table(entry.enhancer_table) if table is None else table
 
     if entry.species_filter is not None:
-        table = table[table[entry.species_column].isin(entry.species_filter)].copy()
+        keep = table[entry.species_column].isin(entry.species_filter)
+        n_filtered = int((~keep).sum())
+        if n_filtered > 0:
+            logger.info("Dropping %d rows outside species_filter %s", n_filtered, entry.species_filter)
+            _record_skip(
+                rows=table[~keep],
+                enhancer_id_column=entry.enhancer_id_column,
+                target_column=entry.target_column,
+                drop_reason="species_filter",
+                skipped=skipped,
+            )
+        table = table[keep].copy()
 
     table = _drop_blank_rows(
         table,
@@ -529,6 +599,8 @@ class _ScoredEntry:
     scores: torch.Tensor  # (n_rows, n_tracks)
     track_names: list[str]
     skipped_rows: list[dict[str, object]]
+    n_input_rows: int
+    """Rows in the loaded enhancer table before any filtering (the original population)."""
 
 
 def supported_labels(entry: ValidatedEnhancerEntry, track_names: list[str]) -> set[str]:
@@ -558,6 +630,8 @@ def score_validated_enhancer_entry(
     source = as_score_source(model)
     skipped_rows: list[dict[str, object]] = []
 
+    table = load_table(entry.enhancer_table) if table is None else table
+    n_input_rows = len(table)
     table = _filter_input_table(entry=entry, skipped=skipped_rows, table=table)
     if table.empty:
         msg = "No rows remain after filtering missing/unmapped validated enhancer rows."
@@ -569,7 +643,14 @@ def score_validated_enhancer_entry(
     scores, table = source.score(table=table, entry=entry, skipped=skipped_rows)
     _validate_scored_output(scores=scores, table=table, track_names=track_names)
 
-    return _ScoredEntry(entry=entry, table=table, scores=scores, track_names=track_names, skipped_rows=skipped_rows)
+    return _ScoredEntry(
+        entry=entry,
+        table=table,
+        scores=scores,
+        track_names=track_names,
+        skipped_rows=skipped_rows,
+        n_input_rows=n_input_rows,
+    )
 
 
 def _validate_scored_output(scores: torch.Tensor, table: pd.DataFrame, track_names: list[str]) -> None:
@@ -630,7 +711,7 @@ def _restrict_to_shared(scored: _ScoredEntry, shared_labels: set[str]) -> tuple[
 
 
 def _restrict_to_shared_enhancers(scored: _ScoredEntry, shared_enhancer_ids: set[object]) -> _ScoredEntry:
-    """Return ``scored`` restricted to enhancer IDs retained by every source."""
+    """Return ``scored`` restricted to enhancer IDs retained by every cohort member."""
     entry = scored.entry
     keep = scored.table[entry.enhancer_id_column].isin(shared_enhancer_ids).to_numpy()
     dropped = scored.table[~keep]
@@ -649,6 +730,7 @@ def _restrict_to_shared_enhancers(scored: _ScoredEntry, shared_enhancer_ids: set
         scores=scored.scores[keep],
         track_names=scored.track_names,
         skipped_rows=scored.skipped_rows,
+        n_input_rows=scored.n_input_rows,
     )
 
 
@@ -658,17 +740,20 @@ def finalize_validated_enhancer_entry(
     shared_labels: set[str] | None = None,
     shared_enhancer_ids: set[object] | None = None,
 ) -> ValidatedEnhancerResult:
-    """Compute metrics, the per-row table, and plots from a scored entry.
+    """Compute metrics, the per-row table, plots and row accounting from a scored entry.
 
-    When ``shared_enhancer_ids`` is given, rows retained only by this source are
-    removed before metrics are computed. When ``shared_labels`` is given, both
-    the remaining rows and the ranking
-    candidate set are restricted to those labels, so top-1 / rank / specificity
-    are comparable across models with different track vocabularies. When it is
-    ``None`` the model's full track set is used (default single-model behaviour).
+    When ``shared_enhancer_ids`` is given (a matched cohort), rows retained only
+    by this entry are removed before metrics are computed. When ``shared_labels``
+    is given, both the remaining rows and the ranking candidate set are
+    restricted to those labels, so top-1 / rank / specificity are comparable
+    across models with different track vocabularies. When it is ``None`` the
+    model's full track set is used (default single-model behaviour). The caller
+    decides both sets; an independent entry passes ``None`` for the IDs.
     """
+    n_scored_rows = len(scored.table)
     if shared_enhancer_ids is not None:
         scored = _restrict_to_shared_enhancers(scored, shared_enhancer_ids)
+    n_matched_rows = len(scored.table)
     entry = scored.entry
     skipped_rows = scored.skipped_rows
 
@@ -722,8 +807,10 @@ def finalize_validated_enhancer_entry(
 
     if entry.class_column is not None:
         _compute_auroc_summary(per_row_df=per_row_df, summary=summary)
+    per_row_df["enhancer_id"] = _ids_as_strings(per_row_df["enhancer_id"])
 
     skipped_df = pd.DataFrame(skipped_rows, columns=["enhancer_id", "target_label", "drop_reason"])
+    skipped_df["enhancer_id"] = _ids_as_strings(skipped_df["enhancer_id"])
     skipped_df.insert(0, "model", model_name)
 
     summary_df = pd.DataFrame(
@@ -735,7 +822,39 @@ def finalize_validated_enhancer_entry(
                 "value": metric_value,
             }
             for metric_name, metric_value in summary.items()
+        ],
+        columns=["model", "entry_type", "metric", "value"],
+    )
+
+    n_evaluated_rows = len(per_row_df)
+    if n_evaluated_rows + len(skipped_df) != scored.n_input_rows:
+        msg = (
+            f"Row accounting for entry '{model_name}' does not reconcile: {scored.n_input_rows} input rows but "
+            f"{n_evaluated_rows} evaluated + {len(skipped_df)} skipped."
+        )
+        logger.error(msg)
+        raise RuntimeError(msg)
+    accounting_df = pd.DataFrame(
+        [
+            {
+                "model": model_name,
+                "n_input_rows": scored.n_input_rows,
+                "n_scored_rows": n_scored_rows,
+                "n_matched_rows": n_matched_rows,
+                "n_evaluated_rows": n_evaluated_rows,
+            }
         ]
+    )
+    for frame in (summary_df, per_row_df, skipped_df, accounting_df):
+        frame.insert(1, "cohort", entry.cohort)
+    logger.info(
+        "Entry '%s' (cohort %s): %d input rows -> %d scored -> %d matched -> %d evaluated",
+        model_name,
+        entry.cohort,
+        scored.n_input_rows,
+        n_scored_rows,
+        n_matched_rows,
+        n_evaluated_rows,
     )
 
     plot_validated_enhancer_results(per_row=per_row_df, output_dir=plots_dir)
@@ -744,6 +863,7 @@ def finalize_validated_enhancer_entry(
         summary_table=summary_df,
         per_row_table=per_row_df,
         skipped_table=skipped_df,
+        accounting_table=accounting_df,
     )
 
 
@@ -761,8 +881,8 @@ def run_validated_enhancer_eval(
     ``KeyError``/mask failures. When ``entry.restrict_to_shared_targets`` is set,
     the model's supported labels are used as the shared set so the single-model
     path matches the evaluator's cross-model behaviour; otherwise the full track
-    set is used. (For multiple models the evaluator intersects supported labels
-    across models before finalizing.)
+    set is used. (For a matched cohort the evaluator intersects supported labels
+    and enhancer IDs across the cohort's entries before finalizing.)
 
     The summary, per-row, and skipped DataFrames all carry a ``model`` column
     but are **not** written to disk here; the caller concatenates them across
