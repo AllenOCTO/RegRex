@@ -43,7 +43,6 @@
 # ## Setup
 # %%
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -186,6 +185,9 @@ activity.describe().to_frame().transpose()
 # %%
 model = rr.Model("alphagenome", checkpoint="alphagenome_all_folds", head="mpra", data=data)
 logger.info("Model declaration:\n%s", pformat(dict(model.config), sort_dicts=False))
+# After `Training.run`, `model.config["checkpoint"]` points at the selected local checkpoint, so
+# keep the pretrained reference now for the provenance record at the end.
+PRETRAINED = dict(model.config["checkpoint"])
 model.config["head"]
 
 # %% [markdown]
@@ -225,9 +227,10 @@ if PREVIEW:
 if DEVICE.type != "cuda":
     overrides += ["trainer.accelerator=cpu", "trainer.precision=32"]
 
-if RUN_DIR.exists():  # an earlier execution of this tutorial; a run refuses a directory that holds checkpoints
-    logger.info("Removing the previous run directory %s", RUN_DIR)
-    shutil.rmtree(RUN_DIR)
+if RUN_DIR.exists():  # never overwrite an earlier execution: its checkpoints and run.yaml are results
+    msg = f"{RUN_DIR} holds an earlier execution of this tutorial; move or remove it, or point RUN_DIR elsewhere"
+    logger.error(msg)
+    raise FileExistsError(msg)
 training = rexp.Training(
     model=model,
     data=data,
@@ -287,14 +290,34 @@ by_group = {
 }
 logger.info("Parameters by group: %s; trainable tensors: %d", by_group, len(trainable))
 
+
+def group_parameters(group: str) -> set[str]:
+    """Names of the module's parameters under the paths of one freezing group, independent of requires_grad."""
+    paths = module.freezing_structure[group]
+    return {name for name, _ in module.named_parameters() if any(name.startswith(f"{path}.") for path in paths)}
+
+
+encoder_parameters = group_parameters("encoder")
+readout_parameters = group_parameters("head")
+if not encoder_parameters or not readout_parameters or encoder_parameters & readout_parameters:
+    msg = f"Unexpected freezing structure: {module.freezing_structure}"
+    logger.error(msg)
+    raise RuntimeError(msg)
+if trainable != encoder_parameters | readout_parameters:
+    msg = f"Unexpected trainable set: {sorted(trainable ^ (encoder_parameters | readout_parameters))[:5]}..."
+    logger.error(msg)
+    raise RuntimeError(msg)
+
 published_file = Path(hf_hub_download("gtca/alphagenome_pytorch", "model_all_folds.safetensors"))
 published = load_file(str(published_file), device="cpu")
 state = {name: tensor.detach().cpu() for name, tensor in [*module.named_parameters(), *module.named_buffers()]}
-changed = sorted(name for name, value in published.items() if not torch.equal(state[f"base_model.model.{name}"], value))
-encoder_parameters = {name[len("base_model.model.") :] for name in trainable if name.startswith("base_model.model.")}
-readout_parameters = {name for name in trainable if name.startswith("readout.")}
-if set(changed) != encoder_parameters or trainable != {f"base_model.model.{n}" for n in changed} | readout_parameters:
-    msg = f"Unexpected update scope: changed {changed[:5]}..., trainable {sorted(trainable)[:5]}..."
+changed = {
+    f"base_model.model.{name}"
+    for name, value in published.items()
+    if not torch.equal(state[f"base_model.model.{name}"], value)
+}
+if changed != encoder_parameters:  # every encoder parameter moved, nothing else did
+    msg = f"Unexpected update scope: {sorted(changed ^ encoder_parameters)[:5]}..."
     logger.error(msg)
     raise RuntimeError(msg)
 logger.info(
@@ -406,15 +429,16 @@ plt.show()
 #
 # * **data**: `data.config` names the store, species and split column; the store's annotations
 #   keep each construct's source row, fold and sequence digest;
-# * **pretrained weights**: the `checkpoint` entry of `model.config` and the Hub file's content
-#   hash logged above;
+# * **pretrained weights**: the `checkpoint` entry of `model.config` as declared (captured above
+#   as `PRETRAINED`, since the run points the entry at the selected checkpoint) and the Hub file's
+#   content hash logged above;
 # * **run**: `run.yaml` next to the checkpoints is the complete composed configuration;
 #   `result.config` and `result.provenance` describe the execution, and each checkpoint carries
 #   them, so `Model.from_checkpoint` can report `training_config` and `provenance` later.
 # %%
 provenance = {
     "data": dict(data.config),
-    "checkpoint": dict(model.config["checkpoint"]),
+    "pretrained_checkpoint": PRETRAINED,
     "best_checkpoint": str(result.best_checkpoint),
     "trainable_groups": ["encoder", "head"],
     "trained_rows": split_sizes["train"] if not PREVIEW else PREVIEW_TRAIN_BATCHES * BATCH_SIZE,
