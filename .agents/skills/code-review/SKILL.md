@@ -30,6 +30,10 @@ Do not launch specialist agents or perform repository-wide exploration in focuse
 2. Establish the base, head, ancestry, changed paths, and diff size. Start with `git status`, `git diff --stat` or `--name-only`, and relevant history; then cover the complete diff in bounded, targeted hunks.
 3. For a GitHub PR, inspect its purpose, checks, prior reviews, and inline threads with `gh` when available.
 4. During a re-review, verify previous findings against the current head. Do not repeat resolved or outdated findings.
+   Flag agent-resolved threads without a verified, pushed fix or requested addition and a cited commit.
+   Questions, clarification, partial fixes, and pushback stay open for a human decision; respect recorded human resolutions.
+5. For changes to public APIs, CLI, configuration, docs, tutorials, errors, or help, trace the affected workflows in
+   [personas.md](personas.md). Report concrete usability conflicts; do not produce a checklist for every profile.
 
 ## Build repository evidence
 
@@ -68,6 +72,10 @@ linter-detectable style trivia unless it exposes a real maintainability problem 
 - **Readability and changeability:** Ask whether the behavior is understandable now and safely modifiable later.
 - **Proportionality:** Flag hardcoding, verbosity, or abstraction only when it creates a concrete maintenance cost. Accept reasonable YAGNI choices.
 - **Tests:** Check that changed behavior and bug regressions are covered without testing implementation details.
+
+For public API work, use the current design decisions, including later decision comments, rather than superseded examples.
+Check live-object ownership and export limits, side-effect-free previews, isolated runs, and Python/CLI equivalence for exportable recipes.
+For prompt or skill changes, check brevity, activation scope, and missing exceptions against realistic requests.
 
 Treat design concerns as non-blocking unless they expose an actual correctness problem. Apply repository requirements when judging test coverage.
 

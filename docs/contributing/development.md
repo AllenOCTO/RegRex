@@ -78,7 +78,7 @@ docs: update API reference for v2 endpoints
 
 Keep the subject line under 72 characters. If the "why" isn't obvious from the diff, add a body separated by a blank line.
 
-We use squash-merge, so only the **PR title** matters for changelog generation — individual commit messages don't need to follow the convention strictly.
+We use squash-merge, and Release Please generates `CHANGELOG.md` from the squash commits on `main`, so the **PR title** is what matters — individual commit messages don't need to follow the convention strictly. Never edit `CHANGELOG.md` by hand. Check the squash subject in the merge dialog: a single-commit PR defaults to the commit's title, not the PR title. For a breaking change, add `!` to the title (and make sure it survives the squash) and describe the old-to-new mapping in the PR; [CONTRIBUTING.md](https://github.com/AllenOCTO/RegRex/blob/main/CONTRIBUTING.md#generated-changelog) explains how the squash commit and its footers are read.
 
 | Prefix | Version bump | Example |
 |--------|-------------|---------|
@@ -141,14 +141,14 @@ class MyModel(BaseModel):
     ----------
     target_names : list[str]
         Output track names.
-    seq_len : int
+    input_length : int
         Expected input sequence length.
     """
 
-    def __init__(self, target_names: list[str], seq_len: int = 1000):
+    def __init__(self, target_names: list[str], input_length: int = 1000):
         super().__init__()
         self._target_names = target_names
-        self._seq_len = seq_len
+        self._input_length = input_length
         # ... build layers ...
 
     @property
@@ -157,7 +157,7 @@ class MyModel(BaseModel):
 
     @property
     def input_length(self) -> int:
-        return self._seq_len
+        return self._input_length
 
     @property
     def bin_size(self) -> int:
@@ -184,9 +184,9 @@ class MyModel(BaseModel):
 Add to the same file:
 
 ```python
-def create_my_model(target_names: list[str], seq_len: int = 1000, **kwargs) -> MyModel:
+def create_my_model(target_names: list[str], input_length: int = 1000, **kwargs) -> MyModel:
     """Factory function for Hydra instantiation."""
-    return MyModel(target_names=target_names, seq_len=seq_len, **kwargs)
+    return MyModel(target_names=target_names, input_length=input_length, **kwargs)
 ```
 
 ### Step 3: Create a config
@@ -195,7 +195,7 @@ Create `conf/model/my_model.yaml`:
 
 ```yaml
 _target_: regrex.models.my_model.create_my_model
-seq_len: 1000
+input_length: 1000
 # target_names is passed automatically from the data module
 ```
 
@@ -207,24 +207,32 @@ uv run python regrex/train.py model=my_model data=your_data name=test
 
 ### Step 4b: Register in the model zoo (optional, recommended)
 
-If you want your model to be loadable via `load_model("...")`, add an entry to `conf/model_zoo.yaml`:
+If you want your model to be loadable via `load_model("...")`, add a loader
+descriptor to `conf/checkpoint/` and a zoo name for it to
+`conf/checkpoint/zoo/aliases.yaml`. A Lightning `.ckpt` (as produced by
+`push_to_hub`) uses `_load_checkpoint_source` with a HuggingFace repo ID or
+`s3://` URI, which is never resolved as a local path; its architecture is
+auto-detected from the checkpoint:
 
 ```yaml
-my-model-name:
-    description: "Short model summary"
-    architecture: my_model_arch
-    source: checkpoint
-    path: "s3://your-bucket/path/to/checkpoint.ckpt"
+# conf/checkpoint/my_model.yaml
+_target_: regrex.models.checkpoint_utils._load_checkpoint_source
+path: "s3://your-bucket/path/to/checkpoint.ckpt"
 ```
 
-`source` describes the **artifact format**, not its provenance:
+```yaml
+# conf/checkpoint/zoo/aliases.yaml
+my-model-name:
+  checkpoint: my_model
+  description: "Short model summary"
+```
 
-- `pretrained` — weights in HuggingFace's native layout (config + weights file),
-  loaded via the architecture wrapper's `from_pretrained`. Used for externally
-  published foundation models (Enformer, Borzoi).
-- `checkpoint` — a single Lightning `.ckpt` (`state_dict` + `hyper_parameters`)
-  as produced by `push_to_hub`. The location is inferred from `path`: an
-  `s3://` URI is fetched from S3, anything else is treated as a HuggingFace repo ID.
+Weights in HuggingFace's native layout (Enformer, Borzoi) use
+`regrex.models.checkpoint_utils.load_model_from_pretrained` with
+`source: huggingface` instead; see `conf/checkpoint/enformer_official.yaml`.
+`load_model()` supplies device, mode, cache and authentication arguments at call
+time, so descriptors never set them. The same descriptor can be selected for
+finetuning with `checkpoint@finetuning.pretrained_model=my_model`.
 
 ### Required interface
 
@@ -324,3 +332,35 @@ All tensor-manipulating code must follow the encoding defined in `regrex.utils.s
 | One-hot | `[1,0,0,0]` | `[0,1,0,0]` | `[0,0,1,0]` | `[0,0,0,1]` | `[0,0,0,0]` | `[.25,.25,.25,.25]` |
 
 Key functions: `seq_to_indices()`, `indices_to_onehot()`, `seq_to_one_hot_torch()`.
+
+## Centre-crop and centre-pad conventions
+
+Every window centred on another window uses the geometry in `regrex.utils.crop_geometry`;
+do not write `// 2` crop or pad arithmetic inline.
+
+- A crop of `n` positions from `L` keeps the half-open span `[(L - n) // 2, (L - n) // 2 + n)`.
+  For an odd difference the extra position is dropped at the **end**: `16 -> 7` keeps `[4, 11)`.
+- A pad of `n` positions into `L` places the content at the same span, so the extra fill
+  position is at the end as well. Crop and pad are exact inverses.
+- Model outputs are cropped on the **bin grid** and converted to base pairs afterwards
+  (`center_crop_bins_to_bp`). For a 2048 bp input, 128 bp bins and 7 output bins the
+  predicted span starts at bp 512 (bins `[4, 11)`), not at `(2048 - 896) / 2 = 576`.
+- An input span (for example an inserted design) maps to output bins by translating its
+  recorded input position through that crop (`output_bins_covering_span`), never by
+  re-centring it in the output.
+- Crops are strict: they never pad, and pads never truncate. An impossible request raises.
+- Dataset windows (`zarr_build`, `tfr_to_zarr`, `adjust_sequence_to_length`) are never shifted
+  at a chromosome boundary; the overhang is recorded as padding (`clip_window_to_chromosome`)
+  so stored coordinates and masks stay anchored on the requested region. Inference windows
+  fetched by `GenomicData` are the documented exception: they are shifted inside the
+  chromosome to keep real flanking sequence, and the fetched origin is recorded in
+  `metadata()` as `window_start`/`window_end` so crops and extraction still map positions.
+  Keep both policies explicit; do not unify them.
+
+Key functions: `center_crop_bounds()`, `center_pad_offsets()`, `centered_window_start()`,
+`center_crop_bins_to_bp()`, `output_bins_covering_span()`. Models crop their binned output
+with `regrex.models.output_crop.ExactOutputCrop`, which exposes the upstream mutable
+`target_length` attribute.
+
+Point-anchored windows (a variant or a motif insertion site placed at index
+`input_length // 2`) are a different contract and keep their own arithmetic.

@@ -1,0 +1,3 @@
+# BorzoiAdapter; num_tracks is inferred from the data.
+_target_: regrex.models.head_adapters.BorzoiAdapter
+# species: human  # Optional: defaults to "human" if available

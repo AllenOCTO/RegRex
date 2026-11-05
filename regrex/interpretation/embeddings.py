@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import torch
 
-from regrex.data.base import BaseSequenceData
+from regrex.data.inputs.base import BaseSequenceData
 from regrex.interpretation.utils import eval_mode
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
@@ -28,7 +28,7 @@ def extract_layer_embeddings(
 
     Sequences are processed in batches that are streamed to the model's
     device one at a time via
-    :meth:`~regrex.data.base.BaseSequenceData.iter_onehot_batches`,
+    :meth:`~regrex.data.inputs.base.BaseSequenceData.iter_onehot_batches`,
     and captured activations are moved back to CPU after each batch to
     bound GPU memory usage.
 
@@ -37,7 +37,7 @@ def extract_layer_embeddings(
     model
         Any model implementing :class:`BaseModel`.
     x
-        A :class:`~regrex.data.base.BaseSequenceData` instance.
+        A :class:`~regrex.data.inputs.base.BaseSequenceData` instance.
     layer_name
         Fully-qualified name of the submodule to hook (as returned by
         :meth:`BaseModel.list_layers`).

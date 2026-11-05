@@ -1,14 +1,14 @@
 # Interpretability analysis: understand what the model has learned.
-# Available tasks: contributions, seqlets, saturation_mutagenesis, marginalization, genomic_region
+# Available methods: contributions, seqlets, saturation_mutagenesis, marginalization, genomic_region
 #
 # Usage:
 #   uv run python regrex/interpret.py                          # default: contributions
-#   uv run python regrex/interpret.py task=seqlets             # switch task
-#   uv run python regrex/interpret.py task=seqlets seqlets.n_shuffles=20
+#   uv run python regrex/interpret.py method=seqlets           # switch method
+#   uv run python regrex/interpret.py method=seqlets method.n_shuffles=20
 defaults:
   - data: inference/tsv
   - model: enformer_pretrained
-  - task: contributions
+  - method: contributions
   - override hydra/job_logging: custom
   - _self_
 
@@ -19,7 +19,7 @@ device: auto  # auto | cuda | cpu
 # Leave null for single-species models.
 species: human
 
-# Plot defaults — apply to all tasks unless a task overrides them.
+# Plot defaults — apply to all methods unless a method overrides them.
 plot:
   dpi: 300
   max_plot_points: 50000

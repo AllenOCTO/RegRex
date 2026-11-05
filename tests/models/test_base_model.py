@@ -7,7 +7,7 @@ Uses a minimal concrete subclass to test the abstract interface.
 import pytest
 import torch
 
-from regrex.models.base import BaseModel
+from regrex.models.base import BaseModel, CutPoint
 from regrex.utils.sequence_encoding import NUM_BASES
 
 
@@ -462,3 +462,49 @@ class TestPredictOnDesignFill:
         model.eval()
         with pytest.raises(ValueError, match="requires the model output to span the full input"):
             model.predict_on_design(_design(1, 256), fill=FillConfig(placement="left"))
+
+
+class TestCutPoint:
+    def test_freezing_is_an_immutable_copy(self):
+        paths = ["model.encoder"]
+        groups = {"encoder": paths}
+        cut = CutPoint(bin_size=128, channels=8, freezing=groups)
+
+        paths.append("model.tower")
+        groups["backbone"] = ("model",)
+
+        assert dict(cut.freezing) == {"encoder": ("model.encoder",)}
+        with pytest.raises(TypeError):
+            cut.freezing["encoder"] = ("model",)  # type: ignore[index]
+
+    def test_declared_cut_points_are_read_only(self):
+        from regrex.models.alphagenome import AlphaGenomeWrapper
+
+        with pytest.raises(TypeError):
+            AlphaGenomeWrapper.cut_points["decoder"] = CutPoint(bin_size=1, channels=1)  # type: ignore[index]
+
+
+class TestPredictOnDesignExtractionGeometry:
+    """Design extraction translates the recorded insert position through the model's bin-grid crop."""
+
+    def test_extracts_the_bins_the_insert_actually_occupies(self) -> None:
+        # 256 bp centred in 2048 bp sits at bp [896, 1152) = input bins [7, 9); a 7-bin output keeps
+        # input bins [4, 11), so the insert is output bins [3, 5), not the re-centred [2, 4).
+        model = SimpleBinnedModel(seq_len=2048, num_tracks=1, bin_size=128, output_bins=7)
+        design = torch.nn.functional.one_hot(torch.randint(0, 4, (1, 256)), 4).float().permute(0, 2, 1)
+        out = model.predict_on_design(design, reduce=None)
+        assert out[0, :, 0].tolist() == [3.0, 4.0]
+
+    def test_agrees_with_the_sequence_mapping_helper(self) -> None:
+        from regrex.utils.fill_strategies import compute_placement_geometry
+        from regrex.utils.sequence_utils import compute_output_bin_mapping
+
+        for design_length, output_bins in [(256, 7), (256, 8), (128, 1), (640, 15)]:
+            geometry = compute_placement_geometry(design_length, 2048, 128, "center")
+            mapping = compute_output_bin_mapping(
+                {"left_pad": geometry.left_pad, "original_length": design_length}, 128, output_bins, 2048
+            )
+            assert geometry.output_bin_slice(output_bins, "center") == (
+                mapping["design_bin_start"],
+                mapping["design_bin_end"],
+            )

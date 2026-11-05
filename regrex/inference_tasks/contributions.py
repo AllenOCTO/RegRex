@@ -9,8 +9,9 @@ import torch
 from omegaconf import DictConfig
 from tqdm import tqdm
 
-from regrex.data.base import BaseSequenceData
+from regrex.data.inputs.base import BaseSequenceData
 from regrex.models.base import BaseModel
+from regrex.utils.crop_geometry import center_pad_offsets
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -26,18 +27,18 @@ def run_contributions(
 
     Supports both gradient-based methods (model-agnostic) and tangermeme-based
     methods (optimized for Enformer). The backend is selected via
-    ``contributions.backend`` config.
+    ``method.backend`` config.
 
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying encoded sequences and optional metadata.
-        cfg: Full inference config.
+        cfg: Full config with contribution parameters in ``method``.
         output_dir: Directory for saved outputs.
     """
+    from regrex.plotting import plot_contribution_scores
     from regrex.utils.sequence_encoding import indices_to_onehot
-    from regrex.utils.visualize_contributions import plot_contribution_scores
 
-    cont_cfg = cfg.contributions
+    cont_cfg = cfg.method
     backend = cont_cfg.get("backend", "gradient")
     n = min(cont_cfg.n_sequences, len(seq_data))
     species_col = cfg.data.get("species_column")
@@ -48,7 +49,10 @@ def run_contributions(
     original_lengths = seq_data.original_lengths
     meta = seq_data.metadata_df
 
-    target_indices = _resolve_target_indices(cont_cfg, model)
+    row_species = (
+        sorted(set(meta[species_col].iloc[:n])) if species_col and species_col in meta.columns else [default_species]
+    )
+    target_indices = _resolve_target_indices(cont_cfg, model, row_species)
 
     # Multi-target settings
     multi_cfg = cont_cfg.get("multi_target", {})
@@ -91,7 +95,9 @@ def run_contributions(
                         all_attributions[target_idx] = []
                     all_attributions[target_idx].append(attributions)
             else:
-                scores_tensor, attributions = _compute_gradient(model, seq_data, i, target_idx, cont_cfg, species)
+                scores_tensor, attributions = _compute_gradient(
+                    model, seq_data, i, target_idx, cont_cfg, species, cfg.get("seed")
+                )
 
             scores_np = scores_tensor[0, 0].detach().cpu().numpy()  # (L, 4)
 
@@ -101,8 +107,8 @@ def run_contributions(
             else:
                 raw_len = input_len
 
-            pad_total = input_len - raw_len
-            left_pad = max(pad_total // 2, 0)
+            raw_len = min(raw_len, input_len)
+            left_pad, _ = center_pad_offsets(raw_len, input_len)
             scores_crop = scores_np[left_pad : left_pad + raw_len]
             seq_crop = integer_encoded[i].cpu().numpy()[left_pad : left_pad + raw_len]
 
@@ -139,12 +145,17 @@ def run_contributions(
         _save_aggregate_stats(all_attributions, target_indices, n, output_dir)
 
 
-def _resolve_target_indices(cont_cfg: DictConfig, model: BaseModel) -> list:
-    """Resolve target indices from config."""
+#: ``resolve_targets`` modes whose result depends on the species' tracks.
+_SPECIES_DEPENDENT_MODES = frozenset({"pattern", "all"})
+
+
+def _resolve_target_indices(cont_cfg: DictConfig, model: BaseModel, row_species: list) -> list:
+    """Resolve target indices from config, by name for the species the rows are predicted with."""
     if cont_cfg.get("targets") is not None:
         from omegaconf import ListConfig
 
         from regrex.interpretation import resolve_targets
+        from regrex.interpretation.gradient.attribution import select_tracks
 
         target_spec = cont_cfg.targets
         if isinstance(target_spec, (list, tuple, ListConfig)):
@@ -153,14 +164,39 @@ def _resolve_target_indices(cont_cfg: DictConfig, model: BaseModel) -> list:
         elif isinstance(target_spec, int):
             target_indices = [target_spec]
             logger.info(f"Using single target: {target_spec}")
+        elif isinstance(target_spec, str):
+            species = _single_species(model, row_species, target_spec)
+            target_indices = select_tracks(model, target_spec, species=species)
+            logger.info(f"Selected {len(target_indices)} targets matching {target_spec!r}")
+        elif target_spec.get("mode") in _SPECIES_DEPENDENT_MODES:
+            species = _single_species(model, row_species, target_spec)
+            target_indices = (
+                resolve_targets(target_spec, model=model)
+                if species is None
+                else resolve_targets(target_spec, model=model, species=species)
+            )
+            logger.info(f"Resolved {len(target_indices)} targets for contribution analysis")
         else:
-            target_indices = resolve_targets(target_spec, model=model, species=cont_cfg.get("species", "human"))
+            # Index modes (single, list, range) name the same positions in every species' head.
+            target_indices = resolve_targets(target_spec, model=model)
             logger.info(f"Resolved {len(target_indices)} targets for contribution analysis")
     elif cont_cfg.get("target_idx") is not None:
         target_indices = [cont_cfg.target_idx]
     else:
         target_indices = [None]
     return target_indices
+
+
+def _single_species(model: BaseModel, row_species: list, target_spec: object) -> str | None:
+    """Return the one species whose track names *target_spec* is resolved against."""
+    if len(row_species) > 1 and isinstance(model.target_names, dict):
+        msg = (
+            f"method.targets={target_spec!r} selects tracks by name, but the rows are predicted with "
+            f"species {row_species}, whose tracks differ; run one species at a time or give track indices."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    return row_species[0]
 
 
 def _compute_tangermeme(model, seq_tensor, target_idx, cont_cfg, device, species, indices_to_onehot):
@@ -184,20 +220,29 @@ def _compute_tangermeme(model, seq_tensor, target_idx, cont_cfg, device, species
     return attributions, scores_tensor
 
 
-def _compute_gradient(model, seq_data, idx, target_idx, cont_cfg, species):
-    """Compute attributions via gradient-based method."""
-    from regrex.interpretation import contribution_scores
+def _compute_gradient(model, seq_data, idx, target_idx, cont_cfg, species, seed):
+    """Compute attributions via gradient-based method.
 
-    kwargs = {"batch_size": cont_cfg.get("batch_size", 1)}
-    if cont_cfg.method in ("integrated_grad", "expected_integrated_grad"):
-        kwargs["num_steps"] = cont_cfg.get("num_steps", 25)
-        kwargs["num_baselines"] = cont_cfg.get("num_baselines", 25)
+    Options match :func:`regrex.contributions`. Sequence *idx* uses baseline seed
+    ``seed + idx``, as it would in one Python call over all sequences.
+    """
+    from omegaconf import ListConfig
+
+    from regrex.interpretation import contribution_scores
+    from regrex.interpretation.gradient.attribution import ATTRIBUTION_METHODS
+
+    kwargs = {"batch_size": cont_cfg.get("batch_size", 1), "reduce_bins": cont_cfg.get("reduce_bins", "sum")}
+    # Pass only the configured options that the selected algorithm takes.
+    for name in ("bins", *sorted(ATTRIBUTION_METHODS.get(cont_cfg.algorithm, ()))):
+        value = seed + idx if name == "seed" and seed is not None else cont_cfg.get(name)
+        if value is not None:
+            kwargs[name] = tuple(value) if isinstance(value, ListConfig) else value
 
     scores_tensor, _onehot = contribution_scores(
         model,
         seq_data[idx : idx + 1],
         target_idx=target_idx,
-        method=cont_cfg.method,
+        method=cont_cfg.algorithm,
         species=species,
         **kwargs,
     )
@@ -257,7 +302,7 @@ def _save_tangermeme_plots(
     max_plot_points: int = 50000,
 ) -> None:
     """Create importance track and zoomed logo visualizations."""
-    from tangermeme.plot import plot_logo
+    from regrex.plotting import SIGNAL_COLORS, plot_contribution_scores, publication_style
 
     importance = attributions.abs().sum(dim=1).squeeze(0)  # (length,)
 
@@ -277,22 +322,22 @@ def _save_tangermeme_plots(
     top_k = 5
     top_positions = importance.topk(min(top_k, len(importance))).indices
 
-    fig_imp, ax_imp = plt.subplots(figsize=(15, 4))
-    ax_imp.plot(x_coords, importance_downsampled)
-    ax_imp.set_xlabel("Position")
-    ax_imp.set_ylabel("Importance (sum of abs attributions)")
-    ax_imp.set_title(f"Importance Track: {title}")
-    for pos in top_positions[:5]:
-        ax_imp.axvline(x=pos.item(), color="red", alpha=0.3, linestyle="--")
-    ax_imp.grid(alpha=0.3)
-    plt.tight_layout()
+    with publication_style():  # stays active while drawing, so every font matches
+        fig_imp, ax_imp = plt.subplots(figsize=(15, 4))
+        ax_imp.fill_between(x_coords, 0, importance_downsampled, color=SIGNAL_COLORS["predicted"], linewidth=0)
+        ax_imp.set_xlabel("Position")
+        ax_imp.set_ylabel("Importance (sum of abs attributions)")
+        ax_imp.set_title(f"Importance Track: {title}")
+        for pos in top_positions[:5]:
+            ax_imp.axvline(x=pos.item(), color=SIGNAL_COLORS["highlight"], alpha=0.6, linestyle="--", linewidth=0.8)
+        fig_imp.tight_layout()
 
-    if len(target_indices) == 1:
-        imp_filename = f"importance_track_{i}.png"
-    else:
-        imp_filename = f"importance_track_seq{i}_target{target_str}.png"
-    fig_imp.savefig(output_dir / imp_filename, dpi=dpi, bbox_inches="tight")
-    plt.close(fig_imp)
+        if len(target_indices) == 1:
+            imp_filename = f"importance_track_{i}.png"
+        else:
+            imp_filename = f"importance_track_seq{i}_target{target_str}.png"
+        fig_imp.savefig(output_dir / imp_filename, dpi=dpi, bbox_inches="tight")
+        plt.close(fig_imp)
 
     # Zoomed logo around most important position
     if len(importance) > 0:
@@ -301,12 +346,14 @@ def _save_tangermeme_plots(
         start_pos = max(0, most_important_pos - window_size // 2)
         end_pos = min(len(importance), most_important_pos + window_size // 2)
 
-        fig_logo, ax_logo = plt.subplots(figsize=(12, 3))
-        plot_logo(attributions[0].cpu().numpy(), ax=ax_logo, start=start_pos, end=end_pos)
-        ax_logo.set_xlabel(f"Position (centered on {most_important_pos})")
-        ax_logo.set_ylabel("Attribution Score")
-        ax_logo.set_title(f"Zoomed Attributions: {start_pos}-{end_pos}\n{title}")
-        plt.tight_layout()
+        # attributions[0] is channels-first (4, L); the logo takes (L, 4) of the zoomed window.
+        fig_logo = plot_contribution_scores(
+            attributions[0].cpu().numpy().T[start_pos:end_pos],
+            start=start_pos,
+            title=f"Zoomed Attributions: {start_pos}-{end_pos}\n{title}",
+            ylabel="Attribution score",
+            figsize=(12, 3),
+        )
 
         if len(target_indices) == 1:
             logo_filename = f"attribution_logo_zoomed_{i}.png"

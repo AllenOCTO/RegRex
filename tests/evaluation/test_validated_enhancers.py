@@ -9,6 +9,7 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
+import regrex.data.inputs.genomic_data as genomic_data_module
 from regrex.evaluation.manifest import (
     EvaluationManifest,
     ValidatedEnhancerEntry,
@@ -388,6 +389,84 @@ class TestValidatedEnhancerEval:
 
         assert len(result.per_row_table) == 1
         assert result.skipped_table["drop_reason"].tolist() == ["fetch_failed"]
+        assert result.skipped_table["enhancer_id"].tolist() == ["e2"]
+
+    def test_inverted_coordinate_recorded_as_fetch_failed_from_fasta(self, tmp_path) -> None:
+        fasta = _write_fasta(tmp_path, chrom_length=20)
+        table_path = _write_table(
+            tmp_path,
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "A", "Coordinates": "chr1:6-0"},
+                {"Enhancer ID": "e2", "Primary TCP": "B", "Coordinates": "chr1:0-6"},
+            ],
+        )
+        model = _PresetScoreModel(
+            scores=torch.tensor([[0.0, 1.0]]), target_names=["track_a", "track_b"], input_length=6
+        )
+        entry = load_validated_enhancer_entry(
+            _build_entry(table_path, {"A": "track_a", "B": "track_b"}, fasta), model=model
+        )
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+
+        assert result.per_row_table["enhancer_id"].tolist() == ["e2"]
+        assert result.skipped_table["drop_reason"].tolist() == ["fetch_failed"]
+        assert result.skipped_table["enhancer_id"].tolist() == ["e1"]
+
+    @pytest.mark.parametrize("failure", ["read_error", "short_read"])
+    def test_fetch_time_failure_recorded_as_fetch_failed_with_valid_neighbours(
+        self, tmp_path, monkeypatch, failure: str
+    ) -> None:
+        """A row that resolves but fails while the FASTA is read is skipped, not fatal."""
+        fasta = _write_fasta(tmp_path, chrom_length=20)
+        table_path = _write_table(
+            tmp_path,
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "A", "Coordinates": "chr1:0-6"},
+                {"Enhancer ID": "e2", "Primary TCP": "B", "Coordinates": "chr1:6-12"},
+                {"Enhancer ID": "e3", "Primary TCP": "A", "Coordinates": "chr1:12-18"},
+            ],
+        )
+        real_fetch = genomic_data_module.fetch_sequence
+
+        def fetch_failing_for_e2(genome, chrom, start, end):
+            seq = real_fetch(genome, chrom, start, end)
+            if start != 6:
+                return seq
+            if failure == "read_error":
+                msg = "simulated read failure"
+                raise OSError(msg)
+            return seq[:-1]
+
+        monkeypatch.setattr(genomic_data_module, "fetch_sequence", fetch_failing_for_e2)
+        model = _PresetScoreModel(
+            scores=torch.tensor([[1.0, 0.0], [1.0, 0.0]]), target_names=["track_a", "track_b"], input_length=6
+        )
+        entry = load_validated_enhancer_entry(
+            _build_entry(table_path, {"A": "track_a", "B": "track_b"}, fasta), model=model
+        )
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+
+        assert result.per_row_table["enhancer_id"].tolist() == ["e1", "e3"]
+        assert result.skipped_table["enhancer_id"].tolist() == ["e2"]
+        assert result.skipped_table["drop_reason"].tolist() == ["fetch_failed"]
+
+    def test_all_rows_unfetchable_raises(self, tmp_path) -> None:
+        fasta = _write_fasta(tmp_path, chrom_length=20)
+        table_path = _write_table(
+            tmp_path,
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "A", "Coordinates": "chrUnknown:0-6"},
+                {"Enhancer ID": "e2", "Primary TCP": "B", "Coordinates": "chr1:60-66"},
+            ],
+        )
+        model = _PresetScoreModel(
+            scores=torch.tensor([[1.0, 0.0]]), target_names=["track_a", "track_b"], input_length=6
+        )
+        entry = load_validated_enhancer_entry(
+            _build_entry(table_path, {"A": "track_a", "B": "track_b"}, fasta), model=model
+        )
+        with pytest.raises(ValueError, match="No enhancer rows could be fetched"):
+            run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
 
     def test_multi_track_target_mapping(self, tmp_path) -> None:
         fasta = _write_fasta(tmp_path)
@@ -916,7 +995,7 @@ class TestBigWigSignalScoring:
     """End-to-end validated-enhancer scoring against a bigWig-signal oracle."""
 
     def _model(self, tmp_path: Path):
-        from regrex.data.bigwig_signal import BigWigSignalReader
+        from regrex.data.preparation.bigwig_signal import BigWigSignalReader
         from regrex.evaluation.score_source import BigWigScoreSource
 
         # track_a peaks on [10,20); track_b peaks on [100,110); flat 1.0 elsewhere.

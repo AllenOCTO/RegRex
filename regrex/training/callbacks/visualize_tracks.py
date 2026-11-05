@@ -1,4 +1,4 @@
-"""Callback that logs predicted vs. target track plots to W&B."""
+"""Callback that logs predicted vs. target track plots (W&B, or PNG files without W&B)."""
 
 import os
 from typing import Any
@@ -7,17 +7,17 @@ import matplotlib
 
 matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
 import lightning as L
-import matplotlib.pyplot as plt
 import numpy as np
 import torch
-import wandb
 
-from regrex.training.batch_utils import center_crop_target
-from regrex.utils.visualize_tracks import create_track_plot
+from regrex.models.base import model_output_geometry
+from regrex.plotting import create_track_plot
+from regrex.training.batch_utils import forward_batch, prepare_targets
+from regrex.training.callbacks._figure_logging import log_figure
 
 
 class VisualizeTracksCallback(L.Callback):
-    """Sample validation predictions and log overlay plots to W&B.
+    """Sample validation predictions and log overlay plots with ``log_figure``.
 
     Uses reservoir sampling to pick representative samples without
     requiring an extra data pass.
@@ -66,20 +66,24 @@ class VisualizeTracksCallback(L.Callback):
         batch_size = batch["seq"].shape[0]
 
         with torch.no_grad():
-            predictions = pl_module(batch["seq"].to(pl_module.device))
+            predictions, content_mask = forward_batch(batch, pl_module.model, pl_module.device)
+            assert isinstance(predictions, torch.Tensor), "Single-species model must return a tensor"
 
-            # Get targets
-            targets = batch["target"]
-
-            # Center crop targets to match prediction length
-            if predictions.size(1) < targets.size(1):
-                targets, _ = center_crop_target(target=targets, mask=None, output_length=predictions.size(1))
+            targets, _ = prepare_targets(
+                batch["target"],
+                batch.get("target_mask"),
+                content_mask,
+                output_bins=predictions.size(1),
+                bin_size=pl_module.model.bin_size,
+                target_coordinates=batch.get("target_coordinates"),
+                output_geometry=model_output_geometry(pl_module.model),
+            )
             for i in range(batch_size):
                 if len(self.sample_data) < self.n_samples:
                     # Fill up to n_samples
                     self.sample_data.append(
                         {
-                            "output": predictions[i].detach().cpu().numpy(),
+                            "output": predictions[i].detach().float().cpu().numpy(),
                             "target": targets[i].cpu().numpy(),
                         }
                     )
@@ -88,7 +92,7 @@ class VisualizeTracksCallback(L.Callback):
                     j = self.rng.randint(0, self.batches_seen * batch_size)
                     if j < self.n_samples:
                         self.sample_data[j] = {
-                            "output": predictions[i].detach().cpu().numpy(),
+                            "output": predictions[i].detach().float().cpu().numpy(),
                             "target": targets[i].cpu().numpy(),
                         }
 
@@ -107,21 +111,28 @@ class VisualizeTracksCallback(L.Callback):
                 batch_size = species_batch["seq"].shape[0]
 
                 # Get predictions for this species
-                predictions = pl_module(species_batch["seq"].to(pl_module.device))[species]
+                predictions_by_species, content_mask = forward_batch(species_batch, pl_module.model, pl_module.device)
+                assert isinstance(predictions_by_species, dict), (
+                    "Multi-species model must return a species-keyed mapping"
+                )
+                predictions = predictions_by_species[species]
 
-                # Get targets
-                targets = species_batch["target"]
-
-                # Center crop targets to match prediction length
-                if predictions.size(1) < targets.size(1):
-                    targets, _ = center_crop_target(target=targets, mask=None, output_length=predictions.size(1))
+                targets, _ = prepare_targets(
+                    species_batch["target"],
+                    species_batch.get("target_mask"),
+                    content_mask,
+                    output_bins=predictions.size(1),
+                    bin_size=pl_module.model.bin_size,
+                    target_coordinates=species_batch.get("target_coordinates"),
+                    output_geometry=model_output_geometry(pl_module.model),
+                )
 
                 for i in range(batch_size):
                     if len(self.sample_data[species]) < self.n_samples:
                         # Fill up to n_samples
                         self.sample_data[species].append(
                             {
-                                "output": predictions[i].detach().cpu().numpy(),
+                                "output": predictions[i].detach().float().cpu().numpy(),
                                 "target": targets[i].cpu().numpy(),
                             }
                         )
@@ -130,7 +141,7 @@ class VisualizeTracksCallback(L.Callback):
                         j = self.rng.randint(0, self.batches_seen * batch_size)
                         if j < self.n_samples:
                             self.sample_data[species][j] = {
-                                "output": predictions[i].detach().cpu().numpy(),
+                                "output": predictions[i].detach().float().cpu().numpy(),
                                 "target": targets[i].cpu().numpy(),
                             }
 
@@ -169,12 +180,7 @@ class VisualizeTracksCallback(L.Callback):
                 title_prefix=title_prefix,
             )
 
-            if trainer.logger:
-                trainer.logger.experiment.log(
-                    {f"val__predictions__sample_{sample_idx}": wandb.Image(fig), "epoch": trainer.current_epoch}
-                )
-
-            plt.close(fig)
+            log_figure(trainer, f"val__predictions__sample_{sample_idx}", fig, epoch=trainer.current_epoch)
 
     def _log_multi_species(self, trainer, pl_module):
         """Log multi-species visualizations."""
@@ -203,12 +209,6 @@ class VisualizeTracksCallback(L.Callback):
                     title_prefix=title_prefix,
                 )
 
-                if trainer.logger:
-                    trainer.logger.experiment.log(
-                        {
-                            f"val__predictions__{species}__sample_{sample_idx}": wandb.Image(fig),
-                            "epoch": trainer.current_epoch,
-                        }
-                    )
-
-                plt.close(fig)
+                log_figure(
+                    trainer, f"val__predictions__{species}__sample_{sample_idx}", fig, epoch=trainer.current_epoch
+                )

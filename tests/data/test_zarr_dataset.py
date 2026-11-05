@@ -1,5 +1,5 @@
 """
-Tests for datasets in regrex.data.zarr_dataset
+Tests for datasets in regrex.data.loading.zarr_dataset
 """
 
 import numpy as np
@@ -10,21 +10,107 @@ import zarr
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
-from regrex.data.augmentations import ReverseComplement, StochasticShift
-from regrex.data.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
-from regrex.data.target_storage import (
+from regrex.data.loading.augmentations import ReverseComplement, StochasticShift
+from regrex.data.loading.zarr_dataset import (
+    MultiSpecieEpochSampler,
+    MultiSpecieRandomDataset,
+    SingleSpecieDataset,
+    build_celltype_union_mapping,
+    collate_multispecies_random,
+)
+from regrex.data.storage.annotation_access import publish_frame
+from regrex.data.storage.annotations import InvalidAnnotationError, MissingAnnotationError
+from regrex.data.storage.dataset_store import read_inventory, stamp_schema_version
+from regrex.data.storage.target_storage import (
     TARGET_MATERIALIZATIONS_ATTR,
     TARGET_PIPELINE_FINGERPRINT_ATTR,
     TargetMaterializationData,
     TargetMaterializationRecord,
 )
-from regrex.data.zarr_dataset import (
-    MultiSpecieEpochSampler,
-    MultiSpecieRandomDataset,
-    SingleSpecieDataset,
-    collate_multispecies_random,
-)
-from regrex.utils.sequence_encoding import NUM_BASES
+from regrex.data.targets.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
+from regrex.utils.sequence_encoding import NUM_BASES, PADDING_INDEX
+from tests.data.store_helpers import make_store, publish_annotations
+
+
+def test_track_union_rejects_tampered_ids(tmp_path):
+    store = make_store(tmp_path / "ds.zarr")
+    root = zarr.open_group(store, mode="a")
+    entry = read_inventory(root).entry_for("human", "tracks")
+    root[entry.path]["track"][0] = "x0"
+    with pytest.raises(InvalidAnnotationError, match="content changed"):
+        build_celltype_union_mapping(store, ["human"])
+
+
+@pytest.mark.parametrize("input_length, output_bins", [(2048, 7), (1920, 8), (2176, 8), (2048, 1)])
+def test_reverse_complement_rejects_asymmetric_target_span(tmp_path, input_length, output_bins):
+    store = make_store(tmp_path / "ds.zarr", input_length=input_length, output_bins=output_bins)
+    group = zarr.open_group(store, mode="a")["human"]
+    group["target"].attrs.update({"bin_size": 128, "target_mode": "central_window"})
+    kwargs = {
+        "zarr_root": store,
+        "species": "human",
+        "split": "train",
+        "split_config": {"method": "chromosome", "train_chroms": ["chr1"]},
+    }
+    # Without RC (or when disabled), the asymmetric forward crop is valid.
+    assert len(SingleSpecieDataset(**kwargs)) > 0
+    assert len(SingleSpecieDataset(**kwargs, augmentations=[ReverseComplement(p=0)])) > 0
+    with pytest.raises(ValueError, match="asymmetric.*target.*span"):
+        SingleSpecieDataset(**kwargs, augmentations=[ReverseComplement(p=1)])
+
+
+def test_reverse_complement_without_bin_size_metadata_warns(tmp_path, caplog):
+    """A store without target geometry attrs cannot be checked; the assumption is logged, not silent."""
+    store = make_store(tmp_path / "ds.zarr", input_length=2048, output_bins=8)
+    kwargs = {
+        "zarr_root": store,
+        "species": "human",
+        "split": "train",
+        "split_config": {"method": "chromosome", "train_chroms": ["chr1"]},
+    }
+    with caplog.at_level("WARNING"):
+        SingleSpecieDataset(**kwargs, augmentations=[ReverseComplement(p=1)])
+    assert "cannot verify that the target span is symmetric" in caplog.text
+
+
+def test_reverse_complement_preserves_symmetric_target_positions(tmp_path):
+    store = make_store(tmp_path / "ds.zarr", input_length=2048, output_bins=8)
+    group = zarr.open_group(store, mode="a")["human"]
+    group["target"].attrs.update({"bin_size": 128, "target_mode": "central_window"})
+    # Target values label the original input bins, independently of nucleotide values.
+    group["target"][0] = np.arange(4, 12, dtype=np.float32)[:, None]
+    sample = SingleSpecieDataset(
+        zarr_root=store,
+        species="human",
+        split="train",
+        split_config={"method": "chromosome", "train_chroms": ["chr1"]},
+        augmentations=[ReverseComplement(p=1)],
+    )[0]
+    expected = torch.arange(16).flip(0)[4:12].float()
+    torch.testing.assert_close(sample["target"][:, 0], expected)
+
+
+def test_track_union_preserves_order_and_species_masks(tmp_path):
+    store = make_store(tmp_path / "ds.zarr", track_ids=["shared", "human-only"])
+    make_store(store, species="mouse", track_ids=["mouse-only", "shared"])
+    mapping = build_celltype_union_mapping(store, ["human", "mouse"])
+    assert mapping["celltype_list"] == ["human-only", "mouse-only", "shared"]
+    assert mapping["specie_celltypes"]["mouse"] == ["mouse-only", "shared"]
+    np.testing.assert_array_equal(mapping["specie_masks"]["human"], [1, 0, 1])
+    np.testing.assert_array_equal(mapping["specie_masks"]["mouse"], [0, 1, 1])
+
+
+def test_track_union_rejects_species_without_tracks_annotation(tmp_path):
+    store = make_store(tmp_path / "ds.zarr", annotations=False)
+    make_store(store, species="mouse", annotations=False)
+
+    with pytest.raises(MissingAnnotationError, match="verified tracks annotation"):
+        build_celltype_union_mapping(store, ["human", "mouse"])
+
+
+def _publish(zarr_root, species: str, coords_df: pd.DataFrame, track_ids) -> None:
+    """Publish sequences + tracks annotations for a species already holding seq/target/id."""
+    publish_annotations(str(zarr_root), species, coords_df, track_ids)
 
 
 @pytest.fixture
@@ -36,11 +122,10 @@ def toy_zarr_data(tmp_path):
         dict with keys: zarr_root, species_list, split_config, dataset_info
     """
     zarr_root = tmp_path / "test.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
 
     # Create zarr store
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
 
     # Dataset parameters
     species_list = ["human", "mouse", "rat"]
@@ -64,9 +149,7 @@ def toy_zarr_data(tmp_path):
 
         # Targets (float32), have to be positive
         grp.create_array("target", data=np.abs(np.random.randn(n, T, C)).astype(np.float32))
-
-        # Celltype names as metadata
-        grp.attrs["celltype_names"] = [f"celltype_{i}" for i in range(C)]
+        track_ids = [f"celltype_{i}" for i in range(C)]
 
         # Similarity (2 other species)
         n_other = len(species_list) - 1
@@ -81,17 +164,19 @@ def toy_zarr_data(tmp_path):
         n_val = int(0.2 * n)
 
         chroms = ["chr1"] * n_train + ["chr2"] * n_val + ["chr3"] * (n - n_train - n_val)
+        ids = [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)]
+        grp.create_array("id", data=np.array(ids))
         coords_df = pd.DataFrame(
             {
-                "chrom": chroms,
+                "id": ids,
+                "chromosome": chroms,
                 "start": np.arange(n) * 1000,
                 "end": (np.arange(n) + 1) * 1000,
-                "id": [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)],
                 "left_pad": np.zeros(n, dtype=int),
                 "right_pad": np.zeros(n, dtype=int),
             }
         )
-        coords_df.to_parquet(tables_dir / f"{species}_coords.parquet", index=False)
+        _publish(zarr_root, species, coords_df, track_ids)
 
     # Create split config for chromosome-based splits
     split_config = {
@@ -210,10 +295,9 @@ def test_reverse_complement_index_mode_correctness(toy_zarr_data):
 def test_reverse_complement_index_mode_preserves_n_and_padding(tmp_path):
     """RC must leave N (index=4) and padding (index=-1) positions unchanged."""
     zarr_root = tmp_path / "ns.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
 
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
     _, T, C, n = 10, 4, 2, 20
     grp = root.create_group("human")
 
@@ -222,20 +306,22 @@ def test_reverse_complement_index_mode_preserves_n_and_padding(tmp_path):
     seqs = np.tile(seq_template, (n, 1))
     grp.create_array("seq", data=seqs)
     grp.create_array("target", data=np.ones((n, T, C), dtype=np.float32))
-    grp.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
+    track_ids = [f"ct_{i}" for i in range(C)]
 
     chroms = ["chr1"] * 12 + ["chr2"] * 4 + ["chr3"] * 4
+    ids = [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)]
+    grp.create_array("id", data=np.array(ids))
     coords_df = pd.DataFrame(
         {
-            "chrom": chroms,
+            "id": ids,
+            "chromosome": chroms,
             "start": np.arange(n) * 1000,
             "end": (np.arange(n) + 1) * 1000,
-            "id": [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)],
             "left_pad": np.zeros(n, dtype=int),
             "right_pad": np.zeros(n, dtype=int),
         }
     )
-    coords_df.to_parquet(tables_dir / "human_coords.parquet", index=False)
+    _publish(zarr_root, "human", coords_df, track_ids)
 
     split_config = {
         "method": "chromosome",
@@ -275,10 +361,9 @@ def test_reverse_complement_index_mode_preserves_n_and_padding(tmp_path):
 def test_reverse_complement_onehot_mode(toy_zarr_data, tmp_path):
     """Test reverse complement augmentation with one-hot encoded sequences (float32)."""
     zarr_root = tmp_path / "onehot.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
 
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
     L, T, C, n = 100, 8, 5, 40
     grp = root.create_group("human")
 
@@ -289,22 +374,24 @@ def test_reverse_complement_onehot_mode(toy_zarr_data, tmp_path):
         seqs[i, np.arange(L), indices] = 1.0
     grp.create_array("seq", data=seqs)
     grp.create_array("target", data=np.abs(np.random.randn(n, T, C)).astype(np.float32))
-    grp.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
+    track_ids = [f"ct_{i}" for i in range(C)]
 
     n_train = int(0.6 * n)
     n_val = int(0.2 * n)
     chroms = ["chr1"] * n_train + ["chr2"] * n_val + ["chr3"] * (n - n_train - n_val)
+    ids = [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)]
+    grp.create_array("id", data=np.array(ids))
     coords_df = pd.DataFrame(
         {
-            "chrom": chroms,
+            "id": ids,
+            "chromosome": chroms,
             "start": np.arange(n) * 1000,
             "end": (np.arange(n) + 1) * 1000,
-            "id": [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)],
             "left_pad": np.zeros(n, dtype=int),
             "right_pad": np.zeros(n, dtype=int),
         }
     )
-    coords_df.to_parquet(tables_dir / "human_coords.parquet", index=False)
+    _publish(zarr_root, "human", coords_df, track_ids)
 
     split_config = {
         "method": "chromosome",
@@ -360,10 +447,9 @@ def test_reverse_complement_disabled_for_val_test(toy_zarr_data):
 def shift_zarr_data(tmp_path):
     """Toy zarr dataset with a shift_pad-widened stored sequence for stochastic-shift tests."""
     zarr_root = tmp_path / "shift.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
 
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
     shift_pad = 5
     L = 20  # model input length
     L_wide = L + 2 * shift_pad
@@ -373,23 +459,142 @@ def shift_zarr_data(tmp_path):
     seq_arr = grp.create_array("seq", data=np.random.randint(0, NUM_BASES, size=(n, L_wide), dtype=np.uint8))
     seq_arr.attrs["shift_pad"] = shift_pad
     grp.create_array("target", data=np.abs(np.random.randn(n, T, C)).astype(np.float32))
-    grp.attrs["celltype_names"] = [f"ct_{i}" for i in range(C)]
+    track_ids = [f"ct_{i}" for i in range(C)]
 
     chroms = ["chr1"] * n
+    ids = [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)]
+    grp.create_array("id", data=np.array(ids))
     coords_df = pd.DataFrame(
         {
-            "chrom": chroms,
+            "id": ids,
+            "chromosome": chroms,
             "start": np.arange(n) * 1000,
             "end": (np.arange(n) + 1) * 1000,
-            "id": [f"{chroms[i]}_{i * 1000}_{(i + 1) * 1000}" for i in range(n)],
             "left_pad": np.zeros(n, dtype=int),
             "right_pad": np.zeros(n, dtype=int),
+            "wide_left_pad": np.zeros(n, dtype=int),
+            "wide_right_pad": np.zeros(n, dtype=int),
         }
     )
-    coords_df.to_parquet(tables_dir / "human_coords.parquet", index=False)
+    _publish(zarr_root, "human", coords_df, track_ids)
 
     split_config = {"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []}
     return {"zarr_root": zarr_root, "split_config": split_config, "shift_pad": shift_pad, "L": L}
+
+
+def _padded_shift_store(
+    tmp_path, *, shift_pad: int, wide_pads: tuple[int, int] | None, central_pads=None, include_central: bool = True
+):
+    """One-row store whose stored row is ``'.'`` padding at both ends, with position-labelled bases between.
+
+    Row layout (L=8, shift_pad=3, L_wide=14): fill at [0, 4) and [12, 14); bases 0..7 (A,C,G,T cycling)
+    occupy [4, 12). The central model-input window [3, 11) therefore starts with one fill base.
+    """
+    zarr_root = tmp_path / "padded.zarr"
+    root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
+    L_wide = 8 + 2 * shift_pad
+    wide_left, wide_right = 4, 2
+    row = np.full(L_wide, PADDING_INDEX, dtype=np.int8)
+    row[wide_left : L_wide - wide_right] = np.arange(L_wide - wide_left - wide_right) % NUM_BASES
+    grp = root.create_group("human")
+    seq_arr = grp.create_array("seq", data=row[None, :])
+    seq_arr.attrs["shift_pad"] = shift_pad
+    grp.create_array("target", data=np.ones((1, 4, 1), dtype=np.float32))
+    grp.create_array("id", data=np.array(["chr1_0_8"]))
+    if central_pads is None:
+        central_pads = (max(wide_left - shift_pad, 0), max(wide_right - shift_pad, 0))
+    coords = {"id": ["chr1_0_8"], "chromosome": ["chr1"], "start": [0], "end": [8]}
+    if include_central:
+        coords["left_pad"], coords["right_pad"] = [central_pads[0]], [central_pads[1]]
+    if wide_pads is not None:
+        coords["wide_left_pad"], coords["wide_right_pad"] = [wide_pads[0]], [wide_pads[1]]
+    _publish(zarr_root, "human", pd.DataFrame(coords), ["ct_0"])
+    return zarr_root, row
+
+
+class TestStoredFlankPadding:
+    """Fill inside the shift_pad flanks is masked for every served crop; missing geometry is an error."""
+
+    split_config = {"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []}
+
+    @pytest.mark.parametrize("shift", range(-3, 4))
+    def test_every_shift_masks_exactly_the_fill(self, tmp_path, monkeypatch, shift):
+        """Each offset the shift can draw crops seq and content_mask identically; forced, not sampled."""
+        zarr_root, row = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=(4, 2))
+        augmentation = StochasticShift(max_shift=3)
+        dataset = SingleSpecieDataset(zarr_root, "train", "human", self.split_config, augmentations=[augmentation])
+        monkeypatch.setattr(augmentation, "_sample_shift", lambda: shift)
+        sample = dataset[0]
+        assert sample["shift"] == shift
+        start = 3 + shift
+        expected_seq = torch.from_numpy(row[start : start + 8].astype(np.int64))
+        assert torch.equal(sample["seq"], expected_seq)
+        # The mask is derived from stored padding geometry; the fixture's fill happens to be
+        # PADDING_INDEX, which is the oracle for its position here.
+        assert torch.equal(sample["content_mask"], expected_seq != PADDING_INDEX)
+
+    def test_sampled_shifts_stay_within_max_shift(self, tmp_path):
+        zarr_root, _ = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=(4, 2))
+        dataset = SingleSpecieDataset(
+            zarr_root, "train", "human", self.split_config, augmentations=[StochasticShift(max_shift=3)]
+        )
+        torch.manual_seed(0)
+        assert {dataset[0]["shift"] for _ in range(40)} <= set(range(-3, 4))
+
+    def test_center_crop_masks_the_fill_the_central_window_sees(self, tmp_path):
+        zarr_root, row = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=(4, 2))
+        dataset = SingleSpecieDataset(
+            zarr_root, "val", "human", self.split_config | {"val_chroms": ["chr1"], "train_chroms": []}
+        )
+        sample = dataset[0]
+        assert sample["content_mask"].tolist() == [False] + [True] * 7
+        assert torch.equal(sample["seq"], torch.from_numpy(row[3:11].astype(np.int64)))
+
+    def test_reverse_complement_flips_mask_with_sequence(self, tmp_path):
+        zarr_root, row = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=(4, 2))
+        dataset = SingleSpecieDataset(
+            zarr_root,
+            "train",
+            "human",
+            self.split_config,
+            augmentations=[StochasticShift(max_shift=3, p_no_shift=1.0), ReverseComplement(p=1.0)],
+        )
+        sample = dataset[0]
+        assert sample["reverse_complemented"] is True
+        assert sample["content_mask"].tolist() == [True] * 7 + [False]
+        assert sample["seq"][-1].item() == PADDING_INDEX
+
+    def test_missing_stored_padding_with_flank_is_rejected(self, tmp_path):
+        zarr_root, _ = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=None)
+        with pytest.raises(InvalidAnnotationError, match="lacks 'wide_left_pad'/'wide_right_pad'"):
+            SingleSpecieDataset(zarr_root, "train", "human", self.split_config)
+
+    def test_missing_all_padding_with_flank_is_rejected(self, tmp_path):
+        zarr_root, _ = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=None, include_central=False)
+        with pytest.raises(InvalidAnnotationError, match="has no padding metadata"):
+            SingleSpecieDataset(zarr_root, "train", "human", self.split_config)
+
+    def test_stored_padding_without_central_padding_is_rejected(self, tmp_path):
+        zarr_root, _ = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=(4, 2), include_central=False)
+        with pytest.raises(InvalidAnnotationError, match="requires 'left_pad'/'right_pad'"):
+            SingleSpecieDataset(zarr_root, "train", "human", self.split_config)
+
+    def test_without_flank_central_padding_is_enough(self, tmp_path):
+        zarr_root, row = _padded_shift_store(tmp_path, shift_pad=0, wide_pads=None)
+        dataset = SingleSpecieDataset(zarr_root, "train", "human", self.split_config)
+        sample = dataset[0]
+        assert torch.equal(sample["content_mask"], torch.from_numpy(row != PADDING_INDEX))
+
+    def test_inconsistent_stored_padding_is_rejected(self, tmp_path):
+        zarr_root, _ = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=(4, 2), central_pads=(0, 0))
+        with pytest.raises(InvalidAnnotationError, match="disagrees with the central padding"):
+            SingleSpecieDataset(zarr_root, "train", "human", self.split_config)
+
+    def test_stored_padding_wider_than_the_row_is_rejected(self, tmp_path):
+        zarr_root, _ = _padded_shift_store(tmp_path, shift_pad=3, wide_pads=(10, 5))
+        with pytest.raises(InvalidAnnotationError, match="exceeds the stored width"):
+            SingleSpecieDataset(zarr_root, "train", "human", self.split_config)
 
 
 def test_no_augmentations_is_centered_crop_noop(shift_zarr_data):
@@ -460,6 +665,20 @@ def test_negative_max_shift_raises(shift_zarr_data):
             split="train",
             species="human",
             augmentations=[StochasticShift(max_shift=-1)],
+        )
+
+
+@pytest.mark.parametrize("shift_pad", ["5", 1.5, -1, 15])
+def test_invalid_stored_shift_pad_raises(shift_zarr_data, shift_pad):
+    """The loader validates the stored flank with the same rule as dataset opening."""
+    seq = zarr.open_group(str(shift_zarr_data["zarr_root"]), mode="a")["human"]["seq"]
+    seq.attrs["shift_pad"] = shift_pad
+    with pytest.raises(InvalidAnnotationError, match=r"\[human\] 'seq' attr shift_pad"):
+        SingleSpecieDataset(
+            zarr_root=shift_zarr_data["zarr_root"],
+            split_config=shift_zarr_data["split_config"],
+            split="train",
+            species="human",
         )
 
 
@@ -1199,10 +1418,9 @@ def test_training_loop_simulation(toy_zarr_data):
 def padded_zarr_data(tmp_path):
     """Zarr dataset with one padded window (left_pad=100) and one unpadded window."""
     zarr_root = tmp_path / "pad_test.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
 
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
     L, T, C = 1000, 8, 3
     N = 2
 
@@ -1210,14 +1428,16 @@ def padded_zarr_data(tmp_path):
     seq_arr = grp.create_array("seq", data=np.random.randint(0, 5, size=(N, L), dtype=np.int8))
     seq_arr.attrs["shift_pad"] = 0
     grp.create_array("target", data=np.abs(np.random.randn(N, T, C)).astype(np.float32))
-    grp.attrs["celltype_names"] = [f"ct{i}" for i in range(C)]
+    track_ids = [f"ct{i}" for i in range(C)]
 
+    ids = ["chr1_0_1000", "chr1_5000_6000"]
+    grp.create_array("id", data=np.array(ids))
     coords_df = pd.DataFrame(
         {
-            "chrom": ["chr1", "chr1"],
+            "id": ids,
+            "chromosome": ["chr1", "chr1"],
             "start": [0, 5000],
             "end": [1000, 6000],
-            "id": ["chr1_0_1000", "chr1_5000_6000"],
             # First window: 100 bp left pad, 0 right pad
             "left_pad": [100, 0],
             "right_pad": [0, 0],
@@ -1226,7 +1446,7 @@ def padded_zarr_data(tmp_path):
             "tgt_n_right_invalid": [0, 0],
         }
     )
-    coords_df.to_parquet(tables_dir / "human_coords.parquet", index=False)
+    _publish(zarr_root, "human", coords_df, track_ids)
 
     return {"zarr_root": zarr_root, "L": L, "T": T, "C": C}
 
@@ -1289,25 +1509,23 @@ def test_dataset_returns_target_mask(padded_zarr_data):
     assert sample["target_mask"][1:].all(), "Bins 1+ should be valid"
 
 
-def test_legacy_dataset_without_padding_columns_omits_target_mask(tmp_path):
-    """A legacy parquet without padding metadata cannot provide an explicit target mask."""
+def test_dataset_without_padding_columns_omits_target_mask(tmp_path):
+    """A sequence annotation without padding variables cannot provide an explicit target mask."""
     zarr_root = tmp_path / "legacy.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
 
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
     L, T, C = 100, 4, 2
     grp = root.create_group("human")
     seq_arr = grp.create_array("seq", data=np.random.randint(0, 5, size=(2, L), dtype=np.int8))
     seq_arr.attrs["shift_pad"] = 0
     grp.create_array("target", data=np.abs(np.random.randn(2, T, C)).astype(np.float32))
-    grp.attrs["celltype_names"] = ["ct0", "ct1"]
 
-    # Legacy parquet: no left_pad / right_pad columns
-    coords_df = pd.DataFrame(
-        {"chrom": ["chr1", "chr1"], "start": [0, 100], "end": [100, 200], "id": ["chr1_0_100", "chr1_100_200"]}
-    )
-    coords_df.to_parquet(tables_dir / "human_coords.parquet", index=False)
+    # No left_pad / right_pad variables
+    ids = ["chr1_0_100", "chr1_100_200"]
+    grp.create_array("id", data=np.array(ids))
+    coords_df = pd.DataFrame({"id": ids, "chromosome": ["chr1", "chr1"], "start": [0, 100], "end": [100, 200]})
+    _publish(zarr_root, "human", coords_df, ["ct0", "ct1"])
 
     ds = SingleSpecieDataset(
         zarr_root=zarr_root,
@@ -1324,25 +1542,25 @@ def test_legacy_dataset_without_padding_columns_omits_target_mask(tmp_path):
 def test_legacy_target_invalidity_falls_back_to_content_mask(tmp_path, caplog):
     """Legacy padding columns still produce content_mask without overriding target validity."""
     zarr_root = tmp_path / "legacy_target_mask.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
 
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
     grp = root.create_group("human")
     seq_arr = grp.create_array("seq", data=np.zeros((1, 512), dtype=np.int8))
     seq_arr.attrs["shift_pad"] = 0
     grp.create_array("target", data=np.ones((1, 4, 2), dtype=np.float32))
-    grp.attrs["celltype_names"] = ["ct0", "ct1"]
-    pd.DataFrame(
+    grp.create_array("id", data=np.array(["chr1_0_512"]))
+    coords_df = pd.DataFrame(
         {
-            "chrom": ["chr1"],
+            "id": ["chr1_0_512"],
+            "chromosome": ["chr1"],
             "start": [0],
             "end": [512],
-            "id": ["chr1_0_512"],
             "left_pad": [256],
             "right_pad": [0],
         }
-    ).to_parquet(tables_dir / "human_coords.parquet", index=False)
+    )
+    _publish(zarr_root, "human", coords_df, ["ct0", "ct1"])
 
     ds = SingleSpecieDataset(
         zarr_root=zarr_root,
@@ -1355,36 +1573,150 @@ def test_legacy_target_invalidity_falls_back_to_content_mask(tmp_path, caplog):
     assert not sample["content_mask"][:256].any()
     assert sample["content_mask"][256:].all()
     assert "target_mask" not in sample
-    assert "target-invalidity columns" in caplog.text
+    assert "target-invalidity variable(s)" in caplog.text
 
 
-def test_coords_row_count_must_match_zarr(tmp_path):
-    """Padding metadata must preserve row correspondence with zarr arrays."""
-    zarr_root = tmp_path / "mismatched_coords.zarr"
-    tables_dir = tmp_path / "tables"
-    tables_dir.mkdir(parents=True, exist_ok=True)
+def _runtime_metadata_store(tmp_path, **metadata):
+    sequences = pd.DataFrame(
+        {
+            "id": ["a", "b"],
+            "chromosome": ["chr1", "chr1"],
+            "start": [0, 8],
+            "end": [8, 16],
+            **metadata,
+        }
+    )
+    store = tmp_path / "runtime_metadata.zarr"
+    make_store(store, sequences=sequences, input_length=8, output_bins=2)
+    return store
 
+
+def _open_runtime_metadata_store(store, *, specificity_filter: bool = False):
+    config = {
+        "method": "chromosome",
+        "train_chroms": ["chr1"],
+        "val_chroms": [],
+        "test_chroms": [],
+    }
+    if specificity_filter:
+        config["specificity_filter"] = {"enabled": True}
+    return SingleSpecieDataset(zarr_root=store, split="train", species="human", split_config=config)
+
+
+def test_specificity_filter_rejects_string_booleans(tmp_path):
+    store = _runtime_metadata_store(tmp_path, is_specific=["False", "False"])
+    with pytest.raises(InvalidAnnotationError, match="must contain boolean values"):
+        _open_runtime_metadata_store(store, specificity_filter=True)
+
+
+_NO_CENTRAL_PADDING = {"left_pad": [0, 0], "right_pad": [0, 0]}
+
+
+@pytest.mark.parametrize(
+    ("metadata", "message"),
+    [
+        ({"left_pad": [0, 0]}, "incomplete padding metadata"),
+        ({"wide_left_pad": [0, 0]}, "incomplete stored-window padding metadata"),
+        ({"wide_right_pad": [0, 0]}, "incomplete stored-window padding metadata"),
+        ({**_NO_CENTRAL_PADDING, "wide_left_pad": [-1, 0], "wide_right_pad": [0, 0]}, "must be nonnegative"),
+        ({**_NO_CENTRAL_PADDING, "wide_left_pad": [0.5, 0.0], "wide_right_pad": [0, 0]}, "must contain integers"),
+        ({**_NO_CENTRAL_PADDING, "wide_left_pad": [True, False], "wide_right_pad": [0, 0]}, "must contain integers"),
+        ({**_NO_CENTRAL_PADDING, "wide_left_pad": [9, 0], "wide_right_pad": [0, 0]}, "exceeds its bound"),
+        ({**_NO_CENTRAL_PADDING, "wide_left_pad": [5, 0], "wide_right_pad": [4, 0]}, "exceeds the stored width"),
+        (
+            {**_NO_CENTRAL_PADDING, "wide_left_pad": [1, 0], "wide_right_pad": [0, 0]},
+            "disagrees with the central padding",
+        ),
+        ({"left_pad": [0.5, 0.0], "right_pad": [0.0, 0.0]}, "must contain integers"),
+        ({"left_pad": [True, False], "right_pad": [False, False]}, "must contain integers"),
+        ({"left_pad": [-1, 0], "right_pad": [0, 0]}, "must be nonnegative"),
+        ({"left_pad": [5, 0], "right_pad": [4, 0]}, "exceeds input_length"),
+        (
+            {"left_pad": [0, 0], "right_pad": [0, 0], "tgt_n_left_invalid": [1, 0]},
+            "incomplete target-invalidity metadata",
+        ),
+        (
+            {"tgt_n_left_invalid": [1, 0], "tgt_n_right_invalid": [0, 0]},
+            "requires both 'left_pad' and 'right_pad'",
+        ),
+        (
+            {
+                "left_pad": [0, 0],
+                "right_pad": [0, 0],
+                "tgt_n_left_invalid": [1.5, 0.0],
+                "tgt_n_right_invalid": [0.0, 0.0],
+            },
+            "must contain integers",
+        ),
+        (
+            {
+                "left_pad": [0, 0],
+                "right_pad": [0, 0],
+                "tgt_n_left_invalid": [2, 0],
+                "tgt_n_right_invalid": [1, 0],
+            },
+            "exceeds target bins",
+        ),
+    ],
+)
+def test_runtime_count_metadata_fails_closed(tmp_path, metadata, message):
+    store = _runtime_metadata_store(tmp_path, **metadata)
+    with pytest.raises(InvalidAnnotationError, match=message):
+        _open_runtime_metadata_store(store)
+
+
+@pytest.mark.parametrize(
+    "augmentations",
+    [
+        None,
+        [{"stochastic_shift": {"max_shift": 0}}],
+        [{"stochastic_shift": {"max_shift": 2, "p_no_shift": 1}}],
+        [StochasticShift(max_shift=2)],
+    ],
+)
+def test_shift_pad_flank_requires_wide_padding_for_every_cropper(tmp_path, augmentations):
+    """Nominal padding cannot describe fill inside a shift_pad flank, so even a centred crop needs wide padding."""
+    store = _runtime_metadata_store(tmp_path, left_pad=[1, 0], right_pad=[0, 1])
+    zarr.open_group(store, mode="a")["human"]["seq"].attrs["shift_pad"] = 2
+    with pytest.raises(InvalidAnnotationError, match="lacks 'wide_left_pad'/'wide_right_pad'"):
+        SingleSpecieDataset(
+            zarr_root=store,
+            split="train",
+            species="human",
+            split_config={"method": "chromosome", "train_chroms": ["chr1"]},
+            augmentations=augmentations,
+        )
+
+
+def test_sequences_row_count_must_match_zarr(tmp_path):
+    """Publishing a sequence annotation with fewer rows than the zarr arrays must be rejected."""
+    zarr_root = tmp_path / "mismatched_sequences.zarr"
     root = zarr.open_group(str(zarr_root), mode="w")
+    stamp_schema_version(root)
     grp = root.create_group("human")
     grp.create_array("seq", data=np.zeros((2, 100), dtype=np.int8))
     grp.create_array("target", data=np.ones((2, 4, 1), dtype=np.float32))
-    grp.attrs["celltype_names"] = ["ct0"]
-    pd.DataFrame(
+    grp.create_array("id", data=np.array(["chr1_0_100", "chr1_100_200"]))
+    coords_df = pd.DataFrame(
         {
-            "chrom": ["chr1"],
+            "id": ["chr1_0_100"],
+            "chromosome": ["chr1"],
             "start": [0],
             "end": [100],
             "left_pad": [0],
             "right_pad": [0],
         }
-    ).to_parquet(tables_dir / "human_coords.parquet", index=False)
+    )
 
-    with pytest.raises(ValueError, match="1 rows.*2"):
-        SingleSpecieDataset(
-            zarr_root=zarr_root,
-            split="train",
-            species="human",
-            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []},
+    with pytest.raises(InvalidAnnotationError, match="1 sequences but core arrays have 2 rows"):
+        publish_frame(
+            str(zarr_root),
+            "human",
+            "sequences",
+            coords_df,
+            description="Test sequence annotation.",
+            variables={"left_pad": "Test variable left_pad.", "right_pad": "Test variable right_pad."},
+            produced_by="test fixture",
         )
 
 
@@ -1407,7 +1739,7 @@ def test_single_specie_dataset_selects_published_target_array(toy_zarr_data) -> 
         "output_space": "derived",
         "pipeline_fingerprint": fingerprint,
         "materialization_fingerprint": "test-materialization-hash",
-        "track_names": list(group.attrs["celltype_names"]),
+        "track_names": [f"celltype_{i}" for i in range(toy_zarr_data["C"])],
         "shape": list(derived_values.shape),
         "dtype": str(derived_values.dtype),
     }
@@ -1453,3 +1785,261 @@ class TestTargetTransformParams:
 
         assert params.track_names == tuple(f"celltype_{i}" for i in range(n))
         assert params.sum_stat == ("mean",) * n
+
+
+# ---------------------------------------------------------------------------
+# Split by sequence-annotation column, tracks-annotation labels, and annotation verification
+# ---------------------------------------------------------------------------
+
+
+def _annotation_store(tmp_path, name: str = "annot.zarr"):
+    """A tiny single-species store with two split schemes on the sequence annotation."""
+    sequences = pd.DataFrame(
+        {
+            "id": ["a", "b", "c", "d"],
+            "chromosome": ["chr1"] * 4,
+            "start": [0, 100, 200, 300],
+            "end": [100, 200, 300, 400],
+            "split": ["train", "train", "val", "test"],
+            "fold_0": ["val", "train", "train", "test"],
+            "fold_1": ["train", "unassigned", "val", "test"],
+            "typo": ["train", "validation", "val", "test"],
+        }
+    )
+    store = tmp_path / name
+    make_store(store, species="human", n_sequences=4, sequences=sequences)
+    return store
+
+
+def test_split_by_annotation_uses_default_split_column(tmp_path):
+    """split_config.method='annotation' with no `column` reads the 'split' variable."""
+    store = _annotation_store(tmp_path)
+    dataset = SingleSpecieDataset(
+        zarr_root=store, split="train", species="human", split_config={"method": "annotation"}
+    )
+    assert set(dataset.indices) == {0, 1}
+
+
+def test_annotation_verification_does_not_mutate_global_numpy_rng(tmp_path):
+    store = _annotation_store(tmp_path)
+    np.random.seed(1234)
+    before = np.random.get_state()
+
+    SingleSpecieDataset(zarr_root=store, split="train", species="human", split_config={"method": "annotation"})
+
+    after = np.random.get_state()
+    assert before[0] == after[0]
+    np.testing.assert_array_equal(before[1], after[1])
+    assert before[2:] == after[2:]
+
+
+def test_split_by_annotation_selects_named_column(tmp_path):
+    """Naming a different sequence-annotation variable selects that split scheme instead."""
+    store = _annotation_store(tmp_path)
+    dataset = SingleSpecieDataset(
+        zarr_root=store,
+        split="train",
+        species="human",
+        split_config={"method": "annotation", "column": "fold_0"},
+    )
+    assert set(dataset.indices) == {1, 2}
+
+
+def test_split_by_annotation_unknown_column_raises(tmp_path):
+    """An unknown split column names the available split-role sequence-annotation variables."""
+    store = _annotation_store(tmp_path)
+    with pytest.raises(ValueError, match="no split variable 'nonexistent'"):
+        SingleSpecieDataset(
+            zarr_root=store,
+            split="train",
+            species="human",
+            split_config={"method": "annotation", "column": "nonexistent"},
+        )
+
+
+def test_split_by_annotation_excludes_unassigned_sequences(tmp_path):
+    """Sequences marked unassigned belong to no split."""
+    store = _annotation_store(tmp_path)
+    config = {"method": "annotation", "column": "fold_1"}
+    selected = [
+        set(SingleSpecieDataset(zarr_root=store, split=split, species="human", split_config=config).indices)
+        for split in ("train", "val", "test")
+    ]
+    assert selected == [{0}, {2}, {3}]
+
+
+def test_split_by_annotation_column_without_split_role_raises(tmp_path):
+    """A column present on the sequence annotation but not tagged role 'split' cannot be selected.
+
+    Values under a split-role column are guaranteed valid by the annotation's own write-time
+    validation (see `regrex.data.storage.annotations`), so this is the only unknown-split-value defense
+    left in `SingleSpecieDataset`: rejecting a column that was never given the role at all.
+    """
+    store = _annotation_store(tmp_path)
+    with pytest.raises(ValueError, match="no split variable 'typo'"):
+        SingleSpecieDataset(
+            zarr_root=store, split="train", species="human", split_config={"method": "annotation", "column": "typo"}
+        )
+
+
+def test_celltype_names_come_from_tracks_annotation(tmp_path):
+    """The dataset's celltype_names are the tracks annotation's track_id, in row order."""
+    store = tmp_path / "tracks.zarr"
+    make_store(store, species="human", n_sequences=4, track_ids=["tA", "tB", "tC"])
+    dataset = SingleSpecieDataset(
+        zarr_root=store,
+        split="train",
+        species="human",
+        split_config={"method": "chromosome", "train_chroms": "auto", "val_chroms": [], "test_chroms": []},
+    )
+    assert dataset.celltype_names == ["tA", "tB", "tC"]
+
+
+# ---------------------------------------------------------------------------
+# Sequences are optional; tracks are required
+# ---------------------------------------------------------------------------
+
+_CHROMOSOME_TRAIN_ONLY = {"method": "chromosome", "train_chroms": "auto", "val_chroms": [], "test_chroms": []}
+
+
+def test_method_chromosome_without_coordinates_raises(tmp_path):
+    """A sequence annotation with only a split variable (no coordinates) cannot back method='chromosome'."""
+    store = tmp_path / "split_only.zarr"
+    sequences = pd.DataFrame({"id": ["a", "b", "c", "d"], "split": ["train", "train", "val", "test"]})
+    make_store(store, species="human", n_sequences=4, sequences=sequences)
+    with pytest.raises(ValueError, match="needs a sequence annotation with coordinates"):
+        SingleSpecieDataset(zarr_root=store, split="train", species="human", split_config=_CHROMOSOME_TRAIN_ONLY)
+
+
+def test_method_annotation_with_split_only_sequences_works(tmp_path):
+    """A sequence annotation carrying only a split variable (no coordinates) is enough for method='annotation'."""
+    store = tmp_path / "split_only.zarr"
+    sequences = pd.DataFrame({"id": ["a", "b", "c", "d"], "split": ["train", "train", "val", "test"]})
+    make_store(store, species="human", n_sequences=4, sequences=sequences)
+    dataset = SingleSpecieDataset(
+        zarr_root=store, split="train", species="human", split_config={"method": "annotation"}
+    )
+    assert set(dataset.indices) == {0, 1}
+
+
+def test_method_annotation_without_any_annotation_raises(tmp_path):
+    """A dataset with only seq/target/id (no sequence annotation at all) cannot be split by annotation."""
+    store = tmp_path / "no_annotations.zarr"
+    make_store(store, species="human", n_sequences=4, annotations=False)
+    publish_frame(
+        str(store),
+        "human",
+        "tracks",
+        pd.DataFrame({"track_id": ["t0", "t1"]}),
+        description="Test tracks annotation.",
+        produced_by="test fixture",
+    )
+    with pytest.raises(ValueError, match="needs a sequence annotation"):
+        SingleSpecieDataset(zarr_root=store, split="train", species="human", split_config={"method": "annotation"})
+
+
+def test_method_chromosome_without_any_annotation_raises(tmp_path):
+    """A dataset with only seq/target/id (no sequence annotation at all) cannot be split by chromosome."""
+    store = tmp_path / "no_annotations.zarr"
+    make_store(store, species="human", n_sequences=4, annotations=False)
+    publish_frame(
+        str(store),
+        "human",
+        "tracks",
+        pd.DataFrame({"track_id": ["t0", "t1"]}),
+        description="Test tracks annotation.",
+        produced_by="test fixture",
+    )
+    with pytest.raises(ValueError, match="needs a sequence annotation with coordinates"):
+        SingleSpecieDataset(zarr_root=store, split="train", species="human", split_config=_CHROMOSOME_TRAIN_ONLY)
+
+
+def _store_without_tracks(tmp_path, name: str, n_tracks: int = 3):
+    """A store with a registered sequence annotation (with coordinates) but no tracks annotation.
+
+    This fixture covers the loader's required-tracks contract without conflating it with the
+    independent sequence-annotation requirements of individual split methods.
+    """
+    store = tmp_path / name
+    root = zarr.open_group(str(store), mode="w")
+    stamp_schema_version(root)
+    grp = root.create_group("human")
+    grp.create_array("seq", data=np.zeros((2, 8), dtype=np.int8))
+    grp.create_array("target", data=np.ones((2, 2, n_tracks), dtype=np.float32))
+    ids = ["chr1_0_8", "chr1_8_16"]
+    grp.create_array("id", data=np.array(ids))
+    coords_df = pd.DataFrame({"id": ids, "chromosome": ["chr1", "chr1"], "start": [0, 8], "end": [8, 16]})
+    publish_frame(
+        str(store), "human", "sequences", coords_df, description="Test sequence annotation.", produced_by="test fixture"
+    )
+    return store
+
+
+def test_tracks_annotation_is_required_even_without_verification(tmp_path):
+    """A loader never substitutes track names when the registered annotation is absent."""
+    store = _store_without_tracks(tmp_path, "no_tracks.zarr", n_tracks=3)
+    with pytest.raises(MissingAnnotationError, match=r"\[human\].*axis='tracks'.*track_id"):
+        SingleSpecieDataset(
+            zarr_root=store,
+            split="train",
+            species="human",
+            split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []},
+            verify_annotations=False,
+        )
+
+
+def test_annotation_identity_always_includes_required_tracks(tmp_path):
+    """annotation_identity includes the required tracks annotation and registered sequences."""
+    store = make_store(tmp_path / "tracks_identity.zarr")
+    dataset = SingleSpecieDataset(
+        zarr_root=store,
+        split="train",
+        species="human",
+        split_config={"method": "chromosome", "train_chroms": ["chr1"], "val_chroms": [], "test_chroms": []},
+    )
+    identity = dataset.annotation_identity
+    assert "sequences" in identity
+    assert "tracks" in identity
+
+
+def test_verify_annotations_true_catches_tampered_value(tmp_path):
+    """verify_annotations=True re-checks the registered digest; False trusts the store as-is."""
+    store = tmp_path / "tampered.zarr"
+    make_store(store, species="human", n_sequences=4)
+
+    root = zarr.open_group(str(store), mode="r")
+    entry = read_inventory(root).entry_for("human", "sequences")
+    assert entry is not None
+
+    # Tamper with the registered generation directly, bypassing publish()/set_annotation_variables().
+    group = zarr.open_group(str(store), mode="a")
+    group[entry.path]["chromosome"][0] = "chrTampered"
+
+    split_config = {"method": "chromosome", "train_chroms": "auto", "val_chroms": [], "test_chroms": []}
+    with pytest.raises(InvalidAnnotationError, match="content changed"):
+        SingleSpecieDataset(
+            zarr_root=store, split="train", species="human", split_config=split_config, verify_annotations=True
+        )
+
+    # With verification disabled, only presence is checked -- the tampered value is not caught.
+    dataset = SingleSpecieDataset(
+        zarr_root=store, split="train", species="human", split_config=split_config, verify_annotations=False
+    )
+    assert len(dataset) == 4
+
+
+def test_verify_annotations_false_still_validates_core_arrays(tmp_path):
+    store = tmp_path / "invalid_core.zarr"
+    make_store(store, species="human", n_sequences=4)
+    group = zarr.open_group(str(store), mode="a")["human"]
+    group.create_array("seq", data=np.zeros((4, 16), dtype=np.float32), overwrite=True)
+
+    split_config = {"method": "chromosome", "train_chroms": "auto", "val_chroms": [], "test_chroms": []}
+    with pytest.raises(InvalidAnnotationError, match="'seq' must be integer"):
+        SingleSpecieDataset(
+            zarr_root=store,
+            split="train",
+            species="human",
+            split_config=split_config,
+            verify_annotations=False,
+        )

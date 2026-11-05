@@ -1,0 +1,9 @@
+# Checkpoint-start borzoi finetuning: new head for the data's tracks, head-only
+# training (finetuning.freezing from training/finetune). Set
+# finetuning.pretrained_model.name to a local .ckpt, e.g. from acceptance_borzoi.
+defaults:
+  - config_finetune_borzoi
+  - acceptance_runtime
+  - override checkpoint@finetuning.pretrained_model: acceptance_local
+  - _self_
+name: acceptance_borzoi_finetune

@@ -23,12 +23,14 @@ from regrex.interpretation.genomic import (
     load_genes_from_gtf,
     plot_genomic_region,
     plot_variant_effect,
-    style_track_axis,
 )
 from regrex.interpretation.gradient import (
+    center_ism,
     contribution_scores,
     in_silico_mutagenesis,
     integrated_gradients,
+    integrated_gradients_with_residual,
+    observed_scores,
     saliency_map,
 )
 
@@ -60,6 +62,9 @@ __all__ = [
     "integrated_gradients",
     "in_silico_mutagenesis",
     "contribution_scores",
+    "integrated_gradients_with_residual",
+    "center_ism",
+    "observed_scores",
     # Tangermeme-based methods
     "deep_lift_shap",
     "marginalize",
@@ -80,7 +85,6 @@ __all__ = [
     "extract_cell_type_from_bigwig",
     "plot_genomic_region",
     "plot_variant_effect",
-    "style_track_axis",
     # Marginalization analysis
     "run_marginalization_analysis",
     "compare_motif_effects",

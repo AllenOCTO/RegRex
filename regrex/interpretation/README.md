@@ -12,15 +12,37 @@ The interpretability module supports three main types of analysis:
 
 ## Choosing the Right Tool
 
-The regrex package provides two interfaces for interpretation:
+Interpretation and embedding extraction use separate entrypoints, with method presets in `conf/method/`.
 
-### 1. `inference.py` - Streamlined analysis for single sequences or small batches
+Both entrypoints select `method=<preset>` with flat `method.<parameter>`
+settings. `cfg.method.name` identifies the runner kind, not the preset filename;
+custom presets can reuse a known runner. Contributions and seqlets use
+`method.algorithm` to select their inner algorithm.
+
+When extending `config_interpret`, select the method through `defaults`, not by
+setting only `method.name`:
+
+```yaml
+defaults:
+  - config_interpret
+  - override method: seqlets
+  - _self_
+
+method:
+  n_shuffles: 20
+```
+
+Standalone configs use a flat `method:` mapping with an explicit `name:` and
+parameters supported by that runner. See the
+[configuration guide](../../docs/guides/inference.md#method-configuration).
+
+### 1. `interpret.py` - Interpretation methods
 
 Best for:
 
 - Quick exploratory analysis
 - Well-defined sequences from a CSV/TSV file
-- Running multiple independent tasks (embeddings, contributions, seqlets, genomic region visualization)
+- Running contributions, seqlets, saturation mutagenesis, marginalization, or genomic region visualization
 
 ```bash
 # First, prepare a TSV/CSV file with sequences (e.g., sequences.tsv with "sequence" column)
@@ -30,88 +52,62 @@ Best for:
 #   TTGGTTGGTTGG...
 
 # Compute contributions with gradient-based methods (fast, works for any model)
-uv run python regrex/inference.py \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
-  task=contributions \
-  contributions.backend=gradient \
-  contributions.method=saliency_map
+  method=contributions \
+  method.backend=gradient \
+  method.algorithm=saliency
 
 # Or use tangermeme backend (more robust for Enformer, requires more compute)
-uv run python regrex/inference.py \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
-  task=contributions \
-  contributions.backend=tangermeme \
-  contributions.n_shuffles=20
+  method=contributions \
+  method.backend=tangermeme \
+  method.n_shuffles=20
 
 # Discover sequence patterns
-uv run python regrex/inference.py \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
-  task=seqlets \
-  seqlets.motifs_file=data/motifs.meme
+  method=seqlets \
+  method.motifs_file=data/motifs.meme
 
-# Visualize genomic regions with annotations (requires chromosome, start, end columns)
-uv run python regrex/inference.py \
+# Visualize genomic regions with annotations (requires chrom, start, end columns)
+uv run python regrex/interpret.py \
   data.file_path=regions.tsv \
-  task=genomic_region \
-  genomic_region.gtf_file=genes.gtf \
-  genomic_region.bigwig_file=experiment.bw
+  method=genomic_region \
+  method.gtf_file=genes.gtf \
+  method.bigwig_file=experiment.bw
 ```
 
-### 2. `scripts/interpret_model.py` - Comprehensive batch analysis
+### 2. `inference.py` - Embedding extraction
 
-Best for:
-
-- Multiple sequences/targets
-- Motif marginalization experiments
-- Research workflows requiring custom analysis logic
-- Processing full genomic regions with complex annotations
+`conf/config_inference.yaml` selects `method: embeddings` from `conf/method/embeddings.yaml`.
+UMAP is enabled by default; t-SNE and PCA can be enabled independently.
 
 ```bash
-# Standard analysis (tests multiple targets, motif effects, position scanning)
-uv run python scripts/interpret_model.py \
-  analysis=interpret/standard
-
-# Quick analysis preset (faster, fewer shuffles)
-uv run python scripts/interpret_model.py \
-  analysis=interpret/quick
-
-# Override specific settings
-uv run python scripts/interpret_model.py \
-  analysis=interpret/standard \
-  device=cuda \
-  output_dir=my_analysis_output
+uv run python regrex/inference.py \
+  data.file_path=sequences.tsv \
+  method=embeddings \
+  method.pca.enabled=true
 ```
 
-### Comparison Tables
-
-**Feature comparison:**
-
-| Feature | `inference.py` | `scripts/interpret_model.py` |
-|---------|---------------|------------------------------|
-| Input format | TSV/CSV sequences, FASTA files | FASTA or Hydra config |
-| Attribution backends | Gradient + Tangermeme | Tangermeme only |
-| Seqlets discovery | ✓ | ✓ |
-| Motif marginalization | ✗ | ✓ |
-| Genomic region viz | ✓ | ✓ (more options) |
-| Multi-target batching | One task per run | Multiple targets in one run |
-| Best for | Quick analysis, exploration | Research workflows, batch processing |
-
-**Attribution method comparison:**
+### Attribution method comparison
 
 | Method | Backend | Speed | Memory | Best For |
 |--------|---------|-------|--------|----------|
-| `saliency_map` | gradient | Fast | Low | Quick exploration, debugging |
-| `integrated_grad` | gradient | Medium | Medium | More accurate than saliency |
+| `saliency` | gradient | Fast | Low | Quick exploration, debugging |
+| `integrated_gradients` | gradient | Medium | Medium | Scores add up to the prediction change; check the completeness residual |
+| `ism` | gradient | Slow (one forward pass per substitution) | Low | Exact effect of every single-base change |
 | `deep_lift_shap` | tangermeme | Slow | High | Most robust, publication quality |
 
-### Inference Pipeline Architecture
+### Interpretation and Inference Pipeline Architecture
 
-The inference system supports multiple data sources and tasks:
+The interpretation and inference entrypoints share data loading and method runners:
 
 ```text
 ┌─────────────────────────────────────────────────────────────┐
-│                    inference.py main()                      │
-│  1. Load model → 2. Load data → 3. Run tasks → 4. Save      │
+│             interpret.py / inference.py main()               │
+│  1. Load model → 2. Load data → 3. Run method → 4. Save     │
 └─────────────────────────────────────────────────────────────┘
                               │
               ┌───────────────┼───────────────┐
@@ -133,9 +129,9 @@ The inference system supports multiple data sources and tasks:
         └──────────┘    └──────────┘    └─────────┘   └─────────┘
 ```
 
-**Task-specific workflows:**
+**Method-specific workflows:**
 
-**Contributions Task:**
+**Contributions method:**
 
 ```text
 Sequences → One-hot encode → Attribution backend → Attributions (N, L, 4)
@@ -143,11 +139,11 @@ Sequences → One-hot encode → Attribution backend → Attributions (N, L, 4)
                      ┌───────────────┴───────────────┐
                      ▼                               ▼
               Gradient Backend              Tangermeme Backend
-              (saliency_map,                (deep_lift_shap with
-               integrated_grad)              shuffled references)
+              (saliency,                    (deep_lift_shap with
+               integrated_gradients, ism)    shuffled references)
 ```
 
-**Seqlets Task:**
+**Seqlets method:**
 
 ```text
 Sequences → DeepLiftShap → Attributions → Seqlet discovery → JASPAR matching
@@ -165,37 +161,37 @@ Sequences → DeepLiftShap → Attributions → Seqlet discovery → JASPAR matc
 ### Quick Command Reference
 
 ```bash
-# Run tasks in separate invocations — one task per run
+# Run methods in separate invocations — one method per run
 uv run python regrex/inference.py \
   data.file_path=sequences.tsv \
-  task=embeddings
+  method=embeddings
 
-uv run python regrex/inference.py \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
-  task=contributions
+  method=contributions
 
-uv run python regrex/inference.py \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
-  task=seqlets
+  method=seqlets
 
 # Use synthetic data for testing
-uv run python regrex/inference.py \
+uv run python regrex/interpret.py \
   data=inference/synthetic \
   data.n_sequences=10 \
-  task=contributions
+  method=contributions
 
 # Load from zarr genome dataset
 uv run python regrex/inference.py \
   data=inference/zarr \
   data.zarr_root=/path/to/dataset.zarr \
   data.test_chroms=[chr1,chr3] \
-  task=embeddings
+  method=embeddings
 
 # Load from a FASTA file
 uv run python regrex/inference.py \
   data=inference/fasta \
   data.file_path=sequences.fa \
-  task=embeddings
+  method=embeddings
 ```
 
 ### Output Structure
@@ -584,195 +580,58 @@ Here are examples of seqlet visualizations showing the top 5 most important sequ
 
 *Each seqlet visualization shows the attribution pattern as a sequence logo within the identified important region.*
 
-## Running Full Interpretability Pipeline
+## Configuring Interpretation Methods
 
-The `scripts/interpret_model.py` script provides a complete pipeline for running all three analyses with Hydra configuration.
-
-### Basic Usage
-
-For a complete interpretability analysis on a finetuned checkpoint:
-
-```bash
-# Use default settings (uses checkpoint path from config)
-uv run python scripts/interpret_model.py
-
-# Use quick analysis preset (faster, fewer shuffles)
-uv run python scripts/interpret_model.py analysis=interpret/quick
-
-# Override device setting
-uv run python scripts/interpret_model.py device=cuda
-
-# Combine multiple overrides
-uv run python scripts/interpret_model.py analysis=interpret/quick device=cuda
-```
-
-### Analysis Presets
-
-**`standard` (default):**
-
-- 20 shuffles for attribution
-- Tests 3 motifs (GATA, E-box, Ets)
-- Position-specific testing
-- Comprehensive analysis for publication
-
-**`quick`:**
-
-- 5 shuffles for attribution
-- Tests 2 motifs
-- Skips position testing
-- Faster for exploratory work
-
-### Configuration
-
-Default settings are in `conf/analysis/interpret/standard.yaml`:
-
-```yaml
-attribution:
-  enabled: true
-  targets:
-    mode: single  # Options: single, list, range, pattern, all
-    index: 0      # For mode=single
-  species: human
-  n_shuffles: 20
-  batch_size: 1
-
-marginalization:
-  enabled: true
-  motifs:
-    - GATAA    # GATA factor
-    - CACGTG   # E-box
-    - CAGCTG   # Ets factor
-
-seqlets:
-  enabled: true
-  motifs_file: data/test_motifs.meme
-```
-
-### Key Overrides
-
-Override any setting via command line:
+`conf/config_interpret.yaml` selects one method per invocation, defaulting to `contributions`.
+The available presets are `contributions`, `seqlets`, `saturation_mutagenesis`,
+`marginalization`, and `genomic_region`. Their settings live in `conf/method/`.
+Genomic visualization settings belong under `method.visualization`.
 
 ```bash
-# Change device
-python scripts/interpret_model.py device=cuda
-
 # Adjust attribution shuffles
-python scripts/interpret_model.py analysis.attribution.n_shuffles=10
+uv run python regrex/interpret.py \
+  data.file_path=sequences.tsv \
+  method=contributions \
+  method.backend=tangermeme \
+  method.n_shuffles=10
 
 # Test different motifs
-python scripts/interpret_model.py \
-    analysis.marginalization.motifs=[GATAA,TACAGT,CAGCTG]
+uv run python regrex/interpret.py \
+  data.file_path=sequences.tsv \
+  method=marginalization \
+  'method.motifs=[GATAA,TACAGT,CAGCTG]'
 
-# Change output directory
-python scripts/interpret_model.py output_dir=my_analysis_output
-
-# Use specific checkpoint
-python scripts/interpret_model.py checkpoint=path/to/model.ckpt
+# Synthetic-sequence example with custom motifs and positions
+uv run python regrex/interpret.py --config-name=example_marginalization
 ```
 
-### Output
-
-The analysis generates:
-
-- **Attribution visualizations**: Importance tracks and attribution logos
-- **Motif effects**: Quantified effects of regulatory motifs (GATA, E-box, Ets)
-- **Position analysis**: Motif effects at different sequence positions
-- **Seqlet discoveries**: Important sequence patterns matched to known motifs
-- **Plots**: Saved to `interpretability_plots/` (or custom `output_dir`)
-- **Config**: Saved to `hydraruns/interpret_run/` for reproducibility
+The marginalization example composes the same method preset and overrides only its
+example-specific settings. Outputs and the resolved configuration are written to
+the Hydra run directory; override `hydra.run.dir` to choose another location.
 
 ## Selecting Targets for Analysis
 
 For multi-output models (e.g., Enformer with 5000+ tracks), you can select which outputs to analyze using flexible target selection strategies.
 
-### Target Selection Modes
-
-#### 1. Single Target (Default)
-
-Analyze one specific track:
-
-```bash
-python scripts/interpret_model.py \
-    analysis.attribution.targets.mode=single \
-    analysis.attribution.targets.index=42
-```
-
-#### 2. List of Targets
-
-Analyze specific tracks by index:
+For contributions, set `method.targets` to a track index, a list of indices,
+`all` (use cautiously for models with many outputs), a track name, or a
+case-insensitive regular expression searched in the model's track names for the
+species the rows are predicted with (root `species` or `data.species_column`). Each
+selected track is explained separately.
 
 ```bash
-python scripts/interpret_model.py \
-    analysis.attribution.targets.mode=list \
-    analysis.attribution.targets.indices=[0,5,10,42,100]
+# Analyze specific tracks
+uv run python regrex/interpret.py \
+  data.file_path=sequences.tsv \
+  method=contributions \
+  'method.targets=[0,5,10]'
+
+# Explain every track whose name matches (Enformer names use _ for spaces and colons)
+uv run python regrex/interpret.py \
+  data.file_path=sequences.tsv \
+  method=contributions \
+  'method.targets=DNASE_K562'
 ```
-
-#### 3. Range of Targets
-
-Analyze a range of consecutive tracks:
-
-```bash
-python scripts/interpret_model.py \
-    analysis.attribution.targets.mode=range \
-    analysis.attribution.targets.start=0 \
-    analysis.attribution.targets.end=50 \
-    analysis.attribution.targets.step=10
-```
-
-#### 4. Pattern Matching
-
-Find and analyze tracks matching description patterns (most flexible!):
-
-```bash
-# All K562 DNase tracks
-python scripts/interpret_model.py \
-    analysis.attribution.targets.mode=pattern \
-    'analysis.attribution.targets.patterns=["DNASE:K562"]'
-
-# Multiple patterns (DNase and ChIP-seq for H3K27ac)
-python scripts/interpret_model.py \
-    analysis.attribution.targets.mode=pattern \
-    'analysis.attribution.targets.patterns=["DNASE:K562","CHIP:.*H3K27ac"]'
-```
-
-#### 5. All Targets
-
-Analyze all available tracks (use with caution!):
-
-```bash
-python scripts/interpret_model.py \
-    analysis.attribution.targets.mode=all \
-    analysis.attribution.targets.max_targets=100  # Safety limit
-```
-
-### Preset Target Configurations
-
-Use curated target sets for common analyses:
-
-```bash
-# K562 cell line core epigenetic marks
-python scripts/interpret_model.py \
-    +analysis/interpret/targets=k562_epigenome
-
-# All DNase hypersensitivity tracks
-python scripts/interpret_model.py \
-    +analysis/interpret/targets=dnase_all
-
-# CAGE transcription start sites
-python scripts/interpret_model.py \
-    +analysis/interpret/targets=cage
-
-# First 10 tracks (for quick testing)
-python scripts/interpret_model.py \
-    +analysis/interpret/targets=test_10
-```
-
-Available presets in `conf/analysis/interpret/targets/`:
-
-- `k562_epigenome.yaml` - Core epigenetic marks for K562
-- `dnase_all.yaml` - All DNase hypersensitivity tracks
-- `cage.yaml` - CAGE transcription measurements
-- `test_10.yaml` - First 10 tracks for testing
 
 ### Discovering Available Targets
 
@@ -791,9 +650,6 @@ python scripts/list_targets.py --query "CHIP:.*H3K27ac"
 # Show first 20 tracks
 python scripts/list_targets.py --range 0:20
 
-# Test what a config file would select
-python scripts/list_targets.py --test-config conf/analysis/interpret/targets/k562_epigenome.yaml
-
 # Export results to file
 python scripts/list_targets.py --query "K562" --export k562_tracks.tsv
 ```
@@ -803,70 +659,17 @@ python scripts/list_targets.py --query "K562" --export k562_tracks.tsv
 When analyzing multiple targets, control output behavior:
 
 ```yaml
-attribution:
-  targets:
-    mode: list
-    indices: [0, 5, 10]
+defaults:
+  - config_interpret
+  - override method: contributions
+  - _self_
 
+method:
+  targets: [0, 5, 10]
   multi_target:
     save_individual: true        # Save each target separately
     output_subdir: "by_target"   # Subdirectory for results
     aggregate: false             # Compute aggregate statistics
-```
-
-Results are saved as:
-
-```text
-interpretability_plots/
-├── by_target/
-│   ├── attributions_target_0.pt
-│   ├── attributions_target_5.pt
-│   └── attributions_target_10.pt
-├── attribution_logo.png        # From first target
-└── importance_track.png
-```
-
-Each saved file contains:
-
-```python
-{
-    'attributions': torch.Tensor,  # Attribution scores
-    'importance': torch.Tensor,    # Summed importance
-    'target_idx': int,             # Target index
-    'target_info': dict,           # Metadata (description, etc.)
-}
-```
-
-### Example Workflows
-
-**Analyze specific cell type:**
-
-```bash
-# Find K562 tracks
-python scripts/list_targets.py --query "K562" --max-results 20
-
-# Analyze selected K562 tracks
-python scripts/interpret_model.py \
-    analysis.attribution.targets.mode=pattern \
-    'analysis.attribution.targets.patterns=["DNASE:K562","CHIP:K562"]'
-```
-
-**Compare across cell types:**
-
-```bash
-# Analyze DNase in multiple cell types
-python scripts/interpret_model.py \
-    analysis.attribution.targets.mode=pattern \
-    'analysis.attribution.targets.patterns=["DNASE:K562","DNASE:GM12878","DNASE:HepG2"]'
-```
-
-**Quick exploratory analysis:**
-
-```bash
-# Test on first 10 tracks
-python scripts/interpret_model.py \
-    +analysis/interpret/targets=test_10 \
-    analysis.attribution.n_shuffles=5
 ```
 
 ## Model Wrappers
@@ -971,9 +774,9 @@ Cross-check computational predictions with:
 
 ## Command-Line Interface
 
-All interpretation methods can be run via `inference.py` without writing Python code.
+All interpretation methods can be run via `interpret.py` without writing Python code.
 
-**Note:** `inference.py` accepts sequences from a TSV/CSV file or a FASTA file.
+**Note:** `interpret.py` accepts sequences from a TSV/CSV file or a FASTA file.
 
 TSV/CSV format (default, `data.file_path=sequences.tsv`):
 
@@ -996,66 +799,67 @@ TTGGTTGGTTGGTTGGTTGGTTGG...
 
 ```bash
 # Gradient-based contributions (fast, model-agnostic)
-uv run python regrex/inference.py \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
-  task=contributions \
-  contributions.backend=gradient \
-  contributions.method=saliency_map \
-  contributions.target_idx=0 \
-  contributions.n_sequences=10
+  method=contributions \
+  method.backend=gradient \
+  method.algorithm=saliency \
+  method.target_idx=0 \
+  method.n_sequences=10
 
 # Tangermeme-based contributions (robust, Enformer-optimized)
-uv run python regrex/inference.py \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
-  task=contributions \
-  contributions.backend=tangermeme \
-  contributions.target_idx=0 \
-  contributions.n_shuffles=20 \
-  contributions.n_sequences=5
+  method=contributions \
+  method.backend=tangermeme \
+  method.target_idx=0 \
+  method.n_shuffles=20 \
+  method.n_sequences=5
 ```
 
 ### Seqlet discovery
 
 ```bash
-uv run python regrex/inference.py \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
-  task=seqlets \
-  seqlets.target_idx=0 \
-  seqlets.n_shuffles=20 \
-  seqlets.motifs_file=data/jaspar_motifs.meme \
-  seqlets.plot_top_n=10
+  method=seqlets \
+  method.target_idx=0 \
+  method.n_shuffles=20 \
+  method.motifs_file=data/jaspar_motifs.meme \
+  method.plot_top_n=10
 ```
 
 ### Genomic region visualization
 
 ```bash
-# Requires TSV with columns: sequence, chromosome, start, end
-uv run python regrex/inference.py \
+# Requires TSV with columns: sequence, chrom, start, end
+uv run python regrex/interpret.py \
   data.file_path=genomic_regions.tsv \
-  task=genomic_region \
-  genomic_region.target_idx=0 \
-  genomic_region.fasta_file=genome.fa \
-  genomic_region.bigwig_file=experiment.bw \
-  genomic_region.gtf_file=genes.gtf \
-  genomic_region.enhancer_file=enhancers.tsv \
-  genomic_region.phylop_file=phylop.bw
+  method=genomic_region \
+  method.target_track=0 \
+  method.fasta_file=genome.fa \
+  method.bigwig_file=experiment.bw \
+  method.gtf_file=genes.gtf \
+  method.enhancer_file=enhancers.tsv \
+  method.phylop_file=phylop.bw
 ```
 
 ### Configuration files
 
-All parameters can be set in YAML config files. See `conf/config_inference.yaml` for full options.
+All parameters can be set in YAML config files. See `conf/config_interpret.yaml` and `conf/method/` for interpretation options,
+or `conf/config_inference.yaml` and `conf/method/embeddings.yaml` for embeddings.
 
 **Key differences from programmatic API:**
 
-- `inference.py` supports both gradient and tangermeme backends for contributions
+- `interpret.py` supports both gradient and tangermeme backends for contributions
 - Automatically handles data loading from TSV/CSV files and FASTA files (use `data=inference/fasta`)
 - Saves outputs to organized directories with Hydra
-- Each task requires a separate invocation: run `task=contributions`, then `task=seqlets`, then `task=genomic_region`
+- Each method requires a separate invocation: run `method=contributions`, then `method=seqlets`, then `method=genomic_region`
 
 ## Additional Resources
 
-- Example scripts: `scripts/interpret_model.py`
-- Configuration: `conf/config_interpret.yaml`, `conf/analysis/interpret/standard.yaml`
+- Entrypoints: `regrex/interpret.py`, `regrex/inference.py`
+- Configuration: `conf/config_interpret.yaml`, `conf/config_inference.yaml`, `conf/method/`
 - Model wrappers: `regrex/interpretation/tangermeme/wrappers.py`
 - Attribution implementation: `regrex/interpretation/tangermeme/attribution.py`
 - Marginalization implementation: `regrex/interpretation/tangermeme/marginalization.py`

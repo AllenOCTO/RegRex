@@ -1,0 +1,3 @@
+zarr_root: tests/fixtures/toy_dataset/dataset.zarr
+mode: single-species
+species: Homo_sapiens

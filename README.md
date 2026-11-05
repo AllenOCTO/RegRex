@@ -1,8 +1,16 @@
-# RegRex
+<p align="center">
+  <img src="docs/assets/regrex-logo.png" alt="RegRex logo: a T. rex in a lab coat playing a DNA double helix like a guitar" width="240">
+</p>
 
-[![Tests](https://github.com/AllenOCTO/RegRex/actions/workflows/tests.yaml/badge.svg)](https://github.com/AllenOCTO/RegRex/actions/workflows/tests.yaml) [![Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/kzkedzierska/dd884a31d816f6ae1bf64e411ca2ae7b/raw/coverage.json)](https://github.com/AllenOCTO/RegRex/actions/workflows/tests.yaml) [![Pre-commit checks](https://github.com/AllenOCTO/RegRex/actions/workflows/style_and_format_checks.yaml/badge.svg)](https://github.com/AllenOCTO/RegRex/actions/workflows/style_and_format_checks.yaml)
+<h1 align="center">RegRex</h1>
 
-Decoding the regex of regulatory DNA. A modular framework for regulatory genomics: train and evaluate sequence-to-function models (Enformer, Borzoi, AlphaGenome, DilatedCNN), interpret their predictions (attribution, in silico mutagenesis, motif analysis), design synthetic cell-type-specific enhancers via gradient-based optimization, and predict the effects of non-coding variants.
+<p align="center"><strong>Decoding the regex of regulatory DNA.</strong></p>
+
+[![Tests](https://github.com/AllenOCTO/RegRex/actions/workflows/tests.yaml/badge.svg)](https://github.com/AllenOCTO/RegRex/actions/workflows/tests.yaml) [![Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/kzkedzierska/dd884a31d816f6ae1bf64e411ca2ae7b/raw/coverage.json)](https://github.com/AllenOCTO/RegRex/actions/workflows/tests.yaml) [![Pre-commit checks](https://github.com/AllenOCTO/RegRex/actions/workflows/style_and_format_checks.yaml/badge.svg)](https://github.com/AllenOCTO/RegRex/actions/workflows/style_and_format_checks.yaml) [![GPU tests](https://github.com/AllenOCTO/RegRex/actions/workflows/gpu-tests-beaker.yaml/badge.svg)](https://github.com/AllenOCTO/RegRex/actions/workflows/gpu-tests-beaker.yaml)
+
+A modular framework for regulatory genomics: train and evaluate sequence-to-function models (Enformer, Borzoi, AlphaGenome, DilatedCNN and others), interpret their predictions (attribution, in silico mutagenesis, motif analysis), design synthetic cell-type-specific enhancers, and predict the effects of non-coding variants.
+
+**Why RegRex?** Regex is short for *regular expression*, a pattern that matches text. RegRex is the *regulatory regex*, mapping nature's regular expressions: the transcription factor binding motifs written into regulatory DNA. The T. rex is our mascot, here jamming on a DNA guitar.
 
 > [!WARNING]
 > This project is in beta and under active development. Expect potential breaking changes between versions.
@@ -22,9 +30,9 @@ uv sync
 
 | Workflow | Command |
 |---|---|
-| Train | `uv run python regrex/train.py data=single_species_toy trainer.max_epochs=5 name=quick_train` |
+| Train | `uv run python regrex/train.py data=demo/single_species datamodule=demo/default trainer.max_epochs=5 name=quick_train` |
 | Fine-tune | `uv run python regrex/train.py --config-name config_finetune data=your_data trainer.max_epochs=10 name=finetuned` |
-| Inference | `uv run python regrex/inference.py model=enformer_pretrained data.file_path=seqs.tsv task=embeddings name=infer` |
+| Inference | `uv run python regrex/inference.py model=enformer_pretrained data.file_path=seqs.tsv method=embeddings name=infer` |
 | Generate | `uv run python regrex/generate.py generator=ledidi_example model=enformer_pretrained loss@generator.ledidi_params.output_loss=poisson name=gen` |
 
 All commands accept [Hydra overrides](https://hydra.cc/docs/advanced/override_grammar/basic/). Configs live in `conf/`.

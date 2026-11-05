@@ -235,7 +235,8 @@ manifest:
   entries:
     - entry_type: stage1                      # model x dataset x split benchmarking
       name: bench
-      dataset: single_species_toy
+      dataset: demo/single_species
+      datamodule: demo/default
       splits: [test]
 
     - entry_type: validated_enhancer_eval     # rank metrics on validated enhancers
@@ -266,7 +267,7 @@ from regrex.evaluation.prepare_manifest import (
 )
 
 entries = [
-    build_stage1_entry(dataset="single_species_toy", splits=["test"], name="bench"),
+    build_stage1_entry(dataset="demo/single_species", datamodule="demo/default", splits=["test"], name="bench"),
     build_validated_enhancer_entry(
         csv_path=Path("data/enhancers/motor_cortex_enhancers.csv"),
         target_column="Primary TCP",
@@ -372,10 +373,13 @@ exist in every model (validation is strict), so existing manifests are unaffecte
 
 - **`fasta`** (default): a mapping from assembly name to FASTA path. For a
   single-assembly table you may use the single key `_default`; the
-  `species_column` is then ignored. Sequences are fetched and centered to
-  the model's `input_length`; rows whose region exceeds `input_length` or
-  whose coordinates cannot be resolved are reported in
-  `validated_enhancers__skipped` with `drop_reason="fetch_failed"`.
+  `species_column` is then ignored. Sequences are fetched and centred to
+  the model's `input_length`; regions longer than `input_length` are
+  centre-cropped. Rows that cannot be fetched (malformed or inverted
+  coordinates, unknown assembly, chromosome missing from the FASTA or shorter
+  than `input_length`, region beyond the chromosome end) are reported in
+  `validated_enhancers__skipped` with `drop_reason="fetch_failed"`, and each
+  row's reason is logged.
 - **`sequence_column`**: when set, sequences come straight from this column and
   are centre-cropped/padded to `model.input_length` via `SequenceData` (same
   encoding path as inference), so length differences are handled rather than

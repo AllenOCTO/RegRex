@@ -1,7 +1,8 @@
 """
 Integration tests for unified finetuning system.
 
-Tests adapter registry, freezing utilities, and BaseLightningModule finetuning mode.
+Tests adapters, head configs through the shared head builder, freezing utilities, and
+BaseLightningModule finetuning mode.
 """
 
 from unittest.mock import MagicMock, patch
@@ -11,13 +12,22 @@ import torch
 import torch.nn as nn
 
 from regrex.models.base import BaseModel
-from regrex.models.head_adapters import GenericHeadAdapter, get_adapter_for_model
+from regrex.models.head_adapters import GenericHeadAdapter
+from regrex.models.head_builder import attach_head
 from regrex.training.freezing import (
     apply_freezing_config,
     freeze_all_except_groups,
     freeze_named_groups,
 )
 from regrex.utils.sequence_encoding import NUM_BASES
+
+
+def _mlp_head(in_features: int, num_tracks: int) -> nn.Module:
+    """Custom head factory, importable so a head config can name it with ``_partial_``."""
+    return nn.Sequential(nn.Linear(in_features, 16), nn.ReLU(), nn.Linear(16, num_tracks))
+
+
+_GENERIC_HEAD = {"_target_": "regrex.models.head_adapters.GenericHeadAdapter", "head_attr_name": "classifier"}
 
 
 class MockModel(BaseModel):
@@ -222,21 +232,38 @@ class TestAdapterRegistry:
             adapter = GenericHeadAdapter(model, num_tracks=20, head_attr_name="classifier")
             assert adapter.freezing_structure == {}
 
-    def test_adapter_registry(self):
-        """Test adapter registry selects correct adapter."""
+    def test_head_config_target_selects_adapter(self):
+        """The head config's _target_ names the adapter class the builder constructs."""
         model = MockModel(num_tracks=10)
 
-        # Generic adapter
-        adapter = get_adapter_for_model(model=model, model_type="generic", num_tracks=20, head_attr_name="classifier")
+        adapter, resolved = attach_head(model, _GENERIC_HEAD, num_tracks=20, input_length=None)
         assert isinstance(adapter, GenericHeadAdapter)
         assert adapter.num_tracks == 20
+        assert resolved == _GENERIC_HEAD
 
-    def test_unknown_adapter_type_raises(self):
-        """Test that unknown adapter type raises ValueError."""
+    def test_head_config_without_target_raises(self):
         model = MockModel(num_tracks=10)
 
-        with pytest.raises(ValueError, match="Unknown adapter type"):
-            get_adapter_for_model(model=model, model_type="unknown_type", num_tracks=20, head_attr_name="classifier")
+        with pytest.raises(ValueError, match="no '_target_'"):
+            attach_head(model, {"head_attr_name": "classifier"}, num_tracks=20, input_length=None)
+
+    def test_head_rejects_backbone_it_does_not_accept(self):
+        """A model-specific adapter names its accepted backbone class in the error."""
+        model = MockModel(num_tracks=10)
+
+        with pytest.raises(ValueError, match=r"DilatedCNNAdapter accepts \('DilatedCNN',\) backbones; got MockModel"):
+            attach_head(
+                model,
+                {"_target_": "regrex.models.head_adapters.DilatedCNNAdapter"},
+                num_tracks=20,
+                input_length=None,
+            )
+
+    def test_head_config_rejects_builder_owned_keys(self):
+        model = MockModel(num_tracks=10)
+
+        with pytest.raises(ValueError, match="'num_tracks', which the head builder fills"):
+            attach_head(model, {**_GENERIC_HEAD, "num_tracks": 3}, num_tracks=20, input_length=None)
 
     def test_adapter_is_base_model_instance(self):
         """Adapters are proper BaseModel instances and expose the full BaseModel API."""
@@ -314,25 +341,20 @@ class TestGenericHeadFactory:
                 head_factory=lambda in_features, num_tracks: (in_features, num_tracks),
             )
 
-    def test_head_factory_flows_through_registry(self):
-        """head_factory passes through get_adapter_for_model kwargs."""
+    def test_head_factory_flows_through_head_config(self):
+        """A head config names head_factory with _partial_; the builder instantiates it."""
         model = MockModel(num_tracks=10)
+        head_factory = {"_target_": f"{__name__}._mlp_head", "_partial_": True}
 
-        def mlp_head(in_features: int, num_tracks: int) -> nn.Module:
-            return nn.Sequential(nn.Linear(in_features, 16), nn.ReLU(), nn.Linear(16, num_tracks))
-
-        adapter = get_adapter_for_model(
-            model=model,
-            model_type="generic",
-            num_tracks=20,
-            head_attr_name="classifier",
-            head_factory=mlp_head,
+        adapter, resolved = attach_head(
+            model, {**_GENERIC_HEAD, "head_factory": head_factory}, num_tracks=20, input_length=None
         )
         assert isinstance(adapter, GenericHeadAdapter)
         assert isinstance(model.classifier, nn.Sequential)
+        assert resolved["head_factory"] == head_factory  # the saved config stays a config
 
     def test_dilated_cnn_adapter_forwards_head_factory(self):
-        """DilatedCNNAdapter forwards head_factory to its inner GenericHeadAdapter."""
+        """DilatedCNNAdapter uses head_factory for construction-time readout replacement."""
         from regrex.models.head_adapters import DilatedCNNAdapter
 
         def mlp_head(in_features: int, num_tracks: int) -> nn.Module:
@@ -405,21 +427,6 @@ class TestBorzoiHeadFactory:
 
         with pytest.raises(TypeError, match="nn.Module"):
             BorzoiAdapter(wrapper, num_tracks=5, head_factory=lambda in_features, num_tracks: (in_features, num_tracks))
-
-    def test_head_factory_flows_through_registry(self):
-        """head_factory passes through get_adapter_for_model kwargs to BorzoiAdapter."""
-        wrapper = MockBorzoiWrapper(num_tracks=10, in_channels=32)
-
-        adapter = get_adapter_for_model(
-            model=wrapper,
-            model_type="borzoi",
-            num_tracks=5,
-            head_factory=self._conv_head,
-        )
-        from regrex.models.head_adapters import BorzoiAdapter
-
-        assert isinstance(adapter, BorzoiAdapter)
-        assert isinstance(wrapper.model._heads["human"], nn.Sequential)
 
 
 class TestFreezingUtilities:
@@ -521,6 +528,7 @@ class TestFreezingStructureWithRealModels:
     """Validate adapter freezing_structure paths against real pretrained models."""
 
     @pytest.mark.slow
+    @pytest.mark.heavy("downloads the pretrained Enformer weights from the Hugging Face Hub")
     def test_enformer_adapter_freezing_structure_names_are_valid(self):
         from regrex.models.enformer import EnformerWrapper
         from regrex.models.head_adapters import EnformerAdapter
@@ -535,6 +543,7 @@ class TestFreezingStructureWithRealModels:
                 )
 
     @pytest.mark.slow
+    @pytest.mark.heavy("downloads the pretrained Borzoi weights from the Hugging Face Hub")
     def test_borzoi_adapter_freezing_structure_names_are_valid(self):
         from regrex.models.borzoi import BorzoiWrapper
         from regrex.models.head_adapters import BorzoiAdapter
@@ -592,6 +601,7 @@ class TestAlphaGenomeAdapterFreezingStructure:
         assert any("embedder_1bp" in p for p in embedder_paths)
 
     @pytest.mark.slow
+    @pytest.mark.heavy("downloads the pretrained AlphaGenome weights (multi-GB) from the Hugging Face Hub")
     def test_alphagenome_adapter_freezing_structure_names_are_valid(self):
         """All freezing_structure paths must match real named modules (requires download)."""
         from regrex.models.alphagenome import AlphaGenomeWrapper
@@ -708,16 +718,6 @@ class TestDilatedCNNAdapter:
         # Paths should be prefixed with "base_model."
         assert all(p.startswith("base_model.") for paths in structure.values() for p in paths)
 
-    def test_dilated_cnn_adapter_in_registry(self):
-        """get_adapter_for_model should return a DilatedCNNAdapter for model_type='dilated_cnn'."""
-        from regrex.models.head_adapters import DilatedCNNAdapter
-
-        model = self._make_dilated_cnn_mock()
-        adapter = get_adapter_for_model(model=model, model_type="dilated_cnn", num_tracks=30)
-
-        assert isinstance(adapter, DilatedCNNAdapter)
-        assert adapter.num_tracks == 30
-
     def test_dilated_cnn_adapter_ignores_extra_kwargs(self):
         """DilatedCNNAdapter should silently ignore unrecognised kwargs."""
         from regrex.models.head_adapters import DilatedCNNAdapter
@@ -786,7 +786,7 @@ class TestMultiSpeciesFinetuningGuard:
 
         finetuning_config = {
             "pretrained_model": {"_target_": "dummy"},
-            "adapter": {"model_type": "generic", "head_attr_name": "classifier"},
+            "adapter": _GENERIC_HEAD,
         }
         dict_target_names = {"human": ["track_0", "track_1"], "mouse": ["track_2"]}
 

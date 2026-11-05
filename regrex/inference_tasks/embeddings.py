@@ -4,11 +4,10 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import pandas as pd
-import seaborn as sns
 import torch
 from omegaconf import DictConfig, OmegaConf
 
-from regrex.data.base import BaseSequenceData
+from regrex.data.inputs.base import BaseSequenceData
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
@@ -25,13 +24,13 @@ def run_embeddings(
 
     Output filenames default to ``embeddings.pt``, ``metadata_with_embeddings.tsv``,
     and ``{umap,tsne,pca}.png`` but can be overridden via the config:
-    ``embeddings.embeddings_filename``, ``embeddings.metadata_filename``, and
-    ``embeddings.{umap,tsne,pca}.filename``.
+    ``method.embeddings_filename``, ``method.metadata_filename``, and
+    ``method.{umap,tsne,pca}.filename``.
 
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying encoded sequences and optional metadata.
-        cfg: Full inference config.
+        cfg: Full config with embedding parameters in ``method``.
         output_dir: Directory for saved outputs.
 
     Returns:
@@ -39,7 +38,7 @@ def run_embeddings(
     """
     from regrex.interpretation import extract_layer_embeddings
 
-    emb_cfg = cfg.embeddings
+    emb_cfg = cfg.method
     species_col = cfg.data.get("species_column")
     default_species = cfg.get("species")
     meta = seq_data.metadata_df if seq_data.metadata_df is not None else pd.DataFrame(index=range(len(seq_data)))
@@ -211,33 +210,23 @@ def _plot_scatter(
     dpi: int = 300,
 ) -> None:
     """Save a scatter plot with one panel per colour column."""
-    sns.set_theme(style="whitegrid", context="paper", font_scale=1.2)
-    fig, axes = plt.subplots(1, len(color_cols), figsize=(7 * len(color_cols), 6))
-    if len(color_cols) == 1:
-        axes = [axes]
-    for ax, col in zip(axes, color_cols, strict=True):
-        n_unique = meta[col].nunique()
-        palette = "tab20" if n_unique > 10 else "Set2"
-        sns.scatterplot(
-            data=meta,
-            x=x_col,
-            y=y_col,
-            hue=col,
-            ax=ax,
-            s=15,
-            alpha=0.7,
-            edgecolor="none",
-            palette=palette,
-        )
-        ax.set_title(f"Coloured by {col}")
-        ax.legend(
-            bbox_to_anchor=(1.02, 1),
-            loc="upper left",
-            frameon=False,
-            markerscale=2,
-            fontsize=9,
-        )
-    plt.tight_layout()
-    fig.savefig(output_dir / filename, dpi=dpi, bbox_inches="tight")
-    plt.close(fig)
+    from regrex.plotting import ordered_colors, publication_style
+
+    with publication_style():  # stays active while drawing, so every font matches
+        fig, axes = plt.subplots(1, len(color_cols), figsize=(4.0 * len(color_cols), 3.4), squeeze=False)
+        for ax, col in zip(axes[0], color_cols, strict=True):
+            categories = meta[col].astype(str)
+            colors = ordered_colors(sorted(categories.unique()))
+            for name, color in colors.items():
+                rows = categories == name
+                ax.scatter(
+                    meta.loc[rows, x_col], meta.loc[rows, y_col], s=6, alpha=0.7, color=color, linewidths=0, label=name
+                )
+            ax.set_xlabel(x_col)
+            ax.set_ylabel(y_col)
+            ax.set_title(f"Coloured by {col}")
+            ax.legend(bbox_to_anchor=(1.02, 1), loc="upper left", markerscale=2, ncol=1 + len(colors) // 20)
+        fig.tight_layout()
+        fig.savefig(output_dir / filename, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
     logger.info(f"Saved plot to {output_dir / filename}")

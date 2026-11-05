@@ -1,0 +1,4 @@
+# Replace the AlphaGenome modality head with a new randomly-initialized head.
+_target_: regrex.models.head_adapters.AlphaGenomeAdapter
+modality: atac               # must match the checkpoint's primary_modality
+primary_resolution: 128      # must match the checkpoint's primary_resolution

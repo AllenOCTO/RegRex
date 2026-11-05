@@ -2,7 +2,7 @@
 
 import torch
 
-from regrex.data.synthetic import (
+from regrex.data.inputs.synthetic import (
     generate_synthetic_sequence,
     generate_synthetic_sequences_batch,
     load_synthetic_sequences,

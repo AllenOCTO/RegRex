@@ -1,14 +1,18 @@
 """Enformer wrapper for single-species training (Mode 1)."""
 
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
 import torch
 import torch.nn as nn
+from einops import rearrange
 from enformer_pytorch import Enformer
+from torch.utils.checkpoint import checkpoint_sequential
 
-from regrex.models.base import BaseModel
+from regrex.models.base import BaseModel, ModelConstraints
+from regrex.models.output_crop import ExactOutputCrop
 from regrex.utils.logger import setup_logger
 
 if TYPE_CHECKING:
@@ -23,6 +27,19 @@ ENFORMER_DEFAULT_INPUT_LENGTH: int = 196_608
 ENFORMER_DEFAULT_BIN_SIZE: int = 128
 ENFORMER_DEFAULT_OUTPUT_BINS: int = 896
 ENFORMER_DEFAULT_DIM: int = 1536
+
+
+# Upstream (enformer-pytorch) does not expose use_reentrant; this shim enables
+# non-reentrant checkpointing for DDP with unused-parameter detection. Keep
+# until upstream supports selecting that mode.
+def _trunk_checkpointed_non_reentrant(model: Any, x: torch.Tensor) -> torch.Tensor:
+    x = rearrange(x, "B L C -> B C L")
+    x = model.stem(x)
+    x = model.conv_tower(x)
+    x = rearrange(x, "B C L -> B L C")
+    x = checkpoint_sequential(model.transformer, len(model.transformer), x, use_reentrant=False)
+    x = model.crop_final(x)
+    return model.final_pointwise(x)
 
 
 def load_pretrained_target_names(
@@ -67,6 +84,48 @@ def load_pretrained_target_names(
     return target_names
 
 
+def _set_output_crop(enformer: Enformer, output_bins: int) -> None:
+    """Make *enformer* return exactly ``output_bins`` bins, in place of its upstream crop."""
+    from enformer_pytorch.modeling_enformer import TargetLengthCrop
+
+    trunk = enformer._trunk
+    if not isinstance(trunk[-2], TargetLengthCrop):
+        msg = (
+            f"Expected the upstream Enformer crop at _trunk[-2], found {type(trunk[-2]).__name__}; "
+            "the installed enformer-pytorch layout changed."
+        )
+        logger.error(msg)
+        raise TypeError(msg)
+    crop = ExactOutputCrop(output_bins)
+    # Normal execution runs ``_trunk`` (so ``_trunk[-2]``); checkpointed execution calls
+    # ``crop_final`` directly. Both must be the same instance so ``set_target_length`` (which
+    # writes ``_trunk[-2].target_length``) reaches either path.
+    trunk[-2] = crop
+    enformer.crop_final = crop
+    enformer.target_length = output_bins
+
+
+def _output_crop(enformer: Enformer) -> ExactOutputCrop:
+    """The shared crop installed by :func:`_set_output_crop`."""
+    crop = enformer.crop_final
+    if not isinstance(crop, ExactOutputCrop) or enformer._trunk[-2] is not crop:
+        msg = "Enformer output crop was replaced after construction; expected the shared ExactOutputCrop."
+        logger.error(msg)
+        raise TypeError(msg)
+    return crop
+
+
+def _check_target_length(target_length: int | None, output_bins: int) -> None:
+    """Reject an upstream ``target_length`` that contradicts ``output_bins`` (the crop length)."""
+    if target_length is not None and target_length != output_bins:
+        msg = (
+            f"Enformer target_length={target_length} contradicts output_bins={output_bins}: output_bins sets "
+            "the output crop. Set output_bins only and remove target_length."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+
 class EnformerWrapper(BaseModel):
     """
     Enformer wrapper that provides a consistent interface for both
@@ -74,6 +133,9 @@ class EnformerWrapper(BaseModel):
 
     Inherits from :class:`BaseModel` to satisfy the common model API.
     """
+
+    # Crop rule: output_bins <= input_length // bin_size (the target-length crop cannot grow).
+    constraints = ModelConstraints("profile")
 
     def __init__(
         self,
@@ -98,11 +160,17 @@ class EnformerWrapper(BaseModel):
             use_checkpointing: Enable gradient checkpointing to save memory.
             input_length: Input sequence length in base pairs.
             bin_size: Base pairs per output bin.
-            output_bins: Number of output bins.
+            output_bins: Number of output bins; the trunk output is cropped to exactly this many
+                (:class:`ExactOutputCrop`).
             dim: Model hidden dimension.
-            **enformer_kwargs (Any): Extra kwargs forwarded to ``Enformer.from_hparams``.
+            **enformer_kwargs (Any): Extra kwargs forwarded to ``Enformer.from_hparams``. A
+                ``target_length`` must equal ``output_bins``; omit it.
+
+        Raises:
+            ValueError: ``target_length`` differs from ``output_bins``.
         """
         super().__init__()
+        _check_target_length(enformer_kwargs.pop("target_length", None), output_bins)
 
         self.output_heads = output_heads
         self.is_single_head = len(output_heads) == 1
@@ -111,6 +179,9 @@ class EnformerWrapper(BaseModel):
         self._input_length = input_length
         self._bin_size = bin_size
         self._output_bins = output_bins
+        self.constraints.check(
+            input_length=input_length, bin_size=bin_size, output_bins=output_bins, subject="EnformerWrapper"
+        )
 
         self.model = Enformer.from_hparams(
             dim=dim,
@@ -119,8 +190,13 @@ class EnformerWrapper(BaseModel):
             output_heads=output_heads,
             dropout_rate=dropout_rate,
             use_checkpointing=use_checkpointing,
+            target_length=output_bins,
             **enformer_kwargs,
         )
+        _set_output_crop(self.model, output_bins)
+        if use_checkpointing:
+            # partial preserves the module-level function when spawn workers pickle the model.
+            self.model.trunk_checkpointed = partial(_trunk_checkpointed_non_reentrant, self.model)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor | dict[str, torch.Tensor]:  # type: ignore[override]
         """
@@ -163,12 +239,30 @@ class EnformerWrapper(BaseModel):
             logger.error(msg)
             raise ValueError(msg)
 
+        self._assert_output_crop()
         output = self.model(x)
 
         if self.is_single_head:
             return next(iter(output.values()))
 
         return output
+
+    def _assert_output_crop(self) -> None:
+        """Re-apply this wrapper's ``output_bins`` to the shared crop before a wrapper forward.
+
+        The upstream fine-tuning adapters (see :meth:`get_finetuning_wrapper`) write
+        ``target_length`` on the same crop instance to match their own targets. The wrapper's
+        declared geometry stays authoritative for wrapper calls, so the crop is reset here
+        rather than left at whatever the last adapter call used.
+        """
+        crop = _output_crop(self.model)
+        if crop.target_length != self._output_bins:
+            logger.debug(
+                "Resetting Enformer output crop from target_length=%s to output_bins=%s for a wrapper forward.",
+                crop.target_length,
+                self._output_bins,
+            )
+            crop.target_length = self._output_bins
 
     @property
     def target_names(self) -> list[str] | dict[str, list[str]]:
@@ -373,7 +467,8 @@ class EnformerWrapper(BaseModel):
             use_tf_gamma: Whether to use TensorFlow gamma positions
             input_length: Input sequence length in base pairs
             bin_size: Base pairs per output bin
-            output_bins: Number of output bins
+            output_bins: Number of output bins; the pretrained model's crop is replaced to return
+                exactly this many (:class:`ExactOutputCrop`).
 
         Returns:
             EnformerWrapper: Instance with loaded pretrained weights.
@@ -387,7 +482,11 @@ class EnformerWrapper(BaseModel):
 
         # Load pretrained Enformer
         logger.info(f"Loading pretrained Enformer model: {model_name}")
+        cls.constraints.check(
+            input_length=input_length, bin_size=bin_size, output_bins=output_bins, subject="EnformerWrapper"
+        )
         enformer_model = enformer_from_pretrained(model_name, use_tf_gamma=use_tf_gamma, token=token)
+        _set_output_crop(enformer_model, output_bins)
         enformer_model.eval()
 
         # Determine targets directory
@@ -459,6 +558,14 @@ class EnformerWrapper(BaseModel):
 
         Returns:
             HeadAdapterWrapper: Instance ready for fine-tuning.
+
+        Note:
+            The adapter shares this wrapper's Enformer and, by default
+            (``auto_set_target_length=True``), sets the output crop to the supplied target's
+            bin count on every call, so adapter targets may have fewer bins than
+            ``output_bins`` and are cropped exactly. Calls through this wrapper
+            (:meth:`forward`, :meth:`forward_onehot`) re-apply ``output_bins`` first, so the
+            wrapper's declared geometry is unaffected by adapter use.
 
         Example:
             >>> wrapper = EnformerWrapper.from_pretrained()

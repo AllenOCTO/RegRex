@@ -6,12 +6,12 @@ import numpy as np
 import pytest
 import torch
 
-from regrex.data.labeled_sequence_data import LabeledSequenceData
-from regrex.data.sequence_classification import (
+from regrex.data.inputs.labeled_sequence_data import LabeledSequenceData
+from regrex.data.loading.sequence_classification import (
     SequenceClassificationDataModule,
     SequenceClassificationDataset,
 )
-from regrex.data.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter
+from regrex.data.preparation.splitters import ColumnSplitter, KFoldSplitter, RandomSplitter
 
 
 def test_dataset_item_shapes_and_onehot():

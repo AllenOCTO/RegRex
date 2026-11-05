@@ -1,30 +1,31 @@
 """
 Model adapters for finetuning.
 
-Provides a registry pattern for wrapping models with new prediction heads
-while maintaining the BaseModel interface. Supports model-specific adapters
-(e.g., EnformerAdapter wrapping enformer_pytorch.HeadAdapterWrapper) and
-a generic fallback for models without custom adapters.
+Adapters are heads that attach at a backbone's implicit ``output`` cut point: they wrap
+a pretrained model, replace its final prediction head and keep the BaseModel interface.
+A head config names the adapter class in ``_target_``; the shared head builder
+(:mod:`regrex.models.head_builder`) checks it against the backbone and builds it.
+Model-specific adapters (e.g. EnformerAdapter wrapping
+enformer_pytorch.HeadAdapterWrapper) sit next to a generic fallback for models without
+custom adapters.
 
 All adapters:
 - Accept a pretrained BaseModel instance and new num_tracks
+- Declare the backbone classes they accept (``accepted_backbones``)
 - Replace the final prediction head with a randomly-initialized head
 - Preserve all BaseModel interface properties and methods
 - Handle integer-encoded input via forward() (not one-hot)
 """
 
 from abc import abstractmethod
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 import torch
 import torch.nn as nn
 
-from regrex.models.base import BaseModel
-from regrex.models.pooling import MeanPool, PoolingStrategy
-from regrex.models.readout_head import ScalarReadoutHead
+from regrex.models.base import BaseModel, CutPoint, ModelConstraints
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import indices_to_onehot
 
 if TYPE_CHECKING:
     from regrex.models.dilated_cnn import DilatedCNN
@@ -56,6 +57,20 @@ class BaseAdapter(BaseModel):
         self.base_model = model
         self.new_num_tracks = num_tracks
         self._target_names: list[str] | dict[str, list[str]] | None = None  # Can be overridden by Lightning module
+
+    @classmethod
+    def accepted_backbones(cls) -> tuple[type[BaseModel], ...] | None:
+        """Backbone classes this adapter can wrap; the default accepts any BaseModel."""
+        return (BaseModel,)
+
+    @classmethod
+    def constraints_for(cls, head_params: Mapping[str, Any], cut: CutPoint | None) -> ModelConstraints | None:
+        """Head-specific geometry rules; ``None`` keeps the backbone's own constraints.
+
+        ``head_params`` are the config parameters; nested ``_target_`` components are not
+        instantiated, so the rules can be checked before anything is built.
+        """
+        return None
 
     @abstractmethod
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -115,6 +130,45 @@ class BaseAdapter(BaseModel):
         return {}
 
 
+class _DelegatingAdapter(BaseAdapter):
+    """Keep adapter metadata while the backbone owns both prediction entry points.
+
+    This wrapper does not replace a readout. Construction-time operations do that;
+    shared delegation forwards optional model arguments without reimplementing pooling,
+    sequence conversion, or other architecture-specific prediction behavior.
+    """
+
+    @property
+    def consumes_content_mask(self) -> bool:
+        return self.base_model.consumes_content_mask
+
+    def forward(self, x: torch.Tensor, content_mask: torch.Tensor | None = None, **kwargs: Any) -> torch.Tensor:
+        """Delegate integer ``(B, L)`` input and optional arguments to the backbone."""
+        if content_mask is not None:
+            kwargs["content_mask"] = content_mask
+        return self.base_model(x, **kwargs)
+
+    def forward_onehot(
+        self,
+        x: torch.Tensor,
+        species: str | None = None,
+        content_mask: torch.Tensor | None = None,
+        **kwargs: Any,
+    ) -> torch.Tensor:
+        """Delegate one-hot ``(B, L, 4)`` input without interrupting gradients."""
+        if content_mask is not None:
+            kwargs["content_mask"] = content_mask
+        return self.base_model.forward_onehot(x, species=species, **kwargs)
+
+    @property
+    def freezing_structure(self) -> dict[str, list[str]]:
+        """Expose the backbone's groups under its registered module path."""
+        return {
+            group: [f"base_model.{path}" for path in paths]
+            for group, paths in self.base_model.freezing_structure.items()
+        }
+
+
 class EnformerAdapter(BaseAdapter):
     """
     Adapter for Enformer models using enformer_pytorch.HeadAdapterWrapper.
@@ -128,6 +182,12 @@ class EnformerAdapter(BaseAdapter):
         >>> adapter = EnformerAdapter(pretrained, num_tracks=50)
         >>> # Now adapter implements BaseModel and can be used for finetuning
     """
+
+    @classmethod
+    def accepted_backbones(cls) -> tuple[type[BaseModel], ...]:
+        from regrex.models.enformer import EnformerWrapper
+
+        return (EnformerWrapper,)
 
     def __init__(
         self,
@@ -247,6 +307,12 @@ class BorzoiAdapter(BaseAdapter):
         >>> adapter = BorzoiAdapter(pretrained, num_tracks=50, species="human")
         >>> # Now adapter implements BaseModel and can be used for finetuning
     """
+
+    @classmethod
+    def accepted_backbones(cls) -> tuple[type[BaseModel], ...]:
+        from regrex.models.borzoi import BorzoiWrapper
+
+        return (BorzoiWrapper,)
 
     def __init__(
         self,
@@ -400,54 +466,37 @@ class BorzoiAdapter(BaseAdapter):
         }
 
 
-# AlphaGenome encoder channel dim (C in the encoder trunk (B, C, T)); default
-# in_channels for the scalar readout head. Overridable for a differently-sized backbone.
-ALPHAGENOME_ENCODER_DIM = 1536
-
-
 class AlphaGenomeAdapter(BaseAdapter):
     """
-    Adapter for AlphaGenome models, with two readout modes.
+    Adapter for AlphaGenome genomic-track finetuning.
 
-    ``readout="tracks"`` (default) — replaces the target-modality head with a fresh
+    Replaces the target-modality head with a fresh
     :class:`~alphagenome_pytorch.heads.GenomeTracksHead` for ``num_tracks`` and runs the
     full pretrained backbone (encoder + transformer tower + embedders), returning binned
-    ``(B, output_bins, C)``. This is genomic-track fine-tuning; the backbone can be frozen
-    via :func:`apply_freezing_config`.
+    ``(B, output_bins, C)``. The backbone can be frozen via :func:`apply_freezing_config`.
 
-    ``readout="scalar"`` — runs only the AlphaGenome *encoder* and hands its per-bin
-    embedding to a shared :class:`~regrex.models.readout_head.ScalarReadoutHead` (masked
-    pooling + linear/MLP), returning one scalar per track ``(B, 1, C)`` — the MPRA
-    activity / scalar-regression readout (encoder resolution ~128 bp). The adapter's only
-    scalar-mode responsibility is the AlphaGenome-specific bit: extracting the encoder and
-    transposing its channels-first ``(B, C, T)`` output to the channels-last ``(B, T, C)``
-    the readout expects. Pooling, the MLP head, and their validation live in
-    ``ScalarReadoutHead``.
-
-    Either mode accepts integer-encoded or one-hot sequences via :meth:`forward` /
-    :meth:`forward_onehot`.
+    Scalar (e.g. MPRA) readouts attach a
+    :class:`~regrex.models.readout_head.ScalarReadoutHead` at the AlphaGenome
+    ``encoder`` cut point through :mod:`regrex.models.head_builder` instead.
 
     Example:
         >>> from regrex.models.alphagenome import AlphaGenomeWrapper
         >>> pretrained = AlphaGenomeWrapper.from_pretrained()
         >>> tracks = AlphaGenomeAdapter(pretrained, num_tracks=50, modality="atac")
-        >>> mpra = AlphaGenomeAdapter(pretrained, num_tracks=1, readout="scalar")  # MPRA
     """
+
+    @classmethod
+    def accepted_backbones(cls) -> tuple[type[BaseModel], ...]:
+        from regrex.models.alphagenome import AlphaGenomeWrapper
+
+        return (AlphaGenomeWrapper,)
 
     def __init__(
         self,
         model: BaseModel,
         num_tracks: int,
-        readout: str = "tracks",
         modality: str = "atac",
         primary_resolution: int = 128,
-        pooling: PoolingStrategy | Mapping[str, Any] | None = None,
-        hidden_sizes: list[int] | None = None,
-        dropout: float = 0.0,
-        activation: str = "relu",
-        in_channels: int = ALPHAGENOME_ENCODER_DIM,
-        input_length: int | None = None,
-        **kwargs,
     ):
         """
         Initialize AlphaGenome adapter.
@@ -455,48 +504,20 @@ class AlphaGenomeAdapter(BaseAdapter):
         Args:
             model: Pretrained :class:`~regrex.models.alphagenome.AlphaGenomeWrapper`.
             num_tracks: Number of output tracks for the new head.
-            readout: ``"tracks"`` (binned ``GenomeTracksHead``, default) or ``"scalar"``
-                (encoder + ``ScalarReadoutHead`` -> one scalar per track).
-            modality: (tracks) Assay modality whose head to replace
+            modality: Assay modality whose head to replace
                 (``"atac"`` | ``"dnase"`` | ``"rna_seq"`` | ``"procap"`` |
                 ``"cage"`` | ``"chip_tf"`` | ``"chip_histone"``).
-            primary_resolution: (tracks) Output resolution in bp (1 or 128).
-            pooling: (scalar) A :class:`~regrex.models.pooling.PoolingStrategy` collapsing
-                the encoder bin axis (e.g. ``MeanPool()``, ``FlattenPool(n_bins=2)``,
-                ``AdaptiveAvgPoolFlatten(4)``, ``CenterCropPool(2)``). Defaults to ``MeanPool()``.
-            hidden_sizes: (scalar) MLP head hidden widths; empty/``None`` = single linear.
-            dropout: (scalar) Dropout after each hidden layer.
-            activation: (scalar) Hidden-layer activation, ``"relu"`` or ``"gelu"``.
-            in_channels: (scalar) Encoder per-bin channel dim (AlphaGenome = 1536).
-            input_length: (scalar) Expected input length in bp; overrides the large native
-                AlphaGenome ``input_length`` so downstream cropping/metadata reflect the
-                short MPRA construct. Delegates to the base model when ``None``.
-            **kwargs: Additional kwargs (ignored, for interface compatibility).
+            primary_resolution: Output resolution in bp (1 or 128).
         """
         super().__init__(model, num_tracks)
 
-        if kwargs:
-            logger.debug(f"Ignoring unused kwargs for AlphaGenomeAdapter: {list(kwargs.keys())}")
+        from alphagenome_pytorch import AlphaGenome
+        from alphagenome_pytorch.heads import GenomeTracksHead
 
         from regrex.models.alphagenome import AlphaGenomeWrapper
 
         if not isinstance(model, AlphaGenomeWrapper):
             raise ValueError(f"AlphaGenomeAdapter expects an AlphaGenomeWrapper instance, got {type(model).__name__}")
-        if readout not in ("tracks", "scalar"):
-            raise ValueError(f"readout must be 'tracks' or 'scalar', got {readout!r}")
-
-        self._readout = readout
-        self._input_length_override = input_length
-
-        if readout == "tracks":
-            self._init_tracks_head(model, num_tracks, modality, primary_resolution)
-        else:
-            self._init_scalar_head(num_tracks, pooling, hidden_sizes, dropout, activation, in_channels)
-
-    def _init_tracks_head(self, model: BaseModel, num_tracks: int, modality: str, primary_resolution: int) -> None:
-        """Binned readout: replace the modality's ``GenomeTracksHead`` and run the full backbone."""
-        from alphagenome_pytorch import AlphaGenome
-        from alphagenome_pytorch.heads import GenomeTracksHead
 
         ag_model = cast(AlphaGenome, model.model)  # the underlying alphagenome_pytorch.AlphaGenome
 
@@ -530,72 +551,17 @@ class AlphaGenomeAdapter(BaseAdapter):
             f"resolution={primary_resolution}bp, num_tracks={num_tracks}"
         )
 
-    @staticmethod
-    def _resolve_pooling(pooling: PoolingStrategy | Mapping[str, Any] | None) -> PoolingStrategy:
-        """Resolve the ``pooling`` argument to a :class:`PoolingStrategy`.
-
-        ``None`` -> :class:`MeanPool`; a strategy object -> itself; a Hydra config mapping
-        (``{_target_: ..., ...}``, as it arrives from a finetuning config) -> instantiated.
-        """
-        if pooling is None:
-            return MeanPool()
-        if isinstance(pooling, PoolingStrategy):
-            return pooling
-        if not isinstance(pooling, Mapping):
-            msg = f"pooling must be a PoolingStrategy or a config mapping, got {type(pooling).__name__}."
-            logger.error(msg)
-            raise ValueError(msg)
-        import hydra
-
-        resolved = hydra.utils.instantiate(pooling)
-        if not isinstance(resolved, PoolingStrategy):
-            msg = f"pooling config must instantiate a PoolingStrategy, got {type(resolved).__name__}."
-            logger.error(msg)
-            raise ValueError(msg)
-        return resolved
-
-    def _init_scalar_head(
-        self,
-        num_tracks: int,
-        pooling: PoolingStrategy | Mapping[str, Any] | None,
-        hidden_sizes: list[int] | None,
-        dropout: float,
-        activation: str,
-        in_channels: int,
-    ) -> None:
-        """Scalar readout: encoder only + shared ScalarReadoutHead -> ``(B, 1, C)``.
-
-        The encoder is read from ``self.base_model.model`` at forward time rather than
-        stored here, so it is not registered as a duplicate submodule of the adapter.
-        """
-        resolved_pooling = self._resolve_pooling(pooling)
-        # ScalarReadoutHead validates the pooling object, activation, and the channel dim.
-        self.readout = ScalarReadoutHead(
-            in_channels=in_channels,
-            num_tracks=num_tracks,
-            pooling=resolved_pooling,
-            hidden_sizes=hidden_sizes,
-            dropout=dropout,
-            activation=activation,
-        )
-        logger.info(
-            f"Created AlphaGenomeAdapter (scalar): pooling={type(resolved_pooling).__name__}, num_tracks={num_tracks}"
-        )
-
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
-        Forward pass with integer-encoded or one-hot input.
+        Forward pass with integer-encoded input.
 
         Args:
-            x: Integer-encoded ``(B, L)`` or one-hot ``(B, L, 4)`` sequence.
+            x: Integer-encoded ``(B, L)`` sequence.
 
         Returns:
-            ``(B, output_bins, C)`` for ``readout="tracks"``, ``(B, 1, C)`` for
-            ``readout="scalar"``.
+            ``(B, output_bins, C)`` predictions.
         """
-        if self._readout == "tracks":
-            return self.adapted_model.forward(x)
-        return self.forward_onehot(indices_to_onehot(x))
+        return self.adapted_model.forward(x)
 
     def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
         """
@@ -606,38 +572,9 @@ class AlphaGenomeAdapter(BaseAdapter):
             species: Unused; organism is fixed at wrapper construction time.
 
         Returns:
-            ``(B, output_bins, C)`` for ``readout="tracks"``, ``(B, 1, C)`` for
-            ``readout="scalar"``. The scalar path extracts the encoder trunk ``(B, C, T)``
-            and transposes it to ``(B, T, C)`` for the readout; gradients are preserved.
+            ``(B, output_bins, C)`` predictions; gradients are preserved.
         """
-        if self._readout == "tracks":
-            return self.adapted_model.forward_onehot(x, species=species)
-        from alphagenome_pytorch import AlphaGenome
-
-        # Read the encoder through the wrapped model (already registered under
-        # base_model.model) rather than holding a second reference to it.
-        ag_model = cast(AlphaGenome, self.base_model.model)
-        trunk, _ = ag_model.encoder(x)  # (B, C, T), channels-first
-        # bin_mask is left None: the bp content mask is not yet reduced to encoder-bin
-        # resolution (hook tracked in #260), so pooling sees the full bin axis as content.
-        return self.readout(trunk.transpose(1, 2))  # -> (B, T, C) -> (B, 1, C)
-
-    @property
-    def input_length(self) -> int:
-        """Expected input length; scalar mode may override the large native value."""
-        if self._input_length_override is not None:
-            return self._input_length_override
-        return self.base_model.input_length
-
-    @property
-    def bin_size(self) -> int:
-        """1 in scalar mode (one value per sequence); delegates in tracks mode."""
-        return 1 if self._readout == "scalar" else self.base_model.bin_size
-
-    @property
-    def output_bins(self) -> int:
-        """1 in scalar mode (one value per sequence); delegates in tracks mode."""
-        return 1 if self._readout == "scalar" else self.base_model.output_bins
+        return self.adapted_model.forward_onehot(x, species=species)
 
     @property
     def freezing_structure(self) -> dict[str, list[str]]:
@@ -647,25 +584,12 @@ class AlphaGenomeAdapter(BaseAdapter):
         Because :attr:`base_model` is registered under ``base_model`` in
         :meth:`named_modules`, all backbone paths are prefixed accordingly.
 
-        Scalar mode (encoder + readout):
-
-        - ``backbone`` / ``encoder`` — the CNN sequence encoder.
-        - ``head`` — the ``ScalarReadoutHead`` (pooling + MLP).
-
-        Tracks mode (full backbone + track head):
-
         - ``backbone`` — entire AlphaGenome model.
         - ``encoder`` — CNN sequence encoder.
         - ``transformer`` — transformer tower.
         - ``embedders`` — output embedders and decoder (upstream of heads).
         - ``head`` — the replaced prediction head for the target modality.
         """
-        if self._readout == "scalar":
-            return {
-                "backbone": ["base_model.model.encoder"],
-                "encoder": ["base_model.model.encoder"],
-                "head": ["readout"],
-            }
         return {
             "backbone": ["base_model.model"],
             "encoder": ["base_model.model.encoder"],
@@ -679,7 +603,7 @@ class AlphaGenomeAdapter(BaseAdapter):
         }
 
 
-class DilatedCNNAdapter(BaseAdapter):
+class DilatedCNNAdapter(_DelegatingAdapter):
     """
     Adapter for DilatedCNN models.
 
@@ -687,11 +611,11 @@ class DilatedCNNAdapter(BaseAdapter):
     randomly-initialized linear layer for ``num_tracks`` output tracks, while
     preserving the pretrained convolutional backbone.
 
-    This is a thin convenience wrapper around :class:`GenericHeadAdapter` that
-    hardcodes ``head_attr_name="output_linear"`` so users don't have to specify it
-    in the config. It forwards ``head_factory`` to the same underlying adapter,
-    so a custom replacement head (e.g. a deeper MLP classifier) is available
-    through this wrapper without diverging from the generic implementation.
+    Readout replacement happens only at construction, using the same helper as
+    :class:`GenericHeadAdapter` with ``head_attr_name="output_linear"``. Both adapters
+    inherit their prediction entry points from one delegating wrapper; DilatedCNN
+    itself owns sequence conversion, pooling, and content-mask handling. The adapter
+    and its registered module paths remain for checkpoint compatibility.
 
     Example:
         >>> from regrex.models.dilated_cnn import DilatedCNN
@@ -701,12 +625,19 @@ class DilatedCNNAdapter(BaseAdapter):
 
     base_model: "DilatedCNN"
 
+    @classmethod
+    def accepted_backbones(cls) -> tuple[type[BaseModel], ...]:
+        from regrex.models.dilated_cnn import DilatedCNN
+
+        return (DilatedCNN,)
+
     def __init__(
         self,
         model: "DilatedCNN",
         num_tracks: int,
         head_factory: Callable[[int, int], nn.Module] | None = None,
         disable_output_activation: bool = False,
+        dense_bias: bool = True,
         **kwargs,
     ):
         """
@@ -716,13 +647,15 @@ class DilatedCNNAdapter(BaseAdapter):
             model: Pretrained DilatedCNN model
             num_tracks: Number of output tracks for the new head
             head_factory: Optional ``(in_features, num_tracks) -> nn.Module`` callable
-                          forwarded to :class:`GenericHeadAdapter`. When ``None``
+                          used by the shared readout replacement helper. When ``None``
                           (default), the ``output_linear`` layer is replaced by a
                           fresh ``nn.Linear`` (legacy behavior).
             disable_output_activation: Replace the base model's ``output_activation``
                 with :class:`torch.nn.Identity`. Set for classification finetuning so
                 the head emits raw logits (the pretrained regression model applies
                 ``Softplus``, which is invalid for ``CrossEntropyLoss``/``BCEWithLogitsLoss``).
+            dense_bias: Whether the default replacement ``nn.Linear`` has a bias, as in
+                ``DilatedCNN(dense_bias=...)``. ``False`` with a ``head_factory`` raises.
             **kwargs: Additional kwargs (ignored, for interface compatibility)
         """
         if kwargs:
@@ -735,35 +668,134 @@ class DilatedCNNAdapter(BaseAdapter):
                 raise AttributeError(msg)
             model.output_activation = torch.nn.Identity()
             logger.info("Disabled output_activation (set to Identity) for logit outputs")
-        self._inner = GenericHeadAdapter(model, num_tracks, head_attr_name="output_linear", head_factory=head_factory)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Forward pass delegates to inner GenericHeadAdapter."""
-        return self._inner.forward(x)
-
-    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
-        """Forward pass with one-hot input delegates to inner GenericHeadAdapter."""
-        return self._inner.forward_onehot(x, species=species)
+        if not dense_bias:
+            if head_factory is not None:
+                msg = "dense_bias=False configures the default linear head; a head_factory builds its own head."
+                logger.error(msg)
+                raise ValueError(msg)
+            head_factory = _unbiased_linear
+        _replace_prediction_head(model, num_tracks, "output_linear", head_factory)
+        # Preserve _inner.base_model.* checkpoint keys as aliases of the same backbone.
+        # This wrapper neither replaces another head nor participates in prediction.
+        self._inner = _DelegatingAdapter(model, num_tracks)
 
     def regularization_loss(self) -> torch.Tensor:
         """Return the base DilatedCNN kernel regularization loss."""
         return self.base_model.regularization_loss()
 
-    @property
-    def freezing_structure(self) -> dict[str, list[str]]:
-        """
-        Freezing structure for DilatedCNNAdapter.
 
-        Delegates to :class:`GenericHeadAdapter`, which prefixes the base
-        model's named groups with ``"base_model."``::
+def _unbiased_linear(in_features: int, num_tracks: int) -> nn.Linear:
+    return nn.Linear(in_features, num_tracks, bias=False)
 
-            {
-                "backbone":    ["base_model.first_conv", "base_model.dil_layers"],
-                "conv_blocks": ["base_model.dil_layers"],
-                "head":        ["base_model.output_linear"],
-            }
-        """
-        return self._inner.freezing_structure
+
+def dilated_cnn_with_linear_output(model: BaseModel, *, action: str) -> "DilatedCNN":
+    """Return the DilatedCNN whose linear ``output_linear`` *model* exposes, or raise.
+
+    Supported: a bare :class:`~regrex.models.dilated_cnn.DilatedCNN` and a
+    :class:`DilatedCNNAdapter` over one, both with a plain ``nn.Linear`` readout. Any
+    other architecture, wrapper or readout (for example an MLP from a ``head_factory``)
+    raises ``ValueError``: *action* ("select outputs of", "replace the head of") names
+    the operation in the message. The returned backbone is the one inside *model*, not
+    a copy.
+    """
+    from regrex.models.dilated_cnn import DilatedCNN
+
+    backbone = model.base_model if isinstance(model, DilatedCNNAdapter) else model
+    if not isinstance(backbone, DilatedCNN):
+        msg = (
+            f"Cannot {action} a {type(model).__name__}: only a DilatedCNN or a DilatedCNNAdapter over one is "
+            "supported. Use the checkpoint as it is (no head, no output_tracks) or a supported architecture."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    if type(backbone.output_linear) is not nn.Linear:
+        msg = (
+            f"Cannot {action} this DilatedCNN: its output layer is a {type(backbone.output_linear).__name__}, "
+            "not a plain nn.Linear. Only a linear readout is supported."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    return backbone
+
+
+# Activations applied to each output independently, with no per-output parameters: selecting
+# rows before them equals selecting outputs after them. Matched by exact type.
+_ELEMENTWISE_ACTIVATIONS: tuple[type[nn.Module], ...] = (
+    nn.Identity,
+    nn.Softplus,
+    nn.Sigmoid,
+    nn.LogSigmoid,
+    nn.Tanh,
+    nn.ReLU,
+    nn.ReLU6,
+    nn.LeakyReLU,
+    nn.ELU,
+    nn.CELU,
+    nn.SELU,
+    nn.GELU,
+    nn.SiLU,
+    nn.Mish,
+    nn.Softsign,
+    nn.Hardtanh,
+    nn.Hardsigmoid,
+    nn.Hardswish,
+)
+
+
+def dilated_cnn_output_rows(model: BaseModel, names: Sequence[str]) -> list[int]:
+    """Return the ``output_linear`` rows of the saved outputs called *names*, in that order.
+
+    Rows are found by the checkpoint's own track names, never by position or size.
+    Selecting rows must not change the kept outputs, so the output activation must act
+    on each output independently (:data:`_ELEMENTWISE_ACTIVATIONS` or none); an activation
+    that couples outputs (``Softmax``) or has per-output parameters (``PReLU``) is rejected.
+    Nothing is modified.
+
+    Args:
+        model: A DilatedCNN, or DilatedCNNAdapter over one, with a plain linear readout.
+        names: Distinct requested track names, in the wanted output order.
+
+    Raises:
+        ValueError: Unsupported architecture, readout or activation; missing, duplicated
+            or multi-species saved track names; names the checkpoint does not have; or
+            repeated requested names.
+    """
+    backbone = dilated_cnn_with_linear_output(model, action="select outputs of")
+    activation = backbone.output_activation
+    if activation is not None and type(activation) not in _ELEMENTWISE_ACTIVATIONS:
+        msg = (
+            f"Cannot select outputs: the output activation {type(activation).__name__} may combine outputs, so "
+            "the kept outputs would change. Only element-wise activations "
+            f"({', '.join(cls.__name__ for cls in _ELEMENTWISE_ACTIVATIONS)}) or none are supported; "
+            'use head="dilated_cnn_logits" to train new outputs instead.'
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    saved = model._target_names if isinstance(model, DilatedCNNAdapter) else model.target_names
+    out_features = backbone.output_linear.out_features
+    if not isinstance(saved, list) or len(saved) != out_features:
+        msg = (
+            f"Cannot select outputs: the checkpoint stores no track names for its {out_features} outputs "
+            f"(got {saved if not isinstance(saved, list) else len(saved)}), so no row can be identified. "
+            "Use a checkpoint saved with target_names."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    if len(set(saved)) != len(saved):
+        duplicated = sorted({name for name in saved if saved.count(name) > 1})
+        msg = f"Cannot select outputs: the checkpoint's track names repeat {duplicated}, so rows are ambiguous."
+        logger.error(msg)
+        raise ValueError(msg)
+    if len(set(names)) != len(names):
+        msg = f"output_tracks must be distinct, got {list(names)}."
+        logger.error(msg)
+        raise ValueError(msg)
+    missing = [name for name in names if name not in saved]
+    if missing:
+        msg = f"output_tracks {missing} are not outputs of the checkpoint; it has {list(saved)[:20]}."
+        logger.error(msg)
+        raise ValueError(msg)
+    return [saved.index(name) for name in names]
 
 
 def _infer_head_out_width(module: nn.Module) -> int | None:
@@ -835,7 +867,65 @@ def build_replacement_head(
     return new_head
 
 
-class GenericHeadAdapter(BaseAdapter):
+def _replace_prediction_head(
+    model: BaseModel,
+    num_tracks: int,
+    head_attr_name: str,
+    head_factory: Callable[[int, int], nn.Module] | None = None,
+) -> None:
+    """Replace a model's readout in place at construction, without wrapping the model.
+
+    Mirror a Linear/Conv1d readout by default, or use ``head_factory``. Prediction
+    execution remains the model's responsibility; no forwarding methods are changed.
+    """
+    if not hasattr(model, head_attr_name):
+        msg = (
+            f"Model does not have attribute '{head_attr_name}'. "
+            f"Available attributes: {[name for name, _ in model.named_children()]}"
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+    old_head = getattr(model, head_attr_name)
+    if isinstance(old_head, nn.Linear):
+        in_features = old_head.in_features
+    elif isinstance(old_head, nn.Conv1d):
+        in_features = old_head.in_channels
+    elif isinstance(old_head, nn.Sequential):
+        # Keep the existing Sequential fallback; custom heads can use head_factory.
+        for layer in reversed(list(old_head.modules())):
+            if isinstance(layer, nn.Linear):
+                in_features = layer.in_features
+                break
+            elif isinstance(layer, nn.Conv1d):
+                in_features = layer.in_channels
+                break
+        else:
+            msg = f"Could not determine input features from head: {old_head}"
+            logger.error(msg)
+            raise ValueError(msg)
+    else:
+        msg = f"Unsupported head type: {type(old_head)}. Use a model-specific adapter instead."
+        logger.error(msg)
+        raise ValueError(msg)
+
+    def _default_head() -> nn.Module:
+        if isinstance(old_head, nn.Conv1d):
+            return nn.Conv1d(
+                in_features,
+                num_tracks,
+                kernel_size=old_head.kernel_size[0],
+                stride=old_head.stride[0],
+                padding=old_head.padding if isinstance(old_head.padding, str) else old_head.padding[0],
+            )
+        return nn.Linear(in_features, num_tracks)
+
+    new_head = build_replacement_head(in_features, num_tracks, _default_head, head_factory)
+    setattr(model, head_attr_name, new_head)
+    logger.info(f"Replaced '{head_attr_name}' with {type(new_head).__name__}(in={in_features}, out={num_tracks})")
+
+
+class GenericHeadAdapter(_DelegatingAdapter):
     """
     Generic adapter that replaces the final prediction head.
 
@@ -843,6 +933,8 @@ class GenericHeadAdapter(BaseAdapter):
     with a new output width. For classifier finetuning or other cases where the
     replacement head needs a different architecture than the pretrained
     regression head, pass ``head_factory`` to build the head explicitly.
+    Replacement is a construction-time operation; prediction entry points and
+    content-mask support are inherited from the shared delegating wrapper.
 
     Example:
         >>> from regrex.models.dilated_cnn import DilatedCNN
@@ -885,132 +977,4 @@ class GenericHeadAdapter(BaseAdapter):
         """
         super().__init__(model, num_tracks)
         self._head_attr_name = head_attr_name
-
-        # Try to find and replace the final layer
-        if not hasattr(model, head_attr_name):
-            raise ValueError(
-                f"Model does not have attribute '{head_attr_name}'. "
-                f"Available attributes: {[name for name, _ in model.named_children()]}"
-            )
-
-        old_head = getattr(model, head_attr_name)
-
-        # Determine input features from old head
-        if isinstance(old_head, nn.Linear):
-            in_features = old_head.in_features
-        elif isinstance(old_head, nn.Conv1d):
-            in_features = old_head.in_channels
-        elif isinstance(old_head, nn.Sequential):
-            # Find the last Linear or Conv1d in the sequential
-            for layer in reversed(list(old_head.modules())):
-                if isinstance(layer, nn.Linear):
-                    in_features = layer.in_features
-                    break
-                elif isinstance(layer, nn.Conv1d):
-                    in_features = layer.in_channels
-                    break
-            else:
-                raise ValueError(f"Could not determine input features from head: {old_head}")
-        else:
-            raise ValueError(f"Unsupported head type: {type(old_head)}. Use a model-specific adapter instead.")
-
-        def _default_head() -> nn.Module:
-            # Mirror the old head's type; model-specific adapters (or head_factory) can
-            # do better for complex heads.
-            if isinstance(old_head, nn.Conv1d):
-                return nn.Conv1d(
-                    in_features,
-                    num_tracks,
-                    kernel_size=old_head.kernel_size[0],
-                    stride=old_head.stride[0],
-                    padding=old_head.padding if isinstance(old_head.padding, str) else old_head.padding[0],
-                )
-            # Linear old head, or Sequential fallback: a plain Linear replacement.
-            return nn.Linear(in_features, num_tracks)
-
-        new_head = build_replacement_head(in_features, num_tracks, _default_head, head_factory)
-
-        # Replace the head
-        setattr(model, head_attr_name, new_head)
-
-        logger.info(
-            f"Created GenericHeadAdapter: replaced '{head_attr_name}' "
-            f"with {type(new_head).__name__}(in={in_features}, out={num_tracks})"
-        )
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Forward pass delegates to base model."""
-        return self.base_model(x)
-
-    def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
-        """Forward pass delegates to base model."""
-        return self.base_model.forward_onehot(x, species=species)
-
-    @property
-    def freezing_structure(self) -> dict[str, list[str]]:
-        """
-        Freezing structure for GenericHeadAdapter.
-
-        Delegates to the wrapped base model's freezing_structure and prefixes all
-        paths with "base_model." to account for the adapter wrapper.
-        """
-        base_structure = self.base_model.freezing_structure
-        return {group: [f"base_model.{p}" for p in patterns] for group, patterns in base_structure.items()}
-
-
-def _build_alphagenome_scalar_adapter(model: BaseModel, num_tracks: int, **kwargs: Any) -> AlphaGenomeAdapter:
-    """Registry alias: :class:`AlphaGenomeAdapter` in ``readout="scalar"`` (MPRA) mode."""
-    kwargs.setdefault("readout", "scalar")
-    return AlphaGenomeAdapter(model, num_tracks, **kwargs)
-
-
-# Adapter Registry
-def get_adapter_for_model(
-    model: BaseModel,
-    model_type: str,
-    num_tracks: int,
-    **adapter_kwargs: Any,
-) -> BaseAdapter:
-    """
-    Factory function to create the appropriate adapter for a model.
-
-    Args:
-        model: Pretrained model implementing BaseModel interface
-        model_type: Type of adapter to create:
-            - "enformer": Use EnformerAdapter (wraps HeadAdapterWrapper)
-            - "alphagenome": Use AlphaGenomeAdapter (readout="tracks": GenomeTracksHead,
-              binned (B, output_bins, num_tracks))
-            - "alphagenome_mpra": Use AlphaGenomeAdapter with readout="scalar" (encoder +
-              ScalarReadoutHead, output (B, 1, num_tracks))
-            - "dilated_cnn": Use DilatedCNNAdapter
-            - "generic": Use GenericHeadAdapter (fallback)
-        num_tracks: Number of output tracks for the new head
-        **adapter_kwargs: Additional kwargs passed to adapter constructor
-
-    Returns:
-        Adapter instance implementing BaseModel interface
-
-    Example:
-        >>> adapter = get_adapter_for_model(
-        ...     model=pretrained_enformer,
-        ...     model_type="enformer",
-        ...     num_tracks=50,
-        ...     post_transformer_embed=False,
-        ... )
-    """
-    adapters: dict[str, Callable[..., BaseAdapter]] = {
-        "enformer": EnformerAdapter,
-        "borzoi": BorzoiAdapter,
-        "alphagenome": AlphaGenomeAdapter,
-        "alphagenome_mpra": _build_alphagenome_scalar_adapter,
-        "dilated_cnn": DilatedCNNAdapter,
-        "generic": GenericHeadAdapter,
-    }
-
-    if model_type not in adapters:
-        msg = f"Unknown adapter type '{model_type}'. Available types: {list(adapters.keys())}."
-        logger.error(msg)
-        raise ValueError(msg)
-
-    adapter_class = adapters[model_type]
-    return adapter_class(model, num_tracks, **adapter_kwargs)
+        _replace_prediction_head(model, num_tracks, head_attr_name, head_factory)

@@ -1,77 +1,29 @@
-name: Work proposal
-description: Propose one actionable feature, maintenance task, documentation item, integration, or experiment.
+name: Feature or task
+description: Describe something you want to accomplish or improve.
 body:
   - type: markdown
     attributes:
-      value: |
-        Use this form for one concrete outcome. Do not open placeholders for ideas that have no current use case or completion criteria.
-        If an interface or architecture decision must be made first, use the Design decision form instead.
-
-  - type: dropdown
-    id: kind
-    attributes:
-      label: Kind of work
-      options:
-        - User-facing feature
-        - Engineering maintenance, refactor, or performance
-        - Documentation or tutorial
-        - Model, method, or data integration
-        - Experiment, benchmark, or reproduction
-    validations:
-      required: true
+      value: Short answers are welcome. Examples, commands, and links are useful.
 
   - type: textarea
     id: need
     attributes:
-      label: Need and value
-      description: What user, engineering, or scientific need does this address, and why is it worth doing?
+      label: What do you want to do, and what gets in the way?
+      description: Describe a real use case or maintenance problem.
     validations:
       required: true
 
   - type: textarea
     id: outcome
     attributes:
-      label: Proposed outcome and scope
-      description: Describe the observable result, what is in scope, and the most important non-goal.
-      placeholder: |
-        Outcome:
-        In scope:
-        Not in scope:
+      label: What would a useful result look like?
+      description: Give an example of the behavior, output, or evidence you want. You don't need an implementation plan.
+      placeholder: For an experiment, describe the comparison or evidence you need; you don't need to promise a successful scientific result.
     validations:
       required: true
 
   - type: textarea
-    id: done
+    id: context
     attributes:
-      label: Done when
-      description: List concise acceptance criteria and how the result will be tested or scientifically validated.
-      placeholder: "- [ ] ..."
-    validations:
-      required: true
-
-  - type: textarea
-    id: reuse
-    attributes:
-      label: Existing work and relationships
-      description: Link code, configs, issues, parent issues, PRs, papers, datasets, or reference implementations that should be reused. Include licensing constraints when relevant.
-      placeholder: Say what you searched even if no reusable implementation was found.
-    validations:
-      required: true
-
-  - type: textarea
-    id: constraints
-    attributes:
-      label: Constraints and risks
-      description: Note compatibility, checkpoint, data, compute, security, or reproducibility concerns. Write "None known" when appropriate.
-    validations:
-      required: true
-
-  - type: checkboxes
-    id: verified
-    attributes:
-      label: Submission check
-      options:
-        - label: I searched for duplicates, checked the current `dev` behavior, and verified any LLM-generated claims.
-          required: true
-        - label: This issue describes one actionable outcome rather than a broad or empty placeholder.
-          required: true
+      label: Anything else that would help?
+      description: Existing code/tools, related issues, constraints, or a possible approach.

@@ -17,7 +17,12 @@ sys.modules[SPEC.name] = tutorial_docs
 SPEC.loader.exec_module(tutorial_docs)
 
 
-def _write_tutorial(tmp_path: Path, code: str = "value = 1 + 1\nvalue") -> Path:
+def _write_tutorial(
+    tmp_path: Path,
+    code: str = "value = 1 + 1\nvalue",
+    *,
+    timeout_minutes: int = 1,
+) -> Path:
     tutorial_dir = tmp_path / "tutorials"
     tutorial_dir.mkdir()
     source = tutorial_dir / "example.py"
@@ -32,7 +37,7 @@ def _write_tutorial(tmp_path: Path, code: str = "value = 1 + 1\nvalue") -> Path:
         "version: 1\n"
         "defaults:\n"
         "  kernel: python3\n"
-        "  timeout_minutes: 1\n"
+        f"  timeout_minutes: {timeout_minutes}\n"
         "tutorials:\n"
         "  - name: example\n"
         "    title: Example\n"
@@ -95,6 +100,7 @@ def test_prepare_tutorials_adds_source_status_and_hash(tmp_path: Path) -> None:
     assert notebook.metadata["regrex_tutorial"]["environment"] == {}
 
 
+@pytest.mark.slow
 def test_prepare_tutorials_rejects_stale_executed_notebook(tmp_path: Path) -> None:
     manifest = _write_tutorial(tmp_path)
     executed_dir = tmp_path / "executed"
@@ -107,6 +113,7 @@ def test_prepare_tutorials_rejects_stale_executed_notebook(tmp_path: Path) -> No
     assert executed.is_file()
 
 
+@pytest.mark.slow
 def test_prepare_tutorials_rejects_notebook_from_different_environment(tmp_path: Path) -> None:
     manifest = _write_tutorial(tmp_path, "import os\nprint(os.environ['TUTORIAL_MODE'])")
     manifest.write_text(
@@ -123,6 +130,7 @@ def test_prepare_tutorials_rejects_notebook_from_different_environment(tmp_path:
         tutorial_docs.prepare_tutorials(manifest, tmp_path / "generated", executed_dir)
 
 
+@pytest.mark.slow
 def test_execute_tutorials_captures_outputs(tmp_path: Path) -> None:
     manifest = _write_tutorial(tmp_path, "print(1 + 1)")
 
@@ -132,6 +140,7 @@ def test_execute_tutorials_captures_outputs(tmp_path: Path) -> None:
     assert notebook.cells[-1].outputs[0].text.strip() == "2"
 
 
+@pytest.mark.slow
 def test_execute_tutorials_sets_manifest_environment(tmp_path: Path) -> None:
     manifest = _write_tutorial(tmp_path, "import os\nprint(os.environ['TUTORIAL_MODE'])")
     manifest.write_text(
@@ -147,6 +156,7 @@ def test_execute_tutorials_sets_manifest_environment(tmp_path: Path) -> None:
     assert notebook.cells[-1].outputs[0].text.strip() == "preview"
 
 
+@pytest.mark.slow
 def test_execute_tutorials_embeds_saved_figures(tmp_path: Path) -> None:
     artifacts_dir = tmp_path / "artifacts"
     figure_dir = artifacts_dir / "example"
@@ -170,6 +180,7 @@ def test_execute_tutorials_embeds_saved_figures(tmp_path: Path) -> None:
     assert notebook.cells[-1].attachments["figure-2.svg"]["image/svg+xml"].startswith("<svg")
 
 
+@pytest.mark.slow
 def test_execute_tutorials_captures_inline_figures(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -178,6 +189,8 @@ def test_execute_tutorials_captures_inline_figures(
     manifest = _write_tutorial(
         tmp_path,
         "import matplotlib.pyplot as plt\nfrom regrex.models import load_model\nplt.plot([0, 1], [0, 1])\nplt.show()",
+        # Cold model imports can exceed a minute when pytest workers compete for resources.
+        timeout_minutes=5,
     )
     manifest.write_text(
         manifest.read_text().replace("    execution: cpu\n", "    execution: cpu\n    minimum_figures: 1\n")
@@ -195,6 +208,7 @@ def test_execute_tutorials_captures_inline_figures(
     assert "image/png" in mime_types
 
 
+@pytest.mark.slow
 def test_execute_tutorials_rejects_missing_expected_figures(tmp_path: Path) -> None:
     manifest = _write_tutorial(tmp_path, "print('no figure')")
     manifest.write_text(

@@ -90,8 +90,8 @@ def single_species_config():
         "target_names": [f"track_{i}" for i in range(10)],
         "model_config": {
             "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
-            "seq_len": 1024,
-            "output_length": 1,
+            "input_length": 1024,
+            "output_bins": 1,
         },
         "optimizer_config": {"_target_": "torch.optim.Adam", "lr": 1e-4},
         "scheduler_config": {
@@ -121,8 +121,8 @@ def multi_species_config():
         },
         "model_config": {
             "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
-            "seq_len": 1024,
-            "output_length": 1,
+            "input_length": 1024,
+            "output_bins": 1,
         },
         "optimizer_config": {"_target_": "torch.optim.Adam", "lr": 1e-4},
         "scheduler_config": {
@@ -419,8 +419,8 @@ class TestSingleTrackPerTargetLogging:
             "target_names": ["track_0"],  # one target -> num_tracks == 1
             "model_config": {
                 "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
-                "seq_len": 1024,
-                "output_length": 1,
+                "input_length": 1024,
+                "output_bins": 1,
             },
             "optimizer_config": {"_target_": "torch.optim.Adam", "lr": 1e-4},
             "scheduler_config": {"_target_": "torch.optim.lr_scheduler.StepLR", "step_size": 10, "gamma": 0.1},
@@ -464,8 +464,8 @@ class TestSingleTrackPerTargetLogging:
             "target_names": {"human": ["h0"], "mouse": ["m0"]},  # one track per species
             "model_config": {
                 "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
-                "seq_len": 1024,
-                "output_length": 1,
+                "input_length": 1024,
+                "output_bins": 1,
             },
             "optimizer_config": {"_target_": "torch.optim.Adam", "lr": 1e-4},
             "scheduler_config": {"_target_": "torch.optim.lr_scheduler.StepLR", "step_size": 10, "gamma": 0.1},

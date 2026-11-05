@@ -6,14 +6,15 @@ import pandas as pd
 import pytest
 import torch
 
-from regrex.data.sequence_data import SequenceData
-from regrex.data.variant_data import _normalise_chrom
-from regrex.data.variant_data import _parse_gwas_allele as _parse_risk_allele
-from regrex.inference import load_sequences_from_fasta, load_sequences_from_tabular
+from regrex.data.inputs.sequence_data import SequenceData
+from regrex.data.inputs.variant_data import _normalise_chrom
+from regrex.data.inputs.variant_data import _parse_gwas_allele as _parse_risk_allele
+from regrex.inference import _load_seq_data, load_sequences_from_fasta, load_sequences_from_tabular
 from regrex.inference_tasks import (
     run_contributions,
     run_embeddings,
     run_genomic_region,
+    run_marginalization,
     run_saturation_mutagenesis,
     run_seqlets,
     run_variant_effects,
@@ -21,7 +22,7 @@ from regrex.inference_tasks import (
 from regrex.utils.sequence_encoding import PADDING_INDEX
 
 # Re-use the ConvScalarModel from interpretation tests — it has hookable layers
-from tests.interpretation.conftest import ConvScalarModel
+from tests.interpretation.conftest import ConvScalarModel, MultiSpeciesModel
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -281,7 +282,8 @@ class TestRunEmbeddings:
                     "species_column": None,
                     "metadata_columns": ["label"],
                 },
-                "embeddings": {
+                "method": {
+                    "name": "embeddings",
                     "layer": "conv",
                     "batch_size": 2,
                     "umap": {"enabled": False, "n_neighbors": 5, "min_dist": 0.3, "color_by": []},
@@ -315,7 +317,8 @@ class TestRunEmbeddings:
                     "species_column": None,
                     "metadata_columns": [],
                 },
-                "embeddings": {
+                "method": {
+                    "name": "embeddings",
                     "layer": "conv",
                     "batch_size": 2,
                     "umap": {"enabled": False, "n_neighbors": 3, "min_dist": 0.1, "color_by": []},
@@ -354,7 +357,8 @@ class TestRunEmbeddings:
                     "species_column": "species",
                     "metadata_columns": [],
                 },
-                "embeddings": {
+                "method": {
+                    "name": "embeddings",
                     "layer": "conv",
                     "batch_size": 2,
                     "umap": {"enabled": False, "n_neighbors": 2, "min_dist": 0.1, "color_by": []},
@@ -381,7 +385,8 @@ class TestRunEmbeddings:
             {
                 "species": None,
                 "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": ["label"]},
-                "embeddings": {
+                "method": {
+                    "name": "embeddings",
                     "layer": "conv",
                     "batch_size": 2,
                     "umap": {"enabled": False, "n_neighbors": 5, "min_dist": 0.3, "color_by": []},
@@ -423,7 +428,8 @@ class TestRunEmbeddings:
             {
                 "species": None,
                 "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": ["label"]},
-                "embeddings": {
+                "method": {
+                    "name": "embeddings",
                     "layer": "conv",
                     "batch_size": 2,
                     "umap": {"enabled": False, "n_neighbors": 5, "min_dist": 0.3, "color_by": []},
@@ -455,7 +461,8 @@ class TestRunEmbeddings:
             {
                 "species": None,
                 "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": ["sequence"]},
-                "embeddings": {
+                "method": {
+                    "name": "embeddings",
                     "layer": "conv",
                     "batch_size": 2,
                     "umap": {"enabled": False, "n_neighbors": 2, "min_dist": 0.1, "color_by": []},
@@ -485,7 +492,8 @@ class TestRunEmbeddings:
             {
                 "species": None,
                 "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": ["sequence"]},
-                "embeddings": {
+                "method": {
+                    "name": "embeddings",
                     "layer": "conv",
                     "batch_size": 2,
                     "umap": {"enabled": False, "n_neighbors": 2, "min_dist": 0.1, "color_by": []},
@@ -511,7 +519,8 @@ class TestRunEmbeddings:
             {
                 "species": None,
                 "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": ["label"]},
-                "embeddings": {
+                "method": {
+                    "name": "embeddings",
                     "layer": "conv",
                     "batch_size": 2,
                     "embeddings_filename": "run1_embeddings.pt",
@@ -552,8 +561,9 @@ class TestRunContributions:
                     "species_column": None,
                     "metadata_columns": ["label"],
                 },
-                "contributions": {
-                    "method": "saliency_map",
+                "method": {
+                    "name": "contributions",
+                    "algorithm": "saliency",
                     "target_idx": None,
                     "style": "bar",
                     "n_sequences": 2,
@@ -567,6 +577,126 @@ class TestRunContributions:
         assert (tmp_path / "contributions_1.png").exists()
         # Only asked for 2
         assert not (tmp_path / "contributions_2.png").exists()
+
+    @pytest.mark.parametrize(
+        ("algorithm", "expected"),
+        [
+            ("integrated_gradients", {"baseline_type": "zeros", "num_steps": 3, "num_baselines": 2}),
+            ("ism", {"positions": (4, 12)}),
+        ],
+    )
+    def test_contributions_pass_python_api_options(self, conv_model, tmp_path: Path, algorithm, expected):
+        """The CLI passes bins, reduce_bins, method options and a per-row seed like regrex.contributions."""
+        from unittest.mock import patch
+
+        from omegaconf import OmegaConf
+
+        from regrex.interpretation import contribution_scores
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)] * 2
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=pd.DataFrame({"sequence": seqs}))
+        cfg = OmegaConf.create(
+            {
+                "seed": 7,
+                "species": None,
+                "plot": {"dpi": 50, "max_plot_points": 50000},
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
+                "method": {
+                    "name": "contributions",
+                    "algorithm": algorithm,
+                    "target_idx": 0,
+                    "style": "bar",
+                    "n_sequences": 2,
+                    "batch_size": 1,
+                    "reduce_bins": "mean",
+                    "bins": [0, 1],
+                    "positions": [4, 12],
+                    "baseline_type": "zeros",
+                    "num_steps": 3,
+                    "num_baselines": 2,
+                },
+            }
+        )
+        with patch("regrex.interpretation.contribution_scores", wraps=contribution_scores) as spy:
+            run_contributions(conv_model, seq_data, cfg, tmp_path)
+
+        assert spy.call_count == 2
+        for row, call in enumerate(spy.call_args_list):
+            options = {
+                key: value for key, value in call.kwargs.items() if key not in ("target_idx", "method", "species")
+            }
+            seeded = {"seed": 7 + row} if algorithm == "integrated_gradients" else {}
+            assert options == {"batch_size": 1, "reduce_bins": "mean", "bins": (0, 1), **expected, **seeded}
+
+    @pytest.mark.parametrize(("targets", "expected"), [("all", [0, 1, 2]), ("track_[12]", [1, 2])])
+    def test_contributions_string_targets(self, conv_model, tmp_path: Path, targets, expected):
+        """``targets`` as "all" or a track-name pattern explains each matching track (#478)."""
+        from omegaconf import OmegaConf
+
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        seq_data = SequenceData.from_model(seqs, model=conv_model, metadata_df=pd.DataFrame({"sequence": seqs}))
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "plot": {"dpi": 50, "max_plot_points": 50000},
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
+                "method": {
+                    "name": "contributions",
+                    "algorithm": "saliency",
+                    "targets": targets,
+                    "style": "bar",
+                    "n_sequences": 1,
+                    "batch_size": 1,
+                },
+            }
+        )
+
+        run_contributions(conv_model, seq_data, cfg, tmp_path)
+        written = sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("contributions_*.png"))
+        assert written == [f"by_target/target_{i}/contributions_seq0_target{i}.png" for i in expected]
+
+    def test_contributions_string_targets_use_the_prediction_species(self, tmp_path: Path):
+        """targets="all" with species=mouse selects the mouse head's tracks, not the human ones."""
+        from omegaconf import OmegaConf
+
+        model = MultiSpeciesModel(seq_len=SEQ_LEN).eval()
+        seqs = ["ACGT" * (SEQ_LEN // 4)]
+        seq_data = SequenceData.from_model(seqs, model=model, metadata_df=pd.DataFrame({"sequence": seqs}))
+        cfg = OmegaConf.create(
+            {
+                "species": "mouse",
+                "plot": {"dpi": 50, "max_plot_points": 50000},
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
+                "method": {
+                    "name": "contributions",
+                    "algorithm": "saliency",
+                    "targets": "all",
+                    "style": "bar",
+                    "n_sequences": 1,
+                    "batch_size": 1,
+                },
+            }
+        )
+
+        run_contributions(model, seq_data, cfg, tmp_path)
+        written = sorted(path.parent.name for path in tmp_path.rglob("contributions_*.png"))
+        assert written == ["target_0", "target_1", "target_2"]
+
+        mixed = pd.DataFrame({"sequence": seqs * 2, "species": ["human", "mouse"]})
+        cfg.data.species_column = "species"
+        cfg.method.n_sequences = 2
+        mixed_data = SequenceData.from_model(seqs * 2, model=model, metadata_df=mixed)
+        with pytest.raises(ValueError, match="run one species at a time"):
+            run_contributions(model, mixed_data, cfg, tmp_path)
+
+        # Index modes name the same positions in every head, so mixed rows are fine.
+        cfg.method.targets = {"mode": "range", "start": 0, "end": 2}
+        by_index = tmp_path / "by_index"
+        by_index.mkdir()
+        run_contributions(model, mixed_data, cfg, by_index)
+        written = {path.parent.name for path in by_index.rglob("contributions_*.png")}
+        assert written == {"target_0", "target_1"}
+        assert len(list(by_index.rglob("contributions_*.png"))) == 4  # 2 rows x 2 targets
 
     def test_contributions_respects_n_sequences_cap(self, conv_model, tmp_path: Path):
         """When n_sequences > len(sequences), process all without error."""
@@ -585,8 +715,9 @@ class TestRunContributions:
                     "species_column": None,
                     "metadata_columns": [],
                 },
-                "contributions": {
-                    "method": "saliency_map",
+                "method": {
+                    "name": "contributions",
+                    "algorithm": "saliency",
                     "target_idx": None,
                     "style": "bar",
                     "n_sequences": 100,
@@ -616,7 +747,8 @@ class TestRunContributions:
                     "species_column": None,
                     "metadata_columns": [],
                 },
-                "contributions": {
+                "method": {
+                    "name": "contributions",
                     "backend": "tangermeme",
                     "target_idx": 0,
                     "style": "logo",
@@ -649,9 +781,13 @@ class TestRunContributions:
                     "species_column": None,
                     "metadata_columns": [],
                 },
-                "contributions": {
+                "method": {
+                    "name": "contributions",
                     "backend": "gradient",
-                    "method": "integrated_grad",
+                    "algorithm": "integrated_gradients",
+                    "baseline_type": "zeros",
+                    "num_steps": 4,
+                    "num_baselines": 2,
                     "target_idx": 0,
                     "style": "bar",
                     "n_sequences": 1,
@@ -687,7 +823,8 @@ class TestRunSeqlets:
                     "species_column": None,
                     "metadata_columns": [],
                 },
-                "seqlets": {
+                "method": {
+                    "name": "seqlets",
                     "target_idx": 0,
                     "n_sequences": 1,
                     "n_shuffles": 2,  # Small for speed
@@ -720,7 +857,8 @@ class TestRunSeqlets:
                     "species_column": None,
                     "metadata_columns": [],
                 },
-                "seqlets": {
+                "method": {
+                    "name": "seqlets",
                     "target_idx": 0,
                     "n_sequences": 1,
                     "n_shuffles": 2,
@@ -755,7 +893,8 @@ class TestRunSeqlets:
                     "species_column": None,
                     "metadata_columns": [],
                 },
-                "seqlets": {
+                "method": {
+                    "name": "seqlets",
                     "target_idx": 1,
                     "n_sequences": 1,
                     "n_shuffles": 2,
@@ -794,7 +933,8 @@ class TestRunSeqlets:
                     "species_column": None,
                     "metadata_columns": [],
                 },
-                "seqlets": {
+                "method": {
+                    "name": "seqlets",
                     "target_idx": 2,
                     "n_sequences": 1,
                     "n_shuffles": 2,
@@ -812,8 +952,9 @@ class TestRunSeqlets:
         for png in pngs:
             assert "track_2" in png.name, f"Expected 'track_2' in filename: {png.name}"
 
-    def test_seqlets_respects_cfg_device(self, conv_model, tmp_path: Path):
-        """cfg.device='cpu' must be used instead of seq_data.device (regression for #274)."""
+    @pytest.mark.parametrize("algorithm", ["recursive", "tfmodisco"])
+    def test_seqlets_respects_cfg_device(self, conv_model, tmp_path: Path, algorithm: str):
+        """Configured device and algorithm must reach attribution and seqlet calling."""
         from unittest.mock import patch
 
         from omegaconf import OmegaConf
@@ -832,7 +973,8 @@ class TestRunSeqlets:
                     "species_column": None,
                     "metadata_columns": [],
                 },
-                "seqlets": {
+                "method": {
+                    "name": "seqlets",
                     "target_idx": 0,
                     "n_sequences": 1,
                     "n_shuffles": 2,
@@ -845,11 +987,16 @@ class TestRunSeqlets:
             }
         )
 
-        with patch("regrex.interpretation.deep_lift_shap") as mock_dls:
+        cfg.method.algorithm = algorithm
+        with (
+            patch("regrex.interpretation.deep_lift_shap") as mock_dls,
+            patch("regrex.interpretation.analyze_seqlets", return_value=(pd.DataFrame(), None, None)) as mock_seqlets,
+        ):
             mock_dls.return_value = torch.zeros(1, 4, SEQ_LEN)
             run_seqlets(conv_model, seq_data, cfg, tmp_path)
             mock_dls.assert_called()
             assert mock_dls.call_args.kwargs["device"] == "cpu"
+            assert mock_seqlets.call_args.kwargs["method"] == algorithm
 
     def test_seqlets_auto_device_resolves(self, conv_model, tmp_path: Path):
         """cfg.device='auto' must resolve to 'cuda' or 'cpu' (never stay as 'auto')."""
@@ -871,7 +1018,8 @@ class TestRunSeqlets:
                     "species_column": None,
                     "metadata_columns": [],
                 },
-                "seqlets": {
+                "method": {
+                    "name": "seqlets",
                     "target_idx": 0,
                     "n_sequences": 1,
                     "n_shuffles": 2,
@@ -898,6 +1046,38 @@ class TestRunSeqlets:
 
 
 class TestRunGenomicRegion:
+    @pytest.mark.parametrize("method", ["genomic_region", "contributions", "embeddings"])
+    def test_fasta_sequence_loading_depends_on_method_name(
+        self, method: str, conv_model: ConvScalarModel, sample_tsv: Path
+    ) -> None:
+        from omegaconf import OmegaConf
+
+        cfg = OmegaConf.create(
+            {
+                "data": {
+                    "file_path": str(sample_tsv),
+                    "separator": "\t",
+                    "sequence_column": "sequence",
+                    "max_sequences": None,
+                },
+                "method": {"name": method, "fasta_file": "not-opened.fa"},
+            }
+        )
+        seq_data = _load_seq_data(cfg, conv_model)
+        assert len(seq_data) == (0 if method == "genomic_region" else 3)
+        assert seq_data.integer_encoded.shape[1] == SEQ_LEN
+
+    def test_missing_bigwig_disables_only_method_target_track(self) -> None:
+        from omegaconf import OmegaConf
+
+        from regrex.inference_tasks.genomic_region import _load_target_data
+
+        viz_cfg = OmegaConf.create({"show_target": True, "show_prediction": True})
+        _, _, plot_cfg = _load_target_data(OmegaConf.create({}), "chr1", 0, SEQ_LEN, SEQ_LEN, 1, viz_cfg)
+        assert plot_cfg.show_target is False
+        assert plot_cfg.show_prediction is True
+        assert viz_cfg.show_target is True
+
     def test_genomic_region_minimal(self, conv_model, tmp_path: Path):
         """Test genomic region visualization with minimal config (no annotation files)."""
         from omegaconf import OmegaConf
@@ -922,7 +1102,8 @@ class TestRunGenomicRegion:
                     "species_column": None,
                     "metadata_columns": [],
                 },
-                "genomic_region": {
+                "method": {
+                    "name": "genomic_region",
                     "n_regions": 1,
                     "target_track": 0,
                     "compute_attributions": False,  # Skip for speed
@@ -936,8 +1117,6 @@ class TestRunGenomicRegion:
                     "gtf_file": None,
                     "enhancer_file": None,
                     "phylop_file": None,
-                },
-                "analysis": {
                     "visualization": {
                         "output_file": "genomic_region_plot.png",
                         "dpi": 100,
@@ -958,7 +1137,7 @@ class TestRunGenomicRegion:
                             "plot_type": "line",
                             "color": "purple",
                         },
-                    }
+                    },
                 },
             }
         )
@@ -993,7 +1172,8 @@ class TestRunGenomicRegion:
                     "species_column": None,
                     "metadata_columns": [],
                 },
-                "genomic_region": {
+                "method": {
+                    "name": "genomic_region",
                     "n_regions": 1,
                     "target_track": 0,
                     "compute_attributions": True,
@@ -1007,8 +1187,6 @@ class TestRunGenomicRegion:
                     "gtf_file": None,
                     "enhancer_file": None,
                     "phylop_file": None,
-                },
-                "analysis": {
                     "visualization": {
                         "output_file": "genomic_region_plot.png",
                         "dpi": 100,
@@ -1029,7 +1207,7 @@ class TestRunGenomicRegion:
                             "plot_type": "line",
                             "color": "purple",
                         },
-                    }
+                    },
                 },
             }
         )
@@ -1048,11 +1226,6 @@ class TestRunGenomicRegion:
         fasta_path.write_text(f">chr1\n{fasta_seq}\n")
 
         # Region is SEQ_LEN + 64 bp — larger than model.input_length (SEQ_LEN).
-        seq_data = SequenceData.from_integer_encoded(
-            torch.empty(0, SEQ_LEN, dtype=torch.long),
-            input_length=SEQ_LEN,
-        )
-
         cfg = OmegaConf.create(
             {
                 "species": None,
@@ -1062,7 +1235,8 @@ class TestRunGenomicRegion:
                     "separator": "\t",
                     "max_sequences": None,
                 },
-                "genomic_region": {
+                "method": {
+                    "name": "genomic_region",
                     "n_regions": 1,
                     "target_track": 0,
                     "compute_attributions": False,
@@ -1079,8 +1253,6 @@ class TestRunGenomicRegion:
                     "gtf_file": None,
                     "enhancer_file": None,
                     "phylop_file": None,
-                },
-                "analysis": {
                     "visualization": {
                         "output_file": "genomic_region_plot.png",
                         "dpi": 100,
@@ -1094,11 +1266,12 @@ class TestRunGenomicRegion:
                         "show_enhancers": False,
                         "gene_track": {"show_gene_names": True, "font_size": 8, "max_gene_name_length": 20},
                         "attribution_track": {"plot_type": "line", "color": "purple"},
-                    }
+                    },
                 },
             }
         )
 
+        seq_data = _load_seq_data(cfg, conv_model)
         # Should not raise — region is auto-centred to SEQ_LEN.
         run_genomic_region(conv_model, seq_data, cfg, tmp_path)
         assert (tmp_path / "genomic_region_plot.png").exists()
@@ -1119,11 +1292,6 @@ class TestRunGenomicRegion:
             coord_tsv, sep="\t", index=False
         )
 
-        seq_data = SequenceData.from_integer_encoded(
-            torch.empty(0, SEQ_LEN, dtype=torch.long),
-            input_length=SEQ_LEN,
-        )
-
         cfg = OmegaConf.create(
             {
                 "species": None,
@@ -1133,7 +1301,8 @@ class TestRunGenomicRegion:
                     "separator": "\t",
                     "max_sequences": None,
                 },
-                "genomic_region": {
+                "method": {
+                    "name": "genomic_region",
                     "n_regions": 1,
                     "target_track": 0,
                     "compute_attributions": False,
@@ -1150,8 +1319,6 @@ class TestRunGenomicRegion:
                     "gtf_file": None,
                     "enhancer_file": None,
                     "phylop_file": None,
-                },
-                "analysis": {
                     "visualization": {
                         "output_file": "genomic_region_plot.png",
                         "dpi": 100,
@@ -1165,11 +1332,12 @@ class TestRunGenomicRegion:
                         "show_enhancers": False,
                         "gene_track": {"show_gene_names": True, "font_size": 8, "max_gene_name_length": 20},
                         "attribution_track": {"plot_type": "line", "color": "purple"},
-                    }
+                    },
                 },
             }
         )
 
+        seq_data = _load_seq_data(cfg, conv_model)
         # run_genomic_region should load coordinates from the TSV and complete without error.
         run_genomic_region(conv_model, seq_data, cfg, tmp_path)
         assert (tmp_path / "genomic_region_plot.png").exists()
@@ -1192,7 +1360,8 @@ class TestRunGenomicRegion:
                 "species": None,
                 "model": {"bin_size": 1},
                 "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
-                "genomic_region": {
+                "method": {
+                    "name": "genomic_region",
                     "n_regions": 1,
                     "target_track": "track_2",
                     "compute_attributions": False,
@@ -1206,8 +1375,6 @@ class TestRunGenomicRegion:
                     "gtf_file": None,
                     "enhancer_file": None,
                     "phylop_file": None,
-                },
-                "analysis": {
                     "visualization": {
                         "output_file": "genomic_region_plot.png",
                         "dpi": 100,
@@ -1221,7 +1388,7 @@ class TestRunGenomicRegion:
                         "show_enhancers": False,
                         "gene_track": {"show_gene_names": True, "font_size": 8, "max_gene_name_length": 20},
                         "attribution_track": {"plot_type": "line", "color": "purple"},
-                    }
+                    },
                 },
             }
         )
@@ -1250,7 +1417,8 @@ class TestRunSaturationMutagenesis:
             {
                 "species": None,
                 "plot": {"dpi": 300, "max_plot_points": 50000},
-                "saturation_mutagenesis": {
+                "method": {
+                    "name": "saturation_mutagenesis",
                     "target_idx": 0,
                     "n_sequences": 2,
                     "batch_size": 2,
@@ -1292,7 +1460,7 @@ class TestRunSaturationMutagenesis:
 
         seqs = ["ACGT" * (SEQ_LEN // 4)]
         seq_data = SequenceData.from_model(seqs, model=conv_model)
-        cfg = self._make_cfg(**{"saturation_mutagenesis.n_sequences": 1})
+        cfg = self._make_cfg(**{"method.n_sequences": 1})
         run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
         arr = np.load(tmp_path / "saturation_mutagenesis_0.npy")
         expected_window = min(10, SEQ_LEN)
@@ -1306,9 +1474,9 @@ class TestRunSaturationMutagenesis:
         seq_data = SequenceData.from_model(seqs, model=conv_model)
         cfg = self._make_cfg(
             **{
-                "saturation_mutagenesis.n_sequences": 1,
-                "saturation_mutagenesis.start": 0,
-                "saturation_mutagenesis.end": SEQ_LEN,
+                "method.n_sequences": 1,
+                "method.start": 0,
+                "method.end": SEQ_LEN,
             }
         )
         run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
@@ -1318,7 +1486,7 @@ class TestRunSaturationMutagenesis:
     def test_save_npy_false_skips_npy(self, conv_model, tmp_path):
         seqs = ["ACGT" * (SEQ_LEN // 4)]
         seq_data = SequenceData.from_model(seqs, model=conv_model)
-        cfg = self._make_cfg(**{"saturation_mutagenesis.n_sequences": 1, "saturation_mutagenesis.save_npy": False})
+        cfg = self._make_cfg(**{"method.n_sequences": 1, "method.save_npy": False})
         run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
         assert not (tmp_path / "saturation_mutagenesis_0.npy").exists()
         assert (tmp_path / "saturation_mutagenesis_0.png").exists()
@@ -1326,7 +1494,7 @@ class TestRunSaturationMutagenesis:
     def test_save_logo_false_skips_png(self, conv_model, tmp_path):
         seqs = ["ACGT" * (SEQ_LEN // 4)]
         seq_data = SequenceData.from_model(seqs, model=conv_model)
-        cfg = self._make_cfg(**{"saturation_mutagenesis.n_sequences": 1, "saturation_mutagenesis.save_logo": False})
+        cfg = self._make_cfg(**{"method.n_sequences": 1, "method.save_logo": False})
         run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
         assert (tmp_path / "saturation_mutagenesis_0.npy").exists()
         assert not (tmp_path / "saturation_mutagenesis_0.png").exists()
@@ -1337,7 +1505,7 @@ class TestRunSaturationMutagenesis:
 
         seqs = ["ACGT" * (SEQ_LEN // 4)]
         seq_data = SequenceData.from_model(seqs, model=conv_model)
-        cfg = self._make_cfg(**{"saturation_mutagenesis.n_sequences": 1})
+        cfg = self._make_cfg(**{"method.n_sequences": 1})
         run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
         arr = np.load(tmp_path / "saturation_mutagenesis_0.npy")
         assert np.isfinite(arr).all(), "ISM scores contain NaN or Inf"
@@ -1346,7 +1514,7 @@ class TestRunSaturationMutagenesis:
         """n_sequences caps even when seq_data has more sequences."""
         seqs = ["ACGT" * (SEQ_LEN // 4)] * 5
         seq_data = SequenceData.from_model(seqs, model=conv_model)
-        cfg = self._make_cfg(**{"saturation_mutagenesis.n_sequences": 2})
+        cfg = self._make_cfg(**{"method.n_sequences": 2})
         run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
         assert (tmp_path / "saturation_mutagenesis_1.npy").exists()
         assert not (tmp_path / "saturation_mutagenesis_2.npy").exists()
@@ -1357,8 +1525,8 @@ class TestRunSaturationMutagenesis:
         seq_data = SequenceData.from_model(seqs, model=conv_model)
         cfg = self._make_cfg(
             **{
-                "saturation_mutagenesis.n_sequences": 1,
-                "saturation_mutagenesis.plot_region": [0, SEQ_LEN // 2],
+                "method.n_sequences": 1,
+                "method.plot_region": [0, SEQ_LEN // 2],
             }
         )
         run_saturation_mutagenesis(conv_model, seq_data, cfg, tmp_path)
@@ -1885,6 +2053,27 @@ class TestSelectTopVariantsForTrack:
 # ---------------------------------------------------------------------------
 # run_marginalization_analysis — regression tests
 # ---------------------------------------------------------------------------
+
+
+class TestRunMarginalization:
+    def test_method_motifs_and_positions_are_used(self, conv_model: ConvScalarModel, tmp_path: Path) -> None:
+        from omegaconf import OmegaConf
+
+        method_cfg = OmegaConf.load(Path(__file__).resolve().parents[1] / "conf" / "method" / "marginalization.yaml")
+        method_cfg.motifs = ["GATAA"]
+        method_cfg.batch_size = 1
+        method_cfg.position_testing.enabled = True
+        cfg = OmegaConf.create({"method": method_cfg, "species": None})
+        seq_data = SequenceData.from_model(["ACGT" * (SEQ_LEN // 4)], model=conv_model)
+
+        run_marginalization(conv_model, seq_data, cfg, "cpu", tmp_path)
+
+        results = torch.load(tmp_path / "marginalization_results.pt", weights_only=False)
+        assert set(results) == {"GATAA"}
+        assert results["GATAA"]["predictions_before"].shape[0] == 1
+        positions = results["GATAA"]["position_effects"]
+        assert set(positions) == {"left_quarter", "center", "right_quarter"}
+        assert [positions[name]["fraction"] for name in positions] == [0.25, 0.5, 0.75]
 
 
 class TestRunMarginalizationAnalysis:

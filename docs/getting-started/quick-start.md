@@ -15,14 +15,15 @@ RegRex uses [Hydra](https://hydra.cc/) for configuration. Each entry point has a
 |-------------|---------------|---------|
 | `regrex/train.py` | `conf/config_train.yaml` | Train from scratch |
 | `regrex/train.py --config-name config_finetune` | `conf/config_finetune.yaml` | Finetune pretrained models |
-| `regrex/inference.py` | `conf/config_inference.yaml` | Run embeddings/contributions on tabular sequences |
+| `regrex/inference.py` | `conf/config_inference.yaml` | Extract embeddings |
+| `regrex/interpret.py` | `conf/config_interpret.yaml` | Run contributions and other interpretation methods |
 | `regrex/generate.py` | `conf/config_generate.yaml` | Generate sequences |
 
 Override any parameter on the command line:
 
 ```bash
 uv run python regrex/train.py \
-    data=single_species_toy \
+    data=demo/single_species datamodule=demo/default \
     trainer.max_epochs=5 \
     learning_rate=1e-4 \
     name=my_experiment
@@ -37,7 +38,7 @@ Switch entire config sections using group overrides:
 uv run python regrex/train.py model=dilated_cnn
 
 # Switch dataset
-uv run python regrex/train.py data=single_species_toy
+uv run python regrex/train.py data=demo/single_species datamodule=demo/default
 
 # Switch scheduler
 uv run python regrex/train.py scheduler=linear_warmup_linear_decay
@@ -65,7 +66,7 @@ This allows you to version-control experiment configs separately from the codeba
 Output directory pattern depends on the entry point:
 
 - `train.py` (incl. `--config-name config_finetune`): `hydraruns/<name>/`
-- `inference.py` and `generate.py`: `hydraruns/<name>/<date>/<time>/`
+- `inference.py`, `interpret.py` and `generate.py`: `hydraruns/<name>/<date>/<time>/`
 
 ## Available models
 
@@ -84,7 +85,7 @@ Output directory pattern depends on the entry point:
 
 ```bash
 uv run python regrex/train.py \
-    data=single_species_toy \
+    data=demo/single_species datamodule=demo/default \
     trainer.max_epochs=5 \
     name=quick_train
 ```
@@ -96,7 +97,7 @@ uv run python regrex/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     data.sequence_column=sequence \
-    task=embeddings \
+    method=embeddings \
     name=quick_inference
 ```
 

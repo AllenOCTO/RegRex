@@ -1,0 +1,28 @@
+# @package _global_
+# Bounded single-process CPU settings shared by every acceptance config.
+# Device/precision can be overridden on the command line for a GPU run.
+logger: null
+matmul_precision: null
+trainer:
+  accelerator: cpu
+  devices: 1
+  precision: 32
+  max_epochs: 1
+  log_every_n_steps: 1
+  enable_progress_bar: false
+  enable_model_summary: false
+scheduler:  # constant learning rate: a 5000-step warmup from 1e-8 makes no visible update in two steps
+  start_factor: 1.0
+  total_iters: 1
+data:
+  zarr_root: ???
+  batch_size: 4
+  num_workers: 0
+  pin_memory: false
+  drop_last: false
+  augmentations: []  # deterministic batches; augmentation is not under test
+callbacks:
+  correlation_heatmap: null  # plotting callbacks are not under test
+  visualize_tracks: null
+  model_checkpoint:
+    save_last: false  # one selected checkpoint per epoch

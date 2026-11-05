@@ -104,3 +104,8 @@
   height: auto;
   max-width: 100%;
 }
+
+/* The mascot logo is a full-body figure; the default 1.2rem header height makes it unreadable. */
+.md-header__button.md-logo img {
+  height: 1.8rem;
+}

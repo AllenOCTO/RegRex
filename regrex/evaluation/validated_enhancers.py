@@ -11,9 +11,9 @@ import pandas as pd
 import torch
 from sklearn.metrics import roc_auc_score
 
-from regrex.data.bigwig_signal import BigWigSignalReader
-from regrex.data.genomic_data import GenomicData
-from regrex.data.sequence_data import SequenceData
+from regrex.data.inputs.genomic_data import GenomicData, GenomicRegionError
+from regrex.data.inputs.sequence_data import SequenceData
+from regrex.data.preparation.bigwig_signal import BigWigSignalReader
 from regrex.evaluation.manifest import (
     ValidatedEnhancerEntry,
     load_table,
@@ -285,37 +285,52 @@ def _score_from_fasta(
 ) -> tuple[torch.Tensor, pd.DataFrame]:
     """Fetch sequences from FASTA via ``GenomicData`` and run ``model.forward_onehot``.
 
-    Rows whose region cannot be fetched or looked up by ``GenomicData`` (e.g. bad
-    coordinates, missing chromosome, unknown assembly, or other fetch errors) are
-    recorded as ``fetch_failed`` and removed from the returned table. Regions
-    longer than ``model.input_length`` are centre-cropped (not dropped).
+    ``GenomicData`` never drops rows: it raises
+    :class:`~regrex.data.inputs.genomic_data.GenomicRegionError` naming every row it
+    cannot fetch (malformed or inverted coordinates, unknown assembly, chromosome
+    missing from the FASTA or shorter than ``model.input_length``, region beyond the
+    chromosome end, or a failed or short FASTA read). Those rows are recorded as
+    ``fetch_failed`` with their reason logged, removed by position from the returned
+    table, and construction is retried with the rows that remain. Regions longer
+    than ``model.input_length`` are centre-cropped (not dropped).
+
+    Raises:
+        ValueError: If no rows can be fetched.
     """
     multi_assembly = not (len(entry.fasta) == 1 and "_default" in entry.fasta)
     assembly_column = entry.species_column if multi_assembly else None
-    genomic_data = GenomicData.from_model(
-        regions=table,
-        genome_path=dict(entry.fasta),
-        model=model,
-        coord_column=entry.coord_column,
-        assembly_column=assembly_column,
-    )
+    genome_paths: dict[str, str | Path] = dict(entry.fasta)
 
-    fetched_positions = genomic_data.metadata_df.index.tolist()
-    dropped_positions = sorted(set(range(len(table))) - set(fetched_positions))
-    if dropped_positions:
-        logger.warning(
-            "GenomicData could not fetch %d rows; see per-row warnings above for details",
-            len(dropped_positions),
-        )
-        _record_skip(
-            rows=table.iloc[dropped_positions],
-            enhancer_id_column=entry.enhancer_id_column,
-            target_column=entry.target_column,
-            drop_reason="fetch_failed",
-            skipped=skipped,
-        )
-
-    table = table.iloc[fetched_positions].reset_index(drop=True)
+    while True:
+        try:
+            genomic_data = GenomicData.from_model(
+                regions=table,
+                genome_path=genome_paths,
+                model=model,
+                coord_column=entry.coord_column,
+                assembly_column=assembly_column,
+            )
+            break
+        except GenomicRegionError as exc:
+            dropped_positions = [position for position, _reason in exc.failures]
+            assert dropped_positions, "GenomicRegionError without failing rows"
+            for _position, reason in exc.failures:
+                logger.warning("Dropping unfetchable enhancer row (fetch_failed): %s", reason)
+            _record_skip(
+                rows=table.iloc[dropped_positions],
+                enhancer_id_column=entry.enhancer_id_column,
+                target_column=entry.target_column,
+                drop_reason="fetch_failed",
+                skipped=skipped,
+            )
+            keep_mask = np.ones(len(table), dtype=bool)
+            keep_mask[dropped_positions] = False
+            table = table.iloc[keep_mask].reset_index(drop=True)
+            if table.empty:
+                msg = "No enhancer rows could be fetched from the FASTA genomes; see the fetch_failed reasons above."
+                logger.error(msg)
+                raise ValueError(msg) from exc
+    assert len(genomic_data) == len(table), (len(genomic_data), len(table))
 
     batch_scores: list[torch.Tensor] = []
     with torch.no_grad():

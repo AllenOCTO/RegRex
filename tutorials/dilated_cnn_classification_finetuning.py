@@ -57,12 +57,12 @@
 import matplotlib.pyplot as plt
 import torch
 import torch.nn as nn
-from sklearn.metrics import auc, roc_curve
 
-from regrex.data.sequence_classification import SequenceClassificationDataModule
-from regrex.data.splitters import KFoldSplitter
+from regrex.data.loading.sequence_classification import SequenceClassificationDataModule
+from regrex.data.preparation.splitters import KFoldSplitter
 from regrex.models.head_adapters import DilatedCNNAdapter
 from regrex.models.model_zoo import load_model
+from regrex.plotting import plot_roc
 from regrex.training.freezing import apply_freezing_config
 from regrex.training.metrics import (
     MulticlassAUROCMetric,
@@ -176,17 +176,8 @@ for name, metric_cls in {
 probs = torch.softmax(logits.squeeze(1), dim=-1).numpy()
 y_true = targets.squeeze(1).argmax(dim=-1).numpy()
 
-fig, ax = plt.subplots(figsize=(6, 6))
-for c, name in enumerate(class_names):
-    binary = (y_true == c).astype(int)
-    if binary.sum() in (0, binary.size):
-        continue  # AUROC undefined for a single-class column
-    fpr, tpr, _ = roc_curve(binary, probs[:, c])
-    ax.plot(fpr, tpr, label=f"{name} (AUC={auc(fpr, tpr):.2f})")
-ax.plot([0, 1], [0, 1], "k--", alpha=0.4, label="chance")
-ax.set(xlabel="False positive rate", ylabel="True positive rate", title=f"{TARGET} — held-out fold ROC")
-ax.legend(loc="lower right", fontsize=8)
-fig.tight_layout()
+curves = {name: ((y_true == c).astype(int), probs[:, c]) for c, name in enumerate(class_names)}
+fig = plot_roc(curves, title=f"{TARGET} — held-out fold ROC")  # single-class columns are skipped with a warning
 plt.show()
 
 # %% [markdown]

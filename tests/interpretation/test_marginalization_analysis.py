@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import torch
 
-from regrex.data.sequence_data import SequenceData
+from regrex.data.inputs.sequence_data import SequenceData
 from regrex.interpretation.marginalization_analysis import (
     compare_motif_effects,
     run_marginalization_analysis,

@@ -14,13 +14,16 @@ import numpy as np
 import torch
 
 import regrex
-from regrex.data.target_processing import TargetPipeline
-from regrex.data.target_storage import TARGET_PIPELINE_FINGERPRINT_ATTR
-from regrex.data.target_transforms import BorzoiSquashedScale
+from regrex.data.storage.target_storage import TARGET_PIPELINE_FINGERPRINT_ATTR
+from regrex.data.targets.target_processing import TargetPipeline
+from regrex.data.targets.target_transforms import BorzoiSquashedScale
 from regrex.models.base import BaseModel
 from regrex.utils.versioning import get_git_info
 
-PREDICTION_CACHE_SCHEMA_VERSION = 4
+PREDICTION_CACHE_SCHEMA_VERSION = 5
+"""Schema version of the prediction cache identity payload. Dataset identity reports a
+dataset's annotation (sequences/tracks) content under an "annotations" key; this version is part
+of the identity, so changing it invalidates existing caches."""
 _HASH_CHUNK_SIZE_BYTES = 1024 * 1024
 _PATH_KEY_SUFFIXES = ("_path", "_root", "_dir")
 _ZARR_METADATA_NAMES = {".zarray", ".zattrs", ".zgroup", ".zmetadata", "zarr.json"}
@@ -284,6 +287,26 @@ def _target_view_identity(dataset: object) -> dict[str, object]:
     return identity
 
 
+def _annotation_identity(dataset: object) -> dict[str, object]:
+    """Content identity of the sequence/tracks annotations the dataset actually read.
+
+    The sequence annotation determines split membership and the padding-derived masks; its
+    ``is_specific`` variable, when the filter is enabled, determines which rows are selected.
+    Both therefore change what a cache holds and must be part of its identity. A verified
+    annotation contributes its registered logical digest. With verification disabled, it is
+    digested from what is on disk and marked unverified. Only content -- rows, digest, axis, and
+    verification status -- contributes, never filesystem paths, so a relocated dataset still hits
+    its cache.
+
+    Datasets that expose no annotation identity at all (for example non-Zarr or mock datasets)
+    contribute nothing, leaving those cache identities byte-for-byte unchanged.
+    """
+    annotations = getattr(dataset, "annotation_identity", None)
+    if not isinstance(annotations, Mapping) or not annotations:
+        return {}
+    return {"annotations": _canonical_value(dict(annotations))}
+
+
 def build_dataset_cache_identity(dataset: object) -> dict[str, object]:
     """Identify resolved split membership and target metadata for a dataset."""
     try:
@@ -307,6 +330,7 @@ def build_dataset_cache_identity(dataset: object) -> dict[str, object]:
                 str(species): _indices_identity(indices) for species, indices in sorted(sampling_indices.items())
             }
     identity.update(_target_view_identity(dataset))
+    identity.update(_annotation_identity(dataset))
     nested_datasets = getattr(dataset, "datasets", None)
     if isinstance(nested_datasets, Mapping):
         identity["datasets"] = {

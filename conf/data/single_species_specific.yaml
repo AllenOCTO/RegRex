@@ -1,39 +1,17 @@
-# Scalar (peak-regression) data config with the per-region specificity filter,
+# Scalar (peak-regression) dataset with per-sequence specificity annotations,
 # modeled on the DeepBICCN2 setup: mouse (mm10) cortex, dilated_cnn architecture,
-# one scalar accessibility value per cell type per region.
+# one scalar accessibility value per cell type per sequence.
 #
-# Mirrors single_species_scalar.yaml but for mouse and restricts each split to
-# windows flagged specific in the sidecar
-# `<zarr_root>.parent/tables/<species>_specificity.parquet`.
+# Use datamodule=scalar_specific to select windows flagged specific in the
+# dataset's own sequence annotation (`is_specific` variable).
 #
 # Prerequisites:
 #   1. Zarr built in peak-regression mode with `zarr_build.py` (scalar target,
 #      e.g. target_length over a 2114 bp window => T == 1).
-#   2. Sidecar computed once via `scripts/compute_specificity.py`.
+#   2. `is_specific` computed once via `scripts/compute_specificity.py`.
 #
 # See conf/config_finetune_specific.yaml for a matching fine-tune preset.
 
-_target_: regrex.data.lightning_datamodule.ZarrDataModule
 zarr_root: ???
 mode: single-species
 species: mouse
-split_config:
-  method: chromosome
-  # mm10 chromosome split (DeepBICCN2-style).
-  train_chroms: [chr2, chr3, chr4, chr5, chr6, chr7, chr11, chr12, chr13, chr14, chr15, chr16, chr17, chr19, chrX, chrY]
-  val_chroms: [chr8, chr10]
-  test_chroms: [chr1, chr9, chr18]
-
-  specificity_filter:
-    enabled: true
-    # null resolves to `<zarr_root>.parent/tables/<species>_specificity.parquet`.
-    table_path: null
-    # Filter all splits by default; override to e.g. [train] to keep val/test
-    # on the full peak set for comparable metrics.
-    apply_to: [train, val, test]
-
-batch_size: 1024
-num_workers: 16
-pin_memory: true
-drop_last: true
-seed: ${seed}

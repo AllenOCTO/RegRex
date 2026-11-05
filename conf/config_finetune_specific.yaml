@@ -3,13 +3,13 @@
 #
 # Modeled on DeepBICCN2: mouse (mm10) cortex, dilated_cnn architecture, scalar
 # peak regression over 19 cell types, CosineMSELogLoss. Mirrors
-# config_finetune_dilated_cnn.yaml but swaps the data preset for
-# single_species_specific (which enables split_config.specificity_filter).
+# config_finetune_dilated_cnn.yaml but selects data=single_species_specific and
+# datamodule=scalar_specific, which enables split_config.specificity_filter.
 #
 # Workflow:
 #   1. Build the zarr in peak-regression mode with `zarr_build.py` (scalar target).
 #   2. Pretrain a DilatedCNN on all peaks with `config_train.yaml`.
-#   3. Compute the specificity sidecar once:
+#   3. Compute `is_specific` once:
 #         uv run python scripts/compute_specificity.py \
 #             preprocess=specificity \
 #             preprocess.zarr_root=/path/to/dataset.zarr \
@@ -20,34 +20,20 @@
 #             data.zarr_root=/path/to/dataset.zarr \
 #             finetuning.pretrained_model.name=/path/to/model.ckpt
 #
-# The data preset (single_species_specific) intersects each split's indices with
-# the sidecar's `is_specific` mask. Everything else mirrors
+# The loading preset (scalar_specific) intersects each split's indices with
+# the sequence annotation's `is_specific` mask. Everything else mirrors
 # config_finetune_dilated_cnn.yaml.
 
 defaults:
-  - data: single_species_specific  # scalar (GAP) output — matches DilatedCNN output_length=1
-  - metrics: dilated_cnn           # per-target scalar Pearson / cosine metrics
+  - data: single_species_specific  # Mouse dataset with specificity annotations.
+  - datamodule: scalar_specific  # scalar (GAP) output — matches DilatedCNN output_bins=1
   - logger: wandb
-  - trainer: default
-  - loss: cosinemselogloss         # DeepBICCN2 / CREsted peak-regression loss
-  - optimizer: adam
-  - scheduler: warmup
-  - callbacks@callbacks.learning_rate_monitor: learning_rate_monitor
-  - callbacks@callbacks.model_checkpoint: model_checkpoint
-  - callbacks@callbacks.early_stopping: early_stopping
-  - callbacks@callbacks.correlation_heatmap: correlation_heatmap
-  - callbacks@callbacks.visualize_tracks: visualize_tracks
+  - training: finetune
+  - task: peak_regression
   - override hydra/job_logging: custom
   - _self_
 
 seed: 2301
-
-# Fine-tuning on the specific subset typically uses a lower LR than pretraining.
-learning_rate: 1e-4
-
-matmul_precision:
-  _target_: torch.set_float32_matmul_precision
-  precision: medium
 
 mode: ${data.mode}
 name: ???
@@ -65,9 +51,11 @@ finetuning:
   adapter: null
 
   # 3. Freeze nothing — fine-tune the entire model end to end. An empty
-  #    freeze_groups leaves all parameters trainable.
+  #    freeze_groups leaves all parameters trainable; null disables the
+  #    head-only unfreeze_groups default from conf/training/finetune.yaml.
   freezing:
     freeze_groups: []
+    unfreeze_groups: null
 
 # Model config (unused in fine-tuning, kept for compatibility).
 model_config: {}

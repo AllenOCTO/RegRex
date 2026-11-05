@@ -7,7 +7,7 @@ import pandas as pd
 import torch
 from omegaconf import DictConfig
 
-from regrex.data.base import BaseSequenceData
+from regrex.data.inputs.base import BaseSequenceData
 from regrex.inference_tasks._common import resolve_target_name
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
@@ -29,12 +29,11 @@ def run_seqlets(
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying encoded sequences and optional metadata.
-        cfg: Full inference config.
+        cfg: Full config with seqlet parameters in ``method``.
         output_dir: Directory for saved outputs.
     """
-    from tangermeme.plot import plot_logo
-
     from regrex.interpretation import analyze_seqlets, deep_lift_shap
+    from regrex.plotting import plot_contribution_scores as plot_logo
     from regrex.utils.sequence_encoding import indices_to_onehot
 
     sequences = seq_data.integer_encoded
@@ -42,7 +41,7 @@ def run_seqlets(
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
 
-    seqlets_cfg = cfg.seqlets
+    seqlets_cfg = cfg.method
     n = min(seqlets_cfg.get("n_sequences", len(sequences)), len(sequences))
 
     target_idx = seqlets_cfg.get("target_idx", 0)
@@ -75,13 +74,13 @@ def run_seqlets(
     X_attr = attributions.permute(0, 2, 1)  # (n, length, 4)
 
     motifs_file = seqlets_cfg.get("motifs_file")
-    method = seqlets_cfg.get("method", "recursive")
-    logger.info(f"Using seqlet calling method: {method}")
+    algorithm = seqlets_cfg.get("algorithm", "recursive")
+    logger.info(f"Using seqlet calling algorithm: {algorithm}")
     seqlets_df, motif_idxs, motif_pvalues = analyze_seqlets(
         X_seq.cpu(),
         X_attr.cpu(),
         motifs_file,
-        method=method,
+        method=algorithm,
         additional_flanks=seqlets_cfg.get("additional_flanks", 0),
         threshold=seqlets_cfg.get("threshold", 0.01),
         min_seqlet_len=seqlets_cfg.get("min_seqlet_len", 4),
@@ -140,10 +139,10 @@ def _plot_seqlet(attributions, row, rank, motif_name, count, target_name, output
     end = int(row["end"])
     example_idx = int(row["example_idx"])
 
-    fig, ax = plt.subplots(figsize=(10, 3))
-    plot_logo(attributions[example_idx].cpu().numpy(), ax=ax, start=start, end=end)
-    ax.set_xlabel("Position")
-    ax.set_ylabel("Attribution Score")
+    # Attributions are channels-first (4, L); the logo takes (L, 4) of the plotted window.
+    window = attributions[example_idx].cpu().numpy().T[start:end]
+    fig = plot_logo(window, start=start, ylabel="Attribution score", figsize=(10, 3))
+    ax = fig.axes[0]
     ax.set_title(
         f"#{rank} {motif_name}  (n={count})  [{target_name}]\n"
         f"seq={example_idx}, pos={start}-{end}, score={row['attribution']:.3f}"
@@ -164,10 +163,10 @@ def _plot_seqlet_unannotated(attributions, row, idx, target_name, output_dir, pl
     end = int(row["end"])
     example_idx = int(row["example_idx"])
 
-    fig, ax = plt.subplots(figsize=(10, 3))
-    plot_logo(attributions[example_idx].cpu().numpy(), ax=ax, start=start, end=end)
-    ax.set_xlabel("Position")
-    ax.set_ylabel("Attribution Score")
+    # Attributions are channels-first (4, L); the logo takes (L, 4) of the plotted window.
+    window = attributions[example_idx].cpu().numpy().T[start:end]
+    fig = plot_logo(window, start=start, ylabel="Attribution score", figsize=(10, 3))
+    ax = fig.axes[0]
     ax.set_title(
         f"Seqlet {idx + 1}: seq={example_idx}, pos={start}-{end}, score={row['attribution']:.3f}  [{target_name}]"
     )

@@ -31,13 +31,14 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import torch
-from scipy.stats import pearsonr
 
 from regrex.data import GenomicData
 from regrex.models import load_model
+from regrex.plotting import PUBLICATION_RC, paired_metrics, plot_grouped_bars, plot_heatmap, plot_measured_predicted
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger("dilated_cnn_inference")
+plt.style.use(PUBLICATION_RC)  # the shared publication style for figures composed in this notebook
 
 # %% [markdown]
 # ## Configuration
@@ -73,7 +74,7 @@ model = load_model("BG-human-dilatedCNN")
 model.to(DEVICE)
 cell_type_names = model.target_names
 SEQ_LEN = model.input_length
-logger.info(f"Loaded model onto {DEVICE} ({len(cell_type_names)} cell types, seq_len={SEQ_LEN})")
+logger.info(f"Loaded model onto {DEVICE} ({len(cell_type_names)} cell types, input_length={SEQ_LEN})")
 
 # %% [markdown]
 # ## Select regions for inference
@@ -121,7 +122,7 @@ all_preds = []
 
 with torch.no_grad():
     for _start, _end, batch in genomic_data.iter_onehot_batches(BATCH_SIZE, desc="Inference"):
-        # ``batch`` is already on the model's device, padded to seq_len, dtype float32.
+        # ``batch`` is already on the model's device, padded to input_length, dtype float32.
         preds = model.forward_onehot(batch).cpu().numpy()
         all_preds.append(preds)
 
@@ -160,23 +161,21 @@ logger.info(f"Measured shape: {measured_df.shape}")
 # ## Per-cell-type correlation
 
 # %%
-correlations = {}
-for ct in cell_type_names:
-    r, _ = pearsonr(measured_df[ct].values, pred_df[ct].values)
-    correlations[ct] = r
+correlations = {ct: paired_metrics(measured_df[ct], pred_df[ct], metrics=("pearson",))["pearson"] for ct in cell_type_names}
 
 corr_series = pd.Series(correlations).sort_values(ascending=False)
 logger.info(f"Mean Pearson r across cell types: {corr_series.mean():.4f}")
 corr_series
 
 # %%
-fig, ax = plt.subplots(figsize=(16, 5))
-corr_series.plot.bar(ax=ax, color="steelblue")
-ax.set_ylabel("Pearson r")
-ax.set_title("Prediction vs measured accessibility (per cell type)")
-ax.axhline(corr_series.mean(), color="red", linestyle="--", label=f"mean = {corr_series.mean():.3f}")
-ax.legend()
-plt.tight_layout()
+fig = plot_grouped_bars(
+    corr_series,
+    ylabel="Pearson r",
+    title="Prediction vs measured accessibility (per cell type)",
+    reference=corr_series.mean(),
+    reference_label=f"mean = {corr_series.mean():.3f}",
+    figsize=(7.2, 2.8),
+)
 plt.show()
 
 # %% [markdown]
@@ -186,12 +185,9 @@ plt.show()
 top_n = 4
 top_celltypes = corr_series.head(top_n).index.tolist()
 
-fig, axes = plt.subplots(1, top_n, figsize=(4 * top_n, 4))
-for ax, ct in zip(axes, top_celltypes):
-    ax.scatter(measured_df[ct], pred_df[ct], alpha=0.3, s=5)
-    ax.set_xlabel("Measured")
-    ax.set_ylabel("Predicted")
-    ax.set_title(f"{ct}\nr = {correlations[ct]:.3f}")
+fig, axes = plt.subplots(1, top_n, figsize=(2.4 * top_n, 2.6))
+for ax, ct in zip(axes, top_celltypes, strict=True):
+    plot_measured_predicted(measured_df[ct], pred_df[ct], ax=ax, title=ct)
 plt.tight_layout()
 plt.show()
 
@@ -199,13 +195,13 @@ plt.show()
 # ## Heatmap of predictions
 
 # %%
-fig, ax = plt.subplots(figsize=(16, 6))
-im = ax.imshow(predictions[:50].T, aspect="auto", cmap="viridis")
-ax.set_xlabel("Region index")
-ax.set_ylabel("Cell type")
-ax.set_yticks(range(len(cell_type_names)))
-ax.set_yticklabels(cell_type_names, fontsize=5)
-ax.set_title("Predicted accessibility (first 50 regions)")
-plt.colorbar(im, ax=ax, label="Predicted value")
-plt.tight_layout()
+fig = plot_heatmap(
+    predictions[:50].T,
+    row_labels=cell_type_names,
+    colorbar_label="Predicted value",
+    xlabel="Region index",
+    ylabel="Cell type",
+    title="Predicted accessibility (first 50 regions)",
+    figsize=(7.2, 4.5),
+)
 plt.show()

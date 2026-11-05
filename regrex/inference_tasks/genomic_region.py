@@ -7,9 +7,10 @@ import pandas as pd
 import torch
 from omegaconf import DictConfig
 
-from regrex.data.base import BaseSequenceData
+from regrex.data.inputs.base import BaseSequenceData
 from regrex.inference_tasks._common import resolve_target_track
 from regrex.models.base import BaseModel
+from regrex.utils.crop_geometry import centered_window_start
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -29,7 +30,7 @@ def run_genomic_region(
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying encoded sequences and optional metadata.
-        cfg: Full inference config.
+        cfg: Full config with genomic region parameters in ``method``.
         output_dir: Directory for saved outputs.
     """
 
@@ -47,7 +48,7 @@ def run_genomic_region(
     meta = seq_data.metadata_df if seq_data.metadata_df is not None else pd.DataFrame()
     device = str(next(model.parameters()).device)
 
-    region_cfg = cfg.genomic_region
+    region_cfg = cfg.method
     fasta_only = region_cfg.get("fasta_file") is not None and len(sequences) == 0
 
     # Load coordinates from TSV when running in fasta-only mode
@@ -82,8 +83,8 @@ def run_genomic_region(
         n_input_bins = (end - start) // model_bin_size
 
         # Target data from BigWig
-        targets_full, cell_type, cfg = _load_target_data(
-            region_cfg, chrom, start, end, n_input_bins, model_bin_size, cfg
+        targets_full, cell_type, viz_cfg = _load_target_data(
+            region_cfg, chrom, start, end, n_input_bins, model_bin_size, region_cfg.visualization
         )
 
         # Attributions
@@ -116,11 +117,12 @@ def run_genomic_region(
             attributions=attributions,
             genes=genes,
             phylop_scores=phylop_scores,
-            cfg=cfg,
+            viz_cfg=viz_cfg,
             output_dir=output_dir,
             cell_type=cell_type,
             enhancers=enhancers,
             ccre_tracks=ccre_tracks,
+            bin_size=cfg.model.get("bin_size", 128),
         )
 
     logger.info("Completed genomic region visualization")
@@ -167,8 +169,7 @@ def _load_sequence(region_cfg, chrom, start, end, model, sequences, i, device) -
 
         region_len = end - start
         if region_len != model.input_length:
-            centre = (start + end) // 2
-            start = centre - model.input_length // 2
+            start = centered_window_start(start, region_len, model.input_length)
             end = start + model.input_length
             logger.info(
                 "Region resized from %d bp to %d bp (model input_length); centred window: %s:%d-%d",
@@ -185,7 +186,7 @@ def _load_sequence(region_cfg, chrom, start, end, model, sequences, i, device) -
     return sequences[i : i + 1].to(device), start, end
 
 
-def _load_target_data(region_cfg, chrom, start, end, n_input_bins, model_bin_size, cfg):
+def _load_target_data(region_cfg, chrom, start, end, n_input_bins, model_bin_size, viz_cfg):
     """Load target BigWig data or return zeros."""
     from regrex.interpretation import extract_bigwig_values, extract_cell_type_from_bigwig
 
@@ -199,10 +200,9 @@ def _load_target_data(region_cfg, chrom, start, end, n_input_bins, model_bin_siz
         cell_type = region_cfg.get("cell_type_name") or None
         from omegaconf import OmegaConf
 
-        viz_override = OmegaConf.create({"visualization": {"show_target": False}})
-        cfg = OmegaConf.merge(cfg, {"genomic_region": viz_override})
+        viz_cfg = OmegaConf.merge(viz_cfg, {"show_target": False})
 
-    return targets_full, cell_type, cfg
+    return targets_full, cell_type, viz_cfg
 
 
 def _compute_attributions(

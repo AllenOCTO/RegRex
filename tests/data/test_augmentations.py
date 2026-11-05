@@ -1,5 +1,5 @@
 """
-Tests for regrex.data.augmentations
+Tests for regrex.data.loading.augmentations
 """
 
 from types import SimpleNamespace
@@ -9,7 +9,7 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from regrex.data.augmentations import (
+from regrex.data.loading.augmentations import (
     AUGMENTATION_REGISTRY,
     Augmentation,
     CenterCrop,
@@ -127,6 +127,29 @@ class TestBuildAugmentations:
 
 
 class TestReverseComplement:
+    @pytest.mark.parametrize("bin_size", [True, 0, -1, 128.0, "128", {}, [128]])
+    def test_invalid_bin_size_metadata_raises(self, bin_size):
+        dataset = _dataset(input_length=2048)
+        dataset.targets.attrs.update({"bin_size": bin_size, "target_mode": "central_window"})
+        with pytest.raises(ValueError, match="positive integer target bin_size"):
+            ReverseComplement(p=1).validate(dataset)
+
+    def test_derived_targets_use_source_geometry(self):
+        dataset = _dataset(input_length=2048)
+        dataset.targets.shape = (1, 7, 3)
+        dataset.specie_group["target"].attrs.update({"bin_size": 128, "target_mode": "central_window"})
+        with pytest.raises(ValueError, match="asymmetric.*target.*span"):
+            ReverseComplement(p=1).validate(dataset)
+
+    def test_bed_region_scalar_target_is_not_a_central_bin(self):
+        dataset = _dataset(input_length=2048)
+        dataset.targets.attrs.update({"bin_size": None, "target_mode": "bed_region"})
+        aug = ReverseComplement(p=1)
+        aug.validate(dataset)
+        target = torch.tensor([[1.0, 2.0, 3.0]])
+        sample = {"seq": torch.zeros(2048, dtype=torch.long), "target": target.clone()}
+        torch.testing.assert_close(aug(sample)["target"], target)
+
     def test_invalid_p_raises(self):
         with pytest.raises(ValueError, match=r"must be in \[0, 1\]"):
             ReverseComplement(p=1.5)

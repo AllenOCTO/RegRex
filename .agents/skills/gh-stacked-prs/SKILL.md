@@ -112,13 +112,11 @@ Use `gh stack modify` only when the requested stack structure changes.
 
 ## Merge or unstack
 
-Merging and unstacking are explicit external actions. Do not run `gh stack merge` or `gh stack unstack` unless requested.
+Humans merge PRs and decide review disagreements. Never run `gh stack merge`.
+Unstack only when explicitly requested.
 
-Before merging:
-
-* resolve the exact target and bottom-to-top merge extent;
-* inspect approvals and required checks;
-* confirm the repository merge method.
+For a human merge handoff, identify the bottom-to-top merge order and report approvals,
+required checks, and unresolved threads. Follow `CONTRIBUTING.md` for thread resolution.
 
 After lower layers merge, run `gh stack sync`, verify the next PR now targets `dev`, and recheck its diff.
 

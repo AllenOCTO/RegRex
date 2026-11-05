@@ -1,7 +1,7 @@
 """
 Interpretability analysis: understand what a trained model has learned.
 
-Runs one interpretation task per invocation. Available tasks:
+Runs one interpretation method per invocation. Available methods:
 
 - **contributions** — gradient or DeepLIFT attribution scores
 - **seqlets** — motif discovery from attribution scores (TF-MoDISco)
@@ -13,24 +13,24 @@ Usage examples::
 
     # Gradient-based contribution scores
     uv run python regrex/interpret.py \\
-        task=contributions \\
+        method=contributions \\
         data.file_path=my_enhancers.tsv \\
-        contributions.n_sequences=10
+        method.n_sequences=10
 
     # Seqlet discovery with tangermeme
     uv run python regrex/interpret.py \\
-        task=seqlets \\
+        method=seqlets \\
         data.file_path=my_enhancers.tsv \\
-        seqlets.motifs_file=data/motifs/JASPAR2024.meme
+        method.motifs_file=data/motifs/JASPAR2024.meme
 
     # Saturation mutagenesis
     uv run python regrex/interpret.py \\
-        task=saturation_mutagenesis \\
+        method=saturation_mutagenesis \\
         data.file_path=my_enhancers.tsv
 
     # Contribution scores from a FASTA file
     uv run python regrex/interpret.py \\
-        task=contributions \\
+        method=contributions \\
         data=inference/fasta \\
         data.file_path=my_sequences.fa
 """
@@ -45,6 +45,7 @@ from dotenv import load_dotenv
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
+from regrex._config import _config_path
 from regrex.inference import _load_seq_data
 from regrex.inference_tasks import (
     run_contributions,
@@ -53,25 +54,29 @@ from regrex.inference_tasks import (
     run_saturation_mutagenesis,
     run_seqlets,
 )
+from regrex.inference_tasks._common import _get_method_name
 from regrex.utils.logger import setup_logger
 
 matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
 
 logger = setup_logger(__name__)
 
-VALID_TASKS = (
-    "contributions",
-    "seqlets",
-    "saturation_mutagenesis",
-    "marginalization",
-    "genomic_region",
-)
 
-
-@hydra.main(version_base=None, config_path="../conf", config_name="config_interpret")
+@hydra.main(version_base=None, config_path=_config_path(), config_name="config_interpret")
 def main(cfg: DictConfig) -> None:
-    """Run an interpretability analysis task."""
+    """Run the interpretability analysis selected by ``method.name``."""
     load_dotenv()
+    device: str  # Resolved after validation; the marginalization runner reads it at dispatch.
+    runners = {
+        "contributions": run_contributions,
+        "seqlets": run_seqlets,
+        "saturation_mutagenesis": run_saturation_mutagenesis,
+        "marginalization": lambda model, seq_data, cfg, output_dir: run_marginalization(
+            model, seq_data, cfg, device, output_dir
+        ),
+        "genomic_region": run_genomic_region,
+    }
+    method = _get_method_name(cfg, runners)
 
     logger.info("Configuration:\n%s", OmegaConf.to_yaml(cfg))
 
@@ -107,38 +112,9 @@ def main(cfg: DictConfig) -> None:
     # Load and encode sequences
     seq_data = _load_seq_data(cfg, model)
 
-    # Infer task from which task-specific config key is present
-    task = cfg.get("task", None)
-    if task is None:
-        detected = [t for t in VALID_TASKS if t in cfg]
-        if len(detected) == 1:
-            task = detected[0]
-        elif len(detected) == 0:
-            msg = f"No task config found. Add one of: {', '.join(VALID_TASKS)}"
-            logger.error(msg)
-            raise ValueError(msg)
-        else:
-            msg = f"Multiple task configs found: {detected}. Specify task=<name> to disambiguate."
-            logger.error(msg)
-            raise ValueError(msg)
+    logger.info(f"Running method: {method}")
 
-    if task not in VALID_TASKS:
-        msg = f"Unknown interpretation task: {task!r}. Valid tasks: {', '.join(VALID_TASKS)}"
-        logger.error(msg)
-        raise ValueError(msg)
-
-    logger.info(f"Running task: {task}")
-
-    if task == "contributions":
-        run_contributions(model, seq_data, cfg, output_dir)
-    elif task == "seqlets":
-        run_seqlets(model, seq_data, cfg, output_dir)
-    elif task == "saturation_mutagenesis":
-        run_saturation_mutagenesis(model, seq_data, cfg, output_dir)
-    elif task == "marginalization":
-        run_marginalization(model, seq_data, cfg, device, output_dir)
-    elif task == "genomic_region":
-        run_genomic_region(model, seq_data, cfg, output_dir)
+    runners[method](model, seq_data, cfg, output_dir)
 
     logger.info("Interpretation complete.")
 

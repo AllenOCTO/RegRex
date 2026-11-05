@@ -14,16 +14,19 @@ optimizer weight decay has different parameter scope and AdamW is decoupled from
 the adaptive update.
 """
 
+import dataclasses
+from collections.abc import Mapping
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import hydra
 import torch
 import torch.nn as nn
 from omegaconf import DictConfig
 
-from regrex.models.base import BaseModel
+from regrex.models.base import BaseModel, ModelConstraints
 from regrex.models.pooling import masked_mean
+from regrex.utils.crop_geometry import center_crop_bounds
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_onehot
 
@@ -40,13 +43,13 @@ class DilatedCNN(BaseModel):
 
     Parameters
     ----------
-    seq_len
+    input_length
         Input sequence length in base pairs.
     num_classes
         Number of output tracks.
     target_names
         Names of the output tracks.
-    output_length
+    output_bins
         Number of output bins. 1 for scalar (GAP) prediction.
     first_conv_filters
         Number of filters in the first convolutional layer.
@@ -92,13 +95,27 @@ class DilatedCNN(BaseModel):
         ``0.0`` disables explicit regularization.
     """
 
+    # Global average pooling: one output bin at 1 bp per bin. The minimum input length
+    # depends on the configured layers; see geometry_constraints and min_input_length.
+    constraints = ModelConstraints("scalar", bin_size=1)
+
+    @classmethod
+    def geometry_constraints(cls, config: Mapping[str, Any]) -> ModelConstraints:
+        """Return the class constraints plus the receptive-field minimum of *config*'s layers."""
+        n_layers, filter_size = config.get("n_dil_layers"), config.get("filter_size")
+        if not (isinstance(n_layers, int) and isinstance(filter_size, int)):
+            return cls.constraints
+        reduction = (filter_size - 1) * sum(2**i for i in range(1, n_layers + 1))
+        minimum = _input_length_for(reduction, config.get("first_conv_pool"))
+        return dataclasses.replace(cls.constraints, min_input_length=minimum)
+
     def __init__(
         self,
         *,
-        seq_len: int,
+        input_length: int,
         num_classes: int,
         target_names: list[str],
-        output_length: int,
+        output_bins: int,
         first_conv_filters: int,
         first_conv_filter_size: int,
         first_conv_pool: dict | DictConfig | None,
@@ -123,19 +140,19 @@ class DilatedCNN(BaseModel):
             logger.error(msg)
             raise ValueError(msg)
 
-        self._seq_len = seq_len
+        self._input_length = input_length
         self._num_classes = num_classes
         self._target_names = list(target_names) if not isinstance(target_names, list) else target_names
-        self._output_length = output_length
+        self._output_bins = output_bins
         self.kernel_l2 = kernel_l2
 
-        if self._output_length != 1:
+        if self._output_bins != 1:
             msg = (
-                "DilatedCNN currently supports only output_length == 1, "
-                f"but got output_length={self._output_length}. "
+                "DilatedCNN currently supports only output_bins == 1, "
+                f"but got output_bins={self._output_bins}. "
                 "This model applies global average pooling over the sequence "
                 "dimension, resulting in a single output bin. "
-                "Either set output_length=1 for this architecture or use "
+                "Either set output_bins=1 for this architecture or use "
                 "a model that implements multi-bin outputs."
             )
             logger.error(msg)
@@ -236,7 +253,7 @@ class DilatedCNN(BaseModel):
 
     @property
     def input_length(self) -> int:
-        return self._seq_len
+        return self._input_length
 
     @property
     def bin_size(self) -> int:
@@ -244,8 +261,30 @@ class DilatedCNN(BaseModel):
         return 1
 
     @property
+    def min_input_length(self) -> int:
+        """Smallest input length in bp this model's first pool and unpadded dilated convolutions accept."""
+        reduction = 0
+        for layer in self.dil_layers:
+            conv = cast(nn.Conv1d, cast(nn.ModuleDict, layer)["conv"])
+            reduction += (conv.kernel_size[0] - 1) * conv.dilation[0]
+        pool = None
+        if isinstance(self.first_pool, nn.MaxPool1d | nn.AvgPool1d):
+            pool = {
+                "_target_": f"torch.nn.{type(self.first_pool).__name__}",
+                **{
+                    key: value[0] if isinstance(value, tuple) else value
+                    for key in ("kernel_size", "stride", "padding", "dilation", "ceil_mode")
+                    if (value := getattr(self.first_pool, key, None)) is not None
+                },
+            }
+        elif self.first_pool is not None:
+            return super().min_input_length
+        minimum = _input_length_for(reduction, pool)
+        return super().min_input_length if minimum is None else minimum
+
+    @property
     def output_bins(self) -> int:
-        return self._output_length
+        return self._output_bins
 
     @property
     def consumes_content_mask(self) -> bool:
@@ -376,7 +415,9 @@ class DilatedCNN(BaseModel):
         # One-hot encode using the project's canonical encoding function
         x = indices_to_onehot(x)  # (B, L) -> (B, L, 4)
 
-        assert x.dim() == 3 and x.size(1) == self._seq_len, f"Expected shape (B, {self._seq_len}, 4), got {x.shape}"
+        assert x.dim() == 3 and x.size(1) == self._input_length, (
+            f"Expected shape (B, {self._input_length}, 4), got {x.shape}"
+        )
 
         # (B, L, 4) -> (B, 4, L) for Conv1d
         x = x.transpose(1, 2)
@@ -445,14 +486,16 @@ class DilatedCNN(BaseModel):
             if "activation" in layer_dict:
                 conv_x = layer_dict["activation"](conv_x)
 
-            # Symmetric crop for residual connection
+            # Symmetric crop for residual connection. The receptive field grows by the same
+            # amount on both sides, so the difference must be even; the centre crop is then
+            # exactly symmetric.
             x_len = x.size(2)
             conv_x_len = conv_x.size(2)
             assert (x_len - conv_x_len) % 2 == 0, "Cropping amount is not even."
-            crop = (x_len - conv_x_len) // 2
-            x = x[:, :, crop : crop + conv_x_len]
+            crop, crop_end = center_crop_bounds(x_len, conv_x_len)
+            x = x.narrow(2, crop, crop_end - crop)
             if mask is not None:
-                mask = mask[:, :, crop : crop + conv_x_len]
+                mask = mask.narrow(2, crop, crop_end - crop)
 
             x = conv_x + x  # residual
 
@@ -516,6 +559,36 @@ def load_dilated_cnn_from_lightning_checkpoint(
         logger.info(f"  Tracks: {len(cast(list, model.target_names))}")
 
     return cast("DilatedCNN", model)
+
+
+_POOLS = {f"torch.nn.{name}" for name in ("MaxPool1d", "AvgPool1d")} | {
+    f"torch.nn.modules.pooling.{name}" for name in ("MaxPool1d", "AvgPool1d")
+}
+
+
+def _input_length_for(reduction: int, first_conv_pool: Mapping[str, Any] | None) -> int | None:
+    """Return the smallest input length leaving one position after the dilated convolutions.
+
+    *reduction* is the total length the unpadded dilated convolutions remove; the first
+    convolution keeps the length (``padding="same"``). A first pool is inverted when it is a
+    ``MaxPool1d`` or ``AvgPool1d`` with ``ceil_mode`` off; any other pool gives ``None``
+    (no declared minimum).
+    """
+    needed = reduction + 1
+    if first_conv_pool is None:
+        return needed
+    pool = dict(first_conv_pool)
+    kernel = pool.get("kernel_size")
+    stride = pool.get("stride") or kernel
+    padding, dilation = pool.get("padding", 0), pool.get("dilation", 1)
+    if (
+        pool.get("_target_") not in _POOLS
+        or pool.get("ceil_mode", False)
+        or not all(isinstance(value, int) for value in (kernel, stride, padding, dilation))
+    ):
+        return None
+    # Pool output length is floor((L + 2p - d(k-1) - 1) / s) + 1; invert it for `needed` outputs.
+    return max(1, (needed - 1) * stride + dilation * (kernel - 1) + 1 - 2 * padding)
 
 
 def create_dilated_cnn(

@@ -8,7 +8,7 @@ import torch
 from hydra import compose, initialize_config_dir
 from hydra.utils import instantiate
 
-from regrex.data.sequences import RandomSequenceProvider, YamlSequenceProvider
+from regrex.data.inputs.sequences import RandomSequenceProvider, YamlSequenceProvider
 from regrex.generating.generator import (
     LedidiGenerator,
     LedidiWithCallback,
@@ -209,10 +209,14 @@ def test_normalized_edit_fraction_uses_full_design_length_with_frozen_positions(
     assert diagnostics[0]["edit_fraction"] == pytest.approx(0.125)
 
 
+def _mean_a_prediction(x, **_kwargs):
+    return x[:, 0, :].mean(dim=1, keepdim=True) + 1
+
+
 @patch("regrex.generating.generator.ledidi_with_callback")
 def test_final_candidates_are_ranked_by_same_normalized_total(mock_ledidi, tmp_path: Path) -> None:
     model = MockEnformer(output_shape=(1, 1))
-    model.predict_on_design = lambda x, **_kwargs: x[:, 0, :].mean(dim=1, keepdim=True) + 1
+    model.predict_on_design = _mean_a_prediction
 
     def candidates(_oracle: torch.nn.Module, sequence: torch.Tensor, _targets: torch.Tensor, **_kwargs: object):
         all_a = torch.zeros_like(sequence)
@@ -303,6 +307,7 @@ def test_normalized_callback_uses_wandb_key_contract(mock_ledidi, tmp_path: Path
         patch("regrex.generating.generator.wandb.run") as mock_run,
         patch("regrex.generating.generator.wandb.log") as mock_log,
     ):
+        mock_run.configure_mock(id="test", project="test", entity="test", url=None)
         mock_run.__bool__ = lambda _self: True
         generator.generate()
 

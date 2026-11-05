@@ -21,7 +21,7 @@ The top-level config is `conf/config_evaluate.yaml`:
 ```yaml
 defaults:
   - eval: example        # which manifest to use
-  - data: single_species_toy
+  - data: demo/single_species
   - _self_
 
 seed: 42
@@ -39,7 +39,10 @@ wandb:
 
 A manifest (`conf/eval/*.yaml`) declares **what to evaluate** — a `manifest`
 mapping holding optional shared fields plus an `entries` list, each entry
-specifying a `model` (checkpoint path), dataset, splits, and metrics:
+specifying a `model` (checkpoint path), dataset, splits, and metrics. `model`
+is resolved like [`load_model`](huggingface-hub.md#from-a-local-checkpoint-or-s3):
+write local checkpoints as `./path.ckpt` or an absolute path, because a relative
+spelling such as `checkpoints/model.ckpt` is looked up on the Hugging Face Hub first.
 
 ```yaml
 manifest:
@@ -47,6 +50,7 @@ manifest:
     - name: my_model                    # optional label (defaults to `model`)
       model: /path/to/checkpoint.ckpt
       dataset: single_species           # references conf/data/single_species.yaml
+      datamodule: profile               # references conf/datamodule/profile.yaml
       splits: [test]
       metrics:
         - pearson_per_target
@@ -59,10 +63,18 @@ manifest:
 
 **Required fields:** `model`, `dataset`. (`name` is optional, defaulting to `model`.)
 
+Dataset-only Zarr configs also require an explicit `datamodule` selector.
+Dataset identity and loading settings compose into one resolved data config;
+the full config, including seed, splits and augmentation, contributes to cache
+identity. Composition is isolated from an enclosing Hydra application's state.
+Complete table-data configs (`lentimpra`, `sequence_classification`) need no
+loading selector.
+
 **Optional fields:**
 
 | Field | Default | Description |
 |-------|---------|-------------|
+| `datamodule` | `null` | Loading preset; required for dataset-only configs, omitted for complete data configs |
 | `splits` | `[test]` | Which data splits to evaluate |
 | `metrics` | `[pearson_per_target, mae, mse, cosine]` | Metrics to compute |
 | `eval_species` | `null` | Dataset species to evaluate; matching model heads are selected |
@@ -269,6 +281,22 @@ The directory hash distinguishes model references, data settings, split, head,
 reporting space and plot options, avoiding same-basename and multi-head collisions.
 Changing only plot options reuses compatible prediction caches, not stale plots.
 
+`datamodule` can be a shared `manifest` field or an entry-specific selection.
+An entry with `datamodule: null` opts out of a shared selector, for example for
+a complete table-data config. The preparation helper exposes the same selector:
+omit its `datamodule` argument to inherit the shared value, or pass
+`datamodule=None` to disable that selection.
+
+```python
+from regrex.evaluation.prepare_manifest import build_stage1_entry
+
+entry = build_stage1_entry(
+    dataset="demo/single_species",
+    datamodule="demo/default",
+    model="/path/to/checkpoint.ckpt",
+)
+```
+
 ### Multi-species entries
 
 Each `eval_species` value produces a separate cache, prediction bundle, and
@@ -285,6 +313,7 @@ predict in that compressed space, so metrics computed on them describe compresse
 ```yaml
 - model: /path/to/borzoi.ckpt
   dataset: borzoi_paper
+  datamodule: published
   eval_species: [human]
   inverse_transform: auto          # invert using the params recorded on the dataset
 ```
@@ -419,14 +448,16 @@ The evaluation harness is structured as:
 manifest:
   entries:
     - name: enformer_human
-      model: checkpoints/enformer_human.ckpt
+      model: ./checkpoints/enformer_human.ckpt
       dataset: single_species
+      datamodule: profile
       splits: [test, val]
       metrics: [pearson_per_target, spearman_per_target, mae, r2]
 
     - name: dcnn_human
-      model: checkpoints/dcnn_human.ckpt
-      dataset: single_species_scalar
+      model: ./checkpoints/dcnn_human.ckpt
+      dataset: single_species
+      datamodule: scalar
       splits: [test]
       metrics: [pearson_across_batch, ccc, zero_penalty]
 ```
