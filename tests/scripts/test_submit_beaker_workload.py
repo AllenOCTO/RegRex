@@ -92,6 +92,32 @@ def test_gpu_tests_command_runs_heavy_pass_serially_after_the_suite() -> None:
     assert "github.com" not in command
 
 
+def test_gpu_tests_selection_narrows_both_passes() -> None:
+    config = replace(
+        _config(workload="gpu-tests", gpu_count=2),
+        tests=("tests/integration/test_gpu_public_workflows.py", "tests/scripts/test_x.py::test_y[a-b]"),
+    )
+    command = submit_beaker_workload.build_task_command(config)
+    selection = "tests/integration/test_gpu_public_workflows.py 'tests/scripts/test_x.py::test_y[a-b]'"
+    assert f'pytest {selection} -m "not heavy"' in command and f"pytest {selection} -m heavy --run-heavy" in command
+    assert "pytest tests/ " not in command
+
+
+@pytest.mark.parametrize(
+    "tests", [(), ("/abs/test_x.py",), ("../outside/test_x.py",), ("tests/a.py; rm -rf /",), ("tests/a.py::t[$x]",)]
+)
+def test_gpu_tests_selection_rejects_unsafe_selectors(tests: tuple[str, ...]) -> None:
+    config = replace(_config(workload="gpu-tests", gpu_count=2), tests=tests)
+    with pytest.raises(ValueError, match="selectors"):
+        submit_beaker_workload.validate_config(config)
+
+
+def test_tutorials_workload_rejects_a_test_selection() -> None:
+    config = replace(_config(), tests=("tests/a.py",))
+    with pytest.raises(ValueError, match="gpu-tests workload only"):
+        submit_beaker_workload.validate_config(config)
+
+
 def test_beaker_client_overrides_include_organization() -> None:
     assert submit_beaker_workload._beaker_client_overrides(_config()) == {
         "default_org": "ai1",

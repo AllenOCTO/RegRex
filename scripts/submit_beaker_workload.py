@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shlex
 import time
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -31,6 +32,8 @@ ORGANIZATION_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
 TUTORIALS = "tutorials"
 GPU_TESTS = "gpu-tests"
 WORKLOADS = (TUTORIALS, GPU_TESTS)
+ALL_TESTS = ("tests/",)  # the default pytest selection of the gpu-tests workload: the whole suite
+TEST_SELECTOR_PATTERN = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./:\[\]=,-]*$")  # paths and pytest node IDs
 
 # The two pytest passes of the gpu-tests workload and the JUnit report each one writes under
 # /output. Heavy tests (full-width models, pretrained downloads) run serially after the rest
@@ -66,6 +69,7 @@ class BeakerWorkloadConfig:
     image: str
     clusters: tuple[str, ...]
     gpu_count: int
+    tests: tuple[str, ...] = ALL_TESTS  # pytest paths or node IDs both gpu-tests passes select from
 
 
 @dataclass(frozen=True)
@@ -124,6 +128,17 @@ def validate_config(config: BeakerWorkloadConfig) -> None:
     if not config.clusters or config.gpu_count < 1:
         logger.error("Beaker workload requires at least one cluster and one GPU")
         raise ValueError("Beaker workload requires at least one cluster and one GPU")
+    if config.workload != GPU_TESTS and config.tests != ALL_TESTS:
+        logger.error("--tests applies to the %s workload only", GPU_TESTS)
+        raise ValueError(f"--tests applies to the {GPU_TESTS} workload only")
+    bad = [
+        t
+        for t in config.tests
+        if not TEST_SELECTOR_PATTERN.fullmatch(t) or ".." in PurePosixPath(t.split("::")[0]).parts
+    ]
+    if not config.tests or bad:
+        logger.error("Test selectors must be relative paths or pytest node IDs inside the repository: %s", bad)
+        raise ValueError(f"Invalid test selectors: {bad}")
 
 
 def _tutorials_command() -> str:
@@ -139,7 +154,7 @@ ENABLE_GIT_COMMITTERS=false ENABLE_GIT_REVISION_DATE=false uv run mkdocs build -
 """
 
 
-def _gpu_tests_command(gpu_count: int) -> str:
+def _gpu_tests_command(gpu_count: int, tests: tuple[str, ...]) -> str:
     # Each pass keeps going after failures so that both JUnit reports exist; the final exit
     # status is the last non-zero pytest status. `tf` and `crested` provide TensorFlow for the
     # TFRecord conversion and CRESTED porting tests; `s3` matches the hosted all-cpu suite.
@@ -148,6 +163,7 @@ def _gpu_tests_command(gpu_count: int) -> str:
     # The preflight runs in the pytest environment and aborts the job unless PyTorch can allocate on
     # every requested GPU and NCCL is present, so CUDA tests cannot skip their way to a green run.
     (_, suite_report, _), (_, heavy_report, _) = GPU_TEST_PASSES
+    selection = " ".join(shlex.quote(test) for test in tests)
     return f"""\
 git init --quiet . && git add --all
 uv sync --group dev --group s3 --group tf --group crested
@@ -157,8 +173,8 @@ workers=$(nproc)
 if (( workers > {GPU_TEST_MAX_WORKERS} )); then workers={GPU_TEST_MAX_WORKERS}; fi
 status=0
 start=$(date +%s)
-uv run pytest tests/ -m "not heavy" -n "$workers" --dist loadscope --no-cov -rs --junitxml=/output/{suite_report} || status=$?
-uv run pytest tests/ -m heavy --run-heavy --no-cov -rs --junitxml=/output/{heavy_report} || status=$?
+uv run pytest {selection} -m "not heavy" -n "$workers" --dist loadscope --no-cov -rs --junitxml=/output/{suite_report} || status=$?
+uv run pytest {selection} -m heavy --run-heavy --no-cov -rs --junitxml=/output/{heavy_report} || status=$?
 echo $(( $(date +%s) - start )) > /output/{WALL_SECONDS_FILE}
 exit "$status"
 """
@@ -175,7 +191,7 @@ tar --extract --file /source/regrex-source.tar --directory /work/RegRex
 cd /work/RegRex
 echo {config.commit_sha} > /output/{COMMIT_SHA_FILE}
 """
-    body = _tutorials_command() if config.workload == TUTORIALS else _gpu_tests_command(config.gpu_count)
+    body = _tutorials_command() if config.workload == TUTORIALS else _gpu_tests_command(config.gpu_count, config.tests)
     return prelude + body
 
 
@@ -384,6 +400,13 @@ def _build_parser() -> argparse.ArgumentParser:
         help=f"GPUs per job; required for {GPU_TESTS}, read from --manifest for {TUTORIALS} when omitted",
     )
     parser.add_argument("--manifest", type=Path, default=Path("tutorials/manifest.yaml"))
+    parser.add_argument(
+        "--tests",
+        nargs="+",
+        default=list(ALL_TESTS),
+        metavar="SELECTOR",
+        help=f"pytest paths or node IDs both {GPU_TESTS} passes select from (default: the whole suite)",
+    )
     parser.add_argument("--source-archive", type=Path)
     parser.add_argument("--output-dir", type=Path, default=Path("build/beaker-workload"))
     parser.add_argument("--poll-seconds", type=int, default=30)
@@ -416,6 +439,7 @@ def main() -> None:
         image=args.image,
         clusters=tuple(args.clusters),
         gpu_count=_resolve_gpu_count(args),
+        tests=tuple(args.tests),
     )
     if args.dry_run:
         logger.info(
