@@ -82,9 +82,9 @@ def _engine(path, *, config=None, model=None, targets=None, start="AAAAAAAAAAAAA
         sequence_provider=YamlSequenceProvider([start]),
         target_configs=targets or [{"target_names": ["G_track"], "sparsity_mode": "zero", "fuzzy_match": False}],
         generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
+        device="cpu",
+        max_iter=6,
         method_params={
-            "device": "cpu",
-            "max_iter": 6,
             "batch_size": 8,
             "n_samples": 8,
             "lr": 1.0,
@@ -121,7 +121,8 @@ def test_precomposed_block_is_provenance_not_execution_truth(tmp_path):
             "on_target": ["stale"],
             "off_target": "none",
             "objective": "stale",
-            "method_params": {"max_iter": 999},
+            "max_iter": 999,
+            "method_params": {},
             "hard_edit_budget_fraction": 0.0,
             "oracles": [{"tracks": ["stale"], "weights": "stale", "checkpoint": {"reference": "fixture"}}],
             "input": {"reference": "stale"},
@@ -133,7 +134,7 @@ def test_precomposed_block_is_provenance_not_execution_truth(tmp_path):
     settings = record.config["generation"]
     assert settings["on_target"] == ["G_track"]
     assert settings["off_target"] == "all"
-    assert settings["method_params"]["max_iter"] == 6
+    assert settings["max_iter"] == 6
     assert settings["method_params"]["return_history"] is True
     assert settings["method_params"]["output_loss"]["_target_"] == (
         "regrex.generating.generator._PreparedObjectiveLoss"

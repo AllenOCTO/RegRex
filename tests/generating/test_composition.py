@@ -130,7 +130,6 @@ def _params(design_window=None, design_length=8, **kwargs):
         "trajectory": None,
         "input_loss": None,
         "output_loss": None,
-        "device": "cpu",
         "extra": None,
     }
     defaults.update(kwargs)
@@ -180,7 +179,7 @@ def test_trajectory_is_off_unless_an_interval_is_given():
 
 
 def test_extra_parameters_are_passed_through():
-    assert _params(extra={"max_iter": 25})["max_iter"] == 25
+    assert _params(extra={"lr": 0.25})["lr"] == 0.25
 
 
 def test_api_arguments_win_over_extra_parameters():

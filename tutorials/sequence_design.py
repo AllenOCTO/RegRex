@@ -111,16 +111,16 @@ design = Generation(
     seed=0,
     output_dir=workdir / "design-a",
     method="ledidi",
-    method_params={
-        "device": "cpu",
-        "max_iter": 200,
-        "early_stopping_iter": 25,
-        "batch_size": 4,
-        "lr": 0.5,
-        "input_loss": "l1",
-        "output_loss": "poisson",
-        "verbose": False,
-    },
+    device="cpu",
+    max_iter=200,
+    overrides=[
+        "generator.method_params.early_stopping_iter=25",
+        "generator.method_params.batch_size=4",
+        "generator.method_params.lr=0.5",
+        "generator.method_params.input_loss=l1",
+        "generator.method_params.output_loss=poisson",
+        "generator.method_params.verbose=false",
+    ],
 )
 
 # %% [markdown]
@@ -202,13 +202,13 @@ beam_result = Generation(
     off_target="all",
     objective="composite_specificity",
     method="gradabeam",
-    method_params={
-        "device": "cpu",
-        "max_iter": 4,
-        "beam_size": 8,
-        "n_rollouts_per_root": 1,
-        "max_rollout_len": 4,
-    },
+    device="cpu",
+    max_iter=4,
+    overrides=[
+        "generator.method_params.beam_size=8",
+        "generator.method_params.n_rollouts_per_root=1",
+        "generator.method_params.max_rollout_len=4",
+    ],
     design_window=(32, 95),
     max_edits=6,
     n_candidates=8,
@@ -302,14 +302,14 @@ for seed in (1, 2):
         n_candidates=8,
         seed=seed,
         output_dir=workdir / f"design-seed{seed}",
-        method_params={
-            "max_iter": 200,
-            "early_stopping_iter": 25,
-            "batch_size": 4,
-            "input_loss": "l1",
-            "output_loss": "poisson",
-            "verbose": False,
-        },
+        max_iter=200,
+        overrides=[
+            "generator.method_params.early_stopping_iter=25",
+            "generator.method_params.batch_size=4",
+            "generator.method_params.input_loss=l1",
+            "generator.method_params.output_loss=poisson",
+            "generator.method_params.verbose=false",
+        ],
     ).run()
 
 runs = regrex.GenerationCollection.open(workdir)

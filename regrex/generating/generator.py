@@ -17,10 +17,13 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 import torch
 import wandb
+from hydra.utils import instantiate
 from ledidi import Ledidi
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
+from regrex.api._contracts import _OMITTED, _Omitted
 from regrex.data.inputs.sequences import SequenceDataProvider, SequenceProvider
+from regrex.generating._method_config import compose_method
 from regrex.generating._randomness import content_fingerprint, execution_randomness, provider_sequences, stream_seed
 from regrex.generating._record import (
     FILL_CONTEXT_KEY,
@@ -1066,6 +1069,8 @@ class SequenceGenerator:
         record_fill_context: bool = False,
         *,
         method: str = "ledidi",
+        max_iter: int | _Omitted = _OMITTED,
+        device: str | torch.device | None | _Omitted = _OMITTED,
         max_edits: int | None = None,
         seed: int | None = None,
     ):
@@ -1091,11 +1096,18 @@ class SequenceGenerator:
         # a config node, which the designer then rejects.
         if isinstance(method_params, DictConfig):
             method_params = dict(method_params)
-        self.method_params = dict(method_params or {})
-        if method not in {"ledidi", "gradabeam"}:
-            msg = f"Unknown generation method {method!r}; choose ledidi or gradabeam"
-            logger.error(msg)
-            raise ValueError(msg)
+        configured = compose_method(method, max_iter=max_iter, device=device, parameters=method_params)
+        self.max_iter = configured["max_iter"]
+        self.device = configured["device"]
+        self.method_params = dict(configured["method_params"])
+        for name in ("input_loss", "output_loss"):
+            value = self.method_params.get(name)
+            if isinstance(value, Mapping):
+                self.method_params[name] = instantiate(value)
+            elif isinstance(value, str):
+                from regrex.generating._composition import resolve_loss
+
+                self.method_params[name] = resolve_loss(value)
         self.method = method
         self.max_edits = max_edits
         from regrex.generating.edit_policy import validate_edit_budget
@@ -1455,10 +1467,11 @@ class SequenceGenerator:
             :data:`CANDIDATE_ORDER_SAMPLE` for draws in the order they were taken.
             The saved filenames and headers use the same word.
         """
-        configured_device = self.method_params.get("device")
+        configured_device = self.device
         device = torch.device(
             configured_device if configured_device is not None else ("cuda" if torch.cuda.is_available() else "cpu")
         )
+        logger.info("Device: %s", device)
         with execution_randomness(self.seed, device) as randomness:
             return self._generate(target_indices, randomness, device)
 
@@ -1645,7 +1658,7 @@ class SequenceGenerator:
 
         # Ensure return_history is enabled for logging and instantiate loss functions
         method_params_with_history = self.method_params.copy()
-        method_params_with_history.setdefault("device", device)
+        method_params_with_history.update(max_iter=self.max_iter, device=device)
         if self.method == "ledidi":
             method_params_with_history["return_history"] = True
             if prepared_objective_loss is not None:
@@ -1695,7 +1708,7 @@ class SequenceGenerator:
                 seed=self.seed,
                 max_edits=self.max_edits,
                 max_edit_fraction=self.hard_edit_budget_fraction,
-                parameters=self.method_params,
+                parameters=method_params_with_history,
                 callback=loss_callback,
             )
             method_params_with_history = history["parameters"]
@@ -1902,13 +1915,14 @@ class SequenceGenerator:
             "method_stop_reason": history.get("stop_reason") if isinstance(history, dict) else None,
             "generation_params": {
                 "method": self.method,
+                "max_iter": self.max_iter,
+                "device": str(device),
                 "max_edits": self.max_edits,
                 "seed": self.seed,
                 "target_configs": configs,
                 "randomness": randomness,
                 "method_params": {
-                    **method_params_with_history,
-                    "device": str(method_params_with_history["device"]),
+                    key: value for key, value in method_params_with_history.items() if key not in {"max_iter", "device"}
                 },
                 "hard_edit_budget_fraction": self.hard_edit_budget_fraction,
             },
@@ -2235,6 +2249,8 @@ class SequenceGenerator:
         # unequal digests alone cannot tell a reader whether this run was staged.
         settings["input"]["separate_initialization"] = self.initialization_sequence_provider is not None
         parameters = results["generation_params"]
+        settings["max_iter"] = parameters["max_iter"]
+        settings["device"] = parameters["device"]
         settings["method_params"] = parameters["method_params"]
         settings["max_edits"] = parameters["max_edits"]
         settings["hard_edit_budget_fraction"] = parameters["hard_edit_budget_fraction"]

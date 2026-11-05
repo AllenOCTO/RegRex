@@ -96,7 +96,8 @@ def _generator(
                 "reduce": "mean",
             }
         ],
-        method_params={"batch_size": 3, "device": "cpu"},
+        device="cpu",
+        method_params={"batch_size": 3},
         output_path=str(tmp_path),
         generation_objective=objective,
     )
@@ -549,7 +550,8 @@ def test_mixed_off_target_policies_are_recorded_per_oracle(monkeypatch, tmp_path
             {"track_targets": {"gc": 1.0}, "sparsity_mode": "zero"},
             {"track_targets": {"gc": 1.0}, "sparsity_mode": "ignore"},
         ],
-        method_params={"batch_size": 3, "device": "cpu"},
+        device="cpu",
+        method_params={"batch_size": 3},
         output_path=str(tmp_path),
     )
     _run(monkeypatch, generator)

@@ -91,8 +91,8 @@ def _generation(oracle, start, tmp_path: Path, **kwargs) -> Generation:
         "objective": "composite_specificity",
         "off_target": "all",
         "output_dir": tmp_path / "design",
+        "max_iter": 2,
         "method_params": {
-            "max_iter": 2,
             "batch_size": 2,
             "input_loss": "l1",
             "output_loss": "poisson",
@@ -321,7 +321,11 @@ def test_a_tensor_ledidi_setting_is_refused_rather_than_exported_as_a_digest(sav
     the original run had weights, under a file that claimed to describe the run.
     """
     design = _generation(
-        saved_oracle, start, tmp_path, method_params={"initial_weights": torch.zeros(1, 4, LENGTH), "max_iter": 2}
+        saved_oracle,
+        start,
+        tmp_path,
+        max_iter=2,
+        method_params={"initial_weights": torch.zeros(1, 4, LENGTH)},
     )
 
     with pytest.raises(ValueError, match="initial_weights"):
@@ -361,7 +365,7 @@ def test_a_live_loss_in_a_record_comes_back_as_that_loss(oracle, start, tmp_path
     ran under Ledidi's own default loss while the file said otherwise.
     """
     design = _generation(
-        oracle, start, tmp_path, method_params={"max_iter": 2, "batch_size": 2, "input_loss": torch.nn.MSELoss()}
+        oracle, start, tmp_path, max_iter=2, method_params={"batch_size": 2, "input_loss": torch.nn.MSELoss()}
     )
     design.run()
 
@@ -692,7 +696,7 @@ def test_explicit_competitors_preserve_indices_predictions_and_replay(saved_orac
     from regrex import GenerationResult
     from regrex.utils.fill_strategies import FillConfig
 
-    params = {"device": "cpu", "max_iter": 2, "batch_size": 2}
+    params = {"batch_size": 2}
     if method == "ledidi":
         params["verbose"] = False
     else:
@@ -704,6 +708,8 @@ def test_explicit_competitors_preserve_indices_predictions_and_replay(saved_orac
         on_target=["cellC"],
         off_target=["cellB"],
         method=method,
+        device="cpu",
+        max_iter=2,
         method_params=params,
         seed=7,
         n_candidates=2,
@@ -742,9 +748,9 @@ def test_replay_rejects_unrepresentable_per_oracle_scopes(oracle, start, tmp_pat
     from omegaconf import OmegaConf
 
     models = [oracle, deepcopy(oracle)]
-    params = {"device": "cpu", "max_iter": 1, "batch_size": 1}
+    params = {"batch_size": 1}
     params.update({"verbose": False} if method == "ledidi" else {"beam_size": 1, "max_rollout_len": 1})
-    design = _generation(models, start, tmp_path, method=method, method_params=params, seed=7)
+    design = _generation(models, start, tmp_path, method=method, device="cpu", max_iter=1, method_params=params, seed=7)
     # These are valid CLI queries; the public constructor only has a global scope.
     for config, competitor in zip(design._config["target_configs"], ["cellB", "cellC"], strict=True):
         config["off_target_names"] = [competitor]
@@ -769,7 +775,7 @@ def test_replay_rejects_conflicting_local_target_orders(oracle, start, tmp_path,
     """A CLI ensemble can request A before B and B before A; no global order can."""
     from copy import deepcopy
 
-    params = {"device": "cpu", "max_iter": 1, "batch_size": 1}
+    params = {"batch_size": 1}
     params.update({"verbose": False} if method == "ledidi" else {"beam_size": 1, "max_rollout_len": 1})
     models = [oracle, deepcopy(oracle)]
     design = _generation(
@@ -779,6 +785,8 @@ def test_replay_rejects_conflicting_local_target_orders(oracle, start, tmp_path,
         on_target=["cellA", "cellB"],
         off_target=["cellC"],
         method=method,
+        device="cpu",
+        max_iter=1,
         method_params=params,
         seed=7,
     )
@@ -798,7 +806,7 @@ def test_replay_global_subset_narrows_by_inventory(oracle, start, tmp_path, meth
     tracks = ["cellD", "cellA", "cellB"] if local_competitor else ["cellD", "cellA"]
     second = create_dilated_cnn(tracks, input_length=LENGTH, output_bins=1, **_ARCHITECTURE, **_TINY)
     models = [oracle, second]
-    params = {"device": "cpu", "max_iter": 1, "batch_size": 2}
+    params = {"batch_size": 2}
     params.update({"verbose": False} if method == "ledidi" else {"beam_size": 2, "max_rollout_len": 1})
     design = _generation(
         models,
@@ -807,6 +815,8 @@ def test_replay_global_subset_narrows_by_inventory(oracle, start, tmp_path, meth
         on_target=["cellA"],
         off_target=["cellB", "cellC"],
         method=method,
+        device="cpu",
+        max_iter=1,
         method_params=params,
         seed=7,
         n_candidates=2,
@@ -867,12 +877,12 @@ def generation_for_replay(request):
     """Exercise parent replay guards through both implementations of the common API."""
     from functools import partial
 
-    parameters = {"device": "cpu", "max_iter": 2, "batch_size": 2}
+    parameters = {"batch_size": 2}
     if request.param == "ledidi":
         parameters["verbose"] = False
     else:
         parameters.update(beam_size=2, max_rollout_len=1, n_rollouts_per_root=1)
-    return partial(_generation, method=request.param, method_params=parameters)
+    return partial(_generation, method=request.param, device="cpu", max_iter=2, method_params=parameters)
 
 
 @pytest.mark.parametrize("layout", ["job", "preview"])
@@ -998,3 +1008,128 @@ def test_legacy_single_input_record_checks_selected_reference(oracle, tmp_path, 
         np.testing.assert_allclose(actual.predictions, result.predictions, atol=1e-6)
     with pytest.raises(ValueError, match="Supply the original selected sequence.*CLI"):
         Generation.from_yaml(path, model=oracle, sequences=pair[0])
+
+
+@pytest.mark.parametrize("method", ["ledidi", "gradabeam"])
+def test_shared_controls_and_hydra_overrides_are_recorded(oracle, start, tmp_path, method):
+    """The public controls survive execution and replay with their own config fields."""
+    import inspect
+
+    assert {"max_iter", "device", "overrides"} <= inspect.signature(Generation).parameters.keys()
+    design = Generation(
+        model=oracle,
+        sequences=start,
+        on_target=["cellA"],
+        off_target="all",
+        objective="composite_specificity",
+        method=method,
+        max_iter=2,
+        device="cpu",
+        seed=17,
+        n_candidates=2,
+        output_dir=tmp_path / method,
+        overrides=["generator.method_params.batch_size=2"],
+    )
+    preview = design.preview()
+    assert preview.max_iter == 2
+    assert preview.device == "cpu"
+    assert preview.method_params.batch_size == 2
+    result = design.run()
+    assert result.config["generation"]["max_iter"] == 2
+    assert result.config["generation"]["device"] == "cpu"
+    assert result.config["generation"]["method_params"]["batch_size"] == 2
+
+
+@pytest.mark.parametrize("method", ["ledidi", "gradabeam"])
+def test_hydra_controls_preserve_omission_and_reject_duplicate_arguments(oracle, start, tmp_path, method):
+    options = {
+        "model": oracle,
+        "sequences": start,
+        "on_target": ["cellA"],
+        "off_target": "all",
+        "objective": "composite_specificity",
+        "method": method,
+        "seed": 17,
+        "output_dir": tmp_path,
+    }
+    design = Generation(**options, overrides=["generator.max_iter=3", "generator.device=cpu"])
+    assert design.preview().max_iter == 3
+    assert design.preview().device == "cpu"
+    with pytest.raises(ValueError, match="conflicts.*max_iter"):
+        Generation(**options, max_iter=3, overrides=["generator.max_iter=3"])
+    with pytest.raises(ValueError, match="conflicts.*device"):
+        Generation(**options, device="cpu", overrides=["generator.device=cpu"])
+    with pytest.raises(ValueError, match="conflicts.*batch_size"):
+        Generation(**options, method_params={"batch_size": 2}, overrides=["generator.method_params.batch_size=2"])
+    with pytest.raises(ValueError, match="Unknown.*parameter"):
+        Generation(**options, overrides=["+generator.method_params.bogus_option=1"])
+
+
+@pytest.mark.parametrize(
+    "setting, argument",
+    [("n_samples=3", "n_candidates"), ("input_mask=[0]", "design_window"), ("return_history=false", "history")],
+)
+def test_overrides_cannot_shadow_scientific_inputs(oracle, start, tmp_path, setting, argument):
+    with pytest.raises(ValueError, match=argument):
+        Generation(
+            model=oracle,
+            sequences=start,
+            on_target=["cellA"],
+            off_target="all",
+            objective="composite_specificity",
+            max_iter=1,
+            device="cpu",
+            seed=7,
+            output_dir=tmp_path,
+            overrides=[f"generator.method_params.{setting}"],
+        )
+
+
+@pytest.mark.parametrize("method", ["ledidi", "gradabeam"])
+def test_omitted_shared_controls_use_hydra_method_defaults(oracle, start, tmp_path, method, monkeypatch):
+    """An isolated preset proves that defaults are resolved rather than copied into Python."""
+    import shutil
+
+    import yaml
+
+    from regrex._config import hydra as hydra_config
+
+    root = tmp_path / "config"
+    shutil.copytree(Path(__file__).resolve().parents[2] / "conf", root)
+    preset = root / "generator" / "method" / f"{method}.yaml"
+    config = yaml.safe_load(preset.read_text())
+    config.update(max_iter=7, device="cpu")
+    preset.write_text(yaml.safe_dump(config))
+    monkeypatch.setattr(hydra_config, "_config_path", lambda: str(root))
+    arguments = {
+        "model": oracle,
+        "sequences": start,
+        "on_target": ["cellA"],
+        "off_target": "all",
+        "objective": "composite_specificity",
+        "method": method,
+        "seed": 7,
+        "config_dirs": [],
+        "output_dir": tmp_path / "run",
+    }
+    inherited = Generation(**arguments)
+    assert inherited.preview().max_iter == 7
+    assert inherited.preview().device == "cpu"
+    explicit = Generation(**arguments, max_iter=0, device=None)
+    assert explicit.preview().max_iter == 0
+    assert explicit.preview().device is None
+
+
+@pytest.mark.parametrize("value", [-1, None, True, 1.5, "4"])
+def test_iteration_limit_is_validated_before_execution(oracle, start, tmp_path, value):
+    with pytest.raises(ValueError, match="max_iter must be a nonnegative integer"):
+        Generation(
+            model=oracle,
+            sequences=start,
+            on_target=["cellA"],
+            off_target="all",
+            objective="composite_specificity",
+            max_iter=value,
+            output_dir=tmp_path / "run",
+        )
+    assert not (tmp_path / "run").exists()

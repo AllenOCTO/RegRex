@@ -17,8 +17,8 @@
 # below under `models:`.
 
 defaults:
-  - /loss@method_params.input_loss: l1
-  - /loss@method_params.output_loss: poisson
+  - /generator/method@_here_: ledidi
+  - override /loss@method_params.output_loss: poisson
   - _self_
 
 method: ledidi
@@ -50,6 +50,7 @@ target_configs:
     padding_mode: "random"
     fill: ${fill}
 
+max_iter: 100
 method_params:
   input_loss: ???   # set via loss@ override (e.g. loss@generator.method_params.input_loss=l1)
   output_loss: ???  # set via loss@ override (e.g. loss@generator.method_params.output_loss=poisson)
@@ -59,7 +60,6 @@ method_params:
   tau: 1.0
   l: 0              # input loss weight (0 = focus entirely on output loss)
   batch_size: 4
-  max_iter: 100
   early_stopping_iter: 10
   min_improvement: 1e-4
   lr: 0.1

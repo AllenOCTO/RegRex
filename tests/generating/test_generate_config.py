@@ -122,7 +122,8 @@ def test_multi_model_entries_resolve_root_references_and_build_once(tmp_path):
                     {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
                     {"tracks": [0], "signals": [0.0], "species": "human", "reduce": "mean"},
                 ],
-                "method_params": {"max_iter": 2, "batch_size": 2, "lr": 0.5, "verbose": False},
+                "max_iter": 2,
+                "method_params": {"batch_size": 2, "lr": 0.5, "verbose": False},
                 "output_path": str(tmp_path / "generated_sequences"),
             },
         }
@@ -155,3 +156,41 @@ def test_sweep_gives_every_job_its_own_directory():
 
     subdir = OmegaConf.to_container(cfg.hydra.sweep, resolve=False)["subdir"]
     assert "hydra.job.num" in subdir
+
+
+@pytest.mark.parametrize("multiple_models", [False, True])
+def test_cli_cpu_device_never_moves_models_to_cuda(tmp_path, monkeypatch, multiple_models):
+    """An explicit CPU job stays on CPU even on a CUDA-capable host."""
+    devices = []
+    original_to = _RecordingModel.to
+
+    def observe_to(self, device, *args, **kwargs):
+        devices.append(torch.device(device).type)
+        # Observe an unwanted CUDA transfer without requiring GPU hardware.
+        if torch.device(device).type == "cuda":
+            return self
+        return original_to(self, device, *args, **kwargs)
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", lambda: False)
+    monkeypatch.setattr(_RecordingModel, "to", observe_to)
+    model_config = {"_target_": f"{__name__}._RecordingModel"}
+    cfg = OmegaConf.create(
+        {
+            "seed": 3,
+            "model": model_config,
+            "data": {"_target_": "regrex.data.inputs.sequences.RandomSequenceProvider", "length": 32},
+            "generator": {
+                "_target_": "regrex.generating.generator.SequenceGenerator",
+                "device": "cpu",
+                "max_iter": 2,
+                "target_configs": {"tracks": [0], "signals": [2.0]},
+                "method_params": {"batch_size": 2, "verbose": False},
+                "output_path": str(tmp_path / "run"),
+                **({"models": [model_config, model_config]} if multiple_models else {}),
+            },
+        }
+    )
+    main.__wrapped__(cfg)
+    assert devices and set(devices) == {"cpu"}, f"CPU job requested model transfers to {devices}"
+    assert (tmp_path / "run" / "generation.yaml").exists()

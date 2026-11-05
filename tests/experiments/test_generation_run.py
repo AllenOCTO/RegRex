@@ -107,8 +107,8 @@ def _generation(oracle, output_dir, **kwargs) -> Generation:
         "n_candidates": 4,
         "seed": 0,
         "output_dir": output_dir,
+        "max_iter": 20,
         "method_params": {
-            "max_iter": 20,
             "early_stopping_iter": 1000,
             "batch_size": 2,
             "lr": 0.5,
@@ -448,7 +448,8 @@ def short_design(tmp_path_factory):
         n_candidates=2,
         seed=0,
         output_dir=tmp_path_factory.mktemp("short") / "design",
-        method_params={"max_iter": 10, "batch_size": 2, "input_loss": "l1", "output_loss": "poisson", "verbose": False},
+        max_iter=10,
+        method_params={"batch_size": 2, "input_loss": "l1", "output_loss": "poisson", "verbose": False},
     ).run()
     return result, oracle
 
@@ -491,7 +492,8 @@ def _stochastically_filled(output_dir, *, record_fill_context, fill="random"):
         n_candidates=2,
         seed=0,
         output_dir=output_dir,
-        method_params={"max_iter": 10, "batch_size": 2, "input_loss": "l1", "output_loss": "poisson", "verbose": False},
+        max_iter=10,
+        method_params={"batch_size": 2, "input_loss": "l1", "output_loss": "poisson", "verbose": False},
     )
     return design, oracle
 
@@ -648,7 +650,7 @@ def test_editing_a_supplied_tensor_after_composing_does_not_change_the_run(oracl
     """preview() states what the run will do, so its settings cannot be the caller's object."""
     weights = torch.zeros(1, 4, LENGTH)
     design = _generation(
-        oracle, tmp_path / "design", method_params={"max_iter": 2, "batch_size": 2, "initial_weights": weights}
+        oracle, tmp_path / "design", max_iter=2, method_params={"batch_size": 2, "initial_weights": weights}
     )
     composed = design.preview()
 
@@ -725,7 +727,8 @@ def test_two_live_objectives_that_score_differently_are_different_runs(oracle, t
             n_candidates=2,
             seed=0,
             output_dir=tmp_path / name,
-            method_params={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+            max_iter=3,
+            method_params={"batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
         ).run()
         ids.append(result.run_id)
 

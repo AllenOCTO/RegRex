@@ -77,7 +77,8 @@ def temp_config_dir():
             "generator": {
                 "_target_": "regrex.generating.generator.SequenceGenerator",
                 "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
-                "method_params": {"learning_rate": 0.01, "num_steps": 5},
+                "max_iter": 5,
+                "method_params": {"lr": 0.01},
             },
         }
 
@@ -160,7 +161,8 @@ class TestGenerateMainFunction:
                 "generator": {
                     "_target_": "regrex.generating.generator.SequenceGenerator",
                     "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
-                    "method_params": {"learning_rate": 0.01, "num_steps": 5},
+                    "max_iter": 5,
+                    "method_params": {"lr": 0.01},
                 },
             }
         )
@@ -186,7 +188,8 @@ class TestGenerateMainFunction:
                 "generator": {
                     "_target_": "regrex.generating.generator.SequenceGenerator",
                     "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
-                    "method_params": {"learning_rate": 0.01, "num_steps": 5},
+                    "max_iter": 5,
+                    "method_params": {"lr": 0.01},
                 },
             }
         )
@@ -275,7 +278,8 @@ class TestEndToEndWorkflow:
                 "generator": {
                     "_target_": "regrex.generating.generator.SequenceGenerator",
                     "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
-                    "method_params": {"learning_rate": 0.01, "num_steps": 5},
+                    "max_iter": 5,
+                    "method_params": {"lr": 0.01},
                 },
             }
         )
@@ -310,7 +314,8 @@ class TestEndToEndWorkflow:
                 "generator": {
                     "_target_": "regrex.generating.generator.SequenceGenerator",
                     "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
-                    "method_params": {"learning_rate": 0.01, "num_steps": 5},
+                    "max_iter": 5,
+                    "method_params": {"lr": 0.01},
                 },
             }
         )
@@ -486,7 +491,8 @@ class TestEdgeCasesAndErrors:
                 "generator": {
                     "_target_": "regrex.generating.generator.SequenceGenerator",
                     "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
-                    "method_params": {"learning_rate": 0.01, "num_steps": 5},
+                    "max_iter": 5,
+                    "method_params": {"lr": 0.01},
                 },
                 "logger": {"project": "test", "name": "test"},
             }

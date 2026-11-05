@@ -78,9 +78,9 @@ def _run(model, directory: Path, **overrides):
         "off_target": "all",
         "objective": "composite_specificity",
         "method": "gradabeam",
+        "device": "cpu",
+        "max_iter": 3,
         "method_params": {
-            "device": "cpu",
-            "max_iter": 3,
             "beam_size": 4,
             "max_rollout_len": 3,
             "n_rollouts_per_root": 1,
@@ -205,9 +205,9 @@ def test_budget_allows_repeated_substitutions_and_reversion_during_real_search(m
         sequences=SequenceData(["A" * 16], input_length=16, bin_size=1),
         max_edits=1,
         n_candidates=1,
+        device="cpu",
+        max_iter=2,
         method_params={
-            "device": "cpu",
-            "max_iter": 2,
             "beam_size": 1,
             "max_rollout_len": 1,
             "n_rollouts_per_root": 1,
@@ -265,7 +265,7 @@ sys.stdout.write(json.dumps(result.candidates[['sequence', 'ranking_loss', 'edit
 )
 def test_unsupported_method_configuration_fails_clearly(model, tmp_path, parameters, match):
     with pytest.raises(ValueError, match=match):
-        _run(model, tmp_path / "invalid", method_params={"device": "cpu", **parameters}).run()
+        _run(model, tmp_path / "invalid", device="cpu", method_params=parameters).run()
 
 
 @pytest.mark.parametrize("method", ["ledidi", "gradabeam"])
@@ -273,7 +273,9 @@ def test_padded_reference_keeps_content_mask_through_saved_selection(model, tmp_
     inputs = SequenceData(["ANTT"], input_length=16, bin_size=1)
     options = {"method": method}
     if method == "ledidi":
-        options["method_params"] = {"device": "cpu", "max_iter": 3, "batch_size": 4, "lr": 0.1}
+        options["device"] = "cpu"
+        options["max_iter"] = 3
+        options["method_params"] = {"batch_size": 4, "lr": 0.1}
     result = _run(model, tmp_path / "padded", sequences=inputs, max_edits=1, design_window=(8, 9), **options).run()
     selected = result.select(result.candidates["candidate_id"].tolist(), model=model)
     for mask in selected.content_mask:
@@ -321,9 +323,9 @@ def test_restart_keeps_original_budget_reference_through_real_search(model, tmp_
         seed=7,
         max_edits=1,
         output_path=str(tmp_path / "restart"),
+        device="cpu",
+        max_iter=1,
         method_params={
-            "device": "cpu",
-            "max_iter": 1,
             "beam_size": 1,
             "max_rollout_len": 1,
             "n_rollouts_per_root": 1,
@@ -340,7 +342,7 @@ def test_restart_keeps_original_budget_reference_through_real_search(model, tmp_
 def test_public_run_logs_loss_history_and_components_offline(model, tmp_path, method):
     from regrex.generating._record import COMPONENT_PREFIX
 
-    parameters = {"device": "cpu", "max_iter": 2}
+    parameters = {}
     if method == "gradabeam":
         parameters.update(beam_size=2, max_rollout_len=2, n_rollouts_per_root=1)
     with wandb.init(
@@ -349,7 +351,14 @@ def test_public_run_logs_loss_history_and_components_offline(model, tmp_path, me
         # The optimizer's iteration must never rewind W&B's existing global step.
         wandb.log({"setup": 1}, step=20)
         result = _run(
-            model, tmp_path / method, method=method, method_params=parameters, n_candidates=2, max_edits=None
+            model,
+            tmp_path / method,
+            method=method,
+            device="cpu",
+            max_iter=2,
+            method_params=parameters,
+            n_candidates=2,
+            max_edits=None,
         ).run()
         final = result.loss_history.iloc[-1]
         assert run.summary["generation__iteration"] == final["iteration"]
@@ -409,9 +418,9 @@ def test_real_sampling_pbt_uses_unconditioned_likelihood(model, tmp_path, monkey
         tmp_path,
         max_edits=cap,
         n_candidates=1,
+        device="cpu",
+        max_iter=3,
         method_params={
-            "device": "cpu",
-            "max_iter": 3,
             "beam_size": 1,
             "max_rollout_len": 1,
             "n_rollouts_per_root": 1,
@@ -454,9 +463,9 @@ def test_complete_gradabeam_path_batches_history(model, tmp_path, monkeypatch, b
             model,
             tmp_path / "chunked",
             n_candidates=5,
+            device="cpu",
+            max_iter=2,
             method_params={
-                "device": "cpu",
-                "max_iter": 2,
                 "beam_size": 5,
                 "batch_size": batch_size,
                 "max_rollout_len": 2,
@@ -488,9 +497,9 @@ def test_complete_gradabeam_path_batches_history(model, tmp_path, monkeypatch, b
         model,
         tmp_path / "full",
         n_candidates=5,
+        device="cpu",
+        max_iter=2,
         method_params={
-            "device": "cpu",
-            "max_iter": 2,
             "beam_size": 5,
             "batch_size": 5,
             "max_rollout_len": 2,
@@ -512,7 +521,9 @@ def test_mutation_rate_rejects_unsupported_sampler_domain(model, tmp_path, rate)
             tmp_path,
             design_window=(4, 4),
             n_candidates=1,
-            method_params={"device": "cpu", "max_iter": 1, "beam_size": 1, "mutations_per_sequence": rate},
+            device="cpu",
+            max_iter=1,
+            method_params={"beam_size": 1, "mutations_per_sequence": rate},
         ).run()
 
 
@@ -545,9 +556,9 @@ def test_sampler_domain_uses_effective_mutable_positions(model, tmp_path, source
         sequences=sequences,
         design_window=(4, 4) if source == "protected" else None,
         n_candidates=1,
+        device="cpu",
+        max_iter=1,
         method_params={
-            "device": "cpu",
-            "max_iter": 1,
             "beam_size": 1,
             "max_rollout_len": 1,
             "mutations_per_sequence": rate,
@@ -571,9 +582,9 @@ def test_sampler_domain_is_not_applied_when_no_sampler_is_needed(model, tmp_path
         max_edits=0 if stop == "zero_budget" else 1,
         sequences=SequenceData(["N" * 16 if stop == "no_mutable_positions" else "T" * 16], input_length=16, bin_size=1),
         n_candidates=1,
+        device="cpu",
+        max_iter=0 if stop == "zero_iterations" else 1,
         method_params={
-            "device": "cpu",
-            "max_iter": 0 if stop == "zero_iterations" else 1,
             "beam_size": 1,
             "mutations_per_sequence": 2,
         },
@@ -600,9 +611,9 @@ def test_constrained_pbt_adapts_rate_to_actions_actually_requested(model, tmp_pa
         tmp_path,
         max_edits=1,
         n_candidates=1,
+        device="cpu",
+        max_iter=4,
         method_params={
-            "device": "cpu",
-            "max_iter": 4,
             "beam_size": 1,
             "max_rollout_len": 2,
             "n_rollouts_per_root": 1,
@@ -650,9 +661,9 @@ def test_real_pbt_restart_respects_original_reference_and_reproduces(model, tmp_
             seed=7,
             max_edits=1,
             output_path=str(tmp_path / str(repeat)),
+            device="cpu",
+            max_iter=12,
             method_params={
-                "device": "cpu",
-                "max_iter": 12,
                 "beam_size": 1,
                 "max_rollout_len": 2,
                 "n_rollouts_per_root": 1,
@@ -712,9 +723,9 @@ def test_protected_restart_preserves_initialization_and_cumulative_budget(
         seed=7,
         max_edits=budget,
         output_path=str(tmp_path / "restart"),
+        device="cpu",
+        max_iter=iterations,
         method_params={
-            "device": "cpu",
-            "max_iter": iterations,
             "beam_size": 2,
             "batch_size": 1,
             "max_rollout_len": 2,
@@ -774,9 +785,9 @@ def test_rollout_edit_accounting_only_runs_with_a_budget(model, tmp_path, monkey
         tmp_path,
         max_edits=budget,
         n_candidates=2,
+        device="cpu",
+        max_iter=2,
         method_params={
-            "device": "cpu",
-            "max_iter": 2,
             "beam_size": 2,
             "max_rollout_len": 2,
             "n_rollouts_per_root": 1,
@@ -823,9 +834,9 @@ def test_unconstrained_gradabeam_matches_pinned_upstream(model, tmp_path, monkey
         tmp_path,
         max_edits=None,
         n_candidates=2,
+        device="cpu",
+        max_iter=3,
         method_params={
-            "device": "cpu",
-            "max_iter": 3,
             "beam_size": 2,
             "max_rollout_len": 2,
             "n_rollouts_per_root": 1,
@@ -867,12 +878,14 @@ def test_both_methods_record_full_baselines_and_initialization_role(model, tmp_p
     fill = FillConfig(strategy="random", placement="left", seed=7)
     with torch.no_grad():
         expected = DesignOracle(model, fill=fill)(seq_to_one_hot_torch("T" * 16).unsqueeze(0))
-    parameters = {"device": "cpu", "max_iter": 2, "batch_size": 2}
+    parameters = {"batch_size": 2}
     if method == "ledidi":
         parameters["verbose"] = False
     else:
         parameters.update(beam_size=2, max_rollout_len=1, n_rollouts_per_root=1)
-    result = _run(model, tmp_path, method=method, method_params=parameters, n_candidates=2, fill=fill).run()
+    result = _run(
+        model, tmp_path, method=method, device="cpu", max_iter=2, method_params=parameters, n_candidates=2, fill=fill
+    ).run()
     settings = result.config["generation"]
     assert settings["method"] == method
     assert settings["prediction_track_names"] == ["cellA", "cellB"] == list(result.predictions.columns)

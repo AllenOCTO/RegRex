@@ -58,6 +58,7 @@ target_configs:
   reduce: "mean"
   padding_mode: "random"
   fill: ${fill}
+max_iter: 10
 method_params:
   input_loss: ???
   output_loss: ???
@@ -66,7 +67,6 @@ method_params:
   tau: 1.0
   l: 0
   batch_size: 2
-  max_iter: 10
   early_stopping_iter: 5
   min_improvement: 1e-4
   lr: 0.5
@@ -125,9 +125,9 @@ def cli_run(tmp_path_factory, request) -> GenerationResult:
         config.pop("defaults")
         config["method"] = method
         config["max_edits"] = 4
+        config["device"] = "cpu"
+        config["max_iter"] = 2
         config["method_params"] = {
-            "device": "cpu",
-            "max_iter": 2,
             "beam_size": 4,
             "n_samples": 4,
             "max_rollout_len": 2,
@@ -352,10 +352,21 @@ def _exported(tmp_path: Path, *, seed=0, padded=False, method="ledidi", off_targ
         output_dir=tmp_path / "python",
         record_fill_context=True,
         method=method,
-        method_params=(
-            {"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"}
+        max_iter=3,
+        device="cpu",
+        overrides=(
+            [
+                "generator.method_params.batch_size=2",
+                "generator.method_params.lr=0.5",
+                "loss@generator.method_params.input_loss=l1",
+                "loss@generator.method_params.output_loss=poisson",
+            ]
             if method == "ledidi"
-            else {"max_iter": 3, "beam_size": 4, "max_rollout_len": 2, "n_rollouts_per_root": 1}
+            else [
+                "generator.method_params.beam_size=4",
+                "generator.method_params.max_rollout_len=2",
+                "generator.method_params.n_rollouts_per_root=1",
+            ]
         ),
     )
     return design, design.to_yaml(tmp_path / "job" / "replay.yaml")
@@ -405,6 +416,9 @@ def test_an_exported_design_replays_in_a_fresh_cli_process(tmp_path, seed, padde
     )
     designed = design.run()
 
+    for result in (replayed, designed):
+        assert result.config["generation"]["max_iter"] == 3
+        assert result.config["generation"]["device"] == "cpu"
     assert replayed.on_target == designed.on_target
     assert replayed.off_target == designed.off_target
     if isinstance(off_target, list):
@@ -426,6 +440,8 @@ def test_an_exported_design_replays_in_a_fresh_cli_process(tmp_path, seed, padde
     replay = Generation.from_yaml(
         replayed.run_dir / "generation.yaml", model=design._models[0], sequences=design._sequences
     )
+    assert replay.preview().max_iter == design.preview().max_iter == 3
+    assert replay.preview().device == design.preview().device == "cpu"
     assert replay.preview().generation.resolved_objective == design.preview().generation.resolved_objective
 
 
@@ -458,7 +474,7 @@ def test_overlapping_target_orders_roundtrip(tmp_path, method, completed, on_tar
         model.module.eval()
     reference = "ACGT" * (_LENGTH // 4)
     sequences = SequenceData([reference], input_length=_LENGTH)
-    params = {"device": "cpu", "max_iter": 2, "batch_size": 2}
+    params = {"batch_size": 2}
     params.update(
         {"verbose": False} if method == "ledidi" else {"beam_size": 2, "max_rollout_len": 1, "n_rollouts_per_root": 1}
     )
@@ -469,6 +485,8 @@ def test_overlapping_target_orders_roundtrip(tmp_path, method, completed, on_tar
         off_target=["off"],
         objective="composite_specificity",
         method=method,
+        device="cpu",
+        max_iter=2,
         method_params=params,
         seed=17,
         n_candidates=2,
@@ -597,7 +615,8 @@ def test_a_borrowed_oracle_is_refused_rather_than_exported(tmp_path):
         n_candidates=2,
         seed=0,
         output_dir=tmp_path / "live",
-        method_params={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+        max_iter=3,
+        method_params={"batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
     )
 
     with pytest.raises(ValueError, match="borrows a live module"):
@@ -638,7 +657,8 @@ def test_export_preserves_original_source_selection(tmp_path, index):
         n_candidates=2,
         seed=17,
         output_dir=tmp_path / "selected",
-        method_params={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+        max_iter=3,
+        method_params={"batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
     )
     exported = design.to_yaml(tmp_path / "job" / "selected.yaml")
     job = yaml.safe_load(exported.read_text())

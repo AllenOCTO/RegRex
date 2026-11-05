@@ -256,7 +256,8 @@ def _generator(tmp_path: Path, objective) -> SequenceGenerator:
                 "reduce": "mean",
             }
         ],
-        method_params={"batch_size": 3, "device": "cpu"},
+        device="cpu",
+        method_params={"batch_size": 3},
         output_path=str(tmp_path),
         generation_objective=objective,
     )

@@ -31,7 +31,7 @@ def _run(tmp_path: Path, overrides: list[str]) -> Path:
                 "generation_objective@generator.generation_objective=composite_specificity",
                 "data=generate/random",
                 f"data.length={_DESIGN_LENGTH}",
-                "generator.method_params.max_iter=20",
+                "generator.max_iter=20",
                 "generator.method_params.verbose=false",
                 *overrides,
             ],

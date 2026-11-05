@@ -4,6 +4,10 @@
 #   data=generate/random data.length=128
 # batch_size chunks oracle scoring; upstream rollouts still use one parent.
 _target_: regrex.generating.generator.SequenceGenerator
+defaults:
+  - /generator/method@_here_: gradabeam
+  - _self_
+
 method: gradabeam
 seed: ${seed}
 models:
@@ -40,9 +44,9 @@ target_configs:
   reduce: mean
   padding_mode: random
   fill: ${fill}
+device: cpu
+max_iter: 10
 method_params:
-  device: cpu
-  max_iter: 10
   beam_size: 8
   n_samples: 8
   mutations_per_sequence: 1.0

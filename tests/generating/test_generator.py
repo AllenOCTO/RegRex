@@ -112,7 +112,7 @@ class TestSequenceGenerator:
         """Test initialization with custom parameters."""
         model = MockEnformer()
         provider = RandomSequenceProvider(length=2048)
-        method_params = {"learning_rate": 0.01, "num_steps": 100}
+        method_params = {"lr": 0.01}
         logging_config = {"log_interval": 10}
 
         target_config = {"tracks": [0], "signals": [5.0], "species": "human", "reduce": "mean"}
@@ -124,7 +124,7 @@ class TestSequenceGenerator:
             logging_config=logging_config,
         )
 
-        assert generator.method_params == method_params
+        assert generator.method_params["lr"] == method_params["lr"]
         assert generator.logging_config == logging_config
 
     def test_positional_logging_config_is_preserved(self, tmp_path):
@@ -135,7 +135,7 @@ class TestSequenceGenerator:
         logging_config = {"log_interval": 10}
 
         generator = SequenceGenerator(
-            [model], provider, target_config, {"max_iter": 1}, logging_config, str(tmp_path), True
+            [model], provider, target_config, {"lr": 0.01}, logging_config, str(tmp_path), True, max_iter=1
         )
 
         assert generator.logging_config == logging_config
@@ -414,7 +414,7 @@ class TestSequenceGenerator:
             models=[model],
             sequence_provider=provider,
             target_configs={"tracks": [0], "signals": [2.0]},
-            method_params={"device": "cpu"},
+            device="cpu",
         )
 
         with (
@@ -429,7 +429,7 @@ class TestSequenceGenerator:
         assert captured == {
             "sequence_device": torch.device("cpu"),
             "target_device": torch.device("cpu"),
-            "ledidi_device": "cpu",
+            "ledidi_device": torch.device("cpu"),
         }
 
     @patch("regrex.generating.generator.ledidi_with_callback")

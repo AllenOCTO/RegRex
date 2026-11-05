@@ -62,8 +62,8 @@ def _design(oracle, output_dir: Path, *, seed: int = 0, on_target=("cellA",)) ->
         n_candidates=4,
         seed=seed,
         output_dir=output_dir,
+        max_iter=3,
         method_params={
-            "max_iter": 3,
             "batch_size": 2,
             "lr": 0.5,
             "input_loss": "l1",
@@ -320,8 +320,8 @@ def test_captured_trajectory_is_readable_after_reopening(oracle, tmp_path):
         seed=0,
         trajectory=1,
         output_dir=tmp_path / "with-trajectory",
+        max_iter=3,
         method_params={
-            "max_iter": 3,
             "batch_size": 2,
             "input_loss": "l1",
             "output_loss": "poisson",
@@ -438,7 +438,8 @@ def _short_design(oracle, output_dir: Path, fill) -> GenerationResult:
         output_dir=output_dir,
         fill=fill,
         record_fill_context=True,
-        method_params={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+        max_iter=3,
+        method_params={"batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
     ).run()
 
 
@@ -554,7 +555,8 @@ def test_a_selected_candidate_keeps_the_mask_its_reference_had(oracle, tmp_path,
         output_dir=tmp_path / "short",
         fill=FillConfig(strategy=strategy, placement="center"),
         record_fill_context=True,
-        method_params={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+        max_iter=3,
+        method_params={"batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
     ).run()
 
     container = result.select(result.candidates["candidate_id"][:1], model=oracle)
@@ -647,7 +649,8 @@ def test_mixed_length_collection_keeps_exact_authoritative_masks(oracle, tmp_pat
             fill="random",
             record_fill_context=True,
             output_dir=tmp_path / str(length),
-            method_params={"max_iter": 2, "batch_size": 1, "input_loss": "l1", "output_loss": "poisson"},
+            max_iter=2,
+            method_params={"batch_size": 1, "input_loss": "l1", "output_loss": "poisson"},
         ).run()
         runs.append(GenerationResult.open(result.run_dir))
         placed_offset = (LENGTH - length) // 2 + offset
@@ -721,10 +724,11 @@ def test_authoritative_mask_reaches_optimization_and_container_forward(
         fill=FillConfig(strategy=strategy, placement=placement),
         record_fill_context=True,
         method=method,
+        max_iter=3,
         method_params=(
-            {"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"}
+            {"batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"}
             if method == "ledidi"
-            else {"max_iter": 3, "beam_size": 4, "max_rollout_len": 2, "n_rollouts_per_root": 1}
+            else {"beam_size": 4, "max_rollout_len": 2, "n_rollouts_per_root": 1}
         ),
     ).run()
     assert observed, f"observe a real differentiable {method} forward"
@@ -785,8 +789,8 @@ def _legacy_engine_run(oracle, output_dir, *, reverse=False):
                 "sparsity_mode": "zero",
                 "fill": FillConfig(strategy="random", placement="left"),
             },
+            max_iter=3,
             method_params={
-                "max_iter": 3,
                 "batch_size": 2,
                 "n_samples": 2,
                 "input_loss": torch.nn.L1Loss(),
@@ -887,7 +891,8 @@ def test_frozen_noncanonical_positions_survive_real_optimization(oracle, tmp_pat
         seed=0,
         trajectory=1,
         output_dir=tmp_path,
-        method_params={"max_iter": 3, "batch_size": 2, "input_loss": "l1", "output_loss": "poisson"},
+        max_iter=3,
+        method_params={"batch_size": 2, "input_loss": "l1", "output_loss": "poisson"},
     ).run()
     original = indices_to_seq(encoded[0].numpy())
     for candidate in result.sequences:
@@ -927,8 +932,8 @@ def test_all_track_report_uses_the_optimization_context(oracle, tmp_path, monkey
                 "sparsity_mode": "ignore",
                 "fill": FillConfig(strategy="random", placement="left"),
             },
+            max_iter=3,
             method_params={
-                "max_iter": 3,
                 "batch_size": 2,
                 "n_samples": 2,
                 "input_mask": list(range(28)),

@@ -17,6 +17,7 @@ from secrets import randbits
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
+import hydra
 import numpy as np
 import torch
 import yaml
@@ -35,6 +36,7 @@ from regrex.generating._composition import (
     resolve_preset,
     validate_objective_scope,
 )
+from regrex.generating._method_config import compose_method
 from regrex.generating._settings import (
     OFF_TARGET_ALL,
     OFF_TARGET_NONE,
@@ -91,10 +93,10 @@ class Generation:
 
     Nothing scientific is inherited. A ``generator/`` preset would otherwise
     decide, silently, which tracks compete with the design and how sparsity is
-    handled; this API makes the caller state both. The only presets looked up
-    are the ones named: the ``generation_objective/``, ``loss/`` and ``fill/``
-    options, resolved through the config the CLI composes, so a name means the
-    same thing from Python and from the command line.
+    handled; this API makes the caller state both. Method defaults are resolved
+    from ``generator/method/``; they contain only optimizer settings. Named
+    ``generation_objective/``, ``loss/`` and ``fill/`` presets use the same
+    configuration lookup as the CLI.
 
     The composed run is a snapshot: later changes to the caller's mappings do
     not change this Generation. The Model is not built, loaded, copied or moved;
@@ -141,6 +143,9 @@ class Generation:
         species: str | None = None,
         sequence_index: int | None = None,
         method: str = "ledidi",
+        max_iter: int | _Omitted = _OMITTED,
+        device: str | None | _Omitted = _OMITTED,
+        overrides: Sequence[str] = (),
         method_params: Mapping[str, Any] | None = None,
         config_dirs: Sequence[str | Path] | _Omitted = _OMITTED,
     ) -> None:
@@ -185,8 +190,16 @@ class Generation:
         preset is.
 
         ``method`` selects ``"ledidi"`` (default) or ``"gradabeam"``.
-        ``method_params`` configures that optimizer: for example ``max_iter`` and
-        ``lr`` for Ledidi, or ``max_iter``, ``beam_size`` and ``max_rollout_len``
+        ``max_iter`` bounds the selected optimizer's native iterations; a Ledidi
+        step and a GrAdaBeam round are different units of work. ``device`` selects
+        execution hardware; null selects automatically at execution. Omitted
+        controls use the method's Hydra preset defaults. ``overrides`` applies
+        Hydra settings at ``generator.max_iter``, ``generator.device`` or
+        ``generator.method_params.*``. Supplying a field both by argument/mapping
+        and override is an error. Scientific inputs must use named arguments.
+
+        ``method_params`` also accepts programmatic options or live Python losses:
+        for example ``lr`` for Ledidi, or ``beam_size`` and ``max_rollout_len``
         for GrAdaBeam. Ledidi losses may be ``loss/`` preset names; its input
         diagnostics default to the CLI's ``l1`` preset. GrAdaBeam
         requires an objective, a recorded seed and fixed deterministic CNN
@@ -279,29 +292,50 @@ class Generation:
 
         validate_objective_scope(self._objective, target_configs, oracle_tracks)
 
-        extra = _checked_method_params(method_params)
+        configured = compose_method(
+            method,
+            max_iter=max_iter,
+            device=device,
+            parameters=_checked_method_params(method_params),
+            overrides=overrides,
+            owned_parameters=_OWNED_METHOD_KEYS,
+            context=context,
+        )
+        extra = dict(configured["method_params"])
         named_losses = {name: extra.pop(name, None) for name in ("input_loss", "output_loss")}
         if method == "ledidi" and named_losses["input_loss"] is None:
             named_losses["input_loss"] = "l1"
         self._live |= {
             f"method_params[{name!r}]"
             for name, value in named_losses.items()
-            if value is not None and not isinstance(value, str)
+            if value is not None and not isinstance(value, (str, Mapping))
         }
+        self._replay_components.update(
+            {name: deepcopy(value) for name, value in named_losses.items() if isinstance(value, Mapping)}
+        )
         self._method_params = build_method_params(
             method=method,
             design_window=design_window,
             design_length=sequences.input_length,
             n_candidates=_checked_candidates(n_candidates),
             trajectory=trajectory,
-            input_loss=resolve_loss(named_losses["input_loss"], context=context),
-            output_loss=resolve_loss(named_losses["output_loss"], context=context),
-            device=None,
+            input_loss=(
+                hydra.utils.instantiate(named_losses["input_loss"])
+                if isinstance(named_losses["input_loss"], Mapping)
+                else resolve_loss(named_losses["input_loss"], context=context)
+            ),
+            output_loss=(
+                hydra.utils.instantiate(named_losses["output_loss"])
+                if isinstance(named_losses["output_loss"], Mapping)
+                else resolve_loss(named_losses["output_loss"], context=context)
+            ),
             extra=extra,
         )
 
         self._config = generation_config(
             method=method,
+            max_iter=configured["max_iter"],
+            device=configured["device"],
             max_edits=max_edits,
             target_configs=target_configs,
             method_params=self._method_params,
@@ -434,6 +468,8 @@ class Generation:
         generator: dict[str, Any] = {
             "_target_": "regrex.generating.generator.SequenceGenerator",
             "method": self._config["method"],
+            "max_iter": self._config["max_iter"],
+            "device": self._config["device"],
             "max_edits": self._config["max_edits"],
             "target_configs": [_as_config(dict(config)) for config in self._config["target_configs"]],
             "method_params": _as_config(method_params),
@@ -648,6 +684,8 @@ class Generation:
                 "hard_edit_budget_fraction", document.get("hard_edit_budget_fraction")
             ),
             method=settings.get("method", source.get("method", "ledidi")),
+            max_iter=(settings if executed else source).get("max_iter", _OMITTED),
+            device=(settings if executed else source).get("device", _OMITTED),
             max_edits=(settings if executed else source).get("max_edits"),
             n_candidates=recorded.get("n_samples"),
             seed=settings.get("randomness", {}).get("seed") if executed else document.get("seed"),
@@ -719,6 +757,8 @@ class Generation:
             sequence_provider=SequenceDataProvider(self._sequences, index=self._index),
             target_configs=[dict(config) for config in self._config["target_configs"]],
             method=self._config["method"],
+            max_iter=self._config["max_iter"],
+            device=self._config["device"],
             method_params=dict(self._method_params),
             max_edits=self._config["max_edits"],
             output_path=str(self._output_dir),

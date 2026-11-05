@@ -5,9 +5,8 @@ which the generator writes from either path; this module only composes the run.
 
 The Python API supplies its own oracle and starting sequence, so nothing is
 inherited from a ``generator/`` preset: a preset the caller never named would
-otherwise decide scientific settings such as ``sparsity_mode`` for them. Only
-*named* presets are looked up here — the objective and the Ledidi losses — and
-they go through the same config locator the CLI uses.
+otherwise decide scientific settings such as ``sparsity_mode`` for them. Method
+defaults are composed separately from ``generator/method/``. Named objectives and losses go through the same config locator the CLI uses.
 """
 
 from __future__ import annotations
@@ -232,7 +231,6 @@ def build_method_params(
     trajectory: int | None,
     input_loss: Any,
     output_loss: Any,
-    device: str | None,
     extra: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     """Build the selected method's parameters from the common design arguments.
@@ -260,8 +258,6 @@ def build_method_params(
             _fail("GrAdaBeam records scalar loss history; per-position trajectory capture is not supported")
         params: dict[str, Any] = dict(extra or {})
         params["n_samples"] = n_candidates
-        if device is not None:
-            params["device"] = device
         if design_window is not None:
             params["input_mask"] = _frozen_positions(design_window, design_length)
         return params
@@ -273,8 +269,6 @@ def build_method_params(
     params["return_history"] = True
     if trajectory is not None:
         params["trajectory_interval"] = trajectory
-    if device is not None:
-        params["device"] = device
 
     if design_window is not None:
         params["input_mask"] = _frozen_positions(design_window, design_length)
@@ -305,6 +299,8 @@ def _require_known(names: Sequence[str], known: Sequence[str], argument: str) ->
 def generation_config(
     *,
     method: str = "ledidi",
+    max_iter: int,
+    device: str | None,
     max_edits: int | None = None,
     target_configs: Sequence[Mapping[str, Any]],
     method_params: Mapping[str, Any],
@@ -335,6 +331,8 @@ def generation_config(
     validate_edit_budget(max_edits=max_edits, max_edit_fraction=max_edit_fraction)
     return {
         "method": method,
+        "max_iter": max_iter,
+        "device": device,
         "max_edits": max_edits,
         "seed": seed,
         "output_path": output_dir,

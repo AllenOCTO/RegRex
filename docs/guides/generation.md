@@ -23,7 +23,9 @@ result = Generation(
     off_target="all",
     objective="composite_specificity",
     method="gradabeam",                # or "ledidi"
-    method_params={"max_iter": 10, "beam_size": 8, "device": "cpu"},
+    max_iter=10,
+    device="cpu",
+    overrides=["generator.method_params.beam_size=8"],
     max_edits=6,
     n_candidates=8,
     seed=7,
@@ -38,11 +40,56 @@ for a complete example with both methods and a small synthetic oracle.
 
 | Behavior | Ledidi | GrAdaBeam |
 | --- | --- | --- |
-| Method settings | `max_iter`, `lr`, `batch_size`, input/output losses | `max_iter`, `beam_size`, `max_rollout_len`, `mutations_per_sequence`, `exploration_alpha`, `use_pbt` |
+| Method settings | `lr`, `batch_size`, input/output losses | `beam_size`, `max_rollout_len`, `mutations_per_sequence`, `exploration_alpha`, `use_pbt` |
 | Candidates | Draws from the fitted distribution | Up to `n_candidates` retained beam members; at most `beam_size` |
 | Hard budget | Filters final candidates, failing if none is feasible | Constrains expansions and validates retained candidates |
 | Supported oracle | Existing supported generation models | Initially float32 DilatedCNN with standard PyTorch layers and fixed seeded context |
 | History | Optimizer loss and edit diagnostics | Initialization plus each beam update, objective loss and edit diagnostics |
+
+### Shared controls and Hydra overrides
+
+`max_iter`, `device`, `seed` and `n_candidates` are shared Python arguments.
+`max_iter` bounds each method's native iterations: a Ledidi optimizer step and a
+GrAdaBeam beam-search round perform different amounts of work. Equal iteration
+counts are not equal compute budgets. Candidate generation also remains method-specific.
+
+Hydra owns the method defaults under `conf/generator/method/`. Omitting `max_iter`
+or `device` preserves the selected preset's value. The shipped defaults are 1,000
+Ledidi iterations and 10 GrAdaBeam rounds, with automatic device selection. The
+executed record reports the actual device; the declaration retains its requested value.
+Examples may choose shorter explicit budgets.
+
+Use `overrides` for method settings, following the training API's Hydra syntax.
+Supported paths are `generator.max_iter`, `generator.device` and
+`generator.method_params.*`; Ledidi loss presets can also be selected with
+`loss@generator.method_params.input_loss=...` or `loss@generator.method_params.output_loss=...`.
+For example:
+
+```python
+# Common controls stay explicit; the beam's search settings belong to GrAdaBeam.
+design = Generation(
+    model=model, sequences=sequences,
+    on_target=["cellA"], off_target="all", objective="composite_specificity",
+    method="gradabeam", max_iter=20, device="cpu", seed=7, n_candidates=4,
+    overrides=[
+        "generator.method_params.beam_size=8",
+        "generator.method_params.max_rollout_len=4",
+    ],
+)
+design.to_yaml("design.yaml")
+```
+
+The equivalent CLI controls are `generator.max_iter=20`, `generator.device=cpu`
+and `generator.method_params.beam_size=8`. Exports contain the composed values,
+so reopening a job does not depend on later changes to defaults. Model, input,
+target and edit-window selections use their named arguments; overrides cannot
+replace them. Setting the same field through an argument or parameter mapping
+and an override raises an error, even if the values match.
+
+`method_params` remains available for programmatic mappings and live Python loss
+objects; no parameter classes are required. Live objects retain the documented
+export restrictions. A `batch_size` override keeps its method-specific meaning:
+Ledidi's optimization sampling batch or GrAdaBeam's scoring batch limit.
 
 `max_edits` is a nonnegative integer cap. Alternatively, `max_edit_fraction`
 resolves to `floor(fraction * design_length)`; specifying both is an error.
@@ -157,7 +204,7 @@ for method in ("ledidi", "gradabeam"):
         result.wandb_url
 ```
 
-Set `method_params` for the desired search effort. Compare the saved candidates'
+Set `max_iter` for the iteration budget and use Hydra overrides for method-specific search settings. Compare the saved candidates'
 `ranking_loss` under a common objective, rather than treating the optimizers'
 iteration counts or differently composed total losses as equivalent. Keep each
 run's full generation record and checkpoint when sharing a replayable experiment.
@@ -406,13 +453,16 @@ Target values are the desired model predictions for each track. Tracks not liste
 
 ### Ledidi optimization
 
+Defaults below come from the Ledidi method preset; generator examples can override them.
+
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `generator.method_params.max_iter` | Max optimization steps | `2000` |
-| `generator.method_params.lr` | Learning rate | `0.1` |
-| `generator.method_params.n_samples` | Draws from the fitted best distribution, per repeat; `null` returns the retained optimization batch of `batch_size` candidates | `10` |
-| `generator.method_params.batch_size` | Batch size | `4` |
-| `generator.method_params.early_stopping_iter` | Stop if no improvement for N steps | `500` |
+| `generator.max_iter` | Maximum Ledidi optimization steps | `1000` |
+| `generator.device` | Execution device | `null` (automatic) |
+| `generator.method_params.lr` | Learning rate | `1.0` |
+| `generator.method_params.n_samples` | Draws from the fitted best distribution, per repeat; `null` returns the retained optimization batch of `batch_size` candidates | `null` |
+| `generator.method_params.batch_size` | Optimization sampling batch size | `16` |
+| `generator.method_params.early_stopping_iter` | Stop if no improvement for N steps | `100` |
 | `generator.method_params.min_improvement` | Minimum loss improvement threshold | `1e-4` |
 | `generator.method_params.trajectory_interval` | Capture sampled pre-update states every N steps; iteration 1 is always included | `null` (off) |
 | `generator.hard_edit_budget_fraction` | Strict cumulative edit cap relative to the natural input sequence | `null` (unbound) |
