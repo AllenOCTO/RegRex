@@ -240,7 +240,7 @@ them, rebuild the dataset or publish the variables with
 `regrex.data.storage.annotation_access.set_annotation_variables`.
 
 If `target_length` is omitted, it defaults to `sequence_length`. If **both**
-`bin_size` and `target_length` are omitted, the existing BED-region mode scores
+`bin_size` and `target_length` are omitted, BED-region mode scores
 each original BED interval as one value; alignment is not applicable.
 
 New stores record `target_alignment` (`null` for BED-region mode), nominal
@@ -253,8 +253,7 @@ to bp centering automatically when a profile configuration fails divisibility.
 
 ### Coordinate contract: preparation to loss and export
 
-The contract uses the existing crop helpers and model geometry, without renaming
-configuration keys or adding a second model grid:
+The contract uses the shared crop helpers and the model's own output geometry:
 
 | Concept | Representation | Meaning |
 | --- | --- | --- |
@@ -262,7 +261,7 @@ configuration keys or adding a second model grid:
 | Measured region | `[start, end)` | Half-open bp interval relative to the nominal input. |
 | Aggregation width | Preprocessing `bin_size` | Experimental bp aggregated into each stored target bin. |
 | Placement | `target_alignment` | Explicit `bp_centered` measurement or `bin_grid` placement. |
-| Predictions | Model `output_geometry`, `bin_size`, `output_bins` | Scalar response or spatial bins on the existing model-output grid. |
+| Predictions | Model `output_geometry`, `bin_size`, `output_bins` | Scalar response or spatial bins on the model-output grid. |
 
 The loader resolves the measured region from `target_length`, `bin_size`,
 `target_alignment`, and `sequence_length` using the same helper as preparation.
@@ -285,7 +284,7 @@ Storage flanks do not change this nominal coordinate frame. Stochastic shifting
 remains input jitter with fixed labels, not a remeasurement or rebinning of signal;
 the served `shift` records that intentional perturbation. Reverse complement is
 allowed only for symmetric stored spans and flips targets and masks together.
-Existing full-window padding validation remains mandatory.
+Full-window padding validation still applies.
 
 **Incomplete metadata:** a store without explicit placement cannot establish this
 coordinate contract. The loader warns and retains the historical model-grid

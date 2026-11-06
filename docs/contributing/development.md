@@ -96,7 +96,7 @@ We use squash-merge, and Release Please generates `CHANGELOG.md` from the squash
 
 1. **What** changed?
 2. **Why** this change? Link the issue if there is one.
-3. If you added an entry point, provide a command to run it. If you trained a model or tested code, describe how and what convinced you the outcome is correct (we don't have integration tests yet, so manual verification matters).
+3. If you added an entry point, provide a command to run it. If you trained a model or tested code, describe how and what convinced you the outcome is correct; integration tests do not cover every workflow, so manual verification matters.
 4. **Anything reviewers should watch for?** Edge cases, performance concerns, known limitations.
 
 If you notice something that needs work but is outside the scope of the current PR, create an issue to log it instead of expanding scope.
@@ -271,7 +271,7 @@ Create `tests/models/test_my_model.py` with at minimum:
 
 ## PR workflow
 
-1. Create a feature branch from `main`:
+1. Create a feature branch from `dev` (pull requests target `dev`):
 
     ```text
     feat/new-model

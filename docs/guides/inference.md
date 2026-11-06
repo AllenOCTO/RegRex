@@ -413,7 +413,7 @@ For multi-model generation the preset is applied to every model; override indivi
 
 ## Tutorial: DilatedCNN inference on brain cell types
 
-A complete tutorial demonstrating inference on brain cell type accessibility data is available in `tutorials/dilated_cnn_inference.py`. It covers:
+`tutorials/dilated_cnn_inference.py` demonstrates inference on brain cell type accessibility data. It needs your own CREsted-style AnnData of regions and an hg38 FASTA: set `ADATA_PATH` and `GENOME_FASTA` to your files. It covers:
 
 1. Loading AnnData with 59 brain cell types
 2. Loading a DilatedCNN from a Lightning checkpoint

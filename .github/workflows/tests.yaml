@@ -2,7 +2,7 @@ name: Tests
 
 # `fast` suite on every PR push; the `all-cpu` suite once when a PR is ready for review,
 # on every PR into main, and on every push to dev and main. Re-run it on a PR by marking the PR
-# ready again; `gh workflow run tests.yaml --ref <branch> -f suite=all-cpu` works once this file is on main.
+# ready again, or run `gh workflow run tests.yaml --ref <branch> -f suite=all-cpu`.
 on:
   push:
     branches: [ main, dev ]

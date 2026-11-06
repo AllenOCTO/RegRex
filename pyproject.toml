@@ -186,7 +186,7 @@ omit = ["*/tests/*", "*/test_*.py"]
 core = "sysmon"
 
 [tool.coverage.report]
-fail_under = 55 # Fail CI if coverage drops below this; this is far from perfect but I want useful code before it's perfect
+fail_under = 55 # Fail CI if coverage drops below this floor
 show_missing = true
 exclude_lines = [
     "pragma: no cover",

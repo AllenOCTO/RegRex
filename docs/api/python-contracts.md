@@ -86,7 +86,7 @@ allowed only when every duplicate row has a complete real and distinct
 duplicates are rejected. Short DNA sequences at distinct genomic loci can
 legitimately match, which is why auto mode does not enforce blanket DNA
 uniqueness. `"allow"` and `"reject"` explicitly override this rule. A persisted
-store will record and verify the selected policy.
+store records and verifies the selected policy.
 `target_metadata` is keyed by target array name (`"target"` for an unnamed array)
 and requires `kind` as one of `counts`, `continuous`, `binary` or `categorical`;
 categorical targets also require `class_order`. Scientific kind, class order and
@@ -123,7 +123,7 @@ loading never generates new splits. Target masking and normalization are deferre
 
 `Data(path)` opens an existing RegRex Zarr store, or a directory containing exactly one,
 from metadata only. Opening fails when a species has no registered tracks annotation, or
-when that annotation's row count differs from the target's C tracks. These parts run today:
+when that annotation's row count differs from the target's C tracks. Stored Data supports:
 
 ```python
 data = Data("dataset.zarr")
@@ -340,8 +340,8 @@ subset.config
 - In-memory Data supports `split` and `preview`, but `config` raises `ValueError` naming
   the persistence requirement; nothing is saved implicitly.
 
-Training/inference adapters for this mapping and loader execution of `selection` are later
-work; the existing training CLI does not read `selection`.
+The `ZarrDataModule` loader and the training CLI do not read `selection`; `Training` records it
+as a pending `loader.selection` check and refuses to run a Data view that sets it.
 
 ### In-memory Data
 
@@ -708,14 +708,14 @@ and fixes the capability metadata, which no external preset may declare or chang
 `InferenceTask.list`, `preview`, `requires`, `to_yaml` and `from_yaml` follow `Task`;
 loading YAML of the other recipe family fails and names the right class.
 
-Declaring an inference recipe runs nothing. These recipes have no CLI entrypoint
-yet: `regrex-inference` and `regrex-interpret` reject `method=predict` and
-`method=dilated_cnn_embeddings` before loading a model. The operations that bind
-recipes to a Model and Data are not part of `regrex.experiments` yet.
+Declaring an inference recipe runs nothing. These recipes have no CLI entry point:
+`regrex-inference` and `regrex-interpret` reject `method=predict` and
+`method=dilated_cnn_embeddings` before loading a model, and `regrex.experiments` has no
+operation that binds them to a Model and Data.
 
 ## Training declaration and preview
 
-**Status: implemented for single-stage runs.** `regrex.experiments.Training` binds a `Model`,
+`regrex.experiments.Training` runs single-stage training. It binds a `Model`,
 `Data` and a `Task` into one run on the CLI's training configuration. It composes,
 previews, exports YAML and runs on the same core path as `python -m regrex.train`
 ([Running](#running)).

@@ -288,9 +288,8 @@ Complete worked examples live in the
 - `tutorials/dilated_cnn_inference.py` — `GenomicData.from_model` driving
   batched inference of a brain-cell-type DilatedCNN over ~1k regions, with
   per-cell-type correlation analysis.
-- `tutorials/model_interpretation.py` — `GenomicData.from_model` with a
-  multi-genome dict, then layer-embedding extraction and contribution
-  scoring on Enformer.
+- `tutorials/model_interpretation.py` — `SequenceData.from_model` over
+  synthetic motif sequences, then layer-embedding extraction on Enformer.
 
 To run them as notebooks:
 

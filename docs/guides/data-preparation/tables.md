@@ -299,7 +299,7 @@ the selection before writing.
 ## In-memory table datamodules
 
 The Hydra presets `conf/data/lentimpra.yaml` and `conf/data/sequence_classification.yaml`
-still build in-memory datasets straight from the CSV for the CLI. Their `setup()` runs the
+build in-memory datasets straight from the CSV for the CLI. Their `setup()` runs the
 same `configured` preparation that `to_store(preparation="configured")` stores and serves the
 prepared arrays directly (each split's dataset is a materialized subset of them, in the splitter's order),
 so the datasets served and the store written agree row for row. The public `Training` API

@@ -319,7 +319,7 @@ tasks inject `RR_GITHUB_TOKEN` as `GITHUB_TOKEN` when they fetch at runtime.
     # `uv sync` re-locks whenever uv.lock disagrees with pyproject.toml, which
     # rewrites the file and leaves a dirty working tree -- the runtime
     # `git checkout` of a feature branch then aborts on "local changes to
-    # uv.lock". The release workflow now keeps the two in sync, so this is
+    # uv.lock". The release workflow keeps the two in sync, so this is
     # defence in depth; it also gives experiment jobs exactly the locked
     # dependencies rather than a fresh resolution.
     ENV UV_FROZEN=1

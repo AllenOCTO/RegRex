@@ -232,8 +232,8 @@ A single manifest can request **both** evaluation modes — there is no need to
 split them across files. Each entry carries its own `entry_type`; the evaluator
 dispatches per entry and writes whichever artifact sets the entries produce
 (Stage 1 → `summary.*`; validated-enhancer → `validated_enhancers__*` + plots).
-`entry_type` defaults to `stage1` when omitted, so existing Stage 1 manifests
-keep working unchanged.
+`entry_type` defaults to `stage1` when omitted, so a Stage 1 entry needs no
+`entry_type`.
 
 Because the model is the thing you usually vary, put it **once** at the shared
 `manifest` level. A shared `model` (string or list) is merged into every entry,
@@ -428,7 +428,7 @@ set and what each model drops; rows outside the shared set appear in
 Set `restrict_to_shared_targets: true` together with `cohort` when building a
 multi-model manifest to compare them fairly. When omitted the field defaults to
 `false`: each model ranks against its full track set and every mapped track must
-exist in every model (validation is strict), so existing manifests are unaffected.
+exist in every model (validation is strict).
 
 #### Sequence source
 
