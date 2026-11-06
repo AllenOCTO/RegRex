@@ -332,7 +332,8 @@ pd.DataFrame(
     {
         "group": list(by_group),
         "parameters": list(by_group.values()),
-        "trainable": [group in {"encoder", "head"} for group in by_group],
+        # from the parameters themselves: at this cut point `backbone` is an alias of `encoder`, so it trained too
+        "trainable": [group_parameters(group) <= trainable for group in by_group],
     }
 )
 
