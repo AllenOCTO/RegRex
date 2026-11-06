@@ -134,6 +134,11 @@ def _fail_record(message: str) -> NoReturn:
 _LOCATION_KEYS = frozenset(
     {"output_path", "output_dir", "save_dir", "run_dir", "log_dir", "working_dir", "record_fill_context"}
 )
+#: Configuration keys that decide what a run publishes elsewhere, not what it
+#: designed. Excluded from the run identity so consenting to a W&B upload neither
+#: renames the design nor changes the identity of runs recorded before the key existed.
+_PUBLICATION_KEYS = frozenset({"upload_sequences"})
+_NON_IDENTITY_KEYS = _LOCATION_KEYS | _PUBLICATION_KEYS
 
 
 def canonical_config(config: Mapping[str, Any] | DictConfig) -> dict[str, Any]:
@@ -307,9 +312,9 @@ def structure_fingerprint(module: torch.nn.Module) -> str:
 
 
 def _without_location(value: Any) -> Any:
-    """Drop keys that say where a run wrote, not what it did."""
+    """Drop keys that say where a run wrote or published, not what it did."""
     if isinstance(value, dict):
-        return {key: _without_location(item) for key, item in value.items() if key not in _LOCATION_KEYS}
+        return {key: _without_location(item) for key, item in value.items() if key not in _NON_IDENTITY_KEYS}
     if isinstance(value, list):
         return [_without_location(item) for item in value]
     return value
@@ -322,7 +327,8 @@ def run_id_for(config: Mapping[str, Any] | DictConfig) -> str:
     processes composing the same run agree on the identity. Output locations are
     excluded: the same design written to a second directory is the same run, and
     letting the path in would give it a new identity every time it was repeated.
-    The written record still keeps those paths as provenance.
+    Sequence-upload consent is excluded for the same reason: publishing a design
+    does not change it. The written record still keeps both as provenance.
 
     Two runs of one configuration therefore share an identity, and so do their
     candidates — correctly, since the same settings and the same draw produce the

@@ -37,6 +37,7 @@ from regrex.generating._reporting import (
     log_results as report_run_to_wandb,
 )
 from regrex.generating._settings import SETTINGS_KEY, composed_settings, oracle_track_names
+from regrex.generating._upload_consent import checked_upload_sequences, sequence_upload_notice
 from regrex.generating.edit_policy import (
     EditAccounting,
     HardEditBudget,
@@ -324,6 +325,10 @@ class SequenceGenerator:
 
     Multiple models are wrapped in a :class:`MultiModelDesignOracle` that
     concatenates their predictions before computing the loss.
+
+    ``upload_sequences`` is the run's consent to upload its sequence files to an
+    active W&B run (default ``False``); metrics, tables and heatmaps are reported
+    either way. See :func:`regrex.generating._upload_consent.sequence_upload_notice`.
     """
 
     def __init__(
@@ -347,6 +352,7 @@ class SequenceGenerator:
         device: str | torch.device | None | _Omitted = _OMITTED,
         max_edits: int | None = None,
         seed: int | None = None,
+        upload_sequences: bool = False,
     ):
         # Convert Hydra ListConfig/DictConfig to plain Python types
         if isinstance(models, ListConfig):
@@ -421,6 +427,8 @@ class SequenceGenerator:
         # Off by default: the context is the largest thing a run can write, and most
         # designs fill their window deterministically or fill nothing at all.
         self.record_fill_context = record_fill_context
+        # Off by default: an active W&B run is not consent to publish the sequences.
+        self.upload_sequences = checked_upload_sequences(upload_sequences)
 
         # Resolve range-based input_mask early so downstream code sees a plain list
         if self.method_params.get("input_mask") is not None:
@@ -682,6 +690,10 @@ class SequenceGenerator:
     ) -> dict[str, Any]:
         """Execute after the randomness contract has been captured."""
         logger.info("Starting sequence generation workflow...")
+        if wandb.run:
+            logger.info(sequence_upload_notice(self.upload_sequences))
+        elif self.upload_sequences:
+            logger.warning("upload_sequences is true but no W&B run is active; nothing will be uploaded.")
 
         # self.models and self.target_configs are already normalised to lists
         models = self.models
@@ -1225,7 +1237,7 @@ class SequenceGenerator:
 
     def log_results(self, results: dict[str, Any]) -> None:
         """Report this run to W&B when a run is active; see :mod:`regrex.generating._reporting`."""
-        report_run_to_wandb(results, self._output_context())
+        report_run_to_wandb(results, self._output_context(), upload_sequences=self.upload_sequences)
 
     def _record_config(self, results: dict[str, Any]) -> dict[str, Any]:
         """Return the configuration to record for this run.

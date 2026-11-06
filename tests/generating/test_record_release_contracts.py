@@ -76,7 +76,7 @@ class TinyOracle(BaseModel):
         return (x.mean(dim=1) @ self.weight + 0.25).unsqueeze(1)
 
 
-def _engine(path, *, config=None, model=None, targets=None, start="AAAAAAAAAAAAAAAA", seed=None):
+def _engine(path, *, config=None, model=None, targets=None, start="AAAAAAAAAAAAAAAA", seed=None, **engine_kwargs):
     return SequenceGenerator(
         models=[TinyOracle() if model is None else model],
         sequence_provider=YamlSequenceProvider([start]),
@@ -96,6 +96,7 @@ def _engine(path, *, config=None, model=None, targets=None, start="AAAAAAAAAAAAA
         output_path=str(path),
         run_config=config,
         seed=seed,
+        **engine_kwargs,
     )
 
 

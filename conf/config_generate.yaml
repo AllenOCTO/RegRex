@@ -16,6 +16,11 @@ name: generator_run_test
 logger:
   name: ${name}
   project: ledidi_generator
+  # Consent to upload this run's sequences to W&B: the designed_sequences artifact
+  # (original, designed, FASTA, evolution and trajectory files) and inline
+  # sequences in the run config. Off by default; metrics, tables and heatmaps are
+  # logged either way. See docs/guides/generation.md#what-reaches-wb.
+  upload_sequences: false
 hydra:
   job:
     chdir: false

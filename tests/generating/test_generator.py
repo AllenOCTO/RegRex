@@ -2194,6 +2194,8 @@ class TestOptimizationTrajectoryPersistence:
         ):
             mock_run.__bool__ = lambda _self: True
             mock_run.summary = {}
+            # The trajectory rides in the sequence artifact, which uploads only with consent.
+            generator.upload_sequences = True
             generator.log_results(results)
 
         mock_artifact.return_value.add_file.assert_any_call(trajectory_path)
