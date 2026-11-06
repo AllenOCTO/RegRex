@@ -72,12 +72,6 @@ def training_obligations(
                 "the loaded training dataset's declared class_order equals its track axis, in order "
                 "(re-evaluated from the store's metadata at datamodule setup, before the first batch)",
             ),
-            Obligation(
-                "target_mask.valid_scalar_bins",
-                "requires.data.class_axis",
-                "no training or validation batch marks a scalar target bin invalid, from target_mask or the "
-                "content_mask fallback, until classification metrics consume the mask",
-            ),
         ]
     return tuple(obligations)
 

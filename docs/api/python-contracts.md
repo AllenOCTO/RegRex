@@ -675,9 +675,10 @@ follow the configured or borrowed loss, including subclasses of a borrowed loss;
 rows containing only 0 or 1 with exactly one entry equal to 1, not soft-label
 distributions. Before the first batch, the declared `class_order` must equal the
 loaded training dataset's track axis, in order; this checks the declared order, not
-whether classes were relabelled consistently before the store was written. Every training
-and validation row must be supervised, with no scalar bin invalid in `target_mask`
-or, without one, the content mask, until classification metrics consume the mask.
+whether classes were relabelled consistently before the store was written. A row whose
+scalar bin is invalid in `target_mask` or, without one, in the content mask (an all-fill
+window) is excluded: it reaches neither the loss nor the classification metrics, and its
+target is not checked.
 
 #### Typed recipes
 
@@ -847,9 +848,9 @@ behind the CLI, and returns a `TrainingResult` with one stage, `train`:
 
 Every unmasked target must be finite (`targets.finite`), for any task. Execution checks from
 preview's `pending` list are enforced too: target requirements (`targets.finite_nonnegative`,
-`targets.integer_counts` for counts targets, `targets.one_hot`) and every scalar target bin
-being supervised (`target_mask.valid_scalar_bins`) on every training and validation batch,
-before it reaches the loss, an optimizer step or a metric; `predictions.nonnegative` on every
+`targets.integer_counts` for counts targets, `targets.one_hot`) on the supervised targets of
+every training and validation batch, before it reaches the loss, an optimizer step or a
+metric; `predictions.nonnegative` on every
 forward pass; the declared `class_order` against the loaded training dataset's track axis
 (`targets.class_order_labels`, re-read from the store at datamodule setup), train and
 validation rows on the split whose track axis is the built model's `target_names` in order
