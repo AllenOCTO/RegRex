@@ -45,33 +45,10 @@ from torchmetrics.classification import (
     MultilabelF1Score,
 )
 
+from regrex.training.batch_utils import select_supervised_rows, supervised_rows
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
-
-
-def select_supervised_rows(
-    preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Drop the rows of a batch that have no supervised value.
-
-    Row-level metrics (scalar correlation, CCC, zero penalty, classification) have no
-    bin to exclude; the only exclusion the mask can express for them is a whole row,
-    such as an all-fill window. Those rows carry placeholder or invalid targets and
-    must not be scored.
-
-    Args:
-        preds: ``(B, ...)`` predictions.
-        target: ``(B, ...)`` targets, same leading size.
-        mask: ``(B, ...)`` validity mask broadcastable to ``target``, or ``None``.
-
-    Returns:
-        ``(preds, target)`` restricted to rows where ``mask`` has any truthy value.
-    """
-    if mask is None:
-        return preds, target
-    keep = mask.reshape(mask.shape[0], -1).any(dim=1)  # (B,)
-    return preds[keep], target[keep]
 
 
 def pearson_correlation_across_batch(
@@ -237,7 +214,7 @@ class PearsonCorrMeanPerTarget(torchmetrics.Metric):
         preds, target = select_supervised_rows(preds, target, mask)
         if preds.shape[0] == 0:
             return
-        mask = None if mask is None else mask[mask.reshape(mask.shape[0], -1).any(dim=1)]
+        mask = None if mask is None else mask[supervised_rows(mask)]
         corr = pearson_correlation_per_sequence_per_target(preds, target, mask)  # (B, C)
         self.corr_sum += corr.mean()
         self.count += 1
@@ -278,8 +255,11 @@ class PearsonCorrPerSequencePerTarget(torchmetrics.Metric):
         """
         preds, target = select_supervised_rows(preds, target, mask)
         if preds.shape[0] == 0:
+            # Record a (0, C) entry so the state keeps its track axis: DDP concatenates it
+            # against other ranks' (B, C) correlations, and compute() still returns (C,).
+            self.corrs.append(preds.new_zeros((0, preds.shape[-1])))
             return
-        mask = None if mask is None else mask[mask.reshape(mask.shape[0], -1).any(dim=1)]
+        mask = None if mask is None else mask[supervised_rows(mask)]
         corr = pearson_correlation_per_sequence_per_target(preds, target, mask)  # (B, C)
         self.corrs.append(corr)
 
@@ -293,8 +273,9 @@ class PearsonCorrPerSequencePerTarget(torchmetrics.Metric):
             return torch.tensor(0.0, device=self.device)
         else:
             all_corrs = torch.cat(self.corrs, dim=0)
-        if all_corrs.numel() == 0:
-            return torch.tensor(0.0, device=self.device)
+        if all_corrs.shape[0] == 0:
+            # Every row seen was excluded: one zero per target keeps the per-track logging shape.
+            return all_corrs.new_zeros(all_corrs.shape[1:])
         return all_corrs.mean(dim=0)  # (C,)
 
 
@@ -372,7 +353,7 @@ class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
         representations and returns ``None`` when the state is empty.
         """
         if isinstance(state, torch.Tensor):
-            return state if state.numel() > 0 else None
+            return state
         if len(state) == 0:
             return None
         return torch.cat(state, dim=0)
@@ -383,6 +364,8 @@ class PearsonCorrAcrossBatchPerTarget(torchmetrics.Metric):
         all_targets = self._cat_state(self.targets_list)
         if all_preds is None or all_targets is None:
             return torch.tensor(0.0, device=self.device)
+        if all_preds.shape[0] == 0:
+            return all_preds.new_zeros(all_preds.shape[1:])  # every row excluded: (C,) zeros
 
         all_preds = self._maybe_log(all_preds)
         all_targets = self._maybe_log(all_targets)
@@ -605,7 +588,7 @@ class ConcordanceCorrelationCoefficient(torchmetrics.Metric):
     def _cat_state(state: list[torch.Tensor] | torch.Tensor) -> torch.Tensor | None:
         """Safely concatenate a list-or-Tensor state (DDP-safe)."""
         if isinstance(state, torch.Tensor):
-            return state if state.numel() > 0 else None
+            return state
         if len(state) == 0:
             return None
         return torch.cat(state, dim=0)
@@ -616,6 +599,8 @@ class ConcordanceCorrelationCoefficient(torchmetrics.Metric):
         all_targets = self._cat_state(self.targets_list)
         if all_preds is None or all_targets is None:
             return torch.tensor(0.0, device=self.device)
+        if all_preds.shape[0] == 0:
+            return all_preds.new_zeros(all_preds.shape[1:])  # every row excluded: (C,) zeros
 
         pred_mean = all_preds.mean(dim=0)  # (C,)
         target_mean = all_targets.mean(dim=0)  # (C,)
@@ -806,8 +791,6 @@ class _ClassificationMetric(torchmetrics.Metric):
             mask: Optional ``(B, 1, C)`` validity mask; rows with no supervised value are dropped.
         """
         preds, target = select_supervised_rows(preds, target, mask)
-        if preds.shape[0] == 0:
-            return
         preds = self._squeeze(preds).float()
         target = self._squeeze(target)
         num_classes = preds.shape[-1]
@@ -817,12 +800,24 @@ class _ClassificationMetric(torchmetrics.Metric):
             msg = f"Expected {self._num_classes} classes, got {num_classes}"
             logger.error(msg)
             raise ValueError(msg)
+        if preds.shape[0] == 0 and not self._inner_keeps_lists():
+            # Nothing supervised. Counter-style backing metrics (stat scores, confusion
+            # matrix) already hold DDP-shaped zeros and reject empty input, so stop here.
+            # List-style ones (AUROC, average precision) fall through: their (0, C) entry
+            # keeps a rank that saw only excluded rows in step with the other ranks' cat.
+            return
 
         probs = self._probs(preds)
         labels = self._labels(target)
         self._inner.update(probs, labels)
         self._accumulate_support(labels, num_classes)
         self.total += preds.shape[0]
+
+    def _inner_keeps_lists(self) -> bool:
+        """Whether the backing metric accumulates list state (``dist_reduce_fx="cat"``)."""
+        inner = self._inner
+        assert inner is not None  # built before this is consulted
+        return any(isinstance(getattr(inner, name), list) for name in inner._defaults)
 
     def _valid_mask(self) -> torch.Tensor:
         """Per-class validity: has both positives and negatives in the accumulated targets."""

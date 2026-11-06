@@ -707,7 +707,71 @@ class TestPerSequenceMaskHandling:
             torch.testing.assert_close(metric.compute(), expected.compute())
             metric.reset()
             metric.update(pred[:1], target[:1], mask[:1])  # nothing supervised: no value recorded
-            torch.testing.assert_close(metric.compute(), torch.tensor(0.0))
+            expected_empty = torch.zeros(2) if cls is PearsonCorrPerSequencePerTarget else torch.tensor(0.0)
+            torch.testing.assert_close(metric.compute(), expected_empty)
+
+
+class TestAllExcludedBatchKeepsTrackShape:
+    """A batch (or a whole DDP rank) without a supervised row must leave state that is still shaped
+    ``(0, C)``: training indexes the per-target result track by track, and TorchMetrics concatenates
+    list states across ranks."""
+
+    def test_per_sequence_pearson_returns_one_zero_per_target(self):
+        pred = torch.randn(3, 4, 2)
+        target = torch.full_like(pred, float("nan"))
+        metric = PearsonCorrPerSequencePerTarget()
+        metric.update(pred, target, torch.zeros(3, 4, 2, dtype=torch.bool))
+        assert [tuple(c.shape) for c in metric.corrs] == [(0, 2)]
+        torch.testing.assert_close(metric.compute(), torch.zeros(2))
+        # A later supervised batch is unaffected by the empty entry.
+        torch.manual_seed(0)
+        pred2, target2 = torch.randn(3, 4, 2), torch.randn(3, 4, 2)
+        metric.update(pred2, target2)
+        torch.testing.assert_close(
+            metric.compute(), pearson_correlation_per_sequence_per_target(pred2, target2).mean(0)
+        )
+
+    @pytest.mark.parametrize("cls", [PearsonCorrAcrossBatchPerTarget, ConcordanceCorrelationCoefficient])
+    def test_row_level_metrics_return_one_zero_per_target(self, cls):
+        pred, target, _ = _scalar_batch_with_two_excluded_rows()
+        metric = cls()
+        metric.update(pred, target, torch.zeros_like(pred, dtype=torch.bool))
+        assert tuple(metric.preds_list[0].shape) == (0, 3)
+        torch.testing.assert_close(metric.compute(), torch.zeros(3))
+
+    @pytest.mark.parametrize(
+        "cls",
+        [
+            MulticlassAUROCMetric,
+            MulticlassAveragePrecisionMetric,
+            MulticlassF1Metric,
+            MulticlassMCCMetric,
+            MulticlassBalancedAccuracyMetric,
+            MultilabelAUROCMetric,
+            MultilabelAveragePrecisionMetric,
+            MultilabelF1Metric,
+        ],
+    )
+    def test_classification_wrappers_accept_an_all_excluded_batch(self, cls):
+        logits = torch.randn(4, 1, 3, generator=torch.Generator().manual_seed(0))
+        target = (
+            torch.tensor([[1, 0, 0], [0, 1, 1], [1, 0, 0], [0, 1, 1]]).unsqueeze(1).float()
+            if cls.task == "multilabel"
+            else _onehot([0, 1, 2, 0], 3)
+        )
+        metric = cls(num_classes=3)
+        metric.update(logits, torch.full_like(target, float("nan")), torch.zeros(4, 1, 3, dtype=torch.bool))
+        assert int(metric.total) == 0
+        assert torch.isnan(metric.compute())
+        inner = metric._inner
+        for name, default in inner._defaults.items():
+            if isinstance(default, list):  # list states carry one shaped empty entry; counters stay zero
+                state = getattr(inner, name)
+                assert len(state) == 1 and state[0].shape[0] == 0
+        reference = cls(num_classes=3)
+        reference.update(logits, target)
+        metric.update(logits, target)
+        torch.testing.assert_close(torch.nan_to_num(metric.compute()), torch.nan_to_num(reference.compute()))
 
 
 class TestPearsonCorrLogOption:

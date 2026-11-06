@@ -320,6 +320,35 @@ def compute_masked_loss(
     return loss_fn(output_valid, target_valid)
 
 
+def supervised_rows(mask: torch.Tensor) -> torch.Tensor:
+    """Boolean ``(B,)`` selector of the rows that hold at least one supervised value."""
+    return mask.reshape(mask.shape[0], -1).any(dim=1)
+
+
+def select_supervised_rows(
+    preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Drop the rows of a batch that have no supervised value.
+
+    Row-level metrics (scalar correlation, CCC, zero penalty, classification) have no
+    bin to exclude; the only exclusion the mask can express for them is a whole row,
+    such as an all-fill window. Those rows carry placeholder or invalid targets and
+    must not be scored.
+
+    Args:
+        preds: ``(B, ...)`` predictions.
+        target: ``(B, ...)`` targets, same leading size.
+        mask: ``(B, ...)`` validity mask broadcastable to ``target``, or ``None``.
+
+    Returns:
+        ``(preds, target)`` restricted to rows where ``mask`` has any truthy value.
+    """
+    if mask is None:
+        return preds, target
+    keep = supervised_rows(mask)
+    return preds[keep], target[keep]
+
+
 def supervised_count(loss_fn: torch.nn.Module, mask: torch.Tensor) -> int:
     """Number of units :func:`compute_masked_loss` averaged over, for epoch-weighted logging.
 
@@ -338,7 +367,7 @@ def supervised_count(loss_fn: torch.nn.Module, mask: torch.Tensor) -> int:
         Python int; the host transfer belongs at the logging boundary only.
     """
     if getattr(loss_fn, "needs_window_structure", False):
-        return int(mask.reshape(mask.size(0), -1).any(dim=1).sum().item())
+        return int(supervised_rows(mask).sum().item())
     return int(mask.sum().item())
 
 

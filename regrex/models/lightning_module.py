@@ -49,6 +49,7 @@ from regrex.training.batch_utils import (
     process_multi_batch,
     process_single_batch,
     supervised_count,
+    supervised_rows,
     supervised_weighted_mean,
 )
 from regrex.training.freezing import set_train_modes
@@ -455,6 +456,9 @@ class BaseLightningModule(L.LightningModule):
             # relying on Lightning's metric-object logging, which interacts poorly with
             # on_step=True and nn.ModuleList-housed metrics.
             names = self.model.target_names
+            # Each per-batch value is a mean over the batch's supervised rows, so the epoch
+            # mean must weight batches by that count, not by their row count.
+            rows = int(supervised_rows(mask).sum().item())
             # ModuleList.__iter__ yields Module; actual items are torchmetrics.Metric.
             for metric in self.train_metrics:
                 metric.update(output, target, mask)  # type: ignore[operator]
@@ -474,6 +478,7 @@ class BaseLightningModule(L.LightningModule):
                                 on_step=True,
                                 on_epoch=True,
                                 sync_dist=True,
+                                batch_size=rows,
                             )
                     self.log(
                         f"train__{log_key}",
@@ -482,6 +487,7 @@ class BaseLightningModule(L.LightningModule):
                         on_step=True,
                         on_epoch=True,
                         sync_dist=True,
+                        batch_size=rows,
                     )
                 else:
                     self.log(
@@ -491,6 +497,7 @@ class BaseLightningModule(L.LightningModule):
                         on_step=True,
                         on_epoch=True,
                         sync_dist=True,
+                        batch_size=rows,
                     )
         else:
             # Accumulate val metrics — logged at epoch end in on_validation_epoch_end.
@@ -537,6 +544,7 @@ class BaseLightningModule(L.LightningModule):
 
             if is_train:
                 names = self._target_names_for_species(sp)
+                rows = int(supervised_rows(masks[sp]).sum().item())
                 for metric in cast(nn.ModuleList, self.train_metrics_per_species[sp]):
                     metric.update(outputs[sp], targets[sp], masks[sp])  # type: ignore[operator]
                     value = metric.compute()  # type: ignore[operator]
@@ -553,6 +561,7 @@ class BaseLightningModule(L.LightningModule):
                                     on_step=True,
                                     on_epoch=True,
                                     sync_dist=True,
+                                    batch_size=rows,
                                 )
                         self.log(
                             f"train__{log_key}__{sp}",
@@ -561,6 +570,7 @@ class BaseLightningModule(L.LightningModule):
                             on_step=True,
                             on_epoch=True,
                             sync_dist=True,
+                            batch_size=rows,
                         )
                     else:
                         self.log(
@@ -570,6 +580,7 @@ class BaseLightningModule(L.LightningModule):
                             on_step=True,
                             on_epoch=True,
                             sync_dist=True,
+                            batch_size=rows,
                         )
             else:
                 for metric in cast(nn.ModuleList, self.val_metrics_per_species[sp]):

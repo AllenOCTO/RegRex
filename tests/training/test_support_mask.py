@@ -15,6 +15,7 @@ from regrex.training.batch_utils import (
     supervised_weighted_mean,
     support_mask_from_content,
 )
+from regrex.training.metrics import PearsonCorrAcrossBatchPerTarget
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
 
 # Eight positions 0..7. A one-bin crop of eight 1 bp bins selects position 3
@@ -302,3 +303,57 @@ def _tiny_dilated_cnn() -> DilatedCNN:
         output_activation=None,
         dense_bias=True,
     ).eval()
+
+
+def test_epoch_train_metric_is_weighted_by_supervised_rows_not_batch_rows():
+    """Two training batches of 8 rows: fully supervised, then 2 supervised + 6 all-fill. The per-batch
+    metric covers only supervised rows, so Lightning must weight the batches 8 : 2, not 8 : 8."""
+    model = _tiny_dilated_cnn()
+    patterns = ["XXXXXXXXXXXXXXXX"] * 8 + ["XXXXXXXX........"] * 2 + ["................"] * 6
+    content_mask = torch.cat([content(p) for p in patterns])
+    torch.manual_seed(3)
+    seq = torch.randint(0, 4, (16, 16))
+    target = torch.randn(16, 1, 2)
+    supported = content_mask.any(dim=1)
+    with torch.no_grad():
+        pred = model(seq, content_mask=content_mask)
+
+    def batch_value(lo: int, hi: int) -> torch.Tensor:
+        metric = PearsonCorrAcrossBatchPerTarget()
+        keep = supported[lo:hi]
+        metric.update(pred[lo:hi][keep], target[lo:hi][keep])
+        return metric.compute().mean()
+
+    first, second = batch_value(0, 8), batch_value(8, 16)
+    expected = (8 * first + 2 * second) / 10
+    row_weighted = (first + second) / 2
+    assert not torch.isclose(expected, row_weighted), "test data must separate the two weightings"
+
+    module = BaseLightningModule(
+        mode="single-species",
+        species="test",
+        target_names=["a", "b"],
+        model_config={},
+        optimizer_config={"_target_": "torch.optim.AdamW"},
+        scheduler_config=None,
+        loss_fn_config=None,
+        learning_rate=0.0,  # keeps the weights fixed, so the offline per-batch values apply
+        train_metrics_config=[{"_target_": "regrex.training.metrics.PearsonCorrAcrossBatchPerTarget"}],
+        val_metrics_config=[],
+        network=model,
+        loss_fn=torch.nn.MSELoss(),
+    )
+    before = {k: v.clone() for k, v in model.state_dict().items()}
+    trainer = L.Trainer(
+        accelerator="cpu",
+        devices=1,
+        max_epochs=1,
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+    )
+    trainer.fit(module, train_dataloaders=DataLoader(_Rows(seq, target, content_mask), batch_size=8))
+    for name, value in before.items():
+        torch.testing.assert_close(model.state_dict()[name], value, msg=name)
+    torch.testing.assert_close(trainer.callback_metrics["train__corr_epoch"], expected)
