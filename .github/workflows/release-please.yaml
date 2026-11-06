@@ -87,7 +87,11 @@ jobs:
   back-merge:
     # After a release, propagate main's version bumps (pyproject.toml,
     # regrex/__init__.py, .release-please-manifest.json, CHANGELOG.md) back to
-    # dev by opening a PR. Without this, dev permanently lags main's version.
+    # dev with a merge commit, which preserves main's history, unlike a squash.
+    # dev allows only squash merges in the UI, so the release app, which has
+    # "Always" bypass on the dev ruleset, pushes the merge commit directly. The
+    # back-merge PR records the change and GitHub marks it merged; the push does
+    # not wait for review or CI.
     needs: release-please
     if: needs.release-please.outputs.release_created == 'true'
     runs-on: ubuntu-latest
@@ -95,8 +99,8 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      # App token so the PR triggers dev's required status checks (a plain
-      # GITHUB_TOKEN would open a PR that does not fire other workflows).
+      # The app token carries the dev ruleset bypass and lets the PR and the
+      # push to dev trigger other workflows.
       - uses: actions/create-github-app-token@v2
         id: app-token
         with:
@@ -108,29 +112,64 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
 
-      - name: Open back-merge PR (main -> dev)
+      - name: Back-merge release into dev
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           TAG: ${{ needs.release-please.outputs.tag_name }}
         run: |
           set -euo pipefail
-          git fetch origin main dev
+          git fetch origin main dev "refs/tags/${TAG}:refs/tags/${TAG}"
           BRANCH="release-back-merge/${TAG}"
+          RELEASE_SHA="$(git rev-parse --verify "refs/tags/${TAG}^{commit}")"
 
-          if git diff --quiet origin/dev origin/main; then
-            echo "dev already matches main; nothing to back-merge"
+          if ! git merge-base --is-ancestor "$RELEASE_SHA" origin/main; then
+            echo "::error::Release ${TAG} is not in main's history; refusing to back-merge."
+            exit 1
+          fi
+          if git merge-base --is-ancestor "$RELEASE_SHA" origin/dev; then
+            echo "Release ${TAG} is already in dev's history; nothing to back-merge"
             exit 0
+          else
+            STATUS=$?
+            if [ "$STATUS" -ne 1 ]; then
+              echo "::error::Could not inspect dev's history."
+              exit "$STATUS"
+            fi
           fi
 
-          # Recreate the branch off the just-released main (force so re-runs of
-          # the same release are idempotent).
-          git push --force origin "origin/main:refs/heads/${BRANCH}"
-
-          if [ -n "$(gh pr list --head "$BRANCH" --base dev --state open --json number -q '.[0].number')" ]; then
-            echo "Back-merge PR for ${TAG} already open"
-            exit 0
+          # Never overwrite commits added to an existing back-merge branch.
+          if ! git push origin "${RELEASE_SHA}:refs/heads/${BRANCH}"; then
+            echo "::error::Could not push ${BRANCH}; inspect its existing history and the git error above."
+            exit 1
           fi
 
-          gh pr create --base dev --head "$BRANCH" \
-            --title "chore: back-merge ${TAG} into dev" \
-            --body "Automated back-merge of release \`${TAG}\` from \`main\` into \`dev\` so version files (\`pyproject.toml\`, \`regrex/__init__.py\`, \`.release-please-manifest.json\`, \`CHANGELOG.md\`) stay in sync. Opened by the release workflow."
+          PR="$(gh pr list --head "$BRANCH" --base dev --state open --json url -q '.[0].url')"
+          if [ -n "$PR" ]; then
+            echo "Back-merge PR for ${TAG} already open: ${PR}"
+          else
+            PR="$(gh pr create --base dev --head "$BRANCH" \
+              --title "chore: back-merge ${TAG} into dev" \
+              --body "Automated back-merge of release \`${TAG}\` from \`main\` into \`dev\`. The release app pushes a merge commit to \`dev\` immediately, without waiting for review or CI, and GitHub then marks this PR merged.
+
+          > [!IMPORTANT]
+          > If this PR stays open, the automatic merge failed. Resolve any conflicts on this branch, temporarily allow merge commits in the \`dev\` ruleset, merge with **Create a merge commit** (never squash), then restore squash-only.")"
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Retry if dev moves between the fetch and the push; never force-push.
+          for attempt in 1 2 3; do
+            git fetch origin dev
+            git switch --quiet --detach origin/dev
+            if ! git merge --no-ff --no-edit -m "chore: back-merge ${TAG} into dev (#${PR##*/})" "$RELEASE_SHA"; then
+              git merge --abort || true
+              echo "::error::Merging ${TAG} into dev conflicts; resolve it on ${PR} and follow the PR's instructions."
+              exit 1
+            fi
+            if git push origin "HEAD:refs/heads/dev"; then
+              echo "Release ${TAG} is in dev's history."
+              exit 0
+            fi
+          done
+          echo "::error::Could not push the back-merge to dev; inspect ${PR} and the git error above."
+          exit 1

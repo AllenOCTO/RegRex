@@ -28,9 +28,11 @@
 # %%
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 import torch
 
 from regrex.models import load_model
+from regrex.plotting import plot_grouped_bars
 from regrex.utils.fill_strategies import FillConfig
 from regrex.utils.logger import setup_logger
 
@@ -101,17 +103,14 @@ for strategy in STRATEGIES:
 # context is filled.
 
 # %%
-fig, ax = plt.subplots(figsize=(8, 4))
-x = np.arange(len(TRACKS))
-width = 0.8 / len(STRATEGIES)
-for i, strategy in enumerate(STRATEGIES):
-    ax.bar(x + i * width, signals[strategy], width, label=strategy)
-ax.set_xticks(x + width * (len(STRATEGIES) - 1) / 2)
-ax.set_xticklabels([f"track {t}" for t in TRACKS])
-ax.set_ylabel("predicted signal (insert mean)")
-ax.set_title(f"Fill-strategy effect on a {DESIGN_LENGTH} bp insert")
-ax.legend(title="fill")
-fig.tight_layout()
+table = pd.DataFrame({strategy: signals[strategy] for strategy in STRATEGIES}, index=[f"track {t}" for t in TRACKS])
+fig = plot_grouped_bars(
+    table,
+    ylabel="predicted signal (insert mean)",
+    legend_title="fill",
+    title=f"Fill-strategy effect on a {DESIGN_LENGTH} bp insert",
+    figsize=(5, 2.8),
+)
 plt.show()
 
 # %% [markdown]
@@ -122,12 +121,15 @@ plt.show()
 
 # %%
 with torch.no_grad():
-    a = model.predict_on_design(design, reduce="mean", target_tracks=TRACKS, species=SPECIES,
-                                fill=FillConfig(strategy="random", seed=SEED))
-    b = model.predict_on_design(design, reduce="mean", target_tracks=TRACKS, species=SPECIES,
-                                fill=FillConfig(strategy="random", seed=SEED))
-    c = model.predict_on_design(design, reduce="mean", target_tracks=TRACKS, species=SPECIES,
-                                fill=FillConfig(strategy="random", seed=SEED + 1))
+    a = model.predict_on_design(
+        design, reduce="mean", target_tracks=TRACKS, species=SPECIES, fill=FillConfig(strategy="random", seed=SEED)
+    )
+    b = model.predict_on_design(
+        design, reduce="mean", target_tracks=TRACKS, species=SPECIES, fill=FillConfig(strategy="random", seed=SEED)
+    )
+    c = model.predict_on_design(
+        design, reduce="mean", target_tracks=TRACKS, species=SPECIES, fill=FillConfig(strategy="random", seed=SEED + 1)
+    )
 assert torch.equal(a, b), "same seed must reproduce"
 logger.info(f"same seed identical: {torch.equal(a, b)}; different seed differs: {not torch.equal(a, c)}")
 

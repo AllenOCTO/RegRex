@@ -20,6 +20,13 @@ tutorials:
     execution: manual
     reason: Requires the human M1 Zarr store from the dataset-building tutorial, a CUDA GPU with BF16 support for a full 100-epoch training run, and W&B authentication to upload metrics and run configuration to the selected project.
 
+  - name: train_enformer
+    title: Training Enformer from scratch
+    execution: manual
+    timeout_minutes: 30
+    minimum_figures: 1
+    reason: Requires a human barnyard Zarr store, configured input/output paths, a CUDA GPU with BF16 support and network access for public pretrained Enformer weights. Optional TFRecord preparation is disabled by default and requires raw records, indexed hg38 and the tf group. Executable cells run four training batches and plot a separate pretrained model; the illustrative one-epoch-per-phase human/mouse CLI commands are documentation only and are not launched by notebook execution.
+
   - name: dilated_cnn_finetuning
     title: Dilated CNN finetuning
     execution: cpu
@@ -52,8 +59,14 @@ tutorials:
     gpu_count: 1
 
   - name: gradient_attribution
-    minimum_figures: 1
-    title: Gradient attribution
+    minimum_figures: 3
+    title: "Enformer attribution at a promoter, by cell type"
+    execution: gpu
+    gpu_count: 1
+
+  - name: attribution_validation_ldlr
+    minimum_figures: 4
+    title: "Enformer attribution against experiment: LDLR saturation mutagenesis"
     execution: gpu
     gpu_count: 1
 
@@ -68,6 +81,11 @@ tutorials:
     title: Model interpretation
     execution: gpu
     gpu_count: 1
+
+  - name: sequence_design
+    title: Designing sequences from Python
+    execution: cpu
+    timeout_minutes: 10
 
   - name: dilated_cnn_inference
     title: Dilated CNN inference

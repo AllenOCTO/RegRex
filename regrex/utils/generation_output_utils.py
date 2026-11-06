@@ -1,4 +1,4 @@
-"""Utilities for parsing the custom FASTA output produced by :class:`~regrex.generating.generator.LedidiGenerator`.
+"""Utilities for parsing the custom FASTA output produced by :class:`~regrex.generating.generator.SequenceGenerator`.
 
 The generator writes a FASTA-like file (``sequences.fasta``) with the
 following structure::
@@ -67,7 +67,7 @@ def parse_design_header(header: str) -> dict:
     either of the forms::
 
         >designed seq <id> | targeted tracks: <name>: <val>[, …][ & sparsity otherwise]
-        >designed seq <id> | selected tracks: <name>[, …][ & sparsity otherwise]
+        >designed seq <id> | selected tracks: <name>[, …][ & suppress competing tracks]
 
     Targeted-track names may contain colons (e.g. ``DNASE:muscle``); the
     parser uses the *last* colon in each entry to split name from value.
@@ -84,7 +84,7 @@ def parse_design_header(header: str) -> dict:
         - ``selected_tracks`` (*list[str]*) – selected track names for a
           threshold-free header, empty for valued targets.
         - ``sparsity_mode`` (*str*) – ``"zero"`` when the header contains
-          ``"& sparsity otherwise"``, else ``"ignore"``.
+          a competitor-suppression suffix, else ``"ignore"``.
 
     Raises:
         ValueError: If the header does not match the expected pattern.
@@ -114,9 +114,11 @@ def parse_design_header(header: str) -> dict:
 
     # Split off optional sparsity suffix
     sparsity_mode = "ignore"
-    if "& sparsity otherwise" in tracks_section:
-        tracks_section = tracks_section.split("& sparsity otherwise")[0].strip().rstrip(",")
-        sparsity_mode = "zero"
+    for suffix in ("& sparsity otherwise", "& suppress competing tracks"):
+        if suffix in tracks_section:
+            tracks_section = tracks_section.split(suffix)[0].strip().rstrip(",")
+            sparsity_mode = "zero"
+            break
 
     target_tracks: dict[str, float] = {}
     selected_tracks: list[str] = []
@@ -186,7 +188,7 @@ def parse_design_fasta(
 
     Args:
         filepath: Path to the FASTA file written by
-            :meth:`~regrex.generating.generator.LedidiGenerator._save_sequences`.
+            :meth:`~regrex.generating.generator.SequenceGenerator._save_sequences`.
         flatten_optimized_predictions: If ``True`` (default), expand the
             per-track optimized predictions into individual columns named
             ``<opt_prefix><track_name>``.

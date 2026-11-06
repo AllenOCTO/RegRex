@@ -21,6 +21,7 @@ from regrex.evaluation.manifest import (
     EvaluationManifest,
     ValidatedEnhancerEntry,
     load_table,
+    validate_validated_enhancer_cohorts,
     validate_validated_enhancer_entry,
 )
 from regrex.evaluation.metrics_registry import (
@@ -40,6 +41,7 @@ from regrex.evaluation.validated_enhancers import (
     finalize_validated_enhancer_entry,
     score_validated_enhancer_entry,
     supported_labels,
+    validate_cohort_enhancer_ids,
 )
 from regrex.models import load_model
 from regrex.utils.logger import setup_logger
@@ -331,11 +333,12 @@ def _run_stage1_evaluation(
 
 
 def _resolve_shared_labels(scored_entries: list, entries: list[ValidatedEnhancerEntry]) -> set[str] | None:
-    """Intersect the supported labels across entries when restriction is requested.
+    """Intersect the supported labels across one cohort's entries when restriction is requested.
 
     Returns ``None`` when no entry sets ``restrict_to_shared_targets`` (so each
     model uses its full track set). Otherwise returns the set of labels every
-    model can predict, logging the shared set and what each model drops.
+    model can predict, logging the shared set and what each model drops. For a
+    single entry this is simply its own supported labels.
 
     Raises:
         ValueError: If the intersection is empty (no cell type is shared by all
@@ -352,32 +355,106 @@ def _resolve_shared_labels(scored_entries: list, entries: list[ValidatedEnhancer
         if dropped:
             logger.info("  %s drops %d non-shared labels: %s", scored.entry.name, len(dropped), dropped)
     if not shared:
-        msg = "restrict_to_shared_targets is set but no target label is shared by all models."
+        names = [scored.entry.name for scored in scored_entries]
+        msg = f"restrict_to_shared_targets is set but no target label is shared by all models in {names}."
         logger.error(msg)
         raise ValueError(msg)
     return shared
 
 
-def _resolve_shared_enhancer_ids(scored_entries: list) -> set[object] | None:
-    """Intersect enhancer IDs retained by every compared score source.
+def _resolve_shared_enhancer_ids(scored_entries: list, cohort: str) -> set[object]:
+    """Intersect the enhancer IDs retained by every member of one matched cohort.
 
-    A single source keeps its full scored table. For multiple sources, an empty
+    The cohort's input table was checked by
+    :func:`~regrex.evaluation.validated_enhancers.validate_cohort_enhancer_ids`
+    before scoring, so every ID here names exactly one input row. An empty
     intersection is an error because no head-to-head metric can be computed.
+
+    Raises:
+        ValueError: If no ID is shared by all members.
     """
-    if len(scored_entries) <= 1:
-        return None
     per_source = [set(scored.table[scored.entry.enhancer_id_column].tolist()) for scored in scored_entries]
     shared = set.intersection(*per_source)
-    logger.info("Shared enhancer rows across %d sources: %d", len(scored_entries), len(shared))
+    logger.info("Cohort '%s': %d enhancer rows shared by all %d members", cohort, len(shared), len(scored_entries))
     for scored, enhancer_ids in zip(scored_entries, per_source, strict=True):
         n_dropped = len(enhancer_ids - shared)
         if n_dropped:
-            logger.info("  %s drops %d source-specific enhancer rows", scored.entry.name, n_dropped)
+            logger.info("  %s drops %d enhancer rows not scored by every cohort member", scored.entry.name, n_dropped)
     if not shared:
-        msg = "No enhancer rows were retained by every compared score source."
+        names = [scored.entry.name for scored in scored_entries]
+        msg = f"Cohort '{cohort}': no enhancer row was retained by every member {names}."
         logger.error(msg)
         raise ValueError(msg)
     return shared
+
+
+def _finalize_scored_entries(scored_entries: list, output_dir: Path) -> ValidatedEnhancerResult:
+    """Finalize scored entries, matching populations only inside each declared cohort.
+
+    Entries without a ``cohort`` are independent: their rows are never
+    intersected with another entry, and ``restrict_to_shared_targets`` restricts
+    them to their own supported labels. Entries sharing a ``cohort`` are
+    finalized against the enhancer IDs (and, when requested, target labels)
+    retained by every member of that cohort. Membership, the shared sets and
+    every per-entry result depend only on the declared cohorts, not on entry
+    order; output rows follow manifest order.
+
+    Args:
+        scored_entries: Scored entries (``_ScoredEntry``) in manifest order.
+        output_dir: Root of the eval output for per-model plots.
+
+    Returns:
+        Combined result whose tables concatenate every entry's tables.
+    """
+    by_cohort: dict[str, list] = {}
+    for scored in scored_entries:
+        if scored.entry.cohort is not None:
+            by_cohort.setdefault(scored.entry.cohort, []).append(scored)
+
+    shared_labels_by_cohort: dict[str, set[str] | None] = {}
+    shared_ids_by_cohort: dict[str, set[object]] = {}
+    for cohort, members in by_cohort.items():
+        shared_labels_by_cohort[cohort] = _resolve_shared_labels(members, [member.entry for member in members])
+        shared_ids_by_cohort[cohort] = _resolve_shared_enhancer_ids(members, cohort)
+
+    results: list[ValidatedEnhancerResult] = []
+    for scored in scored_entries:
+        cohort = scored.entry.cohort
+        if cohort is None:
+            shared_labels = _resolve_shared_labels([scored], [scored.entry])
+            shared_enhancer_ids = None
+        else:
+            shared_labels = shared_labels_by_cohort[cohort]
+            shared_enhancer_ids = shared_ids_by_cohort[cohort]
+        results.append(
+            finalize_validated_enhancer_entry(
+                scored=scored,
+                output_dir=output_dir,
+                shared_labels=shared_labels,
+                shared_enhancer_ids=shared_enhancer_ids,
+            )
+        )
+
+    return ValidatedEnhancerResult(
+        summary_table=pd.concat([result.summary_table for result in results], ignore_index=True),
+        per_row_table=pd.concat([result.per_row_table for result in results], ignore_index=True),
+        skipped_table=pd.concat([result.skipped_table for result in results], ignore_index=True),
+        accounting_table=pd.concat([result.accounting_table for result in results], ignore_index=True),
+    )
+
+
+def _validate_cohort_tables(entries: list[ValidatedEnhancerEntry]) -> None:
+    """Check each matched cohort's enhancer table identifies every row once, before any model loads.
+
+    Cohort members share ``enhancer_table`` and ``enhancer_id_column`` (enforced
+    by :func:`validate_validated_enhancer_cohorts`), so one table per cohort is read.
+    """
+    checked: set[str] = set()
+    for entry in entries:
+        if entry.cohort is None or entry.cohort in checked:
+            continue
+        validate_cohort_enhancer_ids(load_table(entry.enhancer_table), cohort=entry.cohort, entry=entry)
+        checked.add(entry.cohort)
 
 
 def _run_validated_enhancer_evaluation(
@@ -386,14 +463,14 @@ def _run_validated_enhancer_evaluation(
 ) -> ValidatedEnhancerResult | None:
     """Run validated natural enhancer evaluation for a list of entries.
 
-    Scores every entry first (loading each model once, then freeing it), then —
-    for multiple sources — unconditionally intersects the enhancer IDs retained
-    by every source. When ``restrict_to_shared_targets`` is requested, it also
-    intersects the labels each model can predict. Every entry is finalized
-    against those shared sets so metrics are comparable across sources with
-    different retained rows or track vocabularies. The per-entry summary,
-    per-row, and skipped tables (each carrying a ``model`` column) are
-    concatenated into a single combined result.
+    Scores every entry first (loading each model once, then freeing it), then
+    finalizes them with :func:`_finalize_scored_entries`: entries that declare
+    the same ``cohort`` are evaluated on the enhancer IDs (and, with
+    ``restrict_to_shared_targets``, the target labels) retained by every member
+    of that cohort, while entries without a ``cohort`` keep their own
+    populations. The per-entry summary, per-row, skipped and row-accounting
+    tables (each carrying ``model`` and ``cohort`` columns) are concatenated
+    into a single combined result.
 
     Args:
         entries: Parsed validated-enhancer entries.
@@ -405,6 +482,10 @@ def _run_validated_enhancer_evaluation(
     device = cfg.get("device", "cpu")
     output_dir = Path(cfg.get("output_dir", "eval_output"))
     torch.manual_seed(cfg.get("seed", 42))
+    # Manifest parsing already ran this; repeat it so programmatically built entries get
+    # the same unique-name and cohort checks before any model is loaded.
+    validate_validated_enhancer_cohorts(entries)
+    _validate_cohort_tables(entries)
 
     scored_entries = []
     for entry in entries:
@@ -424,25 +505,4 @@ def _run_validated_enhancer_evaluation(
         logger.warning("No validated-enhancer results produced — check manifest and data availability")
         return None
 
-    shared_labels = _resolve_shared_labels(scored_entries, entries)
-    shared_enhancer_ids = _resolve_shared_enhancer_ids(scored_entries)
-
-    summary_frames: list[pd.DataFrame] = []
-    per_row_frames: list[pd.DataFrame] = []
-    skipped_frames: list[pd.DataFrame] = []
-    for scored in scored_entries:
-        result = finalize_validated_enhancer_entry(
-            scored=scored,
-            output_dir=output_dir,
-            shared_labels=shared_labels,
-            shared_enhancer_ids=shared_enhancer_ids,
-        )
-        summary_frames.append(result.summary_table)
-        per_row_frames.append(result.per_row_table)
-        skipped_frames.append(result.skipped_table)
-
-    return ValidatedEnhancerResult(
-        summary_table=pd.concat(summary_frames, ignore_index=True),
-        per_row_table=pd.concat(per_row_frames, ignore_index=True),
-        skipped_table=pd.concat(skipped_frames, ignore_index=True),
-    )
+    return _finalize_scored_entries(scored_entries, output_dir)

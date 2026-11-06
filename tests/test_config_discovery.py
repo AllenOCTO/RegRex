@@ -544,7 +544,7 @@ assert "regrex.experiments" not in sys.modules
 import regrex.experiments as rexp
 from regrex.experiments._recipes import _as_recipe
 
-assert rexp.__all__ == ["InferenceTask", "Training", "TrainingTask"]
+assert rexp.__all__ == ["Generation", "InferenceTask", "Training", "TrainingTask"]
 from regrex._config import _compose_config
 for primary, own in (("config_train", ["~data", "~model", "~task", "training=default"]),
                      ("config_finetune", ["~data", "~task", "~checkpoint@finetuning.pretrained_model",

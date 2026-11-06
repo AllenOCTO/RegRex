@@ -56,7 +56,7 @@ CPU, fp32, one process, one epoch, batch size 4 (2 for AlphaGenome). The species
 
 All four families ran a full core fit with validation; none of the cases is a manually
 emulated step. The AlphaGenome cases are `heavy` and run only with the
-[resource opt-in](#resource-opt-in-heavy-tests) below; no CI job passes it.
+[resource opt-in](#resource-opt-in-heavy-tests) below; only the nightly Beaker GPU job passes it.
 
 Two AlphaGenome facts shape its row:
 
@@ -70,7 +70,8 @@ Two AlphaGenome facts shape its row:
 Not covered:
 
 - pretrained weights;
-- GPU and mixed precision;
+- GPU and mixed precision on hosted runners; the nightly Beaker job runs every acceptance case
+  with `trainer.accelerator=gpu trainer.precision=bf16-mixed`;
 - padded windows;
 - multi-species finetuning, which the core rejects explicitly;
 - selecting a subset of pretrained output tracks.
@@ -125,8 +126,10 @@ A test is marked `heavy` when it builds a full-width model or downloads pretrain
 weights, so it needs memory, disk or network that an ordinary laptop or hosted runner
 does not have. `tests/conftest.py` holds the whole policy: heavy tests are collected
 normally but skipped before any fixture runs, with a reason naming the resources, unless
-pytest gets `--run-heavy`. Every CI job omits that flag, in the `fast` and the `all-cpu` suite
-alike, so no hosted job constructs a full-width model or downloads weights. Markers describe a test; only the flag authorizes the work.
+pytest gets `--run-heavy`. Both hosted suites, `fast` and `all-cpu`, omit that flag, so no
+hosted job constructs a full-width model or downloads weights; the nightly `gpu-heavy` Beaker
+job (`.github/workflows/gpu-tests-beaker.yaml`) is the one CI run that passes it, serially
+after the rest of the suite. Markers describe a test; only the flag authorizes the work.
 
 | Command | Effect |
 |---|---|

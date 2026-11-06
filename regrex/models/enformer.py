@@ -1,12 +1,15 @@
 """Enformer wrapper for single-species training (Mode 1)."""
 
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
 import torch
 import torch.nn as nn
+from einops import rearrange
 from enformer_pytorch import Enformer
+from torch.utils.checkpoint import checkpoint_sequential
 
 from regrex.models.base import BaseModel, ModelConstraints
 from regrex.models.output_crop import ExactOutputCrop
@@ -24,6 +27,19 @@ ENFORMER_DEFAULT_INPUT_LENGTH: int = 196_608
 ENFORMER_DEFAULT_BIN_SIZE: int = 128
 ENFORMER_DEFAULT_OUTPUT_BINS: int = 896
 ENFORMER_DEFAULT_DIM: int = 1536
+
+
+# Upstream (enformer-pytorch) does not expose use_reentrant; this shim enables
+# non-reentrant checkpointing for DDP with unused-parameter detection. Keep
+# until upstream supports selecting that mode.
+def _trunk_checkpointed_non_reentrant(model: Any, x: torch.Tensor) -> torch.Tensor:
+    x = rearrange(x, "B L C -> B C L")
+    x = model.stem(x)
+    x = model.conv_tower(x)
+    x = rearrange(x, "B C L -> B L C")
+    x = checkpoint_sequential(model.transformer, len(model.transformer), x, use_reentrant=False)
+    x = model.crop_final(x)
+    return model.final_pointwise(x)
 
 
 def load_pretrained_target_names(
@@ -178,6 +194,9 @@ class EnformerWrapper(BaseModel):
             **enformer_kwargs,
         )
         _set_output_crop(self.model, output_bins)
+        if use_checkpointing:
+            # partial preserves the module-level function when spawn workers pickle the model.
+            self.model.trunk_checkpointed = partial(_trunk_checkpointed_non_reentrant, self.model)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor | dict[str, torch.Tensor]:  # type: ignore[override]
         """

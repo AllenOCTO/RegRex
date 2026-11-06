@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -64,39 +64,80 @@ class ContributionScores:
     def plot(
         self,
         sequence: int | str = 0,
-        track: int | str = 0,
+        track: int | str | Sequence[int | str] | None = 0,
         *,
         start: int | None = None,
         end: int | None = None,
         style: Literal["logo", "bar"] = "logo",
-        ax: plt.Axes | None = None,
+        title: str | None = None,
+        ax: plt.Axes | Sequence[plt.Axes] | None = None,
+        **plot_options: Any,
     ) -> plt.Figure:
-        """Plot the observed-base scores of one sequence and track.
+        """Plot the observed-base scores of one sequence, for one track or one row per track.
+
+        The x axis shows input positions unless ``origin`` is given. Further keyword arguments
+        (``origin``, ``strand``, ``regions``, ``region_labels``, ``mark``, ``tick_step``, ...) are
+        passed to :func:`regrex.plotting.plot_contribution_scores`.
 
         Args:
             sequence: Row position, or a value of ``sequence_ids``.
-            track: Position in ``tracks``, or a track name.
+            track: Position in ``tracks`` or a track name for a single plot. A sequence of them, or
+                ``None`` for every track, draws one row per track on a shared x axis and y scale
+                with :func:`regrex.plotting.plot_contribution_tracks`, which is how cell types
+                are compared.
             start: First input position to draw; defaults to the first content position.
             end: End input position (exclusive); defaults to one past the last content position.
             style: ``"logo"`` or ``"bar"``.
-            ax: Existing axes to draw on.
+            title: Title; defaults to ``"<sequence id> | <track> | <method>"`` for one track and
+                ``"<sequence id> | <method>"`` for several.
+            ax: Existing axes to draw on; one axes per track when several tracks are drawn.
+            **plot_options: Options of :func:`regrex.plotting.plot_contribution_scores`.
         """
-        from regrex.utils.visualize_contributions import plot_contribution_scores
+        from matplotlib.axes import Axes
+
+        from regrex.plotting import plot_contribution_scores, plot_contribution_tracks
 
         row = _position(sequence, self.sequence_ids, "sequence")
-        column = _position(track, self.tracks, "track")
         content = np.flatnonzero(self.content_mask[row])
         if start is None:
             start = int(content[0]) if len(content) else 0
         if end is None:
             end = int(content[-1]) + 1 if len(content) else self.sequences.shape[1]
-        return plot_contribution_scores(
-            self.scores[row, column, start:end],
-            self.sequences[row, start:end],
-            style=style,
-            title=f"{self.sequence_ids[row]} | {self.tracks[column]} | {self.method}",
-            ax=ax,
+        if isinstance(track, int | str):
+            column = _position(track, self.tracks, "track")
+            if ax is not None and not isinstance(ax, Axes):
+                msg = "ax must be a single axes when one track is plotted"
+                logger.error(msg)
+                raise TypeError(msg)
+            return plot_contribution_scores(
+                self.scores[row, column, start:end],
+                self.sequences[row, start:end],
+                style=style,
+                title=title
+                if title is not None
+                else f"{self.sequence_ids[row]} | {self.tracks[column]} | {self.method}",
+                ax=ax,
+                start=start,
+                **plot_options,
+            )
+        columns = (
+            list(range(len(self.tracks))) if track is None else [_position(t, self.tracks, "track") for t in track]
         )
+        if isinstance(ax, Axes):
+            msg = f"ax must be one axes per track ({len(columns)}) when several tracks are plotted"
+            logger.error(msg)
+            raise TypeError(msg)
+        fig, _ = plot_contribution_tracks(
+            self.scores[row, columns, start:end],
+            self.sequences[row, start:end],
+            [self.tracks[column] for column in columns],
+            style=style,
+            title=title if title is not None else f"{self.sequence_ids[row]} | {self.method}",
+            axes=ax,
+            start=start,
+            **plot_options,
+        )
+        return fig
 
 
 def contributions(

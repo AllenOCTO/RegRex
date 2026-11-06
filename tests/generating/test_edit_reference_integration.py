@@ -9,7 +9,7 @@ from hydra import compose, initialize_config_dir
 from hydra.utils import get_class
 
 from regrex.data.inputs.sequences import FileSequenceProvider, YamlSequenceProvider
-from regrex.generating.generator import LedidiGenerator, LedidiWithCallback, _PreparedObjectiveLoss
+from regrex.generating.generator import LedidiWithCallback, SequenceGenerator, _PreparedObjectiveLoss
 from regrex.generating.loss_composition import NormalizedLossComposition
 from regrex.generating.objectives import MeanOnStrength, WeightedCompositeObjective
 from regrex.utils.sequence_encoding import ONEHOT_PAD
@@ -236,7 +236,7 @@ def test_generator_reports_a_to_b_to_c_and_prepares_from_b(mock_ledidi, tmp_path
     candidate = _sequence([1, 1, 2, 0])
     mock_ledidi.side_effect = lambda _oracle, sequence, _targets, **_kwargs: candidate.to(sequence.device)
     objective = WeightedCompositeObjective([MeanOnStrength()])
-    generator = LedidiGenerator(
+    generator = SequenceGenerator(
         models=[_ChannelOneModel()],
         sequence_provider=original,
         initialization_sequence_provider=initialization,
@@ -271,7 +271,7 @@ def test_generator_hard_cap_filters_in_stable_order(mock_ledidi, tmp_path: Path)
     two_edits[:, 1, 1] = 1
     candidates = torch.cat([one_edit, two_edits, original])
     mock_ledidi.side_effect = lambda _oracle, sequence, _targets, **_kwargs: candidates.to(sequence.device)
-    generator = LedidiGenerator(
+    generator = SequenceGenerator(
         models=[_ChannelOneModel()],
         sequence_provider=YamlSequenceProvider(["A" * 10]),
         target_configs={"tracks": [0], "signals": [1.0]},
@@ -300,7 +300,7 @@ def test_hard_budget_metadata_follows_objective_ranked_candidates(mock_ledidi, t
     two_edits[:, 1, 1] = 1
     candidates = torch.cat([original, one_edit, two_edits])
     mock_ledidi.side_effect = lambda _oracle, sequence, _targets, **_kwargs: candidates.to(sequence.device)
-    generator = LedidiGenerator(
+    generator = SequenceGenerator(
         models=[_ChannelOneModel()],
         sequence_provider=YamlSequenceProvider(["A" * 10]),
         target_configs={"tracks": [0], "signals": [1.0]},
@@ -323,7 +323,7 @@ def test_hard_budget_metadata_follows_objective_ranked_candidates(mock_ledidi, t
 def test_generator_hard_cap_reports_no_feasible_candidate(mock_ledidi, tmp_path: Path) -> None:
     candidate = _sequence([1] + [0] * 9)
     mock_ledidi.side_effect = lambda _oracle, sequence, _targets, **_kwargs: candidate.to(sequence.device)
-    generator = LedidiGenerator(
+    generator = SequenceGenerator(
         models=[_ChannelOneModel()],
         sequence_provider=YamlSequenceProvider(["A" * 10]),
         target_configs={"tracks": [0], "signals": [1.0]},
@@ -337,12 +337,12 @@ def test_generator_hard_cap_reports_no_feasible_candidate(mock_ledidi, tmp_path:
 
 def test_initialization_provider_conflicts_with_raw_weights() -> None:
     with pytest.raises(ValueError, match="cannot both be configured"):
-        LedidiGenerator(
+        SequenceGenerator(
             models=[],
             sequence_provider=YamlSequenceProvider(["AAAA"]),
             initialization_sequence_provider=YamlSequenceProvider(["CCAA"]),
             target_configs=[],
-            ledidi_params={"initial_weights": torch.zeros(1, 4, 4)},
+            method_params={"initial_weights": torch.zeros(1, 4, 4)},
         )
 
 

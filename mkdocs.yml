@@ -49,6 +49,8 @@ plugins:
   - mkdocs-jupyter:
       execute: false
       include_source: true
+      remove_tag_config:
+        remove_input_tags: ["hide-input"]
   - mkdocstrings:
       handlers:
         python:
@@ -117,14 +119,17 @@ nav:
       - Saving a sequence table as a dataset store: generated/tutorials/supervised_table_export.ipynb
       - Building a peak-regression dataset store: generated/tutorials/build_zarr_peak_regression.ipynb
       - Training a Dilated CNN for peak regression: generated/tutorials/train_dilated_cnn_peak_regression.ipynb
+      - Training Enformer from scratch: generated/tutorials/train_enformer.ipynb
       - Dilated CNN finetuning: generated/tutorials/dilated_cnn_finetuning.ipynb
       - AlphaGenome lentiMPRA finetuning: generated/tutorials/alphagenome_mpra_finetuning.ipynb
       - Implement a new model: generated/tutorials/implement_new_model.ipynb
       - Inference fill strategies: generated/tutorials/inference_fill_strategies.ipynb
       - Genomic region visualization: generated/tutorials/genomic_region_visualization.ipynb
-      - Gradient attribution: generated/tutorials/gradient_attribution.ipynb
+      - "Enformer attribution at a promoter, by cell type": generated/tutorials/gradient_attribution.ipynb
+      - "Enformer attribution against experiment: LDLR saturation mutagenesis": generated/tutorials/attribution_validation_ldlr.ipynb
       - Marginalization analysis: generated/tutorials/marginalization_analysis.ipynb
       - Model interpretation: generated/tutorials/model_interpretation.ipynb
+      - Designing sequences from Python: generated/tutorials/sequence_design.ipynb
       - Dilated CNN inference: generated/tutorials/dilated_cnn_inference.ipynb
       - Dilated CNN classification finetuning: generated/tutorials/dilated_cnn_classification_finetuning.ipynb
       - Push a model to Hugging Face Hub: generated/tutorials/push_model_to_hub.ipynb
@@ -161,6 +166,7 @@ nav:
       - Evaluation: api/evaluation.md
       - Generating: api/generating.md
       - Interpretation: api/interpretation.md
+      - Plotting: api/plotting.md
       - Utils: api/utils.md
 
 extra:

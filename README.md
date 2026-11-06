@@ -6,7 +6,7 @@
 
 <p align="center"><strong>Decoding the regex of regulatory DNA.</strong></p>
 
-[![Tests](https://github.com/AllenOCTO/RegRex/actions/workflows/tests.yaml/badge.svg)](https://github.com/AllenOCTO/RegRex/actions/workflows/tests.yaml) [![Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/kzkedzierska/dd884a31d816f6ae1bf64e411ca2ae7b/raw/coverage.json)](https://github.com/AllenOCTO/RegRex/actions/workflows/tests.yaml) [![Pre-commit checks](https://github.com/AllenOCTO/RegRex/actions/workflows/style_and_format_checks.yaml/badge.svg)](https://github.com/AllenOCTO/RegRex/actions/workflows/style_and_format_checks.yaml)
+[![Tests](https://github.com/AllenOCTO/RegRex/actions/workflows/tests.yaml/badge.svg)](https://github.com/AllenOCTO/RegRex/actions/workflows/tests.yaml) [![Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/kzkedzierska/dd884a31d816f6ae1bf64e411ca2ae7b/raw/coverage.json)](https://github.com/AllenOCTO/RegRex/actions/workflows/tests.yaml) [![Pre-commit checks](https://github.com/AllenOCTO/RegRex/actions/workflows/style_and_format_checks.yaml/badge.svg)](https://github.com/AllenOCTO/RegRex/actions/workflows/style_and_format_checks.yaml) [![GPU tests](https://github.com/AllenOCTO/RegRex/actions/workflows/gpu-tests-beaker.yaml/badge.svg)](https://github.com/AllenOCTO/RegRex/actions/workflows/gpu-tests-beaker.yaml)
 
 A modular framework for regulatory genomics: train and evaluate sequence-to-function models (Enformer, Borzoi, AlphaGenome, DilatedCNN and others), interpret their predictions (attribution, in silico mutagenesis, motif analysis), design synthetic cell-type-specific enhancers, and predict the effects of non-coding variants.
 
@@ -33,7 +33,7 @@ uv sync
 | Train | `uv run python regrex/train.py data=demo/single_species datamodule=demo/default trainer.max_epochs=5 name=quick_train` |
 | Fine-tune | `uv run python regrex/train.py --config-name config_finetune data=your_data trainer.max_epochs=10 name=finetuned` |
 | Inference | `uv run python regrex/inference.py model=enformer_pretrained data.file_path=seqs.tsv method=embeddings name=infer` |
-| Generate | `uv run python regrex/generate.py generator=ledidi_example model=enformer_pretrained loss@generator.ledidi_params.output_loss=poisson name=gen` |
+| Generate | `uv run python regrex/generate.py generator=ledidi_example model=enformer_pretrained loss@generator.method_params.output_loss=poisson name=gen` |
 
 All commands accept [Hydra overrides](https://hydra.cc/docs/advanced/override_grammar/basic/). Configs live in `conf/`.
 

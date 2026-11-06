@@ -299,7 +299,7 @@ Existing API pages:
 | `docs/api/data.md` | DataModule, datasets, sequence providers |
 | `docs/api/models.md` | BaseModel, architectures, Lightning modules |
 | `docs/api/training.md` | Callbacks, schedulers, metrics, batch utilities |
-| `docs/api/generating.md` | LedidiGenerator, oracle, design utilities |
+| `docs/api/generating.md` | SequenceGenerator, oracle, design utilities |
 | `docs/api/interpretation.md` | Attribution methods, embeddings, interpretation utilities |
 | `docs/api/utils.md` | Encoding, logging, track/sequence utilities |
 

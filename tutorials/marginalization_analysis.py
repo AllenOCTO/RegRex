@@ -54,6 +54,7 @@ import torch
 from regrex.data import SequenceData, generate_synthetic_sequence
 from regrex.interpretation import compare_motif_effects, run_marginalization_analysis
 from regrex.models.enformer import EnformerWrapper
+from regrex.plotting import plot_signed_bars
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger("marginalization_tutorial")
@@ -120,10 +121,7 @@ logger.info(
 
 # %%
 N_SEQUENCES = 8  # keep small — Enformer inference is slow
-raw_seqs = [
-    generate_synthetic_sequence(INPUT_LENGTH, random_seed=RANDOM_SEED + i)
-    for i in range(N_SEQUENCES)
-]
+raw_seqs = [generate_synthetic_sequence(INPUT_LENGTH, random_seed=RANDOM_SEED + i) for i in range(N_SEQUENCES)]
 seq_data = SequenceData(
     raw_seqs,
     input_length=INPUT_LENGTH,
@@ -145,12 +143,12 @@ logger.info(f"Created {len(seq_data)} background sequences ({INPUT_LENGTH:,} bp 
 
 # %%
 MOTIFS = [
-    "GATAAG",   # GATA family
-    "CACGTG",   # E-box / MYC
+    "GATAAG",  # GATA family
+    "CACGTG",  # E-box / MYC
     "TGACTCA",  # AP-1 / TRE (T replaced ambiguous S=C/G)
-    "CCACAATG", # CTCF core (N replaced with A)
-    "AGATAA",   # GATA extended
-    "ATGCAAAT", # OCT motif core
+    "CCACAATG",  # CTCF core (N replaced with A)
+    "AGATAA",  # GATA extended
+    "ATGCAAAT",  # OCT motif core
 ]
 
 # %% [markdown]
@@ -189,10 +187,7 @@ results = run_marginalization_analysis(
 # Each entry in `results` is keyed by motif sequence and contains:
 #   mean_effect, max_effect, predictions_before, predictions_after
 for motif, data in results.items():
-    logger.info(
-        f"{motif:12s}  mean_effect={data['mean_effect']:+.6f}  "
-        f"max_effect={data['max_effect']:.6f}"
-    )
+    logger.info(f"{motif:12s}  mean_effect={data['mean_effect']:+.6f}  max_effect={data['max_effect']:.6f}")
 
 # %% [markdown]
 # ## Position-specific testing
@@ -223,10 +218,10 @@ position_cfg = {
     "enabled": True,
     "motif_index": 0,  # index into the motifs list passed to run_marginalization_analysis
     "positions": [
-        {"name": "left_flank",  "fraction": 0.15},
-        {"name": "left_mid",    "fraction": 0.30},
-        {"name": "center",      "fraction": 0.50},
-        {"name": "right_mid",   "fraction": 0.70},
+        {"name": "left_flank", "fraction": 0.15},
+        {"name": "left_mid", "fraction": 0.30},
+        {"name": "center", "fraction": 0.50},
+        {"name": "right_mid", "fraction": 0.70},
         {"name": "right_flank", "fraction": 0.85},
     ],
 }
@@ -253,22 +248,16 @@ for pos_name, pos_data in pos_effects.items():
 # `position_effects` dict returned by `run_marginalization_analysis`.  There is
 # no `plot_position_effects` function in `regrex.interpretation`.
 #
-# Bars above zero (green) mean the motif increases predicted activity at that
-# position; bars below zero (red) mean it decreases it.
+# Bars above zero (red) mean the motif increases predicted activity at that
+# position; bars below zero (blue) mean it decreases it.
 
 # %%
 if pos_effects:
     names = list(pos_effects.keys())
     effects = [pos_effects[n]["mean_effect"] for n in names]
-
-    fig, ax = plt.subplots(figsize=(8, 4))
-    colors = ["forestgreen" if e > 0 else "crimson" for e in effects]
-    ax.bar(names, effects, color=colors, alpha=0.8)
-    ax.axhline(0, color="black", linewidth=0.5)
-    ax.set_ylabel("Mean prediction change")
-    ax.set_title(f"Position effect: {best_motif}")
-    ax.tick_params(axis="x", rotation=20)
-    plt.tight_layout()
+    fig = plot_signed_bars(
+        effects, names, value_label="Mean prediction change", title=f"Position effect: {best_motif}", figsize=(5, 2.6)
+    )
     plt.show()
 
 # %% [markdown]
@@ -312,20 +301,19 @@ y_before = results[best_motif]["predictions_before"]  # (B, bins, tracks)
 y_after = results[best_motif]["predictions_after"]
 
 # Mean over sequences and bins → per-track activity change
-track_delta = (y_after - y_before).mean(dim=(0, 1)).cpu().numpy()   # (num_tracks,)
+track_delta = (y_after - y_before).mean(dim=(0, 1)).cpu().numpy()  # (num_tracks,)
 top_k = 10
 top_indices = abs(track_delta).argsort()[-top_k:][::-1]
 
-fig, ax = plt.subplots(figsize=(10, 4))
-colors = ["forestgreen" if d > 0 else "crimson" for d in track_delta[top_indices]]
 human_track_names = model.target_names["human"]
-ax.barh(range(top_k), track_delta[top_indices], color=colors, alpha=0.8)
-ax.set_yticks(range(top_k))
-ax.set_yticklabels([human_track_names[i] for i in top_indices], fontsize=9)
-ax.axvline(0, color="black", linewidth=0.5)
-ax.set_xlabel("Mean prediction change (after − before)")
-ax.set_title(f"Top {top_k} tracks affected by {best_motif}")
-plt.tight_layout()
+fig = plot_signed_bars(
+    track_delta[top_indices],
+    [human_track_names[i] for i in top_indices],
+    horizontal=True,
+    value_label="Mean prediction change (after − before)",
+    title=f"Top {top_k} tracks affected by {best_motif}",
+    figsize=(5, 3.2),
+)
 plt.show()
 
 logger.info("Tutorial complete.")

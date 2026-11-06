@@ -54,6 +54,8 @@ Predict cell-type-specific accessibility or adapt pretrained weights to your dat
 
 - [Train a DilatedCNN on human motor-cortex data](generated/tutorials/train_dilated_cnn_peak_regression.ipynb)
   — worked tutorial; requires the M1 dataset, a BF16-capable CUDA GPU, and W&B setup.
+- [Explore Enformer training on human barnyard data](generated/tutorials/train_enformer.ipynb)
+  — four batches demonstrate the API; requires a prepared dataset and BF16-capable CUDA GPU.
 - [Finetune Enformer](guides/finetuning.md#enformer-finetuning)
   — configuration guide; bring your own prepared dataset and download pretrained weights.
 
@@ -97,16 +99,12 @@ Its default preview uses a bounded run; it does not reproduce the full-training 
 
 ### Explain Enformer predictions
 
-**In review:** these real-data tutorials are being developed in
-[PR #577](https://github.com/AllenOCTO/RegRex/pull/577), with plotting updates in
-[PR #600](https://github.com/AllenOCTO/RegRex/pull/600). They require a CUDA GPU and
-downloaded data and weights, and are not yet part of this documentation version.
-
-- **HBE1 and ALB promoters:** ask which bases influence Enformer's predictions
-  for K562 and HepG2. These examples overlap training regions; they illustrate
-  attribution rather than held-out model performance.
-- **LDLR saturation mutagenesis:** compare predicted mutation effects with real
-  HepG2 MPRA measurements.
+Use the real-data [Enformer promoter-attribution tutorial](generated/tutorials/gradient_attribution.ipynb)
+to explain HBE1/ALB predictions for K562 and HepG2, then
+[compare LDLR mutation effects with measured HepG2 MPRA results](generated/tutorials/attribution_validation_ldlr.ipynb).
+Both need a CUDA GPU, pretrained weights, and the versioned tutorial inputs.
+The promoter examples illustrate attribution; they do not establish held-out
+model performance or experimentally prove the attributed mechanisms.
 
 ## Before you run
 

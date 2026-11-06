@@ -513,6 +513,7 @@ class BaseModel(ABC, nn.Module):
         fill: "FillConfig | None" = None,
         return_content_mask: bool = False,
         fill_template: torch.Tensor | None = None,
+        source_mask: torch.Tensor | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         """
         Run inference on a short design sequence with a configurable fill strategy.
@@ -552,6 +553,9 @@ class BaseModel(ABC, nn.Module):
         return_content_mask
             If ``True``, also return the bp-resolution ``content_mask`` ``(B, input_length)``
             (``True`` = insert, ``False`` = fill).
+        source_mask
+            Optional authoritative boolean ``(1|B, design_length)`` mask. Placement
+            preserves it independently of base encoding, including masked ordinary bases.
         fill_template
             Optional fixed context ``(1|B, input_length, 4)`` materialized by a
             generation oracle. The current insert replaces its insert positions.
@@ -608,7 +612,7 @@ class BaseModel(ABC, nn.Module):
         geometry = compute_placement_geometry(design_length, self.input_length, self.bin_size, fill.placement)
 
         x_padded, content_mask = fill_design_to_length(
-            design, self.input_length, self.bin_size, fill, fill_template=fill_template
+            design, self.input_length, self.bin_size, fill, fill_template=fill_template, source_mask=source_mask
         )
         x_padded.requires_grad_(True)
 

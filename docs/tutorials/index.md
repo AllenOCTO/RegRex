@@ -50,8 +50,23 @@ reported full-training metrics; preview results are not a reproduction of them.
 
 </div>
 
+## Interpret real sequences
+
+- [Explain Enformer predictions at a promoter](../generated/tutorials/gradient_attribution.ipynb)
+  — inspect HBE1 predictions for K562, with an optional ALB example for HepG2.
+  Attribution and motif overlap suggest hypotheses; they do not identify causal mechanisms.
+- [Compare LDLR mutation effects with experiment](../generated/tutorials/attribution_validation_ldlr.ipynb)
+  — compare predictions with measured HepG2 MPRA results, keeping the chosen-first
+  analysis separate from the optional post-hoc check.
+
+Both tutorials need a CUDA GPU, pretrained Enformer weights, and versioned inputs
+from the tutorial S3 bucket. Check each notebook’s memory and download requirements.
+
 ## Find another workflow
 
+- **Train Enformer:** [use the human barnyard training tutorial](../generated/tutorials/train_enformer.ipynb).
+  It requires a prepared store and a BF16-capable CUDA GPU; four training batches
+  teach the API, producing one optimizer step rather than a trained predictor.
 - **Finetune Enformer:** follow the [Enformer finetuning guide](../guides/finetuning.md#enformer-finetuning)
   with your own prepared dataset. This is a configuration guide, not a bundled
   real-data training notebook.
@@ -75,6 +90,10 @@ measurements, or models do not establish biological performance.
 - [Implement a new model](../generated/tutorials/implement_new_model.ipynb)
   — implement the shared model interface and check differentiable one-hot inputs.
 
+- [Design sequences from Python](../generated/tutorials/sequence_design.ipynb)
+  — run, reopen, and inspect a design workflow with a small random oracle. Its
+  candidates teach the interface and have no biological meaning.
+
 ### GPU analysis examples
 
 These tutorials are classified for GPU execution and may download pretrained weights.
@@ -83,8 +102,6 @@ These tutorials are classified for GPU execution and may download pretrained wei
   — compare how surrounding context changes a short sequence's prediction.
 - [Genomic region visualization](../generated/tutorials/genomic_region_visualization.ipynb)
   — learn the plotting API with synthetic tracks.
-- [Gradient attribution](../generated/tutorials/gradient_attribution.ipynb)
-  — compare attribution methods on sequences with synthetic motifs.
 - [Motif marginalization](../generated/tutorials/marginalization_analysis.ipynb)
   — explore motif and position effects on synthetic sequences.
 - [Model interpretation](../generated/tutorials/model_interpretation.ipynb)
@@ -107,12 +124,3 @@ fresh checkout. Public replacements for their private inputs are still needed.
   requires the AnnData, genome FASTA, and checkpoint used by that workflow.
 - [DilatedCNN classification finetuning](../generated/tutorials/dilated_cnn_classification_finetuning.ipynb)
   requires its benchmark table and starting checkpoint.
-
-## Coming next
-
-Real-data Enformer attribution tutorials are in review in
-[PR #577](https://github.com/AllenOCTO/RegRex/pull/577), with plotting updates in
-[PR #600](https://github.com/AllenOCTO/RegRex/pull/600): explain HBE1/ALB promoter
-predictions for K562 and HepG2, then compare LDLR mutation effects with measured
-HepG2 MPRA results. These revisions are not yet included in the tutorial pages
-above.

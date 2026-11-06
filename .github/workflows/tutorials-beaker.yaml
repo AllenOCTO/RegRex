@@ -53,14 +53,14 @@ jobs:
       - name: Test Beaker submission tooling
         run: |
           uv run --group dev pytest \
-            tests/scripts/test_submit_tutorials_beaker.py \
+            tests/scripts/test_submit_beaker_workload.py \
             --no-cov
 
       - name: Validate Beaker workload
         env:
           TARGET_COMMIT_SHA: ${{ inputs.commit_sha || github.sha }}
         run: |
-          uv run --with 'beaker-py>=2.6,<3' python scripts/submit_tutorials_beaker.py \
+          uv run --with 'beaker-py>=2.6,<3' python scripts/submit_beaker_workload.py tutorials \
             --commit-sha "$TARGET_COMMIT_SHA" \
             --organization "$BEAKER_ORGANIZATION" \
             --workspace "$BEAKER_WORKSPACE" \
@@ -139,7 +139,7 @@ jobs:
           TARGET_COMMIT_SHA: ${{ inputs.commit_sha }}
         run: |
           uv run --with 'beaker-py>=2.6,<3' \
-            python scripts/submit_tutorials_beaker.py \
+            python scripts/submit_beaker_workload.py tutorials \
             --commit-sha "$TARGET_COMMIT_SHA" \
             --organization "$BEAKER_ORGANIZATION" \
             --workspace "$BEAKER_WORKSPACE" \

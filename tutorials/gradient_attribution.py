@@ -13,277 +13,410 @@
 # ---
 
 # %% [markdown]
-# # Gradient-based attribution methods
+# # Enformer attribution at a promoter, by cell type
 #
-# This tutorial demonstrates gradient-based attribution methods available in
-# `regrex.interpretation.gradient`, using the **pretrained Enformer**
-# model and fully **synthetic sequences** (no genome files required):
+# **Part 1 of 2.** **Question:** which bases of a promoter does Enformer's prediction for
+# one cell type rely on, and do they overlap motifs of that cell type's transcription
+# factors?
 #
-# 1. **Saliency map** — gradient × input, fastest method
-# 2. **Integrated gradients** — path-integrated gradient, more accurate
-# 3. **In-silico mutagenesis (ISM)** — exhaustive single-base substitutions,
-#    no gradient required (discussed but not run due to Enformer's 196 608 bp input)
+# `rr.contributions` scores every input base of a pretrained model's input with
+# **integrated gradients (IG)**. We explain Enformer's CAGE prediction at the *HBE1*
+# promoter (embryonic ε-globin, active in erythroid cells), first for K562 (an
+# erythroleukemia line) and then, as a contrast, for HepG2 (a liver cancer line). An
+# optional second example does the same at the *ALB* (albumin) promoter, where HepG2 is
+# the active cell type.
 #
-# It also covers target metadata utilities (`load_target_metadata`,
-# `get_target_info`, `search_targets`, `print_target_summary`) and how to load
-# a finetuned Enformer checkpoint via `load_model_for_tangermeme`.
+# By the end you will have an attribution logo for one locus, know how to check that the
+# scores add up to the prediction, and know what to change to explain your own sequence,
+# track or output window.
 #
-# All gradient methods return scores of shape `(B, C, L, 4)` —
-# batch × targets × length × bases.
+# Both promoters were chosen as clear examples, and both overlap Enformer's training
+# regions; this page shows how to ask the question, not how often the answer is yes.
+# [Part 2](../attribution_validation_ldlr/) compares Enformer's predicted mutation
+# effects with measurements at a held-out promoter.
+#
+# **Requirements.** One CUDA GPU with at least 14 GB of memory, and network access for
+# the Enformer weights and under 1 MB of prepared data, both downloaded automatically.
+# On one NVIDIA L40S the page runs in about 4 minutes, almost all of it IG: about 1.5
+# minutes per promoter, with a peak of 13.5 GB allocated.
+#
+# To run it, download [the notebook](gradient_attribution.ipynb) and open it in a
+# Jupyter environment where `regrex-bio` is installed, or execute it from a RegRex
+# checkout:
+#
+# ```bash
+# uv run --group tutorials python scripts/tutorial_docs.py execute --execution gpu \
+#   --name gradient_attribution --output-dir executed
+# ```
 
 # %% [markdown]
 # ## Setup
+#
+# The inputs are published as version 1 of the public bundle
+# `s3://regrex-data/tutorial/attribution/v1/`; its
+# [README](https://regrex-data.s3.amazonaws.com/tutorial/attribution/v1/README.md) lists
+# the sources, licences and the checks made while preparing them. `pooch` downloads each
+# file once, checks its SHA-256 and caches it.
 
 # %%
-import matplotlib.pyplot as plt
-import torch
+import time
 
-from regrex.data import SequenceData, generate_synthetic_sequence
-from regrex.interpretation import (
-    get_target_info,
-    integrated_gradients,
-    load_target_metadata,
-    print_target_summary,
-    saliency_map,
-    search_targets,
-)
-from regrex.models.enformer import EnformerWrapper
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import pooch
+import torch
+from memelite import fimo
+
+import regrex as rr
+from regrex.interpretation import load_target_metadata
+from regrex.plotting import PUBLICATION_RC, plot_contribution_tracks
 from regrex.utils.logger import setup_logger
-from regrex.utils.visualize_contributions import plot_contribution_scores
+from regrex.utils.sequence_encoding import indices_to_onehot, seq_to_indices
 
 logger = setup_logger("gradient_attribution")
+notebook_started = time.perf_counter()
+plt.style.use(PUBLICATION_RC)  # the shared publication style for figures composed in this notebook
 
-# %% [markdown]
-# ## Configuration
+if not torch.cuda.is_available() or torch.cuda.get_device_properties(0).total_memory < 14e9:
+    message = "This tutorial needs a CUDA GPU with at least 14 GB of memory; run it on a GPU machine."
+    logger.error(message)
+    raise RuntimeError(message)
 
-# %%
-DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-RANDOM_SEED = 42
+TRACKS = {"K562": (4828, "CNhs11250"), "HepG2": (5109, "CNhs12328")}  # Enformer index, FANTOM5 library
+# One colour per cell type and its motif set, distinct from the logo letters.
+COLOURS = {"K562": "#AA3377", "HepG2": "#8C510A", "erythroid": "#AA3377", "liver": "#8C510A"}
 
-# %% [markdown]
-# ## Load model
-#
-# We use the pretrained Enformer (196 608 bp input, 5313 human + 1643 mouse tracks).
-# Swap to any other `BaseModel` without changing the attribution code.
-
-# %%
-model = EnformerWrapper.from_pretrained()
-torch.cuda.empty_cache()  # free stale allocations if kernel was previously run
-model.to(DEVICE)
-model.eval()
-MODEL_DEVICE = next(model.parameters()).device  # e.g. cuda:0, not just "cuda"
-
-INPUT_LENGTH = model.input_length
-BIN_SIZE = model.bin_size
-logger.info(f"Loaded pretrained Enformer on {DEVICE} (input_length={INPUT_LENGTH:,}, bin_size={BIN_SIZE})")
-logger.info(f"Tracks per species: { {k: len(v) for k, v in model.target_names.items()} }")
-
-# %% [markdown]
-# ## Create synthetic sequences with embedded motifs
-#
-# We embed two motifs — a GATA-family site and an E-box — near the centre
-# of the 196 608 bp window.  This lets us verify that attribution methods
-# correctly highlight those positions.
-
-# %%
-# Positions are near the centre of the 196 608 bp input window
-MOTIFS = {
-    "GATAAG": [98_000],  # GATA family, slightly left of centre
-    "CACGTG": [100_000],  # E-box / MYC, slightly right of centre
-}
-CROP_SIZE = 200  # window around each motif for visualisation
-
-sequences = [generate_synthetic_sequence(INPUT_LENGTH, motifs=MOTIFS, random_seed=RANDOM_SEED + i) for i in range(2)]
-seq_data = SequenceData(
-    sequences,
-    input_length=INPUT_LENGTH,
-    bin_size=BIN_SIZE,
-    device=MODEL_DEVICE,
+# %% jupyter={"source_hidden": true}
+inputs = pooch.create(
+    path=pooch.os_cache("regrex") / "tutorial-attribution-v1",
+    base_url="https://regrex-data.s3.amazonaws.com/tutorial/attribution/v1/",
+    registry={
+        "loci.tsv": "sha256:0532102c841b11e5321874fbb17a0adfd122b8b34e8c58b9b39c0660ed7873ba",
+        "motifs.tsv": "sha256:87be470a8b46d132f1a32e6c022046ef543f7bb5ac2fe6e28c335f2a2929a311",
+    },
 )
-logger.info(f"Created {len(seq_data)} synthetic sequences, each {INPUT_LENGTH:,} bp")
 
 # %% [markdown]
-# ## Explore target metadata
+# ## Load a promoter, the model and a track
 #
-# `load_target_metadata` returns a DataFrame of all Enformer tracks.
-# `get_target_info` looks up one track by index.
-# `print_target_summary` logs a summary of a list of tracks.
-#
-# These utilities are primarily for Enformer-based models; the DilatedCNN
-# target names are accessed directly via `model.target_names`.
+# Each row of `loci.tsv` is one promoter: the 196,608 bp of `hg38` that Enformer reads,
+# centred on the transcription start site (TSS), and where it lies in the genome.
 
 # %%
-# For Enformer targets (requires the bundled metadata file)
-try:
-    meta = load_target_metadata("human")
-    logger.info(f"Loaded metadata for {len(meta)} human tracks")
-    meta[["index", "description"]].head(5)
-except FileNotFoundError:
-    logger.info("Enformer target metadata not available — skipping metadata exploration")
-    meta = None
-
-# %%
-if meta is not None:
-    # Look up a single track
-    info = get_target_info(12, species="human", metadata=meta)
-    logger.info(f"Track 12: {info['description']}")
-
-    # Search by keyword
-    k562_tracks = search_targets("DNASE:K562", species="human")
-    logger.info(f"Found {len(k562_tracks)} K562 DNase tracks")
-
-    # Print a formatted summary for a selection
-    print_target_summary(k562_tracks["index"].tolist()[:5], species="human")
+loci = pd.read_csv(inputs.fetch("loci.tsv"), sep="\t", index_col="name")
+loci["tss_input"] = loci["tss"] - loci["window_start"]  # input position of the TSS
+loci.loc[["HBE1", "ALB"]].drop(columns="sequence")
 
 # %% [markdown]
-# ## Choose a target track
-#
-# We pick the first K562 DNase track for Enformer.
-# Set `target_idx=None` to sum contributions across all tracks.
+# `contributions` runs on the module's current device, so we move Enformer to the GPU.
+# Tracks are chosen by index and checked against their FANTOM5 library, because track
+# descriptions are not unique.
 
 # %%
-meta = load_target_metadata("human")
-k562_tracks = search_targets("DNASE:K562", species="human")
-TARGET_IDX = int(k562_tracks["index"].iloc[0])
-logger.info(f"Explaining track {TARGET_IDX}: {k562_tracks['description'].iloc[0]}")
+model = rr.Model.from_checkpoint("enformer_official")
+model.module.to("cuda").eval()
+bin_size = model.module.bin_size  # 128 bp per output bin
+output_start = (model.module.input_length - model.module.output_bins * bin_size) // 2  # input position of bin 0
+
+metadata = load_target_metadata("human").set_index("index")
+track_names = {}
+for cell_type, (index, library) in TRACKS.items():
+    assert metadata.loc[index, "identifier"] == library
+    track_names[cell_type] = model.module.target_names["human"][index]
+    logger.info(f"{cell_type}: track {index}, {metadata.loc[index, 'description']}")
 
 # %% [markdown]
-# ## Saliency map
-#
-# Gradient × input — the fastest method.  Scores have shape `(B, C, L, 4)`
-# where `C=1` (one target) here.
+# CAGE counts the 5' ends of capped RNAs, so the bins around a TSS measure transcription
+# initiation there. We explain the sum of the TSS bin and one bin on each side:
 
 # %%
-saliency_scores = saliency_map(
+hbe1 = loci.loc["HBE1"]
+tss_bin = int(hbe1["tss_input"] - output_start) // bin_size
+bins = (tss_bin - 1, tss_bin + 2)  # output bins, end exclusive
+logger.info(f"HBE1 TSS at input position {hbe1['tss_input']:,}, output bin {tss_bin}; explaining bins {bins}")
+
+# %% [markdown]
+# ## Explain one prediction
+#
+# IG integrates the gradient along a straight path from a baseline sequence to the
+# input; each base's score is its share of `f(input) - f(baseline)`. The default
+# baselines are **dinucleotide shuffles** of the whole input, so a positive score means
+# the base makes this sequence predicted more active than sequences of the same overall
+# composition. More baselines and steps give more accurate scores at a proportional cost.
+
+# %%
+started = time.perf_counter()
+k562 = rr.contributions(
     model,
-    seq_data,
-    target_idx=TARGET_IDX,
+    hbe1["sequence"],
+    tracks=track_names["K562"],
     species="human",
-    reduce_bins="sum",
-    batch_size=1,  # Enformer is memory-intensive; one sequence at a time
+    bins=bins,
+    num_baselines=4,
+    num_steps=64,
+    batch_size=1,  # Enformer's backward pass fits one path point at a time
+    seed=42,
 )
-# saliency_scores: (N, 1, L, 4) on CPU
-logger.info(f"Saliency scores shape: {saliency_scores.shape}")
+logger.info(
+    f"IG: {time.perf_counter() - started:.0f} s, peak GPU memory {torch.cuda.max_memory_allocated() / 1e9:.1f} GB"
+)
 
 # %% [markdown]
-# ## Integrated gradients
-#
-# Path-integrates the gradient from a baseline to the input.  More accurate
-# than saliency but slower.  `baseline_type="dinucleotide_shuffle"` (expected IG,
-# the default) averages over dinucleotide-shuffled references that keep N and
-# padding fixed.
+# `k562.scores` has one score per sequence, track, position and base, `(1, 1, 196608, 4)`;
+# `plot` draws the observed base at each position. The plot runs along the genome, and
+# *HBE1* is on the minus strand, so its upstream region is to the right of the TSS.
 
 # %%
-ig_scores = integrated_gradients(
-    model,
-    seq_data,
-    target_idx=TARGET_IDX,
-    species="human",
-    baseline_type="dinucleotide_shuffle",
-    num_baselines=5,  # use more (e.g. 25) for publication-quality results
-    num_steps=10,  # use more (e.g. 50) for publication-quality results
-    batch_size=1,  # Enformer backward activations require microbatching on a 48 GB GPU
-    seed=RANDOM_SEED,
+fig, ax = plt.subplots(figsize=(14, 2.4))
+k562.plot(
+    start=hbe1["tss_input"] - 150,
+    end=hbe1["tss_input"] + 151,
+    ax=ax,
+    origin=hbe1["tss_input"],
+    mark=hbe1["tss_input"],
+    mark_label="TSS",
+    tick_step=25,
+    xlabel="Position relative to the HBE1 TSS (bp), genome orientation",
 )
-# ig_scores: (N, 1, L, 4) on CPU
-logger.info(f"Integrated-gradients scores shape: {ig_scores.shape}")
-
-# %% [markdown]
-# ## In-silico mutagenesis (ISM)
-#
-# ISM exhaustively substitutes each position with every alternative base and
-# measures the prediction change.  No gradients are required, making it a
-# useful complement to gradient methods.
-#
-# For Enformer's 196 608 bp input, ISM would require ~590 000 forward passes
-# per sequence (~10 h on a single GPU), so it is not run here.  The API is
-# identical for any model — swap in a shorter-input model and use:
-#
-# ```python
-# from regrex.interpretation import in_silico_mutagenesis
-#
-# ism_scores = in_silico_mutagenesis(
-#     model, seq_data,
-#     target_idx=TARGET_IDX,
-#     species="human",   # or None for single-species models
-#     reduce_bins="sum",
-#     batch_size=256,
-# )
-# # ism_scores: (N, 1, L, 4) on CPU
-# ```
-#
-# ISM is practical for short-sequence models (e.g. a DilatedCNN with 2114 bp
-# input completes in seconds per sequence).
-
-# %% [markdown]
-# ## Visualise and compare methods
-#
-# We crop a 200 bp window around the GATA motif and plot both score tracks.
-
-# %%
-MOTIF_POS = list(MOTIFS["GATAAG"])[0]  # 98 000
-crop_start = MOTIF_POS - CROP_SIZE // 2
-crop_end = MOTIF_POS + CROP_SIZE // 2
-
-seq_int_np = seq_data.integer_encoded.numpy()  # (N, L)
-
-fig, axes = plt.subplots(2, 1, figsize=(14, 6), sharex=True)
-
-methods = [
-    ("Saliency map", saliency_scores[0, 0].numpy()),
-    ("Integrated gradients", ig_scores[0, 0].numpy()),
-]
-
-for ax, (name, scores) in zip(axes, methods, strict=True):
-    crop = scores[crop_start:crop_end]
-    seq_crop = seq_int_np[0, crop_start:crop_end]
-    plot_contribution_scores(crop, seq_crop, style="logo", ax=ax)
-    ax.set_title(name)
-
-axes[-1].set_xlabel("Position (bp)")
-fig.suptitle(f"Attribution methods — GATA motif at position {MOTIF_POS:,}", y=1.01)
-plt.tight_layout()
 plt.show()
 
 # %% [markdown]
-# ## Compare max attribution near each motif
+# ### Do the scores add up?
 #
-# Summarise attribution magnitude in a 50 bp window centred on each embedded
-# motif across both gradient methods.
+# The **completeness residual** is the summed observed-base scores minus
+# `f(input) - mean f(baseline)`. It is in model-output units, so we compare it with that
+# prediction change; a large relative residual means too few `num_steps`.
 
 # %%
-WINDOW = 25  # half-width around each motif
-
-results = {}
-for method_name, scores_tensor in [
-    ("saliency_map", saliency_scores),
-    ("integrated_gradients", ig_scores),
-]:
-    results[method_name] = {}
-    scores_np = scores_tensor[:, 0].abs().sum(axis=-1).numpy()  # (N, L) magnitude
-    for motif, positions in MOTIFS.items():
-        pos = positions[0]
-        region = scores_np[:, pos - WINDOW : pos + WINDOW]
-        results[method_name][motif] = region.max(axis=1).mean()
-
-for method_name, per_motif in results.items():
-    for motif, val in per_motif.items():
-        logger.info(f"[{method_name}] {motif} max attribution: {val:.4f}")
+residual = float(k562.completeness_residual[0, 0])
+change = float(k562.observed[0, 0].sum()) - residual  # f(input) - mean f(baseline)
+logger.info(f"Prediction change {change:.1f}, residual {residual:.2f} ({100 * abs(residual / change):.1f}%)")
+assert abs(residual / change) < 0.10, "Integration is inadequate: raise num_steps"
 
 # %% [markdown]
-# ## Loading a finetuned Enformer checkpoint
+# The scores sum to within 7% of the prediction change; `regrex` warns above 10%. The
+# check covers only the total: errors at single bases can cancel.
 #
-# Use `load_model` to load a checkpoint saved by `BaseLightningModule` (the
-# unified finetuning path).  No separate config file is required — the
-# checkpoint stores everything needed.
+# ## Explaining your own sequence, track or window
 #
-# ```python
-# from regrex.models import load_model
-# finetuned = load_model(
-#     "/path/to/checkpoint.ckpt",
-#     device=DEVICE,
-# )
-# # Ready for saliency_map / integrated_gradients without further configuration.
-# ```
+# - **Sequence:** pass any DNA string. Shorter sequences are centre-padded to the model's
+#   input length; a list of strings is explained row by row.
+# - **Track:** pass a track name or index, or a list of them. `search_targets(pattern,
+#   species="human")` from `regrex.interpretation` lists candidates; check the
+#   `identifier` column, because descriptions repeat across experiments.
+# - **Window:** `bins=(start, end)` selects the output bins whose sum (or mean, with
+#   `reduce_bins="mean"`) is explained. Input position `p` falls in output bin
+#   `(p - output_start) // bin_size`.
+# - **Accuracy and cost:** raise `num_steps` until the residual is small, and
+#   `num_baselines` to depend less on any one shuffle; both multiply the cost, and so does
+#   every extra track, since IG needs one backward pass per track.
 
-logger.info("Tutorial complete.")
+# %% [markdown]
+# ## Where the scores fall: motif annotation
+#
+# To read the logo, we mark motif hits of two JASPAR 2024 sets: an erythroid set (GATA1,
+# KLF1 and NFYA, the CCAAT box) and a liver set (HNF1A, FOXA2, CEBPB and HNF4A). Hits
+# come from a FIMO scan (as implemented by `memelite`, both strands) of the 601 bp around
+# the TSS at p < 1e-3; FIMO's default of 1e-4 admits little more than the consensus of
+# these 7-8 bp motifs.
+#
+# For contrast we also explain the HepG2 CAGE prediction at the same promoter. It
+# predicts almost nothing here, so fewer baselines and steps suffice. `regrex` warns that
+# this call's residual is several times its prediction change: when the change is close
+# to zero, even a residual below one output unit is a large fraction of it, and the
+# contrast is read only as "almost no signal".
+
+# %% [markdown]
+# `plot_contribution_tracks` stacks one logo row per cell type on a shared x axis and y scale, so a
+# flat row means a small contribution rather than a different scale. The rows here come from
+# separate `rr.contributions` calls (fewer IG steps for the contrast cell type); for tracks scored
+# in one call, `scores.plot(track=None)` draws the same figure.
+
+# %%
+motif_table = pd.read_csv(inputs.fetch("motifs.tsv"), sep="\t")
+motifs = {name: rows[list("ACGT")].to_numpy().T for name, rows in motif_table.groupby("motif", sort=False)}
+motif_set = motif_table.drop_duplicates("motif").set_index("motif")["factor_set"]
+SCAN_HALF_WIDTH = 300  # motif scan window: TSS -300 to +300
+
+
+def scan(name: str) -> pd.DataFrame:
+    """Return the motif hits within SCAN_HALF_WIDTH of the TSS of *name*, in input positions."""
+    first = loci.loc[name, "tss_input"] - SCAN_HALF_WIDTH
+    window = loci.loc[name, "sequence"][first : first + 2 * SCAN_HALF_WIDTH + 1]
+    onehot = indices_to_onehot(torch.from_numpy(seq_to_indices(window)).long()).T[None].numpy()  # (1, 4, 601)
+    hits = pd.concat([h for h in fimo(motifs, onehot, threshold=1e-3) if len(h)], ignore_index=True)
+    return pd.DataFrame(
+        {
+            "factor": hits["motif_name"].str.split().str[1],
+            "set": hits["motif_name"].map(motif_set),
+            "start": hits["start"] + first,
+            "end": hits["end"] + first,
+            "strand": hits["strand"],
+            "p_value": hits["p-value"],
+        }
+    )
+
+
+def plot_logos(name: str, results: dict[str, rr.ContributionScores], half_width: int = 150) -> None:
+    """Plot one IG logo row per cell type over the core promoter, in the gene's direction, with motif hits."""
+    locus = loci.loc[name]
+    start, end = locus["tss_input"] - half_width, locus["tss_input"] + half_width + 1
+    # Distinct motif intervals overlapping the logo (a palindrome hits both strands once), clipped to it.
+    boxes = scan(name).drop_duplicates(["factor", "start", "end"])
+    boxes = boxes[(boxes["end"] > start) & (boxes["start"] < end)]
+    regions = list(zip(boxes["start"].clip(lower=start), boxes["end"].clip(upper=end), strict=True))
+    labels = [
+        f"{cell} CAGE, {'active' if cell == locus['cell_type'] else 'contrast'}\nIG sum {float(result.observed[0, 0].sum()):+.1f}"
+        for cell, result in results.items()
+    ]
+    plot_contribution_tracks(
+        np.stack([result.scores[0, 0, start:end] for result in results.values()]),
+        next(iter(results.values())).sequences[0, start:end],
+        labels,
+        label_colors=[COLOURS[cell] for cell in results],
+        figsize=(14, 2.4 * len(results)),
+        start=start,
+        origin=locus["tss_input"],
+        strand=locus["strand"],  # "-" shows the reverse complement, reading in the gene's direction
+        regions=regions,
+        region_labels=list(boxes["factor"]),
+        region_colors=[COLOURS[motif_set] for motif_set in boxes["set"]],
+        mark=locus["tss_input"],
+        mark_label="TSS",
+        tick_step=25,
+        title=f"IG at the {name} promoter",
+        xlabel=(
+            f"Position relative to the {name} TSS (bp), in the gene's direction. "
+            "Boxes: motif hits (purple erythroid, brown liver); rows share the y scale."
+        ),
+        ylabel="",
+    )
+    plt.show()
+
+
+hepg2 = rr.contributions(
+    model,
+    hbe1["sequence"],
+    tracks=track_names["HepG2"],
+    species="human",
+    bins=bins,
+    num_baselines=2,
+    num_steps=32,
+    batch_size=1,
+    seed=42,
+)
+plot_logos("HBE1", {"K562": k562, "HepG2": hepg2})
+
+# %% [markdown]
+# Under K562 CAGE, the largest positive scores sit on the CCAAT box (NFYA motif hit, −83
+# to −76) and the CACCC box (KLF1 motif hit, −115 to −108), the two classic upstream
+# elements of the ε-globin promoter, and on a few bases just downstream of the TSS. The
+# HepG2 row explains a prediction of almost nothing: its scores sum to −0.5, against
+# +245 for K562, so its y scale is about a hundred times smaller and its scores show no
+# structure.
+#
+# High-scoring bases overlap motifs associated with erythroid transcription factors. That
+# does not identify the factor the model responds to: related factors share binding
+# preferences ([JASPAR documentation](https://jaspar.elixir.no/docs/)), so a KLF1 hit
+# is also a site for other KLF and SP factors, and the CCAAT box is bound by the
+# ubiquitous NF-Y. Attribution shows what the model uses, not what the cells use.
+
+# %% [markdown]
+# ## Optional: a second promoter, *ALB*
+#
+# The same two calls at the albumin promoter, where HepG2 is the active cell type and
+# K562 the contrast. This adds about 1.5 minutes.
+
+# %%
+alb = loci.loc["ALB"]
+alb_tss_bin = int(alb["tss_input"] - output_start) // bin_size
+alb_bins = (alb_tss_bin - 1, alb_tss_bin + 2)
+alb_results = {
+    cell: rr.contributions(
+        model,
+        alb["sequence"],
+        tracks=track_names[cell],
+        species="human",
+        bins=alb_bins,
+        num_baselines=4 if cell == alb["cell_type"] else 2,
+        num_steps=64 if cell == alb["cell_type"] else 32,
+        batch_size=1,
+        seed=42,
+    )
+    for cell in TRACKS
+}
+alb_residual = float(alb_results["HepG2"].completeness_residual[0, 0])
+alb_change = float(alb_results["HepG2"].observed[0, 0].sum()) - alb_residual
+logger.info(f"ALB, HepG2 CAGE: residual {100 * abs(alb_residual / alb_change):.1f}% of the prediction change")
+assert abs(alb_residual / alb_change) < 0.10, "Integration is inadequate: raise num_steps"
+plot_logos("ALB", alb_results)
+
+# %% [markdown]
+# The HepG2 scores sum to within 4% of the prediction change. Positive scores
+# concentrate upstream of the TSS: on the proximal HNF1A motif hit (−61 to −49), on the
+# overlapping HNF4A and CEBPB motif hits near −105, and on a G/C-rich stretch near −120
+# that neither set covers. K562 CAGE predicts almost no initiation at *ALB*, and its
+# contrast scores are near zero. As at *HBE1*, the overlap is with motifs associated
+# with liver factors, not an identification of the factor.
+
+# %% [markdown]
+# ## Optional: a descriptive motif comparison
+#
+# How much more of the positive IG falls on each motif set than the set's share of the
+# 601 bp window would give? The **enrichment** is the share of positive IG on a set's
+# hits divided by the share of positions those hits cover (1 means no preference). It
+# describes where the scores fall at these two chosen promoters; because the motif sets
+# were picked for these cell types and related factors share motifs, it is not
+# independent evidence about which factor the model uses.
+
+# %%
+results = {"HBE1": {"K562": k562, "HepG2": hepg2}, "ALB": alb_results}
+rows = []
+for name, by_cell in results.items():
+    hits = scan(name)
+    first = loci.loc[name, "tss_input"] - SCAN_HALF_WIDTH
+    scan_window = slice(first, first + 2 * SCAN_HALF_WIDTH + 1)
+    for cell, result in by_cell.items():
+        positive = np.clip(result.observed[0, 0, scan_window].sum(axis=-1), 0, None)
+        for set_name in ("erythroid", "liver"):
+            covered = np.zeros(positive.shape, dtype=bool)
+            for hit in hits[hits["set"] == set_name].itertuples():
+                covered[hit.start - first : hit.end - first] = True
+            share, coverage = positive[covered].sum() / positive.sum(), covered.mean()
+            rows.append(
+                {
+                    "locus": name,
+                    "track": f"{cell} CAGE",
+                    "motif set": set_name,
+                    "coverage": coverage,
+                    "IG share": share,
+                    "enrichment": share / coverage if coverage > 0 else np.nan,
+                }
+            )
+enrichment = pd.DataFrame(rows)
+enrichment.pivot(index=["locus", "track"], columns="motif set", values="enrichment").round(2)
+
+# %% [markdown]
+# At *HBE1*, positive K562 IG falls on erythroid motifs 4.8 times as often as their
+# coverage predicts, against 0.37 under HepG2 CAGE. At *ALB*, positive HepG2 IG falls on
+# liver motifs 2.2 times as often, against 0.68 under K562 CAGE. The sets are not
+# exclusive: at *ALB* the erythroid set also scores 1.9 under HepG2, because its NFYA hit
+# marks a CCAAT box, which NF-Y binds in liver too, and one GATA1 hit lies inside the
+# HNF1A site.
+#
+# **Conclusion:** at these two chosen promoters, high-scoring bases under each cell
+# type's CAGE track overlap motifs associated with that cell type's transcription
+# factors (erythroid for K562 at *HBE1*, liver for HepG2 at *ALB*), and much less so
+# under the other cell type's track.
+
+# %%
+logger.info(f"Notebook total: {(time.perf_counter() - notebook_started) / 60:.1f} min")
+
+# %% [markdown]
+# ## Next: check attribution against experiment
+#
+# An explanation shows what the model uses; it cannot show whether the model is right.
+# [Part 2](../attribution_validation_ldlr/) compares Enformer's predicted effects of
+# every single-base substitution in the *LDLR* promoter with a saturation-mutagenesis
+# reporter assay, and looks at where they disagree.

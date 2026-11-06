@@ -10,8 +10,8 @@ from hydra.utils import instantiate
 
 from regrex.data.inputs.sequences import RandomSequenceProvider, YamlSequenceProvider
 from regrex.generating.generator import (
-    LedidiGenerator,
     LedidiWithCallback,
+    SequenceGenerator,
     _PreparedObjectiveLoss,
 )
 from regrex.generating.loss_composition import NormalizedLossComposition
@@ -97,11 +97,11 @@ def test_generator_rejects_incomplete_normalized_mode(
     message: str,
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        LedidiGenerator(
+        SequenceGenerator(
             models=[],
             sequence_provider=None,
             target_configs=[],
-            ledidi_params={"l": legacy_weight},
+            method_params={"l": legacy_weight},
             generation_objective=objective,
             loss_balance=NormalizedLossComposition(0.5, 0.1),
         )
@@ -109,12 +109,12 @@ def test_generator_rejects_incomplete_normalized_mode(
 
 @pytest.mark.parametrize("legacy_weight", [None, "not-a-number"])
 def test_generator_rejects_invalid_legacy_weight(legacy_weight: object) -> None:
-    with pytest.raises(ValueError, match=r"^ledidi_params\.l must be 0"):
-        LedidiGenerator(
+    with pytest.raises(ValueError, match=r"^method_params\.l must be 0"):
+        SequenceGenerator(
             models=[],
             sequence_provider=None,
             target_configs=[],
-            ledidi_params={"l": legacy_weight},
+            method_params={"l": legacy_weight},
             generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
             loss_balance=NormalizedLossComposition(0.5, 0.1),
         )
@@ -209,10 +209,14 @@ def test_normalized_edit_fraction_uses_full_design_length_with_frozen_positions(
     assert diagnostics[0]["edit_fraction"] == pytest.approx(0.125)
 
 
+def _mean_a_prediction(x, **_kwargs):
+    return x[:, 0, :].mean(dim=1, keepdim=True) + 1
+
+
 @patch("regrex.generating.generator.ledidi_with_callback")
 def test_final_candidates_are_ranked_by_same_normalized_total(mock_ledidi, tmp_path: Path) -> None:
     model = MockEnformer(output_shape=(1, 1))
-    model.predict_on_design = lambda x, **_kwargs: x[:, 0, :].mean(dim=1, keepdim=True) + 1
+    model.predict_on_design = _mean_a_prediction
 
     def candidates(_oracle: torch.nn.Module, sequence: torch.Tensor, _targets: torch.Tensor, **_kwargs: object):
         all_a = torch.zeros_like(sequence)
@@ -221,13 +225,13 @@ def test_final_candidates_are_ranked_by_same_normalized_total(mock_ledidi, tmp_p
 
     mock_ledidi.side_effect = candidates
     balance = NormalizedLossComposition(output_weight=0.0, edit_budget_fraction=0.1)
-    generator = LedidiGenerator(
+    generator = SequenceGenerator(
         models=[model],
         sequence_provider=RandomSequenceProvider(length=16, random_state=42),
         target_configs={"target_names": ["track_0"], "sparsity_mode": "zero", "fuzzy_match": False},
         generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
         loss_balance=balance,
-        ledidi_params={"l": 0},
+        method_params={"l": 0},
         output_path=str(tmp_path),
     )
 
@@ -254,13 +258,13 @@ def test_final_candidate_ranking_does_not_alias_ambiguous_reference_to_a(mock_le
         return torch.cat([c_at_ambiguous, a_at_ambiguous], dim=0)
 
     mock_ledidi.side_effect = candidates
-    generator = LedidiGenerator(
+    generator = SequenceGenerator(
         models=[MockEnformer(output_shape=(1, 1))],
         sequence_provider=YamlSequenceProvider(["N" + "A" * 15]),
         target_configs={"target_names": ["track_0"], "sparsity_mode": "zero", "fuzzy_match": False},
         generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
         loss_balance=NormalizedLossComposition(output_weight=0.0, edit_budget_fraction=0.1),
-        ledidi_params={"l": 0},
+        method_params={"l": 0},
         output_path=str(tmp_path),
     )
 
@@ -289,13 +293,13 @@ def test_normalized_callback_uses_wandb_key_contract(mock_ledidi, tmp_path: Path
         return sequence.detach()
 
     mock_ledidi.side_effect = run_optimizer
-    generator = LedidiGenerator(
+    generator = SequenceGenerator(
         models=[MockEnformer(output_shape=(1, 1))],
         sequence_provider=RandomSequenceProvider(length=16, random_state=42),
         target_configs={"target_names": ["track_0"], "sparsity_mode": "zero", "fuzzy_match": False},
         generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
         loss_balance=NormalizedLossComposition(0.5, 0.1),
-        ledidi_params={"l": 0},
+        method_params={"l": 0},
         output_path=str(tmp_path),
     )
 
@@ -303,11 +307,14 @@ def test_normalized_callback_uses_wandb_key_contract(mock_ledidi, tmp_path: Path
         patch("regrex.generating.generator.wandb.run") as mock_run,
         patch("regrex.generating.generator.wandb.log") as mock_log,
     ):
+        mock_run.configure_mock(id="test", project="test", entity="test", url=None)
         mock_run.__bool__ = lambda _self: True
         generator.generate()
 
-    logged = mock_log.call_args.args[0]
-    assert "ledidi_realtime__normalized_input_loss" in logged
+    realtime = [call.args[0] for call in mock_log.call_args_list if "generation_realtime__iteration" in call.args[0]]
+    assert len(realtime) == 1
+    logged = realtime[0]
+    assert "generation_realtime__normalized_input_loss" in logged
     assert all("/" not in key for key in logged)
 
 

@@ -12,7 +12,7 @@ uses it, so the convention cannot drift between the training runner, the public
 model declaration and the generation entry point.
 """
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import hydra
 
@@ -43,3 +43,34 @@ def build_model_from_config(model_config: "DictConfig | dict[str, Any]", **overr
         dicts and lists rather than OmegaConf nodes.
     """
     return hydra.utils.instantiate(model_config, **overrides, _convert_="all", _recursive_=False)
+
+
+def load_oracle_from_checkpoint(
+    reference: str,
+    *,
+    checkpoint_source: str = "auto",
+    expected_weights: str | None = None,
+    expected_structure: str | None = None,
+) -> Any:
+    """Load the live module a generation oracle was declared from.
+
+    One target for every model class: the architecture comes from the checkpoint, so
+    a config that names it does not also have to name the architecture. This is what
+    ``Generation.to_yaml`` writes, so the CLI loads the same weights the Python run
+    designed against rather than a freshly initialized model of the same shape.
+    """
+    from regrex.api.model import Model
+    from regrex.generating._record import structure_fingerprint
+    from regrex.models._model_state import state_fingerprint
+    from regrex.utils.global_state import preserved_global_state
+    from regrex.utils.logger import setup_logger
+
+    with preserved_global_state():
+        module = Model.from_checkpoint(reference, checkpoint_source=cast(Any, checkpoint_source)).module
+    if (expected_weights is not None and state_fingerprint(module) != expected_weights) or (
+        expected_structure is not None and structure_fingerprint(module) != expected_structure
+    ):
+        message = "Checkpoint contents differ from the exported oracle. Restore the checkpoint or export a new job."
+        setup_logger(__name__).error(message)
+        raise ValueError(message)
+    return module

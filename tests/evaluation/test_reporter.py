@@ -81,3 +81,32 @@ def test_wandb_key_separates_reporting_spaces(fake_wandb: _FakeRun) -> None:
     log_to_wandb(frame)
 
     assert set(fake_wandb.summary) == {"eval__mae__m__test__model", "eval__mae__m__test__coverage"}
+
+
+def test_validated_enhancer_summary_writes_row_accounting(tmp_path: Path) -> None:
+    from regrex.evaluation.reporter import write_validated_enhancer_summary
+    from regrex.evaluation.validated_enhancers import ValidatedEnhancerResult
+
+    accounting = pd.DataFrame(
+        [
+            {
+                "model": "m",
+                "cohort": None,
+                "n_input_rows": 3,
+                "n_scored_rows": 3,
+                "n_matched_rows": 3,
+                "n_evaluated_rows": 2,
+            }
+        ]
+    )
+    result = ValidatedEnhancerResult(
+        summary_table=pd.DataFrame([{"model": "m", "cohort": None, "metric": "x", "value": 1.0}]),
+        per_row_table=pd.DataFrame(),
+        skipped_table=pd.DataFrame(columns=["model", "cohort", "enhancer_id", "target_label", "drop_reason"]),
+        accounting_table=accounting,
+    )
+    write_validated_enhancer_summary(result, tmp_path)
+
+    written = pd.read_parquet(tmp_path / "validated_enhancers__row_accounting.parquet")
+    pd.testing.assert_frame_equal(written, accounting)
+    assert (tmp_path / "validated_enhancers__row_accounting.csv").exists()

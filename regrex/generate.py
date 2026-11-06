@@ -7,12 +7,12 @@ sequence providers, generator classes, and configurable models.
 
 import hydra
 import lightning as L
-import torch
 import wandb
 from dotenv import load_dotenv
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from regrex._config import _config_path
+from regrex.generating._record import canonical_config
 from regrex.models.model_factory import build_model_from_config
 from regrex.utils.logger import setup_logger
 
@@ -42,6 +42,18 @@ def _detached_generator_config(cfg: DictConfig) -> DictConfig:
     return OmegaConf.create({key: value for key, value in resolved.items() if key != "models"})
 
 
+def _replayable_config(cfg: DictConfig) -> dict:
+    """Resolve the run's own settings for the durable record.
+
+    Hydra's ``hydra`` subtree is excluded: it is runtime bookkeeping rather than
+    the scientific settings, and resolving it outside a sweep fails on
+    ``hydra.sweep.subdir``, which interpolates the job number a single run has
+    never defined. Hydra already saves its own config under ``.hydra/``.
+    """
+    own = OmegaConf.create({key: value for key, value in cfg.items() if key != "hydra"})
+    return canonical_config(own)
+
+
 @hydra.main(version_base=None, config_path=_config_path(), config_name="config_generate")
 def main(cfg: DictConfig):
     """Main generation function with new modular architecture."""
@@ -68,26 +80,23 @@ def main(cfg: DictConfig):
         )
 
     try:
-        device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
-        logger.info(f"Device: {device}")
-
         # Support two patterns for specifying the oracle model(s):
         #   1. Multi-model: a ``model`` list is embedded directly in the generator
         #      config (e.g. ``generator=ledidi_brain``).  Each element is
-        #      instantiated separately and passed as a list to LedidiGenerator.
+        #      instantiated separately and passed as a list to SequenceGenerator.
         #   2. Single-model (default): ``model`` is a top-level config group
         #      (e.g. ``model=enformer_pretrained``).
         gen_model_cfg = cfg.generator.get("models", None)
         if isinstance(gen_model_cfg, ListConfig):
             logger.info(f"Multi-model configuration detected ({len(gen_model_cfg)} models)...")
-            models = [build_model_from_config(m).to(device) for m in gen_model_cfg]
+            models = [build_model_from_config(m) for m in gen_model_cfg]
             logger.info(f"Instantiated {len(models)} models: {[type(m).__name__ for m in models]}")
         else:
             # Create oracle model
             logger.info("Creating oracle model...")
             model = build_model_from_config(cfg.model)
             logger.info(f"Model type: {type(model).__name__}")
-            models = [model.to(device)]
+            models = [model]
 
         # Instantiate sequence provider
         logger.info("Creating sequence provider...")
@@ -101,16 +110,16 @@ def main(cfg: DictConfig):
             generator_cfg,
             models=models,
             sequence_provider=sequence_provider,
+            seed=cfg.seed,
         )
+        # Assigned after instantiation, not passed as a kwarg: ``instantiate``
+        # recurses into its arguments, and the recorded config still holds the
+        # ``_target_`` entries it was composed from, which it would try to build.
+        generator.run_config = _replayable_config(cfg)
 
         # Run generation workflow
         logger.info("Running generation workflow...")
-        results = generator.generate()
-
-        # Log results if W&B is configured
-        if wandb_logger:
-            logger.info("Logging results to W&B...")
-            generator.log_results(results)
+        generator.generate()
 
         logger.info("Generation workflow completed successfully!")
 
