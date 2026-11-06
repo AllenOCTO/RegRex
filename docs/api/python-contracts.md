@@ -60,7 +60,7 @@ collision; the zoo index stays bundled-only. They are exported as
 path-based YAML factories restore recorded configuration and search directories, rather than reinterpreting an export using new global
 defaults. The global setting and internal capture/composition are implemented;
 `Data(config=...)`, `Model`, `Task`, `Task.list`, `Training` and the YAML factories use them, while the other
-constructors do not yet. An explicit
+constructors do not. An explicit
 capture and a `hydra.searchpath` specification in the same composition fail rather
 than silently combining.
 
@@ -182,7 +182,8 @@ view.isel(sequences=[0])      # the first row of this view: seq_9
 Opening and species selection read no values. Sequence selection needs the verified
 `sequences` table, so its first use scans stored DNA as above; track selection reads
 only the tracks table. `seq` and `target` read only the selected rows and tracks.
-`describe`, `load` and `to_xarray` raise `NotImplementedError`. `Data(path)` with `config_dirs` or config parameters raises `TypeError`;
+`describe`, `load` and `to_xarray` raise `NotImplementedError`. `Data(path)` with `config_dirs`
+or config parameters raises `TypeError`;
 use [`Data(config=...)`](#configured-data-split-views-and-replay) instead.
 
 #### Stored scientific metadata
@@ -563,8 +564,8 @@ what was built or loaded. Editing weights in place, replacing a parameter or cha
 buffer such as batch-norm statistics breaks replay until the weights are saved as a
 checkpoint and loaded with `from_checkpoint`; a borrowed module never replays. The
 check compares content digests taken at build/load time, so it does not depend on how
-the edit was made; it never resets or saves the model. It is internal until
-experiment export uses it.
+the edit was made; it never resets or saves the model. A `Training` whose Model cannot
+replay lists the reason among its export blockers.
 
 ### Task declarations
 
@@ -739,7 +740,7 @@ checkpoint (`Model(..., checkpoint=...)` or `Model.from_checkpoint`) and `defaul
 declaration without weights; preview records which. A borrowed `Model.from_module` gives no
 weight origin, so it needs `config=` explicitly. These rules apply to the final config, after
 overrides and when reading YAML: finetuning settings fail for a Model without weights, and
-`two_stage.enabled` fails until staged execution exists. `two_stage=` and `resume=` raise
+`two_stage.enabled` fails because staged execution is not implemented. `two_stage=` and `resume=` raise
 `NotImplementedError`.
 
 ### Composition and precedence

@@ -142,6 +142,6 @@ are UCSC hg38 / mm10; each carries its own data-use terms. A copy lives in `gs:/
 
 ## Known limitations
 
-The `profile_regression` metrics log one Pearson correlation per track, so training these heads
-logs thousands of W&B keys (5,313 human and 1,643 mouse tracks for Enformer; 7,611 and 2,608 for Borzoi). See
-[#329](https://github.com/AllenOCTO/RegRex/issues/329).
+The `profile_regression` metrics log one Pearson correlation per track, so these heads log
+thousands of W&B keys during training: 5,313 human and 1,643 mouse tracks for Enformer, 7,611 and
+2,608 for Borzoi. See [#329](https://github.com/AllenOCTO/RegRex/issues/329).
