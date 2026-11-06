@@ -86,7 +86,7 @@ jobs:
     - name: Run tests
       # tests/test_resource_policy.py runs this script for each suite. `--run-heavy` is
       # never passed: tests marked `heavy` (full-width models, pretrained downloads) are
-      # skipped on hosted runners. See tests/conftest.py and docs/guides/training_acceptance.md.
+      # skipped on hosted runners. See tests/conftest.py and docs/contributing/training-acceptance.md.
       env:
         SUITE: ${{ needs.select.outputs.suite }}
         # Each worker already has a CPU; more torch threads per worker oversubscribe the runner.

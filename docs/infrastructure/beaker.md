@@ -186,7 +186,7 @@ with Beaker.from_env(default_workspace=workspace) as beaker:
     print(f"Submitted: {experiment}")
 ```
 
-Once you have a spec you are happy with, collect these steps into a `submit_experiment.py` so you can re-run it with `python submit_experiment.py`. A ready-to-run reference script will be added here later.
+Once you have a spec you are happy with, collect these steps into a `submit_experiment.py` so you can re-run it with `python submit_experiment.py`.
 
 ### Environment setup differences
 
@@ -200,6 +200,41 @@ Once you have a spec you are happy with, collect these steps into a `submit_expe
 - Environment is ephemeral and recreated for each run
 - Repo and deps are pre-installed at `/work/RegRex`
 - Optionally update to a different branch at runtime (see the setup script above)
+
+## Running the GPU test workload
+
+`scripts/submit_beaker_workload.py gpu-tests` runs the test suite on a Beaker GPU job,
+`heavy` tests included, waits for it, downloads its results and summarizes the passed,
+skipped and failed counts of both passes. The `gpu-heavy` CI workflow
+(`.github/workflows/gpu-tests-beaker.yaml`) uses the same command. To run it from a host
+with Beaker credentials, archive the exact revision to test and submit it:
+
+```bash
+git archive --format=tar --output=/tmp/regrex-source.tar HEAD
+uv run --with 'beaker-py>=2.6,<3' python scripts/submit_beaker_workload.py gpu-tests \
+    --commit-sha "$(git rev-parse HEAD)" --organization ai1 --workspace ai1/RegRex-CI \
+    --budget ai1/octo.ai --image ai1-fab/cuda12.8-dev-ubuntu22.04-notorch \
+    --cluster ai1/octo.ai-aws-g6e --gpu-count 2 --source-archive /tmp/regrex-source.tar \
+    --output-dir build/beaker-gpu-tests --tests tests/integration/test_gpu_public_workflows.py
+```
+
+- `--tests` narrows the workload's two pytest passes, every test but `heavy` and then
+  `heavy` with `--run-heavy`, to the given paths or node IDs; without it the job runs the
+  whole suite. A selection may leave one of the two passes with nothing to run (a
+  heavy-only or ordinary-only selection does); a selection that neither pass collects
+  fails the job.
+- `--cluster` may be repeated to let Beaker choose among clusters. The CI workflow uses
+  `ai1/octo.ai-aws-g6e`; `ai1/octo.ai-aws-p5en` (H200) also runs the workload when no
+  g6e node is free.
+- `--output-dir` receives the job's results, including for a failed job: `junit-suite.xml`
+  and `junit-heavy.xml`. Test cases that record evidence, such as the
+  [public GPU workflow witnesses](../contributing/training-acceptance.md#public-gpu-workflow-witnesses),
+  carry their device, precision, checkpoint identity, tolerances and peak memory as
+  test-case properties.
+- A skipped test was not run. Read the skip reasons before treating a green run as
+  coverage of a GPU path.
+
+`--dry-run` validates the arguments and logs the experiment spec without submitting it.
 
 ## Building your own images
 

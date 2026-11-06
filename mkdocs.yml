@@ -155,6 +155,7 @@ nav:
   - Contributing:
       - Development: contributing/development.md
       - Editing Docs: contributing/editing-docs.md
+      - Training Acceptance Tests: contributing/training-acceptance.md
   - API Reference:
       - api/index.md
       - Python API Contracts (Contract-only): api/python-contracts.md

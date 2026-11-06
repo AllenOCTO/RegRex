@@ -1,27 +1,34 @@
-# Training acceptance cases
+# Training acceptance tests
 
 !!! tip "TL;DR"
     ```bash
-    # DilatedCNN, Enformer and Borzoi on CPU: under 3 GB of RAM
+    # DilatedCNN, Enformer and Borzoi through the core path on CPU: under 3 GB of RAM
     uv run pytest tests/integration/test_training_acceptance_models.py -m "not heavy" --no-cov
+    # The same families through the public Training API
+    uv run pytest tests/experiments/test_training_run.py -m "not heavy" --no-cov
     # AlphaGenome at full width: ~38 GB peak RAM, ~10 GB of temporary checkpoints
     uv run pytest tests/integration/test_training_acceptance_models.py -m heavy --run-heavy --no-cov
     # Pretrained Enformer finetuning, two-rank DDP and GPU inference through the public API
     uv run pytest tests/integration/test_gpu_public_workflows.py --run-heavy --no-cov -rs
     ```
 
-These cases show that DilatedCNN, Enformer, Borzoi and AlphaGenome train from scratch and
-finetune from a checkpoint through the core `regrex/train.py` path. They are the
-acceptance gates for the public Training API. Each case runs the real wrapper, real
-`ZarrDataModule` batches, the configured loss and optimizer, a Lightning fit with
-validation, and the `ModelCheckpoint` callback. The selected checkpoint is then reloaded
-through the shared `regrex.models.load_model` and compared on the same validation batch.
+These tests show that DilatedCNN, Enformer, Borzoi and AlphaGenome train from scratch and
+finetune from a checkpoint, through the core `regrex/train.py` path and through
+`regrex.experiments.Training`. Each case runs the real wrapper, real `ZarrDataModule`
+batches, the configured loss and optimizer, a Lightning fit with validation, and the
+`ModelCheckpoint` callback, then reloads the selected checkpoint and compares its
+predictions.
 
 The data is synthetic and the weights start random, so these runs show mechanics, not
 biological performance. Enformer and Borzoi use reduced-width real wrappers.
 AlphaGenome has no size options, so its cases build the full architecture.
 
-## What each case checks
+## Core path cases
+
+`tests/integration/test_training_acceptance_models.py` composes each config from
+`examples/training_acceptance/conf/` and runs it through `regrex/train.py`. The selected
+checkpoint is reloaded through the shared `regrex.models.load_model` and compared on the
+same validation batch.
 
 | Case | Starts from | Trainable | Checks |
 |---|---|---|---|
@@ -43,22 +50,20 @@ one implementation. Test seeding, environment and Hydra state are restored after
 run, and `HF_HUB_OFFLINE=1` makes any attempted download fail. Each family's temporary
 directory is removed when its cases finish.
 
-## Evidence matrix
-
 CPU, fp32, one process, one epoch, batch size 4 (2 for AlphaGenome). The species is
 `Homo_sapiens`. Track IDs are `track_c, track_a, track_b`, and finetuning targets are
-`new_b, new_a`. The configs are in `examples/training_acceptance/conf/`.
+`new_b, new_a`.
 
-| Family | Scratch config | Input → output | Head / loss | Size | Scratch | Head-only | Full |
-|---|---|---|---|---|---|---|---|
-| DilatedCNN | `acceptance_dilated_cnn` (`create_dilated_cnn`, 2 dilated layers, 8 filters) | 128 bp → 1 scalar bin | `DilatedCNNAdapter`; Poisson NLL on softplus output | <1k params | PASS | PASS | PASS |
-| Enformer | `acceptance_enformer` (`create_enformer`, dim 48, depth 1) | 2048 bp → 16 bins of 128 bp, cropped to 8 | `EnformerAdapter`; Poisson NLL | 74k params | PASS | PASS | PASS |
-| Borzoi | `acceptance_borzoi` (`create_borzoi`, dim 48, depth 1) | 8192 bp → 256 bins of 32 bp, cropped to 64 | `BorzoiAdapter`; Poisson-multinomial | 19M params | PASS | PASS | PASS |
-| AlphaGenome | `acceptance_alphagenome` (`create_alphagenome`, full width) | 2048 bp (the minimum) → 16 ATAC bins of 128 bp, experimental space | `AlphaGenomeAdapter` (ATAC, 128 bp); Poisson NLL | ~450M params | PASS (`slow`) | PASS (`slow`) | PASS (`slow`) |
+| Family | Scratch config | Input → output | Head / loss | Size |
+|---|---|---|---|---|
+| DilatedCNN | `acceptance_dilated_cnn` (`create_dilated_cnn`, 2 dilated layers, 8 filters) | 128 bp → 1 scalar bin | `DilatedCNNAdapter`; Poisson NLL on softplus output | <1k params |
+| Enformer | `acceptance_enformer` (`create_enformer`, dim 48, depth 1) | 2048 bp → 16 bins of 128 bp, cropped to 8 | `EnformerAdapter`; Poisson NLL | 74k params |
+| Borzoi | `acceptance_borzoi` (`create_borzoi`, dim 48, depth 1) | 8192 bp → 256 bins of 32 bp, cropped to 64 | `BorzoiAdapter`; Poisson-multinomial | 19M params |
+| AlphaGenome | `acceptance_alphagenome` (`create_alphagenome`, full width) | 2048 bp (the minimum) → 16 ATAC bins of 128 bp, experimental space | `AlphaGenomeAdapter` (ATAC, 128 bp); Poisson NLL | ~450M params |
 
-All four families ran a full core fit with validation; none of the cases is a manually
-emulated step. The AlphaGenome cases are `heavy` and run only with the
-[resource opt-in](#resource-opt-in-heavy-tests) below; only the nightly Beaker GPU job passes it.
+Every case runs a full core fit with validation; none is a manually emulated step. The
+AlphaGenome cases are `slow` and `heavy`, so they run only with the
+[resource opt-in](#resource-opt-in-heavy-tests).
 
 Two AlphaGenome facts shape its row:
 
@@ -67,17 +72,28 @@ Two AlphaGenome facts shape its row:
 - From random weights, two Adam steps at the packaged learning rate of `1e-4` push the ATAC
   head's softplus into underflow. Every prediction becomes exactly 0 and later gradients
   vanish. The scratch config therefore uses `1e-6`. The packaged finetuning configs keep
-  `1e-4`; whether pretrained weights avoid the underflow is part of the opt-in run below.
+  `1e-4`; no test covers whether pretrained AlphaGenome weights avoid the underflow.
 
-Not covered here:
+How head-only finetuning sets module train and eval modes is described in the
+[finetuning guide](../guides/finetuning.md#frozen-modules-run-in-eval-mode).
 
-- pretrained weights, distributed training and GPU inference: see the
-  [public GPU workflow witnesses](#public-gpu-workflow-witnesses) below;
-- GPU and mixed precision on hosted runners; the nightly Beaker job runs every acceptance case
-  with `trainer.accelerator=gpu trainer.precision=bf16-mixed`;
-- padded windows;
-- multi-species finetuning, which the core rejects explicitly;
-- selecting a subset of pretrained output tracks.
+## Public API cases
+
+`tests/experiments/test_training_run.py` runs the same three cases for the same four
+families through `regrex.experiments.Training.run`, each from its packaged model config at
+reduced width (AlphaGenome at full width, `slow` and `heavy`):
+
+1. Scratch: `Training(model=Model(...), data=data, task=...).run()` trains, validates and
+   returns the checkpoints it wrote. The supplied Model ends with the selected weights, and
+   `result.load_model("best")` reloads to equal predictions with the store's track order.
+2. Head-only finetune: a Model loaded from the scratch checkpoint with a new head trains
+   only `freezing_structure["head"]`; every other weight and statistic equals the checkpoint.
+3. Full finetune: `Model.from_checkpoint` without a head and without freezing updates
+   parameters, and BatchNorm statistics change where the family has BatchNorm.
+
+The oracle for "the run trained these weights" is the same declaration built under the run
+seed, which reproduces the run's initial weights exactly. The same module also checks
+checkpoint provenance, exported-YAML replay through the CLI and isolated output directories.
 
 ## Run the examples from the command line
 
@@ -112,17 +128,6 @@ Replace `dilated_cnn` with `enformer`, `borzoi` or `alphagenome` for the other f
 Device and precision can be overridden, for example
 `trainer.accelerator=gpu trainer.precision=bf16-mixed`.
 
-## Finetuning freezes modes as well as weights
-
-Head-only finetuning freezes parameters through `finetuning.freezing`. Modules whose
-parameters are all frozen also stay in eval mode: BatchNorm keeps its running statistics
-and Dropout is off, as at inference. Trainable modules train normally. Parameterless
-modules, such as Dropout or activations, follow their parent. Under a partially frozen
-parent they stay in eval, because they cannot be attributed to the trainable part.
-Lightning warns that it "found N module(s) in eval mode at the start of training"; for a
-frozen backbone that is intended. When two-stage finetuning unfreezes a group, that
-group returns to train mode. See `regrex.training.freezing.set_train_modes`.
-
 ## Resource opt-in (`heavy` tests)
 
 A test is marked `heavy` when it builds a full-width model or downloads pretrained
@@ -130,8 +135,8 @@ weights, so it needs memory, disk or network that an ordinary laptop or hosted r
 does not have. `tests/conftest.py` holds the whole policy: heavy tests are collected
 normally but skipped before any fixture runs, with a reason naming the resources, unless
 pytest gets `--run-heavy`. Both hosted suites, `fast` and `all-cpu`, omit that flag, so no
-hosted job constructs a full-width model or downloads weights; the nightly `gpu-heavy` Beaker
-job (`.github/workflows/gpu-tests-beaker.yaml`) is the one CI run that passes it, serially
+hosted job constructs a full-width model or downloads weights; the `gpu-heavy` Beaker
+workflow (`.github/workflows/gpu-tests-beaker.yaml`) is the one CI run that passes it, serially
 after the rest of the suite. Markers describe a test; only the flag authorizes the work.
 
 | Command | Effect |
@@ -164,23 +169,12 @@ cannot: finetuning from published weights, two-rank distributed training and GPU
 case checks the run against an expectation computed outside the path under test.
 
 ```bash
-# Locally; the pretrained cases need --run-heavy, the NCCL case two CUDA devices
+# The pretrained cases need --run-heavy, the NCCL case two CUDA devices
 uv run pytest tests/integration/test_gpu_public_workflows.py --run-heavy --no-cov -rs
-# The same selection on the two-GPU Beaker job, from a host with Beaker credentials
-git archive --format=tar --output=/tmp/regrex-source.tar HEAD
-uv run --with 'beaker-py>=2.6,<3' python scripts/submit_beaker_workload.py gpu-tests \
-    --commit-sha "$(git rev-parse HEAD)" --organization ai1 --workspace ai1/RegRex-CI \
-    --budget ai1/octo.ai --image ai1-fab/cuda12.8-dev-ubuntu22.04-notorch \
-    --cluster ai1/octo.ai-aws-g6e --gpu-count 2 --source-archive /tmp/regrex-source.tar \
-    --output-dir build/beaker-gpu-tests --tests tests/integration/test_gpu_public_workflows.py
 ```
 
-`--tests` narrows both pytest passes of the workload to the given paths or node IDs; without it
-the nightly job runs the whole suite, these cases included. A selection may leave one of the two
-marker passes with nothing to run (a heavy-only or ordinary-only selection does); a selection that
-neither pass collects fails the job. The downloaded `junit-*.xml` reports
-carry each case's device, precision, checkpoint identity, observed tolerances and peak memory as
-test-case properties.
+To run the same selection on a two-GPU Beaker job, see
+[Running the GPU test workload](../infrastructure/beaker.md#running-the-gpu-test-workload).
 
 | Case | Path under test | Independent expectation | Setting |
 |---|---|---|---|
@@ -188,18 +182,12 @@ test-case properties.
 | Distributed training | A rank script running `Training.run` with `trainer=ddp trainer.devices=2` on a reduced-width `EnformerWrapper`; Lightning launches rank 1 from the same command | Both ranks on their own device with world size 2; disjoint train and validation shards covering every row (the distributed sampler pads only when the count is odd); all-reduced gradients and trained parameters identical across ranks; the same `val__loss` on both ranks, equal to the Poisson NLL over both validation shards; one checkpoint set that both ranks restore and reload to equal predictions | 2048 bp → 8 bins, 8 train + 4 validation windows, batch 4 per rank; `nccl` on two CUDA devices in `bf16-mixed`, and `gloo` on two CPU ranks in fp32 everywhere else |
 | GPU inference | The inference guide's `EnformerWrapper.from_pretrained` → `SequenceData.from_model` → `forward_onehot(..., species="human")` on CUDA in fp32 with TF32 off | The upstream `enformer_pytorch` model at the pinned commit fed its own `str_to_one_hot` encoding (the padded window as a `.`-filled string); the same weights and input on the CPU; `Model.from_checkpoint("enformer_official")`; reversed batch order; the human head's 5,313 names in the published targets table order | One 196,608 bp window and one 131,072 bp window centre-padded with uniform 0.25, shape `(2, 896, 5313)` |
 
-Coverage limits: one family (Enformer), head-only finetuning, one epoch of a few synthetic
-windows, no CLI inference artifact (`conf/method/predict.yaml` has no entry point yet), no Borzoi or
-AlphaGenome pretrained fits, no multi-node or more than two ranks.
+## Pretrained CLI launches
 
-## Opt-in pretrained launches (NOT_RUN)
-
-These commands use the packaged finetuning configs with named checkpoints. Running them
-downloads weights and needs a real store whose windows and bins match the checkpoint.
-They have been composed with `--cfg job`, but not run, so they are not validation
-evidence. The Enformer row has an executed public-API counterpart in the
-[witnesses above](#public-gpu-workflow-witnesses); the CLI commands, Borzoi, AlphaGenome and
-the DilatedCNN checkpoint remain unexecuted here.
+No test runs these commands. They use the packaged finetuning configs with named
+checkpoints, download weights, and need a real store whose windows and bins match the
+checkpoint. The Enformer row's public-API counterpart is the
+[pretrained finetune witness](#public-gpu-workflow-witnesses).
 
 ```bash
 # Without W&B, Lightning logs to CSV; the task plotting callbacks log to W&B only, so they are off.
@@ -219,23 +207,20 @@ uv run python regrex/train.py --config-name config_finetune name=acceptance_dila
     datamodule=scalar task=peak_regression_poisson data.zarr_root=<store> $BOUND
 ```
 
-The packaged configs default to `bf16-mixed` and expect a GPU. Each command must log
+The packaged configs default to `bf16-mixed` and expect a GPU. A successful launch logs
 the checkpoint it loaded, the data length check passing, finite `train__loss` and
 `val__loss`, and a selected checkpoint that reloads with `load_model`.
 
-## Public API acceptance specification (not executable here)
+## Coverage limits
 
-Running these cases through `regrex.experiments.Training` is the API's acceptance gate.
-That runtime is not part of this page's code. Per family, the public operation must
-reproduce each row above:
-
-1. Scratch: `Training(data, Model(<family>, ...), task).run()` trains, validates and writes
-   a selected checkpoint. The supplied Model ends with the selected weights, and
-   reloading that checkpoint gives equal predictions.
-2. Checkpoint start: a Model loaded from the scratch checkpoint with a new head trains
-   only the head under `freezing={"unfreeze_groups": ["head"]}`, and the head-only checks
-   above hold.
-3. Full update: the same checkpoint without a head and without freezing updates every
-   parameter, and normalization statistics change.
-4. A second run with a fresh Model starts from its own initial weights and writes to its
-   own output directory.
+- Hosted runners have no GPU, so the CPU and acceptance cases run there in fp32. On the
+  `gpu-heavy` Beaker workflow the core cases add
+  `trainer.accelerator=gpu trainer.precision=bf16-mixed`, and the public-API cases keep the
+  packaged `accelerator: auto` and `precision: bf16-mixed`.
+- Pretrained fits cover one family (Enformer), head-only finetuning and one epoch of a few
+  synthetic windows; no test fits pretrained Borzoi, AlphaGenome or DilatedCNN weights.
+- Distributed training covers two ranks on one node; there is no multi-node case.
+- No test covers a CLI inference artifact (`conf/method/predict.yaml` has no entry point).
+- Padded windows are not covered.
+- Multi-species finetuning is not covered; the core rejects it explicitly.
+- Selecting a subset of pretrained output tracks is not covered.

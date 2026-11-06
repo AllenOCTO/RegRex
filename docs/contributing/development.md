@@ -33,6 +33,10 @@ uv run pytest --cov-report=html
 
 Coverage threshold is set to 55% in `pyproject.toml`. Every new function or bug fix should include tests.
 
+Tests marked `heavy` build full-width models or download pretrained weights and run only with
+`--run-heavy`. [Training acceptance tests](training-acceptance.md) describes that opt-in, the
+training and finetuning acceptance cases and their resource requirements.
+
 ## Pre-commit hooks
 
 Pre-commit runs automatically on `git commit`. You can also run manually:

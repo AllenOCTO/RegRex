@@ -5,7 +5,7 @@ far more memory, disk or network than an ordinary runner has. Such tests are col
 normally, so ``-m`` selection still sees them, but without ``--run-heavy`` they are
 skipped before any fixture runs. ``-m heavy`` alone therefore selects them without
 running them. Resource requirements and commands are in
-``docs/guides/training_acceptance.md``.
+``docs/contributing/training-acceptance.md``.
 """
 
 import pytest
