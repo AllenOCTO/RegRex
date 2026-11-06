@@ -38,7 +38,7 @@ OWNED_METHOD_KEYS: dict[str, str | None] = {
 
 
 @dataclass(frozen=True)
-class MethodRun:
+class GeneratorSetup:
     """Everything one optimization run receives.
 
     Sequences use ``(1, 4, L)``; ``targets`` is ``(1, C)``; ``content_mask`` is
@@ -69,7 +69,7 @@ class MethodRun:
 
 
 @dataclass(frozen=True)
-class MethodResult:
+class GeneratorResult:
     """What a method hands back: candidates ``(B, 4, L)``, its history and what it ran with.
 
     ``history`` is the method's scalar loss history (a dict, a list of dicts for
@@ -121,7 +121,7 @@ class GenerationMethod(Protocol):
         """Refuse an oracle this method cannot optimize against."""
         ...
 
-    def run(self, request: MethodRun) -> MethodResult:
+    def run(self, setup: GeneratorSetup) -> GeneratorResult:
         """Optimize and return the candidates with their history."""
         ...
 
@@ -149,15 +149,15 @@ class GenerationMethod(Protocol):
 
 
 def _ledidi() -> GenerationMethod:
-    from regrex.generating._ledidi import LedidiMethod
+    from regrex.generating._ledidi import LedidiAdapter
 
-    return LedidiMethod()
+    return LedidiAdapter()
 
 
 def _gradabeam() -> GenerationMethod:
-    from regrex.generating._gradabeam import GrAdaBeamMethod
+    from regrex.generating._gradabeam import GrAdaBeamAdapter
 
-    return GrAdaBeamMethod()
+    return GrAdaBeamAdapter()
 
 
 #: The methods a run may select, by the name configuration uses. Constructed on

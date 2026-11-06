@@ -2,7 +2,7 @@
 
 :class:`LedidiWithCallback` adds per-iteration callbacks, relative-improvement
 early stopping, optional trajectory capture and normalized loss composition to
-upstream Ledidi. :class:`LedidiMethod` is what the generator selects: it composes
+upstream Ledidi. :class:`LedidiAdapter` is what the generator selects: it composes
 Ledidi's parameters from the common design arguments, checks the configurations
 Ledidi refuses, runs the designer and reads recorded parameters back for replay.
 """
@@ -19,7 +19,7 @@ import torch
 from ledidi import Ledidi
 
 from regrex.generating._composition import executed_module_recipe, replayable_setting
-from regrex.generating._methods import OWNED_METHOD_KEYS, MethodResult, MethodRun
+from regrex.generating._methods import OWNED_METHOD_KEYS, GeneratorResult, GeneratorSetup
 from regrex.generating.edit_policy import EditAccounting, frozen_positions
 from regrex.generating.loss_composition import LOSS_DIAGNOSTIC_NAMES, NormalizedLossComposition
 from regrex.utils.logger import setup_logger
@@ -666,7 +666,7 @@ def ledidi_with_callback(
 _NAMED_LOSSES = ("input_loss", "output_loss")
 
 
-class LedidiMethod:
+class LedidiAdapter:
     """Ledidi's parameters, restrictions, execution and replay."""
 
     name = "ledidi"
@@ -720,22 +720,22 @@ class LedidiMethod:
     def check_oracle(self, oracle: torch.nn.Module) -> None:
         """Ledidi optimizes against any differentiable oracle."""
 
-    def run(self, request: MethodRun) -> MethodResult:
+    def run(self, setup: GeneratorSetup) -> GeneratorResult:
         """Fit the designer and return its candidates, history and the parameters it ran with."""
-        parameters = dict(request.parameters)
+        parameters = dict(setup.parameters)
         parameters["return_history"] = True
-        if request.objective is not None:
-            parameters["output_loss"] = request.objective
-        if request.loss_balance is not None:
-            parameters["loss_balance"] = request.loss_balance
-        logger.info(f"Running ledidi optimization on {request.reference.shape[-1]} bp sequence...")
+        if setup.objective is not None:
+            parameters["output_loss"] = setup.objective
+        if setup.loss_balance is not None:
+            parameters["loss_balance"] = setup.loss_balance
+        logger.info(f"Running ledidi optimization on {setup.reference.shape[-1]} bp sequence...")
         result = ledidi_with_callback(
-            request.logged_oracle,
-            request.initialization,
-            request.targets,
-            callback=request.callback,
-            edit_reference=request.reference if request.staged else None,
-            content_mask=request.content_mask,
+            setup.logged_oracle,
+            setup.initialization,
+            setup.targets,
+            callback=setup.callback,
+            edit_reference=setup.reference if setup.staged else None,
+            content_mask=setup.content_mask,
             **parameters,
         )
         history: Any
@@ -748,7 +748,7 @@ class LedidiMethod:
             # A bare tensor cannot happen with return_history forced on; kept so a
             # changed upstream return shape fails loudly downstream, not silently here.
             candidates, history = result, None
-        return MethodResult(candidates=candidates, history=history, effective_parameters=parameters)
+        return GeneratorResult(candidates=candidates, history=history, effective_parameters=parameters)
 
     def replay_parameters(
         self,

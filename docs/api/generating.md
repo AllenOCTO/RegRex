@@ -27,10 +27,6 @@
 
 ## Utility functions
 
-::: regrex.generating._reporting.compute_sequence_stats
-    options:
-      show_source: false
-
 ::: regrex.generating._ledidi.ledidi_with_callback
     options:
       show_source: false

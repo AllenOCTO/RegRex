@@ -20,7 +20,7 @@ from regrex.api._contracts import _OMITTED, _Omitted
 from regrex.data.inputs.sequences import SequenceDataProvider, SequenceProvider
 from regrex.generating._artifacts import RunOutputContext, flat_paths, save_sequences
 from regrex.generating._method_config import compose_method
-from regrex.generating._methods import MethodRun, history_runs, method_adapter
+from regrex.generating._methods import GeneratorSetup, history_runs, method_adapter
 from regrex.generating._randomness import content_fingerprint, execution_randomness, provider_sequences, stream_seed
 from regrex.generating._record import (
     FILL_CONTEXT_KEY,
@@ -31,7 +31,6 @@ from regrex.generating._record import (
 )
 from regrex.generating._reporting import (
     LoggingWrapper,
-    compute_sequence_stats,
     log_optimization_history,
 )
 from regrex.generating._reporting import (
@@ -61,6 +60,7 @@ from regrex.utils.logger import setup_logger
 if TYPE_CHECKING:
     from regrex.utils.fill_strategies import FillConfig
 from regrex.utils.sequence_encoding import PADDING_INDEX, one_hot_to_indices
+from regrex.utils.sequence_utils import compute_sequence_stats
 from regrex.utils.track_utils import (
     create_target_vector,
 )
@@ -882,7 +882,7 @@ class SequenceGenerator:
                 wandb.log(metrics)
 
         outcome = self._method.run(
-            MethodRun(
+            GeneratorSetup(
                 oracle=oracle,
                 logged_oracle=oracle_wrapped,
                 initialization=initialization,

@@ -20,39 +20,9 @@ from regrex.generating._artifacts import RunOutputContext, aggregate_target_meta
 from regrex.generating.edit_policy import EditAccounting
 from regrex.generating.loss_composition import LOSS_DIAGNOSTIC_NAMES
 from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_utils import compute_sequence_stats
 
 logger = setup_logger(__name__)
-
-
-def compute_sequence_stats(x: torch.Tensor) -> dict[str, float]:
-    """Compute GC content and nucleotide composition from a one-hot tensor.
-
-    Args:
-        x (torch.Tensor): One-hot encoded sequence tensor of shape ``(4, L)`` or ``(B, 4, L)``.
-            Channels are ordered A, C, G, T.
-            If batched, stats are computed for the first sequence only.
-
-    Returns:
-        Dict with keys ``gc_content``, ``frac_A``, ``frac_C``, ``frac_G``, ``frac_T``.
-        All values are fractions in [0, 1].
-    """
-    if x.dim() == 3:
-        x = x[0]
-    # x: (4, L) — channels are A=0, C=1, G=2, T=3
-    indices = x.argmax(dim=0)  # (L,)
-    length = indices.shape[0]
-    counts_A = (indices == 0).sum().item()
-    counts_C = (indices == 1).sum().item()
-    counts_G = (indices == 2).sum().item()
-    counts_T = (indices == 3).sum().item()
-    gc = (counts_G + counts_C) / length if length > 0 else 0.0
-    return {
-        "gc_content": gc,
-        "frac_A": counts_A / length if length > 0 else 0.0,
-        "frac_C": counts_C / length if length > 0 else 0.0,
-        "frac_G": counts_G / length if length > 0 else 0.0,
-        "frac_T": counts_T / length if length > 0 else 0.0,
-    }
 
 
 class LoggingWrapper(torch.nn.Module):

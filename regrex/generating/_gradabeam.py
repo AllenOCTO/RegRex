@@ -14,7 +14,7 @@ from gradabeam.gradabeam_optimizer import RolloutNode
 from gradabeam.tism import TISMModelClass, grad_torch_to_tism_torch
 
 from regrex.generating._composition import replayable_setting
-from regrex.generating._methods import OWNED_METHOD_KEYS, MethodResult, MethodRun
+from regrex.generating._methods import OWNED_METHOD_KEYS, GeneratorResult, GeneratorSetup
 from regrex.generating.edit_policy import EditAccounting, frozen_positions
 from regrex.generating.evaluation import ScorableObjective, score_candidates
 from regrex.utils.logger import setup_logger
@@ -485,7 +485,7 @@ def optimize_gradabeam(
     return candidates, history
 
 
-class GrAdaBeamMethod:
+class GrAdaBeamAdapter:
     """GrAdaBeam's parameters, restrictions, execution and replay."""
 
     name = "gradabeam"
@@ -530,25 +530,25 @@ class GrAdaBeamMethod:
         """Refuse oracles whose context is not fixed; see :func:`validate_context`."""
         validate_context(oracle)
 
-    def run(self, request: MethodRun) -> MethodResult:
+    def run(self, setup: GeneratorSetup) -> GeneratorResult:
         """Search with the persistent budget enforced; the recorded parameters are the resolved defaults."""
-        if request.objective is None:
+        if setup.objective is None:
             _fail("GrAdaBeam requires generation_objective and currently does not support loss_balance")
         candidates, history = optimize_gradabeam(
-            request.oracle,
-            request.initialization,
-            request.targets,
-            objective=cast(ScorableObjective, request.objective),
-            reference=request.reference,
-            content_mask=request.content_mask,
-            protected_positions=list(request.protected_positions),
-            seed=request.seed,
-            max_edits=request.max_edits,
-            max_edit_fraction=request.max_edit_fraction,
-            parameters=dict(request.parameters),
-            callback=request.callback,
+            setup.oracle,
+            setup.initialization,
+            setup.targets,
+            objective=cast(ScorableObjective, setup.objective),
+            reference=setup.reference,
+            content_mask=setup.content_mask,
+            protected_positions=list(setup.protected_positions),
+            seed=setup.seed,
+            max_edits=setup.max_edits,
+            max_edit_fraction=setup.max_edit_fraction,
+            parameters=dict(setup.parameters),
+            callback=setup.callback,
         )
-        return MethodResult(candidates=candidates, history=history, effective_parameters=history["parameters"])
+        return GeneratorResult(candidates=candidates, history=history, effective_parameters=history["parameters"])
 
     def replay_parameters(
         self,
