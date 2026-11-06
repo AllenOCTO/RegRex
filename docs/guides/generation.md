@@ -170,11 +170,60 @@ on-target-only objective. Names must be unique and the two groups must not overl
 CLI target configs express a subset with `target_names`, `off_target_names`,
 `sparsity_mode: zero` and `fuzzy_match: false`.
 
+## What reaches W&B
+
+A run always writes its sequences to its output directory. Uploading them to W&B
+needs explicit consent for that run, and consent is off by default. An active W&B
+run, or a project's visibility, is never treated as consent.
+
+| Entry point | Consent for one run |
+| --- | --- |
+| Command line | `logger.upload_sequences=true` |
+| Python | `Generation(..., upload_sequences=True)` |
+
+Without consent, an active W&B run receives:
+
+- per-iteration losses, objective components, edit counts and patience;
+- GC content and base fractions of the designs during optimization;
+- prediction heatmaps and per-track tables, whose rows hold predictions;
+- summary tables and run-summary values;
+- from the command line, the composed run config. Its inline sequences (`sequences`,
+  `integer_encoded`) read `<withheld: upload_sequences is false>`, and file paths
+  and genomic coordinates are kept.
+
+With consent, the run also uploads:
+
+- the `designed_sequences` artifact, which holds whichever of these the run wrote:
+  `original_sequence.txt`, each `designed_sequence*.txt`, `sequences.fasta`,
+  `sequence_evolution.txt` (snapshots of the design during optimization) and
+  `optimization_trajectory*.npz` (per-position optimizer state);
+- from the command line, the run config with its inline sequences.
+
+The run logs which case applies when it starts. Consent is recorded in the run's
+configuration but changes neither `run_id` nor candidate ids. It is not carried
+into a replay: `to_yaml` writes `logger: null` and `from_yaml` composes without
+consent, so a replay uploads only when asked again.
+
+Everyone with access to the W&B project can read an uploaded artifact, and it stays
+there until it is deleted in W&B. Making the project more visible later also exposes
+artifacts that are already uploaded. Before consenting for proprietary or genomic
+sequences, check the project's visibility and the applicable data policy.
+
+The setting does not cover:
+
+- the command line, which W&B records in `wandb-metadata.json`. Pass sequences in
+  files rather than as command-line overrides.
+- console output, which W&B captures once the run starts. RegRex does not print
+  sequences while designing, but an invalid inline sequence is quoted in the error.
+- what a Python caller sends itself, such as `wandb.init(config=...)`, `wandb.log`
+  or `wandb.save`.
+
 ## Compare methods in W&B
 
 Use one project and the same checkpoint, starting sequence, objective, fill, seed
 and edit budget for both methods. An active W&B run receives optimizer losses,
-objective components, edit counts and sequence artifacts from `Generation.run()`.
+objective components, edit counts, heatmaps and tables from `Generation.run()`; the
+sequences upload only with `upload_sequences=True` ([What reaches W&B](#what-reaches-wb)).
 Authentication comes from your environment; keep tokens out of configurations.
 
 ```python
@@ -771,4 +820,5 @@ The generation pipeline uses these components:
 `SequenceGenerator` and `DesignOracle` live in `regrex.generating.generator`. Each optimization
 method owns a module beside them (`_ledidi`, `_gradabeam`) and is selected through one lookup.
 The files a run writes live in `_artifacts`, and the optional W&B reporting in `_reporting`,
-which does nothing when no W&B run is active.
+which does nothing when no W&B run is active. `_upload_consent` decides what
+`upload_sequences` lets leave the machine.
