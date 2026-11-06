@@ -87,6 +87,8 @@ class GenerationMethod(Protocol):
     """The contract every optimization method implements."""
 
     name: str
+    #: How the method is written in messages addressed to a person.
+    display_name: str
     #: The ``loss/`` preset the Python API supplies for ``input_loss`` when the caller
     #: names none, or ``None`` for a method that takes no input loss.
     default_input_loss: str | None

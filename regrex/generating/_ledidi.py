@@ -670,6 +670,7 @@ class LedidiMethod:
     """Ledidi's parameters, restrictions, execution and replay."""
 
     name = "ledidi"
+    display_name = "Ledidi"
     #: The CLI's ``l1`` input-loss preset, so Python and CLI designs diagnose edits alike.
     default_input_loss: str | None = "l1"
 

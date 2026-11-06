@@ -489,6 +489,7 @@ class GrAdaBeamMethod:
     """GrAdaBeam's parameters, restrictions, execution and replay."""
 
     name = "gradabeam"
+    display_name = "GrAdaBeam"
     #: GrAdaBeam scores the generation objective; it takes no input loss.
     default_input_loss: str | None = None
 

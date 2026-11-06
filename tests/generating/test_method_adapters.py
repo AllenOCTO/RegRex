@@ -8,8 +8,11 @@ records are read back through the same adapter.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
+from regrex.generating._method_config import compose_method
 from regrex.generating._methods import METHODS, OWNED_METHOD_KEYS, method_adapter
 
 # The parameters the public API sets from its own arguments, spelled out here rather
@@ -190,3 +193,27 @@ def test_ledidi_replay_refuses_an_objective_recorded_as_weight_digests(tmp_path)
         method_adapter("ledidi").replay_parameters(
             recorded, stated={}, chosen={}, executed=True, prepared_objective=True, path=tmp_path / "record.yaml"
         )
+
+
+def test_shared_config_composition_follows_the_lookup(monkeypatch):
+    """Registering an adapter is enough; config composition keeps no second list of names.
+
+    The lookup is the claim this module exists to protect, and it only holds if every
+    gate in front of a method reads it. ``compose_method`` guards the Hydra side, so a
+    name the lookup knows must get past it.
+    """
+    with pytest.raises(ValueError, match="Unknown generation method"):
+        compose_method("nosuchmethod")
+
+    monkeypatch.setitem(METHODS, "nosuchmethod", lambda: SimpleNamespace(display_name="NoSuch"))
+    with pytest.raises(Exception) as caught:  # noqa: B017 - the preset is missing; the name is not
+        compose_method("nosuchmethod")
+    assert "Unknown generation method" not in str(caught.value)
+
+
+def test_each_adapter_names_itself_for_messages():
+    """The display name belongs to the method, so no shared code spells it out."""
+    assert {name: method_adapter(name).display_name for name in METHODS} == {
+        "ledidi": "Ledidi",
+        "gradabeam": "GrAdaBeam",
+    }
