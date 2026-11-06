@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -25,11 +25,13 @@ import zarr
 from hydra import compose, initialize_config_dir
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import open_dict
+from torch.utils.data import default_collate
 
 import regrex as rr
 import regrex.experiments as rexp
 import regrex.train as train_module
 from regrex._config import _config_path
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
 from regrex.data.storage.annotation_access import add_annotation_variable, add_split
 from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.models._model_state import _ModelState
@@ -38,8 +40,10 @@ from regrex.models.borzoi import BorzoiWrapper
 from regrex.models.dilated_cnn import DilatedCNN
 from regrex.models.enformer import EnformerWrapper
 from regrex.models.head_adapters import AlphaGenomeAdapter, BorzoiAdapter, DilatedCNNAdapter, EnformerAdapter
+from regrex.training.batch_utils import process_single_batch
 from regrex.training.run_metadata import RUN_METADATA_KEY, data_digest
 from regrex.utils.global_state import preserved_global_state
+from regrex.utils.sequence_utils import content_mask_for_padding
 from tests.data.store_helpers import make_store
 
 TRACKS = ("track_c", "track_a", "track_b")  # unsorted, to expose reordering
@@ -683,6 +687,95 @@ def test_run_checks_every_unmasked_target(tmp_path, value, error, mask_source):
     else:
         with pytest.raises(ValueError, match=error):
             training.run()
+
+
+@pytest.mark.parametrize("mask_source", ["content", "target"])
+def test_pooled_scalar_training_supervises_every_row_with_content(tmp_path, mask_source):
+    """Chromosome-end fill through persist -> reopen -> loader -> ``Training.run`` on a pooled DilatedCNN.
+
+    Rows whose central base is fill stay supervised; an all-fill row whose stored value is
+    NaN never reaches the loss or the target checks, whether the store derives supervision
+    from content alone or also emits an all-valid ``target_mask`` (as table exports do).
+    The loss is checked against values computed independently from the recorded padding,
+    not from the training mask helpers.
+    """
+    family = replace(FAMILIES["dilated_cnn"], task="mpra_regression")  # MSE, a scalar task
+    conf = _config_dir(tmp_path, "dilated_cnn", family)
+    path = conf / "model" / "tiny_dilated_cnn.yaml"
+    path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), "output_activation": None}))
+    n, length = family.n_train + family.n_val, family.input_length
+    # Fill in bp at each end of the 128 bp window; the central base (63) is fill when
+    # left_pad > 63 or right_pad >= 65. Train rows 1, 3 and 6 and val rows 9 and 11 lose
+    # their centre; val row 10 is all fill.
+    left_pad = np.array([0, 100, 0, 120, 0, 0, 64, 0, 0, 96, length, 0])
+    right_pad = np.array([0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 100])
+    sequences = pd.DataFrame(
+        {
+            "id": [f"s{i}" for i in range(n)],
+            "chromosome": [f"chr{i + 1}" for i in range(n)],
+            "start": np.arange(n) * 10_000,
+            "end": np.arange(n) * 10_000 + length,
+            "left_pad": left_pad,
+            "right_pad": right_pad,
+        }
+    )
+    if mask_source == "target":
+        # The store also declares every scalar value valid; input support must still exclude the all-fill row.
+        sequences["tgt_n_left_invalid"] = np.zeros(n, dtype=np.int64)
+        sequences["tgt_n_right_invalid"] = np.zeros(n, dtype=np.int64)
+    store = make_store(
+        tmp_path / "s.zarr",
+        species="human",
+        input_length=length,
+        output_bins=1,
+        track_ids=TRACKS[:1],
+        sequences=sequences,
+    )
+    target = zarr.open_group(store)["human"]["target"]
+    target[[1, 3, 6, 9, 11], 0, 0] = 4.0  # far from the other values: leaving these rows out moves the loss
+    target[10, 0, 0] = float("nan")  # invalid stored value on the all-fill row
+    add_split(store, "human", "fold_0", ["train"] * family.n_train + ["val"] * family.n_val, description="Synthetic.")
+    publish_target_metadata(store, "human", {"target": {"kind": "continuous"}})
+    data = rr.Data(store).select(species="human").split("fold_0")
+    model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
+    overrides = [override for override in OVERRIDES if not override.startswith("callbacks.")]
+    training = _training(model, data, family, conf, tmp_path / "run", overrides=overrides)
+    initial = _initial(training)
+    result = training.run()
+    changed = _changed(initial, _state(model.module))
+    assert changed and changed <= set(initial)
+    _assert_reloads(result, data, TRACKS[:1], family)
+
+    # Independent expectation from the recorded padding: a pooled row is supported by any content.
+    seq, content, ids = data.sequence_inputs()
+    assert list(ids) == list(sequences["id"])
+    np.testing.assert_array_equal(content, content_mask_for_padding(left_pad, right_pad, length))
+    supported = torch.as_tensor(content.any(axis=1))
+    assert supported.tolist() == [True] * 10 + [False, True]
+    module = result.model.module.eval().cpu()
+    stored = torch.as_tensor(target[:])
+    with torch.no_grad():
+        prediction = module(torch.as_tensor(seq), content_mask=torch.as_tensor(content))
+    squared = (prediction - stored) ** 2
+    val = slice(family.n_train, n)
+    expected_val_loss = squared[val][supported[val]].mean()
+    # On a CUDA host the fit keeps the packaged ``bf16-mixed`` precision (see OVERRIDES), so the
+    # logged value carries bf16 rounding that this fp32 recomputation does not. The centre-base
+    # alternative below differs by far more than that tolerance.
+    tolerance = {"rtol": 1e-2, "atol": 1e-3} if _ON_GPU else {"rtol": 1e-4, "atol": 1e-6}
+    torch.testing.assert_close(torch.tensor(result.metrics["val__loss"]), expected_val_loss, **tolerance)
+    # Supervision by the central base alone would give a different validation loss.
+    centre = torch.as_tensor(content[:, length // 2 - 1])
+    assert centre.tolist() == [True, False, True, False, True, True, False, True, True, False, False, False]
+    assert not torch.isclose(squared[val][centre[val]].mean(), expected_val_loss, **tolerance)
+    # The training step on the stored loader's rows covers the same supported rows.
+    datamodule = ZarrDataModule(**dict(data.config), batch_size=family.n_train, num_workers=0, pin_memory=False)
+    datamodule.setup("train")
+    batch = default_collate([datamodule.train_dataloader().dataset[i] for i in range(family.n_train)])
+    train = slice(0, family.n_train)
+    loss, *_ = process_single_batch(batch, module, torch.nn.MSELoss(), torch.device("cpu"))
+    torch.testing.assert_close(loss, squared[train][supported[train]].mean())
+    assert not torch.isclose(loss, squared[train][centre[train]].mean())
 
 
 @pytest.mark.parametrize(("row", "value"), [(-1, float("nan")), (0, float("inf"))])  # a validation, a training row

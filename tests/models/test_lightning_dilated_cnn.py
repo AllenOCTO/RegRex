@@ -7,6 +7,7 @@ import torch
 from omegaconf import DictConfig, ListConfig
 from torch import Tensor
 
+from regrex.models.base import ModelConstraints
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.utils.sequence_encoding import NUM_BASES
 
@@ -20,6 +21,8 @@ class MockDilatedCNN(torch.nn.Module):
     Mock DilatedCNN for testing.
     Mimics the real model's interface without heavy computation.
     """
+
+    constraints = ModelConstraints("scalar", bin_size=1)  # pooled output, like DilatedCNN
 
     def __init__(self, *, target_names, num_classes, **_kwargs):
         super().__init__()

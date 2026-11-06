@@ -48,6 +48,8 @@ from regrex.models.model_factory import build_model_from_config
 from regrex.training.batch_utils import (
     process_multi_batch,
     process_single_batch,
+    supervised_count,
+    supervised_weighted_mean,
 )
 from regrex.training.freezing import set_train_modes
 from regrex.utils.logger import setup_logger
@@ -444,6 +446,7 @@ class BaseLightningModule(L.LightningModule):
             on_step=is_train,
             on_epoch=True,
             sync_dist=True,
+            batch_size=supervised_count(self.loss_fn, mask),
         )
 
         if is_train:
@@ -519,6 +522,7 @@ class BaseLightningModule(L.LightningModule):
 
         is_train = prefix == "train"
         total_loss = torch.tensor(0.0, device=self.device)
+        counts = {sp: supervised_count(self.loss_fn, masks[sp]) for sp in losses}
         for sp, loss_val in losses.items():
             self.log(
                 f"{prefix}__loss__{sp}",
@@ -527,6 +531,7 @@ class BaseLightningModule(L.LightningModule):
                 on_step=is_train,
                 on_epoch=True,
                 sync_dist=True,
+                batch_size=counts[sp],
             )
             total_loss = total_loss + loss_val
 
@@ -571,13 +576,16 @@ class BaseLightningModule(L.LightningModule):
                     metric.update(outputs[sp], targets[sp], masks[sp])  # type: ignore[operator]
 
         avg_loss = total_loss / len(losses)
+        # The optimisation loss stays the plain mean over species. The logged value is
+        # weighted by supervised count so that it agrees with its epoch weight.
         self.log(
             f"{prefix}__loss",
-            avg_loss,
+            supervised_weighted_mean(losses, counts).detach(),
             prog_bar=True,
             on_step=is_train,
             on_epoch=True,
             sync_dist=True,
+            batch_size=sum(counts.values()),
         )
         return avg_loss
 

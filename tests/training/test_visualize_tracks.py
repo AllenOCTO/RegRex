@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 import torch
 
+from regrex.models.base import ModelConstraints
 from regrex.training.batch_utils import process_multi_batch, process_single_batch
 from regrex.training.callbacks.visualize_tracks import VisualizeTracksCallback
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
@@ -44,6 +45,7 @@ def test_plot_predictions_match_validation_step(mask_source, autocast):
     sample = callback.sample_data[0]
     torch.testing.assert_close(torch.from_numpy(sample["output"]), metric.predictions[0].float())
     torch.testing.assert_close(torch.from_numpy(sample["target"]), metric.targets[0])
+    torch.testing.assert_close(torch.from_numpy(sample["mask"]), metric.masks[0])
     if mask_source != "all":
         assert not torch.allclose(metric.predictions.float(), module(seq))
 
@@ -52,6 +54,7 @@ class _RecordingMetric(torch.nn.Module):
     def update(self, predictions, targets, mask):
         self.predictions = predictions.detach().clone()
         self.targets = targets.detach().clone()
+        self.masks = mask.detach().clone()
 
 
 @pytest.mark.parametrize("multi", [False, True])
@@ -84,6 +87,7 @@ def test_plot_uses_training_coordinate_contract(multi, aligned):
 
 class _SpeciesModel(torch.nn.Module):
     consumes_content_mask = True
+    constraints = ModelConstraints("scalar", bin_size=1)
     bin_size = 1
 
     def forward(self, seq, content_mask=None):
