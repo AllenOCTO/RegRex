@@ -68,33 +68,67 @@ def write_validated_enhancer_summary(
     result: "ValidatedEnhancerResult",
     output_dir: Path,
 ) -> None:
-    """Write the combined validated-enhancer tables and overall comparison plots.
+    """Write the combined validated-enhancer tables and the per-cohort comparison plots.
 
     Writes ``validated_enhancers__summary``, ``validated_enhancers__per_row``,
     ``validated_enhancers__skipped`` and ``validated_enhancers__row_accounting``
-    (parquet + CSV each), plus a per-cell-type top-1 accuracy bar chart across
-    models at ``plots/accuracy_per_celltype_by_model.png``. When the per-row table spans
-    more than one model, also renders an overlay ROC of all models at
-    ``plots/roc_overall.png`` for direct comparison.
+    (parquet + CSV each) with every entry's rows.
+
+    Comparison figures are drawn only inside a declared cohort, because only a
+    cohort's members are scored on one matched population. For each cohort,
+    ``plots/_cohorts/<cohort>/accuracy_per_celltype_by_model.png`` shows the
+    per-cell-type top-1 accuracy of its members and, when it has more than one
+    member, ``plots/_cohorts/<cohort>/roc_overall.png`` overlays their ROC curves.
+    An independent entry (no ``cohort``) is compared with nothing: its one-model
+    accuracy chart goes to its own ``plots/<entry>/`` directory, beside the
+    per-entry figures, named by :func:`entry_plot_subdirs` exactly as the
+    evaluator names it.
 
     Args:
         result: Combined result from :func:`run_evaluation` for a
             validated-enhancer manifest.
         output_dir: Root directory for eval artifacts.
+
+    Raises:
+        ValueError: If two cohorts would share a plot directory (see
+            :func:`cohort_plot_subdirs`).
     """
     from regrex.evaluation.plots import plot_accuracy_per_celltype_by_model, plot_roc_overall
+    from regrex.evaluation.validated_enhancers import COHORT_PLOTS_DIR, cohort_plot_subdirs, entry_plot_subdirs
 
     write_table(result.summary_table, output_dir, "validated_enhancers__summary")
     write_table(result.per_row_table, output_dir, "validated_enhancers__per_row")
     write_table(result.skipped_table, output_dir, "validated_enhancers__skipped")
     write_table(result.accounting_table, output_dir, "validated_enhancers__row_accounting")
 
-    if not result.per_row_table.empty:
-        plots_dir = output_dir / "plots"
-        plots_dir.mkdir(parents=True, exist_ok=True)
-        plot_accuracy_per_celltype_by_model(result.per_row_table, plots_dir / "accuracy_per_celltype_by_model.png")
-        if result.per_row_table["model"].nunique() > 1:
-            plot_roc_overall(result.per_row_table, plots_dir / "roc_overall.png")
+    per_row = result.per_row_table
+    if per_row.empty:
+        return
+    plots_dir = output_dir / "plots"
+    independent = per_row["cohort"].isna()
+
+    cohorts = sorted(per_row.loc[~independent, "cohort"].unique().tolist())
+    for cohort, subdir in cohort_plot_subdirs(cohorts).items():
+        members = per_row[per_row["cohort"] == cohort]
+        cohort_dir = plots_dir / COHORT_PLOTS_DIR / subdir
+        cohort_dir.mkdir(parents=True, exist_ok=True)
+        prefix = f"Cohort '{cohort}'"
+        plot_accuracy_per_celltype_by_model(
+            members, cohort_dir / "accuracy_per_celltype_by_model.png", title_prefix=prefix
+        )
+        if members["model"].nunique() > 1:
+            plot_roc_overall(members, cohort_dir / "roc_overall.png", title_prefix=prefix)
+
+    # Same name set as the evaluator (one accounting row per entry), so the directories match.
+    entry_dirs = entry_plot_subdirs([*result.accounting_table["model"], *per_row["model"]])
+    for name in sorted(per_row.loc[independent, "model"].unique().tolist()):
+        entry_dir = plots_dir / entry_dirs[name]
+        entry_dir.mkdir(parents=True, exist_ok=True)
+        plot_accuracy_per_celltype_by_model(
+            per_row[independent & (per_row["model"] == name)],
+            entry_dir / "accuracy_per_celltype_by_model.png",
+            title_prefix=f"Independent entry '{name}'",
+        )
 
 
 def log_to_wandb(

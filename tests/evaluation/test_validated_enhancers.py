@@ -26,6 +26,8 @@ from regrex.evaluation.metrics_registry import (
 from regrex.evaluation.validated_enhancers import (
     _ScoredEntry,
     _validate_scored_output,
+    cohort_plot_subdirs,
+    entry_plot_subdirs,
     finalize_validated_enhancer_entry,
     model_output_subdir,
     run_validated_enhancer_eval,
@@ -179,6 +181,54 @@ class TestValidatedEnhancerEval:
         assert model_output_subdir("relative/path/with spaces.ckpt") == "with_spaces"
         assert model_output_subdir("/data/foo.pt") == "foo.pt"
         assert model_output_subdir("") == "model"
+        # A name made only of dots must not resolve to the plots directory or its parent.
+        assert model_output_subdir("..") == "model"
+        assert model_output_subdir("/data/..") == "model"
+
+    def test_entry_plot_subdirs_keep_plain_names_without_collisions(self) -> None:
+        names = ["BG-human-enformer", "/data/model-zoo/M1/foo.ckpt", "solo"]
+        assert entry_plot_subdirs(names) == {name: model_output_subdir(name) for name in names}
+
+    @pytest.mark.parametrize(
+        ("names", "expected"),
+        [
+            # The same model in two cohorts, named by cohort.
+            (["c1/m_full", "c2/m_full", "m_no_t1"], {"c1/m_full": "c1_m_full", "c2/m_full": "c2_m_full"}),
+            # An unnamed fan-out over run directories.
+            (["/runA/best.ckpt", "/runB/best.ckpt"], {"/runA/best.ckpt": "runA_best", "/runB/best.ckpt": "runB_best"}),
+            # Same parent and basename: the whole reference is used.
+            (
+                ["/x/a/best.ckpt", "/y/a/best.ckpt"],
+                {"/x/a/best.ckpt": "x_a_best.ckpt", "/y/a/best.ckpt": "y_a_best.ckpt"},
+            ),
+        ],
+    )
+    def test_entry_plot_subdirs_widen_only_colliding_names(self, names: list[str], expected: dict[str, str]) -> None:
+        subdirs = entry_plot_subdirs(names)
+        assert {name: subdirs[name] for name in expected} == expected
+        for name in set(names) - set(expected):
+            assert subdirs[name] == model_output_subdir(name)
+
+    @pytest.mark.parametrize(
+        "names",
+        [
+            ["m a", "m_a"],  # identical after sanitizing; a digest separates them
+            ["Model", "model"],  # case-only difference collides on case-insensitive filesystems
+            ["c1/m_full", "c2/m_full", "c1_m_full"],  # a widened name meets an existing plain one
+        ],
+    )
+    def test_entry_plot_subdirs_are_distinct_and_order_independent(self, names: list[str]) -> None:
+        subdirs = entry_plot_subdirs(names)
+        assert len({subdir.casefold() for subdir in subdirs.values()}) == len(names)
+        assert all(not subdir.startswith("_") and set(subdir) - {"."} for subdir in subdirs.values())
+        assert entry_plot_subdirs(reversed(names)) == subdirs
+
+    def test_cohort_plot_subdirs_sanitize_and_reject_clashes(self) -> None:
+        assert cohort_plot_subdirs(["c1", "pair A", ".."]) == {"c1": "c1", "pair A": "pair_A", "..": "cohort"}
+        with pytest.raises(
+            ValueError, match=r"Cohorts \[\['pair A', 'pair_a'\]\] would share one comparison plot directory"
+        ):
+            cohort_plot_subdirs(["pair A", "pair_a", "c1"])
 
     def test_manifest_validation_missing_and_extra_keys(self, tmp_path) -> None:
         fasta = _write_fasta(tmp_path)

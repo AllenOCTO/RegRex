@@ -46,6 +46,11 @@ def _annotate_hits(per_row: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _prefixed(prefix: str | None, title: str) -> str:
+    """Put ``prefix`` on its own first title line so it never widens the existing title."""
+    return f"{prefix}\n{title}" if prefix else title
+
+
 def _both_classes(y: np.ndarray) -> bool:
     return y.size > 0 and y.min() == 0 and y.max() == 1
 
@@ -95,13 +100,16 @@ def plot_confusion(per_row: pd.DataFrame, out: Path) -> None:
     plt.close(fig)
 
 
-def plot_roc_overall(per_row_full: pd.DataFrame, out: Path, model_col: str = "model") -> None:
+def plot_roc_overall(
+    per_row_full: pd.DataFrame, out: Path, model_col: str = "model", title_prefix: str | None = None
+) -> None:
     """Overall ROC of best_target_score vs is_positive.
 
     When ``model_col`` is present in ``per_row_full`` and contains more than
     one distinct value, one curve is drawn per model; otherwise a single
     overall curve is drawn. Models (or the full table) with only one class
-    present are skipped.
+    present are skipped. ``title_prefix`` (for example the cohort) is the first
+    title line when given.
     """
     # Deferred import avoids a module cycle (validated_enhancers imports this module).
 
@@ -138,7 +146,7 @@ def plot_roc_overall(per_row_full: pd.DataFrame, out: Path, model_col: str = "mo
         curves["overall"] = (is_pos, per_row_full["best_target_score"].to_numpy(dtype=float))
         title = f"Overall ROC (n+={n_pos}, n-={len(is_pos) - n_pos})"
 
-    fig = plot_roc(curves, title=title)
+    fig = plot_roc(curves, title=_prefixed(title_prefix, title))
     fig.savefig(out, dpi=300)
     plt.close(fig)
 
@@ -242,7 +250,9 @@ def plot_min_gap_per_celltype(per_row_positives: pd.DataFrame, out: Path) -> Non
     plt.close(fig)
 
 
-def plot_accuracy_per_celltype_by_model(per_row_full: pd.DataFrame, out: Path, model_col: str = "model") -> None:
+def plot_accuracy_per_celltype_by_model(
+    per_row_full: pd.DataFrame, out: Path, model_col: str = "model", title_prefix: str | None = None
+) -> None:
     """Grouped bar chart of per cell type top-1 accuracy, one bar per model.
 
     A row is a hit when its predicted top-1 track is among the row's target
@@ -256,6 +266,7 @@ def plot_accuracy_per_celltype_by_model(per_row_full: pd.DataFrame, out: Path, m
             ``target_label``, ``predicted_top1_track``, and ``target_tracks``).
         out: Output PNG path.
         model_col: Column identifying the model.
+        title_prefix: Optional context (for example the cohort) shown as the first title line.
     """
     # Deferred import avoids a module cycle (validated_enhancers imports this module).
 
@@ -300,7 +311,10 @@ def plot_accuracy_per_celltype_by_model(per_row_full: pd.DataFrame, out: Path, m
             ordered_colors(table.columns).values()
         ),  # past eight models hues are ordered; labels carry identity
         ylabel="top-1 accuracy",
-        title=f"Per cell type top-1 accuracy by model ({len(models)} model{'s' if len(models) != 1 else ''})",
+        title=_prefixed(
+            title_prefix,
+            f"Per cell type top-1 accuracy by model ({len(models)} model{'s' if len(models) != 1 else ''})",
+        ),
         figsize=(max(4.0, 0.5 * len(labels) + 1.5), 3.0),
     )
     fig.axes[0].set_ylim(0, 1.0)

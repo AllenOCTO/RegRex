@@ -38,6 +38,7 @@ from regrex.evaluation.predictor import (
 from regrex.evaluation.score_source import build_score_source
 from regrex.evaluation.validated_enhancers import (
     ValidatedEnhancerResult,
+    entry_plot_subdirs,
     finalize_validated_enhancer_entry,
     score_validated_enhancer_entry,
     supported_labels,
@@ -410,7 +411,9 @@ def _finalize_scored_entries(scored_entries: list, output_dir: Path) -> Validate
     finalized against the enhancer IDs (and, when requested, target labels)
     retained by every member of that cohort. Membership, the shared sets and
     every per-entry result depend only on the declared cohorts, not on entry
-    order; output rows follow manifest order.
+    order; output rows follow manifest order. Each entry's figures go to its own
+    directory from :func:`entry_plot_subdirs`, so entries whose names share a
+    basename (the same model in two cohorts) never overwrite each other.
 
     Args:
         scored_entries: Scored entries (``_ScoredEntry``) in manifest order.
@@ -430,6 +433,7 @@ def _finalize_scored_entries(scored_entries: list, output_dir: Path) -> Validate
         shared_labels_by_cohort[cohort] = _resolve_shared_labels(members, [member.entry for member in members])
         shared_ids_by_cohort[cohort] = _resolve_shared_enhancer_ids(members, cohort)
 
+    plots_subdirs = entry_plot_subdirs(scored.entry.name for scored in scored_entries)
     results: list[ValidatedEnhancerResult] = []
     for scored in scored_entries:
         cohort = scored.entry.cohort
@@ -445,6 +449,7 @@ def _finalize_scored_entries(scored_entries: list, output_dir: Path) -> Validate
                 output_dir=output_dir,
                 shared_labels=shared_labels,
                 shared_enhancer_ids=shared_enhancer_ids,
+                plots_subdir=plots_subdirs[scored.entry.name],
             )
         )
 

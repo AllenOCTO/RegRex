@@ -809,3 +809,138 @@ class TestValidatedEnhancerCohorts:
         assert result.summary_table.columns.tolist() == ["model", "cohort", "entry_type", "metric", "value"]
         assert _ids(result, "m_full") == ["e1", "e2", "e3", "e4", "e5"]
         assert _accounting(result, "m_full") == (5, 5, 5, 5)
+
+
+# ---------------------------------------------------------------------------
+# Comparison figures are partitioned by declared cohort (T60)
+# ---------------------------------------------------------------------------
+
+NO_T1_MAPPING = {"L0": "t0", "L1": None, "L2": "t2"}
+CLASS_BY_ID = {
+    **dict.fromkeys(("e1", "e3", "e5", "f1", "f3"), "On_Target"),
+    **dict.fromkeys(("e2", "e4", "e6", "f2"), "Off_Target"),
+}
+
+
+def _write_class_table(path: Path, rows: list[tuple[str, str]]) -> str:
+    pd.DataFrame(
+        {
+            "Enhancer ID": [r[0] for r in rows],
+            "Primary TCP": [r[1] for r in rows],
+            "Class": [CLASS_BY_ID[r[0]] for r in rows],
+            "Sequence": "ACGT",
+        }
+    ).to_csv(path, index=False)
+    return str(path)
+
+
+class TestCohortComparisonReporting:
+    """Two cohorts (model ``m_full`` in both) plus one independent entry, through evaluator and reporter."""
+
+    @pytest.fixture()
+    def entries(self, tmp_path: Path) -> dict[str, dict]:
+        t = _write_class_table(tmp_path / "t.csv", TABLE_T)
+        u = _write_class_table(tmp_path / "u.csv", [("e3", "L2"), ("e4", "L0"), ("e5", "L1"), ("e6", "L0")])
+        v = _write_class_table(tmp_path / "v.csv", [("f1", "L0"), ("f2", "L1"), ("f3", "L2")])
+        cls = {"class_column": "Class"}
+        return {
+            "c1/m_full": _ve_entry("m_full", t, name="c1/m_full", cohort="c1", **cls),
+            "m_no_t1": _ve_entry("m_no_t1", t, cohort="c1", target_to_track=dict(NO_T1_MAPPING), **cls),
+            "c2/m_full": _ve_entry("m_full", u, name="c2/m_full", cohort="c2", **cls),
+            "m_full_b": _ve_entry("m_full_b", u, cohort="c2", **cls),
+            "solo": _ve_entry("m_full_b", v, name="solo", **cls),
+        }
+
+    @staticmethod
+    def _comparison_calls(result, report_dir: Path, titles: dict[str, object] | None = None) -> dict[str, pd.DataFrame]:
+        """Run the reporter with both comparison plots replaced by recorders: {relative path: rows passed}."""
+        from regrex.evaluation import plots
+
+        calls: dict[str, pd.DataFrame] = {}
+
+        def record(per_row: pd.DataFrame, out: Path, *args: object, **kwargs: object) -> None:
+            key = out.relative_to(report_dir).as_posix()
+            assert key not in calls, f"{key} drawn twice"
+            assert not args, args
+            calls[key] = per_row.reset_index(drop=True).copy()
+            if titles is not None:
+                titles[key] = kwargs.get("title_prefix")
+
+        with (
+            patch.object(plots, "plot_accuracy_per_celltype_by_model", side_effect=record),
+            patch.object(plots, "plot_roc_overall", side_effect=record),
+        ):
+            write_validated_enhancer_summary(result, report_dir)
+        return calls
+
+    @staticmethod
+    def _rows(per_row: pd.DataFrame) -> list[tuple[str, str]]:
+        return sorted(zip(per_row["model"], per_row["enhancer_id"], strict=True))
+
+    def test_each_comparison_receives_exactly_one_cohort(self, entries: dict[str, dict], tmp_path: Path) -> None:
+        result = _run(list(entries.values()), tmp_path)
+        titles: dict[str, object] = {}
+        calls = self._comparison_calls(result, tmp_path / "report", titles)
+
+        acc, roc = "accuracy_per_celltype_by_model.png", "roc_overall.png"
+        assert sorted(calls) == sorted(
+            [f"plots/_cohorts/c1/{acc}", f"plots/_cohorts/c1/{roc}", f"plots/_cohorts/c2/{acc}"]
+            + [f"plots/_cohorts/c2/{roc}", f"plots/solo/{acc}"]
+        )
+        # c1 shares e1/e3/e4 (m_no_t1 cannot map L1); c2 shares all of table U; solo keeps table V.
+        c1 = [(m, e) for m in ("c1/m_full", "m_no_t1") for e in ("e1", "e3", "e4")]
+        c2 = [(m, e) for m in ("c2/m_full", "m_full_b") for e in ("e3", "e4", "e5", "e6")]
+        for name in (acc, roc):
+            assert self._rows(calls[f"plots/_cohorts/c1/{name}"]) == c1
+            assert self._rows(calls[f"plots/_cohorts/c2/{name}"]) == c2
+        assert self._rows(calls[f"plots/solo/{acc}"]) == [("solo", "f1"), ("solo", "f2"), ("solo", "f3")]
+        # Each figure names what it shows, since legends carry only short model labels.
+        assert titles == {
+            **{f"plots/_cohorts/{c}/{n}": f"Cohort '{c}'" for c in ("c1", "c2") for n in (acc, roc)},
+            f"plots/solo/{acc}": "Independent entry 'solo'",
+        }
+        # The rows passed are the combined table's rows, unchanged; the combined tables keep every entry.
+        assert len(result.per_row_table) == len(c1) + len(c2) + 3
+        assert sorted(result.accounting_table["model"]) == sorted(entries)
+
+    def test_adding_an_independent_entry_leaves_cohort_inputs_unchanged(
+        self, entries: dict[str, dict], tmp_path: Path
+    ) -> None:
+        cohorts_only = [entry for name, entry in entries.items() if name != "solo"]
+        without = self._comparison_calls(_run(cohorts_only, tmp_path / "a"), tmp_path / "a" / "report")
+        with_solo = self._comparison_calls(_run(list(entries.values()), tmp_path / "b"), tmp_path / "b" / "report")
+
+        assert sorted(with_solo) == sorted([*without, "plots/solo/accuracy_per_celltype_by_model.png"])
+        for key, rows in without.items():
+            pd.testing.assert_frame_equal(with_solo[key], rows)
+
+    def test_rendered_layout_has_distinct_paths_and_no_cross_cohort_figure(
+        self, entries: dict[str, dict], tmp_path: Path
+    ) -> None:
+        result = _run(list(entries.values()), tmp_path)
+        out = tmp_path / "out"  # the evaluator's output_dir: per-entry and comparison figures share it
+        write_validated_enhancer_summary(result, out)
+        plots_dir = out / "plots"
+
+        # m_full runs in both cohorts; its two entries keep separate per-entry directories.
+        assert sorted(p.name for p in plots_dir.iterdir()) == sorted(
+            ["_cohorts", "c1_m_full", "c2_m_full", "m_full_b", "m_no_t1", "solo"]
+        )
+        assert not list(plots_dir.glob("*.png")), "no top-level figure mixes cohorts"
+        for cohort in ("c1", "c2"):
+            assert sorted(p.name for p in (plots_dir / "_cohorts" / cohort).iterdir()) == [
+                "accuracy_per_celltype_by_model.png",
+                "roc_overall.png",
+            ]
+        assert (plots_dir / "solo" / "accuracy_per_celltype_by_model.png").stat().st_size > 0
+        for entry_dir in ("c1_m_full", "c2_m_full", "m_full_b", "m_no_t1"):
+            assert (plots_dir / entry_dir / "roc_overall.png").exists()
+            assert not (plots_dir / entry_dir / "accuracy_per_celltype_by_model.png").exists()
+
+    def test_cohort_names_sharing_a_plot_directory_fail_at_manifest_load(self, entries: dict[str, dict]) -> None:
+        clashing = [
+            {**entries["c1/m_full"], "cohort": "pair A"},
+            {**entries["m_no_t1"], "cohort": "pair_a"},
+        ]
+        with pytest.raises(ValueError, match=r"Cohorts \[\['pair A', 'pair_a'\]\] would share one comparison plot"):
+            EvaluationManifest.from_config({"manifest": {"entries": clashing}})
