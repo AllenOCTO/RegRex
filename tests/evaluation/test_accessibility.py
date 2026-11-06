@@ -142,6 +142,8 @@ def test_negative_values_allowed_without_log_transform() -> None:
         {"tracks": []},
         {"max_scatter_points": float("inf")},
         {"scatter_gridsize": 1.5},
+        {"scatter_gridsize": 1},  # accepted before: matplotlib divided by zero rows
+        {"dpi": 0},
         {"heatmap_size": float("nan")},
         {"cmap": "not-a-colormap"},
         {"scatter_size": [7]},
@@ -293,6 +295,72 @@ def test_data_overrides_merge_before_interpolations_resolve() -> None:
     assert resolved.samples_per_specie == 2
     assert resolved.zarr_root == "/elsewhere.zarr"
     assert resolved.split_config.test_chroms == ["chr22"]  # the composed preset is kept
+
+
+def test_manifest_defers_override_interpolations_to_the_composed_data_config() -> None:
+    cfg = OmegaConf.create(
+        {
+            "data": {"batch_size": 12},  # the eval config's own node, not the entry's dataset
+            "manifest": {
+                "entries": [
+                    {
+                        "model": "m.ckpt",
+                        "dataset": "demo/single_species",
+                        "data_overrides": {"batch_size": 2, "samples_per_specie": "${data.batch_size}"},
+                    }
+                ]
+            },
+        }
+    )
+    entry = EvaluationManifest.from_config(cfg).stage1_entries[0]
+    assert entry.data_overrides["samples_per_specie"] == "${data.batch_size}"  # not resolved to the top-level 12
+    resolved = _resolve_data_config(
+        "demo/single_species", seed=1, datamodule="demo/default", data_overrides=entry.data_overrides
+    )
+    assert (resolved.batch_size, resolved.samples_per_specie) == (2, 2)
+
+
+def test_manifest_override_expression_needs_no_matching_eval_config_node() -> None:
+    cfg = OmegaConf.create(
+        {
+            "manifest": {
+                "entries": [
+                    {
+                        "model": "m.ckpt",
+                        "dataset": "demo/single_species",
+                        "data_overrides": {"batch_size": 3, "samples_per_specie": "${data.batch_size}"},
+                    }
+                ]
+            }
+        }
+    )
+    entry = EvaluationManifest.from_config(cfg).stage1_entries[0]  # no top-level data: used to raise
+    resolved = _resolve_data_config(
+        "demo/single_species", seed=1, datamodule="demo/default", data_overrides=entry.data_overrides
+    )
+    assert resolved.samples_per_specie == 3
+
+
+def test_report_identity_separates_inverse_transforms(tmp_path: Path) -> None:
+    config = AccessibilityConfig(dpi=50, heatmap_size=5)
+    kwargs = {
+        "output_dir": tmp_path,
+        "entry_name": "model.ckpt",
+        "model_reference": "model.ckpt",
+        "dataset": "toy",
+        "reporting_space": "coverage",
+        "seed": 42,
+    }
+    for scale in (1.0, 2.0):
+        # Same reporting space, different numbers: the identity must separate them.
+        write_accessibility_report(
+            _bundle(), config, inverse_transform={"name": "scale", "parameters": {"scale": scale}}, **kwargs
+        )
+    reports = sorted((tmp_path / "accessibility").iterdir())
+    assert len(reports) == 2
+    recorded = [json.loads((report / "metadata.json").read_text())["inverse_transform"] for report in reports]
+    assert sorted(entry["parameters"]["scale"] for entry in recorded) == [1.0, 2.0]
+    plt.close("all")
 
 
 def test_large_finite_pearson_uses_stable_library_calculation() -> None:

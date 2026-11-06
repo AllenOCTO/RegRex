@@ -57,8 +57,11 @@ def test_numpy_metrics_drop_rows_without_a_supervised_value() -> None:
         target_names=["a", "b"],
         species=None,
     )
-    expected = _compute_metrics_for_bundle(kept, ["r2", "spearman"], torch.device("cpu"))
-    observed = _compute_metrics_for_bundle(padded, ["r2", "spearman"], torch.device("cpu"))
+    requested = ["r2", "spearman_per_target"]
+    expected = _compute_metrics_for_bundle(kept, requested, torch.device("cpu"))
+    observed = _compute_metrics_for_bundle(padded, requested, torch.device("cpu"))
+    # An unregistered name is skipped silently, so name what actually ran.
+    assert [row["metric"] for row in observed] == requested
     for want, got in zip(expected, observed, strict=True):
         assert got["metric"] == want["metric"]
         np.testing.assert_allclose(got["per_target_values"], want["per_target_values"])

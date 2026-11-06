@@ -18,7 +18,8 @@ only in their checkpoint can be listed compactly.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import copy
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -61,10 +62,58 @@ def _require_entry_fields(raw: Mapping[str, object], required: tuple[str, ...], 
         raise ValueError(msg)
 
 
+#: Keys whose expressions are resolved by their consumer, not by manifest parsing.
+_DEFERRED_INTERPOLATION_KEYS = frozenset({"data_overrides"})
+
+
+def _deferred_nodes(raw: object, prefix: str = "") -> Iterator[tuple[str, object]]:
+    """Yield ``(dotted path, unresolved subtree)`` for every deferred key in *raw*."""
+    if isinstance(raw, dict):
+        for key, value in raw.items():
+            path = f"{prefix}.{key}" if prefix else str(key)
+            if key in _DEFERRED_INTERPOLATION_KEYS:
+                yield path, value
+            else:
+                yield from _deferred_nodes(value, path)
+    elif isinstance(raw, list):
+        for index, value in enumerate(raw):
+            yield from _deferred_nodes(value, f"{prefix}[{index}]")
+
+
+def _restore_deferred(resolved: object, unresolved: object) -> None:
+    """Put each deferred subtree of *unresolved* back over its blanked counterpart."""
+    if isinstance(resolved, dict) and isinstance(unresolved, dict):
+        for key, value in resolved.items():
+            if key in _DEFERRED_INTERPOLATION_KEYS and key in unresolved:
+                resolved[key] = unresolved[key]
+            else:
+                _restore_deferred(value, unresolved.get(key))
+    elif isinstance(resolved, list) and isinstance(unresolved, list) and len(resolved) == len(unresolved):
+        for value, raw_value in zip(resolved, unresolved, strict=True):
+            _restore_deferred(value, raw_value)
+
+
 def _to_plain_mapping(cfg: DictConfig | Mapping[str, Any]) -> dict:
-    """Resolve a Hydra ``DictConfig`` (or plain mapping) to a plain ``dict``."""
+    """Resolve a Hydra ``DictConfig`` (or plain mapping) to a plain ``dict``.
+
+    Everything resolves against the eval config except the deferred keys above.
+    ``data_overrides`` describes the entry's own composed data config, so
+    ``${data.batch_size}`` there must mean the overridden value, not whatever the
+    eval config happens to carry at its top level; resolving it here would read the
+    wrong node, or fail outright when the eval config has no such node. Those
+    subtrees are blanked on a copy before resolution and put back unresolved, for
+    :func:`~regrex.evaluation.evaluator._resolve_data_config` to resolve after the
+    merge.
+    """
     if isinstance(cfg, DictConfig):
+        unresolved = OmegaConf.to_container(cfg, resolve=False) or {}
+        deferred = dict(_deferred_nodes(unresolved))
+        if deferred:
+            cfg = copy.deepcopy(cfg)  # keeps the parent link, so other expressions still resolve
+            for path in deferred:
+                OmegaConf.update(cfg, path, None, merge=False)
         resolved = OmegaConf.to_container(cfg, resolve=True) or {}
+        _restore_deferred(resolved, unresolved)
     else:
         resolved = dict(cfg)
     if not isinstance(resolved, Mapping):

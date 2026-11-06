@@ -63,11 +63,15 @@ class AccessibilityConfig:
             error = "accessibility requires -1 <= vmin < vmax <= 1"
         elif self.cmap not in colormaps:
             error = f"accessibility.cmap is not a registered matplotlib colormap: {self.cmap!r}"
-        elif any(
-            isinstance(value, bool) or not isinstance(value, int) or value <= 0
-            for value in (self.scatter_gridsize, self.dpi)
+        elif isinstance(self.dpi, bool) or not isinstance(self.dpi, int) or self.dpi <= 0:
+            error = "accessibility.dpi must be a positive integer"
+        elif (
+            isinstance(self.scatter_gridsize, bool)
+            or not isinstance(self.scatter_gridsize, int)
+            or self.scatter_gridsize < 2
         ):
-            error = "accessibility point limits, grid size, and dpi must be positive integers"
+            # One hexagon column leaves matplotlib no vertical divisions to bin into.
+            error = "accessibility.scatter_gridsize must be an integer of at least 2"
         elif self.max_scatter_points is not None and (
             isinstance(self.max_scatter_points, bool)
             or not isinstance(self.max_scatter_points, int)
@@ -217,12 +221,20 @@ def write_accessibility_report(
     reporting_space: str,
     seed: int,
     data_config: Mapping[str, object] | None = None,
+    inverse_transform: Mapping[str, object] | None = None,
 ) -> pd.DataFrame:
     """Write plots, labelled matrices, per-track metrics and reproducibility metadata.
 
     Returns the per-track metrics; no predictions are retained by the evaluator
     after reporting this model. Artifacts are isolated by entry/dataset/split/head
-    and report settings, including the reporting space.
+    and report settings, including the reporting space and the inverse transform
+    that produced it: two transforms into the same space give different numbers,
+    so they must not share an output directory.
+
+    Args:
+        inverse_transform: Serialized identity of the transform applied before
+            reporting (a :class:`~regrex.data.targets.target_processing.TargetStageRecord`
+            as a dict), or ``None`` when reporting in model space.
     """
     from regrex.evaluation.plots import plot_accessibility_heatmap, plot_accessibility_scatter
     from regrex.evaluation.validated_enhancers import model_output_subdir
@@ -235,6 +247,7 @@ def write_accessibility_report(
         "split": bundle.split,
         "species": bundle.species,
         "reporting_space": reporting_space,
+        "inverse_transform": dict(inverse_transform) if inverse_transform is not None else None,
         "seed": seed,
         "config": asdict(config),
         # Distinguish entry-specific target arrays, splits and data sources without

@@ -85,8 +85,8 @@ def test_scatter_density_bins_replace_markers(pairs):
     assert fig.axes[1].get_ylabel() == "Points per hexagon (log scale)"
     assert [t.get_text() for t in ax.get_legend().get_texts()] == ["y = x"]  # the diagonal names itself
     plt.close(fig)
-    for bad in (0, True, 2.5):
-        with pytest.raises(ValueError, match="density must be a positive integer"):
+    for bad in (0, 1, True, 2.5):
+        with pytest.raises(ValueError, match="density must be an integer grid size of at least 2"):
             plot_measured_predicted(measured, predicted, density=bad)
     with pytest.raises(ValueError, match="highlight or density, not both"):
         plot_measured_predicted(measured, predicted, density=8, highlight=np.ones(40, dtype=bool))

@@ -22,6 +22,7 @@ from scipy.stats import pearsonr, spearmanr
 from torch.utils.data import DataLoader
 
 from regrex._config.hydra import _compose_config
+from regrex.data.targets.target_transforms import build_target_transform
 from regrex.evaluate import main
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.models.model_zoo import load_model
@@ -251,7 +252,17 @@ def test_transform_settings_relabel_and_rescale_the_report(checkpoint: Path, sto
     assert coverage is not None
     assert set(_rows(coverage_summary, "pearson_across_batch")["reporting_space"]) == {"coverage"}
     assert set(_rows(coverage_summary, "accessibility_pearson")["reporting_space"]) == {"log1p(coverage)"}
-    # The inverse transform is monotone, so ranks (and Spearman) survive it while Pearson moves.
+    # Pin the reported values to the configured transform applied exactly once. Ranks alone would
+    # pass under a wrong scale or a double inversion; these numbers would not.
+    inverse = build_target_transform(SQUASH, TRACKS).inverse
+    as_coverage = [
+        np.log1p(inverse(torch.from_numpy(values).unsqueeze(1)).squeeze(1).numpy()) for values in (measured, predicted)
+    ]
+    for index in range(len(TRACKS)):
+        assert coverage.loc[index, "pearson"] == pytest.approx(
+            pearsonr(as_coverage[0][:, index], as_coverage[1][:, index]).statistic, abs=1e-6
+        )
+    # The transform is monotone, so ranks survive it while Pearson moves.
     _, model_space = _run(_compose(checkpoint, store, tmp_path / "model"))
     assert model_space is not None
     np.testing.assert_allclose(coverage["spearman"], model_space["spearman"], atol=1e-9)

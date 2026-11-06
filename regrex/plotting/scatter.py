@@ -91,7 +91,7 @@ def plot_measured_predicted(
         color: Colour of the base points; defaults to the neutral mark colour.
         size: Marker area in points²; defaults shrink with the number of points.
         alpha: Marker opacity; defaults decrease with the number of points.
-        density: Hexagonal-bin grid size. When set, the pairs are drawn as log-scaled hexagonal
+        density: Hexagonal-bin grid size, at least 2. When set, the pairs are drawn as log-scaled hexagonal
             counts on the sequential palette with a colour bar instead of markers, so dense
             regions stay readable; *highlight*, *color*, *size* and *alpha* do not apply, and the
             point budget is not checked because the bins aggregate the points.
@@ -113,8 +113,9 @@ def plot_measured_predicted(
     if dropped:
         logger.info("Dropping %d non-finite pairs from the scatter plot", dropped)
     if density is not None:
-        if isinstance(density, bool) or not isinstance(density, int) or density <= 0:
-            msg = f"density must be a positive integer grid size, got {density!r}"
+        if isinstance(density, bool) or not isinstance(density, int) or density < 2:
+            # A one-column grid has no vertical divisions, and matplotlib divides by them.
+            msg = f"density must be an integer grid size of at least 2, got {density!r}"
             logger.error(msg)
             raise ValueError(msg)
         if highlight is not None:

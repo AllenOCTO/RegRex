@@ -340,6 +340,7 @@ def _run_stage1_evaluation(
                     reporting_space=reporting_space,
                     seed=seed,
                     data_config=resolved_data,
+                    inverse_transform=transform.record.to_dict() if transform is not None else None,
                 )
                 for metric in ("pearson", "spearman"):
                     values = per_track[metric].dropna().to_numpy()
