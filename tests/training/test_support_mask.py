@@ -3,7 +3,8 @@
 import lightning as L
 import pytest
 import torch
-from torch.utils.data import DataLoader, Dataset
+import torch.distributed as dist
+from torch.utils.data import DataLoader, Dataset, Sampler
 
 from regrex.losses.poisson_multinomial import PoissonMultinomial
 from regrex.models.dilated_cnn import DilatedCNN
@@ -236,6 +237,19 @@ class _Rows(Dataset):
         return {"seq": self.seq[i], "target": self.target[i], "content_mask": self.content_mask[i]}
 
 
+class _EveryOtherRowForThisRank(Sampler):
+    """Rank ``r`` of two draws rows ``r, r + 2, ...``; resolved at iteration time, inside the rank."""
+
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+    def __iter__(self):
+        return iter(range(dist.get_rank(), self.n, 2))
+
+    def __len__(self) -> int:
+        return self.n // 2
+
+
 def test_epoch_validation_loss_is_the_mean_over_supervised_values_not_rows():
     """Three batches of 8 rows: fully supervised, 2 supervised + 6 fill, all fill. Lightning must weight
     them 16 : 4 : 0 (supervised values), not 8 : 8 : 8 (rows)."""
@@ -406,3 +420,57 @@ def test_all_excluded_train_batch_logs_zero_weight_without_nan_or_missing_classe
     torch.testing.assert_close(logged["train__auroc__a_epoch"], expected[0])
     torch.testing.assert_close(logged["train__auroc__b_epoch"], expected[1])
     torch.testing.assert_close(logged["train__auroc_epoch"], expected.mean())
+
+
+@pytest.mark.slow
+def test_ddp_rank_without_supervised_rows_keeps_the_synced_step_and_epoch_values():
+    """Two CPU ranks: rank 0 draws the 8 supervised rows, rank 1 the 8 all-fill rows. ``compute()`` already
+    synchronises the ranks, so the empty rank holds the group's AUROC; the logged step value (mean over
+    ranks) and the epoch value (weight 0 on the empty rank) must both equal the supervised rows alone."""
+    model = _tiny_dilated_cnn()
+    patterns = ["XXXXXXXXXXXXXXXX", "................"] * 8  # even rows supervised, odd rows all fill
+    content_mask = torch.cat([content(p) for p in patterns])
+    torch.manual_seed(3)
+    seq = torch.randint(0, 4, (16, 16))
+    target = torch.nn.functional.one_hot(torch.tensor([0, 0, 1, 1] * 4), 2).unsqueeze(1).float()
+    with torch.no_grad():
+        pred = model(seq, content_mask=content_mask)
+    reference = MulticlassAUROCMetric(num_classes=2, average=None)
+    reference.update(pred[0::2], target[0::2])
+    expected = reference.compute()  # (2,) from the supervised rows alone
+    assert torch.isfinite(expected).all()
+
+    module = BaseLightningModule(
+        mode="single-species",
+        species="test",
+        target_names=["a", "b"],
+        model_config={},
+        optimizer_config={"_target_": "torch.optim.AdamW"},
+        scheduler_config=None,
+        loss_fn_config=None,
+        learning_rate=0.0,
+        train_metrics_config=[
+            {"_target_": "regrex.training.metrics.MulticlassAUROCMetric", "num_classes": 2, "average": None}
+        ],
+        val_metrics_config=[],
+        network=model,
+        loss_fn=torch.nn.MSELoss(),
+    )
+    trainer = L.Trainer(
+        accelerator="cpu",
+        devices=2,
+        strategy="ddp_spawn",
+        max_epochs=1,
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+        use_distributed_sampler=False,  # Lightning's sampler shuffles rows across ranks
+    )
+    loader = DataLoader(_Rows(seq, target, content_mask), batch_size=8, sampler=_EveryOtherRowForThisRank(16))
+    trainer.fit(module, train_dataloaders=loader)
+    logged = trainer.callback_metrics
+    for suffix in ("step", "epoch"):  # at 9c861aa0 the step values were half the reference
+        torch.testing.assert_close(logged[f"train__auroc__a_{suffix}"], expected[0], msg=suffix)
+        torch.testing.assert_close(logged[f"train__auroc__b_{suffix}"], expected[1], msg=suffix)
+        torch.testing.assert_close(logged[f"train__auroc_{suffix}"], expected.mean(), msg=suffix)

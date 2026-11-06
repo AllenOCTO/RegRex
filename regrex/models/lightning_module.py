@@ -465,10 +465,11 @@ class BaseLightningModule(L.LightningModule):
                 value = metric.compute()  # type: ignore[operator]
                 metric.reset()  # type: ignore[operator]
                 if rows == 0:
-                    # No supervised row: the value is undefined (classification gives NaN) and the
-                    # batch has weight 0 in the epoch mean, yet NaN * 0 would still poison Lightning's
-                    # accumulator. Log zeros; the call itself stays so sync_dist keeps ranks in step.
-                    value = torch.zeros_like(value)
+                    # No supervised row here. compute() has already synchronised the ranks, so a finite
+                    # value is the group's and stays; only an undefined one (NaN when no rank had a
+                    # supervised row) is zeroed, because this batch has weight 0 in the epoch mean and
+                    # NaN * 0 would still poison the accumulator. The log call itself stays for sync_dist.
+                    value = torch.where(torch.isfinite(value), value, torch.zeros_like(value))
                 log_key = getattr(metric, "log_key", type(metric).__name__.lower())
                 if getattr(metric, "is_per_target", False):
                     # value is (C,); torchmetrics squeezes a size-1 result to 0-dim, so
@@ -555,10 +556,11 @@ class BaseLightningModule(L.LightningModule):
                     value = metric.compute()  # type: ignore[operator]
                     metric.reset()  # type: ignore[operator]
                     if rows == 0:
-                        # No supervised row: the value is undefined (classification gives NaN) and the
-                        # batch has weight 0 in the epoch mean, yet NaN * 0 would still poison Lightning's
-                        # accumulator. Log zeros; the call itself stays so sync_dist keeps ranks in step.
-                        value = torch.zeros_like(value)
+                        # No supervised row here. compute() has already synchronised the ranks, so a finite
+                        # value is the group's and stays; only an undefined one (NaN when no rank had a
+                        # supervised row) is zeroed, because this batch has weight 0 in the epoch mean and
+                        # NaN * 0 would still poison the accumulator. The log call itself stays for sync_dist.
+                        value = torch.where(torch.isfinite(value), value, torch.zeros_like(value))
                     log_key = getattr(metric, "log_key", type(metric).__name__.lower())
                     if getattr(metric, "is_per_target", False):
                         value = torch.atleast_1d(value)  # size-1 result is squeezed to 0-dim by torchmetrics
