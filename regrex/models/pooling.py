@@ -156,8 +156,8 @@ class FlattenPool(PoolingStrategy):
     deliberately want to keep the central ``n_bins`` of a longer input.
 
     A ``bin_mask`` is not supported (zeroing individual bins is incoherent with fixed
-    position-specific weights); passing one raises. See :class:`PoolingStrategy` on the
-    unwired ``bin_mask`` hook (#260).
+    position-specific weights); passing one raises. See :class:`PoolingStrategy` on when a
+    ``bin_mask`` is needed.
     """
 
     auto_params = ("n_bins",)

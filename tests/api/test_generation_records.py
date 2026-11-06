@@ -337,7 +337,7 @@ def test_captured_trajectory_is_readable_after_reopening(oracle, tmp_path):
 
 
 def test_repeated_settings_do_not_multiply_the_collection_table(oracle, tmp_path):
-    """Review finding T44-R6: a join on the shared run_id made a Cartesian product.
+    """Regression: a join on the shared run_id made a Cartesian product.
 
     run_id deliberately ignores where a run wrote, so one configuration run twice
     shares an id. Joining settings on it paired every candidate with both runs'
@@ -382,7 +382,7 @@ def test_a_root_that_does_not_exist_fails(tmp_path):
 
 
 def test_a_model_with_a_different_window_is_refused(design, tmp_path):
-    """Review finding T44-R5: from_model would centre-pad the designs instead."""
+    """Regression: from_model would centre-pad the designs instead."""
     torch.manual_seed(1)
     wider = create_dilated_cnn(TRACKS, input_length=LENGTH * 2, output_bins=1, **_ARCHITECTURE, **_TINY)
 
@@ -407,7 +407,7 @@ def test_the_refusal_names_what_differs_from_the_recorded_oracle(design):
 
 
 def test_a_model_that_renames_the_tracks_is_refused(design):
-    """Review finding T44-R5: same geometry, different quantities, same column labels."""
+    """Regression: same geometry, different quantities, same column labels."""
     torch.manual_seed(0)
     renamed = create_dilated_cnn(
         [f"other{name[-1]}" for name in TRACKS], input_length=LENGTH, output_bins=1, **_ARCHITECTURE, **_TINY
@@ -534,7 +534,7 @@ def test_a_collection_refuses_an_oracle_its_runs_did_not_use(oracle, tmp_path):
 
 @pytest.mark.parametrize("strategy", ["random", "pad_token"])
 def test_a_selected_candidate_keeps_the_mask_its_reference_had(oracle, tmp_path, strategy):
-    """T45's witness: a padded reference, selected back out of a saved run.
+    """A padded reference, selected back out of a saved run.
 
     The container used to mark all 64 positions as biological content, although
     the reference carried real bases in only part of its window: the designs went

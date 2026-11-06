@@ -96,11 +96,9 @@ def test_retained_indices_already_name_the_draw_at_each_rank():
     """The generator reorders retained_indices with the same permutation it sorts by.
 
     They therefore arrive in the candidates' current order and are the answer as
-    they stand. This test previously asserted the permutation applied *again*,
-    which is the defect the reviewer found as T44-R8: it was written from reading
-    the record code rather than from what the generator actually hands it.
+    they stand; applying the permutation again would reorder them twice.
     ``test_generate_record_integration`` pins the same contract against the real
-    generator, which is what would have caught the mistake.
+    generator rather than against the record code alone.
     """
     results = _results(
         candidate_order="rank",
@@ -148,7 +146,7 @@ def test_candidate_table_falls_back_to_positional_track_names():
 
 
 def test_candidate_table_refuses_to_let_one_track_name_hold_two_columns():
-    """Review finding T44-R9: the second column silently replaced the first.
+    """Regression: the second column silently replaced the first.
 
     Columns are keyed by track name, so two oracles both predicting ``cellA``
     left one ``opt_cellA`` holding the later oracle's numbers and no trace of
@@ -549,7 +547,7 @@ def test_a_run_keeps_the_trajectory_it_wrote_itself(tmp_path):
 
 
 def test_a_design_that_set_nothing_is_not_recorded_as_adenines(tmp_path):
-    """T45's witness: an all-protected run returns an unchanged zero one-hot.
+    """An all-protected run returns an unchanged zero one-hot.
 
     Decoding it by argmax wrote ``AAAA…`` into the record and the FASTA — a
     sequence the optimizer never produced, saved as though it were the result.

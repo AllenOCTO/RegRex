@@ -1,4 +1,4 @@
-"""Requirement grammars and the pure evaluator over synthetic metadata facts (T20 §7 matrix)."""
+"""Requirement grammars and the pure evaluator over synthetic metadata facts."""
 
 from __future__ import annotations
 

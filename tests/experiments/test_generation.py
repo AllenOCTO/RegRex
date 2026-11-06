@@ -151,7 +151,7 @@ def test_unknown_on_target_track_fails_at_construction(oracle, start, tmp_path):
 
 
 def test_omitting_off_target_with_an_objective_is_refused(oracle, start, tmp_path):
-    """Kasia's decision: the scope is required, never chosen for the caller.
+    """The off-target scope is required, never chosen for the caller.
 
     Defaulting it would silently score the design against every other track the
     oracle predicts, which is a scientific choice the caller never made.

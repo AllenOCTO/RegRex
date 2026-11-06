@@ -83,7 +83,7 @@ class _Checkpoint:
     ``reference`` is the string as given, an absolute path for ``local`` (explicit
     local spellings and ``Path`` arguments), or the loader descriptor for ``mapping``.
     ``unprobed`` is a valid Hugging Face repo ID that may also name a local file under
-    ``checkpoint_source="auto"``; D23's probe decides at load. ``huggingface`` is a repo
+    ``checkpoint_source="auto"``; the Hugging Face probe decides at load. ``huggingface`` is a repo
     ID read with ``checkpoint_source="huggingface"``, also probed only at load.
     """
 

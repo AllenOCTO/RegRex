@@ -40,7 +40,8 @@ TRACK = "activity"
 # The scalar task composes no profile-plotting callbacks, so those null overrides do not apply.
 SCALAR_OVERRIDES = [override for override in OVERRIDES if not override.startswith("callbacks.")]
 # Half TinyEncoderModel's 64 bp backbone floor: a head at its encoder cut point (no minimum) must
-# still train, which is the binding rule this PR fixes. The encoder yields ceil(L / 8) bins of 4 channels.
+# still train, because the cut point's constraints, not the backbone's, bind the data length.
+# The encoder yields ceil(L / 8) bins of 4 channels.
 TINY_LENGTH = 32
 TINY_HEAD = {
     "_target_": "regrex.models.readout_head.ScalarReadoutHead",

@@ -967,7 +967,7 @@ class GenericHeadAdapter(_DelegatingAdapter):
             head_factory: Optional callable ``(in_features, num_tracks) -> nn.Module``
                           that builds the replacement head. When provided, it is used
                           directly instead of mirroring the old head's type. When
-                          ``None`` (default), the previous behavior is preserved.
+                          ``None`` (default), the replacement mirrors the old head.
 
         Raises:
             ValueError: If ``head_attr_name`` is missing, the old head type is

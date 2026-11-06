@@ -83,7 +83,7 @@ def _tiny_cnn(target_names: list[str], params: dict[str, Any] = TINY) -> Dilated
 def _save_dilated_cnn(
     path: Path, *, input_length: int, target_names: list[str], seed: int = 0, params: dict[str, Any] = TINY
 ) -> Path:
-    """Save a small DilatedCNN Lightning checkpoint with random nonzero weights (as in the T08 tests)."""
+    """Save a small DilatedCNN Lightning checkpoint with random nonzero weights."""
     torch.manual_seed(seed)
     module = BaseLightningModule(
         mode="single-species",
@@ -814,7 +814,7 @@ def test_checkpoint_rejects_non_geometry_parameters(tiny_checkpoint: Path) -> No
 
 
 # ---------------------------------------------------------------------------
-# 6. Materialization: once per declaration, then the exact live module (D40)
+# 6. Materialization: once per declaration, then the exact live module
 # ---------------------------------------------------------------------------
 def _states_equal(first: BaseModel, second: BaseModel) -> None:
     torch.testing.assert_close(first.state_dict(), second.state_dict())
