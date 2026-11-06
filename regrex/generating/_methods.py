@@ -11,6 +11,17 @@ preparation.
 
 Adding a method means writing one adapter and naming it in :data:`METHODS`;
 nothing in the shared composition, execution or replay code branches on a name.
+
+Names come in three layers. The lowercase identifier (``ledidi``, ``gradabeam``)
+is the configuration value, this package's module and the upstream distribution.
+The display name is how the method's authors spell it (``Ledidi``, ``GrAdaBeam``)
+and is the only spelling that reaches a person, through
+:attr:`GenerationMethod.display_name`. Every type that names a method is then
+``<DisplayName><Role>``: ``LedidiAdapter``, ``GrAdaBeamOracle``,
+``GrAdaBeamWithBudget``. A private helper inside a method's module is named for
+what it does, not for the method the module already names. Upstream classes keep
+whatever spelling their authors chose, which is why ``GradaBeam`` appears inside
+``_gradabeam.py``.
 """
 
 from __future__ import annotations

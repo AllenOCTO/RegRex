@@ -34,7 +34,7 @@ class _StableRolloutNode(RolloutNode):
         return hash((xxhash.xxh64_intdigest(self.seq), self.fitness, self.mutations_per_sequence))
 
 
-class _FeasibleMutationRNG:
+class _BudgetedChoiceRNG:
     """Condition only the pinned sampler's draws, retaining upstream likelihoods.
 
     For mixture p(a) = alpha / M + (1-alpha) g(a), and feasible event F,
@@ -404,8 +404,10 @@ def optimize_gradabeam(
             f"use a rate that rounds to a value in (0, {mutable_count}] at four decimals"
         )
 
-    class FeasibleGrAdaBeam(GradaBeam):
-        rng: np.random.Generator | _FeasibleMutationRNG
+    # ``GradaBeam`` is upstream's spelling of the class. The authors spell the method
+    # GrAdaBeam — gradient-guided AdaBeam — which is the spelling used everywhere else.
+    class GrAdaBeamWithBudget(GradaBeam):
+        rng: np.random.Generator | _BudgetedChoiceRNG
 
         def __init__(self, *args, **kwargs):
             # Upstream initialization retains the configured rate; only rollout
@@ -452,7 +454,7 @@ def optimize_gradabeam(
                 masks.append(allowed)
             rng = cast(np.random.Generator, self.rng)
             try:
-                self.rng = _FeasibleMutationRNG(rng, masks)
+                self.rng = _BudgetedChoiceRNG(rng, masks)
                 children = super().mutate_nodes_gradabeam(feasible_nodes, bounded_edits, bounded_rates)
             finally:
                 self.rng = rng
@@ -466,7 +468,7 @@ def optimize_gradabeam(
     first, second = adapter([initial_text]), adapter([initial_text])
     if first != second:
         _fail("GrAdaBeam oracle is stochastic under the configured context; use deterministic evaluation")
-    search = FeasibleGrAdaBeam(
+    search = GrAdaBeamWithBudget(
         adapter,
         initial_text,
         positions_to_mutate=adapter.mutable_positions,
