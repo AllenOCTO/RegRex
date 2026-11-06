@@ -187,9 +187,10 @@ directly, cache miss and hit, report on/off parity and the transform settings.
   self-correlations of one. A model can reproduce inter-cell-type structure but
   still have poor per-cell-type accuracy; inspect the diagonal and scatter too.
 - **Pooled measured-vs-predicted scatter**: optional hexagonal density counts,
-  identity line, and equal x/y scales. The title carries the median **per-track**
-  Pearson over all retained peaks, not a pooled correlation; the in-axes annotation
-  only counts the plotted pairs. `scatter_per_track: true` writes one additional
+  a `y = x` line named in the legend, and equal x/y scales. The title carries the
+  median **per-track** Pearson over all retained peaks, not a pooled correlation;
+  the in-axes annotation only counts the plotted pairs. The title repeats that count
+  against the total only when sampling actually dropped values. `scatter_per_track: true` writes one additional
   PDF page per cell type, titled with that track's full-data Pearson and Spearman.
 - **Quantitative exports**: both full correlation matrices, the combined matrix,
   and a per-track table (`pearson`, `spearman`, `mae`, `mse`, `n_peaks`). Statistics

@@ -334,8 +334,23 @@ def test_scatter_null_limit_plots_every_value(density: bool) -> None:
             assert ax.collections[0].get_array().sum() == 100
         else:
             assert len(ax.collections[0].get_offsets()) == 100
-        assert "Plotted 100 / 100 values" in ax.get_title(loc="left")
+        assert ax.get_title(loc="left") == "all"  # nothing dropped, so the annotation carries the count
+        assert any("n = 100" in text.get_text() for text in ax.texts)
         assert ax.get_xlabel() == "Measured accessibility [log1p(model)]"
+    finally:
+        plt.close(fig)
+
+
+def test_scatter_title_names_the_sampling_only_when_values_were_dropped() -> None:
+    config = AccessibilityConfig(max_scatter_points=10, density_indication=False)
+    values = np.arange(100, dtype=float)
+    fig = _accessibility_scatter_figure(
+        values, values, config, np.random.default_rng(42), title="sampled", reporting_space="model"
+    )
+    try:
+        ax = fig.axes[0]
+        assert ax.get_title(loc="left") == "sampled\nPlotted 10 of 100 values"
+        assert any("n = 10" in text.get_text() for text in ax.texts)
     finally:
         plt.close(fig)
 

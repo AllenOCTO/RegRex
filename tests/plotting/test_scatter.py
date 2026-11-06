@@ -56,7 +56,7 @@ def test_scatter_draws_finite_points_highlights_and_annotation(pairs):
     text = ax.texts[0].get_text()
     assert text.startswith("n = 38, r = ") and "ρ = " in text
     assert len([line for line in ax.lines if line.get_linestyle() == "--"]) == 1  # identity
-    assert [t.get_text() for t in ax.get_legend().get_texts()] == ["rest", "sig"]
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ["rest", "sig", "y = x"]
     plt.close(fig)
 
 
@@ -70,6 +70,7 @@ def test_scatter_validates_and_warns(pairs):
     outer, ax = plt.subplots()
     assert plot_measured_predicted(measured, predicted, ax=ax, identity=False) is outer
     assert not [line for line in ax.lines if line.get_linestyle() == "--"]
+    assert ax.get_legend() is None  # nothing drawn is worth naming
     plt.close(outer)
 
 
@@ -82,6 +83,7 @@ def test_scatter_density_bins_replace_markers(pairs):
     assert len(hexagons.get_offsets()) < 38
     assert ax.texts[0].get_text().startswith("n = 38")
     assert fig.axes[1].get_ylabel() == "Points per hexagon (log scale)"
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ["y = x"]  # the diagonal names itself
     plt.close(fig)
     for bad in (0, True, 2.5):
         with pytest.raises(ValueError, match="density must be a positive integer"):

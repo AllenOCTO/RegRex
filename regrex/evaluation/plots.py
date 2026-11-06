@@ -104,14 +104,16 @@ def _accessibility_scatter_figure(
 ) -> plt.Figure:
     """Draw one measured-versus-predicted panel of the report.
 
-    Sampling only thins what is drawn, and the seeded ``rng`` keeps it reproducible. The
-    annotation names the plotted count only; ``title`` carries the full-data statistics,
-    so the two never describe different populations under one label.
+    Sampling only thins what is drawn, and the seeded ``rng`` keeps it reproducible. ``title``
+    carries the full-data statistics, and the shared annotation counts the drawn points, so the
+    two never describe different populations under one label. The title names the sampling only
+    when it dropped values, because the annotation already reports the count when it did not.
     """
     n_values = measured.size
     if config.max_scatter_points is not None and n_values > config.max_scatter_points:
         sample = rng.choice(n_values, size=config.max_scatter_points, replace=False)
         measured, predicted = measured[sample], predicted[sample]
+    sampled = measured.size < n_values
     scale = f"log1p({reporting_space})" if config.log_transform else reporting_space
     with publication_style():
         fig = plot_measured_predicted(
@@ -124,7 +126,7 @@ def _accessibility_scatter_figure(
             alpha=config.scatter_alpha,
             xlabel=f"Measured accessibility [{scale}]",
             ylabel=f"Predicted accessibility [{scale}]",
-            title=f"{title}\nPlotted {measured.size:,} / {n_values:,} values",
+            title=f"{title}\nPlotted {measured.size:,} of {n_values:,} values" if sampled else title,
             figsize=(config.scatter_size[0], config.scatter_size[1]),
             max_points=max(measured.size, 1),  # the report's own cap is the budget
         )

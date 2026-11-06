@@ -81,7 +81,7 @@ def plot_measured_predicted(
     Args:
         measured: ``(N,)`` measured values (x axis).
         predicted: ``(N,)`` predicted values (y axis).
-        identity: Draw the ``y = x`` line.
+        identity: Draw the ``y = x`` reference line, labelled in the legend.
         zero_lines: Draw ``x = 0`` and ``y = 0`` reference lines (signed effects).
         highlight: ``(N,)`` boolean mask of points to emphasise.
         highlight_label: Legend text for the highlighted points.
@@ -168,7 +168,7 @@ def plot_measured_predicted(
         ax.axhline(0, color="black", linewidth=0.5, zorder=1)
         ax.axvline(0, color="black", linewidth=0.5, zorder=1)
     if identity:
-        ax.axline((0, 0), slope=1, color=SIGNAL_COLORS["shade"], linestyle="--", linewidth=0.8, zorder=1)
+        ax.axline((0, 0), slope=1, color=SIGNAL_COLORS["shade"], linestyle="--", linewidth=0.8, zorder=1, label="y = x")
     summary = paired_metrics(measured, predicted, metrics)
     text = ", ".join(
         f"{METRIC_LABELS[key]} = {int(value)}" if key == "n" else f"{METRIC_LABELS[key]} = {value:.2f}"
@@ -177,7 +177,7 @@ def plot_measured_predicted(
     ax.text(0.03, 0.97, text, transform=ax.transAxes, ha="left", va="top")
     ax.set_xlabel(xlabel)
     ax.set_ylabel(ylabel)
-    if base_label or highlight_label:
+    if identity or base_label or highlight_label:
         legend_below(ax)
     if title:
         ax.set_title(title)
