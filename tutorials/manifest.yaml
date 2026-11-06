@@ -5,6 +5,13 @@ defaults:
   timeout_minutes: 30
 
 tutorials:
+  - name: api_quick_start
+    title: "Python quick start: from DNA to a plot"
+    execution: gpu
+    gpu_count: 1
+    timeout_minutes: 15
+    minimum_figures: 1
+
   - name: supervised_table_export
     title: Saving a sequence table as a dataset store
     execution: cpu

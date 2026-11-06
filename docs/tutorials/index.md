@@ -1,16 +1,26 @@
 # Tutorials
 
 !!! tip "Choose a starting point"
+    For a first Python result, [list models and plot HBE1 predictions](../generated/tutorials/api_quick_start.ipynb)
+    with public pretrained Enformer weights (CUDA GPU required).
     For real-data training, [prepare the human motor-cortex dataset](../generated/tutorials/build_zarr_peak_regression.ipynb)
     and then [train a DilatedCNN](../generated/tutorials/train_dilated_cnn_peak_regression.ipynb).
     For a public reporter-assay dataset, start with [AlphaGenome on HepG2 lentiMPRA](../generated/tutorials/alphagenome_mpra_finetuning.ipynb).
     Check the data and GPU requirements below before running a notebook.
 
 Each tutorial walks through a workflow with code you can inspect and adapt.
-Start with [installation and W&B setup](../getting-started/installation.md), then
+Start with [installation](../getting-started/installation.md), then
 choose the question you want to explore. Tutorial pages state whether their code
 was executed for the documentation build; source-only previews show code without
 computed results.
+
+## First prediction from Python
+
+[From DNA to a plot](../generated/tutorials/api_quick_start.ipynb) lists registered models,
+loads a real HBE1 sequence, and plots pretrained Enformer CAGE predictions for K562
+and HepG2. **Requirements:** one CUDA GPU and public downloads; no training or W&B
+login. The [compact quick start](../getting-started/quick-start.md#python-api-from-dna-to-a-plot)
+shows the same code and an example figure.
 
 ## Work with real biological data
 

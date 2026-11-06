@@ -299,6 +299,7 @@ expected results, bounded resource requirements, and no implicit side effects.
 
 | Tutorial | CI status | Current value | Work required for public release |
 |----------|-----------|---------------|----------------------------------|
+| Python quick start: from DNA to a plot | GPU | Public pretrained Enformer predicts K562/HepG2 CAGE for a checksum-verified HBE1 sequence; checks track identities and output dimensions | Keep the static Quick Start figure in sync with the executed notebook; this training-overlap locus demonstrates the API, not held-out performance. |
 | Building a peak-regression dataset store | Manual | Human M1 10X Multiome FASTA, peaks and per-cell-type bigWigs; data preparation for the DilatedCNN workflow | Requires the tutorial's S3 files; document download size, access requirements, and runtime before presenting it as a quick public example. |
 | Training a Dilated CNN for peak regression | Manual | Trains on the real human M1 dataset with explicit splits and W&B logging | Requires the preceding store, a BF16-capable CUDA GPU, and a writable W&B project; full 100-epoch run, not a quick CPU demo. |
 | Dilated CNN finetuning | CPU | Self-contained finetuning API scaffold | Either replace synthetic targets with a small public biological dataset and public checkpoint, or retain the explicit scaffold label; add an evaluation figure and expected result. |
@@ -360,6 +361,16 @@ ENABLE_GIT_COMMITTERS=false uv run mkdocs serve
 The generated notebooks in `docs/generated/tutorials/` record the SHA-256 hash
 of their percent-format source. The documentation build rejects executed
 notebooks whose source hash is stale.
+
+### Maintaining the Python quick start
+
+The Quick Start page includes named code sections directly from
+`tutorials/api_quick_start.py` through MkDocs snippets. Edit that source to keep the
+page and executable notebook aligned. Run it with the tutorial runner's
+`--execution gpu --name api_quick_start` selection. The static
+`docs/assets/quick-start-hbe1.png` is the notebook's PNG figure output, exported
+without redrawing or recoloring it; regenerate it when the example changes.
+Its caption must retain the prediction/measurement distinction and training-overlap caveat.
 
 ### Reviewing a PR preview
 

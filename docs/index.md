@@ -16,6 +16,7 @@ Learn how DNA sequence shapes regulatory activity. Train and compare models,
 interpret their predictions, and design candidate enhancers for specific cell types.
 
 [Try it yourself!](#try-it-yourself){ .md-button .md-button--primary }
+[Python quick start](getting-started/quick-start.md#python-api-from-dna-to-a-plot){ .md-button }
 [Install & set up](getting-started/installation.md){ .md-button }
 
 </div>
@@ -25,6 +26,10 @@ interpret their predictions, and design candidate enhancers for specific cell ty
 </div>
 
 ## Try it yourself
+
+**New to the Python API?** [List available models and go from real DNA to a plot](getting-started/quick-start.md#python-api-from-dna-to-a-plot)
+with pretrained Enformer, HBE1, and named K562/HepG2 tracks. The prediction example
+requires a CUDA GPU and public downloads; listing models does not download weights.
 
 Start from a biological question. The links below take you to worked tutorials
 or a focused guide, with data and compute requirements stated up front.
