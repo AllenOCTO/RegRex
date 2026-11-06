@@ -199,9 +199,9 @@ With consent, the run also uploads:
   `optimization_trajectory*.npz` (per-position optimizer state);
 - from the command line, the run config with its inline sequences.
 
-The run logs which case applies when it starts. Consent is recorded in the run's
-configuration but changes neither `run_id` nor candidate ids. It is not carried
-into a replay: `to_yaml` writes `logger: null` and `from_yaml` composes without
+A run with W&B active logs which case applies when it starts. Consent is recorded
+in the run's configuration but changes neither `run_id` nor candidate ids. It is
+not carried into a replay: `to_yaml` writes `logger: null` and `from_yaml` composes without
 consent, so a replay uploads only when asked again.
 
 Everyone with access to the W&B project can read an uploaded artifact, and it stays
