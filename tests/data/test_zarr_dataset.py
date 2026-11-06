@@ -1392,7 +1392,7 @@ def test_training_loop_simulation(toy_zarr_data):
             # Simulate forward pass
             seq = batch["seq"]
             target = batch["target"]
-            # mask is now created dynamically from sequence padding in batch_utils
+            # the mask is created from sequence padding in batch_utils
 
             # Check shapes are correct
             assert seq.shape[0] == 4  # batch size
@@ -1410,7 +1410,7 @@ def test_training_loop_simulation(toy_zarr_data):
 
 
 # ---------------------------------------------------------------------------
-# content_mask and target_mask in dataset items (DP-05)
+# content_mask and target_mask in dataset items
 # ---------------------------------------------------------------------------
 
 

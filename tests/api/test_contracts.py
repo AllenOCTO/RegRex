@@ -1,4 +1,4 @@
-"""Public contracts, not tests of a working data/composition/training runtime."""
+"""Public API contracts: signatures, value records and argument validation."""
 
 from __future__ import annotations
 

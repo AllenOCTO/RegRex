@@ -778,7 +778,7 @@ def test_multi_species_data_and_wrong_inputs_fail(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Review regressions
+# Regressions: setup declarations, adaptation and overrides
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize("model_adaptation", [None, "head", "output_tracks"])
 @pytest.mark.parametrize("setup_adaptation", ["adapter", "output_tracks", "both"])

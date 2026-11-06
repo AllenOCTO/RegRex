@@ -124,7 +124,7 @@ def test_acceptance_matrix(case: str, bundled: dict[str, dict[str, Any]]) -> Non
 
 
 def test_has_target_mask_is_never_a_discovery_fact(bundled: dict[str, dict[str, Any]]) -> None:
-    """A19/A20/A23: a declared target mask capability does not change any outcome."""
+    """A declared target mask capability does not change any outcome."""
     for facts in (HUMAN, COUNTS_PROFILE, CATEGORICAL):
         masked = {**facts, "has_target_mask": True}
         for name in TASKS:
@@ -247,7 +247,7 @@ VALID = {"data": {}, "model": {}, "augment": {}}
 def test_training_grammar_is_closed(
     requires: dict[str, Any], error: type[Exception], match: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A22 plus the remaining forms of the closed grammar, at the validator and at declaration."""
+    """Every remaining form of the closed grammar, at the validator and at declaration."""
     with caplog.at_level(logging.ERROR), pytest.raises(error, match=match) as raised:
         validate_training_requires(requires, "probe")
     assert str(raised.value) in caplog.messages

@@ -726,7 +726,7 @@ class TestPredictOnDesign:
 
     Regression tests for a bug where a declared ``output_bins`` larger than the
     model's actual output caused silent NaN in ``predict_on_design`` (the design
-    slice landed outside the true bin range). The guard now raises instead.
+    slice landed outside the true bin range). The guard raises instead.
     """
 
     def test_short_design_no_nan(self, mock_borzoi_from_hparams):
@@ -751,8 +751,8 @@ class TestPredictOnDesign:
         """When output_bins property doesn't match actual output, raise ValueError.
 
         Regression test: a declared ``output_bins`` larger than the model's
-        actual output previously produced wrong bin indices and silent NaN for
-        short design sequences. Now we fail loudly.
+        actual output would give wrong bin indices and silent NaN for short design
+        sequences, so the guard fails loudly.
         """
         # Mock returns 8 bins, but we claim 16 — simulates the mismatch
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=512, bin_size=32, output_bins=16)

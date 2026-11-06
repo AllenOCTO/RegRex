@@ -84,7 +84,7 @@ def test_root_interpolation_in_a_non_model_generator_field_resolves():
 
 
 def test_detaching_without_resolving_first_loses_the_root(monkeypatch):
-    """The masked-copy shape this replaces: the same subtree cannot resolve ``${fill}``."""
+    """A masked copy of the generator subtree cannot resolve ``${fill}``, which lives at the root."""
     cfg = OmegaConf.create({"fill": {"strategy": "random"}, "generator": {"target_configs": [{"fill": "${fill}"}]}})
 
     masked = OmegaConf.masked_copy(cfg.generator, list(cfg.generator))

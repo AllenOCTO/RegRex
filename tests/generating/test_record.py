@@ -403,9 +403,9 @@ def test_an_all_digit_identity_still_joins_to_its_run(tmp_path):
 def test_writing_a_run_clears_the_flanks_an_earlier_run_left_behind(tmp_path):
     """One directory holds one run; a reader finds the flanks by existence.
 
-    A second run with recording off used to inherit the first run's
-    ``fill_context.npz``, so reopening it reported flanks that belonged to another
-    design and called a re-measurement an exact replay.
+    A second run with recording off must not inherit the first run's
+    ``fill_context.npz``; otherwise reopening it reports flanks that belong to another
+    design and calls a re-measurement an exact replay.
     """
     run = tmp_path / "design"
     config = {"seed": 0, "name": "design"}
@@ -457,7 +457,7 @@ def test_dna_strings_survive_csv_missing_value_inference(tmp_path, sequence):
 
 
 def test_two_runs_that_differ_only_in_their_initial_weights_are_different_runs():
-    """A large tensor used to be recorded by shape and dtype alone.
+    """A large tensor is recorded by its content, not by shape and dtype alone.
 
     Two Ledidi runs started from different initial weights design different
     sequences, so a digest that cannot tell them apart gives two designs one
@@ -487,7 +487,7 @@ def test_an_unsupported_dtype_does_not_break_the_identity():
 
 
 def test_two_fill_placements_are_different_runs():
-    """A live object used to be recorded as its class name, which both of these share."""
+    """A live object is recorded by more than its class name, which both of these share."""
     left = FillConfig(strategy="N", placement="left")
     right = FillConfig(strategy="N", placement="right")
 

@@ -27,7 +27,7 @@ from regrex.models.pooling import masked_mean
 from regrex.utils.sequence_encoding import N_INDEX, NUM_BASES, indices_to_onehot
 
 # ---------------------------------------------------------------------------
-# Helpers – common kwargs dicts (replace the old DilatedCNNConfig fixtures)
+# Helpers – common kwargs dicts
 # ---------------------------------------------------------------------------
 
 
@@ -832,7 +832,7 @@ class TestContentMaskGAP:
             model(seq, content_mask=bad_mask)
 
     def test_none_mask_is_backwards_compatible(self, minimal_kwargs):
-        """content_mask=None reproduces the pre-PR plain-mean GAP exactly."""
+        """content_mask=None gives the plain (unmasked) mean GAP exactly."""
         model = DilatedCNN(**minimal_kwargs)
         model.eval()
         seq = torch.randint(0, 4, (2, minimal_kwargs["input_length"]))
@@ -849,7 +849,7 @@ class TestContentMaskGAP:
             torch.testing.assert_close(model(seq), model(seq, content_mask=full_mask))
 
     def test_padded_gap_de_diluted_and_matches_manual(self, minimal_kwargs):
-        """Core fix: for an N-padded input the masked GAP differs from the diluted one
+        """For an N-padded input the masked GAP differs from the diluted one
         and matches a manual mean over the content-aligned feature positions only."""
         model = DilatedCNN(**minimal_kwargs)
         model.eval()

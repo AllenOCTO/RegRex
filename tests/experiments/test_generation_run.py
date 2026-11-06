@@ -2,9 +2,9 @@
 
 The existing record tests run a real design but only assert its bookkeeping — ids,
 columns, reopen equality — all of which hold perfectly for a run that changed
-nothing. Three defects reached a published PR that way: Ledidi's own ``l=0.1``
-penalised every edit so the API designed **zero** edits, ``fill`` diverged from the
-shipped preset, and ``fill`` could not be resolved at all.
+nothing. Such tests miss, for example, Ledidi's own ``l=0.1`` penalising every edit
+so the API designs **zero** edits, ``fill`` diverging from the shipped preset, and
+``fill`` failing to resolve at all.
 
 So these assert outcomes rather than shapes, and pin the Python API against the
 configuration the CLI ships. Kept small (64 bp, a one-layer oracle, 20 iterations)
@@ -458,8 +458,8 @@ def test_a_short_design_re_predicts_to_what_the_run_recorded(short_design):
     """Regression: predict() padded the design to the model's window first.
 
     That is a different input from the one the run scored, so the numbers drifted
-    for the very same sequences. Only equal-length designs were covered before,
-    where the padding happens to be a no-op.
+    for the very same sequences. Equal-length designs alone would not catch this,
+    because for them the padding is a no-op.
     """
     result, oracle = short_design
 
@@ -669,7 +669,7 @@ def test_a_live_objective_is_not_exported_as_a_runnable_job(saved_oracle, tmp_pa
 
 
 def test_a_run_without_an_objective_is_refused_where_it_is_composed(oracle, tmp_path):
-    """It used to be accepted, then fail mid-run about an argument this API never takes."""
+    """Refused at construction, not mid-run with an error about an argument this API never takes."""
     with pytest.raises(ValueError, match="objective is required"):
         _generation(oracle, tmp_path / "design", objective=None, off_target="none")
 

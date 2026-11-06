@@ -235,7 +235,7 @@ def not_a_model_factory(**params):  # noqa: ANN003, ANN201
 
 
 # ---------------------------------------------------------------------------
-# 1. Offline declaration and preview (paper case 1)
+# 1. Offline declaration and preview
 # ---------------------------------------------------------------------------
 def test_config_only_declaration_is_offline_and_filled_from_data(
     data_packaged: Data, offline: list[MagicMock], monkeypatch: pytest.MonkeyPatch
@@ -354,7 +354,7 @@ def test_enformer_crop_rule_and_length_conflict_share_one_message(tmp_path: Path
 
 
 # ---------------------------------------------------------------------------
-# 3. Heads at declaration (paper case 2)
+# 3. Heads at declaration
 # ---------------------------------------------------------------------------
 def test_checkpoint_with_encoder_head_declares_offline(
     tmp_path: Path, offline: list[MagicMock], monkeypatch: pytest.MonkeyPatch

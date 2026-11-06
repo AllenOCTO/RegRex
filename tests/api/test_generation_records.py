@@ -263,7 +263,7 @@ def test_an_unknown_run_id_is_rejected(sweep):
 
 
 def test_every_candidate_carries_its_runs_settings(sweep):
-    """This is what replaces a regex over the experiment directory name."""
+    """Runs are found from their own records, not by parsing the experiment directory name."""
     table = sweep.candidates
 
     assert len(table) == 12
@@ -520,7 +520,7 @@ def test_a_collection_places_each_design_through_its_own_run(oracle, tmp_path):
 
 
 def test_a_collection_refuses_an_oracle_its_runs_did_not_use(oracle, tmp_path):
-    """The single-run API refuses this; a collection used to accept it."""
+    """A collection refuses this, as the single-run API does."""
     _design(oracle, tmp_path / "runs" / "design")
     runs = GenerationCollection.open(tmp_path / "runs")
     torch.manual_seed(0)
@@ -536,9 +536,9 @@ def test_a_collection_refuses_an_oracle_its_runs_did_not_use(oracle, tmp_path):
 def test_a_selected_candidate_keeps_the_mask_its_reference_had(oracle, tmp_path, strategy):
     """A padded reference, selected back out of a saved run.
 
-    The container used to mark all 64 positions as biological content, although
-    the reference carried real bases in only part of its window: the designs went
-    through a string round trip that had no way to say "not content here".
+    The reference carries real bases in only part of its window, and the selected
+    container marks only those as biological content; a string round trip could not
+    say "not content here" and would mark all 64 positions.
     """
     half = LENGTH // 2
     reference = torch.full((1, half), -1, dtype=torch.long)

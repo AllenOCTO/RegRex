@@ -295,7 +295,7 @@ class TestLoadModelFromPretrainedHuggingfaceCheckpoint:
     def test_finetuned_checkpoint_rebuilds_generically(
         self, _mock_token, _mock_list, mock_hf_download, mock_generic, tmp_path
     ):
-        """A finetuning-format checkpoint (no model_config target) no longer needs an architecture."""
+        """A finetuning-format checkpoint (no model_config target) needs no architecture."""
         from regrex.models.checkpoint_utils import load_model_from_pretrained
 
         ckpt = _save_lightning_checkpoint(tmp_path / "model.ckpt", {}, finetuning_config={"adapter": {}})
