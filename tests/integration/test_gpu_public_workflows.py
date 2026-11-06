@@ -46,18 +46,14 @@ import pytest
 import torch
 import torch.distributed as dist
 import torch.nn.functional as F
-import yaml
 from huggingface_hub import hf_hub_download
 
 import regrex as rr
 import regrex.experiments as rexp
-from regrex._config import _config_path
 from regrex.data import SequenceData
-from regrex.data.storage.annotation_access import add_split
-from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.models.enformer import EnformerWrapper
 from regrex.models.head_adapters import EnformerAdapter
-from tests.data.store_helpers import make_store
+from tests.experiments.training_run_helpers import bounded_overrides, reduced_model_config, split_data
 from tests.integration import training_run_witness as witness
 
 ENFORMER_REPO = "EleutherAI/enformer-official-rough"
@@ -72,40 +68,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 _ON_GPU = torch.cuda.is_available()
 # Bounded runs: no W&B, no plotting callbacks. With a CUDA device the packaged trainer defaults
 # (`accelerator: auto`, `precision: bf16-mixed`) stay in force; without one the fit is CPU fp32.
-OVERRIDES = (
-    "~logger",
-    *(() if _ON_GPU else ("trainer.accelerator=cpu", "trainer.precision=32")),
-    "trainer.devices=1",
-    "trainer.enable_progress_bar=false",
-    "trainer.enable_model_summary=false",
-    "data.pin_memory=false",
-    "matmul_precision=null",
-    "callbacks.correlation_heatmap=null",
-    "callbacks.visualize_tracks=null",
-)
+OVERRIDES = bounded_overrides(cpu=not _ON_GPU)
 PRETRAINED_HEAVY = pytest.mark.heavy(
     f"downloads the pretrained Enformer weights (~1 GB) from the Hugging Face Hub ({ENFORMER_REPO}) "
     "and runs the full 251M-parameter model at 196,608 bp: ~5 GB of GPU memory, slow on a CPU"
 )
 _DDP_WORLD_SIZE = 2
 _DDP_TIMEOUT = 900  # two interpreters import torch and Lightning, then one short fit
-
-
-def _split_data(
-    root: Path, name: str, n_train: int, n_val: int, input_length: int, output_bins: int
-) -> tuple[str, rr.Data]:
-    """A synthetic single-species store whose ``fold_0`` split puts the first rows in training."""
-    store = make_store(
-        root / f"{name}.zarr",
-        species="human",
-        n_sequences=n_train + n_val,
-        input_length=input_length,
-        output_bins=output_bins,
-        track_ids=TRACKS,
-    )
-    add_split(store, "human", "fold_0", ["train"] * n_train + ["val"] * n_val, description="Synthetic fold.")
-    publish_target_metadata(store, "human", {"target": {"kind": "continuous"}})
-    return store, rr.Data(store).select(species="human").split("fold_0")
 
 
 def _changed(before: dict[str, torch.Tensor], after: dict[str, torch.Tensor]) -> set[str]:
@@ -204,7 +173,15 @@ def _poisson_nll(config, predictions: torch.Tensor, targets: torch.Tensor) -> fl
 @PRETRAINED_HEAVY
 def test_pretrained_enformer_head_finetune_through_training_run(tmp_path, request):
     n_train, n_val = 4, 2
-    _, data = _split_data(tmp_path, "finetune", n_train, n_val, ENFORMER_INPUT_LENGTH, ENFORMER_OUTPUT_BINS)
+    _, data = split_data(
+        tmp_path,
+        "finetune",
+        n_train=n_train,
+        n_val=n_val,
+        input_length=ENFORMER_INPUT_LENGTH,
+        output_bins=ENFORMER_OUTPUT_BINS,
+        tracks=TRACKS,
+    )
     model = rr.Model("enformer", checkpoint=ENFORMER_CHECKPOINT, head="enformer", data=data)  # built by the run
     started = time.monotonic()
     training = rexp.Training(
@@ -308,18 +285,13 @@ def test_pretrained_enformer_head_finetune_through_training_run(tmp_path, reques
 
 def _tiny_enformer_config_dir(root: Path) -> Path:
     """The packaged ``model/enformer.yaml`` at reduced width (74k parameters) as ``model/tiny_enformer.yaml``."""
-    config = yaml.safe_load((Path(_config_path()) / "model" / "enformer.yaml").read_text())
     width = {"dim": 48, "dim_divisible_by": 8, "depth": 1, "heads": 2, "attn_dim_key": 8}
     geometry = {
         "input_length": witness.INPUT_LENGTH,
         "output_bins": witness.OUTPUT_BINS,
         "target_length": witness.OUTPUT_BINS,
     }
-    (root / "conf" / "model").mkdir(parents=True)
-    (root / "conf" / "model" / f"{witness.MODEL_CONFIG}.yaml").write_text(
-        yaml.safe_dump({**config, **width, **geometry})
-    )
-    return root / "conf"
+    return reduced_model_config(root, "enformer", {**width, **geometry})
 
 
 def _run_rank_script(out: Path, store: str, conf: Path, val_start: int, backend: str) -> str:
@@ -379,7 +351,15 @@ def _ddp_backends() -> list:
 @pytest.mark.parametrize("backend", _ddp_backends())
 def test_training_run_trains_a_real_model_on_two_ranks(tmp_path, request, backend):
     n_train, n_val, batch_size = 8, 4, 4
-    store, data = _split_data(tmp_path, "ddp", n_train, n_val, witness.INPUT_LENGTH, witness.OUTPUT_BINS)
+    store, data = split_data(
+        tmp_path,
+        "ddp",
+        n_train=n_train,
+        n_val=n_val,
+        input_length=witness.INPUT_LENGTH,
+        output_bins=witness.OUTPUT_BINS,
+        tracks=TRACKS,
+    )
     conf = _tiny_enformer_config_dir(tmp_path)
     out = tmp_path / backend
     started = time.monotonic()
