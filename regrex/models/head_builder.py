@@ -470,6 +470,11 @@ class AttachedHeadModel(BaseAdapter):
         return isinstance(getattr(self.readout, "pooling", None), AdaptiveAvgPoolFlatten)
 
     @property
+    def cut_point(self) -> CutPoint:
+        """The backbone cut point the head reads; its constraints bound the input length, not the backbone's."""
+        return self._cut
+
+    @property
     def input_length(self) -> int:
         """Input length in bp the head was built for (the data length)."""
         return self._input_length
