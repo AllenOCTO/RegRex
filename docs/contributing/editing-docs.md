@@ -313,11 +313,3 @@ priority. Publishing a `regrex-bio-vX.Y.Z` release creates or updates the
 immutable numbered version, moves `stable`, and points the site root at
 `stable`. Manual redeployment accepts only `main`, `dev`, or an existing
 `regrex-bio` release tag.
-
-#### Testing workflow changes before merge
-
-During development, the validation and Beaker workflows have temporary push
-triggers for `feat/tutorial-docs-pipeline`. Branch pushes validate source-only
-documentation and the Beaker specification without reading
-`BEAKER_TOKEN_TEMP`. Remove both temporary push triggers and restore trusted
-tooling checkout to `dev` before merging.
