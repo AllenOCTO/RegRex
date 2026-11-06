@@ -528,7 +528,7 @@ def test_repo_id_is_unprobed_until_build_and_keeps_error_type(data32: Data, monk
     model = Model("dilated_cnn", checkpoint="org/private-model", data=data32)
     preview = model._preview()
     assert preview["checkpoint"]["kind"] == "unprobed"
-    assert "resolved at load (D23)" in preview["checkpoint"]["resolution"]
+    assert "the Hub probe decides at load" in preview["checkpoint"]["resolution"]
     assert model.input_length_fixed is True
     with pytest.raises(ValueError, match="known after loading"):
         _ = model.input_length

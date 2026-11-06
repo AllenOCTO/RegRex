@@ -634,7 +634,7 @@ def _preview(declaration: _Declaration) -> dict[str, Any]:
         if checkpoint is None
         else {
             **checkpoint.config(),
-            "resolution": "Hugging Face or local path, resolved at load (D23)"
+            "resolution": "Hugging Face repo or local path; the Hub probe decides at load"
             if checkpoint.kind == "unprobed"
             else "resolved and loaded when the model is materialized",
         },

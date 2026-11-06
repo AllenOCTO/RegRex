@@ -442,7 +442,7 @@ def test_unsupported_operations_are_logged_and_do_not_write(
         caplog.clear()
         with (
             caplog.at_level(logging.ERROR),
-            pytest.raises(NotImplementedError, match="contract-only scaffolding") as error,
+            pytest.raises(NotImplementedError, match=r" is not implemented\.$") as error,
         ):
             operation()
         assert str(error.value) in caplog.messages
