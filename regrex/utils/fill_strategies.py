@@ -72,8 +72,8 @@ class FillConfig:
         seed: Seed for stochastic strategies (``random``, ``dinucleotide_shuffle``,
             and seeded ``quiet_locus`` sampling). ``None`` is non-reproducible and warns.
         include_fill_in_signal: Controls whether the pooled/extracted model output
-            includes fill positions. ``None`` (default) preserves the historical
-            behaviour (insert-only for binned models); see
+            includes fill positions. ``None`` (default) pools the insert only for
+            binned models; see
             :meth:`~regrex.models.base.BaseModel.predict_on_design`.
         resample_each_call: In generation, whether to rebuild context on every oracle
             call. ``False`` keeps one context fixed within a design run so prediction

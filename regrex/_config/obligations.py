@@ -2,7 +2,8 @@
 
 Metadata evaluation (:mod:`regrex._config.requirements`) never reports these as ``PASS``.
 They depend on a loss's or recipe's runtime semantics, such as a Poisson loss's input
-space, and are recorded here so the later runner can enforce them.
+space, and are recorded here so the training runner (:mod:`regrex.training.execution`) can
+enforce them.
 """
 
 from __future__ import annotations

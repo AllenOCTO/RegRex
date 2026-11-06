@@ -461,7 +461,7 @@ def _declare_head(
 def _classify_checkpoint(
     checkpoint: str | Path | Mapping[str, object], source: CheckpointSource, context: _ConfigContext
 ) -> _Checkpoint:
-    """Classify a checkpoint offline (K6) with the shared resolver's rules for *source*.
+    """Classify a checkpoint offline with the shared resolver's rules for *source*.
 
     A mapping is an inline loader descriptor and a ``Path`` is always local, so an
     explicit *source* that contradicts either form raises instead of reinterpreting it.

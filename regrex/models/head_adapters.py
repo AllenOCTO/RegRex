@@ -347,7 +347,7 @@ class BorzoiAdapter(BaseAdapter):
         super().__init__(model, num_tracks)
 
         # Warn about unused kwargs (e.g., post_transformer_embed from Enformer configs).
-        # head_factory is now an explicit parameter, so it is never silently swallowed here.
+        # head_factory is an explicit parameter, so these kwargs never contain it.
         if kwargs:
             logger.debug(f"Ignoring unused kwargs for BorzoiAdapter: {list(kwargs.keys())}")
 

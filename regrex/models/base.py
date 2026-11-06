@@ -572,7 +572,7 @@ class BaseModel(ABC, nn.Module):
         includes fill positions:
 
         - binned models (``output_bins > 1``): ``None``/``False`` extract the insert
-          bins only (historical behaviour); ``True`` returns all output bins.
+          bins only (the default); ``True`` returns all output bins.
         - scalar/GAP models (``output_bins == 1``): models that consume content masks
           exclude fill for ``None``/``False`` and include it for ``True``. Models without
           masked pooling include fill for ``None``/``True`` and reject explicit ``False``.

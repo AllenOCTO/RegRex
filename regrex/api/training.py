@@ -1,4 +1,4 @@
-"""Training contracts and shallow result records, without a runner or composition."""
+"""Training contracts and shallow result records; composition and execution live in :mod:`regrex.training`."""
 
 from __future__ import annotations
 

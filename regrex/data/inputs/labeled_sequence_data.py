@@ -27,10 +27,9 @@ class LabeledSequenceData(SequenceData):
     """A :class:`SequenceData` with an aligned integer class label per sequence.
 
     Padding defaults to ``N`` (:data:`N_INDEX`) rather than ``SequenceData``'s ``-1``.
-    Masked pooling has since landed: a GAP model excludes fill from its pool via
+    The pad value does not affect training: a GAP model excludes fill from its pool via
     ``content_mask`` (no dilution) and the loss-side bin mask keeps a single-bin sample
-    on any content (no drop), so the pad value no longer affects training. ``N`` padding
-    is retained only pending the follow-up flip to the pad-token.
+    on any content (no drop).
     """
 
     def __init__(

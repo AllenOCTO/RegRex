@@ -44,7 +44,7 @@ def compute_specificity(
         species: Species group inside the zarr.
         method: Score to compute (``"gini"`` or ``"proportion"``).
         rule: Rule to derive ``is_specific`` from the score. Only ``"std"``
-            (``mean + std_threshold * std``) is shipped in v1.
+            (``mean + std_threshold * std``) is supported.
         std_threshold: Threshold in standard deviations above the mean.
         aggregator: Reduction across the ``output_bins`` axis when ``output_bins > 1``.
         chunk_size: Number of sequences read per streaming block.

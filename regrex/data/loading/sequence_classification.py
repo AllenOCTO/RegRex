@@ -9,15 +9,13 @@ Table reading, splitting, and dataloaders come from
 categorical target hooks. Encoding is delegated to
 :class:`~regrex.data.inputs.labeled_sequence_data.LabeledSequenceData`
 (a :class:`~regrex.data.inputs.sequence_data.SequenceData` subclass), so it reuses the shared
-crop/pad/validate path. Two conventions keep it compatible with the existing training
-pipeline unchanged:
+crop/pad/validate path. Two conventions let the shared training pipeline serve it
+unmodified:
 
 * Padding uses ``N`` (``pad_value=N_INDEX``, one-hot ``[0, 0, 0, 0]``) rather than
-  ``-1``. Masked pooling has since landed: a GAP model excludes fill from its pool via
-  ``content_mask`` (so short sequences are no longer diluted) and the loss-side bin
-  mask keeps a single-bin sample on any content (so it is no longer dropped). The pad
-  value therefore no longer affects masking; ``N`` padding is retained only pending the
-  follow-up flip to the pad-token.
+  ``-1``. The pad value does not affect masking: a GAP model excludes fill from its pool
+  via ``content_mask`` (so short sequences are not diluted) and the loss-side bin mask
+  keeps a single-bin sample on any content (so it is not dropped).
 * Targets are shaped ``(1, C)`` (one bin, C classes) so ``process_single_batch``'s
   crop/mask path is a no-op and ``select_valid_bins`` yields ``(B, C)`` logits and
   one-hot targets — exactly what ``CrossEntropyLoss`` (class-probability targets)

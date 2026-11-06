@@ -1,8 +1,7 @@
 """
 Main script for sequence generation using Ledidi optimization.
 
-This refactored script uses the new modular architecture with separate
-sequence providers, generator classes, and configurable models.
+Sequence providers, generator classes and models are configured separately.
 """
 
 import hydra
@@ -56,7 +55,7 @@ def _replayable_config(cfg: DictConfig) -> dict:
 
 @hydra.main(version_base=None, config_path=_config_path(), config_name="config_generate")
 def main(cfg: DictConfig):
-    """Main generation function with new modular architecture."""
+    """Run one sequence-generation job from the composed config."""
     load_dotenv()
 
     # Seed every source of randomness in the run: sequence providers, design fill,

@@ -5,7 +5,7 @@ inline pieces; ``InferenceTask`` declares an inference recipe from a ``method/``
 preset that declares inference capability. Both hold task-specific options and
 requirements without building components. ``Training`` binds a Model, Data and a
 training recipe into one run on the CLI's training configuration: it composes,
-previews and exports, and does not execute yet. ``Generation`` binds a Model and a
+previews, exports and runs it as a single stage. ``Generation`` binds a Model and a
 sequence container into one Ledidi design run, composes and validates it, and runs
 it on the CLI's generation core.
 """
