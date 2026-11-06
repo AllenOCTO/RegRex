@@ -33,6 +33,7 @@ import math
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -159,6 +160,19 @@ def _assert_pinned_weights(
     assert not missing, f"{label}: {len(missing)} pinned tensors are not in the state, e.g. {missing[:3]}"
     _assert_same_state({name: state[names[name]] for name in pinned}, pinned, label)
     return names
+
+
+@pytest.fixture(autouse=True)
+def _release_probe():
+    """Drop the last probe after each test: it holds the full state snapshots (~2 GB for Enformer)."""
+    yield
+    witness.FitProbe.latest = None
+
+
+def _loopback_interface() -> str | None:
+    """The loopback interface name (``lo`` on Linux, ``lo0`` on macOS), if the OS reports one."""
+    names = {name for _, name in socket.if_nameindex()}
+    return next((name for name in ("lo", "lo0") if name in names), None)
 
 
 def _record(request: pytest.FixtureRequest, **properties: object) -> None:
@@ -321,7 +335,11 @@ def _run_rank_script(out: Path, store: str, conf: Path, val_start: int, backend:
         f"--world-size={_DDP_WORLD_SIZE}",
         *(["--cpu"] if backend == "gloo" else []),
     ]
-    env = {**os.environ, "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "GLOO_SOCKET_IFNAME": "lo"}
+    env = {**os.environ, "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
+    # Keep Gloo's rendezvous on the loopback interface (a multi-homed host may otherwise pick an
+    # interface that does not route to itself) unless the caller already chose one.
+    if "GLOO_SOCKET_IFNAME" not in env and (loopback := _loopback_interface()) is not None:
+        env["GLOO_SOCKET_IFNAME"] = loopback
     if backend == "gloo":
         env["CUDA_VISIBLE_DEVICES"] = ""
     process = subprocess.Popen(
@@ -422,12 +440,14 @@ def test_training_run_trains_a_real_model_on_two_ranks(tmp_path, request, backen
     expected = _poisson_nll(results[0]["loss"], finals[0]["predictions"], targets)
     assert val_loss == pytest.approx(expected, rel=1e-2 if backend == "nccl" else 1e-3), (val_loss, expected)
 
-    # One checkpoint, written once, that both ranks restore and reload to the same predictions.
+    # One checkpoint set, identical on both ranks, that both ranks restore and reload to the same
+    # predictions. (Which rank wrote a file is not observed; a second writer would normally leave a
+    # versioned duplicate, which is rejected.)
     assert results[0]["best_checkpoint"] == results[1]["best_checkpoint"] and best.is_file()
     assert results[0]["artifacts"] == results[1]["artifacts"]
     written = sorted(p.name for p in (out / "run" / "checkpoints").glob("*.ckpt"))
     assert written == results[0]["artifacts"], written
-    assert not any(re.search(r"-v\d+\.ckpt$", name) for name in written), written  # no second writer's copy
+    assert not any(re.search(r"-v\d+\.ckpt$", name) for name in written), written  # no versioned duplicate
     saved = {k.removeprefix("model."): v for k, v in checkpoint["state_dict"].items() if k.startswith("model.")}
     assert end[0].keys() <= saved.keys()  # a state dict also lists aliased submodules under their other names
     saved = {n: saved[n] for n in end[0]}
@@ -505,15 +525,16 @@ def test_pretrained_enformer_inference_on_cuda_matches_independent_references(re
         assert torch.isfinite(predictions).all() and (predictions >= 0).all()
         assert predictions.std(dim=1).min() > 0 and not torch.allclose(predictions[0], predictions[1])
 
-        # Track identity and order: the human head's names are the published targets table, in order.
+        # Track identity and order: the human head's names are the published targets table's rows, in
+        # order, each named by its description and its unique identifier (descriptions repeat).
         names = model.target_names["human"]
         table = pd.read_csv(str(files("regrex.data") / "enformer_targets" / "targets_human.txt"), sep="\t")
-        assert len(names) == len(table) == ENFORMER_HUMAN_TRACKS
-        assert all(
-            n.startswith(d.replace(" ", "_").replace(":", "_"))
-            for n, d in zip(names, table["description"], strict=True)
-        )
-        assert names[0].startswith("DNASE_") and any(n.startswith("CAGE_") for n in names)
+        assert len(table) == ENFORMER_HUMAN_TRACKS
+        expected = [
+            f"{description.replace(' ', '_').replace(':', '_')}__{identifier}"
+            for description, identifier in zip(table["description"], table["identifier"], strict=True)
+        ]
+        assert list(names) == expected
 
         # Sample order: the batch reversed gives the predictions reversed.
         with torch.no_grad():

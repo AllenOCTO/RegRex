@@ -126,6 +126,8 @@ def test_gpu_tests_command_allows_one_empty_pass_but_not_two(
         'case " $* " in *" --run-heavy "*) exit "$HEAVY_STATUS" ;; *) exit "$SUITE_STATUS" ;; esac\n'
     )
     (stubs / "uv").chmod(0o755)
+    (stubs / "nproc").write_text("#!/usr/bin/env bash\necho 2\n")  # the command's only other Linux-specific tool
+    (stubs / "nproc").chmod(0o755)
     output, repo = tmp_path / "output", tmp_path / "repo"
     output.mkdir()
     repo.mkdir()
