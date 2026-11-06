@@ -731,6 +731,25 @@ class TestAllExcludedBatchKeepsTrackShape:
             metric.compute(), pearson_correlation_per_sequence_per_target(pred2, target2).mean(0)
         )
 
+    def test_per_sequence_pearson_empty_state_matches_the_populated_dtype(self):
+        """BF16 predictions with FP32 targets give FP32 correlations; the ``(0, C)`` entry of an
+        all-excluded batch must match, or DDP cannot concatenate the ranks' states."""
+        pred = torch.randn(3, 4, 2).to(torch.bfloat16)
+        target = torch.randn(3, 4, 2)
+        populated = PearsonCorrPerSequencePerTarget()
+        populated.update(pred, target, torch.ones(3, 4, 2, dtype=torch.bool))
+        empty = PearsonCorrPerSequencePerTarget()
+        empty.update(pred, torch.full_like(target, float("nan")), torch.zeros(3, 4, 2, dtype=torch.bool))
+        assert empty.corrs[0].dtype == populated.corrs[0].dtype == torch.float32
+
+    @pytest.mark.parametrize("cls", [MulticlassAUROCMetric, MultilabelAUROCMetric])
+    def test_per_class_classification_metric_keeps_the_class_axis(self, cls):
+        metric = cls(num_classes=3, average=None)
+        metric.update(torch.randn(4, 1, 3), torch.full((4, 1, 3), float("nan")), torch.zeros(4, 1, 3, dtype=torch.bool))
+        value = metric.compute()
+        assert value.shape == (3,)
+        assert torch.isnan(value).all()
+
     @pytest.mark.parametrize("cls", [PearsonCorrAcrossBatchPerTarget, ConcordanceCorrelationCoefficient])
     def test_row_level_metrics_return_one_zero_per_target(self, cls):
         pred, target, _ = _scalar_batch_with_two_excluded_rows()

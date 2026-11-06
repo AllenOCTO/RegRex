@@ -15,7 +15,7 @@ from regrex.training.batch_utils import (
     supervised_weighted_mean,
     support_mask_from_content,
 )
-from regrex.training.metrics import PearsonCorrAcrossBatchPerTarget
+from regrex.training.metrics import MulticlassAUROCMetric, PearsonCorrAcrossBatchPerTarget
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
 
 # Eight positions 0..7. A one-bin crop of eight 1 bp bins selects position 3
@@ -357,3 +357,52 @@ def test_epoch_train_metric_is_weighted_by_supervised_rows_not_batch_rows():
     for name, value in before.items():
         torch.testing.assert_close(model.state_dict()[name], value, msg=name)
     torch.testing.assert_close(trainer.callback_metrics["train__corr_epoch"], expected)
+
+
+def test_all_excluded_train_batch_logs_zero_weight_without_nan_or_missing_classes():
+    """Two training batches of 8 rows: fully supervised, then all-fill. The second has weight 0 in the
+    epoch mean, so its undefined AUROC must not reach the accumulator as NaN, and a per-class metric
+    must still log every class instead of failing on the second one."""
+    model = _tiny_dilated_cnn()
+    patterns = ["XXXXXXXXXXXXXXXX"] * 8 + ["................"] * 8
+    content_mask = torch.cat([content(p) for p in patterns])
+    torch.manual_seed(3)
+    seq = torch.randint(0, 4, (16, 16))
+    target = torch.nn.functional.one_hot(torch.tensor([0, 1] * 8), 2).unsqueeze(1).float()
+    with torch.no_grad():
+        pred = model(seq, content_mask=content_mask)
+    reference = MulticlassAUROCMetric(num_classes=2, average=None)
+    reference.update(pred[:8], target[:8])
+    expected = reference.compute()  # (2,) from the supervised batch alone
+    assert torch.isfinite(expected).all()
+
+    module = BaseLightningModule(
+        mode="single-species",
+        species="test",
+        target_names=["a", "b"],
+        model_config={},
+        optimizer_config={"_target_": "torch.optim.AdamW"},
+        scheduler_config=None,
+        loss_fn_config=None,
+        learning_rate=0.0,  # keeps the weights fixed, so the offline reference applies
+        train_metrics_config=[
+            {"_target_": "regrex.training.metrics.MulticlassAUROCMetric", "num_classes": 2, "average": None}
+        ],
+        val_metrics_config=[],
+        network=model,
+        loss_fn=torch.nn.MSELoss(),
+    )
+    trainer = L.Trainer(
+        accelerator="cpu",
+        devices=1,
+        max_epochs=1,
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+    )
+    trainer.fit(module, train_dataloaders=DataLoader(_Rows(seq, target, content_mask), batch_size=8))
+    logged = trainer.callback_metrics
+    torch.testing.assert_close(logged["train__auroc__a_epoch"], expected[0])
+    torch.testing.assert_close(logged["train__auroc__b_epoch"], expected[1])
+    torch.testing.assert_close(logged["train__auroc_epoch"], expected.mean())

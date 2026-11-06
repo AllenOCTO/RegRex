@@ -254,12 +254,11 @@ class PearsonCorrPerSequencePerTarget(torchmetrics.Metric):
             mask: Optional ``(B, L, C)`` validity mask; rows with no valid bin are dropped.
         """
         preds, target = select_supervised_rows(preds, target, mask)
-        if preds.shape[0] == 0:
-            # Record a (0, C) entry so the state keeps its track axis: DDP concatenates it
-            # against other ranks' (B, C) correlations, and compute() still returns (C,).
-            self.corrs.append(preds.new_zeros((0, preds.shape[-1])))
-            return
         mask = None if mask is None else mask[supervised_rows(mask)]
+        # Without a supervised row this is a (0, C) entry computed by the same ops, so it keeps the
+        # track axis and the dtype of a populated entry (FP32 under BF16 autocast with FP32
+        # targets): DDP concatenates it against other ranks' (B, C) correlations, and compute()
+        # still returns (C,).
         corr = pearson_correlation_per_sequence_per_target(preds, target, mask)  # (B, C)
         self.corrs.append(corr)
 
@@ -835,7 +834,10 @@ class _ClassificationMetric(torchmetrics.Metric):
     def compute(self) -> torch.Tensor:
         """Return the macro scalar (or ``(C,)`` per-class) metric, NaN where undefined."""
         if self._inner is None or float(self.total) == 0:
-            return torch.tensor(float("nan"), device=self.device)
+            nan = torch.tensor(float("nan"), device=self.device)
+            if self.average is None and self._num_classes is not None:
+                return nan.repeat(self._num_classes)  # (C,): per-class callers index every class
+            return nan
         return self._reduce(self._inner.compute())
 
     def reset(self) -> None:

@@ -30,12 +30,23 @@ pytestmark = [
 ]
 _WORLD_SIZE = 2
 _GROUP_TIMEOUT = 60
-_CASES = ["per_sequence", "across_batch", "ccc", "multiclass_auroc", "multiclass_ap", "multilabel_auroc"]
+_CASES = [
+    "per_sequence",
+    "per_sequence_bf16",  # BF16 autocast: BF16 predictions, FP32 targets
+    "across_batch",
+    "across_batch_bf16",
+    "ccc",
+    "multiclass_auroc",
+    "multiclass_ap",
+    "multilabel_auroc",
+]
 
 
 def _build(case: str) -> torch.nn.Module:
     return {
         "per_sequence": PearsonCorrPerSequencePerTarget,
+        "per_sequence_bf16": PearsonCorrPerSequencePerTarget,
+        "across_batch_bf16": PearsonCorrAcrossBatchPerTarget,
         "across_batch": PearsonCorrAcrossBatchPerTarget,
         "ccc": ConcordanceCorrelationCoefficient,
         "multiclass_auroc": lambda: MulticlassAUROCMetric(num_classes=3),
@@ -47,10 +58,10 @@ def _build(case: str) -> torch.nn.Module:
 def _supervised_batch(case: str) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """The batch rank 0 sees; every row supervised."""
     g = torch.Generator().manual_seed(7)
-    if case == "per_sequence":
+    if case.startswith("per_sequence"):
         preds = torch.randn(4, 16, 2, generator=g)
         target = preds + 0.3 * torch.randn(4, 16, 2, generator=g)
-    elif case in ("across_batch", "ccc"):
+    elif case in ("across_batch", "across_batch_bf16", "ccc"):
         preds = torch.randn(6, 1, 3, generator=g)
         target = preds + 0.3 * torch.randn(6, 1, 3, generator=g)
     elif case == "multilabel_auroc":
@@ -59,6 +70,8 @@ def _supervised_batch(case: str) -> tuple[torch.Tensor, torch.Tensor, torch.Tens
     else:
         preds = torch.randn(6, 1, 3, generator=g)
         target = torch.nn.functional.one_hot(torch.tensor([0, 1, 2, 0, 1, 2]), 3).unsqueeze(1).float()
+    if case.endswith("_bf16"):
+        preds = preds.to(torch.bfloat16)
     return preds, target, torch.ones_like(target, dtype=torch.bool)
 
 
