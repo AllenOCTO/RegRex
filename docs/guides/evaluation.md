@@ -16,7 +16,7 @@ model predictions when interpreting the results.
 
 <figure class="regrex-pose" markdown="1">
 
-![Professor Rex holds both palms open, giving two results equal attention](../assets/rex-compare.png){ width="1254" height="1254" loading="lazy" }
+![Professor Rex holds both palms open, giving two results equal attention](../assets/rex-compare-matched.png){ width="1254" height="1254" loading="lazy" }
 
 <figcaption>Compare on common ground.</figcaption>
 </figure>

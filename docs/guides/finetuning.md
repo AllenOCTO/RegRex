@@ -25,7 +25,7 @@
 
 <figure class="regrex-pose" markdown="1">
 
-![Professor Rex carefully adjusts a knob on a small model instrument](../assets/rex-tune.png){ width="1254" height="1254" loading="lazy" }
+![Professor Rex carefully adjusts a knob on a small model instrument](../assets/rex-tune-matched.png){ width="1254" height="1254" loading="lazy" }
 
 <figcaption>Adapt pretrained weights to your task.</figcaption>
 </figure>

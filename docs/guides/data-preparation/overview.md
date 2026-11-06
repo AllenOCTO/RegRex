@@ -180,7 +180,7 @@ steps; use `open_dataset` (above) to load and inspect the result.
 
 <figure class="regrex-pose" markdown="1">
 
-![Professor Rex raises a hand beside two sample boxes, with one behind a striped barrier](../../assets/rex-held-out-display.png){ width="340" height="320" loading="lazy" }
+![Professor Rex raises a hand beside two sample boxes, with one behind a striped barrier](../../assets/rex-held-out-matched.png){ width="340" height="320" loading="lazy" }
 
 <figcaption>Keep test data out of fitting and model selection.</figcaption>
 </figure>

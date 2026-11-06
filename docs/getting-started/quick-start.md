@@ -19,7 +19,7 @@ then use this configuration reference to adapt the workflow to your own run.
 
 <figure class="regrex-pose" markdown="1">
 
-![Professor Rex holds a pointer and opens his other hand in a welcoming gesture](../assets/rex-guide.png){ width="1254" height="1254" loading="lazy" }
+![Professor Rex holds a pointer and opens his other hand in a welcoming gesture](../assets/rex-guide-matched.png){ width="1254" height="1254" loading="lazy" }
 
 <figcaption>Choose a tutorial, then configure your run.</figcaption>
 </figure>

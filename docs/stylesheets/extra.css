@@ -1,3 +1,12 @@
+/* Self-hosted so the branding does not depend on an installed or remote font. */
+@font-face {
+  font-family: "Press Start 2P";
+  src: url("../assets/fonts/PressStart2P-Regular.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 /* Quiet paper surfaces and sage accents keep the Rex artwork prominent. */
 [data-md-color-scheme="default"] {
   --md-default-bg-color: #f7f6f0;
@@ -136,6 +145,7 @@
 }
 
 .regrex-hero {
+  clear: both;
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
   align-items: center;
@@ -144,18 +154,24 @@
   border-bottom: 1px solid var(--regrex-border);
 }
 
+.md-typeset .regrex-hero h1,
+.md-typeset .regrex-tagline {
+  font-family: "Press Start 2P", monospace;
+  font-weight: 400;
+  font-synthesis: none;
+}
+
 .md-typeset .regrex-hero h1 {
   margin: 0 0 0.35rem;
-  font-size: clamp(2.8rem, 6vw, 4.5rem);
+  font-size: clamp(1.8rem, 5vw, 3.5rem);
   line-height: 1.1;
-  letter-spacing: -0.04em;
+  letter-spacing: 0;
 }
 
 .md-typeset .regrex-tagline {
   margin: 0.7rem 0 1rem;
-  font-size: clamp(1.2rem, 2.5vw, 1.65rem);
-  font-weight: 650;
-  line-height: 1.3;
+  font-size: clamp(0.7rem, 1.5vw, 1rem);
+  line-height: 1.8;
 }
 
 .regrex-hero-copy > p {
@@ -332,6 +348,13 @@
 /* The mascot logo is a full-body figure; the default 1.2rem header height makes it unreadable. */
 .md-header__button.md-logo img {
   height: 1.8rem;
+}
+
+[data-md-color-scheme="slate"] .md-header__button.md-logo img,
+[data-md-color-scheme="slate"] .md-nav__button.md-logo img {
+  background: #fcedcd;
+  border-radius: 0.2rem;
+  padding: 0.15rem;
 }
 
 /* Guide illustrations stay beside prose, outside code and scientific plots. */

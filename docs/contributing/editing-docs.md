@@ -99,6 +99,13 @@ editing the stylesheet, update its `?v=` value in `mkdocs.yml` to the first 12
 characters from `sha256sum docs/stylesheets/extra.css`; this prevents browsers
 from reusing an older stylesheet at the preview URL.
 
+The homepage name and tagline use a locally served **Press Start 2P** font.
+The unmodified font and its SIL Open Font License are bundled under
+`docs/assets/fonts/`, from [Google Fonts revision `e06fe11c`](https://github.com/google/fonts/tree/e06fe11c39051bddaef73ec338a9d1c8175723f1/ofl/pressstart2p).
+This is a website-only font; body text, navigation, code, and plots retain their
+existing typography. In dark mode, the header logo uses the same cream backing
+as the large homepage logo.
+
 ### Current illustration placements
 
 Rex poses add a small visual cue beside guide prose, with descriptive alt text
@@ -108,11 +115,11 @@ beside documentation prose, outside code blocks, scientific plots, and Python AP
 
 | Page | Asset | Purpose |
 | --- | --- | --- |
-| [Quick Start](../getting-started/quick-start.md) — before Configuration system | [Rex with pointer](../assets/rex-guide.png) | Introduce real-data tutorials, W&B setup, and the path into configuration. |
-| [Evaluation](../guides/evaluation.md) — before Quick Start | [Rex comparing results](../assets/rex-compare.png) | Reinforce comparison on shared held-out data without implying a winner. |
-| [Finetuning](../guides/finetuning.md#how-finetuning-works) — How finetuning works | [Rex tuning a model](../assets/rex-tune.png) | Illustrate adaptation of pretrained weights without claiming better performance. |
-| [Data preparation](../guides/data-preparation/overview.md#data-splits) — Data Splits | [Held-out Rex](../assets/rex-held-out-display.png) | Separate test data from fitting and model selection. |
-| [Sequence generation](../guides/generation.md#how-generation-works) — How generation works | [Edit Rex](../assets/rex-edit-display.png) | Connect sequence edits to predictions while retaining the need for experiments. |
+| [Quick Start](../getting-started/quick-start.md) — before Configuration system | [Rex with pointer](../assets/rex-guide-matched.png) | Introduce real-data tutorials, W&B setup, and the path into configuration. |
+| [Evaluation](../guides/evaluation.md) — before Quick Start | [Rex comparing results](../assets/rex-compare-matched.png) | Reinforce comparison on shared held-out data without implying a winner. |
+| [Finetuning](../guides/finetuning.md#how-finetuning-works) — How finetuning works | [Rex tuning a model](../assets/rex-tune-matched.png) | Illustrate adaptation of pretrained weights without claiming better performance. |
+| [Data preparation](../guides/data-preparation/overview.md#data-splits) — Data Splits | [Held-out Rex](../assets/rex-held-out-matched.png) | Separate test data from fitting and model selection. |
+| [Sequence generation](../guides/generation.md#how-generation-works) — How generation works | [Edit Rex](../assets/rex-edit-matched.png) | Connect sequence edits to predictions while retaining the need for experiments. |
 
 Guide, Compare, and Tune retain the supplied original transparent PNGs. The two
 `*-display.png` additions are unmodified, reduced, palette-quantized copies from
@@ -123,6 +130,31 @@ available in this checkout. These copies are display assets, not editable source
 artwork; preserve any originals under `docs/assets/` if they become available.
 Only the two PNGs are reused from #603. Review and Samples are not used; the
 existing logo already supplies the guitar pose.
+
+### Matching the logo’s green
+
+Pages use `*-matched.png` display derivatives; keep the original files above.
+The canonical logo remains unchanged. Each pose’s main-green anchor is mapped
+exactly to the logo’s `#4B8028`, with proportional channel scaling retaining the
+shading. This changes only green pixels, preserving dimensions, transparency,
+near-black outlines, coats, and other colored details.
+
+| Source asset | Main-green anchor |
+| --- | --- |
+| [rex-guide.png](../assets/rex-guide.png) | `#529B2A` |
+| [rex-compare.png](../assets/rex-compare.png) | `#54A232` |
+| [rex-tune.png](../assets/rex-tune.png) | `#5B9430` |
+| [rex-held-out-display.png](../assets/rex-held-out-display.png) | `#438524` |
+| [rex-edit-display.png](../assets/rex-edit-display.png) | `#54A32E` |
+
+To reproduce the remap, start from the retained source, never from a matched
+copy. Select pixels with alpha greater than zero, `G >= 64`, `100G >= 115R`, and
+`100G >= 135B`; retain every other pixel unchanged. The anchor is the most common
+selected RGB value among pixels with alpha at least 240. Scale each selected
+channel by its target/anchor ratio, round to the nearest integer (half up), and clamp to
+0–255. Keep the alpha channel unchanged and save losslessly without resizing or
+palette quantization. Verify that dimensions, every alpha value, and all
+unselected pixels match the source exactly before replacing a display derivative.
 
 ### Recurring comic universe
 

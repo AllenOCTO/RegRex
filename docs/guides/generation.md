@@ -29,7 +29,7 @@ The workflow:
 
 <figure class="regrex-pose" markdown="1">
 
-![Professor Rex uses tweezers to place a block into a row on a lab bench](../assets/rex-edit-display.png){ width="332" height="320" loading="lazy" }
+![Professor Rex uses tweezers to place a block into a row on a lab bench](../assets/rex-edit-matched.png){ width="332" height="320" loading="lazy" }
 
 <figcaption>Optimize predictions, then test the candidates.</figcaption>
 </figure>
