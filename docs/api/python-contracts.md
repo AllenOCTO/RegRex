@@ -1,19 +1,15 @@
-# Python API contracts (contract-only scaffold)
+# Python API contracts
 
-**Status: contracts, with the runnable surface in `regrex.experiments`.** `Data`, `Model`, `Task`,
-`TrainingResult`, `TrainingStageResult`, `TargetMetadata`, `ContributionScores` and `contributions`
-are importable from `regrex`, alongside `set_config_dirs`; `regrex.experiments.Training` runs training
-([Training declaration and preview](#training-declaration-and-preview)). The value records,
-[stored Data access](#stored-data-access), [in-memory Data](#in-memory-data),
-[Model declarations](#model-declarations) and [Task declarations](#task-declarations)
-are implemented. `set_config_dirs` stores validated global defaults, which `Data(config=...)`, `Model` and
-`Task` declarations consume. Every other constructor, factory, operation and property on
-`Data` and `Model` logs and raises `NotImplementedError`, as does
-filtered `Task.list`. Apart from Data, Model, Task and `Training`, they do not compose
-Hydra, read checkpoints or build models; only `Training.run` trains or creates
-directories, only `Task` and `Training` export YAML, and only Data and `Training.run`
-read stored or supplied values. The existing CLI/runtime is unchanged; this page
-describes the approved target behavior for future runtime work.
+`Data`, `Model`, `Task`, `TrainingResult`, `TrainingStageResult`, `TargetMetadata`, `ContributionScores`
+and `contributions` are importable from `regrex`, alongside `set_config_dirs`;
+`regrex.experiments.Training` runs training on the CLI's core path
+([Training declaration and preview](#training-declaration-and-preview)). This page specifies their
+behavior. `set_config_dirs` stores validated global defaults, which `Data(config=...)`, `Model` and
+`Task` declarations consume.
+
+Not implemented: `Data.load`, `Data.to_xarray` and `Data.describe` log and raise
+`NotImplementedError`, as do `Training(two_stage=...)`, `Training(resume=...)` and two-stage
+training setups.
 
 Root API declarations and module exports (`evaluation`, `generating`, `hub`, `models`,
 `training`, `utils`) import on access. Plain `import regrex` does not load the API
@@ -186,8 +182,7 @@ view.isel(sequences=[0])      # the first row of this view: seq_9
 Opening and species selection read no values. Sequence selection needs the verified
 `sequences` table, so its first use scans stored DNA as above; track selection reads
 only the tracks table. `seq` and `target` read only the selected rows and tracks.
-`describe`, `load`, `to_xarray` and `to_zarr` still raise `NotImplementedError` on
-stored Data. `Data(path)` with `config_dirs` or config parameters raises `TypeError`;
+`describe`, `load` and `to_xarray` raise `NotImplementedError`. `Data(path)` with `config_dirs` or config parameters raises `TypeError`;
 use [`Data(config=...)`](#configured-data-split-views-and-replay) instead.
 
 #### Stored scientific metadata
@@ -511,8 +506,8 @@ Model("crested").target_names                     # ValueError: filled from Data
   source checkpoint; reloading then replaces them with the saved weights, so `Model.from_checkpoint` returns
   the trained outputs, never the selection reapplied.
 - `training_config` and `provenance` return the run config and provenance saved with a
-  checkpoint, and are `None` when none was saved. No current checkpoint format saves
-  them, so they are `None` for every Model today.
+  checkpoint, and are `None` when none was saved. Every checkpoint the training runner writes
+  carries them (see `regrex.training.run_metadata`).
 
 `Model.from_checkpoint(path, checkpoint_source="auto")` loads now, without another
 training run, using the same resolver and loaders; each call loads another module,
@@ -798,7 +793,7 @@ override changes the execution checks too. Training also fails when the Data cho
 rows have no train or no validation rows under that split, when it selects no sequences or
 tracks, and when the task's `target_array` is a `target__*` array
 without a materialization record: `Data.target` reads such arrays, but the training loader
-needs the record for their track order (D37). With a live module, `freezing` groups are
+needs the record for their track order. With a live module, `freezing` groups are
 checked against its `freezing_structure`.
 
 ### Preview
@@ -1133,8 +1128,8 @@ recompute them.
 
 ## Usage
 
-The approved interface, as it runs today (single stage; see
-[Running](#running) for what `run()` checks and restores):
+A single-stage run end to end (see [Running](#running) for what `run()` checks and
+restores):
 
 ```python
 import regrex as rr
@@ -1158,13 +1153,11 @@ from_file = rexp.Training(
 )
 ```
 
-`result.stages` holds the one `train` stage until staged runs (`stages`, `resume="auto"`) land;
-`result.stages["train"].load_model()` then selects that stage's best checkpoint.
+`result.stages` holds the one `train` stage, because `Training` runs a single stage;
+`result.stages["train"].load_model()` selects that stage's best checkpoint.
 
-For small MPRA/classification inputs, the approved target is
+For small MPRA/classification inputs, build the Data in memory with
 `Data.from_arrays(seq, targets, tracks=track_table, sequences=sequence_table,
 species="human", target_metadata={"target": {"kind": "continuous"}})`.
 Keep the new object returned by `.to_zarr(path)` for exportable use; the original
-in-memory Data is unchanged. Tutorial migration, config/runtime implementation,
-and the separate interpretation prerequisite are outside this contract-only
-surface.
+in-memory Data is unchanged.

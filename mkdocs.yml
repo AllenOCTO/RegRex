@@ -158,7 +158,7 @@ nav:
       - Training Acceptance Tests: contributing/training-acceptance.md
   - API Reference:
       - api/index.md
-      - Python API Contracts (Contract-only): api/python-contracts.md
+      - Python API Contracts: api/python-contracts.md
       - Data: api/data.md
       - Models: api/models.md
       - Training: api/training.md
