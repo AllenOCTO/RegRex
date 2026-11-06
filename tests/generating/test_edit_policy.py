@@ -5,8 +5,10 @@ import torch
 
 from regrex.generating.edit_policy import (
     EditAccounting,
+    frozen_positions,
     hard_edit_allowance,
     validate_edit_fraction,
+    window_from_frozen,
 )
 from regrex.utils.sequence_encoding import NUM_BASES, ONEHOT_PAD
 
@@ -157,3 +159,29 @@ def test_shapes_are_validated() -> None:
     accounting = EditAccounting(_sequence([0, 0, 0]))
     with pytest.raises(ValueError, match=r"shape \(B, 4, 3\)"):
         accounting.edit_counts(torch.zeros(1, 3, 3))
+
+
+class TestDesignWindowGeometry:
+    """A design window and the positions it freezes are one statement from either end."""
+
+    def test_the_window_and_its_frozen_complement_round_trip(self):
+        assert frozen_positions((2, 5), 8) == [0, 1, 6, 7]
+        assert window_from_frozen([0, 1, 6, 7], 8) == (2, 5)
+
+    def test_an_all_editable_design_names_no_window(self):
+        assert frozen_positions((0, 7), 8) == []
+        assert window_from_frozen([], 8) is None
+        assert window_from_frozen(None, 8) is None
+
+    def test_ranges_are_accepted_the_way_a_config_writes_them(self):
+        assert window_from_frozen({"ranges": [[0, 1], [6, 7]]}, 8) == (2, 5)
+
+    def test_a_recorded_mask_outside_the_design_names_the_offending_positions(self):
+        """The reader and the engine refuse the same mask with the same message."""
+        with pytest.raises(ValueError, match=r"out-of-range indices.*\[9\]"):
+            window_from_frozen([0, 9], 8)
+
+    @pytest.mark.parametrize("frozen", [[0, 4], list(range(8))])
+    def test_a_mask_no_single_window_can_express_is_refused(self, frozen):
+        with pytest.raises(ValueError, match="one design_window"):
+            window_from_frozen(frozen, 8)

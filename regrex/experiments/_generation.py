@@ -8,7 +8,6 @@ the selected optimizer, and out into ``candidates.csv``.
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import replace
@@ -30,13 +29,17 @@ from regrex.generating._composition import (
     build_method_params,
     build_target_configs,
     composed_preview,
+    executed_module_recipe,
     generation_config,
+    replayable_objective,
+    replayable_setting,
     resolve_loss,
     resolve_objective,
     resolve_preset,
     validate_objective_scope,
 )
 from regrex.generating._method_config import compose_method
+from regrex.generating._methods import OWNED_METHOD_KEYS, method_adapter
 from regrex.generating._settings import (
     OFF_TARGET_ALL,
     OFF_TARGET_NONE,
@@ -47,6 +50,7 @@ from regrex.generating._settings import (
     oracle_track_names,
     stated_targets,
 )
+from regrex.generating.edit_policy import window_from_frozen
 from regrex.generating.objectives import WeightedCompositeObjective
 from regrex.utils.global_state import preserved_global_state, preserved_module_state
 from regrex.utils.logger import setup_logger
@@ -57,15 +61,6 @@ if TYPE_CHECKING:
     from regrex.models.base import BaseModel
 
 logger = setup_logger(__name__)
-
-#: Optimizer keys this API owns, so a caller cannot set the same thing twice
-#: under two names and then wonder which one the run used.
-_OWNED_METHOD_KEYS = {
-    "n_samples": "n_candidates",
-    "input_mask": "design_window",
-    "trajectory_interval": "trajectory",
-    "return_history": None,
-}
 
 #: Where ``run()`` writes a design when the caller names no directory.
 _DEFAULT_OUTPUT_DIR = "hydraruns/generation"
@@ -298,13 +293,14 @@ class Generation:
             device=device,
             parameters=_checked_method_params(method_params),
             overrides=overrides,
-            owned_parameters=_OWNED_METHOD_KEYS,
+            owned_parameters=OWNED_METHOD_KEYS,
             context=context,
         )
         extra = dict(configured["method_params"])
         named_losses = {name: extra.pop(name, None) for name in ("input_loss", "output_loss")}
-        if method == "ledidi" and named_losses["input_loss"] is None:
-            named_losses["input_loss"] = "l1"
+        adapter = method_adapter(method)
+        if named_losses["input_loss"] is None and adapter.default_input_loss is not None:
+            named_losses["input_loss"] = adapter.default_input_loss
         self._live |= {
             f"method_params[{name!r}]"
             for name, value in named_losses.items()
@@ -619,54 +615,35 @@ class Generation:
                 "Recorded initial_weights cannot be replayed without their tensor type and values. Pass the tensor to Generation directly."
             )
         stated = dict(document.get("stated") or {})
-        # Composed values that cannot be read back: the losses became live modules
-        # the record stores as descriptors, and the window became its complement.
-        # `stated` carries what the caller said, so those come from there.
-        method_params = {key: value for key, value in recorded.items() if key not in _OWNED_METHOD_KEYS}
-        for name in ("input_loss", "output_loss"):
-            written = method_params.pop(name, None)
-            named = chosen.get(f"loss@generator.method_params.{name}")
-            if executed:
-                if written is not None:
-                    method_params[name] = written
-            elif name in stated:
-                method_params[name] = stated[name]
-            elif named is not None:
-                method_params[name] = named
-            elif written is not None:
-                method_params[name] = written
+        method_name = settings.get("method", source.get("method", "ledidi"))
         objective_recipe = None
         objective = settings.get("objective")
-        if executed and isinstance(objective, Mapping):
-            objective_recipe = _executed_module_recipe(objective, path)
-            objective = _replayable_setting("generation_objective", objective_recipe, path)
-            # The engine prepares this derived loss against the replay's baseline.
-            prepared_loss = method_params.pop("output_loss", None)
-            if isinstance(prepared_loss, Mapping) and prepared_loss.get("state"):
-                _fail(f"{path} records objective weights as digests; supply the original objective explicitly.")
+        # An executed record describes the objective that ranked its candidates, and
+        # recorded the loss derived from it; the method reads its parameters back
+        # knowing that, so the replay prepares its own derived loss.
+        prepared_objective = executed and isinstance(objective, Mapping)
+        if prepared_objective:
+            objective_recipe = executed_module_recipe(objective, path)
+            objective = replayable_setting("generation_objective", objective_recipe, path)
         elif not isinstance(objective, str) and isinstance(source.get("generation_objective"), Mapping):
             objective_recipe = deepcopy(source["generation_objective"])
-            objective = _replayable_setting("generation_objective", objective_recipe, path)
+            objective = replayable_setting("generation_objective", objective_recipe, path)
         else:
-            objective = _replayable_objective(objective, path)
-        if executed:
-            for name in ("input_loss", "output_loss"):
-                if isinstance(method_params.get(name), Mapping):
-                    method_params[name] = _executed_module_recipe(method_params[name], path)
-        loss_recipes = {
-            name: deepcopy(value)
-            for name, value in method_params.items()
-            if name in ("input_loss", "output_loss") and isinstance(value, Mapping) and "_target_" in value
-        }
-        method_params = {
-            name: _replayable_setting(f"method_params[{name!r}]", value, path) for name, value in method_params.items()
-        }
+            objective = replayable_objective(objective, path)
+        method_params, loss_recipes = method_adapter(method_name).replay_parameters(
+            recorded,
+            stated=stated,
+            chosen=chosen,
+            executed=executed,
+            prepared_objective=prepared_objective,
+            path=path,
+        )
         window = None if executed else stated.get("design_window")
         if window is None:
             # A CLI job states the window as the positions it froze, which is what
             # the engine takes. Reading only `stated` dropped it, and the replay
             # designed the whole sequence where the run had designed a window.
-            window = _window_from_frozen(recorded.get("input_mask"), sequences.input_length)
+            window = window_from_frozen(recorded.get("input_mask"), sequences.input_length)
 
         replay = cls(
             model=model,
@@ -683,7 +660,7 @@ class Generation:
             max_edit_fraction=(settings if executed else source).get(
                 "hard_edit_budget_fraction", document.get("hard_edit_budget_fraction")
             ),
-            method=settings.get("method", source.get("method", "ledidi")),
+            method=method_name,
             max_iter=(settings if executed else source).get("max_iter", _OMITTED),
             device=(settings if executed else source).get("device", _OMITTED),
             max_edits=(settings if executed else source).get("max_edits"),
@@ -937,29 +914,6 @@ def _required_off_target(
     raise AssertionError("unreachable")  # pragma: no cover - _fail always raises
 
 
-def _window_from_frozen(frozen: Any, design_length: int) -> tuple[int, int] | None:
-    """Recover the design window a run froze everything outside of.
-
-    ``design_window`` and ``input_mask`` are the same statement from either end, and
-    only one of them survives into a CLI job. All-editable masks become ``None``;
-    masks with no editable positions or several editable stretches are refused
-    because the public constructor cannot represent them as one window.
-    """
-    if frozen is None:
-        return None
-    from regrex.generating.generator import SequenceGenerator
-
-    positions = set(SequenceGenerator._resolve_input_mask(frozen))
-    if any(index < 0 or index >= design_length for index in positions):
-        _fail("Recorded input_mask contains positions outside the supplied sequence.")
-    free = sorted(set(range(design_length)) - positions)
-    if len(free) == design_length:
-        return None
-    if not free or free != list(range(free[0], free[-1] + 1)):
-        _fail("Recorded input_mask cannot be represented by one design_window. Replay this job through the CLI.")
-    return free[0], free[-1]
-
-
 def _stated_fill(stated: Mapping[str, Any], chosen: Mapping[str, str]) -> Any:
     """The fill preset the caller named, from a settings file or a CLI job's defaults."""
     return stated.get("fill") or chosen.get("fill")
@@ -1017,87 +971,6 @@ def _recorded_fill(settings: Mapping[str, Any]) -> Any:
     return FillConfig(**{str(key): value for key, value in recorded.items() if key != "_target_"})
 
 
-def _replayable_setting(label: str, value: Any, path: str | Path) -> Any:
-    """Return a recorded Ledidi setting as the value it was, or refuse to invent one.
-
-    A record describes what it cannot store: a live loss module becomes a type
-    descriptor and a tensor becomes a digest of its contents. Reading either back as
-    the string it is spelled with handed Ledidi a name where it expected a module or
-    a tensor, so the replay ran under settings the original run never used.
-    """
-    if isinstance(value, Mapping) and "_target_" in value:
-        import hydra
-
-        if "state" in value:
-            _fail(
-                f"{path} records {label} as a module carrying weights, which the record stores as digests "
-                "rather than values; rebuilding it from the file would give the same class with different "
-                "numbers. Pass it to Generation(...) yourself."
-            )
-        return hydra.utils.instantiate(OmegaConf.create(dict(value)))
-    if isinstance(value, str) and value.startswith("<") and value.endswith(">"):
-        _fail(
-            f"{path} records {label} as {value}, which describes what the setting was rather than "
-            "holding it: the run was given a live object or a tensor there, and a file cannot carry "
-            "one. Pass it to Generation(...) yourself, or re-run the design with a preset name."
-        )
-    return value
-
-
-def _executed_module_recipe(descriptor: Mapping[str, Any], path: str | Path) -> dict[str, Any]:
-    """Rebuild constructor settings only when they reproduce the executed module.
-
-    Module descriptors also contain derived attributes (such as component names)
-    and ModuleList children. They are evidence, not Hydra constructor recipes.
-    Verifying the reconstructed structure prevents silently dropping semantics.
-    """
-    import hydra
-
-    from regrex.generating._record import module_structure
-
-    def recipe(value: Any) -> Any:
-        if not isinstance(value, Mapping) or "_target_" not in value:
-            return value
-        if "state" in value:
-            _fail(f"{path} records module weights as digests; supply the original module explicitly.")
-        cls = hydra.utils.get_class(value["_target_"])
-        if cls is torch.nn.ModuleList:
-            return [recipe(value[str(index)]) for index in range(len(value) - 1)]
-        parameters = inspect.signature(cls).parameters
-        return {
-            "_target_": value["_target_"],
-            **{key: recipe(item) for key, item in value.items() if key in parameters and key != "self"},
-        }
-
-    config = recipe(descriptor)
-    rebuilt = _replayable_setting("executed module", config, path)
-    if not isinstance(rebuilt, torch.nn.Module) or module_structure(rebuilt) != dict(descriptor):
-        _fail(
-            f"{path} cannot reconstruct the executed module from its recorded constructor settings; supply it explicitly."
-        )
-    return config
-
-
-def _replayable_objective(recorded: Any, path: str | Path) -> str | None:
-    """Return the objective preset a settings file names, refusing a described one.
-
-    A run composed with a live objective records what that objective computes, not
-    a name that could rebuild it. Composing from such a file used to drop it
-    silently, producing a run scored by nothing at all.
-
-    Raises:
-        ValueError: The file describes a live objective instead of naming a preset.
-    """
-    if recorded is None or isinstance(recorded, str):
-        return recorded
-    _fail(
-        f"{path} records an objective that was given as a live object, so this file cannot compose "
-        "the run it came from. Re-run the design with a generation_objective/ preset name, or build "
-        "the objective yourself and pass it to Generation(...)."
-    )
-    raise AssertionError("unreachable")  # pragma: no cover - _fail always raises
-
-
 def _checked_objective(objective: object) -> WeightedCompositeObjective:
     """Confirm a supplied objective is one the generator can actually score with.
 
@@ -1152,7 +1025,7 @@ def _checked_method_params(method_params: Mapping[str, Any] | None) -> dict[str,
         _fail(f"method_params must be a mapping of optimizer parameters, got {type(supplied).__name__}.", TypeError)
 
     extra = {name: _snapshot(value) for name, value in supplied.items()}
-    for owned, argument in _OWNED_METHOD_KEYS.items():
+    for owned, argument in OWNED_METHOD_KEYS.items():
         if owned in extra:
             instead = f"Use {argument} instead." if argument else "It is always on, so the run keeps its history."
             _fail(f"method_params[{owned!r}] is set by this API. {instead}")

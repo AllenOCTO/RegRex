@@ -41,6 +41,7 @@ import torch
 import yaml
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
+from regrex.generating.evaluation import CANDIDATE_ORDER_RANK
 from regrex.models._model_state import tensor_digest
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_seq, one_hot_to_indices
@@ -400,7 +401,7 @@ def draw_order_for(results: Mapping[str, Any], n_candidates: int) -> list[int] |
         # the permutation names the draw at each rank directly.
         return ranking
 
-    if results.get("candidate_order") == "rank":
+    if results.get("candidate_order") == CANDIDATE_ORDER_RANK:
         # Sorted, but the permutation was not recorded: refuse to invent one.
         return None
 
@@ -558,9 +559,9 @@ def build_loss_history(results: Mapping[str, Any]) -> pd.DataFrame | None:
     single call can produce (repeats, or one per target), which are otherwise
     concatenated.
     """
-    from regrex.generating.generator import SequenceGenerator
+    from regrex.generating._methods import history_runs
 
-    runs = SequenceGenerator._history_runs(results.get("optimization_history"))
+    runs = history_runs(results.get("optimization_history"))
     frames: list[pd.DataFrame] = []
     for run_index, run in enumerate(runs):
         scalars = {

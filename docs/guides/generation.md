@@ -768,4 +768,7 @@ The generation pipeline uses these components:
 - **`LedidiWithCallback`** — extends Ledidi with callback support and configurable early stopping
 - **`LoggingWrapper`** — optional wrapper for real-time W&B logging during optimization
 
-All are defined in `regrex.generating.generator`.
+`SequenceGenerator` and `DesignOracle` live in `regrex.generating.generator`. Each optimization
+method owns a module beside them (`_ledidi`, `_gradabeam`) and is selected through one lookup.
+The files a run writes live in `_artifacts`, and the optional W&B reporting in `_reporting`,
+which does nothing when no W&B run is active.

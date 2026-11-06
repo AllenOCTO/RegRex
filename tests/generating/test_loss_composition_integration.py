@@ -9,11 +9,8 @@ from hydra import compose, initialize_config_dir
 from hydra.utils import instantiate
 
 from regrex.data.inputs.sequences import RandomSequenceProvider, YamlSequenceProvider
-from regrex.generating.generator import (
-    LedidiWithCallback,
-    SequenceGenerator,
-    _PreparedObjectiveLoss,
-)
+from regrex.generating._ledidi import LedidiWithCallback
+from regrex.generating.generator import SequenceGenerator, _PreparedObjectiveLoss
 from regrex.generating.loss_composition import NormalizedLossComposition
 from regrex.generating.objectives import MeanOnStrength, WeightedCompositeObjective
 from tests.generating.test_generator import MockEnformer
@@ -213,7 +210,7 @@ def _mean_a_prediction(x, **_kwargs):
     return x[:, 0, :].mean(dim=1, keepdim=True) + 1
 
 
-@patch("regrex.generating.generator.ledidi_with_callback")
+@patch("regrex.generating._ledidi.ledidi_with_callback")
 def test_final_candidates_are_ranked_by_same_normalized_total(mock_ledidi, tmp_path: Path) -> None:
     model = MockEnformer(output_shape=(1, 1))
     model.predict_on_design = _mean_a_prediction
@@ -248,7 +245,7 @@ def test_final_candidates_are_ranked_by_same_normalized_total(mock_ledidi, tmp_p
     assert mock_ledidi.call_args.kwargs["loss_balance"] is balance
 
 
-@patch("regrex.generating.generator.ledidi_with_callback")
+@patch("regrex.generating._ledidi.ledidi_with_callback")
 def test_final_candidate_ranking_does_not_alias_ambiguous_reference_to_a(mock_ledidi, tmp_path: Path) -> None:
     def candidates(_oracle: torch.nn.Module, sequence: torch.Tensor, _targets: torch.Tensor, **_kwargs: object):
         c_at_ambiguous = sequence.clone()
@@ -278,7 +275,7 @@ def test_final_candidate_ranking_does_not_alias_ambiguous_reference_to_a(mock_le
     )
 
 
-@patch("regrex.generating.generator.ledidi_with_callback")
+@patch("regrex.generating._ledidi.ledidi_with_callback")
 def test_normalized_callback_uses_wandb_key_contract(mock_ledidi, tmp_path: Path) -> None:
     def run_optimizer(_oracle, sequence, _targets, callback, **_kwargs):
         callback(

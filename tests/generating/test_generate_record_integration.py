@@ -108,7 +108,7 @@ def _generator(
 def _run(monkeypatch, generator: SequenceGenerator, candidates=_CANDIDATES):
     stacked = torch.cat([_one_hot(seq) for seq in candidates], dim=0)
     monkeypatch.setattr(
-        "regrex.generating.generator.ledidi_with_callback",
+        "regrex.generating._ledidi.ledidi_with_callback",
         lambda *args, **kwargs: [stacked, None],
     )
     return generator.generate()
@@ -286,7 +286,7 @@ def test_loss_history_is_written_when_the_run_kept_one(monkeypatch, tmp_path):
     stacked = torch.cat([_one_hot(seq) for seq in _CANDIDATES], dim=0)
     history = {"input_loss": [1.0, 0.5], "output_loss": [2.0, 1.0], "total_loss": [3.0, 1.5]}
     monkeypatch.setattr(
-        "regrex.generating.generator.ledidi_with_callback",
+        "regrex.generating._ledidi.ledidi_with_callback",
         lambda *args, **kwargs: [stacked, history],
     )
     generator.generate()

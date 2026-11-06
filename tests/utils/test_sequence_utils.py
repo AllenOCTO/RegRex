@@ -10,6 +10,7 @@ from regrex.utils.sequence_utils import (
     calculate_padding,
     center_pad_or_crop,
     compute_output_bin_mapping,
+    compute_sequence_stats,
     content_mask_for_length,
     content_mask_for_padding,
     extract_sequence_signal,
@@ -878,3 +879,59 @@ def test_content_mask_for_padding_marks_fill_at_both_ends():
 def test_content_mask_for_padding_rejects_invalid_fill(left, right):
     with pytest.raises(ValueError, match="left_pad and right_pad"):
         content_mask_for_padding(np.array(left), np.array(right), 5)
+
+
+class TestComputeSequenceStats:
+    """Test the compute_sequence_stats helper."""
+
+    def test_all_a(self):
+        """All A's: GC=0, frac_A=1."""
+        x = torch.zeros(4, 100)
+        x[0, :] = 1.0  # A channel
+        stats = compute_sequence_stats(x)
+        assert stats["gc_content"] == pytest.approx(0.0)
+        assert stats["frac_A"] == pytest.approx(1.0)
+        assert stats["frac_C"] == pytest.approx(0.0)
+        assert stats["frac_G"] == pytest.approx(0.0)
+        assert stats["frac_T"] == pytest.approx(0.0)
+
+    def test_all_gc(self):
+        """Half G, half C: GC=1."""
+        x = torch.zeros(4, 100)
+        x[1, :50] = 1.0  # C
+        x[2, 50:] = 1.0  # G
+        stats = compute_sequence_stats(x)
+        assert stats["gc_content"] == pytest.approx(1.0)
+        assert stats["frac_C"] == pytest.approx(0.5)
+        assert stats["frac_G"] == pytest.approx(0.5)
+
+    def test_equal_composition(self):
+        """25% each nucleotide: GC=0.5."""
+        x = torch.zeros(4, 100)
+        x[0, :25] = 1.0  # A
+        x[1, 25:50] = 1.0  # C
+        x[2, 50:75] = 1.0  # G
+        x[3, 75:] = 1.0  # T
+        stats = compute_sequence_stats(x)
+        assert stats["gc_content"] == pytest.approx(0.5)
+        assert stats["frac_A"] == pytest.approx(0.25)
+        assert stats["frac_C"] == pytest.approx(0.25)
+        assert stats["frac_G"] == pytest.approx(0.25)
+        assert stats["frac_T"] == pytest.approx(0.25)
+
+    def test_batched_input(self):
+        """3D input uses first sample only."""
+        x = torch.zeros(2, 4, 100)
+        x[0, 0, :] = 1.0  # first sample: all A
+        x[1, 3, :] = 1.0  # second sample: all T
+        stats = compute_sequence_stats(x)
+        assert stats["frac_A"] == pytest.approx(1.0)
+        assert stats["frac_T"] == pytest.approx(0.0)
+
+    def test_fractions_sum_to_one(self):
+        """Fractions should sum to 1."""
+        x = torch.randn(4, 200)
+        x = torch.softmax(x, dim=0)  # valid one-hot-ish
+        stats = compute_sequence_stats(x)
+        total = stats["frac_A"] + stats["frac_C"] + stats["frac_G"] + stats["frac_T"]
+        assert total == pytest.approx(1.0)

@@ -53,7 +53,7 @@ class SimpleMockEnformer(torch.nn.Module):
 class TestGenerateRealExecution:
     """Tests that actually execute generate.py code paths."""
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_generate_executes_fully(self, mock_ledidi_with_callback):
         """Test that generate.py main function executes completely."""
         # Setup mock
@@ -92,7 +92,7 @@ class TestGenerateRealExecution:
         # Verify ledidi was called (code executed)
         assert mock_ledidi_with_callback.called
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_generate_with_wandb(self, mock_ledidi_with_callback):
         """Test generate with W&B logging."""
         X_optimized = torch.randn(1, 4, 2048)
@@ -138,7 +138,7 @@ class TestGenerateRealExecution:
             assert mock_wandb.init.called
             assert mock_wandb.finish.called
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_error_propagation(self, mock_ledidi_with_callback):
         """Test that errors are properly propagated."""
         mock_ledidi_with_callback.side_effect = RuntimeError("Optimization failed")
@@ -168,7 +168,7 @@ class TestGenerateRealExecution:
         with pytest.raises(RuntimeError, match="Optimization failed"):
             main.__wrapped__(cfg)
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_generate_multi_model(self, mock_ledidi_with_callback):
         """Test multi-model path where generator.model is a ListConfig.
 
