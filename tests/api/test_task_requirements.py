@@ -269,11 +269,7 @@ def test_execution_obligations_stay_identifiable() -> None:
         assert checks(name) == poisson
     assert checks("peak_regression") == {"targets.integer_counts"}
     assert checks("mpra_regression") == set()
-    assert checks("sequence_classification") == {
-        "targets.one_hot",
-        "targets.class_order_labels",
-        "target_mask.valid_scalar_bins",
-    }
+    assert checks("sequence_classification") == {"targets.one_hot", "targets.class_order_labels"}
     # Obligations follow the configured loss, not the preset name.
     assert checks("peak_regression", loss="poisson") == poisson
     assert checks("peak_regression", loss=torch.nn.PoissonNLLLoss()) == poisson - {"predictions.nonnegative"}

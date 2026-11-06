@@ -3,7 +3,8 @@
 import lightning as L
 import pytest
 import torch
-from torch.utils.data import DataLoader, Dataset
+import torch.distributed as dist
+from torch.utils.data import DataLoader, Dataset, Sampler
 
 from regrex.losses.poisson_multinomial import PoissonMultinomial
 from regrex.models.dilated_cnn import DilatedCNN
@@ -15,6 +16,7 @@ from regrex.training.batch_utils import (
     supervised_weighted_mean,
     support_mask_from_content,
 )
+from regrex.training.metrics import MulticlassAUROCMetric, PearsonCorrAcrossBatchPerTarget
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX
 
 # Eight positions 0..7. A one-bin crop of eight 1 bp bins selects position 3
@@ -235,6 +237,19 @@ class _Rows(Dataset):
         return {"seq": self.seq[i], "target": self.target[i], "content_mask": self.content_mask[i]}
 
 
+class _EveryOtherRowForThisRank(Sampler):
+    """Rank ``r`` of two draws rows ``r, r + 2, ...``; resolved at iteration time, inside the rank."""
+
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+    def __iter__(self):
+        return iter(range(dist.get_rank(), self.n, 2))
+
+    def __len__(self) -> int:
+        return self.n // 2
+
+
 def test_epoch_validation_loss_is_the_mean_over_supervised_values_not_rows():
     """Three batches of 8 rows: fully supervised, 2 supervised + 6 fill, all fill. Lightning must weight
     them 16 : 4 : 0 (supervised values), not 8 : 8 : 8 (rows)."""
@@ -302,3 +317,160 @@ def _tiny_dilated_cnn() -> DilatedCNN:
         output_activation=None,
         dense_bias=True,
     ).eval()
+
+
+def test_epoch_train_metric_is_weighted_by_supervised_rows_not_batch_rows():
+    """Two training batches of 8 rows: fully supervised, then 2 supervised + 6 all-fill. The per-batch
+    metric covers only supervised rows, so Lightning must weight the batches 8 : 2, not 8 : 8."""
+    model = _tiny_dilated_cnn()
+    patterns = ["XXXXXXXXXXXXXXXX"] * 8 + ["XXXXXXXX........"] * 2 + ["................"] * 6
+    content_mask = torch.cat([content(p) for p in patterns])
+    torch.manual_seed(3)
+    seq = torch.randint(0, 4, (16, 16))
+    target = torch.randn(16, 1, 2)
+    supported = content_mask.any(dim=1)
+    with torch.no_grad():
+        pred = model(seq, content_mask=content_mask)
+
+    def batch_value(lo: int, hi: int) -> torch.Tensor:
+        metric = PearsonCorrAcrossBatchPerTarget()
+        keep = supported[lo:hi]
+        metric.update(pred[lo:hi][keep], target[lo:hi][keep])
+        return metric.compute().mean()
+
+    first, second = batch_value(0, 8), batch_value(8, 16)
+    expected = (8 * first + 2 * second) / 10
+    row_weighted = (first + second) / 2
+    assert not torch.isclose(expected, row_weighted), "test data must separate the two weightings"
+
+    module = BaseLightningModule(
+        mode="single-species",
+        species="test",
+        target_names=["a", "b"],
+        model_config={},
+        optimizer_config={"_target_": "torch.optim.AdamW"},
+        scheduler_config=None,
+        loss_fn_config=None,
+        learning_rate=0.0,  # keeps the weights fixed, so the offline per-batch values apply
+        train_metrics_config=[{"_target_": "regrex.training.metrics.PearsonCorrAcrossBatchPerTarget"}],
+        val_metrics_config=[],
+        network=model,
+        loss_fn=torch.nn.MSELoss(),
+    )
+    before = {k: v.clone() for k, v in model.state_dict().items()}
+    trainer = L.Trainer(
+        accelerator="cpu",
+        devices=1,
+        max_epochs=1,
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+    )
+    trainer.fit(module, train_dataloaders=DataLoader(_Rows(seq, target, content_mask), batch_size=8))
+    for name, value in before.items():
+        torch.testing.assert_close(model.state_dict()[name], value, msg=name)
+    torch.testing.assert_close(trainer.callback_metrics["train__corr_epoch"], expected)
+
+
+def test_all_excluded_train_batch_logs_zero_weight_without_nan_or_missing_classes():
+    """Two training batches of 8 rows: fully supervised, then all-fill. The second has weight 0 in the
+    epoch mean, so its undefined AUROC must not reach the accumulator as NaN, and a per-class metric
+    must still log every class instead of failing on the second one."""
+    model = _tiny_dilated_cnn()
+    patterns = ["XXXXXXXXXXXXXXXX"] * 8 + ["................"] * 8
+    content_mask = torch.cat([content(p) for p in patterns])
+    torch.manual_seed(3)
+    seq = torch.randint(0, 4, (16, 16))
+    target = torch.nn.functional.one_hot(torch.tensor([0, 1] * 8), 2).unsqueeze(1).float()
+    with torch.no_grad():
+        pred = model(seq, content_mask=content_mask)
+    reference = MulticlassAUROCMetric(num_classes=2, average=None)
+    reference.update(pred[:8], target[:8])
+    expected = reference.compute()  # (2,) from the supervised batch alone
+    assert torch.isfinite(expected).all()
+
+    module = BaseLightningModule(
+        mode="single-species",
+        species="test",
+        target_names=["a", "b"],
+        model_config={},
+        optimizer_config={"_target_": "torch.optim.AdamW"},
+        scheduler_config=None,
+        loss_fn_config=None,
+        learning_rate=0.0,  # keeps the weights fixed, so the offline reference applies
+        train_metrics_config=[
+            {"_target_": "regrex.training.metrics.MulticlassAUROCMetric", "num_classes": 2, "average": None}
+        ],
+        val_metrics_config=[],
+        network=model,
+        loss_fn=torch.nn.MSELoss(),
+    )
+    trainer = L.Trainer(
+        accelerator="cpu",
+        devices=1,
+        max_epochs=1,
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+    )
+    trainer.fit(module, train_dataloaders=DataLoader(_Rows(seq, target, content_mask), batch_size=8))
+    logged = trainer.callback_metrics
+    torch.testing.assert_close(logged["train__auroc__a_epoch"], expected[0])
+    torch.testing.assert_close(logged["train__auroc__b_epoch"], expected[1])
+    torch.testing.assert_close(logged["train__auroc_epoch"], expected.mean())
+
+
+@pytest.mark.slow
+def test_ddp_rank_without_supervised_rows_keeps_the_synced_step_and_epoch_values():
+    """Two CPU ranks: rank 0 draws the 8 supervised rows, rank 1 the 8 all-fill rows. ``compute()`` already
+    synchronises the ranks, so the empty rank holds the group's AUROC; the logged step value (mean over
+    ranks) and the epoch value (weight 0 on the empty rank) must both equal the supervised rows alone."""
+    model = _tiny_dilated_cnn()
+    patterns = ["XXXXXXXXXXXXXXXX", "................"] * 8  # even rows supervised, odd rows all fill
+    content_mask = torch.cat([content(p) for p in patterns])
+    torch.manual_seed(3)
+    seq = torch.randint(0, 4, (16, 16))
+    target = torch.nn.functional.one_hot(torch.tensor([0, 0, 1, 1] * 4), 2).unsqueeze(1).float()
+    with torch.no_grad():
+        pred = model(seq, content_mask=content_mask)
+    reference = MulticlassAUROCMetric(num_classes=2, average=None)
+    reference.update(pred[0::2], target[0::2])
+    expected = reference.compute()  # (2,) from the supervised rows alone
+    assert torch.isfinite(expected).all()
+
+    module = BaseLightningModule(
+        mode="single-species",
+        species="test",
+        target_names=["a", "b"],
+        model_config={},
+        optimizer_config={"_target_": "torch.optim.AdamW"},
+        scheduler_config=None,
+        loss_fn_config=None,
+        learning_rate=0.0,
+        train_metrics_config=[
+            {"_target_": "regrex.training.metrics.MulticlassAUROCMetric", "num_classes": 2, "average": None}
+        ],
+        val_metrics_config=[],
+        network=model,
+        loss_fn=torch.nn.MSELoss(),
+    )
+    trainer = L.Trainer(
+        accelerator="cpu",
+        devices=2,
+        strategy="ddp_spawn",
+        max_epochs=1,
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+        use_distributed_sampler=False,  # Lightning's sampler shuffles rows across ranks
+    )
+    loader = DataLoader(_Rows(seq, target, content_mask), batch_size=8, sampler=_EveryOtherRowForThisRank(16))
+    trainer.fit(module, train_dataloaders=loader)
+    logged = trainer.callback_metrics
+    for suffix in ("step", "epoch"):  # at 9c861aa0 the step values were half the reference
+        torch.testing.assert_close(logged[f"train__auroc__a_{suffix}"], expected[0], msg=suffix)
+        torch.testing.assert_close(logged[f"train__auroc__b_{suffix}"], expected[1], msg=suffix)
+        torch.testing.assert_close(logged[f"train__auroc_{suffix}"], expected.mean(), msg=suffix)

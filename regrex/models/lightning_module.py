@@ -49,6 +49,7 @@ from regrex.training.batch_utils import (
     process_multi_batch,
     process_single_batch,
     supervised_count,
+    supervised_rows,
     supervised_weighted_mean,
 )
 from regrex.training.freezing import set_train_modes
@@ -455,11 +456,20 @@ class BaseLightningModule(L.LightningModule):
             # relying on Lightning's metric-object logging, which interacts poorly with
             # on_step=True and nn.ModuleList-housed metrics.
             names = self.model.target_names
+            # Each per-batch value is a mean over the batch's supervised rows, so the epoch
+            # mean must weight batches by that count, not by their row count.
+            rows = int(supervised_rows(mask).sum().item())
             # ModuleList.__iter__ yields Module; actual items are torchmetrics.Metric.
             for metric in self.train_metrics:
                 metric.update(output, target, mask)  # type: ignore[operator]
                 value = metric.compute()  # type: ignore[operator]
                 metric.reset()  # type: ignore[operator]
+                if rows == 0:
+                    # No supervised row here. compute() has already synchronised the ranks, so a finite
+                    # value is the group's and stays; only an undefined one (NaN when no rank had a
+                    # supervised row) is zeroed, because this batch has weight 0 in the epoch mean and
+                    # NaN * 0 would still poison the accumulator. The log call itself stays for sync_dist.
+                    value = torch.where(torch.isfinite(value), value, torch.zeros_like(value))
                 log_key = getattr(metric, "log_key", type(metric).__name__.lower())
                 if getattr(metric, "is_per_target", False):
                     # value is (C,); torchmetrics squeezes a size-1 result to 0-dim, so
@@ -474,6 +484,7 @@ class BaseLightningModule(L.LightningModule):
                                 on_step=True,
                                 on_epoch=True,
                                 sync_dist=True,
+                                batch_size=rows,
                             )
                     self.log(
                         f"train__{log_key}",
@@ -482,6 +493,7 @@ class BaseLightningModule(L.LightningModule):
                         on_step=True,
                         on_epoch=True,
                         sync_dist=True,
+                        batch_size=rows,
                     )
                 else:
                     self.log(
@@ -491,6 +503,7 @@ class BaseLightningModule(L.LightningModule):
                         on_step=True,
                         on_epoch=True,
                         sync_dist=True,
+                        batch_size=rows,
                     )
         else:
             # Accumulate val metrics — logged at epoch end in on_validation_epoch_end.
@@ -537,10 +550,17 @@ class BaseLightningModule(L.LightningModule):
 
             if is_train:
                 names = self._target_names_for_species(sp)
+                rows = int(supervised_rows(masks[sp]).sum().item())
                 for metric in cast(nn.ModuleList, self.train_metrics_per_species[sp]):
                     metric.update(outputs[sp], targets[sp], masks[sp])  # type: ignore[operator]
                     value = metric.compute()  # type: ignore[operator]
                     metric.reset()  # type: ignore[operator]
+                    if rows == 0:
+                        # No supervised row here. compute() has already synchronised the ranks, so a finite
+                        # value is the group's and stays; only an undefined one (NaN when no rank had a
+                        # supervised row) is zeroed, because this batch has weight 0 in the epoch mean and
+                        # NaN * 0 would still poison the accumulator. The log call itself stays for sync_dist.
+                        value = torch.where(torch.isfinite(value), value, torch.zeros_like(value))
                     log_key = getattr(metric, "log_key", type(metric).__name__.lower())
                     if getattr(metric, "is_per_target", False):
                         value = torch.atleast_1d(value)  # size-1 result is squeezed to 0-dim by torchmetrics
@@ -553,6 +573,7 @@ class BaseLightningModule(L.LightningModule):
                                     on_step=True,
                                     on_epoch=True,
                                     sync_dist=True,
+                                    batch_size=rows,
                                 )
                         self.log(
                             f"train__{log_key}__{sp}",
@@ -561,6 +582,7 @@ class BaseLightningModule(L.LightningModule):
                             on_step=True,
                             on_epoch=True,
                             sync_dist=True,
+                            batch_size=rows,
                         )
                     else:
                         self.log(
@@ -570,6 +592,7 @@ class BaseLightningModule(L.LightningModule):
                             on_step=True,
                             on_epoch=True,
                             sync_dist=True,
+                            batch_size=rows,
                         )
             else:
                 for metric in cast(nn.ModuleList, self.val_metrics_per_species[sp]):
