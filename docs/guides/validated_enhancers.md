@@ -481,7 +481,9 @@ becomes ``my_finetune``). When two entries would get the same slug, ignoring
 case, only those entries are widened: first with the parent directory
 (``c1/m_full`` and ``c2/m_full`` become ``c1_m_full`` and ``c2_m_full``;
 ``/runA/best.ckpt`` becomes ``runA_best``), then with the whole name, and
-finally with a short digest of the name. Entries never share a plot directory.
+finally with a short digest of the name. A slug longer than 100 characters
+keeps its first 89 characters plus a digest of the name. Entries never share a
+plot directory.
 
 Tables (parquet **and** CSV):
 
@@ -520,13 +522,22 @@ Plots:
   cohort has more than one member and ``class_column`` is set,
   ``roc_overall.png`` (one curve per member). ``<cohort>`` is the cohort name
   with characters other than letters, digits, ``.``, ``_`` and ``-`` replaced
-  by ``_``; two cohorts that would share a directory (for example ``pair A``
-  and ``pair_a``) are rejected when the manifest is loaded.
+  by ``_`` and shortened like a long entry slug; two cohorts that would share a
+  directory (for example ``pair A`` and ``pair_a``) are rejected when the
+  manifest is loaded.
 
 No figure compares entries from different cohorts, or an independent entry with
-anything; compare those from the combined tables. Earlier releases wrote
-``plots/accuracy_per_celltype_by_model.png`` and ``plots/roc_overall.png`` across
-every entry; those paths are no longer written.
+anything; compare those from the combined tables.
+
+Each run redraws the comparison figures when it writes into an existing
+``output_dir``. It first removes ``accuracy_per_celltype_by_model.png`` and
+``roc_overall.png`` directly under ``plots/`` and from every
+``plots/_cohorts/<cohort>/`` directory (and the directory itself once empty),
+and ``accuracy_per_celltype_by_model.png`` from each current entry's
+``plots/<model_slug>/``, so a figure the run did not
+produce cannot sit beside its tables. Other files are left in place, including
+the per-entry directories of entries that are no longer in the manifest; use a
+fresh ``output_dir`` per experiment to avoid mixing those with current results.
 
 In the CSV outputs, list-valued columns (e.g. ``target_tracks``) are joined with ``;``.
 

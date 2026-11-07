@@ -12,6 +12,9 @@ import numpy as np
 import pandas as pd
 import pytest
 import torch
+from matplotlib.cbook import is_math_text
+from matplotlib.figure import Figure
+from matplotlib.text import Text
 from omegaconf import OmegaConf
 
 from regrex.evaluation.evaluator import (
@@ -936,6 +939,159 @@ class TestCohortComparisonReporting:
         for entry_dir in ("c1_m_full", "c2_m_full", "m_full_b", "m_no_t1"):
             assert (plots_dir / entry_dir / "roc_overall.png").exists()
             assert not (plots_dir / entry_dir / "accuracy_per_celltype_by_model.png").exists()
+
+    @staticmethod
+    def _rendered(result, out: Path) -> dict[str, Figure]:
+        """Run the real reporter and keep every figure it saves: {path relative to ``out``: figure}."""
+        figures: dict[str, Figure] = {}
+        save = Figure.savefig
+
+        def capture(fig: Figure, fname: object, *args: object, **kwargs: object) -> None:
+            key = Path(str(fname)).relative_to(out).as_posix()
+            assert key not in figures, f"{key} drawn twice"
+            figures[key] = fig
+            save(fig, fname, *args, **kwargs)
+
+        with patch.object(Figure, "savefig", capture):
+            write_validated_enhancer_summary(result, out)
+        return figures
+
+    @staticmethod
+    def _title(fig: Figure) -> str:
+        """The figure's title, whichever side it is drawn on (bar charts title on the left)."""
+        ax = fig.axes[0]
+        (title,) = [t for t in (ax.get_title(loc=side) for side in ("left", "center", "right")) if t]
+        return title
+
+    @staticmethod
+    def _assert_text_inside(fig: Figure) -> None:
+        """Every visible text (titles, legend, ticks) lies inside the saved canvas (saved at 300 dpi)."""
+        fig.set_dpi(300)
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        texts = [t for t in fig.findobj(Text) if t.get_visible() and t.get_text()]
+        assert texts
+        for text in texts:
+            box = text.get_window_extent(renderer)
+            assert box.x0 >= 0 and box.x1 <= fig.bbox.width, f"{text.get_text()!r} runs off the figure"
+            assert box.y0 >= 0 and box.y1 <= fig.bbox.height, f"{text.get_text()!r} runs off the figure"
+
+    @staticmethod
+    def _bars(fig: Figure) -> dict[str, list[float]]:
+        ax = fig.axes[0]
+        return {str(c.get_label()): [p.get_height() for p in c.patches] for c in ax.containers}
+
+    @staticmethod
+    def _roc_lines(fig: Figure) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        lines = [line for line in fig.axes[0].get_lines() if line.get_label() != "chance"]
+        return {str(line.get_label()): (line.get_xdata(), line.get_ydata()) for line in lines}
+
+    def test_rendered_figures_show_each_cohort_s_own_values(self, entries: dict[str, dict], tmp_path: Path) -> None:
+        from sklearn.metrics import roc_curve
+
+        result = _run(list(entries.values()), tmp_path)
+        out = tmp_path / "out"
+        figures = self._rendered(result, out)
+
+        acc, roc = "accuracy_per_celltype_by_model.png", "roc_overall.png"
+        assert sorted(figures) == sorted(
+            [f"plots/_cohorts/{c}/{n}" for c in ("c1", "c2") for n in (acc, roc)] + [f"plots/solo/{acc}"]
+        )
+        for fig in figures.values():
+            self._assert_text_inside(fig)
+
+        # Hand-derived from SCORES_FULL / SCORES_NO_T1 on each cohort's matched rows; groups are L0, L1, L2.
+        # c1 rows e1 (L0), e3 (L2), e4 (L0): m_full hits e1 only; m_no_t1 hits e3 and e4.
+        c1 = figures[f"plots/_cohorts/c1/{acc}"]
+        assert self._title(c1) == "Cohort 'c1'\nPer cell type top-1 accuracy by model (2 models)"
+        np.testing.assert_allclose(self._bars(c1)["m_full"], [0.5, 0.0])
+        np.testing.assert_allclose(self._bars(c1)["m_no_t1"], [0.5, 1.0])
+        assert [t.get_text() for t in c1.axes[0].get_xticklabels()] == ["L0\n(n=2)", "L2\n(n=1)"]
+        # c2 rows e3 (L2), e4 (L0), e5 (L1), e6 (L0): both members score SCORES_FULL, hitting e5 and e6.
+        c2 = figures[f"plots/_cohorts/c2/{acc}"]
+        assert self._title(c2) == "Cohort 'c2'\nPer cell type top-1 accuracy by model (2 models)"
+        assert self._bars(c2) == {"m_full": [0.5, 1.0, 0.0], "m_full_b": [0.5, 1.0, 0.0]}
+        # solo rows f1 (L0, hit), f2 (L1, miss), f3 (L2, hit).
+        solo = figures[f"plots/solo/{acc}"]
+        assert self._title(solo) == "Independent entry 'solo'\nPer cell type top-1 accuracy by model (1 model)"
+        assert self._bars(solo) == {"solo": [1.0, 0.0, 1.0]}
+
+        # ROC: is_positive from CLASS_BY_ID, score = the model's score on the row's target track.
+        expected_roc = {
+            "c1": {"m_full": ([1, 1, 0], [0.9, 0.1, 0.4]), "m_no_t1": ([1, 1, 0], [0.3, 0.9, 0.8])},
+            "c2": {name: ([1, 0, 1, 0], [0.1, 0.4, 0.8, 0.7]) for name in ("m_full", "m_full_b")},
+        }
+        for cohort, curves in expected_roc.items():
+            fig = figures[f"plots/_cohorts/{cohort}/{roc}"]
+            assert self._title(fig) == f"Cohort '{cohort}'\nOverall ROC by model (2 models)"
+            drawn = self._roc_lines(fig)
+            assert sorted(drawn) == sorted(f"{name} (n={len(y)}) (AUC = 0.50)" for name, (y, _) in curves.items())
+            for name, (y, score) in curves.items():
+                fpr, tpr, _ = roc_curve(y, score)
+                (x_drawn, y_drawn) = drawn[f"{name} (n={len(y)}) (AUC = 0.50)"]
+                np.testing.assert_allclose(x_drawn, fpr)
+                np.testing.assert_allclose(y_drawn, tpr)
+
+    def test_rerun_removes_comparison_figures_it_no_longer_draws(
+        self, entries: dict[str, dict], tmp_path: Path
+    ) -> None:
+        out = tmp_path / "out"  # _run's output_dir; both runs write here
+        write_validated_enhancer_summary(_run(list(entries.values()), tmp_path), out)
+        plots_dir = out / "plots"
+        assert (plots_dir / "_cohorts" / "c2" / "roc_overall.png").exists()
+        assert (plots_dir / "solo" / "accuracy_per_celltype_by_model.png").exists()
+        (plots_dir / "roc_overall.png").write_bytes(b"figure from an older layout")
+        (plots_dir / "_cohorts" / "old").mkdir()
+        (plots_dir / "_cohorts" / "old" / "notes.txt").write_text("user file")
+
+        # c1 keeps one member; c2 is gone; m_no_t1 becomes independent; solo joins a new cohort c3.
+        no_t1 = {k: v for k, v in entries["m_no_t1"].items() if k != "cohort"}
+        rerun = [entries["c1/m_full"], no_t1, {**entries["solo"], "cohort": "c3"}]
+        write_validated_enhancer_summary(_run(rerun, tmp_path), out)
+
+        cohorts = plots_dir / "_cohorts"
+        assert sorted(p.name for p in cohorts.iterdir()) == ["c1", "c3", "old"]
+        for cohort in ("c1", "c3"):  # one member each: accuracy only, no stale two-member ROC
+            assert [p.name for p in (cohorts / cohort).iterdir()] == ["accuracy_per_celltype_by_model.png"]
+        assert [p.name for p in (cohorts / "old").iterdir()] == ["notes.txt"]
+        assert not list(plots_dir.glob("*.png"))
+        assert not (plots_dir / "solo" / "accuracy_per_celltype_by_model.png").exists()
+        assert (plots_dir / "m_no_t1" / "accuracy_per_celltype_by_model.png").exists()
+
+    def test_user_supplied_names_render_literally_and_distinctly(self, tmp_path: Path) -> None:
+        t = _write_class_table(tmp_path / "t.csv", TABLE_T)
+        u = _write_class_table(tmp_path / "u.csv", [("e3", "L2"), ("e4", "L0"), ("e5", "L1"), ("e6", "L0")])
+        v = _write_class_table(tmp_path / "v.csv", [("f1", "L0"), ("f2", "L1"), ("f3", "L2")])
+        cls = {"class_column": "Class"}
+        deep = "/".join(f"experiment_{i:02d}_with_a_rather_long_directory_name" for i in range(6))
+        checkpoint = "/checkpoints/2026-11-06/regrex-borzoi-finetune-motor-cortex/epoch=12.ckpt"
+        clashing_labels = ["/foo.ckpt", "foo", "foo.ckpt", "dir/foo.ckpt_"]
+        manifest_entries = [
+            *(_ve_entry("m_full", t, name=name, cohort="lab $1_2_3$", **cls) for name in clashing_labels),
+            *(
+                _ve_entry("m_full_b", u, name=f"/{deep}/{run}/shared/best.ckpt", cohort="deep", **cls)
+                for run in ("run_a", "run_b")
+            ),
+            _ve_entry("m_full_b", v, name=checkpoint, **cls),
+        ]
+        result = _run(manifest_entries, tmp_path)
+        out = tmp_path / "out"
+        figures = self._rendered(result, out)
+
+        acc = "accuracy_per_celltype_by_model.png"
+        assert sorted(figures) == sorted(
+            [f"plots/_cohorts/lab_1_2_3/{acc}", "plots/_cohorts/lab_1_2_3/roc_overall.png"]
+            + [f"plots/_cohorts/deep/{acc}", "plots/_cohorts/deep/roc_overall.png", f"plots/epoch_12/{acc}"]
+        )
+        assert max(len(p.name) for p in (out / "plots").rglob("*") if p.is_dir()) <= 100
+        for fig in figures.values():
+            assert not is_math_text(self._title(fig))
+            self._assert_text_inside(fig)
+        lab = figures[f"plots/_cohorts/lab_1_2_3/{acc}"]
+        assert self._title(lab).startswith("Cohort 'lab \\$1_2_3\\$'\n")
+        assert sorted(self._bars(lab)) == ["/foo.ckpt", "dir/foo.ckpt", "foo", "foo.ckpt"]
+        title = self._title(figures[f"plots/epoch_12/{acc}"])
+        assert "".join(title.split("\n")[:-1]) == f"Independent entry '{checkpoint}'"
 
     def test_cohort_names_sharing_a_plot_directory_fail_at_manifest_load(self, entries: dict[str, dict]) -> None:
         clashing = [

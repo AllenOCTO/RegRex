@@ -3,6 +3,7 @@
 Writes summary artifacts (parquet + CSV pair) and optionally logs to W&B.
 """
 
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -84,6 +85,10 @@ def write_validated_enhancer_summary(
     per-entry figures, named by :func:`entry_plot_subdirs` exactly as the
     evaluator names it.
 
+    Comparison figures left in ``output_dir`` by an earlier run are removed first
+    (see :func:`_remove_stale_comparison_figures`), so every comparison figure on
+    disk belongs to this result.
+
     Args:
         result: Combined result from :func:`run_evaluation` for a
             validated-enhancer manifest.
@@ -102,9 +107,13 @@ def write_validated_enhancer_summary(
     write_table(result.accounting_table, output_dir, "validated_enhancers__row_accounting")
 
     per_row = result.per_row_table
+    plots_dir = output_dir / "plots"
+    # Same name set as the evaluator (one accounting row per entry), so the directories match.
+    row_models = per_row["model"].tolist() if "model" in per_row.columns else []
+    entry_dirs = entry_plot_subdirs([*result.accounting_table["model"], *row_models])
+    _remove_stale_comparison_figures(plots_dir, entry_dirs.values())
     if per_row.empty:
         return
-    plots_dir = output_dir / "plots"
     independent = per_row["cohort"].isna()
 
     cohorts = sorted(per_row.loc[~independent, "cohort"].unique().tolist())
@@ -119,8 +128,6 @@ def write_validated_enhancer_summary(
         if members["model"].nunique() > 1:
             plot_roc_overall(members, cohort_dir / "roc_overall.png", title_prefix=prefix)
 
-    # Same name set as the evaluator (one accounting row per entry), so the directories match.
-    entry_dirs = entry_plot_subdirs([*result.accounting_table["model"], *per_row["model"]])
     for name in sorted(per_row.loc[independent, "model"].unique().tolist()):
         entry_dir = plots_dir / entry_dirs[name]
         entry_dir.mkdir(parents=True, exist_ok=True)
@@ -129,6 +136,31 @@ def write_validated_enhancer_summary(
             entry_dir / "accuracy_per_celltype_by_model.png",
             title_prefix=f"Independent entry '{name}'",
         )
+
+
+_COMPARISON_FIGURES = ("accuracy_per_celltype_by_model.png", "roc_overall.png")
+
+
+def _remove_stale_comparison_figures(plots_dir: Path, entry_subdirs: Iterable[str]) -> None:
+    """Remove comparison figures this reporter may have written into ``plots_dir`` earlier.
+
+    Removes both comparison figures directly under ``plots_dir`` and in each
+    ``plots_dir/_cohorts/<cohort>/`` (dropping the cohort directory once empty), and the
+    independent-entry accuracy chart from each current entry directory. Only these
+    reporter-owned file names are touched; any other file is kept.
+    """
+    from regrex.evaluation.validated_enhancers import COHORT_PLOTS_DIR
+
+    cohorts_root = plots_dir / COHORT_PLOTS_DIR
+    cohort_dirs = sorted(p for p in cohorts_root.iterdir() if p.is_dir()) if cohorts_root.is_dir() else []
+    for directory in [plots_dir, *cohort_dirs]:
+        for figure in _COMPARISON_FIGURES:
+            (directory / figure).unlink(missing_ok=True)
+    for cohort_dir in cohort_dirs:
+        if not any(cohort_dir.iterdir()):
+            cohort_dir.rmdir()
+    for subdir in entry_subdirs:
+        (plots_dir / subdir / _COMPARISON_FIGURES[0]).unlink(missing_ok=True)
 
 
 def log_to_wandb(

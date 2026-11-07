@@ -90,18 +90,35 @@ COHORT_PLOTS_DIR = "_cohorts"
 """Directory under ``plots/`` holding one comparison directory per declared cohort."""
 
 _SLUG_WIDENINGS = 4  # basename slug, parent-qualified, full name, digest-qualified
+_MAX_SLUG_CHARS = 100  # well under the usual 255-byte limit for one path component
+_DIGEST_CHARS = 10
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:_DIGEST_CHARS]
+
+
+def _bounded(slug: str, source: str) -> str:
+    """Return ``slug`` unchanged when it is short enough, else its head plus a digest of ``source``.
+
+    Slugs are ASCII, so characters equal bytes. The digest keeps distinct sources distinct
+    after truncation.
+    """
+    if len(slug) <= _MAX_SLUG_CHARS:
+        return slug
+    return f"{slug[: _MAX_SLUG_CHARS - _DIGEST_CHARS - 1]}-{_digest(source)}"
 
 
 def _widened_entry_slug(name: str, level: int) -> str:
     base = model_output_subdir(name)
     if level == 0:
-        return base
+        return _bounded(base, name)
     if level == 1:
         parent = Path(name).parent.name if "/" in name else ""
-        return _slugify(f"{parent}_{base}") if parent else base
+        return _bounded(_slugify(f"{parent}_{base}") if parent else base, name)
     if level == 2:
-        return _slugify(name) or base
-    return f"{base}-{hashlib.sha256(name.encode()).hexdigest()[:10]}"
+        return _bounded(_slugify(name) or base, name)
+    return f"{base[: _MAX_SLUG_CHARS - _DIGEST_CHARS - 1]}-{_digest(name)}"
 
 
 def entry_plot_subdirs(names: Iterable[str]) -> dict[str, str]:
@@ -112,8 +129,10 @@ def entry_plot_subdirs(names: Iterable[str]) -> dict[str, str]:
     filesystems stay safe, are widened step by step: the parent directory is
     prepended (``c1/m_full`` -> ``c1_m_full``), then the whole name is used, then a
     short digest of the name is appended. Only colliding names change, so a manifest
-    without collisions keeps the plain :func:`model_output_subdir` names. The mapping
-    depends on the set of names, not their order.
+    without collisions keeps the plain :func:`model_output_subdir` names. A name longer
+    than 100 characters keeps its first 89 characters plus a digest of the full name,
+    so deep checkpoint paths stay valid directory names. The mapping depends on the set
+    of names, not their order.
 
     Raises:
         ValueError: If two distinct names still share a directory after every
@@ -139,13 +158,14 @@ def cohort_plot_subdirs(cohorts: Iterable[str]) -> dict[str, str]:
     """Map each declared cohort to its comparison directory name under ``plots/_cohorts/``.
 
     The name is the cohort with characters outside ``[A-Za-z0-9._-]`` collapsed to
-    ``_`` (``"cohort"`` when nothing remains).
+    ``_`` (``"cohort"`` when nothing remains). Names longer than 100 characters are
+    shortened like entry names (first 89 characters plus a digest of the cohort).
 
     Raises:
         ValueError: If two cohorts map to the same directory (compared
             case-insensitively); the message names both so one can be renamed.
     """
-    labels = {cohort: _slugify(cohort) or "cohort" for cohort in dict.fromkeys(cohorts)}
+    labels = {cohort: _bounded(_slugify(cohort) or "cohort", cohort) for cohort in dict.fromkeys(cohorts)}
     by_label: dict[str, list[str]] = {}
     for cohort, label in labels.items():
         by_label.setdefault(label.casefold(), []).append(cohort)

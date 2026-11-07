@@ -230,6 +230,19 @@ class TestValidatedEnhancerEval:
         ):
             cohort_plot_subdirs(["pair A", "pair_a", "c1"])
 
+    def test_long_plot_subdirs_are_bounded_and_stay_distinct(self) -> None:
+        deep = "/".join(f"experiment_{i:02d}_with_a_rather_long_directory_name" for i in range(6))
+        names = [f"/{deep}/run_a/shared/best.ckpt", f"/{deep}/run_b/shared/best.ckpt"]
+        subdirs = entry_plot_subdirs(names)
+        # The full-name slugs exceed 300 characters and share their first 89; the digest separates them.
+        assert [len(subdir) for subdir in subdirs.values()] == [100, 100]
+        assert len(set(subdirs.values())) == 2
+        assert entry_plot_subdirs(reversed(names)) == subdirs
+        assert entry_plot_subdirs(["short/best.ckpt"]) == {"short/best.ckpt": "best"}
+
+        (cohort_dir,) = cohort_plot_subdirs(["cohort " + "x" * 200]).values()
+        assert len(cohort_dir) == 100 and cohort_dir.startswith("cohort_xxx")
+
     def test_manifest_validation_missing_and_extra_keys(self, tmp_path) -> None:
         fasta = _write_fasta(tmp_path)
         table_path = _write_table(

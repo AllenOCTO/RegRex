@@ -9,6 +9,8 @@ work directly from a model's per-enhancer score matrix instead.
 from __future__ import annotations
 
 import os
+import re
+import textwrap
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -46,9 +48,31 @@ def _annotate_hits(per_row: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+_TITLE_PREFIX_CHARS = 40  # fits the narrowest comparison figure (3.5 in) at the title font size
+
+
+class _PathWrapper(textwrap.TextWrapper):
+    """Text wrapper that may also break after ``/``, so checkpoint paths split between directories."""
+
+    wordsep_simple_re = re.compile(r"(\s+|(?<=/))")
+
+
+def _literal(text: str) -> str:
+    """Escape ``$`` so Matplotlib draws user-supplied text as-is instead of parsing mathtext."""
+    return text.replace("$", r"\$")
+
+
 def _prefixed(prefix: str | None, title: str) -> str:
-    """Put ``prefix`` on its own first title line so it never widens the existing title."""
-    return f"{prefix}\n{title}" if prefix else title
+    """Put ``prefix`` on its own first title line(s) so it never widens the existing title.
+
+    The prefix usually holds a user-supplied cohort or entry name, so it is wrapped to fit
+    the figure (checkpoint paths break after a ``/`` where possible) and drawn literally.
+    """
+    if not prefix:
+        return title
+    wrapper = _PathWrapper(width=_TITLE_PREFIX_CHARS, break_long_words=True, break_on_hyphens=False)
+    lines = wrapper.wrap(prefix)
+    return "\n".join([*(_literal(line) for line in lines), title])
 
 
 def _both_classes(y: np.ndarray) -> bool:
@@ -182,20 +206,33 @@ def plot_roc_per_celltype(per_row_full: pd.DataFrame, out: Path) -> None:
 
 
 def _model_display_names(models: Sequence[str]) -> dict[str, str]:
-    """Map each model reference to a short, unique display label.
+    """Map each model reference to a short, unique display label, escaped for Matplotlib.
 
-    Labels are the checkpoint basename; when two references share one, the parent directory is
-    prepended, and if that still collides the full reference is used. No model is ever dropped.
+    Labels start as the checkpoint basename. Labels shared by several models are widened one
+    parent directory at a time (``best`` -> ``runA/best`` -> ``exp1/runA/best``) and finally to
+    the full reference. Widening repeats until no two labels match, so a widened label never
+    lands on another model's label, and full references are distinct, so every model keeps
+    its own series.
     """
     from regrex.evaluation.validated_enhancers import model_output_subdir
 
-    labels = {model: model_output_subdir(model) for model in models}
-    for widen in (lambda model: f"{Path(model).parent.name}/{model_output_subdir(model)}", str):
+    def label(model: str, depth: int) -> str:
+        parents = [part for part in Path(model).parent.parts if part != "/"] if "/" in model else []
+        if depth == 0:
+            return model_output_subdir(model)
+        if depth > len(parents):
+            return model
+        return "/".join([*parents[-depth:], model_output_subdir(model)])
+
+    depths = dict.fromkeys(models, 0)
+    while True:
+        labels = {model: label(model, depth) for model, depth in depths.items()}
         counts = Counter(labels.values())
-        if max(counts.values(), default=0) == 1:
-            break
-        labels = {model: widen(model) if counts[label] > 1 else label for model, label in labels.items()}
-    return labels
+        clashing = [model for model, text in labels.items() if counts[text] > 1 and text != model]
+        if not clashing:
+            return {model: _literal(text) for model, text in labels.items()}
+        for model in clashing:
+            depths[model] += 1
 
 
 def _celltype_curve_colors(n_celltypes: int, *, overall: bool) -> list[str]:
