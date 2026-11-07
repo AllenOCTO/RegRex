@@ -193,10 +193,10 @@ Without consent, an active W&B run receives:
 
 With consent, the run also uploads:
 
-- the `designed_sequences` artifact, which holds whichever of these the run wrote:
-  `original_sequence.txt`, each `designed_sequence*.txt`, `sequences.fasta`,
-  `sequence_evolution.txt` (snapshots of the design during optimization) and
-  `optimization_trajectory*.npz` (per-position optimizer state);
+- the `designed_sequences` artifact: `sequences.fasta` (the original and every
+  candidate, with predictions and edits) and `candidates.csv` (the run record's
+  candidate table). The per-candidate `designed_sequence*.txt` files,
+  `sequence_evolution.txt` and `optimization_trajectory*.npz` stay on disk;
 - from the command line, the run config with its inline sequences.
 
 A run with W&B active logs which case applies when it starts. Consent is recorded

@@ -77,10 +77,9 @@ def sequence_upload_notice(upload_sequences: bool) -> str:
     if checked_upload_sequences(upload_sequences):
         return (
             "upload_sequences is true: this run uploads its sequences to the active W&B run, visible to "
-            f"everyone with access to that project. Artifact '{SEQUENCE_ARTIFACT_NAME}' holds whichever "
-            "of these the run wrote: original_sequence.txt, designed_sequence*.txt, sequences.fasta, "
-            "sequence_evolution.txt and optimization_trajectory*.npz. A CLI run config keeps its inline "
-            "sequences."
+            f"everyone with access to that project. Artifact '{SEQUENCE_ARTIFACT_NAME}' holds sequences.fasta "
+            "(the original and every candidate) and candidates.csv (every candidate). A CLI run config "
+            "keeps its inline sequences."
         )
     return (
         "upload_sequences is false: W&B receives losses, edit counts, composition statistics, prediction "

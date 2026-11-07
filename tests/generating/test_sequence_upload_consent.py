@@ -34,8 +34,8 @@ from tests.generating.test_record_release_contracts import _engine
 CONF = Path(__file__).resolve().parents[2] / "conf"
 #: A distinctive 16 bp start, so a leaked sequence is unmistakable in a payload.
 START = "ACGTTGCAACGGTCAT"
-#: The files the consented artifact may carry, keyed as ``save_sequences`` reports them.
-_UPLOADED_KEYS = ("original", "designed", "fasta", "evolution", "trajectory")
+#: The files the consented artifact carries, keyed as the run reports them in ``save_paths``.
+_UPLOADED_KEYS = ("fasta", "record_candidates")
 
 
 class _RecordingArtifact:
@@ -172,11 +172,12 @@ def test_consent_uploads_exactly_the_documented_files(active, tmp_path, caplog):
     assert (artifact.name, artifact.type) == (SEQUENCE_ARTIFACT_NAME, "sequences")
     expected = _documented_files(results["save_paths"])
     assert sorted(artifact.files) == sorted(expected)
-    names = {Path(path).name for path in artifact.files}
-    assert {"original_sequence.txt", "sequences.fasta", "sequence_evolution.txt"} <= names
-    assert any(name.startswith("optimization_trajectory") for name in names)
-    # The record and everything else the run wrote stay local.
-    assert not any(name.startswith(("generation", "candidates", "record")) for name in names)
+    assert {Path(path).name for path in artifact.files} == {"sequences.fasta", "candidates.csv"}
+    # Per-candidate files, snapshots and the trajectory were written but stay local.
+    for key in ("original", "designed", "evolution", "trajectory"):
+        value = results["save_paths"][key]
+        assert value, f"the design wrote no {key} file, so it cannot show it stays local"
+        assert not set(value if isinstance(value, list) else [value]) & set(artifact.files)
     fasta = Path(results["save_paths"]["fasta"]).read_text()
     assert all(sequence in fasta for sequence in _run_sequences(tmp_path / "run"))
     assert sequence_upload_notice(True) in caplog.text

@@ -35,7 +35,7 @@ def test_a_python_run_uploads_sequences_only_with_consent(active, oracle, start,
     with_ = consenting.run()
     [artifact] = active.uploaded
     assert artifact.name == SEQUENCE_ARTIFACT_NAME
-    assert {"original_sequence.txt", "sequences.fasta"} <= {path.rsplit("/", 1)[-1] for path in artifact.files}
+    assert {path.rsplit("/", 1)[-1] for path in artifact.files} == {"sequences.fasta", "candidates.csv"}
 
     # Consent changes what leaves the machine, not the design or its identity.
     assert without.run_id == with_.run_id
