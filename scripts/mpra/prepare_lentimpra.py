@@ -40,7 +40,8 @@ from regrex.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 SOURCE_REPOSITORY = "https://github.com/autosome-ru/human_legnet"
-# Head of ``main`` since 2024-10-21; the tables have not changed since commit 6d942836 added them.
+# The head of ``main`` on 2026-11-06 (committed 2024-10-21). The tables are unchanged since commit
+# 6d94283696007586ea078dfc05646db2b611ac49 added them.
 SOURCE_REVISION = "a20dbc7d0b08daae3af1aebcfb8a71d9f198ab5d"
 SOURCE_LICENSE = "MIT"
 SOURCE_LICENSE_URL = f"{SOURCE_REPOSITORY}/blob/{SOURCE_REVISION}/LICENSE"
