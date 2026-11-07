@@ -433,19 +433,17 @@ def test_unsupported_operations_are_logged_and_do_not_write(
     monkeypatch.chdir(tmp_path)
     # Bypass failing constructors solely to check the unsupported method contracts.
     data = object.__new__(Data)
-    operations = (
-        lambda: data.load(),
-        lambda: data.to_xarray(),
-        lambda: data.describe(),
-    )
-    for operation in operations:
+    operations = {
+        "Data.load": lambda: data.load(),
+        "Data.to_xarray": lambda: data.to_xarray(),
+        "Data.describe": lambda: data.describe(),
+    }
+    for name, operation in operations.items():
         caplog.clear()
-        with (
-            caplog.at_level(logging.ERROR),
-            pytest.raises(NotImplementedError, match=r" is not implemented\.$") as error,
-        ):
+        with caplog.at_level(logging.ERROR), pytest.raises(NotImplementedError) as error:
             operation()
-        assert str(error.value) in caplog.messages
+        assert str(error.value) == f"{name} is not implemented."
+        assert caplog.messages == [str(error.value)]
     assert not list(tmp_path.iterdir())
 
 

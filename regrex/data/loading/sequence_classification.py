@@ -15,7 +15,8 @@ unmodified:
 * Padding uses ``N`` (``pad_value=N_INDEX``, one-hot ``[0, 0, 0, 0]``) rather than
   ``-1``. The pad value does not affect masking: a GAP model excludes fill from its pool
   via ``content_mask`` (so short sequences are not diluted) and the loss-side bin mask
-  keeps a single-bin sample on any content (so it is not dropped).
+  keeps a single-bin sample on any content (so it is not dropped). Predictions and the
+  loss can still depend on the pad value, because convolutions read fill next to content.
 * Targets are shaped ``(1, C)`` (one bin, C classes) so ``process_single_batch``'s
   crop/mask path is a no-op and ``select_valid_bins`` yields ``(B, C)`` logits and
   one-hot targets — exactly what ``CrossEntropyLoss`` (class-probability targets)

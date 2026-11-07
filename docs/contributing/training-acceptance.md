@@ -221,6 +221,11 @@ the checkpoint it loaded, the data length check passing, finite `train__loss` an
   synthetic windows; no test fits pretrained Borzoi, AlphaGenome or DilatedCNN weights.
 - Distributed training covers two ranks on one node; there is no multi-node case.
 - No test covers a CLI inference artifact (`conf/method/predict.yaml` has no entry point).
-- Padded windows are not covered.
+- The core and public-API family cases use unpadded windows. Two public `Training.run`
+  tests in `tests/experiments/test_training_run.py` train on padded windows:
+  `test_pooled_scalar_training_supervises_every_row_with_content` (a pooled scalar
+  DilatedCNN whose loss over chromosome-end fill is checked against values computed from
+  the recorded padding) and `test_run_checks_every_unmasked_target` (a binned Enformer
+  whose fill edge bin is excluded from the target checks).
 - Multi-species finetuning is not covered; the core rejects it explicitly.
 - Selecting a subset of pretrained output tracks is not covered.

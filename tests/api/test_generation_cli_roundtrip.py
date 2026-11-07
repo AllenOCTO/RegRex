@@ -180,7 +180,7 @@ def cli_run(tmp_path_factory, request) -> GenerationResult:
 @pytest.mark.integration
 @pytest.mark.slow
 def test_a_cli_run_reports_the_tracks_it_designed_for(cli_run):
-    """``on_target`` is read back from a CLI run, not left empty."""
+    """Numeric CLI track targets stay in the recorded config; ``on_target`` names no tracks."""
     assert cli_run.on_target == []
     assert cli_run.off_target is None
     assert cli_run.config["generation"]["track_targets"] == [{"cellC": 4.0}]
