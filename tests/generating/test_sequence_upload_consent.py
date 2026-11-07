@@ -3,12 +3,18 @@
 Each check runs a real CPU design under a real W&B run in disabled mode, so every
 reporting branch executes. Only the remote boundary is replaced: ``wandb.log``,
 ``wandb.Artifact`` and ``wandb.log_artifact`` record what they were handed, and
-nothing is sent anywhere.
+nothing is sent anywhere. The CLI-process checks at the end run ``regrex.generate``
+in a fresh process with the real SDK in offline mode, which writes everything it
+would sync to a local directory, so W&B's own capture (command line, console) is
+inspected as well.
 """
 
 from __future__ import annotations
 
 import logging
+import os
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -27,6 +33,7 @@ from regrex.generating._upload_consent import (
     WITHHELD_SEQUENCE_VALUE,
     checked_upload_sequences,
     sequence_upload_notice,
+    wandb_capture_settings,
     wandb_run_config,
 )
 from tests.generating.test_record_release_contracts import _engine
@@ -346,3 +353,92 @@ def test_a_cli_run_sends_sequences_only_with_consent(remote, tmp_path, consent):
     recorded = yaml.safe_load((tmp_path / "run" / "generation.yaml").read_text())
     assert recorded["config"]["data"]["sequences"] == [START]
     assert recorded["config"]["logger"]["upload_sequences"] is consent
+
+
+def test_without_consent_wandb_captures_no_metadata_or_console():
+    assert wandb_capture_settings(True) == {}
+    withheld = wandb_capture_settings(False)
+    assert withheld == {"x_disable_meta": True, "console": "off"}
+    # The installed SDK still accepts these fields; a rename would fail here, not silently.
+    settings = wandb.Settings(**withheld)
+    assert (settings.x_disable_meta, settings.console) == (True, "off")
+    with pytest.raises(TypeError, match="upload_sequences must be true or false"):
+        wandb_capture_settings("false")  # type: ignore[arg-type]
+
+
+#: An invalid start, which the sequence provider quotes in its error.
+INVALID = "ACGTTGCAXCGGTCAT"
+
+
+def _cli_process(tmp_path: Path, sequence: str, *, consent: bool) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run ``python -m regrex.generate`` in a fresh process, with *sequence* as a command-line override.
+
+    W&B runs for real in offline mode: it writes everything it would sync under
+    ``WANDB_DIR`` and sends nothing. A fresh process gives it the real argv and
+    console, as on the command line, and its own once-per-process W&B setup.
+    """
+    job = tmp_path / "jobs" / "job.yaml"
+    job.parent.mkdir()
+    config = OmegaConf.to_container(_cli_config(tmp_path, upload_sequences=False))
+    config["data"]["sequences"] = ["N" * len(START)]  # replaced on the command line
+    job.write_text(yaml.safe_dump(config))
+    directory = tmp_path / "wandb"
+    directory.mkdir()
+    # No inherited W&B settings or credentials; run from tmp_path so no .env is read.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("WANDB_")}
+    pythonpath = os.pathsep.join(filter(None, [str(CONF.parent), env.get("PYTHONPATH")]))
+    env |= {
+        "WANDB_MODE": "offline",
+        "WANDB_DIR": str(directory),
+        "WANDB_SILENT": "true",
+        "CUDA_VISIBLE_DEVICES": "",
+        "PYTHONPATH": pythonpath,
+    }
+    command = [
+        sys.executable,
+        "-m",
+        "regrex.generate",
+        f"--config-dir={job.parent}",
+        f"--config-name={job.stem}",
+        f"data.sequences=[{sequence}]",
+        f"logger.upload_sequences={str(consent).lower()}",
+        f"hydra.run.dir={tmp_path / 'hydra'}",
+    ]
+    completed = subprocess.run(command, capture_output=True, text=True, check=False, cwd=tmp_path, env=env)
+    return completed, directory
+
+
+def _captured(directory: Path, text: str) -> list[str]:
+    """Files under the offline W&B directory, including its binary run stream, that hold *text*."""
+    return sorted(
+        str(path.relative_to(directory))
+        for path in directory.rglob("*")
+        if path.is_file() and text.encode() in path.read_bytes()
+    )
+
+
+@pytest.mark.parametrize("consent", [False, True])
+def test_a_cli_process_gives_wandb_an_inline_sequence_only_with_consent(tmp_path, consent):
+    completed, directory = _cli_process(tmp_path, START, consent=consent)
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert _captured(directory, "design/summary"), "the run reported nothing to W&B"
+    if consent:
+        # Positive control: W&B's metadata holds the override as typed, not just the config.
+        assert _captured(directory, f"data.sequences=[{START}]")
+    else:
+        assert _captured(directory, START) == []
+        assert _captured(directory, WITHHELD_SEQUENCE_VALUE)
+
+
+@pytest.mark.parametrize("consent", [False, True])
+def test_a_cli_process_gives_wandb_an_error_quoting_invalid_input_only_with_consent(tmp_path, consent):
+    completed, directory = _cli_process(tmp_path, INVALID, consent=consent)
+    quoted = f"Invalid DNA sequence at index 0: {INVALID}"
+    assert completed.returncode != 0
+    assert quoted in completed.stdout + completed.stderr
+    if consent:
+        # Positive control: W&B's console capture holds the error.
+        assert _captured(directory, quoted)
+    else:
+        assert _captured(directory, INVALID) == []
+        assert _captured(directory, WITHHELD_SEQUENCE_VALUE), "this run's stream was not written"

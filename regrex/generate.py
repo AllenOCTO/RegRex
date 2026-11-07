@@ -13,7 +13,7 @@ from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from regrex._config import _config_path
 from regrex.generating._record import canonical_config
-from regrex.generating._upload_consent import checked_upload_sequences, wandb_run_config
+from regrex.generating._upload_consent import checked_upload_sequences, wandb_capture_settings, wandb_run_config
 from regrex.models.model_factory import build_model_from_config
 from regrex.utils.logger import setup_logger
 
@@ -101,6 +101,8 @@ def main(cfg: DictConfig):
             project=cfg.logger.project,
             name=cfg.logger.name,
             config=wandb_run_config(resolved_cfg, upload_sequences=upload_sequences),  # type: ignore[arg-type]
+            # Without consent, W&B's own capture (command line, console) is off too.
+            settings=wandb.Settings(**wandb_capture_settings(upload_sequences)),
             reinit=True,
         )
 

@@ -191,13 +191,20 @@ Without consent, an active W&B run receives:
   `integer_encoded`) read `<withheld: upload_sequences is false>`, and file paths
   and genomic coordinates are kept.
 
+A command-line run without consent also limits W&B's own capture: W&B records
+neither the command line nor console output, either of which could carry a
+sequence passed as an override or quoted in an error. Its hardware description is
+skipped with the command line; the host name, git commit, Python version and
+system-metric charts such as GPU use are still recorded.
+
 With consent, the run also uploads:
 
 - the `designed_sequences` artifact: `sequences.fasta` (the original and every
   candidate, with predictions and edits) and `candidates.csv` (the run record's
   candidate table). The per-candidate `designed_sequence*.txt` files,
   `sequence_evolution.txt` and `optimization_trajectory*.npz` stay on disk;
-- from the command line, the run config with its inline sequences.
+- from the command line, the run config with its inline sequences, plus W&B's
+  usual system metadata and console output.
 
 A run with W&B active logs which case applies when it starts. Consent is recorded
 in the run's configuration but changes neither `run_id` nor candidate ids. It is
@@ -209,14 +216,10 @@ there until it is deleted in W&B. Making the project more visible later also exp
 artifacts that are already uploaded. Before consenting for proprietary or genomic
 sequences, check the project's visibility and the applicable data policy.
 
-The setting does not cover:
-
-- the command line, which W&B records in `wandb-metadata.json`. Pass sequences in
-  files rather than as command-line overrides.
-- console output, which W&B captures once the run starts. RegRex does not print
-  sequences while designing, but an invalid inline sequence is quoted in the error.
-- what a Python caller sends itself, such as `wandb.init(config=...)`, `wandb.log`
-  or `wandb.save`.
+The setting does not cover a W&B run a Python caller starts: what it sends itself,
+such as `wandb.init(config=...)`, `wandb.log` or `wandb.save`, and what its own
+settings capture. Such a run records the command line and console output unless
+it is started with `settings=wandb.Settings(x_disable_meta=True, console="off")`.
 
 ## Compare methods in W&B
 
