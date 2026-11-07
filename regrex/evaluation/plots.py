@@ -1,4 +1,4 @@
-"""Plotting helpers for validated-enhancer evaluation outputs.
+"""Plotting helpers for accessibility and validated-enhancer evaluation outputs.
 
 Most plots derive from the per-row results table produced by
 :func:`regrex.evaluation.validated_enhancers.run_validated_enhancer_eval`.
@@ -13,6 +13,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import matplotlib
 
@@ -23,15 +24,178 @@ import pandas as pd
 
 from regrex.plotting import (
     SIGNAL_COLORS,
+    export_figure,
     ordered_colors,
     plot_distributions,
     plot_grouped_bars,
     plot_heatmap,
+    plot_measured_predicted,
     plot_roc,
+    publication_style,
 )
 from regrex.utils.logger import setup_logger
 
+if TYPE_CHECKING:
+    from regrex.evaluation.accessibility import AccessibilityConfig, AccessibilityCorrelations
+
 logger = setup_logger(__name__)
+
+
+def _set_title_fontsize(ax: plt.Axes, fontsize: float) -> None:
+    """Resize whichever title slot the active style uses (publication style titles sit at the left)."""
+    for loc in ("left", "center", "right"):
+        text = ax.get_title(loc=loc)
+        if text:
+            ax.set_title(text, loc=loc, fontsize=fontsize)
+
+
+def plot_accessibility_heatmap(
+    result: AccessibilityCorrelations,
+    config: AccessibilityConfig,
+    out: Path,
+    *,
+    title: str,
+) -> list[Path]:
+    """Draw measured (upper) and predicted (lower) correlations on identical cell-type axes.
+
+    The diagonal pairs each cell type's measured and predicted values. Undefined
+    correlations stay NaN and are drawn in the shared missing-value grey.
+    """
+    names = result.per_track["track"].tolist()
+    transform = "log1p" if config.log_transform else "untransformed"
+    method = config.correlation_method.capitalize()
+    with publication_style():
+        fig = plot_heatmap(
+            result.combined_correlation,
+            row_labels=names,
+            col_labels=names,
+            vmin=config.vmin,
+            vmax=config.vmax,
+            cmap=config.cmap,
+            colorbar_label=f"{method} correlation",
+            xlabel="Cell type",
+            ylabel="Cell type",
+            title=(
+                f"{title}\nUpper: measured | Lower: predicted | Diagonal: measured vs predicted\n"
+                f"{method}, {transform}; {len(result.measured):,} peaks"
+            ),
+            max_tick_labels=len(names),
+            figsize=(config.heatmap_size, config.heatmap_size),
+        )
+        ax = fig.axes[0]
+        ax.set_aspect("equal")
+        ax.tick_params(axis="both", labelsize=config.label_fontsize)
+        _set_title_fontsize(ax, config.title_fontsize)
+        fig.tight_layout()
+    try:
+        return export_figure(fig, out / "correlation_heatmap", formats=("png", "pdf"), dpi=config.dpi)
+    finally:
+        plt.close(fig)
+
+
+def _accessibility_scatter_figure(
+    measured: np.ndarray,
+    predicted: np.ndarray,
+    config: AccessibilityConfig,
+    rng: np.random.Generator,
+    *,
+    title: str,
+    reporting_space: str,
+) -> plt.Figure:
+    """Draw one measured-versus-predicted panel of the report.
+
+    Sampling only thins what is drawn, and the seeded ``rng`` keeps it reproducible. ``title``
+    carries the full-data statistics, and the shared annotation counts the drawn points, so the
+    two never describe different populations under one label. The title names the sampling only
+    when it dropped values, because the annotation already reports the count when it did not.
+    """
+    n_values = measured.size
+    if config.max_scatter_points is not None and n_values > config.max_scatter_points:
+        sample = rng.choice(n_values, size=config.max_scatter_points, replace=False)
+        measured, predicted = measured[sample], predicted[sample]
+    sampled = measured.size < n_values
+    scale = f"log1p({reporting_space})" if config.log_transform else reporting_space
+    with publication_style():
+        fig = plot_measured_predicted(
+            measured,
+            predicted,
+            identity=config.identity_line,
+            metrics=(),
+            density=config.scatter_gridsize if config.density_indication else None,
+            size=config.scatter_point_size,
+            alpha=config.scatter_alpha,
+            xlabel=f"Measured accessibility [{scale}]",
+            ylabel=f"Predicted accessibility [{scale}]",
+            title=f"{title}\nPlotted {measured.size:,} of {n_values:,} values" if sampled else title,
+            figsize=(config.scatter_size[0], config.scatter_size[1]),
+            max_points=max(measured.size, 1),  # the report's own cap is the budget
+        )
+        ax = fig.axes[0]
+        _set_title_fontsize(ax, config.scatter_fontsize)
+        ax.margins(config.scatter_padding)
+        if config.square:
+            # Matplotlib expands constant-valued axes safely; share those limits instead of
+            # inventing a signal-scale-dependent minimum range.
+            xlim, ylim = ax.get_xlim(), ax.get_ylim()
+            limits = (min(xlim[0], ylim[0]), max(xlim[1], ylim[1]))
+            ax.set_xlim(limits)
+            ax.set_ylim(limits)
+            ax.set_aspect("equal", adjustable="box")
+        fig.tight_layout()
+    return fig
+
+
+def plot_accessibility_scatter(
+    result: AccessibilityCorrelations,
+    config: AccessibilityConfig,
+    out: Path,
+    *,
+    title: str,
+    reporting_space: str,
+    seed: int,
+) -> list[Path]:
+    """Plot pooled peak/track values and, optionally, one PDF page per cell type.
+
+    Density uses hexagonal counts of the displayed points, not a KDE. Titles quote the
+    full-data per-track statistics, whatever the plotted subsample.
+    """
+    from matplotlib.backends.backend_pdf import PdfPages
+
+    rng = np.random.default_rng(seed)
+    median = result.per_track["pearson"].median()
+    fig = _accessibility_scatter_figure(
+        result.measured.reshape(-1),
+        result.predicted.reshape(-1),
+        config,
+        rng,
+        title=f"{title}\nMedian per-cell-type Pearson r = {median:.3f} (all retained peaks)",
+        reporting_space=reporting_space,
+    )
+    try:
+        paths = export_figure(fig, out / "scatter", formats=("png",), dpi=config.dpi)
+    finally:
+        plt.close(fig)
+    if config.scatter_per_track:
+        pdf_path = out / "scatter_per_track.pdf"
+        with PdfPages(pdf_path) as pdf:
+            for index, (_, row) in enumerate(result.per_track.iterrows()):
+                fig = _accessibility_scatter_figure(
+                    result.measured[:, index],
+                    result.predicted[:, index],
+                    config,
+                    rng,
+                    title=(
+                        f"{title}\n{row['track']} | Pearson r = {row['pearson']:.3f}, "
+                        f"Spearman = {row['spearman']:.3f} (all retained peaks)"
+                    ),
+                    reporting_space=reporting_space,
+                )
+                try:
+                    pdf.savefig(fig, dpi=config.dpi)
+                finally:
+                    plt.close(fig)
+        paths.append(pdf_path)
+    return paths
 
 
 def _ordered_labels(per_row: pd.DataFrame) -> list[str]:

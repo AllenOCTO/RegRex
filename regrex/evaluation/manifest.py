@@ -18,15 +18,18 @@ only in their checkpoint can be listed compactly.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import copy
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
 from omegaconf import DictConfig, ListConfig, OmegaConf
+from omegaconf.errors import OmegaConfBaseException
 
 from regrex.data.preparation.bigwig_signal import BIGWIG_SUMMARY_METHODS, BigWigSummary
+from regrex.evaluation.accessibility import AccessibilityConfig
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
@@ -59,10 +62,58 @@ def _require_entry_fields(raw: Mapping[str, object], required: tuple[str, ...], 
         raise ValueError(msg)
 
 
+#: Keys whose expressions are resolved by their consumer, not by manifest parsing.
+_DEFERRED_INTERPOLATION_KEYS = frozenset({"data_overrides"})
+
+
+def _deferred_nodes(raw: object, prefix: str = "") -> Iterator[tuple[str, object]]:
+    """Yield ``(dotted path, unresolved subtree)`` for every deferred key in *raw*."""
+    if isinstance(raw, dict):
+        for key, value in raw.items():
+            path = f"{prefix}.{key}" if prefix else str(key)
+            if key in _DEFERRED_INTERPOLATION_KEYS:
+                yield path, value
+            else:
+                yield from _deferred_nodes(value, path)
+    elif isinstance(raw, list):
+        for index, value in enumerate(raw):
+            yield from _deferred_nodes(value, f"{prefix}[{index}]")
+
+
+def _restore_deferred(resolved: object, unresolved: object) -> None:
+    """Put each deferred subtree of *unresolved* back over its blanked counterpart."""
+    if isinstance(resolved, dict) and isinstance(unresolved, dict):
+        for key, value in resolved.items():
+            if key in _DEFERRED_INTERPOLATION_KEYS and key in unresolved:
+                resolved[key] = unresolved[key]
+            else:
+                _restore_deferred(value, unresolved.get(key))
+    elif isinstance(resolved, list) and isinstance(unresolved, list) and len(resolved) == len(unresolved):
+        for value, raw_value in zip(resolved, unresolved, strict=True):
+            _restore_deferred(value, raw_value)
+
+
 def _to_plain_mapping(cfg: DictConfig | Mapping[str, Any]) -> dict:
-    """Resolve a Hydra ``DictConfig`` (or plain mapping) to a plain ``dict``."""
+    """Resolve a Hydra ``DictConfig`` (or plain mapping) to a plain ``dict``.
+
+    Everything resolves against the eval config except the deferred keys above.
+    ``data_overrides`` describes the entry's own composed data config, so
+    ``${data.batch_size}`` there must mean the overridden value, not whatever the
+    eval config happens to carry at its top level; resolving it here would read the
+    wrong node, or fail outright when the eval config has no such node. Those
+    subtrees are blanked on a copy before resolution and put back unresolved, for
+    :func:`~regrex.evaluation.evaluator._resolve_data_config` to resolve after the
+    merge.
+    """
     if isinstance(cfg, DictConfig):
+        unresolved = OmegaConf.to_container(cfg, resolve=False) or {}
+        deferred = dict(_deferred_nodes(unresolved))
+        if deferred:
+            cfg = copy.deepcopy(cfg)  # keeps the parent link, so other expressions still resolve
+            for path in deferred:
+                OmegaConf.update(cfg, path, None, merge=False)
         resolved = OmegaConf.to_container(cfg, resolve=True) or {}
+        _restore_deferred(resolved, unresolved)
     else:
         resolved = dict(cfg)
     if not isinstance(resolved, Mapping):
@@ -189,6 +240,10 @@ class EvalEntry:
         dataset: Name of a ``conf/data/*`` config (resolved by Hydra compose).
         datamodule: Loading preset from ``conf/datamodule/*`` for dataset-only configs.
             Omit for data configs that already define a complete datamodule.
+        data_overrides: Entry-specific data settings merged into the composed data config
+            before its interpolations resolve, e.g. ``zarr_root``, ``target_array`` or
+            ``batch_size``. They participate in prediction-cache identity.
+        accessibility: Opt-in paired peak accessibility plots and correlations.
         splits: Which data splits to evaluate on.
         metrics: Which metrics to compute (keys into :data:`METRIC_REGISTRY`).
         eval_species: Species whose data to score (for multi-species datasets).
@@ -210,11 +265,18 @@ class EvalEntry:
     model_species: str | None = None
     inverse_transform: str | Mapping[str, object] | None = None
     datamodule: str | None = None
+    data_overrides: dict[str, object] = field(default_factory=dict)
+    accessibility: AccessibilityConfig | None = None
 
 
 def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
     """Construct an :class:`EvalEntry` from an expanded entry config dict."""
     _require_entry_fields(raw, ("model", "dataset"), index)
+
+    if str(raw["dataset"]).strip() in ("", "??", "???"):
+        msg = f"Entry {index}: set 'dataset' to a conf/data config name with this model's measured targets and splits"
+        logger.error(msg)
+        raise ValueError(msg)
 
     datamodule = raw.get("datamodule")
     if datamodule is not None and (not isinstance(datamodule, str) or not datamodule.strip()):
@@ -268,6 +330,32 @@ def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
     )
 
     model = str(raw["model"])
+    overrides_raw = raw.get("data_overrides", {})
+    if not isinstance(overrides_raw, Mapping):
+        msg = f"Entry {index} 'data_overrides' must be a mapping; got {type(overrides_raw).__name__}"
+        logger.error(msg)
+        raise ValueError(msg)
+    overrides = cast(
+        dict[str, object],
+        OmegaConf.to_container(overrides_raw, resolve=False)
+        if isinstance(overrides_raw, DictConfig)
+        else dict(overrides_raw),
+    )
+    accessibility_raw = raw.get("accessibility")
+    accessibility = None
+    if accessibility_raw is not None and accessibility_raw is not False:
+        if accessibility_raw is True:
+            accessibility_raw = {}
+        if not isinstance(accessibility_raw, Mapping):
+            msg = f"Entry {index} 'accessibility' must be a mapping or boolean"
+            logger.error(msg)
+            raise ValueError(msg)
+        try:
+            structured = OmegaConf.merge(OmegaConf.structured(AccessibilityConfig), dict(accessibility_raw))
+            accessibility = cast(AccessibilityConfig, OmegaConf.to_object(structured))
+        except (ValueError, TypeError, OmegaConfBaseException) as exc:
+            logger.error("Invalid accessibility options for entry %d: %s", index, exc)
+            raise
     entry = EvalEntry(
         name=str(raw.get("name") or model),
         model=model,
@@ -278,6 +366,8 @@ def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
         eval_species=eval_species,
         model_species=model_species,
         inverse_transform=cast("str | Mapping[str, object] | None", inverse_transform),
+        data_overrides=overrides,
+        accessibility=accessibility,
     )
 
     if not Path(entry.model).exists():

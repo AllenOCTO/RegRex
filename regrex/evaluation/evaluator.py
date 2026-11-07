@@ -4,6 +4,7 @@ Iterates over manifest entries, loads models and data, runs predictions,
 computes metrics, and produces a tidy results DataFrame.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -13,9 +14,10 @@ import pandas as pd
 import torch
 from hydra.errors import HydraException
 from hydra.utils import instantiate
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig, OmegaConf, open_dict
 
 from regrex._config import _compose_config, _config_root
+from regrex.evaluation.accessibility import write_accessibility_report
 from regrex.evaluation.manifest import (
     EvalEntry,
     EvaluationManifest,
@@ -65,14 +67,23 @@ class EvaluationResults:
     validated_enhancer: ValidatedEnhancerResult | None = None
 
 
-def _resolve_data_config(dataset_name: str, seed: int, datamodule: str | None = None) -> DictConfig:
+def _resolve_data_config(
+    dataset_name: str,
+    seed: int,
+    datamodule: str | None = None,
+    *,
+    data_overrides: Mapping[str, object] | None = None,
+) -> DictConfig:
     """Compose a dataset and its explicit loading preset without changing Hydra state.
 
     Args:
-        dataset_name: Name matching a YAML file under ``conf/data/``.
+        dataset_name: Name of a ``conf/data/*`` config.
         seed: Random seed to interpolate into the config.
         datamodule: Loading preset from ``conf/datamodule/``. Required for dataset-only
             configs; omit when the data config already defines a complete datamodule.
+        data_overrides: Entry-specific data settings merged into the composed ``data`` node
+            before its interpolations resolve, so a derived setting such as
+            ``${data.batch_size}`` sees the overridden value.
 
     Returns:
         Resolved DictConfig for the data module.
@@ -107,6 +118,10 @@ def _resolve_data_config(dataset_name: str, seed: int, datamodule: str | None = 
             msg = f"data={dataset_name} requires an explicit datamodule loading selector."
         logger.error(msg)
         raise ValueError(msg)
+    if data_overrides:
+        # Entry overrides may add datamodule parameters the preset leaves at their defaults.
+        with open_dict(cfg):
+            cfg.merge_with({"data": dict(data_overrides)})
     resolved = OmegaConf.to_container(cfg.data, resolve=True)
     return cast(DictConfig, OmegaConf.create(resolved))
 
@@ -259,7 +274,10 @@ def _run_stage1_evaluation(
 
         model = load_model(entry.model, device=str(device))
 
-        data_cfg = _resolve_data_config(entry.dataset, seed, datamodule=entry.datamodule)
+        data_cfg = _resolve_data_config(
+            entry.dataset, seed, datamodule=entry.datamodule, data_overrides=entry.data_overrides
+        )
+        resolved_data = cast(dict[str, object], OmegaConf.to_container(data_cfg, resolve=True))
         datamodule = instantiate(data_cfg)
         needs_train_val = any(s in ("train", "val") for s in entry.splits)
         if needs_train_val:
@@ -275,7 +293,7 @@ def _run_stage1_evaluation(
             device=device,
             cache_dir=cache_dir,
             model_reference=entry.model,
-            data_config=cast(dict[str, object], OmegaConf.to_container(data_cfg, resolve=True)),
+            data_config=resolved_data,
             species_list=entry.eval_species,
             use_cache=use_cache,
         )
@@ -313,6 +331,35 @@ def _run_stage1_evaluation(
 
             metric_results = _compute_metrics_for_bundle(bundle, entry.metrics, device, metric_batch_size)
 
+            if entry.accessibility is not None:
+                per_track = write_accessibility_report(
+                    bundle,
+                    entry.accessibility,
+                    output_dir=Path(cfg.get("output_dir", "eval_output")),
+                    entry_name=entry.name,
+                    model_reference=entry.model,
+                    dataset=entry.dataset,
+                    reporting_space=reporting_space,
+                    seed=seed,
+                    data_config=resolved_data,
+                    inverse_transform=transform.record.to_dict() if transform is not None else None,
+                )
+                for metric in ("pearson", "spearman"):
+                    values = per_track[metric].dropna().to_numpy()
+                    metric_results.append(
+                        {
+                            "metric": f"accessibility_{metric}",
+                            "mean": float(values.mean()) if values.size else float("nan"),
+                            "median": float(np.median(values)) if values.size else float("nan"),
+                            "std": float(values.std()) if values.size else float("nan"),
+                            "n_tracks": len(per_track),
+                            "target_names": per_track["track"].tolist(),
+                            "reporting_space": (
+                                f"log1p({reporting_space})" if entry.accessibility.log_transform else reporting_space
+                            ),
+                        }
+                    )
+
             for result in metric_results:
                 all_rows.append(
                     {
@@ -325,10 +372,10 @@ def _run_stage1_evaluation(
                         "median": result["median"],
                         "std": result["std"],
                         "n_tracks": result["n_tracks"],
-                        "target_names": list(bundle.target_names),
+                        "target_names": result.get("target_names", list(bundle.target_names)),
                         # Values from different spaces are not comparable, and nothing else in
                         # the row distinguishes them.
-                        "reporting_space": reporting_space,
+                        "reporting_space": result.get("reporting_space", reporting_space),
                     }
                 )
 
