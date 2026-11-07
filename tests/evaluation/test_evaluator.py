@@ -20,10 +20,12 @@ from regrex.evaluation.evaluator import (
     _resolve_data_config,
     _resolve_shared_enhancer_ids,
     _resolve_shared_labels,
+    _run_validated_enhancer_evaluation,
     run_evaluation,
 )
 from regrex.evaluation.manifest import EvaluationManifest, ValidatedEnhancerEntry
 from regrex.evaluation.predictor import PredBundle
+from regrex.evaluation.reporter import write_validated_enhancer_summary
 
 
 def _synthetic_bundle(split: str, species: str | None, target_names: list[str], n_samples: int = 8) -> PredBundle:
@@ -431,14 +433,384 @@ class TestResolveSharedEnhancerIds:
         table = pd.DataFrame({"Enhancer ID": enhancer_ids})
         return SimpleNamespace(entry=entry, table=table)
 
-    def test_single_source_keeps_all_rows(self) -> None:
-        assert _resolve_shared_enhancer_ids([self._scored("a", ["e1", "e2"])]) is None
-
-    def test_intersects_rows_retained_by_every_source(self) -> None:
+    def test_intersects_rows_retained_by_every_member(self) -> None:
         scored = [self._scored("a", ["e1", "e2"]), self._scored("b", ["e2", "e3"])]
-        assert _resolve_shared_enhancer_ids(scored) == {"e2"}
+        assert _resolve_shared_enhancer_ids(scored, "pair") == {"e2"}
 
-    def test_empty_intersection_raises(self) -> None:
+    def test_single_member_keeps_its_rows(self) -> None:
+        assert _resolve_shared_enhancer_ids([self._scored("a", ["e1", "e2"])], "solo") == {"e1", "e2"}
+
+    def test_empty_intersection_names_cohort(self) -> None:
         scored = [self._scored("a", ["e1"]), self._scored("b", ["e2"])]
-        with pytest.raises(ValueError, match="No enhancer rows"):
-            _resolve_shared_enhancer_ids(scored)
+        with pytest.raises(ValueError, match=r"Cohort 'pair': no enhancer row.*\['a', 'b'\]"):
+            _resolve_shared_enhancer_ids(scored, "pair")
+
+
+# ---------------------------------------------------------------------------
+# Cohort-scoped finalization through the real evaluator path (issue #345)
+# ---------------------------------------------------------------------------
+
+TRACKS = ["t0", "t1", "t2"]
+MAPPING = {"L0": "t0", "L1": "t1", "L2": "t2"}
+# Table T: enhancer -> true label. Model scores are keyed by enhancer ID so every
+# expectation below can be derived by hand from these numbers.
+TABLE_T = [("e1", "L0"), ("e2", "L1"), ("e3", "L2"), ("e4", "L0"), ("e5", "L1")]
+SCORES_FULL = {
+    "e1": [0.9, 0.1, 0.0],  # hit, rank 1
+    "e2": [0.2, 0.7, 0.1],  # hit, rank 1
+    "e3": [0.6, 0.3, 0.1],  # miss, rank 3
+    "e4": [0.4, 0.5, 0.1],  # miss, rank 2
+    "e5": [0.1, 0.8, 0.1],  # hit, rank 1
+    "e6": [0.7, 0.2, 0.1],  # hit, rank 1 (table U only)
+    "f1": [0.9, 0.1, 0.0],  # hit (table V only)
+    "f2": [0.1, 0.2, 0.7],  # miss, rank 3 (table V only)
+    "f3": [0.1, 0.2, 0.7],  # hit (table V only)
+}
+# Model lacking t1: scores over [t0, t2] for the rows it can map.
+SCORES_NO_T1 = {"e1": [0.3, 0.6], "e3": [0.2, 0.9], "e4": [0.8, 0.1]}
+# Model lacking t0 and t2: scores over [t1] only.
+SCORES_ONLY_T1 = {"e2": [0.7], "e5": [0.8]}
+
+
+class _TableScoreSource:
+    """Deterministic ScoreSource keyed by enhancer ID; the only mocked boundary is model loading."""
+
+    def __init__(self, track_names: list[str], scores_by_id: dict[str, list[float]]) -> None:
+        self._track_names = track_names
+        self._scores_by_id = scores_by_id
+
+    @property
+    def needs_sequence_input(self) -> bool:
+        return True
+
+    def track_names(self, species: str | None) -> list[str]:  # noqa: ARG002
+        return list(self._track_names)
+
+    def score(self, table: pd.DataFrame, entry: ValidatedEnhancerEntry, skipped: list) -> tuple:  # noqa: ARG002
+        ids = table[entry.enhancer_id_column].tolist()
+        return torch.tensor([self._scores_by_id[i] for i in ids], dtype=torch.float32), table
+
+    def close(self) -> None:
+        return None
+
+
+SOURCES = {
+    "m_full": _TableScoreSource(TRACKS, SCORES_FULL),
+    "m_full_b": _TableScoreSource(TRACKS, SCORES_FULL),
+    "m_no_t1": _TableScoreSource(["t0", "t2"], SCORES_NO_T1),
+    "m_only_t1": _TableScoreSource(["t1"], SCORES_ONLY_T1),
+    "m_t0_t1": _TableScoreSource(["t0", "t1"], {k: v[:2] for k, v in SCORES_FULL.items()}),
+    # Integer enhancer IDs, as read back from a CSV whose ID column holds numbers.
+    "m_int": _TableScoreSource(TRACKS, {1: SCORES_FULL["e1"], 2: SCORES_FULL["e2"], 3: SCORES_FULL["e3"]}),
+}
+
+
+def _write_table(path: Path, rows: list[tuple[object, str]]) -> str:
+    pd.DataFrame({"Enhancer ID": [r[0] for r in rows], "Primary TCP": [r[1] for r in rows], "Sequence": "ACGT"}).to_csv(
+        path, index=False
+    )
+    return str(path)
+
+
+def _ve_entry(model: str, table: str, **overrides: object) -> dict:
+    entry = {
+        "entry_type": "validated_enhancer_eval",
+        "model": model,
+        "enhancer_table": table,
+        "enhancer_id_column": "Enhancer ID",
+        "target_column": "Primary TCP",
+        "sequence_column": "Sequence",
+        "target_to_track": dict(MAPPING),
+        "topk": 2,
+        "metrics": [
+            "validated_enhancer_top1_accuracy",
+            "validated_enhancer_topk_accuracy",
+            "validated_enhancer_target_rank",
+        ],
+    }
+    entry.update(overrides)
+    return entry
+
+
+def _run(entries: list[dict], tmp_path: Path):
+    manifest = EvaluationManifest.from_config({"manifest": {"entries": entries}})
+    cfg = OmegaConf.create({"seed": 0, "device": "cpu", "output_dir": str(tmp_path / "out")})
+    with patch("regrex.evaluation.evaluator.build_score_source", side_effect=lambda ref, device: SOURCES[ref]):
+        return _run_validated_enhancer_evaluation(manifest.validated_enhancer_entries, cfg)
+
+
+def _metric(result, model: str, metric: str) -> float:
+    summary = result.summary_table
+    rows = summary[(summary["model"] == model) & (summary["metric"] == metric)]
+    assert len(rows) == 1, rows
+    return float(rows["value"].iloc[0])
+
+
+def _ids(result, model: str) -> list[str]:
+    per_row = result.per_row_table
+    return per_row[per_row["model"] == model]["enhancer_id"].tolist()
+
+
+def _accounting(result, model: str) -> tuple[int, int, int, int]:
+    row = result.accounting_table.set_index("model").loc[model]
+    return (
+        int(row["n_input_rows"]),
+        int(row["n_scored_rows"]),
+        int(row["n_matched_rows"]),
+        int(row["n_evaluated_rows"]),
+    )
+
+
+def _assert_accounting_reconciles(result) -> None:
+    """Reported counts must equal the rows actually present in the per-row and skipped tables."""
+    for _, row in result.accounting_table.iterrows():
+        model = row["model"]
+        n_per_row = int((result.per_row_table["model"] == model).sum())
+        n_skipped = int((result.skipped_table["model"] == model).sum())
+        assert row["n_evaluated_rows"] == n_per_row
+        assert row["n_input_rows"] == n_per_row + n_skipped
+
+
+class TestValidatedEnhancerCohorts:
+    @pytest.fixture()
+    def tables(self, tmp_path: Path) -> dict[str, str]:
+        return {
+            "T": _write_table(tmp_path / "t.csv", TABLE_T),
+            "U": _write_table(tmp_path / "u.csv", [("e3", "L2"), ("e4", "L0"), ("e5", "L1"), ("e6", "L0")]),
+            "V": _write_table(tmp_path / "v.csv", [("f1", "L0"), ("f2", "L1"), ("f3", "L2")]),
+        }
+
+    def test_disjoint_independent_entries_both_complete(self, tables: dict[str, str], tmp_path: Path) -> None:
+        result = _run([_ve_entry("m_full", tables["T"]), _ve_entry("m_full_b", tables["V"])], tmp_path)
+
+        assert _ids(result, "m_full") == ["e1", "e2", "e3", "e4", "e5"]
+        assert _ids(result, "m_full_b") == ["f1", "f2", "f3"]
+        assert _metric(result, "m_full", "validated_enhancer_top1_accuracy") == pytest.approx(3 / 5)
+        assert _metric(result, "m_full_b", "validated_enhancer_top1_accuracy") == pytest.approx(2 / 3)
+        assert result.skipped_table.empty
+        assert result.per_row_table["cohort"].isna().all()
+        assert _accounting(result, "m_full") == (5, 5, 5, 5)
+        assert _accounting(result, "m_full_b") == (3, 3, 3, 3)
+        _assert_accounting_reconciles(result)
+
+    def test_partially_overlapping_independent_entries_keep_their_populations(
+        self, tables: dict[str, str], tmp_path: Path
+    ) -> None:
+        result = _run([_ve_entry("m_full", tables["T"]), _ve_entry("m_full_b", tables["U"])], tmp_path)
+
+        assert _ids(result, "m_full") == ["e1", "e2", "e3", "e4", "e5"]
+        assert _ids(result, "m_full_b") == ["e3", "e4", "e5", "e6"]
+        # Hand-derived: T hits e1, e2, e5 of 5; U hits e5, e6 of 4.
+        assert _metric(result, "m_full", "validated_enhancer_top1_accuracy") == pytest.approx(3 / 5)
+        assert _metric(result, "m_full_b", "validated_enhancer_top1_accuracy") == pytest.approx(2 / 4)
+        assert "not_shared_enhancer" not in set(result.skipped_table["drop_reason"])
+        _assert_accounting_reconciles(result)
+
+    def test_restrict_to_shared_targets_is_per_entry_for_independent_jobs(
+        self, tables: dict[str, str], tmp_path: Path
+    ) -> None:
+        # m_t0_t1 cannot predict L2, so with the flag it drops e3; the independent
+        # full model must keep its L2 row instead of inheriting that restriction.
+        result = _run(
+            [
+                _ve_entry("m_full", tables["T"], restrict_to_shared_targets=True),
+                _ve_entry("m_t0_t1", tables["T"], restrict_to_shared_targets=True),
+            ],
+            tmp_path,
+        )
+
+        assert _ids(result, "m_full") == ["e1", "e2", "e3", "e4", "e5"]
+        assert _ids(result, "m_t0_t1") == ["e1", "e2", "e4", "e5"]
+        skipped = result.skipped_table
+        assert skipped[["model", "enhancer_id", "drop_reason"]].values.tolist() == [
+            ["m_t0_t1", "e3", "not_shared_target"]
+        ]
+        # Full model still ranks against all three tracks: e4's target t0 loses to t1 -> 3/5.
+        assert _metric(result, "m_full", "validated_enhancer_top1_accuracy") == pytest.approx(3 / 5)
+        # Two-track model on e1, e2, e4, e5: hits e1, e2, e5 -> 3/4.
+        assert _metric(result, "m_t0_t1", "validated_enhancer_top1_accuracy") == pytest.approx(3 / 4)
+        _assert_accounting_reconciles(result)
+
+    def test_matched_cohort_uses_its_intersection_and_leaves_independent_entry_alone(
+        self, tables: dict[str, str], tmp_path: Path
+    ) -> None:
+        no_t1_mapping = {"L0": "t0", "L1": None, "L2": "t2"}
+        result = _run(
+            [
+                _ve_entry("m_full", tables["T"], cohort="pair"),
+                _ve_entry("m_no_t1", tables["T"], cohort="pair", target_to_track=no_t1_mapping),
+                _ve_entry("m_full_b", tables["T"]),
+            ],
+            tmp_path,
+        )
+
+        # m_no_t1 maps L1 to nothing, so e2/e5 are unmapped and the cohort shares {e1, e3, e4}.
+        assert _ids(result, "m_full") == ["e1", "e3", "e4"]
+        assert _ids(result, "m_no_t1") == ["e1", "e3", "e4"]
+        assert _ids(result, "m_full_b") == ["e1", "e2", "e3", "e4", "e5"]
+
+        # Hand-derived on {e1, e3, e4} with three tracks: hits e1 only; ranks 1, 3, 2.
+        assert _metric(result, "m_full", "validated_enhancer_top1_accuracy") == pytest.approx(1 / 3)
+        assert _metric(result, "m_full", "validated_enhancer_topk_accuracy") == pytest.approx(2 / 3)
+        assert _metric(result, "m_full", "validated_enhancer_target_rank_mean") == pytest.approx((1.0 + 0.0 + 0.5) / 3)
+        # m_no_t1 over [t0, t2]: e1 misses (rank 2), e3 and e4 hit.
+        assert _metric(result, "m_no_t1", "validated_enhancer_top1_accuracy") == pytest.approx(2 / 3)
+        assert _metric(result, "m_no_t1", "validated_enhancer_target_rank_mean") == pytest.approx((0.0 + 1.0 + 1.0) / 3)
+        # Independent third entry: the full five-row population, as in a single-entry run.
+        assert _metric(result, "m_full_b", "validated_enhancer_top1_accuracy") == pytest.approx(3 / 5)
+        assert _metric(result, "m_full_b", "validated_enhancer_target_rank_mean") == pytest.approx(3.5 / 5)
+
+        skipped = result.skipped_table
+        dropped_full = skipped[skipped["model"] == "m_full"]
+        assert sorted(dropped_full["enhancer_id"]) == ["e2", "e5"]
+        assert set(dropped_full["drop_reason"]) == {"not_shared_enhancer"}
+        dropped_no_t1 = skipped[skipped["model"] == "m_no_t1"]
+        assert sorted(dropped_no_t1["enhancer_id"]) == ["e2", "e5"]
+        assert set(dropped_no_t1["drop_reason"]) == {"unmapped_target"}
+        assert skipped[skipped["model"] == "m_full_b"].empty
+
+        assert _accounting(result, "m_full") == (5, 5, 3, 3)
+        assert _accounting(result, "m_no_t1") == (5, 3, 3, 3)
+        assert _accounting(result, "m_full_b") == (5, 5, 5, 5)
+        _assert_accounting_reconciles(result)
+        cohort_by_model = result.accounting_table.set_index("model")["cohort"]
+        assert cohort_by_model["m_full"] == "pair"
+        assert cohort_by_model["m_no_t1"] == "pair"
+        assert pd.isna(cohort_by_model["m_full_b"])
+
+    def test_single_entry_equals_its_rows_in_a_multi_entry_run(self, tables: dict[str, str], tmp_path: Path) -> None:
+        alone = _run([_ve_entry("m_full_b", tables["T"])], tmp_path / "alone")
+        together = _run(
+            [
+                _ve_entry("m_full", tables["T"], cohort="pair"),
+                _ve_entry("m_no_t1", tables["T"], cohort="pair", target_to_track={"L0": "t0", "L1": None, "L2": "t2"}),
+                _ve_entry("m_full_b", tables["T"]),
+            ],
+            tmp_path / "together",
+        )
+        for frame in ("summary_table", "per_row_table", "skipped_table", "accounting_table"):
+            combined = getattr(together, frame)
+            pd.testing.assert_frame_equal(
+                combined[combined["model"] == "m_full_b"].reset_index(drop=True), getattr(alone, frame)
+            )
+
+    def test_entry_order_does_not_change_cohorts_or_metrics(self, tables: dict[str, str], tmp_path: Path) -> None:
+        entries = [
+            _ve_entry("m_full", tables["T"], cohort="pair"),
+            _ve_entry("m_no_t1", tables["T"], cohort="pair", target_to_track={"L0": "t0", "L1": None, "L2": "t2"}),
+            _ve_entry("m_full_b", tables["T"]),
+        ]
+        forward = _run(entries, tmp_path / "fwd")
+        backward = _run(entries[::-1], tmp_path / "bwd")
+
+        def _sorted(frame: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
+            return frame.sort_values(keys).reset_index(drop=True)
+
+        pd.testing.assert_frame_equal(
+            _sorted(forward.summary_table, ["model", "metric"]), _sorted(backward.summary_table, ["model", "metric"])
+        )
+        pd.testing.assert_frame_equal(
+            _sorted(forward.per_row_table, ["model", "enhancer_id"]),
+            _sorted(backward.per_row_table, ["model", "enhancer_id"]),
+        )
+        pd.testing.assert_frame_equal(
+            _sorted(forward.skipped_table, ["model", "enhancer_id"]),
+            _sorted(backward.skipped_table, ["model", "enhancer_id"]),
+        )
+        pd.testing.assert_frame_equal(
+            _sorted(forward.accounting_table, ["model"]), _sorted(backward.accounting_table, ["model"])
+        )
+        # Output rows follow manifest order.
+        assert forward.accounting_table["model"].tolist() == ["m_full", "m_no_t1", "m_full_b"]
+        assert backward.accounting_table["model"].tolist() == ["m_full_b", "m_no_t1", "m_full"]
+
+    def test_empty_cohort_intersection_fails_naming_the_cohort(self, tables: dict[str, str], tmp_path: Path) -> None:
+        entries = [
+            _ve_entry("m_no_t1", tables["T"], cohort="pair", target_to_track={"L0": "t0", "L1": None, "L2": "t2"}),
+            _ve_entry("m_only_t1", tables["T"], cohort="pair", target_to_track={"L0": None, "L1": "t1", "L2": None}),
+        ]
+        with pytest.raises(ValueError, match=r"Cohort 'pair': no enhancer row was retained by every member"):
+            _run(entries, tmp_path)
+
+    def test_duplicate_enhancer_id_fails_in_cohort_but_not_for_independent_entry(self, tmp_path: Path) -> None:
+        table = _write_table(tmp_path / "dup.csv", [*TABLE_T, ("e1", "L0")])
+
+        independent = _run([_ve_entry("m_full", table)], tmp_path / "independent")
+        assert _ids(independent, "m_full") == ["e1", "e2", "e3", "e4", "e5", "e1"]
+
+        with pytest.raises(
+            ValueError,
+            match=r"Cohort 'pair': enhancer table .*dup\.csv repeats 1 'Enhancer ID' value\(s\) \(\['e1'\]\)",
+        ):
+            _run([_ve_entry("m_full", table, cohort="pair"), _ve_entry("m_full_b", table, cohort="pair")], tmp_path)
+
+    def test_ambiguous_id_hidden_by_member_filters_is_rejected_before_any_model_loads(self, tmp_path: Path) -> None:
+        # Two different input rows share ID e1 and each member's species filter keeps one of
+        # them. Per-member uniqueness would match them as the same enhancer; the input table
+        # is checked instead, before any model is built.
+        table = tmp_path / "species.csv"
+        pd.DataFrame(
+            {
+                "Enhancer ID": ["e1", "e1", "e2"],
+                "Primary TCP": ["L0", "L1", "L2"],
+                "Species": ["human", "mouse", "human"],
+                "Sequence": "ACGT",
+            }
+        ).to_csv(table, index=False)
+        entries = [
+            _ve_entry("m_full", str(table), cohort="pair", species_filter=["human"]),
+            _ve_entry("m_full_b", str(table), cohort="pair", species_filter=["mouse"]),
+        ]
+        manifest = EvaluationManifest.from_config({"manifest": {"entries": entries}})
+        cfg = OmegaConf.create({"seed": 0, "device": "cpu", "output_dir": str(tmp_path / "out")})
+        with (
+            patch("regrex.evaluation.evaluator.build_score_source") as build_source,
+            pytest.raises(ValueError, match=r"Cohort 'pair': enhancer table .*species\.csv repeats 1 'Enhancer ID'"),
+        ):
+            _run_validated_enhancer_evaluation(manifest.validated_enhancer_entries, cfg)
+        build_source.assert_not_called()
+
+    def test_two_cohorts_are_matched_separately(self, tables: dict[str, str], tmp_path: Path) -> None:
+        # Cohort "a" shrinks to the rows both members keep; cohort "b" on a disjoint table is
+        # untouched by it (an all-cohort intersection would be empty and fail).
+        entries = [
+            _ve_entry("m_full", tables["T"], cohort="a"),
+            _ve_entry("m_no_t1", tables["T"], cohort="a", target_to_track={"L0": "t0", "L1": None, "L2": "t2"}),
+            _ve_entry("m_full", tables["V"], name="full_on_v", cohort="b"),
+            _ve_entry("m_full_b", tables["V"], name="full_b_on_v", cohort="b"),
+        ]
+        result = _run(entries, tmp_path)
+        assert _ids(result, "m_full") == ["e1", "e3", "e4"]
+        assert _ids(result, "m_no_t1") == ["e1", "e3", "e4"]
+        assert _ids(result, "full_on_v") == ["f1", "f2", "f3"]
+        assert _ids(result, "full_b_on_v") == ["f1", "f2", "f3"]
+        assert _accounting(result, "m_full") == (5, 5, 3, 3)
+        assert _accounting(result, "m_no_t1") == (5, 3, 3, 3)
+        assert _accounting(result, "full_on_v") == (3, 3, 3, 3)
+        assert _accounting(result, "full_b_on_v") == (3, 3, 3, 3)
+        cohorts = result.accounting_table.set_index("model")["cohort"].to_dict()
+        assert cohorts == {"m_full": "a", "m_no_t1": "a", "full_on_v": "b", "full_b_on_v": "b"}
+        _assert_accounting_reconciles(result)
+
+    def test_mixed_id_types_across_independent_entries_write_through_the_reporter(
+        self, tables: dict[str, str], tmp_path: Path
+    ) -> None:
+        int_table = _write_table(tmp_path / "int.csv", [(1, "L0"), (2, "L1"), (3, "L2")])
+        result = _run([_ve_entry("m_int", int_table), _ve_entry("m_full", tables["T"])], tmp_path)
+        assert _accounting(result, "m_int") == (3, 3, 3, 3)
+
+        report_dir = tmp_path / "report"
+        write_validated_enhancer_summary(result, report_dir)
+        per_row = pd.read_parquet(report_dir / "validated_enhancers__per_row.parquet")
+        assert per_row["enhancer_id"].tolist() == ["1", "2", "3", "e1", "e2", "e3", "e4", "e5"]
+        for name in ("summary", "skipped", "row_accounting"):
+            assert (report_dir / f"validated_enhancers__{name}.parquet").exists()
+
+    def test_single_entry_without_summary_metrics_still_reports_rows(
+        self, tables: dict[str, str], tmp_path: Path
+    ) -> None:
+        result = _run([_ve_entry("m_full", tables["T"], metrics=[])], tmp_path)
+        assert result.summary_table.empty
+        assert result.summary_table.columns.tolist() == ["model", "cohort", "entry_type", "metric", "value"]
+        assert _ids(result, "m_full") == ["e1", "e2", "e3", "e4", "e5"]
+        assert _accounting(result, "m_full") == (5, 5, 5, 5)

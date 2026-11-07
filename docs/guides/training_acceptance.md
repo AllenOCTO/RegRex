@@ -6,6 +6,8 @@
     uv run pytest tests/integration/test_training_acceptance_models.py -m "not heavy" --no-cov
     # AlphaGenome at full width: ~38 GB peak RAM, ~10 GB of temporary checkpoints
     uv run pytest tests/integration/test_training_acceptance_models.py -m heavy --run-heavy --no-cov
+    # Pretrained Enformer finetuning, two-rank DDP and GPU inference through the public API
+    uv run pytest tests/integration/test_gpu_public_workflows.py --run-heavy --no-cov -rs
     ```
 
 These cases show that DilatedCNN, Enformer, Borzoi and AlphaGenome train from scratch and
@@ -67,9 +69,10 @@ Two AlphaGenome facts shape its row:
   vanish. The scratch config therefore uses `1e-6`. The packaged finetuning configs keep
   `1e-4`; whether pretrained weights avoid the underflow is part of the opt-in run below.
 
-Not covered:
+Not covered here:
 
-- pretrained weights;
+- pretrained weights, distributed training and GPU inference: see the
+  [public GPU workflow witnesses](#public-gpu-workflow-witnesses) below;
 - GPU and mixed precision on hosted runners; the nightly Beaker job runs every acceptance case
   with `trainer.accelerator=gpu trainer.precision=bf16-mixed`;
 - padded windows;
@@ -146,6 +149,7 @@ The heavy cases and what they need:
 | AlphaGenome `scratch` cases in `tests/integration/test_training_acceptance_models.py` and `tests/experiments/test_training_run.py` | Full-width random-weight AlphaGenome: ~38 GB peak RAM and ~10 GB of temporary checkpoints for the core cases, similar for the public-API cases; no network |
 | `TestFreezingStructure` in `tests/models/test_enformer_wrapper.py` and `tests/models/test_borzoi_wrapper.py`; `TestFreezingStructureWithRealModels` in `tests/integration/test_unified_finetuning.py` | Pretrained Enformer, Borzoi and AlphaGenome weights from the Hugging Face Hub: network, a Hub token where the repository requires one, and disk for the cached weights (multi-GB for AlphaGenome) |
 | `test_port_crested_deeppbmc_end_to_end` in `tests/scripts/test_model_porting_crested.py` | Downloads a CRESTED model; also needs the optional `crested` and `tensorflow` packages, otherwise it reports a skip for the missing import |
+| The two pretrained cases in `tests/integration/test_gpu_public_workflows.py` | The pretrained Enformer weights (~1 GB) from the Hugging Face Hub and the full 251M-parameter model at 196,608 bp: ~5 GB of GPU memory for the finetune, a CUDA device for the inference case |
 
 Add `-rs` to see each skipped heavy test with its reason. A new heavy test must give its
 resources in the mark, for example `@pytest.mark.heavy("~38 GB RAM")`; a bare
@@ -153,13 +157,49 @@ resources in the mark, for example `@pytest.mark.heavy("~38 GB RAM")`; a bare
 module that also holds small cases. `tests/test_resource_policy.py` checks the skip, the
 opt-in, marker composition and the workflow's arguments for each branch context.
 
+## Public GPU workflow witnesses
+
+`tests/integration/test_gpu_public_workflows.py` runs three user paths that the CPU cases above
+cannot: finetuning from published weights, two-rank distributed training and GPU inference. Each
+case checks the run against an expectation computed outside the path under test.
+
+```bash
+# Locally; the pretrained cases need --run-heavy, the NCCL case two CUDA devices
+uv run pytest tests/integration/test_gpu_public_workflows.py --run-heavy --no-cov -rs
+# The same selection on the two-GPU Beaker job, from a host with Beaker credentials
+git archive --format=tar --output=/tmp/regrex-source.tar HEAD
+uv run --with 'beaker-py>=2.6,<3' python scripts/submit_beaker_workload.py gpu-tests \
+    --commit-sha "$(git rev-parse HEAD)" --organization ai1 --workspace ai1/RegRex-CI \
+    --budget ai1/octo.ai --image ai1-fab/cuda12.8-dev-ubuntu22.04-notorch \
+    --cluster ai1/octo.ai-aws-g6e --gpu-count 2 --source-archive /tmp/regrex-source.tar \
+    --output-dir build/beaker-gpu-tests --tests tests/integration/test_gpu_public_workflows.py
+```
+
+`--tests` narrows both pytest passes of the workload to the given paths or node IDs; without it
+the nightly job runs the whole suite, these cases included. A selection may leave one of the two
+marker passes with nothing to run (a heavy-only or ordinary-only selection does); a selection that
+neither pass collects fails the job. The downloaded `junit-*.xml` reports
+carry each case's device, precision, checkpoint identity, observed tolerances and peak memory as
+test-case properties.
+
+| Case | Path under test | Independent expectation | Setting |
+|---|---|---|---|
+| Pretrained finetune | `Model("enformer", checkpoint="enformer_official", head="enformer", data=...)` → `Training.run` (packaged `finetune` setup: Adam, head-only freezing) → `TrainingResult.load_model("best")` | Every backbone tensor at fit start equals the Hub file `EleutherAI/enformer-official-rough` `pytorch_model.bin` pinned to commit `affe5713` and verified by sha256, and still does after the fit; only `adapted_model.to_tracks` has gradients, is trainable and changes; the logged `val__loss` is `torch.nn.PoissonNLLLoss` of the best weights on the validation rows; the reloaded checkpoint has the same state, tracks and predictions | 196,608 bp → 896 bins, 3 synthetic tracks, 4 train + 2 validation windows, batch 2, one epoch; GPU `bf16-mixed` (CPU fp32 without a device) |
+| Distributed training | A rank script running `Training.run` with `trainer=ddp trainer.devices=2` on a reduced-width `EnformerWrapper`; Lightning launches rank 1 from the same command | Both ranks on their own device with world size 2; disjoint train and validation shards covering every row (the distributed sampler pads only when the count is odd); all-reduced gradients and trained parameters identical across ranks; the same `val__loss` on both ranks, equal to the Poisson NLL over both validation shards; one checkpoint set that both ranks restore and reload to equal predictions | 2048 bp → 8 bins, 8 train + 4 validation windows, batch 4 per rank; `nccl` on two CUDA devices in `bf16-mixed`, and `gloo` on two CPU ranks in fp32 everywhere else |
+| GPU inference | The inference guide's `EnformerWrapper.from_pretrained` → `SequenceData.from_model` → `forward_onehot(..., species="human")` on CUDA in fp32 with TF32 off | The upstream `enformer_pytorch` model at the pinned commit fed its own `str_to_one_hot` encoding (the padded window as a `.`-filled string); the same weights and input on the CPU; `Model.from_checkpoint("enformer_official")`; reversed batch order; the human head's 5,313 names in the published targets table order | One 196,608 bp window and one 131,072 bp window centre-padded with uniform 0.25, shape `(2, 896, 5313)` |
+
+Coverage limits: one family (Enformer), head-only finetuning, one epoch of a few synthetic
+windows, no CLI inference artifact (`conf/method/predict.yaml` has no entry point yet), no Borzoi or
+AlphaGenome pretrained fits, no multi-node or more than two ranks.
+
 ## Opt-in pretrained launches (NOT_RUN)
 
 These commands use the packaged finetuning configs with named checkpoints. Running them
 downloads weights and needs a real store whose windows and bins match the checkpoint.
 They have been composed with `--cfg job`, but not run, so they are not validation
-evidence. A run adds what the CPU cases cannot show: real weights load into the
-expected geometry, mixed precision on a GPU, and memory at full input length.
+evidence. The Enformer row has an executed public-API counterpart in the
+[witnesses above](#public-gpu-workflow-witnesses); the CLI commands, Borzoi, AlphaGenome and
+the DilatedCNN checkpoint remain unexecuted here.
 
 ```bash
 # Without W&B, Lightning logs to CSV; the task plotting callbacks log to W&B only, so they are off.

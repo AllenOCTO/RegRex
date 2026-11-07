@@ -266,8 +266,9 @@ def create_track_plot(
         celltype_names: ``C`` cell-type names; underscores are shown as spaces.
         sample_idx: Sample index for the title.
         title_prefix: Optional prefix such as a species name or epoch.
-        mask: Optional ``(output_bins, C)`` validity mask. Excluded bins are left blank
-            and do not set the y range; they may hold NaN or Inf.
+        mask: Optional boolean supervision mask, shape ``(output_bins, C)``. Excluded bins are
+            left blank in both rows and ignored by the axis limits, so an invalid stored value
+            (NaN, Inf) there cannot distort or break the plot.
 
     Returns:
         A figure with one row per cell type and a shared y range.
@@ -275,24 +276,20 @@ def create_track_plot(
     if len(celltype_names) == 0:
         logger.error("celltype_names is empty; cannot create track plot with zero cell types")
         raise ValueError("celltype_names must not be empty")
-    output = np.asarray(output, dtype=float)
-    target = np.asarray(target, dtype=float)
     if mask is not None:
-        mask = np.asarray(mask, dtype=bool)
         if mask.shape != target.shape:
-            msg = f"mask shape {mask.shape} must match target shape {target.shape}"
-            logger.error(msg)
-            raise ValueError(msg)
-        output = np.where(mask, output, np.nan)
+            logger.error("mask shape %s does not match target shape %s", mask.shape, target.shape)
+            raise ValueError(f"mask shape {mask.shape} does not match target shape {target.shape}")
         target = np.where(mask, target, np.nan)
+        output = np.where(mask, output, np.nan)
     title = f"Sample {sample_idx}"
     if title_prefix:
         title = f"{title_prefix} - {title}"
     labels = [name.replace("_", " ") for name in celltype_names]
     fig, _ = plot_tracks(
-        output,
+        np.asarray(output),
         labels,
-        reference=target,
+        reference=np.asarray(target),
         colors=SIGNAL_COLORS["predicted"],
         xlabel="Output bin",
         title=title,

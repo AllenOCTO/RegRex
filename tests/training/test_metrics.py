@@ -34,6 +34,17 @@ def _onehot(indices: list[int], num_classes: int) -> torch.Tensor:
     return torch.nn.functional.one_hot(torch.tensor(indices), num_classes).unsqueeze(1).float()
 
 
+def _scalar_batch_with_two_excluded_rows() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """``(8, 1, 3)`` scalar batch whose first two rows are unsupervised and hold NaN targets."""
+    torch.manual_seed(0)
+    pred = torch.randn(8, 1, 3)
+    target = torch.randn(8, 1, 3)
+    target[:2] = float("nan")
+    mask = torch.ones(8, 1, 3, dtype=torch.bool)
+    mask[:2] = False
+    return pred, target, mask
+
+
 class TestPearsonCorrelationPerSamplePerCelltype:
     def test_basic_no_mask(self):
         torch.manual_seed(42)
@@ -277,13 +288,14 @@ class TestPearsonCorrAcrossBatchPerTarget:
 
         assert torch.allclose(result_full, result_split, atol=1e-5)
 
-    def test_mask_is_ignored(self):
-        """mask parameter is accepted but ignored (GAP output, no bin padding)."""
+    def test_mask_drops_rows_without_a_supervised_value(self):
+        """Two all-fill rows carry NaN targets; the result equals the correlation over the six others."""
         metric = PearsonCorrAcrossBatchPerTarget()
-        pred = torch.randn(8, 1, 3)
-        target = torch.randn(8, 1, 3)
-        mask = torch.ones(8, 1, 3)
-        metric.update(pred, target, mask=mask)  # should not raise
+        pred, target, mask = _scalar_batch_with_two_excluded_rows()
+        metric.update(pred, target, mask=mask)
+        expected = PearsonCorrAcrossBatchPerTarget()
+        expected.update(pred[2:], target[2:])
+        torch.testing.assert_close(metric.compute(), expected.compute())
 
 
 class TestPearsonCorrMeanAcrossBatchPerTarget:
@@ -629,8 +641,25 @@ class TestConcordanceCorrelationCoefficient:
         assert ConcordanceCorrelationCoefficient.log_key == "ccc"
         assert ConcordanceCorrelationCoefficient.is_per_target is True
 
+    def test_mask_drops_rows_without_a_supervised_value(self):
+        metric = ConcordanceCorrelationCoefficient()
+        pred, target, mask = _scalar_batch_with_two_excluded_rows()
+        metric.update(pred, target, mask=mask)
+        expected = ConcordanceCorrelationCoefficient()
+        expected.update(pred[2:], target[2:])
+        torch.testing.assert_close(metric.compute(), expected.compute())
+
 
 class TestZeroPenaltyMetric:
+    def test_mask_drops_rows_without_a_supervised_value(self):
+        """An excluded row with a placeholder zero target and a large prediction must not count."""
+        metric = ZeroPenaltyMetric(zero_threshold=0.5)
+        pred = torch.tensor([[[9.0]], [[0.2]], [[0.4]]])
+        target = torch.tensor([[[0.0]], [[0.0]], [[0.0]]])
+        mask = torch.tensor([[[False]], [[True]], [[True]]])
+        metric.update(pred, target, mask=mask)
+        torch.testing.assert_close(metric.compute(), torch.tensor(0.3))
+
     """ZeroPenaltyMetric — basic tests."""
 
     def test_all_silent_targets(self):
@@ -653,6 +682,115 @@ class TestZeroPenaltyMetric:
     def test_log_key(self):
         assert ZeroPenaltyMetric.log_key == "zero_penalty"
         assert ZeroPenaltyMetric.is_per_target is False
+
+
+class TestPerSequenceMaskHandling:
+    def test_nan_in_excluded_bins_gives_the_valid_bin_correlation(self):
+        pred = torch.tensor([[[1.0], [2.0], [3.0], [float("nan")]]])
+        target = torch.tensor([[[1.0], [2.5], [2.0], [float("inf")]]])
+        mask = torch.tensor([[[True], [True], [True], [False]]])
+        corr = pearson_correlation_per_sequence_per_target(pred, target, mask)
+        expected = pearson_correlation_per_sequence_per_target(pred[:, :3], target[:, :3])
+        torch.testing.assert_close(corr, expected)
+
+    def test_rows_without_a_valid_bin_are_left_out_of_the_mean(self):
+        torch.manual_seed(0)
+        pred = torch.randn(3, 4, 2)
+        target = torch.randn(3, 4, 2)
+        target[0] = float("nan")
+        mask = torch.ones(3, 4, 2, dtype=torch.bool)
+        mask[0] = False
+        for cls in (PearsonCorrMeanPerTarget, PearsonCorrPerSequencePerTarget):
+            metric, expected = cls(), cls()
+            metric.update(pred, target, mask)
+            expected.update(pred[1:], target[1:])
+            torch.testing.assert_close(metric.compute(), expected.compute())
+            metric.reset()
+            metric.update(pred[:1], target[:1], mask[:1])  # nothing supervised: no value recorded
+            expected_empty = torch.zeros(2) if cls is PearsonCorrPerSequencePerTarget else torch.tensor(0.0)
+            torch.testing.assert_close(metric.compute(), expected_empty)
+
+
+class TestAllExcludedBatchKeepsTrackShape:
+    """A batch (or a whole DDP rank) without a supervised row must leave state that is still shaped
+    ``(0, C)``: training indexes the per-target result track by track, and TorchMetrics concatenates
+    list states across ranks."""
+
+    def test_per_sequence_pearson_returns_one_zero_per_target(self):
+        pred = torch.randn(3, 4, 2)
+        target = torch.full_like(pred, float("nan"))
+        metric = PearsonCorrPerSequencePerTarget()
+        metric.update(pred, target, torch.zeros(3, 4, 2, dtype=torch.bool))
+        assert [tuple(c.shape) for c in metric.corrs] == [(0, 2)]
+        torch.testing.assert_close(metric.compute(), torch.zeros(2))
+        # A later supervised batch is unaffected by the empty entry.
+        torch.manual_seed(0)
+        pred2, target2 = torch.randn(3, 4, 2), torch.randn(3, 4, 2)
+        metric.update(pred2, target2)
+        torch.testing.assert_close(
+            metric.compute(), pearson_correlation_per_sequence_per_target(pred2, target2).mean(0)
+        )
+
+    def test_per_sequence_pearson_empty_state_matches_the_populated_dtype(self):
+        """BF16 predictions with FP32 targets give FP32 correlations; the ``(0, C)`` entry of an
+        all-excluded batch must match, or DDP cannot concatenate the ranks' states."""
+        pred = torch.randn(3, 4, 2).to(torch.bfloat16)
+        target = torch.randn(3, 4, 2)
+        populated = PearsonCorrPerSequencePerTarget()
+        populated.update(pred, target, torch.ones(3, 4, 2, dtype=torch.bool))
+        empty = PearsonCorrPerSequencePerTarget()
+        empty.update(pred, torch.full_like(target, float("nan")), torch.zeros(3, 4, 2, dtype=torch.bool))
+        assert empty.corrs[0].dtype == populated.corrs[0].dtype == torch.float32
+
+    @pytest.mark.parametrize("cls", [MulticlassAUROCMetric, MultilabelAUROCMetric])
+    def test_per_class_classification_metric_keeps_the_class_axis(self, cls):
+        metric = cls(num_classes=3, average=None)
+        metric.update(torch.randn(4, 1, 3), torch.full((4, 1, 3), float("nan")), torch.zeros(4, 1, 3, dtype=torch.bool))
+        value = metric.compute()
+        assert value.shape == (3,)
+        assert torch.isnan(value).all()
+
+    @pytest.mark.parametrize("cls", [PearsonCorrAcrossBatchPerTarget, ConcordanceCorrelationCoefficient])
+    def test_row_level_metrics_return_one_zero_per_target(self, cls):
+        pred, target, _ = _scalar_batch_with_two_excluded_rows()
+        metric = cls()
+        metric.update(pred, target, torch.zeros_like(pred, dtype=torch.bool))
+        assert tuple(metric.preds_list[0].shape) == (0, 3)
+        torch.testing.assert_close(metric.compute(), torch.zeros(3))
+
+    @pytest.mark.parametrize(
+        "cls",
+        [
+            MulticlassAUROCMetric,
+            MulticlassAveragePrecisionMetric,
+            MulticlassF1Metric,
+            MulticlassMCCMetric,
+            MulticlassBalancedAccuracyMetric,
+            MultilabelAUROCMetric,
+            MultilabelAveragePrecisionMetric,
+            MultilabelF1Metric,
+        ],
+    )
+    def test_classification_wrappers_accept_an_all_excluded_batch(self, cls):
+        logits = torch.randn(4, 1, 3, generator=torch.Generator().manual_seed(0))
+        target = (
+            torch.tensor([[1, 0, 0], [0, 1, 1], [1, 0, 0], [0, 1, 1]]).unsqueeze(1).float()
+            if cls.task == "multilabel"
+            else _onehot([0, 1, 2, 0], 3)
+        )
+        metric = cls(num_classes=3)
+        metric.update(logits, torch.full_like(target, float("nan")), torch.zeros(4, 1, 3, dtype=torch.bool))
+        assert int(metric.total) == 0
+        assert torch.isnan(metric.compute())
+        inner = metric._inner
+        for name, default in inner._defaults.items():
+            if isinstance(default, list):  # list states carry one shaped empty entry; counters stay zero
+                state = getattr(inner, name)
+                assert len(state) == 1 and state[0].shape[0] == 0
+        reference = cls(num_classes=3)
+        reference.update(logits, target)
+        metric.update(logits, target)
+        torch.testing.assert_close(torch.nan_to_num(metric.compute()), torch.nan_to_num(reference.compute()))
 
 
 class TestPearsonCorrLogOption:
@@ -791,6 +929,18 @@ class TestClassificationMetrics:
             m.update(torch.randn(4, 3, 3), self.TARGET)  # L=3
         with pytest.raises(ValueError, match="rank 2"):
             m.update(torch.randn(4), self.TARGET)  # rank 1
+
+    def test_mask_drops_rows_without_a_supervised_value(self):
+        torch.manual_seed(0)
+        logits = torch.randn(10, 1, 3)
+        labels = _onehot([0, 1, 2, 0, 1, 2, 0, 1, 2, 0], 3)
+        mask = torch.ones(10, 1, 3, dtype=torch.bool)
+        mask[:3] = False
+        metric, expected = MulticlassAUROCMetric(), MulticlassAUROCMetric()
+        metric.update(logits, labels, mask)
+        expected.update(logits[3:], labels[3:])
+        torch.testing.assert_close(metric.compute(), expected.compute())
+        assert int(metric.total) == 7
 
     def test_support_counters_are_integer(self):
         """support/total are integer counters (exact over long runs)."""

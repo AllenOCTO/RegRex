@@ -37,8 +37,12 @@ manifest:
   # height). Ignored by checkpoint/pretrained models.
   signal_summary: max
 
-  # Score every model on the intersection of tracks it has, so metrics stay
-  # comparable when the model and the bigWig set expose different cell types.
+  # Head-to-head: both entries form one matched cohort, scored only on the
+  # enhancers that both the model and the oracle retain.
+  cohort: model_vs_oracle
+
+  # Score every cohort member on the intersection of tracks it has, so metrics
+  # stay comparable when the model and the bigWig set expose different cell types.
   restrict_to_shared_targets: true
 
   batch_size: 16

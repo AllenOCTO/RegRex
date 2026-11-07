@@ -30,6 +30,7 @@ from regrex.evaluation.validated_enhancers import (
     model_output_subdir,
     run_validated_enhancer_eval,
     supported_labels,
+    validate_cohort_enhancer_ids,
 )
 from regrex.models.base import BaseModel
 
@@ -809,7 +810,12 @@ class TestSharedTargetRestriction:
         # e1's true label is L0, but the non-shared track2 has the highest score.
         scores = torch.tensor([[0.5, 0.1, 0.9], [0.1, 0.8, 0.2], [0.1, 0.2, 0.9]])
         return _ScoredEntry(
-            entry=_shared_entry(self.MAPPING), table=table, scores=scores, track_names=self.TRACKS, skipped_rows=[]
+            entry=_shared_entry(self.MAPPING),
+            table=table,
+            scores=scores,
+            track_names=self.TRACKS,
+            skipped_rows=[],
+            n_input_rows=len(table),
         )
 
     def test_unrestricted_ranks_over_all_tracks(self, tmp_path: Path) -> None:
@@ -889,7 +895,12 @@ class TestSharedTargetRestriction:
         table = pd.DataFrame({"Enhancer ID": ["e1"], "Primary TCP": ["Lamp5"]})
         scores = torch.tensor([[0.9, 0.1, 0.0]])  # argmax -> Lamp5 track
         scored = _ScoredEntry(
-            entry=entry, table=table, scores=scores, track_names=["Lamp5", "Pvalb", "Other"], skipped_rows=[]
+            entry=entry,
+            table=table,
+            scores=scores,
+            track_names=["Lamp5", "Pvalb", "Other"],
+            skipped_rows=[],
+            n_input_rows=len(table),
         )
         result = finalize_validated_enhancer_entry(scored, output_dir=tmp_path, shared_labels=None)
         assert result.per_row_table["predicted_top1_track"].iloc[0] == "Lamp5"
@@ -923,6 +934,7 @@ class TestZeroTrackResolution:
             scores=torch.tensor([[0.5, 0.5]]),
             track_names=["track0", "track1"],
             skipped_rows=[],
+            n_input_rows=len(table),
         )
         with pytest.raises(ValueError, match="resolves to a model track"):
             finalize_validated_enhancer_entry(scored, output_dir=tmp_path, shared_labels=None)
@@ -1103,3 +1115,30 @@ def test_as_score_source_rejects_non_score_source() -> None:
 
     with pytest.raises(TypeError, match="ScoreSource or BaseModel"):
         as_score_source(object())
+
+
+class TestValidateCohortEnhancerIds:
+    """A matched cohort's input table must identify every row once, before any filtering."""
+
+    @staticmethod
+    def _check(table: pd.DataFrame) -> None:
+        validate_cohort_enhancer_ids(table, cohort="pair", entry=_shared_entry({"L0": ["t0"]}))
+
+    def test_unique_ids_pass(self) -> None:
+        self._check(pd.DataFrame({"Enhancer ID": ["e1", "e2"], "Primary TCP": "L0"}))
+
+    def test_missing_id_is_rejected(self) -> None:
+        with pytest.raises(
+            ValueError, match=r"Cohort 'pair': enhancer table .* has 1 row\(s\) with a missing 'Enhancer ID'"
+        ):
+            self._check(pd.DataFrame({"Enhancer ID": ["e1", None], "Primary TCP": "L0"}))
+
+    def test_repeated_id_is_rejected_whatever_the_rows_hold(self) -> None:
+        # Different labels on the two e1 rows do not disambiguate them: the ID is the match key.
+        table = pd.DataFrame({"Enhancer ID": ["e1", "e1", "e2"], "Primary TCP": ["L0", "L1", "L0"]})
+        with pytest.raises(ValueError, match=r"repeats 1 'Enhancer ID' value\(s\) \(\['e1'\]\)"):
+            self._check(table)
+
+    def test_missing_id_column_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match=r"has no 'Enhancer ID' column"):
+            self._check(pd.DataFrame({"Primary TCP": ["L0"]}))

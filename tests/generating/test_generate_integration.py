@@ -92,7 +92,7 @@ def temp_config_dir():
 class TestGenerateMainFunction:
     """Test the main generate function with various configurations."""
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_main_basic_workflow(self, mock_ledidi_with_callback, temp_config_dir):
         """Test basic generation workflow without W&B."""
         # Mock ledidi optimization
@@ -116,7 +116,7 @@ class TestGenerateMainFunction:
 
             assert success
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_main_with_wandb_logging(self, mock_ledidi_with_callback, temp_config_dir):
         """Test generation workflow with W&B logging enabled."""
         X_optimized = torch.randn(1, 4, 2048)
@@ -144,7 +144,7 @@ class TestGenerateMainFunction:
                 # Should have attempted W&B initialization
                 assert mock_wandb.init.called or success
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_main_error_handling(self, mock_ledidi_with_callback):
         """Test error handling in main function."""
         mock_ledidi_with_callback.side_effect = RuntimeError("Optimization failed")
@@ -170,7 +170,7 @@ class TestGenerateMainFunction:
         with pytest.raises(RuntimeError):
             main.__wrapped__(cfg)
 
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_cuda_device_selection(self, mock_ledidi_with_callback):
         """Test that CUDA device is selected when available."""
         X_optimized = torch.randn(1, 4, 2048)
@@ -255,7 +255,7 @@ class TestEndToEndWorkflow:
     """Test complete end-to-end workflows."""
 
     @patch("regrex.generate.wandb")
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_full_workflow_random_sequences(self, mock_ledidi_with_callback, mock_wandb):
         """Test full workflow with random sequence generation."""
         # Mock optimization
@@ -295,7 +295,7 @@ class TestEndToEndWorkflow:
         assert success or mock_ledidi_with_callback.called
 
     @patch("regrex.generate.wandb")
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_full_workflow_yaml_sequences(self, mock_ledidi_with_callback, mock_wandb):
         """Test full workflow with YAML-defined sequences."""
         X_optimized = torch.randn(1, 4, 2048)
@@ -333,7 +333,7 @@ class TestLoggingAndOutput:
     """Test logging and output functionality."""
 
     @patch("regrex.generate.wandb")
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_results_logging(self, mock_ledidi_with_callback, mock_wandb):
         """Test that results are logged correctly."""
         X_optimized = torch.randn(1, 4, 2048)
@@ -372,7 +372,7 @@ class TestLoggingAndOutput:
             assert True
 
     @patch("regrex.generate.wandb")
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_config_printing(self, mock_ledidi_with_callback, mock_wandb, capsys):
         """Test that configuration is printed."""
         X_optimized = torch.randn(1, 4, 2048)
@@ -472,7 +472,7 @@ class TestEdgeCasesAndErrors:
             main.__wrapped__(cfg)
 
     @patch("regrex.generate.wandb")
-    @patch("regrex.generating.generator.ledidi_with_callback")
+    @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_wandb_cleanup_on_error(self, mock_ledidi_with_callback, mock_wandb):
         """Test that W&B is cleaned up properly on error."""
         mock_ledidi_with_callback.side_effect = RuntimeError("Test error")

@@ -434,7 +434,16 @@ class ValidatedEnhancerEntry:
             track vocabularies. A label is "supported" by a model when at least
             one of its mapped tracks is in ``model.target_names``; with this flag
             set, mapped tracks absent from a model are dropped (logged) instead of
-            raising. Set once at the shared ``manifest`` level.
+            raising. Applies within the entry's ``cohort``; an independent entry
+            (no ``cohort``) is restricted to its own supported labels.
+        cohort: Optional name of the matched comparison cohort this entry belongs
+            to. Entries sharing a ``cohort`` are evaluated on the enhancer IDs
+            retained by every member (and, with ``restrict_to_shared_targets``,
+            on the target labels every member supports). Entries without a
+            ``cohort`` are independent jobs: their populations are never
+            intersected with other entries. Members of one cohort must share
+            ``enhancer_table``, ``enhancer_id_column``, ``target_column`` and
+            ``restrict_to_shared_targets``.
         signal_summary: Interval summary (``"mean"`` or ``"max"``) applied when the
             model is a bigWig-signal oracle
             (:class:`~regrex.evaluation.score_source.BigWigScoreSource`); each
@@ -461,7 +470,13 @@ class ValidatedEnhancerEntry:
     class_column: str | None = None
     positive_class_prefixes: list[str] = field(default_factory=lambda: ["On_Target"])
     restrict_to_shared_targets: bool = False
+    cohort: str | None = None
     signal_summary: BigWigSummary = "mean"
+
+    def __post_init__(self) -> None:
+        # One normalization for config-parsed and directly constructed entries, so
+        # ``" pair "`` and ``"pair"`` always name the same cohort.
+        self.cohort = _normalize_cohort(self.cohort, repr(self.name))
 
 
 def load_table(table_path: Path) -> pd.DataFrame:
@@ -653,6 +668,79 @@ def _normalize_positive_class_prefixes(raw: Mapping[str, object]) -> list[str]:
     raise ValueError(msg)
 
 
+def _normalize_cohort(value: object, where: str) -> str | None:
+    """Return the stripped ``cohort`` name, or ``None`` for an independent entry.
+
+    ``where`` identifies the entry in the error (its manifest index or name).
+
+    Raises:
+        ValueError: If ``cohort`` is set but is not a non-blank string.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        msg = f"Entry {where}: 'cohort' must be a non-blank string naming the comparison cohort; got {value!r}."
+        logger.error(msg)
+        raise ValueError(msg)
+    return value.strip()
+
+
+# Fields every member of a matched cohort must agree on: they define which rows the
+# shared enhancer IDs and target labels refer to.
+_COHORT_SHARED_FIELDS: tuple[str, ...] = (
+    "enhancer_table",
+    "enhancer_id_column",
+    "target_column",
+    "restrict_to_shared_targets",
+)
+
+
+def validate_validated_enhancer_cohorts(entries: list[ValidatedEnhancerEntry]) -> None:
+    """Check the cohort declarations of a manifest's validated-enhancer entries.
+
+    Every entry needs a distinct ``name`` because the combined output tables and
+    the per-model plot directories are keyed by it. Within a matched cohort every
+    member must share the fields in :data:`_COHORT_SHARED_FIELDS`; otherwise the
+    intersected enhancer IDs or target labels would equate rows from different
+    tables or label vocabularies. Independent entries (``cohort`` ``None``) are
+    not compared with anything and need no further checks.
+
+    Raises:
+        ValueError: On a duplicate entry name or a cohort whose members disagree
+            on a shared field. The message names the entries and the field.
+    """
+    by_name: dict[str, list[ValidatedEnhancerEntry]] = {}
+    for entry in entries:
+        by_name.setdefault(entry.name, []).append(entry)
+    duplicates = sorted(name for name, group in by_name.items() if len(group) > 1)
+    if duplicates:
+        msg = (
+            f"Validated-enhancer entries share the name(s) {duplicates}; results are keyed by entry name. "
+            "Give each entry a distinct 'name', or drop 'name' on a fanned-out entry so the model reference is used."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+    by_cohort: dict[str, list[ValidatedEnhancerEntry]] = {}
+    for entry in entries:
+        if entry.cohort is not None:
+            by_cohort.setdefault(entry.cohort, []).append(entry)
+    for cohort, members in by_cohort.items():
+        if len(members) == 1:
+            logger.info("Cohort '%s' has a single member (%s); nothing to intersect.", cohort, members[0].name)
+        for field_name in _COHORT_SHARED_FIELDS:
+            values = {getattr(member, field_name) for member in members}
+            if len(values) > 1:
+                detail = ", ".join(f"{member.name}={getattr(member, field_name)!r}" for member in members)
+                msg = (
+                    f"Cohort '{cohort}' members disagree on '{field_name}' ({detail}). "
+                    "Entries in one cohort must evaluate the same enhancer rows; give the differing entries "
+                    "their own cohort or no cohort."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+
+
 def _build_validated_enhancer_entry(
     entry_cfg: Mapping[str, object] | DictConfig, index: int = 0
 ) -> ValidatedEnhancerEntry:
@@ -712,6 +800,7 @@ def _build_validated_enhancer_entry(
         logger.error(msg)
         raise ValueError(msg)
     model = str(raw["model"])
+    cohort = _normalize_cohort(raw.get("cohort"), str(index))
     signal_summary = str(raw.get("signal_summary", "mean"))
     if signal_summary not in BIGWIG_SUMMARY_METHODS:
         msg = f"'signal_summary' must be 'mean' or 'max'; got {signal_summary!r}"
@@ -737,6 +826,7 @@ def _build_validated_enhancer_entry(
         class_column=str(raw["class_column"]) if raw.get("class_column") is not None else None,
         positive_class_prefixes=_normalize_positive_class_prefixes(raw),
         restrict_to_shared_targets=bool(raw.get("restrict_to_shared_targets", False)),
+        cohort=cohort,
         signal_summary=cast("BigWigSummary", signal_summary),
     )
     return entry
@@ -843,6 +933,7 @@ class EvaluationManifest:
             logger.error("Manifest config contains no entries")
             raise ValueError("Manifest config must contain at least one entry under 'manifest.entries'")
         entries = [build_entry(raw, index) for index, raw in enumerate(entry_cfgs)]
+        validate_validated_enhancer_cohorts([entry for entry in entries if isinstance(entry, ValidatedEnhancerEntry)])
         n_stage1 = sum(isinstance(entry, EvalEntry) for entry in entries)
         logger.info(
             "Loaded evaluation manifest: %d stage-1 + %d validated-enhancer entries",

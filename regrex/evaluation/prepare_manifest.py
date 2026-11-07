@@ -66,6 +66,8 @@ def _build_manifest_yaml(
         "# shared field); an optional `name` labels it (defaults to `model`). Sequences",
         "# come from `sequence_column` when set, otherwise they are fetched from `fasta`",
         "# using the `coord_column` of `enhancer_table`.",
+        "# To compare several models on one matched population, give their entries the",
+        "# same `cohort`; entries without `cohort` are evaluated independently.",
         "# Map target_to_track values to model track names. Each value may be:",
         "#   - a single track name string (one-to-one mapping)",
         "#   - a list of track names (one label collapses across multiple model tracks)",
@@ -249,6 +251,7 @@ def build_validated_enhancer_entry(
     batch_size: int = 16,
     topk: int = 5,
     model_groups: list[list[str]] | None = None,
+    cohort: str | None = None,
 ) -> dict[str, object]:
     """Build a single validated-enhancer manifest entry as a plain dict.
 
@@ -280,6 +283,10 @@ def build_validated_enhancer_entry(
             the entry emits a ``model_groups`` block instead of a flat ``model`` +
             ``target_to_track``; each group gets its own seeded mapping to fill
             in. Mutually exclusive with ``model``.
+        cohort: Matched-comparison cohort written into the entry. Models fanned
+            out from this entry (a ``model`` list or ``model_groups``) inherit it
+            and are evaluated on the enhancer rows every one of them retains;
+            omit it for an independent job.
 
     Returns:
         Entry dict ready to drop into ``manifest.entries``.
@@ -313,6 +320,8 @@ def build_validated_enhancer_entry(
     entry: dict[str, object] = {"entry_type": VALIDATED_ENHANCER_ENTRY_TYPE}
     if name:
         entry["name"] = name
+    if cohort:
+        entry["cohort"] = cohort
     if model:
         entry["model"] = model
     entry["enhancer_table"] = str(csv_path)
