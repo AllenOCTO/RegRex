@@ -10,9 +10,8 @@ from __future__ import annotations
 
 import os
 import re
-import textwrap
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +21,8 @@ matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.figure import Figure
+from matplotlib.text import Text
 
 from regrex.plotting import (
     SIGNAL_COLORS,
@@ -48,13 +49,8 @@ def _annotate_hits(per_row: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-_TITLE_PREFIX_CHARS = 40  # fits the narrowest comparison figure (3.5 in) at the title font size
-
-
-class _PathWrapper(textwrap.TextWrapper):
-    """Text wrapper that may also break after ``/``, so checkpoint paths split between directories."""
-
-    wordsep_simple_re = re.compile(r"(\s+|(?<=/))")
+_TITLE_MARGIN = 0.02  # fraction of the figure width kept clear at each edge of a title line
+_TITLE_FIT_PASSES = 4
 
 
 def _literal(text: str) -> str:
@@ -63,16 +59,90 @@ def _literal(text: str) -> str:
 
 
 def _prefixed(prefix: str | None, title: str) -> str:
-    """Put ``prefix`` on its own first title line(s) so it never widens the existing title.
+    """Put ``prefix`` on its own first title line, drawn literally; :func:`_fit_title` then wraps it."""
+    return f"{_literal(prefix)}\n{title}" if prefix else title
 
-    The prefix usually holds a user-supplied cohort or entry name, so it is wrapped to fit
-    the figure (checkpoint paths break after a ``/`` where possible) and drawn literally.
+
+def _wrap_to_width(text: str, available: float, measure: Callable[[str], float]) -> list[str]:
+    """Greedily wrap ``text`` so each line's drawn width is at most ``available`` pixels.
+
+    Lines break at spaces or after ``/`` (so checkpoint paths split between directories); a
+    piece wider than a whole line is split between characters.
+    """
+    pieces: list[str] = []
+    for chunk in (c for c in re.split(r"(\s+|(?<=/))", text) if c):
+        while len(chunk) > 1 and measure(chunk.strip()) > available:
+            cut = 1
+            while cut < len(chunk) - 1 and measure(chunk[: cut + 1]) <= available:
+                cut += 1
+            pieces.append(chunk[:cut])
+            chunk = chunk[cut:]
+        pieces.append(chunk)
+    lines: list[str] = []
+    line = ""
+    for piece in pieces:
+        if line.strip() and measure((line + piece).rstrip()) > available:
+            lines.append(line.rstrip())
+            line = piece.lstrip()
+        else:
+            line += piece
+    if line.strip():
+        lines.append(line.rstrip())
+    return lines
+
+
+def _fit_title(fig: Figure, prefix: str | None, title: str) -> None:
+    """Wrap ``prefix`` to the drawn width of the figure's title and grow the figure to fit it.
+
+    The prefix carries user-supplied cohort or entry names, whose rendered width cannot be
+    predicted from their length. Each prefix line is measured with the title's own font against
+    the space the title's alignment leaves on the canvas, and the figure grows by the title
+    height beyond two lines, so the axes keep their size. Layout moves the axes (an equal-aspect
+    ROC panel recentres when the figure grows), so the fit is re-measured after each layout,
+    with the panel's aspect applied as it will be drawn.
     """
     if not prefix:
-        return title
-    wrapper = _PathWrapper(width=_TITLE_PREFIX_CHARS, break_long_words=True, break_on_hyphens=False)
-    lines = wrapper.wrap(prefix)
-    return "\n".join([*(_literal(line) for line in lines), title])
+        return
+    ax = fig.axes[0]
+    drawn = _prefixed(prefix, title)
+    (artist,) = [c for c in ax.get_children() if isinstance(c, Text) and c.get_text() == drawn]
+    try:
+        renderer = fig.canvas.get_renderer()  # type: ignore[attr-defined]  # Agg-based canvases only
+    except AttributeError:
+        logger.warning("Cannot measure the title of %r on this canvas; it is drawn unwrapped", prefix)
+        return
+    base_height = fig.get_figheight()
+    artist.set_text(f"X\n{title}")
+    two_lines = artist.get_window_extent(renderer).height
+
+    def measure(text: str) -> float:
+        artist.set_text(_literal(text))
+        return float(artist.get_window_extent(renderer).width)
+
+    for _ in range(_TITLE_FIT_PASSES):
+        fig.tight_layout()
+        ax.apply_aspect()  # an equal-aspect panel takes its drawn (square) box only now
+        fig_width = fig.bbox.width
+        margin = _TITLE_MARGIN * fig_width
+        axes_box = ax.get_window_extent(renderer)
+        align = artist.get_horizontalalignment()
+        if align == "left":
+            available = fig_width - margin - axes_box.x0
+        elif align == "right":
+            available = axes_box.x1 - margin
+        else:
+            centre = (axes_box.x0 + axes_box.x1) / 2
+            available = 2 * min(centre, fig_width - centre) - 2 * margin
+        lines = _wrap_to_width(prefix, available, measure)
+        artist.set_text("\n".join([*(_literal(line) for line in lines), title]))
+        extra = max(0.0, artist.get_window_extent(renderer).height - two_lines)
+        fig.set_figheight(base_height + extra / fig.dpi)
+        fig.tight_layout()
+        ax.apply_aspect()
+        box = artist.get_window_extent(renderer)
+        if box.x0 >= 0 and box.x1 <= fig.bbox.width and box.y1 <= fig.bbox.height:
+            return
+    logger.warning("Title %r may not fit its figure after %d layout passes", prefix, _TITLE_FIT_PASSES)
 
 
 def _both_classes(y: np.ndarray) -> bool:
@@ -171,6 +241,7 @@ def plot_roc_overall(
         title = f"Overall ROC (n+={n_pos}, n-={len(is_pos) - n_pos})"
 
     fig = plot_roc(curves, title=_prefixed(title_prefix, title))
+    _fit_title(fig, title_prefix, title)
     fig.savefig(out, dpi=300)
     plt.close(fig)
 
@@ -342,19 +413,18 @@ def plot_accuracy_per_celltype_by_model(
     table.index = [f"{label}\n(n={n})" for label, n in zip(labels, n_per_label.tolist(), strict=True)]
     display = _model_display_names(models)
     table.columns = [display[model] for model in models]
+    title = f"Per cell type top-1 accuracy by model ({len(models)} model{'s' if len(models) != 1 else ''})"
     fig = plot_grouped_bars(
         table,
         colors=list(
             ordered_colors(table.columns).values()
         ),  # past eight models hues are ordered; labels carry identity
         ylabel="top-1 accuracy",
-        title=_prefixed(
-            title_prefix,
-            f"Per cell type top-1 accuracy by model ({len(models)} model{'s' if len(models) != 1 else ''})",
-        ),
+        title=_prefixed(title_prefix, title),
         figsize=(max(4.0, 0.5 * len(labels) + 1.5), 3.0),
     )
     fig.axes[0].set_ylim(0, 1.0)
+    _fit_title(fig, title_prefix, title)
     fig.savefig(out, dpi=300)
     plt.close(fig)
 

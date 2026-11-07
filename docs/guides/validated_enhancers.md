@@ -530,14 +530,20 @@ No figure compares entries from different cohorts, or an independent entry with
 anything; compare those from the combined tables.
 
 Each run redraws the comparison figures when it writes into an existing
-``output_dir``. It first removes ``accuracy_per_celltype_by_model.png`` and
-``roc_overall.png`` directly under ``plots/`` and from every
-``plots/_cohorts/<cohort>/`` directory (and the directory itself once empty),
-and ``accuracy_per_celltype_by_model.png`` from each current entry's
-``plots/<model_slug>/``, so a figure the run did not
-produce cannot sit beside its tables. Other files are left in place, including
-the per-entry directories of entries that are no longer in the manifest; use a
-fresh ``output_dir`` per experiment to avoid mixing those with current results.
+``output_dir``. It first removes ``accuracy_per_celltype_by_model.png`` from
+``plots/`` and from every directory directly under it, including those of
+entries that were removed or renamed, and ``roc_overall.png`` from ``plots/``.
+Under ``plots/_cohorts/`` it removes both figures from every cohort directory and
+then any cohort directory left empty. A figure the run did not produce therefore
+cannot sit beside its tables. Other files are left in place, including the
+evaluator's per-entry figures for entries no longer in the manifest; use a fresh
+``output_dir`` per experiment to keep those apart.
+
+Cleanup never follows a symlink, so it cannot delete files outside
+``output_dir``. If a directory a comparison figure would be written to (a cohort
+directory, ``plots/_cohorts/`` itself, or an independent entry's directory) is a
+symlink, the run stops with an error before drawing any comparison figure; the
+tables are already written.
 
 In the CSV outputs, list-valued columns (e.g. ``target_tracks``) are joined with ``;``.
 

@@ -4,6 +4,7 @@ Tests use synthetic data and a mock model to verify the evaluation pipeline
 produces a tidy DataFrame with expected columns and finite values.
 """
 
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -1091,7 +1092,90 @@ class TestCohortComparisonReporting:
         assert self._title(lab).startswith("Cohort 'lab \\$1_2_3\\$'\n")
         assert sorted(self._bars(lab)) == ["/foo.ckpt", "dir/foo.ckpt", "foo", "foo.ckpt"]
         title = self._title(figures[f"plots/epoch_12/{acc}"])
-        assert "".join(title.split("\n")[:-1]) == f"Independent entry '{checkpoint}'"
+        assert self._unwrapped_prefix(title) == f"Independent entry '{checkpoint}'".replace(" ", "")
+
+    @staticmethod
+    def _unwrapped_prefix(title: str) -> str:
+        """The title's prefix lines joined back together, spaces dropped (a wrap may consume one)."""
+        return "".join(title.split("\n")[:-1]).replace(" ", "")
+
+    def test_titles_fit_names_of_any_drawn_width(self, tmp_path: Path) -> None:
+        t = _write_class_table(tmp_path / "t.csv", TABLE_T)
+        v = _write_class_table(tmp_path / "v.csv", [("f1", "L0"), ("f2", "L1"), ("f3", "L2")])
+        cls = {"class_column": "Class"}
+        wide = "W" * 40  # 40 characters, but far wider when drawn than 40 average glyphs
+        deep = "/" + "/".join(f"level_{i:02d}_directory" for i in range(30)) + "/best.ckpt"
+        manifest_entries = [
+            _ve_entry("m_full", t, cohort=wide, **cls),
+            _ve_entry("m_no_t1", t, cohort=wide, target_to_track=dict(NO_T1_MAPPING), **cls),
+            _ve_entry("m_full_b", v, name=deep, **cls),
+        ]
+        figures = self._rendered(_run(manifest_entries, tmp_path), tmp_path / "out")
+
+        acc = "accuracy_per_celltype_by_model.png"
+        assert sorted(figures) == sorted(
+            [f"plots/_cohorts/{wide}/{acc}", f"plots/_cohorts/{wide}/roc_overall.png", f"plots/best/{acc}"]
+        )
+        for fig in figures.values():
+            self._assert_text_inside(fig)  # horizontally and vertically
+        for name in (acc, "roc_overall.png"):
+            assert self._unwrapped_prefix(self._title(figures[f"plots/_cohorts/{wide}/{name}"])) == f"Cohort'{wide}'"
+        deep_title = self._title(figures[f"plots/best/{acc}"])
+        assert self._unwrapped_prefix(deep_title) == f"Independent entry '{deep}'".replace(" ", "")
+        assert len(deep_title.split("\n")) > 5, "the deep path wraps over several lines"
+
+    def test_rerun_removes_independent_charts_of_removed_and_renamed_entries(self, tmp_path: Path) -> None:
+        v = _write_class_table(tmp_path / "v.csv", [("f1", "L0"), ("f2", "L1"), ("f3", "L2")])
+        cls = {"class_column": "Class"}
+        out = tmp_path / "out"  # _run's output_dir; both runs write here
+        plots_dir = out / "plots"
+
+        def charts() -> list[str]:
+            return sorted(p.parent.name for p in plots_dir.glob("*/accuracy_per_celltype_by_model.png"))
+
+        first = [_ve_entry("m_full", v, name="a/foo.ckpt", **cls), _ve_entry("m_full_b", v, name="gone", **cls)]
+        write_validated_enhancer_summary(_run(first, tmp_path), out)
+        assert charts() == ["foo", "gone"]
+
+        # "gone" is dropped; "b/foo.ckpt" collides with "a/foo.ckpt", which moves from plots/foo/ to plots/a_foo/.
+        second = [_ve_entry("m_full", v, name="a/foo.ckpt", **cls), _ve_entry("m_full_b", v, name="b/foo.ckpt", **cls)]
+        write_validated_enhancer_summary(_run(second, tmp_path), out)
+        assert charts() == ["a_foo", "b_foo"]
+        # The evaluator's own per-entry figures in the old directories are not reporter output and stay.
+        assert (plots_dir / "foo" / "roc_overall.png").exists()
+
+    def test_cleanup_and_drawing_stay_inside_the_output_tree(self, entries: dict[str, dict], tmp_path: Path) -> None:
+        other = tmp_path / "other_experiment" / "plots"
+        (other / "_cohorts" / "c9").mkdir(parents=True)
+        (other / "x").mkdir()
+        foreign = [
+            other / "_cohorts" / "c9" / "roc_overall.png",
+            other / "x" / "accuracy_per_celltype_by_model.png",
+            other / "roc_overall.png",
+        ]
+        for path in foreign:
+            path.write_bytes(b"other experiment")
+        result = _run(list(entries.values()), tmp_path)
+        out = tmp_path / "out"
+        plots_dir = out / "plots"
+        (plots_dir / "_cohorts").mkdir()
+        (plots_dir / "_cohorts" / "c9").symlink_to(other / "_cohorts" / "c9", target_is_directory=True)
+        (plots_dir / "linked_entry").symlink_to(other / "x", target_is_directory=True)
+        (plots_dir / "roc_overall.png").symlink_to(other / "roc_overall.png")
+
+        write_validated_enhancer_summary(result, out)
+        assert all(path.read_bytes() == b"other experiment" for path in foreign)
+        assert (plots_dir / "_cohorts" / "c1" / "roc_overall.png").is_file()
+
+        # A cohort directory this run draws into must not be a link either: refuse before drawing anything.
+        shutil.rmtree(plots_dir / "_cohorts" / "c1")
+        (plots_dir / "_cohorts" / "c1").symlink_to(other / "_cohorts" / "c9", target_is_directory=True)
+        with pytest.raises(ValueError, match=r"Refusing to write comparison figures through the symlink .*c1"):
+            write_validated_enhancer_summary(result, out)
+        assert all(path.read_bytes() == b"other experiment" for path in foreign)
+        assert sorted(p.name for p in (other / "_cohorts" / "c9").iterdir()) == ["roc_overall.png"]
+        assert not (plots_dir / "_cohorts" / "c2").exists(), "nothing is drawn after a refusal"
+        assert (out / "validated_enhancers__summary.csv").exists()
 
     def test_cohort_names_sharing_a_plot_directory_fail_at_manifest_load(self, entries: dict[str, dict]) -> None:
         clashing = [

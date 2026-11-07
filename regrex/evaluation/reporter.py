@@ -3,7 +3,6 @@
 Writes summary artifacts (parquet + CSV pair) and optionally logs to W&B.
 """
 
-from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -87,7 +86,7 @@ def write_validated_enhancer_summary(
 
     Comparison figures left in ``output_dir`` by an earlier run are removed first
     (see :func:`_remove_stale_comparison_figures`), so every comparison figure on
-    disk belongs to this result.
+    disk belongs to this result. Cleanup never follows symlinks.
 
     Args:
         result: Combined result from :func:`run_evaluation` for a
@@ -97,6 +96,8 @@ def write_validated_enhancer_summary(
     Raises:
         ValueError: If two cohorts would share a plot directory (see
             :func:`cohort_plot_subdirs`).
+        ValueError: If a comparison figure's directory under ``plots/`` is a symlink;
+            nothing is drawn, the tables are already written.
     """
     from regrex.evaluation.plots import plot_accuracy_per_celltype_by_model, plot_roc_overall
     from regrex.evaluation.validated_enhancers import COHORT_PLOTS_DIR, cohort_plot_subdirs, entry_plot_subdirs
@@ -108,59 +109,93 @@ def write_validated_enhancer_summary(
 
     per_row = result.per_row_table
     plots_dir = output_dir / "plots"
-    # Same name set as the evaluator (one accounting row per entry), so the directories match.
-    row_models = per_row["model"].tolist() if "model" in per_row.columns else []
-    entry_dirs = entry_plot_subdirs([*result.accounting_table["model"], *row_models])
-    _remove_stale_comparison_figures(plots_dir, entry_dirs.values())
+    _remove_stale_comparison_figures(plots_dir)
     if per_row.empty:
         return
     independent = per_row["cohort"].isna()
-
+    # Same name set as the evaluator (one accounting row per entry), so the directories match.
+    entry_dirs = entry_plot_subdirs([*result.accounting_table["model"], *per_row["model"]])
     cohorts = sorted(per_row.loc[~independent, "cohort"].unique().tolist())
-    for cohort, subdir in cohort_plot_subdirs(cohorts).items():
+    cohort_dirs = {cohort: (COHORT_PLOTS_DIR, subdir) for cohort, subdir in cohort_plot_subdirs(cohorts).items()}
+    independents = sorted(per_row.loc[independent, "model"].unique().tolist())
+    # Check every target before drawing, so a refusal leaves no partial set of figures.
+    for parts in [*cohort_dirs.values(), *((entry_dirs[name],) for name in independents)]:
+        _refuse_symlinked_dir(plots_dir, parts)
+
+    for cohort, parts in cohort_dirs.items():
         members = per_row[per_row["cohort"] == cohort]
-        cohort_dir = plots_dir / COHORT_PLOTS_DIR / subdir
+        cohort_dir = plots_dir.joinpath(*parts)
         cohort_dir.mkdir(parents=True, exist_ok=True)
         prefix = f"Cohort '{cohort}'"
-        plot_accuracy_per_celltype_by_model(
-            members, cohort_dir / "accuracy_per_celltype_by_model.png", title_prefix=prefix
-        )
+        plot_accuracy_per_celltype_by_model(members, cohort_dir / _ACCURACY_FIGURE, title_prefix=prefix)
         if members["model"].nunique() > 1:
-            plot_roc_overall(members, cohort_dir / "roc_overall.png", title_prefix=prefix)
+            plot_roc_overall(members, cohort_dir / _ROC_FIGURE, title_prefix=prefix)
 
-    for name in sorted(per_row.loc[independent, "model"].unique().tolist()):
+    for name in independents:
         entry_dir = plots_dir / entry_dirs[name]
         entry_dir.mkdir(parents=True, exist_ok=True)
         plot_accuracy_per_celltype_by_model(
             per_row[independent & (per_row["model"] == name)],
-            entry_dir / "accuracy_per_celltype_by_model.png",
+            entry_dir / _ACCURACY_FIGURE,
             title_prefix=f"Independent entry '{name}'",
         )
 
 
-_COMPARISON_FIGURES = ("accuracy_per_celltype_by_model.png", "roc_overall.png")
+_ACCURACY_FIGURE = "accuracy_per_celltype_by_model.png"
+_ROC_FIGURE = "roc_overall.png"
 
 
-def _remove_stale_comparison_figures(plots_dir: Path, entry_subdirs: Iterable[str]) -> None:
-    """Remove comparison figures this reporter may have written into ``plots_dir`` earlier.
+def _owned_dirs(parent: Path) -> list[Path]:
+    """Real (non-symlink) subdirectories of ``parent``; cleanup never follows a link out of the tree."""
+    if not parent.is_dir() or parent.is_symlink():
+        return []
+    return sorted(child for child in parent.iterdir() if child.is_dir() and not child.is_symlink())
 
-    Removes both comparison figures directly under ``plots_dir`` and in each
-    ``plots_dir/_cohorts/<cohort>/`` (dropping the cohort directory once empty), and the
-    independent-entry accuracy chart from each current entry directory. Only these
-    reporter-owned file names are touched; any other file is kept.
+
+def _remove_stale_comparison_figures(plots_dir: Path) -> None:
+    """Remove every comparison figure this reporter may have written into ``plots_dir`` earlier.
+
+    The reporter owns two file names. ``accuracy_per_celltype_by_model.png`` is removed from
+    ``plots_dir``, from every entry directory (current, removed or renamed entries alike) and
+    from every ``_cohorts/<cohort>/``; ``roc_overall.png`` from ``plots_dir`` and every cohort
+    directory (per-entry directories keep theirs, which the evaluator writes). Cohort directories
+    left empty are removed. Only regular files are deleted, and symlinked directories are never
+    entered, so cleanup cannot reach outside ``plots_dir``.
     """
     from regrex.evaluation.validated_enhancers import COHORT_PLOTS_DIR
 
-    cohorts_root = plots_dir / COHORT_PLOTS_DIR
-    cohort_dirs = sorted(p for p in cohorts_root.iterdir() if p.is_dir()) if cohorts_root.is_dir() else []
-    for directory in [plots_dir, *cohort_dirs]:
-        for figure in _COMPARISON_FIGURES:
-            (directory / figure).unlink(missing_ok=True)
+    if plots_dir.is_symlink():
+        logger.warning("Not cleaning comparison figures under %s: it is a symlink", plots_dir)
+        return
+    cohort_dirs = _owned_dirs(plots_dir / COHORT_PLOTS_DIR)
+    entry_dirs = [d for d in _owned_dirs(plots_dir) if d.name != COHORT_PLOTS_DIR]
+    figures = [plots_dir / _ACCURACY_FIGURE, plots_dir / _ROC_FIGURE]
+    figures += [d / _ACCURACY_FIGURE for d in entry_dirs]
+    figures += [d / name for d in cohort_dirs for name in (_ACCURACY_FIGURE, _ROC_FIGURE)]
+    for figure in figures:
+        if figure.is_file() and not figure.is_symlink():
+            figure.unlink()
     for cohort_dir in cohort_dirs:
         if not any(cohort_dir.iterdir()):
             cohort_dir.rmdir()
-    for subdir in entry_subdirs:
-        (plots_dir / subdir / _COMPARISON_FIGURES[0]).unlink(missing_ok=True)
+
+
+def _refuse_symlinked_dir(plots_dir: Path, parts: tuple[str, ...]) -> None:
+    """Raise if any directory from ``plots_dir`` down to ``plots_dir/<parts>`` is a symlink.
+
+    Writing a comparison figure through a link would overwrite a file outside this run's output.
+    """
+    path = plots_dir
+    for part in parts:
+        path = path / part
+        if path.is_symlink():
+            msg = (
+                f"Refusing to write comparison figures through the symlink {path}: it would overwrite "
+                "files outside this output directory. The tables were written; remove the link or use "
+                "a fresh output_dir."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
 
 
 def log_to_wandb(
