@@ -249,6 +249,15 @@ uv run python scripts/mpra/prepare_lentimpra_store.py \
     --table data/lentimpra/HepG2_train.csv --out data/lentimpra/HepG2.zarr
 ```
 
+The first command downloads `datasets/original/HepG2.tsv` from
+[autosome-ru/human_legnet](https://github.com/autosome-ru/human_legnet) at a pinned commit and
+checks its SHA-256 and size before parsing it. A cached copy in `--data-dir` is checked the same
+way on every run; a mismatch stops the command instead of using the file. Next to the CSV it
+writes `HepG2_train.provenance.json`: the source repository, commit, path, license (the
+repository's MIT license) and checksum, and the CSV's checksum, row count and split sizes. The
+measurements are from Agarwal et al. ([bioRxiv](https://doi.org/10.1101/2023.03.05.531189));
+cite them when using the data.
+
 ```python
 import regrex
 
