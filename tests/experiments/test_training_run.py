@@ -45,6 +45,7 @@ from regrex.training.run_metadata import RUN_METADATA_KEY, data_digest
 from regrex.utils.global_state import preserved_global_state
 from regrex.utils.sequence_utils import content_mask_for_padding
 from tests.data.store_helpers import make_store
+from tests.experiments.training_run_helpers import bounded_overrides, reduced_model_config, split_data
 
 TRACKS = ("track_c", "track_a", "track_b")  # unsorted, to expose reordering
 NEW_TRACKS = ("new_b", "new_a")
@@ -52,17 +53,7 @@ NEW_TRACKS = ("new_b", "new_a")
 # fp32; with one (the nightly Beaker job) they keep the packaged trainer defaults, `accelerator:
 # auto` and `precision: bf16-mixed`, so the GPU and mixed-precision paths are the ones tested.
 _ON_GPU = torch.cuda.is_available()
-OVERRIDES = (
-    "~logger",
-    *(() if _ON_GPU else ("trainer.accelerator=cpu", "trainer.precision=32")),
-    "trainer.devices=1",
-    "trainer.enable_progress_bar=false",
-    "trainer.enable_model_summary=false",
-    "data.pin_memory=false",
-    "matmul_precision=null",
-    "callbacks.correlation_heatmap=null",
-    "callbacks.visualize_tracks=null",
-)
+OVERRIDES = bounded_overrides(cpu=not _ON_GPU)
 
 
 @dataclass(frozen=True)
@@ -123,27 +114,15 @@ FAMILY_PARAMS = [
 
 
 def _data(root: Path, family: Family, tracks: tuple[str, ...], name: str) -> rr.Data:
-    store = make_store(
-        root / f"{name}.zarr",
-        species="human",
-        n_sequences=family.n_train + family.n_val,
-        input_length=family.input_length,
-        output_bins=family.output_bins,
-        track_ids=tracks,
-    )
-    split = ["train"] * family.n_train + ["val"] * family.n_val
-    add_split(store, "human", "fold_0", split, description="Synthetic fold.")
-    publish_target_metadata(store, "human", {"target": {"kind": "continuous"}})
-    return rr.Data(store).select(species="human").split("fold_0")
+    """The family's synthetic store: ``n_train`` training then ``n_val`` validation rows."""
+    geometry = {"input_length": family.input_length, "output_bins": family.output_bins}
+    return split_data(root, name, n_train=family.n_train, n_val=family.n_val, tracks=tracks, **geometry)[1]
 
 
 def _config_dir(root: Path, name: str, family: Family) -> Path:
     """Write the packaged ``model/<name>.yaml`` at reduced width as ``model/tiny_<name>.yaml``."""
-    config = yaml.safe_load((Path(_config_path()) / "model" / f"{name}.yaml").read_text())
-    (root / "conf" / "model").mkdir(parents=True, exist_ok=True)
     geometry = {"input_length": family.input_length, "output_bins": family.output_bins}
-    (root / "conf" / "model" / f"tiny_{name}.yaml").write_text(yaml.safe_dump({**config, **family.width, **geometry}))
-    return root / "conf"
+    return reduced_model_config(root, name, {**family.width, **geometry})
 
 
 def _training(model: rr.Model, data: rr.Data, family: Family, conf: Path, out: Path, **kwargs) -> rexp.Training:

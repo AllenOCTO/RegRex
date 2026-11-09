@@ -144,21 +144,14 @@ def main(argv: list[str] | None = None) -> None:
 
     import regrex as rr
     import regrex.experiments as rexp
+    from tests.experiments.training_run_helpers import SPECIES, SPLIT, bounded_overrides
 
     out = args.output_dir
-    data = rr.Data(args.store).select(species="human").split("fold_0")
+    data = rr.Data(args.store).select(species=SPECIES).split(SPLIT)  # the store split_data wrote
     model = rr.Model(MODEL_CONFIG, config_dirs=[args.conf])
+    # The packaged DDP setup: DDPStrategy, bf16-mixed, accelerator auto.
     overrides = [
-        "~logger",
-        "trainer=ddp",  # the packaged DDP setup: DDPStrategy, bf16-mixed, accelerator auto
-        f"trainer.devices={args.world_size}",
-        *(("trainer.accelerator=cpu", "trainer.precision=32") if args.cpu else ()),
-        "trainer.enable_progress_bar=false",
-        "trainer.enable_model_summary=false",
-        "data.pin_memory=false",
-        "matmul_precision=null",
-        "callbacks.correlation_heatmap=null",
-        "callbacks.visualize_tracks=null",
+        *bounded_overrides(cpu=args.cpu, devices=args.world_size, trainer="ddp"),
         *probe_overrides(out / "probe"),
     ]
     training = rexp.Training(
