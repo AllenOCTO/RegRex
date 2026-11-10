@@ -12,9 +12,13 @@
 
 - Python 3.12+
 - CUDA 12.8+ (for GPU training, recommended)
+- curl
+- CC / python build tools
+  - linux: apt-get update && apt-get install -y build-essential
+  - MacOS: xcode-select --install
 - [uv](https://docs.astral.sh/uv/) package manager
 
-## Install
+## Basic Install
 
 ```bash
 # Install uv
@@ -24,8 +28,11 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 git clone git@github.com:AllenOCTO/RegRex.git
 # or: git clone https://github.com/AllenOCTO/RegRex.git
 cd RegRex
+cp dotenv .env
 uv sync
 ```
+
+!!! tip "if `uv sync` fails with a comment about CC make sure you have your OS equivalent of build-essentials installed above.
 
 !!! tip "Prefer a container?"
     A general-purpose GPU Docker image is provided at the project root — see [Docker](../infrastructure/docker.md).
@@ -41,7 +48,7 @@ configuration behind a result. Set it up before following a tutorial that logs r
    below in your local file; `.env` is ignored by Git. Keep the key out of notebooks,
    YAML configs, screenshots, and commits.
 
-    ```dotenv
+    ```.env
     WANDB_API_KEY=your-wandb-api-key
     ```
 
@@ -58,7 +65,7 @@ those variables available to notebooks as well, start Jupyter from the repositor
 root with:
 
 ```bash
-uv run --env-file .env --group notebooks jupyter lab
+uv run --env-file .env --group notebooks jupyterlab
 ```
 
 For an already-running notebook, load the local file before starting a run:
