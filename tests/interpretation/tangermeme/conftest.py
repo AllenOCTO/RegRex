@@ -135,12 +135,15 @@ def padded_pair() -> SequenceData:
     return SequenceData(sequences, input_length=SEQ_LEN)
 
 
-def assert_rows_keep_their_own_sequence(seen: torch.Tensor, seq_data: SequenceData) -> torch.Tensor:
+def assert_rows_keep_their_own_sequence(
+    seen: torch.Tensor, seq_data: SequenceData, *, require_all: bool = True
+) -> torch.Tensor:
     """Match each evaluated one-hot row ``(L, 4)`` to a sequence by its fill pattern.
 
     Every row must carry exactly one sequence's padding rows as ``ONEHOT_PAD`` and that
-    sequence's N positions as ``ONEHOT_N``; every sequence must be matched by at least one row.
-    Returns the matched sequence index per row ``(rows,)``.
+    sequence's N positions as ``ONEHOT_N``. With ``require_all`` every sequence must be
+    matched by at least one row; pass False for a single batch, which may hold only some
+    sequences. Returns the matched sequence index per row ``(rows,)``.
     """
     from regrex.utils.sequence_encoding import N_INDEX, ONEHOT_N, ONEHOT_PAD
 
@@ -152,6 +155,7 @@ def assert_rows_keep_their_own_sequence(seen: torch.Tensor, seq_data: SequenceDa
     matches = (pad_rows.unsqueeze(1) == fills.unsqueeze(0)).all(dim=-1)  # (rows, B)
     assert torch.all(matches.sum(dim=1) == 1), "a row's padding pattern matches no sequence or several"
     owner = matches.int().argmax(dim=1)
-    assert set(owner.tolist()) == set(range(fills.shape[0])), "some sequence was never evaluated"
+    if require_all:
+        assert set(owner.tolist()) == set(range(fills.shape[0])), "some sequence was never evaluated"
     assert torch.equal(n_rows & ~pad_rows, is_n[owner]), "a row's N positions do not match its sequence"
     return owner

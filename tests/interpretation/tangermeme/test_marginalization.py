@@ -47,8 +47,9 @@ def test_marginalize_forwards_each_rows_content_mask(recording_cnn, padded_pair)
     assert recording_cnn.seen_inputs, "model was never called through forward_onehot"
     for x, mask in zip(recording_cnn.seen_inputs, recording_cnn.seen_masks, strict=True):
         assert mask is not None, "content_mask was dropped on the way to the model"
-        owner = assert_rows_keep_their_own_sequence(x, padded_pair)
+        owner = assert_rows_keep_their_own_sequence(x, padded_pair, require_all=False)
         assert torch.equal(mask, content_mask[owner]), "a row travelled with another sequence's mask"
+    assert_rows_keep_their_own_sequence(torch.cat(recording_cnn.seen_inputs), padded_pair)
 
 
 def test_analysis_explains_the_masked_prediction_on_the_real_sequence(small_cnn, padded_sequence):

@@ -10,7 +10,6 @@ from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
-import torch
 
 from regrex.data.inputs.base import BaseSequenceData
 from regrex.interpretation.tangermeme import marginalize
@@ -96,25 +95,9 @@ def run_marginalization_analysis(
                 "Only A, C, G, T, and N (wildcard) are allowed."
             )
 
-    # Convert to channels-first one-hot (B, 4, L) for tangermeme.
-    # The project's internal format is channels-last (B, L, 4) — seq_data.one_hot
-    # returns that shape. tangermeme expects channels-first, so we permute here.
-    # Our convention encodes padding as [0.25, 0.25, 0.25, 0.25] and N as
-    # [0, 0, 0, 0].  tangermeme's substitute() requires strictly one-hot
-    # with no unknown characters (every position must sum to exactly 1).
-    # Replace padding/N positions with uniformly random one-hot bases so the
-    # input is valid; the random background does not affect the marginalization
-    # delta (y_after - y_before) because both forward passes see the same
-    # background.
+    # tangermeme uses channels-first one-hot (B, 4, L); seq_data.one_hot is channels-last.
+    # N and padding stay as encoded, and the content mask travels with every prediction.
     sequences = seq_data.one_hot.permute(0, 2, 1).float().to(device)
-    sequences = sequences.round()  # padding [0.25]*4 → [0]*4
-    unknown_mask = sequences.sum(dim=1, keepdim=True) == 0  # (B, 1, L)
-    if unknown_mask.any():
-        # Set unknown positions to 'A' (index 0) for deterministic, reproducible output.
-        sequences = sequences.clone()
-        sequences = torch.where(unknown_mask.expand_as(sequences), torch.zeros_like(sequences), sequences)
-        sequences[:, 0:1, :] = torch.where(unknown_mask, torch.ones_like(sequences[:, 0:1, :]), sequences[:, 0:1, :])
-
     content_mask = seq_data.content_mask.to(device)
 
     seq_length = sequences.shape[2]

@@ -17,7 +17,7 @@ from omegaconf import DictConfig
 from regrex.models.base import BaseModel
 from regrex.models.forward import forward_onehot_with_content_mask
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import NUM_BASES
+from regrex.utils.sequence_encoding import NUM_BASES, ONEHOT_PAD
 
 logger = setup_logger(__name__)
 
@@ -25,7 +25,8 @@ logger = setup_logger(__name__)
 #: after ``X`` (its ``args``), indexed with the same rows as ``X``, so every evaluated
 #: sequence, input or reference, travels with its own values.
 CONTENT_MASK = "content_mask"
-_EXTRA_INPUTS = (CONTENT_MASK,)
+PAD_POSITIONS = "pad_positions"
+_EXTRA_INPUTS = (CONTENT_MASK, PAD_POSITIONS)
 
 
 class TangermemeWrapper(nn.Module):
@@ -57,6 +58,10 @@ class TangermemeWrapper(nn.Module):
         extra_inputs: Names, in order, of the auxiliary ``(B, L)`` inputs tangermeme passes
             after ``X``. ``"content_mask"`` (True marks biological content) is handed to a
             BaseModel that declares ``consumes_content_mask``; other models cannot take it.
+            ``"pad_positions"`` (True marks padding) restores
+            :data:`~regrex.utils.sequence_encoding.ONEHOT_PAD` at those positions before the
+            model runs, because tangermeme only accepts binary rows; gradients there are zero
+            by construction.
     """
 
     model: nn.Module
@@ -125,6 +130,10 @@ class TangermemeWrapper(nn.Module):
             raise ValueError(msg)
         aux = dict(zip(self.extra_inputs, extra, strict=True))
         content_mask = aux.get(CONTENT_MASK)
+        pad_positions = aux.get(PAD_POSITIONS)
+        if pad_positions is not None:
+            pad_row = torch.tensor(ONEHOT_PAD, dtype=x.dtype, device=x.device).view(1, NUM_BASES, 1)
+            x = torch.where(pad_positions.bool().unsqueeze(1), pad_row, x)  # (B, 4, L)
 
         out: torch.Tensor
         if isinstance(self.model, BaseModel):
