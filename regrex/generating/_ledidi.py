@@ -42,6 +42,8 @@ class _SampledEditBudget:
     """
 
     accounting: EditAccounting
+    #: A snapshot, as :class:`EditAccounting` keeps one: what the run counts against
+    #: and what the preference below compares to must not be two different sequences.
     reference: torch.Tensor
     allowance: int
     #: Positions the projection may revert: everything the run does not freeze.
@@ -214,7 +216,7 @@ class LedidiWithCallback(Ledidi):
             )
         self._edit_budget = _SampledEditBudget(
             accounting=edit_accounting,
-            reference=edit_reference,
+            reference=edit_reference.detach().clone(),
             allowance=self.edit_allowance,
             revertible=revertible,
         )
