@@ -12,7 +12,7 @@ from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import NUM_BASES
 
-from .wrappers import TangermemeWrapper
+from .wrappers import CONTENT_MASK, TangermemeWrapper
 
 logger = setup_logger(__name__)
 
@@ -26,6 +26,7 @@ def deep_lift_shap(
     random_state: int | None = None,
     device: str = "cuda",
     species: str = "human",
+    content_mask: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """
     Compute DeepLIFT/SHAP attributions using tangermeme.
@@ -45,6 +46,9 @@ def deep_lift_shap(
         random_state: Random seed for reproducibility
         device: Device to use ('cuda' or 'cpu')
         species: For multi-species models, which species to compute attributions for
+        content_mask: Optional boolean ``(B, L)`` mask, True for biological content. Handed
+            to a BaseModel that declares ``consumes_content_mask`` with every evaluated row,
+            input or reference. Other models cannot take it; it is then ignored with a warning.
 
     Returns:
         Attribution scores, shape (B, 4, L)
@@ -68,11 +72,19 @@ def deep_lift_shap(
         logger.error(msg)
         raise ValueError(msg)
 
+    if content_mask is not None and content_mask.shape != X.shape[::2]:
+        msg = f"content_mask must be (B, L) = {tuple(X.shape[::2])}; got {tuple(content_mask.shape)}"
+        logger.error(msg)
+        raise ValueError(msg)
+
     base_model = model.model if isinstance(model, TangermemeWrapper) else model
     if isinstance(base_model, BaseModel):
         base_model.track_names_for_species(species)  # validates the species
         if target is not None:
             base_model.validate_track_indices([target], species)
+    elif content_mask is not None:
+        logger.warning("%s is not a BaseModel; content_mask cannot be forwarded to it.", type(model).__name__)
+        content_mask = None
 
     # Move input to device
     X = X.to(device)
@@ -102,12 +114,15 @@ def deep_lift_shap(
     # tracks too when no single target is requested so Tangermeme indexes one column.
     # A plain module receives tangermeme's own layout; a user's wrapper keeps its config.
     wrapper_config = None if isinstance(model, TangermemeWrapper) else DictConfig({"transpose_input": False})
-    wrapped_model = TangermemeWrapper(model, wrapper_config, species=species, sum_bins=True, sum_tracks=target is None)
+    extra_inputs = () if content_mask is None else (CONTENT_MASK,)
+    wrapped_model = TangermemeWrapper(
+        model, wrapper_config, species=species, sum_bins=True, sum_tracks=target is None, extra_inputs=extra_inputs
+    )
 
     attributions = _tangermeme_deep_lift_shap(
         model=wrapped_model,
         X=X,
-        args=None,
+        args=None if content_mask is None else (content_mask.detach().bool(),),
         target=0 if target is None else target,
         hypothetical=False,
         n_shuffles=n_shuffles,

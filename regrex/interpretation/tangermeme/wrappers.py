@@ -7,6 +7,7 @@ and, for DeepLIFT, expects ``(B, n_targets)`` back. RegRex models expose the int
 latter fits. :class:`TangermemeWrapper` bridges the two.
 """
 
+from collections.abc import Sequence
 from typing import cast
 
 import torch
@@ -19,6 +20,12 @@ from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import NUM_BASES
 
 logger = setup_logger(__name__)
+
+#: Auxiliary per-row inputs the wrapper understands. tangermeme passes them positionally
+#: after ``X`` (its ``args``), indexed with the same rows as ``X``, so every evaluated
+#: sequence, input or reference, travels with its own values.
+CONTENT_MASK = "content_mask"
+_EXTRA_INPUTS = (CONTENT_MASK,)
 
 
 class TangermemeWrapper(nn.Module):
@@ -47,6 +54,9 @@ class TangermemeWrapper(nn.Module):
             what tangermeme's DeepLIFT convergence check requires.
         sum_tracks: Additionally sum the tracks to `(B, 1)`: the "explain the whole
             output" target.
+        extra_inputs: Names, in order, of the auxiliary ``(B, L)`` inputs tangermeme passes
+            after ``X``. ``"content_mask"`` (True marks biological content) is handed to a
+            BaseModel that declares ``consumes_content_mask``; other models cannot take it.
     """
 
     model: nn.Module
@@ -59,12 +69,23 @@ class TangermemeWrapper(nn.Module):
         species: str | None = "human",
         sum_bins: bool = False,
         sum_tracks: bool = False,
+        extra_inputs: Sequence[str] = (),
     ):
         super().__init__()
         if isinstance(model, TangermemeWrapper):
             config = model.config if config is None else config
             model = model.model
+        unknown = set(extra_inputs) - set(_EXTRA_INPUTS)
+        if unknown:
+            msg = f"Unknown wrapper inputs {sorted(unknown)}; choose from {list(_EXTRA_INPUTS)}."
+            logger.error(msg)
+            raise ValueError(msg)
+        if CONTENT_MASK in extra_inputs and not isinstance(model, BaseModel):
+            msg = f"content_mask requires a BaseModel; {type(model).__name__} has no forward_onehot path."
+            logger.error(msg)
+            raise TypeError(msg)
         self.model = model
+        self.extra_inputs = tuple(extra_inputs)
         self.config: DictConfig = DictConfig({}) if config is None else config
         self.species = species
         self.sum_bins = sum_bins or sum_tracks
@@ -81,12 +102,14 @@ class TangermemeWrapper(nn.Module):
             logger.info("Disabling gradient checkpointing for interpretability...")
             disable()
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, *extra: torch.Tensor) -> torch.Tensor:
         """
         Run the model on tangermeme's ``(B, 4, L)`` batch and reduce its output.
 
         Args:
             x: Input tensor from tangermeme, shape (batch, 4, length)
+            *extra: The auxiliary inputs named in ``extra_inputs``, in order. tangermeme
+                casts them to the model dtype, so masks arrive as 0/1 floats.
 
         Returns:
             Model predictions for the selected species: ``(B, output_bins, C)``, or ``(B, C)``
@@ -96,10 +119,21 @@ class TangermemeWrapper(nn.Module):
             msg = f"tangermeme input must be (B, {NUM_BASES}, L); got {tuple(x.shape)}"
             logger.error(msg)
             raise ValueError(msg)
+        if len(extra) != len(self.extra_inputs):
+            msg = f"Expected {len(self.extra_inputs)} auxiliary inputs {self.extra_inputs}, got {len(extra)}"
+            logger.error(msg)
+            raise ValueError(msg)
+        aux = dict(zip(self.extra_inputs, extra, strict=True))
+        content_mask = aux.get(CONTENT_MASK)
 
         out: torch.Tensor
         if isinstance(self.model, BaseModel):
-            out = forward_onehot_with_content_mask(self.model, x.transpose(1, 2), species=self.species)  # (B, L, 4)
+            out = forward_onehot_with_content_mask(
+                self.model,
+                x.transpose(1, 2),  # (B, L, 4)
+                species=self.species,
+                content_mask=None if content_mask is None else content_mask.bool(),
+            )
         else:
             if self.config.get("transpose_input", True):
                 x = x.transpose(1, 2)  # (batch, length, 4)

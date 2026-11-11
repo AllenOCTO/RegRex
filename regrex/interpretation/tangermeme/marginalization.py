@@ -8,9 +8,10 @@ import torch
 from omegaconf import DictConfig
 from tangermeme.marginalize import marginalize as _tangermeme_marginalize
 
+from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
-from .wrappers import TangermemeWrapper
+from .wrappers import CONTENT_MASK, TangermemeWrapper
 
 logger = setup_logger(__name__)
 
@@ -23,6 +24,7 @@ def marginalize(
     batch_size: int = 32,
     device: str = "cuda",
     species: str = "human",
+    content_mask: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """
     Marginalize over a motif by substituting it into sequences.
@@ -41,6 +43,9 @@ def marginalize(
         batch_size: Batch size for processing
         device: Device to use ('cuda' or 'cpu')
         species: Species output to use for multi-species models (default: 'human')
+        content_mask: Optional boolean ``(B, L)`` mask, True for biological content. Handed
+            to a BaseModel that declares ``consumes_content_mask`` with every prediction.
+            Other models cannot take it; it is then ignored with a warning.
 
     Returns:
         Tuple of (y_before, y_after), each the model output ``(B, output_bins, C)`` for the
@@ -81,12 +86,21 @@ def marginalize(
     # predict() moves it, and so the model, to the device. A plain module receives
     # tangermeme's own layout; a user's wrapper keeps its config. No gradients are taken,
     # so the model's checkpointing setting is left alone.
+    if content_mask is not None and content_mask.shape != X.shape[::2]:
+        msg = f"content_mask must be (B, L) = {tuple(X.shape[::2])}; got {tuple(content_mask.shape)}"
+        logger.error(msg)
+        raise ValueError(msg)
+    base_model = model.model if isinstance(model, TangermemeWrapper) else model
+    if content_mask is not None and not isinstance(base_model, BaseModel):
+        logger.warning("%s is not a BaseModel; content_mask cannot be forwarded to it.", type(model).__name__)
+        content_mask = None
     wrapper_config = (
         None
         if isinstance(model, TangermemeWrapper)
         else DictConfig({"transpose_input": False, "disable_checkpointing": False})
     )
-    wrapped_model = TangermemeWrapper(model, wrapper_config, species=species).eval()
+    extra_inputs = () if content_mask is None else (CONTENT_MASK,)
+    wrapped_model = TangermemeWrapper(model, wrapper_config, species=species, extra_inputs=extra_inputs).eval()
 
     # Move input to device
     X = X.to(device)
@@ -105,6 +119,7 @@ def marginalize(
         start=start,
         batch_size=batch_size,
         device=device,
+        args=None if content_mask is None else (content_mask.detach().bool(),),
     )
 
     logger.info(f"Marginalization complete. Predictions shape: {y_before.shape} -> {y_after.shape}")

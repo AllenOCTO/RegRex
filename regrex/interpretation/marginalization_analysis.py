@@ -115,6 +115,8 @@ def run_marginalization_analysis(
         sequences = torch.where(unknown_mask.expand_as(sequences), torch.zeros_like(sequences), sequences)
         sequences[:, 0:1, :] = torch.where(unknown_mask, torch.ones_like(sequences[:, 0:1, :]), sequences[:, 0:1, :])
 
+    content_mask = seq_data.content_mask.to(device)
+
     seq_length = sequences.shape[2]
     results: dict[str, Any] = {}
 
@@ -133,6 +135,7 @@ def run_marginalization_analysis(
             device=device,
             batch_size=batch_size,
             species=species,
+            content_mask=content_mask,
         )
 
         # Compute effects
@@ -187,6 +190,7 @@ def run_marginalization_analysis(
                 device=device,
                 batch_size=batch_size,
                 species=species,
+                content_mask=content_mask,
             )
 
             effect = (y_after - y_before).mean().item()
