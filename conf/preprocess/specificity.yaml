@@ -21,7 +21,7 @@ species: [mouse]
 #   proportion - max / sum across cell types.
 method: gini
 
-# Rule to derive `is_specific`. Only `std` is shipped in v1 - a sequence is
+# Rule to derive `is_specific`. Only `std` is supported - a sequence is
 # flagged when its score exceeds `mean + std_threshold * std`. Works with any
 # score (gini or proportion).
 rule: std

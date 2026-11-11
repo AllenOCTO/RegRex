@@ -1,9 +1,8 @@
 """A run designed by the CLI, read back through the Python API.
 
 This is the boundary neither side's unit tests cover: the CLI composes its run
-with Hydra and the Python API composes its own, and for a while each recorded
-what only it could read. A record from one path has to describe its run to the
-other, or a reader silently reports the wrong settings for a real design.
+with Hydra and the Python API composes its own. A record from one path has to
+describe its run to the other, or a reader silently reports the wrong settings for a real design.
 """
 
 import subprocess
@@ -181,7 +180,7 @@ def cli_run(tmp_path_factory, request) -> GenerationResult:
 @pytest.mark.integration
 @pytest.mark.slow
 def test_a_cli_run_reports_the_tracks_it_designed_for(cli_run):
-    """``on_target`` used to come back empty for every CLI run."""
+    """Numeric CLI track targets stay in the recorded config; ``on_target`` names no tracks."""
     assert cli_run.on_target == []
     assert cli_run.off_target is None
     assert cli_run.config["generation"]["track_targets"] == [{"cellC": 4.0}]
@@ -384,11 +383,10 @@ def _exported(tmp_path: Path, *, seed=0, padded=False, method="ledidi", off_targ
 )
 @pytest.mark.parametrize("method", ["ledidi", "gradabeam"])
 def test_an_exported_design_replays_in_a_fresh_cli_process(tmp_path, seed, padded, method, off_target):
-    """The gate this stack was asked for: Python composes it, the CLI runs it.
+    """Python composes a run and the CLI runs it.
 
-    The exported file used to hold only the settings ``from_yaml`` reads, so handing
-    it to the CLI failed with ``Key 'generator' is not in struct`` — the two halves
-    of the API could not hand a run to each other.
+    The exported file holds every setting the CLI composes, not only those
+    ``from_yaml`` reads; otherwise the CLI fails with ``Key 'generator' is not in struct``.
     """
     design, exported = _exported(tmp_path, seed=seed, padded=padded, method=method, off_target=off_target)
 
@@ -495,7 +493,7 @@ def test_overlapping_target_orders_roundtrip(tmp_path, method, completed, on_tar
     exported = design.to_yaml(tmp_path / "job" / "replay.yaml")
     original = design.run()
     source = original.run_dir / "generation.yaml" if completed else exported
-    # This was the failing call: the flattened union A,C,B rejected local B,A.
+    # A flattened union A,C,B would reject the local order B,A; the global order must satisfy both.
     replay = Generation.from_yaml(source, model=models, sequences=sequences, output_dir=tmp_path / "replay")
     replayed = replay.run()
 

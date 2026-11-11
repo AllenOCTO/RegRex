@@ -28,12 +28,10 @@
 # 4. Running a few training steps to confirm the head learns on synthetic targets.
 
 # %% [markdown]
-# > **Note — this is a runnable scaffold, not yet a scientific example.**
-# > It uses fully synthetic data so it runs anywhere (CPU, no downloads) and
-# > teaches the finetuning API. Reworking it into a real problem — train a
-# > `DilatedCNN` on BICCN Motor Cortex data, then finetune on experimentally
-# > tested enhancers — is tracked separately, along with the requirement that all
-# > tutorials run without hardcoded local paths and solve an actual problem.
+# > **Note — this teaches the finetuning API, not a scientific result.**
+# > It uses fully synthetic data so it runs anywhere (CPU, no downloads). For
+# > finetuning on real data, see the
+# > [AlphaGenome lentiMPRA tutorial](../alphagenome_mpra_finetuning/).
 
 # %% [markdown]
 # ## Setup

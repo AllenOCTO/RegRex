@@ -180,7 +180,7 @@ def test_native_logits_architecture_trains_and_reloads(setup, tmp_path):
     training = _training(model, setup.data, setup.conf, tmp_path / "run")
     pending = {entry["check"] for entry in training.preview()["compatibility"]["pending"]}
     assert {"targets.one_hot", "targets.class_order_labels"} <= pending
-    assert "target_mask.valid_scalar_bins" not in pending  # excluded rows are allowed since #614
+    assert "target_mask.valid_scalar_bins" not in pending  # excluded rows are allowed
     initial = _initial(training)
     result = training.run()
     assert _changed(initial, _state(model.module))

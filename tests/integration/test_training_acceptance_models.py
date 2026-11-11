@@ -11,8 +11,8 @@ validation batch.
 Enformer and Borzoi run reduced-width real wrappers. AlphaGenome has no size options, so
 its cases build the full ~450M-parameter architecture with random weights and are marked
 ``slow`` and ``heavy``: they run only with ``--run-heavy`` (see ``tests/conftest.py``).
-Nothing here downloads weights; pretrained launches and the evidence matrix are in
-``docs/guides/training_acceptance.md``.
+Nothing here downloads weights; the cases, their resources and the pretrained launches are
+described in ``docs/contributing/training-acceptance.md``.
 """
 
 import importlib.util

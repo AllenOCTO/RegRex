@@ -151,7 +151,7 @@ def test_unknown_on_target_track_fails_at_construction(oracle, start, tmp_path):
 
 
 def test_omitting_off_target_with_an_objective_is_refused(oracle, start, tmp_path):
-    """Kasia's decision: the scope is required, never chosen for the caller.
+    """The off-target scope is required, never chosen for the caller.
 
     Defaulting it would silently score the design against every other track the
     oracle predicts, which is a scientific choice the caller never made.
@@ -178,8 +178,8 @@ def test_stating_all_makes_every_other_track_compete(oracle, start, tmp_path):
 def test_a_run_without_an_objective_is_refused_where_it_is_composed(oracle, start, tmp_path):
     """The engine needs one to turn named tracks into targets.
 
-    Omitting it used to be accepted here and then fail in the middle of the run,
-    complaining about ``generation_objective`` — an argument this API never takes.
+    Omitting it fails here, not in the middle of the run with an error about
+    ``generation_objective`` — an argument this API never takes.
     """
     with pytest.raises(ValueError, match="objective is required"):
         _generation(oracle, start, tmp_path, objective=None)

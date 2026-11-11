@@ -347,7 +347,7 @@ class BorzoiAdapter(BaseAdapter):
         super().__init__(model, num_tracks)
 
         # Warn about unused kwargs (e.g., post_transformer_embed from Enformer configs).
-        # head_factory is now an explicit parameter, so it is never silently swallowed here.
+        # head_factory is an explicit parameter, so these kwargs never contain it.
         if kwargs:
             logger.debug(f"Ignoring unused kwargs for BorzoiAdapter: {list(kwargs.keys())}")
 
@@ -967,7 +967,7 @@ class GenericHeadAdapter(_DelegatingAdapter):
             head_factory: Optional callable ``(in_features, num_tracks) -> nn.Module``
                           that builds the replacement head. When provided, it is used
                           directly instead of mirroring the old head's type. When
-                          ``None`` (default), the previous behavior is preserved.
+                          ``None`` (default), the replacement mirrors the old head.
 
         Raises:
             ValueError: If ``head_attr_name`` is missing, the old head type is

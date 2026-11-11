@@ -1,19 +1,15 @@
-# Python API contracts (contract-only scaffold)
+# Python API contracts
 
-**Status: contracts, with the runnable surface in `regrex.experiments`.** `Data`, `Model`, `Task`,
-`TrainingResult`, `TrainingStageResult`, `TargetMetadata`, `ContributionScores` and `contributions`
-are importable from `regrex`, alongside `set_config_dirs`; `regrex.experiments.Training` runs training
-([Training declaration and preview](#training-declaration-and-preview)). The value records,
-[stored Data access](#stored-data-access), [in-memory Data](#in-memory-data),
-[Model declarations](#model-declarations) and [Task declarations](#task-declarations)
-are implemented. `set_config_dirs` stores validated global defaults, which `Data(config=...)`, `Model` and
-`Task` declarations consume. Every other constructor, factory, operation and property on
-`Data` and `Model` logs and raises `NotImplementedError`, as does
-filtered `Task.list`. Apart from Data, Model, Task and `Training`, they do not compose
-Hydra, read checkpoints or build models; only `Training.run` trains or creates
-directories, only `Task` and `Training` export YAML, and only Data and `Training.run`
-read stored or supplied values. The existing CLI/runtime is unchanged; this page
-describes the approved target behavior for future runtime work.
+`Data`, `Model`, `Task`, `TrainingResult`, `TrainingStageResult`, `TargetMetadata`, `ContributionScores`
+and `contributions` are importable from `regrex`, alongside `set_config_dirs`;
+`regrex.experiments.Training` runs training on the CLI's core path
+([Training declaration and preview](#training-declaration-and-preview)). This page specifies their
+behavior. `set_config_dirs` stores validated global defaults, which `Data(config=...)`, `Model` and
+`Task` declarations consume.
+
+Not implemented: `Data.load`, `Data.to_xarray` and `Data.describe` log and raise
+`NotImplementedError`, as do `Training(two_stage=...)`, `Training(resume=...)` and two-stage
+training setups.
 
 Root API declarations and module exports (`evaluation`, `generating`, `hub`, `models`,
 `training`, `utils`) import on access. Plain `import regrex` does not load the API
@@ -64,7 +60,7 @@ collision; the zoo index stays bundled-only. They are exported as
 path-based YAML factories restore recorded configuration and search directories, rather than reinterpreting an export using new global
 defaults. The global setting and internal capture/composition are implemented;
 `Data(config=...)`, `Model`, `Task`, `Task.list`, `Training` and the YAML factories use them, while the other
-constructors do not yet. An explicit
+constructors do not. An explicit
 capture and a `hydra.searchpath` specification in the same composition fail rather
 than silently combining.
 
@@ -90,7 +86,7 @@ allowed only when every duplicate row has a complete real and distinct
 duplicates are rejected. Short DNA sequences at distinct genomic loci can
 legitimately match, which is why auto mode does not enforce blanket DNA
 uniqueness. `"allow"` and `"reject"` explicitly override this rule. A persisted
-store will record and verify the selected policy.
+store records and verifies the selected policy.
 `target_metadata` is keyed by target array name (`"target"` for an unnamed array)
 and requires `kind` as one of `counts`, `continuous`, `binary` or `categorical`;
 categorical targets also require `class_order`. Scientific kind, class order and
@@ -127,7 +123,7 @@ loading never generates new splits. Target masking and normalization are deferre
 
 `Data(path)` opens an existing RegRex Zarr store, or a directory containing exactly one,
 from metadata only. Opening fails when a species has no registered tracks annotation, or
-when that annotation's row count differs from the target's C tracks. These parts run today:
+when that annotation's row count differs from the target's C tracks. Stored Data supports:
 
 ```python
 data = Data("dataset.zarr")
@@ -186,8 +182,8 @@ view.isel(sequences=[0])      # the first row of this view: seq_9
 Opening and species selection read no values. Sequence selection needs the verified
 `sequences` table, so its first use scans stored DNA as above; track selection reads
 only the tracks table. `seq` and `target` read only the selected rows and tracks.
-`describe`, `load`, `to_xarray` and `to_zarr` still raise `NotImplementedError` on
-stored Data. `Data(path)` with `config_dirs` or config parameters raises `TypeError`;
+`describe`, `load` and `to_xarray` raise `NotImplementedError`. `Data(path)` with `config_dirs`
+or config parameters raises `TypeError`;
 use [`Data(config=...)`](#configured-data-split-views-and-replay) instead.
 
 #### Stored scientific metadata
@@ -344,8 +340,8 @@ subset.config
 - In-memory Data supports `split` and `preview`, but `config` raises `ValueError` naming
   the persistence requirement; nothing is saved implicitly.
 
-Training/inference adapters for this mapping and loader execution of `selection` are later
-work; the existing training CLI does not read `selection`.
+The `ZarrDataModule` loader and the training CLI do not read `selection`; `Training` records it
+as a pending `loader.selection` check and refuses to run a Data view that sets it.
 
 ### In-memory Data
 
@@ -511,8 +507,8 @@ Model("crested").target_names                     # ValueError: filled from Data
   source checkpoint; reloading then replaces them with the saved weights, so `Model.from_checkpoint` returns
   the trained outputs, never the selection reapplied.
 - `training_config` and `provenance` return the run config and provenance saved with a
-  checkpoint, and are `None` when none was saved. No current checkpoint format saves
-  them, so they are `None` for every Model today.
+  checkpoint, and are `None` when none was saved. Every checkpoint the training runner writes
+  carries them (see `regrex.training.run_metadata`).
 
 `Model.from_checkpoint(path, checkpoint_source="auto")` loads now, without another
 training run, using the same resolver and loaders; each call loads another module,
@@ -568,8 +564,8 @@ what was built or loaded. Editing weights in place, replacing a parameter or cha
 buffer such as batch-norm statistics breaks replay until the weights are saved as a
 checkpoint and loaded with `from_checkpoint`; a borrowed module never replays. The
 check compares content digests taken at build/load time, so it does not depend on how
-the edit was made; it never resets or saves the model. It is internal until
-experiment export uses it.
+the edit was made; it never resets or saves the model. A `Training` whose Model cannot
+replay lists the reason among its export blockers.
 
 ### Task declarations
 
@@ -712,14 +708,14 @@ and fixes the capability metadata, which no external preset may declare or chang
 `InferenceTask.list`, `preview`, `requires`, `to_yaml` and `from_yaml` follow `Task`;
 loading YAML of the other recipe family fails and names the right class.
 
-Declaring an inference recipe runs nothing. These recipes have no CLI entrypoint
-yet: `regrex-inference` and `regrex-interpret` reject `method=predict` and
-`method=dilated_cnn_embeddings` before loading a model. The operations that bind
-recipes to a Model and Data are not part of `regrex.experiments` yet.
+Declaring an inference recipe runs nothing. These recipes have no CLI entry point:
+`regrex-inference` and `regrex-interpret` reject `method=predict` and
+`method=dilated_cnn_embeddings` before loading a model, and `regrex.experiments` has no
+operation that binds them to a Model and Data.
 
 ## Training declaration and preview
 
-**Status: implemented for single-stage runs.** `regrex.experiments.Training` binds a `Model`,
+`regrex.experiments.Training` runs single-stage training. It binds a `Model`,
 `Data` and a `Task` into one run on the CLI's training configuration. It composes,
 previews, exports YAML and runs on the same core path as `python -m regrex.train`
 ([Running](#running)).
@@ -744,7 +740,7 @@ checkpoint (`Model(..., checkpoint=...)` or `Model.from_checkpoint`) and `defaul
 declaration without weights; preview records which. A borrowed `Model.from_module` gives no
 weight origin, so it needs `config=` explicitly. These rules apply to the final config, after
 overrides and when reading YAML: finetuning settings fail for a Model without weights, and
-`two_stage.enabled` fails until staged execution exists. `two_stage=` and `resume=` raise
+`two_stage.enabled` fails because staged execution is not implemented. `two_stage=` and `resume=` raise
 `NotImplementedError`.
 
 ### Composition and precedence
@@ -798,7 +794,7 @@ override changes the execution checks too. Training also fails when the Data cho
 rows have no train or no validation rows under that split, when it selects no sequences or
 tracks, and when the task's `target_array` is a `target__*` array
 without a materialization record: `Data.target` reads such arrays, but the training loader
-needs the record for their track order (D37). With a live module, `freezing` groups are
+needs the record for their track order. With a live module, `freezing` groups are
 checked against its `freezing_structure`.
 
 ### Preview
@@ -1133,8 +1129,8 @@ recompute them.
 
 ## Usage
 
-The approved interface, as it runs today (single stage; see
-[Running](#running) for what `run()` checks and restores):
+A single-stage run end to end (see [Running](#running) for what `run()` checks and
+restores):
 
 ```python
 import regrex as rr
@@ -1158,13 +1154,11 @@ from_file = rexp.Training(
 )
 ```
 
-`result.stages` holds the one `train` stage until staged runs (`stages`, `resume="auto"`) land;
-`result.stages["train"].load_model()` then selects that stage's best checkpoint.
+`result.stages` holds the one `train` stage, because `Training` runs a single stage;
+`result.stages["train"].load_model()` selects that stage's best checkpoint.
 
-For small MPRA/classification inputs, the approved target is
+For small MPRA/classification inputs, build the Data in memory with
 `Data.from_arrays(seq, targets, tracks=track_table, sequences=sequence_table,
 species="human", target_metadata={"target": {"kind": "continuous"}})`.
 Keep the new object returned by `.to_zarr(path)` for exportable use; the original
-in-memory Data is unchanged. Tutorial migration, config/runtime implementation,
-and the separate interpretation prerequisite are outside this contract-only
-surface.
+in-memory Data is unchanged.

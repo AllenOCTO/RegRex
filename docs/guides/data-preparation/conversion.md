@@ -1,9 +1,9 @@
 # Converting datasets with Parquet annotations
 
-This page is temporary: it covers `scripts/convert_parquet_annotations.py`, which converts a
-dataset's Parquet coords/specificity sidecars into the `sequences`/`tracks` Xarray annotations
-described in [Datasets](../datasets.md#layout). It
-will be removed once every dataset has been converted.
+`scripts/convert_parquet_annotations.py` is a one-time converter: it turns a dataset's Parquet
+coords/specificity sidecars into the `sequences`/`tracks` Xarray annotations described in
+[Datasets](../datasets.md#layout). It applies only to datasets built before those annotations
+existed.
 
 ## When you need this
 

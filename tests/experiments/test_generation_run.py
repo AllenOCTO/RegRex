@@ -2,9 +2,9 @@
 
 The existing record tests run a real design but only assert its bookkeeping — ids,
 columns, reopen equality — all of which hold perfectly for a run that changed
-nothing. Three defects reached a published PR that way: Ledidi's own ``l=0.1``
-penalised every edit so the API designed **zero** edits, ``fill`` diverged from the
-shipped preset, and ``fill`` could not be resolved at all.
+nothing. Such tests miss, for example, Ledidi's own ``l=0.1`` penalising every edit
+so the API designs **zero** edits, ``fill`` diverging from the shipped preset, and
+``fill`` failing to resolve at all.
 
 So these assert outcomes rather than shapes, and pin the Python API against the
 configuration the CLI ships. Kept small (64 bp, a one-layer oracle, 20 iterations)
@@ -244,7 +244,7 @@ def test_every_scientific_default_the_config_pins_is_covered():
 
 
 def test_a_borrowed_oracle_comes_back_trainable(tmp_path):
-    """Review finding T44-R2: design froze the caller's module and left it frozen.
+    """Regression: design froze the caller's module and left it frozen.
 
     A Model returned in eval with every parameter detached cannot be trained
     afterwards, and nothing in the error would point back at the design.
@@ -289,7 +289,7 @@ def _oracle_with(tracks, seed=1):
 
 
 def test_two_oracles_each_get_their_own_target_configuration(tmp_path):
-    """Review finding T44-R3: the documented model=[a, b] path failed immediately.
+    """Regression: the documented model=[a, b] path failed immediately.
 
     One target config was built for however many oracles there were, so the
     generator rejected the run with 'Number of models (2) must match number of
@@ -322,7 +322,7 @@ def test_two_oracles_actually_design(tmp_path):
 
 
 def test_a_track_two_oracles_both_predict_keeps_both_columns(tmp_path):
-    """Review finding T44-R9: one column per name, so the later oracle won.
+    """Regression: one column per name, so the later oracle won.
 
     Both models predict ``cellA``, and the table is keyed by track name, so the
     second oracle's number silently replaced the first's — two models disagreeing
@@ -337,7 +337,7 @@ def test_a_track_two_oracles_both_predict_keeps_both_columns(tmp_path):
 
 
 def test_a_run_for_one_track_records_that_track_by_name(tmp_path):
-    """Review finding T44-R9: selected tracks reopened as positional labels.
+    """Regression: selected tracks reopened as positional labels.
 
     The writer was handed every track the oracle predicts while the run predicted
     only the one it designed for, so the count disagreed and the column came back
@@ -382,7 +382,7 @@ def test_a_track_no_oracle_predicts_is_refused(tmp_path):
 
 
 def test_a_different_starting_sequence_is_a_different_run(oracle, tmp_path):
-    """Review finding T44-R5: identity ignored the input, so two unrelated designs
+    """Regression: identity ignored the input, so two unrelated designs
     from completely different sequences shared a run_id — and candidate ids."""
     other = "TGCA" * (LENGTH // 4)
     assert other != START
@@ -455,11 +455,11 @@ def short_design(tmp_path_factory):
 
 
 def test_a_short_design_re_predicts_to_what_the_run_recorded(short_design):
-    """Review finding T44-R7: predict() padded the design to the model's window first.
+    """Regression: predict() padded the design to the model's window first.
 
     That is a different input from the one the run scored, so the numbers drifted
-    for the very same sequences. Only equal-length designs were covered before,
-    where the padding happens to be a no-op.
+    for the very same sequences. Equal-length designs alone would not catch this,
+    because for them the padding is a no-op.
     """
     result, oracle = short_design
 
@@ -550,7 +550,7 @@ def test_recording_a_fill_context_needs_a_fill_that_stays_fixed(tmp_path):
 
 
 def test_a_custom_fill_survives_the_record_and_replays_exactly(tmp_path):
-    """Review finding T44-R7: only a preset *name* was kept, so placement was lost."""
+    """Regression: only a preset *name* was kept, so placement was lost."""
     design, oracle = _stochastically_filled(
         tmp_path / "design",
         record_fill_context=True,
@@ -577,7 +577,7 @@ def test_the_recorded_fill_keeps_the_placement_it_ran_under(tmp_path):
 
 
 def test_a_short_design_becomes_a_container_with_its_own_oracle(tmp_path):
-    """Review finding T44-R5: the run's own oracle was refused for its own designs."""
+    """Regression: the run's own oracle was refused for its own designs."""
     design, oracle = _stochastically_filled(
         tmp_path / "design",
         record_fill_context=True,
@@ -611,7 +611,7 @@ def test_a_short_design_is_placed_where_the_run_put_it(tmp_path):
 
 
 def test_the_record_names_the_weights_that_actually_designed(tmp_path):
-    """Review finding T44-R5: the fingerprint was taken at construction only.
+    """Regression: the fingerprint was taken at construction only.
 
     A caller keeps their model between composing a run and running it. Whatever
     they do to it in between is what designs, so that is what has to be recorded.
@@ -669,7 +669,7 @@ def test_a_live_objective_is_not_exported_as_a_runnable_job(saved_oracle, tmp_pa
 
 
 def test_a_run_without_an_objective_is_refused_where_it_is_composed(oracle, tmp_path):
-    """It used to be accepted, then fail mid-run about an argument this API never takes."""
+    """Refused at construction, not mid-run with an error about an argument this API never takes."""
     with pytest.raises(ValueError, match="objective is required"):
         _generation(oracle, tmp_path / "design", objective=None, off_target="none")
 

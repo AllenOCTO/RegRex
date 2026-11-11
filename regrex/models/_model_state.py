@@ -145,8 +145,8 @@ class _ModelState:
     ) -> _ModelState:
         """Resolve and load *reference* now with the shared resolver and loaders.
 
-        A ``Path`` is always local; a string follows *checkpoint_source* (``"auto"`` is
-        the D23 order and may probe Hugging Face). Resolution and loader errors propagate.
+        A ``Path`` is always local; a string follows *checkpoint_source* (``"auto"`` follows
+        the order in :mod:`regrex.models._checkpoint_reference` and may probe Hugging Face). Resolution and loader errors propagate.
         """
         checkpoint_source = _check_checkpoint_source(checkpoint_source)
         if isinstance(reference, Path):

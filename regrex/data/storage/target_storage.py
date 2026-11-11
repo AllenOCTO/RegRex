@@ -1,7 +1,7 @@
 """Selection of source and published derived target arrays, and their declared metadata.
 
-Chunked materialization of pipelines into new Zarr arrays is a separate, deferred
-concern; this module only publishes-record identity and resolves an array by name.
+This module records the identity of published derived arrays and resolves an array by
+name; it does not materialize pipelines into new Zarr arrays.
 
 Each species group may also declare the scientific ``kind`` (and categorical
 ``class_order``) of its target arrays in one group attr, :data:`TARGET_METADATA_ATTR`.

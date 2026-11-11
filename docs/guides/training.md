@@ -202,7 +202,7 @@ exchanged before datasets become available. `validation_timeout` defaults to
 300 seconds and must be positive and finite; increase it for a fresh scan that
 takes longer. It bounds collective waits, not a stalled filesystem call.
 
-### Required-scan memory (Phase 3)
+### Required-scan memory
 
 `tqdm` reports DNA rows (updated per batch) and annotation columns, including the
 current column name, during validation, publication and finalization. Bars are
@@ -211,7 +211,7 @@ scans; distributed setup runs them only on the validating leader. Metadata,
 schema/alignment checks and duplicate indexing have no bars, so scan progress
 is not an overall validation percentage.
 
-Changed or uncertified stores still receive full verification. Those scans now:
+Changed or uncertified stores receive full verification. Those scans:
 
 - Compare DNA hashes in batches; only publication materializes all computed hashes.
 - Budget sequence bytes **and hash output** at 64 MiB per batch, with at least
@@ -223,9 +223,9 @@ Changed or uncertified stores still receive full verification. Those scans now:
 Duplicate checking stays entirely in RAM: there is no temporary-disk spill.
 Indexes and loaded annotations grow with row count. These are **buffer budgets,
 not total-memory limits or out-of-core validation**.
-Hash/digest formats (including little-endian bytes and canonical NaNs), duplicate
-policies, conflict/ID ordering and mismatch counts are unchanged. Existing
-certificates do not need regeneration solely because of these optimizations.
+Batching does not affect hash and digest formats (little-endian bytes and
+canonical NaNs), duplicate policies, conflict and ID ordering or mismatch
+counts, so certificates do not depend on these buffer budgets.
 
 The synthetic regression tests cover numeric buffer bounds, integer/one-hot hash
 serialization, cross-batch mismatch reporting, duplicate diagnostic ordering,
@@ -260,9 +260,8 @@ Use the existing-store startup benchmark to measure your actual workload.
 - Concurrent writers are unsupported. Keep the store unchanged throughout
     finalization, benchmarking and training. A file fingerprint is not a snapshot.
 - `ValidationSession` and `ValidationReport` live in `regrex.data.storage.validation_session`;
-    the full validator remains in `annotation_storage`. Intermediate metadata consistency checks
+    the full validator is in `annotation_storage`. Intermediate metadata consistency checks
     inspect only the species being constructed; the final check covers all selected species.
-    Other store responsibilities are left for a separate refactor.
 - Certificates do not declare scientific meaning. Missing target kind and strand
     remain unknown. API/CLI training checks task requirements on every rank before
     exposing training datasets, even when a certificate or run receipt is reused.
@@ -454,11 +453,9 @@ setups and task presets use `# @package _global_`, so they can contribute values
 to the same root keys. For example, a custom task setting `learning_rate: 5e-5`
 overrides the earlier `training: finetune` value of `1e-4`.
 
-Extracting the training setups changed this precedence: previously, learning
-rate, matmul precision and most freezing settings lived in the caller's final
-`_self_` and overrode competing values from earlier groups. They now come from
-the training setup, so later groups can override them. Built-in callers retain
-their values, but custom YAML configurations with competing settings may change.
+Learning rate, matmul precision and most freezing settings come from the
+training setup, so a later group in the defaults list overrides them. A caller's
+own `_self_` values win only when `_self_` comes after that group.
 
 To make an experiment's choice explicit, set the value in a wrapper config
 after including the caller, with `_self_` last:

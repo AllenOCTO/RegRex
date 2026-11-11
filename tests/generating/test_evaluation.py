@@ -1,9 +1,8 @@
 """Scoring and ordering finished candidates, apart from producing them.
 
-These exercise the step that used to be inlined in ``generate()``, where it could
-only be reached by running a whole optimization. The interesting cases — a tie, a
-budget that has to travel with its candidates, a mismatched permutation — are now
-reachable directly.
+These exercise that step directly, without running a whole optimization through
+``generate()``: a tie, a budget that has to travel with its candidates, a mismatched
+permutation.
 """
 
 import pytest

@@ -817,7 +817,7 @@ def _data_results(data: TrainingData, species: str, config: DictConfig) -> list[
                 "FAIL",
                 f"{target_array!r} has no materialization record; Data.target can read it, but the training "
                 "loader requires a record for every array other than 'target', which also guarantees its track "
-                "order (D37)",
+                "order",
                 "train on 'target', or publish the array with a materialization record",
                 species,
             )

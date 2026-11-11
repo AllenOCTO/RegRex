@@ -1,4 +1,4 @@
-"""The packaged table ``data`` configs still build and run their in-memory datamodules after the refactor."""
+"""The packaged table ``data`` configs build and run their in-memory datamodules."""
 
 from __future__ import annotations
 

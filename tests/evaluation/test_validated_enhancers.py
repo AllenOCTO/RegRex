@@ -169,7 +169,7 @@ class TestValidatedEnhancerEval:
         expected = {"confusion_target_vs_predicted.png", "min_gap_per_celltype.png"}
         assert {p.name for p in plots_dir.iterdir()} == expected
 
-        # run_validated_enhancer_eval no longer writes per-model tables; the
+        # run_validated_enhancer_eval does not write per-model tables; the
         # orchestrator concatenates and writes them at the top level.
         assert not list(tmp_path.glob("**/validated_enhancers__per_row.*"))
 

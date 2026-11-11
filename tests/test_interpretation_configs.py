@@ -40,7 +40,7 @@ def test_canonical_presets_match_dispatch_inventory(monkeypatch: pytest.MonkeyPa
     assert dispatched == set(METHOD_CASES)
     assert len(dispatched) == len({name for _, name in dispatched})
     presets = {path.stem for path in (CONF_DIR / "method").glob("*.yaml")}
-    # Typed InferenceTask recipes are declared presets that no CLI entrypoint dispatches yet.
+    # Typed InferenceTask recipes are declared presets that no CLI entrypoint dispatches.
     assert presets - {name for _, name in dispatched} == set(INFERENCE_RECIPES)
 
 

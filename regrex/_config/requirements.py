@@ -428,8 +428,8 @@ def evaluate_inference(
 # ---------------------------------------------------------------------------
 INFERENCE_FAMILY = "inference"
 INFERENCE_OUTPUTS = ("predictions", "embeddings")
-# D41: the backbone representation immediately before the output head, pooled once over
-# the biological content positions marked by the content mask.
+# ``pre_head``: the backbone representation immediately before the output head, pooled once
+# over the biological content positions marked by the content mask.
 EMBEDDING_REPRESENTATIONS = ("pre_head",)
 EMBEDDING_POOLINGS = ("mean",)
 _RECIPE_KEYS = {

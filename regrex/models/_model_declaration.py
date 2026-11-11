@@ -83,7 +83,7 @@ class _Checkpoint:
     ``reference`` is the string as given, an absolute path for ``local`` (explicit
     local spellings and ``Path`` arguments), or the loader descriptor for ``mapping``.
     ``unprobed`` is a valid Hugging Face repo ID that may also name a local file under
-    ``checkpoint_source="auto"``; D23's probe decides at load. ``huggingface`` is a repo
+    ``checkpoint_source="auto"``; the Hugging Face probe decides at load. ``huggingface`` is a repo
     ID read with ``checkpoint_source="huggingface"``, also probed only at load.
     """
 
@@ -461,7 +461,7 @@ def _declare_head(
 def _classify_checkpoint(
     checkpoint: str | Path | Mapping[str, object], source: CheckpointSource, context: _ConfigContext
 ) -> _Checkpoint:
-    """Classify a checkpoint offline (K6) with the shared resolver's rules for *source*.
+    """Classify a checkpoint offline with the shared resolver's rules for *source*.
 
     A mapping is an inline loader descriptor and a ``Path`` is always local, so an
     explicit *source* that contradicts either form raises instead of reinterpreting it.
@@ -634,7 +634,7 @@ def _preview(declaration: _Declaration) -> dict[str, Any]:
         if checkpoint is None
         else {
             **checkpoint.config(),
-            "resolution": "Hugging Face or local path, resolved at load (D23)"
+            "resolution": "Hugging Face repo or local path; the Hub probe decides at load"
             if checkpoint.kind == "unprobed"
             else "resolved and loaded when the model is materialized",
         },

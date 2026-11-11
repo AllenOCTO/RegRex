@@ -154,6 +154,21 @@ This is necessary because Hydra's struct mode does not allow adding undeclared k
 Alternatively, in a YAML config that selects `training: finetune`, set `freeze_groups` and disable the
 setup's default with `unfreeze_groups: null`.
 
+## Frozen modules run in eval mode
+
+Freezing sets train and eval modes as well as `requires_grad`. A module whose parameters
+are all frozen stays in eval mode: BatchNorm keeps its running statistics and Dropout is
+off, as at inference. Trainable modules train normally. Parameterless modules, such as
+Dropout or activations, follow their parent; under a partially frozen parent they stay in
+eval, because they cannot be attributed to the trainable part. Lightning warns that it
+"found N module(s) in eval mode at the start of training"; for a frozen backbone that is
+intended. When two-stage finetuning unfreezes a group, that group returns to train mode.
+See `regrex.training.freezing.set_train_modes`.
+
+AlphaGenome's `RMSBatchNorm` layers always normalize with their stored `running_var` and
+never update it, so even a full AlphaGenome finetune changes parameters only, not
+normalization statistics.
+
 ## Differences from training from scratch
 
 | Aspect | `config_train` | `config_finetune_*` |

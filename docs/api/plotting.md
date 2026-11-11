@@ -152,14 +152,13 @@ fig = plot_heatmap(
 
 | Option | Meaning |
 |---|---|
-| `column_groups=None` | No top axis or separators; existing ungrouped behaviour is unchanged |
+| `column_groups=None` | No top axis or separators |
 | `group_xlabel=""` | Optional label above the group axis |
 | `group_label_rotation=90` | Group-label rotation in degrees |
 
 The evaluation wrapper owns `PredictionMatrix`, `GroupSpan`, normalization, ordering,
-CSV data and file naming. It converts spans to plain tuples for this helper and keeps
-its existing write/close/return-path contract; the plotting package imports no
-evaluation types. On supplied axes the caller owns final layout, as with other helpers.
+CSV data and file naming. It converts spans to plain tuples for this helper and owns
+writing, closing and returning paths; the plotting package imports no evaluation types. On supplied axes the caller owns final layout, as with other helpers.
 
 ::: regrex.plotting.heatmaps
     options:
