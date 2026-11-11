@@ -152,6 +152,117 @@ def test_padding_is_excluded_when_candidate_probabilities_sum_to_one() -> None:
     assert EditAccounting(original).edit_counts(candidate).tolist() == [1]
 
 
+class TestProjectionWithinBudget:
+    """Reverting the least preferred edits is what makes a capped search feasible."""
+
+    def test_the_preferred_edits_are_the_ones_that_survive(self) -> None:
+        original = _sequence([0, 0, 0, 0])
+        candidates = torch.cat([_sequence([1, 1, 1, 0]), _sequence([2, 0, 0, 2])])
+        priority = torch.tensor([[0.1, 0.9, 0.5, 0.0], [0.4, 0.0, 0.0, 0.8]])
+
+        projected = EditAccounting(original).project_within_budget(candidates, 2, priority=priority)
+
+        # Row 0 keeps its two best edits (positions 1 and 2) and reverts position 0;
+        # row 1 is already inside the allowance and is left alone.
+        torch.testing.assert_close(projected, torch.cat([_sequence([0, 1, 1, 0]), _sequence([2, 0, 0, 2])]))
+
+    def test_equal_preference_keeps_the_earliest_position(self) -> None:
+        original = _sequence([0, 0, 0])
+        candidates = _sequence([1, 1, 1])
+
+        projected = EditAccounting(original).project_within_budget(candidates, 1, priority=torch.zeros(1, 3))
+
+        torch.testing.assert_close(projected, _sequence([1, 0, 0]))
+
+    def test_a_zero_allowance_returns_the_reference(self) -> None:
+        original = _sequence([0, 0, 0])
+        candidates = _sequence([1, 2, 3])
+
+        projected = EditAccounting(original).project_within_budget(candidates, 0, priority=torch.rand(1, 3))
+
+        torch.testing.assert_close(projected, original)
+
+    def test_edits_the_projection_may_not_revert_still_spend_the_allowance(self) -> None:
+        """Frozen positions hold their value, so the rest of the allowance shrinks."""
+        original = _sequence([0, 0, 0, 0])
+        candidates = _sequence([1, 1, 1, 1])
+        revertible = torch.tensor([False, True, True, True])
+
+        projected = EditAccounting(original).project_within_budget(
+            candidates,
+            2,
+            priority=torch.tensor([[0.0, 0.1, 0.9, 0.5]]),
+            revertible=revertible,
+        )
+
+        # Position 0 is frozen and keeps its edit, leaving room for one more: the
+        # best revertible edit at position 2.
+        torch.testing.assert_close(projected, _sequence([1, 0, 1, 0]))
+
+    def test_uncounted_positions_are_neither_counted_nor_reverted(self) -> None:
+        original = _sequence_with_padding([0, None, 0])
+        candidates = _sequence([1, 2, 1])
+
+        projected = EditAccounting(original).project_within_budget(
+            candidates, 1, priority=torch.tensor([[0.9, 0.9, 0.1]])
+        )
+
+        assert EditAccounting(original).edit_counts(projected).tolist() == [1]
+        # The padded position is not a counted edit, so the projection leaves it.
+        torch.testing.assert_close(projected, _sequence([1, 2, 0]))
+
+    def test_the_gradient_still_reaches_every_sampled_position(self) -> None:
+        """The optimizer has to keep the signal that proposed a reverted edit."""
+        original = _sequence([0, 0, 0])
+        candidates = _sequence([1, 1, 1].copy()).requires_grad_(True)
+
+        projected = EditAccounting(original).project_within_budget(
+            candidates, 1, priority=torch.tensor([[0.1, 0.2, 0.3]])
+        )
+        projected.sum().backward()
+
+        torch.testing.assert_close(projected.detach(), _sequence([0, 0, 1]))
+        assert candidates.grad is not None
+        torch.testing.assert_close(candidates.grad, torch.ones_like(candidates))
+
+    def test_an_allowance_no_projection_can_reach_is_left_to_the_final_check(self) -> None:
+        """Frozen edits alone can exceed the cap; only the hard budget may refuse that."""
+        original = _sequence([0, 0])
+        candidates = _sequence([1, 1])
+
+        projected = EditAccounting(original).project_within_budget(
+            candidates,
+            0,
+            priority=torch.zeros(1, 2),
+            revertible=torch.tensor([False, True]),
+        )
+
+        assert EditAccounting(original).edit_counts(projected).tolist() == [1]
+        with pytest.raises(ValueError, match="No generated candidate"):
+            EditAccounting(original).apply_hard_budget(projected, None, max_edits=0)
+
+    @pytest.mark.parametrize("allowance", [-1, 1.0, True, "1"])
+    def test_an_allowance_that_is_not_a_count_is_refused(self, allowance: object) -> None:
+        with pytest.raises(ValueError, match="allowance must be a nonnegative integer"):
+            EditAccounting(_sequence([0])).project_within_budget(_sequence([1]), allowance, priority=torch.zeros(1, 1))
+
+    def test_a_priority_that_does_not_describe_the_candidates_is_refused(self) -> None:
+        accounting = EditAccounting(_sequence([0, 0]))
+        with pytest.raises(ValueError, match=r"priority must have shape \(1, 2\)"):
+            accounting.project_within_budget(_sequence([1, 1]), 1, priority=torch.zeros(1, 3))
+        with pytest.raises(ValueError, match="priority must be finite"):
+            accounting.project_within_budget(_sequence([1, 1]), 1, priority=torch.tensor([[0.0, float("-inf")]]))
+
+    def test_a_revertible_mask_that_does_not_fit_the_design_is_refused(self) -> None:
+        with pytest.raises(ValueError, match=r"revertible must be boolean with shape \(2,\)"):
+            EditAccounting(_sequence([0, 0])).project_within_budget(
+                _sequence([1, 1]),
+                1,
+                priority=torch.zeros(1, 2),
+                revertible=torch.tensor([True, True, True]),
+            )
+
+
 def test_shapes_are_validated() -> None:
     with pytest.raises(ValueError, match=r"shape \(1, 4, L\)"):
         EditAccounting(torch.zeros(2, NUM_BASES, 3))
