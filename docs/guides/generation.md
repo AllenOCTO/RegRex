@@ -106,6 +106,14 @@ edits still count against the original sequence. If those protected edits consum
 the entire budget, GrAdaBeam returns the initialization with
 `no_feasible_mutations`; an insufficient budget is rejected before optimization.
 
+Both optimizers search inside the cap rather than filtering a finished search.
+GrAdaBeam prunes over-budget children; Ledidi projects every sampled batch onto
+the allowance, reverting the edits its current distribution prefers least, so the
+candidates it scores during optimization and the draws it returns afterwards are
+the constrained ones. Either way the returned candidates are measured against the
+cap once more, and an initialization that already exceeds it is refused before
+optimization starts rather than silently repaired.
+
 Ledidi does not automatically freeze fill in a padded starting sequence. Restrict
 its editable region with `design_window=(start, end)` in Python, or list the fill
 positions in `generator.method_params.input_mask` in CLI jobs.
@@ -472,7 +480,7 @@ Defaults below come from the Ledidi method preset; generator examples can overri
 | `generator.method_params.early_stopping_iter` | Stop if no improvement for N steps | `100` |
 | `generator.method_params.min_improvement` | Minimum loss improvement threshold | `1e-4` |
 | `generator.method_params.trajectory_interval` | Capture sampled pre-update states every N steps; iteration 1 is always included | `null` (off) |
-| `generator.hard_edit_budget_fraction` | Strict cumulative edit cap relative to the natural input sequence | `null` (unbound) |
+| `generator.hard_edit_budget_fraction` | Strict cumulative edit cap relative to the natural input sequence, enforced while the designer samples | `null` (unbound) |
 
 ### Target configuration
 
@@ -681,11 +689,30 @@ configured `input_loss` remains reserved for canonical mode. Omitting
 `loss_balance` preserves Ledidi's configured `input_loss`, `output_loss`, and
 `l` equation exactly.
 
+### Edit penalties and the hard cap are different instruments
+
+Ledidi's own equation is `output_loss + l * input_loss`. Upstream divides the
+summed L1 input loss by twice the batch size, so `input_loss` is approximately
+the mean number of edited positions per sampled sequence and `l` is a price per
+edit, denominated in output-loss units. RegRex ships `l: 0` and balances edits
+through `loss_balance` instead, where the edit term is a fraction of the soft
+`edit_budget_fraction` rather than a count.
+
+Either way a penalty only biases the search: it makes edits more expensive, and
+no value of `l`, `loss_balance.output_weight` or any schedule bounds the discrete
+number of edits a sampled sequence makes. Only `max_edits` and
+`max_edit_fraction` do that, and they are measured on the final discrete
+candidate, not on the soft proxy a penalty minimizes.
+
 Set `generator.hard_edit_budget_fraction=0.1` to guarantee that returned
 candidates change at most 10% of positions. The integer allowance is
-`floor(fraction * sequence_length)`. This hard filter is independent of the
-soft `loss_balance.edit_budget_fraction`; generation raises a clear error when
-none of the sampled candidates satisfy the cap.
+`floor(fraction * sequence_length)`, so a fraction below one position rounds to
+a zero allowance and the run reports the reference instead of a design. The hard
+cap is independent of the soft `loss_balance.edit_budget_fraction`: Ledidi
+enforces it while sampling, so a capped run returns the best design it found
+inside the budget, including with `l=0`, rather than designing freely and failing
+afterwards. The final measurement still refuses a candidate above the cap, which
+now only happens when protected positions themselves carry the over-budget edits.
 
 ## Manual multi-stage design
 
