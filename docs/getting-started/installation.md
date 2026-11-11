@@ -65,7 +65,7 @@ those variables available to notebooks as well, start Jupyter from the repositor
 root with:
 
 ```bash
-uv run --env-file .env --group notebooks jupyterlab
+uv run --env-file .env --group notebooks jupyter-lab
 ```
 
 For an already-running notebook, load the local file before starting a run:
