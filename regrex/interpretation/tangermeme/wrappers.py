@@ -1,64 +1,122 @@
 """
 Model wrappers for interpretability analysis.
 
-Handles different model architectures and tensor format conversions
-for compatibility with tangermeme tools.
+Tangermeme drives a module with float one-hot input in channels-first layout ``(B, 4, L)``
+and, for DeepLIFT, expects ``(B, n_targets)`` back. RegRex models expose the integer path
+``forward(B, L)`` and the differentiable one-hot path ``forward_onehot(B, L, 4)``; only the
+latter fits. :class:`TangermemeWrapper` bridges the two.
 """
+
+from typing import cast
 
 import torch
 import torch.nn as nn
 from omegaconf import DictConfig
 
+from regrex.models.base import BaseModel
+from regrex.models.forward import forward_onehot_with_content_mask
 from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import NUM_BASES
 
 logger = setup_logger(__name__)
 
 
 class TangermemeWrapper(nn.Module):
     """
-    General wrapper for models to work with tangermeme.
+    Present a model to tangermeme.
 
-    Handles tensor transposition and gradient checkpointing settings.
-    Supports any model that implements `disable_gradient_checkpointing()`.
+    The wrapped model is a real child module: tangermeme registers its DeepLIFT rescale-rule
+    hooks with `model.apply(...)`, which only reaches nonlinear layers that are visible in
+    the module tree, and `.to(device)` must move the parameters.
+
+    A `BaseModel` is reached through
+    `forward_onehot_with_content_mask()` on channels-last
+    `(B, L, 4)` input, with the species head selected by `species`. Any other module is
+    called with the tensor transposed when `transpose_input` is set, else unchanged, and a
+    species-keyed dict output is resolved with `species`.
+
+    Args:
+        model: The model to wrap. Wrapping a `TangermemeWrapper` unwraps it first, so the
+            options below always apply to the underlying model.
+        config: Wrapper configuration from the model config. Keys: `transpose_input`
+            (default True; only used for non-BaseModel modules) and `disable_checkpointing`
+            (default True; gradient checkpointing is incompatible with DeepLIFT/SHAP).
+            Defaults to the unwrapped model's config when re-wrapping, else to the defaults.
+        species: Species head for multi-species models; single-species models ignore it.
+        sum_bins: Reduce `(B, output_bins, C)` to `(B, C)` by summing bins, which is
+            what tangermeme's DeepLIFT convergence check requires.
+        sum_tracks: Additionally sum the tracks to `(B, 1)`: the "explain the whole
+            output" target.
     """
 
-    def __init__(self, model: nn.Module, config: DictConfig):
-        """
-        Args:
-            model: The base model to wrap
-            config: Wrapper configuration from model config
-        """
+    model: nn.Module
+
+    def __init__(
+        self,
+        model: nn.Module,
+        config: DictConfig | None = None,
+        *,
+        species: str | None = "human",
+        sum_bins: bool = False,
+        sum_tracks: bool = False,
+    ):
         super().__init__()
+        if isinstance(model, TangermemeWrapper):
+            config = model.config if config is None else config
+            model = model.model
         self.model = model
-        self.config = config
+        self.config: DictConfig = DictConfig({}) if config is None else config
+        self.species = species
+        self.sum_bins = sum_bins or sum_tracks
+        self.sum_tracks = sum_tracks
 
         # Disable gradient checkpointing if specified (incompatible with DeepLIFT/SHAP)
-        if config.get("disable_checkpointing", True):
+        if self.config.get("disable_checkpointing", True):
             self._disable_checkpointing()
 
     def _disable_checkpointing(self) -> None:
         """Disable gradient checkpointing by delegating to the model."""
-        logger.info("Disabling gradient checkpointing for interpretability...")
         disable = getattr(self.model, "disable_gradient_checkpointing", None)
         if callable(disable):
+            logger.info("Disabling gradient checkpointing for interpretability...")
             disable()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
-        Forward pass with tensor transposition.
+        Run the model on tangermeme's ``(B, 4, L)`` batch and reduce its output.
 
         Args:
             x: Input tensor from tangermeme, shape (batch, 4, length)
 
         Returns:
-            Model predictions
+            Model predictions for the selected species: ``(B, output_bins, C)``, or ``(B, C)``
+            with ``sum_bins``, or ``(B, 1)`` with ``sum_tracks``.
         """
-        # tangermeme uses (batch, 4, length)
-        # Enformer expects (batch, length, 4)
-        if self.config.get("transpose_input", True):
-            x = x.transpose(1, 2)  # (batch, length, 4)
+        if x.dim() != 3 or x.size(1) != NUM_BASES:
+            msg = f"tangermeme input must be (B, {NUM_BASES}, L); got {tuple(x.shape)}"
+            logger.error(msg)
+            raise ValueError(msg)
 
-        return self.model(x)
+        out: torch.Tensor
+        if isinstance(self.model, BaseModel):
+            out = forward_onehot_with_content_mask(self.model, x.transpose(1, 2), species=self.species)  # (B, L, 4)
+        else:
+            if self.config.get("transpose_input", True):
+                x = x.transpose(1, 2)  # (batch, length, 4)
+            raw = cast(torch.Tensor | dict[str, torch.Tensor], self.model(x))
+            if isinstance(raw, dict):
+                if self.species not in raw:
+                    msg = f"Species {self.species!r} not in model output. Available: {list(raw)}"
+                    logger.error(msg)
+                    raise ValueError(msg)
+                raw = raw[self.species]
+            out = raw
+
+        if self.sum_bins and out.dim() == 3:  # (B, output_bins, C) -> (B, C)
+            out = out.sum(dim=1)
+        if self.sum_tracks:
+            out = out.sum(dim=-1, keepdim=True)  # (B, 1)
+        return out
 
 
 def load_model_for_tangermeme(checkpoint_path: str, model_config: DictConfig, device: str = "cpu") -> nn.Module:

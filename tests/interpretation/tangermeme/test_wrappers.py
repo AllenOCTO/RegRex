@@ -154,3 +154,29 @@ class TestTangermemeWrapperOnBaseModel:
             out = wrapper(acgt_onehot)  # (B, 4, L) from tangermeme
             expected = small_cnn.forward_onehot(acgt_onehot.transpose(1, 2))
         torch.testing.assert_close(out, expected)
+
+
+class TestRewrap:
+    """Wrapping a wrapper unwraps it, so per-call options always apply to the model itself."""
+
+    def test_rewrap_keeps_inner_config_and_reaches_model(self, acgt_onehot) -> None:
+        from regrex.interpretation import deep_lift_shap
+        from tests.interpretation.conftest import MultiSpeciesModel
+
+        torch.manual_seed(0)
+        model = MultiSpeciesModel(seq_len=acgt_onehot.shape[-1]).eval()
+        user_cfg = OmegaConf.create({"transpose_input": True, "disable_checkpointing": False})
+        user_wrapper = TangermemeWrapper(model, user_cfg)
+
+        rewrapped = TangermemeWrapper(user_wrapper, species="mouse", sum_bins=True)
+        assert rewrapped.model is model
+        assert rewrapped.config is user_cfg
+        with torch.no_grad():
+            expected = model.forward_onehot(acgt_onehot.transpose(1, 2), species="mouse").sum(dim=1)
+        torch.testing.assert_close(rewrapped(acgt_onehot), expected)
+
+        n_mouse_tracks = model.num_tracks["mouse"]
+        with pytest.raises((IndexError, ValueError)):
+            deep_lift_shap(
+                user_wrapper, acgt_onehot, target=n_mouse_tracks, species="mouse", n_shuffles=2, device="cpu"
+            )

@@ -5,11 +5,14 @@ Wraps tangermeme's attribution methods for use with RegRex models.
 """
 
 import torch
+from omegaconf import DictConfig
 from tangermeme.deep_lift_shap import deep_lift_shap as _tangermeme_deep_lift_shap
 
+from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import NUM_BASES
 
-from .model_attribution_utils import _BinAggregatedModel
+from .wrappers import TangermemeWrapper
 
 logger = setup_logger(__name__)
 
@@ -31,12 +34,14 @@ def deep_lift_shap(
     model predictions to dinucleotide-shuffled background sequences.
 
     Args:
-        model: PyTorch model (can be Lightning module - forward pass will be used)
+        model: A :class:`~regrex.models.base.BaseModel`, reached through its differentiable
+            ``forward_onehot`` path. Plain modules that accept ``(B, 4, L)`` also work but
+            cannot validate ``target``.
         X: Input sequences, shape (B, 4, L)
-        target: For multi-output models, index of output to compute attributions for.
-               If None, uses entire output.
+        target: Track index to explain. ``None`` explains the sum over all tracks of the
+            selected species.
         n_shuffles: Number of dinucleotide shuffles for background
-        batch_size: Batch size for processing
+        batch_size: Number of sequence-reference pairs per forward pass
         random_state: Random seed for reproducibility
         device: Device to use ('cuda' or 'cpu')
         species: For multi-species models, which species to compute attributions for
@@ -58,9 +63,16 @@ def deep_lift_shap(
         >>> importance = attr.abs().sum(dim=1)  # Sum across nucleotides
         >>> top_positions = importance.argmax(dim=1)
     """
-    # Move model to device and set to eval mode
-    model = model.to(device)
-    model.eval()
+    if X.dim() != 3 or X.size(1) != NUM_BASES:
+        msg = f"X must be one-hot in channels-first layout (B, {NUM_BASES}, L); got {tuple(X.shape)}"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    base_model = model.model if isinstance(model, TangermemeWrapper) else model
+    if isinstance(base_model, BaseModel):
+        base_model.track_names_for_species(species)  # validates the species
+        if target is not None:
+            base_model.validate_track_indices([target], species)
 
     # Move input to device
     X = X.to(device)
@@ -86,16 +98,17 @@ def deep_lift_shap(
         f"Computing DeepLIFT/SHAP attributions: n_shuffles={n_shuffles}, target={target}, species={species}, device={device}"
     )
 
-    # Wrap the model so it returns (batch, n_tracks) instead of (batch, n_bins, n_tracks).
-    # tangermeme's convergence delta check does model(X_)[:, target] expecting (batch, n_targets),
-    # but Enformer returns (batch, n_bins, n_targets). The wrapper sums over bins first.
-    wrapped_model = _BinAggregatedModel(model, species=species)
+    # Tangermeme's convergence check needs (B, n_targets); the wrapper sums bins, and sums
+    # tracks too when no single target is requested so Tangermeme indexes one column.
+    # A plain module receives tangermeme's own layout; a user's wrapper keeps its config.
+    wrapper_config = None if isinstance(model, TangermemeWrapper) else DictConfig({"transpose_input": False})
+    wrapped_model = TangermemeWrapper(model, wrapper_config, species=species, sum_bins=True, sum_tracks=target is None)
 
     attributions = _tangermeme_deep_lift_shap(
         model=wrapped_model,
         X=X,
         args=None,
-        target=target,
+        target=0 if target is None else target,
         hypothetical=False,
         n_shuffles=n_shuffles,
         batch_size=batch_size,

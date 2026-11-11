@@ -5,11 +5,12 @@ Wraps tangermeme's marginalization methods for use with RegRex models.
 """
 
 import torch
+from omegaconf import DictConfig
 from tangermeme.marginalize import marginalize as _tangermeme_marginalize
 
 from regrex.utils.logger import setup_logger
 
-from .model_attribution_utils import SingleSpeciesWrapper
+from .wrappers import TangermemeWrapper
 
 logger = setup_logger(__name__)
 
@@ -30,7 +31,8 @@ def marginalize(
     sequences at all possible positions and measuring the change in predictions.
 
     Args:
-        model: PyTorch model (can be Lightning module)
+        model: A :class:`~regrex.models.base.BaseModel`, reached through its ``forward_onehot``
+            path. Plain modules that accept ``(B, 4, L)`` also work.
         X: Input sequences, shape (B, 4, L)
         motif: Either a string (e.g., "CTCAGTGATG") or one-hot encoded motif.
             String motifs typically use A/C/G/T; "N" is allowed and treated as a wildcard.
@@ -41,11 +43,10 @@ def marginalize(
         species: Species output to use for multi-species models (default: 'human')
 
     Returns:
-        Tuple of (y_before, y_after):
+        Tuple of (y_before, y_after), each the model output ``(B, output_bins, C)`` for the
+        selected species:
             y_before: Predictions on original sequences
             y_after: Predictions after motif substitution
-            Both have shape (B, n_positions, ...) where n_positions is the
-            number of positions tested
 
     Raises:
         ValueError: If motif string contains ambiguous bases other than N (e.g. R, Y, W, S).
@@ -76,13 +77,16 @@ def marginalize(
             logger.error("Motif '%s' contains ambiguous bases %s; only A/C/G/T/N are accepted.", motif, invalid_chars)
             raise ValueError(f"Motif '{motif}' contains ambiguous bases {invalid_chars}; only A/C/G/T/N are accepted.")
 
-    # Move the model to device before wrapping — SingleSpeciesWrapper bypasses
-    # nn.Module parameter registration, so .to(device) on the wrapper is a no-op.
-    model = model.to(device)
-    model.eval()
-
-    # Wrap model for multi-species compatibility
-    wrapped_model = SingleSpeciesWrapper(model, species=species)
+    # The wrapper reaches the one-hot path and selects the species head; tangermeme's
+    # predict() moves it, and so the model, to the device. A plain module receives
+    # tangermeme's own layout; a user's wrapper keeps its config. No gradients are taken,
+    # so the model's checkpointing setting is left alone.
+    wrapper_config = (
+        None
+        if isinstance(model, TangermemeWrapper)
+        else DictConfig({"transpose_input": False, "disable_checkpointing": False})
+    )
+    wrapped_model = TangermemeWrapper(model, wrapper_config, species=species).eval()
 
     # Move input to device
     X = X.to(device)
