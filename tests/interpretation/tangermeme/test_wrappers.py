@@ -141,3 +141,16 @@ class TestEnformerWrapper:
 
         cfg = OmegaConf.create({"transpose_input": False, "disable_checkpointing": True})
         TangermemeWrapper(_MinimalModel(), cfg)  # must not raise
+
+
+class TestTangermemeWrapperOnBaseModel:
+    """``TangermemeWrapper`` must reach a real BaseModel through its one-hot path."""
+
+    def test_forward_matches_forward_onehot_on_dilated_cnn(self, small_cnn, acgt_onehot) -> None:
+        cfg = OmegaConf.create({"transpose_input": True, "disable_checkpointing": False})
+        wrapper = TangermemeWrapper(small_cnn, cfg)
+
+        with torch.no_grad():
+            out = wrapper(acgt_onehot)  # (B, 4, L) from tangermeme
+            expected = small_cnn.forward_onehot(acgt_onehot.transpose(1, 2))
+        torch.testing.assert_close(out, expected)
