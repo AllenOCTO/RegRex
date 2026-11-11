@@ -21,6 +21,7 @@ import torch
 from ledidi import Ledidi
 from omegaconf import OmegaConf
 
+from regrex.api.generation import GenerationResult
 from regrex.data.inputs.sequence_data import SequenceData
 from regrex.experiments import Generation
 from regrex.generating._settings import SETTINGS_KEY
@@ -733,3 +734,67 @@ def test_two_live_objectives_that_score_differently_are_different_runs(oracle, t
         ids.append(result.run_id)
 
     assert ids[0] != ids[1]
+
+
+# --------------------------------------------------------------------------- #
+# A cap stricter than the free optimum, through the public API and its record
+# --------------------------------------------------------------------------- #
+
+_STRICT_FRACTION = 0.05  # floor(0.05 * 64) = 3 edits
+
+
+@pytest.fixture(scope="module")
+def strictly_capped(oracle, tmp_path_factory):
+    """Issue #630: this used to raise once the optimization had already been paid for."""
+    directory = tmp_path_factory.mktemp("capped") / "design"
+    return _generation(oracle, directory, max_edit_fraction=_STRICT_FRACTION).run()
+
+
+def test_a_strict_cap_still_designs_something(strictly_capped, designed):
+    allowance = int(LENGTH * _STRICT_FRACTION)
+    counts = strictly_capped.candidates["edit_count"]
+
+    assert counts.le(allowance).all(), counts.tolist()
+    assert counts.max() > 0, "a run that returns the input unchanged is a failed design"
+    # The same configuration without the strict cap wants more edits than it allows.
+    assert designed.candidates["edit_count"].max() > allowance
+
+
+def test_the_strictly_capped_edits_are_the_edits_that_are_there(strictly_capped):
+    """The recorded count has to be the design, not the optimizer's intention."""
+    for _, row in strictly_capped.candidates.iterrows():
+        edited = _edited_positions(row["sequence"])
+        assert row["edit_count"] == len(edited)
+        assert all(position in EDITABLE for position in edited)
+        assert row["edit_allowance"] == int(LENGTH * _STRICT_FRACTION)
+
+
+def test_a_strictly_capped_run_reopens_and_re_predicts(strictly_capped, oracle):
+    reopened = GenerationResult.open(strictly_capped.run_dir)
+
+    pd.testing.assert_frame_equal(reopened.candidates, strictly_capped.candidates)
+    np.testing.assert_allclose(
+        reopened.predict(oracle).to_numpy(), strictly_capped.predictions.to_numpy(), rtol=1e-5, atol=1e-6
+    )
+    # The cap belongs to the run, not to the optimizer's parameters.
+    assert reopened.config["generation"]["hard_edit_budget_fraction"] == _STRICT_FRACTION
+    assert reopened.config["generation"]["method_params"]["l"] == 0
+    assert "edit_allowance" not in reopened.config["generation"]["method_params"]
+
+
+def test_a_strictly_capped_run_replays_to_the_same_designs(saved_oracle, tmp_path):
+    """Replay has to reproduce the constrained search, not merely the stored cap."""
+    design = _generation(saved_oracle, tmp_path / "design", max_edit_fraction=_STRICT_FRACTION)
+    first = design.run()
+
+    replay = Generation.from_yaml(
+        first.run_dir / "generation.yaml",
+        model=saved_oracle,
+        sequences=SequenceData.from_model([START], model=saved_oracle.module),
+        output_dir=tmp_path / "replay",
+    )
+    second = replay.run()
+
+    assert replay.preview()["hard_edit_budget_fraction"] == _STRICT_FRACTION
+    columns = ["sequence", "edit_count", "edit_allowance", "objective_loss"]
+    pd.testing.assert_frame_equal(first.candidates[columns], second.candidates[columns])

@@ -108,38 +108,12 @@ def _oracle():
     )
 
 
-@pytest.fixture(
-    scope="module", params=[(method, sparsity) for method in ("ledidi", "gradabeam") for sparsity in ("zero", "ignore")]
-)
-def cli_run(tmp_path_factory, request) -> GenerationResult:
-    """Design once through a real ``regrex/generate.py`` process, and reopen it."""
-    root = tmp_path_factory.mktemp("cli")
+def _design_through_the_cli(root: Path, config: dict, *, overrides: list[str] | None = None) -> GenerationResult:
+    """Run one real ``regrex/generate.py`` process on *config*, and reopen its record."""
     conf = root / "conf"
     (conf / "model").mkdir(parents=True)
     (conf / "generator").mkdir(parents=True)
     (conf / "model" / "tiny_cnn.yaml").write_text(_MODEL_YAML)
-    method, sparsity = request.param
-    config = yaml.safe_load(_GENERATOR_YAML.replace('"zero"', f'"{sparsity}"').replace("cellA: 4.0", "cellC: 4.0"))
-    objective_override = []
-    if method == "gradabeam":
-        config.pop("defaults")
-        config["method"] = method
-        config["max_edits"] = 4
-        config["device"] = "cpu"
-        config["max_iter"] = 2
-        config["method_params"] = {
-            "beam_size": 4,
-            "n_samples": 4,
-            "max_rollout_len": 2,
-            "n_rollouts_per_root": 1,
-        }
-        if sparsity == "zero":
-            objective_override = ["generation_objective@generator.generation_objective=composite_specificity"]
-        else:
-            config["generation_objective"] = {
-                "_target_": "regrex.generating.objectives.WeightedCompositeObjective",
-                "components": [{"_target_": "regrex.generating.objectives.MeanOnStrength"}],
-            }
     (conf / "generator" / "tiny.yaml").write_text(yaml.safe_dump(config))
 
     completed = subprocess.run(
@@ -149,7 +123,7 @@ def cli_run(tmp_path_factory, request) -> GenerationResult:
             f"--config-dir={conf}",
             "model=tiny_cnn",
             "generator=tiny",
-            *objective_override,
+            *(overrides or []),
             f"data.length={_LENGTH}",
             "fill=n",
             "seed=0",
@@ -176,6 +150,37 @@ def cli_run(tmp_path_factory, request) -> GenerationResult:
     records = list(root.rglob("generation.yaml"))
     assert records, f"the CLI run wrote no record under {root}"
     return GenerationResult.open(records[0].parent)
+
+
+@pytest.fixture(
+    scope="module", params=[(method, sparsity) for method in ("ledidi", "gradabeam") for sparsity in ("zero", "ignore")]
+)
+def cli_run(tmp_path_factory, request) -> GenerationResult:
+    """Design once through a real ``regrex/generate.py`` process, and reopen it."""
+    root = tmp_path_factory.mktemp("cli")
+    method, sparsity = request.param
+    config = yaml.safe_load(_GENERATOR_YAML.replace('"zero"', f'"{sparsity}"').replace("cellA: 4.0", "cellC: 4.0"))
+    objective_override: list[str] = []
+    if method == "gradabeam":
+        config.pop("defaults")
+        config["method"] = method
+        config["max_edits"] = 4
+        config["device"] = "cpu"
+        config["max_iter"] = 2
+        config["method_params"] = {
+            "beam_size": 4,
+            "n_samples": 4,
+            "max_rollout_len": 2,
+            "n_rollouts_per_root": 1,
+        }
+        if sparsity == "zero":
+            objective_override = ["generation_objective@generator.generation_objective=composite_specificity"]
+        else:
+            config["generation_objective"] = {
+                "_target_": "regrex.generating.objectives.WeightedCompositeObjective",
+                "components": [{"_target_": "regrex.generating.objectives.MeanOnStrength"}],
+            }
+    return _design_through_the_cli(root, config, overrides=objective_override)
 
 
 @pytest.mark.integration
@@ -835,3 +840,31 @@ def test_cli_only_components_execute_but_python_replay_refuses_them(tmp_path, me
     for path in (exported, recorded, legacy):
         with pytest.raises(ValueError, match=field + ".*CLI"):
             Generation.from_yaml(path, model=design._models[0], sequences=design._sequences)
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_a_cli_ledidi_run_designs_inside_a_strict_edit_budget(tmp_path):
+    """Issue #630: the campaign that failed was a capped Ledidi run, composed by the CLI.
+
+    The cap has to reach the optimizer from a Hydra job the same way it reaches it
+    from Python, and the record has to describe the constrained design it produced.
+    """
+    config = yaml.safe_load(_GENERATOR_YAML.replace("cellA: 4.0", "cellC: 4.0"))
+    config["max_edits"] = 2
+    config["device"] = "cpu"
+    config["max_iter"] = 20
+
+    capped = _design_through_the_cli(tmp_path, config)
+
+    assert capped.original is not None
+    edits = [
+        sum(1 for before, after in zip(capped.original, sequence, strict=True) if before != after)
+        for sequence in capped.sequences
+    ]
+    assert len(capped) == 4
+    assert all(count <= 2 for count in edits), edits
+    assert capped.candidates["edit_count"].tolist() == edits
+    assert capped.candidates["edit_allowance"].eq(2).all()
+    assert capped.config["generation"]["max_edits"] == 2
+    assert capped.config["generation"]["method"] == "ledidi"
