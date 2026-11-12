@@ -259,3 +259,26 @@ class TestDeepLiftRescaleRule:
         with torch.no_grad():
             expected = f(explained)[0] - f(references).mean()
         torch.testing.assert_close(attributions.sum(), expected, atol=1e-3, rtol=1e-3)
+
+
+class TestDtype:
+    def test_half_precision_model_yields_finite_float32_attributions(self, acgt_onehot):
+        """tangermeme follows the model's dtype; the returned scores are float32 regardless.
+
+        Characterisation, not regression: it pins the contract that callers never receive
+        half-precision or non-finite attributions from a bfloat16 checkpoint.
+        """
+        from regrex.models.dilated_cnn import DilatedCNN
+
+        from .conftest import _dilated_cnn_kwargs
+
+        torch.manual_seed(0)
+        model = DilatedCNN(**_dilated_cnn_kwargs()).to(torch.bfloat16).eval()
+        assert next(model.parameters()).dtype == torch.bfloat16
+
+        attributions = deep_lift_shap(model, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
+
+        assert attributions.dtype == torch.float32
+        assert attributions.shape == acgt_onehot.shape
+        assert torch.isfinite(attributions).all()
+        assert attributions.abs().sum() > 0
