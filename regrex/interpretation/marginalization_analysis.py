@@ -34,7 +34,11 @@ def run_marginalization_analysis(
     Run comprehensive motif marginalization analysis.
 
     Tests the effect of multiple motifs on model predictions, optionally at
-    different positions throughout the sequence.
+    different positions throughout the sequence. A motif is always *centred* on the
+    position it is tested at, as :func:`~regrex.interpretation.marginalize` does with
+    ``start=None``: the sequence midpoint for the main test, and
+    ``int(input_length * fraction)`` for position testing, shifted inwards when the
+    motif would otherwise run past either end.
 
     Parameters
     ----------
@@ -52,7 +56,8 @@ def run_marginalization_analysis(
     position_testing
         Optional dict with keys:
         - "enabled": bool, whether to test at multiple positions
-        - "positions": list of dicts with "fraction" and "name" keys
+        - "positions": list of dicts with "fraction" and "name" keys; the motif is centred
+          at ``int(input_length * fraction)``
         - "motif_index": int, which motif from the list to use (default: 0)
     output_dir
         Optional directory to save plots and results.
@@ -64,7 +69,8 @@ def run_marginalization_analysis(
     dict[str, dict[str, Any]]
         Results keyed by motif sequence. Each inner dict contains keys
         mean_effect, max_effect, predictions_before, predictions_after,
-        and optionally position_effects.
+        and optionally position_effects, whose entries record the motif's centre
+        ``position``, its ``start``, the ``fraction`` and the effects.
 
     Examples
     --------
@@ -105,9 +111,8 @@ def run_marginalization_analysis(
     seq_length = sequences.shape[2]
     results: dict[str, Any] = {}
 
-    # Test each motif at the center of the sequence
-    logger.info(f"\nTesting {len(motifs)} motifs at sequence center...")
-    center = seq_length // 2
+    # Test each motif centred on the sequence midpoint (marginalize centres when start is None).
+    logger.info(f"\nTesting {len(motifs)} motifs centred at the sequence midpoint...")
 
     for motif in motifs:
         logger.info(f"\nMotif: {motif}")
@@ -116,7 +121,7 @@ def run_marginalization_analysis(
             model=model,
             X=sequences,
             motif=motif,
-            start=center,
+            start=None,
             device=device,
             batch_size=batch_size,
             species=species,
@@ -164,14 +169,15 @@ def run_marginalization_analysis(
             pos_name = pos_config["name"]
             pos_fraction = pos_config["fraction"]
             pos = int(seq_length * pos_fraction)
+            start = _centred_start(pos, len(test_motif), seq_length)
 
-            logger.info(f"Position: {pos_name} (fraction={pos_fraction}, pos={pos})")
+            logger.info(f"Position: {pos_name} (fraction={pos_fraction}, centre={pos}, start={start})")
 
             y_before, y_after = marginalize(
                 model=model,
                 X=sequences,
                 motif=test_motif,
-                start=pos,
+                start=start,
                 device=device,
                 batch_size=batch_size,
                 species=species,
@@ -183,6 +189,7 @@ def run_marginalization_analysis(
 
             position_effects[pos_name] = {
                 "position": pos,
+                "start": start,
                 "fraction": pos_fraction,
                 "mean_effect": effect,
                 "max_effect": max_effect,
@@ -205,6 +212,21 @@ def run_marginalization_analysis(
         _save_marginalization_summary(results, output_dir)
 
     return results
+
+
+def _centred_start(centre: int, motif_len: int, seq_length: int) -> int:
+    """Start of a motif centred at ``centre``, shifted inwards to stay within the sequence."""
+    start = centre - motif_len // 2
+    clamped = min(max(start, 0), seq_length - motif_len)
+    if clamped != start:
+        logger.warning(
+            "A %d bp motif centred at %d would run past the sequence; placing it at %d-%d instead.",
+            motif_len,
+            centre,
+            clamped,
+            clamped + motif_len,
+        )
+    return clamped
 
 
 def _plot_position_effects(motif: str, position_effects: dict, output_dir: Path):

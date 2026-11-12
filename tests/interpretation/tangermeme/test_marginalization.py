@@ -116,11 +116,50 @@ def test_analysis_keeps_n_in_predictions_before(small_cnn, n_sequence):
     torch.testing.assert_close(results[MOTIF]["predictions_before"], expected)
 
 
+def _full_length_seq_data(n: int, seed: int) -> SequenceData:
+    generator = torch.Generator().manual_seed(seed)
+    sequences = [indices_to_seq(torch.randint(0, NUM_BASES, (SEQ_LEN,), generator=generator).numpy()) for _ in range(n)]
+    return SequenceData(sequences, input_length=SEQ_LEN)
+
+
+def test_analysis_centres_the_motif_like_marginalize(small_cnn):
+    """The main test and a fraction of 0.5 both place the motif where ``marginalize(start=None)`` does."""
+    seq_data = _full_length_seq_data(2, seed=7)
+    X = seq_data.one_hot.permute(0, 2, 1).contiguous()
+    positions = {"enabled": True, "motif_index": 0, "positions": [{"name": "mid", "fraction": 0.5}]}
+
+    results = run_marginalization_analysis(
+        model=small_cnn, seq_data=seq_data, motifs=[MOTIF], device="cpu", position_testing=positions
+    )
+    _, centred = marginalize(small_cnn, X, MOTIF, start=None, device="cpu", content_mask=seq_data.content_mask)
+
+    torch.testing.assert_close(results[MOTIF]["predictions_after"], centred)
+    mid = results[MOTIF]["position_effects"]["mid"]
+    assert mid["position"] == SEQ_LEN // 2
+    assert mid["start"] == SEQ_LEN // 2 - len(MOTIF) // 2
+    torch.testing.assert_close(torch.tensor(mid["mean_effect"]), torch.tensor(results[MOTIF]["mean_effect"]))
+
+
+def test_analysis_keeps_edge_positions_inside_the_sequence(small_cnn):
+    seq_data = _full_length_seq_data(1, seed=8)
+    positions = {
+        "enabled": True,
+        "motif_index": 0,
+        "positions": [{"name": "left_end", "fraction": 0.0}, {"name": "right_end", "fraction": 1.0}],
+    }
+
+    effects = run_marginalization_analysis(
+        model=small_cnn, seq_data=seq_data, motifs=[MOTIF], device="cpu", position_testing=positions
+    )[MOTIF]["position_effects"]
+
+    assert effects["left_end"]["start"] == 0
+    assert effects["right_end"]["start"] == SEQ_LEN - len(MOTIF)
+    assert effects["left_end"]["mean_effect"] != effects["right_end"]["mean_effect"]
+
+
 def test_analysis_forwards_content_mask(recording_cnn):
     """Full-length sequences have an all-True mask; it must still reach the model as a mask."""
-    generator = torch.Generator().manual_seed(5)
-    sequences = [indices_to_seq(torch.randint(0, NUM_BASES, (SEQ_LEN,), generator=generator).numpy()) for _ in range(2)]
-    seq_data = SequenceData(sequences, input_length=SEQ_LEN)
+    seq_data = _full_length_seq_data(2, seed=5)
 
     results = run_marginalization_analysis(model=recording_cnn, seq_data=seq_data, motifs=[MOTIF], device="cpu")
 

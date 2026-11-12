@@ -167,7 +167,7 @@ MOTIFS = [
 # (`regrex.interpretation.marginalization_analysis`)
 #
 # For each motif the function:
-# 1. Substitutes the motif at `position = input_length // 2` in every sequence.
+# 1. Substitutes the motif centred on the sequence midpoint in every sequence.
 # 2. Runs a batched forward pass on both the original and substituted sequences.
 # 3. Computes `mean_effect = mean(after − before)` and
 #    `max_effect = max(|after − before|)` over all sequences, bins and tracks.
