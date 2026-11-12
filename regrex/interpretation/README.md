@@ -228,29 +228,47 @@ Attribution analysis assigns importance scores to each nucleotide in a sequence,
 4. Positive scores: nucleotides that increase the prediction
 5. Negative scores: nucleotides that decrease the prediction
 
+### Input requirements
+
+`deep_lift_shap` and `marginalize` take any `BaseModel` and reach it through its
+differentiable `forward_onehot` path; `TangermemeWrapper` does the layout conversion,
+species selection and output reduction tangermeme needs, so you do not wrap the model
+yourself. Sequences are one-hot in tangermeme's channels-first layout `(B, 4, L)` in the
+canonical encoding from `regrex.utils.sequence_encoding`:
+
+- **A/C/G/T and N are accepted.** N stays all-zero, is never shuffled into references, and
+  scores zero, as in the native gradient methods.
+- **Padding is refused.** tangermeme has no representation for the padding row, so a
+  padded sequence raises a `ValueError` that counts the padded positions, names the
+  sequences and lists your options: crop to content, extend with real flanking genome,
+  substitute bases yourself and pass `content_mask`, or use the native methods
+  (`saliency_map`, `integrated_gradients`, `in_silico_mutagenesis`), which hold padding fixed.
+- **`content_mask`** `(B, L)` is optional. Mask-aware models receive it with every evaluated
+  row, and positions it marks as fill are held fixed in the references and score zero.
+
 ### Example usage
 
 ```python
-from regrex.interpretation import deep_lift_shap, EnformerWrapper, load_model_for_tangermeme
+from regrex.interpretation import deep_lift_shap, load_model_for_tangermeme
 from regrex.utils.sequence_encoding import seq_to_one_hot_torch
 
-# Load model
+# Load model (any BaseModel works; this helper also loads from a checkpoint)
 model = load_model_for_tangermeme('model.ckpt', model_config)
-wrapped_model = EnformerWrapper(model, wrapper_config)
 
-# Prepare sequence (batch, 4, length)
+# Prepare sequence (batch, 4, length); every position a base or N
 sequence = "ATCG..." * 50000
 X = seq_to_one_hot_torch(sequence).unsqueeze(0)
 
 # Compute attributions
 attributions = deep_lift_shap(
-    model=wrapped_model,
+    model=model,
     X=X,
-    target=0,  # Output index to analyze
+    target=0,  # Track index to explain; None sums all tracks of the species
     n_shuffles=20,  # More shuffles = more robust, but slower
     batch_size=1,
     random_state=42,
-    device="cuda"
+    device="cuda",
+    species="human",  # Multi-species models only; single-species models ignore it
 )
 
 # Find most important positions
@@ -260,14 +278,16 @@ top_positions = importance.topk(10).indices
 
 ### Key parameters
 
-- **`target`**: Output index to analyze. For multi-track models, specify which track to compute attributions for (e.g., `target=0` for the first output track). Set to `None` to use all outputs.
+- **`target`**: Track index to explain, validated against the model's tracks for the selected species. `None` explains the sum over all tracks.
+- **`species`**: Species head for multi-species models (default `"human"`); single-species models ignore it.
+- **`content_mask`**: Optional `(B, L)` boolean mask, True for biological content. See *Input requirements*.
 - **`n_shuffles`**: Number of background sequences to generate. More shuffles give more stable results but increase runtime. Typical values: 10-20.
-- **`batch_size`**: Process this many sequences at once. Use 1 for large models to avoid OOM errors.
-- **`random_state`**: Random seed for reproducibility.
+- **`batch_size`**: Number of sequence-reference pairs per forward pass. Use 1 for large models to avoid OOM errors.
+- **`random_state`**: Random seed for reproducibility. `None` draws a seed from the global torch RNG.
 
 ### Interpreting results
 
-The output has shape `(batch, 4, length)` with attribution scores for each nucleotide:
+The output is float32 with shape `(batch, 4, length)`, attribution scores for each nucleotide (zero at N and masked fill):
 
 - **High absolute values**: Important positions
 - **Positive values**: Nucleotides that increase the prediction
@@ -314,7 +334,7 @@ plt.savefig("attributions.png")
 
 ### Performance tips
 
-- **Memory**: Attribution analysis requires backpropagation through the entire model. For large models like Enformer, use `batch_size=1` and disable gradient checkpointing (handled automatically by `EnformerWrapper`).
+- **Memory**: Attribution analysis requires backpropagation through the entire model. For large models like Enformer, use `batch_size=1` and disable gradient checkpointing (`deep_lift_shap` does this through `TangermemeWrapper` for models that implement `disable_gradient_checkpointing()`).
 - **Speed**: Start with fewer shuffles (5-10) for testing, then increase for final analysis.
 - **GPU memory**: Clear cache before running: `torch.cuda.empty_cache()`
 
@@ -333,11 +353,13 @@ Marginalization tests the effect of specific motifs by substituting them into se
 
 ### How it works (Marginalization)
 
-1. Takes your input sequences and a motif (e.g., "GATAA")
-2. Substitutes the motif at one or more positions in the sequence
+1. Takes your input sequences and a motif (e.g., "GATAA"; N is a wildcard that keeps the sequence's own base)
+2. Substitutes the motif at one position: `start`, or centred on the sequence midpoint when `start=None`
 3. Runs the model on both original and modified sequences
-4. Returns predictions before and after substitution
+4. Returns predictions before and after substitution, each `(B, output_bins, C)` for the selected species
 5. You compute the effect as the difference in predictions
+
+Sequences follow the same *Input requirements* as attribution: bases or N, no padding.
 
 ### Example usage (Marginalization)
 
@@ -389,13 +411,15 @@ print(f"Strongest effect at position {best_position}")
 
 ### Key parameters (Marginalization)
 
-- **`motif`**: Either a string (e.g., "GATAA") or a one-hot encoded tensor of shape `(4, motif_length)`
-- **`start`**: Position to substitute the motif. If `None`, substitutes at the center of the sequence.
+- **`motif`**: Either a string over A/C/G/T/N (N keeps the sequence's own base at that column) or a one-hot tensor of shape `(4, motif_length)` or `(B, 4, motif_length)`. Other IUPAC codes are rejected.
+- **`start`**: Start position of the substitution. If `None`, the motif is centred on the sequence midpoint. A start that places the motif outside the sequence raises `ValueError`.
+- **`species`**: Species head for multi-species models (default `"human"`).
+- **`content_mask`**: Optional `(B, L)` boolean mask handed to mask-aware models; a warning is logged when the motif window overlaps masked fill.
 - **`batch_size`**: Number of sequences to process at once.
 
 ### Interpreting results (Marginalization)
 
-Returns `(y_before, y_after)` where:
+Returns `(y_before, y_after)`, each of shape `(B, output_bins, C)` on the CPU, where:
 
 - `y_before`: Model predictions on original sequences
 - `y_after`: Model predictions after motif substitution
@@ -674,21 +698,29 @@ method:
 
 ## Model Wrappers
 
-### EnformerWrapper
+### TangermemeWrapper
 
-The `EnformerWrapper` class handles model-specific requirements for interpretability:
+`TangermemeWrapper` is the single wrapper that presents a model to tangermeme. `deep_lift_shap`
+and `marginalize` construct it for you; you only build one yourself to pre-configure a model,
+for example through `load_model_for_tangermeme` with `requires_wrapper: true`.
 
-- **Tensor transposition**: Converts between tangermeme format `(batch, 4, length)` and Enformer format `(batch, length, 4)`
-- **Gradient checkpointing**: Disables checkpointing (incompatible with DeepLIFT/SHAP)
-- **Device management**: Ensures model and inputs are on the same device
+- **Layout and forward path**: tangermeme supplies `(batch, 4, length)`; a `BaseModel` is reached
+  through `forward_onehot` on channels-last `(batch, length, 4)`, with the species head selected.
+  Plain modules receive the tensor transposed when `transpose_input` is set.
+- **Hooks**: the model is a real child module, so tangermeme's DeepLIFT rescale-rule hooks reach its
+  nonlinear layers and completeness holds.
+- **Gradient checkpointing**: disabled when `disable_checkpointing` is set (the default), because it
+  is incompatible with DeepLIFT/SHAP.
+- **Output reduction**: `sum_bins` gives tangermeme the `(batch, tracks)` it needs for its
+  convergence check; `sum_tracks` explains the whole output.
 
 ```python
-from regrex.interpretation import EnformerWrapper
+from omegaconf import OmegaConf
+from regrex.interpretation import TangermemeWrapper, deep_lift_shap
 
-# Wrap your model
-wrapped_model = EnformerWrapper(model, config=wrapper_config)
+wrapped_model = TangermemeWrapper(model, OmegaConf.create({"disable_checkpointing": True}))
 
-# Now use with interpretability tools
+# Pass either the model or the wrapper; species and target are validated on the model.
 attributions = deep_lift_shap(wrapped_model, X, target=0)
 ```
 
@@ -761,9 +793,10 @@ Cross-check computational predictions with:
 
 1. **Tensor shape mismatches**: Check dimension order (`(batch, 4, length)` vs `(batch, length, 4)`)
 2. **OOM errors**: Reduce batch size, reduce n_shuffles, or use CPU
-3. **Gradient checkpointing**: Must be disabled for DeepLIFT/SHAP (EnformerWrapper handles this)
-4. **Device mismatches**: Ensure model and data are on the same device
-5. **Seqlets empty results**: Can happen with low-attribution sequences or edge cases in the algorithm
+3. **Gradient checkpointing**: Must be disabled for DeepLIFT/SHAP (`TangermemeWrapper` handles this)
+4. **Padded sequences**: tangermeme refuses padding; the error lists the options, or use the gradient backend
+5. **Device mismatches**: Ensure model and data are on the same device
+6. **Seqlets empty results**: Can happen with low-attribution sequences or edge cases in the algorithm
 
 ## References
 

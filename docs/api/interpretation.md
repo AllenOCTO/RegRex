@@ -36,6 +36,12 @@ regrex.interpretation.tangermeme.marginalization.*
 regrex.interpretation.tangermeme.wrappers.*
 -->
 
+## Tangermeme input validation
+
+::: regrex.interpretation.tangermeme.inputs
+    options:
+      show_source: true
+
 ## Marginalization analysis
 
 <!-- autosummary:
