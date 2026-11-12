@@ -2109,8 +2109,8 @@ class TestRunMarginalizationAnalysis:
 
         return seq_data
 
-    def test_padded_sequences_do_not_raise(self, tmp_path: Path):
-        """Regression: padded sequences must not cause OHE validation error in tangermeme."""
+    def test_padded_sequences_are_refused_with_options(self, tmp_path: Path):
+        """Padding is not substituted for tangermeme; the analysis refuses it and lists the options."""
         from regrex.interpretation.marginalization_analysis import run_marginalization_analysis
         from tests.interpretation.conftest import ConvScalarModel
 
@@ -2120,15 +2120,17 @@ class TestRunMarginalizationAnalysis:
         # Half of each sequence is padding — almost all positions are 0.25 in one-hot.
         seq_data = self._make_seq_data(SEQ_LEN, padding_frac=0.5)
 
-        results = run_marginalization_analysis(
-            model=model,
-            seq_data=seq_data,
-            motifs=["GATAA"],
-            device="cpu",
-            batch_size=2,
-            output_dir=tmp_path,
-        )
-        assert "GATAA" in results
+        with pytest.raises(ValueError, match=r"^run_marginalization_analysis cannot score .*padding") as excinfo:
+            run_marginalization_analysis(
+                model=model,
+                seq_data=seq_data,
+                motifs=["GATAA"],
+                device="cpu",
+                batch_size=2,
+                output_dir=tmp_path,
+            )
+        assert "Crop each sequence" in str(excinfo.value)
+        assert not list(tmp_path.iterdir()), "nothing should be written for refused input"
 
     def test_iupac_n_motif_does_not_raise(self, tmp_path: Path):
         """Regression: motifs containing N (IUPAC wildcard) should be accepted, not error."""

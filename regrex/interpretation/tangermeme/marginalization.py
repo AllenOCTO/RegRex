@@ -11,8 +11,9 @@ from tangermeme.predict import predict as _tangermeme_predict
 
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import NUM_BASES, ONEHOT_PAD, indices_to_onehot, seq_to_indices
+from regrex.utils.sequence_encoding import NUM_BASES, indices_to_onehot, seq_to_indices
 
+from .inputs import require_scorable_onehot
 from .wrappers import CONTENT_MASK, TangermemeWrapper
 
 logger = setup_logger(__name__)
@@ -75,13 +76,15 @@ def marginalize(
     Marginalize over a motif by substituting it into sequences.
 
     Predicts each sequence as given and again after writing the motif into it at one
-    position; the difference is the motif's marginal effect in that background. N and
-    padding in ``X`` reach the model exactly as encoded.
+    position; the difference is the motif's marginal effect in that background. Every
+    position of ``X`` must be a base or N: padded input is refused with an error that lists
+    the caller's options. tangermeme's own ``substitute`` rejects N, so the substitution is
+    done here and only the batched prediction is tangermeme's.
 
     Args:
         model: A :class:`~regrex.models.base.BaseModel`, reached through its ``forward_onehot``
             path. Plain modules that accept ``(B, 4, L)`` also work but cannot take a content mask.
-        X: One-hot sequences in tangermeme's channels-first layout ``(B, 4, L)``.
+        X: One-hot sequences in tangermeme's channels-first layout ``(B, 4, L)``, A/C/G/T or N.
         motif: A string over A/C/G/T/N, or a one-hot tensor ``(4, K)`` or ``(M, 4, K)`` with
             ``M`` 1 or ``B``. N, and any all-zero column, leaves the sequence unchanged there.
         start: Start position of the substitution; ``None`` centres the motif.
@@ -99,8 +102,9 @@ def marginalize(
             y_after: Predictions after motif substitution
 
     Raises:
-        ValueError: If the motif has bases other than A/C/G/T/N, is longer than the
-            sequence, or ``start`` places it outside the sequence.
+        ValueError: If ``X`` has the wrong shape or any padding or non-one-hot position, the
+            motif has bases other than A/C/G/T/N or is longer than the sequence, or ``start``
+            places it outside the sequence.
 
     Examples:
         >>> from regrex.interpretation import marginalize
@@ -114,11 +118,8 @@ def marginalize(
         >>> # Test motif at specific position
         >>> y_before, y_after = marginalize(model, X, "GATAA", start=1000)
     """
-    if X.dim() != 3 or X.size(1) != NUM_BASES:
-        msg = f"X must be one-hot in channels-first layout (B, {NUM_BASES}, L); got {tuple(X.shape)}"
-        logger.error(msg)
-        raise ValueError(msg)
-    n_sequences, _, seq_len = X.shape
+    integer = require_scorable_onehot(X, caller="marginalize")  # (B, L)
+    n_sequences, seq_len = integer.shape
     if content_mask is not None and content_mask.shape != (n_sequences, seq_len):
         msg = f"content_mask must be (B, L) = {(n_sequences, seq_len)}; got {tuple(content_mask.shape)}"
         logger.error(msg)
@@ -137,14 +138,15 @@ def marginalize(
         logger.error(msg)
         raise ValueError(msg)
 
-    # Warn when the window touches fill: the mask if given, otherwise canonical padding rows.
     if content_mask is not None:
-        fill = ~content_mask.bool()
-    else:
-        fill = (X.transpose(1, 2) == torch.tensor(ONEHOT_PAD, dtype=X.dtype, device=X.device)).all(dim=-1)
-    overlapping = int(fill[:, start : start + motif_len].any(dim=1).sum())
-    if overlapping:
-        logger.warning("Motif window %d-%d overlaps padding in %d sequence(s).", start, start + motif_len, overlapping)
+        fill = ~content_mask.bool()[:, start : start + motif_len]
+        if fill.any():
+            logger.warning(
+                "Motif window %d-%d overlaps fill in %d sequence(s).",
+                start,
+                start + motif_len,
+                int(fill.any(dim=1).sum()),
+            )
 
     # The wrapper reaches the one-hot path and selects the species head; tangermeme's
     # predict() moves it, and so the model, to the device. A plain module receives

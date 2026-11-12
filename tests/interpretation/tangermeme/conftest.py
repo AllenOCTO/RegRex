@@ -5,6 +5,8 @@ implementations (a small DilatedCNN and the interpretation conftest models), nev
 with toy modules whose ``forward`` happens to accept Tangermeme's ``(B, 4, L)`` layout.
 """
 
+from dataclasses import dataclass
+
 import pytest
 import torch
 
@@ -17,8 +19,8 @@ SEQ_LEN = 64
 NUM_TRACKS = 2
 CONTENT_LEN = 40  # shorter sequence that is centre-padded to SEQ_LEN
 N_POSITION = 10  # offset of an interior N within the CONTENT_LEN content
-PAIR_CONTENT_LENS = (40, 52)  # two sequences whose fill patterns differ
-PAIR_N_POSITIONS = (10, 30)  # interior N offset within each sequence's content
+FLANK = 12  # positions at each end a content mask marks as fill in ``masked_sequence``
+PAIR_FLANKS = ((12, 12), (6, 6))  # (left, right) fill widths of the two ``masked_pair`` sequences
 
 
 class RecordingDilatedCNN(DilatedCNN):
@@ -107,11 +109,19 @@ def acgt_onehot() -> torch.Tensor:
 
 
 @pytest.fixture()
+def n_sequence() -> SequenceData:
+    """One full-length A/C/G/T sequence with an interior N: accepted, held fixed, scored zero."""
+    generator = torch.Generator().manual_seed(6)
+    sequence = indices_to_seq(torch.randint(0, NUM_BASES, (SEQ_LEN,), generator=generator).numpy())
+    sequence = sequence[:N_POSITION] + "N" + sequence[N_POSITION + 1 :]
+    return SequenceData([sequence], input_length=SEQ_LEN)
+
+
+@pytest.fixture()
 def padded_sequence() -> SequenceData:
     """One sequence with an interior N, centre-padded with the canonical padding value.
 
-    The content mask marks the pad as fill; the N is content. Any adapter that rewrites
-    either as a concrete base changes what the model sees.
+    The padding is what the adapters must refuse; the N is allowed.
     """
     generator = torch.Generator().manual_seed(2)
     sequence = indices_to_seq(torch.randint(0, NUM_BASES, (CONTENT_LEN,), generator=generator).numpy())
@@ -119,43 +129,62 @@ def padded_sequence() -> SequenceData:
     return SequenceData([sequence], input_length=SEQ_LEN)
 
 
-@pytest.fixture()
-def padded_pair() -> SequenceData:
-    """Two centre-padded sequences with different content lengths and N offsets.
+@dataclass(frozen=True)
+class MaskedBatch:
+    """A/C/G/T-only sequences whose content masks mark real-base flanks as fill.
 
-    Their content masks differ, so a row from one sequence cannot be served by the other's
-    mask or fill pattern. Tangermeme batches example-reference pairs across examples, which
-    is what these two sequences let a test catch.
+    This is the legitimate masked case for Tangermeme: every position is a concrete base,
+    so Tangermeme accepts it, while the mask tells mask-aware models which positions are
+    biology. ``indices`` is ``(B, L)``, ``X`` is channels-first ``(B, 4, L)``, ``content_mask``
+    is ``(B, L)``.
+    """
+
+    indices: torch.Tensor
+    X: torch.Tensor
+    content_mask: torch.Tensor
+
+
+def _masked_batch(indices: torch.Tensor, flanks: tuple[tuple[int, int], ...]) -> MaskedBatch:
+    content_mask = torch.ones_like(indices, dtype=torch.bool)
+    for row, (left, right) in enumerate(flanks):
+        content_mask[row, :left] = False
+        content_mask[row, indices.shape[1] - right :] = False
+    return MaskedBatch(indices, indices_to_onehot(indices).permute(0, 2, 1).contiguous(), content_mask)
+
+
+@pytest.fixture()
+def masked_sequence() -> MaskedBatch:
+    generator = torch.Generator().manual_seed(3)
+    indices = torch.randint(0, NUM_BASES, (1, SEQ_LEN), generator=generator)
+    return _masked_batch(indices, ((FLANK, FLANK),))
+
+
+@pytest.fixture()
+def masked_pair() -> MaskedBatch:
+    """Two sequences that differ at every position, with different fill widths.
+
+    Tangermeme batches example-reference pairs across examples; two sequences with
+    different masks let a test catch a mask that was broadcast instead of routed per row.
     """
     generator = torch.Generator().manual_seed(4)
-    sequences = []
-    for content_len, n_position in zip(PAIR_CONTENT_LENS, PAIR_N_POSITIONS, strict=True):
-        sequence = indices_to_seq(torch.randint(0, NUM_BASES, (content_len,), generator=generator).numpy())
-        sequences.append(sequence[:n_position] + "N" + sequence[n_position + 1 :])
-    return SequenceData(sequences, input_length=SEQ_LEN)
+    first = torch.randint(0, NUM_BASES, (1, SEQ_LEN), generator=generator)
+    indices = torch.cat([first, (first + 1) % NUM_BASES])
+    return _masked_batch(indices, PAIR_FLANKS)
 
 
-def assert_rows_keep_their_own_sequence(
-    seen: torch.Tensor, seq_data: SequenceData, *, require_all: bool = True
-) -> torch.Tensor:
-    """Match each evaluated one-hot row ``(L, 4)`` to a sequence by its fill pattern.
+def owner_of_rows(seen: torch.Tensor, batch: MaskedBatch) -> torch.Tensor:
+    """Match evaluated one-hot rows ``(rows, L, 4)`` to a sequence by their fill bases.
 
-    Every row must carry exactly one sequence's padding rows as ``ONEHOT_PAD`` and that
-    sequence's N positions as ``ONEHOT_N``. With ``require_all`` every sequence must be
-    matched by at least one row; pass False for a single batch, which may hold only some
-    sequences. Returns the matched sequence index per row ``(rows,)``.
+    Fill positions are never shuffled or substituted, so a row's bases there identify the
+    sequence it came from. Every row must match exactly one sequence; returns ``(rows,)``.
     """
-    from regrex.utils.sequence_encoding import N_INDEX, ONEHOT_N, ONEHOT_PAD
-
-    fills = ~seq_data.content_mask  # (B, L)
-    is_n = seq_data.integer_encoded == N_INDEX  # (B, L)
-    pad_rows = (seen == torch.tensor(ONEHOT_PAD)).all(dim=-1)  # (rows, L)
-    n_rows = (seen == torch.tensor(ONEHOT_N)).all(dim=-1)  # (rows, L)
-
-    matches = (pad_rows.unsqueeze(1) == fills.unsqueeze(0)).all(dim=-1)  # (rows, B)
-    assert torch.all(matches.sum(dim=1) == 1), "a row's padding pattern matches no sequence or several"
-    owner = matches.int().argmax(dim=1)
-    if require_all:
-        assert set(owner.tolist()) == set(range(fills.shape[0])), "some sequence was never evaluated"
-    assert torch.equal(n_rows & ~pad_rows, is_n[owner]), "a row's N positions do not match its sequence"
-    return owner
+    bases = seen.argmax(dim=-1)  # (rows, L)
+    matches = torch.stack(
+        [
+            (bases[:, ~mask] == idx[~mask]).all(dim=1)
+            for idx, mask in zip(batch.indices, batch.content_mask, strict=True)
+        ],
+        dim=1,
+    )  # (rows, B)
+    assert torch.all(matches.sum(dim=1) == 1), "a row's fill bases match no sequence or several"
+    return matches.int().argmax(dim=1)

@@ -4,10 +4,12 @@ Contract under test (RegRex #343): the Tangermeme adapter must
 
 * adapt Tangermeme's ``(B, 4, L)`` input to the canonical ``(B, L, 4)``
   :meth:`~regrex.models.base.BaseModel.forward_onehot` path, so real models run;
-* keep the explained input and its references faithful to the canonical encoding:
-  N stays ``ONEHOT_N`` and padding stays ``ONEHOT_PAD``, never a guessed base;
-* hand the caller's ``content_mask`` to models that consume one;
-* resolve species and track explicitly;
+* refuse padded input before the model runs, with an error that lists the caller's
+  options, instead of rewriting padding to a guessed base;
+* keep N as encoded, hold it fixed in the references and score it zero;
+* hand the caller's ``content_mask`` to models that consume one, row by row, and hold
+  fill positions fixed in the references and at zero in the scores;
+* resolve species and track explicitly, and explain the summed tracks for ``target=None``;
 * run the actual DeepLIFT rescale rule, which Tangermeme can only apply when the
   model's nonlinear modules are visible to its hooks.
 """
@@ -23,7 +25,7 @@ from regrex.interpretation import deep_lift_shap
 from regrex.utils.sequence_encoding import N_INDEX, NUM_BASES, ONEHOT_N, ONEHOT_PAD, indices_to_onehot
 from tests.interpretation.conftest import MultiSpeciesModel
 
-from .conftest import SEQ_LEN, assert_rows_keep_their_own_sequence
+from .conftest import SEQ_LEN, owner_of_rows
 
 N_SHUFFLES = 4
 
@@ -40,6 +42,7 @@ class TestRealModels:
     def test_runs_on_dilated_cnn(self, small_cnn, acgt_onehot):
         attributions = deep_lift_shap(small_cnn, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
         assert attributions.shape == acgt_onehot.shape
+        assert attributions.dtype == torch.float32
         assert torch.isfinite(attributions).all()
         assert attributions.abs().sum() > 0, "gradient did not reach the input"
 
@@ -73,76 +76,108 @@ class TestRealModels:
         assert attributions.abs().sum() > 0
 
 
-class TestAmbiguousPositions:
-    """N and padding are preserved, never substituted; the content mask reaches the model."""
+class TestPaddedInput:
+    """Padding is refused up front; nothing is substituted and the model never runs."""
 
-    def test_model_sees_canonical_n_and_padding_rows(self, recording_conv_model, padded_sequence):
+    def test_rejects_padding_before_calling_the_model(self, recording_conv_model, padded_sequence):
         X = padded_sequence.one_hot.permute(0, 2, 1).contiguous()
-        fill = ~padded_sequence.content_mask[0]
-        is_n = padded_sequence.integer_encoded[0] == N_INDEX
-        assert fill.any() and is_n.any(), "fixture must contain both padding and an interior N"
 
-        attributions = deep_lift_shap(recording_conv_model, X, target=0, n_shuffles=2, random_state=0, device="cpu")
+        with pytest.raises(ValueError) as excinfo:
+            deep_lift_shap(recording_conv_model, X, target=0, n_shuffles=2, random_state=0, device="cpu")
 
-        seen = torch.cat(recording_conv_model.seen_inputs)  # (rows, L, 4), channels-last
-        assert seen.shape[0] >= 1 + 2, "model saw neither the input nor its references"
-        pad_rows = torch.tensor(ONEHOT_PAD).expand(seen.shape[0], int(fill.sum()), NUM_BASES)
+        assert not recording_conv_model.seen_inputs, "the model was called on refused input"
+        msg = str(excinfo.value)
+        assert msg.startswith("deep_lift_shap cannot score")
+        assert "padding position(s)" in msg
+        assert "N position" not in msg, "N is allowed and must not be reported as refused"
+        for option in ("Crop each sequence", "flanking genome", "content_mask", "in_silico_mutagenesis"):
+            assert option in msg, f"error message does not offer: {option}"
+
+    def test_rejection_names_only_the_offending_sequence(self, recording_conv_model, acgt_onehot):
+        X = acgt_onehot.clone()
+        X[1, :, 5] = torch.tensor(ONEHOT_PAD)
+
+        with pytest.raises(ValueError, match=r"1 padding position\(s\) in sequence\(s\) 1\b"):
+            deep_lift_shap(recording_conv_model, X, target=0, n_shuffles=2, random_state=0, device="cpu")
+
+
+class TestN:
+    """N reaches the model as ``ONEHOT_N``, is never shuffled, and scores zero."""
+
+    def test_n_is_kept_held_fixed_and_scored_zero(self, recording_conv_model, n_sequence, capsys):
+        X = n_sequence.one_hot.permute(0, 2, 1).contiguous()
+        is_n = n_sequence.integer_encoded[0] == N_INDEX
+        assert is_n.any() and n_sequence.content_mask.all()
+
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", message="Convergence deltas too high", category=RuntimeWarning)
+            attributions = deep_lift_shap(
+                recording_conv_model, X, target=0, n_shuffles=N_SHUFFLES, random_state=0, device="cpu"
+            )
+
+        seen = torch.cat(recording_conv_model.seen_inputs)  # (rows, L, 4)
+        assert seen.shape[0] >= 1 + N_SHUFFLES
         n_rows = torch.tensor(ONEHOT_N).expand(seen.shape[0], int(is_n.sum()), NUM_BASES)
-        torch.testing.assert_close(seen[:, fill], pad_rows, msg="padding was rewritten before reaching the model")
-        torch.testing.assert_close(seen[:, is_n], n_rows, msg="N was rewritten before reaching the model")
+        torch.testing.assert_close(seen[:, is_n], n_rows, msg="N was rewritten or shuffled before reaching the model")
+        assert _reference_rows(seen, X.transpose(1, 2)).shape[0] == N_SHUFFLES, "references were not shuffled"
 
-        assert attributions.shape == X.shape
-        assert torch.all(attributions[0][:, fill] == 0), "padding positions must score zero"
         assert torch.all(attributions[0][:, is_n] == 0), "N positions must score zero"
-        assert attributions[0][:, padded_sequence.content_mask[0] & ~is_n].abs().sum() > 0
+        assert attributions[0][:, ~is_n].abs().sum() > 0
+        assert "must be one-hot" not in capsys.readouterr().out, "tangermeme's validation print leaked to stdout"
 
-    def test_content_mask_reaches_consuming_model(self, recording_cnn, padded_sequence):
-        X = padded_sequence.one_hot.permute(0, 2, 1).contiguous()
-        content_mask = padded_sequence.content_mask
 
-        deep_lift_shap(
+class TestContentMask:
+    """A mask over real-base flanks is accepted; fill is held fixed, scored zero, and reaches the model."""
+
+    def test_content_mask_reaches_consuming_model(self, recording_cnn, masked_sequence):
+        attributions = deep_lift_shap(
             recording_cnn,
-            X,
+            masked_sequence.X,
             target=0,
             n_shuffles=2,
             random_state=0,
             device="cpu",
-            content_mask=content_mask,
+            content_mask=masked_sequence.content_mask,
         )
 
         assert recording_cnn.seen_masks, "model was never called through forward_onehot"
         for seen in recording_cnn.seen_masks:
             assert seen is not None, "content_mask was dropped on the way to the model"
             # Every evaluated row (input or reference) keeps the explained input's mask.
-            assert torch.equal(seen, content_mask[0].expand(seen.shape[0], -1))
+            assert torch.equal(seen, masked_sequence.content_mask[0].expand(seen.shape[0], -1))
 
-    def test_each_row_keeps_its_own_n_and_padding(self, recording_conv_model, padded_pair):
-        """Two sequences with different fill patterns, batched so Tangermeme mixes their pairs."""
-        X = padded_pair.one_hot.permute(0, 2, 1).contiguous()
+        fill = ~masked_sequence.content_mask[0]
+        assert torch.all(attributions[0][:, fill] == 0), "fill positions must score zero"
+        assert attributions[0][:, ~fill].abs().sum() > 0
 
-        attributions = deep_lift_shap(
-            recording_conv_model, X, target=0, n_shuffles=2, batch_size=3, random_state=0, device="cpu"
+    def test_fill_positions_are_held_fixed_in_references(self, recording_conv_model, masked_sequence):
+        deep_lift_shap(
+            recording_conv_model,
+            masked_sequence.X,
+            target=0,
+            n_shuffles=N_SHUFFLES,
+            random_state=0,
+            device="cpu",
+            content_mask=masked_sequence.content_mask,
         )
 
         seen = torch.cat(recording_conv_model.seen_inputs)  # (rows, L, 4)
-        assert_rows_keep_their_own_sequence(seen, padded_pair)
+        explained = masked_sequence.X.transpose(1, 2)
+        references = _reference_rows(seen, explained)
+        assert references.shape[0] == N_SHUFFLES, "references were not shuffled"
+        fill = ~masked_sequence.content_mask[0]
+        torch.testing.assert_close(
+            references[:, fill], explained[:, fill].expand(N_SHUFFLES, -1, -1), msg="fill was shuffled"
+        )
 
-        fill = ~padded_pair.content_mask
-        is_n = padded_pair.integer_encoded == N_INDEX
-        for i in range(X.shape[0]):
-            assert torch.all(attributions[i][:, fill[i]] == 0), f"sequence {i}: padding must score zero"
-            assert torch.all(attributions[i][:, is_n[i]] == 0), f"sequence {i}: N must score zero"
-            assert attributions[i][:, ~fill[i] & ~is_n[i]].abs().sum() > 0
-
-    def test_each_row_gets_its_own_content_mask(self, recording_cnn, padded_pair):
-        """The mask handed to the model must belong to the sequence each row came from."""
-        X = padded_pair.one_hot.permute(0, 2, 1).contiguous()
-        content_mask = padded_pair.content_mask
+    def test_each_row_gets_its_own_content_mask(self, recording_cnn, masked_pair):
+        """Two sequences with different masks, batched so Tangermeme mixes their pairs."""
+        content_mask = masked_pair.content_mask
         assert not torch.equal(content_mask[0], content_mask[1])
 
         deep_lift_shap(
             recording_cnn,
-            X,
+            masked_pair.X,
             target=0,
             n_shuffles=2,
             batch_size=3,
@@ -154,9 +189,10 @@ class TestAmbiguousPositions:
         assert recording_cnn.seen_inputs, "model was never called through forward_onehot"
         for x, mask in zip(recording_cnn.seen_inputs, recording_cnn.seen_masks, strict=True):
             assert mask is not None, "content_mask was dropped on the way to the model"
-            owner = assert_rows_keep_their_own_sequence(x, padded_pair, require_all=False)
+            owner = owner_of_rows(x, masked_pair)
             assert torch.equal(mask, content_mask[owner]), "a row travelled with another sequence's mask"
-        assert_rows_keep_their_own_sequence(torch.cat(recording_cnn.seen_inputs), padded_pair)
+        owners = owner_of_rows(torch.cat(recording_cnn.seen_inputs), masked_pair)
+        assert set(owners.tolist()) == {0, 1}, "some sequence was never evaluated"
 
 
 class TestTargetNone:

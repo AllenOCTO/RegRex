@@ -13,6 +13,7 @@ import numpy as np
 
 from regrex.data.inputs.base import BaseSequenceData
 from regrex.interpretation.tangermeme import marginalize
+from regrex.interpretation.tangermeme.inputs import require_scorable_onehot
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 
@@ -96,8 +97,9 @@ def run_marginalization_analysis(
             )
 
     # tangermeme uses channels-first one-hot (B, 4, L); seq_data.one_hot is channels-last.
-    # N and padding stay as encoded, and the content mask travels with every prediction.
+    # Padded sequences are refused once here, before any motif is evaluated; N is kept.
     sequences = seq_data.one_hot.permute(0, 2, 1).float().to(device)
+    require_scorable_onehot(sequences, caller="run_marginalization_analysis")
     content_mask = seq_data.content_mask.to(device)
 
     seq_length = sequences.shape[2]
