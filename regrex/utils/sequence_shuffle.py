@@ -195,6 +195,10 @@ def _fail(msg: str) -> None:
     raise ValueError(msg)
 
 
+def _is_int(value: object) -> bool:
+    return isinstance(value, (int, np.integer)) and not isinstance(value, bool)
+
+
 def _validate_mask(integer_encoded: torch.Tensor, shuffle_mask: torch.Tensor | None) -> torch.Tensor:
     concrete = (integer_encoded >= 0) & (integer_encoded < NUM_BASES)
     if shuffle_mask is None:
@@ -223,9 +227,9 @@ def _shuffle(
         _fail(f"Sequences must be a (B, L) tensor, got {getattr(integer_encoded, 'shape', type(integer_encoded))}")
     if integer_encoded.dtype == torch.bool or integer_encoded.is_floating_point() or integer_encoded.is_complex():
         _fail(f"Sequences must use an integer encoding, got dtype {integer_encoded.dtype}")
-    if isinstance(num_shuffles, bool) or not isinstance(num_shuffles, int) or num_shuffles < 1:
+    if not _is_int(num_shuffles) or num_shuffles < 1:
         _fail(f"num_shuffles must be a positive int, got {num_shuffles!r}")
-    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+    if not _is_int(seed) or seed < 0:
         _fail(f"seed must be a non-negative int, got {seed!r}")
     if gap_handling not in GAP_HANDLING_MODES:
         _fail(f"Unknown gap_handling {gap_handling!r}; choose from {GAP_HANDLING_MODES}")
@@ -238,11 +242,11 @@ def _shuffle(
     values = integer_encoded.detach().to("cpu", torch.int8).contiguous().numpy()
     selected = mask.detach().cpu().contiguous().numpy()
     if batch == 0 or length == 0:
-        out = np.broadcast_to(values[:, None, :], (batch, num_shuffles, length)).copy()
+        out = np.broadcast_to(values[:, None, :], (batch, int(num_shuffles), length)).copy()
     else:
         domain = _DINUCLEOTIDE_DOMAIN if dinucleotide else _MONONUCLEOTIDE_DOMAIN
-        keys = _row_keys(values, selected, seed, domain)
-        out = _shuffle_kernel(values, selected, keys, num_shuffles, gap_handling == "join", dinucleotide)
+        keys = _row_keys(values, selected, int(seed), domain)
+        out = _shuffle_kernel(values, selected, keys, int(num_shuffles), gap_handling == "join", dinucleotide)
     return torch.from_numpy(out).to(device=integer_encoded.device, dtype=integer_encoded.dtype)
 
 
