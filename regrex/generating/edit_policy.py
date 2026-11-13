@@ -144,6 +144,15 @@ class EditAccounting:
         Returns:
             Integer edit counts of shape ``(B,)``.
         """
+        return self._changed_positions(candidates, comparison=comparison).sum(dim=1)
+
+    def _changed_positions(
+        self,
+        candidates: torch.Tensor,
+        *,
+        comparison: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Return the counted edits of each candidate as a mask of shape ``(B, L)``."""
         comparison = self._edit_reference if comparison is None else comparison
         self._validate_comparison(comparison, "comparison")
         self._validate_candidates(candidates)
@@ -151,7 +160,7 @@ class EditAccounting:
         candidate_indices = self.discrete_indices(candidates)
         comparison_indices = self.discrete_indices(comparison).expand(candidates.shape[0], -1)
         changed = candidate_indices != comparison_indices
-        return (changed & self._valid_position_mask.unsqueeze(0)).sum(dim=1)
+        return changed & self._valid_position_mask.unsqueeze(0)
 
     def diagnostics(self, initialization: torch.Tensor, candidates: torch.Tensor) -> EditDiagnostics:
         """Measure cumulative edits and edits made during the current stage."""
@@ -164,6 +173,84 @@ class EditAccounting:
             stage_counts=stage_counts,
             stage_fractions=stage_counts / self.design_length,
         )
+
+    def project_within_budget(
+        self,
+        candidates: torch.Tensor,
+        allowance: int,
+        *,
+        priority: torch.Tensor,
+        revertible: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Revert each candidate's least preferred edits until *allowance* holds.
+
+        Counted edits against the persistent reference are ranked by *priority*,
+        highest first, and the ones that do not fit the allowance are set back to
+        the reference base. The reverted difference is detached, so a gradient
+        still reaches every position the caller sampled: an optimizer searching
+        through this projection keeps the signal that would have proposed the
+        reverted edit, and spends its allowance on the edits it prefers.
+
+        Args:
+            candidates: Candidate sequences of shape ``(B, 4, L)``.
+            allowance: Counted edits each candidate may keep.
+            priority: Finite keep-preference per position, shape ``(B, L)``.
+                Larger values are kept first; ties resolve by position, lowest
+                index first, so one priority always projects to one result.
+            revertible: Optional positions this projection may revert, shape
+                ``(L,)``. Edits elsewhere still count against the allowance but
+                are kept, which is how frozen positions hold their value.
+
+        Returns:
+            Candidates of shape ``(B, 4, L)`` keeping at most ``allowance``
+            counted edits, less whatever edits outside *revertible* consume.
+            Edits that cannot be reverted can therefore leave a candidate above
+            the allowance, which :meth:`apply_hard_budget` still refuses.
+
+        Raises:
+            ValueError: ``allowance`` is not a nonnegative integer, or *priority*
+                or *revertible* does not match the candidates.
+        """
+        self._validate_candidates(candidates)
+        if isinstance(allowance, bool) or not isinstance(allowance, Integral) or allowance < 0:
+            msg = f"allowance must be a nonnegative integer, got {allowance!r}"
+            logger.error(msg)
+            raise ValueError(msg)
+        expected = (candidates.shape[0], self.design_length)
+        if priority.shape != expected:
+            msg = f"priority must have shape {expected}, got {tuple(priority.shape)}"
+            logger.error(msg)
+            raise ValueError(msg)
+        if not bool(torch.isfinite(priority).all()):
+            # Non-finite priorities would tie with the sentinel that orders
+            # unrevertible positions last, making the retained set arbitrary.
+            msg = "priority must be finite at every position"
+            logger.error(msg)
+            raise ValueError(msg)
+
+        changed = self._changed_positions(candidates)
+        if revertible is None:
+            allowed = changed
+        else:
+            if revertible.dtype != torch.bool or revertible.shape != (self.design_length,):
+                msg = f"revertible must be boolean with shape ({self.design_length},)"
+                logger.error(msg)
+                raise ValueError(msg)
+            allowed = changed & revertible.to(candidates.device).unsqueeze(0)
+
+        kept_elsewhere = (changed & ~allowed).sum(dim=1)
+        room = (int(allowance) - kept_elsewhere).clamp(min=0)
+        preference = priority.detach().to(torch.float32)
+        sentinel = torch.full_like(preference, torch.finfo(torch.float32).min)
+        scores = torch.where(allowed, preference, sentinel)
+        order = torch.argsort(scores, dim=1, descending=True, stable=True)
+        rank = torch.argsort(order, dim=1, stable=True)
+        revert = allowed & (rank >= room.unsqueeze(1))
+        if not bool(revert.any()):
+            return candidates
+        reference = self._edit_reference.expand_as(candidates)
+        # Detached so the projection changes the sampled value, not the gradient.
+        return candidates + ((reference - candidates) * revert.unsqueeze(1)).detach()
 
     def apply_hard_budget(
         self,

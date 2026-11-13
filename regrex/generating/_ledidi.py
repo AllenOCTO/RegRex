@@ -13,6 +13,8 @@ import math
 import time
 from collections.abc import Callable, Mapping
 from copy import deepcopy
+from dataclasses import dataclass
+from numbers import Integral
 from typing import Any
 
 import torch
@@ -20,12 +22,50 @@ from ledidi import Ledidi
 
 from regrex.generating._composition import executed_module_recipe, replayable_setting
 from regrex.generating._methods import OWNED_METHOD_KEYS, GeneratorResult, GeneratorSetup
-from regrex.generating.edit_policy import EditAccounting, frozen_positions
+from regrex.generating.edit_policy import EditAccounting, frozen_positions, resolve_edit_allowance
 from regrex.generating.loss_composition import LOSS_DIAGNOSTIC_NAMES, NormalizedLossComposition
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import N_INDEX, one_hot_to_indices
 
 logger = setup_logger(__name__)
+
+
+@dataclass(frozen=True)
+class _SampledEditBudget:
+    """The hard cap every sampled batch is projected onto during a Ledidi run.
+
+    Ledidi optimizes a continuous weight matrix and samples one-hot sequences from
+    it, so a cap binds only where that sampling happens. Projecting every sampled
+    batch onto the allowance makes the candidates the oracle scores feasible at
+    every step, including the draws taken after fitting, which is what lets a
+    capped run search for a useful design instead of filtering one afterwards.
+    """
+
+    accounting: EditAccounting
+    #: A snapshot, as :class:`EditAccounting` keeps one: what the run counts against
+    #: and what the preference below compares to must not be two different sequences.
+    reference: torch.Tensor
+    allowance: int
+    #: Positions the projection may revert: everything the run does not freeze.
+    revertible: torch.Tensor | None
+
+    def project(self, sampled: torch.Tensor, probabilities: torch.Tensor) -> torch.Tensor:
+        """Keep the edits the current distribution prefers and revert the rest.
+
+        An edit's preference is how much probability the sampled base holds over
+        the reference base at that position, so the allowance goes to the edits
+        the optimizer learned to want rather than to the earliest positions.
+        """
+        with torch.no_grad():
+            chosen = (probabilities * sampled).sum(dim=1)
+            original = (probabilities * self.reference).sum(dim=1)
+            priority = chosen - original
+        return self.accounting.project_within_budget(
+            sampled,
+            self.allowance,
+            priority=priority,
+            revertible=self.revertible,
+        )
 
 
 def _validate_zero_legacy_weight(raw_weight: Any, parameter_name: str) -> None:
@@ -50,9 +90,10 @@ class LedidiWithCallback(Ledidi):
         min_improvement: float = 1e-4,
         trajectory_interval: int | None = None,
         loss_balance: NormalizedLossComposition | None = None,
+        edit_allowance: int | None = None,
         **kwargs: Any,
     ) -> None:
-        """Initialize Ledidi observability options.
+        """Initialize Ledidi observability options and its hard edit cap.
 
         Args:
             callback: Optional callable invoked after every optimization step.
@@ -62,7 +103,17 @@ class LedidiWithCallback(Ledidi):
                 1 and every N iterations. ``None`` disables capture.
             loss_balance: Optional normalized output/edit-loss composition.
                 Omission preserves Ledidi's canonical ``output_loss + l * input_loss``.
+            edit_allowance: Counted edits every sampled sequence may make against
+                the persistent reference, or ``None`` for an unbounded search.
+                The public arguments ``max_edits`` and ``max_edit_fraction`` own
+                this value; :meth:`fit_transform` binds it to the reference.
         """
+        if edit_allowance is not None and (
+            isinstance(edit_allowance, bool) or not isinstance(edit_allowance, Integral) or edit_allowance < 0
+        ):
+            msg = f"edit_allowance must be a nonnegative integer or null, got {edit_allowance!r}"
+            logger.error(msg)
+            raise ValueError(msg)
         if not math.isfinite(min_improvement) or min_improvement < 0:
             msg = "min_improvement must be finite and non-negative"
             logger.error(msg)
@@ -96,6 +147,8 @@ class LedidiWithCallback(Ledidi):
         self.min_improvement = min_improvement
         self.trajectory_interval = trajectory_interval
         self.loss_balance = loss_balance
+        self.edit_allowance = None if edit_allowance is None else int(edit_allowance)
+        self._edit_budget: _SampledEditBudget | None = None
         if self.trajectory_interval is not None:
             self._trajectory_output_loss_reduction()
 
@@ -105,13 +158,69 @@ class LedidiWithCallback(Ledidi):
         Freezing logits only fixes a categorical base. Uniform padding still draws
         a base, and all-zero N has no categorical state to freeze. Restoring the
         actual input here also applies during optimization and trajectory capture.
+
+        A configured edit allowance is applied to the same sampled batch, so every
+        sequence this designer hands out respects the cap.
         """
         sampled = super().forward(X)
-        if self.input_mask is None:
+        if self.input_mask is not None:
+            frozen = torch.zeros(X.shape[-1], dtype=torch.bool, device=X.device)
+            frozen[self.input_mask] = True
+            sampled = torch.where(frozen[None, None, :], X.expand_as(sampled), sampled)
+        if self.edit_allowance is None:
             return sampled
-        frozen = torch.zeros(X.shape[-1], dtype=torch.bool, device=X.device)
-        frozen[self.input_mask] = True
-        return torch.where(frozen[None, None, :], X.expand_as(sampled), sampled)
+        if self._edit_budget is None:
+            msg = "fit_transform binds the edit allowance to its reference; call it before sampling"
+            logger.error(msg)
+            raise RuntimeError(msg)
+        with torch.no_grad():
+            probabilities = self._sampling_probabilities(X)
+        return self._edit_budget.project(sampled, probabilities)
+
+    def _sampling_probabilities(self, X: torch.Tensor) -> torch.Tensor:
+        """Return the per-base sampling distribution of shape ``(1, 4, L)``."""
+        # Positive tau changes the Gumbel-softmax relaxation, not the hard draw.
+        return torch.softmax(torch.log(X + self.eps) + self.weights, dim=1)
+
+    def _bind_edit_budget(
+        self,
+        X: torch.Tensor,
+        edit_reference: torch.Tensor,
+        edit_accounting: EditAccounting,
+    ) -> None:
+        """Bind a configured allowance to this run's reference and frozen positions.
+
+        Raises:
+            ValueError: The initialization already exceeds the allowance. Its
+                edits are the run's starting point, so no projection can undo
+                them without discarding the stage the caller asked to continue.
+        """
+        self._edit_budget = None
+        if self.edit_allowance is None:
+            return
+        initial_edits = int(edit_accounting.edit_counts(X).item())
+        if initial_edits > self.edit_allowance:
+            msg = (
+                f"Ledidi initialization makes {initial_edits} edits against the persistent reference, "
+                f"above the edit allowance {self.edit_allowance}; start from a feasible sequence or raise the budget"
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        revertible: torch.Tensor | None = None
+        if self.input_mask is not None:
+            revertible = torch.ones(X.shape[-1], dtype=torch.bool, device=X.device)
+            revertible[self.input_mask] = False
+        if self.edit_allowance == 0:
+            logger.warning(
+                "Ledidi runs with an edit allowance of 0: every candidate keeps the reference base at every "
+                "counted position, so the run reports the reference rather than a design."
+            )
+        self._edit_budget = _SampledEditBudget(
+            accounting=edit_accounting,
+            reference=edit_reference.detach().clone(),
+            allowance=self.edit_allowance,
+            revertible=revertible,
+        )
 
     def _trajectory_output_loss_reduction(self) -> str:
         """Return the explicit scalar aggregation used by the output loss."""
@@ -312,6 +421,7 @@ class LedidiWithCallback(Ledidi):
         edit_reference = X if edit_reference is None else edit_reference
         edit_accounting = EditAccounting(edit_reference, content_mask=content_mask)
         edit_accounting.diagnostics(X, X)
+        self._bind_edit_budget(X, edit_reference, edit_accounting)
 
         optimizer = torch.optim.AdamW((self.weights,), lr=self.lr)
         history = {
@@ -428,7 +538,7 @@ class LedidiWithCallback(Ledidi):
                     sampled_sequence_indices = torch.as_tensor(one_hot_to_indices(X_hat.permute(0, 2, 1)))
                     sampled_edit_count = edit_accounting.edit_counts(X_hat)
                     best_sample_index = int(sampled_total_loss.argmin().item())
-                    probabilities = torch.softmax((torch.log(X + self.eps) + self.weights) / self.tau, dim=1)
+                    probabilities = self._sampling_probabilities(X)
                     history["trajectory"].append(
                         {
                             "iteration": iteration,
@@ -542,6 +652,7 @@ def ledidi_with_callback(
     callback: Callable | None = None,
     edit_reference: torch.Tensor | None = None,
     content_mask: torch.Tensor | None = None,
+    edit_allowance: int | None = None,
     **kwargs: Any,
 ) -> torch.Tensor | list:
     """
@@ -571,6 +682,9 @@ def ledidi_with_callback(
             cumulative edit penalties; defaults to ``X`` for single-stage use.
         content_mask: Authoritative biological positions of shape ``(1, L)``
             used for edit penalties and diagnostics against the persistent reference.
+        edit_allowance: Counted edits every sampled sequence may make against the
+            persistent reference, or ``None`` for an unbounded search. Each draw,
+            during and after fitting, is projected onto this cap.
         **kwargs: Passed to ``LedidiWithCallback``.
 
     Returns:
@@ -615,7 +729,12 @@ def ledidi_with_callback(
 
         for _j in range(n_repeats):
             designer = LedidiWithCallback(
-                model, shape=X.shape[-2:], return_history=return_history, callback=callback, **kwargs
+                model,
+                shape=X.shape[-2:],
+                return_history=return_history,
+                callback=callback,
+                edit_allowance=edit_allowance,
+                **kwargs,
             ).to(device)
             X_bar_ = designer.fit_transform(X, y_bar_i, edit_reference=edit_reference, content_mask=content_mask)
 
@@ -721,14 +840,27 @@ class LedidiAdapter:
         """Ledidi optimizes against any differentiable oracle."""
 
     def run(self, setup: GeneratorSetup) -> GeneratorResult:
-        """Fit the designer and return its candidates, history and the parameters it ran with."""
+        """Fit the designer and return its candidates, history and the parameters it ran with.
+
+        A hard cap is resolved here and enforced while the designer samples, so
+        the run searches inside the budget instead of filtering candidates once
+        the optimization has already been paid for. The allowance is derived from
+        the run's own ``max_edits``/``max_edit_fraction`` and is therefore not a
+        method parameter; the record keeps it with the rest of the budget.
+        """
         parameters = dict(setup.parameters)
         parameters["return_history"] = True
         if setup.objective is not None:
             parameters["output_loss"] = setup.objective
         if setup.loss_balance is not None:
             parameters["loss_balance"] = setup.loss_balance
-        logger.info(f"Running ledidi optimization on {setup.reference.shape[-1]} bp sequence...")
+        allowance = resolve_edit_allowance(
+            setup.reference.shape[-1],
+            max_edits=setup.max_edits,
+            max_edit_fraction=setup.max_edit_fraction,
+        )
+        budget = "no edit cap" if allowance is None else f"at most {allowance} edits"
+        logger.info(f"Running ledidi optimization on {setup.reference.shape[-1]} bp sequence ({budget})...")
         result = ledidi_with_callback(
             setup.logged_oracle,
             setup.initialization,
@@ -736,6 +868,7 @@ class LedidiAdapter:
             callback=setup.callback,
             edit_reference=setup.reference if setup.staged else None,
             content_mask=setup.content_mask,
+            edit_allowance=allowance,
             **parameters,
         )
         history: Any
