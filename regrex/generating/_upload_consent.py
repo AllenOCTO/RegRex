@@ -27,6 +27,17 @@ SEQUENCE_ARTIFACT_NAME = "designed_sequences"
 #: ``Generation.to_yaml`` writes into a replay job.
 _INLINE_SEQUENCE_KEYS = frozenset({"sequences", "integer_encoded"})
 
+#: Bundled constructors whose first Hydra positional argument is inline sequence content.
+_POSITIONAL_SEQUENCE_TARGETS = frozenset(
+    {
+        "regrex.data.inputs.sequences.YamlSequenceProvider",
+        "regrex.data.inputs.sequence_data.SequenceData",
+        "regrex.data.inputs.sequence_data.SequenceData.from_model",
+        "regrex.data.inputs.sequence_data.SequenceData.from_integer_encoded",
+        "regrex.data.inputs.sequence_data.SequenceData.from_integer_encoded_with_model",
+    }
+)
+
 #: What a withheld inline value is replaced with in the run config sent to W&B.
 WITHHELD_SEQUENCE_VALUE = "<withheld: upload_sequences is false>"
 
@@ -69,6 +80,15 @@ def _withheld(value: Any) -> Any:
         for key, item in value.items():
             if key in _INLINE_SEQUENCE_KEYS and item is not None:
                 withheld[key] = WITHHELD_SEQUENCE_VALUE
+            elif (
+                key == "_args_"
+                and value.get("_target_") in _POSITIONAL_SEQUENCE_TARGETS
+                and isinstance(item, list | tuple)
+            ):
+                withheld[key] = [
+                    WITHHELD_SEQUENCE_VALUE if index == 0 and arg is not None else _withheld(arg)
+                    for index, arg in enumerate(item)
+                ]
             else:
                 withheld[key] = _withheld(item)
         return withheld

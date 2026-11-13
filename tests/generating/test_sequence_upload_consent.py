@@ -272,6 +272,39 @@ def test_inline_sequences_are_withheld_from_the_wandb_config_without_consent():
     assert wandb_run_config(config, upload_sequences=True) == config
 
 
+@pytest.mark.parametrize(
+    ("target", "args"),
+    [
+        ("regrex.data.inputs.sequences.YamlSequenceProvider", [[START]]),
+        ("regrex.data.inputs.sequence_data.SequenceData", [[START], len(START)]),
+        ("regrex.data.inputs.sequence_data.SequenceData.from_model", [[START], {"model": "oracle"}]),
+        (
+            "regrex.data.inputs.sequence_data.SequenceData.from_integer_encoded",
+            [{"_target_": "torch.tensor", "_args_": [[[0, 1, 2, 3]]]}, 4],
+        ),
+        (
+            "regrex.data.inputs.sequence_data.SequenceData.from_integer_encoded_with_model",
+            [{"_target_": "torch.tensor", "_args_": [[[0, 1, 2, 3]]]}, {"model": "oracle"}],
+        ),
+    ],
+)
+def test_positional_sequences_are_withheld_in_nested_configs(target, args):
+    config = {
+        "providers": [{"_target_": target, "_args_": args}],
+        "file": {"_target_": "regrex.data.inputs.sequences.FileSequenceProvider", "_args_": ["/data/start.fa"]},
+        "random": {"_target_": "regrex.data.inputs.sequences.RandomSequenceProvider", "_args_": [16, 3]},
+    }
+
+    sent = wandb_run_config(config, upload_sequences=False)
+
+    assert sent["providers"][0]["_args_"] == [WITHHELD_SEQUENCE_VALUE, *args[1:]]
+    assert sent["providers"][0]["_target_"] == target
+    assert sent["file"] == config["file"] and sent["random"] == config["random"]
+    assert config["providers"][0]["_args_"] == args
+    assert args[0] != WITHHELD_SEQUENCE_VALUE
+    assert wandb_run_config(config, upload_sequences=True) == config
+
+
 @pytest.mark.parametrize("value", ["false", 1, None])
 def test_the_wandb_config_needs_a_real_consent(value):
     with pytest.raises(TypeError):
@@ -339,11 +372,16 @@ def _cli_config(tmp_path: Path, *, upload_sequences: bool) -> Any:
 
 
 @pytest.mark.parametrize("consent", [False, True])
-def test_a_cli_run_sends_sequences_only_with_consent(remote, tmp_path, consent):
-    main.__wrapped__(_cli_config(tmp_path, upload_sequences=consent))
+@pytest.mark.parametrize("positional", [False, True])
+def test_a_cli_run_sends_sequences_only_with_consent(remote, tmp_path, consent, positional):
+    config = _cli_config(tmp_path, upload_sequences=consent)
+    if positional:
+        config.data["_args_"] = [config.data.pop("sequences")]
+    main.__wrapped__(config)
 
     [sent] = remote.init_configs
-    assert sent["data"]["sequences"] == ([START] if consent else WITHHELD_SEQUENCE_VALUE)
+    inline = sent["data"]["_args_"][0] if positional else sent["data"]["sequences"]
+    assert inline == ([START] if consent else WITHHELD_SEQUENCE_VALUE)
     assert sent["logger"]["upload_sequences"] is consent
     assert [artifact.name for artifact in remote.uploaded] == ([SEQUENCE_ARTIFACT_NAME] if consent else [])
     assert any("design/summary" in payload for payload in remote.logged)
@@ -351,7 +389,7 @@ def test_a_cli_run_sends_sequences_only_with_consent(remote, tmp_path, consent):
         assert _leaked(remote.logged, _run_sequences(tmp_path / "run")) == []
     # The local record keeps the full config and the consent as provenance.
     recorded = yaml.safe_load((tmp_path / "run" / "generation.yaml").read_text())
-    assert recorded["config"]["data"]["sequences"] == [START]
+    assert recorded["config"]["data"] == OmegaConf.to_container(config.data)
     assert recorded["config"]["logger"]["upload_sequences"] is consent
 
 
@@ -370,7 +408,9 @@ def test_without_consent_wandb_captures_no_metadata_or_console():
 INVALID = "ACGTTGCAXCGGTCAT"
 
 
-def _cli_process(tmp_path: Path, sequence: str, *, consent: bool) -> tuple[subprocess.CompletedProcess[str], Path]:
+def _cli_process(
+    tmp_path: Path, sequence: str, *, consent: bool, positional: bool = False
+) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run ``python -m regrex.generate`` in a fresh process, with *sequence* as a command-line override.
 
     W&B runs for real in offline mode: it writes everything it would sync under
@@ -381,6 +421,8 @@ def _cli_process(tmp_path: Path, sequence: str, *, consent: bool) -> tuple[subpr
     job.parent.mkdir()
     config = OmegaConf.to_container(_cli_config(tmp_path, upload_sequences=False))
     config["data"]["sequences"] = ["N" * len(START)]  # replaced on the command line
+    if positional:
+        config["data"]["_args_"] = [config["data"].pop("sequences")]
     job.write_text(yaml.safe_dump(config))
     directory = tmp_path / "wandb"
     directory.mkdir()
@@ -400,7 +442,7 @@ def _cli_process(tmp_path: Path, sequence: str, *, consent: bool) -> tuple[subpr
         "regrex.generate",
         f"--config-dir={job.parent}",
         f"--config-name={job.stem}",
-        f"data.sequences=[{sequence}]",
+        f"data._args_=[[{sequence}]]" if positional else f"data.sequences=[{sequence}]",
         f"logger.upload_sequences={str(consent).lower()}",
         f"hydra.run.dir={tmp_path / 'hydra'}",
     ]
@@ -418,13 +460,15 @@ def _captured(directory: Path, text: str) -> list[str]:
 
 
 @pytest.mark.parametrize("consent", [False, True])
-def test_a_cli_process_gives_wandb_an_inline_sequence_only_with_consent(tmp_path, consent):
-    completed, directory = _cli_process(tmp_path, START, consent=consent)
+@pytest.mark.parametrize("positional", [False, True])
+def test_a_cli_process_gives_wandb_an_inline_sequence_only_with_consent(tmp_path, consent, positional):
+    completed, directory = _cli_process(tmp_path, START, consent=consent, positional=positional)
     assert completed.returncode == 0, completed.stderr[-3000:]
     assert _captured(directory, "design/summary"), "the run reported nothing to W&B"
     if consent:
         # Positive control: W&B's metadata holds the override as typed, not just the config.
-        assert _captured(directory, f"data.sequences=[{START}]")
+        override = f"data._args_=[[{START}]]" if positional else f"data.sequences=[{START}]"
+        assert _captured(directory, override)
     else:
         assert _captured(directory, START) == []
         assert _captured(directory, WITHHELD_SEQUENCE_VALUE)
