@@ -233,8 +233,11 @@ def _shuffle(
         _fail(f"seed must be a non-negative int, got {seed!r}")
     if gap_handling not in GAP_HANDLING_MODES:
         _fail(f"Unknown gap_handling {gap_handling!r}; choose from {GAP_HANDLING_MODES}")
-    if integer_encoded.numel() and bool(((integer_encoded < PADDING_INDEX) | (integer_encoded > N_INDEX)).any()):
-        _fail(f"Sequences hold values outside the canonical encoding [{PADDING_INDEX}, {N_INDEX}]")
+    if integer_encoded.numel():
+        # Compare as Python ints: a tensor comparison against -1 wraps to 255 for uint8.
+        low, high = (int(value) for value in torch.aminmax(integer_encoded))
+        if low < PADDING_INDEX or high > N_INDEX:
+            _fail(f"Sequences hold values outside the canonical encoding [{PADDING_INDEX}, {N_INDEX}]")
     mask = _validate_mask(integer_encoded, shuffle_mask)
 
     batch, length = integer_encoded.shape

@@ -314,6 +314,22 @@ def test_dtype_device_and_input_immutability(dtype):
     assert torch.equal(out, dinucleotide_shuffle(rows.long(), 3, seed=0).to(dtype))  # dtype-independent
 
 
+@pytest.mark.parametrize("name", list(SHUFFLES))
+def test_unsigned_input_matches_signed_and_keeps_dtype(name):
+    """A uint8 encoding (no padding) is valid; comparing it to -1 must not wrap to 255."""
+    shuffle = SHUFFLES[name]
+    signed = _rows(ROW_A, ROW_C)
+    unsigned = signed.to(torch.uint8)
+    out = shuffle(unsigned, 3, seed=2)
+    assert out.dtype == torch.uint8
+    assert torch.equal(out.long(), shuffle(signed, 3, seed=2))
+    for bad in (5, 255):
+        invalid = unsigned.clone()
+        invalid[0, 1] = bad
+        with pytest.raises(ValueError, match="canonical encoding"):
+            shuffle(invalid, 3, seed=2)
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
 def test_output_stays_on_input_device():
     rows = _rows(ROW_A).cuda()
