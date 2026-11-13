@@ -343,8 +343,9 @@ class BorzoiWrapper(BaseModel):
         Args:
             seq: Input sequence tensor (B, L, 4) (should match input_length)
             metadata: Metadata dict from GenomicRegionProvider.get_sequence()
-            species: Which species head to return (None = all heads of a species-keyed
-                model, or the only head). A species without a head raises before inference.
+            species: For species-keyed models (several heads, or any pretrained artifact),
+                which head to return (None = all); a species without a head raises before
+                inference. Ignored by a scratch single-head model.
             extract_design: If True, extract only bins corresponding to design region
 
         Returns:
@@ -367,8 +368,10 @@ class BorzoiWrapper(BaseModel):
         """
         from regrex.utils.sequence_utils import compute_output_bin_mapping, extract_sequence_signal
 
-        # Reject an absent species before running any head.
-        self._check_species(species)
+        # A species-keyed model rejects an absent species before running any head; a scratch
+        # single-head model ("head") carries no species identity and ignores it, like Enformer.
+        if not self.is_single_head:
+            self._check_species(species)
         output = self.forward(seq)
 
         # Handle multi-species output
@@ -420,7 +423,8 @@ class BorzoiWrapper(BaseModel):
             One-hot sequence, channels-last: ``(B, input_length, 4)``.
         species
             Which species head to use. Required for species-keyed models (several
-            heads, or any pretrained artifact); a species without a head raises.
+            heads, or any pretrained artifact), where a species without a head raises.
+            Ignored by a scratch single-head model, whose head has no species.
 
         Returns
         -------
@@ -438,8 +442,8 @@ class BorzoiWrapper(BaseModel):
                 raise ValueError(msg)
             self._check_species(species)
         else:
-            # Single-species: use the single head name; an explicit other species is rejected.
-            self._check_species(species)
+            # Single-species scratch model: its one head ("head") has no species identity, so
+            # ``species`` is ignored, as for Enformer. Pretrained artifacts are species-keyed.
             species = next(iter(self.output_heads))
         out = self._run_heads(x, [species])[species]
 

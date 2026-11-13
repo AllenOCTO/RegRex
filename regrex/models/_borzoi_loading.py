@@ -210,20 +210,32 @@ def _check_declared_heads(raw_config: Mapping[str, Any], heads: Mapping[str, int
             raise ValueError(msg)
 
 
+def combined_digest(state: Mapping[str, torch.Tensor], keys: list[str]) -> str:
+    """Return one SHA-256 over ``keys`` of *state*: each key with its :func:`tensor_digest`, sorted."""
+    combined = hashlib.sha256()
+    for key in sorted(keys):
+        combined.update(key.encode("utf-8"))
+        combined.update(tensor_digest(state[key]).encode("ascii"))
+    return combined.hexdigest()
+
+
 def load_verified_borzoi(
     model_name: str, *, revision: str | None = None, token: str | None = None
 ) -> tuple[Borzoi, dict[str, Any]]:
     """Load a pretrained Borzoi with every saved tensor placed and checked; return it and its audit.
 
-    The module is built on the CPU in the saved dtype with exactly the heads the artifact
-    holds (no spare randomly initialized head), so a human-only artifact yields a human-only
-    module. After a strict load every live parameter and persistent buffer is compared with
-    the saved tensor by ``torch.equal`` before any device move or cast.
+    The module is built on the CPU in float32 with exactly the heads the artifact holds (no
+    spare randomly initialized head), so a human-only artifact yields a human-only module; a
+    saved tensor of another dtype is rejected, not cast. After a strict load every live
+    parameter and persistent buffer is compared with the saved tensor by ``torch.equal``
+    before any device move or cast.
 
     Returns:
         The module in eval mode and the load record: ``artifact`` identity, ``dependency``
-        identity, ``heads`` (``{species: {"tracks", "tensors": {key: digest}}}``),
-        ``renamed_keys``, ``verified_tensors`` and ``audit`` (``"verified"``).
+        identity, ``trunk`` (``{"tensors": count, "digest"}``: :func:`combined_digest` of
+        every non-head tensor), ``heads`` (``{species: {"tracks", "tensors": {key: digest}}}``),
+        ``renamed_keys``, ``verified_tensors`` and ``audit`` (``"verified"``). Keys are
+        relative to the wrapper (``model.<state key>``).
 
     Raises:
         ValueError: Ambiguous or malformed heads, config/tensor disagreement, missing or
@@ -266,10 +278,12 @@ def load_verified_borzoi(
         raise ValueError(msg)
     model.eval()
 
+    trunk = {f"model.{key}": tensor for key, tensor in saved.items() if not key.startswith(NATIVE_HEAD_PREFIX)}
     record = {
         "loader": "regrex.models.borzoi.BorzoiWrapper.from_pretrained",
         "artifact": artifact.identity,
         "dependency": dependency_identity(),
+        "trunk": {"tensors": len(trunk), "digest": combined_digest(trunk, list(trunk))},
         "heads": {
             species: {
                 "tracks": tracks,

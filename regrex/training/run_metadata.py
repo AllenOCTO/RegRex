@@ -80,10 +80,13 @@ def pretrained_starts(module: torch.nn.Module) -> list[dict[str, Any]]:
 
     Each record is the verified load of a published artifact (see
     :attr:`regrex.models.base.BaseModel.pretrained_load`) plus ``module``, its path in
-    *module*. Each head gains ``as_loaded``: whether its tensors still have the digests
-    verified at load time. A head an adapter replaced, or one cut to a subset of tracks,
-    reports ``False``, so a new head never carries the artifact's pretrained claim.
+    *module*. The trunk and each head gain ``as_loaded``: whether the live tensors still
+    have the digests verified at load time. A head an adapter replaced, a trunk restored
+    from a checkpoint (resume, a second run on the same Model, a rebuilt fine-tuned module)
+    or weights cast to another dtype (``*-true`` precision) report ``False``, so a record
+    never vouches for weights that are not the artifact's.
     """
+    from regrex.models._borzoi_loading import combined_digest
     from regrex.models._model_state import tensor_digest
     from regrex.models.base import BaseModel
 
@@ -94,6 +97,12 @@ def pretrained_starts(module: torch.nn.Module) -> list[dict[str, Any]]:
             continue
         state = submodule.state_dict()
         entry = {"module": name, **copy.deepcopy(dict(record))}
+        head_keys = {key for head in entry["heads"].values() for key in head["tensors"]}
+        trunk_keys = [key for key in state if key not in head_keys]
+        trunk = entry["trunk"]
+        trunk["as_loaded"] = (
+            len(trunk_keys) == trunk["tensors"] and combined_digest(state, trunk_keys) == trunk["digest"]
+        )
         for head in entry["heads"].values():
             head["as_loaded"] = all(
                 key in state and tensor_digest(state[key]) == digest for key, digest in head["tensors"].items()

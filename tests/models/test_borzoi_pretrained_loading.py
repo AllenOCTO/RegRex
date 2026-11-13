@@ -123,6 +123,7 @@ class TestVerifiedLoad:
         }
         assert record["dependency"]["package"] == "borzoi-pytorch"
         assert record["verified_tensors"] == len(state)
+        assert record["trunk"]["tensors"] == len(state) - 2  # everything but the head's weight and bias
         assert record["renamed_keys"] == (
             {"human_head.weight": "_heads.human.weight", "human_head.bias": "_heads.human.bias"} if legacy else {}
         )
@@ -301,23 +302,23 @@ class TestAbsentSpecies:
 
 
 class TestScratchSingleHead:
-    """A scratch single-head model returns its tensor but rejects another explicit species."""
+    """A scratch single-head model ("head", no species identity) ignores ``species``, like Enformer.
 
-    @pytest.fixture
-    def wrapper(self):
-        return BorzoiWrapper(
-            output_heads={"human": 2}, input_length=INPUT_LENGTH, output_bins=7, dim=32, depth=1, heads=1
-        ).eval()
+    The inference/interpretation configs default to ``species: human``; a scratch-trained
+    Borzoi must keep running with them. No pretrained claim is made for it.
+    """
 
-    def test_explicit_other_species_raises(self, wrapper):
-        assert wrapper.pretrained_load is None
+    def test_species_is_ignored_and_no_pretrained_claim(self):
+        from regrex.models.borzoi import create_borzoi
+
+        wrapper = create_borzoi(["a", "b"], input_length=INPUT_LENGTH, output_bins=7, dim=32, depth=1, heads=1).eval()
+        assert wrapper.output_heads == {"head": 2} and wrapper.pretrained_load is None
+        x = _onehot()
         with torch.no_grad():
-            assert wrapper.forward_onehot(_onehot(), species="human").shape == (1, 7, 2)
-            assert wrapper.forward_onehot(_onehot()).shape == (1, 7, 2)
-        with pytest.raises(ValueError, match="Species 'mouse' not in model outputs. Available: \\['human'\\]"):
-            wrapper.forward_onehot(_onehot(), species="mouse")
-        with pytest.raises(ValueError, match="Species 'mouse' not in model outputs"):
-            wrapper.predict_on_sequence(_onehot(), metadata={}, species="mouse")
+            default = wrapper.forward_onehot(x)
+            assert default.shape == (1, 7, 2)
+            for species in ("human", "mouse"):
+                assert torch.equal(wrapper.forward_onehot(x, species=species), default)
 
 
 class TestHubResolution:
@@ -342,6 +343,20 @@ class TestHubResolution:
         assert artifact["requested_revision"] == "v1" and artifact["resolved_revision"] == self.COMMIT
         assert "secret-token" not in json.dumps(wrapper.pretrained_load)
 
+    def test_registry_revision_reaches_the_loader(self, tmp_path, monkeypatch):
+        from regrex.models import load_model
+
+        monkeypatch.setattr("regrex.models.borzoi.load_pretrained_target_names", lambda _file: ["a", "b", "c"])
+        registry = tmp_path / "registry.yaml"
+        registry.write_text(
+            "mine:\n  source: pretrained\n  architecture: borzoi\n  path: org/borzoi\n  revision: v2\n"
+            "  description: test\n"
+        )
+        with patch("huggingface_hub.snapshot_download", return_value=str(self._snapshot(tmp_path))) as download:
+            model = load_model("mine", registry_path=registry, device="cpu")
+        assert download.call_args.kwargs["revision"] == "v2"
+        assert model.pretrained_load["artifact"]["requested_revision"] == "v2"
+
     def test_zoo_name_loads_the_pinned_revision(self, tmp_path, monkeypatch):
         """The public zoo route used by Python and the CLI reaches the verified loader at the pin."""
         from regrex.models import load_model
@@ -361,9 +376,15 @@ class TestRunProvenance:
         wrapper = _load(path, targets)
         [start] = pretrained_starts(wrapper)
         assert start["module"] == "" and start["heads"]["human"]["as_loaded"] is True
+        assert start["trunk"]["as_loaded"] is True
         adapter = BorzoiAdapter(wrapper, num_tracks=2)
         [start] = pretrained_starts(adapter)
         assert start["module"] == "base_model" and start["heads"]["human"]["as_loaded"] is False
+        assert start["trunk"]["as_loaded"] is True  # the adapter changed only the head
+        with torch.no_grad():
+            wrapper.model.unet1[1].conv_layer.weight.add_(1.0)  # e.g. weights restored from a checkpoint
+        [start] = pretrained_starts(adapter)
+        assert start["trunk"]["as_loaded"] is False
         assert start["artifact"] == wrapper.pretrained_load["artifact"]
         assert pretrained_starts(BorzoiWrapper(output_heads={"human": 2}, output_bins=7, **TINY_WRAPPER)) == []
 
@@ -393,7 +414,7 @@ class TestRunProvenance:
             finetuning_config={
                 "pretrained_model": pretrained,
                 "adapter": {"_target_": "regrex.models.head_adapters.BorzoiAdapter"},
-                "freezing": {"unfreeze_groups": ["head"]},
+                "freezing": None,  # train the trunk too, so the resumed trunk is not the artifact's
             },
             input_length=INPUT_LENGTH,
         )
@@ -426,6 +447,7 @@ class TestRunProvenance:
         [start] = metadata.block["provenance"]["pretrained"]
         assert start["module"] == "model.base_model"
         assert start["heads"]["human"]["as_loaded"] is False  # the adapter's new head
+        assert start["trunk"]["as_loaded"] is True
         assert (
             start["artifact"]["weights_sha256"] == hashlib.sha256((path / "model.safetensors").read_bytes()).hexdigest()
         )
@@ -435,10 +457,44 @@ class TestRunProvenance:
         assert reloaded.run_metadata["provenance"]["pretrained"] == [start]
         trained = module.model.state_dict()
         assert all(torch.equal(value, trained[key]) for key, value in reloaded.state_dict().items())
-        # The frozen trunk is still the artifact's; the head is the run's.
+        # The reload holds the run's trunk and head, not the artifact's.
         live = reloaded.state_dict()
-        assert torch.equal(live["base_model.model.unet1.1.conv_layer.weight"], state["unet1.1.conv_layer.weight"])
+        assert not torch.equal(live["base_model.model.unet1.1.conv_layer.weight"], state["unet1.1.conv_layer.weight"])
         assert live["base_model.model._heads.human.weight"].shape == (2, 1920, 1)
+
+        # Full-state resume: the artifact is loaded again as a scaffold, then Lightning restores
+        # the run's weights before fit start; the record must not vouch for them.
+        resumed = BaseLightningModule(**module.hparams)
+        resumed_metadata = RunMetadata(OmegaConf.create({"seed": 0}))
+        resume = L.Trainer(
+            accelerator="cpu",
+            devices=1,
+            max_epochs=2,
+            logger=False,
+            enable_checkpointing=False,
+            enable_progress_bar=False,
+            enable_model_summary=False,
+            num_sanity_val_steps=0,
+            callbacks=[resumed_metadata],
+        )
+        resume.fit(resumed, train_dataloaders=loader, ckpt_path=str(checkpoint))
+        [start] = resumed_metadata.block["provenance"]["pretrained"]
+        assert start["trunk"]["as_loaded"] is False and start["heads"]["human"]["as_loaded"] is False
+
+    def test_adopted_checkpoint_drops_the_load_record(self, tmp_path, monkeypatch):
+        """After a run restores its best checkpoint, the Model's module is a checkpoint-loaded one."""
+        from regrex._config import _ConfigContext
+        from regrex.models._model_state import _ModelState
+
+        monkeypatch.setattr("regrex.models.borzoi.load_pretrained_target_names", lambda _file: ["a", "b", "c"])
+        snapshot = TestHubResolution()._snapshot(tmp_path)
+        with patch("huggingface_hub.snapshot_download", return_value=str(snapshot)):
+            state = _ModelState.from_checkpoint("borzoi-pretrained", checkpoint_source="auto", context=_ConfigContext())
+        assert state.module().pretrained_load is not None
+        best = tmp_path / "best.ckpt"
+        best.write_bytes(b"")
+        state.adopt_checkpoint(best, metadata=None)
+        assert state.module().pretrained_load is None
 
 
 TINY_WRAPPER = {"dim": 32, "depth": 1, "heads": 1, "input_length": INPUT_LENGTH}

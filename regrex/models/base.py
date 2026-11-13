@@ -262,7 +262,9 @@ class BaseModel(ABC, nn.Module):
     #: and dependency identity, the heads whose saved tensors were verified (with their digests)
     #: and the audit outcome. Only a verified native-weight loader sets it (see
     #: :func:`regrex.models._borzoi_loading.load_verified_borzoi`); it describes the weights at
-    #: load time, not edits made since. ``None`` for built, borrowed and checkpoint-loaded modules.
+    #: load time, not edits made since; :func:`regrex.training.run_metadata.pretrained_starts`
+    #: checks it against the live tensors when a run starts. ``None`` for built and borrowed
+    #: modules; checkpoint loaders and ``adopt_checkpoint`` clear it.
     pretrained_load: Mapping[str, Any] | None = None
 
     @abstractmethod
