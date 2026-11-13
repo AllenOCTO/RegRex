@@ -709,9 +709,10 @@ candidates change at most 10% of positions. The integer allowance is
 `floor(fraction * sequence_length)`, so a fraction below one position rounds to
 a zero allowance and the run reports the reference instead of a design. The hard
 cap is independent of the soft `loss_balance.edit_budget_fraction`: Ledidi
-enforces it while sampling, so a capped run returns the best design it found
-inside the budget, including with `l=0`, rather than designing freely and failing
-afterwards. The final measurement still refuses a candidate above the cap, which
+enforces it while sampling, so a capped run returns candidates within the budget,
+including with `l=0`, rather than designing freely and failing afterwards. It does
+not guarantee that each returned candidate is the best one found during the search.
+The final measurement still refuses a candidate above the cap, which
 now only happens when protected positions themselves carry the over-budget edits.
 
 ## Manual multi-stage design

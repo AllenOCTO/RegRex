@@ -106,8 +106,9 @@ print(f"insert at {insert_start}-{insert_start + len(SEQUENCE) - 1}, editable {E
 #   for every remaining cell type and `"none"` to keep them out of the objective.
 # - **`max_edits`** — substitutions allowed against the sequence you handed in. Changing
 #   one position repeatedly still counts once, and reverting it gives the edit back.
-#   Both optimizers search inside this cap, so a strict budget returns the best design
-#   found within it rather than filtering a search that ignored it.
+#   Both optimizers search inside this cap, so a strict budget returns candidates within
+#   it rather than filtering a search that ignored it. Ledidi's returned samples are not
+#   guaranteed to be the best candidates seen during optimization.
 #
 # Everything here is shared by both methods, so the comparison that follows changes the
 # optimizer and nothing else.
