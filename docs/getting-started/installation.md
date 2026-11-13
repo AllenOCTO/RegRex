@@ -1,14 +1,58 @@
 # Installation
 
-!!! tip "TL;DR"
+#### Choose your own adventure! (quickstart)
+
+1) Local environment install [(details)](#shell-install)
+
+!!! tip "Shell TL;DR"
     ```bash
     curl -LsSf https://astral.sh/uv/install.sh | sh
     git clone git@github.com:AllenOCTO/RegRex.git
     cd RegRex
+    cp dotenv .env # populate with appropriate values
     uv sync
     ```
 
-## Prerequisites
+2) Working inside a docker container [(details)](../infrastructure/docker.md)
+
+!!! tip "Docker TL:DR"
+    ```bash
+    git clone git@github.com:AllenOCTO/RegRex.git
+    cd RegRex/
+    cp dotenv .env # populate with appropriate values
+    docker build -t regrex:latest .
+    docker run --rm -it --gpus all regrex:latest .
+    ```
+
+3) Working in jupyter-lab
+   install your uv environment for regrex by following either 1 or 2 above
+   if working locally 
+
+    !!! tip "Jupyter from local shell"
+        ```bash
+        git clone git@github.com:AllenOCTO/RegRex.git
+        cd RegRex/
+        cp dotenv .env # populate with appropriate values
+        docker build -t regrex:latest .
+        uv run --env-file .env --group notebooks jupyter-lab
+        ```
+
+    for docker add the port to expose it when launching the container
+
+    !!! tip "JupyterLab inside a docker container"
+        ```bash
+        git clone git@github.com:AllenOCTO/RegRex.git
+        cd RegRex/
+        cp dotenv .env # populate with appropriate values
+        docker build -t regrex:latest .
+        docker run --rm -p 127.0.0.1:8888:8888 regrex:latest \
+            uv run --env-file .env --group notebooks jupyter-lab --ip=0.0.0.0 --port=8888 --no-browser
+        ```
+        if the machine is remote you will likely have ssh port forward from your machine to the server to connect your browser to the port.  
+
+# Installation in more Depth
+## Shell Install
+#### Prerequisites
 
 - Python 3.12+
 - CUDA 12.8+ (for GPU training, recommended)
@@ -18,7 +62,7 @@
   - MacOS: xcode-select --install
 - [uv](https://docs.astral.sh/uv/) package manager
 
-## Basic Install
+#### Basic Install
 
 ```bash
 # Install uv
