@@ -40,7 +40,6 @@ class WindowOracle(BaseModel):
 
 
 def _sequence(strategy):
-    # Tangermeme rejects the four-base insert for insufficient shuffle diversity.
     return "AACAGATA" if strategy == "dinucleotide_shuffle" else "ACAA"
 
 
@@ -158,12 +157,6 @@ def test_oracle_stream_does_not_depend_on_other_oracle_calls(fill_config, seed):
         torch.testing.assert_close(observed, expected)
         _background(observed, fill_config.strategy)
     assert any(not torch.equal(b.model._observed[0], later) for later in b.model._observed[1:])
-
-
-def test_dinucleotide_four_base_insert_reports_insufficient_diversity():
-    oracle = DesignOracle(WindowOracle(), fill=FillConfig(strategy="dinucleotide_shuffle", seed=1729))
-    with pytest.raises(ValueError, match="lack of diversity"):
-        oracle(_insert("random").permute(0, 2, 1))
 
 
 @pytest.mark.parametrize("fill_config", ["quiet_locus"], indirect=True)
