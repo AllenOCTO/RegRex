@@ -179,7 +179,8 @@ class LedidiWithCallback(Ledidi):
 
     def _sampling_probabilities(self, X: torch.Tensor) -> torch.Tensor:
         """Return the per-base sampling distribution of shape ``(1, 4, L)``."""
-        return torch.softmax((torch.log(X + self.eps) + self.weights) / self.tau, dim=1)
+        # Positive tau changes the Gumbel-softmax relaxation, not the hard draw.
+        return torch.softmax(torch.log(X + self.eps) + self.weights, dim=1)
 
     def _bind_edit_budget(
         self,

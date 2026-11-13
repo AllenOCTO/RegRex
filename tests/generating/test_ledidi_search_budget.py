@@ -10,11 +10,12 @@ more edits than the cap allows.
 
 import pytest
 import torch
+from ledidi import Ledidi
 
 from regrex.data.inputs.sequences import YamlSequenceProvider
 from regrex.generating._ledidi import LedidiWithCallback, ledidi_with_callback
 from regrex.generating.generator import SequenceGenerator
-from regrex.utils.sequence_encoding import NUM_BASES
+from regrex.utils.sequence_encoding import NUC_TO_IDX, NUM_BASES, indices_to_onehot
 
 LENGTH = 40
 ORIGINAL = "A" * LENGTH
@@ -235,6 +236,37 @@ def _designer(**overrides) -> LedidiWithCallback:
     }
     settings.update(overrides)
     return LedidiWithCallback(_CytosineOracle(), shape=(NUM_BASES, LENGTH), **settings)
+
+
+@pytest.mark.parametrize("tau", [0.5, 1.0, 2.0])
+def test_budget_priorities_follow_the_hard_sampling_distribution(tau: float) -> None:
+    """Temperature changes the relaxation, not which sampled edit is preferred."""
+    reference = indices_to_onehot(torch.tensor([[NUC_TO_IDX["A"], NUC_TO_IDX["A"]]])).permute(0, 2, 1)
+    logits = torch.tensor([[[0.0, 0.0], [1.0, 0.5], [-2.0, 1.0], [2.0, 0.0]]])
+    designer = LedidiWithCallback(
+        _CytosineOracle(),
+        shape=(NUM_BASES, 2),
+        edit_allowance=1,
+        batch_size=128,
+        max_iter=0,
+        tau=tau,
+        verbose=False,
+    )
+    designer.fit_transform(reference, torch.tensor([[1.0]]))
+    with torch.no_grad():
+        designer.weights.copy_(logits - torch.log(reference + designer.eps))
+
+    # Draw the same real upstream samples with and without projection.
+    torch.manual_seed(7)
+    uncapped = Ledidi.forward(designer, reference)
+    torch.manual_seed(7)
+    capped = designer(reference)
+    both_cytosine = (uncapped.argmax(dim=1) == NUC_TO_IDX["C"]).all(dim=1)
+    assert both_cytosine.any(), "the draw must include candidates whose two C edits compete"
+
+    # C-minus-A is 0.153 > 0.102, but scaling logits by tau=0.5 reverses it.
+    expected = indices_to_onehot(torch.tensor([[NUC_TO_IDX["C"], NUC_TO_IDX["A"]]])).permute(0, 2, 1)
+    torch.testing.assert_close(capped[both_cytosine], expected.expand_as(capped[both_cytosine]))
 
 
 def test_a_staged_run_spends_its_budget_against_the_persistent_reference() -> None:
