@@ -1177,6 +1177,55 @@ class TestCohortComparisonReporting:
         assert not (plots_dir / "_cohorts" / "c2").exists(), "nothing is drawn after a refusal"
         assert (out / "validated_enhancers__summary.csv").exists()
 
+    @pytest.mark.parametrize(
+        "link",
+        [
+            "_cohorts/c1/accuracy_per_celltype_by_model.png",
+            "_cohorts/c1/roc_overall.png",
+            "solo/accuracy_per_celltype_by_model.png",
+        ],
+    )
+    def test_symlinked_figure_file_is_refused_before_drawing(
+        self, link: str, entries: dict[str, dict], tmp_path: Path
+    ) -> None:
+        foreign = tmp_path / "other_experiment" / "figure.png"
+        foreign.parent.mkdir()
+        foreign.write_bytes(b"other experiment")
+        result = _run(list(entries.values()), tmp_path)
+        out = tmp_path / "fresh"
+        (out / "plots" / link).parent.mkdir(parents=True)
+        (out / "plots" / link).symlink_to(foreign)
+
+        with pytest.raises(ValueError, match=rf"Refusing to write comparison figures through the symlink .*{link}"):
+            write_validated_enhancer_summary(result, out)
+        assert foreign.read_bytes() == b"other experiment"
+        assert [p for p in (out / "plots").rglob("*.png") if not p.is_symlink()] == [], "nothing is drawn"
+        assert (out / "validated_enhancers__summary.csv").exists()
+
+    def test_symlinked_plots_directory_is_refused_before_drawing(
+        self, entries: dict[str, dict], tmp_path: Path
+    ) -> None:
+        other = tmp_path / "other_experiment" / "plots"
+        (other / "_cohorts" / "c1").mkdir(parents=True)
+        foreign = other / "_cohorts" / "c1" / "roc_overall.png"
+        foreign.write_bytes(b"other experiment")
+        result = _run(list(entries.values()), tmp_path)
+        out = tmp_path / "fresh"
+        out.mkdir()
+        (out / "plots").symlink_to(other, target_is_directory=True)
+
+        with pytest.raises(
+            ValueError, match=r"Refusing to write comparison figures through the symlink .*fresh/plots:"
+        ):
+            write_validated_enhancer_summary(result, out)
+        assert foreign.read_bytes() == b"other experiment"
+        assert sorted(p.relative_to(other).as_posix() for p in other.rglob("*")) == [
+            "_cohorts",
+            "_cohorts/c1",
+            "_cohorts/c1/roc_overall.png",
+        ]
+        assert (out / "validated_enhancers__summary.csv").exists()
+
     def test_cohort_names_sharing_a_plot_directory_fail_at_manifest_load(self, entries: dict[str, dict]) -> None:
         clashing = [
             {**entries["c1/m_full"], "cohort": "pair A"},

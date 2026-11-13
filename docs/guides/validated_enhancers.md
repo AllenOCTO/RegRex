@@ -540,10 +540,10 @@ evaluator's per-entry figures for entries no longer in the manifest; use a fresh
 ``output_dir`` per experiment to keep those apart.
 
 Cleanup never follows a symlink, so it cannot delete files outside
-``output_dir``. If a directory a comparison figure would be written to (a cohort
-directory, ``plots/_cohorts/`` itself, or an independent entry's directory) is a
-symlink, the run stops with an error before drawing any comparison figure; the
-tables are already written.
+``output_dir``. If any path a comparison figure would be written through is a
+symlink (``plots/`` itself, ``plots/_cohorts/``, a cohort directory, an independent
+entry's directory, or the figure file), the run stops with an error before
+drawing any comparison figure; the tables are already written.
 
 In the CSV outputs, list-valued columns (e.g. ``target_tracks``) are joined with ``;``.
 

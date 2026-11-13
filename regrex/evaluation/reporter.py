@@ -96,8 +96,9 @@ def write_validated_enhancer_summary(
     Raises:
         ValueError: If two cohorts would share a plot directory (see
             :func:`cohort_plot_subdirs`).
-        ValueError: If a comparison figure's directory under ``plots/`` is a symlink;
-            nothing is drawn, the tables are already written.
+        ValueError: If ``plots/``, a comparison figure's directory under it or the
+            figure file itself is a symlink; nothing is drawn, the tables are already
+            written.
     """
     from regrex.evaluation.plots import plot_accuracy_per_celltype_by_model, plot_roc_overall
     from regrex.evaluation.validated_enhancers import COHORT_PLOTS_DIR, cohort_plot_subdirs, entry_plot_subdirs
@@ -118,12 +119,20 @@ def write_validated_enhancer_summary(
     cohorts = sorted(per_row.loc[~independent, "cohort"].unique().tolist())
     cohort_dirs = {cohort: (COHORT_PLOTS_DIR, subdir) for cohort, subdir in cohort_plot_subdirs(cohorts).items()}
     independents = sorted(per_row.loc[independent, "model"].unique().tolist())
+    cohort_members = {cohort: per_row[per_row["cohort"] == cohort] for cohort in cohort_dirs}
+    targets: list[tuple[str, ...]] = [(*parts, _ACCURACY_FIGURE) for parts in cohort_dirs.values()]
+    targets += [
+        (*cohort_dirs[cohort], _ROC_FIGURE)
+        for cohort, members in cohort_members.items()
+        if members["model"].nunique() > 1
+    ]
+    targets += [(entry_dirs[name], _ACCURACY_FIGURE) for name in independents]
     # Check every target before drawing, so a refusal leaves no partial set of figures.
-    for parts in [*cohort_dirs.values(), *((entry_dirs[name],) for name in independents)]:
-        _refuse_symlinked_dir(plots_dir, parts)
+    for parts in targets:
+        _refuse_symlinked_path(plots_dir, parts)
 
     for cohort, parts in cohort_dirs.items():
-        members = per_row[per_row["cohort"] == cohort]
+        members = cohort_members[cohort]
         cohort_dir = plots_dir.joinpath(*parts)
         cohort_dir.mkdir(parents=True, exist_ok=True)
         prefix = f"Cohort '{cohort}'"
@@ -180,14 +189,14 @@ def _remove_stale_comparison_figures(plots_dir: Path) -> None:
             cohort_dir.rmdir()
 
 
-def _refuse_symlinked_dir(plots_dir: Path, parts: tuple[str, ...]) -> None:
-    """Raise if any directory from ``plots_dir`` down to ``plots_dir/<parts>`` is a symlink.
+def _refuse_symlinked_path(plots_dir: Path, parts: tuple[str, ...]) -> None:
+    """Raise if ``plots_dir`` or any path below it down to ``plots_dir/<parts>`` is a symlink.
 
-    Writing a comparison figure through a link would overwrite a file outside this run's output.
+    ``parts`` ends with the figure's file name, so a linked ``plots/`` directory, a linked
+    cohort or entry directory and a linked destination file are all refused. Writing a
+    comparison figure through a link would overwrite a file outside this run's output.
     """
-    path = plots_dir
-    for part in parts:
-        path = path / part
+    for path in [plots_dir, *(plots_dir.joinpath(*parts[: i + 1]) for i in range(len(parts)))]:
         if path.is_symlink():
             msg = (
                 f"Refusing to write comparison figures through the symlink {path}: it would overwrite "
