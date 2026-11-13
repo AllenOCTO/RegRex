@@ -60,7 +60,8 @@ def test_interpretation_defaults_to_contributions() -> None:
 
     assert cfg.method.name == "contributions"
     assert cfg.method.backend == "gradient"
-    assert cfg.method.algorithm == "saliency"
+    assert cfg.method.algorithm == "integrated_gradients"  # same default as regrex.contributions
+    assert cfg.method.gap_handling == "segment"
     assert cfg.method.n_shuffles == 10
 
 
@@ -300,3 +301,76 @@ def test_yaml_method_selection_requires_defaults_override(tmp_path: Path, overri
         module = import_module("regrex.interpret")
         with pytest.raises(ValueError, match="Unknown parameters for method 'seqlets':.*backend"):
             module.main.__wrapped__(cfg)
+
+
+@pytest.mark.parametrize("gap_handling", [None, "join"])
+def test_cli_contributions_default_matches_python_contributions(
+    gap_handling: str | None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The configured CLI, with the algorithm omitted, computes the scores regrex.contributions does."""
+    import numpy as np
+    import pandas as pd
+
+    import regrex
+    from regrex.inference_tasks import contributions as task
+    from regrex.utils.sequence_utils import center_pad_offsets
+
+    interpret = import_module("regrex.interpret")
+    # A short sequence (centre-padded with fill) and a full-length one, both with interior N.
+    sequences = [
+        "ACGTTGCAAGCTNACGGATCCATGCAAGTTGACCAGTANGGCATGCAA",
+        "TTGACCAGTACGGCATNCAAGTCCAGTAACGACGTTGCAAGCTACGGANCCATGCAAGTGGACT",
+    ]
+    pd.DataFrame({"sequence": sequences}).to_csv(tmp_path / "sequences.tsv", sep="\t", index=False)
+    overrides = [
+        "method=contributions",
+        f"data.file_path={tmp_path / 'sequences.tsv'}",
+        "device=cpu",
+        "species=null",
+        "method.target_idx=1",
+        "method.n_sequences=2",
+        "method.num_baselines=3",
+        "method.num_steps=4",
+    ]
+    if gap_handling is not None:
+        overrides.append(f"method.gap_handling={gap_handling}")
+    with initialize_config_dir(config_dir=str(CONF_DIR), version_base=None):
+        cfg = compose(config_name="config_interpret", overrides=overrides, return_hydra_config=True)
+    assert cfg.method.algorithm == "integrated_gradients"
+    cfg.model = {"_target_": "tests.interpretation.conftest.ConvScalarModel", "seq_len": 64, "num_tracks": 3}
+    cfg.hydra.runtime.output_dir = str(tmp_path)
+    monkeypatch.setattr(HydraConfig.instance(), "cfg", None)
+    HydraConfig.instance().set_config(cfg)
+
+    used = {}
+    real_runner = interpret.run_contributions
+
+    def runner(model, seq_data, run_cfg, output_dir):
+        used["model"] = model
+        return real_runner(model, seq_data, run_cfg, output_dir)
+
+    saved = []
+    monkeypatch.setattr(interpret, "run_contributions", runner)
+    monkeypatch.setattr(
+        task, "_save_contribution_plots", lambda scores, seq, _title, i, *_a, **_k: saved.append((i, scores, seq))
+    )
+    interpret.main.__wrapped__(cfg)
+
+    python = regrex.contributions(
+        regrex.Model.from_module(used["model"]),
+        sequences,
+        tracks=1,
+        num_baselines=3,
+        num_steps=4,
+        seed=cfg.seed,
+        batch_size=cfg.method.batch_size,
+        **({} if gap_handling is None else {"gap_handling": gap_handling}),
+    )
+    assert [i for i, _, _ in saved] == [0, 1]  # one output per input row, in order
+    for i, scores, seq in saved:
+        left, _ = center_pad_offsets(len(sequences[i]), 64)
+        expected = python.scores[i, 0]
+        np.testing.assert_allclose(scores, expected[left : left + len(sequences[i])], rtol=1e-5, atol=1e-7)
+        assert np.abs(scores).sum() > 0
+        assert not np.abs(scores[seq == 4]).any()  # N rows score zero
+        assert not np.abs(np.delete(expected, np.s_[left : left + len(sequences[i])], axis=0)).any()  # fill
