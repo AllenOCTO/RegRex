@@ -232,8 +232,8 @@ def load_verified_borzoi(
 
     Returns:
         The module in eval mode and the load record: ``artifact`` identity, ``dependency``
-        identity, ``trunk`` (``{"tensors": count, "digest"}``: :func:`combined_digest` of
-        every non-head tensor), ``heads`` (``{species: {"tracks", "tensors": {key: digest}}}``),
+        identity, ``trunk`` (``{"tensors": count, "digest", "excludes"}``: :func:`combined_digest`
+        of every tensor whose key does not start with ``excludes``, the head namespace), ``heads`` (``{species: {"tracks", "tensors": {key: digest}}}``),
         ``renamed_keys``, ``verified_tensors`` and ``audit`` (``"verified"``). Keys are
         relative to the wrapper (``model.<state key>``).
 
@@ -283,7 +283,11 @@ def load_verified_borzoi(
         "loader": "regrex.models.borzoi.BorzoiWrapper.from_pretrained",
         "artifact": artifact.identity,
         "dependency": dependency_identity(),
-        "trunk": {"tensors": len(trunk), "digest": combined_digest(trunk, list(trunk))},
+        "trunk": {
+            "tensors": len(trunk),
+            "digest": combined_digest(trunk, list(trunk)),
+            "excludes": f"model.{NATIVE_HEAD_PREFIX}",  # every key under it is a head's, however built
+        },
         "heads": {
             species: {
                 "tracks": tracks,

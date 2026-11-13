@@ -381,6 +381,18 @@ class TestRunProvenance:
         [start] = pretrained_starts(adapter)
         assert start["module"] == "base_model" and start["heads"]["human"]["as_loaded"] is False
         assert start["trunk"]["as_loaded"] is True  # the adapter changed only the head
+        # A custom head_factory head holds other keys under the head namespace; the trunk is untouched.
+        _, other = _human_only(tmp_path / "other")
+        custom = _load(_write_artifact(tmp_path / "custom", _legacy(other), enable_mouse_head=False), targets)
+        mlp = BorzoiAdapter(
+            custom,
+            num_tracks=2,
+            head_factory=lambda channels, tracks: torch.nn.Sequential(
+                torch.nn.Conv1d(channels, 4, 1), torch.nn.ReLU(), torch.nn.Conv1d(4, tracks, 1)
+            ),
+        )
+        [start] = pretrained_starts(mlp)
+        assert start["trunk"]["as_loaded"] is True and start["heads"]["human"]["as_loaded"] is False
         with torch.no_grad():
             wrapper.model.unet1[1].conv_layer.weight.add_(1.0)  # e.g. weights restored from a checkpoint
         [start] = pretrained_starts(adapter)

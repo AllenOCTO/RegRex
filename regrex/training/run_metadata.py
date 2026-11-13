@@ -97,9 +97,9 @@ def pretrained_starts(module: torch.nn.Module) -> list[dict[str, Any]]:
             continue
         state = submodule.state_dict()
         entry = {"module": name, **copy.deepcopy(dict(record))}
-        head_keys = {key for head in entry["heads"].values() for key in head["tensors"]}
-        trunk_keys = [key for key in state if key not in head_keys]
         trunk = entry["trunk"]
+        # Exclude the head namespace by prefix: a replacement head may hold other keys.
+        trunk_keys = [key for key in state if not key.startswith(trunk["excludes"])]
         trunk["as_loaded"] = (
             len(trunk_keys) == trunk["tensors"] and combined_digest(state, trunk_keys) == trunk["digest"]
         )
