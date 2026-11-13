@@ -70,7 +70,7 @@ threading settings are never touched.
 from __future__ import annotations
 
 import hashlib
-from typing import Literal
+from typing import Literal, NoReturn
 
 import numba
 import numpy as np
@@ -190,7 +190,7 @@ def unchanged_fraction(
 # ---------------------------------------------------------------------------
 
 
-def _fail(msg: str) -> None:
+def _fail(msg: str) -> NoReturn:
     logger.error(msg)
     raise ValueError(msg)
 
