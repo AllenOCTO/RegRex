@@ -2,8 +2,9 @@
 
 Each checkpoint carries, under :data:`RUN_METADATA_KEY`, the complete resolved run config and a
 small provenance block: package and git versions, the seed, the accelerator, device count and
-precision the run used, and the identity of the data it trained on (store path, species and a
-:func:`data_digest`). :func:`read_run_metadata` reads the block back; checkpoint loaders attach
+precision the run used, the identity of the data it trained on (store path, species and a
+:func:`data_digest`) and, when the model started from a verified pretrained artifact, that
+artifact's load record (:func:`pretrained_starts`). :func:`read_run_metadata` reads the block back; checkpoint loaders attach
 it to the loaded module as ``BaseModel.run_metadata``, which ``Model.training_config`` and
 ``Model.provenance`` expose. The block holds plain Python values only, so a checkpoint still
 loads with ``torch.load(weights_only=True)``.
@@ -74,12 +75,40 @@ def read_run_metadata(checkpoint: Mapping[str, Any]) -> dict[str, Any] | None:
     return copy.deepcopy(dict(block))
 
 
+def pretrained_starts(module: torch.nn.Module) -> list[dict[str, Any]]:
+    """Return the ``pretrained_load`` record of every :class:`BaseModel` in *module*, checked now.
+
+    Each record is the verified load of a published artifact (see
+    :attr:`regrex.models.base.BaseModel.pretrained_load`) plus ``module``, its path in
+    *module*. Each head gains ``as_loaded``: whether its tensors still have the digests
+    verified at load time. A head an adapter replaced, or one cut to a subset of tracks,
+    reports ``False``, so a new head never carries the artifact's pretrained claim.
+    """
+    from regrex.models._model_state import tensor_digest
+    from regrex.models.base import BaseModel
+
+    records = []
+    for name, submodule in module.named_modules():
+        record = submodule.pretrained_load if isinstance(submodule, BaseModel) else None
+        if record is None:
+            continue
+        state = submodule.state_dict()
+        entry = {"module": name, **copy.deepcopy(dict(record))}
+        for head in entry["heads"].values():
+            head["as_loaded"] = all(
+                key in state and tensor_digest(state[key]) == digest for key, digest in head["tensors"].items()
+            )
+        records.append(entry)
+    return records
+
+
 class RunMetadata(L.Callback):
     """Write the run's resolved config and provenance into every checkpoint the trainer saves.
 
     ``config`` is resolved when the callback is created; ``provenance`` is completed on
     ``fit`` start, when the trainer's accelerator, device count and precision are known.
-    ``extra`` adds caller-owned provenance entries (for example the Model's origin).
+    ``extra`` adds caller-owned provenance entries (for example the Model's origin). A model
+    built from a verified pretrained artifact adds ``pretrained`` (see :func:`pretrained_starts`).
     """
 
     def __init__(self, cfg: DictConfig, *, extra: Mapping[str, Any] | None = None) -> None:
@@ -121,6 +150,9 @@ class RunMetadata(L.Callback):
             "data": {"path": data.get("zarr_root"), "species": data.get("species"), "digest": data_digest(data)},
             **extra,
         }
+        pretrained = pretrained_starts(pl_module) if isinstance(pl_module, torch.nn.Module) else []
+        if pretrained:
+            self.provenance["pretrained"] = pretrained
 
     @property
     def block(self) -> dict[str, Any]:

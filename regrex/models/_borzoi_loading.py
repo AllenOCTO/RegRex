@@ -1,0 +1,293 @@
+"""Verified loading of pretrained Borzoi artifacts.
+
+``borzoi_pytorch.Borzoi.from_pretrained`` is the transformers ``PreTrainedModel`` loader:
+saved tensors it cannot place are reported in a warning and the heads it builds from the
+config default (human and mouse) stay randomly initialized. The published ``johahi``
+checkpoints store their head as ``human_head.*`` (or ``mouse_head.*``) while the installed
+module names it ``_heads.<species>.*``, so that loader returns a model whose predictions do
+not come from the trained head.
+
+:func:`load_verified_borzoi` replaces it for pretrained use:
+
+1. resolve the artifact (a Hub repo at a revision, or a local directory) to
+   ``config.json`` + ``model.safetensors`` and record its identity;
+2. translate the legacy head names with an exact table (:data:`LEGACY_HEAD_PREFIXES`);
+3. build the module with exactly the heads the artifact holds, load every parameter and
+   persistent buffer strictly, and compare each live tensor with the saved one.
+
+Any discrepancy raises; nothing is skipped or initialized silently. The returned record is
+what :attr:`regrex.models.base.BaseModel.pretrained_load` holds.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from importlib import metadata
+from pathlib import Path
+from typing import Any
+
+import torch
+from borzoi_pytorch import Borzoi
+from borzoi_pytorch.config_borzoi import BorzoiConfig
+
+from regrex.models._model_state import tensor_digest
+from regrex.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+CONFIG_FILE = "config.json"
+WEIGHTS_FILE = "model.safetensors"
+#: Head prefixes of the published ``johahi/borzoi-replicate-*`` checkpoints, mapped to the
+#: installed module's head names. Only these legacy names are translated.
+LEGACY_HEAD_PREFIXES: Mapping[str, str] = {"human_head.": "_heads.human.", "mouse_head.": "_heads.mouse."}
+NATIVE_HEAD_PREFIX = "_heads."
+HEAD_PARAMETERS = ("weight", "bias")
+HEAD_IN_CHANNELS = 1920  # Borzoi's final_joined_convs width; every head is Conv1d(1920, tracks, 1)
+AUDIT_VERIFIED = "verified"
+
+
+@dataclass(frozen=True)
+class ResolvedArtifact:
+    """Where a pretrained artifact's files are and what identifies them."""
+
+    directory: Path
+    identity: dict[str, Any]
+
+
+def _sha256(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 24), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def resolve_artifact(model_name: str, *, revision: str | None, token: str | None) -> ResolvedArtifact:
+    """Resolve *model_name* to a directory holding ``config.json`` and ``model.safetensors``.
+
+    An existing local directory is used as is (``revision`` must be ``None``); any other name
+    is a Hugging Face Hub repo id, downloaded (or read from the local Hub cache) at
+    ``revision``. The identity records the resolved Hub commit, which is the cache snapshot's
+    directory name, so a cached or offline load keeps the commit it actually read. The token
+    is used for the download only and never recorded.
+
+    Raises:
+        ValueError: ``revision`` given for a local directory.
+        FileNotFoundError: The directory lacks ``config.json`` or ``model.safetensors``.
+    """
+    local = Path(model_name).expanduser()
+    if local.is_dir():
+        if revision is not None:
+            msg = f"revision={revision!r} applies to a Hub repo; {model_name!r} is a local directory."
+            logger.error(msg)
+            raise ValueError(msg)
+        directory = local.resolve()
+        identity: dict[str, Any] = {"source": "local", "path": str(directory)}
+    else:
+        from huggingface_hub import snapshot_download
+
+        directory = Path(
+            snapshot_download(model_name, revision=revision, token=token, allow_patterns=[CONFIG_FILE, WEIGHTS_FILE])
+        )
+        identity = {
+            "source": "huggingface",
+            "repo_id": model_name,
+            "requested_revision": revision,
+            "resolved_revision": directory.name,
+        }
+    for name in (CONFIG_FILE, WEIGHTS_FILE):
+        if not (directory / name).is_file():
+            msg = (
+                f"Pretrained Borzoi artifact {model_name!r} has no {name} (looked in {directory}); "
+                f"verified loading needs {CONFIG_FILE} and {WEIGHTS_FILE}."
+            )
+            logger.error(msg)
+            raise FileNotFoundError(msg)
+    identity["weights_file"] = WEIGHTS_FILE
+    identity["weights_sha256"] = _sha256(directory / WEIGHTS_FILE)
+    identity["config_sha256"] = _sha256(directory / CONFIG_FILE)
+    return ResolvedArtifact(directory=directory, identity=identity)
+
+
+def dependency_identity() -> dict[str, Any]:
+    """Return the installed ``borzoi-pytorch`` distribution's version and VCS commit, when recorded."""
+    dist = metadata.distribution("borzoi-pytorch")
+    record: dict[str, Any] = {"package": "borzoi-pytorch", "version": dist.version, "url": None, "commit": None}
+    direct_url = dist.read_text("direct_url.json")
+    if direct_url:
+        parsed = json.loads(direct_url)
+        record["url"] = parsed.get("url")
+        record["commit"] = parsed.get("vcs_info", {}).get("commit_id")
+    return record
+
+
+def translate_state_dict(saved: Mapping[str, torch.Tensor]) -> tuple[dict[str, torch.Tensor], dict[str, str]]:
+    """Rename legacy head keys to the installed module's names; return the state and the renames.
+
+    ``human_head.weight`` becomes ``_heads.human.weight`` (see :data:`LEGACY_HEAD_PREFIXES`);
+    every other key is kept unchanged, so unknown keys still fail the strict load.
+
+    Raises:
+        ValueError: A legacy and a native key name the same tensor.
+    """
+    translated: dict[str, torch.Tensor] = {}
+    source: dict[str, str] = {}  # translated key -> the saved key it came from
+    for key, tensor in saved.items():
+        target = next(
+            (native + key[len(legacy) :] for legacy, native in LEGACY_HEAD_PREFIXES.items() if key.startswith(legacy)),
+            key,
+        )
+        if target in source:
+            msg = (
+                f"Pretrained Borzoi checkpoint holds both {source[target]!r} and {key!r} for {target!r}; "
+                "legacy and native head names must not both be present."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        source[target] = key
+        translated[target] = tensor
+    renames = {key: target for target, key in source.items() if key != target}
+    return translated, renames
+
+
+def saved_heads(state: Mapping[str, torch.Tensor]) -> dict[str, int]:
+    """Return ``{species: tracks}`` for the complete heads in a translated state dict.
+
+    Raises:
+        ValueError: A head lacks its weight or bias, holds another parameter, or has a shape
+            other than ``(tracks, 1920, 1)`` / ``(tracks,)``.
+    """
+    parameters: dict[str, dict[str, torch.Tensor]] = {}
+    for key, tensor in state.items():
+        if key.startswith(NATIVE_HEAD_PREFIX):
+            species, _, name = key[len(NATIVE_HEAD_PREFIX) :].partition(".")
+            parameters.setdefault(species, {})[name] = tensor
+    heads: dict[str, int] = {}
+    for species, found in sorted(parameters.items()):
+        if set(found) != set(HEAD_PARAMETERS):
+            msg = (
+                f"Pretrained Borzoi head {species!r} must hold exactly {list(HEAD_PARAMETERS)}, found {sorted(found)}."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        weight, bias = found["weight"], found["bias"]
+        tracks = int(weight.shape[0]) if weight.dim() == 3 else -1
+        if tuple(weight.shape) != (tracks, HEAD_IN_CHANNELS, 1) or tuple(bias.shape) != (tracks,):
+            msg = (
+                f"Pretrained Borzoi head {species!r} has weight {tuple(weight.shape)} and bias {tuple(bias.shape)}; "
+                f"expected (tracks, {HEAD_IN_CHANNELS}, 1) and (tracks,)."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        heads[species] = tracks
+    if not heads:
+        msg = "Pretrained Borzoi checkpoint holds no prediction head (no human_head.*, mouse_head.* or _heads.*)."
+        logger.error(msg)
+        raise ValueError(msg)
+    return heads
+
+
+def _check_declared_heads(raw_config: Mapping[str, Any], heads: Mapping[str, int], where: Path) -> None:
+    """Reject a config that declares heads the saved tensors do not hold, or the reverse."""
+    declared = raw_config.get("output_heads")
+    if declared is not None and dict(declared) != dict(heads):
+        msg = f"{where}: config output_heads {dict(declared)} do not match the saved heads {dict(heads)}."
+        logger.error(msg)
+        raise ValueError(msg)
+    for species in ("human", "mouse"):
+        flag = raw_config.get(f"enable_{species}_head")
+        if flag is not None and bool(flag) != (species in heads):
+            msg = (
+                f"{where}: config enable_{species}_head={flag} but the saved heads are {sorted(heads)}; "
+                "the artifact's config and tensors disagree."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+
+
+def load_verified_borzoi(
+    model_name: str, *, revision: str | None = None, token: str | None = None
+) -> tuple[Borzoi, dict[str, Any]]:
+    """Load a pretrained Borzoi with every saved tensor placed and checked; return it and its audit.
+
+    The module is built on the CPU in the saved dtype with exactly the heads the artifact
+    holds (no spare randomly initialized head), so a human-only artifact yields a human-only
+    module. After a strict load every live parameter and persistent buffer is compared with
+    the saved tensor by ``torch.equal`` before any device move or cast.
+
+    Returns:
+        The module in eval mode and the load record: ``artifact`` identity, ``dependency``
+        identity, ``heads`` (``{species: {"tracks", "tensors": {key: digest}}}``),
+        ``renamed_keys``, ``verified_tensors`` and ``audit`` (``"verified"``).
+
+    Raises:
+        ValueError: Ambiguous or malformed heads, config/tensor disagreement, missing or
+            unexpected keys, or shape/dtype mismatches.
+        FileNotFoundError: The artifact lacks its config or safetensors weights.
+    """
+    from safetensors.torch import load_file
+
+    artifact = resolve_artifact(model_name, revision=revision, token=token)
+    config_path = artifact.directory / CONFIG_FILE
+    raw_config = json.loads(config_path.read_text())
+    saved, renames = translate_state_dict(load_file(str(artifact.directory / WEIGHTS_FILE), device="cpu"))
+    heads = saved_heads(saved)
+    _check_declared_heads(raw_config, heads, config_path)
+
+    config = BorzoiConfig.from_pretrained(str(artifact.directory))
+    config.output_heads = dict(heads)
+    model = Borzoi(config)
+    expected = model.state_dict()
+    missing = sorted(set(expected) - set(saved))
+    unexpected = sorted(set(saved) - set(expected))
+    mismatched = sorted(
+        f"{key}: saved {tuple(saved[key].shape)} {saved[key].dtype}, module {tuple(value.shape)} {value.dtype}"
+        for key, value in expected.items()
+        if key in saved and (saved[key].shape != value.shape or saved[key].dtype != value.dtype)
+    )
+    if missing or unexpected or mismatched:
+        msg = (
+            f"Pretrained Borzoi {model_name!r} does not match the installed borzoi-pytorch module: "
+            f"missing {missing}, unexpected {unexpected}, mismatched {mismatched}."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    model.load_state_dict(saved, strict=True)
+    live = model.state_dict()
+    differing = sorted(key for key, tensor in saved.items() if not torch.equal(live[key], tensor))
+    if differing:
+        msg = f"Pretrained Borzoi {model_name!r}: live tensors differ from the saved ones after loading: {differing}."
+        logger.error(msg)
+        raise ValueError(msg)
+    model.eval()
+
+    record = {
+        "loader": "regrex.models.borzoi.BorzoiWrapper.from_pretrained",
+        "artifact": artifact.identity,
+        "dependency": dependency_identity(),
+        "heads": {
+            species: {
+                "tracks": tracks,
+                "tensors": {
+                    f"model.{NATIVE_HEAD_PREFIX}{species}.{name}": tensor_digest(
+                        saved[f"{NATIVE_HEAD_PREFIX}{species}.{name}"]
+                    )
+                    for name in HEAD_PARAMETERS
+                },
+            }
+            for species, tracks in heads.items()
+        },
+        "renamed_keys": dict(sorted(renames.items())),
+        "verified_tensors": len(saved),
+        "audit": AUDIT_VERIFIED,
+    }
+    logger.info(
+        "Verified pretrained Borzoi %s: %d tensors, heads %s",
+        model_name,
+        len(saved),
+        dict(heads),
+    )
+    return model, record

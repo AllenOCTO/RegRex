@@ -846,8 +846,10 @@ class TestRealBorzoiCrop:
         assert not torch.equal(central, seen["bins"][:, start + 1 : start + 8])  # a one-bin shift is visible
         torch.testing.assert_close(seen["kept"], central, rtol=0, atol=0)
 
-    def test_from_pretrained_declares_the_actual_crop(self) -> None:
+    def test_from_pretrained_declares_the_actual_crop(self, tmp_path) -> None:
         """``output_bins`` follows the crop the loaded model applies, and that crop becomes exact."""
+        from borzoi_pytorch import Borzoi
+
         from regrex.models.output_crop import ExactOutputCrop
 
         model = Borzoi.from_hparams(bins_to_return=6144, **self.TINY)

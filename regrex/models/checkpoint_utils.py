@@ -329,7 +329,20 @@ def load_lightning_checkpoint(
     from regrex.training.run_metadata import read_run_metadata
 
     model.run_metadata = read_run_metadata(checkpoint)  # the run that wrote it, when recorded
+    clear_pretrained_load(model)
     return model
+
+
+def clear_pretrained_load(model: Any) -> None:
+    """Drop ``pretrained_load`` from every :class:`BaseModel` in a module reloaded from a checkpoint.
+
+    Rebuilding a fine-tuned checkpoint loads its pretrained artifact as a scaffold and then
+    overwrites the weights with the checkpoint's, so that load record no longer describes
+    them. What the run started from stays in ``run_metadata["provenance"]["pretrained"]``.
+    """
+    for module in model.modules():
+        if isinstance(module, BaseModel):
+            module.pretrained_load = None
 
 
 def _load_checkpoint_source(
