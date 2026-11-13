@@ -543,9 +543,12 @@ predictions = outputs["human"]                     # single-species models retur
 
 <!-- end pretrained-models-table -->
 
-Enformer and Borzoi carry human and mouse heads: their `module(x)` returns a species
-dict, `forward_onehot(x, species=...)` selects one head, and consumers such as
-`contributions` take `species=`. A load that cannot reach its weights raises the
+Enformer carries human and mouse heads. A pretrained Borzoi carries only the heads
+whose saved tensors its artifact holds, each verified on load: the `borzoi-pretrained*`
+replicates are human-only (no trained mouse head), and `johahi/borzoi-replicate-0-mouse`
+is mouse-only. Their `module(x)` returns a species dict keyed by those heads,
+`forward_onehot(x, species=...)` selects one head, and consumers such as
+`contributions` take `species=`; a species without a head raises. A load that cannot reach its weights raises the
 Hub's or the wrapper's own `OSError` with a note naming the source and the likely
 causes. An operating-system failure during a download, such as a full disk or an
 unwritable cache directory, and any error from a config whose loader reads a local

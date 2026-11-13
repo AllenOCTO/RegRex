@@ -136,6 +136,16 @@ class TestVerifiedLoad:
             }
         }
 
+    def test_non_persistent_buffers_come_from_the_config(self, tmp_path, targets):
+        """``positions`` is not saved; the loaded module holds exactly what a fresh build derives."""
+        path, state = _human_only(tmp_path)
+        wrapper = _load(path, targets)
+        persistent = set(wrapper.model.state_dict())
+        derived = {name: b for name, b in wrapper.model.named_buffers() if name not in persistent}
+        assert derived and set(derived) <= {n for n, _ in wrapper.model.named_buffers() if n.endswith(".positions")}
+        fresh = dict(Borzoi(BorzoiConfig(**TINY, output_heads={"human": 3})).named_buffers())
+        assert all(torch.equal(buffer, fresh[name]) for name, buffer in derived.items())
+
     def test_prediction_uses_the_saved_head(self, tmp_path, targets):
         """Independent expectation: the live trunk's embedding through the saved head tensors."""
         path, state = _human_only(tmp_path)

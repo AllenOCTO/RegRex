@@ -60,7 +60,8 @@ def load_model_from_pretrained(
             or ``"alphagenome"``.
         model_type: Required for ``source="huggingface"``. Explicitly specifies the model
             architecture: ``"enformer"`` or ``"borzoi"``.
-        **model_kwargs: Additional kwargs passed to the underlying loader.
+        **model_kwargs: Additional kwargs passed to the underlying loader
+            (for ``"huggingface"`` Borzoi, ``revision`` selects the Hub commit).
             For ``"huggingface_checkpoint"``: ``filename`` (optional; by default the
             repo's ``.ckpt`` file is found by listing it), ``architecture`` (optional;
             must match the architecture the checkpoint declares), ``map_location``

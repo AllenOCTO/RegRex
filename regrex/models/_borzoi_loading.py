@@ -13,7 +13,9 @@ not come from the trained head.
    ``config.json`` + ``model.safetensors`` and record its identity;
 2. translate the legacy head names with an exact table (:data:`LEGACY_HEAD_PREFIXES`);
 3. build the module with exactly the heads the artifact holds, load every parameter and
-   persistent buffer strictly, and compare each live tensor with the saved one.
+   persistent buffer strictly, and compare each live tensor with the saved one. The only
+   non-persistent buffers (each attention layer's relative ``positions``) are not part of
+   the checkpoint; the module derives them from the config.
 
 Any discrepancy raises; nothing is skipped or initialized silently. The returned record is
 what :attr:`regrex.models.base.BaseModel.pretrained_load` holds.
