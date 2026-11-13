@@ -132,9 +132,12 @@ The preset takes the same methods and options as
 [`regrex.contributions`](../api/python-contracts.md#contribution-scores):
 `method.algorithm` is `saliency`, `integrated_gradients` or `ism`, and
 `method.reduce_bins`, `method.bins`, `method.positions` (ISM), `method.baseline_type`,
-`method.num_steps` and `method.num_baselines` (integrated gradients) mean what they mean
-there. Sequence *i* uses baseline seed `seed + i` from the root `seed`, as one Python call
-over all sequences would.
+`method.gap_handling`, `method.num_steps` and `method.num_baselines` (integrated gradients)
+mean what they mean there. Sequence *i* uses baseline seed `seed + i` from the root `seed`,
+as one Python call over all sequences would. `method.gap_handling=segment` (default)
+shuffles each run of bases between N, padding and fill on its own, keeping every adjacent
+pair of a dinucleotide-shuffled sequence; `join` shuffles across those gaps. See
+[shuffled baselines](../api/python-contracts.md#contribution-scores) for what each keeps.
 
 | Earlier `method.algorithm` | Now |
 |---|---|
