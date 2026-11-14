@@ -861,7 +861,8 @@ def finalize_validated_enhancer_entry(
 
     Per-entry figures go to ``output_dir/plots/<plots_subdir>/``. A multi-entry
     caller passes the entry's directory from :func:`entry_plot_subdirs` so entries
-    never share one; ``None`` uses :func:`model_output_subdir` of the entry name.
+    never share one; ``None`` uses :func:`entry_plot_subdirs` for the entry name alone,
+    with the same length bound.
     """
     n_scored_rows = len(scored.table)
     if shared_enhancer_ids is not None:
@@ -907,7 +908,11 @@ def finalize_validated_enhancer_entry(
 
     model_name = entry.name
     output_dir.mkdir(parents=True, exist_ok=True)
-    plots_dir = output_dir / "plots" / (plots_subdir if plots_subdir is not None else model_output_subdir(model_name))
+    plots_dir = (
+        output_dir
+        / "plots"
+        / (plots_subdir if plots_subdir is not None else entry_plot_subdirs([model_name])[model_name])
+    )
 
     per_row_df = _build_per_row_table(
         table=table,

@@ -23,6 +23,7 @@ from regrex.evaluation.metrics_registry import (
     validated_enhancer_top1_top2_gap,
     validated_enhancer_topk_accuracy,
 )
+from regrex.evaluation.reporter import write_validated_enhancer_summary
 from regrex.evaluation.validated_enhancers import (
     _ScoredEntry,
     _validate_scored_output,
@@ -174,6 +175,32 @@ class TestValidatedEnhancerEval:
         # run_validated_enhancer_eval no longer writes per-model tables; the
         # orchestrator concatenates and writes them at the top level.
         assert not list(tmp_path.glob("**/validated_enhancers__per_row.*"))
+
+    @pytest.mark.parametrize("name", ["short", "entry_" * 20])
+    def test_single_entry_figures_share_summary_directory(self, tmp_path: Path, name: str) -> None:
+        fasta = _write_fasta(tmp_path)
+        table_path = _write_table(
+            tmp_path,
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "L0"},
+                {"Enhancer ID": "e2", "Primary TCP": "L1"},
+            ],
+        )
+        model = _PresetScoreModel(scores=torch.tensor([[0.9, 0.1], [0.2, 0.8]]), target_names=["track0", "track1"])
+        entry = load_validated_enhancer_entry(
+            {**_build_entry(table_path, {"L0": "track0", "L1": "track1"}, fasta), "name": name},
+            model=model,
+        )
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+        write_validated_enhancer_summary(result, tmp_path)
+
+        plots_dir = tmp_path / "plots" / entry_plot_subdirs([name])[name]
+        assert list((tmp_path / "plots").iterdir()) == [plots_dir]
+        assert {path.name for path in plots_dir.iterdir()} == {
+            "confusion_target_vs_predicted.png",
+            "min_gap_per_celltype.png",
+            "accuracy_per_celltype_by_model.png",
+        }
 
     def test_model_output_subdir_slugifies_path_like_names(self) -> None:
         assert model_output_subdir("BG-human-enformer") == "BG-human-enformer"
