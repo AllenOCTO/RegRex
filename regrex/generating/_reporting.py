@@ -5,6 +5,12 @@ behaves the same offline, with logging disabled and with no credentials present.
 Nothing here decides a candidate, a score or a file on disk: the writers in
 :mod:`regrex.generating._artifacts` own the run's required outputs and
 :mod:`regrex.generating.evaluation` owns scoring and ordering.
+
+Sequence content leaves the machine only with explicit consent for the run
+(``upload_sequences``, default ``False``). Without it, W&B receives the losses, edit
+counts, composition statistics, prediction heatmaps and tables below, and a run
+config whose inline sequences are withheld; the sequence files stay on disk.
+Consent is never inferred from W&B being active.
 """
 
 from __future__ import annotations
@@ -17,6 +23,7 @@ import torch
 import wandb
 
 from regrex.generating._artifacts import RunOutputContext, aggregate_target_metadata
+from regrex.generating._upload_consent import SEQUENCE_ARTIFACT_NAME, checked_upload_sequences
 from regrex.generating.edit_policy import EditAccounting
 from regrex.generating.loss_composition import LOSS_DIAGNOSTIC_NAMES
 from regrex.utils.logger import setup_logger
@@ -432,8 +439,16 @@ def log_sequence_analysis(
     logger.info("Signal heatmaps logged to W&B")
 
 
-def log_results(results: dict[str, Any], context: RunOutputContext | None = None) -> None:
-    """Log results to wandb as tables and summary metrics."""
+def log_results(
+    results: dict[str, Any], context: RunOutputContext | None = None, *, upload_sequences: bool = False
+) -> None:
+    """Log results to wandb as tables and summary metrics.
+
+    ``sequences.fasta`` and the record's ``candidates.csv`` are uploaded as the
+    ``designed_sequences`` artifact only when *upload_sequences* is ``True``; see
+    :func:`regrex.generating._upload_consent.sequence_upload_notice`.
+    """
+    upload_sequences = checked_upload_sequences(upload_sequences)
 
     if not wandb.run:  # Check if wandb is initialized
         logger.info("W&B not initialized, skipping logging")
@@ -589,40 +604,26 @@ def log_results(results: dict[str, Any], context: RunOutputContext | None = None
     if des_stats_list:
         wandb.run.summary["design/designed_gc_content"] = des_stats_list[0]["gc_content"]
 
-    # Log saved files as artifacts if available
-    if results.get("save_paths"):
+    # The sequence files leave the machine only with the run's explicit consent.
+    if results.get("save_paths") and not upload_sequences:
+        logger.info("Sequence files not uploaded to W&B (upload_sequences is false); they remain on disk.")
+    elif results.get("save_paths"):
         try:
-            artifact = wandb.Artifact("designed_sequences", type="sequences")
+            # One file per format, each holding every candidate: the FASTA with its
+            # predictions and edits, and the record's candidate table.
             save_paths = results["save_paths"]
-
-            # Add original sequence
-            if save_paths.get("original") and os.path.exists(save_paths["original"]):
-                artifact.add_file(save_paths["original"])
-
-            # Add designed sequences (handle list)
-            if save_paths.get("designed"):
-                designed_paths = save_paths["designed"]
-                if isinstance(designed_paths, list):
-                    for path in designed_paths:
-                        if path and os.path.exists(path):
-                            artifact.add_file(path)
-                elif os.path.exists(designed_paths):
-                    artifact.add_file(designed_paths)
-
-            # Add FASTA
-            if save_paths.get("fasta") and os.path.exists(save_paths["fasta"]):
-                artifact.add_file(save_paths["fasta"])
-
-            # Add evolution if exists
-            if save_paths.get("evolution") and save_paths["evolution"] and os.path.exists(save_paths["evolution"]):
-                artifact.add_file(save_paths["evolution"])
-
-            for trajectory_path in save_paths.get("trajectory", []):
-                if trajectory_path and os.path.exists(trajectory_path):
-                    artifact.add_file(trajectory_path)
-
+            uploaded = [
+                save_paths[key]
+                for key in ("fasta", "record_candidates")
+                if save_paths.get(key) and os.path.exists(save_paths[key])
+            ]
+            if not uploaded:
+                raise FileNotFoundError("neither sequences.fasta nor candidates.csv was written")
+            artifact = wandb.Artifact(SEQUENCE_ARTIFACT_NAME, type="sequences")
+            for path in uploaded:
+                artifact.add_file(path)
             wandb.log_artifact(artifact)
-            logger.info("Uploaded sequence files as W&B artifacts")
+            logger.info(f"Uploaded {', '.join(os.path.basename(path) for path in uploaded)} to W&B")
         except Exception as e:
             logger.warning(f"Could not upload artifacts to W&B: {e}")
 

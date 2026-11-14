@@ -50,6 +50,7 @@ from regrex.generating._settings import (
     oracle_track_names,
     stated_targets,
 )
+from regrex.generating._upload_consent import checked_upload_sequences
 from regrex.generating.edit_policy import window_from_frozen
 from regrex.generating.objectives import WeightedCompositeObjective
 from regrex.utils.global_state import preserved_global_state, preserved_module_state
@@ -114,6 +115,7 @@ class Generation:
         "_output_dir",
         "_implicit_output",
         "_record_fill_context",
+        "_upload_sequences",
         "_sequences",
         "_species",
     )
@@ -143,6 +145,7 @@ class Generation:
         overrides: Sequence[str] = (),
         method_params: Mapping[str, Any] | None = None,
         config_dirs: Sequence[str | Path] | _Omitted = _OMITTED,
+        upload_sequences: bool = False,
     ) -> None:
         """Compose the run; see the class docstring.
 
@@ -206,6 +209,13 @@ class Generation:
         sequence; supply it or ``max_edit_fraction``, never both. Repeatedly
         changing one position counts once; reverting it removes that edit.
         Keys this API already owns are rejected in ``method_params``.
+
+        ``upload_sequences`` is this run's consent to upload its sequence files
+        as the ``designed_sequences`` artifact to a W&B run the caller started.
+        It is off by default: an active W&B run receives losses, edit counts,
+        composition statistics, prediction heatmaps and tables, and the sequences
+        stay in ``output_dir``. It is recorded but not part of the run identity,
+        and neither :meth:`to_yaml` nor :meth:`from_yaml` carries it to a replay.
 
         Raises:
             TypeError: An argument of the wrong kind.
@@ -274,6 +284,7 @@ class Generation:
         # Not part of the composed config, so it stays out of the run identity: a
         # design is the same design whether or not its flanks were written down.
         self._record_fill_context = bool(record_fill_context)
+        self._upload_sequences = checked_upload_sequences(upload_sequences)
 
         oracle_tracks = [oracle_track_names(module, species) for module in self._models]
         scope = _required_off_target(off_target, objective=self._objective)
@@ -359,6 +370,7 @@ class Generation:
         )
 
         self._config["record_fill_context"] = self._record_fill_context
+        self._config["upload_sequences"] = self._upload_sequences
         self._config["hydra"] = {"searchpath": self._context.searchpath()}
 
     # ----------------------------------------------------------------- #
@@ -530,13 +542,15 @@ class Generation:
         sequences: BaseSequenceData,
         output_dir: str | Path | None = None,
         config_dirs: Sequence[str | Path] | _Omitted = _OMITTED,
+        upload_sequences: bool = False,
     ) -> Generation:
         """Compose the run a settings file describes, against a supplied oracle and start.
 
         The oracle and the starting sequence are not in the file, so both are
         required: a file cannot carry a live module, and silently rebuilding one
         from a name would not be the same oracle. ``output_dir`` defaults to
-        a fresh directory, so replay preserves the source run.
+        a fresh directory, so replay preserves the source run. ``upload_sequences``
+        is the replay's own consent; a recorded run's consent is never inherited.
 
         Reads the file written by :meth:`to_yaml` or the ``generation.yaml`` a
         run records.
@@ -670,6 +684,7 @@ class Generation:
             fill=_recorded_fill(settings) or _stated_fill(stated, chosen),
             species=first_query.get("species"),
             method_params=method_params,
+            upload_sequences=upload_sequences,
         )
         # Only declarations validated and instantiated above may be re-exported.
         # Arbitrary caller-supplied live objects remain non-exportable.
@@ -743,6 +758,7 @@ class Generation:
             hard_edit_budget_fraction=self._config["hard_edit_budget_fraction"],
             record_fill_context=self._record_fill_context,
             seed=self._config["seed"],
+            upload_sequences=self._upload_sequences,
         )
         generator.run_config = self._config
         generator.generate()
