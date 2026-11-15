@@ -198,6 +198,10 @@ Pin specific devices with `method.devices=[cuda:0,cuda:1]`.
 
 ### Variant effect prediction (SAD)
 
+For in-memory Python results, use `regrex.score_variants(model, "variants.vcf",
+fasta="hg38.fa", tracks=["track_name"])`. It returns paired REF and ALT predictions
+and their difference; see the [variant effect tutorial](../generated/tutorials/variant_effect_prediction.ipynb).
+
 ```bash
 # From a GWAS Catalog TSV
 uv run regrex-variant-effects \

@@ -97,6 +97,12 @@ tutorials:
     execution: gpu
     gpu_count: 1
 
+  - name: variant_effect_prediction
+    title: Predicting the effect of a single-base variant
+    execution: cpu
+    timeout_minutes: 10
+    minimum_figures: 1
+
   - name: model_interpretation
     group: Interpretation
     minimum_figures: 2

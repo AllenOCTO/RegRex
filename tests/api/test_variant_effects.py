@@ -1,0 +1,59 @@
+"""Public variant effect predictions preserve paired model outputs and track order."""
+
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+
+import regrex
+from regrex.data.inputs.variant_data import VariantData
+from tests.interpretation.conftest import ConvScalarModel
+
+
+def _variants() -> VariantData:
+    ref = torch.tensor([[0, 1, 2, 3] * 8, [3, 2, 1, 0] * 8], dtype=torch.long)
+    alt = ref.clone()
+    alt[:, 15] = (alt[:, 15] + 1) % 4
+    meta = pd.DataFrame({"chrom": ["chr1", "chr1"], "pos": [16, 16], "ref": ["T", "A"], "alt": ["A", "C"]})
+    return VariantData(ref, alt, meta)
+
+
+def test_paired_predictions_and_selected_track_order():
+    torch.manual_seed(1)
+    module = ConvScalarModel(seq_len=32, num_tracks=3).eval()
+    result = regrex.score_variants(regrex.Model.from_module(module), _variants(), tracks=[2, 0], batch_size=1)
+    with torch.no_grad():
+        expected_ref = module(_variants().wt_sequences).sum(dim=1)[:, [2, 0]]
+        expected_alt = module(_variants().alt_sequences).sum(dim=1)[:, [2, 0]]
+    np.testing.assert_allclose(result.reference, expected_ref.numpy(), rtol=1e-5)
+    np.testing.assert_allclose(result.alternate, expected_alt.numpy(), rtol=1e-5)
+    np.testing.assert_allclose(result.delta, (expected_alt - expected_ref).numpy(), rtol=1e-5)
+    assert result.tracks == ("track_2", "track_0")
+    assert list(result.to_dataframe().filter(regex="^(ref|alt|delta)_").columns) == [
+        "ref_track_2", "alt_track_2", "delta_track_2", "ref_track_0", "alt_track_0", "delta_track_0"
+    ]
+
+
+def test_requires_explicit_tracks_for_multi_track_model():
+    module = ConvScalarModel(seq_len=32, num_tracks=3)
+    with pytest.raises(ValueError, match="Choose tracks"):
+        regrex.score_variants(regrex.Model.from_module(module), _variants())
+
+
+def test_vcf_input_and_bin_reduction(tmp_path):
+    reference = "ACGT" * 16
+    fasta = tmp_path / "toy.fa"
+    fasta.write_text(f">chrToy\n{reference}\n")
+    vcf = tmp_path / "toy.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chrToy,length=64>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chrToy\t32\trs1\tT\tA\t.\tPASS\t.\n"
+    )
+    module = ConvScalarModel(seq_len=32, num_tracks=3).eval()
+    model = regrex.Model.from_module(module)
+    result = regrex.score_variants(model, vcf, fasta=fasta, tracks="track_1", reduce_bins="mean")
+    assert result.delta.shape == (1, 1)
+    assert result.variants.iloc[0]["pos"] == 32
+    np.testing.assert_allclose(result.delta, result.alternate - result.reference)

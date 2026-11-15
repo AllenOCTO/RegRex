@@ -6,6 +6,19 @@
 regrex.api.attribution.*
 -->
 
+## Variant effects (public API)
+
+`regrex.score_variants` scores paired reference and alternate SNP windows in
+memory and returns the paired predictions and ALT-minus-REF values. The Hydra
+runner uses this same scoring path, then writes its existing rankings and plots.
+This separates prediction from reporting; the alternative of exposing the
+runner directly would require Python callers to construct Hydra configuration
+and an output directory. Input parsing remains in `VariantData`.
+
+::: regrex.api.variant_effects
+    options:
+      show_source: false
+
 ## Gradient-based attribution
 
 <!-- autosummary:

@@ -11,6 +11,7 @@ from .generation import GenerationCollection, GenerationResult
 from .model import Model
 from .task import Task
 from .training import TrainingResult, TrainingStageResult
+from .variant_effects import VariantEffects, score_variants
 
 __all__ = [
     "ContributionScores",
@@ -25,4 +26,6 @@ __all__ = [
     "TrainingStageResult",
     "list_models",
     "set_config_dirs",
+    "VariantEffects",
+    "score_variants",
 ]

@@ -7,8 +7,8 @@ import numpy as np
 import pandas as pd
 import torch
 from omegaconf import DictConfig
-from tqdm import tqdm
-
+from regrex.api.model import Model
+from regrex.api.variant_effects import score_variants
 from regrex.inference_tasks._common import sanitize_track_name
 from regrex.models.base import BaseModel, model_output_geometry
 from regrex.utils.logger import setup_logger
@@ -66,14 +66,16 @@ def run_variant_effects(
     device = str(next(model.parameters()).device)
     model.eval()
 
-    # GPU inference
-    results = _run_inference(model, variant_data, target_indices, target_names, batch_size, device, species)
-
-    if not results:
+    # Share the paired scoring path with the public Python API.
+    effects = score_variants(
+        Model.from_module(model), variant_data, tracks=target_indices, species=species, batch_size=batch_size
+    )
+    if len(effects.variants) == 0:
         logger.warning("No variants were successfully processed")
         return
-
-    result_df = pd.DataFrame(results)
+    result_df = effects.to_dataframe()
+    result_df["target_idx"] = target_indices[0] if len(target_indices) == 1 else str(target_indices)
+    result_df["target_name"] = target_names[0] if len(target_names) == 1 else ",".join(target_names)
     output_file = output_dir / ve_cfg.get("output_file", "variant_effects.tsv")
     result_df.to_csv(output_file, sep="\t", index=False)
     logger.info(f"Saved variant effects to {output_file}")
@@ -160,38 +162,6 @@ def _load_variant_data(ve_cfg, input_length):
     else:
         logger.error("variant_effects requires either 'vcf_file' or 'gwas_file'")
         raise ValueError("variant_effects requires either 'vcf_file' or 'gwas_file' to be set")
-
-
-def _run_inference(model, variant_data, target_indices, target_names, batch_size, device, species):
-    """Run GPU inference on all variant pairs."""
-    results: list[dict] = []
-    pbar = tqdm(total=len(variant_data), desc="GPU processing", unit="var")
-
-    for wt_batch_t, alt_batch_t, meta_batch in variant_data.iter_batches(batch_size):
-        n = len(wt_batch_t)
-        all_seqs = torch.cat([wt_batch_t, alt_batch_t], dim=0).to(device)  # (2n, L)
-        with torch.no_grad():
-            out = model(all_seqs)
-            if isinstance(out, dict):
-                out = out[species]
-        out_summed = out.sum(dim=1)  # (2n, tracks)
-        wt_out = out_summed[:n]
-        alt_out = out_summed[n:]
-        delta = (alt_out - wt_out).cpu().numpy()  # (n, tracks)
-
-        for row_dict, delta_row in zip(meta_batch.to_dict("records"), delta, strict=True):
-            record = dict(row_dict)
-            record["target_idx"] = target_indices[0] if len(target_indices) == 1 else str(target_indices)
-            record["target_name"] = target_names[0] if len(target_names) == 1 else ",".join(target_names)
-            for ti, tname in zip(target_indices, target_names, strict=True):
-                record[f"delta_{tname}"] = float(delta_row[ti])
-            results.append(record)
-
-        pbar.update(n)
-
-    pbar.close()
-    logger.info(f"Processed {len(results)} variants")
-    return results
 
 
 def _save_targets_metadata(target_names, output_dir):
