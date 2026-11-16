@@ -32,8 +32,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Install uv (standalone) and put it on PATH. uv also provisions the Python
 # interpreter, so we don't install system Python.
 RUN curl -LsSf https://astral.sh/uv/0.10.7/install.sh | sh
+
+RUN groupadd -g 1500 shared \
+ && sed -i 's/^USERGROUPS_ENAB.*/USERGROUPS_ENAB no/' /etc/login.defs \
+ && useradd -D -g 1500
+
 ENV HOME=/regrex_user
-RUN useradd -m regrex
+RUN useradd -m -d $HOME regrex
 USER regrex
 RUN mkdir -p $HOME/.local/bin 
 ENV PATH="$HOME/.local/bin:$PATH"
