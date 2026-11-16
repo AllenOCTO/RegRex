@@ -128,6 +128,13 @@ run; no separate `wandb.init()` call is needed in the training tutorial.
     `WANDB_MODE=disabled`. This disables W&B tracking for that run; RegRex still
     writes its local outputs. No W&B API key is required in disabled mode.
 
+## MISSING BLOCK
+- what path are we taking through this?
+- what is configuration discovery and why do we need to do this?
+- what is Hydra?
+- when would we want to extend the presets
+- should we include the regrex-train --cfg job outputs with an explanation of what it means / how to interpret and modify it for a simple example?
+
 ## Configuration discovery
 
 Wheels include the same Hydra YAML configs as the repository's `conf/` tree.
