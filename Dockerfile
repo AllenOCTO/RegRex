@@ -32,7 +32,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Install uv (standalone) and put it on PATH. uv also provisions the Python
 # interpreter, so we don't install system Python.
 RUN curl -LsSf https://astral.sh/uv/0.10.7/install.sh | sh
-ENV PATH="/root/.local/bin:$PATH"
+ENV HOME=/user
+RUN mkdir -p $HOME/.local/bin 
+ENV PATH="$HOME/.local/bin:$PATH"
 
 # Pin the interpreter to match .python-version. Without this uv grabs the newest
 # available Python (e.g. 3.14), for which several locked deps (h5py, pybigtools,
