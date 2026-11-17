@@ -97,6 +97,8 @@ fig, axes = plot_tracks(
 plt.show()
 # --8<-- [end:prediction]
 
+# ** HepG2 CAGE - track appears to be empty **
+
 # %% [markdown]
 # ## Check the result
 #
