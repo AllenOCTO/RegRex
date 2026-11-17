@@ -303,6 +303,18 @@ class TestValidation:
                 track_names=("t",),
             )
 
+    @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
+    def test_cuda_params_reject_power_contradicting_sum_stat(self):
+        with pytest.raises(ValueError, match="power contradicts sum_stat.*track1"):
+            SoftClipParams(
+                clip=torch.tensor([128.0, 128.0], device="cuda"),
+                clip_soft=torch.tensor([32.0, 32.0], device="cuda"),
+                scale=torch.tensor([2.0, 2.0], device="cuda"),
+                power=torch.tensor([1.0, 1.0], device="cuda"),
+                sum_stat=("mean", "sum_sqrt"),
+                track_names=("track0", "track1"),
+            )
+
     def test_params_reject_unknown_sum_stat(self):
         with pytest.raises(ValueError, match="unknown sum_stat"):
             SoftClipParams(
@@ -336,6 +348,24 @@ class TestDtype:
         transform = BorzoiSquashedScale(make_params())
         x = torch.zeros(1, 2, len(PARAM_GROUPS), dtype=torch.float64)
         assert transform.inverse(x).dtype == torch.float64
+
+
+class TestCuda:
+    @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
+    @pytest.mark.parametrize("direction", ["forward", "inverse"])
+    @pytest.mark.parametrize("dtype", [torch.float32, torch.float64, torch.bfloat16])
+    def test_matches_cpu(self, direction, dtype):
+        params = make_params([("mean", 32.0, 2.0, 128.0), ("sum_sqrt", 32.0, 0.3, 128.0)])
+        x = torch.tensor([[[1.0, 1.0], [16.0, 16.0], [400.0, 400.0]]], dtype=dtype)
+        cpu_transform = BorzoiSquashedScale(params)
+        gpu_transform = BorzoiSquashedScale(params)
+
+        expected = getattr(cpu_transform, direction)(x)
+        actual = getattr(gpu_transform, direction)(x.to("cuda"))
+
+        assert actual.device.type == "cuda"
+        assert actual.dtype == expected.dtype
+        torch.testing.assert_close(actual.cpu(), expected, rtol=1e-5, atol=1e-5)
 
 
 def test_satisfies_target_transform_protocol():
