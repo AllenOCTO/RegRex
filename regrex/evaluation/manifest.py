@@ -702,12 +702,15 @@ def validate_validated_enhancer_cohorts(entries: list[ValidatedEnhancerEntry]) -
     the per-model plot directories are keyed by it. Within a matched cohort every
     member must share the fields in :data:`_COHORT_SHARED_FIELDS`; otherwise the
     intersected enhancer IDs or target labels would equate rows from different
-    tables or label vocabularies. Independent entries (``cohort`` ``None``) are
-    not compared with anything and need no further checks.
+    tables or label vocabularies. Each cohort also needs its own comparison plot
+    directory, so two cohort names that differ only in case or punctuation are
+    rejected. Independent entries (``cohort`` ``None``) are not compared with
+    anything and need no further checks.
 
     Raises:
-        ValueError: On a duplicate entry name or a cohort whose members disagree
-            on a shared field. The message names the entries and the field.
+        ValueError: On a duplicate entry name, a cohort whose members disagree
+            on a shared field, or two cohorts that would share a plot directory.
+            The message names the entries, field or cohorts.
     """
     by_name: dict[str, list[ValidatedEnhancerEntry]] = {}
     for entry in entries:
@@ -725,6 +728,10 @@ def validate_validated_enhancer_cohorts(entries: list[ValidatedEnhancerEntry]) -
     for entry in entries:
         if entry.cohort is not None:
             by_cohort.setdefault(entry.cohort, []).append(entry)
+    # Deferred import: validated_enhancers imports this module.
+    from regrex.evaluation.validated_enhancers import cohort_plot_subdirs
+
+    cohort_plot_subdirs(by_cohort)
     for cohort, members in by_cohort.items():
         if len(members) == 1:
             logger.info("Cohort '%s' has a single member (%s); nothing to intersect.", cohort, members[0].name)

@@ -9,8 +9,9 @@ work directly from a model's per-enhancer score matrix instead.
 from __future__ import annotations
 
 import os
+import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -21,6 +22,8 @@ matplotlib.use(os.environ.get("MPLBACKEND", "Agg"))
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.figure import Figure
+from matplotlib.text import Text
 
 from regrex.plotting import (
     SIGNAL_COLORS,
@@ -210,6 +213,102 @@ def _annotate_hits(per_row: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+_TITLE_MARGIN = 0.02  # fraction of the figure width kept clear at each edge of a title line
+_TITLE_FIT_PASSES = 4
+
+
+def _literal(text: str) -> str:
+    """Escape ``$`` so Matplotlib draws user-supplied text as-is instead of parsing mathtext."""
+    return text.replace("$", r"\$")
+
+
+def _prefixed(prefix: str | None, title: str) -> str:
+    """Put ``prefix`` on its own first title line, drawn literally; :func:`_fit_title` then wraps it."""
+    return f"{_literal(prefix)}\n{title}" if prefix else title
+
+
+def _wrap_to_width(text: str, available: float, measure: Callable[[str], float]) -> list[str]:
+    """Greedily wrap ``text`` so each line's drawn width is at most ``available`` pixels.
+
+    Lines break at spaces or after ``/`` (so checkpoint paths split between directories); a
+    piece wider than a whole line is split between characters.
+    """
+    pieces: list[str] = []
+    for chunk in (c for c in re.split(r"(\s+|(?<=/))", text) if c):
+        while len(chunk) > 1 and measure(chunk.strip()) > available:
+            cut = 1
+            while cut < len(chunk) - 1 and measure(chunk[: cut + 1]) <= available:
+                cut += 1
+            pieces.append(chunk[:cut])
+            chunk = chunk[cut:]
+        pieces.append(chunk)
+    lines: list[str] = []
+    line = ""
+    for piece in pieces:
+        if line.strip() and measure((line + piece).rstrip()) > available:
+            lines.append(line.rstrip())
+            line = piece.lstrip()
+        else:
+            line += piece
+    if line.strip():
+        lines.append(line.rstrip())
+    return lines
+
+
+def _fit_title(fig: Figure, prefix: str | None, title: str) -> None:
+    """Wrap ``prefix`` to the drawn width of the figure's title and grow the figure to fit it.
+
+    The prefix carries user-supplied cohort or entry names, whose rendered width cannot be
+    predicted from their length. Each prefix line is measured with the title's own font against
+    the space the title's alignment leaves on the canvas, and the figure grows by the title
+    height beyond two lines, so the axes keep their size. Layout moves the axes (an equal-aspect
+    ROC panel recentres when the figure grows), so the fit is re-measured after each layout,
+    with the panel's aspect applied as it will be drawn.
+    """
+    if not prefix:
+        return
+    ax = fig.axes[0]
+    drawn = _prefixed(prefix, title)
+    (artist,) = [c for c in ax.get_children() if isinstance(c, Text) and c.get_text() == drawn]
+    try:
+        renderer = fig.canvas.get_renderer()  # type: ignore[attr-defined]  # Agg-based canvases only
+    except AttributeError:
+        logger.warning("Cannot measure the title of %r on this canvas; it is drawn unwrapped", prefix)
+        return
+    base_height = fig.get_figheight()
+    artist.set_text(f"X\n{title}")
+    two_lines = artist.get_window_extent(renderer).height
+
+    def measure(text: str) -> float:
+        artist.set_text(_literal(text))
+        return float(artist.get_window_extent(renderer).width)
+
+    for _ in range(_TITLE_FIT_PASSES):
+        fig.tight_layout()
+        ax.apply_aspect()  # an equal-aspect panel takes its drawn (square) box only now
+        fig_width = fig.bbox.width
+        margin = _TITLE_MARGIN * fig_width
+        axes_box = ax.get_window_extent(renderer)
+        align = artist.get_horizontalalignment()
+        if align == "left":
+            available = fig_width - margin - axes_box.x0
+        elif align == "right":
+            available = axes_box.x1 - margin
+        else:
+            centre = (axes_box.x0 + axes_box.x1) / 2
+            available = 2 * min(centre, fig_width - centre) - 2 * margin
+        lines = _wrap_to_width(prefix, available, measure)
+        artist.set_text("\n".join([*(_literal(line) for line in lines), title]))
+        extra = max(0.0, artist.get_window_extent(renderer).height - two_lines)
+        fig.set_figheight(base_height + extra / fig.dpi)
+        fig.tight_layout()
+        ax.apply_aspect()
+        box = artist.get_window_extent(renderer)
+        if box.x0 >= 0 and box.x1 <= fig.bbox.width and box.y1 <= fig.bbox.height:
+            return
+    logger.warning("Title %r may not fit its figure after %d layout passes", prefix, _TITLE_FIT_PASSES)
+
+
 def _both_classes(y: np.ndarray) -> bool:
     return y.size > 0 and y.min() == 0 and y.max() == 1
 
@@ -259,13 +358,16 @@ def plot_confusion(per_row: pd.DataFrame, out: Path) -> None:
     plt.close(fig)
 
 
-def plot_roc_overall(per_row_full: pd.DataFrame, out: Path, model_col: str = "model") -> None:
+def plot_roc_overall(
+    per_row_full: pd.DataFrame, out: Path, model_col: str = "model", title_prefix: str | None = None
+) -> None:
     """Overall ROC of best_target_score vs is_positive.
 
     When ``model_col`` is present in ``per_row_full`` and contains more than
     one distinct value, one curve is drawn per model; otherwise a single
     overall curve is drawn. Models (or the full table) with only one class
-    present are skipped.
+    present are skipped. ``title_prefix`` (for example the cohort) is the first
+    title line when given.
     """
     # Deferred import avoids a module cycle (validated_enhancers imports this module).
 
@@ -302,7 +404,8 @@ def plot_roc_overall(per_row_full: pd.DataFrame, out: Path, model_col: str = "mo
         curves["overall"] = (is_pos, per_row_full["best_target_score"].to_numpy(dtype=float))
         title = f"Overall ROC (n+={n_pos}, n-={len(is_pos) - n_pos})"
 
-    fig = plot_roc(curves, title=title)
+    fig = plot_roc(curves, title=_prefixed(title_prefix, title))
+    _fit_title(fig, title_prefix, title)
     fig.savefig(out, dpi=300)
     plt.close(fig)
 
@@ -338,20 +441,33 @@ def plot_roc_per_celltype(per_row_full: pd.DataFrame, out: Path) -> None:
 
 
 def _model_display_names(models: Sequence[str]) -> dict[str, str]:
-    """Map each model reference to a short, unique display label.
+    """Map each model reference to a short, unique display label, escaped for Matplotlib.
 
-    Labels are the checkpoint basename; when two references share one, the parent directory is
-    prepended, and if that still collides the full reference is used. No model is ever dropped.
+    Labels start as the checkpoint basename. Labels shared by several models are widened one
+    parent directory at a time (``best`` -> ``runA/best`` -> ``exp1/runA/best``) and finally to
+    the full reference. Widening repeats until no two labels match, so a widened label never
+    lands on another model's label, and full references are distinct, so every model keeps
+    its own series.
     """
     from regrex.evaluation.validated_enhancers import model_output_subdir
 
-    labels = {model: model_output_subdir(model) for model in models}
-    for widen in (lambda model: f"{Path(model).parent.name}/{model_output_subdir(model)}", str):
+    def label(model: str, depth: int) -> str:
+        parents = [part for part in Path(model).parent.parts if part != "/"] if "/" in model else []
+        if depth == 0:
+            return model_output_subdir(model)
+        if depth > len(parents):
+            return model
+        return "/".join([*parents[-depth:], model_output_subdir(model)])
+
+    depths = dict.fromkeys(models, 0)
+    while True:
+        labels = {model: label(model, depth) for model, depth in depths.items()}
         counts = Counter(labels.values())
-        if max(counts.values(), default=0) == 1:
-            break
-        labels = {model: widen(model) if counts[label] > 1 else label for model, label in labels.items()}
-    return labels
+        clashing = [model for model, text in labels.items() if counts[text] > 1 and text != model]
+        if not clashing:
+            return {model: _literal(text) for model, text in labels.items()}
+        for model in clashing:
+            depths[model] += 1
 
 
 def _celltype_curve_colors(n_celltypes: int, *, overall: bool) -> list[str]:
@@ -406,7 +522,9 @@ def plot_min_gap_per_celltype(per_row_positives: pd.DataFrame, out: Path) -> Non
     plt.close(fig)
 
 
-def plot_accuracy_per_celltype_by_model(per_row_full: pd.DataFrame, out: Path, model_col: str = "model") -> None:
+def plot_accuracy_per_celltype_by_model(
+    per_row_full: pd.DataFrame, out: Path, model_col: str = "model", title_prefix: str | None = None
+) -> None:
     """Grouped bar chart of per cell type top-1 accuracy, one bar per model.
 
     A row is a hit when its predicted top-1 track is among the row's target
@@ -420,6 +538,7 @@ def plot_accuracy_per_celltype_by_model(per_row_full: pd.DataFrame, out: Path, m
             ``target_label``, ``predicted_top1_track``, and ``target_tracks``).
         out: Output PNG path.
         model_col: Column identifying the model.
+        title_prefix: Optional context (for example the cohort) shown as the first title line.
     """
     # Deferred import avoids a module cycle (validated_enhancers imports this module).
 
@@ -458,16 +577,18 @@ def plot_accuracy_per_celltype_by_model(per_row_full: pd.DataFrame, out: Path, m
     table.index = [f"{label}\n(n={n})" for label, n in zip(labels, n_per_label.tolist(), strict=True)]
     display = _model_display_names(models)
     table.columns = [display[model] for model in models]
+    title = f"Per cell type top-1 accuracy by model ({len(models)} model{'s' if len(models) != 1 else ''})"
     fig = plot_grouped_bars(
         table,
         colors=list(
             ordered_colors(table.columns).values()
         ),  # past eight models hues are ordered; labels carry identity
         ylabel="top-1 accuracy",
-        title=f"Per cell type top-1 accuracy by model ({len(models)} model{'s' if len(models) != 1 else ''})",
+        title=_prefixed(title_prefix, title),
         figsize=(max(4.0, 0.5 * len(labels) + 1.5), 3.0),
     )
     fig.axes[0].set_ylim(0, 1.0)
+    _fit_title(fig, title_prefix, title)
     fig.savefig(out, dpi=300)
     plt.close(fig)
 

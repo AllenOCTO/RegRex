@@ -4,6 +4,7 @@ Tests use synthetic data and a mock model to verify the evaluation pipeline
 produces a tidy DataFrame with expected columns and finite values.
 """
 
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -12,6 +13,9 @@ import numpy as np
 import pandas as pd
 import pytest
 import torch
+from matplotlib.cbook import is_math_text
+from matplotlib.figure import Figure
+from matplotlib.text import Text
 from omegaconf import OmegaConf
 
 from regrex.evaluation.evaluator import (
@@ -814,3 +818,423 @@ class TestValidatedEnhancerCohorts:
         assert result.summary_table.columns.tolist() == ["model", "cohort", "entry_type", "metric", "value"]
         assert _ids(result, "m_full") == ["e1", "e2", "e3", "e4", "e5"]
         assert _accounting(result, "m_full") == (5, 5, 5, 5)
+
+
+# ---------------------------------------------------------------------------
+# Comparison figures are partitioned by declared cohort (T60)
+# ---------------------------------------------------------------------------
+
+NO_T1_MAPPING = {"L0": "t0", "L1": None, "L2": "t2"}
+CLASS_BY_ID = {
+    **dict.fromkeys(("e1", "e3", "e5", "f1", "f3"), "On_Target"),
+    **dict.fromkeys(("e2", "e4", "e6", "f2"), "Off_Target"),
+}
+
+
+def _write_class_table(path: Path, rows: list[tuple[str, str]]) -> str:
+    pd.DataFrame(
+        {
+            "Enhancer ID": [r[0] for r in rows],
+            "Primary TCP": [r[1] for r in rows],
+            "Class": [CLASS_BY_ID[r[0]] for r in rows],
+            "Sequence": "ACGT",
+        }
+    ).to_csv(path, index=False)
+    return str(path)
+
+
+class TestCohortComparisonReporting:
+    """Two cohorts (model ``m_full`` in both) plus one independent entry, through evaluator and reporter."""
+
+    @pytest.fixture()
+    def entries(self, tmp_path: Path) -> dict[str, dict]:
+        t = _write_class_table(tmp_path / "t.csv", TABLE_T)
+        u = _write_class_table(tmp_path / "u.csv", [("e3", "L2"), ("e4", "L0"), ("e5", "L1"), ("e6", "L0")])
+        v = _write_class_table(tmp_path / "v.csv", [("f1", "L0"), ("f2", "L1"), ("f3", "L2")])
+        cls = {"class_column": "Class"}
+        return {
+            "c1/m_full": _ve_entry("m_full", t, name="c1/m_full", cohort="c1", **cls),
+            "m_no_t1": _ve_entry("m_no_t1", t, cohort="c1", target_to_track=dict(NO_T1_MAPPING), **cls),
+            "c2/m_full": _ve_entry("m_full", u, name="c2/m_full", cohort="c2", **cls),
+            "m_full_b": _ve_entry("m_full_b", u, cohort="c2", **cls),
+            "solo": _ve_entry("m_full_b", v, name="solo", **cls),
+        }
+
+    @staticmethod
+    def _comparison_calls(result, report_dir: Path, titles: dict[str, object] | None = None) -> dict[str, pd.DataFrame]:
+        """Run the reporter with both comparison plots replaced by recorders: {relative path: rows passed}."""
+        from regrex.evaluation import plots
+
+        calls: dict[str, pd.DataFrame] = {}
+
+        def record(per_row: pd.DataFrame, out: Path, *args: object, **kwargs: object) -> None:
+            key = out.relative_to(report_dir).as_posix()
+            assert key not in calls, f"{key} drawn twice"
+            assert not args, args
+            calls[key] = per_row.reset_index(drop=True).copy()
+            if titles is not None:
+                titles[key] = kwargs.get("title_prefix")
+
+        with (
+            patch.object(plots, "plot_accuracy_per_celltype_by_model", side_effect=record),
+            patch.object(plots, "plot_roc_overall", side_effect=record),
+        ):
+            write_validated_enhancer_summary(result, report_dir)
+        return calls
+
+    @staticmethod
+    def _rows(per_row: pd.DataFrame) -> list[tuple[str, str]]:
+        return sorted(zip(per_row["model"], per_row["enhancer_id"], strict=True))
+
+    def test_each_comparison_receives_exactly_one_cohort(self, entries: dict[str, dict], tmp_path: Path) -> None:
+        result = _run(list(entries.values()), tmp_path)
+        titles: dict[str, object] = {}
+        calls = self._comparison_calls(result, tmp_path / "report", titles)
+
+        acc, roc = "accuracy_per_celltype_by_model.png", "roc_overall.png"
+        assert sorted(calls) == sorted(
+            [f"plots/_cohorts/c1/{acc}", f"plots/_cohorts/c1/{roc}", f"plots/_cohorts/c2/{acc}"]
+            + [f"plots/_cohorts/c2/{roc}", f"plots/solo/{acc}"]
+        )
+        # c1 shares e1/e3/e4 (m_no_t1 cannot map L1); c2 shares all of table U; solo keeps table V.
+        c1 = [(m, e) for m in ("c1/m_full", "m_no_t1") for e in ("e1", "e3", "e4")]
+        c2 = [(m, e) for m in ("c2/m_full", "m_full_b") for e in ("e3", "e4", "e5", "e6")]
+        for name in (acc, roc):
+            assert self._rows(calls[f"plots/_cohorts/c1/{name}"]) == c1
+            assert self._rows(calls[f"plots/_cohorts/c2/{name}"]) == c2
+        assert self._rows(calls[f"plots/solo/{acc}"]) == [("solo", "f1"), ("solo", "f2"), ("solo", "f3")]
+        # Each figure names what it shows, since legends carry only short model labels.
+        assert titles == {
+            **{f"plots/_cohorts/{c}/{n}": f"Cohort '{c}'" for c in ("c1", "c2") for n in (acc, roc)},
+            f"plots/solo/{acc}": "Independent entry 'solo'",
+        }
+        # The rows passed are the combined table's rows, unchanged; the combined tables keep every entry.
+        assert len(result.per_row_table) == len(c1) + len(c2) + 3
+        assert sorted(result.accounting_table["model"]) == sorted(entries)
+
+    def test_adding_an_independent_entry_leaves_cohort_inputs_unchanged(
+        self, entries: dict[str, dict], tmp_path: Path
+    ) -> None:
+        cohorts_only = [entry for name, entry in entries.items() if name != "solo"]
+        without = self._comparison_calls(_run(cohorts_only, tmp_path / "a"), tmp_path / "a" / "report")
+        with_solo = self._comparison_calls(_run(list(entries.values()), tmp_path / "b"), tmp_path / "b" / "report")
+
+        assert sorted(with_solo) == sorted([*without, "plots/solo/accuracy_per_celltype_by_model.png"])
+        for key, rows in without.items():
+            pd.testing.assert_frame_equal(with_solo[key], rows)
+
+    def test_rendered_layout_has_distinct_paths_and_no_cross_cohort_figure(
+        self, entries: dict[str, dict], tmp_path: Path
+    ) -> None:
+        result = _run(list(entries.values()), tmp_path)
+        out = tmp_path / "out"  # the evaluator's output_dir: per-entry and comparison figures share it
+        write_validated_enhancer_summary(result, out)
+        plots_dir = out / "plots"
+
+        # m_full runs in both cohorts; its two entries keep separate per-entry directories.
+        assert sorted(p.name for p in plots_dir.iterdir()) == sorted(
+            ["_cohorts", "c1_m_full", "c2_m_full", "m_full_b", "m_no_t1", "solo"]
+        )
+        assert not list(plots_dir.glob("*.png")), "no top-level figure mixes cohorts"
+        for cohort in ("c1", "c2"):
+            assert sorted(p.name for p in (plots_dir / "_cohorts" / cohort).iterdir()) == [
+                "accuracy_per_celltype_by_model.png",
+                "roc_overall.png",
+            ]
+        assert (plots_dir / "solo" / "accuracy_per_celltype_by_model.png").stat().st_size > 0
+        for entry_dir in ("c1_m_full", "c2_m_full", "m_full_b", "m_no_t1"):
+            assert (plots_dir / entry_dir / "roc_overall.png").exists()
+            assert not (plots_dir / entry_dir / "accuracy_per_celltype_by_model.png").exists()
+
+    @staticmethod
+    def _rendered(result, out: Path) -> dict[str, Figure]:
+        """Run the real reporter and keep every figure it saves: {path relative to ``out``: figure}."""
+        figures: dict[str, Figure] = {}
+        save = Figure.savefig
+
+        def capture(fig: Figure, fname: object, *args: object, **kwargs: object) -> None:
+            key = Path(str(fname)).relative_to(out).as_posix()
+            assert key not in figures, f"{key} drawn twice"
+            figures[key] = fig
+            save(fig, fname, *args, **kwargs)
+
+        with patch.object(Figure, "savefig", capture):
+            write_validated_enhancer_summary(result, out)
+        return figures
+
+    @staticmethod
+    def _title(fig: Figure) -> str:
+        """The figure's title, whichever side it is drawn on (bar charts title on the left)."""
+        ax = fig.axes[0]
+        (title,) = [t for t in (ax.get_title(loc=side) for side in ("left", "center", "right")) if t]
+        return title
+
+    @staticmethod
+    def _assert_text_inside(fig: Figure) -> None:
+        """Every visible text (titles, legend, ticks) lies inside the saved canvas (saved at 300 dpi)."""
+        fig.set_dpi(300)
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        texts = [t for t in fig.findobj(Text) if t.get_visible() and t.get_text()]
+        assert texts
+        for text in texts:
+            box = text.get_window_extent(renderer)
+            assert box.x0 >= 0 and box.x1 <= fig.bbox.width, f"{text.get_text()!r} runs off the figure"
+            assert box.y0 >= 0 and box.y1 <= fig.bbox.height, f"{text.get_text()!r} runs off the figure"
+
+    @staticmethod
+    def _bars(fig: Figure) -> dict[str, list[float]]:
+        ax = fig.axes[0]
+        return {str(c.get_label()): [p.get_height() for p in c.patches] for c in ax.containers}
+
+    @staticmethod
+    def _roc_lines(fig: Figure) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        lines = [line for line in fig.axes[0].get_lines() if line.get_label() != "chance"]
+        return {str(line.get_label()): (line.get_xdata(), line.get_ydata()) for line in lines}
+
+    def test_rendered_figures_show_each_cohort_s_own_values(self, entries: dict[str, dict], tmp_path: Path) -> None:
+        from sklearn.metrics import roc_curve
+
+        result = _run(list(entries.values()), tmp_path)
+        out = tmp_path / "out"
+        figures = self._rendered(result, out)
+
+        acc, roc = "accuracy_per_celltype_by_model.png", "roc_overall.png"
+        assert sorted(figures) == sorted(
+            [f"plots/_cohorts/{c}/{n}" for c in ("c1", "c2") for n in (acc, roc)] + [f"plots/solo/{acc}"]
+        )
+        for fig in figures.values():
+            self._assert_text_inside(fig)
+
+        # Hand-derived from SCORES_FULL / SCORES_NO_T1 on each cohort's matched rows; groups are L0, L1, L2.
+        # c1 rows e1 (L0), e3 (L2), e4 (L0): m_full hits e1 only; m_no_t1 hits e3 and e4.
+        c1 = figures[f"plots/_cohorts/c1/{acc}"]
+        assert self._title(c1) == "Cohort 'c1'\nPer cell type top-1 accuracy by model (2 models)"
+        np.testing.assert_allclose(self._bars(c1)["m_full"], [0.5, 0.0])
+        np.testing.assert_allclose(self._bars(c1)["m_no_t1"], [0.5, 1.0])
+        assert [t.get_text() for t in c1.axes[0].get_xticklabels()] == ["L0\n(n=2)", "L2\n(n=1)"]
+        # c2 rows e3 (L2), e4 (L0), e5 (L1), e6 (L0): both members score SCORES_FULL, hitting e5 and e6.
+        c2 = figures[f"plots/_cohorts/c2/{acc}"]
+        assert self._title(c2) == "Cohort 'c2'\nPer cell type top-1 accuracy by model (2 models)"
+        assert self._bars(c2) == {"m_full": [0.5, 1.0, 0.0], "m_full_b": [0.5, 1.0, 0.0]}
+        # solo rows f1 (L0, hit), f2 (L1, miss), f3 (L2, hit).
+        solo = figures[f"plots/solo/{acc}"]
+        assert self._title(solo) == "Independent entry 'solo'\nPer cell type top-1 accuracy by model (1 model)"
+        assert self._bars(solo) == {"solo": [1.0, 0.0, 1.0]}
+
+        # ROC: is_positive from CLASS_BY_ID, score = the model's score on the row's target track.
+        expected_roc = {
+            "c1": {"m_full": ([1, 1, 0], [0.9, 0.1, 0.4]), "m_no_t1": ([1, 1, 0], [0.3, 0.9, 0.8])},
+            "c2": {name: ([1, 0, 1, 0], [0.1, 0.4, 0.8, 0.7]) for name in ("m_full", "m_full_b")},
+        }
+        for cohort, curves in expected_roc.items():
+            fig = figures[f"plots/_cohorts/{cohort}/{roc}"]
+            assert self._title(fig) == f"Cohort '{cohort}'\nOverall ROC by model (2 models)"
+            drawn = self._roc_lines(fig)
+            assert sorted(drawn) == sorted(f"{name} (n={len(y)}) (AUC = 0.50)" for name, (y, _) in curves.items())
+            for name, (y, score) in curves.items():
+                fpr, tpr, _ = roc_curve(y, score)
+                (x_drawn, y_drawn) = drawn[f"{name} (n={len(y)}) (AUC = 0.50)"]
+                np.testing.assert_allclose(x_drawn, fpr)
+                np.testing.assert_allclose(y_drawn, tpr)
+
+    def test_rerun_removes_comparison_figures_it_no_longer_draws(
+        self, entries: dict[str, dict], tmp_path: Path
+    ) -> None:
+        out = tmp_path / "out"  # _run's output_dir; both runs write here
+        write_validated_enhancer_summary(_run(list(entries.values()), tmp_path), out)
+        plots_dir = out / "plots"
+        assert (plots_dir / "_cohorts" / "c2" / "roc_overall.png").exists()
+        assert (plots_dir / "solo" / "accuracy_per_celltype_by_model.png").exists()
+        (plots_dir / "roc_overall.png").write_bytes(b"figure from an older layout")
+        (plots_dir / "_cohorts" / "old").mkdir()
+        (plots_dir / "_cohorts" / "old" / "notes.txt").write_text("user file")
+
+        # c1 keeps one member; c2 is gone; m_no_t1 becomes independent; solo joins a new cohort c3.
+        no_t1 = {k: v for k, v in entries["m_no_t1"].items() if k != "cohort"}
+        rerun = [entries["c1/m_full"], no_t1, {**entries["solo"], "cohort": "c3"}]
+        write_validated_enhancer_summary(_run(rerun, tmp_path), out)
+
+        cohorts = plots_dir / "_cohorts"
+        assert sorted(p.name for p in cohorts.iterdir()) == ["c1", "c3", "old"]
+        for cohort in ("c1", "c3"):  # one member each: accuracy only, no stale two-member ROC
+            assert [p.name for p in (cohorts / cohort).iterdir()] == ["accuracy_per_celltype_by_model.png"]
+        assert [p.name for p in (cohorts / "old").iterdir()] == ["notes.txt"]
+        assert not list(plots_dir.glob("*.png"))
+        assert not (plots_dir / "solo" / "accuracy_per_celltype_by_model.png").exists()
+        assert (plots_dir / "m_no_t1" / "accuracy_per_celltype_by_model.png").exists()
+
+    def test_user_supplied_names_render_literally_and_distinctly(self, tmp_path: Path) -> None:
+        t = _write_class_table(tmp_path / "t.csv", TABLE_T)
+        u = _write_class_table(tmp_path / "u.csv", [("e3", "L2"), ("e4", "L0"), ("e5", "L1"), ("e6", "L0")])
+        v = _write_class_table(tmp_path / "v.csv", [("f1", "L0"), ("f2", "L1"), ("f3", "L2")])
+        cls = {"class_column": "Class"}
+        deep = "/".join(f"experiment_{i:02d}_with_a_rather_long_directory_name" for i in range(6))
+        checkpoint = "/checkpoints/2026-11-06/regrex-borzoi-finetune-motor-cortex/epoch=12.ckpt"
+        clashing_labels = ["/foo.ckpt", "foo", "foo.ckpt", "dir/foo.ckpt_"]
+        manifest_entries = [
+            *(_ve_entry("m_full", t, name=name, cohort="lab $1_2_3$", **cls) for name in clashing_labels),
+            *(
+                _ve_entry("m_full_b", u, name=f"/{deep}/{run}/shared/best.ckpt", cohort="deep", **cls)
+                for run in ("run_a", "run_b")
+            ),
+            _ve_entry("m_full_b", v, name=checkpoint, **cls),
+        ]
+        result = _run(manifest_entries, tmp_path)
+        out = tmp_path / "out"
+        figures = self._rendered(result, out)
+
+        acc = "accuracy_per_celltype_by_model.png"
+        assert sorted(figures) == sorted(
+            [f"plots/_cohorts/lab_1_2_3/{acc}", "plots/_cohorts/lab_1_2_3/roc_overall.png"]
+            + [f"plots/_cohorts/deep/{acc}", "plots/_cohorts/deep/roc_overall.png", f"plots/epoch_12/{acc}"]
+        )
+        assert max(len(p.name) for p in (out / "plots").rglob("*") if p.is_dir()) <= 100
+        for fig in figures.values():
+            assert not is_math_text(self._title(fig))
+            self._assert_text_inside(fig)
+        lab = figures[f"plots/_cohorts/lab_1_2_3/{acc}"]
+        assert self._title(lab).startswith("Cohort 'lab \\$1_2_3\\$'\n")
+        assert sorted(self._bars(lab)) == ["/foo.ckpt", "dir/foo.ckpt", "foo", "foo.ckpt"]
+        title = self._title(figures[f"plots/epoch_12/{acc}"])
+        assert self._unwrapped_prefix(title) == f"Independent entry '{checkpoint}'".replace(" ", "")
+
+    @staticmethod
+    def _unwrapped_prefix(title: str) -> str:
+        """The title's prefix lines joined back together, spaces dropped (a wrap may consume one)."""
+        return "".join(title.split("\n")[:-1]).replace(" ", "")
+
+    def test_titles_fit_names_of_any_drawn_width(self, tmp_path: Path) -> None:
+        t = _write_class_table(tmp_path / "t.csv", TABLE_T)
+        v = _write_class_table(tmp_path / "v.csv", [("f1", "L0"), ("f2", "L1"), ("f3", "L2")])
+        cls = {"class_column": "Class"}
+        wide = "W" * 40  # 40 characters, but far wider when drawn than 40 average glyphs
+        deep = "/" + "/".join(f"level_{i:02d}_directory" for i in range(30)) + "/best.ckpt"
+        manifest_entries = [
+            _ve_entry("m_full", t, cohort=wide, **cls),
+            _ve_entry("m_no_t1", t, cohort=wide, target_to_track=dict(NO_T1_MAPPING), **cls),
+            _ve_entry("m_full_b", v, name=deep, **cls),
+        ]
+        figures = self._rendered(_run(manifest_entries, tmp_path), tmp_path / "out")
+
+        acc = "accuracy_per_celltype_by_model.png"
+        assert sorted(figures) == sorted(
+            [f"plots/_cohorts/{wide}/{acc}", f"plots/_cohorts/{wide}/roc_overall.png", f"plots/best/{acc}"]
+        )
+        for fig in figures.values():
+            self._assert_text_inside(fig)  # horizontally and vertically
+        for name in (acc, "roc_overall.png"):
+            assert self._unwrapped_prefix(self._title(figures[f"plots/_cohorts/{wide}/{name}"])) == f"Cohort'{wide}'"
+        deep_title = self._title(figures[f"plots/best/{acc}"])
+        assert self._unwrapped_prefix(deep_title) == f"Independent entry '{deep}'".replace(" ", "")
+        assert len(deep_title.split("\n")) > 5, "the deep path wraps over several lines"
+
+    def test_rerun_removes_independent_charts_of_removed_and_renamed_entries(self, tmp_path: Path) -> None:
+        v = _write_class_table(tmp_path / "v.csv", [("f1", "L0"), ("f2", "L1"), ("f3", "L2")])
+        cls = {"class_column": "Class"}
+        out = tmp_path / "out"  # _run's output_dir; both runs write here
+        plots_dir = out / "plots"
+
+        def charts() -> list[str]:
+            return sorted(p.parent.name for p in plots_dir.glob("*/accuracy_per_celltype_by_model.png"))
+
+        first = [_ve_entry("m_full", v, name="a/foo.ckpt", **cls), _ve_entry("m_full_b", v, name="gone", **cls)]
+        write_validated_enhancer_summary(_run(first, tmp_path), out)
+        assert charts() == ["foo", "gone"]
+
+        # "gone" is dropped; "b/foo.ckpt" collides with "a/foo.ckpt", which moves from plots/foo/ to plots/a_foo/.
+        second = [_ve_entry("m_full", v, name="a/foo.ckpt", **cls), _ve_entry("m_full_b", v, name="b/foo.ckpt", **cls)]
+        write_validated_enhancer_summary(_run(second, tmp_path), out)
+        assert charts() == ["a_foo", "b_foo"]
+        # The evaluator's own per-entry figures in the old directories are not reporter output and stay.
+        assert (plots_dir / "foo" / "roc_overall.png").exists()
+
+    def test_cleanup_and_drawing_stay_inside_the_output_tree(self, entries: dict[str, dict], tmp_path: Path) -> None:
+        other = tmp_path / "other_experiment" / "plots"
+        (other / "_cohorts" / "c9").mkdir(parents=True)
+        (other / "x").mkdir()
+        foreign = [
+            other / "_cohorts" / "c9" / "roc_overall.png",
+            other / "x" / "accuracy_per_celltype_by_model.png",
+            other / "roc_overall.png",
+        ]
+        for path in foreign:
+            path.write_bytes(b"other experiment")
+        result = _run(list(entries.values()), tmp_path)
+        out = tmp_path / "out"
+        plots_dir = out / "plots"
+        (plots_dir / "_cohorts").mkdir()
+        (plots_dir / "_cohorts" / "c9").symlink_to(other / "_cohorts" / "c9", target_is_directory=True)
+        (plots_dir / "linked_entry").symlink_to(other / "x", target_is_directory=True)
+        (plots_dir / "roc_overall.png").symlink_to(other / "roc_overall.png")
+
+        write_validated_enhancer_summary(result, out)
+        assert all(path.read_bytes() == b"other experiment" for path in foreign)
+        assert (plots_dir / "_cohorts" / "c1" / "roc_overall.png").is_file()
+
+        # A cohort directory this run draws into must not be a link either: refuse before drawing anything.
+        shutil.rmtree(plots_dir / "_cohorts" / "c1")
+        (plots_dir / "_cohorts" / "c1").symlink_to(other / "_cohorts" / "c9", target_is_directory=True)
+        with pytest.raises(ValueError, match=r"Refusing to write comparison figures through the symlink .*c1"):
+            write_validated_enhancer_summary(result, out)
+        assert all(path.read_bytes() == b"other experiment" for path in foreign)
+        assert sorted(p.name for p in (other / "_cohorts" / "c9").iterdir()) == ["roc_overall.png"]
+        assert not (plots_dir / "_cohorts" / "c2").exists(), "nothing is drawn after a refusal"
+        assert (out / "validated_enhancers__summary.csv").exists()
+
+    @pytest.mark.parametrize(
+        "link",
+        [
+            "_cohorts/c1/accuracy_per_celltype_by_model.png",
+            "_cohorts/c1/roc_overall.png",
+            "solo/accuracy_per_celltype_by_model.png",
+        ],
+    )
+    def test_symlinked_figure_file_is_refused_before_drawing(
+        self, link: str, entries: dict[str, dict], tmp_path: Path
+    ) -> None:
+        foreign = tmp_path / "other_experiment" / "figure.png"
+        foreign.parent.mkdir()
+        foreign.write_bytes(b"other experiment")
+        result = _run(list(entries.values()), tmp_path)
+        out = tmp_path / "fresh"
+        (out / "plots" / link).parent.mkdir(parents=True)
+        (out / "plots" / link).symlink_to(foreign)
+
+        with pytest.raises(ValueError, match=rf"Refusing to write comparison figures through the symlink .*{link}"):
+            write_validated_enhancer_summary(result, out)
+        assert foreign.read_bytes() == b"other experiment"
+        assert [p for p in (out / "plots").rglob("*.png") if not p.is_symlink()] == [], "nothing is drawn"
+        assert (out / "validated_enhancers__summary.csv").exists()
+
+    def test_symlinked_plots_directory_is_refused_before_drawing(
+        self, entries: dict[str, dict], tmp_path: Path
+    ) -> None:
+        other = tmp_path / "other_experiment" / "plots"
+        (other / "_cohorts" / "c1").mkdir(parents=True)
+        foreign = other / "_cohorts" / "c1" / "roc_overall.png"
+        foreign.write_bytes(b"other experiment")
+        result = _run(list(entries.values()), tmp_path)
+        out = tmp_path / "fresh"
+        out.mkdir()
+        (out / "plots").symlink_to(other, target_is_directory=True)
+
+        with pytest.raises(
+            ValueError, match=r"Refusing to write comparison figures through the symlink .*fresh/plots:"
+        ):
+            write_validated_enhancer_summary(result, out)
+        assert foreign.read_bytes() == b"other experiment"
+        assert sorted(p.relative_to(other).as_posix() for p in other.rglob("*")) == [
+            "_cohorts",
+            "_cohorts/c1",
+            "_cohorts/c1/roc_overall.png",
+        ]
+        assert (out / "validated_enhancers__summary.csv").exists()
+
+    def test_cohort_names_sharing_a_plot_directory_fail_at_manifest_load(self, entries: dict[str, dict]) -> None:
+        clashing = [
+            {**entries["c1/m_full"], "cohort": "pair A"},
+            {**entries["m_no_t1"], "cohort": "pair_a"},
+        ]
+        with pytest.raises(ValueError, match=r"Cohorts \[\['pair A', 'pair_a'\]\] would share one comparison plot"):
+            EvaluationManifest.from_config({"manifest": {"entries": clashing}})

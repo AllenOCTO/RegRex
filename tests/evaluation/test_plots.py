@@ -14,6 +14,7 @@ from matplotlib.collections import PathCollection
 
 import regrex.evaluation.plots
 from regrex.evaluation.plots import (
+    _model_display_names,
     build_prediction_matrix,
     matrix_to_dataframe,
     normalize_scores,
@@ -223,6 +224,37 @@ def test_roc_overall_keeps_models_with_identical_checkpoint_basenames(tmp_path: 
     assert len(labels) == 2
     assert any(label.startswith("runA/best ") and "AUC = 1.00" in label for label in labels)
     assert any(label.startswith("runB/best ") and "AUC = 0.00" in label for label in labels)
+
+
+@pytest.mark.parametrize(
+    ("models", "expected"),
+    [
+        # A label widened to the full name must not land on another model's label ("foo.ckpt").
+        (
+            ["/foo.ckpt", "foo", "foo.ckpt", "dir/foo.ckpt_"],
+            {"/foo.ckpt": "/foo.ckpt", "foo": "foo", "foo.ckpt": "foo.ckpt", "dir/foo.ckpt_": "dir/foo.ckpt"},
+        ),
+        (
+            ["c1/m_full", "c2/m_full", "m_full_b"],
+            {"c1/m_full": "c1/m_full", "c2/m_full": "c2/m_full", "m_full_b": "m_full_b"},
+        ),
+        # Shared parents widen one directory at a time instead of jumping to the full path.
+        (
+            ["/zoo/exp/run_a/shared/best.ckpt", "/zoo/exp/run_b/shared/best.ckpt"],
+            {
+                "/zoo/exp/run_a/shared/best.ckpt": "run_a/shared/best",
+                "/zoo/exp/run_b/shared/best.ckpt": "run_b/shared/best",
+            },
+        ),
+        # "$" is escaped so Matplotlib draws the label instead of parsing mathtext.
+        (
+            ["runs/a$x$/best.ckpt", "other/best.ckpt"],
+            {"runs/a$x$/best.ckpt": r"a\$x\$/best", "other/best.ckpt": "other/best"},
+        ),
+    ],
+)
+def test_model_display_names_are_unique_and_literal(models: list[str], expected: dict[str, str]) -> None:
+    assert _model_display_names(models) == expected
 
 
 def test_roc_overall_saved_image_contains_the_legend(tmp_path: Path) -> None:
