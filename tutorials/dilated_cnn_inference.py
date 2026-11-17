@@ -43,6 +43,8 @@ plt.style.use(PUBLICATION_RC)  # the shared publication style for figures compos
 # %% [markdown]
 # ## Configuration
 
+# These paths don't exist 
+# consider updating away from anndata
 # %%
 ADATA_PATH = "/data/kasia/models/brain/crested/human_basalganglia_hmba_pre-print_crested.h5ad"
 GENOME_FASTA = "/data/kasia/data/genomes/fasta/hg38.fa"
