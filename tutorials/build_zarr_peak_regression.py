@@ -99,6 +99,7 @@ data = Data.from_bigwigs(
     shift_pad=3,  # enable optional input shifting by up to 3 extra bases
 )
 data = data.to_zarr(zarr_root)
+# Exception here 
 print("Store written to", zarr_root)
 
 # %% [markdown]
