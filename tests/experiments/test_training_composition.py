@@ -97,6 +97,11 @@ def _training(model: Model, data: Data, task: Any = "peak_regression", **kwargs:
     return rexp.Training(model=model, data=data, task=task, **{**BASIC, **kwargs})
 
 
+def test_invalid_regularization_fails_during_composition(data: Data) -> None:
+    with pytest.raises(ValueError, match="regularization.l2.kernels must be finite and non-negative"):
+        _training(_tiny(), data, overrides=["regularization.l2.kernels=-0.1"])
+
+
 def _rules(preview: Any, section: str) -> dict[str, dict[str, Any]]:
     return {result["rule"]: result for result in preview["compatibility"][section]}
 

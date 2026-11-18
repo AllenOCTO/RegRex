@@ -482,26 +482,28 @@ class TestKernelL2:
     """Test explicit CRESted-style convolution-kernel regularization."""
 
     def test_matches_sum_of_convolution_kernel_squares(self):
-        model = DilatedCNN(**_minimal_kwargs(kernel_l2=1e-5))
+        from regrex.losses.regularization import KernelL2
+
+        model = DilatedCNN(**_minimal_kwargs())
         expected = model.first_conv.weight.square().sum()
         expected = expected + sum(layer["conv"].weight.square().sum() for layer in model.dil_layers)
-        torch.testing.assert_close(model.regularization_loss(), 1e-5 * expected)
+        torch.testing.assert_close(KernelL2({"l2": {"kernels": 1e-5}})(model), 1e-5 * expected)
 
     def test_excludes_dense_head(self):
-        model = DilatedCNN(**_minimal_kwargs(kernel_l2=1e-5))
+        from regrex.losses.regularization import KernelL2
+
+        model = DilatedCNN(**_minimal_kwargs())
         model.first_conv.weight.data.zero_()
         for layer in model.dil_layers:
             layer["conv"].weight.data.zero_()
         model.output_linear.weight.data.fill_(100.0)
-        torch.testing.assert_close(model.regularization_loss(), torch.tensor(0.0))
+        torch.testing.assert_close(KernelL2({"l2": {"kernels": 1e-5}})(model), torch.tensor(0.0))
 
     def test_zero_coefficient_disables_regularization(self):
-        model = DilatedCNN(**_minimal_kwargs())
-        torch.testing.assert_close(model.regularization_loss(), torch.tensor(0.0))
+        from regrex.losses.regularization import KernelL2
 
-    def test_negative_coefficient_raises(self):
-        with pytest.raises(ValueError, match="kernel_l2 must be non-negative"):
-            DilatedCNN(**_minimal_kwargs(kernel_l2=-1e-5))
+        model = DilatedCNN(**_minimal_kwargs())
+        torch.testing.assert_close(KernelL2()(model), torch.tensor(0.0))
 
 
 class TestCrestedPreset:
@@ -521,7 +523,6 @@ class TestCrestedPreset:
         assert model.first_conv.weight.shape[-1] == 5  # CRESted first-conv kernel
         assert len(model.dil_layers) == 8
         assert "bn" in model.dil_layers[0]  # BatchNorm in the dilated tower
-        assert model.kernel_l2 == pytest.approx(1e-5)
         # he_normal init zeroes the dense bias.
         torch.testing.assert_close(model.output_linear.bias, torch.zeros_like(model.output_linear.bias))
 

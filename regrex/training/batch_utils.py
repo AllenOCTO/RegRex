@@ -662,9 +662,6 @@ def process_single_batch(
     )
 
     loss = compute_masked_loss(loss_fn, output, target, mask)
-    regularization_loss = getattr(model, "regularization_loss", None)
-    if regularization_loss is not None:
-        loss = loss + regularization_loss()
     return loss, output, target, mask
 
 

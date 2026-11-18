@@ -300,14 +300,15 @@ uv run python regrex/train.py \
 
 ### CREsted-style DilatedCNN
 
-Use the CREsted model preset with Adam so its explicit convolution kernel L2
-regularization is not duplicated by optimizer weight decay:
+Use the CREsted model and training presets together. The training preset selects
+Adam without weight decay and applies `1e-5 * sum(weight**2)` to the stem and dilated
+convolution kernels:
 
 ```bash
 uv run python regrex/train.py \
         model=crested \
         task=peak_regression_poisson \
-        optimizer=adam \
+        training=crested \
         data=demo/single_species datamodule=demo/default \
         trainer.max_epochs=5 \
         name=crested_test
@@ -320,7 +321,7 @@ defaults:
     - config_train
     - override model: crested
     - override task: peak_regression_poisson
-    - override optimizer: adam
+    - override training: crested
     - _self_
 ```
 
@@ -333,6 +334,40 @@ uv run python regrex/train.py \
     trainer.max_epochs=5 \
     name=borzoi_test
 ```
+
+### Kernel L2 regularization
+
+Explicit L2 is a training loss term, separate from optimizer weight decay. It is
+disabled by default for both newly initialized and pretrained models. Enable it
+through training overrides, for example Borzoi's reference coefficients:
+
+```yaml
+regularization:
+  l2:
+    kernels: 2e-8
+    transformer: 1e-8
+optimizer:
+  weight_decay: 0.0
+```
+
+The same keys work in Python `Training(..., overrides=[...])` and on the CLI:
+`regularization.l2.kernels=2e-8 regularization.l2.transformer=1e-8 optimizer.weight_decay=0`.
+For DilatedCNN, only the `kernels` group is supported; leave `transformer` at zero.
+Other models and cut points require explicit kernel declarations before enabling L2.
+
+The shared loss sums squared kernel weights, counts the shared backbone once, and
+averages only the species heads contributing to the current objective. Biases and
+normalization parameters are excluded. DilatedCNN excludes its dense readout;
+Borzoi also excludes separable kernels. Head adapters select their active
+replacement head, and declared cut points exclude unused downstream modules.
+Frozen eligible kernels remain in the penalty but receive no gradients.
+
+Training and validation log data loss as `train__loss` / `val__loss`, and the
+penalty separately as `train__regularization_loss` / `val__regularization_loss`.
+The optimized loss is their sum, with the existing equal-species averaging for
+multi-species objectives. Logged multi-species data loss remains weighted by
+supervised count. Coefficients are saved in training configuration and checkpoint
+hyperparameters; no regularization tensors are added to the model state.
 
 ### AlphaGenome
 

@@ -11,6 +11,13 @@ from omegaconf import DictConfig, OmegaConf
 
 CONF = Path(__file__).resolve().parents[1] / "conf"
 SETUPS = {
+    "crested": {
+        "optimizer": "adam",
+        "scheduler": "warmup",
+        "learning_rate": 1e-4,
+        "precision": "highest",
+        "callbacks": ["learning_rate_monitor", "model_checkpoint", "early_stopping"],
+    },
     "default": {
         "optimizer": "adamw",
         "scheduler": "warmup",
@@ -75,7 +82,7 @@ def test_setup_discovery_and_contents(setup: str) -> None:
     }
     assert list(cfg.callbacks) == expected["callbacks"]
     assert "task" not in cfg and "loss" not in cfg
-    if setup == "default":
+    if setup in ("default", "crested"):
         assert "finetuning" not in cfg
     else:
         assert cfg.finetuning == {"freezing": {"unfreeze_groups": ["head"]}}
@@ -93,6 +100,11 @@ def test_setup_discovery_and_contents(setup: str) -> None:
         }
     else:
         assert "two_stage" not in cfg
+    if setup == "crested":
+        assert cfg.regularization.l2.kernels == 1e-5
+        assert cfg.optimizer.weight_decay == 0
+    else:
+        assert not any(cfg.regularization.l2.values())
 
 
 @pytest.mark.parametrize(("config_name", "setup"), CALLERS.items())

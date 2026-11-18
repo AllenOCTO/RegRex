@@ -1,0 +1,9 @@
+# @package _global_
+defaults:
+  - default
+  - override /optimizer: adam
+  - _self_
+
+regularization:
+  l2:
+    kernels: 1e-5

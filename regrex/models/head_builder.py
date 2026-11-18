@@ -31,7 +31,7 @@ import torch
 import torch.nn as nn
 from omegaconf import OmegaConf
 
-from regrex.models.base import BaseModel, CutPoint, ModelConstraints, raise_constraint_violations
+from regrex.models.base import BaseModel, CutPoint, KernelGroup, ModelConstraints, raise_constraint_violations
 from regrex.models.head_adapters import (
     BaseAdapter,
     DilatedCNNAdapter,
@@ -391,6 +391,18 @@ class AttachedHeadModel(BaseAdapter):
         self._attach = attach
         self._cut = type(model).cut_points[attach]
         self._input_length = input_length
+
+    @property
+    def regularization_groups(self) -> Mapping[str, tuple[KernelGroup, ...]]:
+        """Select only the declared cut-point backbone kernels and the executed readout."""
+        if self._cut.regularization_groups is None:
+            return {}
+        groups = {
+            name: tuple(group.prefixed("base_model") for group in selections)
+            for name, selections in self._cut.regularization_groups.items()
+        }
+        groups["kernels"] = (*groups.get("kernels", ()), KernelGroup(("readout",)))
+        return groups
 
     def forward(self, x: torch.Tensor, content_mask: torch.Tensor | None = None) -> torch.Tensor:
         """Integer-encoded ``(B, L)`` input -> ``(B, 1, C)``."""

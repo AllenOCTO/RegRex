@@ -37,6 +37,7 @@ from regrex._config.recipes import _obligations
 from regrex._config.requirements import RuleResult, evaluate_training
 from regrex._config.task import _mapping, _requires, _task_keys, _validate_task_config
 from regrex.data.storage.data_view import escape_config_literals
+from regrex.losses.regularization import KernelL2
 from regrex.models._model_binding import BoundModel, ModelConfig, bind_model, model_config, replay_reason
 from regrex.models._model_state import _ModelState
 from regrex.utils.logger import setup_logger
@@ -493,6 +494,7 @@ def _default_setup(bound: BoundModel) -> str:
 
 def _check_setup(config: DictConfig, source: str, bound: BoundModel) -> None:
     """Reject a final composed config (*source* describes it) that Training cannot run or that misfits the Model."""
+    KernelL2(config.get("regularization"))
     if _select(config, "two_stage.enabled"):
         raise _config_error(
             NotImplementedError,

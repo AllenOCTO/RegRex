@@ -59,8 +59,3 @@ dense_bias: true
 # PyTorch equivalent of the Keras he_normal kernel init named in the published
 # CREsted dilated_cnn description.
 weight_init: he_normal
-
-# Matches Keras regularizers.l2(1e-5) on the stem and dilated Conv1D kernels.
-# Keep optimizer.weight_decay=0 so regularization is neither duplicated nor
-# applied to BatchNorm or the dense head.
-kernel_l2: 1e-5

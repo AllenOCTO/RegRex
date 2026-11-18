@@ -232,16 +232,14 @@ class TestProcessSingleBatch:
 
         assert_gradients_flow(single_model)
 
-    def test_adds_model_regularization_loss(self, single_model, poisson_loss, device):
-        """Model-specific regularization is included in the returned loss."""
-        regularization = single_model.dummy_param.new_tensor(0.25)
-        single_model.regularization_loss = lambda: regularization
+    def test_returns_data_loss(self, single_model, poisson_loss, device):
+        """Batch processing returns data loss for objective assembly by the trainer."""
         batch = create_batch()
 
         loss, output, target, mask = process_single_batch(batch, single_model, poisson_loss, device)
 
         task_loss = compute_masked_loss(poisson_loss, output, target, mask)
-        torch.testing.assert_close(loss, task_loss + regularization)
+        torch.testing.assert_close(loss, task_loss)
 
     def test_mask_as_boolean(self, single_model, poisson_loss, device):
         """Test that mask is converted to boolean."""

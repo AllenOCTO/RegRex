@@ -44,6 +44,7 @@ from omegaconf import ListConfig, OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 from torchmetrics import Metric
 
+from regrex.losses.regularization import KernelL2
 from regrex.models.base import BaseModel
 from regrex.models.model_factory import build_model_from_config
 from regrex.training.batch_utils import (
@@ -93,6 +94,7 @@ class BaseLightningModule(L.LightningModule):
         input_length: int | None = None,
         network: BaseModel | None = None,
         loss_fn: nn.Module | None = None,
+        regularization_config: Mapping[str, object] | None = None,
     ):
         """
         Args:
@@ -107,6 +109,7 @@ class BaseLightningModule(L.LightningModule):
                 unchanged, so a checkpoint reloads without it.
             loss_fn: A live loss to train with as is, instead of instantiating
                 ``loss_fn_config`` (then ``None``); it is not saved in the hyperparameters.
+            regularization_config: Training-owned kernel L2 coefficients, disabled when omitted.
         """
         super().__init__()
         self.save_hyperparameters(
@@ -122,6 +125,7 @@ class BaseLightningModule(L.LightningModule):
                 "target_names",
                 "network",
                 "loss_fn",
+                "regularization_config",
             ]
         )
         # Save configs as plain Python dicts so torch.load(weights_only=True) can deserialize them.
@@ -136,12 +140,14 @@ class BaseLightningModule(L.LightningModule):
                 "finetuning_config": _to_plain(finetuning_config),
                 "species": [species] if isinstance(species, str) else list(_to_plain(species)),
                 "target_names": _to_plain(target_names),
+                "regularization_config": _to_plain(regularization_config),
             }
         )
 
         self.learning_rate = learning_rate
         self.mode = mode
         self.species = species if isinstance(species, (list, ListConfig)) else [species]
+        self.regularization = KernelL2(regularization_config)
 
         if network is not None:
             freezing = (finetuning_config or {}).get("freezing")
@@ -157,6 +163,8 @@ class BaseLightningModule(L.LightningModule):
                 target_names=target_names,
                 species_list=None if isinstance(target_names, Mapping) else self.species,
             )
+
+        self.regularization.validate(self.model)
 
         # Copy configs so Hydra doesn't mutate them later
         self.optimizer_config = copy.deepcopy(optimizer_config)
@@ -511,7 +519,22 @@ class BaseLightningModule(L.LightningModule):
             for metric in self.val_metrics:
                 metric.update(output, target, mask)  # type: ignore[operator]
 
-        return loss
+        return self._regularized_objective(loss, prefix)
+
+    def _regularized_objective(
+        self, data_loss: torch.Tensor, prefix: str, *, species: list[str] | None = None
+    ) -> torch.Tensor:
+        """Add one model penalty after data-only logging in either training mode."""
+        penalty = self.regularization(self.model, species=species)
+        self.log(
+            f"{prefix}__regularization_loss",
+            penalty,
+            on_step=prefix == "train",
+            on_epoch=True,
+            sync_dist=True,
+            batch_size=1,
+        )
+        return data_loss + penalty
 
     def _target_names_for_species(self, sp: str) -> list[str]:
         """Return target names for *sp*, handling both dict and list formats."""
@@ -637,19 +660,7 @@ class BaseLightningModule(L.LightningModule):
             sync_dist=True,
             batch_size=sum(counts.values()),
         )
-        regularization_loss = getattr(self.model, "regularization_loss", None)
-        if regularization_loss is not None:
-            penalty = regularization_loss(species=list(losses))
-            self.log(
-                f"{prefix}__regularization_loss",
-                penalty,
-                on_step=is_train,
-                on_epoch=True,
-                sync_dist=True,
-                batch_size=1,
-            )
-            avg_loss = avg_loss + penalty
-        return avg_loss
+        return self._regularized_objective(avg_loss, prefix, species=list(losses))
 
     # ------------------------------------------------------------------
     # Epoch-end hooks
