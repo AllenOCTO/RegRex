@@ -161,7 +161,9 @@ def test_logged_multi_species_loss_is_weighted_by_supervised_count():
     torch.testing.assert_close(supervised_weighted_mean(losses, {"human": 0, "mouse": 0}), torch.tensor(0.0))
 
 
-def test_multi_species_step_logs_the_weighted_loss_and_returns_the_plain_mean(monkeypatch):
+@pytest.mark.parametrize("prefix", ["train", "val"])
+@pytest.mark.parametrize("kernel_l2", [0.0, 0.2])
+def test_multi_species_step_adds_regularization_once_without_changing_data_loss_logs(monkeypatch, prefix, kernel_l2):
     import regrex.models.lightning_module as lightning_module
 
     module = BaseLightningModule(
@@ -181,17 +183,27 @@ def test_multi_species_step_logs_the_weighted_loss_and_returns_the_plain_mean(mo
     module.val_metrics_per_species = torch.nn.ModuleDict(
         {"human": torch.nn.ModuleList(), "mouse": torch.nn.ModuleList()}
     )
+    module.train_metrics_per_species = torch.nn.ModuleDict(
+        {"human": torch.nn.ModuleList(), "mouse": torch.nn.ModuleList()}
+    )
+    module.model.kernel_l2 = kernel_l2
+    penalty = module.model.regularization_loss()
     masks = {"human": torch.ones(8, 1, 1, dtype=torch.bool), "mouse": torch.ones(2, 1, 1, dtype=torch.bool)}
     canned = ({"human": torch.tensor(1.0), "mouse": torch.tensor(5.0)}, {}, {}, masks)
     monkeypatch.setattr(lightning_module, "process_multi_batch", lambda *args: canned)
     logged: dict[str, tuple[torch.Tensor, int]] = {}
     monkeypatch.setattr(module, "log", lambda name, value, **kw: logged.__setitem__(name, (value, kw["batch_size"])))
-    returned = module._multi_species_step({}, "val")
-    torch.testing.assert_close(returned, torch.tensor(3.0))
-    value, weight = logged["val__loss"]
+    returned = module._multi_species_step({}, prefix)
+    torch.testing.assert_close(returned, torch.tensor(3.0) + penalty)
+    torch.testing.assert_close(logged[f"{prefix}__regularization_loss"][0], penalty)
+    value, weight = logged[f"{prefix}__loss"]
     torch.testing.assert_close(value, torch.tensor(1.8))
     assert weight == 10
-    assert logged["val__loss__human"][1] == 8 and logged["val__loss__mouse"][1] == 2
+    assert logged[f"{prefix}__loss__human"][1] == 8 and logged[f"{prefix}__loss__mouse"][1] == 2
+    if kernel_l2:
+        returned.backward()
+        kernel = module.model.first_conv.weight
+        torch.testing.assert_close(kernel.grad, 2 * kernel_l2 * kernel)
 
 
 def test_excluded_invalid_targets_do_not_poison_a_structured_loss():

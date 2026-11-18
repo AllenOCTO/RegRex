@@ -679,7 +679,7 @@ class DilatedCNNAdapter(_DelegatingAdapter):
         # This wrapper neither replaces another head nor participates in prediction.
         self._inner = _DelegatingAdapter(model, num_tracks)
 
-    def regularization_loss(self) -> torch.Tensor:
+    def regularization_loss(self, *, species: list[str] | None = None) -> torch.Tensor:
         """Return the base DilatedCNN kernel regularization loss."""
         return self.base_model.regularization_loss()
 

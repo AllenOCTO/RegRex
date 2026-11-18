@@ -1,6 +1,12 @@
-"""Borzoi wrapper."""
+"""Borzoi wrapper.
+
+Set ``kernel_l2=2e-8`` and ``transformer_kernel_l2=1e-8`` to enable the
+published kernel penalties during training. Both default to zero. Keep
+optimizer weight decay at zero; it differs in parameter scope and clipping order.
+"""
 
 import importlib.util
+import math
 from pathlib import Path
 
 import torch
@@ -69,6 +75,8 @@ class BorzoiWrapper(BaseModel):
         output_bins: int = BORZOI_DEFAULT_OUTPUT_BINS,
         dim: int = BORZOI_DEFAULT_DIM,
         use_flash_attention: bool = False,
+        kernel_l2: float = 0.0,
+        transformer_kernel_l2: float = 0.0,
         **borzoi_kwargs,
     ):
         """Initialize Borzoi wrapper.
@@ -89,9 +97,19 @@ class BorzoiWrapper(BaseModel):
                 standard attention. Requires the optional ``flash-attn`` package
                 (run ``uv sync`` first, then ``uv sync --group flash-attn``); falls
                 back to standard attention with a warning if it is not installed.
+            kernel_l2: L2 coefficient for convolution/projection and species-head kernels.
+                Active heads are averaged to match the equally weighted species losses.
+            transformer_kernel_l2: L2 coefficient for transformer linear kernels.
             **borzoi_kwargs: Extra kwargs forwarded to ``Borzoi.from_hparams``.
         """
         super().__init__()
+
+        if any(not math.isfinite(value) or value < 0 for value in (kernel_l2, transformer_kernel_l2)):
+            msg = "kernel_l2 and transformer_kernel_l2 must be finite and non-negative."
+            logger.error(msg)
+            raise ValueError(msg)
+        self.kernel_l2 = kernel_l2
+        self.transformer_kernel_l2 = transformer_kernel_l2
 
         if use_flash_attention:
             if importlib.util.find_spec("flash_attn") is None:
@@ -144,6 +162,38 @@ class BorzoiWrapper(BaseModel):
             **borzoi_kwargs,
         )
         _set_output_crop(self.model, self._output_bins)
+
+    def regularization_loss(self, *, species: list[str] | None = None) -> torch.Tensor:
+        """Return reference kernel L2, counting shared kernels once and averaging active heads.
+
+        Args:
+            species: Heads contributing to the data loss; ``None`` selects all model heads.
+        """
+        active_heads = set(self.output_heads if species is None else species)
+        if not active_heads or active_heads.difference(self.output_heads):
+            msg = f"L2 species must select nonempty model heads from {list(self.output_heads)}, got {species}."
+            logger.error(msg)
+            raise ValueError(msg)
+        penalty = next(self.parameters()).new_zeros(())
+        if self.kernel_l2 == 0 and self.transformer_kernel_l2 == 0:
+            return penalty
+        for name, layer in self.model.named_modules():
+            if isinstance(layer, nn.Linear) and name.startswith("transformer."):
+                coefficient = self.transformer_kernel_l2
+            elif isinstance(layer, nn.Conv1d):
+                # The reference's generic kernel_regularizer does not bind separable kernels in Keras 2.11.
+                if name.startswith(("separable0.", "separable1.")):
+                    continue
+                coefficient = self.kernel_l2
+                if name.startswith("_heads."):
+                    if name.split(".", 2)[1] not in active_heads:
+                        continue
+                    coefficient /= len(active_heads)
+            else:
+                continue
+            if coefficient:
+                penalty = penalty + coefficient * layer.weight.square().sum()
+        return penalty
 
     def forward(self, x):
         """
@@ -457,6 +507,8 @@ class BorzoiWrapper(BaseModel):
             wrapper.output_heads = {species: len(names) for species, names in target_names.items()}
         wrapper.is_single_head = len(wrapper.output_heads) == 1
         wrapper._target_names = target_names
+        wrapper.kernel_l2 = 0.0
+        wrapper.transformer_kernel_l2 = 0.0
 
         # The pretrained Borzoi decides its own crop (``bins_to_return`` when
         # ``return_center_bins_only``, else the upstream default). The declared

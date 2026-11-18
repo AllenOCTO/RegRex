@@ -22,6 +22,84 @@ from regrex.utils.sequence_encoding import NUM_BASES
 
 
 @pytest.fixture
+def small_borzoi_kernels(monkeypatch: pytest.MonkeyPatch) -> torch.nn.Module:
+    model = torch.nn.Module()
+    model.crop = TargetLengthCrop(8)
+    model.conv_dna = torch.nn.Conv1d(NUM_BASES, 1, 1)
+    model.transformer = torch.nn.Sequential(torch.nn.LayerNorm(1), torch.nn.Linear(1, 1))
+    model.separable0 = torch.nn.Sequential(torch.nn.Conv1d(1, 1, 3), torch.nn.Conv1d(1, 1, 1))
+    model.separable1 = torch.nn.Sequential(torch.nn.Conv1d(1, 1, 3), torch.nn.Conv1d(1, 1, 1))
+    model._heads = torch.nn.ModuleDict({"human": torch.nn.Conv1d(1, 1, 1), "mouse": torch.nn.Conv1d(1, 2, 1)})
+    with torch.no_grad():
+        for parameter in model.parameters():
+            parameter.fill_(1)
+    monkeypatch.setattr("regrex.models.borzoi.Borzoi.from_hparams", lambda **kwargs: model)
+    return model
+
+
+class TestKernelRegularization:
+    @pytest.mark.parametrize(
+        ("species", "head_gradients", "expected"),
+        [
+            (None, {"human": 0.2, "mouse": 0.2}, 1.2),
+            (["human"], {"human": 0.4}, 1.1),
+            (["mouse"], {"mouse": 0.4}, 1.3),
+        ],
+    )
+    def test_selected_kernel_penalties_and_gradients(
+        self, small_borzoi_kernels, species, head_gradients, expected
+    ) -> None:
+        wrapper = BorzoiWrapper(
+            output_heads={"human": 1, "mouse": 2},
+            input_length=8,
+            bin_size=1,
+            output_bins=8,
+            kernel_l2=0.2,
+            transformer_kernel_l2=0.1,
+        )
+        penalty = wrapper.regularization_loss(species=species)
+        torch.testing.assert_close(penalty, torch.tensor(expected))
+        penalty.backward()
+
+        gradients = {"conv_dna.weight": 0.4, "transformer.1.weight": 0.2}
+        gradients.update({f"_heads.{head}.weight": value for head, value in head_gradients.items()})
+        for name, parameter in small_borzoi_kernels.named_parameters():
+            if name in gradients:
+                torch.testing.assert_close(parameter.grad, torch.full_like(parameter, gradients[name]))
+            else:
+                assert parameter.grad is None, name
+
+    def test_default_has_no_kernel_penalty(self, small_borzoi_kernels) -> None:
+        wrapper = BorzoiWrapper(output_heads={"human": 1, "mouse": 2}, input_length=8, bin_size=1, output_bins=8)
+        torch.testing.assert_close(wrapper.regularization_loss(), torch.tensor(0.0))
+
+    @pytest.mark.parametrize(
+        ("kernel_l2", "transformer_kernel_l2"),
+        [(-1.0, 0.0), (0.0, -1.0), (float("nan"), 0.0), (0.0, float("inf"))],
+    )
+    def test_invalid_coefficients_are_rejected(
+        self, small_borzoi_kernels, kernel_l2: float, transformer_kernel_l2: float
+    ) -> None:
+        with pytest.raises(ValueError, match="finite and non-negative"):
+            BorzoiWrapper(
+                output_heads={"human": 1},
+                input_length=8,
+                bin_size=1,
+                output_bins=8,
+                kernel_l2=kernel_l2,
+                transformer_kernel_l2=transformer_kernel_l2,
+            )
+
+    def test_pretrained_model_keeps_regularization_disabled(self, small_borzoi_kernels, monkeypatch) -> None:
+        from types import SimpleNamespace
+
+        small_borzoi_kernels.config = SimpleNamespace(output_heads={"human": 1, "mouse": 2})
+        monkeypatch.setattr("regrex.models.borzoi.Borzoi.from_pretrained", lambda *args, **kwargs: small_borzoi_kernels)
+        wrapper = BorzoiWrapper.from_pretrained(input_length=8, bin_size=1, output_bins=8)
+        torch.testing.assert_close(wrapper.regularization_loss(), torch.tensor(0.0))
+
+
+@pytest.fixture
 def mock_borzoi_from_hparams():
     """Mock Borzoi.from_hparams to avoid loading actual model."""
     with patch("regrex.models.borzoi.Borzoi.from_hparams") as mock:
