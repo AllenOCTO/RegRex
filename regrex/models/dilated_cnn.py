@@ -296,8 +296,12 @@ class DilatedCNN(BaseModel):
         """
         return True
 
-    def regularization_loss(self) -> torch.Tensor:
-        """Return Keras-style L2 regularization over convolution kernels only."""
+    def regularization_loss(self, *, species: list[str] | None = None) -> torch.Tensor:
+        """Return Keras-style L2 regularization over convolution kernels only.
+
+        Args:
+            species: Accepted by the shared training hook but ignored by this single-head model.
+        """
         if self.kernel_l2 == 0:
             return self.first_conv.weight.new_zeros(())
         squared_norm = self.first_conv.weight.square().sum()

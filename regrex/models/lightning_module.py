@@ -528,7 +528,7 @@ class BaseLightningModule(L.LightningModule):
             prefix: ``"train"`` or ``"val"``.
 
         Returns:
-            Average loss across species.
+            Average data loss across species plus optional model regularization.
         """
         losses, outputs, targets, masks = process_multi_batch(
             batch, self.model, self.loss_fn, self.device, self.species
@@ -637,6 +637,18 @@ class BaseLightningModule(L.LightningModule):
             sync_dist=True,
             batch_size=sum(counts.values()),
         )
+        regularization_loss = getattr(self.model, "regularization_loss", None)
+        if regularization_loss is not None:
+            penalty = regularization_loss(species=list(losses))
+            self.log(
+                f"{prefix}__regularization_loss",
+                penalty,
+                on_step=is_train,
+                on_epoch=True,
+                sync_dist=True,
+                batch_size=1,
+            )
+            avg_loss = avg_loss + penalty
         return avg_loss
 
     # ------------------------------------------------------------------
