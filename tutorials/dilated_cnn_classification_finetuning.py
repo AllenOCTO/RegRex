@@ -104,6 +104,8 @@ class_names = datamodule.train_dataset.celltype_names
 logger.info(f"{len(class_names)} classes: {class_names}")
 logger.info(f"train={len(datamodule.train_dataset)}  val={len(datamodule.val_dataset)}")
 
+# input file missing
+
 # %% [markdown]
 # ## Model — pretrained backbone + a fresh logit head
 #
