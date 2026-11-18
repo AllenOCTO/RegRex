@@ -278,6 +278,73 @@ class TestSpecificityMetric:
         rng = np.random.default_rng(7)
         np.testing.assert_allclose(self.compute(rng.random((10, 3)), np.zeros((10, 3))), np.zeros(3))
 
+
+class TestProportionMetric:
+    """Proportion retains cell identity while removing each sequence's total activity."""
+
+    @staticmethod
+    def compute(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
+        return compute_numpy_metric(METRIC_REGISTRY["pearson_proportion"], preds, targets)
+
+    def test_matches_reference_and_perfect_prediction(self) -> None:
+        preds = np.array([[1, 2, 7], [6, 2, 2], [4, 4, 0], [1, 1, 2]])
+        targets = np.array([[2, 6, 2], [5, 4, 1], [1, 2, 1], [3, 0, 1]])
+        pred_shares = np.array([[0.1, 0.2, 0.7], [0.6, 0.2, 0.2], [0.5, 0.5, 0], [0.25, 0.25, 0.5]])
+        target_shares = np.array([[0.2, 0.6, 0.2], [0.5, 0.4, 0.1], [0.25, 0.5, 0.25], [0.75, 0, 0.25]])
+        expected = np.array([np.corrcoef(pred_shares[:, c], target_shares[:, c])[0, 1] for c in range(3)])
+
+        np.testing.assert_allclose(self.compute(preds, targets), expected)
+        np.testing.assert_allclose(self.compute(targets, targets), np.ones(3))
+
+    def test_independent_sequence_scaling_invariance(self) -> None:
+        preds = np.array([[0.9, 0.8, 0.7], [0.7, 0.9, 0.8], [0.8, 0.7, 0.9]])
+        targets = np.array([[0.6, 0.3, 0.1], [0.2, 0.5, 0.3], [0.4, 0.1, 0.5]])
+        expected = self.compute(preds, targets)
+        # Finite activities can still overflow a naive row sum.
+        pred_scale = np.array([1e308, 1e-300, 3.0])[:, None]
+        target_scale = np.array([1e-300, 4.0, 1e308])[:, None]
+        with np.errstate(over="raise", divide="raise", invalid="raise"):
+            np.testing.assert_allclose(self.compute(preds * pred_scale, targets * target_scale), expected)
+
+    def test_cell_identity_matters_not_max_over_sum(self) -> None:
+        targets = np.array([[1, 9], [2, 8], [6, 4], [8, 2]])
+        preds = targets[:, ::-1]
+        np.testing.assert_allclose(preds.max(axis=1) / preds.sum(axis=1), targets.max(axis=1) / targets.sum(axis=1))
+        np.testing.assert_allclose(self.compute(preds, targets), [-1.0, -1.0])
+
+    def test_zero_totals_use_common_row_mask(self, caplog: pytest.LogCaptureFixture) -> None:
+        preds = np.array([[0, 0], [1, 3], [0, 0], [2, 3], [4, 1]])
+        targets = np.array([[3, 1], [0, 0], [0, 0], [1, 4], [3, 2]])
+        np.testing.assert_allclose(self.compute(preds, targets), self.compute(preds[3:], targets[3:]))
+        assert "excludes 3 sequences" in caplog.text
+
+    @pytest.mark.parametrize("valid_count", [0, 1])
+    def test_insufficient_valid_rows_fail(self, valid_count: int, caplog: pytest.LogCaptureFixture) -> None:
+        preds = np.array([[0, 0], [1, 2], [3, 4]])
+        targets = np.array([[1, 2], [0, 0], [0, valid_count]])
+        with pytest.raises(ValueError, match="at least two valid sequences"):
+            self.compute(preds, targets)
+        assert f"excludes {3 - valid_count} sequences" in caplog.text
+
+    @pytest.mark.parametrize("swap", [False, True])
+    def test_constant_share_columns_return_zero(self, swap: bool, caplog: pytest.LogCaptureFixture) -> None:
+        preds = np.array([[4, 0, 1, 3], [4, 0, 2, 2], [4, 0, 3, 1]])
+        targets = np.array([[1, 3, 3, 1], [2, 2, 2, 2], [3, 1, 1, 3]])
+        if swap:
+            preds, targets = targets, preds
+        np.testing.assert_allclose(self.compute(preds, targets), [0, 0, -1, -1])
+        assert "undefined for 2 targets with constant shares" in caplog.text
+
+    def test_identical_nonbinary_shares_return_zero(self, caplog: pytest.LogCaptureFixture) -> None:
+        activities = np.tile([1.0, 2.0, 7.0], (7, 1))
+        np.testing.assert_array_equal(self.compute(activities, activities), np.zeros(3))
+        assert "undefined for 3 targets with constant shares" in caplog.text
+
+
+class TestActivityMetricInputs:
+    """Activity-based correlations share shape, finiteness, and sign requirements."""
+
+    @pytest.mark.parametrize("metric", ["specificity", "proportion"])
     @pytest.mark.parametrize(
         ("preds", "targets"),
         [
@@ -291,9 +358,9 @@ class TestSpecificityMetric:
             (np.full((3, 2), np.inf), np.ones((3, 2))),
         ],
     )
-    def test_invalid_inputs_fail_explicitly(self, preds: np.ndarray, targets: np.ndarray) -> None:
-        with pytest.raises(ValueError, match="Specificity requires"):
-            self.compute(preds, targets)
+    def test_invalid_inputs_fail_explicitly(self, metric: str, preds: np.ndarray, targets: np.ndarray) -> None:
+        with pytest.raises(ValueError, match=f"{metric.capitalize()} requires"):
+            compute_numpy_metric(METRIC_REGISTRY[f"pearson_{metric}"], preds, targets)
 
 
 class TestRegistryCompleteness:

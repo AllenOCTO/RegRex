@@ -366,6 +366,7 @@ Computed on bin-collapsed `(N, C)` arrays:
 | `pearson_per_locus` | Per-sample Pearson across targets | No |
 | `pearson_normal_scores` | Pearson of per-target rank-based normal scores across sequences | Yes |
 | `pearson_specificity` | Borzoi-style log, quantile-normalized, sequence-centered Pearson per target | Yes |
+| `pearson_proportion` | Pearson of each target's share of total activity across sequences | Yes |
 
 Use `pearson_normal_scores` to evaluate sequence ranking within each target,
 without requiring calibrated activity magnitudes. It does **not** measure
@@ -394,6 +395,26 @@ logged activities are not suitable inputs. Constant or numerically indistinguish
 residual columns (including target-identical predictions) receive zero with a warning
 because Pearson is undefined there.
 These correlations measure residual association, not absolute activity calibration.
+
+Use `pearson_proportion` to evaluate relative activity allocation across cell
+types, retaining each cell type's identity. Independently for predictions and
+measurements, compute `share[n, c] = activity[n, c] / sum(activity[n, :])`,
+then correlate matching share columns across sequences, returning `(C,)`.
+Unlike `pearson_specificity`, it applies no log transform, quantile normalization,
+or across-target centering. Unlike `pearson_normal_scores`, it uses activity
+shares rather than within-target ranks. Multiplying all cell types of a sequence
+by any positive factor leaves its shares unchanged; prediction and measurement
+factors may differ. This is neither `max / sum` nor a target-to-other-targets ratio.
+
+Proportion requires matching finite, non-negative `(N, C)` activity arrays with
+at least two sequences and two comparable cell types, in comparable units across
+the selected target panel. Use coverage reporting space, not signed or logged
+activities. Changing the panel changes the shares. A sequence with a zero total
+in **either predictions or measurements** is excluded from **both** arrays for
+all targets, with a warning reporting the excluded count. Fewer than two
+remaining sequences raises `ValueError`. If either share column is constant,
+Pearson is undefined: return zero for that target with a warning, as for constant
+specificity residuals. The metric is opt-in; default metrics are unchanged.
 
 ### Classification (torchmetrics)
 
