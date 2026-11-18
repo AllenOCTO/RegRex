@@ -338,7 +338,35 @@ Computed on bin-collapsed `(N, C)` arrays:
 | `r2` | Coefficient of determination per target | Yes |
 | `log_mse` | MSE in log1p space per target | Yes |
 | `pearson_per_locus` | Per-sample Pearson across targets | No |
-| `pearson_qn_centered` | Quantile-normalized Pearson per target | Yes |
+| `pearson_normal_scores` | Pearson of per-target rank-based normal scores across sequences | Yes |
+| `pearson_specificity` | Borzoi-style log, quantile-normalized, sequence-centered Pearson per target | Yes |
+
+Use `pearson_normal_scores` to evaluate sequence ranking within each target,
+without requiring calibrated activity magnitudes. It does **not** measure
+cell-type specificity: shared sequence strength can produce high scores even
+when predictions are identical across targets.
+
+Use `pearson_specificity` to evaluate differential activity across related
+cell types or conditions. Following the [Borzoi gene-level evaluation
+implementation](https://github.com/calico/borzoi/blob/f10f8c799639dd2cfc0c1eb09499bfc47ab9cf8a/src/scripts/borzoi_test_genes.py#L376-L424),
+predictions and measurements are processed independently:
+
+1. Apply `log2(x + 1)` to the collapsed activities.
+2. Quantile-normalize the target columns to a shared empirical distribution:
+   average sorted values across columns, then map each column's ranks to those
+   values (averaging reference values for tied ranks).
+3. Subtract each sequence's mean across targets.
+4. Compute Pearson across sequences for each target.
+
+The order is **log before quantile normalization**, not the reverse; normalization
+matches empirical column distributions, rather than mapping ranks to a normal distribution.
+Inputs must be finite, non-negative activities with at least two sequences and
+two comparable targets. Select related tracks before evaluation: changing the
+target panel changes the normalization and residuals. Use coverage reporting space
+when predictions require an inverse transform; signed or already logged activities
+are not suitable inputs. Constant residual columns (including target-identical
+predictions) receive zero with a warning because Pearson is undefined there.
+These correlations measure residual association, not absolute activity calibration.
 
 ### Classification (torchmetrics)
 
