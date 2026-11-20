@@ -20,7 +20,7 @@ This guide walks you through preparing a single-species zarr dataset for trainin
         shift_pad=3,
         target_metadata={"target": {"kind": "continuous"}},
     )
-    scores, metadata = data.specificity(method="proportion")
+    scores, metadata = data.specificity(method="proportion", persist=False)
     saved = data.to_zarr("prepared.zarr")  # optional; does not change data
     ```
 
@@ -69,8 +69,10 @@ spans are not inspected. Failed public construction does not publish a dataset.
 | Large builds | Direct disk construction keeps DNA/target buffers bounded, but region tables and annotations still grow with row count |
 | Training | Declare a split explicitly and persist before multiprocessing; in-memory `Data` is process-owned |
 
-`data.specificity()` reads selected targets in row batches and returns scores,
-flags and parameters without writing annotations. Scores use the selected tracks;
+`data.specificity()` reads targets in row batches, returns scores, flags and
+parameters, and publishes scores and flags for a full stored species by default.
+Pass `persist=False` for in-memory data, subset views, or read-only scoring.
+Scores use the selected tracks;
 the standard-deviation cutoff uses the selected sequence population. Selecting
 different tracks or rows can therefore change both scores and flags. Negative
 targets are clipped to zero, silent rows score zero, and empty selections or
@@ -93,7 +95,7 @@ and model-training throughput need separate evaluation.
 from regrex import Data
 
 data = Data("prepared.zarr").select(species="human")
-data.specificity(method="gini", persist=True)
+data.specificity(method="gini")
 data.fit_peak_normalization(
     input_space="cpm",
     output_space="normalized_cpm",

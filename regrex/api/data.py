@@ -802,10 +802,10 @@ class Data:
         std_threshold: float = 1.0,
         aggregator: Literal["mean_all", "max"] = "mean_all",
         chunk_size: int = 8192,
-        persist: bool = False,
+        persist: bool = True,
         overwrite: bool = False,
     ) -> tuple[pd.DataFrame, dict]:
-        """Return specificity scores and optionally publish them to the Zarr store.
+        """Return specificity scores and publish them to the Zarr store by default.
 
         Scores use exactly the selected tracks, and the standard-deviation cutoff
         uses exactly the selected sequences, in view order. Targets are read in
@@ -819,6 +819,7 @@ class Data:
             aggregator: Mean or maximum over output bins before scoring tracks.
             chunk_size: Positive maximum number of target rows read per batch.
             persist: Publish scores and flags for a full species in a persistent store.
+                Use ``False`` for in-memory data, subset views or read-only scoring.
             overwrite: Allow replacing existing specificity annotations when publishing.
 
         Returns:
@@ -833,7 +834,11 @@ class Data:
 
         info = self._single_species("specificity")
         if persist and (self._owner is not None or self._positions):
-            _fail(ValueError, "Persist specificity on a stored species with all rows and tracks in store order.")
+            _fail(
+                ValueError,
+                "Persist specificity on a stored species with all rows and tracks in store order, "
+                "or pass persist=False for read-only scoring.",
+            )
         if overwrite and not persist:
             _fail(ValueError, "Specificity overwrite requires persist=True.")
         ids = self.sequences["id"].to_numpy()
@@ -908,7 +913,7 @@ class Data:
     ) -> dict[str, float] | None:
         """Fit and save per-track weights from saved scores and scalar Zarr targets.
 
-        Call ``specificity(method="gini", persist=True)`` on the full
+        Call ``specificity(method="gini")`` on the full
         species first. For training-only fitting, select training rows on this
         view yourself; the split declaration alone does not filter rows. All
         tracks must remain in store order. The cutoff is recomputed over valid

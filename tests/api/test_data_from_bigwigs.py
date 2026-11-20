@@ -49,10 +49,10 @@ def test_fit_peak_normalization_from_saved_specificity(tmp_path):
     }
     with pytest.raises(ValueError, match="No saved specificity"):
         data.isel(sequences=[3, 0, 2, 1]).fit_peak_normalization(**options)
-    with pytest.raises(ValueError, match="all rows and tracks"):
-        data.isel(sequences=[0]).specificity(persist=True)
+    with pytest.raises(ValueError, match="persist=False"):
+        data.isel(sequences=[0]).specificity()
 
-    scores, _ = data.specificity(method="gini", persist=True, chunk_size=3)
+    scores, _ = data.specificity(method="gini", chunk_size=3)
     reopened = Data(path)
     np.testing.assert_array_equal(reopened.sequences["specificity_score"], scores["specificity"])
     with pytest.raises(ValueError, match="No fitted peak normalization"):
@@ -414,7 +414,7 @@ def test_specificity_respects_selection_and_matches_stored_scorer(tmp_path, inpu
         return deepcopy(dict(root.attrs)), inventory, annotations
 
     before_attrs, before_inventory, before_annotations = source_snapshot()
-    actual, info = view.specificity(method=method, aggregator=aggregator, chunk_size=1)
+    actual, info = view.specificity(method=method, aggregator=aggregator, chunk_size=1, persist=False)
     after_attrs, after_inventory, after_annotations = source_snapshot()
     assert after_attrs == before_attrs
     assert after_inventory == before_inventory
@@ -449,7 +449,7 @@ def test_specificity_rejects_empty_selection(inputs, axis):
     kwargs, _ = inputs
     data = Data.from_bigwigs(**kwargs).isel(**{axis: []})
     with pytest.raises(ValueError, match="nonempty|at least one"):
-        data.specificity()
+        data.specificity(persist=False)
 
 
 def test_specificity_uses_selected_population_and_bounded_target_reads(inputs, monkeypatch):
@@ -468,7 +468,7 @@ def test_specificity_uses_selected_population_and_bounded_target_reads(inputs, m
         return result
 
     monkeypatch.setattr(api_data, "read_target", read_target)
-    result, meta = view.specificity(method="proportion", chunk_size=2)
+    result, meta = view.specificity(method="proportion", chunk_size=2, persist=False)
     np.testing.assert_allclose(result.specificity, expected)
     threshold = expected.astype(np.float32).mean() + expected.astype(np.float32).std()
     assert meta["score_threshold"] == pytest.approx(threshold)
@@ -512,7 +512,7 @@ def test_specificity_rejects_nonfinite_targets(inputs, value):
     data = Data.from_bigwigs(**kwargs)
     open_store(data._dataset.store_path, mode="a")["human"]["target"][0, 0, 0] = value
     with pytest.raises(ValueError, match="finite"):
-        data.specificity()
+        data.specificity(persist=False)
 
 
 @pytest.mark.parametrize("mode", ["scalar", "profile", "bed", "bp_profile"])
