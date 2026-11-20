@@ -104,8 +104,6 @@ class MockMultiSpecieRandomDataset:
         split,
         species_list,
         split_config,
-        samples_per_specie=None,
-        seed=42,
         augmentations=None,
         target_array="target",
         verify_annotations=True,
@@ -115,17 +113,14 @@ class MockMultiSpecieRandomDataset:
         self.split_config = split_config
         self.split = split
         self.species_list = species_list
-        self.samples_per_specie = samples_per_specie
-        self.seed = seed
         self.augmentations = augmentations
         self.celltype_names = {
             "human": ["track1", "track2"],
             "mouse": ["trackA", "trackB", "trackC"],
         }
+        self.dataset_sizes = dict.fromkeys(species_list, len(self))
 
     def __len__(self):
-        if self.samples_per_specie:
-            return self.samples_per_specie * len(self.species_list)
         return 16 if self.split == "train" else 8
 
     def __getitem__(self, idx):
@@ -140,15 +135,14 @@ class MockMultiSpecieRandomDataset:
 
 
 class MockMultiSpecieEpochSampler:
-    def __init__(self, dataset, shuffle=False):
-        self.dataset = dataset
-        self.shuffle = shuffle
+    def __init__(self, dataset_sizes, seed, samples_per_specie=None):
+        self.samples_per_specie = samples_per_specie or min(dataset_sizes.values())
 
     def __len__(self):
-        return len(self.dataset)
+        return self.samples_per_specie
 
     def __iter__(self):
-        return iter(range(len(self.dataset)))
+        return iter(range(self.samples_per_specie))
 
 
 def mock_collate_multispecies_random(batch):

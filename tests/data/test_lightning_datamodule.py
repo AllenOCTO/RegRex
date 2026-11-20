@@ -55,8 +55,6 @@ class MockMultiSpecieRandomDataset:
         species_list,
         split_config,
         target_array="target",
-        samples_per_specie=None,
-        seed=42,
         augmentations=None,
         verify_annotations=True,
         _validation=None,
@@ -66,16 +64,15 @@ class MockMultiSpecieRandomDataset:
         self.species_list = species_list
         self.split_config = split_config
         self.target_array = target_array
-        self.samples_per_specie = samples_per_specie  # Keep None if None
-        self.seed = seed
         self.augmentations = augmentations
         self.celltype_names = {
             "human": ["track1", "track2"],
             "mouse": ["trackA", "trackB", "trackC"],
         }
+        self.dataset_sizes = dict.fromkeys(species_list, 10)
 
     def __len__(self):
-        return self.samples_per_specie if self.samples_per_specie else 10
+        return 10
 
     def __getitem__(self, idx):
         # Return bundled sample with all species (matching actual implementation)
@@ -93,15 +90,16 @@ class MockMultiSpecieRandomDataset:
 class MockMultiSpecieEpochSampler:
     """Mock sampler for multi-species."""
 
-    def __init__(self, dataset, shuffle=False):
-        self.dataset = dataset
-        self.shuffle = shuffle
+    def __init__(self, dataset_sizes, seed, samples_per_specie=None):
+        self.dataset_sizes = dataset_sizes
+        self.seed = seed
+        self.samples_per_specie = samples_per_specie or min(dataset_sizes.values())
 
     def __len__(self):
-        return len(self.dataset)
+        return self.samples_per_specie
 
     def __iter__(self):
-        return iter(range(len(self.dataset)))
+        return iter(range(self.samples_per_specie))
 
 
 def mock_collate_multispecies_random(batch):
@@ -407,8 +405,9 @@ class TestSetup:
         assert datamodule.train_dataset is not None
         assert datamodule.val_dataset is not None
         assert isinstance(datamodule.train_dataset, MockMultiSpecieRandomDataset)
-        assert datamodule.train_dataset.samples_per_specie == 50
-        assert datamodule.val_dataset.samples_per_specie is None  # No sampling for val
+        sampler = datamodule.train_dataloader().sampler
+        assert (sampler.samples_per_specie, sampler.seed) == (50, datamodule.seed)
+        assert datamodule.val_dataloader().sampler.__class__.__name__ == "SequentialSampler"
 
     def test_multi_species_setup_test(self, temp_paths, split_config):
         """Test multi-species setup for testing."""

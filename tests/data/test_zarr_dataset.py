@@ -1106,221 +1106,137 @@ def test_single_specie_ddp_simulation(toy_zarr_data):
     assert len(indices_rank1) == batch_size
 
 
-def test_multispecie_random_dataset_basic(toy_zarr_data):
-    """Test basic MultiSpecieRandomDataset functionality."""
-    dataset = MultiSpecieRandomDataset(
+def _multispecies(toy_zarr_data, split="train", species_list=None):
+    return MultiSpecieRandomDataset(
         zarr_root=toy_zarr_data["zarr_root"],
         split_config=toy_zarr_data["split_config"],
-        split="train",
-        species_list=toy_zarr_data["species_list"],
+        split=split,
+        species_list=species_list or toy_zarr_data["species_list"],
     )
 
-    # Check length (should be smallest dataset size)
-    min_size = min(int(0.6 * toy_zarr_data["n_samples"][s]) for s in toy_zarr_data["species_list"])
-    assert len(dataset) == min_size
 
-    # Get sample (returns bundled dict)
-    bundled_sample = dataset[0]
+def _human_rows_per_epoch(loader, sampler, epochs):
+    rows = []
+    for epoch in range(epochs):
+        sampler.set_epoch(epoch)
+        rows.append(frozenset(i for batch in loader for i in batch["human"]["index"]))
+    return rows
 
-    # Check all species present
-    assert set(bundled_sample.keys()) == set(toy_zarr_data["species_list"])
 
-    # Check each species's sample
+def test_multispecie_integer_indices_cover_every_row(toy_zarr_data):
+    """Integer indexing (val/test/evaluation) visits every row of every species once."""
+    dataset = _multispecies(toy_zarr_data)
+    sizes = dataset.dataset_sizes
+    assert len(dataset) == max(sizes.values())
+    assert set(dataset[len(dataset) - 1]) == {s for s, n in sizes.items() if n == len(dataset)}
+
+    loader = DataLoader(dataset, batch_size=7, shuffle=False, collate_fn=collate_multispecies_random)
+    seen: dict[str, list] = {species: [] for species in sizes}
+    for batch in loader:
+        for species, species_batch in batch.items():
+            assert species_batch["seq"].shape[0] == len(species_batch["index"])
+            seen[species].extend(species_batch["index"])
+    for species, rows in seen.items():
+        assert len(rows) == len(set(rows)) == sizes[species]
+
+
+def test_multispecie_sampler_draws_bundles(toy_zarr_data):
+    """Each training item bundles one row from every species."""
+    dataset = _multispecies(toy_zarr_data)
+    sampler = MultiSpecieEpochSampler(dataset.dataset_sizes, seed=42)
+    assert len(sampler) == min(dataset.dataset_sizes.values())
+
+    loader = DataLoader(dataset, batch_size=4, sampler=sampler, collate_fn=collate_multispecies_random)
+    bundled_batch = next(iter(loader))
+    assert set(bundled_batch) == set(toy_zarr_data["species_list"])
     for species in toy_zarr_data["species_list"]:
-        sample = bundled_sample[species]
-        assert "seq" in sample
-        assert "target" in sample
-        # assert "mask" in sample
-        # mask and species keys removed
+        assert bundled_batch[species]["seq"].shape == (4, toy_zarr_data["L"])
+        assert bundled_batch[species]["target"].shape == (4, toy_zarr_data["T"], toy_zarr_data["C"])
 
 
-def test_multispecie_random_dataloader_no_shuffle(toy_zarr_data):
-    """Test multi-species dataloader without shuffling."""
-    dataset = MultiSpecieRandomDataset(
-        zarr_root=toy_zarr_data["zarr_root"],
-        split_config=toy_zarr_data["split_config"],
-        split="train",
-        species_list=toy_zarr_data["species_list"],
-        seed=42,
-    )
+def test_multispecie_sampler_depends_on_seed_and_epoch():
+    sizes = {"human": 60, "mouse": 36}
+    first = list(MultiSpecieEpochSampler(sizes, seed=42))
+    assert first == list(MultiSpecieEpochSampler(sizes, seed=42))
+    assert first != list(MultiSpecieEpochSampler(sizes, seed=99))
 
-    sampler = MultiSpecieEpochSampler(dataset, shuffle=False)
+    sampler = MultiSpecieEpochSampler(sizes, seed=42)
+    sampler.set_epoch(1)
+    assert list(sampler) != first
+    assert len({item["human"] for item in first}) == 36  # without replacement
 
+
+def test_multispecie_persistent_workers_see_new_subset_each_epoch(toy_zarr_data):
+    """Regression: persistent DataLoader workers must not freeze the larger species' subset."""
+    dataset = _multispecies(toy_zarr_data, species_list=["human", "rat"])
+    sampler = MultiSpecieEpochSampler(dataset.dataset_sizes, seed=42)
     loader = DataLoader(
         dataset,
         batch_size=4,
         sampler=sampler,
-        num_workers=0,
+        num_workers=2,
+        persistent_workers=True,
         collate_fn=collate_multispecies_random,
     )
 
-    # Get first batch
-    bundled_batch = next(iter(loader))
+    rows = _human_rows_per_epoch(loader, sampler, epochs=3)
 
-    # Check all species present
-    assert set(bundled_batch.keys()) == set(toy_zarr_data["species_list"])
-
-    # Check each species's batch
-    for species in toy_zarr_data["species_list"]:
-        batch = bundled_batch[species]
-
-        # Check shapes
-        assert batch["seq"].shape == (4, toy_zarr_data["L"])
-        assert batch["target"].shape == (4, toy_zarr_data["T"], toy_zarr_data["C"])
-        # assert batch["mask"].shape == (4, toy_zarr_data["T"], toy_zarr_data["C"])
-
-        # Check all samples are from correct species
-        # species key removed
+    assert len(set(rows)) == 3
+    assert all(len(epoch_rows) == dataset.dataset_sizes["rat"] for epoch_rows in rows)
+    assert len(frozenset().union(*rows)) > dataset.dataset_sizes["rat"]
 
 
-def test_multispecie_random_dataloader_with_shuffle(toy_zarr_data):
-    """Test that shuffling produces different orders."""
-    dataset1 = MultiSpecieRandomDataset(
-        zarr_root=toy_zarr_data["zarr_root"],
-        split_config=toy_zarr_data["split_config"],
-        split="train",
-        species_list=toy_zarr_data["species_list"],
-        seed=42,
-    )
+def test_multispecie_lightning_ddp_wrapper_splits_one_draw(toy_zarr_data):
+    """Lightning's DDP wrapper forwards the epoch; ranks split the same draw without overlap."""
+    from lightning.fabric.utilities.distributed import DistributedSamplerWrapper
 
-    dataset2 = MultiSpecieRandomDataset(
-        zarr_root=toy_zarr_data["zarr_root"],
-        split_config=toy_zarr_data["split_config"],
-        split="train",
-        species_list=toy_zarr_data["species_list"],
-        seed=99,  # Different seed
-    )
-
-    sampler1 = MultiSpecieEpochSampler(dataset1, shuffle=True)
-    sampler2 = MultiSpecieEpochSampler(dataset2, shuffle=True)
-
-    loader1 = DataLoader(
-        dataset1,
-        batch_size=4,
-        sampler=sampler1,
-        num_workers=0,
-        collate_fn=collate_multispecies_random,
-    )
-
-    loader2 = DataLoader(
-        dataset2,
-        batch_size=4,
-        sampler=sampler2,
-        num_workers=0,
-        collate_fn=collate_multispecies_random,
-    )
-
-    # Get first batches
-    batch1 = next(iter(loader1))
-    batch2 = next(iter(loader2))
-
-    # Check that at least one species has different indices
-    differs = False
-    for species in toy_zarr_data["species_list"]:
-        indices1 = batch1[species]["index"]
-        indices2 = batch2[species]["index"]
-        if not all(i1 == i2 for i1, i2 in zip(indices1, indices2, strict=False)):
-            differs = True
-            break
-
-    assert differs, "Different seeds should produce different sample orders"
+    dataset = _multispecies(toy_zarr_data)
+    ranks = [
+        DistributedSamplerWrapper(
+            MultiSpecieEpochSampler(dataset.dataset_sizes, seed=42), num_replicas=2, rank=rank, shuffle=False
+        )
+        for rank in range(2)
+    ]
+    for epoch in range(2):
+        items = []
+        for wrapper in ranks:
+            wrapper.set_epoch(epoch)
+            items.append(list(wrapper))
+        reference = MultiSpecieEpochSampler(dataset.dataset_sizes, seed=42)
+        reference.set_epoch(epoch)
+        drawn = list(reference)
+        for species in dataset.dataset_sizes:
+            rank_rows = [{item[species] for item in rank_items} for rank_items in items]
+            assert not rank_rows[0] & rank_rows[1]
+            assert rank_rows[0] | rank_rows[1] == {item[species] for item in drawn}
 
 
-def test_multispecie_random_ddp_simulation(toy_zarr_data):
-    """Simulate DDP with 2 GPUs for multi-species dataset."""
-    from torch.utils.data.distributed import DistributedSampler
+def test_multispecie_sampler_oversamples_small_species(toy_zarr_data):
+    """An explicit samples_per_specie above a species' size samples it with replacement."""
+    dataset = _multispecies(toy_zarr_data)
+    sampler = MultiSpecieEpochSampler(dataset.dataset_sizes, seed=42, samples_per_specie=50)
 
-    batch_size = 4
-    world_size = 2
-    seed = 42
+    items = list(sampler)
 
-    dataset = MultiSpecieRandomDataset(
-        zarr_root=toy_zarr_data["zarr_root"],
-        split_config=toy_zarr_data["split_config"],
-        split="train",
-        species_list=toy_zarr_data["species_list"],
-        seed=seed,
-    )
-
-    # Create distributed samplers for each rank
-    # Note: In reality, Lightning wraps our MultiSpecieEpochSampler with DistributedSampler
-    sampler_rank0 = DistributedSampler(dataset, num_replicas=world_size, rank=0, shuffle=False)
-    sampler_rank1 = DistributedSampler(dataset, num_replicas=world_size, rank=1, shuffle=False)
-
-    # Create loaders for each rank
-    loader_rank0 = DataLoader(
-        dataset,
-        batch_size=batch_size,
-        sampler=sampler_rank0,
-        num_workers=0,
-        collate_fn=collate_multispecies_random,
-    )
-
-    loader_rank1 = DataLoader(
-        dataset,
-        batch_size=batch_size,
-        sampler=sampler_rank1,
-        num_workers=0,
-        collate_fn=collate_multispecies_random,
-    )
-
-    # Get first batch from each rank
-    batch_rank0 = next(iter(loader_rank0))
-    batch_rank1 = next(iter(loader_rank1))
-
-    # Check no overlap for each species
-    for species in toy_zarr_data["species_list"]:
-        indices_rank0 = set(batch_rank0[species]["index"])
-        indices_rank1 = set(batch_rank1[species]["index"])
-
-        # No overlap between ranks
-        assert len(indices_rank0 & indices_rank1) == 0, f"DDP ranks should have no overlapping samples for {species}"
-
-        # Each rank gets batch_size samples per species
-        assert len(indices_rank0) == batch_size
-        assert len(indices_rank1) == batch_size
+    assert len(items) == len(sampler) == 50
+    assert all(set(item) == set(toy_zarr_data["species_list"]) for item in items)
+    assert all(0 <= item["rat"] < dataset.dataset_sizes["rat"] for item in items)
+    assert set(dataset[items[0]]) == set(toy_zarr_data["species_list"])
 
 
-def test_multispecie_random_unequal_sizes(toy_zarr_data):
-    """Test that unequal dataset sizes are handled correctly."""
-    # Use explicit samples_per_specie
-    samples_per_specie = 50
+def test_collate_multispecies_random_partial_bundles():
+    """Bundles missing a species collate into a shorter batch for that species."""
 
-    dataset = MultiSpecieRandomDataset(
-        zarr_root=toy_zarr_data["zarr_root"],
-        split_config=toy_zarr_data["split_config"],
-        split="train",
-        species_list=toy_zarr_data["species_list"],
-        samples_per_specie=samples_per_specie,
-    )
+    def sample(i):
+        return {"seq": torch.randint(0, 5, (100,)), "target": torch.randn(8, 5), "index": i}
 
-    assert len(dataset) == samples_per_specie
+    batch_list = [{"human": sample(i), "mouse": sample(i)} for i in range(2)] + [{"human": sample(2)}]
 
-    # Check that smaller datasets (rat has 60 samples, using 50) don't cause issues
-    for i in range(samples_per_specie):
-        bundled_sample = dataset[i]
-        assert len(bundled_sample) == len(toy_zarr_data["species_list"])
+    bundled_batch = collate_multispecies_random(batch_list)
 
-
-def test_multispecie_set_epoch(toy_zarr_data):
-    """Test that set_epoch() refreshes indices correctly."""
-    dataset = MultiSpecieRandomDataset(
-        zarr_root=toy_zarr_data["zarr_root"],
-        split_config=toy_zarr_data["split_config"],
-        split="train",
-        species_list=["human", "mouse"],
-        seed=42,
-    )
-
-    # Get initial indices for human
-    initial_indices = dataset.sampling_indices["human"].copy()
-
-    # Set new epoch
-    dataset.set_epoch(1)
-
-    # Indices should be different
-    new_indices = dataset.sampling_indices["human"]
-    assert not np.array_equal(initial_indices, new_indices), "set_epoch() should generate new random indices"
+    assert bundled_batch["human"]["seq"].shape == (3, 100)
+    assert bundled_batch["mouse"]["target"].shape == (2, 8, 5)
+    assert bundled_batch["mouse"]["index"] == [0, 1]
 
 
 def test_collate_multispecies_random(toy_zarr_data):
@@ -1361,52 +1277,6 @@ def test_collate_multispecies_random(toy_zarr_data):
     # Check indices are lists
     assert isinstance(bundled_batch["human"]["index"], list)
     assert len(bundled_batch["human"]["index"]) == 4
-
-
-def test_training_loop_simulation(toy_zarr_data):
-    """Simulate a simple training loop to catch integration issues."""
-    dataset = MultiSpecieRandomDataset(
-        zarr_root=toy_zarr_data["zarr_root"],
-        split_config=toy_zarr_data["split_config"],
-        split="train",
-        species_list=toy_zarr_data["species_list"],
-    )
-
-    sampler = MultiSpecieEpochSampler(dataset, shuffle=True)
-
-    loader = DataLoader(
-        dataset,
-        batch_size=4,
-        sampler=sampler,
-        num_workers=0,
-        collate_fn=collate_multispecies_random,
-    )
-
-    # Simulate epoch
-    batch_count = 0
-    for bundled_batch in loader:
-        batch_count += 1
-
-        # Check we can iterate over species
-        for _species, batch in bundled_batch.items():
-            # Simulate forward pass
-            seq = batch["seq"]
-            target = batch["target"]
-            # the mask is created from sequence padding in batch_utils
-
-            # Check shapes are correct
-            assert seq.shape[0] == 4  # batch size
-            assert target.shape[0] == 4
-
-            # Simulate loss calculation (without mask)
-            loss = target.mean()
-            assert loss.item() >= 0
-
-        # Only test first few batches
-        if batch_count >= 3:
-            break
-
-    assert batch_count > 0, "Should have at least one batch"
 
 
 # ---------------------------------------------------------------------------

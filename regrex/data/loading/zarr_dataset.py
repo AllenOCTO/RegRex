@@ -2,7 +2,7 @@
 Multi-mode datasets for single and multi-species Enformer training.
 """
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -693,14 +693,15 @@ class SingleSpecieDataset(Dataset):
 
 
 class MultiSpecieRandomDataset(Dataset):
-    """
-    Multi-species dataset with random sampling (no orthology grouping).
+    """Bundle rows from several species, one sample per species per item.
 
     Use for: Baseline multi-species training without orthology constraints.
-    Each batch contains random sequences from all species.
 
-    Strategy: Samples independently from each species, creating bundled batches
-    of the form {specie1: batch1, specie2: batch2, ...}
+    An integer index ``i`` returns row ``i`` of every species with more than ``i`` rows, so
+    ``range(len(dataset))`` visits every row of every species exactly once; validation, test and
+    evaluation iterate this way. Training indexes with ``{species: row}`` mappings drawn by
+    :class:`MultiSpecieEpochSampler`. The dataset keeps no per-epoch state, so DataLoader worker
+    copies cannot go stale.
     """
 
     def __init__(
@@ -709,8 +710,6 @@ class MultiSpecieRandomDataset(Dataset):
         split: str,
         species_list: list[str],
         split_config: dict,
-        samples_per_specie: int | None = None,
-        seed: int = 42,
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
         target_array: str = "target",
         verify_annotations: bool = True,
@@ -724,9 +723,6 @@ class MultiSpecieRandomDataset(Dataset):
             species_list: List of species to include
             split_config: Split configuration (passed to SingleSpecieDataset)
             target_array: Source or published derived target array to load.
-            samples_per_specie: Number of samples per species per epoch.
-                              If None, uses the smallest dataset size.
-            seed: Random seed for epoch sampling
             augmentations: Forwarded to each per-species SingleSpecieDataset (see its
                 docstring). Must be a raw spec (name/mapping entries), not pre-built
                 `Augmentation` instances — each species gets its own freshly-built
@@ -738,8 +734,6 @@ class MultiSpecieRandomDataset(Dataset):
         self.zarr_root = store_path if is_remote(store_path) else Path(store_path)
         self.split = split
         self.species_list = species_list
-        self.seed = seed
-        self.epoch = 0
 
         # Create a SingleSpecieDataset for each species
         self.datasets = {}
@@ -772,158 +766,81 @@ class MultiSpecieRandomDataset(Dataset):
             logger.error(msg)
             raise ValueError(msg)
 
-        # Bundles require one row per species; an entirely absent evaluation split has no bundles.
-        if split in ("val", "test") and len(empty_species) == len(species_list):
-            self.samples_per_specie = 0
-            logger.info("[%s] All species have empty splits; no evaluation samples.", split)
-        elif samples_per_specie is None:
-            # Use smallest dataset to avoid over-sampling any species
-            self.samples_per_specie = min(self.dataset_sizes.values())
-            logger.info(f"[{split}] Using smallest dataset size: {self.samples_per_specie}")
-        else:
-            self.samples_per_specie = samples_per_specie
-            logger.info(f"[{split}] Using custom samples_per_specie: {self.samples_per_specie}")
-
-        # Log dataset composition
         logger.info(f"[{split}] Multi-species dataset:")
         for species in species_list:
             logger.info(f"  {species}: {self.dataset_sizes[species]:,} samples")
-        logger.info(f"  Epoch length: {self.samples_per_specie:,} samples per species")
 
-        # Generate the per epoch indices for each species
-        self._generate_epoch_indices()
+    def __len__(self) -> int:
+        """Number of integer indices: the largest species' row count."""
+        return max(self.dataset_sizes.values(), default=0)
 
-    def _generate_epoch_indices(self):
+    def __getitem__(self, idx: int | Mapping[str, int]) -> dict[str, dict[str, Any]]:
+        """Return a ``{species: sample}`` bundle for an integer index or a ``{species: row}`` mapping."""
+        if isinstance(idx, Mapping):
+            unknown = sorted(set(idx) - set(self.species_list))
+            if unknown:
+                msg = f"[{self.split}] unknown species {unknown} in index; dataset holds {self.species_list}."
+                logger.error(msg)
+                raise KeyError(msg)
+            rows = {species: int(row) for species, row in idx.items()}
+        else:
+            if not 0 <= idx < len(self):
+                raise IndexError(f"[{self.split}] index {idx} out of range for {len(self)} bundles")
+            rows = {species: idx for species in self.species_list if idx < self.dataset_sizes[species]}
+        return {species: self.datasets[species][row] for species, row in rows.items()}
+
+
+class MultiSpecieEpochSampler(Sampler[dict[str, int]]):
+    """Draw each training epoch's per-species rows in the main process.
+
+    Each epoch samples ``samples_per_specie`` rows of every species from ``(seed, epoch)``, without
+    replacement when the species has enough rows, and yields one ``{species: row}`` mapping per
+    item. Lightning calls :meth:`set_epoch` before every epoch, also through its DDP sampler wrapper,
+    so larger species contribute a new random subset each epoch and all ranks draw the same one.
+    """
+
+    def __init__(self, dataset_sizes: Mapping[str, int], seed: int, samples_per_specie: int | None = None):
         """
-        Generate random sampling indices for the current epoch.
-
-        Creates balanced sampling across species by selecting `samples_per_specie`
-        sequences from each species. This ensures:
-
-        (1) equal representation from all species per epoch,
-        (2) full data coverage: Over multiple epochs, all sequences are seen,
-        (3) DDP consistency: Deterministic sampling synchronized across all GPUs
-
-        Sampling Strategy
-        -----------------
-        - If N_species >= samples_per_specie: Sample WITHOUT replacement (preferred)
-        - If N_species < samples_per_specie: Sample WITH replacement (over-sampling)
-
-        Example
-        -------
-        Given:
-            - Species A: 1000 samples
-            - Species B: 800 samples
-            - Species C: 1200 samples
-            - samples_per_specie: 800 (minimum)
-
-        Result per epoch:
-            - Species A: 800 random samples (without replacement)
-            - Species B: all 800 samples
-            - Species C: 800 random samples (without replacement)
-
-        After ~2 epochs: All data from A and C seen; B seen twice
+        Args:
+            dataset_sizes: Row count of each species.
+            seed: Experiment seed; each epoch draws from ``(seed, epoch)``.
+            samples_per_specie: Rows per species per epoch; ``None`` uses the smallest species' count.
         """
-        # Use epoch-specific seed for reproducibility across DDP ranks
-        rng = np.random.default_rng(self.seed + self.epoch)
-
-        self.sampling_indices = {}
-
-        for species in self.species_list:
-            dataset_size = self.dataset_sizes[species]
-
-            if self.samples_per_specie <= dataset_size:
-                # Sample WITHOUT replacement (preferred)
-                indices = rng.choice(
-                    dataset_size,
-                    size=self.samples_per_specie,
-                    replace=False,
+        self.dataset_sizes = dict(dataset_sizes)
+        self.seed = seed
+        self.epoch = 0
+        if samples_per_specie is None:
+            samples_per_specie = min(self.dataset_sizes.values(), default=0)
+            logger.info(f"Multi-species epoch: {samples_per_specie:,} samples per species (smallest species)")
+        else:
+            logger.info(f"Multi-species epoch: {samples_per_specie:,} samples per species (configured)")
+        empty = [species for species, size in self.dataset_sizes.items() if size == 0]
+        if samples_per_specie < 0 or (samples_per_specie > 0 and empty):
+            msg = (
+                f"Cannot draw {samples_per_specie} samples per species from sizes {self.dataset_sizes}. "
+                "Set samples_per_specie to a non-negative count and give every species training rows."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        self.samples_per_specie = samples_per_specie
+        for species, size in self.dataset_sizes.items():
+            if size < samples_per_specie:
+                logger.warning(
+                    f"[{species}] Only {size} samples available; sampling {samples_per_specie} with replacement"
                 )
-            else:
-                # Sample WITH replacement if needed
-                indices = rng.choice(
-                    dataset_size,
-                    size=self.samples_per_specie,
-                    replace=True,
-                )
-                if self.epoch == 0:  # Only warn once
-                    logger.warning(
-                        f"[{species}] Only {dataset_size} samples available, "
-                        f"but sampling {self.samples_per_specie} (with replacement)"
-                    )
 
-            self.sampling_indices[species] = indices
+    def __iter__(self) -> Iterator[dict[str, int]]:
+        rng = np.random.default_rng((self.seed, self.epoch))
+        n = self.samples_per_specie
+        rows = {species: rng.choice(size, size=n, replace=n > size) for species, size in self.dataset_sizes.items()}
+        for i in range(n):
+            yield {species: int(species_rows[i]) for species, species_rows in rows.items()}
 
-        logger.debug(f"[{self.split}] Generated sampling indices for epoch {self.epoch}")
-
-    def set_epoch(self, epoch: int):
-        """Set the epoch number and regenerate sampling indices.
-
-        This is called automatically by Lightning's DistributedSampler in DDP,
-        or by our custom sampler in single-GPU training."""
-        self.epoch = epoch
-        self._generate_epoch_indices()
-        logger.info(f"[{self.split}] Set epoch={epoch}, regenerated sampling indices")
-
-    def __len__(self):
-        """Length is samples_per_specie (not total across all species)."""
+    def __len__(self) -> int:
         return self.samples_per_specie
 
-    def __getitem__(self, idx) -> dict[str, dict[str, Any]]:
-        """Return bundled batch: one sample from each species."""
-        if idx >= self.samples_per_specie:
-            # Refresh indices if we've exhausted the epoch
-            self._refresh_indices()
-            idx = idx % self.samples_per_specie
-
-        bundled_sample = {}
-
-        for species in self.species_list:
-            # Get the pre-sampled index for this species
-            specie_idx = self.sampling_indices[species][idx]
-
-            # Get sample from corresponding dataset
-            sample = self.datasets[species][specie_idx]
-
-            bundled_sample[species] = sample
-
-        return bundled_sample
-
-
-class MultiSpecieEpochSampler(Sampler):
-    """
-    Sampler that propagates epoch changes to the dataset.
-
-    In DDP, Lightning will wrap this with DistributedSampler automatically,
-    which will call set_epoch() on this sampler, which then propagates to the dataset.
-
-    That is needed to ensure that epoch is updated and that the correct subsampling in the multi-species dataset is applied.
-    """
-
-    def __init__(self, dataset: MultiSpecieRandomDataset, shuffle: bool = True):
-        self.dataset = dataset
-        self.shuffle = shuffle
-        self.epoch = 0
-
-    def __iter__(self):
-        # Update dataset's epoch before iteration
-        self.dataset.set_epoch(self.epoch)
-
-        indices = list(range(len(self.dataset)))
-
-        if self.shuffle:
-            # Shuffle the order in which we access the pre-sampled indices
-            g = torch.Generator()
-            g.manual_seed(self.epoch)
-            indices = torch.randperm(len(self.dataset), generator=g).tolist()
-
-        return iter(indices)
-
-    def __len__(self):
-        return len(self.dataset)
-
-    def set_epoch(self, epoch: int):
-        """Called by Lightning's DistributedSampler in DDP."""
+    def set_epoch(self, epoch: int) -> None:
+        """Select the epoch whose rows the next iteration draws."""
         self.epoch = epoch
 
 
@@ -948,14 +865,13 @@ def collate_multispecies_random(batch_list):
     if len(batch_list) == 0:
         return {}
 
-    # Get species list from first item
-    species_list = list(batch_list[0].keys())
+    # Evaluation bundles omit a species once its rows are exhausted, so items may differ.
+    species_list = list(dict.fromkeys(species for item in batch_list for species in item))
 
     bundled_batch = {}
 
     for species in species_list:
-        # Collect all samples for this species across the batch
-        specie_samples = [item[species] for item in batch_list]
+        specie_samples = [item[species] for item in batch_list if species in item]
 
         # Stack tensors for this species
         specie_batch = {}

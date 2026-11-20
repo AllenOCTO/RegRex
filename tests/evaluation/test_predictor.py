@@ -10,6 +10,7 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 import regrex
+from regrex.data.loading.zarr_dataset import collate_multispecies_random
 from regrex.evaluation.prediction_cache import PredBundle, _cache_path
 from regrex.evaluation.predictor import _collapse_to_scalar, _HeadSelectingModel, masked_bin_mean, predict_and_cache
 from regrex.models.base import BaseModel, ModelConstraints, model_output_geometry
@@ -148,14 +149,15 @@ class _TensorHeadModel(BaseModel):
 
 
 class _MultiSpeciesDataset(Dataset):
-    """Two rows per species, each species naming its own ordered tracks."""
+    """Two rows per species unless ``rows`` says otherwise; bundles omit exhausted species."""
 
-    def __init__(self, vocabularies: dict[str, list[str]]) -> None:
+    def __init__(self, vocabularies: dict[str, list[str]], rows: dict[str, int] | None = None) -> None:
         self.celltype_names = {species: list(names) for species, names in vocabularies.items()}
         self.track_counts = {species: len(names) for species, names in vocabularies.items()}
         self.species_list = list(vocabularies)
-        self.sequences = torch.zeros((2, 4), dtype=torch.long)
-        self.indices = [0, 1]
+        self.dataset_sizes = rows or dict.fromkeys(vocabularies, 2)
+        self.sequences = torch.zeros((max(self.dataset_sizes.values()), 4), dtype=torch.long)
+        self.indices = list(range(len(self.sequences)))
 
     def __len__(self) -> int:
         return len(self.sequences)
@@ -168,16 +170,17 @@ class _MultiSpeciesDataset(Dataset):
                 "content_mask": torch.ones(4, dtype=torch.bool),
             }
             for species, n_tracks in self.track_counts.items()
+            if index < self.dataset_sizes[species]
         }
 
 
 class _MultiSpeciesDataModule(L.LightningDataModule):
-    def __init__(self, vocabularies: dict[str, list[str]]) -> None:
+    def __init__(self, vocabularies: dict[str, list[str]], rows: dict[str, int] | None = None) -> None:
         super().__init__()
-        self.test_dataset = _MultiSpeciesDataset(vocabularies)
+        self.test_dataset = _MultiSpeciesDataset(vocabularies, rows)
 
     def test_dataloader(self) -> DataLoader:
-        return DataLoader(self.test_dataset, batch_size=2)
+        return DataLoader(self.test_dataset, batch_size=2, collate_fn=collate_multispecies_random)
 
 
 class _MultiHeadModel(BaseModel):
@@ -660,6 +663,15 @@ class TestSpeciesHeadIdentity:
         assert mouse.target_names == vocabularies["mm10"]
         torch.testing.assert_close(torch.from_numpy(human.preds), torch.ones((2, 1, 3)))
         torch.testing.assert_close(torch.from_numpy(mouse.preds), torch.full((2, 1, 2), 2.0))
+
+    def test_unequal_species_sizes_predict_every_row(self, tmp_path: Path) -> None:
+        vocabularies = {"hg38": ["h0"], "mm10": ["m0"]}
+        datamodule = _MultiSpeciesDataModule(vocabularies, rows={"hg38": 3, "mm10": 1})
+
+        bundles = _predict_multi(_MultiHeadModel(vocabularies), datamodule, tmp_path / "cache", ["hg38", "mm10"])
+
+        assert bundles[("test", "hg38")].preds.shape[0] == 3
+        assert bundles[("test", "mm10")].preds.shape[0] == 1
 
     def test_equal_width_heads_are_not_silently_combined(self, tmp_path: Path) -> None:
         vocabularies = {"hg38": ["shared_0", "shared_1"], "mm10": ["other_0", "other_1"]}
