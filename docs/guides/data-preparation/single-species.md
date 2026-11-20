@@ -87,13 +87,43 @@ measurements justify a change. Larger extraction batches and hash reads remain
 bounded, but region metadata scales with dataset size. FASTA locality/coalescing
 and model-training throughput need separate evaluation.
 
-## CREsted-style target processing
+## Fit normalization weights from Zarr
 
-`regrex.data.targets.peak_normalization.CrestedPeakFitter` implements the
+```python
+from regrex import Data
+
+data = Data("prepared.zarr").select(species="human")
+data.specificity(method="offset_gini", persist=True)
+transform = data.fit_peak_normalization(
+    input_space="cpm",
+    output_space="normalized_cpm",
+    fit_scope="dataset",
+    fit_population="prepared-v1/all-rows",
+)
+weights = dict(zip(transform.record.track_names, transform.weights, strict=True))
+```
+
+Publish specificity on the full stored species. Publication saves
+`specificity_score` and `is_specific` as sequence annotations without changing
+targets; use `overwrite=True` to replace previously published scores. The fit
+uses the saved numeric scores, not the `is_specific` flags, and computes its
+low-specificity cutoff over the valid fitting rows. For training-only fitting,
+explicitly select the training rows before calling `fit_peak_normalization` and
+set `fit_scope="train"`. A split declaration alone does not select training rows.
+All tracks must remain in store order.
+
+Use `method="offset_gini"` for CREsted-style fitting; ordinary Gini or proportion
+scores are also supported but use a different cutoff statistic. Fitting verifies
+that scores describe the current targets by scanning the source in bounded reads,
+then returns a fitted transform without modifying the store.
+
+### Lower-level target processing
+
+`regrex.data.targets.peak_normalization.PeakNormalizationFitter` implements the
 [CREsted peak-scaling approach](https://crested.readthedocs.io/en/latest/api/_autosummary/crested.pp.normalize_peaks.html)
 through the shared `TargetFitter` / `TargetTransform` contracts. It consumes a
 reusable `TargetChunkSource` of scalar targets `(B, 1, C)` and returns a fitted
-`CrestedPeakNormalization` stage for `TargetPipeline`. It does not modify source
+`PeakNormalization` stage for `TargetPipeline`. It does not modify source
 values or write datasets. There is currently no CLI or automatic training-loader
 integration for this stage.
 
@@ -126,7 +156,7 @@ The value digest is not a dataset/row-ID fingerprint; the caller must identify t
 source revision and row selection in `fit_population`.
 
 Save `transform.record.to_dict()` as JSON and reconstruct with
-`CrestedPeakNormalization(TargetStageRecord.from_dict(saved_record))`.
+`PeakNormalization(TargetStageRecord.from_dict(saved_record))`.
 Apply with `TargetPipeline([transform]).forward_chunk(chunk)` to preserve invalid
 fill values. The inverse divides by the weights, up to floating-point rounding.
 Application is differentiable and preserves floating-point dtype and device.

@@ -9,7 +9,8 @@ and target values. ``Data.config`` records a view of a persistent store for repl
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import hashlib
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NoReturn
@@ -19,11 +20,14 @@ import pandas as pd
 import zarr
 
 from regrex._config.data import _compose_data_config
+from regrex.data.storage.annotation_access import set_annotation_variables
 from regrex.data.storage.annotation_storage import resolve
 from regrex.data.storage.annotations import (
     SEQUENCES,
+    TARGET_INVALIDITY_VARIABLES,
     TRACKS,
     UNSTRANDED,
+    AnnotationVariable,
     AxisName,
 )
 from regrex.data.storage.data_view import (
@@ -37,7 +41,7 @@ from regrex.data.storage.data_view import (
 from regrex.data.storage.dataset import RegRexDataset, SpeciesInfo, open_dataset
 from regrex.data.storage.dataset_store import open_store, species_group
 from regrex.data.storage.memory_store import MemoryStore, build_memory_store
-from regrex.data.storage.sequence_inputs import read_sequence_inputs
+from regrex.data.storage.sequence_inputs import read_sequence_inputs, validated_counts
 from regrex.data.storage.store_arrays import read_seq, read_target
 from regrex.data.storage.store_assembly import new_store_destination, publish_new_store, require_new_store_path
 from regrex.data.storage.store_export import publication_from_store_view
@@ -46,6 +50,7 @@ from regrex.data.storage.target_storage import (  # TargetMetadata is re-exporte
     describe_targets,
     verify_materialization,
 )
+from regrex.data.targets.specificity import SpecificityMethod
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_seq
 
@@ -57,7 +62,9 @@ if TYPE_CHECKING:
     import torch
     import xarray as xr
 
+    from regrex.data.targets.peak_normalization import PeakNormalization
     from regrex.data.targets.target_geometry import TargetAlignment
+    from regrex.data.targets.target_processing import TargetChunk
 
 type _Array = npt.NDArray[np.generic] | torch.Tensor
 type _Selection = str | Sequence[str] | pd.Series
@@ -777,13 +784,15 @@ class Data:
     def specificity(
         self,
         *,
-        method: Literal["gini", "proportion"] = "gini",
+        method: SpecificityMethod = "gini",
         rule: Literal["std"] = "std",
         std_threshold: float = 1.0,
         aggregator: Literal["mean_all", "max"] = "mean_all",
         chunk_size: int = 8192,
+        persist: bool = False,
+        overwrite: bool = False,
     ) -> tuple[pd.DataFrame, dict]:
-        """Return specificity scores and metadata for this view without modifying it.
+        """Return specificity scores and optionally publish them to the Zarr store.
 
         Scores use exactly the selected tracks, and the standard-deviation cutoff
         uses exactly the selected sequences, in view order. Targets are read in
@@ -791,16 +800,17 @@ class Data:
         full species. Negative values are clipped to zero; zero-signal rows score zero.
 
         Args:
-            method: Gini inequality or maximum/sum proportion across selected tracks.
+            method: Gini inequality, CREsted Gini with its offset, or maximum/sum proportion.
             rule: Threshold rule; currently ``std`` only.
             std_threshold: Finite number of population standard deviations above the mean.
             aggregator: Mean or maximum over output bins before scoring tracks.
             chunk_size: Positive maximum number of target rows read per batch.
+            persist: Publish scores and flags for a full species in a persistent store.
+            overwrite: Allow replacing existing specificity annotations when publishing.
 
         Returns:
             A frame with ``id``, ``specificity``, ``method`` and ``is_specific``,
-            plus parameters, selected track IDs and population statistics. These
-            are results, not published annotations or an automatic training filter.
+            plus parameters, selected track IDs and population statistics.
 
         Raises:
             ValueError: Multiple species, empty row/track selection, non-finite
@@ -809,13 +819,25 @@ class Data:
         from regrex.data.targets.specificity import score_specificity
 
         info = self._single_species("specificity")
+        if persist and (self._owner is not None or self._positions):
+            _fail(ValueError, "Persist specificity on a stored species with all rows and tracks in store order.")
+        if overwrite and not persist:
+            _fail(ValueError, "Specificity overwrite requires persist=True.")
         ids = self.sequences["id"].to_numpy()
         track_ids = self.tracks["track_id"].tolist()
         if not track_ids:
             _fail(ValueError, "Specificity requires at least one selected track.")
+        digest = hashlib.sha256()
+
+        def read_chunk(start: int, stop: int) -> np.ndarray:
+            values = np.asarray(self.isel(sequences=range(start, stop)).target())
+            if persist:
+                digest.update(values.astype("<f8", copy=False).tobytes())
+            return values
+
         scores, metadata = score_specificity(
             ids,
-            lambda start, stop: np.asarray(self.isel(sequences=range(start, stop)).target()),
+            read_chunk,
             method=method,
             rule=rule,
             std_threshold=std_threshold,
@@ -828,7 +850,135 @@ class Data:
             population="selected sequences",
             zarr_root=self._dataset.store_path if self._owner is None else None,
         )
+        if persist:
+            set_annotation_variables(
+                self._dataset.store_path,
+                info.name,
+                "sequences",
+                {
+                    "specificity_score": AnnotationVariable(
+                        scores["specificity"].to_numpy(),
+                        description="Specificity across source target tracks.",
+                        attrs={
+                            "method": method,
+                            "source": "target",
+                            "aggregator": aggregator,
+                            "track_ids": track_ids,
+                            "target_values_sha256": digest.hexdigest(),
+                        },
+                    ),
+                    "is_specific": AnnotationVariable(
+                        scores["is_specific"].to_numpy(),
+                        description="Whether specificity_score exceeds the population threshold.",
+                        attrs={"source": "specificity_score", "rule": rule, "threshold": metadata["score_threshold"]},
+                    ),
+                },
+                produced_by="Data.specificity",
+                overwrite=overwrite,
+            )
+            self._annotations.pop("sequences", None)
         return scores, metadata
+
+    def fit_peak_normalization(
+        self,
+        *,
+        input_space: str,
+        output_space: str,
+        fit_scope: Literal["dataset", "train"],
+        fit_population: str,
+        peak_threshold: float = 0.0,
+        gini_std_threshold: float = 1.0,
+        top_k_percent: float = 0.01,
+        chunk_size: int = 8192,
+    ) -> PeakNormalization:
+        """Fit reusable per-track weights from saved scores and scalar Zarr targets.
+
+        Call ``specificity(method="offset_gini", persist=True)`` on the full
+        species first. For training-only fitting, select training rows on this
+        view yourself; the split declaration alone does not filter rows. All
+        tracks must remain in store order. The cutoff is recomputed over valid
+        selected rows from the saved numerical scores, not the ``is_specific``
+        flags. No targets or annotations are written.
+        """
+        import torch
+
+        from regrex.data.targets.peak_normalization import PeakNormalizationFitter
+        from regrex.data.targets.target_processing import TargetChunk
+
+        info = self._single_species("fit_peak_normalization")
+        if self._owner is not None or "tracks" in self._positions:
+            _fail(ValueError, "Peak normalization requires a stored species with all tracks in store order.")
+        if fit_scope == "dataset" and "sequences" in self._positions:
+            _fail(ValueError, "Dataset-wide normalization requires the full species view.")
+        if fit_scope == "train" and "sequences" not in self._positions:
+            _fail(ValueError, "Training-only normalization requires explicitly selecting the training rows.")
+        if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size < 1:
+            _fail(ValueError, "Peak normalization chunk_size must be a positive integer.")
+        group = self._species_group()
+        target = group["target"]
+        if not isinstance(target, zarr.Array) or target.shape[1] != 1:
+            _fail(ValueError, "Peak normalization requires scalar targets with one output bin.")
+        track_ids = tuple(self.tracks["track_id"])
+        ref = resolve(self._dataset.store_path, info.name, "sequences")
+        annotations = ref.dataset()
+        score = annotations.get("specificity_score")
+        hint = 'Run Data.specificity(method="offset_gini", persist=True, overwrite=True) on the full species.'
+        if score is None:
+            _fail(ValueError, f"No saved specificity scores. {hint}")
+        method = score.attrs.get("method")
+        expected_digest = score.attrs.get("target_values_sha256")
+        if (
+            method not in ("gini", "offset_gini", "proportion")
+            or score.attrs.get("source") != "target"
+            or score.attrs.get("track_ids") != list(track_ids)
+            or not isinstance(expected_digest, str)
+        ):
+            _fail(ValueError, f"Saved specificity scores lack matching target provenance. {hint}")
+
+        digest = hashlib.sha256()
+        for start in range(0, target.shape[0], chunk_size):
+            values = read_target(group, "target", slice(start, start + chunk_size), slice(None), label=f"[{info.name}]")
+            digest.update(values.astype("<f8", copy=False).tobytes())
+        if digest.hexdigest() != expected_digest:
+            _fail(ValueError, f"Saved specificity scores are stale: source target values changed. {hint}")
+
+        rows = self._positions.get("sequences")
+        if rows is None:
+            rows = np.arange(target.shape[0], dtype=np.intp)
+        frame = ref.read().take(rows)
+        valid = np.ones(len(rows), dtype=bool)
+        invalidity = set(TARGET_INVALIDITY_VARIABLES)
+        if invalidity & set(frame.columns):
+            if not invalidity <= set(frame.columns):
+                _fail(ValueError, "Peak normalization requires both target-invalidity annotation columns.")
+            left, right = (
+                validated_counts(frame, name, 1, label=f"[{info.name}]") for name in TARGET_INVALIDITY_VARIABLES
+            )
+            if np.any(left + right > 1):
+                _fail(ValueError, "Target-invalidity counts exceed the scalar output bin count.")
+            valid = left + right == 0
+        scores = frame["specificity_score"].to_numpy(dtype=np.float32)[valid]
+        selected_rows = rows[valid]
+
+        class StoredSource:
+            target_space = input_space
+            track_names = track_ids
+
+            def iter_chunks(self) -> Iterator[TargetChunk]:
+                for start in range(0, len(selected_rows), chunk_size):
+                    batch = selected_rows[start : start + chunk_size]
+                    values = read_target(group, "target", batch, slice(None), label=f"[{info.name}]")
+                    yield TargetChunk(torch.from_numpy(values))
+
+        return PeakNormalizationFitter(
+            input_space=input_space,
+            output_space=output_space,
+            fit_scope=fit_scope,
+            fit_population=fit_population,
+            peak_threshold=peak_threshold,
+            gini_std_threshold=gini_std_threshold,
+            top_k_percent=top_k_percent,
+        ).fit(StoredSource(), specificity_scores=scores, specificity_method=method)
 
     def preview(self) -> Mapping[str, object]:
         """Describe every species in this view from metadata, without reading stored values.

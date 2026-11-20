@@ -13,7 +13,7 @@ import torch
 from numpy.typing import NDArray
 
 import regrex
-from regrex.data.targets.specificity import compute_gini
+from regrex.data.targets.specificity import compute_offset_gini
 from regrex.data.targets.target_processing import (
     TARGET_PROCESSING_SCHEMA_VERSION,
     TargetChunkSource,
@@ -23,8 +23,6 @@ from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
-CRESTED_GINI_OFFSET = 1e-7
-
 
 def _fail(message: str) -> ValueError:
     logger.error(message)
@@ -32,10 +30,10 @@ def _fail(message: str) -> ValueError:
 
 
 @dataclass(frozen=True)
-class CrestedPeakNormalization:
+class PeakNormalization:
     """Immutable fitted per-track scaling, reconstructible from its stage record.
 
-    Fit on scalar peaks with :class:`CrestedPeakFitter`; application is elementwise
+    Fit on scalar peaks with :class:`PeakNormalizationFitter`; application is elementwise
     on ``(B, output_bins, C)`` so masked :class:`TargetPipeline` execution can gather
     valid bins. Forward multiplies by the weights; inverse divides, without clipping.
     Floating-point input dtype and device are preserved. Neither path mutates input.
@@ -46,14 +44,16 @@ class CrestedPeakNormalization:
 
     def __post_init__(self) -> None:
         if (
-            self.record.name != "crested_peak_normalization"
+            self.record.name != "peak_normalization"
             or self.record.implementation_version != "1"
             or self.record.application != "per_track"
             or self.record.inverse_kind != "exact"
             or self.record.fit_scope not in ("dataset", "train")
             or self.record.input_space == self.record.output_space
         ):
-            raise _fail("Invalid CREsted normalization stage contract; use a record produced by CrestedPeakFitter.")
+            raise _fail(
+                "Invalid CREsted normalization stage contract; use a record produced by PeakNormalizationFitter."
+            )
         values = self.record.parameters.get("weights")
         if (
             not isinstance(values, Sequence)
@@ -95,7 +95,7 @@ class CrestedPeakNormalization:
 
 
 @dataclass(frozen=True, kw_only=True)
-class CrestedPeakFitter:
+class PeakNormalizationFitter:
     """Fit CREsted-style weights from an explicitly selected scalar-peak population.
 
     The caller supplies a reusable source containing exactly the fitting rows.
@@ -154,24 +154,33 @@ class CrestedPeakFitter:
                 raise _fail("CREsted fitting requires finite nonnegative valid targets; repair values or masks.")
             yield matrix.detach().to(device="cpu", dtype=torch.float64).numpy()
 
-    def fit(self, source: TargetChunkSource) -> CrestedPeakNormalization:
-        """Fit only the supplied population and return a reusable TargetTransform."""
+    def fit(
+        self,
+        source: TargetChunkSource,
+        *,
+        specificity_scores: NDArray[np.float32] | None = None,
+        specificity_method: str = "offset_gini",
+    ) -> PeakNormalization:
+        """Fit the supplied population; optional precomputed scores follow valid rows in source order."""
         tracks = source.track_names
         if not tracks or any(not name for name in tracks) or len(set(tracks)) != len(tracks):
             raise _fail("CREsted fitting requires nonempty, unique, ordered track names.")
         eligible = np.zeros(len(tracks), dtype=np.int64)
+        n_rows = 0
         scores: list[NDArray[np.float32]] = []
         first_digest = hashlib.sha256()
         for matrix in self._matrices(source, tracks):
             first_digest.update(matrix.astype("<f8", copy=False).tobytes())
-            scores.append(compute_gini(matrix + CRESTED_GINI_OFFSET))
+            if specificity_scores is None:
+                scores.append(compute_offset_gini(matrix))
+            n_rows += len(matrix)
             eligible += (matrix > self.peak_threshold).sum(axis=0)
-        if not scores or not any(score.size for score in scores):
+        if not n_rows:
             raise _fail("CREsted fitting population has no valid rows; check the selection and validity mask.")
-        gini = np.concatenate(scores)
+        gini = np.concatenate(scores) if specificity_scores is None else np.array(specificity_scores, copy=True)
         del scores
-        if not np.isfinite(gini).all():
-            raise _fail("Gini computation overflowed; rescale source measurements before fitting.")
+        if gini.shape != (n_rows,) or not np.isfinite(gini).all():
+            raise _fail("Specificity scores must be finite and aligned to the valid fitting rows.")
         threshold = float(gini.mean() - self.gini_std_threshold * gini.std())
         counts = np.floor(eligible * self.top_k_percent).astype(np.int64)
         if (counts == 0).any():
@@ -215,7 +224,7 @@ class CrestedPeakFitter:
         record = TargetStageRecord(
             {
                 "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,
-                "name": "crested_peak_normalization",
+                "name": "peak_normalization",
                 "implementation_version": "1",
                 "input_space": self.input_space,
                 "output_space": self.output_space,
@@ -223,7 +232,7 @@ class CrestedPeakFitter:
                 "application": "per_track",
                 "fit_scope": self.fit_scope,
                 "track_names": list(tracks),
-                "generator": "regrex.data.targets.peak_normalization:CrestedPeakFitter",
+                "generator": "regrex.data.targets.peak_normalization:PeakNormalizationFitter",
                 "regrex_version": regrex.__version__,
                 "parameters": {
                     "fit_population": self.fit_population,
@@ -233,6 +242,8 @@ class CrestedPeakFitter:
                     "gini_std_threshold": self.gini_std_threshold,
                     "top_k_percent": self.top_k_percent,
                     "gini_threshold": threshold,
+                    "specificity_method": "offset_gini" if specificity_scores is None else specificity_method,
+                    "specificity_scores_sha256": hashlib.sha256(gini.astype("<f4", copy=False).tobytes()).hexdigest(),
                     "eligible_peak_counts": eligible.tolist(),
                     "top_peak_counts": counts.tolist(),
                     "broad_top_peak_counts": broad_counts,
@@ -241,4 +252,4 @@ class CrestedPeakFitter:
                 },
             }
         )
-        return CrestedPeakNormalization(record)
+        return PeakNormalization(record)

@@ -38,6 +38,9 @@ __all__ = [
     "score_specificity",
 ]
 
+type SpecificityMethod = Literal["gini", "offset_gini", "proportion"]
+GINI_OFFSET = 1e-7
+
 
 # ---------------------------------------------------------------------------
 # Aggregation across the bin (output_bins) axis
@@ -175,13 +178,20 @@ def apply_std_rule(scores: np.ndarray, std_threshold: float) -> tuple[np.ndarray
 # ---------------------------------------------------------------------------
 
 
-def _score_matrix(matrix: np.ndarray, method: Literal["gini", "proportion"]) -> np.ndarray:
+def compute_offset_gini(matrix: np.ndarray) -> np.ndarray:
+    """Score rows with CREsted's offset without changing the original peak heights."""
+    return compute_gini(matrix.astype(np.float64) + GINI_OFFSET)
+
+
+def _score_matrix(matrix: np.ndarray, method: SpecificityMethod) -> np.ndarray:
     """Dispatch a per-sequence score over an ``(N, C)`` matrix."""
     if method == "gini":
         return compute_gini(matrix)
+    if method == "offset_gini":
+        return compute_offset_gini(matrix)
     if method == "proportion":
         return compute_proportion(matrix)
-    msg = f"Unknown method '{method}'. Use 'gini' or 'proportion'."
+    msg = f"Unknown method '{method}'. Use 'gini', 'offset_gini', or 'proportion'."
     logger.error(msg)
     raise ValueError(msg)
 
@@ -190,7 +200,7 @@ def score_specificity(
     ids: np.ndarray,
     read_chunk: Callable[[int, int], np.ndarray],
     *,
-    method: Literal["gini", "proportion"] = "gini",
+    method: SpecificityMethod = "gini",
     rule: Literal["std"] = "std",
     std_threshold: float = 1.0,
     aggregator: Literal["mean_all", "max"] = "mean_all",
@@ -210,7 +220,7 @@ def score_specificity(
         logger.error(msg)
         raise ValueError(msg)
 
-    if method not in ("gini", "proportion") or aggregator not in ("mean_all", "max"):
+    if method not in ("gini", "offset_gini", "proportion") or aggregator not in ("mean_all", "max"):
         msg = f"Unknown method {method!r} or aggregator {aggregator!r}."
         logger.error(msg)
         raise ValueError(msg)

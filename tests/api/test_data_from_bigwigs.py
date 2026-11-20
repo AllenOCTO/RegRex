@@ -26,6 +26,53 @@ from regrex.data.storage.specificity import compute_specificity
 from regrex.utils.sequence_encoding import NUC_TO_IDX, NUM_BASES
 
 
+def test_fit_peak_normalization_from_saved_specificity(tmp_path):
+    values = np.array([[10, 5], [9, 4.5], [20, 0], [0, 10], [50, 50]], dtype=np.float32)[:, None, :]
+    path = tmp_path / "peaks.zarr"
+    data = Data.from_arrays(
+        seq=np.zeros((len(values), 8), dtype=np.int8),
+        targets=values,
+        tracks=pd.DataFrame({"track_id": ["a", "b"]}),
+        sequences=pd.DataFrame({"id": [f"peak{i}" for i in range(len(values))]}),
+        species="human",
+        target_metadata={"target": {"kind": "continuous"}},
+        duplicate_sequence_policy="allow",
+    ).to_zarr(path)
+    options = {
+        "input_space": "cpm",
+        "output_space": "normalized_cpm",
+        "fit_scope": "train",
+        "fit_population": "train rows",
+        "gini_std_threshold": 0,
+        "top_k_percent": 1,
+        "chunk_size": 2,
+    }
+    with pytest.raises(ValueError, match="No saved specificity"):
+        data.isel(sequences=[3, 0, 2, 1]).fit_peak_normalization(**options)
+    with pytest.raises(ValueError, match="all rows and tracks"):
+        data.isel(sequences=[0]).specificity(persist=True)
+
+    scores, _ = data.specificity(method="offset_gini", persist=True, chunk_size=3)
+    reopened = Data(path)
+    np.testing.assert_array_equal(reopened.sequences["specificity_score"], scores["specificity"])
+    with pytest.raises(ValueError, match="explicitly selecting"):
+        reopened.fit_peak_normalization(**options)
+    fitted = reopened.isel(sequences=[3, 0, 2, 1]).fit_peak_normalization(**options)
+    assert fitted.weights == (1.0, 2.0)
+    assert fitted.record.parameters["n_valid_rows"] == 4
+    np.testing.assert_array_equal(reopened.target(), values)
+
+    # A different saved score method must actually be reused, not replaced by internal Gini.
+    reopened.specificity(method="proportion", persist=True, overwrite=True)
+    other = reopened.isel(sequences=[3, 0, 2, 1]).fit_peak_normalization(**options)
+    assert other.record.parameters["specificity_method"] == "proportion"
+    assert other.record.parameters["gini_threshold"] != fitted.record.parameters["gini_threshold"]
+
+    zarr.open_group(str(path), mode="a")["human"]["target"][0, 0, 0] = 11
+    with pytest.raises(ValueError, match="specificity scores are stale"):
+        reopened.isel(sequences=[0, 1, 2, 3]).fit_peak_normalization(**options)
+
+
 @pytest.fixture
 def inputs(tmp_path):
     rng = np.random.default_rng(42)

@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 import pytest
 import torch
 
-from regrex.data.targets.peak_normalization import CrestedPeakFitter, CrestedPeakNormalization
+from regrex.data.targets.peak_normalization import PeakNormalization, PeakNormalizationFitter
 from regrex.data.targets.target_processing import TargetChunk, TargetPipeline, TargetStageRecord
 from regrex.data.targets.target_transforms import build_target_transform
 
@@ -33,10 +33,10 @@ def source() -> PeakSource:
 
 
 @pytest.fixture
-def fitter() -> CrestedPeakFitter:
-    return CrestedPeakFitter(
+def fitter() -> PeakNormalizationFitter:
+    return PeakNormalizationFitter(
         input_space="cpm",
-        output_space="crested_cpm",
+        output_space="normalized_cpm",
         fit_scope="train",
         fit_population="synthetic-v1/split=train",
         gini_std_threshold=0,
@@ -44,7 +44,7 @@ def fitter() -> CrestedPeakFitter:
     )
 
 
-def test_fit_numerics_chunking_and_source_preservation(source: PeakSource, fitter: CrestedPeakFitter) -> None:
+def test_fit_numerics_chunking_and_source_preservation(source: PeakSource, fitter: PeakNormalizationFitter) -> None:
     original = source.values.clone()
     full = fitter.fit(replace(source, chunk_size=len(source.values)))
     chunked = fitter.fit(source)
@@ -55,13 +55,13 @@ def test_fit_numerics_chunking_and_source_preservation(source: PeakSource, fitte
     assert chunked.record.parameters["top_peak_means"] == (9.5, 4.75, 2.375)
 
 
-def test_pipeline_masks_roundtrip_and_gradients(source: PeakSource, fitter: CrestedPeakFitter) -> None:
+def test_pipeline_masks_roundtrip_and_gradients(source: PeakSource, fitter: PeakNormalizationFitter) -> None:
     invalid = torch.full((1, 1, 3), float("nan"), dtype=torch.float64)
     values = torch.cat((source.values, invalid))
     mask = torch.tensor([[True]] * len(source.values) + [[False]])
     transform = fitter.fit(replace(source, values=values, mask=mask))
     assert transform.record == fitter.fit(source).record
-    restored = CrestedPeakNormalization(TargetStageRecord.from_dict(json.loads(json.dumps(transform.record.to_dict()))))
+    restored = PeakNormalization(TargetStageRecord.from_dict(json.loads(json.dumps(transform.record.to_dict()))))
     pipeline = TargetPipeline([restored])
     result = pipeline.forward_chunk(TargetChunk(values, mask))
     torch.testing.assert_close(result.values[:-1], source.values * torch.tensor([1.0, 2.0, 4.0]))
@@ -75,7 +75,7 @@ def test_pipeline_masks_roundtrip_and_gradients(source: PeakSource, fitter: Cres
         build_target_transform(restored, tuple(reversed(source.track_names)))
 
 
-def test_fit_population_is_explicit_and_weights_reused(source: PeakSource, fitter: CrestedPeakFitter) -> None:
+def test_fit_population_is_explicit_and_weights_reused(source: PeakSource, fitter: PeakNormalizationFitter) -> None:
     fitted = fitter.fit(source)
     other_scope = replace(fitter, fit_scope="dataset", fit_population="synthetic-v1/all").fit(source)
     assert TargetPipeline([fitted]).fingerprint != TargetPipeline([other_scope]).fingerprint
@@ -85,7 +85,7 @@ def test_fit_population_is_explicit_and_weights_reused(source: PeakSource, fitte
         fitter.fit(replace(source, target_space=fitted.record.output_space))
 
 
-def test_fraction_selects_top_peaks_before_gini_filter(source: PeakSource, fitter: CrestedPeakFitter) -> None:
+def test_fraction_selects_top_peaks_before_gini_filter(source: PeakSource, fitter: PeakNormalizationFitter) -> None:
     fitted = replace(fitter, top_k_percent=0.67).fit(source)
     assert fitted.record.parameters["top_peak_counts"] == (2, 2, 2)
     assert fitted.record.parameters["broad_top_peak_counts"] == (1, 1, 1)
@@ -93,7 +93,7 @@ def test_fraction_selects_top_peaks_before_gini_filter(source: PeakSource, fitte
 
 
 @pytest.mark.parametrize("chunk_size", [1, 2, 4])
-def test_tied_top_peaks_prefer_earlier_source_rows(fitter: CrestedPeakFitter, chunk_size: int) -> None:
+def test_tied_top_peaks_prefer_earlier_source_rows(fitter: PeakNormalizationFitter, chunk_size: int) -> None:
     # CREsted's reversed sort picks the second tied row here, which fails the Gini cutoff.
     values = torch.tensor([[10, 10, 10], [10, 0, 0], [0, 1, 1]], dtype=torch.float64)[:, None, :]
     source = PeakSource(values, chunk_size=chunk_size)
@@ -103,7 +103,7 @@ def test_tied_top_peaks_prefer_earlier_source_rows(fitter: CrestedPeakFitter, ch
         top_one.fit(replace(source, values=values[[1, 0, 2]]))
 
 
-def test_gini_offset_distinguishes_weak_peaks_with_equal_track_ratios(fitter: CrestedPeakFitter) -> None:
+def test_gini_offset_distinguishes_weak_peaks_with_equal_track_ratios(fitter: PeakNormalizationFitter) -> None:
     # CREsted selects the weaker row on both tracks; the offset affects Gini, not peak means.
     values = torch.tensor([[[1e-8, 5e-9]], [[2e-8, 1e-8]]], dtype=torch.float64)
     fitted = fitter.fit(PeakSource(values, track_names=("high", "low")))
@@ -111,7 +111,9 @@ def test_gini_offset_distinguishes_weak_peaks_with_equal_track_ratios(fitter: Cr
     assert fitted.record.parameters["top_peak_means"] == (1e-8, 5e-9)
 
 
-def test_fit_values_affect_provenance_even_when_weights_match(source: PeakSource, fitter: CrestedPeakFitter) -> None:
+def test_fit_values_affect_provenance_even_when_weights_match(
+    source: PeakSource, fitter: PeakNormalizationFitter
+) -> None:
     first = fitter.fit(source)
     scaled = fitter.fit(replace(source, values=source.values * 2))
     assert first.weights == scaled.weights
@@ -130,26 +132,26 @@ def test_fit_values_affect_provenance_even_when_weights_match(source: PeakSource
         ({"fit_scope": "implicit"}, "fit_scope"),
     ],
 )
-def test_invalid_fit_choices(source: PeakSource, fitter: CrestedPeakFitter, changes: dict, message: str) -> None:
+def test_invalid_fit_choices(source: PeakSource, fitter: PeakNormalizationFitter, changes: dict, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         replace(fitter, **changes).fit(source)
 
 
 @pytest.mark.parametrize("bad_value", [-1.0, float("nan"), float("inf")])
-def test_invalid_valid_measurements(source: PeakSource, fitter: CrestedPeakFitter, bad_value: float) -> None:
+def test_invalid_valid_measurements(source: PeakSource, fitter: PeakNormalizationFitter, bad_value: float) -> None:
     source.values[0, 0, 0] = bad_value
     with pytest.raises(ValueError, match="finite nonnegative"):
         fitter.fit(source)
 
 
-def test_rejects_non_scalar_and_empty_fit_population(source: PeakSource, fitter: CrestedPeakFitter) -> None:
+def test_rejects_non_scalar_and_empty_fit_population(source: PeakSource, fitter: PeakNormalizationFitter) -> None:
     with pytest.raises(ValueError, match="scalar targets"):
         fitter.fit(replace(source, values=source.values.expand(-1, 2, -1)))
     with pytest.raises(ValueError, match="no valid rows"):
         fitter.fit(replace(source, mask=torch.zeros(source.values.shape[:2], dtype=torch.bool)))
 
 
-def test_changed_source_is_not_silently_refitted(source: PeakSource, fitter: CrestedPeakFitter) -> None:
+def test_changed_source_is_not_silently_refitted(source: PeakSource, fitter: PeakNormalizationFitter) -> None:
     class ChangingSource(PeakSource):
         def iter_chunks(self) -> Iterator[TargetChunk]:
             yield from super().iter_chunks()
@@ -159,21 +161,21 @@ def test_changed_source_is_not_silently_refitted(source: PeakSource, fitter: Cre
         fitter.fit(ChangingSource(source.values.clone()))
 
 
-def test_record_rejects_invalid_weights(source: PeakSource, fitter: CrestedPeakFitter) -> None:
+def test_record_rejects_invalid_weights(source: PeakSource, fitter: PeakNormalizationFitter) -> None:
     serialized = fitter.fit(source).record.to_dict()
     serialized["parameters"]["weights"] = [1, 0, 4]
     with pytest.raises(ValueError, match="finite positive"):
-        CrestedPeakNormalization(TargetStageRecord(serialized))
+        PeakNormalization(TargetStageRecord(serialized))
 
 
-def test_application_rejects_overflow(source: PeakSource, fitter: CrestedPeakFitter) -> None:
+def test_application_rejects_overflow(source: PeakSource, fitter: PeakNormalizationFitter) -> None:
     transform = fitter.fit(source)
     values = torch.full((1, 1, 3), torch.finfo(torch.float32).max)
     with pytest.raises(ValueError, match="overflowed"):
         transform.forward(values)
 
 
-def test_float16_scaling_with_large_weights(fitter: CrestedPeakFitter) -> None:
+def test_float16_scaling_with_large_weights(fitter: PeakNormalizationFitter) -> None:
     values = torch.tensor([[[10, 1e-4]], [[20, 0]], [[0, 10]]], dtype=torch.float64)
     transform = fitter.fit(PeakSource(values, track_names=("high", "low")))
     x = torch.tensor([[[1, 1e-4]]], dtype=torch.float16)
