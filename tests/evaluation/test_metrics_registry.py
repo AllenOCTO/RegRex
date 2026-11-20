@@ -340,6 +340,15 @@ class TestProportionMetric:
         np.testing.assert_array_equal(self.compute(activities, activities), np.zeros(3))
         assert "undefined for 3 targets with constant shares" in caplog.text
 
+    def test_constant_share_with_varying_row_maxima(self, caplog: pytest.LogCaptureFixture) -> None:
+        activities = np.array([[10, 1, 89], [10, 2, 88], [10, 32, 58], [10, 73, 17]])
+        np.testing.assert_allclose(self.compute(activities, activities), [0, 1, 1])
+        assert "undefined for 1 targets with constant shares" in caplog.text
+
+    def test_tiny_varying_share_preserves_correlation(self) -> None:
+        activities = np.array([[1, 1e-200], [1, 2e-200], [1, 4e-200]])
+        np.testing.assert_allclose(self.compute(activities, activities), [0, 1])
+
 
 class TestActivityMetricInputs:
     """Activity-based correlations share shape, finiteness, and sign requirements."""

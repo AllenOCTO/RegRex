@@ -298,8 +298,16 @@ def _pearson_proportion_per_target(preds: np.ndarray, targets: np.ndarray) -> np
         # Scaling cancels in the ratio and prevents overflow in the row total.
         shares /= shares.max(axis=1, keepdims=True)
         shares /= shares.sum(axis=1, keepdims=True)
-        # A common offset keeps identical share columns exactly zero after centering.
-        shares -= shares[:1].copy()
+        # Compare each column's range to its own peak: row normalization can
+        # make a constant share differ by a few floating-point rounding steps.
+        peak = shares.max(axis=0)
+        shares -= shares.min(axis=0)
+        span = shares.max(axis=0)
+        varying = span > (4 * np.finfo(shares.dtype).eps) * peak
+        # Pearson is scale-invariant. Rescale before centering and squaring so
+        # even shares of order 1e-200 retain their relative variation.
+        np.divide(shares, span, out=shares, where=varying)
+        shares[:, ~varying] = 0
         shares -= shares.mean(axis=0, keepdims=True)
         centered_shares.append(shares)
 
