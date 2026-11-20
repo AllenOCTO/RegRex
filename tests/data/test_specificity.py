@@ -54,6 +54,11 @@ def test_compute_gini_rejects_wrong_shape():
         compute_gini(np.zeros(10))
 
 
+def test_gini_offset_reduces_specificity_of_weak_peaks():
+    scores = compute_gini(np.array([[1e-8, 0.0], [1.0, 0.0]]))
+    np.testing.assert_allclose(scores, [1 / 42, 0.5], rtol=1e-6)
+
+
 def test_compute_proportion_zero_rows():
     """Rows summing to zero must produce 0 (no NaN, no div-by-zero)."""
     matrix = np.array([[0.0, 0.0, 0.0], [1.0, 2.0, 3.0]], dtype=np.float32)

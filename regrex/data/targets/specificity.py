@@ -38,7 +38,7 @@ __all__ = [
     "score_specificity",
 ]
 
-type SpecificityMethod = Literal["gini", "offset_gini", "proportion"]
+type SpecificityMethod = Literal["gini", "proportion"]
 GINI_OFFSET = 1e-7
 
 
@@ -106,7 +106,7 @@ def _gini_1d(values: np.ndarray) -> float:
 
 
 def compute_gini(matrix: np.ndarray) -> np.ndarray:
-    """Per-row Gini across cell types.
+    """Per-row Gini across cell types, adding a small offset before scoring.
 
     Args:
         matrix: ``(N, C)`` per-sequence-per-celltype values (nonnegative expected).
@@ -118,7 +118,8 @@ def compute_gini(matrix: np.ndarray) -> np.ndarray:
         msg = f"compute_gini expects (N, C); got shape {matrix.shape}"
         logger.error(msg)
         raise ValueError(msg)
-    return np.array([_gini_1d(row) for row in matrix], dtype=np.float32)
+    shifted = matrix.astype(np.float64) + GINI_OFFSET
+    return np.array([_gini_1d(row) for row in shifted], dtype=np.float32)
 
 
 def compute_proportion(matrix: np.ndarray) -> np.ndarray:
@@ -178,20 +179,13 @@ def apply_std_rule(scores: np.ndarray, std_threshold: float) -> tuple[np.ndarray
 # ---------------------------------------------------------------------------
 
 
-def compute_offset_gini(matrix: np.ndarray) -> np.ndarray:
-    """Score rows with CREsted's offset without changing the original peak heights."""
-    return compute_gini(matrix.astype(np.float64) + GINI_OFFSET)
-
-
 def _score_matrix(matrix: np.ndarray, method: SpecificityMethod) -> np.ndarray:
     """Dispatch a per-sequence score over an ``(N, C)`` matrix."""
     if method == "gini":
         return compute_gini(matrix)
-    if method == "offset_gini":
-        return compute_offset_gini(matrix)
     if method == "proportion":
         return compute_proportion(matrix)
-    msg = f"Unknown method '{method}'. Use 'gini', 'offset_gini', or 'proportion'."
+    msg = f"Unknown method '{method}'. Use 'gini' or 'proportion'."
     logger.error(msg)
     raise ValueError(msg)
 
@@ -220,7 +214,7 @@ def score_specificity(
         logger.error(msg)
         raise ValueError(msg)
 
-    if method not in ("gini", "offset_gini", "proportion") or aggregator not in ("mean_all", "max"):
+    if method not in ("gini", "proportion") or aggregator not in ("mean_all", "max"):
         msg = f"Unknown method {method!r} or aggregator {aggregator!r}."
         logger.error(msg)
         raise ValueError(msg)

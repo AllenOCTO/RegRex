@@ -93,7 +93,7 @@ and model-training throughput need separate evaluation.
 from regrex import Data
 
 data = Data("prepared.zarr").select(species="human")
-data.specificity(method="offset_gini", persist=True)
+data.specificity(method="gini", persist=True)
 data.fit_peak_normalization(
     input_space="cpm",
     output_space="normalized_cpm",
@@ -112,8 +112,8 @@ explicitly select the training rows before calling `fit_peak_normalization` and
 set `fit_scope="train"`. A split declaration alone does not select training rows.
 All tracks must remain in store order.
 
-Use `method="offset_gini"` for CREsted-style fitting; ordinary Gini or proportion
-scores are also supported but use a different cutoff statistic. Fitting verifies
+Use `method="gini"` for CREsted-style fitting. Proportion scores are also supported
+but use a different cutoff statistic. Fitting verifies
 that scores describe the current targets by scanning the source in bounded reads,
 then saves the weights and fitting provenance as species metadata in Zarr. Use
 `return_weights=True` to also get the weights keyed by track ID, or `overwrite=True`

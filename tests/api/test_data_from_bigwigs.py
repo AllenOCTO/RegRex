@@ -52,7 +52,7 @@ def test_fit_peak_normalization_from_saved_specificity(tmp_path):
     with pytest.raises(ValueError, match="all rows and tracks"):
         data.isel(sequences=[0]).specificity(persist=True)
 
-    scores, _ = data.specificity(method="offset_gini", persist=True, chunk_size=3)
+    scores, _ = data.specificity(method="gini", persist=True, chunk_size=3)
     reopened = Data(path)
     np.testing.assert_array_equal(reopened.sequences["specificity_score"], scores["specificity"])
     with pytest.raises(ValueError, match="No fitted peak normalization"):
@@ -421,15 +421,15 @@ def test_specificity_respects_selection_and_matches_stored_scorer(tmp_path, inpu
     for axis in before_annotations:
         xr.testing.assert_identical(after_annotations[axis], before_annotations[axis])
 
-    # Independent two-track formulas: proportion=max/(a+c), Gini=|a-c|/(2*(a+c)).
+    # Independent two-track formulas: proportion=max/(a+c), Gini=|a-c|/(2*(a+c+2e-7)).
     # Selected row order is 2/0/1: means c/a = (2,2)/(2,2)/(0,1),
     # maxima c/a = (2,4)/(6,2)/(0,3). No production scoring helpers form this oracle.
     expected_scores = np.array(
         {
             ("mean_all", "proportion"): [1 / 2, 1 / 2, 1],
             ("max", "proportion"): [2 / 3, 3 / 4, 1],
-            ("mean_all", "gini"): [0, 0, 1 / 2],
-            ("max", "gini"): [1 / 6, 1 / 4, 1 / 2],
+            ("mean_all", "gini"): [0, 0, 1 / (2 + 4e-7)],
+            ("max", "gini"): [2 / (12 + 4e-7), 4 / (16 + 4e-7), 3 / (6 + 4e-7)],
         }[aggregator, method],
         dtype=np.float32,
     )

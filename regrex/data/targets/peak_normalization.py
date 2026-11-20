@@ -13,7 +13,7 @@ import torch
 from numpy.typing import NDArray
 
 import regrex
-from regrex.data.targets.specificity import compute_offset_gini
+from regrex.data.targets.specificity import compute_gini
 from regrex.data.targets.target_processing import (
     TARGET_PROCESSING_SCHEMA_VERSION,
     TargetChunkSource,
@@ -159,7 +159,7 @@ class PeakNormalizationFitter:
         source: TargetChunkSource,
         *,
         specificity_scores: NDArray[np.float32] | None = None,
-        specificity_method: str = "offset_gini",
+        specificity_method: str = "gini",
     ) -> PeakNormalization:
         """Fit the supplied population; optional precomputed scores follow valid rows in source order."""
         tracks = source.track_names
@@ -172,7 +172,7 @@ class PeakNormalizationFitter:
         for matrix in self._matrices(source, tracks):
             first_digest.update(matrix.astype("<f8", copy=False).tobytes())
             if specificity_scores is None:
-                scores.append(compute_offset_gini(matrix))
+                scores.append(compute_gini(matrix))
             n_rows += len(matrix)
             eligible += (matrix > self.peak_threshold).sum(axis=0)
         if not n_rows:
@@ -242,7 +242,7 @@ class PeakNormalizationFitter:
                     "gini_std_threshold": self.gini_std_threshold,
                     "top_k_percent": self.top_k_percent,
                     "gini_threshold": threshold,
-                    "specificity_method": "offset_gini" if specificity_scores is None else specificity_method,
+                    "specificity_method": "gini" if specificity_scores is None else specificity_method,
                     "specificity_scores_sha256": hashlib.sha256(gini.astype("<f4", copy=False).tobytes()).hexdigest(),
                     "eligible_peak_counts": eligible.tolist(),
                     "top_peak_counts": counts.tolist(),

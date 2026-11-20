@@ -813,7 +813,7 @@ class Data:
         full species. Negative values are clipped to zero; zero-signal rows score zero.
 
         Args:
-            method: Gini inequality, CREsted Gini with its offset, or maximum/sum proportion.
+            method: Gini inequality with a small offset, or maximum/sum proportion.
             rule: Threshold rule; currently ``std`` only.
             std_threshold: Finite number of population standard deviations above the mean.
             aggregator: Mean or maximum over output bins before scoring tracks.
@@ -908,7 +908,7 @@ class Data:
     ) -> dict[str, float] | None:
         """Fit and save per-track weights from saved scores and scalar Zarr targets.
 
-        Call ``specificity(method="offset_gini", persist=True)`` on the full
+        Call ``specificity(method="gini", persist=True)`` on the full
         species first. For training-only fitting, select training rows on this
         view yourself; the split declaration alone does not filter rows. All
         tracks must remain in store order. The cutoff is recomputed over valid
@@ -944,13 +944,13 @@ class Data:
         ref = resolve(self._dataset.store_path, info.name, "sequences")
         annotations = ref.dataset()
         score = annotations.get("specificity_score")
-        hint = 'Run Data.specificity(method="offset_gini", persist=True, overwrite=True) on the full species.'
+        hint = 'Run Data.specificity(method="gini", persist=True, overwrite=True) on the full species.'
         if score is None:
             _fail(ValueError, f"No saved specificity scores. {hint}")
         method = score.attrs.get("method")
         expected_digest = score.attrs.get("target_values_sha256")
         if (
-            method not in ("gini", "offset_gini", "proportion")
+            method not in ("gini", "proportion")
             or score.attrs.get("source") != "target"
             or score.attrs.get("track_ids") != list(track_ids)
             or not isinstance(expected_digest, str)
