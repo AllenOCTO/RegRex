@@ -1,4 +1,0 @@
-defaults:
-  - preprocess: specificity
-  - override hydra/job_logging: custom
-  - _self_

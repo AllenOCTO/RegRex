@@ -10,7 +10,7 @@ specific peaks).
 
 :func:`score_specificity` returns a DataFrame with columns:
     id           str    Must match ``<species>/id[i]`` (and the sequence annotation's ``id``).
-    specificity  f32    Per-sequence scalar (e.g. max Gini across cell types).
+    specificity  f64    Per-sequence scalar, or NaN for target-invalid rows.
     method       str    Constant across the file: "gini" or "proportion".
     is_specific  bool   Result of applying the configured rule + threshold.
 
@@ -119,7 +119,7 @@ def compute_gini(matrix: np.ndarray) -> np.ndarray:
         logger.error(msg)
         raise ValueError(msg)
     shifted = matrix.astype(np.float64) + GINI_OFFSET
-    return np.array([_gini_1d(row) for row in shifted], dtype=np.float32)
+    return np.array([_gini_1d(row) for row in shifted], dtype=np.float64)
 
 
 def compute_proportion(matrix: np.ndarray) -> np.ndarray:
@@ -135,11 +135,12 @@ def compute_proportion(matrix: np.ndarray) -> np.ndarray:
         msg = f"compute_proportion expects (N, C); got shape {matrix.shape}"
         logger.error(msg)
         raise ValueError(msg)
+    matrix = matrix.astype(np.float64, copy=False)
     row_sum = matrix.sum(axis=1)
     row_max = matrix.max(axis=1)
-    out = np.zeros_like(row_max, dtype=np.float32)
+    out = np.zeros_like(row_max)
     nz = row_sum > 0
-    out[nz] = (row_max[nz] / row_sum[nz]).astype(np.float32)
+    out[nz] = row_max[nz] / row_sum[nz]
     return out
 
 
@@ -194,6 +195,7 @@ def score_specificity(
     ids: np.ndarray,
     read_chunk: Callable[[int, int], np.ndarray],
     *,
+    valid_rows: np.ndarray,
     method: SpecificityMethod = "gini",
     rule: Literal["std"] = "std",
     std_threshold: float = 1.0,
@@ -202,8 +204,8 @@ def score_specificity(
 ) -> tuple[pd.DataFrame, dict]:
     """Score an ordered population using bounded ``(B, output_bins, C)`` reads.
 
-    The threshold is computed over exactly these IDs. Negative targets are clipped
-    to zero as in the stored-data scorer. No annotations are written.
+    Only valid rows enter scoring and the threshold. Invalid rows retain their IDs
+    with a missing score and a false flag. No annotations are written.
     """
     if rule != "std":
         msg = f"Unknown rule '{rule}'. Only 'std' is supported in v1."
@@ -223,9 +225,13 @@ def score_specificity(
         logger.error(msg)
         raise ValueError(msg)
     n = len(ids)
+    if valid_rows.shape != (n,) or valid_rows.dtype != bool or not valid_rows.any():
+        msg = "Specificity requires a boolean validity mask aligned to IDs with at least one valid target row."
+        logger.error(msg)
+        raise ValueError(msg)
 
     # Only the (N,) scores are retained; the (N, output_bins, C) target is never fully loaded.
-    scores = np.empty(n, dtype=np.float32)
+    scores = np.full(n, np.nan, dtype=np.float64)
     for start in range(0, n, chunk_size):
         end = min(start + chunk_size, n)
         chunk = read_chunk(start, end)
@@ -233,6 +239,11 @@ def score_specificity(
             msg = f"Specificity chunk must have shape ({end - start}, output_bins, C) with nonempty axes; got {chunk.shape}."
             logger.error(msg)
             raise ValueError(msg)
+        valid = valid_rows[start:end]
+        if not valid.any():
+            continue
+        if not valid.all():
+            chunk = chunk[valid]
         if not np.isfinite(chunk).all():
             msg = "Specificity targets must be finite; repair missing or infinite values before scoring."
             logger.error(msg)
@@ -241,9 +252,10 @@ def score_specificity(
         # Zero out negatives so score functions behave (targets are expected
         # nonnegative but bigwig binning can, in rare cases, produce small negatives).
         matrix = np.clip(matrix, a_min=0.0, a_max=None)
-        scores[start:end] = _score_matrix(matrix, method)
+        scores[start:end][valid] = _score_matrix(matrix, method)
 
-    mask, stats = apply_std_rule(scores, std_threshold=std_threshold)
+    mask = np.zeros(n, dtype=bool)
+    mask[valid_rows], stats = apply_std_rule(scores[valid_rows], std_threshold=std_threshold)
 
     logger.info(
         f"method={method} rule={rule} "
@@ -255,7 +267,7 @@ def score_specificity(
     df = pd.DataFrame(
         {
             "id": np.asarray(ids, dtype=object).astype(str),
-            "specificity": scores.astype(np.float32),
+            "specificity": scores,
             "method": method,
             "is_specific": mask,
         }
@@ -267,7 +279,8 @@ def score_specificity(
         "std_threshold": std_threshold,
         "aggregator": aggregator,
         "chunk_size": chunk_size,
-        "n_total": stats["n_total"],
+        "n_total": n,
+        "n_valid": stats["n_total"],
         "n_specific": stats["n_specific"],
         "score_mean": stats["mean"],
         "score_std": stats["std"],

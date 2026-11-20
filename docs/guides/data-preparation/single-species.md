@@ -95,7 +95,7 @@ and model-training throughput need separate evaluation.
 from regrex import Data
 
 data = Data("prepared.zarr").select(species="human")
-data.specificity(method="gini")
+scores, stats = data.compute_specificity(method="gini", persist=True)
 data.fit_peak_normalization(
     input_space="cpm",
     output_space="normalized_cpm",
@@ -107,12 +107,18 @@ normalized = Data("prepared.zarr").select(species="human").isel(sequences=[0]).n
 
 Publish specificity on the full stored species. Publication saves
 `specificity_score` and `is_specific` as sequence annotations without changing
-targets; use `overwrite=True` to replace previously published scores. The fit
-uses the saved numeric scores, not the `is_specific` flags, and computes its
+targets. Windows with target-invalid bins keep their stored IDs, receive a NaN
+score and a false flag, and do not enter the population threshold. Use
+`persist=False` to score a selection without writing. To replace scores or
+regenerate missing provenance, use `persist=True, overwrite=True`. After a
+write, related views of the same `Data` object see the updated annotations;
+reopen independently created `Data` objects before reading them again.
+The fit uses the saved numeric scores, not the `is_specific` flags, and computes its
 low-specificity cutoff over the valid fitting rows. For training-only fitting,
 explicitly select the training rows before calling `fit_peak_normalization` and
 set `fit_scope="train"`. A split declaration alone does not select training rows.
-All tracks must remain in store order.
+All tracks must remain in store order. Explicitly selecting all rows or tracks
+in their stored order is equivalent to leaving that axis unselected.
 
 Use `method="gini"` for CREsted-style fitting. Proportion scores are also supported
 but use a different cutoff statistic. Fitting verifies
@@ -120,8 +126,9 @@ that scores describe the current targets by scanning the source in bounded reads
 then saves the weights and fitting provenance as species metadata in Zarr. Use
 `return_weights=True` to also get the weights keyed by track ID, or `overwrite=True`
 to replace an existing fit. `normalized_target()` reads the saved weights directly
-from Zarr and applies them to the selected rows without refitting. Select rows
-before reading large datasets. Neither call rewrites the raw target array or
+from Zarr and applies them to the selected rows without refitting. It allocates
+the selected result and processes at most `chunk_size` rows at once. Select fewer
+rows if the result itself is too large. Neither call rewrites the raw target array or
 stores a separate normalized array.
 
 ### Lower-level target processing

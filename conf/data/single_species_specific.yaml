@@ -8,7 +8,8 @@
 # Prerequisites:
 #   1. Zarr built in peak-regression mode with `zarr_build.py` (scalar target,
 #      e.g. target_length over a 2114 bp window => T == 1).
-#   2. `is_specific` computed once via `scripts/compute_specificity.py`.
+#   2. `is_specific` saved once with `mouse.compute_specificity(persist=True)`
+#      on the full stored mouse species.
 #
 # See conf/config_finetune_specific.yaml for a matching fine-tune preset.
 

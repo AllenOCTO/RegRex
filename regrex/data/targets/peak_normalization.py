@@ -158,7 +158,7 @@ class PeakNormalizationFitter:
         self,
         source: TargetChunkSource,
         *,
-        specificity_scores: NDArray[np.float32] | None = None,
+        specificity_scores: NDArray[np.float64] | None = None,
         specificity_method: str = "gini",
     ) -> PeakNormalization:
         """Fit the supplied population; optional precomputed scores follow valid rows in source order."""
@@ -167,7 +167,7 @@ class PeakNormalizationFitter:
             raise _fail("CREsted fitting requires nonempty, unique, ordered track names.")
         eligible = np.zeros(len(tracks), dtype=np.int64)
         n_rows = 0
-        scores: list[NDArray[np.float32]] = []
+        scores: list[NDArray[np.float64]] = []
         first_digest = hashlib.sha256()
         for matrix in self._matrices(source, tracks):
             first_digest.update(matrix.astype("<f8", copy=False).tobytes())
@@ -177,7 +177,7 @@ class PeakNormalizationFitter:
             eligible += (matrix > self.peak_threshold).sum(axis=0)
         if not n_rows:
             raise _fail("CREsted fitting population has no valid rows; check the selection and validity mask.")
-        gini = np.concatenate(scores) if specificity_scores is None else np.array(specificity_scores, copy=True)
+        gini = np.concatenate(scores) if specificity_scores is None else np.array(specificity_scores, dtype=np.float64)
         del scores
         if gini.shape != (n_rows,) or not np.isfinite(gini).all():
             raise _fail("Specificity scores must be finite and aligned to the valid fitting rows.")
@@ -243,7 +243,7 @@ class PeakNormalizationFitter:
                     "top_k_percent": self.top_k_percent,
                     "gini_threshold": threshold,
                     "specificity_method": "gini" if specificity_scores is None else specificity_method,
-                    "specificity_scores_sha256": hashlib.sha256(gini.astype("<f4", copy=False).tobytes()).hexdigest(),
+                    "specificity_scores_sha256": hashlib.sha256(gini.astype("<f8", copy=False).tobytes()).hexdigest(),
                     "eligible_peak_counts": eligible.tolist(),
                     "top_peak_counts": counts.tolist(),
                     "broad_top_peak_counts": broad_counts,

@@ -7,11 +7,9 @@ import pandas as pd
 import pytest
 import zarr
 
+from regrex import Data
 from regrex.data.loading.zarr_dataset import SingleSpecieDataset
-from regrex.data.storage.annotation_access import publish_frame, set_annotation_variables
-from regrex.data.storage.annotations import AnnotationVariable
-from regrex.data.storage.dataset_store import stamp_schema_version
-from regrex.data.storage.specificity import compute_specificity
+from regrex.data.storage.annotations import InvalidAnnotationError
 from regrex.data.targets.specificity import (
     _gini_1d,
     aggregate_target,
@@ -19,6 +17,7 @@ from regrex.data.targets.specificity import (
     compute_gini,
     compute_proportion,
 )
+from regrex.utils.sequence_encoding import NUM_BASES
 
 # ---------------------------------------------------------------------------
 # Score functions
@@ -44,8 +43,8 @@ def test_compute_gini_and_proportion_shapes():
     p = compute_proportion(matrix)
     assert g.shape == (20,)
     assert p.shape == (20,)
-    assert g.dtype == np.float32
-    assert p.dtype == np.float32
+    assert g.dtype == np.float64
+    assert p.dtype == np.float64
     assert np.all((p >= 0.0) & (p <= 1.0))
 
 
@@ -136,52 +135,28 @@ def specific_zarr(tmp_path):
     target_2d = np.concatenate([broad, specific], axis=0)  # (N, F)
     target_3d = target_2d[:, None, :]  # (N, 1, F)
 
-    seq = rng.integers(0, 4, size=(n, 32), dtype=np.uint8)
+    seq = rng.integers(NUM_BASES, size=(n, 32), dtype=np.int8)
+    starts = np.arange(n) * seq.shape[1]
+    ids = [f"peak{i}" for i in range(n)]
+    Data.from_arrays(
+        seq=seq,
+        targets=target_3d,
+        tracks=pd.DataFrame({"track_id": [f"ct_{i}" for i in range(f)]}),
+        sequences=pd.DataFrame({"id": ids, "chromosome": "chr1", "start": starts, "end": starts + seq.shape[1]}),
+        species=species,
+        target_metadata={"target": {"kind": "continuous"}},
+    ).to_zarr(zarr_root)
 
-    root = zarr.open_group(str(zarr_root), mode="w")
-    stamp_schema_version(root)
-    grp = root.create_group(species)
-    grp.create_array("seq", data=seq)
-    grp.create_array("target", data=target_3d)
-
-    ids = np.array([f"chr1_{i}_{i + 1}" for i in range(n)], dtype="U40")
-    grp.create_array("id", data=ids)
-
-    # sequence annotation — all on chr1 so we can put everything into train.
-    coords = pd.DataFrame(
-        {
-            "id": ids,
-            "chromosome": ["chr1"] * n,
-            "start": np.arange(n),
-            "end": np.arange(n) + 1,
-            "left_pad": np.zeros(n, dtype=int),
-            "right_pad": np.zeros(n, dtype=int),
-        }
-    )
-    publish_frame(
-        str(zarr_root),
-        species,
-        "sequences",
-        coords,
-        description="Test sequence annotation.",
-        variables={"left_pad": "Test variable left_pad.", "right_pad": "Test variable right_pad."},
-        produced_by="test fixture",
-    )
-    publish_frame(
-        str(zarr_root),
-        species,
-        "tracks",
-        pd.DataFrame({"track_id": [f"ct_{i}" for i in range(f)]}),
-        description="Test tracks annotation.",
-        produced_by="test fixture",
-    )
-
+    # Gini by pairwise absolute differences, independent of the production sorted-rank formula.
+    shifted = target_2d.astype(np.float64) + 1e-7
+    expected_gini = np.abs(shifted[:, :, None] - shifted[:, None, :]).sum(axis=(1, 2)) / (2 * f * shifted.sum(axis=1))
     return {
         "zarr_root": zarr_root,
         "species": species,
         "n_broad": n // 2,
         "n_specific": n // 2,
         "ids": ids,
+        "expected_gini": expected_gini,
     }
 
 
@@ -190,106 +165,72 @@ def specific_zarr(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_compute_specificity_end_to_end(specific_zarr):
+@pytest.mark.parametrize("chunk_size", [7, 8192], ids=["uneven-batches", "whole-population"])
+def test_compute_specificity_end_to_end(specific_zarr, chunk_size):
     # Threshold 0.0 (mean itself) reliably separates the fixture's bimodal Gini
     # distribution (broad ~0.0, specific ~0.75); the standard 1-std threshold
     # would require a more heavy-tailed distribution to trigger.
-    df, meta = compute_specificity(
-        zarr_root=specific_zarr["zarr_root"],
-        species=specific_zarr["species"],
+    df, meta = Data(specific_zarr["zarr_root"]).compute_specificity(
         method="gini",
         rule="std",
         std_threshold=0.0,
+        chunk_size=chunk_size,
+        persist=True,
     )
 
     assert list(df.columns) == ["id", "specificity", "method", "is_specific"]
-    assert len(df) == specific_zarr["n_broad"] + specific_zarr["n_specific"]
+    assert df["id"].tolist() == specific_zarr["ids"]
     assert (df["method"] == "gini").all()
-
-    # Specific sequences (second half) should have much higher Gini than broad ones.
-    broad_scores = df["specificity"].to_numpy()[: specific_zarr["n_broad"]]
-    specific_scores = df["specificity"].to_numpy()[specific_zarr["n_broad"] :]
-    assert specific_scores.mean() > broad_scores.mean() + 0.3
-
-    # is_specific should flag exactly the specific half at threshold 0.
-    flagged = df["is_specific"].to_numpy()
-    n_flagged_specific = flagged[specific_zarr["n_broad"] :].sum()
-    n_flagged_broad = flagged[: specific_zarr["n_broad"]].sum()
-    assert n_flagged_specific == specific_zarr["n_specific"]
-    assert n_flagged_broad == 0
+    scores = specific_zarr["expected_gini"]
+    flags = np.arange(len(scores)) >= specific_zarr["n_broad"]
+    np.testing.assert_allclose(df["specificity"], scores)
+    np.testing.assert_array_equal(df["is_specific"], flags)
+    saved = Data(specific_zarr["zarr_root"]).sequences
+    assert saved["id"].tolist() == specific_zarr["ids"]
+    np.testing.assert_allclose(saved["specificity_score"], scores)
+    np.testing.assert_array_equal(saved["is_specific"], flags)
 
     # Metadata provenance is populated.
     assert meta["method"] == "gini"
     assert meta["rule"] == "std"
     assert meta["std_threshold"] == 0.0
+    assert meta["score_threshold"] == pytest.approx(scores.mean())
+    assert meta["chunk_size"] == chunk_size
     assert meta["n_total"] == len(df)
 
 
 @pytest.mark.parametrize(
-    ("target_shape", "id_shape"),
+    ("name", "shape", "message"),
     [
-        ((4, 1, 2), (3,)),
-        ((4, 1, 2), (5,)),
-        ((4, 1, 2), (4, 1)),
-        ((4, 1, 2), ()),
-        ((4, 2), (4,)),
-        ((4, 1, 2, 1), (4,)),
-        ((), (4,)),
+        ("id", (39,), "disagree on N"),
+        ("id", (41,), "disagree on N"),
+        ("id", (40, 1), "'id' must have shape"),
+        ("id", (), "'id' must have shape"),
+        ("target", (40, 4), "'target' must have shape"),
+        ("target", (40, 1, 4, 1), "'target' must have shape"),
+        ("target", (), "'target' must have shape"),
     ],
     ids=["short-ids", "long-ids", "2d-ids", "scalar-id", "2d-target", "4d-target", "scalar-target"],
 )
-def test_compute_specificity_rejects_mismatched_population_shapes(tmp_path, target_shape, id_shape, caplog):
-    zarr_root = tmp_path / "malformed.zarr"
-    grp = zarr.open_group(str(zarr_root), mode="w").create_group("human")
-    grp.create_array("target", data=np.ones(target_shape, dtype=np.float32))
-    grp.create_array("id", data=np.arange(np.prod(id_shape, dtype=int)).astype("U20").reshape(id_shape))
-
-    with pytest.raises(ValueError, match="must have shapes"):
-        compute_specificity(zarr_root, "human", chunk_size=2)
-
-    assert "same N" in caplog.text
+def test_data_rejects_malformed_population_before_scoring(specific_zarr, name, shape, message):
+    path = specific_zarr["zarr_root"]
+    group = zarr.open_group(str(path), mode="a")[specific_zarr["species"]]
+    group.create_array(name, shape=shape, dtype=group[name].dtype, overwrite=True)
+    with pytest.raises(InvalidAnnotationError, match=message):
+        Data(path)
 
 
 def test_compute_specificity_unknown_method_raises(specific_zarr):
     with pytest.raises(ValueError, match="Unknown method"):
-        compute_specificity(
-            zarr_root=specific_zarr["zarr_root"],
-            species=specific_zarr["species"],
+        Data(specific_zarr["zarr_root"]).compute_specificity(
             method="entropy",  # type: ignore[arg-type]
+            persist=False,
         )
-
-
-def test_compute_specificity_chunking_matches_full(specific_zarr):
-    """Streaming in small chunks must give identical scores/flags to one big read."""
-    df_full, _ = compute_specificity(
-        zarr_root=specific_zarr["zarr_root"],
-        species=specific_zarr["species"],
-        method="gini",
-        rule="std",
-        std_threshold=0.5,
-        chunk_size=10_000,  # larger than N -> single block
-    )
-    df_chunked, meta = compute_specificity(
-        zarr_root=specific_zarr["zarr_root"],
-        species=specific_zarr["species"],
-        method="gini",
-        rule="std",
-        std_threshold=0.5,
-        chunk_size=7,  # forces many uneven blocks
-    )
-
-    np.testing.assert_allclose(df_full["specificity"].to_numpy(), df_chunked["specificity"].to_numpy(), rtol=0, atol=0)
-    np.testing.assert_array_equal(df_full["is_specific"].to_numpy(), df_chunked["is_specific"].to_numpy())
-    assert meta["chunk_size"] == 7
 
 
 def test_compute_specificity_invalid_chunk_size_raises(specific_zarr):
     with pytest.raises(ValueError, match="chunk_size"):
-        compute_specificity(
-            zarr_root=specific_zarr["zarr_root"],
-            species=specific_zarr["species"],
-            chunk_size=0,
-        )
+        Data(specific_zarr["zarr_root"]).compute_specificity(chunk_size=0, persist=False)
 
 
 # ---------------------------------------------------------------------------
@@ -297,35 +238,13 @@ def test_compute_specificity_invalid_chunk_size_raises(specific_zarr):
 # ---------------------------------------------------------------------------
 
 
-def _write_specificity_table(specific_zarr, std_threshold: float = 0.0):
-    # Threshold 0.0 flags the fixture's specific half deterministically; see
-    # test_compute_specificity_end_to_end for rationale.
-    df, _meta = compute_specificity(
-        zarr_root=specific_zarr["zarr_root"],
-        species=specific_zarr["species"],
-        method="gini",
-        rule="std",
-        std_threshold=std_threshold,
-    )
-    set_annotation_variables(
-        specific_zarr["zarr_root"],
-        specific_zarr["species"],
-        "sequences",
-        {
-            "specificity_score": AnnotationVariable(
-                df["specificity"].to_numpy(), description="Test specificity score."
-            ),
-            "is_specific": AnnotationVariable(df["is_specific"].to_numpy(), description="Test specificity flag."),
-        },
-        produced_by="test fixture",
-    )
-    return df, None
+@pytest.fixture
+def scored_zarr(specific_zarr):
+    Data(specific_zarr["zarr_root"]).compute_specificity(std_threshold=0.0, persist=True)
+    return specific_zarr
 
 
-def test_dataset_filter_reduces_indices_to_specific_only(specific_zarr):
-    df, _ = _write_specificity_table(specific_zarr)
-    n_specific = int(df["is_specific"].sum())
-
+def test_dataset_filter_reduces_indices_to_specific_only(scored_zarr):
     split_config = {
         "method": "chromosome",
         "train_chroms": ["chr1"],
@@ -335,22 +254,17 @@ def test_dataset_filter_reduces_indices_to_specific_only(specific_zarr):
     }
 
     dataset = SingleSpecieDataset(
-        zarr_root=specific_zarr["zarr_root"],
+        zarr_root=scored_zarr["zarr_root"],
         split="train",
-        species=specific_zarr["species"],
+        species=scored_zarr["species"],
         split_config=split_config,
     )
 
-    assert len(dataset) == n_specific
-    # All kept indices point to rows flagged specific.
-    kept_flags = df["is_specific"].to_numpy()[dataset.indices]
-    assert kept_flags.all()
+    assert dataset.indices == list(range(scored_zarr["n_broad"], len(scored_zarr["ids"])))
 
 
-def test_dataset_filter_disabled_is_noop(specific_zarr):
-    _write_specificity_table(specific_zarr)
-
-    n_total = len(specific_zarr["ids"])
+def test_dataset_filter_disabled_is_noop(scored_zarr):
+    n_total = len(scored_zarr["ids"])
     split_config = {
         "method": "chromosome",
         "train_chroms": ["chr1"],
@@ -360,18 +274,16 @@ def test_dataset_filter_disabled_is_noop(specific_zarr):
     }
 
     dataset = SingleSpecieDataset(
-        zarr_root=specific_zarr["zarr_root"],
+        zarr_root=scored_zarr["zarr_root"],
         split="train",
-        species=specific_zarr["species"],
+        species=scored_zarr["species"],
         split_config=split_config,
     )
     assert len(dataset) == n_total
 
 
-def test_dataset_filter_respects_apply_to(specific_zarr):
-    df, _ = _write_specificity_table(specific_zarr)
-    n_specific = int(df["is_specific"].sum())
-    n_total = len(specific_zarr["ids"])
+def test_dataset_filter_respects_apply_to(scored_zarr):
+    n_total = len(scored_zarr["ids"])
 
     split_config = {
         "method": "chromosome",
@@ -382,12 +294,12 @@ def test_dataset_filter_respects_apply_to(specific_zarr):
     }
 
     train_ds = SingleSpecieDataset(
-        zarr_root=specific_zarr["zarr_root"],
+        zarr_root=scored_zarr["zarr_root"],
         split="train",
-        species=specific_zarr["species"],
+        species=scored_zarr["species"],
         split_config=split_config,
     )
-    assert len(train_ds) == n_specific
+    assert len(train_ds) == scored_zarr["n_specific"]
 
     # For val split, the base split is empty (val_chroms=[]) — but the filter
     # itself must not run because "val" is not in apply_to. Use train_chroms
@@ -400,20 +312,19 @@ def test_dataset_filter_respects_apply_to(specific_zarr):
         "specificity_filter": {"enabled": True, "apply_to": ["train"]},
     }
     val_ds = SingleSpecieDataset(
-        zarr_root=specific_zarr["zarr_root"],
+        zarr_root=scored_zarr["zarr_root"],
         split="val",
-        species=specific_zarr["species"],
+        species=scored_zarr["species"],
         split_config=split_config_val,
     )
     assert len(val_ds) == n_total
 
 
 @pytest.mark.parametrize("split", ["train", "val", "test"])
-def test_filter_preserves_explicitly_empty_chromosome_split(specific_zarr, split):
-    _write_specificity_table(specific_zarr)
+def test_filter_preserves_explicitly_empty_chromosome_split(scored_zarr, split):
     dataset = SingleSpecieDataset(
-        zarr_root=specific_zarr["zarr_root"],
-        species=specific_zarr["species"],
+        zarr_root=scored_zarr["zarr_root"],
+        species=scored_zarr["species"],
         split=split,
         split_config={
             "method": "chromosome",
@@ -435,7 +346,7 @@ def test_dataset_filter_missing_variable_raises(specific_zarr):
         "test_chroms": [],
         "specificity_filter": {"enabled": True},
     }
-    with pytest.raises(ValueError, match="run scripts/compute_specificity.py"):
+    with pytest.raises(ValueError, match=r"compute_specificity\(persist=True\)"):
         SingleSpecieDataset(
             zarr_root=specific_zarr["zarr_root"],
             split="train",

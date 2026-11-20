@@ -22,7 +22,6 @@ from regrex.data.preparation.bigwig_signal import bigwig_bins_intervals
 from regrex.data.storage.annotation_storage import resolve
 from regrex.data.storage.annotations import PROVENANCE_ATTR
 from regrex.data.storage.dataset_store import open_store, read_inventory
-from regrex.data.storage.specificity import compute_specificity
 from regrex.utils.sequence_encoding import NUC_TO_IDX, NUM_BASES
 
 
@@ -50,11 +49,11 @@ def test_fit_peak_normalization_from_saved_specificity(tmp_path):
     with pytest.raises(ValueError, match="No saved specificity"):
         data.isel(sequences=[3, 0, 2, 1]).fit_peak_normalization(**options)
     with pytest.raises(ValueError, match="persist=False"):
-        data.isel(sequences=[0]).specificity()
+        data.isel(sequences=[0]).compute_specificity(persist=True)
 
-    scores, _ = data.specificity(method="gini", chunk_size=3)
+    data.compute_specificity(method="gini", chunk_size=3, persist=True)
     reopened = Data(path)
-    np.testing.assert_array_equal(reopened.sequences["specificity_score"], scores["specificity"])
+    np.testing.assert_allclose(reopened.sequences["specificity_score"], [1 / 6, 1 / 6, 0.5, 0.5, 0])
     with pytest.raises(ValueError, match="No fitted peak normalization"):
         reopened.normalized_target()
     with pytest.raises(ValueError, match="explicitly selecting"):
@@ -69,7 +68,7 @@ def test_fit_peak_normalization_from_saved_specificity(tmp_path):
     assert train.fit_peak_normalization(**options, overwrite=True, return_weights=True) == {"a": 1.0, "b": 2.0}
 
     # A different saved score method must actually be reused, not replaced by internal Gini.
-    reopened.specificity(method="proportion", persist=True, overwrite=True)
+    reopened.compute_specificity(method="proportion", persist=True, overwrite=True)
     before = zarr.open_group(str(path), mode="r")["human"].attrs["regrex_peak_normalization"]["parameters"]
     train.fit_peak_normalization(**options, overwrite=True)
     after = zarr.open_group(str(path), mode="r")["human"].attrs["regrex_peak_normalization"]["parameters"]
@@ -380,9 +379,11 @@ def test_existing_destination_is_not_changed(tmp_path, inputs):
 @pytest.mark.parametrize("method", ["gini", "proportion"])
 @pytest.mark.parametrize("aggregator", ["mean_all", "max"])
 @pytest.mark.parametrize("disk", [False, True])
-def test_specificity_respects_selection_and_matches_stored_scorer(tmp_path, inputs, method, aggregator, disk):
-    kwargs, _ = inputs
-    kwargs.update(bin_size=4, target_metadata={"target": {"kind": "continuous"}})
+def test_specificity_respects_selection_without_mutating_source(tmp_path, inputs, method, aggregator, disk):
+    kwargs, regions = inputs
+    # Keep the three selected target windows fully inside chr1; the fourth is on a short contig.
+    regions = regions.assign(start=[16, 40, 82, 0], end=[28, 52, 94, 8])
+    kwargs.update(regions=regions, bin_size=4, target_metadata={"target": {"kind": "continuous"}})
     data = Data.from_bigwigs(**kwargs, output=tmp_path / "source.zarr" if disk else None)
     source = data._dataset.store_path
     # Three bins, tracks ordered b/a/c. Track b and the fourth row are excluded below.
@@ -398,10 +399,6 @@ def test_specificity_respects_selection_and_matches_stored_scorer(tmp_path, inpu
     )
     open_store(source, mode="a")["human"]["target"][:] = targets
     view = data.isel(sequences=[2, 0, 1], tracks=[2, 1])
-    view.to_zarr(tmp_path / "selected.zarr")
-    stored, meta = compute_specificity(
-        tmp_path / "selected.zarr", "human", method=method, aggregator=aggregator, chunk_size=2
-    )
 
     def source_snapshot():
         # Fresh handles bypass any Data/view or previous AnnotationRef caches.
@@ -414,7 +411,7 @@ def test_specificity_respects_selection_and_matches_stored_scorer(tmp_path, inpu
         return deepcopy(dict(root.attrs)), inventory, annotations
 
     before_attrs, before_inventory, before_annotations = source_snapshot()
-    actual, info = view.specificity(method=method, aggregator=aggregator, chunk_size=1, persist=False)
+    actual, info = view.compute_specificity(method=method, aggregator=aggregator, chunk_size=1, persist=False)
     after_attrs, after_inventory, after_annotations = source_snapshot()
     assert after_attrs == before_attrs
     assert after_inventory == before_inventory
@@ -431,17 +428,16 @@ def test_specificity_respects_selection_and_matches_stored_scorer(tmp_path, inpu
             ("mean_all", "gini"): [0, 0, 1 / (2 + 4e-7)],
             ("max", "gini"): [2 / (12 + 4e-7), 4 / (16 + 4e-7), 3 / (6 + 4e-7)],
         }[aggregator, method],
-        dtype=np.float32,
+        dtype=np.float64,
     )
     expected_threshold = float(expected_scores.mean()) + float(expected_scores.std())
-    np.testing.assert_allclose(actual.specificity, expected_scores)
+    np.testing.assert_allclose(actual["specificity"], expected_scores)
     np.testing.assert_array_equal(actual.is_specific, expected_scores > expected_threshold)
     assert actual.method.tolist() == [method] * 3
     assert info["score_threshold"] == pytest.approx(expected_threshold)
-    pd.testing.assert_frame_equal(actual, stored)
     assert actual.id.tolist() == view.sequences.id.tolist()
     assert info["track_ids"] == ["c", "a"]
-    assert info["n_total"] == 3 and info["score_threshold"] == meta["score_threshold"]
+    assert info["n_total"] == 3
 
 
 @pytest.mark.parametrize("axis", ["sequences", "tracks"])
@@ -449,14 +445,12 @@ def test_specificity_rejects_empty_selection(inputs, axis):
     kwargs, _ = inputs
     data = Data.from_bigwigs(**kwargs).isel(**{axis: []})
     with pytest.raises(ValueError, match="nonempty|at least one"):
-        data.specificity(persist=False)
+        data.compute_specificity(persist=False)
 
 
 def test_specificity_uses_selected_population_and_bounded_target_reads(inputs, monkeypatch):
     kwargs, _ = inputs
     view = Data.from_bigwigs(**kwargs).isel(sequences=[2, 1, 0], tracks=[2, 1])
-    values = view.target().mean(axis=1)
-    expected = np.divide(values.max(axis=1), values.sum(axis=1), out=np.zeros(3), where=values.sum(axis=1) != 0)
     from regrex.api import data as api_data
 
     original_target = api_data.read_target
@@ -468,11 +462,12 @@ def test_specificity_uses_selected_population_and_bounded_target_reads(inputs, m
         return result
 
     monkeypatch.setattr(api_data, "read_target", read_target)
-    result, meta = view.specificity(method="proportion", chunk_size=2, persist=False)
-    np.testing.assert_allclose(result.specificity, expected)
-    threshold = expected.astype(np.float32).mean() + expected.astype(np.float32).std()
-    assert meta["score_threshold"] == pytest.approx(threshold)
-    np.testing.assert_array_equal(result.is_specific, expected > threshold)
+    result, meta = view.compute_specificity(method="proportion", chunk_size=2, persist=False)
+    # Only the middle row has a fully valid target window (tracks c/a have values 4/3).
+    np.testing.assert_allclose(result["specificity"], [np.nan, 4 / 7, np.nan])
+    assert meta["n_valid"] == 1
+    assert meta["score_threshold"] == pytest.approx(4 / 7)
+    np.testing.assert_array_equal(result.is_specific, [False, False, False])
     assert sizes == [(2, 1, 2), (1, 1, 2)]
 
 
@@ -510,9 +505,9 @@ def test_invalid_build_parameters_are_explicit(inputs, parameter, value):
 def test_specificity_rejects_nonfinite_targets(inputs, value):
     kwargs, _ = inputs
     data = Data.from_bigwigs(**kwargs)
-    open_store(data._dataset.store_path, mode="a")["human"]["target"][0, 0, 0] = value
+    open_store(data._dataset.store_path, mode="a")["human"]["target"][1, 0, 0] = value  # fully valid window
     with pytest.raises(ValueError, match="finite"):
-        data.specificity(persist=False)
+        data.compute_specificity(persist=False)
 
 
 @pytest.mark.parametrize("mode", ["scalar", "profile", "bed", "bp_profile"])

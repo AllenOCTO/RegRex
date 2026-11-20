@@ -4,7 +4,7 @@
 track and sequence selection, split choice, per-species annotation metadata, and selected DNA
 and target values. ``Data.config`` records a view of a persistent store for replay.
 ``Data.from_arrays`` and ``Data.from_bigwigs`` can construct process-owned in-memory stores.
-``Data.to_zarr`` persists a view; ``Data.specificity`` scores selected regions and tracks.
+``Data.to_zarr`` persists a view; ``Data.compute_specificity`` scores selected regions and tracks.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from regrex.data.storage.annotations import (
     UNSTRANDED,
     AnnotationVariable,
     AxisName,
+    InvalidAnnotationError,
 )
 from regrex.data.storage.data_view import (
     SplitChoice,
@@ -52,6 +53,7 @@ from regrex.data.storage.target_storage import (  # TargetMetadata is re-exporte
 )
 from regrex.data.targets.specificity import SpecificityMethod
 from regrex.utils.logger import setup_logger
+from regrex.utils.memory import require_memory
 from regrex.utils.sequence_encoding import indices_to_seq
 
 from ._config_context import _capture_config_context
@@ -82,16 +84,17 @@ _ID_NAMES: dict[AxisName, str] = {"tracks": TRACKS.id_name, "sequences": SEQUENC
 _PEAK_NORMALIZATION_ATTR = "regrex_peak_normalization"
 
 
-def _valid_scalar_targets(frame: pd.DataFrame, *, label: str) -> npt.NDArray[np.bool_]:
+def _valid_target_rows(frame: pd.DataFrame, output_bins: int, *, label: str) -> npt.NDArray[np.bool_]:
+    """Rows whose complete target window is valid, in annotation order."""
     present = set(TARGET_INVALIDITY_VARIABLES) & set(frame.columns)
     if not present:
         return np.ones(len(frame), dtype=bool)
     if len(present) != len(TARGET_INVALIDITY_VARIABLES):
-        _fail(ValueError, f"{label} Peak normalization requires both target-invalidity annotation columns.")
-    left, right = (validated_counts(frame, name, 1, label=label) for name in TARGET_INVALIDITY_VARIABLES)
-    if np.any(left + right > 1):
-        _fail(ValueError, f"{label} Target-invalidity counts exceed the scalar output bin count.")
-    return left + right == 0
+        _fail(ValueError, f"{label} Both target-invalidity annotation columns are required.")
+    left, right = (validated_counts(frame, name, output_bins, label=label) for name in TARGET_INVALIDITY_VARIABLES)
+    if np.any(left > output_bins - right):
+        _fail(ValueError, f"{label} Target-invalidity counts exceed the output bin count.")
+    return (left == 0) & (right == 0)
 
 
 def _selected_labels(frame: pd.DataFrame, selector: _Selection, *, axis: AxisName, label: str) -> pd.Index:
@@ -191,7 +194,7 @@ class Data:
     # Stored row positions of each selected axis, read-only; an absent axis is unselected.
     _positions: dict[AxisName, npt.NDArray[np.intp]]
     # Verified, unselected annotation frames; never mutated or returned directly.
-    _annotations: dict[AxisName, pd.DataFrame]
+    _annotations: dict[tuple[str, AxisName], pd.DataFrame]
     # Keeps an in-memory store alive while any view reads it; None for stores on disk.
     _owner: MemoryStore | None
     # Chosen partition of a single-species view; rows keep their assignments. None: no split.
@@ -252,7 +255,7 @@ class Data:
         dataset: RegRexDataset,
         species: tuple[SpeciesInfo, ...],
         positions: Mapping[AxisName, npt.NDArray[np.intp]],
-        annotations: Mapping[AxisName, pd.DataFrame],
+        annotations: dict[tuple[str, AxisName], pd.DataFrame],
         *,
         split: SplitChoice | None,
         owner: MemoryStore | None,
@@ -260,7 +263,7 @@ class Data:
         self._dataset = dataset
         self._species_infos = species
         self._positions = dict(positions)
-        self._annotations = dict(annotations)
+        self._annotations = annotations
         self._split = split
         self._owner = owner
 
@@ -270,13 +273,12 @@ class Data:
         positions: Mapping[AxisName, npt.NDArray[np.intp]],
         split: SplitChoice | None | _Omitted = _OMITTED,
     ) -> Data:
-        """Return a new view; verified annotations and the split carry over only for the same species."""
+        """Share full-species annotation frames; carry the split only within the same species."""
         view = object.__new__(type(self))
         same = species == self._species_infos
-        annotations = self._annotations if same else {}
         if isinstance(split, _Omitted):
             split = self._split if same else None
-        view._bind(self._dataset, species, positions, annotations, split=split, owner=self._owner)
+        view._bind(self._dataset, species, positions, self._annotations, split=split, owner=self._owner)
         return view
 
     def _single_species(self, accessor: str) -> SpeciesInfo:
@@ -292,12 +294,13 @@ class Data:
     def _frame(self, axis: AxisName, accessor: str) -> pd.DataFrame:
         """Return the selected annotation rows, labelled by stored position; callers must not mutate it."""
         info = self._single_species(accessor)
-        frame = self._annotations.get(axis)
+        key = (info.name, axis)
+        frame = self._annotations.get(key)
         if frame is None:
             frame = resolve(self._dataset.store_path, info.name, axis).read()
             # to_frame labels rows by stored position; take() and boolean selection rely on it.
             assert frame.index.equals(pd.RangeIndex(len(frame))), frame.index
-            self._annotations[axis] = frame
+            self._annotations[key] = frame
         positions = self._positions.get(axis)
         return frame if positions is None else frame.take(positions)
 
@@ -341,6 +344,15 @@ class Data:
             return len(positions)
         info = self._species_infos[0]
         return info.n_tracks_data if axis == "tracks" else info.n_samples
+
+    def _full_axis(self, axis: AxisName) -> bool:
+        positions = self._positions.get(axis)
+        if positions is None:
+            return True
+        info = self._species_infos[0]
+        size = info.n_tracks_data if axis == "tracks" else info.n_samples
+        # Positions are already unique and in bounds; a full increasing selection is identity.
+        return len(positions) == size and bool(np.all(positions[1:] > positions[:-1]))
 
     def _target_entries(self, accessor: str, *, require_declared: bool) -> dict[str, dict[str, object]]:
         """Describe each target array of this single-species view from metadata only.
@@ -786,7 +798,7 @@ class Data:
         group = view._species_group()
         if array != "target":
             view._frame("tracks", "target")  # loads and caches the verified tracks annotation
-            stored_track_ids = view._annotations["tracks"][TRACKS.id_name].tolist()
+            stored_track_ids = view._annotations[info.name, "tracks"][TRACKS.id_name].tolist()
             verify_materialization(group, array, track_names=stored_track_ids)
         return read_target(group, array, view._rows("sequences"), view._rows("tracks"), label=f"[{info.name}]")
 
@@ -794,7 +806,7 @@ class Data:
         """Return a lazy signal dataset with sequence, bin and track dimensions."""
         _unsupported("Data.to_xarray")
 
-    def specificity(
+    def compute_specificity(
         self,
         *,
         method: SpecificityMethod = "gini",
@@ -808,7 +820,8 @@ class Data:
         """Return specificity scores and publish them to the Zarr store by default.
 
         Scores use exactly the selected tracks, and the standard-deviation cutoff
-        uses exactly the selected sequences, in view order. Targets are read in
+        uses only selected sequences with fully valid target windows, in view order.
+        Target-invalid rows keep their IDs with a NaN score and a false flag. Targets are read in
         batches of at most ``chunk_size`` rows; ID/annotation validation may scan the
         full species. Negative values are clipped to zero; zero-signal rows score zero.
 
@@ -832,8 +845,8 @@ class Data:
         """
         from regrex.data.targets.specificity import score_specificity
 
-        info = self._single_species("specificity")
-        if persist and (self._owner is not None or self._positions):
+        info = self._single_species("compute_specificity")
+        if persist and (self._owner is not None or not self._full_axis("sequences") or not self._full_axis("tracks")):
             _fail(
                 ValueError,
                 "Persist specificity on a stored species with all rows and tracks in store order, "
@@ -841,7 +854,18 @@ class Data:
             )
         if overwrite and not persist:
             _fail(ValueError, "Specificity overwrite requires persist=True.")
-        ids = self.sequences["id"].to_numpy()
+        if persist:
+            # Inspect the current generation, even if an independently opened view wrote it.
+            frame = resolve(self._dataset.store_path, info.name, "sequences").read()
+            existing = {"specificity_score", "is_specific"}.intersection(frame)
+            if existing and not overwrite:
+                _fail(
+                    InvalidAnnotationError, f"Sequence annotation already has {sorted(existing)}; pass overwrite=True."
+                )
+        else:
+            frame = self._frame("sequences", "compute_specificity")
+        ids = frame["id"].to_numpy()
+        valid = _valid_target_rows(frame, info.output_bins, label=f"[{info.name}]")
         track_ids = self.tracks["track_id"].tolist()
         if not track_ids:
             _fail(ValueError, "Specificity requires at least one selected track.")
@@ -856,6 +880,7 @@ class Data:
         scores, metadata = score_specificity(
             ids,
             read_chunk,
+            valid_rows=valid,
             method=method,
             rule=rule,
             std_threshold=std_threshold,
@@ -865,7 +890,7 @@ class Data:
         metadata.update(
             species=info.name,
             track_ids=track_ids,
-            population="selected sequences",
+            population="selected sequences with fully valid targets",
             zarr_root=self._dataset.store_path if self._owner is None else None,
         )
         if persist:
@@ -883,6 +908,7 @@ class Data:
                             "aggregator": aggregator,
                             "track_ids": track_ids,
                             "target_values_sha256": digest.hexdigest(),
+                            "valid_rows_sha256": hashlib.sha256(valid.tobytes()).hexdigest(),
                         },
                     ),
                     "is_specific": AnnotationVariable(
@@ -891,10 +917,10 @@ class Data:
                         attrs={"source": "specificity_score", "rule": rule, "threshold": metadata["score_threshold"]},
                     ),
                 },
-                produced_by="Data.specificity",
+                produced_by="Data.compute_specificity",
                 overwrite=overwrite,
             )
-            self._annotations.pop("sequences", None)
+            self._annotations.pop((info.name, "sequences"), None)
         return scores, metadata
 
     def fit_peak_normalization(
@@ -913,7 +939,7 @@ class Data:
     ) -> dict[str, float] | None:
         """Fit and save per-track weights from saved scores and scalar Zarr targets.
 
-        Call ``specificity(method="gini")`` on the full
+        Call ``compute_specificity(method="gini", persist=True)`` on the full
         species first. For training-only fitting, select training rows on this
         view yourself; the split declaration alone does not filter rows. All
         tracks must remain in store order. The cutoff is recomputed over valid
@@ -929,9 +955,9 @@ class Data:
         from regrex.data.targets.target_processing import TargetChunk
 
         info = self._single_species("fit_peak_normalization")
-        if self._owner is not None or "tracks" in self._positions:
+        if self._owner is not None or not self._full_axis("tracks"):
             _fail(ValueError, "Peak normalization requires a stored species with all tracks in store order.")
-        if fit_scope == "dataset" and "sequences" in self._positions:
+        if fit_scope == "dataset" and not self._full_axis("sequences"):
             _fail(ValueError, "Dataset-wide normalization requires the full species view.")
         if fit_scope == "train" and "sequences" not in self._positions:
             _fail(ValueError, "Training-only normalization requires explicitly selecting the training rows.")
@@ -949,7 +975,7 @@ class Data:
         ref = resolve(self._dataset.store_path, info.name, "sequences")
         annotations = ref.dataset()
         score = annotations.get("specificity_score")
-        hint = 'Run Data.specificity(method="gini", persist=True, overwrite=True) on the full species.'
+        hint = 'Run Data.compute_specificity(method="gini", persist=True, overwrite=True) on the full species.'
         if score is None:
             _fail(ValueError, f"No saved specificity scores. {hint}")
         method = score.attrs.get("method")
@@ -962,6 +988,10 @@ class Data:
         ):
             _fail(ValueError, f"Saved specificity scores lack matching target provenance. {hint}")
 
+        frame = ref.read()
+        valid = _valid_target_rows(frame, 1, label=f"[{info.name}]")
+        if score.attrs.get("valid_rows_sha256") != hashlib.sha256(valid.tobytes()).hexdigest():
+            _fail(ValueError, f"Saved specificity scores lack matching target validity. {hint}")
         digest = hashlib.sha256()
         for start in range(0, target.shape[0], chunk_size):
             values = read_target(group, "target", slice(start, start + chunk_size), slice(None), label=f"[{info.name}]")
@@ -972,10 +1002,8 @@ class Data:
         rows = self._positions.get("sequences")
         if rows is None:
             rows = np.arange(target.shape[0], dtype=np.intp)
-        frame = ref.read().take(rows)
-        valid = _valid_scalar_targets(frame, label=f"[{info.name}]")
-        scores = frame["specificity_score"].to_numpy(dtype=np.float32)[valid]
-        selected_rows = rows[valid]
+        selected_rows = rows[valid[rows]]
+        scores = frame["specificity_score"].to_numpy(dtype=np.float64)[selected_rows]
 
         class StoredSource:
             target_space = input_space
@@ -1006,10 +1034,11 @@ class Data:
             return dict(zip(fitted.record.track_names, fitted.weights, strict=True))
         return None
 
-    def normalized_target(self) -> npt.NDArray[np.generic]:
+    def normalized_target(self, *, chunk_size: int = 8192) -> npt.NDArray[np.generic]:
         """Read selected scalar targets using weights saved in this Zarr species.
 
-        Select rows first for a bounded read. All tracks must be in store order.
+        The result contains all selected rows; temporary target buffers hold at
+        most ``chunk_size`` rows. All tracks must be in store order.
         Invalid bins retain their stored values. No fitting or writing occurs.
         """
         import torch
@@ -1018,8 +1047,10 @@ class Data:
         from regrex.data.targets.target_processing import TargetChunk, TargetPipeline, TargetStageRecord
 
         info = self._single_species("normalized_target")
-        if self._owner is not None or "tracks" in self._positions:
+        if self._owner is not None or not self._full_axis("tracks"):
             _fail(ValueError, "Normalized targets require a stored species with all tracks in store order.")
+        if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size < 1:
+            _fail(ValueError, "Normalized target chunk_size must be a positive integer.")
         group = self._species_group()
         record = group.attrs.get(_PEAK_NORMALIZATION_ATTR)
         if record is None:
@@ -1032,9 +1063,29 @@ class Data:
         target = group.get("target")
         if not isinstance(target, zarr.Array) or target.shape[1] != 1:
             _fail(ValueError, "Normalized targets require scalar targets with one output bin.")
-        valid = _valid_scalar_targets(self._frame("sequences", "normalized_target"), label=f"[{info.name}]")
-        chunk = TargetChunk(torch.from_numpy(np.asarray(self.target())), torch.from_numpy(valid[:, None]))
-        return TargetPipeline([fitted]).forward_chunk(chunk).values.numpy()
+        valid = _valid_target_rows(self._frame("sequences", "normalized_target"), 1, label=f"[{info.name}]")
+        rows = self._positions.get("sequences")
+        n_rows, n_tracks = len(valid), len(fitted.weights)
+        dtype = np.dtype(target.dtype)
+        # Budget the output plus a masked batch (source, gather, scatter and cast)
+        # and the float64 multiplication buffers, not just the raw target read.
+        batch_values = min(n_rows, chunk_size) * n_tracks
+        require_memory(
+            n_rows * n_tracks * dtype.itemsize
+            + batch_values * (4 * dtype.itemsize + 2 * np.dtype(np.float64).itemsize),
+            what=f"[{info.name}] normalized target result and batch workspace",
+            remedy="select fewer sequences or reduce chunk_size",
+        )
+        result = np.empty((n_rows, 1, n_tracks), dtype=dtype)
+        pipeline = TargetPipeline([fitted])
+        for start in range(0, n_rows, chunk_size):
+            batch = slice(start, min(start + chunk_size, n_rows))
+            values = read_target(
+                group, "target", batch if rows is None else rows[batch], slice(None), label=f"[{info.name}]"
+            )
+            chunk = TargetChunk(torch.from_numpy(values), torch.from_numpy(valid[batch, None]))
+            result[batch] = pipeline.forward_chunk(chunk).values.numpy()
+        return result
 
     def preview(self) -> Mapping[str, object]:
         """Describe every species in this view from metadata, without reading stored values.
