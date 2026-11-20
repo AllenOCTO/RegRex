@@ -11,6 +11,13 @@ from omegaconf import DictConfig, OmegaConf
 
 CONF = Path(__file__).resolve().parents[1] / "conf"
 SETUPS = {
+    "borzoi_reference": {
+        "optimizer": "adam",
+        "scheduler": "warmup",
+        "learning_rate": 6e-5,
+        "precision": "highest",
+        "callbacks": ["learning_rate_monitor", "model_checkpoint", "early_stopping"],
+    },
     "crested": {
         "optimizer": "adam",
         "scheduler": "warmup",
@@ -82,7 +89,7 @@ def test_setup_discovery_and_contents(setup: str) -> None:
     }
     assert list(cfg.callbacks) == expected["callbacks"]
     assert "task" not in cfg and "loss" not in cfg
-    if setup in ("default", "crested"):
+    if setup in ("default", "crested", "borzoi_reference"):
         assert "finetuning" not in cfg
     else:
         assert cfg.finetuning == {"freezing": {"unfreeze_groups": ["head"]}}
@@ -103,8 +110,22 @@ def test_setup_discovery_and_contents(setup: str) -> None:
     if setup == "crested":
         assert cfg.regularization.l2.kernels == 1e-5
         assert cfg.optimizer.weight_decay == 0
-    else:
+    elif setup != "borzoi_reference":
         assert not any(cfg.regularization.l2.values())
+
+
+def test_borzoi_reference_resolves_optimizer_schedule_clipping_and_l2() -> None:
+    cfg = _compose("config_train", ["model=borzoi", "training=borzoi_reference"])
+    assert cfg.optimizer._target_ == "torch.optim.Adam"
+    assert cfg.optimizer.lr == 6e-5
+    assert cfg.optimizer.weight_decay == 0
+    assert cfg.scheduler._target_ == "torch.optim.lr_scheduler.LinearLR"
+    assert cfg.scheduler.total_iters == 20_000
+    assert cfg.trainer.gradient_clip_algorithm == "norm"
+    assert cfg.trainer.gradient_clip_val == 0.15
+    assert cfg.regularization.l2 == {"kernels": 2e-8, "transformer": 1e-8}
+    assert cfg.hydra.runtime.choices.loss == "poisson"
+    assert cfg.data.augmentations == ["reverse_complement"]
 
 
 @pytest.mark.parametrize(("config_name", "setup"), CALLERS.items())

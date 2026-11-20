@@ -102,6 +102,23 @@ def test_invalid_regularization_fails_during_composition(data: Data) -> None:
         _training(_tiny(), data, overrides=["regularization.l2.kernels=-0.1"])
 
 
+def test_crested_training_settings_require_explicit_preset(tmp_path: Path) -> None:
+    data = _data(tmp_path / "crested.zarr", input_length=2114)
+    model = Model("crested")
+    task = "peak_regression_poisson"
+
+    default = rexp.Training(model=model, data=data, task=task).preview()
+    assert default["setup"] == "default"
+    assert default["config"]["regularization"]["l2"] == {"kernels": 0.0, "transformer": 0.0}
+    assert default["config"]["optimizer"]["_target_"] == "torch.optim.AdamW"
+
+    crested = rexp.Training(model=model, data=data, task=task, config="crested").preview()
+    assert crested["setup"] == "crested"
+    assert crested["config"]["regularization"]["l2"] == {"kernels": 1e-5, "transformer": 0.0}
+    assert crested["config"]["optimizer"]["_target_"] == "torch.optim.Adam"
+    assert crested["config"]["optimizer"]["weight_decay"] == 0
+
+
 def _rules(preview: Any, section: str) -> dict[str, dict[str, Any]]:
     return {result["rule"]: result for result in preview["compatibility"][section]}
 

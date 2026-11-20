@@ -1,8 +1,7 @@
 """Borzoi wrapper.
 
-Set training ``regularization.l2.kernels=2e-8`` and ``regularization.l2.transformer=1e-8`` to enable the
-published kernel penalties during training. Both default to zero. Keep
-optimizer weight decay at zero; it differs in parameter scope and clipping order.
+The opt-in ``borzoi_reference`` training preset enables the published kernel L2
+coefficients without optimizer weight decay. Both L2 coefficients default to zero.
 """
 
 from collections.abc import Mapping

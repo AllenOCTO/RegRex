@@ -300,9 +300,11 @@ uv run python regrex/train.py \
 
 ### CREsted-style DilatedCNN
 
-Use the CREsted model and training presets together. The training preset selects
-Adam without weight decay and applies `1e-5 * sum(weight**2)` to the stem and dilated
-convolution kernels:
+Select the CREsted architecture and training preset separately. Selecting only
+the model for a from-scratch run uses the default training setup (AdamW and no
+explicit kernel L2). The CREsted training preset selects Adam without weight
+decay and applies `1e-5 * sum(weight**2)` to the stem and dilated convolution
+kernels:
 
 ```bash
 uv run python regrex/train.py \
@@ -312,6 +314,16 @@ uv run python regrex/train.py \
         data=demo/single_species datamodule=demo/default \
         trainer.max_epochs=5 \
         name=crested_test
+```
+
+In Python, pass `config="crested"` to `Training`. Here `data` is a `regrex.Data`
+selection with a split and scalar targets:
+
+```python
+from regrex import Model
+from regrex.experiments import Training
+
+training = Training(model=Model("crested"), data=data, task="peak_regression_poisson", config="crested")
 ```
 
 For a reusable training config, compose the same options from `config_train`:
@@ -329,11 +341,27 @@ defaults:
 
 ```bash
 uv run python regrex/train.py \
-    model=borzoi \
+    model=borzoi training=borzoi_reference \
     data=single_species datamodule=profile \
     trainer.max_epochs=5 \
     name=borzoi_test
 ```
+
+`training=borzoi_reference` opts into settings from the
+[published Borzoi example](https://github.com/calico/borzoi/blob/main/examples/params.json):
+Adam at `6e-5` with no weight decay, 20,000 optimizer steps of linear warmup,
+global gradient-norm clipping at `0.15`, and kernel L2 coefficients of `2e-8`
+(general) and `1e-8` (transformer). In Python, select the same preset with
+`Training(..., config="borzoi_reference")`. Selecting `model=borzoi` alone does
+not change the training setup.
+
+The preset does not select the loss or augmentation. The command above uses
+plain Poisson loss and reverse complementation without shifts. To approximate
+the reference recipe more closely, select `loss=poisson_multinomial` (which uses
+`total_weight=0.2`) and, with compatible split annotations and stored shift flanks,
+`datamodule=published` (reverse complementation and shifts up to 3 bp). The preset
+does not match the reference batch size, epoch limits, or early-stopping settings;
+it is a starting point for comparisons, not a reproduction of the published run.
 
 ### Kernel L2 regularization
 
@@ -468,6 +496,8 @@ callbacks, learning rate and matmul precision. Fine-tuning setups also set
 | Setup | Optimizer | Scheduler | Learning rate | Precision | Stages | Used by |
 |-------|-----------|-----------|---------------|-----------|--------|---------|
 | `default` | `adamw` | `warmup` | `1e-4` | `highest` | one | `config_train` |
+| `crested` | `adam` | `warmup` | `1e-4` | `highest` | one | opt-in |
+| `borzoi_reference` | `adam` | `warmup` (20,000 steps) | `6e-5` | `highest` | one | opt-in |
 | `finetune` | `adam` | `warmup` | `1e-4` | `medium` | one, head only (`unfreeze_groups: [head]`) | `config_finetune*` |
 | `mpra_probe_then_unfreeze` | `adam` (`weight_decay: 1e-6`) | `constant_lr` | `3e-4` | `medium` | probe, then unfreeze `encoder` | `config_finetune_alphagenome_mpra` |
 
