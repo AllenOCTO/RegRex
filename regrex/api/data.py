@@ -13,7 +13,7 @@ import hashlib
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import nullcontext
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NoReturn
+from typing import TYPE_CHECKING, Literal, NoReturn, cast
 
 import numpy as np
 import pandas as pd
@@ -61,8 +61,8 @@ if TYPE_CHECKING:
     import numpy.typing as npt
     import torch
     import xarray as xr
+    from zarr.core.common import JSON
 
-    from regrex.data.targets.peak_normalization import PeakNormalization
     from regrex.data.targets.target_geometry import TargetAlignment
     from regrex.data.targets.target_processing import TargetChunk
 
@@ -79,6 +79,19 @@ def _fail(exc_type: type[Exception], message: str) -> NoReturn:
 
 
 _ID_NAMES: dict[AxisName, str] = {"tracks": TRACKS.id_name, "sequences": SEQUENCES.id_name}
+_PEAK_NORMALIZATION_ATTR = "regrex_peak_normalization"
+
+
+def _valid_scalar_targets(frame: pd.DataFrame, *, label: str) -> npt.NDArray[np.bool_]:
+    present = set(TARGET_INVALIDITY_VARIABLES) & set(frame.columns)
+    if not present:
+        return np.ones(len(frame), dtype=bool)
+    if len(present) != len(TARGET_INVALIDITY_VARIABLES):
+        _fail(ValueError, f"{label} Peak normalization requires both target-invalidity annotation columns.")
+    left, right = (validated_counts(frame, name, 1, label=label) for name in TARGET_INVALIDITY_VARIABLES)
+    if np.any(left + right > 1):
+        _fail(ValueError, f"{label} Target-invalidity counts exceed the scalar output bin count.")
+    return left + right == 0
 
 
 def _selected_labels(frame: pd.DataFrame, selector: _Selection, *, axis: AxisName, label: str) -> pd.Index:
@@ -890,15 +903,20 @@ class Data:
         gini_std_threshold: float = 1.0,
         top_k_percent: float = 0.01,
         chunk_size: int = 8192,
-    ) -> PeakNormalization:
-        """Fit reusable per-track weights from saved scores and scalar Zarr targets.
+        return_weights: bool = False,
+        overwrite: bool = False,
+    ) -> dict[str, float] | None:
+        """Fit and save per-track weights from saved scores and scalar Zarr targets.
 
         Call ``specificity(method="offset_gini", persist=True)`` on the full
         species first. For training-only fitting, select training rows on this
         view yourself; the split declaration alone does not filter rows. All
         tracks must remain in store order. The cutoff is recomputed over valid
         selected rows from the saved numerical scores, not the ``is_specific``
-        flags. No targets or annotations are written.
+        flags. One fitted stage record per species is saved in Zarr metadata;
+        source targets and annotations are unchanged. Pass ``return_weights=True``
+        to also return the weights keyed by track ID, or ``overwrite=True`` to
+        replace an existing fit. Run as the only writer with no concurrent readers.
         """
         import torch
 
@@ -915,6 +933,10 @@ class Data:
         if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size < 1:
             _fail(ValueError, "Peak normalization chunk_size must be a positive integer.")
         group = self._species_group()
+        if _PEAK_NORMALIZATION_ATTR in group.attrs and not overwrite:
+            _fail(
+                FileExistsError, "Peak normalization is already fitted for this species; pass overwrite=True to refit."
+            )
         target = group["target"]
         if not isinstance(target, zarr.Array) or target.shape[1] != 1:
             _fail(ValueError, "Peak normalization requires scalar targets with one output bin.")
@@ -946,17 +968,7 @@ class Data:
         if rows is None:
             rows = np.arange(target.shape[0], dtype=np.intp)
         frame = ref.read().take(rows)
-        valid = np.ones(len(rows), dtype=bool)
-        invalidity = set(TARGET_INVALIDITY_VARIABLES)
-        if invalidity & set(frame.columns):
-            if not invalidity <= set(frame.columns):
-                _fail(ValueError, "Peak normalization requires both target-invalidity annotation columns.")
-            left, right = (
-                validated_counts(frame, name, 1, label=f"[{info.name}]") for name in TARGET_INVALIDITY_VARIABLES
-            )
-            if np.any(left + right > 1):
-                _fail(ValueError, "Target-invalidity counts exceed the scalar output bin count.")
-            valid = left + right == 0
+        valid = _valid_scalar_targets(frame, label=f"[{info.name}]")
         scores = frame["specificity_score"].to_numpy(dtype=np.float32)[valid]
         selected_rows = rows[valid]
 
@@ -970,7 +982,7 @@ class Data:
                     values = read_target(group, "target", batch, slice(None), label=f"[{info.name}]")
                     yield TargetChunk(torch.from_numpy(values))
 
-        return PeakNormalizationFitter(
+        fitted = PeakNormalizationFitter(
             input_space=input_space,
             output_space=output_space,
             fit_scope=fit_scope,
@@ -979,6 +991,45 @@ class Data:
             gini_std_threshold=gini_std_threshold,
             top_k_percent=top_k_percent,
         ).fit(StoredSource(), specificity_scores=scores, specificity_method=method)
+
+        from regrex.data.storage.validation import invalidate_validation
+
+        writer = open_store(self._dataset.store_path, mode="a")
+        invalidate_validation(writer)
+        species_group(writer, info.name).attrs[_PEAK_NORMALIZATION_ATTR] = cast("JSON", fitted.record.to_dict())
+        if return_weights:
+            return dict(zip(fitted.record.track_names, fitted.weights, strict=True))
+        return None
+
+    def normalized_target(self) -> npt.NDArray[np.generic]:
+        """Read selected scalar targets using weights saved in this Zarr species.
+
+        Select rows first for a bounded read. All tracks must be in store order.
+        Invalid bins retain their stored values. No fitting or writing occurs.
+        """
+        import torch
+
+        from regrex.data.targets.peak_normalization import PeakNormalization
+        from regrex.data.targets.target_processing import TargetChunk, TargetPipeline, TargetStageRecord
+
+        info = self._single_species("normalized_target")
+        if self._owner is not None or "tracks" in self._positions:
+            _fail(ValueError, "Normalized targets require a stored species with all tracks in store order.")
+        group = self._species_group()
+        record = group.attrs.get(_PEAK_NORMALIZATION_ATTR)
+        if record is None:
+            _fail(ValueError, "No fitted peak normalization in Zarr. Run Data.fit_peak_normalization() first.")
+        if not isinstance(record, Mapping):
+            _fail(ValueError, "Invalid fitted peak normalization metadata in Zarr.")
+        fitted = PeakNormalization(TargetStageRecord.from_dict(record))
+        if fitted.record.track_names != tuple(self.tracks["track_id"]):
+            _fail(ValueError, "Saved normalization track order does not match the store; refit peak normalization.")
+        target = group.get("target")
+        if not isinstance(target, zarr.Array) or target.shape[1] != 1:
+            _fail(ValueError, "Normalized targets require scalar targets with one output bin.")
+        valid = _valid_scalar_targets(self._frame("sequences", "normalized_target"), label=f"[{info.name}]")
+        chunk = TargetChunk(torch.from_numpy(np.asarray(self.target())), torch.from_numpy(valid[:, None]))
+        return TargetPipeline([fitted]).forward_chunk(chunk).values.numpy()
 
     def preview(self) -> Mapping[str, object]:
         """Describe every species in this view from metadata, without reading stored values.

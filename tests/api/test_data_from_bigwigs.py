@@ -55,22 +55,30 @@ def test_fit_peak_normalization_from_saved_specificity(tmp_path):
     scores, _ = data.specificity(method="offset_gini", persist=True, chunk_size=3)
     reopened = Data(path)
     np.testing.assert_array_equal(reopened.sequences["specificity_score"], scores["specificity"])
+    with pytest.raises(ValueError, match="No fitted peak normalization"):
+        reopened.normalized_target()
     with pytest.raises(ValueError, match="explicitly selecting"):
         reopened.fit_peak_normalization(**options)
-    fitted = reopened.isel(sequences=[3, 0, 2, 1]).fit_peak_normalization(**options)
-    assert fitted.weights == (1.0, 2.0)
-    assert fitted.record.parameters["n_valid_rows"] == 4
+    train = reopened.isel(sequences=[3, 0, 2, 1])
+    assert train.fit_peak_normalization(**options) is None
+    heldout = Data(path).isel(sequences=[4])
+    np.testing.assert_array_equal(heldout.normalized_target(), np.array([[[50, 100]]], dtype=np.float32))
     np.testing.assert_array_equal(reopened.target(), values)
+    with pytest.raises(FileExistsError, match="overwrite=True"):
+        train.fit_peak_normalization(**options)
+    assert train.fit_peak_normalization(**options, overwrite=True, return_weights=True) == {"a": 1.0, "b": 2.0}
 
     # A different saved score method must actually be reused, not replaced by internal Gini.
     reopened.specificity(method="proportion", persist=True, overwrite=True)
-    other = reopened.isel(sequences=[3, 0, 2, 1]).fit_peak_normalization(**options)
-    assert other.record.parameters["specificity_method"] == "proportion"
-    assert other.record.parameters["gini_threshold"] != fitted.record.parameters["gini_threshold"]
+    before = zarr.open_group(str(path), mode="r")["human"].attrs["regrex_peak_normalization"]["parameters"]
+    train.fit_peak_normalization(**options, overwrite=True)
+    after = zarr.open_group(str(path), mode="r")["human"].attrs["regrex_peak_normalization"]["parameters"]
+    assert after["specificity_method"] == "proportion"
+    assert after["gini_threshold"] != before["gini_threshold"]
 
     zarr.open_group(str(path), mode="a")["human"]["target"][0, 0, 0] = 11
     with pytest.raises(ValueError, match="specificity scores are stale"):
-        reopened.isel(sequences=[0, 1, 2, 3]).fit_peak_normalization(**options)
+        train.fit_peak_normalization(**options, overwrite=True)
 
 
 @pytest.fixture

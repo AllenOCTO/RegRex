@@ -94,13 +94,13 @@ from regrex import Data
 
 data = Data("prepared.zarr").select(species="human")
 data.specificity(method="offset_gini", persist=True)
-transform = data.fit_peak_normalization(
+data.fit_peak_normalization(
     input_space="cpm",
     output_space="normalized_cpm",
     fit_scope="dataset",
     fit_population="prepared-v1/all-rows",
 )
-weights = dict(zip(transform.record.track_names, transform.weights, strict=True))
+normalized = Data("prepared.zarr").select(species="human").isel(sequences=[0]).normalized_target()
 ```
 
 Publish specificity on the full stored species. Publication saves
@@ -115,7 +115,12 @@ All tracks must remain in store order.
 Use `method="offset_gini"` for CREsted-style fitting; ordinary Gini or proportion
 scores are also supported but use a different cutoff statistic. Fitting verifies
 that scores describe the current targets by scanning the source in bounded reads,
-then returns a fitted transform without modifying the store.
+then saves the weights and fitting provenance as species metadata in Zarr. Use
+`return_weights=True` to also get the weights keyed by track ID, or `overwrite=True`
+to replace an existing fit. `normalized_target()` reads the saved weights directly
+from Zarr and applies them to the selected rows without refitting. Select rows
+before reading large datasets. Neither call rewrites the raw target array or
+stores a separate normalized array.
 
 ### Lower-level target processing
 
