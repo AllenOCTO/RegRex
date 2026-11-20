@@ -181,6 +181,7 @@ def test_multi_species_step_logs_the_weighted_loss_and_returns_the_plain_mean(mo
     module.val_metrics_per_species = torch.nn.ModuleDict(
         {"human": torch.nn.ModuleList(), "mouse": torch.nn.ModuleList()}
     )
+    module.species = ["human", "mouse"]
     masks = {"human": torch.ones(8, 1, 1, dtype=torch.bool), "mouse": torch.ones(2, 1, 1, dtype=torch.bool)}
     canned = ({"human": torch.tensor(1.0), "mouse": torch.tensor(5.0)}, {}, {}, masks)
     monkeypatch.setattr(lightning_module, "process_multi_batch", lambda *args: canned)

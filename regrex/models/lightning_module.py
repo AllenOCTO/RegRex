@@ -42,6 +42,7 @@ import torch
 import torch.nn as nn
 from omegaconf import ListConfig, OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
+from torchmetrics import Metric
 
 from regrex.models.base import BaseModel
 from regrex.models.model_factory import build_model_from_config
@@ -536,7 +537,33 @@ class BaseLightningModule(L.LightningModule):
         is_train = prefix == "train"
         total_loss = torch.tensor(0.0, device=self.device)
         counts = {sp: supervised_count(self.loss_fn, masks[sp]) for sp in losses}
-        for sp, loss_val in losses.items():
+        for sp in self.species:
+            if sp not in losses:
+                if is_train:
+                    continue
+                # Every rank must register losses and metric state in the same species order.
+                self.log(
+                    f"{prefix}__loss__{sp}",
+                    total_loss.new_zeros(()),
+                    prog_bar=False,
+                    on_step=False,
+                    on_epoch=True,
+                    sync_dist=True,
+                    batch_size=0,
+                )
+                example_sp = next(iter(outputs))
+                shape = (1, outputs[example_sp].shape[1], len(self._target_names_for_species(sp)))
+                for metric_module in cast(nn.ModuleList, self.val_metrics_per_species[sp]):
+                    missing_species_metric = cast(Metric, metric_module)
+                    if not missing_species_metric.update_called:
+                        # A fully masked row initializes metric state without contributing observations.
+                        missing_species_metric.update(
+                            outputs[example_sp].new_zeros(shape),
+                            targets[example_sp].new_zeros(shape),
+                            masks[example_sp].new_zeros(shape),
+                        )
+                continue
+            loss_val = losses[sp]
             self.log(
                 f"{prefix}__loss__{sp}",
                 loss_val,
