@@ -87,6 +87,54 @@ measurements justify a change. Larger extraction batches and hash reads remain
 bounded, but region metadata scales with dataset size. FASTA locality/coalescing
 and model-training throughput need separate evaluation.
 
+## CREsted-style target processing
+
+`regrex.data.targets.peak_normalization.CrestedPeakFitter` implements the
+[CREsted peak-scaling approach](https://crested.readthedocs.io/en/latest/api/_autosummary/crested.pp.normalize_peaks.html)
+through the shared `TargetFitter` / `TargetTransform` contracts. It consumes a
+reusable `TargetChunkSource` of scalar targets `(B, 1, C)` and returns a fitted
+`CrestedPeakNormalization` stage for `TargetPipeline`. It does not modify source
+values or write datasets. There is currently no CLI or automatic training-loader
+integration for this stage.
+
+The caller must supply `input_space`, a distinct `output_space`, `fit_scope`
+(`"dataset"` or `"train"`), and `fit_population` identifying the dataset revision
+and selected rows. The source must contain exactly that population: the fitter
+does not perform or verify a split. Dataset-wide fitting uses validation/test
+distributions; choose training-only fitting for experiment-learned preprocessing.
+Reuse the resulting weights on held-out data and later subsets without refitting.
+Keep the recorded track order when applying them.
+
+For each track, fitting selects the top fraction of peaks above `peak_threshold`,
+then keeps peaks with Gini strictly below the population mean minus
+`gini_std_threshold` standard deviations. As in CREsted, a `1e-7` offset is added
+only for Gini scoring, not for thresholds on peak height or for fitting weights.
+Each retained mean is scaled to the largest retained mean across tracks. Unlike
+CREsted's reversed NumPy sort, RegRex breaks ties at the top-k cutoff by preferring
+earlier source rows, so selection is consistent across chunk sizes. This can
+change the fitted weights or whether a track has any qualifying peaks.
+Empty selections fail explicitly rather than substituting unit weights.
+Defaults are `peak_threshold=0`, `gini_std_threshold=1`, and `top_k_percent=0.01`
+(a fraction, not a percentage from 0 to 100).
+
+Fitting makes two chunked passes and retains one Gini score per valid row plus
+per-track top candidates. It excludes invalid bins and rejects negative or
+nonfinite valid measurements. The stage record saves fitting-population provenance,
+a digest of the ordered valid fitting values, selection parameters, ordered tracks,
+and fitted weights. `TargetPipeline.fingerprint` identifies the fitted processing.
+The value digest is not a dataset/row-ID fingerprint; the caller must identify the
+source revision and row selection in `fit_population`.
+
+Save `transform.record.to_dict()` as JSON and reconstruct with
+`CrestedPeakNormalization(TargetStageRecord.from_dict(saved_record))`.
+Apply with `TargetPipeline([transform]).forward_chunk(chunk)` to preserve invalid
+fill values. The inverse divides by the weights, up to floating-point rounding.
+Application is differentiable and preserves floating-point dtype and device.
+Scaling uses higher precision for low-precision inputs before casting the result
+back, and raises if the result overflows the output dtype.
+Normalization-weight plots, persisted derived-target views, and specificity
+publication against those views are separate from this low-level fitting API.
+
 ## Prerequisites
 
 ### Required Software
