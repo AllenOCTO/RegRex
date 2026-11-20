@@ -1,7 +1,7 @@
 """Borzoi wrapper.
 
-The opt-in ``borzoi_reference`` training preset enables the published kernel L2
-coefficients without optimizer weight decay. Both L2 coefficients default to zero.
+The Borzoi model preset supplies the published kernel L2 coefficients.
+The opt-in ``borzoi_reference`` training preset also selects Adam without weight decay.
 """
 
 from collections.abc import Mapping

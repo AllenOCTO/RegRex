@@ -3,6 +3,10 @@
 # CREsted dilated_cnn architecture description (Kempynck et al., Zenodo 2024,
 # doi:10.5281/zenodo.13320756). Intended to approximate that architecture
 # (incl. he_normal init) for apples-to-apples comparison.
+defaults:
+  - /regularization/crested@_global_.model_regularization
+  - _self_
+
 _target_: regrex.models.dilated_cnn.create_dilated_cnn
 
 # target_names: null means injected at runtime from the data module.

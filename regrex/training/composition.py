@@ -75,6 +75,7 @@ _DATA_VIEW_KEYS = ("zarr_root", "mode", "species", "split_config", "selection")
 # Values the Model, Data and task own; an override would describe objects other than the run's.
 _OWNED_PATHS = (
     "model",
+    "model_regularization",
     *(f"finetuning.{key}" for key in _MODEL_FINETUNING_KEYS),
     *(f"data.{key}" for key in _DATA_VIEW_KEYS),
     "data.target_array",
@@ -389,6 +390,9 @@ def compose_training(
     with open_dict(config):
         _apply_task(config, task, origins)
         _apply_model(config, described, origins)
+        if model.declaration is not None and model.declaration.regularization_defaults is not None:
+            config.model_regularization = dict(model.declaration.regularization_defaults)
+            origins["model_regularization"] = "model"
         _apply_data(config, data, species, target_array, origins)
         _apply_controls(config, controls, origins)
     _apply_value_overrides(config, values)

@@ -102,14 +102,15 @@ def test_invalid_regularization_fails_during_composition(data: Data) -> None:
         _training(_tiny(), data, overrides=["regularization.l2.kernels=-0.1"])
 
 
-def test_crested_training_settings_require_explicit_preset(tmp_path: Path) -> None:
+def test_crested_model_defaults_to_kernel_l2_without_switching_training_setup(tmp_path: Path) -> None:
     data = _data(tmp_path / "crested.zarr", input_length=2114)
     model = Model("crested")
     task = "peak_regression_poisson"
 
-    default = rexp.Training(model=model, data=data, task=task).preview()
+    training = rexp.Training(model=model, data=data, task=task)
+    default = training.preview()
     assert default["setup"] == "default"
-    assert default["config"]["regularization"]["l2"] == {"kernels": 0.0, "transformer": 0.0}
+    assert default["config"]["regularization"]["l2"] == {"kernels": 1e-5, "transformer": 0.0}
     assert default["config"]["optimizer"]["_target_"] == "torch.optim.AdamW"
 
     crested = rexp.Training(model=model, data=data, task=task, config="crested").preview()
@@ -117,6 +118,21 @@ def test_crested_training_settings_require_explicit_preset(tmp_path: Path) -> No
     assert crested["config"]["regularization"]["l2"] == {"kernels": 1e-5, "transformer": 0.0}
     assert crested["config"]["optimizer"]["_target_"] == "torch.optim.Adam"
     assert crested["config"]["optimizer"]["weight_decay"] == 0
+
+    disabled = rexp.Training(model=model, data=data, task=task, overrides=["regularization.l2.kernels=0"]).preview()
+    assert disabled["config"]["regularization"]["l2"]["kernels"] == 0
+    replayed = rexp.Training.from_yaml(training.to_yaml(tmp_path / "crested.yaml")).preview()
+    assert replayed["config"]["regularization"] == default["config"]["regularization"]
+
+
+def test_borzoi_model_defaults_to_published_kernel_l2(tmp_path: Path) -> None:
+    data = _data(tmp_path / "borzoi.zarr", input_length=1024, output_bins=2)
+    model = Model("borzoi", output_bins=2)
+    training = rexp.Training(model=model, data=data, task="profile_regression")
+    preview = training.preview()
+    assert preview["setup"] == "default"
+    assert preview["config"]["regularization"]["l2"] == {"kernels": 2e-8, "transformer": 1e-8}
+    assert preview["config"]["optimizer"]["_target_"] == "torch.optim.AdamW"
 
 
 def _rules(preview: Any, section: str) -> dict[str, dict[str, Any]]:

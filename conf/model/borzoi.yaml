@@ -1,4 +1,8 @@
 # Create a fresh Borzoi model (not pretrained)
+defaults:
+  - /regularization/borzoi@_global_.model_regularization
+  - _self_
+
 _target_: regrex.models.borzoi.create_borzoi
 
 # target_names / species_list: null means injected at runtime from the data module.

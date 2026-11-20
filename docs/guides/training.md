@@ -300,11 +300,10 @@ uv run python regrex/train.py \
 
 ### CREsted-style DilatedCNN
 
-Select the CREsted architecture and training preset separately. Selecting only
-the model for a from-scratch run uses the default training setup (AdamW and no
-explicit kernel L2). The CREsted training preset selects Adam without weight
-decay and applies `1e-5 * sum(weight**2)` to the stem and dilated convolution
-kernels:
+Selecting the CREsted model applies `1e-5 * sum(weight**2)` to the stem and
+dilated convolution kernels. Optimizer selection is separate: the default
+training setup uses AdamW, while `training=crested` selects Adam without weight
+decay:
 
 ```bash
 uv run python regrex/train.py \
@@ -316,8 +315,9 @@ uv run python regrex/train.py \
         name=crested_test
 ```
 
-In Python, pass `config="crested"` to `Training`. Here `data` is a `regrex.Data`
-selection with a split and scalar targets:
+In Python, pass `config="crested"` to select Adam without weight decay. Kernel
+L2 defaults to `1e-5` with or without that argument. Here `data` is a
+`regrex.Data` selection with a split and scalar targets:
 
 ```python
 from regrex import Model
@@ -347,13 +347,14 @@ uv run python regrex/train.py \
     name=borzoi_test
 ```
 
-`training=borzoi_reference` opts into settings from the
-[published Borzoi example](https://github.com/calico/borzoi/blob/main/examples/params.json):
-Adam at `6e-5` with no weight decay, 20,000 optimizer steps of linear warmup,
-global gradient-norm clipping at `0.15`, and kernel L2 coefficients of `2e-8`
-(general) and `1e-8` (transformer). In Python, select the same preset with
-`Training(..., config="borzoi_reference")`. Selecting `model=borzoi` alone does
-not change the training setup.
+The Borzoi model preset applies the
+[published Borzoi example's](https://github.com/calico/borzoi/blob/main/examples/params.json)
+L2 coefficients by default: `2e-8` for general kernels and `1e-8` for transformer
+kernels. This applies to `model=borzoi` on the CLI and `Model("borzoi")` in
+Python without changing the optimizer. Select `training=borzoi_reference`
+or pass `config="borzoi_reference"` in Python to also use Adam at `6e-5` with
+no weight decay, 20,000 optimizer steps of linear warmup, and global
+gradient-norm clipping at `0.15`.
 
 The preset does not select the loss or augmentation. The command above uses
 plain Poisson loss and reverse complementation without shifts. To approximate
@@ -366,8 +367,11 @@ it is a starting point for comparisons, not a reproduction of the published run.
 ### Kernel L2 regularization
 
 Explicit L2 is a training loss term, separate from optimizer weight decay. It is
-disabled by default for both newly initialized and pretrained models. Enable it
-through training overrides, for example Borzoi's reference coefficients:
+disabled by default unless the selected model or training preset supplies a
+coefficient. To disable CREsted's kernel penalty, set
+`regularization.l2.kernels=0`. For Borzoi, also set
+`regularization.l2.transformer=0`. You can set custom coefficients through
+training overrides, for example:
 
 ```yaml
 regularization:

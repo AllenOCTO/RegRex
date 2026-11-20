@@ -110,7 +110,9 @@ def test_setup_discovery_and_contents(setup: str) -> None:
     if setup == "crested":
         assert cfg.regularization.l2.kernels == 1e-5
         assert cfg.optimizer.weight_decay == 0
-    elif setup != "borzoi_reference":
+    elif setup == "borzoi_reference":
+        assert cfg.regularization.l2 == {"kernels": 2e-8, "transformer": 1e-8}
+    else:
         assert not any(cfg.regularization.l2.values())
 
 
@@ -126,6 +128,27 @@ def test_borzoi_reference_resolves_optimizer_schedule_clipping_and_l2() -> None:
     assert cfg.regularization.l2 == {"kernels": 2e-8, "transformer": 1e-8}
     assert cfg.hydra.runtime.choices.loss == "poisson"
     assert cfg.data.augmentations == ["reverse_complement"]
+
+
+def test_borzoi_model_defaults_to_kernel_l2_without_switching_training_setup() -> None:
+    cfg = _compose("config_train", ["model=borzoi"])
+    assert cfg.optimizer._target_ == "torch.optim.AdamW"
+    assert OmegaConf.to_container(cfg.regularization.l2, resolve=True) == {"kernels": 2e-8, "transformer": 1e-8}
+
+    overridden = _compose("config_train", ["model=borzoi", "regularization.l2.transformer=0"])
+    assert overridden.regularization.l2.kernels == 2e-8
+    assert overridden.regularization.l2.transformer == 0
+
+
+def test_crested_model_defaults_to_kernel_l2_without_switching_training_setup() -> None:
+    cfg = _compose("config_train", ["model=crested", "task=peak_regression_poisson"])
+    assert cfg.optimizer._target_ == "torch.optim.AdamW"
+    assert cfg.regularization.l2.kernels == 1e-5
+    assert cfg.model_regularization.l2 == {"kernels": 1e-5}
+    assert "model_regularization" not in cfg.model
+
+    overridden = _compose("config_train", ["model=crested", "regularization.l2.kernels=0"])
+    assert overridden.regularization.l2.kernels == 0
 
 
 @pytest.mark.parametrize(("config_name", "setup"), CALLERS.items())
