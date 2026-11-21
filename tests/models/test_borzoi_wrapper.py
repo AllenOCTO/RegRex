@@ -17,8 +17,12 @@ import torch
 from borzoi_pytorch import Borzoi
 from borzoi_pytorch.pytorch_borzoi_utils import TargetLengthCrop
 
+from regrex.losses.regularization import KernelL2
+from regrex.models import _borzoi_loading
 from regrex.models.base import BaseModel
 from regrex.models.borzoi import BORZOI_HEAD_IN_CHANNELS, BorzoiWrapper
+from regrex.models.head_adapters import BorzoiAdapter
+from regrex.models.lightning_module import BaseLightningModule
 from regrex.utils.sequence_encoding import NUM_BASES
 
 
@@ -45,6 +49,150 @@ class _FakeBorzoiTrunk(torch.nn.Module):
 
     def get_embs_after_crop(self, x: torch.Tensor) -> torch.Tensor:
         return (x.mean(dim=(1, 2)) * 0.0).view(-1, 1, 1).expand(-1, BORZOI_HEAD_IN_CHANNELS, self.bins)
+
+
+def _fill_ones(module: torch.nn.Module) -> None:
+    with torch.no_grad():
+        for parameter in module.parameters():
+            parameter.fill_(1)
+
+
+@pytest.fixture
+def small_borzoi_kernels(monkeypatch: pytest.MonkeyPatch) -> torch.nn.Module:
+    """A one-channel stand-in for the upstream Borzoi trunk, built without heads.
+
+    :class:`BorzoiWrapper` attaches its own ``_heads``; the head width is patched to the
+    trunk's single channel so the all-ones penalties stay small enough to check by hand.
+    """
+    model = torch.nn.Module()
+    model.crop = TargetLengthCrop(8)
+    model.conv_dna = torch.nn.Conv1d(NUM_BASES, 1, 1)
+    model.transformer = torch.nn.Sequential(torch.nn.LayerNorm(1), torch.nn.Linear(1, 1))
+    model.separable0 = torch.nn.Sequential(torch.nn.Conv1d(1, 1, 3), torch.nn.Conv1d(1, 1, 1))
+    model.separable1 = torch.nn.Sequential(torch.nn.Conv1d(1, 1, 3), torch.nn.Conv1d(1, 1, 1))
+    model.res_tower = torch.nn.Sequential()
+    model.unet1 = torch.nn.Identity()
+    model.get_embs_after_crop = model.conv_dna
+    model.final_joined_convs = torch.nn.Identity()
+    model.final_softplus = torch.nn.Identity()
+    monkeypatch.setattr("regrex.models.borzoi.BORZOI_HEAD_IN_CHANNELS", 1)
+    monkeypatch.setattr("regrex.models.borzoi.Borzoi.from_hparams", lambda **kwargs: model)
+    return model
+
+
+def _ones_wrapper() -> BorzoiWrapper:
+    """A two-species wrapper over the ``small_borzoi_kernels`` trunk with every parameter set to one."""
+    wrapper = BorzoiWrapper(output_heads={"human": 1, "mouse": 2}, input_length=8, bin_size=1, output_bins=8)
+    _fill_ones(wrapper)
+    return wrapper
+
+
+class TestKernelRegularization:
+    @pytest.mark.parametrize(
+        ("species", "head_gradients", "expected"),
+        [
+            (None, {"human": 0.2, "mouse": 0.2}, 1.2),
+            (["human"], {"human": 0.4}, 1.1),
+            (["mouse"], {"mouse": 0.4}, 1.3),
+        ],
+    )
+    def test_selected_kernel_penalties_and_gradients(
+        self, small_borzoi_kernels, species, head_gradients, expected
+    ) -> None:
+        wrapper = _ones_wrapper()
+        penalty = KernelL2({"l2": {"kernels": 0.2, "transformer": 0.1}})(wrapper, species=species)
+        torch.testing.assert_close(penalty, torch.tensor(expected))
+        penalty.backward()
+
+        gradients = {"conv_dna.weight": 0.4, "transformer.1.weight": 0.2}
+        gradients.update({f"_heads.{head}.weight": value for head, value in head_gradients.items()})
+        for name, parameter in small_borzoi_kernels.named_parameters():
+            if name in gradients:
+                torch.testing.assert_close(parameter.grad, torch.full_like(parameter, gradients[name]))
+            else:
+                assert parameter.grad is None, name
+
+    def test_default_has_no_kernel_penalty(self, small_borzoi_kernels) -> None:
+        wrapper = _ones_wrapper()
+        torch.testing.assert_close(KernelL2()(wrapper), torch.tensor(0.0))
+
+    def test_pretrained_model_keeps_regularization_disabled(self, small_borzoi_kernels, monkeypatch, tmp_path) -> None:
+        small_borzoi_kernels._heads = torch.nn.ModuleDict(
+            {"human": torch.nn.Conv1d(1, 1, 1), "mouse": torch.nn.Conv1d(1, 2, 1)}
+        )
+        _fill_ones(small_borzoi_kernels)
+        for species, tracks in {"human": 1, "mouse": 2}.items():
+            rows = "".join(f"t{i}\ttrack {i}\n" for i in range(tracks))
+            (tmp_path / f"targets_{species}.txt").write_text("identifier\tdescription\n" + rows)
+        monkeypatch.setattr(
+            _borzoi_loading, "load_verified_borzoi", lambda *args, **kwargs: (small_borzoi_kernels, None)
+        )
+        wrapper = BorzoiWrapper.from_pretrained(targets_dir=tmp_path, input_length=8, bin_size=1, output_bins=8)
+        torch.testing.assert_close(KernelL2()(wrapper), torch.tensor(0.0))
+        torch.testing.assert_close(KernelL2({"l2": {"kernels": 0.2}})(wrapper), torch.tensor(1.1))
+
+    def test_adapter_regularizes_only_the_replacement_head_and_backbone(self, small_borzoi_kernels) -> None:
+        wrapper = _ones_wrapper()
+        old_head = small_borzoi_kernels._heads["human"]
+        adapter = BorzoiAdapter(wrapper, num_tracks=3, species="human")
+        with torch.no_grad():
+            small_borzoi_kernels._heads["human"].weight.fill_(2)
+        penalty = KernelL2({"l2": {"kernels": 0.2, "transformer": 0.1}})(adapter)
+        torch.testing.assert_close(penalty, torch.tensor(3.3))
+        penalty.backward()
+        torch.testing.assert_close(
+            small_borzoi_kernels._heads["human"].weight.grad,
+            torch.full_like(small_borzoi_kernels._heads["human"].weight, 0.8),
+        )
+        assert old_head.weight.grad is None
+        assert small_borzoi_kernels._heads["mouse"].weight.grad is None
+
+    @pytest.mark.parametrize("prefix", ["train", "val"])
+    @pytest.mark.parametrize("active", [["human"], ["human", "mouse"]])
+    def test_multi_species_objective_weights_only_active_heads(
+        self, small_borzoi_kernels, monkeypatch, prefix, active
+    ) -> None:
+        wrapper = _ones_wrapper()
+        wrapper.target_names = {"human": ["h"], "mouse": ["m0", "m1"]}
+        module = BaseLightningModule(
+            mode="multi-species",
+            species=["human", "mouse"],
+            target_names=wrapper.target_names,
+            model_config={},
+            optimizer_config={},
+            scheduler_config=None,
+            loss_fn_config=None,
+            learning_rate=1e-3,
+            train_metrics_config=[],
+            val_metrics_config=[],
+            network=wrapper,
+            loss_fn=torch.nn.MSELoss(),
+            regularization_config={"l2": {"kernels": 0.2, "transformer": 0.1}},
+        )
+        batch = {
+            species: {
+                "seq": torch.zeros(1, 8, dtype=torch.long),
+                "target": torch.full((1, 8, wrapper.output_heads[species]), float(species == "mouse")),
+                "content_mask": torch.ones(1, 8, dtype=torch.bool),
+            }
+            for species in active
+        }
+        logged = {}
+        monkeypatch.setattr(module, "log", lambda name, value, **kw: logged.__setitem__(name, value))
+        objective = module.training_step(batch, 0) if prefix == "train" else module.validation_step(batch, 0)
+        expected_penalty = 1.1 if len(active) == 1 else 1.2
+        expected_data = 9.0 if len(active) == 1 else 6.5
+        expected_log = 9.0 if len(active) == 1 else (9.0 + 2 * 4.0) / 3
+        torch.testing.assert_close(objective, torch.tensor(expected_data + expected_penalty))
+        torch.testing.assert_close(logged[f"{prefix}__loss"], torch.tensor(expected_log))
+        torch.testing.assert_close(logged[f"{prefix}__regularization_loss"], torch.tensor(expected_penalty))
+        objective.backward()
+        torch.testing.assert_close(
+            small_borzoi_kernels.transformer[1].weight.grad,
+            torch.full_like(small_borzoi_kernels.transformer[1].weight, 0.2),
+        )
+        if len(active) == 1:
+            assert small_borzoi_kernels._heads["mouse"].weight.grad is None
 
 
 @pytest.fixture

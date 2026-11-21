@@ -4,6 +4,7 @@
 # constant learning rate in both stages, matching the autosome-ru/human_legnet +
 # alphagenome_FT_MPRA reference.
 defaults:
+  - /regularization: default
   - /trainer: default
   - /optimizer: adam
   - /scheduler: constant_lr

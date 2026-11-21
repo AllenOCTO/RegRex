@@ -298,6 +298,7 @@ def fit(
             input_length=input_length,
             network=network,
             loss_fn=loss,
+            regularization_config=cfg.get("regularization"),
         )
 
         # Instantiate callbacks

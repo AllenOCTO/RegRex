@@ -1,6 +1,11 @@
-"""Borzoi wrapper."""
+"""Borzoi wrapper.
+
+The Borzoi model preset supplies the published kernel L2 coefficients.
+The opt-in ``borzoi_reference`` training preset also selects Adam without weight decay.
+"""
 
 import contextlib
+from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 from typing import cast
@@ -10,7 +15,7 @@ import torch.nn as nn
 from borzoi_pytorch import Borzoi
 from torch.utils.checkpoint import checkpoint
 
-from regrex.models.base import BaseModel, ModelConstraints
+from regrex.models.base import BaseModel, KernelGroup, ModelConstraints
 from regrex.models.enformer import load_pretrained_target_names
 from regrex.models.output_crop import ExactOutputCrop
 from regrex.utils.logger import setup_logger
@@ -284,6 +289,24 @@ class BorzoiWrapper(BaseModel):
         heads = cast(nn.ModuleDict, self.model._heads)
         with torch.amp.autocast("cuda", enabled=False):
             return {name: self.model.final_softplus(heads[name](embeddings.float())) for name in species}
+
+    @property
+    def regularization_groups(self) -> Mapping[str, tuple[KernelGroup, ...]]:
+        """Declare reference kernels, excluding separable kernels as in Keras 2.11."""
+        return {
+            "kernels": (
+                KernelGroup(
+                    ("model",),
+                    module_types=(nn.Conv1d,),
+                    exclude=("model._heads", "model.separable0", "model.separable1"),
+                ),
+                *(
+                    KernelGroup((f"model._heads.{species}",), module_types=(nn.Conv1d,), species=species)
+                    for species in self.output_heads
+                ),
+            ),
+            "transformer": (KernelGroup(("model.transformer",), module_types=(nn.Linear,)),),
+        }
 
     def forward(self, x):
         """

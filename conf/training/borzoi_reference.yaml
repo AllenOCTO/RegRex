@@ -1,0 +1,18 @@
+# @package _global_
+defaults:
+  - default
+  - /regularization/borzoi@_global_.regularization
+  - override /optimizer: adam
+  - _self_
+
+learning_rate: 6e-5
+
+optimizer:
+  weight_decay: 0.0
+
+scheduler:
+  total_iters: 20_000
+
+trainer:
+  gradient_clip_algorithm: norm
+  gradient_clip_val: 0.15

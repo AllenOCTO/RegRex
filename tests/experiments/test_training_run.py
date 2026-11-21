@@ -41,6 +41,7 @@ from regrex.models.borzoi import BorzoiWrapper
 from regrex.models.dilated_cnn import DilatedCNN
 from regrex.models.enformer import EnformerWrapper
 from regrex.models.head_adapters import AlphaGenomeAdapter, BorzoiAdapter, DilatedCNNAdapter, EnformerAdapter
+from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.batch_utils import process_single_batch
 from regrex.training.run_metadata import RUN_METADATA_KEY, data_digest
 from regrex.utils.global_state import preserved_global_state
@@ -484,6 +485,46 @@ def _replay_in_cli(exported: Path, out: Path) -> dict:
         finally:
             HydraConfig.instance().cfg = None
     return torch.load(out / "checkpoints" / "last.ckpt", map_location="cpu", weights_only=False)
+
+
+def test_kernel_l2_survives_export_replay_reload_and_head_adaptation(tmp_path: Path) -> None:
+    family = FAMILIES["dilated_cnn"]
+    conf = _config_dir(tmp_path, "dilated_cnn", family)
+    data = _data(tmp_path, family, TRACKS, "data")
+    overrides = [*bounded_overrides(cpu=True), "regularization.l2.kernels=0.2", "optimizer.weight_decay=0"]
+    model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
+    training = _training(model, data, family, conf, tmp_path / "api", overrides=overrides)
+    exported = training.to_yaml(tmp_path / "l2.yaml")
+    assert rexp.Training.from_yaml(exported)._composition.config.regularization.l2.kernels == 0.2
+    result = training.run()
+    saved = torch.load(result.last_checkpoint, map_location="cpu", weights_only=False)
+    cli = _replay_in_cli(exported, tmp_path / "cli")
+    assert saved["hyper_parameters"]["regularization_config"]["l2"]["kernels"] == 0.2
+    assert cli["state_dict"].keys() == saved["state_dict"].keys()
+    for name, value in saved["state_dict"].items():
+        torch.testing.assert_close(cli["state_dict"][name], value, rtol=0, atol=0)
+
+    restored = BaseLightningModule.load_from_checkpoint(result.last_checkpoint, map_location="cpu", weights_only=False)
+    assert restored.regularization(restored.model) > 0
+    without_penalty = BaseLightningModule(**{**saved["hyper_parameters"], "regularization_config": None})
+    without_penalty.load_state_dict(saved["state_dict"], strict=True)
+    torch.testing.assert_close(without_penalty.regularization(without_penalty.model), torch.tensor(0.0))
+
+    adapted = rr.Model(
+        "tiny_dilated_cnn",
+        checkpoint=result.last_checkpoint,
+        checkpoint_source="local",
+        head="dilated_cnn",
+        config_dirs=[conf],
+    )
+    finetuned = _training(adapted, data, family, conf, tmp_path / "adapted", overrides=overrides).run()
+    reloaded = BaseLightningModule.load_from_checkpoint(
+        finetuned.last_checkpoint, map_location="cpu", weights_only=False
+    )
+    assert isinstance(reloaded.model, DilatedCNNAdapter)
+    torch.testing.assert_close(
+        reloaded.regularization(reloaded.model), reloaded.regularization(reloaded.model.base_model)
+    )
 
 
 @pytest.mark.parametrize("start", ["declaration", "head_only_checkpoint"])
