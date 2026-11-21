@@ -643,7 +643,7 @@ class TestModelDimParameter:
 
 
 class TestFlashAttention:
-    """Test use_flash_attention opt-in and fallback behavior."""
+    """use_flash_attention builds flashzoi attention, and fails without flash-attn."""
 
     def test_disabled_by_default(self, mock_borzoi_from_hparams):
         """flashed kwarg should not be passed when use_flash_attention is False."""
@@ -652,10 +652,10 @@ class TestFlashAttention:
         call_kwargs = mock_borzoi_from_hparams.call_args[1]
         assert "flashed" not in call_kwargs
 
-    def test_falls_back_with_warning_when_unavailable(self, mock_borzoi_from_hparams, caplog):
-        """Should warn and use standard attention if flash-attn isn't installed."""
-        with patch("regrex.models.borzoi.importlib.util.find_spec", return_value=None):
-            with caplog.at_level("WARNING"):
+    def test_raises_when_flash_attn_is_not_installed(self, mock_borzoi_from_hparams):
+        """Requesting flashzoi without flash-attn fails instead of building standard Borzoi."""
+        with patch.dict(sys.modules, {"flash_attn": None}):  # `import flash_attn` raises ImportError
+            with pytest.raises(ImportError, match="use_flash_attention=True needs flash-attn"):
                 BorzoiWrapper(
                     output_heads={"human": 4},
                     input_length=512,
@@ -663,17 +663,31 @@ class TestFlashAttention:
                     output_bins=8,
                     use_flash_attention=True,
                 )
+        mock_borzoi_from_hparams.assert_not_called()
 
-        call_kwargs = mock_borzoi_from_hparams.call_args[1]
-        assert "flashed" not in call_kwargs
-        assert "flash-attn is not installed" in caplog.text
+    def test_raises_when_flash_attn_import_breaks(self, mock_borzoi_from_hparams):
+        """A flash-attn build that fails to load (e.g. ABI mismatch, OSError) also fails loudly."""
+        real_import = __import__
+
+        def broken_import(name, *args, **kwargs):
+            if name == "flash_attn":
+                raise OSError("undefined symbol: _ZN3c10")
+            return real_import(name, *args, **kwargs)
+
+        with patch("builtins.__import__", side_effect=broken_import):
+            with pytest.raises(ImportError, match="undefined symbol"):
+                BorzoiWrapper(
+                    output_heads={"human": 4},
+                    input_length=512,
+                    bin_size=32,
+                    output_bins=8,
+                    use_flash_attention=True,
+                )
+        mock_borzoi_from_hparams.assert_not_called()
 
     def test_enables_flashed_when_available(self, mock_borzoi_from_hparams):
         """Should forward flashed=True to Borzoi.from_hparams when flash-attn is installed."""
-        with (
-            patch("regrex.models.borzoi.importlib.util.find_spec", return_value=Mock()),
-            patch.dict(sys.modules, {"flash_attn": Mock()}),
-        ):
+        with patch.dict(sys.modules, {"flash_attn": Mock()}):
             BorzoiWrapper(
                 output_heads={"human": 4},
                 input_length=512,
@@ -684,25 +698,6 @@ class TestFlashAttention:
 
         call_kwargs = mock_borzoi_from_hparams.call_args[1]
         assert call_kwargs["flashed"] is True
-
-    def test_falls_back_with_warning_when_import_fails(self, mock_borzoi_from_hparams, caplog):
-        """Should warn and fall back if flash-attn is found but fails to import (e.g. ABI mismatch)."""
-        with (
-            patch("regrex.models.borzoi.importlib.util.find_spec", return_value=Mock()),
-            patch.dict(sys.modules, {"flash_attn": None}),
-            caplog.at_level("WARNING"),
-        ):
-            BorzoiWrapper(
-                output_heads={"human": 4},
-                input_length=512,
-                bin_size=32,
-                output_bins=8,
-                use_flash_attention=True,
-            )
-
-        call_kwargs = mock_borzoi_from_hparams.call_args[1]
-        assert "flashed" not in call_kwargs
-        assert "flash-attn could not be imported" in caplog.text
 
 
 class TestPredictOnDesign:
