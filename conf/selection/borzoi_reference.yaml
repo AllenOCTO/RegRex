@@ -1,0 +1,40 @@
+# @package _global_
+# Borzoi reference model selection: compose with `+selection=borzoi_reference`.
+#
+# Matches the baskerville trainer (calico/baskerville 3ecb8f6c6a) with calico/borzoi
+# examples/params.json (f10f8c79): stop_stat weighted_r_r2 = sum over species of
+# (r + 0.25 * R²), best model on strict improvement, train_epochs_min 130,
+# train_epochs_max 180, patience 30, norm_type batch-sync.
+#
+# Baskerville stops before epoch ei (0-based) when ei >= train_epochs_min and
+# unimproved > patience; Lightning EarlyStopping stops after an epoch whose wait count
+# reaches `patience`. With validation once per epoch the two agree for
+# min_epochs = train_epochs_min and patience = baskerville patience + 1 = 31;
+# MinEpochsEarlyStopping re-checks patience at each epoch after min_epochs instead of
+# latching a stop signal raised earlier. check_finite is off because baskerville counts a
+# NaN statistic as unimproved rather than stopping.
+#
+# The statistic is logged by regrex.training.metrics.PooledTrackPearsonR2, which
+# conf/metrics/profile_regression.yaml includes. The TF-era trainer behind the Borzoi
+# paper was not found; this is baskerville's PyTorch rule.
+#
+# sync_batchnorm converts BatchNorm to SyncBatchNorm under DDP; on one device Lightning
+# leaves BatchNorm unchanged and the setting has no effect.
+
+trainer:
+  min_epochs: 130
+  max_epochs: 180
+  sync_batchnorm: true
+
+callbacks:
+  model_checkpoint:
+    monitor: val__weighted_r_r2
+    mode: max
+    filename: '{epoch:02d}-{val__weighted_r_r2:.4f}'
+  early_stopping:
+    _target_: regrex.training.callbacks.MinEpochsEarlyStopping
+    monitor: val__weighted_r_r2
+    mode: max
+    min_delta: 0.0
+    patience: 31
+    check_finite: false
