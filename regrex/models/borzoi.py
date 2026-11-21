@@ -674,9 +674,23 @@ class BorzoiWrapper(BaseModel):
         return wrapper
 
 
-# Keras truncates its normal initialisers at two standard deviations; dividing by the std of a
-# unit normal truncated at +-2 restores the requested variance.
-_KERAS_TRUNCATED_NORMAL_STD = 0.87962566103423978
+def _truncated_unit_normal_std(bound: float) -> float:
+    """Standard deviation of a standard normal truncated to ``[-bound, bound]``.
+
+    ``Var = 1 - 2 * bound * pdf(bound) / (cdf(bound) - cdf(-bound))``; equals
+    ``scipy.stats.truncnorm.std(-bound, bound)``.
+    """
+    pdf = math.exp(-bound * bound / 2) / math.sqrt(2 * math.pi)
+    mass = math.erf(bound / math.sqrt(2))
+    return math.sqrt(1 - 2 * bound * pdf / mass)
+
+
+# Keras' truncated-normal ``VarianceScaling`` cuts draws at two standard deviations, which
+# shrinks their spread to 0.8796 of the requested std; Keras divides the std by this factor
+# (its literal ``.87962566103423978``, "scipy.stats.truncnorm.std(a=-2, b=2, loc=0., scale=1.)",
+# keras/initializers VarianceScaling) so the drawn std equals ``sqrt(scale / fan_in)``.
+_KERAS_TRUNCATION_BOUND = 2.0
+_KERAS_TRUNCATED_NORMAL_STD = _truncated_unit_normal_std(_KERAS_TRUNCATION_BOUND)
 
 
 def _keras_variance_scaling_(weight: torch.Tensor, scale: float, fan_in: int | None = None) -> None:
@@ -689,7 +703,8 @@ def _keras_variance_scaling_(weight: torch.Tensor, scale: float, fan_in: int | N
     if fan_in is None:
         fan_in, _ = nn.init._calculate_fan_in_and_fan_out(weight)
     std = math.sqrt(scale / fan_in) / _KERAS_TRUNCATED_NORMAL_STD
-    nn.init.trunc_normal_(weight, mean=0.0, std=std, a=-2.0 * std, b=2.0 * std)
+    bound = _KERAS_TRUNCATION_BOUND * std
+    nn.init.trunc_normal_(weight, mean=0.0, std=std, a=-bound, b=bound)
 
 
 def initialize_reference_weights(model: Borzoi) -> None:

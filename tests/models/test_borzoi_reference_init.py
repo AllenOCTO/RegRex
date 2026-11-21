@@ -19,7 +19,15 @@ from tests.models.test_borzoi_pretrained_loading import _human_only, _load, _wri
 
 SMALL = {"input_length": 8192, "bin_size": 32, "output_bins": 7, "dim": 64, "depth": 2, "heads": 2}
 TARGETS = [f"track_{i}" for i in range(300)]
-TRUNCATED_STD = 0.87962566103423978
+TRUNCATED_STD = 0.87962566103423978  # Keras' literal: scipy.stats.truncnorm.std(-2, 2)
+
+
+def test_truncation_factor_is_the_std_of_a_unit_normal_truncated_at_two():
+    assert borzoi_module._KERAS_TRUNCATED_NORMAL_STD == pytest.approx(TRUNCATED_STD, abs=1e-15)
+    draws = torch.nn.init.trunc_normal_(
+        torch.empty(2_000_000, dtype=torch.float64), a=-2.0, b=2.0, generator=torch.Generator().manual_seed(0)
+    )
+    assert draws.std().item() == pytest.approx(TRUNCATED_STD, rel=2e-3)
 
 
 def _build(weight_init: str, seed: int = 0) -> BorzoiWrapper:
