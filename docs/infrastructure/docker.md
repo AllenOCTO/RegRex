@@ -73,12 +73,33 @@ unbounded `torch>=2.8.0` — Dao-AILab's wheels are ABI-pinned to a specific tor
 version and fail with `undefined symbol` against anything else. Building from source
 instead compiles against whatever torch actually resolves, at the cost of a slow build.
 
+### Supported GPUs
+
+The image compiles kernels for the architectures in `FLASH_ATTN_CUDA_ARCHS`
+(default `80;90`). It ships no PTX, so a GPU is supported only if its
+architecture is listed:
+
+| GPU | Compute capability | Needs `FLASH_ATTN_CUDA_ARCHS` value | In default image |
+| --- | --- | --- | --- |
+| A100 | 8.0 | `80` | Yes |
+| L40, L40S | 8.9 | `80` | Yes |
+| H100, H200 | 9.0 | `90` | Yes |
+| B200 | 10.0 | `100` | No |
+| RTX 50xx | 12.0 | `120` | No |
+
+`flash-attn` accepts only `80`, `90`, `100` and `120`, and ignores
+`TORCH_CUDA_ARCH_LIST`. The build rejects any other value, then checks that the
+compiled extension contains kernels for every requested architecture. Each extra
+architecture adds roughly one more full build's worth of time.
+
 ```bash
-# Defaults target the L40S this was validated on. Override for other GPU generations,
-# e.g. --build-arg TORCH_CUDA_ARCH_LIST="9.0" for H100/H200, or widen the list
-# (e.g. "8.0;8.9;9.0") for an image portable across several GPU generations —
-# each additional arch roughly multiplies build time.
+# Default: A100, L40/L40S, H100, H200.
 docker build -f Dockerfile.flash-attn -t regrex:flash-attn .
+
+# Example: add Blackwell B200 and give a larger build host more parallel jobs.
+docker build -f Dockerfile.flash-attn \
+  --build-arg FLASH_ATTN_CUDA_ARCHS="80;90;100" --build-arg MAX_JOBS=4 \
+  -t regrex:flash-attn .
 
 docker run --rm --gpus all regrex:flash-attn \
   uv run --no-sync python -c "import torch, flash_attn; print(torch.__version__, flash_attn.__version__)"
@@ -92,7 +113,7 @@ against the locked torch instead of downloading a prebuilt wheel. To build outsi
 Docker, follow the same order:
 
 ```bash
-export FLASH_ATTENTION_FORCE_BUILD=TRUE TORCH_CUDA_ARCH_LIST="8.9" MAX_JOBS=4
+export FLASH_ATTENTION_FORCE_BUILD=TRUE FLASH_ATTN_CUDA_ARCHS="80;90" MAX_JOBS=2 NVCC_THREADS=2
 uv sync --group flash-attn --no-install-package flash-attn
 PATH="$PWD/.venv/bin:$PATH" uv sync --group flash-attn
 ```
@@ -105,7 +126,8 @@ the lockfile, sees it already satisfied, and returns in under a second. It does 
 re-download or recompile.
 
 !!! warning "Slow build"
-    Compiling flash-attn's CUDA kernels typically takes 15–40+ minutes depending on
-    `TORCH_CUDA_ARCH_LIST` breadth and `MAX_JOBS` parallelism (each `nvcc` job can use
-    several GB of RAM — lower `MAX_JOBS` on memory-constrained builders). Skip this
-    image unless you specifically need flashzoi.
+    Compiling flash-attn's CUDA kernels takes tens of minutes to hours, depending on
+    the number of architectures and on `MAX_JOBS`. Peak RAM is roughly
+    `MAX_JOBS × NVCC_THREADS × 5 GB` (about 20 GB with the defaults); lower
+    `MAX_JOBS` on smaller build hosts, or the compiler is killed for running out of
+    memory. Skip this image unless you specifically need flashzoi.
