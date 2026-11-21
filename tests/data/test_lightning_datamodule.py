@@ -656,18 +656,36 @@ class TestDataLoaders:
         with pytest.raises(ValueError, match="accumulate_grad_batches"):
             datamodule.train_dataloader()
 
-    @pytest.mark.parametrize("find_unused", [False, True])
-    def test_single_species_steps_require_ddp_find_unused_parameters(self, temp_paths, split_config, find_unused):
+    @pytest.mark.parametrize(
+        ("find_unused", "static_graph", "accepted"), [(False, False, False), (True, True, False), (True, False, True)]
+    )
+    def test_single_species_steps_require_ddp_find_unused_parameters(
+        self, temp_paths, split_config, find_unused, static_graph, accepted
+    ):
         datamodule = self._single_steps_datamodule(temp_paths, split_config)
         wrapped = MagicMock(spec=DistributedDataParallel)
         wrapped.find_unused_parameters = find_unused
+        wrapped.static_graph = static_graph
         datamodule.trainer = MagicMock(world_size=2, global_rank=0, accumulate_grad_batches=1)
         datamodule.trainer.strategy.model = wrapped
-        if find_unused:
+        if accepted:
             assert isinstance(datamodule.train_dataloader().sampler, SingleSpecieStepSampler)
         else:
             with pytest.raises(ValueError, match="find_unused_parameters"):
                 datamodule.train_dataloader()
+
+    def test_positional_arguments_keep_their_meaning(self, temp_paths, split_config):
+        """Regression: adding species_batching must not shift augmentations and later positional arguments."""
+        datamodule = ZarrDataModule(
+            temp_paths, "multi-species", ["human", "mouse"], split_config, 4, 0, False, False, None, 42, []
+        )
+        assert datamodule.augmentations == []
+        assert datamodule.species_batching == "paired"
+        with pytest.raises(TypeError):
+            ZarrDataModule(
+                temp_paths, "multi-species", ["human"], split_config, 4, 0, False, False, None, 42, [], "target",
+                True, None, 300, None, "single",
+            )  # fmt: skip
 
     @pytest.mark.parametrize(
         ("kwargs", "match"),

@@ -45,6 +45,10 @@ def test_two_ranks_cover_every_row_once_with_same_species_per_step():
     for species, size in SIZES.items():
         assert seen[species] == Counter(range(size)), species  # every row exactly once
     assert Counter(step.species for step in per_rank[0]) == {"human": 2, "mouse": 1}
+    assert SingleSpecieStepSampler(SIZES, 2, 42, num_replicas=2, rank=0).dropped_rows_per_species() == {
+        "human": 0,
+        "mouse": 0,
+    }
 
 
 def test_single_process_visits_every_row_once():
@@ -64,24 +68,44 @@ def test_order_replays_for_same_seed_and_epoch_and_changes_otherwise():
     assert species_order != sorted(species_order) and species_order != sorted(species_order, reverse=True)
 
 
-def test_last_batch_smaller_than_world_is_padded_from_an_earlier_step():
-    """5 rows, batch 1, two ranks: the third step pads rank 1 with a row from an earlier step."""
-    per_rank = _rank_steps({"human": 5}, batch_size=1, world=2)
-    assert [len(steps) for steps in per_rank] == [3, 3]
+def _assert_each_row_at_most_once(per_rank, sizes, left_out):
+    seen = _rows_seen(per_rank)
+    for species, size in sizes.items():
+        counts = seen.get(species, Counter())
+        assert set(counts.values()) <= {1}, (species, counts)  # no row repeats within an epoch
+        assert set(counts) <= set(range(size))
+        assert size - len(counts) == left_out[species], species
+
+
+@pytest.mark.parametrize("seed", [3, 42])
+def test_tail_smaller_than_world_is_dropped_not_padded(seed):
+    """5 rows, batch 1, two ranks: two steps, four rows exactly once, the fifth left out."""
+    per_rank = _rank_steps({"human": 5}, batch_size=1, world=2, seed=seed)
+    assert [len(steps) for steps in per_rank] == [2, 2]
     for rank0, rank1 in zip(*per_rank, strict=True):
         assert len(rank0.rows) == len(rank1.rows) == 1
-        assert rank0.rows != rank1.rows
-    seen = _rows_seen(per_rank)["human"]
-    assert set(seen) == set(range(5)) and sum(seen.values()) == 6  # one repeat (world - 1 at most)
+    _assert_each_row_at_most_once(per_rank, {"human": 5}, {"human": 1})
+    sampler = SingleSpecieStepSampler({"human": 5}, 1, seed, num_replicas=2, rank=0)
+    assert sampler.dropped_rows_per_species() == {"human": 1}
+    # The left-out row changes with the epoch's permutation.
+    left_out = []
+    for epoch in range(6):
+        seen = _rows_seen(_rank_steps({"human": 5}, batch_size=1, world=2, seed=seed, epoch=epoch))["human"]
+        left_out.append(next(iter(set(range(5)) - set(seen))))
+    assert len(set(left_out)) > 1
 
 
 def test_drop_last_drops_steps_with_short_rank_batches():
+    """7 and 3 rows, batch 2, two ranks: only human's full global batch remains; mouse gets no step."""
     per_rank = _rank_steps(SIZES, batch_size=2, world=2, drop_last=True)
-    assert [len(steps) for steps in per_rank] == [1, 1]  # only human's first full global batch
-    assert all(len(step.rows) == 2 for steps in per_rank for step in steps)
-    # Batch 1 never has a short rank batch, so drop_last keeps full coverage (published Borzoi datamodule).
-    seen = _rows_seen(_rank_steps(SIZES, batch_size=1, world=2, drop_last=True))
-    assert all(set(seen[species]) == set(range(size)) for species, size in SIZES.items())
+    assert [len(steps) for steps in per_rank] == [1, 1]
+    assert all(step.species == "human" and len(step.rows) == 2 for steps in per_rank for step in steps)
+    _assert_each_row_at_most_once(per_rank, SIZES, {"human": 3, "mouse": 3})
+    sampler = SingleSpecieStepSampler(SIZES, 2, 42, num_replicas=2, rank=0, drop_last=True)
+    assert sampler.dropped_rows_per_species() == {"human": 3, "mouse": 3}
+    # Batch 1 never has a short rank batch, so drop_last only removes tails smaller than the world.
+    per_rank = _rank_steps(SIZES, batch_size=1, world=2, drop_last=True)
+    _assert_each_row_at_most_once(per_rank, SIZES, {"human": 1, "mouse": 1})
 
 
 def test_paired_sampler_fails_the_coverage_witness():

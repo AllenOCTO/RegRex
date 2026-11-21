@@ -919,7 +919,7 @@ class MultiSpecieEpochSampler(Sampler[dict[str, int]]):
 
 
 class SingleSpecieStepSampler(DistributedSampler):
-    """Yield one single-species batch per optimizer step, covering every training row each epoch.
+    """Yield one single-species batch per optimizer step, using each training row at most once per epoch.
 
     Use for: multi-species training where each optimizer step sees one species (Baskerville-style
     batches), selected with ``ZarrDataModule(species_batching="single")``.
@@ -930,12 +930,14 @@ class SingleSpecieStepSampler(DistributedSampler):
     rank derives the same step list and takes its own contiguous slice of each global batch, so all
     ranks train the same species at every step on disjoint rows.
 
-    Incomplete global batches: a species' last global batch keeps its ``r`` remaining rows and is
-    split as evenly as possible across ranks (per-rank sizes differ by at most one). When
-    ``r < num_replicas`` it is padded with the first rows of that species' permutation, which lie in
-    an earlier global batch, so each rank still gets one row; this repeats at most
-    ``num_replicas - 1`` rows per species per epoch, and none on a single process. With
-    ``drop_last`` a step is dropped when any rank's batch would be smaller than ``batch_size``.
+    No row is repeated within an epoch. Incomplete global batches: a species' last global batch
+    keeps its ``r`` remaining rows and is split as evenly as possible across ranks (per-rank sizes
+    differ by at most one). When ``r < num_replicas`` some rank would get no row, so that tail is
+    dropped: at most ``num_replicas - 1`` rows per species per epoch go unseen (none on a single
+    process), and the permutation makes them different rows each epoch. With ``drop_last`` a step
+    is also dropped when any rank's batch would be smaller than ``batch_size``. Each epoch logs the
+    dropped row count per species. Uneven per-rank sizes are reweighted in the training step so the
+    gradient is the global supervised mean.
 
     Each yielded item is a :class:`SpeciesRows` batch index for this rank, so the DataLoader is
     built with ``batch_size=None``. Subclassing :class:`~torch.utils.data.DistributedSampler` makes
@@ -1002,9 +1004,7 @@ class SingleSpecieStepSampler(DistributedSampler):
         batches = []
         for start in range(0, size, width):
             batch = rows[start : start + width]
-            if len(batch) < self.num_replicas:
-                batch = np.concatenate([batch, rows[: self.num_replicas - len(batch)]])
-            if self.drop_last and len(batch) < width:
+            if len(batch) < self.num_replicas or (self.drop_last and len(batch) < width):
                 continue
             batches.append(batch)
         return batches
@@ -1019,6 +1019,13 @@ class SingleSpecieStepSampler(DistributedSampler):
         ]
         return [steps[i] for i in rng.permutation(len(steps))]
 
+    def dropped_rows_per_species(self) -> dict[str, int]:
+        """Training rows per species that this epoch's steps leave out (see the class docstring)."""
+        return {
+            species: size - sum(len(batch) for batch in self._global_batches(size))
+            for species, size in self.dataset_sizes.items()
+        }
+
     def steps_per_species(self) -> dict[str, int]:
         """Optimizer steps each species contributes per epoch."""
         return {species: len(self._global_batches(size)) for species, size in self.dataset_sizes.items()}
@@ -1031,7 +1038,10 @@ class SingleSpecieStepSampler(DistributedSampler):
     def __iter__(self) -> Iterator[SpeciesRows]:  # type: ignore[override]
         steps = self.epoch_steps()
         if self.rank == 0:
-            logger.info(f"Epoch {self.epoch}: {len(steps):,} single-species steps per rank {self.steps_per_species()}")
+            logger.info(
+                f"Epoch {self.epoch}: {len(steps):,} single-species steps per rank {self.steps_per_species()}; "
+                f"rows left out {self.dropped_rows_per_species()}"
+            )
         for species, batch in steps:
             yield SpeciesRows(species, self._rank_rows(batch))
 

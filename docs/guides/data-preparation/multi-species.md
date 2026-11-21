@@ -425,8 +425,8 @@ seed: ${seed}
 
 `species_batching: paired` (the default) bundles every species into each step and averages their
 losses. `species_batching: single` follows Baskerville's `MultiSampler`: each optimizer step trains
-on a batch of one species, with that species' loss alone, and each epoch visits every training row
-of every species once.
+on a batch of one species, with that species' loss alone. Each epoch uses every training row of
+every species at most once: no row repeats, and only short tails are left out (below).
 
 ```bash
 uv run python regrex/train.py ... ++data.species_batching=single trainer=ddp
@@ -437,7 +437,7 @@ uv run python regrex/train.py ... ++data.species_batching=single trainer=ddp
     `train__loss__human` and `train__mae__mouse` are logged once per epoch, with no `_step`
     columns. The per-step training loss is `train__loss_step`: the loss of the one species
     trained in that step. The epoch log line `Epoch N: ... single-species steps per rank
-    {...}` gives the number of steps per species.
+    {...}; rows left out {...}` gives the steps and the left-out rows per species.
 
     Why: Lightning re-emits a key's last step value on every later step until the epoch
     ends. Per-species step columns would therefore repeat a stale mouse value on every
@@ -451,19 +451,27 @@ uv run python regrex/train.py ... ++data.species_batching=single trainer=ddp
   step on disjoint rows.
 - **Incomplete global batches.** A species' last global batch keeps its remaining rows, split
   across ranks as evenly as possible (per-rank sizes differ by at most one). If fewer rows remain
-  than there are ranks, the batch is padded with rows from that species' first batch, repeating
-  at most `world size − 1` rows per species per epoch (none on one process). `drop_last: true`
-  drops a step whose per-rank batch would be smaller than `batch_size`; with `batch_size: 1`
-  (the `published` datamodule) nothing is dropped. Each epoch logs its steps per species.
+  than there are ranks, some rank would get no row, so those rows are left out of that epoch: at
+  most `world size − 1` rows per species per epoch (none on one process), a different subset
+  each epoch because the permutation changes. Example: 5 rows, `batch_size: 1`, two GPUs give
+  two steps over four rows. `drop_last: true` also leaves out a step whose per-rank batch would
+  be smaller than `batch_size`, so with `batch_size > 1` it can drop a whole tail (7 and 3 rows,
+  `batch_size: 2`, two GPUs: 4 human rows and no mouse step). With `batch_size: 1` (the
+  `published` datamodule) it changes nothing.
+- **Uneven rank batches.** DDP averages gradients equally over ranks, so on a 2:1 split the lone
+  row would count twice. Each rank's loss is scaled by its share of the step's supervised units,
+  so the update and the logged `train__loss_step` equal those of one process holding the whole
+  global batch.
 - **Steps per epoch.** Paired mode takes about `min(rows) / (batch_size × world size)` steps, each
-  over every species. Single mode takes `Σ ceil(rows_s / (batch_size × world size))` steps, each
-  over one species. For human and mouse the epoch therefore has more, cheaper steps, and
+  over every species. Single mode takes about `Σ rows_s / (batch_size × world size)` steps (one
+  per global batch, minus left-out tails), each over one species. For human and mouse the epoch therefore has more, cheaper steps, and
   step-based schedules (warmup, decay) and `gradient_clip_val` act per single-species step: a
   20,000-step warmup ends after fewer epochs than in paired mode.
 - **Requirements.** `mode: multi-species`, `samples_per_specie: null` and
   `trainer.accumulate_grad_batches: 1`. Under DDP the other species' heads receive no gradient
-  in a step, so use `trainer=ddp` (`find_unused_parameters: true`); a DDP strategy without it
-  fails before training starts. Every species needs at least one training row per rank.
+  in a step, so use `trainer=ddp` (`find_unused_parameters: true`, `static_graph: false`).
+  A DDP strategy without `find_unused_parameters`, or with `static_graph`, fails before training
+  starts, because which heads go unused changes from step to step. Every species needs at least one training row per rank.
 - **Unchanged.** Validation and test loaders, and the paired default.
 
 ### 8. Understanding the splits
