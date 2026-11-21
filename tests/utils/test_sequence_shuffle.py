@@ -5,6 +5,9 @@ strings and hand-computed fractions, never from a second call of the code under 
 """
 
 import itertools
+import os
+import subprocess
+import sys
 from collections import Counter
 
 import numba
@@ -255,19 +258,48 @@ def test_mask_is_part_of_row_identity():
 
 
 def test_results_do_not_depend_on_thread_count():
+    """The kernel runs on torch's intra-op thread count; any count gives the same shuffles."""
     if numba.config.NUMBA_NUM_THREADS < 2:
         pytest.skip("numba has a single thread available")
     rows = _rows(ROW_A, ROW_B, ROW_C)
-    previous = numba.get_num_threads()
+    previous = torch.get_num_threads()
     try:
-        numba.set_num_threads(1)
+        torch.set_num_threads(1)
         single = [dinucleotide_shuffle(rows, 9, seed=3), mononucleotide_shuffle(rows, 9, seed=3)]
-        numba.set_num_threads(numba.config.NUMBA_NUM_THREADS)
+        torch.set_num_threads(numba.config.NUMBA_NUM_THREADS)
         multi = [dinucleotide_shuffle(rows, 9, seed=3), mononucleotide_shuffle(rows, 9, seed=3)]
     finally:
-        numba.set_num_threads(previous)
-    assert numba.get_num_threads() == previous
+        torch.set_num_threads(previous)
     assert all(torch.equal(a, b) for a, b in zip(single, multi, strict=True))
+
+
+_THREAD_PROBE = """
+import torch
+from regrex.utils.sequence_shuffle import dinucleotide_shuffle, mononucleotide_shuffle
+
+before = torch.get_num_threads()
+rows = torch.tensor([[0, 1, 2, 3, 0, 1, 2, 3]])
+dinucleotide_shuffle(rows, 2, seed=0)
+mononucleotide_shuffle(rows, 2, seed=0)
+print(before, torch.get_num_threads())
+"""
+
+
+def test_first_shuffle_in_a_process_leaves_torch_threads_unchanged():
+    """numba's OpenMP pool shares torch's runtime and, when the first parallel shuffle starts it,
+    would raise torch's thread count to the CPU count despite ``OMP_NUM_THREADS``; training after
+    a shuffle would then differ from the same training in a fresh process. Only a fresh process
+    has not started the pool yet."""
+    if numba.config.NUMBA_NUM_THREADS < 2:
+        pytest.skip("numba has a single thread available")
+    probe = subprocess.run(
+        [sys.executable, "-c", _THREAD_PROBE],
+        env={**os.environ, "OMP_NUM_THREADS": "1"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert probe.stdout.split() == ["1", "1"], probe.stdout
 
 
 # ---------------------------------------------------------------------------
