@@ -84,6 +84,19 @@ docker run --rm --gpus all regrex:flash-attn \
   uv run --no-sync python -c "import torch, flash_attn; print(torch.__version__, flash_attn.__version__)"
 ```
 
+The image installs `ninja` (from the same group) before building `flash-attn`.
+Because `flash-attn` builds without isolation, it sees only what is already in the
+venv, and without `ninja` torch compiles the kernels serially and ignores `MAX_JOBS`.
+It also sets `FLASH_ATTENTION_FORCE_BUILD=TRUE` so `flash-attn`'s `setup.py` compiles
+against the locked torch instead of downloading a prebuilt wheel. To build outside
+Docker, follow the same order:
+
+```bash
+export FLASH_ATTENTION_FORCE_BUILD=TRUE TORCH_CUDA_ARCH_LIST="8.9" MAX_JOBS=4
+uv sync --group flash-attn --no-install-package flash-attn
+PATH="$PWD/.venv/bin:$PATH" uv sync --group flash-attn
+```
+
 The slow part only happens once, at image build time. `flash-attn` is a normal
 `uv.lock`-pinned package once built — any later
 `uv sync --frozen --no-dev --group flash-attn` (e.g. in a container started from this

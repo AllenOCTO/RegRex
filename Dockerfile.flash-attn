@@ -48,16 +48,27 @@ WORKDIR /work/RegRex
 #
 # MAX_JOBS: each nvcc job can use several GB of RAM; flash-attn's own docs recommend
 # 4 on memory-constrained builders. Raise it on a beefier build host to cut wall time.
+#
+# FLASH_ATTENTION_FORCE_BUILD: without it, flash-attn's setup.py tries to download a
+# prebuilt GitHub wheel and only compiles if that fails; force the source build so
+# the extension always matches the locked torch.
 ARG TORCH_CUDA_ARCH_LIST="8.9"
 ARG MAX_JOBS="4"
 ENV TORCH_CUDA_ARCH_LIST=${TORCH_CUDA_ARCH_LIST}
 ENV MAX_JOBS=${MAX_JOBS}
+ENV FLASH_ATTENTION_FORCE_BUILD=TRUE
 
-# Base deps (including torch) first so this layer is cached unless the manifests
-# change, then the flash-attn group -- kept as its own step since it is the slow,
-# rarely-invalidated part of the build.
+# flash-attn builds without isolation (tool.uv.no-build-isolation-package), so its
+# build sees only what is already in the venv. torch's BuildExtension needs `ninja`
+# on PATH; without it, it falls back to a serial distutils build that ignores MAX_JOBS.
+# Put the venv on PATH so the build finds the venv's ninja.
+ENV PATH="/work/RegRex/.venv/bin:$PATH"
+
+# Base deps (including torch) plus the rest of the flash-attn group (ninja) first,
+# so this layer is cached unless the manifests change. flash-attn itself is then
+# built in its own step since it is the slow, rarely-invalidated part of the build.
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-install-project --no-dev
+RUN uv sync --frozen --no-install-project --no-dev --group flash-attn --no-install-package flash-attn
 RUN uv sync --frozen --no-install-project --no-dev --group flash-attn
 
 # Copy the rest of the project and install the package into the same env.
