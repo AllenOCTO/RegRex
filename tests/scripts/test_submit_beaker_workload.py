@@ -203,6 +203,36 @@ def test_gpu_tests_requires_explicit_gpu_count(monkeypatch: pytest.MonkeyPatch) 
         submit_beaker_workload.main()
 
 
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        ([], ("tests/",)),
+        (
+            ["--tests", "tests/a.py::test_x", "--tests", "tests/b.py::test_y"],
+            ("tests/a.py::test_x", "tests/b.py::test_y"),
+        ),
+        (["--tests", "tests/a.py", "tests/b.py", "--tests", "tests/c.py"], ("tests/a.py", "tests/b.py", "tests/c.py")),
+    ],
+)
+def test_repeated_tests_flags_accumulate(
+    monkeypatch: pytest.MonkeyPatch, arguments: list[str], expected: tuple[str, ...]
+) -> None:
+    """A repeated ``--tests`` adds to the selection instead of replacing it."""
+    submitted = []
+    monkeypatch.setattr(
+        submit_beaker_workload, "build_experiment_spec", lambda config, _name: submitted.append(config.tests)
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["submit_beaker_workload.py", "gpu-tests", *COMMON_ARGS, "--gpu-count", "1", "--dry-run", *arguments],
+    )
+
+    submit_beaker_workload.main()
+
+    assert submitted == [expected]
+
+
 def test_gpu_count_comes_from_manifest(tmp_path: Path) -> None:
     manifest = tmp_path / "manifest.yaml"
     manifest.write_text(

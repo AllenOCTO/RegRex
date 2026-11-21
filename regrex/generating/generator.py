@@ -320,6 +320,31 @@ class MultiModelDesignOracle(torch.nn.Module):
         return context
 
 
+def _tensors_on_cpu(value: Any) -> Any:
+    """Return *value* with every tensor in dicts, lists and tuples detached and moved to the CPU.
+
+    Detaching releases the optimization graph, which would otherwise keep
+    accelerator memory alive for as long as the result is held. Named tuples and
+    PyTorch's named results (``torch.return_types``) keep their type and field
+    names. Other objects, such as live losses or a provider's own dataclasses,
+    are returned unchanged with their tensors where they were.
+    """
+    if isinstance(value, torch.Tensor):
+        return value.detach().cpu()
+    if isinstance(value, dict):
+        return {key: _tensors_on_cpu(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_tensors_on_cpu(item) for item in value]
+    if isinstance(value, tuple):
+        items = [_tensors_on_cpu(item) for item in value]
+        if hasattr(value, "_fields"):  # collections.namedtuple / typing.NamedTuple
+            return type(value)(*items)
+        if hasattr(type(value), "n_sequence_fields"):  # torch.return_types structseq
+            return type(value)(items)
+        return tuple(items)
+    return value
+
+
 class SequenceGenerator:
     """Optimizes short sequences using a selected method and one or more oracle models.
 
@@ -676,11 +701,21 @@ class SequenceGenerator:
             candidate and they are sorted best first, otherwise
             :data:`CANDIDATE_ORDER_SAMPLE` for draws in the order they were taken.
             The saved filenames and headers use the same word.
+            Tensors the generator returns, directly or inside dicts, lists and
+            tuples, are detached and on the CPU whichever device ran the search;
+            ``generation_params["device"]`` names that device, including its
+            index. Other objects keep their tensors where they are: optimizer
+            components in ``generation_params["method_params"]``, such as a live
+            output loss, stay on that device, and custom objects in provider
+            metadata are returned as the provider supplied them.
         """
         configured_device = self.device
         device = torch.device(
             configured_device if configured_device is not None else ("cuda" if torch.cuda.is_available() else "cpu")
         )
+        if device.type == "cuda" and device.index is None:
+            # Record the GPU that actually runs the search, not whichever is current later.
+            device = torch.device("cuda", torch.cuda.current_device())
         logger.info("Device: %s", device)
         with execution_randomness(self.seed, device) as randomness:
             return self._generate(target_indices, randomness, device)
@@ -1144,6 +1179,10 @@ class SequenceGenerator:
             edit_pct = 100.0 * edit_counts[i].item() / design_length
             logger.info(f"  Seq {i + 1}: {edit_counts[i].item()} edits ({edit_pct:.1f}% of {design_length} bp)")
 
+        # Results leave on the CPU whatever device ran the search, so callers and
+        # writers never depend on where the oracle happened to execute.
+        results = _tensors_on_cpu(results)
+
         # The entry-state digest identifies stochastic execution; the realized values
         # also distinguish providers/models with independently owned random generators.
         results["generation_params"]["realization"] = content_fingerprint(
@@ -1311,7 +1350,10 @@ class SequenceGenerator:
         settings["input"]["separate_initialization"] = self.initialization_sequence_provider is not None
         parameters = results["generation_params"]
         settings["max_iter"] = parameters["max_iter"]
-        settings["device"] = parameters["device"]
+        # Replay follows the request: null keeps automatic selection, so a record
+        # written on a GPU host still replays where no GPU is visible.
+        settings["device"] = None if self.device is None else str(self.device)
+        settings["executed_device"] = parameters["device"]
         settings["method_params"] = parameters["method_params"]
         settings["max_edits"] = parameters["max_edits"]
         settings["hard_edit_budget_fraction"] = parameters["hard_edit_budget_fraction"]
