@@ -22,6 +22,7 @@ from regrex.data.loading.zarr_dataset import (
 from regrex.data.storage.annotation_access import publish_frame
 from regrex.data.storage.annotations import InvalidAnnotationError, MissingAnnotationError
 from regrex.data.storage.dataset_store import read_inventory, stamp_schema_version
+from regrex.data.storage.store_arrays import SelectedTrackReader
 from regrex.data.storage.target_storage import (
     TARGET_MATERIALIZATIONS_ATTR,
     TARGET_PIPELINE_FINGERPRINT_ATTR,
@@ -128,7 +129,7 @@ def test_selection_batches_equal_stored_subset(tmp_path, augmented, monkeypatch)
         assert actual_params.track_names == tuple(names)
         torch.testing.assert_close(actual_params.scale, params.select(indices).scale)
 
-    # Observe the actual Zarr read result, not a tensor sliced after reading all tracks.
+    # Observe the actual Zarr reads: one basic slice spanning the selected tracks' only chunk.
     reads = []
     original = zarr.Array.get_orthogonal_selection
 
@@ -147,7 +148,27 @@ def test_selection_batches_equal_stored_subset(tmp_path, augmented, monkeypatch)
         for key in ("seq", "target", "target_mask", "content_mask", "index", "shift", "reverse_complemented"):
             torch.testing.assert_close(batch[key], reference[key], rtol=0, atol=0)
     assert len(reads) == 3
-    assert all(np.array_equal(selection[2], indices) and shape == (4, 3) for selection, shape in reads)
+    assert all(selection[2] == slice(0, 4) and shape == (4, 4) for selection, shape in reads)
+
+
+@pytest.mark.parametrize("sharded", [False, True])
+def test_selected_track_reads_decode_only_chunks_holding_selected_tracks(tmp_path, sharded):
+    values = np.arange(3 * 5 * 10, dtype=np.float32).reshape(3, 5, 10)
+    layout = {"shards": (1, 5, 10), "chunks": (1, 5, 2)} if sharded else {"chunks": (1, 5, 2)}
+    target = zarr.create_array(tmp_path / "target.zarr", shape=values.shape, dtype=values.dtype, **layout)
+    target[:] = values
+    tracks = [7, 2, 3, 6]
+    read = SelectedTrackReader(target, tracks)
+    # Track chunks 1 and 3 hold the selection; chunk 2 between them is never decoded.
+    assert read.slices == (slice(2, 4), slice(6, 8))
+    np.testing.assert_array_equal(read(1), values[1][:, tracks])
+
+
+@pytest.mark.parametrize(("tracks", "error"), [([], ValueError), ([1, 1], ValueError), ([10], IndexError)])
+def test_selected_track_reader_rejects_bad_positions(tmp_path, tracks, error):
+    target = zarr.create_array(tmp_path / "target.zarr", shape=(1, 5, 10), dtype="f4", chunks=(1, 5, 2))
+    with pytest.raises(error):
+        SelectedTrackReader(target, tracks)
 
 
 def test_sequence_selection_precedes_specificity_and_preserves_view_order(tmp_path):

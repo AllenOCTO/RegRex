@@ -24,7 +24,7 @@ from regrex.data.storage.data_view import selected_positions, selection_for_spec
 from regrex.data.storage.dataset import resolve_store_path
 from regrex.data.storage.dataset_store import AnnotationInventory, open_store, read_inventory
 from regrex.data.storage.sequence_inputs import sequence_padding, validated_counts
-from regrex.data.storage.store_arrays import stored_shift_pad, validate_species_arrays
+from regrex.data.storage.store_arrays import SelectedTrackReader, stored_shift_pad, validate_species_arrays
 from regrex.data.storage.target_storage import resolve_target_array
 from regrex.data.storage.validation_session import ValidationSession
 from regrex.data.targets.target_geometry import resolve_target_coordinates
@@ -251,6 +251,9 @@ class SingleSpecieDataset(Dataset):
         # Get arrays. The required tracks annotation is the authoritative target-label source.
         self.sequences = self.specie_group["seq"]
         self.targets = resolve_target_array(self.specie_group, target_array, track_names=self._stored_celltype_names)
+        self._read_selected_tracks = (
+            SelectedTrackReader(self.targets, self.track_indices) if self.track_indices is not None else None
+        )
 
         # shift_pad is the flank (bases) stored on each side of the model-input window.
         self.shift_pad = stored_shift_pad(self.sequences, label=f"[{species}]")
@@ -673,9 +676,7 @@ class SingleSpecieDataset(Dataset):
             stored_seq = torch.from_numpy(self.sequences[zarr_idx])
 
         target = torch.from_numpy(
-            self.targets[zarr_idx]
-            if self.track_indices is None
-            else self.targets.oindex[zarr_idx, :, self.track_indices]
+            self.targets[zarr_idx] if self._read_selected_tracks is None else self._read_selected_tracks(zarr_idx)
         )
 
         # Compute geometric content_mask (L_wide,) and target_mask (T,) from
