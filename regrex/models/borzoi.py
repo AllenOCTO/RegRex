@@ -1,6 +1,5 @@
 """Borzoi wrapper."""
 
-import importlib.util
 from pathlib import Path
 
 import torch
@@ -85,33 +84,32 @@ class BorzoiWrapper(BaseModel):
             bin_size: Base pairs per output bin.
             output_bins: Number of output bins.
             dim: Model hidden dimension.
-            use_flash_attention: Use flash-attention kernels (``flashzoi``) instead of
-                standard attention. Requires the optional ``flash-attn`` package
-                (run ``uv sync`` first, then ``uv sync --group flash-attn``); falls
-                back to standard attention with a warning if it is not installed.
+            use_flash_attention: Build flashzoi attention (``flash_attn`` multi-head attention
+                with rotary embeddings) instead of Borzoi's relative-position attention.
+                It is a different architecture: Borzoi weights do not load into it, and it
+                runs only in fp16/bf16. Requires the optional ``flash-attn`` package
+                (run ``uv sync`` first, then ``uv sync --group flash-attn``).
+
+        Raises:
+            ImportError: ``use_flash_attention=True`` and ``flash-attn`` cannot be imported.
             **borzoi_kwargs: Extra kwargs forwarded to ``Borzoi.from_hparams``.
         """
         super().__init__()
 
         if use_flash_attention:
-            if importlib.util.find_spec("flash_attn") is None:
-                logger.warning(
-                    "use_flash_attention=True but flash-attn is not installed; "
-                    "falling back to standard attention. Run `uv sync` first, then "
-                    "`uv sync --group flash-attn`."
+            try:
+                import flash_attn  # noqa: F401
+            except (ImportError, OSError) as exc:
+                # No fallback: flashzoi attention (rotary, flash_attn MHA) is a different architecture
+                # from Borzoi's, so standard attention would train another model than the one configured.
+                msg = (
+                    f"use_flash_attention=True needs flash-attn, which could not be imported ({exc}). "
+                    "Use the Dockerfile.flash-attn image, or run `uv sync` and then `uv sync --group flash-attn`; "
+                    "set use_flash_attention=false for standard Borzoi attention."
                 )
-            else:
-                try:
-                    import flash_attn  # noqa: F401
-                except (ImportError, OSError) as exc:
-                    logger.warning(
-                        "use_flash_attention=True but flash-attn could not be imported (%s); "
-                        "falling back to standard attention. Run `uv sync` first, then "
-                        "`uv sync --group flash-attn`.",
-                        exc,
-                    )
-                else:
-                    borzoi_kwargs["flashed"] = True
+                logger.error(msg)
+                raise ImportError(msg) from exc
+            borzoi_kwargs["flashed"] = True
 
         self.output_heads = output_heads
         self.is_single_head = len(output_heads) == 1
