@@ -37,6 +37,7 @@ from regrex._config.recipes import _obligations
 from regrex._config.requirements import RuleResult, evaluate_training
 from regrex._config.task import _mapping, _requires, _task_keys, _validate_task_config
 from regrex.data.storage.data_view import escape_config_literals
+from regrex.losses.regularization import KernelL2
 from regrex.models._model_binding import BoundModel, ModelConfig, bind_model, model_config, replay_reason
 from regrex.models._model_state import _ModelState
 from regrex.utils.logger import setup_logger
@@ -74,6 +75,7 @@ _DATA_VIEW_KEYS = ("zarr_root", "mode", "species", "split_config", "selection")
 # Values the Model, Data and task own; an override would describe objects other than the run's.
 _OWNED_PATHS = (
     "model",
+    "model_regularization",
     *(f"finetuning.{key}" for key in _MODEL_FINETUNING_KEYS),
     *(f"data.{key}" for key in _DATA_VIEW_KEYS),
     "data.target_array",
@@ -388,6 +390,9 @@ def compose_training(
     with open_dict(config):
         _apply_task(config, task, origins)
         _apply_model(config, described, origins)
+        if model.declaration is not None and model.declaration.regularization_defaults is not None:
+            config.model_regularization = dict(model.declaration.regularization_defaults)
+            origins["model_regularization"] = "model"
         _apply_data(config, data, species, target_array, origins)
         _apply_controls(config, controls, origins)
     _apply_value_overrides(config, values)
@@ -493,6 +498,7 @@ def _default_setup(bound: BoundModel) -> str:
 
 def _check_setup(config: DictConfig, source: str, bound: BoundModel) -> None:
     """Reject a final composed config (*source* describes it) that Training cannot run or that misfits the Model."""
+    KernelL2(config.get("regularization"))
     if _select(config, "two_stage.enabled"):
         raise _config_error(
             NotImplementedError,

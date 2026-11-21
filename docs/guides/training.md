@@ -300,17 +300,30 @@ uv run python regrex/train.py \
 
 ### CREsted-style DilatedCNN
 
-Use the CREsted model preset with Adam so its explicit convolution kernel L2
-regularization is not duplicated by optimizer weight decay:
+Selecting the CREsted model applies `1e-5 * sum(weight**2)` to the stem and
+dilated convolution kernels. Optimizer selection is separate: the default
+training setup uses AdamW, while `training=crested` selects Adam without weight
+decay:
 
 ```bash
 uv run python regrex/train.py \
         model=crested \
         task=peak_regression_poisson \
-        optimizer=adam \
+        training=crested \
         data=demo/single_species datamodule=demo/default \
         trainer.max_epochs=5 \
         name=crested_test
+```
+
+In Python, pass `config="crested"` to select Adam without weight decay. Kernel
+L2 defaults to `1e-5` with or without that argument. Here `data` is a
+`regrex.Data` selection with a split and scalar targets:
+
+```python
+from regrex import Model
+from regrex.experiments import Training
+
+training = Training(model=Model("crested"), data=data, task="peak_regression_poisson", config="crested")
 ```
 
 For a reusable training config, compose the same options from `config_train`:
@@ -320,7 +333,7 @@ defaults:
     - config_train
     - override model: crested
     - override task: peak_regression_poisson
-    - override optimizer: adam
+    - override training: crested
     - _self_
 ```
 
@@ -328,16 +341,34 @@ defaults:
 
 ```bash
 uv run python regrex/train.py \
-    model=borzoi \
+    model=borzoi training=borzoi_reference \
     data=single_species datamodule=profile \
     trainer.max_epochs=5 \
     name=borzoi_test
 ```
 
+The Borzoi model preset applies the
+[published Borzoi example's](https://github.com/calico/borzoi/blob/main/examples/params.json)
+L2 coefficients by default: `2e-8` for general kernels and `1e-8` for transformer
+kernels. This applies to `model=borzoi` on the CLI and `Model("borzoi")` in
+Python without changing the optimizer. Select `training=borzoi_reference`
+or pass `config="borzoi_reference"` in Python to also use Adam at `6e-5` with
+no weight decay, 20,000 optimizer steps of linear warmup, and global
+gradient-norm clipping at `0.15`.
+
+The preset does not select the loss or augmentation. The command above uses
+plain Poisson loss and reverse complementation without shifts. To approximate
+the reference recipe more closely, select `loss=poisson_multinomial` (which uses
+`total_weight=0.2`) and, with compatible split annotations and stored shift flanks,
+`datamodule=published` (reverse complementation and shifts up to 3 bp). The preset
+does not match the reference batch size, epoch limits, or early-stopping settings;
+it is a starting point for comparisons, not a reproduction of the published run.
+
 #### Borzoi reference selection
 
-`+selection=borzoi_reference` selects and stops like the Borzoi reference trainer
-(baskerville, with calico/borzoi `examples/params.json`):
+`+selection=borzoi_reference` adds the reference epoch limits, model selection and
+early stopping that `training=borzoi_reference` leaves out. It selects and stops like
+the Borzoi reference trainer (baskerville, with calico/borzoi `examples/params.json`):
 
 - checkpointing and early stopping monitor `val__weighted_r_r2` in max mode, with
   `min_delta: 0`;
@@ -354,7 +385,8 @@ initialisation. Pretrained and checkpoint weights are never reinitialised.
 uv run python regrex/train.py \
     model=borzoi model.weight_init=reference \
     data=borzoi_paper datamodule=published data.zarr_root=/path/to/dataset.zarr \
-    trainer=ddp trainer.devices=8 \
+    loss=poisson_multinomial \
+    training=borzoi_reference trainer=ddp trainer.devices=8 \
     +selection=borzoi_reference \
     name=borzoi_reference
 ```
@@ -393,6 +425,43 @@ bias is constant across epochs. It affects every validation metric.
 
 Precision stays at the default `trainer.precision=bf16-mixed`. Use
 `trainer.precision=16-mixed` or `trainer.precision=32-true` to override it.
+
+### Kernel L2 regularization
+
+Explicit L2 is a training loss term, separate from optimizer weight decay. It is
+disabled by default unless the selected model or training preset supplies a
+coefficient. To disable CREsted's kernel penalty, set
+`regularization.l2.kernels=0`. For Borzoi, also set
+`regularization.l2.transformer=0`. You can set custom coefficients through
+training overrides, for example:
+
+```yaml
+regularization:
+  l2:
+    kernels: 2e-8
+    transformer: 1e-8
+optimizer:
+  weight_decay: 0.0
+```
+
+The same keys work in Python `Training(..., overrides=[...])` and on the CLI:
+`regularization.l2.kernels=2e-8 regularization.l2.transformer=1e-8 optimizer.weight_decay=0`.
+For DilatedCNN, only the `kernels` group is supported; leave `transformer` at zero.
+Other models and cut points require explicit kernel declarations before enabling L2.
+
+The shared loss sums squared kernel weights, counts the shared backbone once, and
+averages only the species heads contributing to the current objective. Biases and
+normalization parameters are excluded. DilatedCNN excludes its dense readout;
+Borzoi also excludes separable kernels. Head adapters select their active
+replacement head, and declared cut points exclude unused downstream modules.
+Frozen eligible kernels remain in the penalty but receive no gradients.
+
+Training and validation log data loss as `train__loss` / `val__loss`, and the
+penalty separately as `train__regularization_loss` / `val__regularization_loss`.
+The optimized loss is their sum, with the existing equal-species averaging for
+multi-species objectives. Logged multi-species data loss remains weighted by
+supervised count. Coefficients are saved in training configuration and checkpoint
+hyperparameters; no regularization tensors are added to the model state.
 
 ### AlphaGenome
 
@@ -493,6 +562,8 @@ callbacks, learning rate and matmul precision. Fine-tuning setups also set
 | Setup | Optimizer | Scheduler | Learning rate | Precision | Stages | Used by |
 |-------|-----------|-----------|---------------|-----------|--------|---------|
 | `default` | `adamw` | `warmup` | `1e-4` | `highest` | one | `config_train` |
+| `crested` | `adam` | `warmup` | `1e-4` | `highest` | one | opt-in |
+| `borzoi_reference` | `adam` | `warmup` (20,000 steps) | `6e-5` | `highest` | one | opt-in |
 | `finetune` | `adam` | `warmup` | `1e-4` | `medium` | one, head only (`unfreeze_groups: [head]`) | `config_finetune*` |
 | `mpra_probe_then_unfreeze` | `adam` (`weight_decay: 1e-6`) | `constant_lr` | `3e-4` | `medium` | probe, then unfreeze `encoder` | `config_finetune_alphagenome_mpra` |
 

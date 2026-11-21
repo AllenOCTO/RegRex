@@ -29,6 +29,7 @@ from regrex.models._model_declaration import (
     GEOMETRY_KEYS,
     PROPERTIES,
     _Checkpoint,
+    _compose_group,
     _compose_node,
     _DataFacts,
     _Declaration,
@@ -390,6 +391,10 @@ def _resolves_same(group: str, name: str, captured: _ConfigContext, context: _Co
         return True
     if name not in _group_options(group, context):
         return False
+    if group == _MODEL_DEFAULT:
+        return OmegaConf.to_container(_compose_group(group, name, captured)) == OmegaConf.to_container(
+            _compose_group(group, name, context)
+        )
     return OmegaConf.to_container(_compose_node(group, name, captured)) == OmegaConf.to_container(
         _compose_node(group, name, context)
     )

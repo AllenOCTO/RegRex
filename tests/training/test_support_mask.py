@@ -161,7 +161,9 @@ def test_logged_multi_species_loss_is_weighted_by_supervised_count():
     torch.testing.assert_close(supervised_weighted_mean(losses, {"human": 0, "mouse": 0}), torch.tensor(0.0))
 
 
-def test_multi_species_step_logs_the_weighted_loss_and_returns_the_plain_mean(monkeypatch):
+@pytest.mark.parametrize("prefix", ["train", "val"])
+@pytest.mark.parametrize("coefficient", [0.0, 0.2])
+def test_multi_species_step_adds_regularization_once_without_changing_data_loss_logs(monkeypatch, prefix, coefficient):
     import regrex.models.lightning_module as lightning_module
 
     module = BaseLightningModule(
@@ -177,22 +179,69 @@ def test_multi_species_step_logs_the_weighted_loss_and_returns_the_plain_mean(mo
         val_metrics_config=[],
         network=_tiny_dilated_cnn(),
         loss_fn=torch.nn.MSELoss(),
+        regularization_config={"l2": {"kernels": coefficient}},
     )
     module.val_metrics_per_species = torch.nn.ModuleDict(
         {"human": torch.nn.ModuleList(), "mouse": torch.nn.ModuleList()}
     )
     module.species = ["human", "mouse"]
+    module.train_metrics_per_species = torch.nn.ModuleDict(
+        {"human": torch.nn.ModuleList(), "mouse": torch.nn.ModuleList()}
+    )
+    penalty = module.regularization(module.model)
     masks = {"human": torch.ones(8, 1, 1, dtype=torch.bool), "mouse": torch.ones(2, 1, 1, dtype=torch.bool)}
     canned = ({"human": torch.tensor(1.0), "mouse": torch.tensor(5.0)}, {}, {}, masks)
     monkeypatch.setattr(lightning_module, "process_multi_batch", lambda *args: canned)
     logged: dict[str, tuple[torch.Tensor, int]] = {}
     monkeypatch.setattr(module, "log", lambda name, value, **kw: logged.__setitem__(name, (value, kw["batch_size"])))
-    returned = module._multi_species_step({}, "val")
-    torch.testing.assert_close(returned, torch.tensor(3.0))
-    value, weight = logged["val__loss"]
+    returned = module._multi_species_step({}, prefix)
+    torch.testing.assert_close(returned, torch.tensor(3.0) + penalty)
+    torch.testing.assert_close(logged[f"{prefix}__regularization_loss"][0], penalty)
+    value, weight = logged[f"{prefix}__loss"]
     torch.testing.assert_close(value, torch.tensor(1.8))
     assert weight == 10
-    assert logged["val__loss__human"][1] == 8 and logged["val__loss__mouse"][1] == 2
+    assert logged[f"{prefix}__loss__human"][1] == 8 and logged[f"{prefix}__loss__mouse"][1] == 2
+    if coefficient:
+        returned.backward()
+        kernel = module.model.first_conv.weight
+        torch.testing.assert_close(kernel.grad, 2 * coefficient * kernel)
+
+
+@pytest.mark.parametrize("prefix", ["train", "val"])
+def test_single_species_objective_keeps_data_loss_and_penalty_separate(monkeypatch, prefix):
+    model = _tiny_dilated_cnn()
+    module = BaseLightningModule(
+        mode="single-species",
+        species="test",
+        target_names=["a", "b"],
+        model_config={},
+        optimizer_config={},
+        scheduler_config=None,
+        loss_fn_config=None,
+        learning_rate=1e-3,
+        train_metrics_config=[],
+        val_metrics_config=[],
+        network=model,
+        loss_fn=torch.nn.MSELoss(),
+        regularization_config={"l2": {"kernels": 0.2}},
+    )
+    batch = {
+        "seq": torch.zeros(2, 16, dtype=torch.long),
+        "target": torch.ones(2, 1, 2),
+        "content_mask": torch.ones(2, 16, dtype=torch.bool),
+    }
+    data_loss, *_ = process_single_batch(batch, model, module.loss_fn, torch.device("cpu"))
+    penalty = module.regularization(model)
+    expected_gradients = torch.autograd.grad(data_loss + penalty, tuple(model.parameters()))
+    logged = {}
+    monkeypatch.setattr(module, "log", lambda name, value, **kw: logged.__setitem__(name, value))
+    result = module.training_step(batch, 0) if prefix == "train" else module.validation_step(batch, 0)
+    torch.testing.assert_close(logged[f"{prefix}__loss"], data_loss)
+    torch.testing.assert_close(logged[f"{prefix}__regularization_loss"], penalty)
+    torch.testing.assert_close(result, data_loss + penalty)
+    result.backward()
+    for parameter, expected in zip(model.parameters(), expected_gradients, strict=True):
+        torch.testing.assert_close(parameter.grad, expected)
 
 
 def test_excluded_invalid_targets_do_not_poison_a_structured_loss():
