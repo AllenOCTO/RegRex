@@ -19,6 +19,6 @@ attn_dim_value: 192
 dropout_rate: 0.2
 attn_dropout: 0.05
 pos_dropout: 0.01
-use_checkpointing: false
+use_checkpointing: false  # true recomputes activations in backward (conv tower, unet1, transformer) to save memory
 # Requires `uv sync` followed by `uv sync --group flash-attn`.
 use_flash_attention: false  # true builds flashzoi attention; raises if flash-attn is not installed.
