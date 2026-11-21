@@ -81,12 +81,14 @@ def pretrained_starts(module: torch.nn.Module) -> list[dict[str, Any]]:
     Each record is the verified load of a published artifact (see
     :attr:`regrex.models.base.BaseModel.pretrained_load`) plus ``module``, its path in
     *module*. The trunk and each head gain ``as_loaded``: whether the live tensors still
-    have the digests verified at load time. A head an adapter replaced, a trunk restored
+    have the digests verified at load time; a head must also keep its module class and hold
+    no other tensors. A head an adapter replaced, a trunk restored
     from a checkpoint (resume, a second run on the same Model, a rebuilt fine-tuned module)
     or weights cast to another dtype (``*-true`` precision) report ``False``, so a record
-    never vouches for weights that are not the artifact's.
+    never vouches for weights that are not the artifact's. It checks tensors and module classes
+    only: code patched onto the original head instance is not detected.
     """
-    from regrex.models._borzoi_loading import combined_digest
+    from regrex.models._borzoi_loading import combined_digest, qualified_class_name
     from regrex.models._model_state import tensor_digest
     from regrex.models.base import BaseModel
 
@@ -104,8 +106,18 @@ def pretrained_starts(module: torch.nn.Module) -> list[dict[str, Any]]:
             len(trunk_keys) == trunk["tensors"] and combined_digest(state, trunk_keys) == trunk["digest"]
         )
         for head in entry["heads"].values():
-            head["as_loaded"] = all(
-                key in state and tensor_digest(state[key]) == digest for key, digest in head["tensors"].items()
+            # The same module class with exactly the verified tensors: a replacement that keeps
+            # the weight and bias but adds parameters or another forward is not the artifact's head.
+            try:
+                live = submodule.get_submodule(head["module"])
+            except AttributeError:
+                live = None
+            head_keys = {key for key in state if key.startswith(head["module"] + ".")}
+            head["as_loaded"] = (
+                live is not None
+                and qualified_class_name(live) == head["class"]
+                and head_keys == set(head["tensors"])
+                and all(tensor_digest(state[key]) == digest for key, digest in head["tensors"].items())
             )
         records.append(entry)
     return records

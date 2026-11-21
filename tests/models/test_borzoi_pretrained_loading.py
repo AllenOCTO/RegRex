@@ -131,6 +131,8 @@ class TestVerifiedLoad:
         assert record["heads"] == {
             "human": {
                 "tracks": 3,
+                "module": "model._heads.human",
+                "class": "torch.nn.modules.conv.Conv1d",
                 "tensors": {
                     "model._heads.human.weight": tensor_digest(state["_heads.human.weight"]),
                     "model._heads.human.bias": tensor_digest(state["_heads.human.bias"]),
@@ -567,3 +569,56 @@ class TestReviewRegressions:
         _write_artifact(path, saved, enable_mouse_head=False)
         with pytest.raises(ValueError, match="tracks >= 1"):
             _load(path, targets)
+
+    def test_a_config_replaced_after_hashing_is_rejected(self, tmp_path, targets):
+        """The architecture is built from the hashed config bytes, or the load fails."""
+        from regrex.models import _borzoi_loading
+
+        path, _ = _human_only(tmp_path)
+        real_resolve = _borzoi_loading.resolve_artifact
+
+        def resolve_then_replace(*args, **kwargs):
+            artifact = real_resolve(*args, **kwargs)  # hashes config.json
+            config = json.loads((path / "config.json").read_text())
+            (path / "config.json").write_text(json.dumps({**config, "bins_to_return": 5}))
+            return artifact
+
+        with patch.object(_borzoi_loading, "resolve_artifact", side_effect=resolve_then_replace):
+            with pytest.raises(ValueError, match="config.json changed while it was loaded"):
+                _load(path, targets)
+
+    def test_a_replacement_head_keeping_the_saved_tensors_is_not_as_loaded(self, tmp_path, targets):
+        """A head_factory head that copies the saved weight and bias but adds a parameter changes
+        predictions, so it must not be reported as the artifact's head."""
+
+        class ScaledConv(torch.nn.Conv1d):
+            def __init__(self, source: torch.nn.Conv1d) -> None:
+                super().__init__(source.in_channels, source.out_channels, 1)
+                self.load_state_dict(source.state_dict())
+                self.scale = torch.nn.Parameter(torch.tensor(2.0))
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                return super().forward(x) * self.scale
+
+        class SameTensorsOtherForward(torch.nn.Conv1d):
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                return -super().forward(x)
+
+        for replacement in (ScaledConv, SameTensorsOtherForward):
+            path, _ = _human_only(tmp_path / replacement.__name__)
+            wrapper = _load(path, targets).eval()
+            original = wrapper.model._heads["human"]
+            with torch.no_grad():
+                before = wrapper(_onehot())["human"]
+            if replacement is ScaledConv:
+                head = ScaledConv(original)
+            else:
+                head = SameTensorsOtherForward(original.in_channels, original.out_channels, 1)
+                head.load_state_dict(original.state_dict())
+            wrapper.model._heads["human"] = head
+            with torch.no_grad():
+                assert not torch.equal(wrapper(_onehot())["human"], before)  # predictions changed
+            [start] = pretrained_starts(wrapper)
+            assert start["heads"]["human"]["as_loaded"] is False, replacement.__name__
+            assert start["trunk"]["as_loaded"] is True
+            assert start["heads"]["human"]["class"] == "torch.nn.modules.conv.Conv1d"

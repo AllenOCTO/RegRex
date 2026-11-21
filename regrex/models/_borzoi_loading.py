@@ -229,6 +229,12 @@ def build_module(config: BorzoiConfig, heads: Mapping[str, int]) -> Borzoi:
     return module.to(dtype=torch.float32)
 
 
+def qualified_class_name(module: nn.Module) -> str:
+    """Return ``<module>.<qualname>`` of *module*'s exact class, e.g. ``torch.nn.modules.conv.Conv1d``."""
+    cls = type(module)
+    return f"{cls.__module__}.{cls.__qualname__}"
+
+
 def combined_digest(state: Mapping[str, torch.Tensor], keys: list[str]) -> str:
     """Return one SHA-256 over ``keys`` of *state*: each key with its :func:`tensor_digest`, sorted."""
     combined = hashlib.sha256()
@@ -252,7 +258,7 @@ def load_verified_borzoi(
     Returns:
         The module in eval mode and the load record: ``artifact`` identity, ``dependency``
         identity, ``trunk`` (``{"tensors": count, "digest", "excludes"}``: :func:`combined_digest`
-        of every tensor whose key does not start with ``excludes``, the head namespace), ``heads`` (``{species: {"tracks", "tensors": {key: digest}}}``),
+        of every tensor whose key does not start with ``excludes``, the head namespace), ``heads`` (``{species: {"tracks", "module", "class", "tensors": {key: digest}}}``),
         ``renamed_keys``, ``verified_tensors`` and ``audit`` (``"verified"``). Keys are
         relative to the wrapper (``model.<state key>``).
 
@@ -265,12 +271,23 @@ def load_verified_borzoi(
 
     artifact = resolve_artifact(model_name, revision=revision, token=token)
     config_path = artifact.directory / CONFIG_FILE
-    raw_config = json.loads(config_path.read_text())
+    # One snapshot of the config: its bytes are checked against the recorded hash and are
+    # the only source of the architecture built below, so the record names what is loaded.
+    config_bytes = config_path.read_bytes()
+    config_sha256 = hashlib.sha256(config_bytes).hexdigest()
+    if config_sha256 != artifact.identity["config_sha256"]:
+        msg = (
+            f"Pretrained Borzoi {model_name!r}: {CONFIG_FILE} changed while it was loaded "
+            f"(sha256 {artifact.identity['config_sha256']} recorded, {config_sha256} read); load it again."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    raw_config = json.loads(config_bytes)
     saved, renames = translate_state_dict(load_file(str(artifact.directory / WEIGHTS_FILE), device="cpu"))
     heads = saved_heads(saved)
     _check_declared_heads(raw_config, heads, config_path)
 
-    model = build_module(BorzoiConfig.from_pretrained(str(artifact.directory)), heads)
+    model = build_module(BorzoiConfig.from_dict(raw_config), heads)
     expected = model.state_dict()
     missing = sorted(set(expected) - set(saved))
     unexpected = sorted(set(saved) - set(expected))
@@ -318,6 +335,10 @@ def load_verified_borzoi(
         "heads": {
             species: {
                 "tracks": tracks,
+                # The head's module path and exact class: a replacement keeping these tensors
+                # (a subclass, extra parameters) is not the artifact's head.
+                "module": f"model.{NATIVE_HEAD_PREFIX}{species}",
+                "class": qualified_class_name(model._heads[species]),
                 "tensors": {
                     f"model.{NATIVE_HEAD_PREFIX}{species}.{name}": tensor_digest(
                         saved[f"{NATIVE_HEAD_PREFIX}{species}.{name}"]
