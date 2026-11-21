@@ -205,11 +205,10 @@ def read_target(group: zarr.Group, name: str, rows: Rows, tracks: Rows, *, label
 class SelectedTrackReader:
     """Read one row's selected tracks, decoding only the track chunks that hold them.
 
-    Orthogonal integer indexing (``target.oindex[row, :, tracks]``) decodes every chunk, or
-    every inner chunk of a shard, on the track axis. This reader instead groups the sorted
-    positions into basic slices that never span a track chunk without a selected track, then
-    restores the selection order. On a layout with one chunk across all tracks it is a single
-    slice; on a track-chunked or sharded layout it decodes only the touched chunks.
+    For a single track chunk, orthogonal indexing returns only the selected columns, though
+    decoding the full chunk is unavoidable. For track-chunked or sharded layouts, this reader
+    groups sorted positions into basic slices that skip untouched chunks, then restores the
+    selection order.
 
     Args:
         target: Target array of shape ``(N, output_bins, C)``.
@@ -231,6 +230,7 @@ class SelectedTrackReader:
         chunk = int(target.chunks[-1])
         runs = np.split(ordered, np.flatnonzero(np.diff(ordered // chunk) > 1) + 1)
         self.target = target
+        self.single_chunk_tracks = positions if chunk >= n_tracks else None
         self.slices = tuple(slice(int(run[0]), int(run[-1]) + 1) for run in runs)
         starts = np.array([part.start for part in self.slices], dtype=np.intp)
         offsets = np.cumsum([0, *(part.stop - part.start for part in self.slices[:-1])])
@@ -239,6 +239,8 @@ class SelectedTrackReader:
 
     def __call__(self, row: int) -> npt.NDArray[np.generic]:
         """Return ``(output_bins, len(tracks))`` values for ``row`` in selection order."""
+        if self.single_chunk_tracks is not None:
+            return np.asarray(self.target.oindex[row, :, self.single_chunk_tracks])
         parts = [np.asarray(self.target[row, :, part]) for part in self.slices]
         values = parts[0] if len(parts) == 1 else np.concatenate(parts, axis=-1)
         return values[:, self.columns]

@@ -129,7 +129,7 @@ def test_selection_batches_equal_stored_subset(tmp_path, augmented, monkeypatch)
         assert actual_params.track_names == tuple(names)
         torch.testing.assert_close(actual_params.scale, params.select(indices).scale)
 
-    # Observe the actual Zarr reads: one basic slice spanning the selected tracks' only chunk.
+    # Observe the actual Zarr reads: only the selected columns are returned.
     reads = []
     original = zarr.Array.get_orthogonal_selection
 
@@ -148,7 +148,27 @@ def test_selection_batches_equal_stored_subset(tmp_path, augmented, monkeypatch)
         for key in ("seq", "target", "target_mask", "content_mask", "index", "shift", "reverse_complemented"):
             torch.testing.assert_close(batch[key], reference[key], rtol=0, atol=0)
     assert len(reads) == 3
-    assert all(selection[2] == slice(0, 4) and shape == (4, 4) for selection, shape in reads)
+    for selection, shape in reads:
+        np.testing.assert_array_equal(selection[2], indices)
+        assert shape == (4, len(indices))
+
+
+def test_selected_track_reads_single_chunk_endpoints_without_full_width_result(tmp_path, monkeypatch):
+    values = np.arange(2 * 5 * 10, dtype=np.float32).reshape(2, 5, 10)
+    target = zarr.create_array(tmp_path / "target.zarr", shape=values.shape, dtype=values.dtype, chunks=(1, 5, 10))
+    target[:] = values
+    reads = []
+    original = zarr.Array.get_orthogonal_selection
+
+    def record_read(array, selection, *args, **kwargs):
+        result = original(array, selection, *args, **kwargs)
+        reads.append(result.shape)
+        return result
+
+    monkeypatch.setattr(zarr.Array, "get_orthogonal_selection", record_read)
+    tracks = [9, 0]
+    np.testing.assert_array_equal(SelectedTrackReader(target, tracks)(1), values[1][:, tracks])
+    assert reads == [(5, len(tracks))]
 
 
 @pytest.mark.parametrize("sharded", [False, True])
