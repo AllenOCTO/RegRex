@@ -437,6 +437,27 @@ def _merge_pair(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
     return merged
 
 
+def _masked_mean(x: torch.Tensor, valid: torch.Tensor, count: torch.Tensor) -> torch.Tensor:
+    """Per-column mean of the valid rows, centred on the first valid value.
+
+    Centring keeps a constant column's mean exactly equal to that constant (baskerville does the
+    same), so its spread below is exactly zero.
+    """
+    origin = x.gather(0, valid.int().argmax(dim=0, keepdim=True))
+    offset = torch.where(valid, x - origin, 0.0).sum(dim=0) / count.clamp(min=1)
+    return torch.where(count > 0, origin[0] + offset, 0.0)
+
+
+def _track_moments(p: torch.Tensor, y: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
+    """``(7, C)`` moments of ``(rows, C)`` float64 predictions and targets over their valid rows."""
+    count = valid.sum(dim=0).double()
+    mean_p, mean_y = _masked_mean(p, valid, count), _masked_mean(y, valid, count)
+    dp = torch.where(valid, p - mean_p, 0.0)
+    dy = torch.where(valid, y - mean_y, 0.0)
+    sse = torch.where(valid, (y - p).square(), 0.0)
+    return torch.stack([count, mean_p, mean_y, dp.square().sum(0), dy.square().sum(0), (dp * dy).sum(0), sse.sum(0)])
+
+
 class PooledTrackPearsonR2(torchmetrics.Metric):
     """Per-track Pearson r and R² pooled over every valid position, as in Borzoi training.
 
@@ -513,28 +534,11 @@ class PooledTrackPearsonR2(torchmetrics.Metric):
         batch = torch.zeros_like(self.moments)
         chunk = max(1, self._chunk_elements // rows)
         for start in range(0, num_tracks, chunk):
-            sl = slice(start, start + chunk)
-            p = preds[..., sl].reshape(rows, -1).double()
-            y = target[..., sl].reshape(rows, -1).double()
-            if mask is None:
-                valid = torch.ones_like(p, dtype=torch.bool)
-            else:
-                valid = mask[..., sl].reshape(rows, -1).bool()
-            n = valid.sum(dim=0).double()
-            divisor = n.clamp(min=1)
-            # Centre on the first valid value so a constant track has exactly zero spread.
-            first = valid.int().argmax(dim=0, keepdim=True)
-            mean_p = p.gather(0, first)[0] + torch.where(valid, p - p.gather(0, first), 0.0).sum(dim=0) / divisor
-            mean_y = y.gather(0, first)[0] + torch.where(valid, y - y.gather(0, first), 0.0).sum(dim=0) / divisor
-            dp = torch.where(valid, p - mean_p, 0.0)
-            dy = torch.where(valid, y - mean_y, 0.0)
-            batch[_COUNT, sl] = n
-            batch[_MEAN_P, sl] = torch.where(n > 0, mean_p, 0.0)
-            batch[_MEAN_Y, sl] = torch.where(n > 0, mean_y, 0.0)
-            batch[_S_PP, sl] = (dp * dp).sum(dim=0)
-            batch[_S_YY, sl] = (dy * dy).sum(dim=0)
-            batch[_S_PY, sl] = (dp * dy).sum(dim=0)
-            batch[_SSE, sl] = torch.where(valid, (y - p).square(), 0.0).sum(dim=0)
+            tracks = slice(start, start + chunk)
+            p = preds[..., tracks].reshape(rows, -1).double()
+            y = target[..., tracks].reshape(rows, -1).double()
+            valid = torch.ones_like(p, dtype=torch.bool) if mask is None else mask[..., tracks].reshape(rows, -1).bool()
+            batch[:, tracks] = _track_moments(p, y, valid)
         self.moments = _merge_pair(self.moments, batch)
 
     def compute_per_track(self) -> tuple[torch.Tensor, torch.Tensor]:
