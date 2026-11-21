@@ -910,10 +910,13 @@ class TestGradientCheckpointing:
         parallel.zero_grad()
         out_parallel = parallel(tokens)
         out_parallel.square().mean().backward()
-        torch.testing.assert_close(out_parallel.detach(), out_plain)
+        # Each GPU runs half the batch, so its kernels round differently from the one-GPU
+        # reference; a replica bound to the original module fails with a device mismatch instead.
+        close = {"rtol": 1e-4, "atol": 1e-4}
+        torch.testing.assert_close(out_parallel.detach(), out_plain, **close)
         for name, param in checkpointed.named_parameters():
             if name in grads_plain:
-                torch.testing.assert_close(param.grad, grads_plain[name], msg=name)
+                torch.testing.assert_close(param.grad, grads_plain[name], msg=name, **close)
 
 
 class TestFreezingStructure:
