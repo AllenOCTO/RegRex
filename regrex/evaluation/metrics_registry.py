@@ -250,6 +250,79 @@ def _pearson_specificity_per_target(preds: np.ndarray, targets: np.ndarray) -> n
     return np.clip(correlations, -1.0, 1.0)
 
 
+def _pearson_proportion_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
+    """Correlate each target's share of total activity across sequences.
+
+    Independently divide predictions and measurements by their across-target
+    row totals, then compute Pearson across sequences for each target.
+
+    Args:
+        preds: Finite, non-negative ``(N, C)`` predictions, N >= 2 and C >= 2.
+        targets: Matching measurements with comparable units across the C targets.
+
+    Returns:
+        ``(C,)`` correlations; zero (with a warning) when either share column
+        is constant and Pearson is undefined.
+
+    Raises:
+        ValueError: If inputs are invalid or fewer than two sequences remain
+            after excluding rows with zero prediction OR target totals.
+            Exclusions use a common mask and their count is logged as a warning.
+    """
+    if preds.ndim != 2 or targets.shape != preds.shape or min(preds.shape) < 2:
+        msg = "Proportion requires matching (N, C) arrays with at least two sequences and two targets"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    for name, values in (("predictions", preds), ("targets", targets)):
+        if not np.all(np.isfinite(values)) or np.any(values < 0):
+            msg = f"Proportion requires finite, non-negative {name}; provide coverage-scale values"
+            logger.error(msg)
+            raise ValueError(msg)
+
+    # For non-negative activities, a positive maximum also means a positive total.
+    valid_rows = (preds.max(axis=1) > 0) & (targets.max(axis=1) > 0)
+    if not valid_rows.all():
+        logger.warning(
+            "Proportion excludes %d sequences with zero prediction or target totals",
+            np.count_nonzero(~valid_rows),
+        )
+    if np.count_nonzero(valid_rows) < 2:
+        msg = "Proportion requires at least two valid sequences after excluding zero-total rows"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    centered_shares = []
+    for values in (preds, targets):
+        shares = values[valid_rows].astype(np.float64)
+        # Scaling cancels in the ratio and prevents overflow in the row total.
+        shares /= shares.max(axis=1, keepdims=True)
+        shares /= shares.sum(axis=1, keepdims=True)
+        # Compare each column's range to its own peak: row normalization can
+        # make a constant share differ by a few floating-point rounding steps.
+        peak = shares.max(axis=0)
+        shares -= shares.min(axis=0)
+        span = shares.max(axis=0)
+        varying = span > (4 * np.finfo(shares.dtype).eps) * peak
+        # Pearson is scale-invariant. Rescale before centering and squaring so
+        # even shares of order 1e-200 retain their relative variation.
+        np.divide(shares, span, out=shares, where=varying)
+        shares[:, ~varying] = 0
+        shares -= shares.mean(axis=0, keepdims=True)
+        centered_shares.append(shares)
+
+    pred_c, target_c = centered_shares
+    denom = np.sqrt(np.sum(pred_c**2, axis=0)) * np.sqrt(np.sum(target_c**2, axis=0))
+    valid = denom > 0
+    if not valid.all():
+        logger.warning(
+            "Proportion Pearson is undefined for %d targets with constant shares; returning zero for those targets",
+            np.count_nonzero(~valid),
+        )
+    correlations = np.divide(np.sum(pred_c * target_c, axis=0), denom, out=np.zeros(preds.shape[1]), where=valid)
+    return np.clip(correlations, -1.0, 1.0)
+
+
 # ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
@@ -347,6 +420,13 @@ METRIC_REGISTRY: dict[str, MetricSpec] = {
         higher_is_better=True,
         is_per_target=True,
         numpy_fn=_pearson_specificity_per_target,
+    ),
+    "pearson_proportion": MetricSpec(
+        engine="numpy",
+        input_view="collapsed_scalar",
+        higher_is_better=True,
+        is_per_target=True,
+        numpy_fn=_pearson_proportion_per_target,
     ),
     # --- Classification (torchmetrics) — num_classes inferred from C at compute time.
     # Fed the (N, 1, C) logits view; the wrappers squeeze and activate internally.

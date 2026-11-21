@@ -366,6 +366,7 @@ Computed on bin-collapsed `(N, C)` arrays:
 | `pearson_per_locus` | Per-sample Pearson across targets | No |
 | `pearson_normal_scores` | Pearson of per-target rank-based normal scores across sequences | Yes |
 | `pearson_specificity` | Borzoi-style log, quantile-normalized, sequence-centered Pearson per target | Yes |
+| `pearson_proportion` | Pearson of each target's share of total activity across sequences | Yes |
 
 Use `pearson_normal_scores` to evaluate sequence ranking within each target,
 without requiring calibrated activity magnitudes. It does **not** measure
@@ -394,6 +395,35 @@ logged activities are not suitable inputs. Constant or numerically indistinguish
 residual columns (including target-identical predictions) receive zero with a warning
 because Pearson is undefined there.
 These correlations measure residual association, not absolute activity calibration.
+
+Use `pearson_proportion` to evaluate relative activity allocation across cell
+types, retaining each cell type's identity. Independently for predictions and
+measurements, compute `share[n, c] = activity[n, c] / sum(activity[n, :])`,
+then correlate matching share columns across sequences. The metric function
+returns one score per target, in input-column order `(C,)`. The Stage 1 manifest
+summary reports the mean, median, and standard deviation across those scores.
+It lists `target_names` but does not report the individual scores.
+Unlike `pearson_specificity`, it applies no log transform, quantile normalization,
+or across-target centering. Unlike `pearson_normal_scores`, it uses activity
+shares rather than within-target ranks. Multiplying all cell types of a sequence
+by any positive factor leaves its shares unchanged; prediction and measurement
+factors may differ. This is neither `max / sum` nor a target-to-other-targets ratio.
+
+Proportion requires matching finite, non-negative `(N, C)` activity arrays with
+at least two sequences and two targets. For each sequence, the denominator is
+the total activity of the tracks selected by `eval_tracks`. By default, this
+includes every track in the evaluated head. For a mixed-assay head, use
+`eval_tracks` to select cell types measured in comparable units and exclude
+unrelated tracks. Changing the panel can change the shares and the resulting
+correlations. Use linear-scale coverage values; apply
+`inverse_transform` only if the model predicts in a transformed space.
+Already-raw values are valid with `reporting_space=model`. A sequence with a zero total
+in **either predictions or measurements** is excluded from **both** arrays for
+all targets, with a warning reporting the excluded count. Fewer than two
+remaining sequences raises `ValueError`. If either share column is constant
+within float64 roundoff relative to its own peak, the metric returns zero for
+that target with a warning: there is no measurable variation to correlate.
+The metric is opt-in; default metrics are unchanged.
 
 ### Classification (torchmetrics)
 
