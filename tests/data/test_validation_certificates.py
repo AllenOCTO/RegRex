@@ -148,6 +148,16 @@ def test_changed_legacy_store_cannot_reuse_run_receipt(tmp_path):
         module.setup("test")
 
 
+def test_uncertified_setup_walks_store_files_only_to_bracket_validation(tmp_path):
+    store = _store(tmp_path / "data.zarr")
+    module = _module(store)
+    with patch.object(validation, "_file_fingerprint", wraps=validation._file_fingerprint) as walk:
+        module.model_metadata()
+        assert walk.call_count == 0
+        module.setup("fit")
+    assert walk.call_count == 2
+
+
 def test_model_discovery_does_not_hash_dna(tmp_path):
     store = _store(tmp_path / "data.zarr")
     with patch.object(sequence_integrity, "_iter_stored_sequence_hashes", side_effect=AssertionError("DNA scanned")):

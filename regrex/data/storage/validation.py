@@ -122,8 +122,11 @@ def _read_certificate(path: Path | None, state: dict[str, Any]) -> dict[str, Any
 
 def reuse_certificate(session: ValidationSession, *, certificate_path: str | Path | None = None) -> bool:
     """Accept a current certificate for metadata discovery, without a fallback DNA scan."""
-    state = _state(session)
-    if _read_certificate(_certificate_path(session.store_path, certificate_path), state) is None:
+    path = _certificate_path(session.store_path, certificate_path)
+    # Fingerprinting walks every store file; skip it when there is no certificate to compare.
+    if path is None or not path.is_file():
+        return False
+    if _read_certificate(path, _state(session)) is None:
         return False
     session.assert_current()
     session._integrity_verified = True
@@ -290,9 +293,12 @@ def prepare_validation(
     if group is not None:
         dist.broadcast_object_list(result, src=0, group=group)
     proof = result[0]
-    with validation_errors(group):
-        if proof["state"] != _state(session):
-            raise ValueError("Dataset changed before validation results were consumed.")
+    # Single-process validation just compared the state with nothing in between; only ranks
+    # receiving a broadcast proof need a fresh comparison.
+    if group is not None:
+        with validation_errors(group):
+            if proof["state"] != _state(session):
+                raise ValueError("Dataset changed before validation results were consumed.")
     session._integrity_verified = True
     session.validation_source = proof["source"] if validate_here else "distributed"
     return proof
