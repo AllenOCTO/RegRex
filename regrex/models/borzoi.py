@@ -1,7 +1,6 @@
 """Borzoi wrapper."""
 
 import contextlib
-from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
 from typing import cast
@@ -32,26 +31,35 @@ BORZOI_HEAD_IN_CHANNELS: int = 1920
 UPSTREAM_HEAD_ATTRIBUTES: dict[str, str] = {"human": "human_head", "mouse": "mouse_head"}
 
 
-@contextlib.contextmanager
-def _frozen_batchnorm_statistics(module: nn.Module) -> Iterator[None]:
-    """Keep every BatchNorm running statistic in *module* unchanged while the block runs.
+class _FrozenBatchNormStatistics:
+    """Keep every BatchNorm running statistic in a module unchanged while its block is recomputed.
 
     Checkpointing runs a block's forward a second time in the backward pass. In training
     mode BatchNorm normalizes with batch statistics, so the recomputed output is the same,
     but it would update ``running_mean`` / ``running_var`` / ``num_batches_tracked`` again.
     A momentum of 0 makes that update a no-op; the counter is restored afterwards.
+
+    PyTorch builds one recompute context per checkpointed forward and enters it on every
+    backward through that forward (e.g. one input gradient per target with
+    ``retain_graph=True``), so each entry saves the state afresh.
     """
-    norms = [m for m in module.modules() if isinstance(m, nn.modules.batchnorm._BatchNorm)]
-    saved = [
-        (norm.momentum, None if norm.num_batches_tracked is None else norm.num_batches_tracked.clone())
-        for norm in norms
-    ]
-    for norm in norms:
-        norm.momentum = 0.0
-    try:
-        yield
-    finally:
-        for norm, (momentum, tracked) in zip(norms, saved, strict=True):
+
+    def __init__(self, module: nn.Module) -> None:
+        self._norms = [m for m in module.modules() if isinstance(m, nn.modules.batchnorm._BatchNorm)]
+        self._saved: list[list[tuple[float | None, torch.Tensor | None]]] = []
+
+    def __enter__(self) -> None:
+        self._saved.append(
+            [
+                (norm.momentum, None if norm.num_batches_tracked is None else norm.num_batches_tracked.clone())
+                for norm in self._norms
+            ]
+        )
+        for norm in self._norms:
+            norm.momentum = 0.0
+
+    def __exit__(self, *exc_info: object) -> None:
+        for norm, (momentum, tracked) in zip(self._norms, self._saved.pop(), strict=True):
             norm.momentum = momentum
             if tracked is not None and norm.num_batches_tracked is not None:
                 norm.num_batches_tracked.copy_(tracked)
@@ -72,7 +80,7 @@ def _checkpointed_forward(module: nn.Module, *args: torch.Tensor) -> torch.Tenso
         module,
         *args,
         use_reentrant=False,
-        context_fn=lambda: (contextlib.nullcontext(), _frozen_batchnorm_statistics(module)),
+        context_fn=lambda: (contextlib.nullcontext(), _FrozenBatchNormStatistics(module)),
     )
 
 
@@ -93,11 +101,30 @@ def _set_gradient_checkpointing(borzoi: Borzoi, enabled: bool) -> None:
     """
     for segment in _checkpoint_segments(borzoi):
         if enabled:
-            # partial of a module-level function keeps the model picklable for spawn workers.
-            segment.forward = partial(_checkpointed_forward, segment)
+            _checkpoint_segment(segment)
         else:
             segment.__dict__.pop("forward", None)
+            segment.__dict__.pop("_replicate_for_data_parallel", None)
     borzoi.use_checkpointing = enabled
+
+
+def _checkpoint_segment(segment: nn.Module) -> None:
+    """Override *segment*'s ``forward`` with :func:`_checkpointed_forward`, bound to *segment* itself.
+
+    ``nn.DataParallel`` builds replicas from a shallow copy of each module's attributes,
+    which would leave a replica's override bound to the original module and its
+    parameters; the replication hook binds each replica's override to that replica.
+    Partials of module-level functions keep the model picklable for spawn workers.
+    """
+    segment.forward = partial(_checkpointed_forward, segment)
+    segment._replicate_for_data_parallel = partial(_replicate_checkpointed_segment, segment)  # type: ignore[method-assign]
+
+
+def _replicate_checkpointed_segment(segment: nn.Module) -> nn.Module:
+    """``nn.Module._replicate_for_data_parallel`` for a checkpointed segment: the replica checkpoints itself."""
+    replica = type(segment)._replicate_for_data_parallel(segment)
+    _checkpoint_segment(replica)
+    return replica
 
 
 def _attach_heads(borzoi: Borzoi, heads: dict[str, nn.Module]) -> None:

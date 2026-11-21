@@ -791,6 +791,8 @@ class TestGradientCheckpointing:
         wrapper.zero_grad()
         with torch.autograd.graph.saved_tensors_hooks(pack, lambda tensor: tensor):
             output = wrapper(tokens)
+        if isinstance(output, dict):  # pretrained outputs stay species-keyed
+            (output,) = output.values()
         output.square().mean().backward()
         grads = {name: param.grad.clone() for name, param in wrapper.named_parameters() if param.grad is not None}
         return output.detach(), grads, kept
@@ -848,22 +850,70 @@ class TestGradientCheckpointing:
         plain, checkpointed = self._pair()
         assert list(checkpointed.state_dict()) == list(plain.state_dict())
 
-    def test_checkpointed_model_survives_deepcopy_and_pickle(self) -> None:
+    @pytest.mark.slow
+    def test_per_target_input_gradients_from_one_forward(self) -> None:
+        """Attribution takes one input gradient per track from a single forward (``retain_graph=True``);
+        every backward recomputes the checkpointed blocks and must match the plain model."""
+        plain, checkpointed = self._pair()
+        onehot = torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (2, self.TINY["input_length"])), NUM_BASES)
+        per_model = []
+        for wrapper in (plain, checkpointed):
+            x = onehot.float().requires_grad_()
+            output = wrapper.forward_onehot(x)
+            tracks = output.shape[-1]
+            per_model.append(
+                [torch.autograd.grad(output[..., c].sum(), x, retain_graph=c < tracks - 1)[0] for c in range(tracks)]
+            )
+        for grad_ckpt, grad_plain in zip(per_model[1], per_model[0], strict=True):
+            torch.testing.assert_close(grad_ckpt, grad_plain)
+
+    @pytest.mark.slow
+    def test_checkpointing_survives_deepcopy_and_pickle(self) -> None:
         import copy
         import pickle
 
-        _, checkpointed = self._pair()
+        plain, checkpointed = self._pair()
+        tokens = torch.randint(0, NUM_BASES, (1, self.TINY["input_length"]))
+        out_plain, grads_plain, kept_plain = self._step(plain, tokens)
         for clone in (copy.deepcopy(checkpointed), pickle.loads(pickle.dumps(checkpointed))):
-            assert clone.model.use_checkpointing is True
-            layer = clone.model.transformer[0]
-            assert layer.forward.args[0] is layer  # the override points at the clone, not the original
+            out_clone, grads_clone, kept_clone = self._step(clone, tokens)
+            torch.testing.assert_close(out_clone, out_plain)
+            for name, grad in grads_plain.items():
+                torch.testing.assert_close(grads_clone[name], grad, msg=name)
+            assert kept_clone < kept_plain / 2, (kept_clone, kept_plain)
 
-    def test_from_pretrained_enables_checkpointing(self) -> None:
-        upstream = Borzoi.from_hparams(enable_human_head=True, dim=32, depth=1, heads=1)
-        with patch("regrex.models.borzoi.Borzoi.from_pretrained", return_value=upstream):
-            wrapper = BorzoiWrapper.from_pretrained(use_checkpointing=True)
-        assert wrapper.model.use_checkpointing is True
-        assert "forward" in vars(wrapper.model.transformer[0])
+    @pytest.mark.slow
+    def test_from_pretrained_checkpoints(self, tmp_path) -> None:
+        torch.manual_seed(0)
+        Borzoi.from_hparams(enable_human_head=True, bins_to_return=16, dim=32, depth=1, heads=1).save_pretrained(
+            tmp_path / "a"
+        )
+        tokens = torch.randint(0, NUM_BASES, (1, self.TINY["input_length"]))
+        kept = {}
+        for enabled in (False, True):
+            wrapper = BorzoiWrapper.from_pretrained(
+                str(tmp_path / "a"), input_length=self.TINY["input_length"], output_bins=16, use_checkpointing=enabled
+            )
+            kept[enabled] = self._step(wrapper, tokens)[2]
+        # Less saving than the scratch model: the uncheckpointed 7,611-track head output is a large share.
+        assert kept[True] < 0.6 * kept[False], kept
+
+    @pytest.mark.slow
+    @pytest.mark.skipif(torch.cuda.device_count() < 2, reason="DataParallel replication needs two CUDA devices")
+    def test_data_parallel_replicas_checkpoint_their_own_parameters(self) -> None:
+        """Each DataParallel replica must recompute with its own device's parameters."""
+        plain, checkpointed = self._pair()
+        plain, checkpointed = plain.cuda(0), checkpointed.cuda(0)
+        tokens = torch.randint(0, NUM_BASES, (2, self.TINY["input_length"]), device="cuda:0")
+        out_plain, grads_plain, _ = self._step(plain, tokens)
+        parallel = torch.nn.DataParallel(checkpointed, device_ids=[0, 1])
+        parallel.zero_grad()
+        out_parallel = parallel(tokens)
+        out_parallel.square().mean().backward()
+        torch.testing.assert_close(out_parallel.detach(), out_plain)
+        for name, param in checkpointed.named_parameters():
+            if name in grads_plain:
+                torch.testing.assert_close(param.grad, grads_plain[name], msg=name)
 
 
 class TestFreezingStructure:

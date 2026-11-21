@@ -5,6 +5,7 @@ with and without ``use_checkpointing``. Peak CUDA memory and step time of each a
 as JUnit properties; checkpointing must lower the peak.
 """
 
+import gc
 import time
 from collections.abc import Callable
 
@@ -46,6 +47,7 @@ def _peak_step(use_checkpointing: bool, tokens: torch.Tensor) -> tuple[int, floa
     seconds = time.perf_counter() - start
     peak = torch.cuda.max_memory_allocated()
     del model, optimizer
+    gc.collect()  # checkpointed blocks reference themselves through their forward override
     torch.cuda.empty_cache()
     return peak, seconds
 
