@@ -1,14 +1,17 @@
 """Two-process CPU/Gloo DDP witness for ``species_batching="single"`` training."""
 
+import csv
 import json
 from datetime import timedelta
 from pathlib import Path
 
 import lightning as L
+import numpy as np
 import pandas as pd
 import pytest
 import torch
 import torch.distributed as dist
+import zarr
 from lightning.pytorch.loggers import CSVLogger
 from lightning.pytorch.strategies import DDPStrategy
 
@@ -33,9 +36,9 @@ class _TwoHeadModel(BaseModel):
 
     constraints = ModelConstraints("profile", bin_size=4)
 
-    def __init__(self) -> None:
+    def __init__(self, trunk: float = 0.5) -> None:
         super().__init__()
-        self.trunk = torch.nn.Parameter(torch.tensor(0.5))
+        self.trunk = torch.nn.Parameter(torch.tensor(trunk))
         self.heads = torch.nn.ParameterDict({sp: torch.nn.Parameter(torch.zeros(len(n))) for sp, n in TRACKS.items()})
 
     def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
@@ -86,13 +89,15 @@ class _RecordingModule(BaseLightningModule):
         return loss
 
     def on_train_end(self) -> None:
+        heads = {sp: head.detach().tolist() for sp, head in self.model.heads.items()}
         path = Path(self.record_dir) / f"rank{self.global_rank}.json"
-        path.write_text(json.dumps(self.records))
+        path.write_text(json.dumps({"steps": self.records, "heads": heads}))
 
 
-def _store(tmp_path: Path) -> str:
+def _store(tmp_path: Path, train_rows: dict[str, int], human_targets: list[float] | None = None) -> str:
+    """Two-species store; ``human_targets`` sets each human training row's (constant) target value."""
     store = tmp_path / "dataset.zarr"
-    for seed, (species, n_train) in enumerate(TRAIN_ROWS.items()):
+    for seed, (species, n_train) in enumerate(train_rows.items()):
         chroms = ["chr1"] * n_train + ["chr2", "chr2", "chr3"]
         sequences = pd.DataFrame(
             {
@@ -111,6 +116,13 @@ def _store(tmp_path: Path) -> str:
             sequences=sequences,
             seed=seed,
         )
+    if human_targets is not None:
+        target = zarr.open_group(str(store), mode="a")["human"]["target"]
+        values = np.asarray(target[:])
+        values[: len(human_targets)] = np.asarray(human_targets, dtype=np.float32)[:, None, None]
+        target[:] = values
+        mouse = zarr.open_group(str(store), mode="a")["mouse"]["target"]
+        mouse[:] = np.zeros(mouse.shape, dtype=np.float32)
     return str(store)
 
 
@@ -122,15 +134,22 @@ def _fit(
     devices: int = 2,
     species_batching: str = "single",
     logger: bool | CSVLogger = False,
+    static_graph: bool = False,
+    train_rows: dict[str, int] = TRAIN_ROWS,
+    human_targets: list[float] | None = None,
+    trunk: float = 0.5,
+    learning_rate: float = 0.1,
+    gradient_clip_val: float | None = 0.2,
+    batch_size: int = 2,
 ) -> Path:
     record_dir = tmp_path / "records"
     record_dir.mkdir()
     datamodule = ZarrDataModule(
-        zarr_root=_store(tmp_path),
+        zarr_root=_store(tmp_path, train_rows, human_targets),
         mode="multi-species",
         species=list(TRACKS),
         split_config=SPLIT,
-        batch_size=2,
+        batch_size=batch_size,
         num_workers=0,
         pin_memory=False,
         seed=3,
@@ -142,25 +161,28 @@ def _fit(
         species=list(TRACKS),
         target_names=TRACKS,
         model_config={},
-        optimizer_config={"_target_": "torch.optim.SGD", "lr": 0.1},
+        optimizer_config={"_target_": "torch.optim.SGD", "lr": learning_rate},
         scheduler_config=None,
         loss_fn_config=None,
-        learning_rate=0.1,
+        learning_rate=learning_rate,
         train_metrics_config=[{"_target_": "regrex.training.metrics.MaskedMeanAbsoluteError"}],
         val_metrics_config=[{"_target_": "regrex.training.metrics.MaskedMeanAbsoluteError"}],
-        network=_TwoHeadModel(),
+        network=_TwoHeadModel(trunk),
         loss_fn=torch.nn.MSELoss(),
     )
     trainer = L.Trainer(
         accelerator="cpu",
         devices=devices,
         strategy=DDPStrategy(
-            start_method="spawn", timeout=timedelta(seconds=60), find_unused_parameters=find_unused_parameters
+            start_method="spawn",
+            timeout=timedelta(seconds=60),
+            find_unused_parameters=find_unused_parameters,
+            static_graph=static_graph,
         )
         if devices > 1
         else "auto",
         max_epochs=epochs,
-        gradient_clip_val=0.2,
+        gradient_clip_val=gradient_clip_val,
         num_sanity_val_steps=0,
         logger=logger,
         log_every_n_steps=1,
@@ -174,7 +196,7 @@ def _fit(
 
 def test_two_rank_ddp_trains_one_species_per_step_on_disjoint_rows(tmp_path):
     record_dir = _fit(tmp_path, find_unused_parameters=True)
-    rank0, rank1 = (json.loads((record_dir / f"rank{r}.json").read_text()) for r in (0, 1))
+    rank0, rank1 = (json.loads((record_dir / f"rank{r}.json").read_text())["steps"] for r in (0, 1))
     for step0, step1 in zip(rank0, rank1, strict=True):  # evidence table, shown with ``pytest -s``
         print(
             f"step {step0['step']}: rank0 {step0['species']} {step0['rows']} | rank1 {step1['species']} {step1['rows']}"
@@ -193,10 +215,48 @@ def test_two_rank_ddp_trains_one_species_per_step_on_disjoint_rows(tmp_path):
             assert sorted(rows) == list(range(n_rows)), (epoch, species)
 
 
-def test_ddp_without_find_unused_parameters_fails_clearly(tmp_path):
-    # Match the datamodule's pre-training check, not DDP's own mid-step unused-parameter error.
+@pytest.mark.parametrize(
+    ("find_unused_parameters", "static_graph"), [(False, False), (True, True)], ids=["no-find-unused", "static-graph"]
+)
+def test_ddp_that_cannot_skip_changing_heads_fails_before_training(tmp_path, find_unused_parameters, static_graph):
+    # Match the datamodule's pre-training check, not DDP's own mid-step errors.
     with pytest.raises(Exception, match="species_batching='single' leaves the other species' heads"):
-        _fit(tmp_path, find_unused_parameters=False, epochs=1)
+        _fit(tmp_path, find_unused_parameters=find_unused_parameters, static_graph=static_graph, epochs=1)
+
+
+@pytest.mark.parametrize("devices", [1, 2])
+def test_uneven_rank_batches_give_the_one_process_update_and_step_loss(tmp_path, devices):
+    """Three human rows split 2:1 over two ranks update and log like one process holding all three.
+
+    One global batch of three rows: batch 4 on one process, batch 2 per rank on two. Zero
+    predictions, MSE over two tracks, targets 0, 0 and 3: the global supervised mean has loss
+    mean(t**2) = 3 and each head's gradient is -2 * mean(t) / 2 = -1, so one SGD step with lr 1
+    sets each human head to 1. An equal average over ranks would give 1.5 or 0.75 instead,
+    depending on which row lands alone.
+    """
+    record_dir = _fit(
+        tmp_path,
+        devices=devices,
+        batch_size=4 // devices,
+        epochs=1,
+        train_rows={"human": 3, "mouse": 2},
+        human_targets=[0.0, 0.0, 3.0],
+        trunk=0.0,
+        learning_rate=1.0,
+        gradient_clip_val=None,
+        logger=CSVLogger(tmp_path, name="csv"),
+    )
+    record = json.loads((record_dir / "rank0.json").read_text())
+    (human_step,) = [step["step"] for step in record["steps"] if step["species"] == "human"]
+    if devices == 2:
+        rank1 = json.loads((record_dir / "rank1.json").read_text())["steps"]
+        sizes = sorted(len(rec["rows"]) for rec in record["steps"] + rank1 if rec["species"] == "human")
+        assert sizes == [1, 2]  # the uneven split this test is about
+
+    assert record["heads"]["human"] == pytest.approx([1.0, 1.0])
+    rows = list(csv.DictReader((tmp_path / "csv" / "version_0" / "metrics.csv").open()))
+    (logged,) = [r["train__loss_step"] for r in rows if r.get("train__loss_step") and int(r["step"]) == human_step]
+    assert float(logged) == pytest.approx(3.0)
 
 
 @pytest.mark.parametrize(("species_batching", "per_species_step_columns"), [("single", False), ("paired", True)])

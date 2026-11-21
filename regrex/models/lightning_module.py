@@ -655,17 +655,46 @@ class BaseLightningModule(L.LightningModule):
 
         avg_loss = total_loss / len(losses)
         # The optimisation loss stays the plain mean over species. The logged value is
-        # weighted by supervised count so that it agrees with its epoch weight.
+        # weighted by supervised count so that it agrees with its epoch weight. A one-species
+        # step under DDP also weights ranks by their supervised units (see below).
+        logged_loss = supervised_weighted_mean(losses, counts).detach()
+        logged_count = sum(counts.values())
+        if not per_species_on_step and self.trainer.world_size > 1:
+            (sp,) = losses
+            avg_loss, logged_loss, logged_count = self._global_one_species_loss(avg_loss, counts[sp])
         self.log(
             f"{prefix}__loss",
-            supervised_weighted_mean(losses, counts).detach(),
+            logged_loss,
             prog_bar=True,
             on_step=is_train,
             on_epoch=True,
             sync_dist=True,
-            batch_size=sum(counts.values()),
+            batch_size=logged_count,
         )
         return self._regularized_objective(avg_loss, prefix, species=list(losses))
+
+    def _global_one_species_loss(self, loss: torch.Tensor, count: int) -> tuple[torch.Tensor, torch.Tensor, int]:
+        """Reweight this rank's loss in a one-species step so the DDP update is the global supervised mean.
+
+        Ranks of a one-species step can hold different numbers of supervised units ``c_r`` (an uneven
+        last batch, or masks), while DDP averages gradients equally over ranks. Scaling each rank's
+        loss by ``c_r * world_size / C``, with ``C`` the sum over ranks, makes the averaged gradient
+        that of one process holding the whole global batch.
+
+        Args:
+            loss: This rank's loss, a mean over its ``count`` supervised units.
+            count: This rank's supervised units (:func:`supervised_count`).
+
+        Returns:
+            The scaled loss for backward, the global step loss ``sum(c_r * loss_r) / C`` for
+            logging (equal on every rank), and ``C`` as its logging weight.
+        """
+        local = torch.tensor(float(count), device=loss.device)
+        total = self.trainer.strategy.reduce(local.clone(), reduce_op="sum")
+        weight = torch.where(total > 0, local * self.trainer.world_size / total.clamp(min=1), torch.zeros_like(local))
+        scaled = loss * weight
+        global_loss = self.trainer.strategy.reduce(scaled.detach().clone(), reduce_op="mean")
+        return scaled, global_loss, int(total.item())
 
     # ------------------------------------------------------------------
     # Epoch-end hooks
