@@ -416,7 +416,9 @@ seed: ${seed}
 - `split_config.method: annotation`: Read the `split` variable already written into each
   species' own `sequences` annotation by `scripts/assign_orthology_splits.py` (default column
   name `split`; override with `split_config.column`)
-- `samples_per_specie`: Optional limit on samples per species (null = use all)
+- `samples_per_specie`: Training rows drawn per species each epoch (null = the smallest species'
+  row count). Larger species contribute a new random subset each epoch, drawn from `seed` and the
+  epoch number; validation and test always use every row of every species.
 
 ### 8. Understanding the splits
 

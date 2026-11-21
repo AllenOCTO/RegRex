@@ -242,6 +242,8 @@ def _run_inference(
     with torch.no_grad():
         for batch in loader:
             for route in routes:
+                if route.species is not None and isinstance(batch, Mapping) and route.species not in batch:
+                    continue  # Bundles omit a species whose rows are exhausted; all-absent fails below.
                 selected_batch = _select_species_batch(batch, route.species, split)
                 _, output, target, mask = process_single_batch(
                     selected_batch, routed_models[route.species], dummy_loss, device

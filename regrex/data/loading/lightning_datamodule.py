@@ -129,8 +129,7 @@ class ZarrDataModule(L.LightningDataModule):
     ) -> SingleSpecieDataset | MultiSpecieRandomDataset:
         """Construct the dataset for one split, sharing kwargs across single/multi-species modes.
 
-        Augmentations and (for multi-species) ``samples_per_specie`` apply only to the
-        ``"train"`` split; val/test are never augmented and use the dataset's default epoch length.
+        Augmentations apply only to the ``"train"`` split; val/test are never augmented.
 
         Raises:
             ValueError: ``self.mode`` is neither ``"single-species"`` nor ``"multi-species"``.
@@ -148,12 +147,7 @@ class ZarrDataModule(L.LightningDataModule):
         if self.mode == "single-species":
             return SingleSpecieDataset(species=self.species[0], **common)
         if self.mode == "multi-species":
-            return MultiSpecieRandomDataset(
-                species_list=self.species,
-                seed=self.seed,
-                samples_per_specie=self.samples_per_specie if is_train else None,
-                **common,
-            )
+            return MultiSpecieRandomDataset(species_list=self.species, **common)
         msg = f"Unknown mode: {self.mode}"
         logger.error(msg)
         raise ValueError(msg)
@@ -312,8 +306,10 @@ class ZarrDataModule(L.LightningDataModule):
                 persistent_workers=(self.num_workers > 0),
             )
         elif self.mode == "multi-species":
-            # Use custom sampler to handle epoch tracking
-            sampler = MultiSpecieEpochSampler(self.train_dataset, shuffle=True)  # type: ignore[arg-type]
+            assert isinstance(self.train_dataset, MultiSpecieRandomDataset)
+            sampler = MultiSpecieEpochSampler(
+                self.train_dataset.dataset_sizes, seed=self.seed, samples_per_specie=self.samples_per_specie
+            )
 
             return DataLoader(
                 self.train_dataset,
@@ -382,13 +378,10 @@ class ZarrDataModule(L.LightningDataModule):
                 persistent_workers=(self.num_workers > 0),
             )
         elif self.mode == "multi-species":
-            assert isinstance(self.test_dataset, MultiSpecieRandomDataset)
-            sampler = MultiSpecieEpochSampler(self.test_dataset, shuffle=False)
-
             return DataLoader(
                 self.test_dataset,
                 batch_size=self.batch_size,
-                sampler=sampler,
+                shuffle=False,
                 num_workers=self.num_workers,
                 pin_memory=self.pin_memory,
                 persistent_workers=(self.num_workers > 0),

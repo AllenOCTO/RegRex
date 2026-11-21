@@ -104,8 +104,6 @@ class MockMultiSpecieRandomDataset:
         split,
         species_list,
         split_config,
-        samples_per_specie=None,
-        seed=42,
         augmentations=None,
         target_array="target",
         verify_annotations=True,
@@ -115,17 +113,14 @@ class MockMultiSpecieRandomDataset:
         self.split_config = split_config
         self.split = split
         self.species_list = species_list
-        self.samples_per_specie = samples_per_specie
-        self.seed = seed
         self.augmentations = augmentations
         self.celltype_names = {
             "human": ["track1", "track2"],
             "mouse": ["trackA", "trackB", "trackC"],
         }
+        self.dataset_sizes = dict.fromkeys(species_list, len(self))
 
     def __len__(self):
-        if self.samples_per_specie:
-            return self.samples_per_specie * len(self.species_list)
         return 16 if self.split == "train" else 8
 
     def __getitem__(self, idx):
@@ -140,15 +135,14 @@ class MockMultiSpecieRandomDataset:
 
 
 class MockMultiSpecieEpochSampler:
-    def __init__(self, dataset, shuffle=False):
-        self.dataset = dataset
-        self.shuffle = shuffle
+    def __init__(self, dataset_sizes, seed, samples_per_specie=None):
+        self.samples_per_specie = samples_per_specie or min(dataset_sizes.values())
 
     def __len__(self):
-        return len(self.dataset)
+        return self.samples_per_specie
 
     def __iter__(self):
-        return iter(range(len(self.dataset)))
+        return iter(range(self.samples_per_specie))
 
 
 def mock_collate_multispecies_random(batch):
@@ -553,6 +547,54 @@ class TestMultiSpeciesIntegration:
         trainer.fit(model, datamodule)
 
         assert trainer.current_epoch == 1
+
+    @pytest.mark.slow
+    def test_multi_species_validation_when_rank_has_no_rows_for_species(self):
+        from datetime import timedelta
+
+        from lightning.pytorch.strategies import DDPStrategy
+        from torch.utils.data import DataLoader
+
+        from regrex.data.loading.zarr_dataset import collate_multispecies_random
+        from tests.evaluation.test_predictor import _MultiHeadModel, _MultiSpeciesDataset
+
+        vocabularies = {"human": ["h"], "mouse": ["m0", "m1"]}
+        dataset = _MultiSpeciesDataset(vocabularies, rows={"human": 4, "mouse": 1})
+        loader = DataLoader(dataset, batch_size=2, collate_fn=collate_multispecies_random)
+        module = BaseLightningModule(
+            mode="multi-species",
+            species=["human", "mouse"],
+            target_names=vocabularies,
+            model_config={},
+            optimizer_config={},
+            scheduler_config=None,
+            loss_fn_config=None,
+            learning_rate=0.0,
+            train_metrics_config=[],
+            val_metrics_config=[
+                {"_target_": "regrex.training.metrics.MaskedMeanAbsoluteError"},
+                {"_target_": "regrex.training.metrics.PearsonCorrPerSequencePerTarget"},
+            ],
+            network=_MultiHeadModel(vocabularies),
+            loss_fn=torch.nn.MSELoss(),
+        )
+        trainer = L.Trainer(
+            accelerator="cpu",
+            devices=2,
+            strategy=DDPStrategy(start_method="spawn", timeout=timedelta(seconds=30)),
+            logger=False,
+            enable_checkpointing=False,
+            enable_progress_bar=False,
+            enable_model_summary=False,
+        )
+
+        (result,) = trainer.validate(module, dataloaders=loader, verbose=False)
+
+        torch.testing.assert_close(torch.tensor(result["val__loss"]), torch.tensor(2.0))
+        torch.testing.assert_close(torch.tensor(result["val__loss__human"]), torch.tensor(1.0))
+        torch.testing.assert_close(torch.tensor(result["val__loss__mouse"]), torch.tensor(4.0))
+        torch.testing.assert_close(torch.tensor(result["val__mae__mouse"]), torch.tensor(2.0))
+        torch.testing.assert_close(torch.tensor(result["val__corr__mouse__m1"]), torch.tensor(0.0))
 
 
 class TestIntegrationEdgeCases:
