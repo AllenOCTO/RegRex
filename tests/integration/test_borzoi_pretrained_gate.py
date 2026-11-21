@@ -18,6 +18,7 @@ gets the same checks with the species reversed. ``heavy``: each artifact is ~750
 from __future__ import annotations
 
 import hashlib
+from importlib import metadata
 from pathlib import Path
 
 import hydra
@@ -67,7 +68,9 @@ def _assert_verified(wrapper: BorzoiWrapper, pinned: dict[str, torch.Tensor], sp
     assert record is not None and record["audit"] == "verified"
     assert record["artifact"]["resolved_revision"] == revision and record["artifact"]["weights_sha256"] == sha
     assert record["verified_tensors"] == SAVED_TENSORS
-    assert record["dependency"]["commit"] == "e15b2895387d8afd6788e10043fc1c13f10ababf"
+    # The record names the borzoi-pytorch distribution that is installed (a PyPI release records no VCS commit).
+    assert record["dependency"]["package"] == "borzoi-pytorch"
+    assert record["dependency"]["version"] == metadata.version("borzoi-pytorch")
     assert {name: head["tracks"] for name, head in record["heads"].items()} == {species: TRACKS[species]}
     assert wrapper.output_heads == {species: TRACKS[species]} and list(wrapper.model._heads) == [species]
     assert list(wrapper.target_names) == [species] and len(wrapper.target_names[species]) == TRACKS[species]
