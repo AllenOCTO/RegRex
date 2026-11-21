@@ -510,9 +510,9 @@ class TestCrestedPreset:
     """The conf/model/crested.yaml preset reproduces CRESted's dilated_cnn via DilatedCNN."""
 
     def _instantiate(self, num_tracks: int = 5) -> DilatedCNN:
-        cfg_dir = str((Path(__file__).parents[2] / "conf" / "model").resolve())
+        cfg_dir = str((Path(__file__).parents[2] / "conf").resolve())
         with initialize_config_dir(version_base=None, config_dir=cfg_dir):
-            cfg = compose(config_name="crested")
+            cfg = compose(config_name=None, overrides=["+model=crested"]).model
         return hydra.utils.instantiate(
             cfg, target_names=[f"t{i}" for i in range(num_tracks)], _convert_="all", _recursive_=False
         )
