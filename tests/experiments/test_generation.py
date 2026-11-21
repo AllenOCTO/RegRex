@@ -1022,13 +1022,13 @@ def test_automatic_device_replays_as_automatic(oracle, start, tmp_path, generati
     assert replay._config["device"] is None
 
 
-def _direct_generator(oracle, start, tmp_path, design):
+def _direct_generator(oracle, start, tmp_path, design, provider=None):
     from regrex.data.inputs.sequences import SequenceDataProvider
     from regrex.generating.generator import SequenceGenerator
 
     return SequenceGenerator(
         models=[oracle],
-        sequence_provider=SequenceDataProvider(start),
+        sequence_provider=SequenceDataProvider(start) if provider is None else provider,
         target_configs=design._config["target_configs"],
         generation_objective=design._objective,
         method=design._config["method"],
@@ -1063,6 +1063,36 @@ def test_generator_results_are_detached_on_cpu(oracle, start, tmp_path, generati
     assert tensors
     assert {tensor.device for tensor in tensors} == {torch.device("cpu")}
     assert not any(tensor.requires_grad for tensor in tensors)
+
+
+def test_provider_metadata_keeps_named_results_and_custom_objects(oracle, start, tmp_path, generation_for_replay):
+    """Named PyTorch results keep their fields; a provider's own objects come back as supplied."""
+    from dataclasses import dataclass
+
+    from regrex.data.inputs.sequences import SequenceDataProvider
+    from regrex.utils.global_state import preserved_module_state
+
+    @dataclass
+    class Custom:
+        weights: torch.Tensor
+
+    scores = torch.tensor([[0.1, 0.7, 0.2], [0.9, 0.3, 0.4]])
+    custom = Custom(torch.ones(3, requires_grad=True))
+
+    class Provider(SequenceDataProvider):
+        def get_metadata(self):
+            return {**super().get_metadata(), "summary": torch.max(scores, dim=1), "custom": custom}
+
+    design = generation_for_replay(oracle, start, tmp_path, seed=17, n_candidates=2, device=None)
+    with preserved_module_state([oracle]):
+        results = _direct_generator(oracle, start, tmp_path, design, provider=Provider(start)).generate()
+    summary = results["sequence_metadata"]["summary"]
+    torch.testing.assert_close(summary.values, torch.tensor([0.7, 0.9]))
+    torch.testing.assert_close(summary.indices, torch.tensor([1, 0]))
+    assert results["sequence_metadata"]["custom"] is custom
+    assert custom.weights.requires_grad
+    assert results["designed_predictions"].device == torch.device("cpu")
+    assert not results["designed_predictions"].requires_grad
 
 
 def test_device_assigned_after_construction_is_recorded_as_text(oracle, start, tmp_path, generation_for_replay):

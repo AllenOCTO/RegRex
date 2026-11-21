@@ -324,8 +324,10 @@ def _tensors_on_cpu(value: Any) -> Any:
     """Return *value* with every tensor in dicts, lists and tuples detached and moved to the CPU.
 
     Detaching releases the optimization graph, which would otherwise keep
-    accelerator memory alive for as long as the result is held. Other objects,
-    such as live losses or dataclasses in the history, are returned unchanged.
+    accelerator memory alive for as long as the result is held. Named tuples and
+    PyTorch's named results (``torch.return_types``) keep their type and field
+    names. Other objects, such as live losses or a provider's own dataclasses,
+    are returned unchanged with their tensors where they were.
     """
     if isinstance(value, torch.Tensor):
         return value.detach().cpu()
@@ -335,7 +337,11 @@ def _tensors_on_cpu(value: Any) -> Any:
         return [_tensors_on_cpu(item) for item in value]
     if isinstance(value, tuple):
         items = [_tensors_on_cpu(item) for item in value]
-        return type(value)(*items) if hasattr(value, "_fields") else tuple(items)
+        if hasattr(value, "_fields"):  # collections.namedtuple / typing.NamedTuple
+            return type(value)(*items)
+        if hasattr(type(value), "n_sequence_fields"):  # torch.return_types structseq
+            return type(value)(items)
+        return tuple(items)
     return value
 
 
@@ -695,11 +701,13 @@ class SequenceGenerator:
             candidate and they are sorted best first, otherwise
             :data:`CANDIDATE_ORDER_SAMPLE` for draws in the order they were taken.
             The saved filenames and headers use the same word.
-            Result tensors are detached and on the CPU whichever device ran the
-            search; ``generation_params["device"]`` names that device, including
-            its index. Optimizer components kept in
-            ``generation_params["method_params"]``, such as a live output loss,
-            stay on that device.
+            Tensors the generator returns, directly or inside dicts, lists and
+            tuples, are detached and on the CPU whichever device ran the search;
+            ``generation_params["device"]`` names that device, including its
+            index. Other objects keep their tensors where they are: optimizer
+            components in ``generation_params["method_params"]``, such as a live
+            output loss, stay on that device, and custom objects in provider
+            metadata are returned as the provider supplied them.
         """
         configured_device = self.device
         device = torch.device(
