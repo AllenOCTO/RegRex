@@ -14,63 +14,47 @@ from unittest.mock import Mock, patch
 
 import pytest
 import torch
+from borzoi_pytorch import Borzoi
 from borzoi_pytorch.pytorch_borzoi_utils import TargetLengthCrop
 
 from regrex.models.base import BaseModel
-from regrex.models.borzoi import BorzoiWrapper
+from regrex.models.borzoi import BORZOI_HEAD_IN_CHANNELS, BorzoiWrapper
 from regrex.utils.sequence_encoding import NUM_BASES
+
+
+class _FakeBorzoiTrunk(torch.nn.Module):
+    """Stands in for upstream ``borzoi_pytorch.Borzoi`` built without its fixed heads.
+
+    Provides what :class:`BorzoiWrapper` calls: ``get_embs_after_crop`` returning
+    ``(B, 1920, bins)`` zeros that stay on the input's autograd graph,
+    ``final_joined_convs``, ``final_softplus``, ``crop`` and ``use_checkpointing``.
+    The wrapper attaches its own named heads as ``_heads``.
+    """
+
+    def __init__(self, bins: int = 8) -> None:
+        super().__init__()
+        self.bins = bins
+        self.use_checkpointing = False
+        self.crop = TargetLengthCrop(8)
+        self.final_joined_convs = torch.nn.Identity()
+        self.final_softplus = torch.nn.Softplus()
+
+    def get_embs_after_crop(self, x: torch.Tensor) -> torch.Tensor:
+        return (x.mean(dim=(1, 2)) * 0.0).view(-1, 1, 1).expand(-1, BORZOI_HEAD_IN_CHANNELS, self.bins)
 
 
 @pytest.fixture
 def mock_borzoi_from_hparams():
-    """Mock Borzoi.from_hparams to avoid loading actual model."""
+    """Patch Borzoi.from_hparams with a small fake trunk that returns 8 bins."""
     with patch("regrex.models.borzoi.Borzoi.from_hparams") as mock:
-        # Create a mock model that returns predictable outputs
-        mock_model = Mock()
-        mock_model.use_checkpointing = False
-        mock_model.crop = TargetLengthCrop(8)
-
-        # Make the mock callable and return a tensor (not dict)
-        # Borzoi returns (B, tracks, T) which gets transposed to (B, T, tracks)
-        def mock_forward(seq, head="human"):
-            # Return (B, tracks, bins) format - Borzoi native format
-            # Preserve requires_grad if input has it
-            output = torch.zeros(seq.shape[0], 4, 8)
-            if seq.requires_grad:
-                output = output.requires_grad_(True)
-            return output
-
-        mock_model.side_effect = mock_forward
-
-        mock.return_value = mock_model
+        mock.return_value = _FakeBorzoiTrunk()
         yield mock
 
 
 @pytest.fixture
-def mock_borzoi_multi_species():
-    """Mock Borzoi for multi-species models."""
-    with patch("regrex.models.borzoi.Borzoi.from_hparams") as mock:
-        mock_model = Mock()
-        mock_model.use_checkpointing = False
-        mock_model.crop = TargetLengthCrop(8)
-
-        # Support both single-head and return_all_heads=True calling conventions.
-        def mock_forward(seq, head="human", return_all_heads=False, **kwargs):
-            # Return (B, tracks, bins) format - Borzoi native format
-            if return_all_heads:
-                return {
-                    "human": torch.zeros(seq.shape[0], 4, 8),
-                    "mouse": torch.zeros(seq.shape[0], 4, 8),
-                }
-            output = torch.zeros(seq.shape[0], 4, 8)
-            if seq.requires_grad:
-                output = output.requires_grad_(True)
-            return output
-
-        mock_model.side_effect = mock_forward
-
-        mock.return_value = mock_model
-        yield mock
+def mock_borzoi_multi_species(mock_borzoi_from_hparams):
+    """The same fake trunk; the wrapper attaches one head per species."""
+    return mock_borzoi_from_hparams
 
 
 class TestModelProperties:
@@ -773,16 +757,7 @@ class TestPredictOnDesign:
         # Mock returns 8 bins → output window is 8 * 32 = 256 bp.
         # A 128bp input_length with 8 output bins → design = 128bp = 4 bins.
         # That fits. But if we force output to 2 bins, a 128bp design = 4 bins > 2.
-        mock_model = Mock()
-        mock_model.use_checkpointing = False
-        mock_model.crop = TargetLengthCrop(8)
-
-        # Return only 2 bins
-        def mock_forward_small(seq, head="human"):
-            return torch.zeros(seq.shape[0], 4, 2)
-
-        mock_model.side_effect = mock_forward_small
-        mock_borzoi_from_hparams.return_value = mock_model
+        mock_borzoi_from_hparams.return_value = _FakeBorzoiTrunk(bins=2)  # only 2 bins
 
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=2)
         wrapper.eval()
@@ -875,10 +850,68 @@ class TestRealBorzoiCrop:
         """``output_bins`` follows the crop the loaded model applies, and that crop becomes exact."""
         from regrex.models.output_crop import ExactOutputCrop
 
-        model = Mock()
-        model.crop = TargetLengthCrop(6144)
-        model.config = Mock(output_heads={"human": 2}, return_center_bins_only=True, bins_to_return=6144)
+        model = Borzoi.from_hparams(bins_to_return=6144, **self.TINY)
         with patch("regrex.models.borzoi.Borzoi.from_pretrained", return_value=model):
             wrapper = BorzoiWrapper.from_pretrained(output_bins=16384)
         assert wrapper.output_bins == 6144
         assert isinstance(model.crop, ExactOutputCrop) and model.crop.target_length == 6144
+
+
+class TestUpstreamHeads:
+    """RegRex keeps named heads under ``model._heads`` on top of upstream ``borzoi_pytorch.Borzoi``."""
+
+    TINY = {"dim": 32, "depth": 1, "heads": 1}
+
+    def test_scratch_model_has_only_named_heads(self) -> None:
+        wrapper = BorzoiWrapper(output_heads={"human": 3, "mouse": 2}, input_length=8192, output_bins=7, **self.TINY)
+        assert not hasattr(wrapper.model, "human_head") and not hasattr(wrapper.model, "mouse_head")
+        head_keys = sorted(key for key in wrapper.state_dict() if "head" in key)
+        assert head_keys == [f"model._heads.{s}.{p}" for s in ("human", "mouse") for p in ("bias", "weight")]
+        assert wrapper.model._heads["human"].out_channels == 3
+        assert wrapper.model._heads["mouse"].out_channels == 2
+
+    @pytest.mark.parametrize("enabled", [("human",), ("mouse",), ("human", "mouse")])
+    def test_from_pretrained_adopts_the_loaded_upstream_heads(self, enabled: tuple[str, ...]) -> None:
+        """The loaded human_head / mouse_head tensors become ``_heads.<species>`` unchanged."""
+        torch.manual_seed(0)
+        upstream = Borzoi.from_hparams(
+            enable_human_head="human" in enabled, enable_mouse_head="mouse" in enabled, **self.TINY
+        )
+        saved = {s: upstream.state_dict()[f"{s}_head.weight"].clone() for s in enabled}
+        with patch("regrex.models.borzoi.Borzoi.from_pretrained", return_value=upstream):
+            wrapper = BorzoiWrapper.from_pretrained()
+        assert list(wrapper.output_heads) == list(enabled)
+        assert not hasattr(wrapper.model, "human_head") and not hasattr(wrapper.model, "mouse_head")
+        for species, weight in saved.items():
+            torch.testing.assert_close(wrapper.model._heads[species].weight, weight, rtol=0, atol=0)
+            assert len(wrapper.target_names[species]) == wrapper.output_heads[species]
+        assert set(wrapper.target_names) == set(enabled)
+        assert not wrapper.is_single_head  # pretrained outputs stay species-keyed
+
+    def test_from_pretrained_rejects_a_module_without_upstream_heads(self) -> None:
+        upstream = Borzoi.from_hparams(enable_human_head=False, enable_mouse_head=False, **self.TINY)
+        with patch("regrex.models.borzoi.Borzoi.from_pretrained", return_value=upstream):
+            with pytest.raises(ValueError, match="no human_head or mouse_head"):
+                BorzoiWrapper.from_pretrained()
+
+    @pytest.mark.slow
+    def test_adopted_heads_match_upstream_forward(self) -> None:
+        """Running the adopted heads gives exactly upstream ``Borzoi.forward``'s output for each species."""
+        torch.manual_seed(0)
+        upstream = Borzoi.from_hparams(
+            enable_human_head=True, enable_mouse_head=True, bins_to_return=16, **self.TINY
+        ).eval()
+        x = torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 8192)), NUM_BASES).float()
+        with torch.no_grad():
+            expected = {
+                "human": upstream(x.transpose(1, 2), is_human=True).transpose(1, 2),
+                "mouse": upstream(x.transpose(1, 2), is_human=False).transpose(1, 2),
+            }
+        with patch("regrex.models.borzoi.Borzoi.from_pretrained", return_value=upstream):
+            wrapper = BorzoiWrapper.from_pretrained(input_length=8192, output_bins=16)
+        with torch.no_grad():
+            got = wrapper(x)
+            onehot_mouse = wrapper.forward_onehot(x, species="mouse")
+        for species in ("human", "mouse"):
+            torch.testing.assert_close(got[species], expected[species], rtol=0, atol=0)
+        torch.testing.assert_close(onehot_mouse, expected["mouse"], rtol=0, atol=0)

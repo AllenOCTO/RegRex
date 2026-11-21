@@ -2,6 +2,7 @@
 
 import importlib.util
 from pathlib import Path
+from typing import cast
 
 import torch
 import torch.nn as nn
@@ -22,6 +23,56 @@ BORZOI_DEFAULT_BIN_SIZE: int = 32
 # Published Borzoi scores the central 196,608 bp = 6,144 bins (32 bp/bin); 16,384 bins is the full 524,288/32 grid.
 BORZOI_DEFAULT_OUTPUT_BINS: int = 6_144
 BORZOI_DEFAULT_DIM: int = 1536  # This is the default model dimension used in the original Borzoi architecture
+# Width of upstream Borzoi's ``final_joined_convs`` output; every head is ``Conv1d(1920, tracks, 1)``.
+BORZOI_HEAD_IN_CHANNELS: int = 1920
+#: Fixed head attributes of upstream ``borzoi_pytorch.Borzoi``, keyed by the species they predict.
+UPSTREAM_HEAD_ATTRIBUTES: dict[str, str] = {"human": "human_head", "mouse": "mouse_head"}
+
+
+def _attach_heads(borzoi: Borzoi, heads: dict[str, nn.Module]) -> None:
+    """Register *heads* as ``borzoi._heads``, a species-keyed ``nn.ModuleDict``.
+
+    Upstream ``borzoi_pytorch.Borzoi`` has only fixed ``human_head`` / ``mouse_head``
+    attributes. RegRex builds it without them and keeps any number of named heads here;
+    :meth:`BorzoiWrapper._run_heads` applies them. The ``model._heads.<species>`` path is
+    what checkpoints, freezing groups and :class:`~regrex.models.head_adapters.BorzoiAdapter`
+    address.
+    """
+    present = [name for name in UPSTREAM_HEAD_ATTRIBUTES.values() if hasattr(borzoi, name)]
+    if present:
+        msg = f"Borzoi module still has upstream heads {present}; build it without them before attaching named heads."
+        logger.error(msg)
+        raise ValueError(msg)
+    borzoi._heads = nn.ModuleDict(heads)
+
+
+def _adopt_upstream_heads(borzoi: Borzoi) -> dict[str, int]:
+    """Move a loaded upstream Borzoi's ``human_head`` / ``mouse_head`` into ``borzoi._heads``.
+
+    Returns:
+        Track count per adopted species.
+
+    Raises:
+        ValueError: The module holds neither upstream head.
+    """
+    adopted: dict[str, nn.Module] = {}
+    for species, attribute in UPSTREAM_HEAD_ATTRIBUTES.items():
+        head = getattr(borzoi, attribute, None)
+        if head is not None:
+            adopted[species] = head
+            delattr(borzoi, attribute)
+    if not adopted:
+        msg = (
+            "Pretrained Borzoi has no human_head or mouse_head; "
+            f"expected the upstream borzoi-pytorch layout ({sorted(UPSTREAM_HEAD_ATTRIBUTES.values())})."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    # Nothing upstream should reach for a head that now lives under _heads.
+    borzoi.enable_human_head = False
+    borzoi.enable_mouse_head = False
+    _attach_heads(borzoi, adopted)
+    return {species: int(cast(nn.Conv1d, head).out_channels) for species, head in adopted.items()}
 
 
 def _set_output_crop(borzoi: Borzoi, output_bins: int) -> None:
@@ -124,9 +175,6 @@ class BorzoiWrapper(BaseModel):
             input_length=input_length, bin_size=bin_size, output_bins=output_bins, subject="BorzoiWrapper"
         )
 
-        # Enable mouse head if it's in output_heads
-        enable_mouse_head = "mouse" in output_heads
-
         # Pass bins_to_return to configure output dimensions
         logger.info(f"Creating Borzoi with dim={dim}, output_bins={self._output_bins}, bin_size={self._bin_size}")
 
@@ -134,16 +182,38 @@ class BorzoiWrapper(BaseModel):
             dim=dim,
             depth=depth,
             heads=heads,
-            output_heads=output_heads,
             dropout_rate=dropout_rate,
             attn_dropout=attn_dropout,
             pos_dropout=pos_dropout,
-            enable_mouse_head=enable_mouse_head,
+            # Built without upstream's fixed human/mouse heads; the named heads attach below.
+            enable_human_head=False,
+            enable_mouse_head=False,
             use_checkpointing=use_checkpointing,
             bins_to_return=self._output_bins,  # This configures the output dimensions
             **borzoi_kwargs,
         )
         _set_output_crop(self.model, self._output_bins)
+        _attach_heads(
+            self.model,
+            {
+                species: nn.Conv1d(in_channels=BORZOI_HEAD_IN_CHANNELS, out_channels=tracks, kernel_size=1)
+                for species, tracks in output_heads.items()
+            },
+        )
+
+    def _run_heads(self, x: torch.Tensor, species: list[str]) -> dict[str, torch.Tensor]:
+        """Run the shared Borzoi trunk once on channels-first ``(B, 4, L)`` input, then each head in *species*.
+
+        Mirrors upstream ``Borzoi.forward``: ``final_joined_convs`` after the cropped
+        embeddings, then each head and ``final_softplus`` in fp32 with CUDA autocast off.
+
+        Returns:
+            ``{species: (B, C, output_bins)}``, channels-first as upstream returns it.
+        """
+        embeddings = self.model.final_joined_convs(self.model.get_embs_after_crop(x))
+        heads = cast(nn.ModuleDict, self.model._heads)
+        with torch.amp.autocast("cuda", enabled=False):
+            return {name: self.model.final_softplus(heads[name](embeddings.float())) for name in species}
 
     def forward(self, x):
         """
@@ -188,18 +258,11 @@ class BorzoiWrapper(BaseModel):
         if x.dim() == 3 and x.size(-1) == 4:
             x = x.transpose(1, 2)  # (B, L, 4) -> (B, 4, L)
 
-        # For multi-species models, use return_all_heads=True to run the
-        # shared trunk only once instead of once per species.
+        # The shared trunk runs once for every head; each output is (B, C, output_bins) -> (B, output_bins, C).
+        outputs = self._run_heads(x, list(self.output_heads))
         if not self.is_single_head:
-            all_outputs = self.model(x, return_all_heads=True)
-            # Borzoi returns {species: (B, C, output_bins)}, transpose each to (B, output_bins, C)
-            return {species: out.transpose(1, 2) for species, out in all_outputs.items()}
-        else:
-            # Single-species: use the single head name
-            species = next(iter(self.output_heads.keys()))
-            output = self.model(x, head=species)
-            # Transpose from (B, C, output_bins) to (B, output_bins, C)
-            return output.transpose(1, 2)
+            return {species: out.transpose(1, 2) for species, out in outputs.items()}
+        return next(iter(outputs.values())).transpose(1, 2)
 
     @property
     def target_names(self) -> list[str] | dict[str, list[str]]:
@@ -373,11 +436,10 @@ class BorzoiWrapper(BaseModel):
                 msg = f"Species '{species}' not in model outputs. Available: {list(self.output_heads.keys())}"
                 logger.error(msg)
                 raise ValueError(msg)
-            out = self.model(x, head=species)
         else:
             # Single-species: use the single head name
-            species_name = next(iter(self.output_heads.keys()))
-            out = self.model(x, head=species_name)
+            species = next(iter(self.output_heads.keys()))
+        out = self._run_heads(x, [species])[species]
 
         # Transpose from (B, C, output_bins) to (B, output_bins, C)
         return out.transpose(1, 2)
@@ -398,20 +460,22 @@ class BorzoiWrapper(BaseModel):
 
         Args:
             model_name: HuggingFace model identifier (default: johahi/borzoi-replicate-0)
-            targets_dir: Directory containing targets_human.txt and targets_mouse.txt.
-                        If None, assumes data/ directory in repository root.
+            targets_dir: Directory containing ``targets_<species>.txt`` for each head the
+                artifact holds. If None, uses the packaged ``regrex/data/borzoi_targets``.
             input_length: Input sequence length in base pairs
             bin_size: Base pairs per output bin
             output_bins: Number of output bins
             **kwargs: Additional kwargs (ignored, for compatibility)
 
         Returns:
-            BorzoiWrapper instance with loaded pretrained weights
+            BorzoiWrapper with the artifact's own heads: ``johahi/borzoi-replicate-*`` is
+            human-only, ``johahi/borzoi-replicate-*-mouse`` mouse-only. Outputs are
+            species-keyed, ``{species: (B, output_bins, C)}``.
 
         Example:
             >>> wrapper = BorzoiWrapper.from_pretrained()
-            >>> wrapper.target_names['human']  # List of human target names
-            >>> wrapper.target_names['mouse']  # List of mouse target names
+            >>> list(wrapper.output_heads)  # ['human']
+            >>> wrapper.target_names["human"][:2]
         """
         # Warn about unused kwargs (e.g., use_tf_gamma from Enformer configs)
         if kwargs:
@@ -420,6 +484,7 @@ class BorzoiWrapper(BaseModel):
         logger.info(f"Loading pretrained Borzoi model: {model_name}")
         borzoi_model = Borzoi.from_pretrained(model_name, token=token)
         borzoi_model.eval()
+        output_heads = _adopt_upstream_heads(borzoi_model)
 
         # Determine targets directory
         if targets_dir is None:
@@ -433,9 +498,9 @@ class BorzoiWrapper(BaseModel):
             logger.warning(f"Targets directory not found: {targets_dir}")
             logger.warning("Target names will not be loaded. Specify targets_dir if needed.")
 
-        # Load target names
+        # Load target names for the heads the artifact holds
         target_names = {}
-        for species in ["human", "mouse"]:
+        for species in output_heads:
             target_file = targets_dir / f"targets_{species}.txt"
             if target_file.exists():
                 target_names[species] = load_pretrained_target_names(target_file)
@@ -449,13 +514,10 @@ class BorzoiWrapper(BaseModel):
         nn.Module.__init__(wrapper)
 
         wrapper.model = borzoi_model
-        # Extract output_heads from config if available
-        if hasattr(borzoi_model, "config") and hasattr(borzoi_model.config, "output_heads"):
-            wrapper.output_heads = borzoi_model.config.output_heads
-        else:
-            # Infer from target_names
-            wrapper.output_heads = {species: len(names) for species, names in target_names.items()}
-        wrapper.is_single_head = len(wrapper.output_heads) == 1
+        wrapper.output_heads = output_heads
+        # A pretrained head is a species, so outputs stay species-keyed even when the
+        # artifact holds one head (``johahi/borzoi-replicate-0`` is human-only).
+        wrapper.is_single_head = False
         wrapper._target_names = target_names
 
         # The pretrained Borzoi decides its own crop (``bins_to_return`` when
