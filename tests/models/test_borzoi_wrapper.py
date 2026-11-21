@@ -70,6 +70,8 @@ def small_borzoi_kernels(monkeypatch: pytest.MonkeyPatch) -> torch.nn.Module:
     model.transformer = torch.nn.Sequential(torch.nn.LayerNorm(1), torch.nn.Linear(1, 1))
     model.separable0 = torch.nn.Sequential(torch.nn.Conv1d(1, 1, 3), torch.nn.Conv1d(1, 1, 1))
     model.separable1 = torch.nn.Sequential(torch.nn.Conv1d(1, 1, 3), torch.nn.Conv1d(1, 1, 1))
+    model.res_tower = torch.nn.Sequential()
+    model.unet1 = torch.nn.Identity()
     model.get_embs_after_crop = model.conv_dna
     model.final_joined_convs = torch.nn.Identity()
     model.final_softplus = torch.nn.Identity()
