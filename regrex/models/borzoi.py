@@ -1,11 +1,13 @@
 """Borzoi wrapper."""
 
+from functools import partial
 from pathlib import Path
 from typing import cast
 
 import torch
 import torch.nn as nn
 from borzoi_pytorch import Borzoi
+from torch.utils.checkpoint import checkpoint
 
 from regrex.models.base import BaseModel, ModelConstraints
 from regrex.models.enformer import load_pretrained_target_names
@@ -26,6 +28,42 @@ BORZOI_DEFAULT_DIM: int = 1536  # This is the default model dimension used in th
 BORZOI_HEAD_IN_CHANNELS: int = 1920
 #: Fixed head attributes of upstream ``borzoi_pytorch.Borzoi``, keyed by the species they predict.
 UPSTREAM_HEAD_ATTRIBUTES: dict[str, str] = {"human": "human_head", "mouse": "mouse_head"}
+
+
+def _checkpointed_forward(module: nn.Module, *args: torch.Tensor) -> torch.Tensor:
+    """Run *module*'s own ``forward`` under non-reentrant activation checkpointing while autograd records.
+
+    Its activations are recomputed in the backward pass instead of being kept. Without
+    gradients (inference, ``torch.no_grad``) the module runs directly.
+    """
+    forward = type(module).forward
+    if not torch.is_grad_enabled():
+        return forward(module, *args)
+    return checkpoint(forward, module, *args, use_reentrant=False)
+
+
+def _checkpoint_segments(borzoi: Borzoi) -> list[nn.Module]:
+    """The upstream Borzoi blocks that are checkpointed: each conv-tower block, ``unet1`` and each transformer layer.
+
+    The tower's shared max-pool keeps no activations worth recomputing and is left out.
+    """
+    tower = [block for block in borzoi.res_tower if not isinstance(block, nn.MaxPool1d)]
+    return [*tower, borzoi.unet1, *borzoi.transformer]
+
+
+def _set_gradient_checkpointing(borzoi: Borzoi, enabled: bool) -> None:
+    """Turn activation checkpointing of :func:`_checkpoint_segments` on or off, in place.
+
+    Upstream ``borzoi_pytorch`` implements no checkpointing, so each segment's ``forward``
+    is overridden on the instance; parameter and buffer names, hence checkpoints, are unchanged.
+    """
+    for segment in _checkpoint_segments(borzoi):
+        if enabled:
+            # partial of a module-level function keeps the model picklable for spawn workers.
+            segment.forward = partial(_checkpointed_forward, segment)
+        else:
+            segment.__dict__.pop("forward", None)
+    borzoi.use_checkpointing = enabled
 
 
 def _attach_heads(borzoi: Borzoi, heads: dict[str, nn.Module]) -> None:
@@ -101,7 +139,9 @@ class BorzoiWrapper(BaseModel):
             dropout_rate: Dropout probability.
             attn_dropout: Attention-specific dropout probability.
             pos_dropout: Positional encoding dropout probability.
-            use_checkpointing: Enable gradient checkpointing to save memory.
+            use_checkpointing: Recompute activations in the backward pass instead of keeping
+                them (each conv-tower block, ``unet1`` and each transformer layer), trading
+                compute for memory. Outputs and gradients are unchanged.
             input_length: Input sequence length in base pairs.
             bin_size: Base pairs per output bin.
             output_bins: Number of output bins.
@@ -157,7 +197,6 @@ class BorzoiWrapper(BaseModel):
             # Built without upstream's fixed human/mouse heads; the named heads attach below.
             enable_human_head=False,
             enable_mouse_head=False,
-            use_checkpointing=use_checkpointing,
             bins_to_return=self._output_bins,  # This configures the output dimensions
             **borzoi_kwargs,
         )
@@ -169,6 +208,7 @@ class BorzoiWrapper(BaseModel):
                 for species, tracks in output_heads.items()
             },
         )
+        _set_gradient_checkpointing(self.model, use_checkpointing)
 
     def _run_heads(self, x: torch.Tensor, species: list[str]) -> dict[str, torch.Tensor]:
         """Run the shared Borzoi trunk once on channels-first ``(B, 4, L)`` input, then each head in *species*.
@@ -292,8 +332,8 @@ class BorzoiWrapper(BaseModel):
         Gradient checkpointing is incompatible with attribution methods that require
         multiple backward passes through the same activations.
         """
-        if hasattr(self.model, "use_checkpointing"):
-            self.model.use_checkpointing = False
+        if self.model.use_checkpointing:
+            _set_gradient_checkpointing(self.model, False)
             logger.info("Gradient checkpointing disabled on Borzoi")
 
     def predict_on_sequence(
@@ -429,6 +469,7 @@ class BorzoiWrapper(BaseModel):
         output_bins: int = BORZOI_DEFAULT_OUTPUT_BINS,
         token: str | None = None,
         revision: str | None = None,
+        use_checkpointing: bool = False,
         **kwargs,
     ):
         """
@@ -456,6 +497,8 @@ class BorzoiWrapper(BaseModel):
             token: Hugging Face token for a private repo; used for the download only.
             revision: Hub commit, branch or tag to load (default: the repo's default
                 branch). The resolved commit is recorded either way.
+            use_checkpointing: Recompute activations in the backward pass to save memory
+                when fine-tuning (see ``BorzoiWrapper``).
             **kwargs: Additional kwargs (ignored, for compatibility)
 
         Returns:
@@ -479,6 +522,7 @@ class BorzoiWrapper(BaseModel):
         logger.info(f"Loading pretrained Borzoi model: {model_name}")
         borzoi_model, record = load_verified_borzoi(model_name, revision=revision, token=token)
         heads = {species: int(head.out_channels) for species, head in borzoi_model._heads.items()}
+        _set_gradient_checkpointing(borzoi_model, use_checkpointing)
 
         if targets_dir is None:
             from importlib.resources import files

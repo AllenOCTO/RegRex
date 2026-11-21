@@ -38,6 +38,10 @@ class _FakeBorzoiTrunk(torch.nn.Module):
         self.crop = TargetLengthCrop(8)
         self.final_joined_convs = torch.nn.Identity()
         self.final_softplus = torch.nn.Softplus()
+        # The segments gradient checkpointing wraps; empty, as the fake computes no trunk.
+        self.res_tower = torch.nn.Sequential()
+        self.unet1 = torch.nn.Identity()
+        self.transformer = torch.nn.Sequential()
 
     def get_embs_after_crop(self, x: torch.Tensor) -> torch.Tensor:
         return (x.mean(dim=(1, 2)) * 0.0).view(-1, 1, 1).expand(-1, BORZOI_HEAD_IN_CHANNELS, self.bins)
@@ -770,13 +774,74 @@ class TestPredictOnDesign:
 
 
 class TestGradientCheckpointing:
-    """Test disable_gradient_checkpointing()."""
+    """``use_checkpointing`` recomputes Borzoi activations in backward with unchanged outputs and gradients."""
 
-    def test_disables_use_checkpointing(self, mock_borzoi_from_hparams) -> None:
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=524288, bin_size=32, output_bins=8)
-        wrapper.model.use_checkpointing = True
-        wrapper.disable_gradient_checkpointing()
-        assert wrapper.model.use_checkpointing is False
+    TINY = {"dim": 32, "depth": 2, "heads": 1, "input_length": 4096, "output_bins": 16}
+
+    @staticmethod
+    def _step(wrapper: BorzoiWrapper, tokens: torch.Tensor) -> tuple[torch.Tensor, dict[str, torch.Tensor], int]:
+        """One forward/backward; returns the output, the parameter gradients and the bytes autograd kept."""
+        kept = 0
+
+        def pack(tensor: torch.Tensor) -> torch.Tensor:
+            nonlocal kept
+            kept += tensor.numel() * tensor.element_size()
+            return tensor
+
+        wrapper.zero_grad()
+        with torch.autograd.graph.saved_tensors_hooks(pack, lambda tensor: tensor):
+            output = wrapper(tokens)
+        output.square().mean().backward()
+        grads = {name: param.grad.clone() for name, param in wrapper.named_parameters() if param.grad is not None}
+        return output.detach(), grads, kept
+
+    def _pair(self) -> tuple[BorzoiWrapper, BorzoiWrapper]:
+        torch.manual_seed(0)
+        plain = BorzoiWrapper(output_heads={"human": 3}, use_checkpointing=False, **self.TINY).eval()
+        checkpointed = BorzoiWrapper(output_heads={"human": 3}, use_checkpointing=True, **self.TINY).eval()
+        checkpointed.load_state_dict(plain.state_dict())
+        return plain, checkpointed
+
+    @pytest.mark.slow
+    def test_same_outputs_and_gradients_with_less_kept_activation_memory(self) -> None:
+        plain, checkpointed = self._pair()
+        tokens = torch.randint(0, NUM_BASES, (2, self.TINY["input_length"]))
+        out_plain, grads_plain, kept_plain = self._step(plain, tokens)
+        out_ckpt, grads_ckpt, kept_ckpt = self._step(checkpointed, tokens)
+        torch.testing.assert_close(out_ckpt, out_plain)
+        assert grads_ckpt.keys() == grads_plain.keys() and grads_plain
+        for name, grad in grads_plain.items():
+            torch.testing.assert_close(grads_ckpt[name], grad, msg=name)
+        assert kept_ckpt < kept_plain / 2, (kept_ckpt, kept_plain)
+
+    @pytest.mark.slow
+    def test_disable_gradient_checkpointing_keeps_activations_again(self) -> None:
+        plain, checkpointed = self._pair()
+        tokens = torch.randint(0, NUM_BASES, (1, self.TINY["input_length"]))
+        checkpointed.disable_gradient_checkpointing()
+        assert checkpointed.model.use_checkpointing is False
+        assert self._step(checkpointed, tokens)[2] == self._step(plain, tokens)[2]
+
+    def test_parameter_names_are_unchanged(self) -> None:
+        plain, checkpointed = self._pair()
+        assert list(checkpointed.state_dict()) == list(plain.state_dict())
+
+    def test_checkpointed_model_survives_deepcopy_and_pickle(self) -> None:
+        import copy
+        import pickle
+
+        _, checkpointed = self._pair()
+        for clone in (copy.deepcopy(checkpointed), pickle.loads(pickle.dumps(checkpointed))):
+            assert clone.model.use_checkpointing is True
+            layer = clone.model.transformer[0]
+            assert layer.forward.args[0] is layer  # the override points at the clone, not the original
+
+    def test_from_pretrained_enables_checkpointing(self) -> None:
+        upstream = Borzoi.from_hparams(enable_human_head=True, dim=32, depth=1, heads=1)
+        with patch("regrex.models.borzoi.Borzoi.from_pretrained", return_value=upstream):
+            wrapper = BorzoiWrapper.from_pretrained(use_checkpointing=True)
+        assert wrapper.model.use_checkpointing is True
+        assert "forward" in vars(wrapper.model.transformer[0])
 
 
 class TestFreezingStructure:
