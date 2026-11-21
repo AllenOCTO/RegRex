@@ -334,6 +334,66 @@ uv run python regrex/train.py \
     name=borzoi_test
 ```
 
+#### Borzoi reference selection
+
+`+selection=borzoi_reference` selects and stops like the Borzoi reference trainer
+(baskerville, with calico/borzoi `examples/params.json`):
+
+- checkpointing and early stopping monitor `val__weighted_r_r2` in max mode, with
+  `min_delta: 0`;
+- training runs for at least 130 epochs and at most 180 epochs;
+- training stops after 31 epochs without a new best;
+- `trainer.sync_batchnorm=true`.
+
+`model.weight_init=reference` initialises a new Borzoi like the reference: Keras
+`lecun_normal` for convolution, dense and head kernels, `he_normal` for the
+transformer tower, and zero biases. The default `pytorch` keeps PyTorch's layer
+initialisation. Pretrained and checkpoint weights are never reinitialised.
+
+```bash
+uv run python regrex/train.py \
+    model=borzoi model.weight_init=reference \
+    data=borzoi_paper datamodule=published data.zarr_root=/path/to/dataset.zarr \
+    trainer=ddp trainer.devices=8 \
+    +selection=borzoi_reference \
+    name=borzoi_reference
+```
+
+`val__weighted_r_r2` is the sum over species of `track_r + 0.25 * track_r2`:
+
+- `track_r` is each track's Pearson r over every valid position of every
+  validation sequence, averaged over tracks (NaN tracks skipped).
+- `track_r2` is the coefficient of determination `1 - SSE / Syy` on the same
+  pooled values. It is not r squared.
+
+Both are computed in the stored target space. Change the weights with
+`r_weight`/`r2_weight` on the `PooledTrackPearsonR2` entry in
+`conf/metrics/profile_regression.yaml`.
+
+Lightning counts patience differently from baskerville. Baskerville stops before
+epoch `ei` when `ei >= train_epochs_min` and more than `patience` epochs have
+passed without improvement. Lightning stops once its wait count reaches
+`patience`. Baskerville's patience 30 is therefore Lightning patience 31.
+
+Stock Lightning early stopping also latches a stop signal raised before
+`min_epochs`, so training would end at epoch 130 even after a later improvement.
+The preset uses `MinEpochsEarlyStopping` instead, which checks patience again at
+each epoch after `min_epochs`. A NaN statistic counts as no improvement
+(`check_finite: false`), as in baskerville. This parity holds for validation once
+per epoch (`val_check_interval: 1.0`). The paper's TensorFlow trainer was not
+available, so this is baskerville's PyTorch rule.
+
+Synchronised batch norm takes effect only under DDP. On one device, BatchNorm
+layers are unchanged.
+
+Under DDP, validation uses Lightning's padded `DistributedSampler`. When `N`
+validation rows do not divide evenly across `W` ranks, the first `(-N) mod W`
+rows, at most `W - 1`, are scored twice. The same rows repeat every epoch, so the
+bias is constant across epochs. It affects every validation metric.
+
+Precision stays at the default `trainer.precision=bf16-mixed`. Use
+`trainer.precision=16-mixed` or `trainer.precision=32-true` to override it.
+
 ### AlphaGenome
 
 ```bash
@@ -650,6 +710,11 @@ Metrics are logged with double-underscore grouping:
 - `train__loss`, `val__loss`, `test__loss`
 - `val__corr`, `test__corr` (mean Pearson correlation)
 - `val__corr__<track_name>` (per-track correlation)
+- `val__track_r`, `val__track_r2` (profile tasks: pooled per-track r and R², track means)
+- `val__weighted_r_r2` (profile tasks: Borzoi selection statistic, summed over species)
+
+Multi-species runs suffix each per-species metric with the species name, for example
+`val__track_r__human`.
 
 To disable W&B:
 
