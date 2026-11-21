@@ -63,8 +63,9 @@ canonical values and effective mask, through :class:`numpy.random.SeedSequence`;
 *r* of a row draws from its own SplitMix64 stream derived from that key and *r*. A row's
 output therefore does not depend on the other rows, its position in the batch, worker or
 thread count, and raising ``num_shuffles`` keeps the earlier shuffles. Identical rows with
-identical masks receive identical shuffles under one seed. Process-global RNGs and numba
-threading settings are never touched.
+identical masks receive identical shuffles under one seed. Process-global RNGs are never
+touched. The kernel respects both torch's and numba's active thread limits and restores
+the caller's thread counts afterwards.
 """
 
 from __future__ import annotations
@@ -265,7 +266,7 @@ def _run_kernel_within_torch_threads(*kernel_args: object) -> np.ndarray:
     """
     torch_threads = torch.get_num_threads()
     numba_threads = numba.get_num_threads()
-    numba.set_num_threads(min(torch_threads, numba.config.NUMBA_NUM_THREADS))
+    numba.set_num_threads(min(torch_threads, numba_threads))
     try:
         return _shuffle_kernel(*kernel_args)
     finally:
