@@ -78,8 +78,10 @@ class MockSingleSpecieDataset:
         target_array="target",
         verify_annotations=True,
         _validation=None,
+        selection=None,
     ):
         self.zarr_root = zarr_root
+        self.selection = selection
         self.split_config = split_config
         self.split = split
         self.species = species
@@ -108,8 +110,10 @@ class MockMultiSpecieRandomDataset:
         target_array="target",
         verify_annotations=True,
         _validation=None,
+        selection=None,
     ):
         self.zarr_root = zarr_root
+        self.selection = selection
         self.split_config = split_config
         self.split = split
         self.species_list = species_list
