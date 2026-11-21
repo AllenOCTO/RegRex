@@ -20,10 +20,11 @@ from regrex.data.storage.annotations import (
     MissingAnnotationError,
     split_variables,
 )
+from regrex.data.storage.data_view import selected_positions, selection_for_species
 from regrex.data.storage.dataset import resolve_store_path
 from regrex.data.storage.dataset_store import AnnotationInventory, open_store, read_inventory
 from regrex.data.storage.sequence_inputs import sequence_padding, validated_counts
-from regrex.data.storage.store_arrays import stored_shift_pad, validate_species_arrays
+from regrex.data.storage.store_arrays import SelectedTrackReader, stored_shift_pad, validate_species_arrays
 from regrex.data.storage.target_storage import resolve_target_array
 from regrex.data.storage.validation_session import ValidationSession
 from regrex.data.targets.target_geometry import resolve_target_coordinates
@@ -35,10 +36,13 @@ from regrex.utils.sequence_utils import content_mask_for_padding
 logger = setup_logger(__name__)
 
 
-def build_celltype_union_mapping(zarr_root: str | Path, species_list: list[str]) -> dict:
+def build_celltype_union_mapping(
+    zarr_root: str | Path, species_list: list[str], selection: Mapping[str, object] | None = None
+) -> dict:
     """Build a union mapping of track (cell type) names across species, from each species'
     tracks annotation (see :mod:`regrex.data.storage.annotations`)."""
-    store_path = str(zarr_root)
+    store_path = resolve_store_path(zarr_root)
+    selections = selection_for_species(selection, species_list, label="Track union")
     root = open_store(store_path)
     inventory = read_inventory(root)
 
@@ -56,6 +60,18 @@ def build_celltype_union_mapping(zarr_root: str | Path, species_list: list[str])
             raise MissingAnnotationError(msg)
         tracks_ref = resolve(store_path, species, "tracks", root=root, inventory=inventory)
         celltypes = list(tracks_ref.read()["track_id"])
+        if species in selections:
+            positions = selected_positions(
+                store_path,
+                species,
+                selections[species],
+                n_tracks=len(celltypes),
+                n_sequences=root[species]["seq"].shape[0],
+                label="Track union",
+                require_nonempty=True,
+            )
+            if "tracks" in positions:
+                celltypes = [celltypes[i] for i in positions["tracks"]]
         specie_celltypes[species] = celltypes
         all_celltypes.update(celltypes)
 
@@ -108,9 +124,10 @@ class SingleSpecieDataset(Dataset):
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
         target_array: str = "target",
         verify_annotations: bool = True,
+        selection: Mapping[str, object] | None = None,
         *,
         _validation: ValidationSession | None = None,
-    ):
+    ) -> None:
         """
         Args:
             zarr_root: Dataset directory or the ``*.zarr`` store inside it
@@ -118,6 +135,7 @@ class SingleSpecieDataset(Dataset):
             species: Species name
             split_config: Split configuration (see _compute_split_indices)
             target_array: Source or published derived target array to load.
+            selection: Recorded Data selection, applied after splitting and before specificity filtering.
             augmentations: Ordered list of augmentations to apply, each either a bare
                 name (e.g. ``"reverse_complement"``) or a single-key mapping of name to
                 its params (e.g. ``{"stochastic_shift": {"max_shift": 4}}``). See
@@ -197,17 +215,45 @@ class SingleSpecieDataset(Dataset):
                 store_path, species, "tracks", root=self.zarr_group, inventory=self.inventory, verify=verify_annotations
             )
         )
-        self.celltype_names = list(self._tracks_ref.read()["track_id"])
+        self.tracks = self._tracks_ref.read()
+        self._stored_celltype_names = list(self.tracks["track_id"])
+        positions = (
+            selected_positions(
+                store_path,
+                species,
+                selection,
+                n_tracks=len(self.tracks),
+                n_sequences=seq_len,
+                label=f"[{species}] loader",
+                require_nonempty=True,
+            )
+            if selection is not None
+            else {}
+        )
+        self.track_indices = positions["tracks"].tolist() if "tracks" in positions else None
+        if self.track_indices is not None:
+            self.tracks = self.tracks.take(self.track_indices)
+        self.celltype_names = list(self.tracks["track_id"])
 
         # Compute split indices based on configuration
         self.indices = self._compute_split_indices(split_config)
+        if "sequences" in positions:
+            split_rows = set(self.indices)
+            self.indices = [int(row) for row in positions["sequences"] if row in split_rows]
+            if split == "train" and not self.indices:
+                msg = f"[{species}] selection.sequences contains no training rows after splitting."
+                logger.error(msg)
+                raise ValueError(msg)
 
         # Optional per-sequence specificity filter (applied on top of the base split).
         self._apply_specificity_filter(split_config)
 
         # Get arrays. The required tracks annotation is the authoritative target-label source.
         self.sequences = self.specie_group["seq"]
-        self.targets = resolve_target_array(self.specie_group, target_array, track_names=self.celltype_names)
+        self.targets = resolve_target_array(self.specie_group, target_array, track_names=self._stored_celltype_names)
+        self._read_selected_tracks = (
+            SelectedTrackReader(self.targets, self.track_indices) if self.track_indices is not None else None
+        )
 
         # shift_pad is the flank (bases) stored on each side of the model-input window.
         self.shift_pad = stored_shift_pad(self.sequences, label=f"[{species}]")
@@ -612,7 +658,8 @@ class SingleSpecieDataset(Dataset):
         """
         if f"{ZARR_ATTR_PREFIX}clip_soft" not in self.targets.attrs:
             return None
-        return SoftClipParams.from_zarr_attrs({**self.targets.attrs, "celltype_names": self.celltype_names})
+        params = SoftClipParams.from_zarr_attrs({**self.targets.attrs, "celltype_names": self._stored_celltype_names})
+        return params.select(self.track_indices) if self.track_indices is not None else params
 
     def __len__(self):
         return len(self.indices)
@@ -628,7 +675,9 @@ class SingleSpecieDataset(Dataset):
             # One-hot mode - keep as float32
             stored_seq = torch.from_numpy(self.sequences[zarr_idx])
 
-        target = torch.from_numpy(self.targets[zarr_idx])
+        target = torch.from_numpy(
+            self.targets[zarr_idx] if self._read_selected_tracks is None else self._read_selected_tracks(zarr_idx)
+        )
 
         # Compute geometric content_mask (L_wide,) and target_mask (T,) from
         # per-window padding stored in the sequence annotation.  The content_mask
@@ -713,9 +762,10 @@ class MultiSpecieRandomDataset(Dataset):
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
         target_array: str = "target",
         verify_annotations: bool = True,
+        selection: Mapping[str, object] | None = None,
         *,
         _validation: ValidationSession | None = None,
-    ):
+    ) -> None:
         """
         Args:
             zarr_root: Dataset directory or the ``*.zarr`` store inside it
@@ -729,11 +779,13 @@ class MultiSpecieRandomDataset(Dataset):
                 instances so per-species state (e.g. `StochasticShift`'s effective
                 `max_shift` after `validate`) can't leak across species.
             verify_annotations: Forwarded to each per-species SingleSpecieDataset.
+            selection: Recorded Data selection, applied only to its named species.
         """
         store_path = resolve_store_path(zarr_root)
         self.zarr_root = store_path if is_remote(store_path) else Path(store_path)
         self.split = split
         self.species_list = species_list
+        selections = selection_for_species(selection, species_list, label="Multi-species loader")
 
         # Create a SingleSpecieDataset for each species
         self.datasets = {}
@@ -749,6 +801,7 @@ class MultiSpecieRandomDataset(Dataset):
                 target_array=target_array,
                 augmentations=augmentations,
                 verify_annotations=verify_annotations,
+                selection=selections.get(species),
                 _validation=_validation,
             )
 

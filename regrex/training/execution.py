@@ -101,8 +101,8 @@ def execute(composition: TrainingComposition) -> TrainingRun:
     Raises:
         ValueError: The composition has failures or missing declarations, the built model
             does not fit the Data, or a batch breaks a target or prediction obligation.
-        NotImplementedError: An obligation this runner cannot check yet, such as a Data
-            ``selection`` or an in-memory Data, or a Model recipe the core training path cannot
+        NotImplementedError: An obligation this runner cannot check yet, such as an
+            in-memory Data, or a Model recipe the core training path cannot
             run yet (an untrained architecture with a head).
         FileExistsError: The output directory already holds checkpoints.
         RuntimeError: The run selected no best checkpoint.

@@ -24,6 +24,7 @@ import yaml
 import zarr
 from hydra import compose, initialize_config_dir
 from hydra.core.hydra_config import HydraConfig
+from hydra.utils import instantiate
 from omegaconf import open_dict
 from torch.utils.data import default_collate
 
@@ -137,6 +138,41 @@ def _training(model: rr.Model, data: rr.Data, family: Family, conf: Path, out: P
         config_dirs=[conf],
         **{**defaults, **kwargs},
     )
+
+
+@pytest.mark.parametrize("finetune", [False, True])
+def test_track_selection_trains_selected_output_heads(tmp_path, finetune):
+    family = FAMILIES["dilated_cnn"]
+    conf = _config_dir(tmp_path, "dilated_cnn", family)
+    data = _data(tmp_path, family, TRACKS, "full")
+    model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
+    if finetune:
+        initial = _training(model, data, family, conf, tmp_path / "initial").run()
+        model = rr.Model(
+            "tiny_dilated_cnn",
+            checkpoint=initial.best_checkpoint,
+            checkpoint_source="local",
+            head="dilated_cnn",
+            config_dirs=[conf],
+        )
+    selected_names = (TRACKS[2], TRACKS[0])
+    selected = data.select(tracks=selected_names).isel(sequences=[*range(7, -1, -1), 11, 10, 9, 8])
+    training = _training(model, selected, family, conf, tmp_path / "selected")
+    result = training.run()
+    _assert_reloads(result, selected, selected_names, family)
+    module = instantiate(training._composition.run_config().data)
+    module.setup("train")
+    assert module.train_dataset.indices == list(range(7, -1, -1))
+    assert module.val_dataset.indices == [11, 10, 9, 8]
+    assert module.train_dataset.celltype_names == list(selected_names)
+
+
+@pytest.mark.parametrize("names", [["unknown"], [TRACKS[0], TRACKS[0]]])
+def test_bad_track_names_do_not_reach_training(tmp_path, names):
+    family = FAMILIES["dilated_cnn"]
+    data = _data(tmp_path, family, TRACKS, "full")
+    with pytest.raises((KeyError, ValueError)):
+        data.select(tracks=names)
 
 
 def _initial(training: rexp.Training) -> dict[str, torch.Tensor]:

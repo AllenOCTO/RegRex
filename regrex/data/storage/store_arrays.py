@@ -13,8 +13,11 @@ import zarr
 from regrex.data.storage import dataset_store as store
 from regrex.data.storage.annotations import InvalidAnnotationError
 from regrex.data.storage.validation import invalidate_validation
+from regrex.utils.logger import setup_logger
 from regrex.utils.memory import require_memory
 from regrex.utils.sequence_encoding import NUC_TO_IDX, NUM_BASES, PADDING_INDEX, one_hot_to_indices
+
+logger = setup_logger(__name__)
 
 
 def validate_species_arrays(group: zarr.Group, *, label: str) -> tuple[int, int, int]:
@@ -197,6 +200,50 @@ def read_target(group: zarr.Group, name: str, rows: Rows, tracks: Rows, *, label
         remedy="select fewer sequences or tracks, or read them in batches",
     )
     return np.asarray(target.oindex[rows, :, tracks])
+
+
+class SelectedTrackReader:
+    """Read one row's selected tracks, decoding only the track chunks that hold them.
+
+    For a single track chunk, orthogonal indexing returns only the selected columns, though
+    decoding the full chunk is unavoidable. For track-chunked or sharded layouts, this reader
+    groups sorted positions into basic slices that skip untouched chunks, then restores the
+    selection order.
+
+    Args:
+        target: Target array of shape ``(N, output_bins, C)``.
+        tracks: Selected track positions on the ``C`` axis, unique and in selection order.
+    """
+
+    def __init__(self, target: zarr.Array, tracks: Sequence[int]) -> None:
+        positions = np.asarray(tracks, dtype=np.intp)
+        ordered = np.unique(positions)
+        if positions.ndim != 1 or not positions.size or ordered.size != positions.size:
+            message = "Selected track positions must be a non-empty sequence of unique integers."
+            logger.error(message)
+            raise ValueError(message)
+        n_tracks = int(target.shape[-1])
+        if ordered[0] < 0 or ordered[-1] >= n_tracks:
+            message = f"Selected track positions must lie in [0, {n_tracks})."
+            logger.error(message)
+            raise IndexError(message)
+        chunk = int(target.chunks[-1])
+        runs = np.split(ordered, np.flatnonzero(np.diff(ordered // chunk) > 1) + 1)
+        self.target = target
+        self.single_chunk_tracks = positions if chunk >= n_tracks else None
+        self.slices = tuple(slice(int(run[0]), int(run[-1]) + 1) for run in runs)
+        starts = np.array([part.start for part in self.slices], dtype=np.intp)
+        offsets = np.cumsum([0, *(part.stop - part.start for part in self.slices[:-1])])
+        run = np.searchsorted(starts, positions, side="right") - 1
+        self.columns = offsets[run] + positions - starts[run]
+
+    def __call__(self, row: int) -> npt.NDArray[np.generic]:
+        """Return ``(output_bins, len(tracks))`` values for ``row`` in selection order."""
+        if self.single_chunk_tracks is not None:
+            return np.asarray(self.target.oindex[row, :, self.single_chunk_tracks])
+        parts = [np.asarray(self.target[row, :, part]) for part in self.slices]
+        values = parts[0] if len(parts) == 1 else np.concatenate(parts, axis=-1)
+        return values[:, self.columns]
 
 
 _CANONICAL_DNA = np.array(sorted({*NUC_TO_IDX.values(), PADDING_INDEX}), dtype=np.int8)

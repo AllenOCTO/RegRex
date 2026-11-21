@@ -196,6 +196,22 @@ class ReverseComplement(Augmentation):
             msg = "track_strand_pair must map every track to itself or a reciprocal partner"
             logger.error(msg)
             raise ValueError(msg)
+        track_indices = getattr(dataset, "track_indices", None)
+        if track_indices is not None:
+            local_indices = {stored: local for local, stored in enumerate(track_indices)}
+            missing = [stored for stored in track_indices if int(strand_pair[stored]) not in local_indices]
+            if missing and self.p > 0:
+                msg = (
+                    "ReverseComplement selection must contain both tracks of every strand pair; "
+                    f"selected stored tracks {missing[:5]} have partners outside the selection. "
+                    "Select their partners too, or disable reverse_complement."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            if missing:
+                self.strand_pair = None
+                return
+            strand_pair = torch.tensor([local_indices[int(strand_pair[i])] for i in track_indices])
         self.strand_pair = strand_pair
 
     def __call__(self, sample: dict[str, Any]) -> dict[str, Any]:
