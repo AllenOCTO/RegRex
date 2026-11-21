@@ -75,9 +75,10 @@ docker run --rm --gpus all \
     version and fail with `undefined symbol` against anything else. Building from source
     instead compiles against whatever torch actually resolves, at the cost of a slow build.
 
-    On Beaker, skip the build and use the prebuilt image, built from
-    `Dockerfile.flash-attn` with the default architectures below: pass
-    `--image beaker://kasia/rr-experiment-flash-attn` (see [Beaker](beaker.md)).
+    On Beaker, skip the build and use the prebuilt image: pass
+    `--image beaker://kasia/rr-experiment-flash-attn`. It supports the same GPUs as the
+    default below; see [Flash-attn experiment image](beaker.md#flash-attn-experiment-image)
+    for its setup script and how it is built.
 
     **Supported GPUs**
 

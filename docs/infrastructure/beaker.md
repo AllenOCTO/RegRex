@@ -379,7 +379,11 @@ instead.
 
 `rr-experiment-flash-attn` adds `flash-attn` to `rr-experiment`, enabling Borzoi's
 flashzoi attention path (`model.use_flash_attention=true`). Skip it unless you need
-flashzoi: `flash-attn` is compiled from source, which takes 15–40+ minutes.
+flashzoi: `flash-attn` is compiled from source, which takes one to several hours.
+
+The default `FLASH_ATTN_CUDA_ARCHS="80;90"` supports A100 and L40/L40S (sm_80 kernels)
+and H100/H200 (sm_90 kernels). See
+[supported GPUs](docker.md#optional-flash-attn-image) for other values.
 
 `flash-attn` is tied to the exact torch build it was compiled against. Each job therefore
 checks that the commit it runs locks the same torch as the image, and stops otherwise.
@@ -390,20 +394,30 @@ Rebuild both experiment images after the torch version in `uv.lock` changes on `
     # Build on the experiment image built from Dockerfile.experiment.
     ARG BASE_IMAGE=rr-experiment-candidate:cuda12.8-dev-ubuntu22.04-notorch
     FROM ${BASE_IMAGE}
+    SHELL ["/bin/bash", "-c"]
 
-    # GPU architectures to compile kernels for, and parallel nvcc jobs; both are
-    # read by flash-attn's setup.py. Cover every GPU type the image will run on
-    # (8.0 A100, 8.9 L40S, 9.0 H100/H200); build time grows with each one. Each
-    # nvcc job can use several GB of RAM, so lower MAX_JOBS on a small builder.
-    ARG TORCH_CUDA_ARCH_LIST="8.0;8.9;9.0"
-    ARG MAX_JOBS="8"
+    # GPU architectures to compile kernels for. flash-attn ignores
+    # TORCH_CUDA_ARCH_LIST and accepts only 80 (A100, L40/L40S), 90 (H100/H200),
+    # 100 and 120; build time grows with each one. MAX_JOBS parallel nvcc jobs with
+    # NVCC_THREADS threads each need roughly MAX_JOBS * NVCC_THREADS * 5 GB of RAM.
+    ARG FLASH_ATTN_CUDA_ARCHS="80;90"
+    ARG MAX_JOBS="2"
+    ARG NVCC_THREADS="2"
     # FLASH_ATTENTION_FORCE_BUILD skips setup.py's download of a prebuilt wheel,
     # so the kernels always match the locked torch. UV_NO_SYNC keeps `uv run`
     # from changing the environment during a job.
-    ENV TORCH_CUDA_ARCH_LIST=${TORCH_CUDA_ARCH_LIST} \
+    ENV FLASH_ATTN_CUDA_ARCHS=${FLASH_ATTN_CUDA_ARCHS} \
         MAX_JOBS=${MAX_JOBS} \
+        NVCC_THREADS=${NVCC_THREADS} \
         FLASH_ATTENTION_FORCE_BUILD=TRUE \
         UV_NO_SYNC=1
+
+    # flash-attn silently skips unknown architecture values; fail early instead.
+    RUN for arch in ${FLASH_ATTN_CUDA_ARCHS//;/ }; do \
+          case "$arch" in 80|90|100|120) ;; \
+            *) echo "Unsupported FLASH_ATTN_CUDA_ARCHS value '$arch'; use 80, 90, 100 and/or 120." >&2; exit 1 ;; \
+          esac; \
+        done
 
     # ninja shares the flash-attn dependency group, so `uv sync` would build
     # flash-attn before installing it; without ninja the compile runs serially
@@ -413,18 +427,24 @@ Rebuild both experiment images after the torch version in `uv.lock` changes on `
       git diff --exit-code && \
       uv run --no-sync python -c "import torch; print(torch.__version__)" \
         > /etc/regrex-flash-attn-torch && \
-      uv run --no-sync python -c "import flash_attn_2_cuda"
+      so=$(uv run --no-sync python -c "import torch, flash_attn_2_cuda; print(flash_attn_2_cuda.__file__)") && \
+      built=$(cuobjdump --list-elf "$so" | grep -oE 'sm_[0-9]+' | sort -u | tr '\n' ' ') && \
+      echo "flash_attn_2_cuda kernels: $built" && \
+      for arch in ${FLASH_ATTN_CUDA_ARCHS//;/ }; do \
+        grep -qw "sm_$arch" <<<"$built" || { echo "Missing sm_$arch kernels in $so" >&2; exit 1; }; \
+      done
     ```
 
-    The last line fails the build if the compiled extension cannot load against the
-    installed torch. `/etc/regrex-flash-attn-torch` records that torch version for the
+    The last lines fail the build if the compiled extension cannot load against the
+    installed torch (torch must be imported first), or lacks kernels for a requested
+    architecture. `/etc/regrex-flash-attn-torch` records that torch version for the
     job-time check below.
 
 Build `rr-experiment-candidate` first, as described above, then:
 
 ```bash
 docker build -f Dockerfile.experiment-flash-attn \
-  --build-arg TORCH_CUDA_ARCH_LIST="8.0;8.9;9.0" \
+  --build-arg FLASH_ATTN_CUDA_ARCHS="80;90" \
   --tag rr-experiment-flash-attn-candidate:cuda12.8-dev-ubuntu22.04-notorch .
 
 beaker image create \
