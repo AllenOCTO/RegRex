@@ -568,6 +568,10 @@ class BaseLightningModule(L.LightningModule):
         )
 
         is_train = prefix == "train"
+        # A one-species training step (species_batching="single") logs per-species values per
+        # epoch only: Lightning re-emits a key's last step value on every later step of the epoch,
+        # so per-species step columns would repeat stale values on the other species' steps.
+        per_species_on_step = not (is_train and len(self.species) > 1 and len(losses) == 1)
         total_loss = torch.tensor(0.0, device=self.device)
         counts = {sp: supervised_count(self.loss_fn, masks[sp]) for sp in losses}
         for sp in self.species:
@@ -601,7 +605,7 @@ class BaseLightningModule(L.LightningModule):
                 f"{prefix}__loss__{sp}",
                 loss_val,
                 prog_bar=False,
-                on_step=is_train,
+                on_step=is_train and per_species_on_step,
                 on_epoch=True,
                 sync_dist=True,
                 batch_size=counts[sp],
@@ -630,7 +634,7 @@ class BaseLightningModule(L.LightningModule):
                             f"train__{log_key}__{sp}",
                             value.mean(),
                             prog_bar=True,
-                            on_step=True,
+                            on_step=per_species_on_step,
                             on_epoch=True,
                             sync_dist=True,
                             batch_size=rows,
@@ -640,7 +644,7 @@ class BaseLightningModule(L.LightningModule):
                             f"train__{log_key}__{sp}",
                             value,
                             prog_bar=True,
-                            on_step=True,
+                            on_step=per_species_on_step,
                             on_epoch=True,
                             sync_dist=True,
                             batch_size=rows,

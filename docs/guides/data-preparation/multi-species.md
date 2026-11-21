@@ -432,6 +432,18 @@ of every species once.
 uv run python regrex/train.py ... ++data.species_batching=single trainer=ddp
 ```
 
+!!! warning "Per-species training metrics are logged per epoch only in `single` mode"
+    With `species_batching: single`, per-species training values such as
+    `train__loss__human` and `train__mae__mouse` are logged once per epoch, with no `_step`
+    columns. The per-step training loss is `train__loss_step`: the loss of the one species
+    trained in that step. The epoch log line `Epoch N: ... single-species steps per rank
+    {...}` gives the number of steps per species.
+
+    Why: Lightning re-emits a key's last step value on every later step until the epoch
+    ends. Per-species step columns would therefore repeat a stale mouse value on every
+    human step, and the reverse. Paired mode keeps its `_step` and `_epoch` columns, and
+    validation logging is unchanged in both modes.
+
 - **Epoch order.** Each species' rows are permuted from `(seed, epoch)` and cut into global
   batches of `batch_size × world size` rows. The global batches of all species are shuffled
   together, so species interleave in a seeded order that changes every epoch. Every rank

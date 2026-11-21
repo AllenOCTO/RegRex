@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 import torch
 import torch.distributed as dist
+from lightning.pytorch.loggers import CSVLogger
 from lightning.pytorch.strategies import DDPStrategy
 
 from regrex.data.loading.lightning_datamodule import ZarrDataModule
@@ -71,7 +72,8 @@ class _RecordingModule(BaseLightningModule):
 
     def training_step(self, batch: dict, batch_idx: int) -> torch.Tensor:
         loss = super().training_step(batch, batch_idx)
-        ((species, species_batch),) = batch.items()
+        species = ",".join(batch)  # one name in single mode, every species in paired mode
+        species_batch = next(iter(batch.values()))
         self.records.append(
             {
                 "epoch": self.current_epoch,
@@ -112,7 +114,15 @@ def _store(tmp_path: Path) -> str:
     return str(store)
 
 
-def _fit(tmp_path: Path, *, find_unused_parameters: bool, epochs: int = 2) -> Path:
+def _fit(
+    tmp_path: Path,
+    *,
+    find_unused_parameters: bool = True,
+    epochs: int = 2,
+    devices: int = 2,
+    species_batching: str = "single",
+    logger: bool | CSVLogger = False,
+) -> Path:
     record_dir = tmp_path / "records"
     record_dir.mkdir()
     datamodule = ZarrDataModule(
@@ -124,7 +134,7 @@ def _fit(tmp_path: Path, *, find_unused_parameters: bool, epochs: int = 2) -> Pa
         num_workers=0,
         pin_memory=False,
         seed=3,
-        species_batching="single",
+        species_batching=species_batching,
     )
     module = _RecordingModule(
         str(record_dir),
@@ -143,14 +153,17 @@ def _fit(tmp_path: Path, *, find_unused_parameters: bool, epochs: int = 2) -> Pa
     )
     trainer = L.Trainer(
         accelerator="cpu",
-        devices=2,
+        devices=devices,
         strategy=DDPStrategy(
             start_method="spawn", timeout=timedelta(seconds=60), find_unused_parameters=find_unused_parameters
-        ),
+        )
+        if devices > 1
+        else "auto",
         max_epochs=epochs,
         gradient_clip_val=0.2,
         num_sanity_val_steps=0,
-        logger=False,
+        logger=logger,
+        log_every_n_steps=1,
         enable_checkpointing=False,
         enable_progress_bar=False,
         enable_model_summary=False,
@@ -184,3 +197,18 @@ def test_ddp_without_find_unused_parameters_fails_clearly(tmp_path):
     # Match the datamodule's pre-training check, not DDP's own mid-step unused-parameter error.
     with pytest.raises(Exception, match="species_batching='single' leaves the other species' heads"):
         _fit(tmp_path, find_unused_parameters=False, epochs=1)
+
+
+@pytest.mark.parametrize(("species_batching", "per_species_step_columns"), [("single", False), ("paired", True)])
+def test_one_species_steps_log_per_species_values_per_epoch_only(tmp_path, species_batching, per_species_step_columns):
+    """Lightning re-emits a key's last step value on later steps, so one-species steps log per-species values per epoch."""
+    _fit(tmp_path, devices=1, epochs=1, species_batching=species_batching, logger=CSVLogger(tmp_path, name="csv"))
+    header = (tmp_path / "csv" / "version_0" / "metrics.csv").read_text().splitlines()[0].split(",")
+
+    assert "train__loss_step" in header
+    for species in TRACKS:
+        for key in (f"train__loss__{species}", f"train__mae__{species}"):
+            # Epoch-only keys carry no suffix; keys logged on step and epoch get _step and _epoch.
+            expected = {f"{key}_step", f"{key}_epoch"} if per_species_step_columns else {key}
+            assert expected <= set(header), (key, header)
+            assert (f"{key}_step" in header) is per_species_step_columns
