@@ -353,22 +353,22 @@ L2 coefficients by default: `2e-8` for general kernels and `1e-8` for transforme
 kernels. This applies to `model=borzoi` on the CLI and `Model("borzoi")` in
 Python without changing the optimizer. Select `training=borzoi_reference`
 or pass `config="borzoi_reference"` in Python to also use Adam at `6e-5` with
-no weight decay, 20,000 optimizer steps of linear warmup, and global
-gradient-norm clipping at `0.15`.
+no weight decay, 20,000 optimizer steps of linear warmup, global
+gradient-norm clipping at `0.15`, and the
+[reference model selection](#borzoi-reference-selection).
 
 The preset does not select the loss or augmentation. The command above uses
 plain Poisson loss and reverse complementation without shifts. To approximate
 the reference recipe more closely, select `loss=poisson_multinomial` (which uses
 `total_weight=0.2`) and, with compatible split annotations and stored shift flanks,
 `datamodule=published` (reverse complementation and shifts up to 3 bp). The preset
-does not match the reference batch size, epoch limits, or early-stopping settings;
-it is a starting point for comparisons, not a reproduction of the published run.
+does not match the reference batch size; it is a starting point for comparisons,
+not a reproduction of the published run.
 
 #### Borzoi reference selection
 
-`+selection=borzoi_reference` adds the reference epoch limits, model selection and
-early stopping that `training=borzoi_reference` leaves out. It selects and stops like
-the Borzoi reference trainer (baskerville, with calico/borzoi `examples/params.json`):
+`training=borzoi_reference` also selects and stops like the Borzoi reference
+trainer (baskerville, with calico/borzoi `examples/params.json`):
 
 - checkpointing and early stopping monitor `val__weighted_r_r2` in max mode, with
   `min_delta: 0`;
@@ -387,7 +387,6 @@ uv run python regrex/train.py \
     data=borzoi_paper datamodule=published data.zarr_root=/path/to/dataset.zarr \
     loss=poisson_multinomial \
     training=borzoi_reference trainer=ddp trainer.devices=8 \
-    +selection=borzoi_reference \
     name=borzoi_reference
 ```
 

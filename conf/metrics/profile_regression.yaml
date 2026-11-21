@@ -4,7 +4,7 @@
 # val_metrics: full epoch-level metrics. PooledTrackPearsonR2 pools each track over every
 #   valid position (Borzoi/baskerville TrackMetrics) and logs val__track_r, val__track_r2 and
 #   the selection statistic val__weighted_r_r2 = sum over species of
-#   (r_weight * track_r + r2_weight * track_r2); `+selection=borzoi_reference` monitors it.
+#   (r_weight * track_r + r2_weight * track_r2); `training=borzoi_reference` monitors it.
 
 train_metrics:
   - _target_: regrex.training.metrics.PearsonCorrPerSequencePerTarget

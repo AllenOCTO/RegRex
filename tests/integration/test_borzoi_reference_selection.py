@@ -1,7 +1,7 @@
 """Borzoi reference selection through the training CLI on a synthetic two-species store.
 
 ``regrex/train.py`` runs a reduced-width Borzoi with ``model.weight_init=reference`` and
-``+selection=borzoi_reference`` (epoch limits shortened). The witnesses check that
+``training=borzoi_reference`` (epoch limits shortened). The witnesses check that
 ``val__weighted_r_r2`` is logged every validation epoch as the sum of the species scores, that the
 best checkpoint is the epoch with the highest statistic, that the stop epoch follows baskerville's
 rule for the shortened limits, and that the run resolved the preset. The two-GPU variant runs the
@@ -101,7 +101,7 @@ def _train(root: Path, *extra: str) -> Path:
         "+data.split_config.test_chroms=[chr11,chr12]",
         "data.num_workers=0",
         "data.batch_size=2",
-        "+selection=borzoi_reference",
+        "training=borzoi_reference",
         f"trainer.min_epochs={MIN_EPOCHS}",
         f"trainer.max_epochs={MAX_EPOCHS}",
         f"callbacks.early_stopping.patience={BASKERVILLE_PATIENCE + 1}",

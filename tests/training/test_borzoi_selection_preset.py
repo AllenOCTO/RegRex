@@ -1,4 +1,4 @@
-"""The ``selection=borzoi_reference`` preset reproduces baskerville's best and stop epochs.
+"""``training=borzoi_reference`` reproduces baskerville's best and stop epochs.
 
 Baskerville (calico/baskerville ``3ecb8f6c6a`` ``trainer.py``) runs epoch ``ei`` unless
 ``ei >= train_epochs_min and unimproved > patience``, saves the best model when the statistic
@@ -76,7 +76,7 @@ SCENARIOS = {
 
 def _preset() -> DictConfig:
     with initialize_config_dir(config_dir=os.path.abspath(_config_path()), version_base=None):
-        return compose("config_train", overrides=["name=selection_test", "+selection=borzoi_reference"])
+        return compose("config_train", overrides=["name=selection_test", "model=borzoi", "training=borzoi_reference"])
 
 
 class _ScriptedStatistic(L.LightningModule):
