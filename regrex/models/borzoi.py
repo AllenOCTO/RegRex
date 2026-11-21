@@ -538,6 +538,7 @@ class BorzoiWrapper(BaseModel):
         # consumer that selects a species from the dict rejects an absent one.
         wrapper.is_single_head = False
         wrapper._target_names = target_names
+        wrapper.pretrained_load = record
 
         # The pretrained Borzoi decides its own crop (``bins_to_return`` when
         # ``return_center_bins_only``, else the upstream default). The declared
