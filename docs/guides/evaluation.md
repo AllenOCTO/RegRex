@@ -410,10 +410,12 @@ by any positive factor leaves its shares unchanged; prediction and measurement
 factors may differ. This is neither `max / sum` nor a target-to-other-targets ratio.
 
 Proportion requires matching finite, non-negative `(N, C)` activity arrays with
-at least two sequences and two targets. Stage 1 uses **every track in the
-evaluated head**: the whole head must form a meaningful panel of cell types in
-comparable units. In a mixed-assay head, unrelated tracks would enter the
-denominator and change the shares. Use linear-scale coverage values; apply
+at least two sequences and two targets. For each sequence, the denominator is
+the total activity of the tracks selected by `eval_tracks`. By default, this
+includes every track in the evaluated head. For a mixed-assay head, use
+`eval_tracks` to select cell types measured in comparable units and exclude
+unrelated tracks. Changing the panel can change the shares and the resulting
+correlations. Use linear-scale coverage values; apply
 `inverse_transform` only if the model predicts in a transformed space.
 Already-raw values are valid with `reporting_space=model`. A sequence with a zero total
 in **either predictions or measurements** is excluded from **both** arrays for
