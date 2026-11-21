@@ -367,6 +367,34 @@ class TestMultiSpeciesSpecific:
         assert "val__corr__human" in logged
         assert "val__corr__mouse" in logged
 
+    def test_weighted_r_r2_sums_species_scores(self, multi_species_config, sample_multi_batch):
+        """val__weighted_r_r2 is the sum of each species' r + 0.25 * R², beside the per-species keys."""
+        multi_species_config["val_metrics_config"].append({"_target_": "regrex.training.metrics.PooledTrackPearsonR2"})
+        module = BaseLightningModule(**multi_species_config)
+        logged = {}
+        module.log = lambda name, value, **kw: logged.update({name: value})
+        module.validation_step(sample_multi_batch, 0)
+        # compute() does not reset, so each species' accumulated score is read before epoch end.
+        expected = {sp: dict(module.val_metrics_per_species[sp][-1].compute()) for sp in ("human", "mouse")}
+        module.on_validation_epoch_end()
+        for sp, values in expected.items():
+            for key, value in values.items():
+                torch.testing.assert_close(logged[f"val__{key}__{sp}"], value)
+        total = expected["human"]["weighted_r_r2"] + expected["mouse"]["weighted_r_r2"]
+        torch.testing.assert_close(logged["val__weighted_r_r2"], total)
+        assert "val__mae__human" in logged  # existing metrics are preserved
+
+    def test_single_species_logs_weighted_r_r2(self, single_species_config, sample_single_batch):
+        single_species_config["val_metrics_config"].append(
+            {"_target_": "regrex.training.metrics.PooledTrackPearsonR2", "r2_weight": 0.5}
+        )
+        module = BaseLightningModule(**single_species_config)
+        logged = {}
+        module.log = lambda name, value, **kw: logged.update({name: value})
+        module.validation_step(sample_single_batch, 0)
+        module.on_validation_epoch_end()
+        torch.testing.assert_close(logged["val__weighted_r_r2"], logged["val__track_r"] + 0.5 * logged["val__track_r2"])
+
     def test_multi_species_train_per_target_keys(self, multi_species_config, sample_multi_batch):
         """Per-target metrics should include species and target name in key."""
         # Use the per-target metric for train

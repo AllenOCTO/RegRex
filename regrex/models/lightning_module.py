@@ -24,8 +24,15 @@ Two separate metric lists are instantiated from config
     Full epoch-level metrics logged at the end of every validation epoch.
     Metrics whose ``is_per_target`` attribute is ``True`` (Pearson variants)
     produce a ``(C,)`` tensor; the module logs both the per-target values
-    (``val__corr__{name}``) and the scalar mean (``val__corr``).  All other
-    metrics are logged as scalars using their ``log_key`` attribute.
+    (``val__corr__{name}``) and the scalar mean (``val__corr``).  A metric
+    whose ``compute`` returns a mapping logs each entry under its own key
+    (``val__track_r``).  All other metrics are logged as scalars using their
+    ``log_key`` attribute.
+
+    A metric with a ``selection_key`` attribute (``PooledTrackPearsonR2``)
+    contributes that entry to the run's selection statistic: the sum over
+    species, logged as ``val__<selection_key>`` (``val__weighted_r_r2``), which
+    checkpointing and early stopping can monitor.
 
 For multi-species runs each species gets its own set of metric instances
 so that accumulation is independent.  Log keys include the species name,
@@ -649,7 +656,7 @@ class BaseLightningModule(L.LightningModule):
         names: list[str],
         prefix: str,
         sp: str | None = None,
-    ) -> None:
+    ) -> dict[str, torch.Tensor]:
         """Compute, log, and reset all metrics in *metrics*.
 
         Shared helper used by :meth:`on_validation_epoch_end`.
@@ -660,7 +667,11 @@ class BaseLightningModule(L.LightningModule):
             prefix: Logging prefix (``"val"``).
             sp: Optional species name inserted into the log key for
                 multi-species runs.
+
+        Returns:
+            Selection scores keyed by each metric's ``selection_key``.
         """
+        selection: dict[str, torch.Tensor] = {}
         for metric in metrics:
             result = metric.compute()  # type: ignore[operator]
             metric.reset()  # type: ignore[operator]
@@ -668,7 +679,23 @@ class BaseLightningModule(L.LightningModule):
             log_key = getattr(metric, "log_key", type(metric).__name__.lower())
             base = f"{prefix}__{log_key}__{sp}" if sp else f"{prefix}__{log_key}"
 
-            if getattr(metric, "is_per_target", False):
+            if isinstance(result, Mapping):
+                for key, value in result.items():
+                    self.log(
+                        f"{prefix}__{key}__{sp}" if sp else f"{prefix}__{key}",
+                        value,
+                        prog_bar=False,
+                        on_epoch=True,
+                        sync_dist=True,
+                    )
+                selection_key = getattr(metric, "selection_key", None)
+                if selection_key is not None:
+                    if selection_key in selection:
+                        message = f"Two validation metrics provide the selection statistic {selection_key!r}."
+                        logger.error(message)
+                        raise ValueError(message)
+                    selection[selection_key] = result[selection_key]
+            elif getattr(metric, "is_per_target", False):
                 result = torch.atleast_1d(result)  # size-1 result is squeezed to 0-dim by torchmetrics
                 if isinstance(names, list):
                     for i, name in enumerate(names):
@@ -694,6 +721,7 @@ class BaseLightningModule(L.LightningModule):
                     on_epoch=True,
                     sync_dist=True,
                 )
+        return selection
 
     def on_validation_epoch_end(self) -> None:
         """Compute and log all validation metrics accumulated during the epoch.
@@ -704,16 +732,24 @@ class BaseLightningModule(L.LightningModule):
 
         For multi-species runs each species gets its own set of metrics,
         with the species name embedded in the log key
-        (e.g. ``val__corr__human__track1``).
+        (e.g. ``val__corr__human__track1``).  Multi-species selection
+        statistics are summed over species into ``val__<selection_key>``, as
+        baskerville sums its stop statistic over datasets; a single-species run
+        logs its one species' score under the same key.
         """
         if self.mode == "single-species":
             self._compute_and_log_metrics(self.val_metrics, cast(list[str], self.model.target_names), prefix="val")
         else:
+            totals: dict[str, torch.Tensor] = {}
             for sp in self.species:
                 names = self._target_names_for_species(sp)
-                self._compute_and_log_metrics(
+                selection = self._compute_and_log_metrics(
                     cast(nn.ModuleList, self.val_metrics_per_species[sp]), names, prefix="val", sp=sp
                 )
+                for key, value in selection.items():
+                    totals[key] = totals[key] + value if key in totals else value
+            for key, value in totals.items():
+                self.log(f"val__{key}", value, prog_bar=True, on_epoch=True, sync_dist=True)
 
     # ------------------------------------------------------------------
     # Optimizer / scheduler
