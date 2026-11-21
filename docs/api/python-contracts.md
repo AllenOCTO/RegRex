@@ -1087,7 +1087,7 @@ ism = rr.contributions(model, peaks, tracks="Microglia", method="ism", positions
 
 | `method` | Scores | Options |
 |---|---|---|
-| `"integrated_gradients"` | `g_c - sum_d r_d g_d` averaged over baselines *r*; observed scores sum to `f(x) - mean f(r)` | `baseline_type` (`"dinucleotide_shuffle"`, `"shuffle"`, `"zeros"`), `num_baselines`, `num_steps`, `seed` |
+| `"integrated_gradients"` | `g_c - sum_d r_d g_d` averaged over baselines *r*; observed scores sum to `f(x) - mean f(r)` | `baseline_type` (`"dinucleotide_shuffle"`, `"shuffle"`, `"zeros"`), `gap_handling` (`"segment"`, `"join"`), `num_baselines`, `num_steps`, `seed` |
 | `"saliency"` | input gradient; observed = gradient × input | none |
 | `"ism"` | prediction change per substitution, mean-centred over the four bases | `positions` window |
 
@@ -1111,11 +1111,24 @@ tracks are nearly free only for ISM.
 
 Expected integrated gradients compares against dinucleotide-shuffled baselines by default:
 they keep the sequence's dinucleotide composition, so CpG and other dinucleotide content does
-not itself score as signal. A plain `"shuffle"` keeps only base
-composition. Both shuffle the A/C/G/T positions joined across any interior N, so a baseline
-can contain dinucleotides that span an N in the input.
-Repeated valid references are accepted, including identity-only shuffles for homopolymers
-and short sequences; lack of shuffle diversity does not abort a batch.
+not itself score as signal. A plain `"shuffle"` keeps only base composition. Both shuffles
+move only scored positions; N, padding and fill are copied unchanged. A dinucleotide shuffle
+samples uniformly among the strings with the same adjacent-pair counts and end bases.
+
+`gap_handling` sets how N, padding and fill split the scored bases:
+
+| `gap_handling` | Shuffled unit | Kept |
+|---|---|---|
+| `"segment"` (default) | each contiguous run of scored bases on its own | per run: base composition; for `"dinucleotide_shuffle"` also the run's end bases and pair counts, so every adjacent pair of the sequence, including pairs that touch a gap, keeps its count |
+| `"join"` | the scored bases read in order as one sequence, written back to their positions | composition (and for `"dinucleotide_shuffle"` pair counts) of that joined sequence only; a base can move across a gap, so pairs next to a gap may change |
+
+Under `"segment"`, a dinucleotide shuffle cannot change a run of three or fewer bases, so
+references for sequences with many N or fill gaps move fewer positions. Baselines are a
+function of the seed, the sequence and its scored positions; repeated valid references are accepted, including references
+identical to the input for homopolymers and short runs. When more than half the scored
+positions equal the input in every shuffled baseline, a warning reports the observed
+fraction. That fraction describes the drawn references; it does not prove a position
+cannot move.
 
 ### Migrating from earlier contribution scores
 
@@ -1127,6 +1140,7 @@ recompute them.
 | Integrated-gradients scores whose observed bases did not sum to the prediction change | Projected hypothetical scores; observed scores sum to `f(x) - mean f(r)` up to `completeness_residual` |
 | `saliency_map` returned gradient × input | It returns the gradient; `observed_scores` gives gradient × input |
 | `baseline_type="random"`, shuffling every position including padding | `"shuffle"` or `"dinucleotide_shuffle"` (default), holding N and padding fixed |
+| Shuffles joined the A/C/G/T bases across interior N and fill | `gap_handling="segment"` (default) shuffles each run separately; `gap_handling="join"` keeps joining, with different draws for the same seed |
 | `in_silico_mutagenesis` mutated N | N and padding are never mutated and score zero |
 | CLI `mutagenesis` returned raw deltas, so logos were empty | Mean-centred deltas (`center_ism`) |
 

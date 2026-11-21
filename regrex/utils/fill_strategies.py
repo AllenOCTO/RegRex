@@ -10,7 +10,7 @@ name and parameterise via Hydra:
 - ``N`` — :data:`~regrex.utils.sequence_encoding.ONEHOT_N` (``[0, 0, 0, 0]``, no signal).
 - ``random`` — i.i.d. uniform A/C/G/T one-hot (seeded).
 - ``dinucleotide_shuffle`` — composition-matched control derived by dinucleotide-shuffling
-  the design (reuses :func:`tangermeme.ersatz.dinucleotide_shuffle`).
+  the design (:func:`regrex.utils.sequence_shuffle.dinucleotide_shuffle`).
 - ``genomic`` — real endogenous flanks fetched from a FASTA, per-sequence: each design
   is extended with the up/downstream genome at its own ``(chrom, start, end)`` locus.
 - ``quiet_locus`` — flanks sampled from a user-supplied silent/background region.
@@ -45,9 +45,12 @@ from regrex.utils.sequence_encoding import (
     NUM_BASES,
     ONEHOT_N,
     ONEHOT_PAD,
+    indices_to_onehot,
+    one_hot_to_indices,
     seq_to_indices,
     to_one_hot,
 )
+from regrex.utils.sequence_shuffle import dinucleotide_shuffle
 from regrex.utils.sequence_utils import calculate_padding, genomic_flank_onehot
 
 logger = setup_logger(__name__)
@@ -148,7 +151,10 @@ class PlacementGeometry:
 class FillContext:
     """Inputs handed to a fill strategy for one call."""
 
-    source: torch.Tensor  # (B, L_design, 4) hard, detached one-hot design (fill source)
+    # (B, L_design, 4) detached design; positions outside ``source_mask`` hold ONEHOT_PAD.
+    # Soft rows are not hardened here: read it with ``one_hot_to_indices``, which keeps
+    # canonical N and padding rows and takes the argmax of every other row.
+    source: torch.Tensor
     n_left: int
     n_right: int
     device: torch.device
@@ -199,12 +205,14 @@ def _fill_random(ctx: FillContext) -> tuple[torch.Tensor, torch.Tensor]:
 def _fill_dinucleotide_shuffle(ctx: FillContext) -> tuple[torch.Tensor, torch.Tensor]:
     """Composition-matched flanks via dinucleotide shuffling of the design.
 
-    One shuffle stream (length ``ceil(total / L) * L``) is generated and split into the
-    left and right flanks, so each ``L``-length block preserves the design's dinucleotide
-    composition exactly (``tangermeme`` keeps a Eulerian path with fixed endpoints).
+    ``ceil(total / L)`` independent shuffles of the design
+    (:func:`~regrex.utils.sequence_shuffle.dinucleotide_shuffle`) are concatenated in order,
+    truncated to ``total`` and split into the left and right flanks. Each full ``L`` block
+    keeps the design's dinucleotide counts and end bases; truncation, the flank split and
+    the joins between copies do not preserve whole-flank pair counts. N, padding and
+    positions outside ``source_mask`` (copied as padding) stay at their offsets in every
+    copy, and each run of bases between them is shuffled on its own.
     """
-    from tangermeme.ersatz import dinucleotide_shuffle
-
     total = ctx.n_left + ctx.n_right
     if total == 0:
         empty = _empty_flank(ctx.batch_size, ctx.device, ctx.dtype)
@@ -217,13 +225,12 @@ def _fill_dinucleotide_shuffle(ctx: FillContext) -> tuple[torch.Tensor, torch.Te
         raise ValueError(msg)
 
     n_copies = math.ceil(total / design_len)
-    # Tangermeme converts the tensor to NumPy internally, so shuffling must run
-    # on CPU even when the model and design are on a GPU.
-    source_cf = ctx.source.permute(0, 2, 1).contiguous().cpu()  # (B, 4, L)
-    shuffled = dinucleotide_shuffle(source_cf, n=n_copies, random_state=ctx.seed)  # (B, n_copies, 4, L)
-    batch = shuffled.shape[0]
-    stream = shuffled.permute(0, 2, 1, 3).reshape(batch, NUM_BASES, n_copies * design_len)  # (B, 4, n_copies*L)
-    stream = stream[:, :, :total].permute(0, 2, 1).to(device=ctx.device, dtype=ctx.dtype)  # (B, total, 4)
+    # FillConfig.seed=None reseeded ctx.generator from entropy; draw the shuffle seed from it.
+    seed = ctx.seed if ctx.seed is not None else int(torch.randint(0, 2**32, (1,), generator=ctx.generator))
+    indices = torch.from_numpy(one_hot_to_indices(ctx.source))  # (B, L) on CPU
+    shuffled = dinucleotide_shuffle(indices, n_copies, seed=seed)  # (B, n_copies, L)
+    stream = shuffled.reshape(ctx.batch_size, n_copies * design_len)[:, :total]
+    stream = indices_to_onehot(stream.to(ctx.device)).to(ctx.dtype)  # (B, total, 4)
     return stream[:, : ctx.n_left], stream[:, ctx.n_left :]
 
 
@@ -533,8 +540,10 @@ def fill_design_to_length(
             f"filling a {inner_gap} bp inner alignment gap with N (marked as fill)."
         )
 
-    # Source for composition-based strategies: hard, detached one-hot of the raw design.
-    source = F.one_hot(design.detach().argmax(dim=-1), num_classes=NUM_BASES).to(device=device, dtype=dtype)
+    # Source for composition-based strategies. Hardening with argmax here would turn N and
+    # padding into A, so the shuffle could not hold them fixed or split runs around them.
+    pad_vec = torch.tensor(ONEHOT_PAD, device=device, dtype=dtype)
+    source = torch.where(source_mask.unsqueeze(-1), design.detach(), pad_vec)
     ctx = FillContext(
         source=source,
         n_left=left_pad,

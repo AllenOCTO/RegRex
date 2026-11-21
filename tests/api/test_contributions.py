@@ -73,6 +73,23 @@ def test_default_baselines_accept_low_diversity_rows(model):
     np.testing.assert_allclose(result.completeness_residual, 0, atol=1e-6)
 
 
+@pytest.mark.parametrize("gap_handling", ["segment", "join"])
+def test_gap_handling_is_forwarded_to_integrated_gradients(model, gap_handling):
+    strings = ["ACGTTGCANGTCCAGTACNNATACTGGCATGC", "TTGACCAGTACGGCATNCAAGTCCAGTAACGA"]
+    kwargs = {"num_baselines": 3, "num_steps": 2, "seed": 9}
+    result = regrex.contributions(model, strings, tracks=0, gap_handling=gap_handling, **kwargs)
+    expected = integrated_gradients(
+        model.module,
+        SequenceData.from_model(strings, model.module),
+        target_idx=[0],
+        gap_handling=gap_handling,
+        **kwargs,
+    )
+    np.testing.assert_allclose(result.scores, expected.numpy())
+    default = regrex.contributions(model, strings, tracks=0, **kwargs)
+    assert np.array_equal(default.scores, result.scores) == (gap_handling == "segment")
+
+
 def test_strings_arrays_and_data_agree(model, integer_encoded):
     strings = [indices_to_seq(row) for row in integer_encoded]
     from_strings = regrex.contributions(model, strings, tracks="track_1", method="saliency")
@@ -161,7 +178,13 @@ def test_single_track_is_selected_by_default(integer_encoded):
 
 @pytest.mark.parametrize(
     ("method", "option"),
-    [("integrated_gradients", {"positions": (0, 4)}), ("ism", {"num_steps": 3}), ("saliency", {"seed": 1})],
+    [
+        ("integrated_gradients", {"positions": (0, 4)}),
+        ("ism", {"num_steps": 3}),
+        ("saliency", {"seed": 1}),
+        ("saliency", {"gap_handling": "join"}),
+        ("ism", {"gap_handling": "segment"}),
+    ],
 )
 def test_option_of_another_method_raises(model, integer_encoded, method, option):
     with pytest.raises(ValueError, match="does not take"):

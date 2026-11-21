@@ -25,6 +25,7 @@ dependencies = [
     "matplotlib>=3.10",
     "modisco>=0.5.16.4.1",
     "memelite",
+    "numba>=0.62",
     "numcodecs>=0.16.3",
     "numpy>=2.3.2",
     "pandas>=2.3.2",

@@ -130,11 +130,18 @@ uv run python regrex/interpret.py \
 
 The preset takes the same methods and options as
 [`regrex.contributions`](../api/python-contracts.md#contribution-scores):
-`method.algorithm` is `saliency`, `integrated_gradients` or `ism`, and
+`method.algorithm` is `integrated_gradients` (default, as in Python), `saliency` or `ism`, and
 `method.reduce_bins`, `method.bins`, `method.positions` (ISM), `method.baseline_type`,
-`method.num_steps` and `method.num_baselines` (integrated gradients) mean what they mean
-there. Sequence *i* uses baseline seed `seed + i` from the root `seed`, as one Python call
-over all sequences would.
+`method.gap_handling`, `method.num_steps` and `method.num_baselines` (integrated gradients)
+mean what they mean there. Sequence *i* uses baseline seed `seed + i` from the root `seed`,
+as one Python call over all sequences would. `method.gap_handling=segment` (default)
+shuffles each run of bases between N, padding and fill on its own, keeping every adjacent
+pair of a dinucleotide-shuffled sequence; `join` shuffles across those gaps. See
+[shuffled baselines](../api/python-contracts.md#contribution-scores) for what each keeps.
+The default integrated gradients evaluates `(num_steps + 1) * num_baselines` path points per
+sequence, 650 with the preset's 25 steps and 25 baselines, each with a forward and backward
+pass; `saliency` needs one. Set `method.algorithm` explicitly in scripts whose cost or
+output must stay fixed.
 
 | Earlier `method.algorithm` | Now |
 |---|---|
@@ -367,7 +374,7 @@ To study how flanking context affects predictions, run a design shorter than the
 | `pad_token` | uniform `ONEHOT_PAD` (`[0.25]*4`) |
 | `N` | `ONEHOT_N` (`[0,0,0,0]`, no signal) |
 | `random` | i.i.d. uniform A/C/G/T (seeded) |
-| `dinucleotide_shuffle` | dinucleotide-shuffled copies of the design (composition-matched control) |
+| `dinucleotide_shuffle` | dinucleotide-shuffled copies of the design (composition-matched control); N and padding stay in place and split the shuffled runs |
 | `genomic` | the design's real genomic context from a FASTA |
 | `quiet_locus` | sequence from a user-supplied silent/background region |
 
