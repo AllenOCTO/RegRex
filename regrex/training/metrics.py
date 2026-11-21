@@ -429,8 +429,8 @@ class PooledTrackPearsonR2(torchmetrics.Metric):
     is_per_target: bool = False
     selection_key: str = "weighted_r_r2"
 
-    # Bounds each float64 temporary at 128 MiB (or one track if a track is larger).
-    _chunk_elements: int = 1 << 24
+    # Bounds each float64 temporary at 32 MiB (or one track if a track is larger).
+    _chunk_elements: int = 1 << 22
     _sum_states: tuple[str, ...] = ("count", "sum_p", "sum_y", "sum_pp", "sum_yy", "sum_py", "sse")
 
     count: torch.Tensor

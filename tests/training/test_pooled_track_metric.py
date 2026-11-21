@@ -91,7 +91,7 @@ def test_one_batch_matches_reference():
     _assert_matches(metric, *_expected())
 
 
-@pytest.mark.parametrize("chunk_elements", [1, 7, 1 << 24])
+@pytest.mark.parametrize("chunk_elements", [1, 7, 1 << 22])
 def test_batch_splits_and_track_chunks_match_reference(chunk_elements, monkeypatch):
     monkeypatch.setattr(PooledTrackPearsonR2, "_chunk_elements", chunk_elements)
     preds, target, mask = _data()
