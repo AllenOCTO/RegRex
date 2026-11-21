@@ -3113,22 +3113,18 @@ class TestGenerationObjectiveIntegration:
         assert set(results["objective_component_losses"]) == {"mean_on_strength"}
         assert generator._objective_on_target_indices(results["target_metadata"]) == [0]
         adapted_loss = mock_ledidi_with_callback.call_args.kwargs["output_loss"]
+        # Results are on the CPU; the adapted loss runs where the search ran.
+        designed = results["designed_predictions"].to(results["generation_params"]["device"])
         torch.testing.assert_close(
-            adapted_loss(results["designed_predictions"], mock_ledidi_with_callback.call_args.args[2]),
-            objective(results["designed_predictions"]),
+            adapted_loss(designed, mock_ledidi_with_callback.call_args.args[2]),
+            objective(designed),
         )
         internal_targets = mock_ledidi_with_callback.call_args.args[2]
-        per_sequence_losses = adapted_loss.per_sequence_loss(
-            results["designed_predictions"],
-            internal_targets,
-        )
-        component_losses = adapted_loss.component_per_sequence_losses(
-            results["designed_predictions"],
-            internal_targets,
-        )
-        torch.testing.assert_close(per_sequence_losses, results["objective_losses"])
+        per_sequence_losses = adapted_loss.per_sequence_loss(designed, internal_targets)
+        component_losses = adapted_loss.component_per_sequence_losses(designed, internal_targets)
+        torch.testing.assert_close(per_sequence_losses.cpu(), results["objective_losses"])
         assert set(component_losses) == {"mean_on_strength"}
-        torch.testing.assert_close(component_losses["mean_on_strength"], results["objective_losses"])
+        torch.testing.assert_close(component_losses["mean_on_strength"].cpu(), results["objective_losses"])
 
         designed_text = (tmp_path / "designed_sequence_rank1.txt").read_text()
         fasta = (tmp_path / "sequences.fasta").read_text()
@@ -3188,11 +3184,11 @@ class TestGenerationObjectiveIntegration:
 
         results = generator.generate()
 
-        generation_device = results["original_predictions"].device
+        generation_device = torch.device(results["generation_params"]["device"])
         assert objective.moved_to is not None
         assert objective.moved_to.type == generation_device.type
-        assert component.scale.device == generation_device
-        assert component.bias.device == generation_device
+        assert component.scale.device.type == generation_device.type
+        assert component.bias.device.type == generation_device.type
 
     @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_canonical_ledidi_losses_and_weight_are_untouched(self, mock_ledidi_with_callback, tmp_path) -> None:

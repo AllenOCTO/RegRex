@@ -59,7 +59,9 @@ its initialization row. W&B records zero Ledidi steps without a final-loss summa
 Hydra owns the method defaults under `conf/generator/method/`. Omitting `max_iter`
 or `device` preserves the selected preset's value. The shipped defaults are 1,000
 Ledidi iterations and 10 GrAdaBeam rounds, with automatic device selection. The
-executed record reports the actual device; the declaration retains its requested value.
+executed record keeps the requested value as `device` and the actual device as
+`executed_device`; a replay uses the requested value, so a run with automatic selection
+on a GPU host replays on a host without one. Result tensors are always on the CPU.
 Examples may choose shorter explicit budgets.
 
 Use `overrides` for method settings, following the training API's Hydra syntax.

@@ -320,6 +320,23 @@ class MultiModelDesignOracle(torch.nn.Module):
         return context
 
 
+def _tensors_on_cpu(value: Any) -> Any:
+    """Return *value* with every tensor inside dicts, lists and tuples moved to the CPU.
+
+    Other objects are returned unchanged, so live losses or dataclasses in the
+    optimization history keep their identity.
+    """
+    if isinstance(value, torch.Tensor):
+        return value.cpu()
+    if isinstance(value, dict):
+        return {key: _tensors_on_cpu(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_tensors_on_cpu(item) for item in value]
+    if isinstance(value, tuple) and not hasattr(value, "_fields"):
+        return tuple(_tensors_on_cpu(item) for item in value)
+    return value
+
+
 class SequenceGenerator:
     """Optimizes short sequences using a selected method and one or more oracle models.
 
@@ -676,6 +693,8 @@ class SequenceGenerator:
             candidate and they are sorted best first, otherwise
             :data:`CANDIDATE_ORDER_SAMPLE` for draws in the order they were taken.
             The saved filenames and headers use the same word.
+            Tensors in the result are on the CPU whichever device ran the search;
+            ``generation_params["device"]`` names that device.
         """
         configured_device = self.device
         device = torch.device(
@@ -1144,6 +1163,10 @@ class SequenceGenerator:
             edit_pct = 100.0 * edit_counts[i].item() / design_length
             logger.info(f"  Seq {i + 1}: {edit_counts[i].item()} edits ({edit_pct:.1f}% of {design_length} bp)")
 
+        # Results leave on the CPU whatever device ran the search, so callers and
+        # writers never depend on where the oracle happened to execute.
+        results = _tensors_on_cpu(results)
+
         # The entry-state digest identifies stochastic execution; the realized values
         # also distinguish providers/models with independently owned random generators.
         results["generation_params"]["realization"] = content_fingerprint(
@@ -1311,7 +1334,10 @@ class SequenceGenerator:
         settings["input"]["separate_initialization"] = self.initialization_sequence_provider is not None
         parameters = results["generation_params"]
         settings["max_iter"] = parameters["max_iter"]
-        settings["device"] = parameters["device"]
+        # Replay follows the request: null keeps automatic selection, so a record
+        # written on a GPU host still replays where no GPU is visible.
+        settings["device"] = self.device
+        settings["executed_device"] = parameters["device"]
         settings["method_params"] = parameters["method_params"]
         settings["max_edits"] = parameters["max_edits"]
         settings["hard_edit_budget_fraction"] = parameters["hard_edit_budget_fraction"]

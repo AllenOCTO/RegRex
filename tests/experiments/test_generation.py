@@ -957,7 +957,7 @@ def test_replay_refuses_actual_staged_execution(oracle, start, tmp_path, has_run
     torch.testing.assert_close(results["original_sequences"], start.one_hot.permute(0, 2, 1))
     torch.testing.assert_close(results["initialization_sequences"], initialization.one_hot.permute(0, 2, 1))
     assert not torch.equal(results["initialization_sequences"], results["original_sequences"])
-    assert not torch.equal(results["original_predictions"], design._objective.components[0].baseline)
+    assert not torch.equal(results["original_predictions"], design._objective.components[0].baseline.cpu())
     with pytest.raises(ValueError, match="initialization_sequence_provider.*CLI"):
         Generation.from_yaml(tmp_path / "staged" / "generation.yaml", model=oracle, sequences=start)
     older = yaml.safe_load((tmp_path / "staged" / "generation.yaml").read_text())
@@ -1008,6 +1008,51 @@ def test_legacy_single_input_record_checks_selected_reference(oracle, tmp_path, 
         np.testing.assert_allclose(actual.predictions, result.predictions, atol=1e-6)
     with pytest.raises(ValueError, match="Supply the original selected sequence.*CLI"):
         Generation.from_yaml(path, model=oracle, sequences=pair[0])
+
+
+def test_automatic_device_replays_as_automatic(oracle, start, tmp_path, generation_for_replay):
+    """A record keeps the requested device, so it replays on a host without the executed one."""
+    design = generation_for_replay(oracle, start, tmp_path, seed=17, n_candidates=2, device=None)
+    assert design._config["device"] is None
+    result = design.run()
+    executed = "cuda" if torch.cuda.is_available() else "cpu"
+    assert result.config["generation"]["device"] is None
+    assert result.config["generation"]["executed_device"].startswith(executed)
+    replay = Generation.from_yaml(result.run_dir / "generation.yaml", model=oracle, sequences=start)
+    assert replay._config["device"] is None
+
+
+def test_generator_results_are_on_cpu(oracle, start, tmp_path, generation_for_replay):
+    """Result tensors come back on the CPU whichever device ran the search."""
+    from regrex.data.inputs.sequences import SequenceDataProvider
+    from regrex.generating.generator import SequenceGenerator
+    from regrex.utils.global_state import preserved_module_state
+
+    design = generation_for_replay(oracle, start, tmp_path, seed=17, n_candidates=2)
+    with preserved_module_state([oracle]):
+        results = SequenceGenerator(
+            models=[oracle],
+            sequence_provider=SequenceDataProvider(start),
+            target_configs=design._config["target_configs"],
+            generation_objective=design._objective,
+            method=design._config["method"],
+            method_params=design._method_params,
+            seed=17,
+            output_path=str(tmp_path / "direct"),
+        ).generate()
+    assert results["generation_params"]["device"].startswith("cuda" if torch.cuda.is_available() else "cpu")
+
+    def devices(value):
+        if isinstance(value, torch.Tensor):
+            yield value.device
+        elif isinstance(value, dict):
+            for item in value.values():
+                yield from devices(item)
+        elif isinstance(value, list | tuple):
+            for item in value:
+                yield from devices(item)
+
+    assert set(devices(results)) == {torch.device("cpu")}
 
 
 @pytest.mark.parametrize("method", ["ledidi", "gradabeam"])
