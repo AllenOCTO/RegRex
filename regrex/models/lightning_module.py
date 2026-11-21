@@ -13,12 +13,16 @@ Two separate metric lists are instantiated from config
 (``conf/metrics/<model>.yaml``):
 
 ``train_metrics_config``
-    Metrics logged per step during training.  Typically a single Pearson
+    Metrics computed on every training batch.  Typically a single Pearson
     correlation variant:
     :class:`~regrex.training.metrics.PearsonCorrPerSequencePerTarget`
     for multi-bin models (Enformer) or
     :class:`~regrex.training.metrics.PearsonCorrMeanAcrossBatchPerTarget`
-    for scalar-output models (DilatedCNN with GAP).
+    for scalar-output models (DilatedCNN with GAP).  The metric (its mean over
+    targets for a per-target metric) is logged per step and per epoch as
+    ``train__corr``; per-target values are logged once per epoch only, as
+    ``train__corr__{name}_epoch``, through
+    :class:`~regrex.training.target_epoch_metrics.TargetEpochSums`.
 
 ``val_metrics_config``
     Full epoch-level metrics logged at the end of every validation epoch.
@@ -40,6 +44,7 @@ e.g. ``train__corr__human``, ``val__corr__mouse__track1``.
 """
 
 import copy
+import warnings
 from collections.abc import Mapping
 from typing import Any, Literal, cast
 
@@ -47,6 +52,7 @@ import hydra
 import lightning as L
 import torch
 import torch.nn as nn
+from lightning.pytorch.utilities.warnings import PossibleUserWarning
 from omegaconf import ListConfig, OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 from torchmetrics import Metric
@@ -62,9 +68,24 @@ from regrex.training.batch_utils import (
     supervised_weighted_mean,
 )
 from regrex.training.freezing import set_train_modes
+from regrex.training.target_epoch_metrics import TargetEpochSums
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+
+def _ignore_reduced_target_sync_advice() -> None:
+    """Silence Lightning's ``sync_dist=True`` advice for the already-reduced per-target train keys.
+
+    :class:`TargetEpochSums` reduces those values across ranks before they are logged with
+    ``sync_dist=False``, so the advice does not apply; Lightning would print it once per target
+    key, thousands of lines for a Borzoi head. Other keys keep the warning.
+    """
+    warnings.filterwarnings(
+        "ignore",
+        message=r"It is recommended to use `self\.log\('train__[^']*_epoch'",
+        category=PossibleUserWarning,
+    )
 
 
 def _to_plain(obj: object) -> Any:
@@ -194,6 +215,9 @@ class BaseLightningModule(L.LightningModule):
         else:
             self.train_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in train_metrics_config])
             self.val_metrics = nn.ModuleList([hydra.utils.instantiate(m) for m in val_metrics_config])
+
+        # Built from the final targets and metrics at the start of each training epoch.
+        self._train_target_sums: TargetEpochSums | None = None
 
         # A loaded checkpoint arrives in eval mode, and Lightning keeps submodule modes.
         self.train()
@@ -492,16 +516,7 @@ class BaseLightningModule(L.LightningModule):
                     # restore the target axis before indexing (single-track models).
                     value = torch.atleast_1d(value)
                     if isinstance(names, list):
-                        for i, name in enumerate(names):
-                            self.log(
-                                f"train__{log_key}__{name}",
-                                value[i],
-                                prog_bar=False,
-                                on_step=True,
-                                on_epoch=True,
-                                sync_dist=True,
-                                batch_size=rows,
-                            )
+                        self._train_target_epoch_sums().add(f"train__{log_key}", value, rows)
                     self.log(
                         f"train__{log_key}",
                         value.mean(),
@@ -622,16 +637,7 @@ class BaseLightningModule(L.LightningModule):
                     if getattr(metric, "is_per_target", False):
                         value = torch.atleast_1d(value)  # size-1 result is squeezed to 0-dim by torchmetrics
                         if isinstance(names, list):
-                            for i, name in enumerate(names):
-                                self.log(
-                                    f"train__{log_key}__{sp}__{name}",
-                                    value[i],
-                                    prog_bar=False,
-                                    on_step=True,
-                                    on_epoch=True,
-                                    sync_dist=True,
-                                    batch_size=rows,
-                                )
+                            self._train_target_epoch_sums().add(f"train__{log_key}__{sp}", value, rows)
                         self.log(
                             f"train__{log_key}__{sp}",
                             value.mean(),
@@ -672,6 +678,55 @@ class BaseLightningModule(L.LightningModule):
     # ------------------------------------------------------------------
     # Epoch-end hooks
     # ------------------------------------------------------------------
+
+    def _train_target_slots(self) -> list[tuple[str, list[str]]]:
+        """Per-target training metric keys and target names, in species then metric order.
+
+        The order comes from the configuration alone, so every rank registers the same slots
+        whichever species its batches contain.
+        """
+        groups: list[tuple[str, object, nn.ModuleList]]
+        if self.mode in ("multi-species", "cross-species"):
+            groups = [
+                (f"__{sp}", self._target_names_for_species(sp), cast(nn.ModuleList, self.train_metrics_per_species[sp]))
+                for sp in self.species
+            ]
+        else:
+            groups = [("", self.model.target_names, self.train_metrics)]
+        slots: list[tuple[str, list[str]]] = []
+        for suffix, names, metrics in groups:
+            if not isinstance(names, list):
+                continue
+            for metric in metrics:
+                if getattr(metric, "is_per_target", False):
+                    log_key = getattr(metric, "log_key", type(metric).__name__.lower())
+                    slots.append((f"train__{log_key}{suffix}", names))
+        return slots
+
+    def _train_target_epoch_sums(self) -> TargetEpochSums:
+        """The current epoch's per-target sums, registered on first use outside a Trainer."""
+        if self._train_target_sums is None:
+            self._train_target_sums = TargetEpochSums(self._train_target_slots())
+        return self._train_target_sums
+
+    def on_train_epoch_start(self) -> None:
+        """Start empty per-target sums for the epoch, in the same layout on every rank."""
+        self._train_target_sums = TargetEpochSums(self._train_target_slots())
+
+    def on_train_epoch_end(self) -> None:
+        """Log each target's training metric for the epoch after one all-reduce of all their sums.
+
+        Each value is the supervised-row-weighted mean of the per-batch values over every rank,
+        the statistic Lightning gives ``self.log(value, batch_size=rows, on_epoch=True,
+        sync_dist=True)``, under the same ``<key>_epoch`` name.
+        """
+        sums = self._train_target_epoch_sums()
+        epoch = sums.compute(lambda state: self.trainer.strategy.reduce(state.to(self.device), reduce_op="sum"))
+        if epoch:
+            _ignore_reduced_target_sync_advice()
+        for key, value in epoch.items():
+            self.log(key, value, prog_bar=False, on_step=False, on_epoch=True, sync_dist=False)
+        sums.reset()
 
     def _compute_and_log_metrics(
         self,

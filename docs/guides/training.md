@@ -801,11 +801,26 @@ Metrics are logged with double-underscore grouping:
 - `train__loss`, `val__loss`, `test__loss`
 - `val__corr`, `test__corr` (mean Pearson correlation)
 - `val__corr__<track_name>` (per-track correlation)
+- `train__corr__<track_name>_epoch` (per-track training correlation, once per epoch)
 - `val__track_r`, `val__track_r2` (profile tasks: pooled per-track r and R², track means)
 - `val__weighted_r_r2` (profile tasks: Borzoi selection statistic, summed over species)
 
 Multi-species runs suffix each per-species metric with the species name, for example
 `val__track_r__human`.
+
+Training metrics are logged per step and per epoch as `train__corr_step` and
+`train__corr_epoch` (with `__<species>` in multi-species runs). Per-track training
+values are logged once per epoch only. Logging thousands of Borzoi tracks every step
+cost one log call and, on several GPUs, one all-reduce per track per step. Each
+per-track value is the mean of the batch values weighted by supervised rows, over
+every rank. One all-reduce at epoch end sums those values.
+
+Compared with earlier runs, the per-track `train__corr__<track_name>_step` columns are
+gone and the `train__corr__<track_name>_epoch` columns keep their name. On several GPUs
+they are now the exact weighted mean. Lightning's own epoch mean, still used for the
+aggregate keys, truncates the summed supervised rows to an integer mean over ranks, so
+earlier per-track values could differ slightly when that sum did not divide by the GPU
+count.
 
 To disable W&B:
 
