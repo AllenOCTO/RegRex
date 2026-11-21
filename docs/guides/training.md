@@ -424,10 +424,15 @@ available, so this is baskerville's PyTorch rule.
 Synchronised batch norm takes effect only under DDP. On one device, BatchNorm
 layers are unchanged.
 
-Under DDP, validation uses Lightning's padded `DistributedSampler`. When `N`
-validation rows do not divide evenly across `W` ranks, the first `(-N) mod W`
-rows, at most `W - 1`, are scored twice. The same rows repeat every epoch, so the
-bias is constant across epochs. It affects every validation metric.
+Under DDP, validation uses Lightning's padded `DistributedSampler`. A
+multi-species validation epoch has `N` bundle indices, where `N` is the largest
+species' row count. When `N` does not divide evenly across `W` ranks, the first
+`(-N) mod W` indices, at most `W - 1`, are scored twice. A repeated index repeats
+the row of each species that has one at that index. The same rows repeat every
+epoch, but their effect on the statistic depends on that epoch's predictions, so
+the comparison between epochs, and therefore the selected checkpoint, can shift
+slightly. It affects every validation metric. For the Borzoi paper split on 8 GPUs
+(6,910 bundles), 2 of 6,910 human and 6,318 mouse rows are scored twice.
 
 Precision stays at the default `trainer.precision=bf16-mixed`. Use
 `trainer.precision=16-mixed` or `trainer.precision=32-true` to override it.
