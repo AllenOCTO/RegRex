@@ -164,3 +164,22 @@ def test_stock_early_stopping_latches_before_min_epochs(preset, tmp_path):
     best, ran = _fit(SCENARIOS["late_best_after_patience"], preset, tmp_path, early_stopping=stock)
     assert (best, ran) == (120, TRAIN_EPOCHS_MIN)
     assert _baskerville(SCENARIOS["late_best_after_patience"])[1] != ran
+
+
+@pytest.mark.parametrize(
+    ("stats", "expected"),
+    [
+        ([NAN, *(float(e) for e in range(1, TRAIN_EPOCHS_MAX))], (TRAIN_EPOCHS_MAX - 1, TRAIN_EPOCHS_MAX)),
+        ([NAN] + [0.5] * (TRAIN_EPOCHS_MAX - 1), (1, TRAIN_EPOCHS_MIN)),
+    ],
+    ids=["nan_then_rising", "nan_then_flat"],
+)
+def test_first_epoch_nan_recovers_on_the_first_finite_score(stats, expected, preset, tmp_path):
+    """Deliberate deviation (Kasia, 2026-11-21; review T81-R2): a NaN epoch is never the best.
+
+    Baskerville keeps a NaN first epoch as best forever (nothing compares greater than NaN) and
+    stops at train_epochs_min; the preset's checkpoint and early stopping both treat NaN as no
+    score, so the first finite statistic becomes the best and patience counts from there.
+    """
+    assert _baskerville(stats) == (0, TRAIN_EPOCHS_MIN)
+    assert _fit(stats, preset, tmp_path) == expected

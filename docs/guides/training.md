@@ -417,7 +417,11 @@ Stock Lightning early stopping also latches a stop signal raised before
 `min_epochs`, so training would end at epoch 130 even after a later improvement.
 The preset uses `MinEpochsEarlyStopping` instead, which checks patience again at
 each epoch after `min_epochs`. A NaN statistic counts as no improvement
-(`check_finite: false`), as in baskerville. This parity holds for validation once
+(`check_finite: false`), as in baskerville. One deliberate difference: a NaN epoch
+is never the best checkpoint. If the first epoch scores NaN, baskerville keeps it
+as the best for the rest of training, because no later score compares greater
+than NaN, and stops at epoch 130. Here the first finite score becomes the best,
+and patience counts from there. This parity holds for validation once
 per epoch (`val_check_interval: 1.0`). The paper's TensorFlow trainer was not
 available, so this is baskerville's PyTorch rule.
 
