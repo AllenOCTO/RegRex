@@ -240,6 +240,16 @@ def test_report_artifacts_sampling_and_identity(tmp_path: Path) -> None:
         bundle, AccessibilityConfig(dpi=50, heatmap_size=5), data_config={"target_array": "normalized"}, **kwargs
     )
     assert len(list((tmp_path / "accessibility").iterdir())) == 3
+    subset = _bundle()
+    indices = [2, 0]
+    subset.preds = subset.preds[:, :, indices]
+    subset.targets = subset.targets[:, :, indices]
+    subset.mask = subset.mask[:, :, indices]
+    subset.preds_collapsed = subset.preds_collapsed[:, indices]
+    subset.targets_collapsed = subset.targets_collapsed[:, indices]
+    subset.target_names = ["C", "A"]
+    write_accessibility_report(subset, config, **kwargs)
+    assert len(list((tmp_path / "accessibility").iterdir())) == 4
     assert plt.get_fignums() == []
 
 

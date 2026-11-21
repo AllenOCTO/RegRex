@@ -78,6 +78,7 @@ loading selector.
 | `splits` | `[test]` | Which data splits to evaluate |
 | `metrics` | `[pearson_per_target, mae, mse, cosine]` | Metrics to compute |
 | `eval_species` | `null` | Dataset species to evaluate; matching model heads are selected |
+| `eval_tracks` | `null` | Ordered model target names to score; `null` uses all targets |
 | `model_species` | `null` | Reserved for future cross-species routing; currently unused |
 | `inverse_transform` | `null` | Report metrics in raw coverage space (see below) |
 | `data_overrides` | `{}` | Entry-specific settings merged into the composed data config, e.g. `zarr_root`, `target_array`, `batch_size`, or `split_config` |
@@ -270,6 +271,31 @@ entry = build_stage1_entry(
 )
 ```
 
+### Select a target panel
+
+Set `eval_tracks` to the ordered names of the related targets to compare:
+
+```yaml
+- model: /path/to/checkpoint.ckpt
+  dataset: demo/single_species
+  datamodule: demo/default
+  eval_tracks: [celltype_A, celltype_B]
+  metrics: [pearson_specificity]
+```
+
+Use names from the model's `target_names`. The list must be non-empty and unique,
+and each name must appear exactly once in every selected species' vocabulary.
+Selection applies to all Stage 1 metrics and accessibility reports, before any
+inverse transform; `accessibility.tracks`, if set, must be within this panel.
+The dataset must still match the model's full target vocabulary and order.
+Prediction caches retain the full model outputs, so changing panels reuses them.
+Multiclass metrics require all classes; use a separate entry if the specificity
+panel excludes any of them.
+
+`eval_tracks` can also be shared across entries. Set an entry's `eval_tracks: null`
+to score all tracks instead. With `build_stage1_entry`, omit `eval_tracks` to inherit
+the shared panel, or pass `eval_tracks=None` to disable it.
+
 ### Multi-species entries
 
 Each `eval_species` value produces a separate cache, prediction bundle, and
@@ -362,10 +388,11 @@ The order is **log before quantile normalization**, not the reverse; normalizati
 matches empirical column distributions, rather than mapping ranks to a normal distribution.
 Inputs must be finite, non-negative activities with at least two sequences and
 two comparable targets. Select related tracks before evaluation: changing the
-target panel changes the normalization and residuals. Use coverage reporting space
-when predictions require an inverse transform; signed or already logged activities
-are not suitable inputs. Constant residual columns (including target-identical
-predictions) receive zero with a warning because Pearson is undefined there.
+target panel with `eval_tracks` changes the normalization and residuals. Use coverage
+reporting space when predictions require an inverse transform; signed or already
+logged activities are not suitable inputs. Constant or numerically indistinguishable
+residual columns (including target-identical predictions) receive zero with a warning
+because Pearson is undefined there.
 These correlations measure residual association, not absolute activity calibration.
 
 ### Classification (torchmetrics)

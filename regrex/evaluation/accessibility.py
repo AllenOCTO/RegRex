@@ -240,6 +240,7 @@ def write_accessibility_report(
     from regrex.evaluation.validated_enhancers import model_output_subdir
 
     result = compute_accessibility_correlations(bundle, config)
+    names = result.per_track["track"].tolist()
     metadata = {
         "entry_name": entry_name,
         "model": model_reference,
@@ -250,6 +251,7 @@ def write_accessibility_report(
         "inverse_transform": dict(inverse_transform) if inverse_transform is not None else None,
         "seed": seed,
         "config": asdict(config),
+        "target_names": names,
         # Distinguish entry-specific target arrays, splits and data sources without
         # persisting potentially sensitive source configuration in plot metadata.
         "data_config_sha256": hashlib.sha256(json.dumps(data_config, sort_keys=True).encode()).hexdigest(),
@@ -259,7 +261,6 @@ def write_accessibility_report(
     label = model_output_subdir(entry_name)[:_MAX_REPORT_LABEL_LENGTH]
     out = output_dir / "accessibility" / f"{label}__{fingerprint}"
     out.mkdir(parents=True, exist_ok=True)
-    names = result.per_track["track"].tolist()
     for label, matrix in (
         ("measured", result.measured_correlation),
         ("predicted", result.predicted_correlation),
@@ -271,7 +272,6 @@ def write_accessibility_report(
         n_input_peaks=result.n_input_peaks,
         n_peaks=len(result.measured),
         n_dropped_peaks=result.n_input_peaks - len(result.measured),
-        target_names=names,
         n_scatter_values=result.measured.size,
         n_scatter_plotted=(
             result.measured.size

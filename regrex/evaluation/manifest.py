@@ -62,6 +62,25 @@ def _require_entry_fields(raw: Mapping[str, object], required: tuple[str, ...], 
         raise ValueError(msg)
 
 
+def _validate_eval_tracks(tracks: object, context: str) -> list[str] | None:
+    """Validate an optional ordered Stage 1 target panel."""
+    if tracks is None:
+        return None
+    if not isinstance(tracks, (list, ListConfig)) or not tracks:
+        msg = f"{context} 'eval_tracks' must be a non-empty list of unique track names or null."
+        logger.error(msg)
+        raise ValueError(msg)
+    if any(not isinstance(track, str) or not track.strip() for track in tracks):
+        msg = f"{context} 'eval_tracks' must contain only non-blank string track names."
+        logger.error(msg)
+        raise ValueError(msg)
+    if len(set(tracks)) != len(tracks):
+        msg = f"{context} 'eval_tracks' must not contain duplicate track names."
+        logger.error(msg)
+        raise ValueError(msg)
+    return list(tracks)
+
+
 #: Keys whose expressions are resolved by their consumer, not by manifest parsing.
 _DEFERRED_INTERPOLATION_KEYS = frozenset({"data_overrides"})
 
@@ -247,6 +266,7 @@ class EvalEntry:
         splits: Which data splits to evaluate on.
         metrics: Which metrics to compute (keys into :data:`METRIC_REGISTRY`).
         eval_species: Species whose data to score (for multi-species datasets).
+        eval_tracks: Ordered target names to score; ``None`` scores the full vocabulary.
         model_species: Head to route predictions through (multi-species models).
             Reserved for stage 2+ (multi-head routing); currently unused.
         inverse_transform: Report metrics in raw coverage space instead of the model's target
@@ -267,6 +287,10 @@ class EvalEntry:
     datamodule: str | None = None
     data_overrides: dict[str, object] = field(default_factory=dict)
     accessibility: AccessibilityConfig | None = None
+    eval_tracks: list[str] | None = None
+
+    def __post_init__(self) -> None:
+        self.eval_tracks = _validate_eval_tracks(self.eval_tracks, f"EvalEntry {self.name!r}")
 
 
 def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
@@ -368,6 +392,7 @@ def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
         inverse_transform=cast("str | Mapping[str, object] | None", inverse_transform),
         data_overrides=overrides,
         accessibility=accessibility,
+        eval_tracks=_validate_eval_tracks(raw.get("eval_tracks"), f"Entry {index}"),
     )
 
     if not Path(entry.model).exists():

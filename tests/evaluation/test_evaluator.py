@@ -250,6 +250,184 @@ class TestRunEvaluation:
         assert mm10_row["target_names"] == ["m0", "m1"]
         assert (hg38_row["n_tracks"], mm10_row["n_tracks"]) == (3, 2)
 
+    @patch("regrex.evaluation.evaluator.load_model")
+    @patch("regrex.evaluation.evaluator._resolve_data_config")
+    @patch("regrex.evaluation.evaluator.predict_and_cache")
+    def test_eval_tracks_subset_all_metrics_without_changing_cached_predictions(
+        self,
+        mock_predict: MagicMock,
+        mock_resolve_cfg: MagicMock,
+        mock_load_model: MagicMock,
+        mock_cfg: dict,
+    ) -> None:
+        names = ["a", "b", "unrelated"]
+        mock_load_model.return_value.target_names = names
+        mock_resolve_cfg.return_value = OmegaConf.create({"_target_": "unittest.mock.MagicMock"})
+        targets = np.array([[0, 1, 1], [1, 0, 2], [2, 3, 3], [3, 2, 1]], dtype=np.float32)[:, None, :]
+        preds = targets.copy()
+        preds[:, :, 2] = 100
+        mask = np.ones_like(targets)
+        mask[0] = 0
+        bundle = PredBundle(
+            preds=preds,
+            targets=targets,
+            mask=mask,
+            preds_collapsed=np.where(mask[:, 0], preds[:, 0], 0),
+            targets_collapsed=np.where(mask[:, 0], targets[:, 0], 0),
+            split="test",
+            target_names=names,
+        )
+        mock_predict.return_value = {"test": bundle}
+        manifest = EvaluationManifest.from_config(
+            {
+                "manifest": {
+                    "entries": [
+                        {
+                            "model": "model.ckpt",
+                            "dataset": "demo/single_species",
+                            "metrics": ["pearson_specificity", "mae"],
+                            "eval_tracks": ["b", "a"],
+                        }
+                    ]
+                }
+            }
+        )
+
+        with patch("regrex.evaluation.evaluator.instantiate"):
+            result = run_evaluation(manifest, mock_cfg).stage1
+
+        assert result is not None
+        rows = result.set_index("metric")
+        assert rows.loc["pearson_specificity", "mean"] == pytest.approx(1.0)
+        assert rows.loc["mae", "mean"] == pytest.approx(0.0)
+        assert result["n_tracks"].tolist() == [2, 2]
+        assert result["target_names"].tolist() == [["b", "a"], ["b", "a"]]
+        assert bundle.target_names == names
+        assert bundle.preds.shape[-1] == 3
+        np.testing.assert_array_equal(bundle.preds[:, :, 2], 100)
+
+    @pytest.mark.parametrize(
+        ("target_names", "eval_species", "tracks", "message"),
+        [
+            (["a", "b"], None, ["missing"], "Unknown"),
+            (["a", "a"], None, ["a"], "ambiguous"),
+            ({"human": ["a", "b"], "mouse": ["b", "c"]}, ["human", "mouse"], ["a"], "mouse"),
+        ],
+    )
+    @patch("regrex.evaluation.evaluator.load_model")
+    @patch("regrex.evaluation.evaluator.predict_and_cache")
+    def test_unknown_or_ambiguous_eval_tracks_fail_before_prediction(
+        self,
+        mock_predict: MagicMock,
+        mock_load_model: MagicMock,
+        target_names: list[str] | dict[str, list[str]],
+        eval_species: list[str] | None,
+        tracks: list[str],
+        message: str,
+        mock_cfg: dict,
+    ) -> None:
+        mock_load_model.return_value.target_names = target_names
+        manifest = EvaluationManifest.from_config(
+            {
+                "manifest": {
+                    "entries": [
+                        {
+                            "model": "model.ckpt",
+                            "dataset": "demo/single_species",
+                            "eval_species": eval_species,
+                            "eval_tracks": tracks,
+                        }
+                    ]
+                }
+            }
+        )
+        with pytest.raises(ValueError, match=message):
+            run_evaluation(manifest, mock_cfg)
+        mock_predict.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("metrics", "tracks", "message"),
+        [
+            (["multiclass_f1"], ["a", "b"], "multiclass"),
+            (["pearson_specificity"], ["a"], "at least two"),
+        ],
+    )
+    @patch("regrex.evaluation.evaluator.load_model")
+    @patch("regrex.evaluation.evaluator.predict_and_cache")
+    def test_incompatible_metric_panel_fails_before_prediction(
+        self,
+        mock_predict: MagicMock,
+        mock_load_model: MagicMock,
+        metrics: list[str],
+        tracks: list[str],
+        message: str,
+        mock_cfg: dict,
+    ) -> None:
+        mock_load_model.return_value.target_names = ["a", "b", "c"]
+        manifest = EvaluationManifest.from_config(
+            {
+                "manifest": {
+                    "entries": [
+                        {
+                            "model": "model.ckpt",
+                            "dataset": "demo/single_species",
+                            "metrics": metrics,
+                            "eval_tracks": tracks,
+                        }
+                    ]
+                }
+            }
+        )
+        with pytest.raises(ValueError, match=message):
+            run_evaluation(manifest, mock_cfg)
+        mock_predict.assert_not_called()
+
+    @patch("regrex.evaluation.evaluator.load_model")
+    @patch("regrex.evaluation.evaluator._resolve_data_config")
+    @patch("regrex.evaluation.evaluator.predict_and_cache")
+    def test_multiclass_metrics_accept_a_reordered_full_vocabulary(
+        self,
+        mock_predict: MagicMock,
+        mock_resolve_cfg: MagicMock,
+        mock_load_model: MagicMock,
+        mock_cfg: dict,
+    ) -> None:
+        names = ["a", "b", "c"]
+        mock_load_model.return_value.target_names = names
+        mock_resolve_cfg.return_value = OmegaConf.create({"_target_": "unittest.mock.MagicMock"})
+        targets = np.eye(3, dtype=np.float32)[:, None, :]
+        preds = targets * 10
+        mock_predict.return_value = {
+            "test": PredBundle(
+                preds=preds,
+                targets=targets,
+                mask=np.ones_like(targets),
+                preds_collapsed=preds[:, 0],
+                targets_collapsed=targets[:, 0],
+                split="test",
+                target_names=names,
+            )
+        }
+        manifest = EvaluationManifest.from_config(
+            {
+                "manifest": {
+                    "entries": [
+                        {
+                            "model": "model.ckpt",
+                            "dataset": "demo/single_species",
+                            "metrics": ["multiclass_f1"],
+                            "eval_tracks": ["b", "a", "c"],
+                        }
+                    ]
+                }
+            }
+        )
+        with patch("regrex.evaluation.evaluator.instantiate"):
+            result = run_evaluation(manifest, mock_cfg).stage1
+        assert result is not None
+        assert result["mean"].iloc[0] == pytest.approx(1.0)
+        assert result["target_names"].iloc[0] == ["b", "a", "c"]
+
 
 class TestReportingSpace:
     """Metrics computed in coverage space must be labelled as such in the output."""
@@ -325,6 +503,66 @@ class TestReportingSpace:
         assert set(plain["reporting_space"]) == {"model"}
         assert set(converted["reporting_space"]) == {"coverage"}
         assert float(plain["mean"].iloc[0]) != float(converted["mean"].iloc[0])
+
+    @patch("regrex.evaluation.evaluator.load_model")
+    @patch("regrex.evaluation.evaluator._resolve_data_config")
+    @patch("regrex.evaluation.evaluator.predict_and_cache")
+    def test_eval_tracks_are_selected_before_track_specific_inverse(
+        self,
+        mock_predict: MagicMock,
+        mock_resolve_cfg: MagicMock,
+        mock_load_model: MagicMock,
+        tmp_path: Path,
+    ) -> None:
+        names = ["t0", "t1", "t2"]
+        mock_load_model.return_value.target_names = names
+        mock_resolve_cfg.return_value = OmegaConf.create({"_target_": "unittest.mock.MagicMock"})
+        targets = np.array([[[2, 4, 0]], [[4, 8, 0]]], dtype=np.float32)
+        preds = targets + np.array([[[2, 4, -1]]], dtype=np.float32)
+        mock_predict.return_value = {
+            "test": PredBundle(
+                preds=preds,
+                targets=targets,
+                mask=np.ones_like(targets),
+                preds_collapsed=preds[:, 0],
+                targets_collapsed=targets[:, 0],
+                split="test",
+                target_names=names,
+            )
+        }
+        table = tmp_path / "targets.txt"
+        pd.DataFrame(
+            {
+                "identifier": names,
+                "sum_stat": ["mean"] * 3,
+                "clip_soft": [32] * 3,
+                "clip": [128] * 3,
+                "scale": [2.0, 4.0, 8.0],
+            }
+        ).to_csv(table, sep="\t", index=False)
+        manifest = EvaluationManifest.from_config(
+            {
+                "manifest": {
+                    "entries": [
+                        {
+                            "model": "model.ckpt",
+                            "dataset": "demo/single_species",
+                            "metrics": ["mae"],
+                            "eval_tracks": ["t1", "t0"],
+                            "inverse_transform": {"name": "borzoi_squashed_scale", "targets_txt": str(table)},
+                        }
+                    ]
+                }
+            }
+        )
+
+        with patch("regrex.evaluation.evaluator.instantiate"):
+            result = run_evaluation(manifest, OmegaConf.create({"device": "cpu"})).stage1
+
+        assert result is not None
+        assert result["mean"].iloc[0] == pytest.approx(1.0)
+        assert result["target_names"].iloc[0] == ["t1", "t0"]
+        assert result["reporting_space"].iloc[0] == "coverage"
 
 
 class TestRunEvaluationCombined:

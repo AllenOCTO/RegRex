@@ -5,6 +5,8 @@ the same values as the training metric classes on identical input. This guards
 against issue #1 (metric-granularity divergence).
 """
 
+from itertools import permutations
+
 import numpy as np
 import pytest
 import torch
@@ -255,6 +257,22 @@ class TestSpecificityMetric:
         np.testing.assert_allclose(
             self.compute(permuted[:, ::-1], targets[:, ::-1]), self.compute(permuted, targets)[::-1]
         )
+
+    def test_constant_residual_is_invariant_to_target_order(self) -> None:
+        targets = np.array([[1.0, 0.0, 3.0], [1.0, 1.0, 1.0], [1.0, 3.0, 0.0]])
+        expected = np.array([0.0, 1.0, 1.0])
+        for order in permutations(range(3)):
+            permuted = self.compute(targets[:, order], targets[:, order])
+            np.testing.assert_allclose(permuted[np.argsort(order)], expected, atol=1e-12)
+
+    @pytest.mark.parametrize("scale", [1e-18, 1e-160, 1e-300])
+    def test_small_varying_activity_remains_resolvable(self, scale: float) -> None:
+        targets = scale * np.array([[0.0, 1.0], [1.0, 0.0], [2.0, 3.0]])
+        np.testing.assert_allclose(self.compute(targets, targets), np.ones(2))
+
+    def test_small_variation_on_a_nonzero_baseline_is_not_constant(self) -> None:
+        targets = 1.0 + 1e-15 * np.array([[0.0, 1.0], [1.0, 0.0], [2.0, 3.0]])
+        np.testing.assert_allclose(self.compute(targets, targets), np.ones(2))
 
     def test_constant_measurements_return_zero(self) -> None:
         rng = np.random.default_rng(7)

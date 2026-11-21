@@ -326,12 +326,25 @@ class TestBuildEntries:
 
     def test_stage1_entry_optional_fields(self) -> None:
         entry = build_stage1_entry(
-            model="a.ckpt", dataset="toy", name="A", splits=["val"], metrics=["mae"], eval_species=["hg38"]
+            model="a.ckpt",
+            dataset="toy",
+            name="A",
+            splits=["val"],
+            metrics=["mae"],
+            eval_species=["hg38"],
+            eval_tracks=["b", "a"],
         )
         assert entry["name"] == "A"
         assert entry["splits"] == ["val"]
         assert entry["metrics"] == ["mae"]
         assert entry["eval_species"] == ["hg38"]
+        assert entry["eval_tracks"] == ["b", "a"]
+
+    def test_stage1_entry_track_selection_can_disable_inheritance(self) -> None:
+        assert "eval_tracks" not in build_stage1_entry(dataset="toy")
+        assert build_stage1_entry(dataset="toy", eval_tracks=None)["eval_tracks"] is None
+        with pytest.raises(ValueError, match="eval_tracks"):
+            build_stage1_entry(dataset="toy", eval_tracks=["a", "a"])
 
     def test_stage1_entry_omits_model_when_absent(self) -> None:
         entry = build_stage1_entry(dataset="toy")

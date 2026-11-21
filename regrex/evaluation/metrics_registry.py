@@ -214,27 +214,39 @@ def _pearson_specificity_per_target(preds: np.ndarray, targets: np.ndarray) -> n
         raise ValueError(msg)
 
     residuals = []
+    nonconstant = []
     for name, values in (("predictions", preds), ("targets", targets)):
         if not np.all(np.isfinite(values)) or np.any(values < 0):
             msg = f"Specificity requires finite, non-negative {name}; provide coverage-scale values"
             logger.error(msg)
             raise ValueError(msg)
-        normalized = _quantile_normalize_columns(np.log2(values.astype(np.float64) + 1.0))
+        normalized = _quantile_normalize_columns(np.log1p(values.astype(np.float64)) / np.log(2.0))
+        difference_scale = np.max(np.ptp(normalized, axis=1))
         # Removing a common reference first makes identical target profiles exactly zero.
         normalized -= normalized[:, :1].copy()
         normalized -= normalized.mean(axis=1, keepdims=True)
         normalized -= normalized.mean(axis=0, keepdims=True)
+        column_scale = np.max(np.abs(normalized), axis=0)
+        relative_spread = np.divide(
+            column_scale, difference_scale, out=np.zeros_like(column_scale), where=difference_scale > 0
+        )
+        # Centering can leave a few rounding-error ULPs in a mathematically constant column.
+        nonconstant.append(relative_spread > 8 * np.finfo(np.float64).eps)
         residuals.append(normalized)
 
     pred_c, target_c = residuals
-    denom = np.sqrt(np.sum(pred_c**2, axis=0) * np.sum(target_c**2, axis=0))
-    valid = denom > 0
+    valid = nonconstant[0] & nonconstant[1]
     if not valid.all():
         logger.warning(
             "Specificity Pearson is undefined for %d targets with constant residuals; returning zero for those targets",
             np.count_nonzero(~valid),
         )
-    correlations = np.divide(np.sum(pred_c * target_c, axis=0), denom, out=np.zeros(preds.shape[1]), where=valid)
+    pred_scale = np.max(np.abs(pred_c), axis=0)
+    target_scale = np.max(np.abs(target_c), axis=0)
+    pred_unit = np.divide(pred_c, pred_scale, out=np.zeros_like(pred_c), where=valid)
+    target_unit = np.divide(target_c, target_scale, out=np.zeros_like(target_c), where=valid)
+    denom = np.sqrt(np.sum(pred_unit**2, axis=0)) * np.sqrt(np.sum(target_unit**2, axis=0))
+    correlations = np.divide(np.sum(pred_unit * target_unit, axis=0), denom, out=np.zeros(preds.shape[1]), where=valid)
     return np.clip(correlations, -1.0, 1.0)
 
 
