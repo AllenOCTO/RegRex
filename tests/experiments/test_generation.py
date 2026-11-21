@@ -1022,37 +1022,61 @@ def test_automatic_device_replays_as_automatic(oracle, start, tmp_path, generati
     assert replay._config["device"] is None
 
 
-def test_generator_results_are_on_cpu(oracle, start, tmp_path, generation_for_replay):
-    """Result tensors come back on the CPU whichever device ran the search."""
+def _direct_generator(oracle, start, tmp_path, design):
     from regrex.data.inputs.sequences import SequenceDataProvider
     from regrex.generating.generator import SequenceGenerator
+
+    return SequenceGenerator(
+        models=[oracle],
+        sequence_provider=SequenceDataProvider(start),
+        target_configs=design._config["target_configs"],
+        generation_objective=design._objective,
+        method=design._config["method"],
+        method_params=design._method_params,
+        seed=17,
+        output_path=str(tmp_path / "direct"),
+        run_config=design._config,
+    )
+
+
+def _result_tensors(value):
+    if isinstance(value, torch.Tensor):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _result_tensors(item)
+    elif isinstance(value, list | tuple):
+        for item in value:
+            yield from _result_tensors(item)
+
+
+def test_generator_results_are_detached_on_cpu(oracle, start, tmp_path, generation_for_replay):
+    """Result tensors come back detached on the CPU; the record names the concrete device."""
     from regrex.utils.global_state import preserved_module_state
 
-    design = generation_for_replay(oracle, start, tmp_path, seed=17, n_candidates=2)
+    design = generation_for_replay(oracle, start, tmp_path, seed=17, n_candidates=2, device=None)
     with preserved_module_state([oracle]):
-        results = SequenceGenerator(
-            models=[oracle],
-            sequence_provider=SequenceDataProvider(start),
-            target_configs=design._config["target_configs"],
-            generation_objective=design._objective,
-            method=design._config["method"],
-            method_params=design._method_params,
-            seed=17,
-            output_path=str(tmp_path / "direct"),
-        ).generate()
-    assert results["generation_params"]["device"].startswith("cuda" if torch.cuda.is_available() else "cpu")
+        results = _direct_generator(oracle, start, tmp_path, design).generate()
+    expected = f"cuda:{torch.cuda.current_device()}" if torch.cuda.is_available() else "cpu"
+    assert results["generation_params"]["device"] == expected
+    tensors = list(_result_tensors({key: value for key, value in results.items() if key != "generation_params"}))
+    assert tensors
+    assert {tensor.device for tensor in tensors} == {torch.device("cpu")}
+    assert not any(tensor.requires_grad for tensor in tensors)
 
-    def devices(value):
-        if isinstance(value, torch.Tensor):
-            yield value.device
-        elif isinstance(value, dict):
-            for item in value.values():
-                yield from devices(item)
-        elif isinstance(value, list | tuple):
-            for item in value:
-                yield from devices(item)
 
-    assert set(devices(results)) == {torch.device("cpu")}
+def test_device_assigned_after_construction_is_recorded_as_text(oracle, start, tmp_path, generation_for_replay):
+    """A ``torch.device`` set on the generator still writes a record that replays."""
+    from regrex.utils.global_state import preserved_module_state
+
+    design = generation_for_replay(oracle, start, tmp_path, seed=17, n_candidates=2, device=None)
+    generator = _direct_generator(oracle, start, tmp_path, design)
+    generator.device = torch.device("cpu")
+    with preserved_module_state([oracle]):
+        generator.generate()
+    record = tmp_path / "direct" / "generation.yaml"
+    assert yaml.safe_load(record.read_text())["config"]["generation"]["device"] == "cpu"
+    assert Generation.from_yaml(record, model=oracle, sequences=start)._config["device"] == "cpu"
 
 
 @pytest.mark.parametrize("method", ["ledidi", "gradabeam"])

@@ -321,19 +321,21 @@ class MultiModelDesignOracle(torch.nn.Module):
 
 
 def _tensors_on_cpu(value: Any) -> Any:
-    """Return *value* with every tensor inside dicts, lists and tuples moved to the CPU.
+    """Return *value* with every tensor in dicts, lists and tuples detached and moved to the CPU.
 
-    Other objects are returned unchanged, so live losses or dataclasses in the
-    optimization history keep their identity.
+    Detaching releases the optimization graph, which would otherwise keep
+    accelerator memory alive for as long as the result is held. Other objects,
+    such as live losses or dataclasses in the history, are returned unchanged.
     """
     if isinstance(value, torch.Tensor):
-        return value.cpu()
+        return value.detach().cpu()
     if isinstance(value, dict):
         return {key: _tensors_on_cpu(item) for key, item in value.items()}
     if isinstance(value, list):
         return [_tensors_on_cpu(item) for item in value]
-    if isinstance(value, tuple) and not hasattr(value, "_fields"):
-        return tuple(_tensors_on_cpu(item) for item in value)
+    if isinstance(value, tuple):
+        items = [_tensors_on_cpu(item) for item in value]
+        return type(value)(*items) if hasattr(value, "_fields") else tuple(items)
     return value
 
 
@@ -693,13 +695,19 @@ class SequenceGenerator:
             candidate and they are sorted best first, otherwise
             :data:`CANDIDATE_ORDER_SAMPLE` for draws in the order they were taken.
             The saved filenames and headers use the same word.
-            Tensors in the result are on the CPU whichever device ran the search;
-            ``generation_params["device"]`` names that device.
+            Result tensors are detached and on the CPU whichever device ran the
+            search; ``generation_params["device"]`` names that device, including
+            its index. Optimizer components kept in
+            ``generation_params["method_params"]``, such as a live output loss,
+            stay on that device.
         """
         configured_device = self.device
         device = torch.device(
             configured_device if configured_device is not None else ("cuda" if torch.cuda.is_available() else "cpu")
         )
+        if device.type == "cuda" and device.index is None:
+            # Record the GPU that actually runs the search, not whichever is current later.
+            device = torch.device("cuda", torch.cuda.current_device())
         logger.info("Device: %s", device)
         with execution_randomness(self.seed, device) as randomness:
             return self._generate(target_indices, randomness, device)
@@ -1336,7 +1344,7 @@ class SequenceGenerator:
         settings["max_iter"] = parameters["max_iter"]
         # Replay follows the request: null keeps automatic selection, so a record
         # written on a GPU host still replays where no GPU is visible.
-        settings["device"] = self.device
+        settings["device"] = None if self.device is None else str(self.device)
         settings["executed_device"] = parameters["device"]
         settings["method_params"] = parameters["method_params"]
         settings["max_edits"] = parameters["max_edits"]

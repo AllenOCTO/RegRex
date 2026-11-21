@@ -3187,8 +3187,8 @@ class TestGenerationObjectiveIntegration:
         generation_device = torch.device(results["generation_params"]["device"])
         assert objective.moved_to is not None
         assert objective.moved_to.type == generation_device.type
-        assert component.scale.device.type == generation_device.type
-        assert component.bias.device.type == generation_device.type
+        assert component.scale.device == generation_device
+        assert component.bias.device == generation_device
 
     @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_canonical_ledidi_losses_and_weight_are_untouched(self, mock_ledidi_with_callback, tmp_path) -> None:
