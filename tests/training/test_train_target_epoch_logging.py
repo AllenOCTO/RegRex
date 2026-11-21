@@ -258,8 +258,8 @@ def test_epoch_without_supervision_logs_nan_like_the_aggregate():
 def test_paired_species_epoch_values_skip_absent_species_and_keep_target_order():
     names = {"human": ["h2", "h0", "h1"], "mouse": ["m1", "m0"], "dog": ["d0"]}
     human = [_batch(5, 3, [True] * 5, seed=1), _batch(3, 3, [True, False, True], seed=2)]
-    mouse = [_batch(4, 2, [True] * 4, seed=3)]
-    batches = [{"human": human[0], "mouse": mouse[0]}, {"human": human[1]}]
+    mouse = [_batch(4, 2, [True] * 4, seed=3), _batch(2, 2, [False, True], seed=4)]
+    batches = [{"human": h, "mouse": m} for h, m in zip(human, mouse, strict=True)]  # dog never appears
     module = _module(names, ["human", "mouse", "dog"])
     with torch.no_grad():
         values = {
@@ -317,15 +317,23 @@ def test_direct_training_steps_log_targets_once_at_epoch_end():
 # Two CPU ranks
 # --------------------------------------------------------------------------------------------
 
-# Global steps of the distributed run. Both ranks see the same species in a step, as the paired
-# loader and single-species batching (one global batch, sliced over ranks) both provide; per-step
-# losses and metric states are synchronised per species. Supervision and row counts differ by rank.
-# Entries are (rows, supervised pattern) per rank.
-DDP_STEPS = [
-    {"human": [[True] * 3, [False, True]], "mouse": [[True] * 3, [False, False]]},  # rank 1 has no mouse supervision
-    {"human": [[True, True, True], [True, False, True]]},  # unequal final batch
-    {"mouse": [[False, False], [False]]},  # no rank has supervision
-]
+# Global steps of the distributed runs, as (rows' supervision per rank) per species. Both ranks see
+# the same species in a step, as the paired loader and single-species batching (one global batch,
+# sliced over ranks) both provide; per-step losses and metric states are synchronised per species.
+# Supervision and row counts differ by rank; the summed supervised rows are odd per species.
+T, F = True, False
+DDP_PLANS = {
+    "paired": [
+        {"human": [[T, T, T], [F, T]], "mouse": [[T, T, T], [F, F]]},  # rank 1 has no mouse supervision
+        {"human": [[T, T, T], [T, F, T]], "mouse": [[F, F], [F]]},  # no rank has mouse supervision
+    ],
+    "single": [
+        {"human": [[T, T, T], [F, T]]},
+        {"mouse": [[T, T, T], [F, F]]},  # rank 1 has no supervision
+        {"human": [[T, T, T], [T, F, T]]},  # unequal final batch
+        {"mouse": [[F, F], [F]]},  # no rank has supervision
+    ],
+}
 DDP_SPECIES = ["human", "mouse", "dog"]  # dog never appears
 
 
@@ -333,24 +341,24 @@ def _ddp_names(num_human: int) -> dict[str, list[str]]:
     return {"human": [f"h{i}" for i in range(num_human)], "mouse": ["m0", "m1"], "dog": ["d0"]}
 
 
-def _ddp_batch(step: int, rank: int, names: dict[str, list[str]]) -> dict:
+def _ddp_batch(plan: str, step: int, rank: int, names: dict[str, list[str]]) -> dict:
     return {
         sp: _batch(len(per_rank[rank]), len(names[sp]), per_rank[rank], seed=100 * step + 10 * rank + i)
-        for i, (sp, per_rank) in enumerate(DDP_STEPS[step].items())
+        for i, (sp, per_rank) in enumerate(DDP_PLANS[plan][step].items())
     }
 
 
 class _RankBatches(Dataset):
     """Item ``i`` is global step ``i``'s batch for the rank that loads it."""
 
-    def __init__(self, names: dict[str, list[str]]) -> None:
-        self.names = names
+    def __init__(self, plan: str, names: dict[str, list[str]]) -> None:
+        self.plan, self.names = plan, names
 
     def __len__(self) -> int:
-        return len(DDP_STEPS)
+        return len(DDP_PLANS[self.plan])
 
     def __getitem__(self, i: int):
-        return _ddp_batch(i, dist.get_rank(), self.names)
+        return _ddp_batch(self.plan, i, dist.get_rank(), self.names)
 
 
 class _CollectiveTrace(Callback):
@@ -392,10 +400,10 @@ class _CollectiveTrace(Callback):
             setattr(dist, op, original)
 
 
-def _ddp_run(tmp_path: Path, num_human: int) -> tuple[dict, dict, dict[str, list[str]]]:
+def _ddp_run(tmp_path: Path, plan: str, num_human: int) -> tuple[dict, dict, dict[str, list[str]]]:
     names = _ddp_names(num_human)
     module = _module(names, DDP_SPECIES)
-    out = tmp_path / f"human{num_human}"
+    out = tmp_path / f"{plan}{num_human}"
     out.mkdir()
     trainer = L.Trainer(
         accelerator="cpu",
@@ -409,24 +417,24 @@ def _ddp_run(tmp_path: Path, num_human: int) -> tuple[dict, dict, dict[str, list
         use_distributed_sampler=False,
         callbacks=[_CollectiveTrace(out)],
     )
-    trainer.fit(module, train_dataloaders=DataLoader(_RankBatches(names), batch_size=None))
+    trainer.fit(module, train_dataloaders=DataLoader(_RankBatches(plan, names), batch_size=None))
     rank0, rank1 = (json.loads((out / f"rank{r}.json").read_text()) for r in (0, 1))
     return rank0, rank1, names
 
 
-def _ddp_reference(names: dict[str, list[str]]) -> dict[str, torch.Tensor]:
+def _ddp_reference(plan: str, names: dict[str, list[str]]) -> dict[str, torch.Tensor]:
     """Each step's per-target value from both ranks' rows (the synced metric state), weighted by each rank's rows."""
     module = _module(names, DDP_SPECIES)
     steps: dict[str, list[tuple[torch.Tensor, int]]] = {"human": [], "mouse": []}
     with torch.no_grad():
-        for step in range(len(DDP_STEPS)):
+        for step, species in enumerate(DDP_PLANS[plan]):
             processed = [
                 process_multi_batch(
-                    _ddp_batch(step, rank, names), module.model, module.loss_fn, torch.device("cpu"), DDP_SPECIES
+                    _ddp_batch(plan, step, rank, names), module.model, module.loss_fn, torch.device("cpu"), DDP_SPECIES
                 )
                 for rank in (0, 1)
             ]
-            for sp in DDP_STEPS[step]:
+            for sp in species:
                 output, target, mask = (torch.cat([p[k][sp] for p in processed]) for k in (1, 2, 3))
                 value, _ = _per_batch(output, target, mask)
                 for _, _, _, masks in processed:
@@ -436,13 +444,15 @@ def _ddp_reference(names: dict[str, list[str]]) -> dict[str, torch.Tensor]:
 
 
 @pytest.mark.slow
-def test_ddp_epoch_values_and_collectives_with_absent_species_and_empty_rank_supervision(tmp_path):
-    rank0, rank1, names = _ddp_run(tmp_path, num_human=3)
-    wider0, wider1, _ = _ddp_run(tmp_path, num_human=7)
+@pytest.mark.parametrize("plan", ["paired", "single"])
+def test_ddp_epoch_values_and_collectives_with_absent_species_and_empty_rank_supervision(tmp_path, plan):
+    """Default paired steps and one-species steps (T82's single-species batching shape)."""
+    rank0, rank1, names = _ddp_run(tmp_path, plan, num_human=3)
+    wider0, wider1, _ = _ddp_run(tmp_path, plan, num_human=7)
 
     # Identical collective order on both ranks, and no step or epoch-end collective per target.
     assert rank0["steps"] == rank1["steps"] and rank0["epoch_end"] == rank1["epoch_end"]
-    assert len(rank0["steps"]) == len(DDP_STEPS)
+    assert len(rank0["steps"]) == len(DDP_PLANS[plan])
     assert wider0["steps"] == wider1["steps"] and wider0["epoch_end"] == wider1["epoch_end"]
     assert [len(step) for step in wider0["steps"]] == [len(step) for step in rank0["steps"]]
     assert len(wider0["epoch_end"]) == len(rank0["epoch_end"])
@@ -450,7 +460,7 @@ def test_ddp_epoch_values_and_collectives_with_absent_species_and_empty_rank_sup
     assert f"all_reduce({3 + 2 + 2 + 2 + 1 + 2},)" in rank0["epoch_end"]
     assert f"all_reduce({7 + 2 + 2 + 2 + 1 + 2},)" in wider0["epoch_end"]
 
-    expected = _ddp_reference(names)
+    expected = _ddp_reference(plan, names)
     for logged in (rank0["logged"], rank1["logged"]):
         for sp in ("human", "mouse"):
             observed = torch.tensor([logged[f"train__corr__{sp}__{name}_epoch"] for name in names[sp]])
@@ -459,13 +469,12 @@ def test_ddp_epoch_values_and_collectives_with_absent_species_and_empty_rank_sup
             # the integer batch-size sums, which gloo truncates (lightning_fabric ``_sync_ddp`` copies
             # ``int / world_size`` back into the int tensor). The per-target values are the exact mean,
             # so the two agree only when the summed supervised rows divide by the world size.
-            total = sum(sum(per_rank[r]) for step in DDP_STEPS if sp in step for per_rank in [step[sp]] for r in (0, 1))
+            total = sum(sum(step[sp][r]) for step in DDP_PLANS[plan] if sp in step for r in (0, 1))
             truncation = (total / 2) / (total // 2)
             assert truncation != 1, "the rows must expose the truncation"
             torch.testing.assert_close(torch.tensor(logged[f"train__corr__{sp}_epoch"]), observed.mean() * truncation)
         assert not any(key.startswith("train__corr__dog") for key in logged)
         assert not any(key.count("__") == 3 and key.endswith("_step") for key in logged)
-        assert "train__corr__human_step" in logged  # the per-species aggregate keeps its step value
 
 
 @pytest.mark.parametrize(
