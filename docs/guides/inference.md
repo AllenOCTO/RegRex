@@ -374,7 +374,7 @@ To study how flanking context affects predictions, run a design shorter than the
 | `pad_token` | uniform `ONEHOT_PAD` (`[0.25]*4`) |
 | `N` | `ONEHOT_N` (`[0,0,0,0]`, no signal) |
 | `random` | i.i.d. uniform A/C/G/T (seeded) |
-| `dinucleotide_shuffle` | dinucleotide-shuffled copies of the design (composition-matched control) |
+| `dinucleotide_shuffle` | dinucleotide-shuffled copies of the design (composition-matched control); N and padding stay in place and split the shuffled runs |
 | `genomic` | the design's real genomic context from a FASTA |
 | `quiet_locus` | sequence from a user-supplied silent/background region |
 

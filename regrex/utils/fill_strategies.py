@@ -151,7 +151,10 @@ class PlacementGeometry:
 class FillContext:
     """Inputs handed to a fill strategy for one call."""
 
-    source: torch.Tensor  # (B, L_design, 4) hard, detached one-hot design (fill source)
+    # (B, L_design, 4) detached design; positions outside ``source_mask`` hold ONEHOT_PAD.
+    # Soft rows are not hardened here: read it with ``one_hot_to_indices``, which keeps
+    # canonical N and padding rows and takes the argmax of every other row.
+    source: torch.Tensor
     n_left: int
     n_right: int
     device: torch.device
@@ -206,7 +209,9 @@ def _fill_dinucleotide_shuffle(ctx: FillContext) -> tuple[torch.Tensor, torch.Te
     (:func:`~regrex.utils.sequence_shuffle.dinucleotide_shuffle`) are concatenated in order,
     truncated to ``total`` and split into the left and right flanks. Each full ``L`` block
     keeps the design's dinucleotide counts and end bases; truncation, the flank split and
-    the joins between copies do not preserve whole-flank pair counts.
+    the joins between copies do not preserve whole-flank pair counts. N, padding and
+    positions outside ``source_mask`` (copied as padding) stay at their offsets in every
+    copy, and each run of bases between them is shuffled on its own.
     """
     total = ctx.n_left + ctx.n_right
     if total == 0:
@@ -535,8 +540,10 @@ def fill_design_to_length(
             f"filling a {inner_gap} bp inner alignment gap with N (marked as fill)."
         )
 
-    # Source for composition-based strategies: hard, detached one-hot of the raw design.
-    source = F.one_hot(design.detach().argmax(dim=-1), num_classes=NUM_BASES).to(device=device, dtype=dtype)
+    # Source for composition-based strategies. Hardening with argmax here would turn N and
+    # padding into A, so the shuffle could not hold them fixed or split runs around them.
+    pad_vec = torch.tensor(ONEHOT_PAD, device=device, dtype=dtype)
+    source = torch.where(source_mask.unsqueeze(-1), design.detach(), pad_vec)
     ctx = FillContext(
         source=source,
         n_left=left_pad,

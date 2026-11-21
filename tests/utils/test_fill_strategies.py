@@ -182,6 +182,40 @@ class TestDinucleotideComposition:
         assert int(stream[192].argmax()) == int(design_idx[0])  # truncated fourth copy starts a shuffle
         assert len({tuple(block.argmax(-1).tolist()) for block in blocks}) == 3  # independent copies
 
+    def test_flanks_keep_n_and_padding_and_shuffle_runs_between_them(self):
+        # 20 bp design: run AACGTTGCAA, N, run CCGGTAT, then two padding positions. Target 60
+        # -> 20 + 20 bp flanks, each one full shuffle of the design.
+        design = torch.tensor(
+            [[float(c == b) for c in "ACGT"] for b in "AACGTTGCAA"]
+            + [ONEHOT_N]
+            + [[float(c == b) for c in "ACGT"] for b in "CCGGTAT"]
+            + [ONEHOT_PAD, ONEHOT_PAD]
+        ).unsqueeze(0)
+        padded, mask = fill_design_to_length(design, 60, 1, FillConfig(strategy="dinucleotide_shuffle", seed=0))
+        assert int(mask[0].sum()) == 20
+        for flank in (padded[0, :20], padded[0, 40:]):
+            torch.testing.assert_close(flank[10], torch.tensor(ONEHOT_N))
+            torch.testing.assert_close(flank[18:], torch.tensor([ONEHOT_PAD, ONEHOT_PAD]))
+            for run in (slice(0, 10), slice(11, 18)):
+                assert _dinuc_counts(flank[run]) == _dinuc_counts(design[0, run])
+
+    def test_all_n_design_gives_n_flanks(self):
+        design = torch.zeros(1, 8, 4)
+        padded, _ = fill_design_to_length(design, 24, 1, FillConfig(strategy="dinucleotide_shuffle", seed=0))
+        torch.testing.assert_close(padded, torch.zeros(1, 24, 4))
+
+    def test_positions_outside_source_mask_become_padding_in_flanks(self):
+        design = _onehot_design(torch.randint(0, 4, (1, 16), generator=torch.Generator().manual_seed(6)))
+        source_mask = torch.ones(1, 16, dtype=torch.bool)
+        source_mask[:, 12:] = False
+        padded, _ = fill_design_to_length(
+            design, 48, 1, FillConfig(strategy="dinucleotide_shuffle", seed=0), source_mask=source_mask
+        )
+        for flank in (padded[0, :16], padded[0, 32:]):
+            torch.testing.assert_close(flank[12:], torch.tensor([ONEHOT_PAD] * 4))
+            assert _dinuc_counts(flank[:12]) == _dinuc_counts(design[0, :12])
+        torch.testing.assert_close(padded[0, 16:32], design[0])
+
     def test_seed_changes_flanks_and_dtype_is_kept(self):
         design = _onehot_design(torch.randint(0, 4, (2, 64), generator=torch.Generator().manual_seed(3))).double()
         a, _ = fill_design_to_length(design, 192, 1, FillConfig(strategy="dinucleotide_shuffle", seed=1))
