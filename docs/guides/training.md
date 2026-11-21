@@ -376,10 +376,17 @@ trainer (baskerville, with calico/borzoi `examples/params.json`):
 - training stops after 31 epochs without a new best;
 - `trainer.sync_batchnorm=true`.
 
-`model.weight_init=reference` initialises a new Borzoi like the reference: Keras
-`lecun_normal` for convolution, dense and head kernels, `he_normal` for the
-transformer tower, and zero biases. The default `pytorch` keeps PyTorch's layer
-initialisation. Pretrained and checkpoint weights are never reinitialised.
+`model.weight_init=reference` initialises a new Borzoi like the reference:
+
+- Keras `lecun_normal` for convolution, dense and head kernels;
+- `he_normal` for the transformer tower, including the attention's relative-position
+  biases;
+- zero attention output projections, as in the TensorFlow attention layer, so each
+  attention block starts as an identity residual;
+- zero biases.
+
+The default `pytorch` keeps PyTorch's and borzoi-pytorch's layer initialisation.
+Pretrained and checkpoint weights are never reinitialised.
 
 ```bash
 uv run python regrex/train.py \

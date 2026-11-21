@@ -14,6 +14,7 @@ from typing import Literal, cast
 import torch
 import torch.nn as nn
 from borzoi_pytorch import Borzoi
+from borzoi_pytorch.pytorch_borzoi_transformer import Attention, FlashAttention
 from torch.utils.checkpoint import checkpoint
 
 from regrex.models.base import BaseModel, KernelGroup, ModelConstraints
@@ -678,13 +679,15 @@ class BorzoiWrapper(BaseModel):
 _KERAS_TRUNCATED_NORMAL_STD = 0.87962566103423978
 
 
-def _keras_variance_scaling_(weight: torch.Tensor, scale: float) -> None:
+def _keras_variance_scaling_(weight: torch.Tensor, scale: float, fan_in: int | None = None) -> None:
     """Keras ``VarianceScaling(scale, "fan_in", "truncated_normal")`` in place.
 
     ``scale=1`` is ``lecun_normal`` and ``scale=2`` is ``he_normal``; the bounds are two
-    standard deviations of the underlying normal, as in Keras.
+    standard deviations of the underlying normal, as in Keras. ``fan_in`` defaults to
+    PyTorch's fan-in of ``weight``.
     """
-    fan_in, _ = nn.init._calculate_fan_in_and_fan_out(weight)
+    if fan_in is None:
+        fan_in, _ = nn.init._calculate_fan_in_and_fan_out(weight)
     std = math.sqrt(scale / fan_in) / _KERAS_TRUNCATED_NORMAL_STD
     nn.init.trunc_normal_(weight, mean=0.0, std=std, a=-2.0 * std, b=2.0 * std)
 
@@ -693,21 +696,50 @@ def initialize_reference_weights(model: Borzoi) -> None:
     """Initialise a newly built Borzoi like the reference Borzoi recipe.
 
     calico/borzoi ``examples/params.json`` sets ``kernel_initializer: lecun_normal`` for
-    the model and ``he_normal`` for the transformer tower. Here every ``nn.Linear`` inside
-    ``model.transformer`` gets Keras ``he_normal``; every other ``nn.Conv1d`` and
-    ``nn.Linear`` (convolution towers, U-net, heads) gets Keras ``lecun_normal``; all of
-    their biases are zeroed. Fan-in is PyTorch's (input channels per group times kernel
-    width). Normalisation layers and the attention's relative-position bias parameters
-    keep their PyTorch/borzoi-pytorch initialisation. Draws come from the global torch
-    RNG, which training seeds from the experiment seed.
+    the model and ``he_normal`` for the transformer tower, whose attention is the
+    TensorFlow ``MultiheadAttention`` of the basenji/baskerville lineage (calico/basenji
+    ``06ce5d387e``, ``basenji/layers.py``): projections ``he_normal``, the final output
+    projection zero (``zero_initialize=True``, not overridden by the Borzoi block; borzoi-pytorch
+    also zeroes it), and the
+    relative-position biases ``r_w_bias``/``r_r_bias`` ``he_normal``.
+
+    Here, in Keras' truncated form:
+
+    * every ``nn.Conv1d`` and ``nn.Linear`` outside ``model.transformer`` (convolution
+      towers, U-net, heads) gets ``lecun_normal``;
+    * every ``nn.Linear`` inside ``model.transformer`` gets ``he_normal``, except each
+      attention output projection (``Attention.to_out``, ``FlashAttention.mha.out_proj``),
+      which is zero;
+    * ``Attention.rel_content_bias``/``rel_pos_bias``, shaped ``(1, heads, 1, key)`` as in
+      TensorFlow, get ``he_normal`` with Keras' fan-in for that shape (``heads``);
+    * every bias of those layers is zero.
+
+    Kernel fan-in is PyTorch's (input channels per group times kernel width).
+    Normalisation layers keep their PyTorch initialisation. Draws come from the global
+    torch RNG, which training seeds from the experiment seed.
     """
+    output_projections = set()
+    relative_biases = []
+    for module in model.transformer.modules():
+        if isinstance(module, Attention):
+            output_projections.add(id(module.to_out))
+            relative_biases += [module.rel_content_bias, module.rel_pos_bias]
+        elif isinstance(module, FlashAttention):
+            output_projections.add(id(module.mha.out_proj))
     tower = {id(module) for module in model.transformer.modules() if isinstance(module, nn.Linear)}
     for module in model.modules():
         if not isinstance(module, (nn.Conv1d, nn.Linear)):
             continue
-        _keras_variance_scaling_(module.weight, scale=2.0 if id(module) in tower else 1.0)
+        if id(module) in output_projections:
+            nn.init.zeros_(module.weight)
+        else:
+            _keras_variance_scaling_(module.weight, scale=2.0 if id(module) in tower else 1.0)
         if module.bias is not None:
             nn.init.zeros_(module.bias)
+    with torch.no_grad():
+        for bias in relative_biases:
+            # Keras fan-in of a (1, heads, 1, key) weight: shape[-2] * prod(shape[:-2]).
+            _keras_variance_scaling_(bias, scale=2.0, fan_in=bias.shape[-2] * math.prod(bias.shape[:-2]))
 
 
 def create_borzoi(
