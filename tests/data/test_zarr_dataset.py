@@ -16,6 +16,7 @@ from regrex.data.loading.zarr_dataset import (
     MultiSpecieEpochSampler,
     MultiSpecieRandomDataset,
     SingleSpecieDataset,
+    SingleSpecieStepSampler,
     build_celltype_union_mapping,
     collate_multispecies_random,
 )
@@ -1433,6 +1434,32 @@ def test_multispecie_sampler_draws_bundles(toy_zarr_data):
     for species in toy_zarr_data["species_list"]:
         assert bundled_batch[species]["seq"].shape == (4, toy_zarr_data["L"])
         assert bundled_batch[species]["target"].shape == (4, toy_zarr_data["T"], toy_zarr_data["C"])
+
+
+def test_single_species_steps_load_one_species_batches_covering_every_row(toy_zarr_data):
+    """Through real workers, each batch holds one species and an epoch reads every training row once."""
+    dataset = _multispecies(toy_zarr_data)
+    sampler = SingleSpecieStepSampler(dataset.dataset_sizes, batch_size=8, seed=42)
+    loader = DataLoader(
+        dataset,
+        batch_size=None,
+        sampler=sampler,
+        num_workers=2,
+        persistent_workers=True,
+        collate_fn=collate_multispecies_random,
+    )
+    for epoch in range(2):
+        sampler.set_epoch(epoch)
+        seen: dict[str, list] = {species: [] for species in dataset.dataset_sizes}
+        steps = 0
+        for batch in loader:
+            ((species, species_batch),) = batch.items()
+            assert species_batch["seq"].shape == (len(species_batch["index"]), toy_zarr_data["L"])
+            seen[species].extend(species_batch["index"])
+            steps += 1
+        assert steps == len(loader) == sum(-(-n // 8) for n in dataset.dataset_sizes.values())
+        for species, rows in seen.items():
+            assert len(rows) == len(set(rows)) == dataset.dataset_sizes[species]
 
 
 def test_multispecie_sampler_depends_on_seed_and_epoch():

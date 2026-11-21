@@ -8,9 +8,11 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
+from torch.nn.parallel import DistributedDataParallel
 from torch.utils.data import DataLoader, RandomSampler, SequentialSampler
 
 from regrex.data.loading.lightning_datamodule import EnformerDataModule, ZarrDataModule
+from regrex.data.loading.zarr_dataset import SingleSpecieStepSampler
 
 
 class MockSingleSpecieDataset:
@@ -604,6 +606,81 @@ class TestDataLoaders:
         val_loader = datamodule.val_dataloader()
 
         assert isinstance(val_loader, DataLoader)
+
+    def _single_steps_datamodule(self, temp_paths, split_config, **kwargs):
+        datamodule = ZarrDataModule(
+            zarr_root=temp_paths,
+            split_config=split_config,
+            mode="multi-species",
+            species=["human", "mouse"],
+            batch_size=2,
+            num_workers=0,
+            species_batching="single",
+            **kwargs,
+        )
+        datamodule.setup(stage="train")
+        return datamodule
+
+    def test_train_dataloader_single_species_steps(self, temp_paths, split_config):
+        """species_batching='single' yields pre-batched one-species indices; val is unchanged."""
+        datamodule = self._single_steps_datamodule(temp_paths, split_config)
+        train_loader = datamodule.train_dataloader()
+
+        assert train_loader.batch_size is None
+        assert isinstance(train_loader.sampler, SingleSpecieStepSampler)
+        assert (train_loader.sampler.num_replicas, train_loader.sampler.rank) == (1, 0)
+        assert len(train_loader) == 10  # ceil(10 / 2) steps for each of two species
+        assert {step.species for step in train_loader.sampler} == {"human", "mouse"}
+
+        paired = ZarrDataModule(
+            zarr_root=temp_paths,
+            split_config=split_config,
+            mode="multi-species",
+            species=["human", "mouse"],
+            batch_size=2,
+            num_workers=0,
+        )
+        paired.setup(stage="train")
+        single_val, paired_val = datamodule.val_dataloader(), paired.val_dataloader()
+        assert (single_val.batch_size, type(single_val.sampler)) == (paired_val.batch_size, type(paired_val.sampler))
+
+    def test_single_species_steps_use_trainer_ranks(self, temp_paths, split_config):
+        datamodule = self._single_steps_datamodule(temp_paths, split_config)
+        datamodule.trainer = MagicMock(world_size=2, global_rank=1, accumulate_grad_batches=1)
+        sampler = datamodule.train_dataloader().sampler
+        assert (sampler.num_replicas, sampler.rank) == (2, 1)
+
+    def test_single_species_steps_reject_gradient_accumulation(self, temp_paths, split_config):
+        datamodule = self._single_steps_datamodule(temp_paths, split_config)
+        datamodule.trainer = MagicMock(world_size=1, global_rank=0, accumulate_grad_batches=4)
+        with pytest.raises(ValueError, match="accumulate_grad_batches"):
+            datamodule.train_dataloader()
+
+    @pytest.mark.parametrize("find_unused", [False, True])
+    def test_single_species_steps_require_ddp_find_unused_parameters(self, temp_paths, split_config, find_unused):
+        datamodule = self._single_steps_datamodule(temp_paths, split_config)
+        wrapped = MagicMock(spec=DistributedDataParallel)
+        wrapped.find_unused_parameters = find_unused
+        datamodule.trainer = MagicMock(world_size=2, global_rank=0, accumulate_grad_batches=1)
+        datamodule.trainer.strategy.model = wrapped
+        if find_unused:
+            assert isinstance(datamodule.train_dataloader().sampler, SingleSpecieStepSampler)
+        else:
+            with pytest.raises(ValueError, match="find_unused_parameters"):
+                datamodule.train_dataloader()
+
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            ({"mode": "single-species", "species": "human"}, "mode='multi-species'"),
+            ({"samples_per_specie": 5}, "samples_per_specie=null"),
+            ({"species_batching": "alternate"}, "'paired' or 'single'"),
+        ],
+    )
+    def test_species_batching_rejects_undefined_options(self, temp_paths, split_config, kwargs, match):
+        options = {"mode": "multi-species", "species": ["human", "mouse"], "species_batching": "single", **kwargs}
+        with pytest.raises(ValueError, match=match):
+            ZarrDataModule(zarr_root=temp_paths, split_config=split_config, **options)
 
     def test_dataloader_shuffle_behavior(self, temp_paths, split_config):
         """Test that train shuffles but val/test don't."""

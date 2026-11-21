@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 import lightning as L
 from omegaconf import DictConfig, OmegaConf
+from torch.nn.parallel import DistributedDataParallel
 from torch.utils.data import DataLoader
 
 from regrex.data.loading.augmentations import Augmentation
@@ -17,6 +18,7 @@ from regrex.data.loading.zarr_dataset import (
     MultiSpecieEpochSampler,
     MultiSpecieRandomDataset,
     SingleSpecieDataset,
+    SingleSpecieStepSampler,
     collate_multispecies_random,
 )
 from regrex.data.storage.data_view import selected_positions, selection_for_species
@@ -28,6 +30,7 @@ from regrex.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 SplitName = Literal["train", "val", "test"]
+SpeciesBatching = Literal["paired", "single"]
 
 
 class ZarrDataModule(L.LightningDataModule):
@@ -47,6 +50,7 @@ class ZarrDataModule(L.LightningDataModule):
         drop_last: bool = False,
         samples_per_specie: int | None = None,  # for multi-species random sampling
         seed: int = 42,  # for multi-species random sampling
+        species_batching: SpeciesBatching = "paired",
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
         target_array: str = "target",
         verify_annotations: bool = True,
@@ -68,6 +72,13 @@ class ZarrDataModule(L.LightningDataModule):
             drop_last: Drop the last incomplete batch.
             samples_per_specie: Samples per species per epoch (multi-species, train only).
             seed: Random seed for multi-species sampling.
+            species_batching: How multi-species training batches are formed. ``"paired"``
+                (default) bundles every species in each step and draws ``samples_per_specie``
+                rows of each per epoch. ``"single"`` gives each optimizer step one species and
+                visits every training row of every species once per epoch, in a seeded order
+                shared by all ranks (see `SingleSpecieStepSampler`). ``"single"`` requires
+                ``mode="multi-species"`` and ``samples_per_specie=None``. Validation and test
+                loaders are the same in both modes.
             augmentations: Ordered list of augmentations applied to the train dataset
                 only; val/test are never augmented. Each entry is a bare name (e.g.
                 ``"reverse_complement"``) or a single-key mapping of name to its params
@@ -116,6 +127,27 @@ class ZarrDataModule(L.LightningDataModule):
         self._validation_run_active = False
         self._validation_run_managed = False
         self._training_config: DictConfig | None = None
+
+        if species_batching not in ("paired", "single"):
+            msg = f"species_batching must be 'paired' or 'single'; got {species_batching!r}."
+            logger.error(msg)
+            raise ValueError(msg)
+        if species_batching == "single" and mode != "multi-species":
+            msg = (
+                f"species_batching='single' selects one species per step in multi-species training; "
+                f"mode is {mode!r}. Set mode='multi-species' or leave species_batching='paired'."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        if species_batching == "single" and samples_per_specie is not None:
+            msg = (
+                f"species_batching='single' visits every training row of every species each epoch, so "
+                f"samples_per_specie={samples_per_specie} has no meaning. Set samples_per_specie=null, "
+                "or use species_batching='paired' to subsample."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        self.species_batching = species_batching
 
         # Normalize species to list
         if isinstance(species, str):
@@ -323,6 +355,8 @@ class ZarrDataModule(L.LightningDataModule):
                 drop_last=self.drop_last,
                 persistent_workers=(self.num_workers > 0),
             )
+        elif self.mode == "multi-species" and self.species_batching == "single":
+            return self._single_species_step_dataloader()
         elif self.mode == "multi-species":
             assert isinstance(self.train_dataset, MultiSpecieRandomDataset)
             sampler = MultiSpecieEpochSampler(
@@ -343,6 +377,54 @@ class ZarrDataModule(L.LightningDataModule):
             msg = f"Unknown mode: {self.mode}"
             logger.error(msg)
             raise ValueError(msg)
+
+    def _single_species_step_dataloader(self) -> DataLoader:
+        """Build the train loader whose every batch, on every rank, holds one species.
+
+        The sampler owns the distributed split, using the attached trainer's world size and rank
+        (or the initialised process group outside a trainer).
+
+        Raises:
+            ValueError: The trainer accumulates gradients over several batches, or wraps the model
+                in DDP without ``find_unused_parameters`` (other species' heads get no gradient).
+        """
+        assert isinstance(self.train_dataset, MultiSpecieRandomDataset)
+        trainer = self.trainer
+        if trainer is not None:
+            if trainer.accumulate_grad_batches != 1:
+                msg = (
+                    "species_batching='single' takes one optimizer step per single-species batch; "
+                    f"trainer.accumulate_grad_batches={trainer.accumulate_grad_batches} would mix species "
+                    "in one step. Set accumulate_grad_batches=1, or raise batch_size instead."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            wrapped = getattr(trainer.strategy, "model", None)
+            if isinstance(wrapped, DistributedDataParallel) and not wrapped.find_unused_parameters:
+                msg = (
+                    "species_batching='single' leaves the other species' heads without gradients in each "
+                    "step, which DDP rejects unless find_unused_parameters=True. Use trainer=ddp "
+                    "(DDPStrategy with find_unused_parameters: true) instead of strategy 'auto'/'ddp'."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+        sampler = SingleSpecieStepSampler(
+            self.train_dataset.dataset_sizes,
+            batch_size=self.batch_size,
+            seed=self.seed,
+            num_replicas=trainer.world_size if trainer is not None else None,
+            rank=trainer.global_rank if trainer is not None else None,
+            drop_last=self.drop_last,
+        )
+        return DataLoader(
+            self.train_dataset,
+            batch_size=None,  # each sampler item is already one rank's batch
+            sampler=sampler,
+            num_workers=self.num_workers,
+            pin_memory=self.pin_memory,
+            persistent_workers=(self.num_workers > 0),
+            collate_fn=collate_multispecies_random,
+        )
 
     def val_dataloader(self) -> DataLoader | None:
         """Create validation dataloader.

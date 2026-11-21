@@ -419,6 +419,40 @@ seed: ${seed}
 - `samples_per_specie`: Training rows drawn per species each epoch (null = the smallest species'
   row count). Larger species contribute a new random subset each epoch, drawn from `seed` and the
   epoch number; validation and test always use every row of every species.
+- `species_batching`: `paired` (default) or `single`; see below.
+
+#### One species per optimizer step
+
+`species_batching: paired` (the default) bundles every species into each step and averages their
+losses. `species_batching: single` follows Baskerville's `MultiSampler`: each optimizer step trains
+on a batch of one species, with that species' loss alone, and each epoch visits every training row
+of every species once.
+
+```bash
+uv run python regrex/train.py ... ++data.species_batching=single trainer=ddp
+```
+
+- **Epoch order.** Each species' rows are permuted from `(seed, epoch)` and cut into global
+  batches of `batch_size × world size` rows. The global batches of all species are shuffled
+  together, so species interleave in a seeded order that changes every epoch. Every rank
+  computes the same order and takes its own slice, so all ranks train the same species at each
+  step on disjoint rows.
+- **Incomplete global batches.** A species' last global batch keeps its remaining rows, split
+  across ranks as evenly as possible (per-rank sizes differ by at most one). If fewer rows remain
+  than there are ranks, the batch is padded with rows from that species' first batch, repeating
+  at most `world size − 1` rows per species per epoch (none on one process). `drop_last: true`
+  drops a step whose per-rank batch would be smaller than `batch_size`; with `batch_size: 1`
+  (the `published` datamodule) nothing is dropped. Each epoch logs its steps per species.
+- **Steps per epoch.** Paired mode takes about `min(rows) / (batch_size × world size)` steps, each
+  over every species. Single mode takes `Σ ceil(rows_s / (batch_size × world size))` steps, each
+  over one species. For human and mouse the epoch therefore has more, cheaper steps, and
+  step-based schedules (warmup, decay) and `gradient_clip_val` act per single-species step: a
+  20,000-step warmup ends after fewer epochs than in paired mode.
+- **Requirements.** `mode: multi-species`, `samples_per_specie: null` and
+  `trainer.accumulate_grad_batches: 1`. Under DDP the other species' heads receive no gradient
+  in a step, so use `trainer=ddp` (`find_unused_parameters: true`); a DDP strategy without it
+  fails before training starts. Every species needs at least one training row per rank.
+- **Unchanged.** Validation and test loaders, and the paired default.
 
 ### 8. Understanding the splits
 
