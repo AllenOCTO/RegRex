@@ -408,9 +408,15 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--tests",
         nargs="+",
-        default=list(ALL_TESTS),
+        # "extend" so a repeated flag adds to the selection; a non-None default
+        # would be extended too, so the whole-suite default is applied after parsing.
+        action="extend",
+        default=None,
         metavar="SELECTOR",
-        help=f"pytest paths or node IDs both {GPU_TESTS} passes select from (default: the whole suite)",
+        help=(
+            f"pytest paths or node IDs both {GPU_TESTS} passes select from; repeat or list several "
+            "(default: the whole suite)"
+        ),
     )
     parser.add_argument("--source-archive", type=Path)
     parser.add_argument("--output-dir", type=Path, default=Path("build/beaker-workload"))
@@ -444,7 +450,7 @@ def main() -> None:
         image=args.image,
         clusters=tuple(args.clusters),
         gpu_count=_resolve_gpu_count(args),
-        tests=tuple(args.tests),
+        tests=ALL_TESTS if args.tests is None else tuple(args.tests),
     )
     if args.dry_run:
         logger.info(

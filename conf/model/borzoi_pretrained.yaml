@@ -7,3 +7,4 @@ targets_dir: null  # Use default data directory
 input_length: 196608  # Input sequence length in base pairs
 bin_size: 32          # Base pairs per output bin
 output_bins: 6144     # Number of output bins
+use_checkpointing: false  # true recomputes activations in backward to save memory when fine-tuning

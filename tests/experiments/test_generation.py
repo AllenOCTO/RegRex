@@ -957,7 +957,7 @@ def test_replay_refuses_actual_staged_execution(oracle, start, tmp_path, has_run
     torch.testing.assert_close(results["original_sequences"], start.one_hot.permute(0, 2, 1))
     torch.testing.assert_close(results["initialization_sequences"], initialization.one_hot.permute(0, 2, 1))
     assert not torch.equal(results["initialization_sequences"], results["original_sequences"])
-    assert not torch.equal(results["original_predictions"], design._objective.components[0].baseline)
+    assert not torch.equal(results["original_predictions"], design._objective.components[0].baseline.cpu())
     with pytest.raises(ValueError, match="initialization_sequence_provider.*CLI"):
         Generation.from_yaml(tmp_path / "staged" / "generation.yaml", model=oracle, sequences=start)
     older = yaml.safe_load((tmp_path / "staged" / "generation.yaml").read_text())
@@ -1008,6 +1008,105 @@ def test_legacy_single_input_record_checks_selected_reference(oracle, tmp_path, 
         np.testing.assert_allclose(actual.predictions, result.predictions, atol=1e-6)
     with pytest.raises(ValueError, match="Supply the original selected sequence.*CLI"):
         Generation.from_yaml(path, model=oracle, sequences=pair[0])
+
+
+def test_automatic_device_replays_as_automatic(oracle, start, tmp_path, generation_for_replay):
+    """A record keeps the requested device, so it replays on a host without the executed one."""
+    design = generation_for_replay(oracle, start, tmp_path, seed=17, n_candidates=2, device=None)
+    assert design._config["device"] is None
+    result = design.run()
+    executed = "cuda" if torch.cuda.is_available() else "cpu"
+    assert result.config["generation"]["device"] is None
+    assert result.config["generation"]["executed_device"].startswith(executed)
+    replay = Generation.from_yaml(result.run_dir / "generation.yaml", model=oracle, sequences=start)
+    assert replay._config["device"] is None
+
+
+def _direct_generator(oracle, start, tmp_path, design, provider=None):
+    from regrex.data.inputs.sequences import SequenceDataProvider
+    from regrex.generating.generator import SequenceGenerator
+
+    return SequenceGenerator(
+        models=[oracle],
+        sequence_provider=SequenceDataProvider(start) if provider is None else provider,
+        target_configs=design._config["target_configs"],
+        generation_objective=design._objective,
+        method=design._config["method"],
+        method_params=design._method_params,
+        seed=17,
+        output_path=str(tmp_path / "direct"),
+        run_config=design._config,
+    )
+
+
+def _result_tensors(value):
+    if isinstance(value, torch.Tensor):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _result_tensors(item)
+    elif isinstance(value, list | tuple):
+        for item in value:
+            yield from _result_tensors(item)
+
+
+def test_generator_results_are_detached_on_cpu(oracle, start, tmp_path, generation_for_replay):
+    """Result tensors come back detached on the CPU; the record names the concrete device."""
+    from regrex.utils.global_state import preserved_module_state
+
+    design = generation_for_replay(oracle, start, tmp_path, seed=17, n_candidates=2, device=None)
+    with preserved_module_state([oracle]):
+        results = _direct_generator(oracle, start, tmp_path, design).generate()
+    expected = f"cuda:{torch.cuda.current_device()}" if torch.cuda.is_available() else "cpu"
+    assert results["generation_params"]["device"] == expected
+    tensors = list(_result_tensors({key: value for key, value in results.items() if key != "generation_params"}))
+    assert tensors
+    assert {tensor.device for tensor in tensors} == {torch.device("cpu")}
+    assert not any(tensor.requires_grad for tensor in tensors)
+
+
+def test_provider_metadata_keeps_named_results_and_custom_objects(oracle, start, tmp_path, generation_for_replay):
+    """Named PyTorch results keep their fields; a provider's own objects come back as supplied."""
+    from dataclasses import dataclass
+
+    from regrex.data.inputs.sequences import SequenceDataProvider
+    from regrex.utils.global_state import preserved_module_state
+
+    @dataclass
+    class Custom:
+        weights: torch.Tensor
+
+    scores = torch.tensor([[0.1, 0.7, 0.2], [0.9, 0.3, 0.4]])
+    custom = Custom(torch.ones(3, requires_grad=True))
+
+    class Provider(SequenceDataProvider):
+        def get_metadata(self):
+            return {**super().get_metadata(), "summary": torch.max(scores, dim=1), "custom": custom}
+
+    design = generation_for_replay(oracle, start, tmp_path, seed=17, n_candidates=2, device=None)
+    with preserved_module_state([oracle]):
+        results = _direct_generator(oracle, start, tmp_path, design, provider=Provider(start)).generate()
+    summary = results["sequence_metadata"]["summary"]
+    torch.testing.assert_close(summary.values, torch.tensor([0.7, 0.9]))
+    torch.testing.assert_close(summary.indices, torch.tensor([1, 0]))
+    assert results["sequence_metadata"]["custom"] is custom
+    assert custom.weights.requires_grad
+    assert results["designed_predictions"].device == torch.device("cpu")
+    assert not results["designed_predictions"].requires_grad
+
+
+def test_device_assigned_after_construction_is_recorded_as_text(oracle, start, tmp_path, generation_for_replay):
+    """A ``torch.device`` set on the generator still writes a record that replays."""
+    from regrex.utils.global_state import preserved_module_state
+
+    design = generation_for_replay(oracle, start, tmp_path, seed=17, n_candidates=2, device=None)
+    generator = _direct_generator(oracle, start, tmp_path, design)
+    generator.device = torch.device("cpu")
+    with preserved_module_state([oracle]):
+        generator.generate()
+    record = tmp_path / "direct" / "generation.yaml"
+    assert yaml.safe_load(record.read_text())["config"]["generation"]["device"] == "cpu"
+    assert Generation.from_yaml(record, model=oracle, sequences=start)._config["device"] == "cpu"
 
 
 @pytest.mark.parametrize("method", ["ledidi", "gradabeam"])

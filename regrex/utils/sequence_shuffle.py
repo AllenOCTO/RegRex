@@ -63,8 +63,9 @@ canonical values and effective mask, through :class:`numpy.random.SeedSequence`;
 *r* of a row draws from its own SplitMix64 stream derived from that key and *r*. A row's
 output therefore does not depend on the other rows, its position in the batch, worker or
 thread count, and raising ``num_shuffles`` keeps the earlier shuffles. Identical rows with
-identical masks receive identical shuffles under one seed. Process-global RNGs and numba
-threading settings are never touched.
+identical masks receive identical shuffles under one seed. Process-global RNGs are never
+touched. The kernel respects both torch's and numba's active thread limits and restores
+the caller's thread counts afterwards.
 """
 
 from __future__ import annotations
@@ -249,8 +250,29 @@ def _shuffle(
     else:
         domain = _DINUCLEOTIDE_DOMAIN if dinucleotide else _MONONUCLEOTIDE_DOMAIN
         keys = _row_keys(values, selected, int(seed), domain)
-        out = _shuffle_kernel(values, selected, keys, int(num_shuffles), gap_handling == "join", dinucleotide)
+        out = _run_kernel_within_torch_threads(
+            values, selected, keys, int(num_shuffles), gap_handling == "join", dinucleotide
+        )
     return torch.from_numpy(out).to(device=integer_encoded.device, dtype=integer_encoded.dtype)
+
+
+def _run_kernel_within_torch_threads(*kernel_args: object) -> np.ndarray:
+    """Run :func:`_shuffle_kernel` on at most torch's intra-op thread count, leaving both counts unchanged.
+
+    numba's OpenMP threading layer shares the OpenMP runtime with torch and would otherwise size
+    its pool to the CPU count, ignoring ``OMP_NUM_THREADS`` and raising ``torch.get_num_threads()``
+    for the rest of the process. Training after a shuffle would then run with a different thread
+    count, and different floating-point results, than the same training in a fresh process.
+    """
+    torch_threads = torch.get_num_threads()
+    numba_threads = numba.get_num_threads()
+    numba.set_num_threads(min(torch_threads, numba_threads))
+    try:
+        return _shuffle_kernel(*kernel_args)
+    finally:
+        numba.set_num_threads(numba_threads)
+        if torch.get_num_threads() != torch_threads:
+            torch.set_num_threads(torch_threads)
 
 
 def _row_keys(values: np.ndarray, selected: np.ndarray, seed: int, domain: bytes) -> np.ndarray:

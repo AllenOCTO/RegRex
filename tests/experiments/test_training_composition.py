@@ -368,7 +368,7 @@ def test_selection_keeps_partitions_rows_and_track_order(data: Data, tmp_path: P
     assert preview["config"]["data"]["split_config"] == {"method": "annotation", "column": "fold_0"}
     assert preview["config"]["data"]["selection"]["tracks"] == [1, 0]
     assert preview["config"]["data"]["selection"]["sequences"] == [3, 0, 2]
-    assert "loader.selection" in {item["check"] for item in preview["compatibility"]["pending"]}
+    assert "loader.selection" not in {item["check"] for item in preview["compatibility"]["pending"]}
 
     replayed = rexp.Training.from_yaml(reversed_model.to_yaml(tmp_path / "view.yaml"))
     assert list(replayed._data.tracks["track_id"]) == ["t1", "t0"]
