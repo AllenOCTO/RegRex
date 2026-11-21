@@ -25,6 +25,7 @@ class MockSingleSpecieDataset:
         target_array="target",
         augmentations=None,
         verify_annotations=True,
+        selection=None,
         _validation=None,
     ):
         self.zarr_root = zarr_root
@@ -33,6 +34,7 @@ class MockSingleSpecieDataset:
         self.split_config = split_config
         self.target_array = target_array
         self.augmentations = augmentations
+        self.selection = selection
         self.celltype_names = ["track1", "track2", "track3"]
 
     def __len__(self):
@@ -57,6 +59,7 @@ class MockMultiSpecieRandomDataset:
         target_array="target",
         augmentations=None,
         verify_annotations=True,
+        selection=None,
         _validation=None,
     ):
         self.zarr_root = zarr_root
@@ -65,6 +68,7 @@ class MockMultiSpecieRandomDataset:
         self.split_config = split_config
         self.target_array = target_array
         self.augmentations = augmentations
+        self.selection = selection
         self.celltype_names = {
             "human": ["track1", "track2"],
             "mouse": ["trackA", "trackB", "trackC"],

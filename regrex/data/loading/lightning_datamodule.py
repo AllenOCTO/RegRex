@@ -53,7 +53,7 @@ class ZarrDataModule(L.LightningDataModule):
         validation_certificate: str | None = None,
         validation_timeout: float = 300,
         selection: Mapping[str, object] | None = None,
-    ):
+    ) -> None:
         """Initialize the data module.
 
         Args:

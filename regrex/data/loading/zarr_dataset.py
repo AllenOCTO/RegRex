@@ -127,7 +127,7 @@ class SingleSpecieDataset(Dataset):
         selection: Mapping[str, object] | None = None,
         *,
         _validation: ValidationSession | None = None,
-    ):
+    ) -> None:
         """
         Args:
             zarr_root: Dataset directory or the ``*.zarr`` store inside it
@@ -764,7 +764,7 @@ class MultiSpecieRandomDataset(Dataset):
         selection: Mapping[str, object] | None = None,
         *,
         _validation: ValidationSession | None = None,
-    ):
+    ) -> None:
         """
         Args:
             zarr_root: Dataset directory or the ``*.zarr`` store inside it
@@ -778,6 +778,7 @@ class MultiSpecieRandomDataset(Dataset):
                 instances so per-species state (e.g. `StochasticShift`'s effective
                 `max_shift` after `validate`) can't leak across species.
             verify_annotations: Forwarded to each per-species SingleSpecieDataset.
+            selection: Recorded Data selection, applied only to its named species.
         """
         store_path = resolve_store_path(zarr_root)
         self.zarr_root = store_path if is_remote(store_path) else Path(store_path)
