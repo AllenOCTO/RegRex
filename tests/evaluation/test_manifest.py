@@ -18,6 +18,7 @@ class TestEvalEntry:
         assert entry.metrics == list(DEFAULT_METRICS)
         assert entry.eval_species is None
         assert entry.model_species is None
+        assert entry.eval_tracks is None
 
     def test_custom_fields(self) -> None:
         entry = EvalEntry(
@@ -32,6 +33,10 @@ class TestEvalEntry:
         assert entry.splits == ["val", "test"]
         assert entry.metrics == ["mae", "mse"]
         assert entry.eval_species == ["Homo_sapiens"]
+
+    def test_direct_entry_rejects_duplicate_eval_tracks(self) -> None:
+        with pytest.raises(ValueError, match="eval_tracks"):
+            EvalEntry(name="test", model="model.ckpt", dataset="toy", eval_tracks=["a", "a"])
 
 
 class TestStage1Manifest:
@@ -83,6 +88,26 @@ class TestStage1Manifest:
         assert [e.dataset for e in manifest.entries] == ["demo/single_species", "demo/single_species"]
         assert manifest.entries[0].metrics == ["mae"]
         assert manifest.entries[1].metrics == ["mse"]
+
+    def test_eval_tracks_inherit_and_can_be_overridden(self) -> None:
+        cfg = {
+            "manifest": {
+                "model": "/tmp/a.ckpt",
+                "dataset": "demo/single_species",
+                "eval_tracks": ["b", "a"],
+                "entries": [{}, {"eval_tracks": None}, {"eval_tracks": ["c"]}],
+            }
+        }
+        entries = EvaluationManifest.from_config(cfg).stage1_entries
+        assert [entry.eval_tracks for entry in entries] == [["b", "a"], None, ["c"]]
+
+    @pytest.mark.parametrize("tracks", [[], "a", ["a", "a"], [""], ["a", 1]])
+    def test_invalid_eval_tracks_are_rejected(self, tracks: object) -> None:
+        cfg = {
+            "manifest": {"entries": [{"model": "/tmp/a.ckpt", "dataset": "demo/single_species", "eval_tracks": tracks}]}
+        }
+        with pytest.raises(ValueError, match="eval_tracks"):
+            EvaluationManifest.from_config(cfg)
 
     def test_from_config_empty_raises(self) -> None:
         with pytest.raises(ValueError, match="at least one entry"):

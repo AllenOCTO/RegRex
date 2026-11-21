@@ -4,8 +4,9 @@ Iterates over manifest entries, loads models and data, runs predictions,
 computes metrics, and produces a tidy results DataFrame.
 """
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import cast
 
@@ -33,6 +34,7 @@ from regrex.evaluation.metrics_registry import (
 )
 from regrex.evaluation.predictor import (
     PredBundle,
+    _resolve_prediction_routes,
     inverse_transform_bundle,
     predict_and_cache,
     resolve_inverse_transform,
@@ -130,6 +132,39 @@ def _resolve_data_config(
 #: Value of the ``reporting_space`` result column for each space metrics can be computed in.
 MODEL_SPACE = "model"
 COVERAGE_SPACE = "coverage"
+
+
+def _eval_track_indices(target_names: Sequence[str], eval_tracks: list[str], species: str | None) -> list[int]:
+    """Resolve an ordered panel without guessing among missing or duplicate model names."""
+    counts = Counter(target_names)
+    missing = [name for name in eval_tracks if counts[name] == 0]
+    if missing:
+        msg = f"Unknown eval_tracks for species {species!r}: {missing}; use names from the model's target_names."
+        logger.error(msg)
+        raise ValueError(msg)
+    ambiguous = [name for name in eval_tracks if counts[name] > 1]
+    if ambiguous:
+        msg = f"eval_tracks are ambiguous for species {species!r}: duplicate model target names {ambiguous}."
+        logger.error(msg)
+        raise ValueError(msg)
+    positions = {name: index for index, name in enumerate(target_names)}
+    return [positions[name] for name in eval_tracks]
+
+
+def _select_eval_tracks(bundle: PredBundle, eval_tracks: list[str] | None) -> PredBundle:
+    """Select the same track panel from every view without altering the cached bundle."""
+    if eval_tracks is None:
+        return bundle
+    indices = _eval_track_indices(bundle.target_names, eval_tracks, bundle.species)
+    return replace(
+        bundle,
+        preds=bundle.preds[..., indices],
+        targets=bundle.targets[..., indices],
+        mask=bundle.mask[..., indices],
+        preds_collapsed=bundle.preds_collapsed[..., indices],
+        targets_collapsed=bundle.targets_collapsed[..., indices],
+        target_names=list(eval_tracks),
+    )
 
 
 def _compute_metrics_for_bundle(
@@ -272,8 +307,30 @@ def _run_stage1_evaluation(
         logger.info("  Dataset: %s", entry.dataset)
         logger.info("  Splits: %s", entry.splits)
         logger.info("  Metrics: %s", entry.metrics)
+        if entry.eval_tracks is not None:
+            logger.info("  Evaluation tracks: %s", entry.eval_tracks)
 
         model = load_model(entry.model, device=str(device))
+        if entry.eval_tracks is not None:
+            if "pearson_specificity" in entry.metrics and len(entry.eval_tracks) < 2:
+                msg = "pearson_specificity requires at least two eval_tracks."
+                logger.error(msg)
+                raise ValueError(msg)
+            multiclass_metrics = [
+                name
+                for name in entry.metrics
+                if name in METRIC_REGISTRY
+                and getattr(METRIC_REGISTRY[name].torchmetrics_class, "task", None) == "multiclass"
+            ]
+            for route in _resolve_prediction_routes(model, entry.eval_species):
+                indices = _eval_track_indices(route.target_names, entry.eval_tracks, route.species)
+                if multiclass_metrics and len(indices) != len(route.target_names):
+                    msg = (
+                        f"eval_tracks cannot exclude classes for multiclass metrics {multiclass_metrics} "
+                        f"(species {route.species!r}); use the full target vocabulary or separate entries."
+                    )
+                    logger.error(msg)
+                    raise ValueError(msg)
 
         data_cfg = _resolve_data_config(
             entry.dataset, seed, datamodule=entry.datamodule, data_overrides=entry.data_overrides
@@ -300,6 +357,7 @@ def _run_stage1_evaluation(
         )
 
         for bundle in bundles.values():
+            bundle = _select_eval_tracks(bundle, entry.eval_tracks)
             # Optionally score in raw coverage space. Applied after caching so the cache always
             # holds native model output and its identity is independent of the reporting space.
             # Each bundle is already one (split, head), so invert it in its own species/vocabulary.

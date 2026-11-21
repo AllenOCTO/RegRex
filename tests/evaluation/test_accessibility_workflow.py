@@ -226,6 +226,37 @@ def test_report_runs_through_the_public_entry_point_and_reuses_its_cache(
     pd.testing.assert_frame_equal(summary_again.drop(columns="target_names"), summary.drop(columns="target_names"))
 
 
+def test_target_panels_share_full_prediction_cache_without_overwriting_reports(
+    checkpoint: Path, store: str, tmp_path: Path
+) -> None:
+    selected = ["celltype_C", "celltype_A"]
+    cfg = _compose(checkpoint, store, tmp_path, eval_tracks=selected)
+    summary, per_track = _run(cfg)
+    assert per_track is not None
+    assert per_track["track"].tolist() == selected
+    assert all(names.tolist() == selected for names in summary["target_names"])
+    assert summary["n_tracks"].tolist() == [2] * len(summary)
+
+    measured, predicted = _paired_values(store, checkpoint)
+    expected = np.mean([spearmanr(measured[:, c], predicted[:, c]).statistic for c in (2, 0)])
+    assert _rows(summary, "spearman_per_target").loc[0, "mean"] == pytest.approx(expected, abs=1e-6)
+
+    (cache_file,) = list(Path(cfg.cache_dir).glob("*.npz"))
+    before = cache_file.stat().st_mtime_ns
+    with np.load(cache_file) as cache:
+        assert cache["target_names"].tolist() == list(TRACKS)
+        assert cache["preds"].shape[-1] == len(TRACKS)
+
+    main(_compose(checkpoint, store, tmp_path, eval_tracks=["celltype_B", "celltype_A"]))
+    assert cache_file.stat().st_mtime_ns == before
+    reports = list((Path(cfg.output_dir) / "accessibility").glob("*/per_track_metrics.csv"))
+    assert len(reports) == 2
+    assert {tuple(pd.read_csv(path)["track"]) for path in reports} == {
+        ("celltype_C", "celltype_A"),
+        ("celltype_B", "celltype_A"),
+    }
+
+
 def test_generic_rows_do_not_depend_on_the_report(checkpoint: Path, store: str, tmp_path: Path) -> None:
     with_report, per_track = _run(_compose(checkpoint, store, tmp_path / "on"))
     without_report, no_report = _run(_compose(checkpoint, store, tmp_path / "off", accessibility=None))

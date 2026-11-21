@@ -143,8 +143,8 @@ def _pearson_per_locus(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
     return np.nan_to_num(corr, nan=0.0)
 
 
-def _pearson_qn_centered_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
-    """Quantile-normalized centered Pearson correlation per target.
+def _pearson_normal_scores_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
+    """Normal-score Pearson correlation per target, without specificity centering.
 
     Rank-transforms both predictions and targets per target, maps to normal
     quantiles, then computes Pearson r.
@@ -154,7 +154,7 @@ def _pearson_qn_centered_per_target(preds: np.ndarray, targets: np.ndarray) -> n
         targets: ``(N, C)`` targets.
 
     Returns:
-        ``(C,)`` QN-centered Pearson correlations.
+        ``(C,)`` normal-score Pearson correlations.
     """
     from scipy.stats import norm, rankdata
 
@@ -179,6 +179,75 @@ def _pearson_qn_centered_per_target(preds: np.ndarray, targets: np.ndarray) -> n
         correlations[c] = cov / denom if denom > 1e-8 else 0.0
 
     return np.nan_to_num(correlations, nan=0.0)
+
+
+def _quantile_normalize_columns(values: np.ndarray) -> np.ndarray:
+    """Match target-column distributions using mean sorted values and average ties."""
+    reference = np.sort(values, axis=0).mean(axis=1)
+    normalized = np.empty_like(values)
+    for c in range(values.shape[1]):
+        _, inverse, counts = np.unique(values[:, c], return_inverse=True, return_counts=True)
+        starts = np.concatenate(([0], np.cumsum(counts[:-1])))
+        normalized[:, c] = (np.add.reduceat(reference, starts) / counts)[inverse]
+    return normalized
+
+
+def _pearson_specificity_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
+    """Borzoi-style specificity Pearson per target across sequences.
+
+    Independently log2(x + 1)-transform predictions and measurements, quantile
+    normalize their target columns, then subtract each sequence's across-target
+    mean before computing Pearson across sequences. This follows
+    ``calico/borzoi``'s ``borzoi_test_genes.py`` gene-level evaluation.
+
+    Args:
+        preds: Finite, non-negative ``(N, C)`` predictions, N >= 2 and C >= 2.
+        targets: Finite, non-negative ``(N, C)`` measurements in the same units.
+
+    Returns:
+        ``(C,)`` specificity correlations; zero (with a warning) when either
+        residual column is constant and Pearson is undefined.
+    """
+    if preds.ndim != 2 or targets.shape != preds.shape or min(preds.shape) < 2:
+        msg = "Specificity requires matching (N, C) arrays with at least two sequences and two targets"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    residuals = []
+    nonconstant = []
+    for name, values in (("predictions", preds), ("targets", targets)):
+        if not np.all(np.isfinite(values)) or np.any(values < 0):
+            msg = f"Specificity requires finite, non-negative {name}; provide coverage-scale values"
+            logger.error(msg)
+            raise ValueError(msg)
+        normalized = _quantile_normalize_columns(np.log1p(values.astype(np.float64)) / np.log(2.0))
+        difference_scale = np.max(np.ptp(normalized, axis=1))
+        # Removing a common reference first makes identical target profiles exactly zero.
+        normalized -= normalized[:, :1].copy()
+        normalized -= normalized.mean(axis=1, keepdims=True)
+        normalized -= normalized.mean(axis=0, keepdims=True)
+        column_scale = np.max(np.abs(normalized), axis=0)
+        relative_spread = np.divide(
+            column_scale, difference_scale, out=np.zeros_like(column_scale), where=difference_scale > 0
+        )
+        # Centering can leave a few rounding-error ULPs in a mathematically constant column.
+        nonconstant.append(relative_spread > 8 * np.finfo(np.float64).eps)
+        residuals.append(normalized)
+
+    pred_c, target_c = residuals
+    valid = nonconstant[0] & nonconstant[1]
+    if not valid.all():
+        logger.warning(
+            "Specificity Pearson is undefined for %d targets with constant residuals; returning zero for those targets",
+            np.count_nonzero(~valid),
+        )
+    pred_scale = np.max(np.abs(pred_c), axis=0)
+    target_scale = np.max(np.abs(target_c), axis=0)
+    pred_unit = np.divide(pred_c, pred_scale, out=np.zeros_like(pred_c), where=valid)
+    target_unit = np.divide(target_c, target_scale, out=np.zeros_like(target_c), where=valid)
+    denom = np.sqrt(np.sum(pred_unit**2, axis=0)) * np.sqrt(np.sum(target_unit**2, axis=0))
+    correlations = np.divide(np.sum(pred_unit * target_unit, axis=0), denom, out=np.zeros(preds.shape[1]), where=valid)
+    return np.clip(correlations, -1.0, 1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -265,12 +334,19 @@ METRIC_REGISTRY: dict[str, MetricSpec] = {
         is_per_target=False,
         numpy_fn=_pearson_per_locus,
     ),
-    "pearson_qn_centered": MetricSpec(
+    "pearson_normal_scores": MetricSpec(
         engine="numpy",
         input_view="collapsed_scalar",
         higher_is_better=True,
         is_per_target=True,
-        numpy_fn=_pearson_qn_centered_per_target,
+        numpy_fn=_pearson_normal_scores_per_target,
+    ),
+    "pearson_specificity": MetricSpec(
+        engine="numpy",
+        input_view="collapsed_scalar",
+        higher_is_better=True,
+        is_per_target=True,
+        numpy_fn=_pearson_specificity_per_target,
     ),
     # --- Classification (torchmetrics) — num_classes inferred from C at compute time.
     # Fed the (N, 1, C) logits view; the wrappers squeeze and activate internally.

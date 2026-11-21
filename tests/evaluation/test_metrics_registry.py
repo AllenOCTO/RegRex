@@ -5,14 +5,16 @@ the same values as the training metric classes on identical input. This guards
 against issue #1 (metric-granularity divergence).
 """
 
+from itertools import permutations
+
 import numpy as np
 import pytest
 import torch
 
 from regrex.evaluation.metrics_registry import (
     METRIC_REGISTRY,
+    _pearson_normal_scores_per_target,
     _pearson_per_locus,
-    _pearson_qn_centered_per_target,
     _r2_per_target,
     _spearman_per_target,
     compute_numpy_metric,
@@ -200,9 +202,9 @@ class TestNumpyMetrics:
         assert np.all(np.isfinite(result))
         assert np.all(result >= -1.0) and np.all(result <= 1.0)
 
-    def test_qn_centered_range(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
+    def test_normal_scores_range(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
         preds, targets = collapsed_data
-        result = _pearson_qn_centered_per_target(preds, targets)
+        result = _pearson_normal_scores_per_target(preds, targets)
         assert result.shape == (5,)
         assert np.all(np.isfinite(result))
         assert np.all(result >= -1.0) and np.all(result <= 1.0)
@@ -213,6 +215,85 @@ class TestNumpyMetrics:
         result = compute_numpy_metric(spec, preds, targets)
         assert isinstance(result, np.ndarray)
         assert result.shape == (5,)
+
+
+class TestSpecificityMetric:
+    """Specificity measures differential activity, not shared sequence strength."""
+
+    @staticmethod
+    def compute(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
+        return compute_numpy_metric(METRIC_REGISTRY["pearson_specificity"], preds, targets)
+
+    def test_shared_profile_has_no_specificity(self, caplog: pytest.LogCaptureFixture) -> None:
+        rng = np.random.default_rng(42)
+        shared = rng.normal(3.0, 1.5, (200, 1))
+        targets = np.exp(shared + rng.normal(0.0, 0.3, (200, 4)))
+        preds = np.repeat(np.exp(shared), 4, axis=1)
+
+        assert np.mean(_pearson_normal_scores_per_target(preds, targets)) > 0.9
+        np.testing.assert_allclose(self.compute(preds, targets), np.zeros(4), atol=1e-12)
+        assert "constant residuals" in caplog.text
+
+    def test_matches_log_then_quantile_normalize_then_center(self) -> None:
+        """A hand-calculated reference distinguishes normalization order and tie handling."""
+        preds_log = np.array([[0, 3, 5], [2, 0, 1], [4, 1, 0], [6, 1, 2]], dtype=float)
+        targets_log = np.array([[0, 4, 6], [3, 0, 1], [3, 1, 0], [7, 2, 3]], dtype=float)
+        # Means of sorted log-columns: predictions [0, 4/3, 7/3, 14/3],
+        # targets [0, 5/3, 8/3, 17/3]. Ties average the reference values.
+        pred_qn = np.array([[0, 14 / 3, 14 / 3], [4 / 3, 0, 4 / 3], [7 / 3, 11 / 6, 0], [14 / 3, 11 / 6, 7 / 3]])
+        target_qn = np.array([[0, 17 / 3, 17 / 3], [13 / 6, 0, 5 / 3], [13 / 6, 5 / 3, 0], [17 / 3, 8 / 3, 8 / 3]])
+        pred_residuals = pred_qn - pred_qn.mean(axis=1, keepdims=True)
+        target_residuals = target_qn - target_qn.mean(axis=1, keepdims=True)
+        expected = np.array([np.corrcoef(pred_residuals[:, c], target_residuals[:, c])[0, 1] for c in range(3)])
+
+        np.testing.assert_allclose(self.compute(np.exp2(preds_log) - 1, np.exp2(targets_log) - 1), expected)
+
+    def test_perfect_specificity_and_target_permutation(self) -> None:
+        rng = np.random.default_rng(7)
+        targets = rng.lognormal(size=(50, 4))
+        np.testing.assert_allclose(self.compute(targets, targets), np.ones(4))
+        permuted = targets[:, [2, 0, 3, 1]]
+        assert np.mean(self.compute(permuted, targets)) < 0.0
+        np.testing.assert_allclose(
+            self.compute(permuted[:, ::-1], targets[:, ::-1]), self.compute(permuted, targets)[::-1]
+        )
+
+    def test_constant_residual_is_invariant_to_target_order(self) -> None:
+        targets = np.array([[1.0, 0.0, 3.0], [1.0, 1.0, 1.0], [1.0, 3.0, 0.0]])
+        expected = np.array([0.0, 1.0, 1.0])
+        for order in permutations(range(3)):
+            permuted = self.compute(targets[:, order], targets[:, order])
+            np.testing.assert_allclose(permuted[np.argsort(order)], expected, atol=1e-12)
+
+    @pytest.mark.parametrize("scale", [1e-18, 1e-160, 1e-300])
+    def test_small_varying_activity_remains_resolvable(self, scale: float) -> None:
+        targets = scale * np.array([[0.0, 1.0], [1.0, 0.0], [2.0, 3.0]])
+        np.testing.assert_allclose(self.compute(targets, targets), np.ones(2))
+
+    def test_small_variation_on_a_nonzero_baseline_is_not_constant(self) -> None:
+        targets = 1.0 + 1e-15 * np.array([[0.0, 1.0], [1.0, 0.0], [2.0, 3.0]])
+        np.testing.assert_allclose(self.compute(targets, targets), np.ones(2))
+
+    def test_constant_measurements_return_zero(self) -> None:
+        rng = np.random.default_rng(7)
+        np.testing.assert_allclose(self.compute(rng.random((10, 3)), np.zeros((10, 3))), np.zeros(3))
+
+    @pytest.mark.parametrize(
+        ("preds", "targets"),
+        [
+            (np.ones(3), np.ones(3)),
+            (np.ones((3, 2)), np.ones((3, 3))),
+            (np.ones((1, 3)), np.ones((1, 3))),
+            (np.ones((3, 1)), np.ones((3, 1))),
+            (np.ones((0, 3)), np.ones((0, 3))),
+            (np.full((3, 2), -1.0), np.ones((3, 2))),
+            (np.ones((3, 2)), np.full((3, 2), np.nan)),
+            (np.full((3, 2), np.inf), np.ones((3, 2))),
+        ],
+    )
+    def test_invalid_inputs_fail_explicitly(self, preds: np.ndarray, targets: np.ndarray) -> None:
+        with pytest.raises(ValueError, match="Specificity requires"):
+            self.compute(preds, targets)
 
 
 class TestRegistryCompleteness:
