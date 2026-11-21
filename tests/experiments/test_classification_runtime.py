@@ -395,12 +395,10 @@ def test_run_excludes_rows_without_a_supervised_scalar_bin(setup, tmp_path, monk
 # ---------------------------------------------------------------------------
 # Fail-closed boundaries
 # ---------------------------------------------------------------------------
-def test_requirements_the_runner_cannot_check_still_stop_classification(setup, tmp_path):
+def test_sequence_selection_runs_classification_in_view_order(setup, tmp_path):
     rows = setup.data.select(sequences=[f"s{i}" for i in range(len(LABELS))])
     training = _training(rr.Model("tiny_logits", config_dirs=[setup.conf]), rows, setup.conf, tmp_path / "run")
-    with pytest.raises(NotImplementedError, match="loader.selection"):
-        training.run()
-    assert not (tmp_path / "run").exists()
+    _assert_classifier(training.run(), rows)
 
 
 def test_scratch_architecture_with_a_head_is_refused_before_anything_changes(setup, tmp_path):

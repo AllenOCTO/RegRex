@@ -340,8 +340,15 @@ subset.config
 - In-memory Data supports `split` and `preview`, but `config` raises `ValueError` naming
   the persistence requirement; nothing is saved implicitly.
 
-The `ZarrDataModule` loader and the training CLI do not read `selection`; `Training` records it
-as a pending `loader.selection` check and refuses to run a Data view that sets it.
+`ZarrDataModule`, `Training` and the training CLI honour `selection`. Selected target columns
+are read directly from Zarr, not loaded in full and sliced afterwards. Track labels, model
+output size and per-track transform parameters follow the view's track order.
+For sequences, the loader computes the split, intersects it with the selected rows in view
+order, then applies any specificity filter. Training rejects empty selections or a selection
+with no training rows; an empty validation/test intersection is skipped by the loader.
+With reverse-complement augmentation enabled, a selected stranded track must include its
+partner; pairing indices are remapped to the selected track order. Published derived target
+arrays must match the full source track order before selection is applied.
 
 ### In-memory Data
 

@@ -177,6 +177,36 @@ train.celltype_names       # from the tracks annotation
 train[0].keys()            # seq, target, content_mask, index, reverse_complemented, shift
 ```
 
+To train on selected tracks without copying the store, pass a `Data` view to `Training`:
+
+```python
+from regrex import Data
+
+view = Data(store).select(species="human").split("fold_0")
+view = view.select(tracks=["DNase_K562", "ATAC_K562"])  # IDs from view.tracks["track_id"]
+# Pass data=view to Training; its model/head has two outputs in this order.
+# For a direct loader, pass selection=view.config["selection"] to ZarrDataModule.
+```
+
+The exported `selection` repeats the source `zarr_root` and `species`, and records stored
+track/sequence positions. It works in training YAML too. Target reads slice the track axis
+inside Zarr; labels and per-track soft-clip parameters stay aligned with the requested order.
+Unknown IDs, repeated positions, empty selections, out-of-range positions and mismatched
+sources/species fail rather than select all tracks. In a multi-species loader, the selection
+applies only to its named species; other species retain their tracks and the track union uses
+these effective labels. `Data` axis selections themselves require a single-species view.
+
+Sequence selection intersects the split in **view order**, then the specificity filter removes
+non-specific rows without reordering. For example, selected stored rows `[3, 1, 0]` in a split
+containing `[0, 1, 3]` are served as `[3, 1, 0]`; if row 1 is not specific, the filtered order
+is `[3, 0]`. Training fails if no selected training rows remain. Empty validation/test
+intersections are skipped (subject to the multi-species bundle rules below).
+
+Reverse-complement augmentation requires both members of every selected strand pair.
+Pairs are remapped to the selected track order; select the missing partner or disable RC
+if initialization reports an incomplete pair. Derived `target__*` arrays with materialization
+records are checked against the full source track order before the same selection is applied.
+
 `content_mask` marks biological bases `True` and chromosome-end fill `False`. It is built from
 the padding geometry published in the sequence annotation (`left_pad`/`right_pad` for the central
 model-input window, `wide_left_pad`/`wide_right_pad` for the whole stored row including any

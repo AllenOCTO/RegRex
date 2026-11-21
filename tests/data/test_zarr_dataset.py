@@ -11,6 +11,7 @@ from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
 from regrex.data.loading.augmentations import ReverseComplement, StochasticShift
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
 from regrex.data.loading.zarr_dataset import (
     MultiSpecieEpochSampler,
     MultiSpecieRandomDataset,
@@ -28,8 +29,247 @@ from regrex.data.storage.target_storage import (
     TargetMaterializationRecord,
 )
 from regrex.data.targets.target_processing import TARGET_PROCESSING_SCHEMA_VERSION
+from regrex.data.targets.target_transforms import SoftClipParams
 from regrex.utils.sequence_encoding import NUM_BASES, PADDING_INDEX
 from tests.data.store_helpers import make_store, publish_annotations
+
+
+def _selection_store(tmp_path, tracks=("plus", "minus", "other", "atac")):
+    sequences = pd.DataFrame(
+        {
+            "id": [f"s{i}" for i in range(6)],
+            "split": ["train", "train", "val", "train", "test", "val"],
+            "is_specific": [True, False, True, True, True, True],
+            "left_pad": [1, 0, 0, 0, 0, 0],
+            "right_pad": [0] * 6,
+            "wide_left_pad": [3, 0, 0, 0, 0, 0],
+            "wide_right_pad": [0] * 6,
+            "tgt_n_left_invalid": [1, 0, 0, 0, 0, 0],
+            "tgt_n_right_invalid": [0] * 6,
+        }
+    )
+    store = make_store(
+        tmp_path / "selected.zarr",
+        input_length=12,
+        output_bins=4,
+        track_ids=tracks,
+        sequences=sequences,
+        annotations=False,
+    )
+    group = zarr.open_group(store, mode="a")["human"]
+    group["seq"].attrs["shift_pad"] = 2
+    group["target"].attrs.update({"bin_size": 2, "target_mode": "central_window", "track_strand_pair": [1, 0, 2, 3]})
+    params = SoftClipParams.from_targets_df(
+        pd.DataFrame(
+            {
+                "identifier": list(tracks),
+                "sum_stat": ["sum"] * 4,
+                "clip": [100, 200, 300, 400],
+                "clip_soft": [10, 20, 30, 40],
+                "scale": [1, 2, 3, 4],
+            }
+        )
+    )
+    group["target"].attrs.update(params.to_zarr_attrs())
+    publish_annotations(store, "human", sequences, tracks)
+    return store, sequences
+
+
+def _selection_module(store, **kwargs):
+    return ZarrDataModule(
+        store,
+        "single-species",
+        "human",
+        {"method": "annotation"},
+        num_workers=0,
+        batch_size=2,
+        pin_memory=False,
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize("augmented", [False, True])
+def test_selection_batches_equal_stored_subset(tmp_path, augmented, monkeypatch):
+    """Subset reads, masks, metadata and seeded augmentations match an independently stored copy."""
+    full, sequences = _selection_store(tmp_path)
+    indices = [3, 1, 0]
+    names = ["atac", "minus", "plus"]
+    subset = make_store(
+        tmp_path / "subset.zarr",
+        input_length=12,
+        output_bins=4,
+        track_ids=names,
+        sequences=sequences,
+        annotations=False,
+    )
+    source = zarr.open_group(full, mode="r")["human"]
+    dest = zarr.open_group(subset, mode="a")["human"]
+    dest["seq"][:] = source["seq"][:]
+    dest["seq"].attrs.update(dict(source["seq"].attrs))
+    dest["target"][:] = source["target"].oindex[:, :, indices]
+    dest["target"].attrs.update({"bin_size": 2, "target_mode": "central_window", "track_strand_pair": [0, 2, 1]})
+    params = SoftClipParams.from_zarr_attrs(
+        {**source["target"].attrs, "celltype_names": ["plus", "minus", "other", "atac"]}
+    )
+    dest["target"].attrs.update(params.select(indices).to_zarr_attrs())
+    publish_annotations(subset, "human", sequences, names)
+    augmentations = [{"reverse_complement": {"p": 0.5}}, {"stochastic_shift": {"max_shift": 2}}] if augmented else []
+    selected = _selection_module(
+        full,
+        selection={"zarr_root": full, "species": "human", "tracks": indices},
+        augmentations=augmentations,
+    )
+    copied = _selection_module(subset, augmentations=augmentations)
+    for module in (selected, copied):
+        assert module.model_metadata() == (names, 8)
+        module.setup("train")
+        assert module.train_dataset.celltype_names == names
+        actual_params = module.train_dataset.target_transform_params()
+        assert actual_params.track_names == tuple(names)
+        torch.testing.assert_close(actual_params.scale, params.select(indices).scale)
+
+    # Observe the actual Zarr read result, not a tensor sliced after reading all tracks.
+    reads = []
+    original = zarr.Array.get_orthogonal_selection
+
+    def record_read(array, selection, *args, **kwargs):
+        values = original(array, selection, *args, **kwargs)
+        if array.path == "human/target" and array.shape[-1] == 4:
+            reads.append((selection, values.shape))
+        return values
+
+    monkeypatch.setattr(zarr.Array, "get_orthogonal_selection", record_read)
+    torch.manual_seed(31)
+    expected = list(copied.train_dataloader())
+    torch.manual_seed(31)
+    actual = list(selected.train_dataloader())
+    for batch, reference in zip(actual, expected, strict=True):
+        for key in ("seq", "target", "target_mask", "content_mask", "index", "shift", "reverse_complemented"):
+            torch.testing.assert_close(batch[key], reference[key], rtol=0, atol=0)
+    assert len(reads) == 3
+    assert all(np.array_equal(selection[2], indices) and shape == (4, 3) for selection, shape in reads)
+
+
+def test_sequence_selection_precedes_specificity_and_preserves_view_order(tmp_path):
+    store, _ = _selection_store(tmp_path)
+    module = _selection_module(
+        store,
+        selection={"zarr_root": store, "species": "human", "sequences": [5, 3, 1, 2, 0, 4]},
+    )
+    module.split_config["specificity_filter"] = {"enabled": True, "apply_to": ["train", "val", "test"]}
+    module.setup()
+    assert module.train_dataset.indices == [3, 0]
+    assert module.val_dataset.indices == [5, 2]
+    assert module.test_dataset.indices == [4]
+    assert [module.train_dataset[i]["index"] for i in range(2)] == [3, 0]
+
+
+@pytest.mark.parametrize(
+    ("change", "error", "message"),
+    [
+        ({"tracks": []}, ValueError, "must not be empty"),
+        ({"sequences": []}, ValueError, "must not be empty"),
+        ({"tracks": [1, 1]}, ValueError, "duplicated"),
+        ({"tracks": [4]}, IndexError, "out of range"),
+        ({"tracks": [True]}, TypeError, "must be integers"),
+        ({"tracks": None}, TypeError, "cannot be null"),
+        ({"species": "mouse"}, ValueError, "species"),
+        ({"zarr_root": "/another/store.zarr"}, ValueError, "belong to store"),
+        ({"unexpected": []}, ValueError, "selection accepts"),
+    ],
+)
+def test_bad_loader_selection_fails_before_reading(tmp_path, change, error, message):
+    store, _ = _selection_store(tmp_path)
+    selection = {"zarr_root": store, "species": "human", "tracks": [3, 0, 1]} | change
+    module = _selection_module(store, selection=selection)
+    with pytest.raises(error, match=message):
+        module.model_metadata()
+    with pytest.raises(error, match=message):
+        module.setup("train")
+    assert module.train_dataset is None
+
+
+def test_selection_with_no_training_rows_fails(tmp_path):
+    store, _ = _selection_store(tmp_path)
+    module = _selection_module(store, selection={"zarr_root": store, "species": "human", "sequences": [2, 5]})
+    with pytest.raises(ValueError, match="no training rows after splitting"):
+        module.setup("train")
+
+
+@pytest.mark.parametrize("indices", [[0], [3, 1]])
+def test_selection_with_incomplete_strand_pairs_rejects_rc(tmp_path, indices):
+    store, _ = _selection_store(tmp_path)
+    kwargs = {"selection": {"zarr_root": store, "species": "human", "tracks": indices}}
+    module = _selection_module(store, augmentations=[{"reverse_complement": {"p": 1}}], **kwargs)
+    with pytest.raises(ValueError, match="both tracks of every strand pair"):
+        module.setup("train")
+    disabled = _selection_module(store, augmentations=[{"reverse_complement": {"p": 0}}], **kwargs)
+    disabled.setup("train")
+    assert disabled.train_dataset[0]["target"].shape == (4, len(indices))
+
+
+def test_multispecies_selection_aligns_union_and_masks(tmp_path):
+    store = make_store(tmp_path / "ds.zarr", track_ids=["shared", "human-only"])
+    make_store(store, species="mouse", track_ids=["mouse-only", "shared"])
+    selection = {"zarr_root": store, "species": "human", "tracks": [1]}
+    mapping = build_celltype_union_mapping(store, ["human", "mouse"], selection=selection)
+    assert mapping["celltype_list"] == ["human-only", "mouse-only", "shared"]
+    assert mapping["specie_celltypes"] == {"human": ["human-only"], "mouse": ["mouse-only", "shared"]}
+    np.testing.assert_array_equal(mapping["specie_masks"]["human"], [1, 0, 0])
+    np.testing.assert_array_equal(mapping["specie_masks"]["mouse"], [0, 1, 1])
+    module = ZarrDataModule(
+        store,
+        "multi-species",
+        ["human", "mouse"],
+        {"method": "chromosome", "train_chroms": ["chr1", "chr2"], "val_chroms": ["chr3"], "test_chroms": ["chr4"]},
+        selection=selection,
+        num_workers=0,
+        batch_size=2,
+    )
+    assert module.model_metadata()[0] == mapping["specie_celltypes"]
+    module.setup("train")
+    bundle = next(iter(module.train_dataloader()))
+    assert bundle["human"]["target"].shape == (2, 2, 1)
+    assert bundle["mouse"]["target"].shape == (2, 2, 2)
+    with pytest.raises(ValueError, match="does not match"):
+        build_celltype_union_mapping(store, ["mouse"], selection=selection)
+
+
+def test_derived_selection_checks_stored_order_before_subsetting(tmp_path):
+    store, _ = _selection_store(tmp_path)
+    group = zarr.open_group(store, mode="a")["human"]
+    derived = group.create_array("target__scaled", data=group["target"][:] * 2)
+    record = TargetMaterializationRecord(
+        {
+            "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,
+            "array_name": "target__scaled",
+            "source_array": "target",
+            "source_sha256": "abc",
+            "input_space": "source",
+            "output_space": "scaled",
+            "pipeline_fingerprint": "pipeline",
+            "materialization_fingerprint": "materialized",
+            "track_names": ["plus", "minus", "other", "atac"],
+            "shape": list(derived.shape),
+            "dtype": str(derived.dtype),
+        }
+    )
+    group.attrs[TARGET_MATERIALIZATIONS_ATTR] = {"target__scaled": record.to_dict()}
+    derived.attrs[TARGET_PIPELINE_FINGERPRINT_ATTR] = record.pipeline_fingerprint
+    selected = _selection_module(
+        store,
+        target_array="target__scaled",
+        selection={"zarr_root": store, "species": "human", "tracks": [3, 1, 0]},
+        augmentations=[{"reverse_complement": {"p": 1}}],
+    )
+    selected.setup("train")
+    expected = torch.tensor(derived.oindex[0, :, [3, 0, 1]]).flip(0)
+    torch.testing.assert_close(selected.train_dataset[0]["target"], expected)
+    bad = record.to_dict()
+    bad["track_names"] = ["minus", "plus", "other", "atac"]
+    group.attrs[TARGET_MATERIALIZATIONS_ATTR] = {"target__scaled": bad}
+    with pytest.raises(ValueError, match="track order.*disagrees"):
+        selected.setup("train")
 
 
 def test_track_union_rejects_tampered_ids(tmp_path):

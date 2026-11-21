@@ -19,6 +19,7 @@ from regrex.data.loading.zarr_dataset import (
     SingleSpecieDataset,
     collate_multispecies_random,
 )
+from regrex.data.storage.data_view import selected_positions, selection_for_species
 from regrex.data.storage.dataset import open_dataset, resolve_store_path
 from regrex.data.storage.validation import prepare_validation, reuse_certificate, validation_errors, validation_group
 from regrex.data.storage.validation_session import ValidationReport, ValidationSession
@@ -51,6 +52,7 @@ class ZarrDataModule(L.LightningDataModule):
         verify_annotations: bool = True,
         validation_certificate: str | None = None,
         validation_timeout: float = 300,
+        selection: Mapping[str, object] | None = None,
     ):
         """Initialize the data module.
 
@@ -77,6 +79,7 @@ class ZarrDataModule(L.LightningDataModule):
                 controls track integrity verification during model metadata discovery.
             validation_certificate: External local certificate path; otherwise discover a sibling certificate.
             validation_timeout: Distributed validation collective timeout in seconds.
+            selection: Recorded Data selection; only its named species is subset in multi-species mode.
         """
         super().__init__()
         self.save_hyperparameters(ignore=["split_config"])
@@ -98,6 +101,7 @@ class ZarrDataModule(L.LightningDataModule):
         self.mode = mode
         self.split_config = split_config
         self.target_array = target_array
+        self.selection = selection
         self.batch_size = batch_size
         self.num_workers = num_workers
         self.samples_per_specie = samples_per_specie
@@ -140,6 +144,7 @@ class ZarrDataModule(L.LightningDataModule):
             "split": split,
             "split_config": self.split_config,
             "target_array": self.target_array,
+            "selection": self.selection,
             "verify_annotations": self.verify_annotations,
             "_validation": validation,
             "augmentations": self.augmentations if is_train else None,
@@ -172,6 +177,7 @@ class ZarrDataModule(L.LightningDataModule):
         """Discover model geometry and track labels before distributed workers launch, without DNA scans."""
         dataset = open_dataset(self.zarr_root)
         infos = {info.name: info for info in dataset.species}
+        selections = selection_for_species(self.selection, self.species, label="Training loader")
         lengths = {infos[name].input_length for name in self.species}
         if len(lengths) != 1:
             message = "Training species must have the same input length."
@@ -185,6 +191,18 @@ class ZarrDataModule(L.LightningDataModule):
                 name: validation.resolve(name, "tracks", verify=self.verify_annotations).read()["track_id"].tolist()
                 for name in self.species
             }
+            for name, selection in selections.items():
+                positions = selected_positions(
+                    dataset.store_path,
+                    name,
+                    selection,
+                    n_tracks=len(names[name]),
+                    n_sequences=infos[name].n_samples,
+                    label=f"[{name}] loader",
+                    require_nonempty=True,
+                )
+                if "tracks" in positions:
+                    names[name] = [names[name][i] for i in positions["tracks"]]
             validation.finish()
         finally:
             validation.close()

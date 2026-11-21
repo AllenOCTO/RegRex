@@ -911,15 +911,6 @@ def _execution_obligations(
                 "unassigned rows are not trained on (read when values load)",
             )
         )
-    if OmegaConf.select(config, "data.selection") is not None:
-        obligations.append(
-            Obligation(
-                "loader.selection",
-                "data.selection",
-                "the loader reads only the selected rows and tracks, in view order; the current ZarrDataModule "
-                "takes no selection, so the runner must adapt it",
-            )
-        )
     if data.config is None:
         obligations.append(
             Obligation(
