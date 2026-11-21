@@ -46,35 +46,6 @@ def _attach_heads(borzoi: Borzoi, heads: dict[str, nn.Module]) -> None:
     borzoi._heads = nn.ModuleDict(heads)
 
 
-def _adopt_upstream_heads(borzoi: Borzoi) -> dict[str, int]:
-    """Move a loaded upstream Borzoi's ``human_head`` / ``mouse_head`` into ``borzoi._heads``.
-
-    Returns:
-        Track count per adopted species.
-
-    Raises:
-        ValueError: The module holds neither upstream head.
-    """
-    adopted: dict[str, nn.Module] = {}
-    for species, attribute in UPSTREAM_HEAD_ATTRIBUTES.items():
-        head = getattr(borzoi, attribute, None)
-        if head is not None:
-            adopted[species] = head
-            delattr(borzoi, attribute)
-    if not adopted:
-        msg = (
-            "Pretrained Borzoi has no human_head or mouse_head; "
-            f"expected the upstream borzoi-pytorch layout ({sorted(UPSTREAM_HEAD_ATTRIBUTES.values())})."
-        )
-        logger.error(msg)
-        raise ValueError(msg)
-    # Nothing upstream should reach for a head that now lives under _heads.
-    borzoi.enable_human_head = False
-    borzoi.enable_mouse_head = False
-    _attach_heads(borzoi, adopted)
-    return {species: int(cast(nn.Conv1d, head).out_channels) for species, head in adopted.items()}
-
-
 def _set_output_crop(borzoi: Borzoi, output_bins: int) -> None:
     """Make *borzoi* return exactly ``output_bins`` bins, in place of its upstream crop.
 

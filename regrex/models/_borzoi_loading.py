@@ -1,18 +1,17 @@
 """Verified loading of pretrained Borzoi artifacts.
 
 ``borzoi_pytorch.Borzoi.from_pretrained`` is the transformers ``PreTrainedModel`` loader:
-saved tensors it cannot place are reported in a warning and the heads it builds from the
-config default (human and mouse) stay randomly initialized. The published ``johahi``
-checkpoints store their head as ``human_head.*`` (or ``mouse_head.*``) while the installed
-module names it ``_heads.<species>.*``, so that loader returns a model whose predictions do
-not come from the trained head.
+a tensor the artifact lacks is reported in a warning and left randomly initialized, and
+nothing is compared after loading. RegRex also keeps Borzoi's heads at
+``_heads.<species>.*`` (see :mod:`regrex.models.borzoi`), while the published ``johahi``
+checkpoints store them as upstream's ``human_head.*`` / ``mouse_head.*``.
 
 :func:`load_verified_borzoi` replaces it for pretrained use:
 
 1. resolve the artifact (a Hub repo at a revision, or a local directory) to
    ``config.json`` + ``model.safetensors`` and record its identity;
 2. translate the legacy head names with an exact table (:data:`LEGACY_HEAD_PREFIXES`);
-3. build the module with exactly the heads the artifact holds, load every parameter and
+3. build the module (:func:`build_module`) with exactly the heads the artifact holds, load every parameter and
    persistent buffer strictly, and compare each live tensor with the saved one. The only
    non-persistent buffers (each attention layer's relative ``positions``) are not part of
    the checkpoint; the module derives them from the config.
@@ -32,22 +31,24 @@ from pathlib import Path
 from typing import Any
 
 import torch
+import torch.nn as nn
 from borzoi_pytorch import Borzoi
 from borzoi_pytorch.config_borzoi import BorzoiConfig
 
 from regrex.models._model_state import tensor_digest
+from regrex.models.borzoi import BORZOI_HEAD_IN_CHANNELS, _attach_heads
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
 CONFIG_FILE = "config.json"
 WEIGHTS_FILE = "model.safetensors"
-#: Head prefixes of the published ``johahi/borzoi-replicate-*`` checkpoints, mapped to the
-#: installed module's head names. Only these legacy names are translated.
+#: Head prefixes of the published ``johahi/borzoi-replicate-*`` checkpoints, mapped to
+#: RegRex's ``_heads.<species>.`` names. Only these legacy names are translated.
 LEGACY_HEAD_PREFIXES: Mapping[str, str] = {"human_head.": "_heads.human.", "mouse_head.": "_heads.mouse."}
 NATIVE_HEAD_PREFIX = "_heads."
 HEAD_PARAMETERS = ("weight", "bias")
-HEAD_IN_CHANNELS = 1920  # Borzoi's final_joined_convs width; every head is Conv1d(1920, tracks, 1)
+HEAD_IN_CHANNELS = BORZOI_HEAD_IN_CHANNELS  # every head is Conv1d(1920, tracks, 1)
 AUDIT_VERIFIED = "verified"
 
 
@@ -127,7 +128,7 @@ def dependency_identity() -> dict[str, Any]:
 
 
 def translate_state_dict(saved: Mapping[str, torch.Tensor]) -> tuple[dict[str, torch.Tensor], dict[str, str]]:
-    """Rename legacy head keys to the installed module's names; return the state and the renames.
+    """Rename legacy head keys to RegRex's ``_heads.<species>.`` names; return the state and the renames.
 
     ``human_head.weight`` becomes ``_heads.human.weight`` (see :data:`LEGACY_HEAD_PREFIXES`);
     every other key is kept unchanged, so unknown keys still fail the strict load.
@@ -177,10 +178,10 @@ def saved_heads(state: Mapping[str, torch.Tensor]) -> dict[str, int]:
             raise ValueError(msg)
         weight, bias = found["weight"], found["bias"]
         tracks = int(weight.shape[0]) if weight.dim() == 3 else -1
-        if tuple(weight.shape) != (tracks, HEAD_IN_CHANNELS, 1) or tuple(bias.shape) != (tracks,):
+        if tracks < 1 or tuple(weight.shape) != (tracks, HEAD_IN_CHANNELS, 1) or tuple(bias.shape) != (tracks,):
             msg = (
                 f"Pretrained Borzoi head {species!r} has weight {tuple(weight.shape)} and bias {tuple(bias.shape)}; "
-                f"expected (tracks, {HEAD_IN_CHANNELS}, 1) and (tracks,)."
+                f"expected (tracks, {HEAD_IN_CHANNELS}, 1) and (tracks,) with tracks >= 1."
             )
             logger.error(msg)
             raise ValueError(msg)
@@ -208,6 +209,24 @@ def _check_declared_heads(raw_config: Mapping[str, Any], heads: Mapping[str, int
             )
             logger.error(msg)
             raise ValueError(msg)
+
+
+def build_module(config: BorzoiConfig, heads: Mapping[str, int]) -> Borzoi:
+    """Build upstream Borzoi from *config* without its fixed heads, with RegRex's named *heads* attached.
+
+    The module is built on the CPU in float32 whatever the caller's default device or
+    dtype (``torch.set_default_dtype``, ``torch.set_default_device``), so the comparison with
+    the saved CPU tensors does not depend on global PyTorch state; the globals are not changed.
+    """
+    config.enable_human_head = False
+    config.enable_mouse_head = False
+    with torch.device("cpu"):
+        module = Borzoi(config)
+        _attach_heads(
+            module,
+            {species: nn.Conv1d(HEAD_IN_CHANNELS, tracks, kernel_size=1) for species, tracks in heads.items()},
+        )
+    return module.to(dtype=torch.float32)
 
 
 def combined_digest(state: Mapping[str, torch.Tensor], keys: list[str]) -> str:
@@ -251,9 +270,7 @@ def load_verified_borzoi(
     heads = saved_heads(saved)
     _check_declared_heads(raw_config, heads, config_path)
 
-    config = BorzoiConfig.from_pretrained(str(artifact.directory))
-    config.output_heads = dict(heads)
-    model = Borzoi(config)
+    model = build_module(BorzoiConfig.from_pretrained(str(artifact.directory)), heads)
     expected = model.state_dict()
     missing = sorted(set(expected) - set(saved))
     unexpected = sorted(set(saved) - set(expected))
@@ -264,7 +281,7 @@ def load_verified_borzoi(
     )
     if missing or unexpected or mismatched:
         msg = (
-            f"Pretrained Borzoi {model_name!r} does not match the installed borzoi-pytorch module: "
+            f"Pretrained Borzoi {model_name!r} does not match the Borzoi module RegRex builds: "
             f"missing {missing}, unexpected {unexpected}, mismatched {mismatched}."
         )
         logger.error(msg)
@@ -274,6 +291,16 @@ def load_verified_borzoi(
     differing = sorted(key for key, tensor in saved.items() if not torch.equal(live[key], tensor))
     if differing:
         msg = f"Pretrained Borzoi {model_name!r}: live tensors differ from the saved ones after loading: {differing}."
+        logger.error(msg)
+        raise ValueError(msg)
+    # The file was hashed before load_file read it again; a file replaced in between would
+    # make the recorded hash describe other tensors than the ones just verified.
+    loaded_sha256 = _sha256(artifact.directory / WEIGHTS_FILE)
+    if loaded_sha256 != artifact.identity["weights_sha256"]:
+        msg = (
+            f"Pretrained Borzoi {model_name!r}: {WEIGHTS_FILE} changed while it was loaded "
+            f"(sha256 {artifact.identity['weights_sha256']} before, {loaded_sha256} after); load it again."
+        )
         logger.error(msg)
         raise ValueError(msg)
     model.eval()

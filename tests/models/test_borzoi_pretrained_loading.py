@@ -2,7 +2,7 @@
 
 Each artifact is a ``config.json`` + ``model.safetensors`` written from a real (tiny)
 ``borzoi_pytorch.Borzoi`` with distinctive tensor values, in the published ``johahi`` layout
-(``human_head.*`` / ``mouse_head.*``) or the installed module's native ``_heads.<species>.*``.
+(``human_head.*`` / ``mouse_head.*``) or RegRex's native ``_heads.<species>.*``.
 The production loader reads it; the tests compare the saved tensors with the live module,
 compute a prediction independently from the saved head, and check that absent species fail
 before any head runs.
@@ -25,6 +25,7 @@ from omegaconf import OmegaConf
 from safetensors.torch import load_file, save_file
 from torch.utils.data import DataLoader
 
+from regrex.models._borzoi_loading import build_module
 from regrex.models._model_state import tensor_digest
 from regrex.models.base import BaseModel
 from regrex.models.borzoi import BorzoiWrapper
@@ -39,7 +40,7 @@ HEADS = {"human": 3, "mouse": 2}
 def _tiny_state(heads: dict[str, int], seed: int = 0) -> dict[str, torch.Tensor]:
     """A full state dict for a tiny Borzoi with these heads, every value distinct from init."""
     torch.manual_seed(seed)
-    module = Borzoi(BorzoiConfig(**TINY, output_heads=heads))
+    module = build_module(BorzoiConfig(**TINY), heads)
     generator = torch.Generator().manual_seed(seed + 100)
     state = {}
     for key, value in module.state_dict().items():
@@ -144,7 +145,7 @@ class TestVerifiedLoad:
         persistent = set(wrapper.model.state_dict())
         derived = {name: b for name, b in wrapper.model.named_buffers() if name not in persistent}
         assert derived and set(derived) <= {n for n, _ in wrapper.model.named_buffers() if n.endswith(".positions")}
-        fresh = dict(Borzoi(BorzoiConfig(**TINY, output_heads={"human": 3})).named_buffers())
+        fresh = dict(build_module(BorzoiConfig(**TINY), {"human": 3}).named_buffers())
         assert all(torch.equal(buffer, fresh[name]) for name, buffer in derived.items())
 
     def test_prediction_uses_the_saved_head(self, tmp_path, targets):
@@ -160,12 +161,17 @@ class TestVerifiedLoad:
         assert predictions["human"].shape == (2, 7, 3)
         torch.testing.assert_close(predictions["human"], expected.transpose(1, 2), rtol=0, atol=0)
 
-    def test_upstream_loader_leaves_the_published_head_untrained(self, tmp_path):
-        """Why the loader exists: the transformers loader warns and keeps random heads."""
-        path, state = _human_only(tmp_path)
-        upstream = Borzoi.from_pretrained(str(path))
-        assert set(upstream._heads) == {"human", "mouse"}  # the config default, not the artifact
-        assert not torch.equal(upstream._heads.human.weight, state["_heads.human.weight"])
+    def test_upstream_loader_silently_initializes_a_missing_tensor(self, tmp_path):
+        """Why the loader exists: the transformers loader only warns about a tensor the artifact lacks."""
+        upstream_tiny = {key: value for key, value in TINY.items() if key != "bins_to_return"}
+        Borzoi.from_hparams(**upstream_tiny).save_pretrained(tmp_path / "a")  # human_head.* (7611 tracks)
+        saved = load_file(str(tmp_path / "a" / "model.safetensors"))
+        missing = "transformer.0.0.fn.1.to_q.weight"
+        del saved[missing]
+        save_file(saved, str(tmp_path / "a" / "model.safetensors"))
+        Borzoi.from_pretrained(str(tmp_path / "a"))  # no error: the tensor stays randomly initialized
+        with pytest.raises(ValueError, match=f"missing \\['{missing}'\\]"):
+            BorzoiWrapper.from_pretrained(str(tmp_path / "a"), input_length=INPUT_LENGTH)
 
     def test_mouse_only_artifact(self, tmp_path, targets):
         state = _tiny_state({"mouse": HEADS["mouse"]})
@@ -515,7 +521,49 @@ TINY_WRAPPER = {"dim": 32, "depth": 1, "heads": 1, "input_length": INPUT_LENGTH}
 def test_saved_values_are_not_the_initialization(tmp_path):
     """Guard for the identity checks above: a fresh module never holds the saved values."""
     state = _tiny_state({"human": 3})
-    fresh = Borzoi(BorzoiConfig(**TINY, output_heads={"human": 3})).state_dict()
+    fresh = build_module(BorzoiConfig(**TINY), {"human": 3}).state_dict()
     assert not any(torch.equal(fresh[k], v) for k, v in state.items() if v.is_floating_point() and v.numel() > 1)
     written = load_file(str(_write_artifact(tmp_path / "a", _legacy(state)) / "model.safetensors"))
     assert torch.equal(written["human_head.weight"], state["_heads.human.weight"])
+
+
+class TestReviewRegressions:
+    """Edge cases from the #635 review: global defaults, a file replaced during loading, empty heads."""
+
+    def test_global_default_dtype_and_device_do_not_reach_verification(self, tmp_path, targets):
+        path, state = _human_only(tmp_path)
+        dtype = torch.get_default_dtype()
+        torch.set_default_dtype(torch.float64)
+        try:
+            with torch.device("meta"):  # a non-CPU default device, as MPS or CUDA would be
+                wrapper = _load(path, targets)
+        finally:
+            torch.set_default_dtype(dtype)
+        assert torch.get_default_dtype() == dtype
+        live = wrapper.model.state_dict()
+        assert all(live[k].device.type == "cpu" for k in live)
+        assert torch.equal(live["_heads.human.weight"], state["_heads.human.weight"])
+        assert live["_heads.human.weight"].dtype == torch.float32
+
+    def test_a_weights_file_replaced_during_loading_is_rejected(self, tmp_path, targets):
+        path, _ = _human_only(tmp_path)
+        other = _tiny_state({"human": HEADS["human"]}, seed=5)
+        from safetensors.torch import load_file as real_load_file
+
+        def load_then_replace(filename, device="cpu"):
+            tensors = real_load_file(filename, device=device)
+            save_file({k: v.contiguous() for k, v in _legacy(other).items()}, filename)  # replaced after the read
+            return tensors
+
+        with patch("safetensors.torch.load_file", side_effect=load_then_replace):
+            with pytest.raises(ValueError, match="changed while it was loaded"):
+                _load(path, targets)
+
+    def test_zero_track_head_is_rejected(self, tmp_path, targets):
+        path, state = _human_only(tmp_path)
+        saved = _legacy(state)
+        saved["human_head.weight"] = torch.zeros(0, 1920, 1)
+        saved["human_head.bias"] = torch.zeros(0)
+        _write_artifact(path, saved, enable_mouse_head=False)
+        with pytest.raises(ValueError, match="tracks >= 1"):
+            _load(path, targets)

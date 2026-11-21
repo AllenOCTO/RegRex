@@ -49,7 +49,7 @@ BORZOI_HEAVY = pytest.mark.heavy(
 
 
 def _pinned(repo: str, revision: str, sha256: str) -> dict[str, torch.Tensor]:
-    """The pinned file's tensors, keyed as the installed module names them, after checking its hash."""
+    """The pinned file's tensors, keyed as RegRex names them (``_heads.<species>.*``), after checking its hash."""
     path = Path(hf_hub_download(repo, "model.safetensors", revision=revision))
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     assert digest == sha256, f"{repo}@{revision} model.safetensors is {digest}, not the pinned {sha256}"

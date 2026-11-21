@@ -677,3 +677,15 @@ class TestLoadModelDirectHubRepo:
         assert hub_probe.call_args.args == ("bare-repo",)
         assert hub_probe.call_args.kwargs["token"] == "secret"
         assert hf_repo.call_args.args == ("bare-repo",)
+
+
+def test_pretrained_option_the_wrapper_lacks_is_rejected_before_loading():
+    """A registry option such as ``revision`` reaches only wrappers that define it.
+
+    ``EnformerWrapper.from_pretrained`` has no ``revision``; the error names the wrapper and
+    its options instead of a bare ``TypeError``, and nothing is downloaded.
+    """
+    from regrex.models import checkpoint_utils
+
+    with pytest.raises(ValueError, match=r"EnformerWrapper.from_pretrained does not accept \['revision'\]"):
+        checkpoint_utils.load_pretrained_weights("enformer", "org/enformer", revision="abc123")
