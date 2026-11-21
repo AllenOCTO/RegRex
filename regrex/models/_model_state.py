@@ -247,6 +247,9 @@ class _ModelState:
         self._digest = _state_digest(module)
         self._run_metadata = None if metadata is None else copy.deepcopy(dict(metadata))
         module.run_metadata = None if metadata is None else copy.deepcopy(dict(metadata))
+        from regrex.models.checkpoint_utils import clear_pretrained_load
+
+        clear_pretrained_load(module)  # its weights are the checkpoint's, as after from_checkpoint
 
     @property
     def run_metadata(self) -> Mapping[str, Any] | None:

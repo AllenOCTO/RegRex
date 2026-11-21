@@ -46,35 +46,6 @@ def _attach_heads(borzoi: Borzoi, heads: dict[str, nn.Module]) -> None:
     borzoi._heads = nn.ModuleDict(heads)
 
 
-def _adopt_upstream_heads(borzoi: Borzoi) -> dict[str, int]:
-    """Move a loaded upstream Borzoi's ``human_head`` / ``mouse_head`` into ``borzoi._heads``.
-
-    Returns:
-        Track count per adopted species.
-
-    Raises:
-        ValueError: The module holds neither upstream head.
-    """
-    adopted: dict[str, nn.Module] = {}
-    for species, attribute in UPSTREAM_HEAD_ATTRIBUTES.items():
-        head = getattr(borzoi, attribute, None)
-        if head is not None:
-            adopted[species] = head
-            delattr(borzoi, attribute)
-    if not adopted:
-        msg = (
-            "Pretrained Borzoi has no human_head or mouse_head; "
-            f"expected the upstream borzoi-pytorch layout ({sorted(UPSTREAM_HEAD_ATTRIBUTES.values())})."
-        )
-        logger.error(msg)
-        raise ValueError(msg)
-    # Nothing upstream should reach for a head that now lives under _heads.
-    borzoi.enable_human_head = False
-    borzoi.enable_mouse_head = False
-    _attach_heads(borzoi, adopted)
-    return {species: int(cast(nn.Conv1d, head).out_channels) for species, head in adopted.items()}
-
-
 def _set_output_crop(borzoi: Borzoi, output_bins: int) -> None:
     """Make *borzoi* return exactly ``output_bins`` bins, in place of its upstream crop.
 
@@ -343,7 +314,9 @@ class BorzoiWrapper(BaseModel):
         Args:
             seq: Input sequence tensor (B, L, 4) (should match input_length)
             metadata: Metadata dict from GenomicRegionProvider.get_sequence()
-            species: For multi-species models, which species to return (None = all)
+            species: For species-keyed models (several heads, or any pretrained artifact),
+                which head to return (None = all); a species without a head raises before
+                inference. Ignored by a scratch single-head model.
             extract_design: If True, extract only bins corresponding to design region
 
         Returns:
@@ -366,7 +339,10 @@ class BorzoiWrapper(BaseModel):
         """
         from regrex.utils.sequence_utils import compute_output_bin_mapping, extract_sequence_signal
 
-        # Run model
+        # A species-keyed model rejects an absent species before running any head; a scratch
+        # single-head model ("head") carries no species identity and ignores it, like Enformer.
+        if not self.is_single_head:
+            self._check_species(species)
         output = self.forward(seq)
 
         # Handle multi-species output
@@ -379,11 +355,6 @@ class BorzoiWrapper(BaseModel):
                         extracted[sp] = extract_sequence_signal(sp_output, metadata, self._bin_size, self._input_length)
                     output = extracted
             else:
-                # Return specific species
-                if species not in output:
-                    msg = f"Species '{species}' not in model outputs. Available: {list(output.keys())}"
-                    logger.error(msg)
-                    raise ValueError(msg)
                 output = output[species]
                 if extract_design:
                     output = extract_sequence_signal(output, metadata, self._bin_size, self._input_length)
@@ -403,6 +374,13 @@ class BorzoiWrapper(BaseModel):
 
         return output, info
 
+    def _check_species(self, species: str | None) -> None:
+        """Raise unless *species* is ``None`` or one of this model's heads."""
+        if species is not None and species not in self.output_heads:
+            msg = f"Species '{species}' not in model outputs. Available: {list(self.output_heads)}"
+            logger.error(msg)
+            raise ValueError(msg)
+
     def forward_onehot(self, x: torch.Tensor, species: str | None = None) -> torch.Tensor:
         """
         Forward pass on one-hot input (design/generation path).
@@ -415,8 +393,9 @@ class BorzoiWrapper(BaseModel):
         x
             One-hot sequence, channels-last: ``(B, input_length, 4)``.
         species
-            For multi-species models, which species head to use.
-            Required when the model has multiple output heads.
+            Which species head to use. Required for species-keyed models (several
+            heads, or any pretrained artifact), where a species without a head raises.
+            Ignored by a scratch single-head model, whose head has no species.
 
         Returns
         -------
@@ -432,13 +411,11 @@ class BorzoiWrapper(BaseModel):
                 msg = f"Multi-species model requires 'species' argument. Available species: {list(self.output_heads.keys())}"
                 logger.error(msg)
                 raise ValueError(msg)
-            if species not in self.output_heads:
-                msg = f"Species '{species}' not in model outputs. Available: {list(self.output_heads.keys())}"
-                logger.error(msg)
-                raise ValueError(msg)
+            self._check_species(species)
         else:
-            # Single-species: use the single head name
-            species = next(iter(self.output_heads.keys()))
+            # Single-species scratch model: its one head ("head") has no species identity, so
+            # ``species`` is ignored, as for Enformer. Pretrained artifacts are species-keyed.
+            species = next(iter(self.output_heads))
         out = self._run_heads(x, [species])[species]
 
         # Transpose from (B, C, output_bins) to (B, output_bins, C)
@@ -453,40 +430,58 @@ class BorzoiWrapper(BaseModel):
         bin_size: int = BORZOI_DEFAULT_BIN_SIZE,
         output_bins: int = BORZOI_DEFAULT_OUTPUT_BINS,
         token: str | None = None,
+        revision: str | None = None,
         **kwargs,
     ):
         """
-        Load pretrained Borzoi model with target names from HuggingFace.
+        Load a pretrained Borzoi, verifying every saved tensor, with the target names of its heads.
+
+        The artifact's ``model.safetensors`` is loaded strictly through
+        :func:`~regrex.models._borzoi_loading.load_verified_borzoi`: the published
+        ``human_head.*`` / ``mouse_head.*`` names are translated exactly, every parameter and
+        persistent buffer must be present with its saved shape, and each live tensor is
+        compared with the saved one. The wrapper carries only the heads the artifact holds,
+        so ``johahi/borzoi-replicate-0`` is human-only and ``johahi/borzoi-replicate-0-mouse``
+        mouse-only; an absent species raises wherever it is requested. Outputs stay
+        species-keyed (``{species: (B, output_bins, C)}``) even with one head, and
+        ``forward_onehot`` needs ``species=``. The load record is
+        :attr:`~regrex.models.base.BaseModel.pretrained_load`.
 
         Args:
-            model_name: HuggingFace model identifier (default: johahi/borzoi-replicate-0)
-            targets_dir: Directory containing ``targets_<species>.txt`` for each head the
-                artifact holds. If None, uses the packaged ``regrex/data/borzoi_targets``.
+            model_name: Hugging Face repo id, or a local directory holding ``config.json``
+                and ``model.safetensors`` (default: johahi/borzoi-replicate-0).
+            targets_dir: Directory containing ``targets_<species>.txt`` for each head.
+                If None, uses the packaged ``regrex/data/borzoi_targets``.
             input_length: Input sequence length in base pairs
             bin_size: Base pairs per output bin
             output_bins: Number of output bins
+            token: Hugging Face token for a private repo; used for the download only.
+            revision: Hub commit, branch or tag to load (default: the repo's default
+                branch). The resolved commit is recorded either way.
             **kwargs: Additional kwargs (ignored, for compatibility)
 
         Returns:
-            BorzoiWrapper with the artifact's own heads: ``johahi/borzoi-replicate-*`` is
-            human-only, ``johahi/borzoi-replicate-*-mouse`` mouse-only. Outputs are
-            species-keyed, ``{species: (B, output_bins, C)}``.
+            BorzoiWrapper instance with verified pretrained weights
+
+        Raises:
+            ValueError: The artifact's tensors do not match the module exactly, or a head's
+                width differs from its target names.
+            FileNotFoundError: The artifact lacks its files, or a head has no targets file.
 
         Example:
             >>> wrapper = BorzoiWrapper.from_pretrained()
             >>> list(wrapper.output_heads)  # ['human']
             >>> wrapper.target_names["human"][:2]
         """
+        from regrex.models._borzoi_loading import load_verified_borzoi
+
         # Warn about unused kwargs (e.g., use_tf_gamma from Enformer configs)
         if kwargs:
             logger.debug(f"Ignoring unused kwargs for Borzoi: {list(kwargs.keys())}")
-        # Load pretrained Borzoi
         logger.info(f"Loading pretrained Borzoi model: {model_name}")
-        borzoi_model = Borzoi.from_pretrained(model_name, token=token)
-        borzoi_model.eval()
-        output_heads = _adopt_upstream_heads(borzoi_model)
+        borzoi_model, record = load_verified_borzoi(model_name, revision=revision, token=token)
+        heads = {species: int(head.out_channels) for species, head in borzoi_model._heads.items()}
 
-        # Determine targets directory
         if targets_dir is None:
             from importlib.resources import files
 
@@ -494,19 +489,22 @@ class BorzoiWrapper(BaseModel):
         else:
             targets_dir = Path(targets_dir)
 
-        if not targets_dir.exists():
-            logger.warning(f"Targets directory not found: {targets_dir}")
-            logger.warning("Target names will not be loaded. Specify targets_dir if needed.")
-
-        # Load target names for the heads the artifact holds
-        target_names = {}
-        for species in output_heads:
+        # Target names for the verified heads only; metadata for another species proves nothing.
+        target_names: dict[str, list[str]] = {}
+        for species, tracks in heads.items():
             target_file = targets_dir / f"targets_{species}.txt"
-            if target_file.exists():
-                target_names[species] = load_pretrained_target_names(target_file)
-                logger.info(f"Loaded {len(target_names[species])} {species} targets")
-            else:
-                logger.warning(f"Target file not found: {target_file}")
+            if not target_file.is_file():
+                msg = f"No target names for the pretrained {species!r} head: {target_file} does not exist."
+                logger.error(msg)
+                raise FileNotFoundError(msg)
+            names = load_pretrained_target_names(target_file)
+            if len(names) != tracks:
+                msg = (
+                    f"{target_file} names {len(names)} targets but the pretrained {species!r} head has {tracks} tracks."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            target_names[species] = names
 
         # Create wrapper instance without calling __init__
         # This avoids recreating the model
@@ -514,11 +512,12 @@ class BorzoiWrapper(BaseModel):
         nn.Module.__init__(wrapper)
 
         wrapper.model = borzoi_model
-        wrapper.output_heads = output_heads
-        # A pretrained head is a species, so outputs stay species-keyed even when the
-        # artifact holds one head (``johahi/borzoi-replicate-0`` is human-only).
+        wrapper.output_heads = heads
+        # Pretrained outputs stay species-keyed even with one verified head, so every
+        # consumer that selects a species from the dict rejects an absent one.
         wrapper.is_single_head = False
         wrapper._target_names = target_names
+        wrapper.pretrained_load = record
 
         # The pretrained Borzoi decides its own crop (``bins_to_return`` when
         # ``return_center_bins_only``, else the upstream default). The declared
@@ -539,8 +538,7 @@ class BorzoiWrapper(BaseModel):
         wrapper._output_bins = actual_output_bins
 
         logger.debug("Successfully loaded pretrained Borzoi")
-        logger.debug(f"  Output heads: {list(wrapper.output_heads.keys())}")
-        logger.debug(f"  Species with target names: {list(target_names.keys())}")
+        logger.debug(f"  Verified heads: {heads}")
         logger.debug(
             f"  Model specs: input_length={wrapper._input_length}, bin_size={wrapper._bin_size}, output_bins={wrapper._output_bins}"
         )
@@ -676,6 +674,9 @@ def load_borzoi_from_lightning_checkpoint(
     # Extract the underlying model
     model = lightning_module.model
     model.eval()
+    from regrex.models.checkpoint_utils import clear_pretrained_load
+
+    clear_pretrained_load(model)  # its weights are the checkpoint's, not a pretrained artifact's
 
     # Propagate metadata from the Lightning module to the model when missing.
     if hasattr(lightning_module, "target_names") and not hasattr(model, "target_names"):

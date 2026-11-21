@@ -846,15 +846,16 @@ class TestRealBorzoiCrop:
         assert not torch.equal(central, seen["bins"][:, start + 1 : start + 8])  # a one-bin shift is visible
         torch.testing.assert_close(seen["kept"], central, rtol=0, atol=0)
 
-    def test_from_pretrained_declares_the_actual_crop(self) -> None:
-        """``output_bins`` follows the crop the loaded model applies, and that crop becomes exact."""
+    def test_from_pretrained_declares_the_actual_crop(self, tmp_path) -> None:
+        """``output_bins`` follows the crop the loaded artifact applies, and that crop becomes exact."""
+        from borzoi_pytorch import Borzoi
+
         from regrex.models.output_crop import ExactOutputCrop
 
-        model = Borzoi.from_hparams(bins_to_return=6144, **self.TINY)
-        with patch("regrex.models.borzoi.Borzoi.from_pretrained", return_value=model):
-            wrapper = BorzoiWrapper.from_pretrained(output_bins=16384)
+        Borzoi.from_hparams(bins_to_return=6144, **self.TINY).save_pretrained(tmp_path / "a")  # human_head.*
+        wrapper = BorzoiWrapper.from_pretrained(str(tmp_path / "a"), output_bins=16384)
         assert wrapper.output_bins == 6144
-        assert isinstance(model.crop, ExactOutputCrop) and model.crop.target_length == 6144
+        assert isinstance(wrapper.model.crop, ExactOutputCrop) and wrapper.model.crop.target_length == 6144
 
 
 class TestUpstreamHeads:
@@ -870,48 +871,25 @@ class TestUpstreamHeads:
         assert wrapper.model._heads["human"].out_channels == 3
         assert wrapper.model._heads["mouse"].out_channels == 2
 
-    @pytest.mark.parametrize("enabled", [("human",), ("mouse",), ("human", "mouse")])
-    def test_from_pretrained_adopts_the_loaded_upstream_heads(self, enabled: tuple[str, ...]) -> None:
-        """The loaded human_head / mouse_head tensors become ``_heads.<species>`` unchanged."""
-        torch.manual_seed(0)
-        upstream = Borzoi.from_hparams(
-            enable_human_head="human" in enabled, enable_mouse_head="mouse" in enabled, **self.TINY
-        )
-        saved = {s: upstream.state_dict()[f"{s}_head.weight"].clone() for s in enabled}
-        with patch("regrex.models.borzoi.Borzoi.from_pretrained", return_value=upstream):
-            wrapper = BorzoiWrapper.from_pretrained()
-        assert list(wrapper.output_heads) == list(enabled)
-        assert not hasattr(wrapper.model, "human_head") and not hasattr(wrapper.model, "mouse_head")
-        for species, weight in saved.items():
-            torch.testing.assert_close(wrapper.model._heads[species].weight, weight, rtol=0, atol=0)
-            assert len(wrapper.target_names[species]) == wrapper.output_heads[species]
-        assert set(wrapper.target_names) == set(enabled)
-        assert not wrapper.is_single_head  # pretrained outputs stay species-keyed
-
-    def test_from_pretrained_rejects_a_module_without_upstream_heads(self) -> None:
-        upstream = Borzoi.from_hparams(enable_human_head=False, enable_mouse_head=False, **self.TINY)
-        with patch("regrex.models.borzoi.Borzoi.from_pretrained", return_value=upstream):
-            with pytest.raises(ValueError, match="no human_head or mouse_head"):
-                BorzoiWrapper.from_pretrained()
-
     @pytest.mark.slow
-    def test_adopted_heads_match_upstream_forward(self) -> None:
-        """Running the adopted heads gives exactly upstream ``Borzoi.forward``'s output for each species."""
+    @pytest.mark.parametrize("enabled", [("human",), ("mouse",), ("human", "mouse")])
+    def test_upstream_artifact_heads_load_and_match_upstream_forward(self, tmp_path, enabled) -> None:
+        """An artifact saved by upstream Borzoi (``human_head.*`` / ``mouse_head.*``) loads with its
+        own head tensors, and each species' output equals upstream ``Borzoi.forward`` exactly."""
         torch.manual_seed(0)
         upstream = Borzoi.from_hparams(
-            enable_human_head=True, enable_mouse_head=True, bins_to_return=16, **self.TINY
+            enable_human_head="human" in enabled, enable_mouse_head="mouse" in enabled, bins_to_return=16, **self.TINY
         ).eval()
+        upstream.save_pretrained(tmp_path / "a")
+        wrapper = BorzoiWrapper.from_pretrained(str(tmp_path / "a"), input_length=8192, output_bins=16).eval()
+        assert list(wrapper.output_heads) == list(enabled) and not wrapper.is_single_head
+        for species in enabled:
+            saved = upstream.state_dict()[f"{species}_head.weight"]
+            torch.testing.assert_close(wrapper.model._heads[species].weight, saved, rtol=0, atol=0)
         x = torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 8192)), NUM_BASES).float()
         with torch.no_grad():
-            expected = {
-                "human": upstream(x.transpose(1, 2), is_human=True).transpose(1, 2),
-                "mouse": upstream(x.transpose(1, 2), is_human=False).transpose(1, 2),
-            }
-        with patch("regrex.models.borzoi.Borzoi.from_pretrained", return_value=upstream):
-            wrapper = BorzoiWrapper.from_pretrained(input_length=8192, output_bins=16)
-        with torch.no_grad():
             got = wrapper(x)
-            onehot_mouse = wrapper.forward_onehot(x, species="mouse")
-        for species in ("human", "mouse"):
-            torch.testing.assert_close(got[species], expected[species], rtol=0, atol=0)
-        torch.testing.assert_close(onehot_mouse, expected["mouse"], rtol=0, atol=0)
+            for species in enabled:
+                expected = upstream(x.transpose(1, 2), is_human=species == "human").transpose(1, 2)
+                torch.testing.assert_close(got[species], expected, rtol=0, atol=0)
+                torch.testing.assert_close(wrapper.forward_onehot(x, species=species), expected, rtol=0, atol=0)
