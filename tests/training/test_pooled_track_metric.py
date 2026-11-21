@@ -15,7 +15,7 @@ import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
 
-from regrex.training.metrics import PooledTrackPearsonR2
+from regrex.training.metrics import PooledTrackPearsonR2, merge_track_moments
 
 B, L, C = 5, 11, 8
 
@@ -65,12 +65,10 @@ def _expected() -> tuple[np.ndarray, np.ndarray]:
     return _reference(preds.numpy(), target.numpy(), mask.numpy())
 
 
-# Raw float64 moments lose about 1e-16 * (mean / sd)**2 relative precision; track 1's 1e4 offset makes
-# that about 1e-9, well inside these tolerances and far below any selection-relevant difference.
 def _assert_matches(metric: PooledTrackPearsonR2, r_ref: np.ndarray, r2_ref: np.ndarray) -> None:
     r, r2 = metric.compute_per_track()
-    torch.testing.assert_close(r, torch.from_numpy(r_ref), equal_nan=True, rtol=1e-7, atol=1e-10)
-    torch.testing.assert_close(r2, torch.from_numpy(r2_ref), equal_nan=True, rtol=1e-7, atol=1e-10)
+    torch.testing.assert_close(r, torch.from_numpy(r_ref), equal_nan=True, rtol=1e-9, atol=1e-12)
+    torch.testing.assert_close(r2, torch.from_numpy(r2_ref), equal_nan=True, rtol=1e-9, atol=1e-12)
     out = metric.compute()
     track_r, track_r2 = np.nanmean(r_ref), np.nanmean(r2_ref)
     torch.testing.assert_close(out["track_r"], torch.tensor(track_r, dtype=torch.float32))
@@ -128,7 +126,7 @@ def test_reset_and_track_count_mismatch():
         metric.update(preds[..., :3], target[..., :3], mask[..., :3])
     metric.reset()
     metric.update(preds[..., :3], target[..., :3], mask[..., :3])
-    assert metric.count.shape == (3,)
+    assert metric.moments.shape == (7, 3)
 
 
 def test_fully_masked_batch_contributes_nothing():
@@ -137,6 +135,48 @@ def test_fully_masked_batch_contributes_nothing():
     metric.update(preds[:1] * 0, target[:1] * 0, torch.zeros_like(mask[:1]))  # placeholder update
     metric.update(preds, target, mask)
     _assert_matches(metric, *_expected())
+
+
+def _near_constant(sequences: int = 1) -> tuple[torch.Tensor, torch.Tensor]:
+    """Float32 ones over 6,144 bins with the first bin of the last sequence raised by 1e-7."""
+    y = torch.ones(sequences, 6144, 1)
+    y[-1, 0, 0] += 1e-7
+    return y.clone(), y
+
+
+@pytest.mark.parametrize("sequences", [1, 2])
+def test_tiny_positive_variance_with_an_exact_fit_scores_one(sequences):
+    """Raw moments cancel this variance to zero (r NaN, weighted NaN); centred moments keep it (review T81-R1)."""
+    preds, target = _near_constant(sequences)
+    metric = PooledTrackPearsonR2()
+    for row in range(sequences):  # with two sequences, a constant batch merges with a varying one
+        metric.update(preds[row : row + 1], target[row : row + 1])
+    r, r2 = metric.compute_per_track()
+    torch.testing.assert_close(r, torch.tensor([1.0], dtype=torch.float64))
+    torch.testing.assert_close(r2, torch.tensor([1.0], dtype=torch.float64))
+    torch.testing.assert_close(metric.compute()["weighted_r_r2"], torch.tensor(1.25))
+
+
+def test_merge_of_rank_states_matches_one_state():
+    preds, target, mask = _data()
+    whole = PooledTrackPearsonR2()
+    whole.update(preds, target, mask)
+    parts = [PooledTrackPearsonR2() for _ in range(3)]
+    for part, rows in zip(parts, (slice(0, 1), slice(1, 4), slice(4, 5)), strict=True):
+        part.update(preds[rows], target[rows], mask[rows])
+    merged = merge_track_moments(torch.stack([part.moments for part in parts]))
+    torch.testing.assert_close(merged, whole.moments, equal_nan=True, rtol=1e-10, atol=1e-12)
+
+
+def test_constant_tracks_keep_exactly_zero_spread_across_merges():
+    target = torch.full((4, 9, 2), 0.1)
+    preds = torch.full((4, 9, 2), 0.3)
+    metric = PooledTrackPearsonR2()
+    for row in range(4):
+        metric.update(preds[row : row + 1], target[row : row + 1])
+    assert torch.count_nonzero(metric.moments[3:6]) == 0  # S_pp, S_yy, S_py
+    r, r2 = metric.compute_per_track()
+    assert torch.isnan(r).all() and (r2 == 0).all()
 
 
 # ---------------------------------------------------------------------------
@@ -178,5 +218,5 @@ def test_two_rank_merge_matches_reference(tmp_path):
     r_ref, r2_ref = _expected()
     for rank in range(_WORLD_SIZE):
         r, r2 = torch.load(out_dir / f"rank{rank}.pt")
-        torch.testing.assert_close(r, torch.from_numpy(r_ref), equal_nan=True, rtol=1e-7, atol=1e-10)
-        torch.testing.assert_close(r2, torch.from_numpy(r2_ref), equal_nan=True, rtol=1e-7, atol=1e-10)
+        torch.testing.assert_close(r, torch.from_numpy(r_ref), equal_nan=True, rtol=1e-9, atol=1e-12)
+        torch.testing.assert_close(r2, torch.from_numpy(r2_ref), equal_nan=True, rtol=1e-9, atol=1e-12)

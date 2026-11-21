@@ -401,6 +401,42 @@ class PearsonCorrMeanAcrossBatchPerTarget(PearsonCorrAcrossBatchPerTarget):
         return super().compute().mean()  # scalar
 
 
+# Rows of PooledTrackPearsonR2's moment state, one column per track.
+_COUNT, _MEAN_P, _MEAN_Y, _S_PP, _S_YY, _S_PY, _SSE = range(7)
+
+
+def merge_track_moments(moments: torch.Tensor) -> torch.Tensor:
+    """Merge stacked ``(K, 7, C)`` per-track moments into one ``(7, C)`` state (Chan et al.).
+
+    Each slice holds a count, the two means, the centred sums of squares and cross-products
+    and the squared error of disjoint data; this is :class:`PooledTrackPearsonR2`'s rank
+    reduction and batch accumulation. Centred sums never subtract two large raw moments, so a
+    small positive variance survives, and data with equal means keep exactly-zero spreads.
+    """
+    merged = moments[0].clone()
+    for other in moments[1:]:
+        merged = _merge_pair(merged, other)
+    return merged
+
+
+def _merge_pair(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    n_a, n_b = a[_COUNT], b[_COUNT]
+    n = n_a + n_b
+    weight_b = n_b / n.clamp(min=1)
+    delta_p = b[_MEAN_P] - a[_MEAN_P]
+    delta_y = b[_MEAN_Y] - a[_MEAN_Y]
+    between = n_a * weight_b  # n_a * n_b / n
+    merged = torch.empty_like(a)
+    merged[_COUNT] = n
+    merged[_MEAN_P] = a[_MEAN_P] + delta_p * weight_b
+    merged[_MEAN_Y] = a[_MEAN_Y] + delta_y * weight_b
+    merged[_S_PP] = a[_S_PP] + b[_S_PP] + delta_p * delta_p * between
+    merged[_S_YY] = a[_S_YY] + b[_S_YY] + delta_y * delta_y * between
+    merged[_S_PY] = a[_S_PY] + b[_S_PY] + delta_p * delta_y * between
+    merged[_SSE] = a[_SSE] + b[_SSE]
+    return merged
+
+
 class PooledTrackPearsonR2(torchmetrics.Metric):
     """Per-track Pearson r and R² pooled over every valid position, as in Borzoi training.
 
@@ -412,10 +448,11 @@ class PooledTrackPearsonR2(torchmetrics.Metric):
     nonfinite squared error scores NaN. Values are computed in the space the targets are
     stored in; no transform is applied.
 
-    The state is float64 sufficient statistics per track (count, sums, sums of squares and
-    products, squared error, and target/prediction extrema), summed (or min/max-reduced)
-    across ranks; no per-position values are stored, so memory is ``O(C)``. Centring the raw
-    moments costs about ``1e-16 * (mean / sd)**2`` relative precision per track.
+    The state is one float64 ``(7, C)`` tensor of per-track sufficient statistics: count,
+    means, centred sums of squares and cross-products, and squared error. Each batch is
+    centred on its first valid value per track, as baskerville does, so a constant track has
+    exactly zero spread; batches and ranks merge with Chan's formula
+    (:func:`merge_track_moments`). No per-position values are stored, so memory is ``O(C)``.
 
     :meth:`compute` returns the track means (``nanmean`` over tracks) logged as
     ``track_r`` and ``track_r2``, and the selection score
@@ -431,19 +468,8 @@ class PooledTrackPearsonR2(torchmetrics.Metric):
 
     # Bounds each float64 temporary at 32 MiB (or one track if a track is larger).
     _chunk_elements: int = 1 << 22
-    _sum_states: tuple[str, ...] = ("count", "sum_p", "sum_y", "sum_pp", "sum_yy", "sum_py", "sse")
 
-    count: torch.Tensor
-    sum_p: torch.Tensor
-    sum_y: torch.Tensor
-    sum_pp: torch.Tensor
-    sum_yy: torch.Tensor
-    sum_py: torch.Tensor
-    sse: torch.Tensor
-    y_min: torch.Tensor
-    y_max: torch.Tensor
-    p_min: torch.Tensor
-    p_max: torch.Tensor
+    moments: torch.Tensor
 
     def __init__(self, r_weight: float = 1.0, r2_weight: float = 0.25) -> None:
         """Initialize the metric.
@@ -456,26 +482,8 @@ class PooledTrackPearsonR2(torchmetrics.Metric):
         super().__init__()
         self.r_weight = float(r_weight)
         self.r2_weight = float(r2_weight)
-        # The track count is only known at the first update, so states start empty.
-        for name in self._sum_states:
-            self.add_state(name, default=torch.zeros(0, dtype=torch.float64), dist_reduce_fx="sum")
-        for name in ("y_min", "p_min"):
-            self.add_state(name, default=torch.zeros(0, dtype=torch.float64), dist_reduce_fx="min")
-        for name in ("y_max", "p_max"):
-            self.add_state(name, default=torch.zeros(0, dtype=torch.float64), dist_reduce_fx="max")
-
-    def _ensure_states(self, num_tracks: int, device: torch.device) -> None:
-        if self.count.numel() == num_tracks:
-            return
-        if self.count.numel() != 0:
-            message = f"PooledTrackPearsonR2 accumulated {self.count.numel()} tracks; got a batch with {num_tracks}."
-            logger.error(message)
-            raise ValueError(message)
-        zeros = torch.zeros(num_tracks, dtype=torch.float64, device=device)
-        for name in self._sum_states:
-            setattr(self, name, zeros.clone())
-        self.y_min, self.p_min = torch.full_like(zeros, torch.inf), torch.full_like(zeros, torch.inf)
-        self.y_max, self.p_max = torch.full_like(zeros, -torch.inf), torch.full_like(zeros, -torch.inf)
+        # The track count is only known at the first update, so the state starts empty.
+        self.add_state("moments", default=torch.zeros(7, 0, dtype=torch.float64), dist_reduce_fx=merge_track_moments)
 
     @torch.no_grad()
     def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
@@ -493,50 +501,50 @@ class PooledTrackPearsonR2(torchmetrics.Metric):
             )
             logger.error(message)
             raise ValueError(message)
-        rows = preds.shape[0] * preds.shape[1]
-        num_tracks = preds.shape[2]
-        self._ensure_states(num_tracks, preds.device)
+        rows, num_tracks = preds.shape[0] * preds.shape[1], preds.shape[2]
+        if self.moments.shape[1] == 0:
+            self.moments = torch.zeros(7, num_tracks, dtype=torch.float64, device=preds.device)
+        elif self.moments.shape[1] != num_tracks:
+            message = f"PooledTrackPearsonR2 accumulated {self.moments.shape[1]} tracks; got a batch with {num_tracks}."
+            logger.error(message)
+            raise ValueError(message)
         if rows == 0:
             return
+        batch = torch.zeros_like(self.moments)
         chunk = max(1, self._chunk_elements // rows)
         for start in range(0, num_tracks, chunk):
             sl = slice(start, start + chunk)
             p = preds[..., sl].reshape(rows, -1).double()
             y = target[..., sl].reshape(rows, -1).double()
             if mask is None:
-                self.count[sl] += rows
-                p_lo, p_hi, y_lo, y_hi = p, p, y, y
+                valid = torch.ones_like(p, dtype=torch.bool)
             else:
                 valid = mask[..., sl].reshape(rows, -1).bool()
-                self.count[sl] += valid.sum(dim=0)
-                # Masked positions contribute zero to every sum and never set an extremum.
-                p, y = torch.where(valid, p, 0.0), torch.where(valid, y, 0.0)
-                p_lo, y_lo = torch.where(valid, p, torch.inf), torch.where(valid, y, torch.inf)
-                p_hi, y_hi = torch.where(valid, p, -torch.inf), torch.where(valid, y, -torch.inf)
-            self.sum_p[sl] += p.sum(dim=0)
-            self.sum_y[sl] += y.sum(dim=0)
-            self.sum_pp[sl] += (p * p).sum(dim=0)
-            self.sum_yy[sl] += (y * y).sum(dim=0)
-            self.sum_py[sl] += (p * y).sum(dim=0)
-            self.sse[sl] += (y - p).square().sum(dim=0)
-            self.p_min[sl] = torch.minimum(self.p_min[sl], p_lo.amin(dim=0))
-            self.p_max[sl] = torch.maximum(self.p_max[sl], p_hi.amax(dim=0))
-            self.y_min[sl] = torch.minimum(self.y_min[sl], y_lo.amin(dim=0))
-            self.y_max[sl] = torch.maximum(self.y_max[sl], y_hi.amax(dim=0))
+            n = valid.sum(dim=0).double()
+            divisor = n.clamp(min=1)
+            # Centre on the first valid value so a constant track has exactly zero spread.
+            first = valid.int().argmax(dim=0, keepdim=True)
+            mean_p = p.gather(0, first)[0] + torch.where(valid, p - p.gather(0, first), 0.0).sum(dim=0) / divisor
+            mean_y = y.gather(0, first)[0] + torch.where(valid, y - y.gather(0, first), 0.0).sum(dim=0) / divisor
+            dp = torch.where(valid, p - mean_p, 0.0)
+            dy = torch.where(valid, y - mean_y, 0.0)
+            batch[_COUNT, sl] = n
+            batch[_MEAN_P, sl] = torch.where(n > 0, mean_p, 0.0)
+            batch[_MEAN_Y, sl] = torch.where(n > 0, mean_y, 0.0)
+            batch[_S_PP, sl] = (dp * dp).sum(dim=0)
+            batch[_S_YY, sl] = (dy * dy).sum(dim=0)
+            batch[_S_PY, sl] = (dp * dy).sum(dim=0)
+            batch[_SSE, sl] = torch.where(valid, (y - p).square(), 0.0).sum(dim=0)
+        self.moments = _merge_pair(self.moments, batch)
 
     def compute_per_track(self) -> tuple[torch.Tensor, torch.Tensor]:
         """Return float64 per-track ``(r, r2)``, each ``(C,)``; empty before any update."""
-        n = self.count
-        divisor = n.clamp(min=1)
-        # Extrema make a constant input exactly zero-variance, as baskerville's centring does.
-        spp = torch.where(self.p_min == self.p_max, 0.0, (self.sum_pp - self.sum_p.square() / divisor).clamp(min=0))
-        syy = torch.where(self.y_min == self.y_max, 0.0, (self.sum_yy - self.sum_y.square() / divisor).clamp(min=0))
-        spy = self.sum_py - self.sum_p * self.sum_y / divisor
+        n, spp, syy, spy, sse = (self.moments[i] for i in (_COUNT, _S_PP, _S_YY, _S_PY, _SSE))
         paired = n >= 2
         nan = torch.full_like(n, torch.nan)
         r = torch.where(paired & (spp > 0) & (syy > 0), spy / (spp * syy).sqrt(), nan)
-        r2 = torch.where(syy == 0, (self.sse == 0).double(), 1 - self.sse / syy)
-        r2 = torch.where(paired & self.sse.isfinite(), r2, nan)
+        r2 = torch.where(syy == 0, (sse == 0).double(), 1 - sse / syy)
+        r2 = torch.where(paired & sse.isfinite(), r2, nan)
         return r, r2
 
     def compute(self) -> dict[str, torch.Tensor]:
