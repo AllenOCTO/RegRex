@@ -815,6 +815,28 @@ class TestGradientCheckpointing:
         assert kept_ckpt < kept_plain / 2, (kept_ckpt, kept_plain)
 
     @pytest.mark.slow
+    def test_training_mode_updates_batchnorm_statistics_once(self) -> None:
+        """In training mode (dropout, BatchNorm batch statistics) a step matches the plain model exactly,
+        including the BatchNorm running statistics that the backward-pass recompute must not update again."""
+        plain, checkpointed = self._pair()
+        plain.train()
+        checkpointed.train()
+        tokens = torch.randint(0, NUM_BASES, (2, self.TINY["input_length"]))
+        torch.manual_seed(1)
+        out_plain, grads_plain, _ = self._step(plain, tokens)
+        torch.manual_seed(1)
+        out_ckpt, grads_ckpt, _ = self._step(checkpointed, tokens)
+        torch.testing.assert_close(out_ckpt, out_plain)
+        for name, grad in grads_plain.items():
+            torch.testing.assert_close(grads_ckpt[name], grad, msg=name)
+        buffers_plain = dict(plain.named_buffers())
+        stats = [name for name in buffers_plain if "running_" in name or "num_batches_tracked" in name]
+        assert stats
+        for name, buffer in checkpointed.named_buffers():
+            torch.testing.assert_close(buffer, buffers_plain[name], msg=name)
+        assert all(m.momentum == 0.1 for m in checkpointed.modules() if isinstance(m, torch.nn.BatchNorm1d))
+
+    @pytest.mark.slow
     def test_disable_gradient_checkpointing_keeps_activations_again(self) -> None:
         plain, checkpointed = self._pair()
         tokens = torch.randint(0, NUM_BASES, (1, self.TINY["input_length"]))

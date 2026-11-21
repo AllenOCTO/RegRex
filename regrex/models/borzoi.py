@@ -1,5 +1,7 @@
 """Borzoi wrapper."""
 
+import contextlib
+from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
 from typing import cast
@@ -30,16 +32,48 @@ BORZOI_HEAD_IN_CHANNELS: int = 1920
 UPSTREAM_HEAD_ATTRIBUTES: dict[str, str] = {"human": "human_head", "mouse": "mouse_head"}
 
 
+@contextlib.contextmanager
+def _frozen_batchnorm_statistics(module: nn.Module) -> Iterator[None]:
+    """Keep every BatchNorm running statistic in *module* unchanged while the block runs.
+
+    Checkpointing runs a block's forward a second time in the backward pass. In training
+    mode BatchNorm normalizes with batch statistics, so the recomputed output is the same,
+    but it would update ``running_mean`` / ``running_var`` / ``num_batches_tracked`` again.
+    A momentum of 0 makes that update a no-op; the counter is restored afterwards.
+    """
+    norms = [m for m in module.modules() if isinstance(m, nn.modules.batchnorm._BatchNorm)]
+    saved = [
+        (norm.momentum, None if norm.num_batches_tracked is None else norm.num_batches_tracked.clone())
+        for norm in norms
+    ]
+    for norm in norms:
+        norm.momentum = 0.0
+    try:
+        yield
+    finally:
+        for norm, (momentum, tracked) in zip(norms, saved, strict=True):
+            norm.momentum = momentum
+            if tracked is not None and norm.num_batches_tracked is not None:
+                norm.num_batches_tracked.copy_(tracked)
+
+
 def _checkpointed_forward(module: nn.Module, *args: torch.Tensor) -> torch.Tensor:
     """Run *module*'s own ``forward`` under non-reentrant activation checkpointing while autograd records.
 
-    Its activations are recomputed in the backward pass instead of being kept. Without
-    gradients (inference, ``torch.no_grad``) the module runs directly.
+    Its activations are recomputed in the backward pass instead of being kept; dropout masks
+    are reproduced (the RNG state is restored) and BatchNorm statistics are updated once.
+    Without gradients (inference, ``torch.no_grad``) the module runs directly.
     """
     forward = type(module).forward
     if not torch.is_grad_enabled():
         return forward(module, *args)
-    return checkpoint(forward, module, *args, use_reentrant=False)
+    return checkpoint(
+        forward,
+        module,
+        *args,
+        use_reentrant=False,
+        context_fn=lambda: (contextlib.nullcontext(), _frozen_batchnorm_statistics(module)),
+    )
 
 
 def _checkpoint_segments(borzoi: Borzoi) -> list[nn.Module]:
