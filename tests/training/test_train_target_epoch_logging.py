@@ -472,7 +472,9 @@ def test_ddp_epoch_values_and_collectives_with_absent_species_and_empty_rank_sup
             total = sum(sum(step[sp][r]) for step in DDP_PLANS[plan] if sp in step for r in (0, 1))
             truncation = (total / 2) / (total // 2)
             assert truncation != 1, "the rows must expose the truncation"
-            torch.testing.assert_close(torch.tensor(logged[f"train__corr__{sp}_epoch"]), observed.mean() * truncation)
+            # A per-species key logged per epoch only (one-species steps, #664) carries no ``_epoch`` suffix.
+            aggregate = logged.get(f"train__corr__{sp}_epoch", logged.get(f"train__corr__{sp}"))
+            torch.testing.assert_close(torch.tensor(aggregate), observed.mean() * truncation)
         assert not any(key.startswith("train__corr__dog") for key in logged)
         assert not any(key.count("__") == 3 and key.endswith("_step") for key in logged)
 
