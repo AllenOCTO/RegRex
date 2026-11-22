@@ -578,6 +578,13 @@ class BaseLightningModule(L.LightningModule):
         per_species_on_step = not (single_species_steps and len(self.species) > 1)
         total_loss = torch.tensor(0.0, device=self.device)
         counts = {sp: supervised_count(self.loss_fn, masks[sp]) for sp in losses}
+        # A one-species DDP step combines its ranks into the one-process loss (see
+        # _global_one_species_loss); the species' loss is logged from that global value too, so
+        # per-species epoch losses do not depend on the GPU count.
+        global_step = None
+        if single_species_steps and self.trainer.world_size > 1:
+            (one_species,) = losses
+            global_step = self._global_one_species_loss(losses[one_species], counts[one_species])
         for sp in self.species:
             if sp not in losses:
                 if is_train:
@@ -607,12 +614,12 @@ class BaseLightningModule(L.LightningModule):
             loss_val = losses[sp]
             self.log(
                 f"{prefix}__loss__{sp}",
-                loss_val,
+                loss_val if global_step is None else global_step[1],
                 prog_bar=False,
                 on_step=is_train and per_species_on_step,
                 on_epoch=True,
                 sync_dist=True,
-                batch_size=counts[sp],
+                batch_size=counts[sp] if global_step is None else global_step[2],
             )
             total_loss = total_loss + loss_val
 
@@ -663,9 +670,8 @@ class BaseLightningModule(L.LightningModule):
         # step under DDP also weights ranks by their supervised units (see below).
         logged_loss = supervised_weighted_mean(losses, counts).detach()
         logged_count = sum(counts.values())
-        if single_species_steps and self.trainer.world_size > 1:
-            (sp,) = losses
-            avg_loss, logged_loss, logged_count = self._global_one_species_loss(avg_loss, counts[sp])
+        if global_step is not None:
+            avg_loss, logged_loss, logged_count = global_step
         self.log(
             f"{prefix}__loss",
             logged_loss,

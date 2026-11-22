@@ -233,6 +233,13 @@ def test_ddp_that_cannot_skip_changing_heads_fails_before_training(tmp_path, fin
         _fit(tmp_path, find_unused_parameters=find_unused_parameters, static_graph=static_graph, epochs=1)
 
 
+def _human_epoch_loss(rows: list[dict]) -> float:
+    """The logged per-species epoch loss; epoch-only keys carry no suffix (see the logging test)."""
+    values = [float(r[k]) for r in rows for k in ("train__loss__human", "train__loss__human_epoch") if r.get(k)]
+    (value,) = values
+    return value
+
+
 @pytest.mark.parametrize("species", [("human", "mouse"), ("human",)], ids=["two-species", "one-species"])
 @pytest.mark.parametrize("devices", [1, 2])
 def test_uneven_rank_batches_give_the_one_process_update_and_step_loss(tmp_path, devices, species):
@@ -269,6 +276,7 @@ def test_uneven_rank_batches_give_the_one_process_update_and_step_loss(tmp_path,
     rows = list(csv.DictReader((tmp_path / "csv" / "version_0" / "metrics.csv").open()))
     (logged,) = [r["train__loss_step"] for r in rows if r.get("train__loss_step") and int(r["step"]) == human_step]
     assert float(logged) == pytest.approx(3.0)
+    assert _human_epoch_loss(rows) == pytest.approx(3.0)
 
 
 @pytest.mark.parametrize(("species_batching", "per_species_step_columns"), [("single", False), ("paired", True)])
@@ -316,6 +324,7 @@ def test_uneven_rank_batches_with_a_sum_loss_give_the_one_process_update_and_ste
     rows = list(csv.DictReader((tmp_path / "csv" / "version_0" / "metrics.csv").open()))
     (logged,) = [r["train__loss_step"] for r in rows if r.get("train__loss_step") and int(r["step"]) == human_step]
     assert float(logged) == pytest.approx(12.0)
+    assert _human_epoch_loss(rows) == pytest.approx(12.0)  # local rank sums would give 6.667 on two ranks
 
 
 @pytest.mark.parametrize(
