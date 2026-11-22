@@ -24,6 +24,11 @@ from regrex.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 
+def state_dtype(device: torch.device) -> torch.dtype:
+    """Accumulation dtype on *device*: float64, or float32 where float64 is unsupported (Apple MPS)."""
+    return torch.float32 if device.type == "mps" else torch.float64
+
+
 @dataclass(frozen=True)
 class _Slot:
     """One per-target metric's place in the flat state: ``C`` sums, then rows, then batches."""
@@ -66,7 +71,7 @@ class TargetEpochSums:
             slot = _Slot(key, tuple(names), offset)
             self._slots[key] = slot
             offset = slot.end
-        self._state = torch.zeros(offset, dtype=torch.float64)
+        self._state = torch.zeros(offset, dtype=state_dtype(torch.device("cpu")))
 
     def reset(self) -> None:
         """Zero every sum, keeping the registered layout."""
@@ -94,25 +99,33 @@ class TargetEpochSums:
             )
             logger.error(message)
             raise ValueError(message)
-        if self._state.device != value.device:
-            self._state = self._state.to(value.device)
-        weights = value.new_tensor(float(rows), dtype=torch.float64)
-        self._state[slot.offset : slot.end - 2] += value.to(torch.float64) * weights
+        self._move_to(value.device)
+        self._state[slot.offset : slot.end - 2] += value.to(self._state.dtype) * float(rows)
         self._state[slot.end - 2] += rows
         self._state[slot.end - 1] += 1
 
-    def compute(self, reduce_sum: Callable[[torch.Tensor], torch.Tensor]) -> dict[str, torch.Tensor]:
+    def _move_to(self, device: torch.device) -> None:
+        if self._state.device != device:
+            self._state = self._state.to(device=device, dtype=state_dtype(device))
+
+    def compute(
+        self, reduce_sum: Callable[[torch.Tensor], torch.Tensor], device: torch.device | None = None
+    ) -> dict[str, torch.Tensor]:
         """Reduce the state once across ranks and return the epoch value of each target.
 
         Args:
             reduce_sum: Sums a tensor over ranks, such as
                 ``lambda t: strategy.reduce(t, reduce_op="sum")``. Every rank must call
                 :meth:`compute` with the same registered slots.
+            device: Where to hold the state for the reduction (the collective backend's
+                device); the accumulation dtype follows it, see :func:`state_dtype`.
 
         Returns:
             ``{"<key>__<name>_epoch": value}`` in registration and target order, as float32
             scalars. Slots no batch reached on any rank are left out.
         """
+        if device is not None:
+            self._move_to(device)  # a collective backend needs the state on its device, even if no batch arrived
         state = reduce_sum(self._state.clone()).cpu()
         epoch: dict[str, torch.Tensor] = {}
         for slot in self._slots.values():

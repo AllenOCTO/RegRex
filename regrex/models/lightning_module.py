@@ -44,6 +44,7 @@ e.g. ``train__corr__human``, ``val__corr__mouse__track1``.
 """
 
 import copy
+import re
 import warnings
 from collections.abc import Mapping
 from typing import Any, Literal, cast
@@ -72,20 +73,6 @@ from regrex.training.target_epoch_metrics import TargetEpochSums
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
-
-
-def _ignore_reduced_target_sync_advice() -> None:
-    """Silence Lightning's ``sync_dist=True`` advice for the already-reduced per-target train keys.
-
-    :class:`TargetEpochSums` reduces those values across ranks before they are logged with
-    ``sync_dist=False``, so the advice does not apply; Lightning would print it once per target
-    key, thousands of lines for a Borzoi head. Other keys keep the warning.
-    """
-    warnings.filterwarnings(
-        "ignore",
-        message=r"It is recommended to use `self\.log\('train__[^']*_epoch'",
-        category=PossibleUserWarning,
-    )
 
 
 def _to_plain(obj: object) -> Any:
@@ -218,6 +205,7 @@ class BaseLightningModule(L.LightningModule):
 
         # Built from the final targets and metrics at the start of each training epoch.
         self._train_target_sums: TargetEpochSums | None = None
+        self._target_sync_advice: warnings.catch_warnings | None = None
 
         # A loaded checkpoint arrives in eval mode, and Lightning keeps submodule modes.
         self.train()
@@ -709,8 +697,38 @@ class BaseLightningModule(L.LightningModule):
             self._train_target_sums = TargetEpochSums(self._train_target_slots())
         return self._train_target_sums
 
+    def _silence_target_sync_advice(self, keys: list[str]) -> None:
+        """Hide Lightning's ``sync_dist=True`` advice for exactly these already-reduced keys.
+
+        The values were reduced across ranks by :class:`TargetEpochSums` before being logged
+        with ``sync_dist=False``; Lightning would still advise syncing once per key, thousands
+        of lines for a Borzoi head. The advice is emitted after this hook, when Lightning
+        collects the epoch's metrics, so the filter stays until the next epoch starts or
+        training ends; any other key keeps its warning.
+        """
+        self._restore_warning_filters()
+        context = warnings.catch_warnings()
+        context.__enter__()
+        names = "|".join(re.escape(key) for key in keys)
+        warnings.filterwarnings(
+            "ignore", message=rf"It is recommended to use `self\.log\('(?:{names})',", category=PossibleUserWarning
+        )
+        self._target_sync_advice = context
+
+    def _restore_warning_filters(self) -> None:
+        if self._target_sync_advice is not None:
+            self._target_sync_advice.__exit__(None, None, None)
+            self._target_sync_advice = None
+
+    def on_train_end(self) -> None:
+        self._restore_warning_filters()
+
+    def teardown(self, stage: str) -> None:
+        self._restore_warning_filters()
+
     def on_train_epoch_start(self) -> None:
         """Start empty per-target sums for the epoch, in the same layout on every rank."""
+        self._restore_warning_filters()
         self._train_target_sums = TargetEpochSums(self._train_target_slots())
 
     def on_train_epoch_end(self) -> None:
@@ -721,9 +739,9 @@ class BaseLightningModule(L.LightningModule):
         sync_dist=True)``, under the same ``<key>_epoch`` name.
         """
         sums = self._train_target_epoch_sums()
-        epoch = sums.compute(lambda state: self.trainer.strategy.reduce(state.to(self.device), reduce_op="sum"))
+        epoch = sums.compute(lambda state: self.trainer.strategy.reduce(state, reduce_op="sum"), device=self.device)
         if epoch:
-            _ignore_reduced_target_sync_advice()
+            self._silence_target_sync_advice(list(epoch))
         for key, value in epoch.items():
             self.log(key, value, prog_bar=False, on_step=False, on_epoch=True, sync_dist=False)
         sums.reset()

@@ -8,6 +8,7 @@ there is zeroed first.
 """
 
 import json
+import warnings
 from datetime import timedelta
 from pathlib import Path
 
@@ -18,13 +19,14 @@ import torch.distributed as dist
 from lightning.pytorch.callbacks import Callback
 from lightning.pytorch.loggers import Logger
 from lightning.pytorch.strategies import DDPStrategy
+from lightning.pytorch.utilities.warnings import PossibleUserWarning
 from torch.utils.data import DataLoader, Dataset, Sampler
 
 from regrex.models.base import ModelConstraints
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.training.batch_utils import process_multi_batch, process_single_batch, supervised_rows
 from regrex.training.metrics import PearsonCorrAcrossBatchPerTarget
-from regrex.training.target_epoch_metrics import TargetEpochSums
+from regrex.training.target_epoch_metrics import TargetEpochSums, state_dtype
 from tests.models.lightning_helpers import end_train_epoch
 
 INPUT_LENGTH = 16
@@ -479,28 +481,59 @@ def test_ddp_epoch_values_and_collectives_with_absent_species_and_empty_rank_sup
         assert not any(key.count("__") == 3 and key.endswith("_step") for key in logged)
 
 
-@pytest.mark.parametrize(
-    ("key", "silenced"),
-    [
-        ("train__corr__human__h0_epoch", True),
-        ("train__corr__h0_epoch", True),
-        ("val__corr__h0", False),
-        ("train__loss", False),
-    ],
-)
-def test_only_the_already_reduced_target_keys_skip_lightnings_sync_advice(key, silenced):
-    """Lightning advises ``sync_dist=True`` once per unsynced epoch key; the target keys are reduced already."""
-    import warnings
-
-    from lightning.pytorch.utilities.warnings import PossibleUserWarning
-
-    from regrex.models.lightning_module import _ignore_reduced_target_sync_advice
-
-    message = (
+def _advice(key: str) -> str:
+    return (
         f"It is recommended to use `self.log({key!r}, ..., sync_dist=True)` when logging on epoch level in "
         "distributed setting to accumulate the metric across devices."
     )
-    with warnings.catch_warnings(record=True) as caught:
-        _ignore_reduced_target_sync_advice()
-        warnings.warn(message, PossibleUserWarning, stacklevel=1)
-    assert (not caught) is silenced
+
+
+def _warned(key: str) -> bool:
+    with warnings.catch_warnings(record=True) as caught:  # keeps the current filters
+        warnings.warn(_advice(key), PossibleUserWarning, stacklevel=1)
+    return bool(caught)
+
+
+def test_only_the_logged_target_keys_skip_lightnings_sync_advice_until_restored():
+    """Lightning advises ``sync_dist=True`` once per unsynced epoch key; only the already-reduced target keys skip it."""
+    module = _module(["h0"], "test")
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")  # every advice shows unless the module's filter, inserted ahead, hides it
+        module._silence_target_sync_advice(["train__corr__h0_epoch"])
+        assert not _warned("train__corr__h0_epoch")
+        assert _warned("train__loss_epoch")  # an unrelated train key keeps the advice
+        assert _warned("train__corr__h1_epoch")  # so does a per-target key that was not logged
+        assert _warned("val__corr__h0")
+        module._restore_warning_filters()
+        assert _warned("train__corr__h0_epoch")
+
+
+def test_fit_leaves_the_global_warning_filters_unchanged():
+    module = _module(["a", "b"], "test")
+    before = list(warnings.filters)
+    _trainer(_Recorder(), epochs=2).fit(
+        module, train_dataloaders=DataLoader(_Batches([_batch(4, 2, [True] * 4, seed=1)]), batch_size=None)
+    )
+    assert warnings.filters == before
+    assert module._target_sync_advice is None
+
+
+def test_state_dtype_avoids_float64_where_the_device_lacks_it():
+    assert state_dtype(torch.device("cpu")) == torch.float64
+    assert state_dtype(torch.device("cuda", 0)) == torch.float64
+    assert state_dtype(torch.device("mps")) == torch.float32  # Apple MPS has no float64
+
+
+def test_float32_state_updates_and_reduces_an_empty_epoch(monkeypatch):
+    """The MPS path (float32 state), forced on CPU: an update, then an epoch where the second slot got nothing."""
+    monkeypatch.setattr("regrex.training.target_epoch_metrics.state_dtype", lambda device: torch.float32)
+    sums = TargetEpochSums([("train__corr__human", ["h0", "h1"]), ("train__corr__mouse", ["m0"])])
+    assert sums._state.dtype == torch.float32
+    sums.add("train__corr__human", torch.tensor([0.5, 0.25]), 2)
+    assert sums._state.dtype == torch.float32
+    epoch = sums.compute(lambda state: state, device=torch.device("cpu"))
+    torch.testing.assert_close(torch.stack(list(epoch.values())), torch.tensor([0.5, 0.25]))
+    assert list(epoch) == ["train__corr__human__h0_epoch", "train__corr__human__h1_epoch"]
+
+    sums.reset()
+    assert sums.compute(lambda state: state, device=torch.device("cpu")) == {}
