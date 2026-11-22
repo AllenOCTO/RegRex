@@ -101,7 +101,7 @@ tutorials:
     title: Predicting the effect of a single-base variant
     execution: cpu
     timeout_minutes: 10
-    minimum_figures: 2
+    minimum_figures: 3
 
   - name: model_interpretation
     group: Interpretation

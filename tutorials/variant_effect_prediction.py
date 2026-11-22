@@ -29,10 +29,9 @@ from tempfile import TemporaryDirectory
 
 import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
 
 import regrex
-from regrex.plotting import PUBLICATION_RC, plot_signed_bars
+from regrex.plotting import CATEGORY_COLORS, PUBLICATION_RC, plot_signed_bars
 
 plt.style.use(PUBLICATION_RC)  # the shared publication style for figures composed in this notebook
 
@@ -103,37 +102,62 @@ plt.show()
 # ## Score a panel of SNPs
 #
 # A VCF usually holds many variants, and one `score_variants` call scores them
-# all. This panel is every substitution within five bases of the SNP above:
-# eleven positions with three alternate alleles each. Scoring it takes about
-# half a minute on a CPU.
+# all. This panel is every substitution within 15 bases of the SNP above:
+# 31 positions with three alternate alleles each. Scoring it takes about a
+# minute and a half on a CPU.
 
 # %%
 panel_vcf = root / "panel.vcf"
 panel_records = [
-    vcf_record(pos, alt) for pos in range(position - 5, position + 6) for alt in "ACGT" if alt != reference[pos - 1]
+    vcf_record(pos, alt) for pos in range(position - 15, position + 16) for alt in "ACGT" if alt != reference[pos - 1]
 ]
 _ = panel_vcf.write_text(vcf_header + "\n".join(panel_records) + "\n")
 
 panel = regrex.score_variants(model, panel_vcf, fasta=fasta, tracks=track_names, batch_size=16)
 panel_df = panel.to_dataframe()
 lead_track = track_names[0]
-ranked = panel_df.reindex(panel_df[f"delta_{lead_track}"].abs().sort_values(ascending=False).index)
-columns = ["variant_id", f"ref_{lead_track}", *(f"delta_{name}" for name in track_names)]
-pd.concat([ranked[columns].head(4), ranked[columns].tail(4)])
+delta_columns = [f"delta_{name}" for name in track_names]
+len(panel_df)
 
 # %% [markdown]
-# The top rows are the substitutions the model is most sensitive to and the
-# bottom rows the ones it all but ignores. Read each delta against the `ref_`
-# column, the prediction for the unchanged window, to judge its size. Sorting
-# the whole panel shows the spread.
+# ### Most substitutions barely matter
+#
+# A histogram of every predicted change shows the bulk of the panel piled up
+# around zero, a few units either way against a reference prediction that is
+# far larger (the `ref_` columns). Only a handful of substitutions sit in the
+# tails.
 
 # %%
-ordered = panel_df.sort_values(f"delta_{lead_track}")
-fig, axes = plt.subplots(1, len(track_names), figsize=(7, 0.22 * len(ordered) + 1))
+fig, ax = plt.subplots(figsize=(5, 3))
+bins = np.linspace(panel_df[delta_columns].min().min(), panel_df[delta_columns].max().max(), 25)
+for name, color in zip(track_names, CATEGORY_COLORS, strict=False):
+    ax.hist(panel_df[f"delta_{name}"], bins=bins, alpha=0.6, color=color, label=name)
+ax.axvline(0, color="black", linewidth=0.8)
+ax.set_xlabel("ALT − REF prediction")
+ax.set_ylabel("Substitutions")
+ax.set_title(f"All {len(panel_df)} predicted changes")
+ax.legend(frameon=False)
+fig.tight_layout()
+plt.show()
+
+# %% [markdown]
+# ### The strongest predicted changes
+#
+# Ranking by absolute change in the first track picks out the substitutions the
+# model is most sensitive to. The table lists them with the reference
+# prediction for scale; the bars show both tracks.
+
+# %%
+strongest = panel_df.reindex(panel_df[f"delta_{lead_track}"].abs().sort_values(ascending=False).index).head(10)
+strongest[["variant_id", f"ref_{lead_track}", *delta_columns]]
+
+# %%
+strongest = strongest.sort_values(f"delta_{lead_track}")
+fig, axes = plt.subplots(1, len(track_names), figsize=(7, 0.3 * len(strongest) + 1.2))
 for ax, name in zip(axes, track_names, strict=True):
     plot_signed_bars(
-        ordered[f"delta_{name}"].to_numpy(),
-        labels=list(ordered["variant_id"]),
+        strongest[f"delta_{name}"].to_numpy(),
+        labels=list(strongest["variant_id"]),
         horizontal=True,
         value_label="ALT − REF prediction",
         title=name,
@@ -141,13 +165,13 @@ for ax, name in zip(axes, track_names, strict=True):
     )
 for ax in axes[1:]:
     ax.tick_params(labelleft=False)
+fig.suptitle(f"Strongest predicted changes ({len(strongest)} of {len(panel_df)} substitutions)")
 fig.tight_layout()
 plt.show()
 
 # %% [markdown]
-# Most substitutions in this window barely move the prediction, a few change it
-# substantially in either direction, and the two tracks largely agree on which
-# ones matter. In random DNA the model is responding to short sequence features
+# The two tracks largely agree on which substitutions matter and in which
+# direction. In random DNA the model is responding to short sequence features
 # it learned during training; at a real locus the same ranking points to
 # candidate functional variants. For a dense scan of every position in a
 # window, use the in silico mutagenesis tools described in the Interpretation
