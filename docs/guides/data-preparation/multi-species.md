@@ -462,7 +462,9 @@ uv run python regrex/train.py ... ++data.species_batching=single trainer=ddp
   row would count twice. Each rank's loss is scaled by its share of the step's supervised units,
   so the update and the logged `train__loss_step` equal those of one process holding the whole
   global batch. This holds for losses that average over values or windows (MSE, Poisson,
-  Poisson-multinomial, `cosinemselogloss` with `max_weight: 1`). `cosinemselogloss` with
+  Poisson-multinomial, `cosinemselogloss` with `max_weight: 1`). A sum-reduced loss, such as
+  `loss=l1` (`reduction: sum`), is scaled by the world size instead, so the ranks add up to the
+  one-process sum. A loss with any other `reduction` is rejected before the first step. `cosinemselogloss` with
   `max_weight ≠ 1` weights its cosine term by the batch's own MSE, which no reweighting of
   per-rank losses reproduces, so multi-GPU single mode rejects it before the first step.
 - **Steps per epoch.** Paired mode takes about `min(rows) / (batch_size × world size)` steps, each

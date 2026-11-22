@@ -286,10 +286,47 @@ def test_one_species_steps_log_per_species_values_per_epoch_only(tmp_path, speci
             assert (f"{key}_step" in header) is per_species_step_columns
 
 
-def test_ddp_single_species_steps_reject_a_loss_that_is_not_a_mean_over_values(tmp_path):
-    # max_weight != 1 weights the cosine term by the batch's MSE, so rank reweighting cannot reproduce it.
-    with pytest.raises(Exception, match="max_weight != 1"):
-        _fit(tmp_path, epochs=1, loss_fn=CosineMSELogLoss(max_weight=3.0))
+@pytest.mark.parametrize("devices", [1, 2])
+def test_uneven_rank_batches_with_a_sum_loss_give_the_one_process_update_and_step_loss(tmp_path, devices):
+    """The shipped ``loss=l1`` is sum-reduced: ranks must add up to the one-process sum, not average.
+
+    Same three human rows (targets 0, 0, 3; zero predictions; SGD lr 1) as the mean case above. L1
+    summed over 3 rows x 2 bins x 2 tracks is 3 * 4 = 12. Each head's gradient is sign(0 - 3) summed
+    over row 3's two bins = -2 (torch's sign(0) = 0 for the zero-target rows), so each head becomes 2.
+    Mean weighting of the 2:1 split would log 4 + 4/3 and move the heads less.
+    """
+    record_dir = _fit(
+        tmp_path,
+        devices=devices,
+        batch_size=4 // devices,
+        epochs=1,
+        train_rows={"human": 3, "mouse": 2},
+        human_targets=[0.0, 0.0, 3.0],
+        trunk=0.0,
+        learning_rate=1.0,
+        gradient_clip_val=None,
+        logger=CSVLogger(tmp_path, name="csv"),
+        species=("human",),
+        loss_fn=torch.nn.L1Loss(reduction="sum"),
+    )
+    record = json.loads((record_dir / "rank0.json").read_text())
+    (human_step,) = [step["step"] for step in record["steps"] if step["species"] == "human"]
+
+    assert record["heads"]["human"] == pytest.approx([2.0, 2.0])
+    rows = list(csv.DictReader((tmp_path / "csv" / "version_0" / "metrics.csv").open()))
+    (logged,) = [r["train__loss_step"] for r in rows if r.get("train__loss_step") and int(r["step"]) == human_step]
+    assert float(logged) == pytest.approx(12.0)
+
+
+@pytest.mark.parametrize(
+    ("loss_fn", "match"),
+    [(CosineMSELogLoss(max_weight=3.0), "max_weight != 1"), (torch.nn.L1Loss(reduction="none"), "reduction='none'")],
+    ids=["dynamic-cosine-weight", "no-reduction"],
+)
+def test_ddp_single_species_steps_reject_losses_they_cannot_split(tmp_path, loss_fn, match):
+    # max_weight != 1 weights the cosine term by the batch's MSE; reduction='none' is neither a mean nor a sum.
+    with pytest.raises(Exception, match=match):
+        _fit(tmp_path, epochs=1, loss_fn=loss_fn)
 
 
 class _DropMouseFromSecondBatch:

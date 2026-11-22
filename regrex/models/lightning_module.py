@@ -683,45 +683,59 @@ class BaseLightningModule(L.LightningModule):
         """Detect one-species optimizer steps and reject losses their DDP reweighting cannot reproduce.
 
         Raises:
-            ValueError: Distributed one-species steps with a loss that is not a mean over the batch's
-                values (``loss_fn.depends_on_whole_batch``), whose split-batch loss would differ from
-                the one-process loss.
+            ValueError: Distributed one-species steps with a loss whose split-batch value is neither a
+                mean nor a sum of per-rank parts: ``loss_fn.depends_on_whole_batch`` (CosineMSELogLoss
+                with ``max_weight != 1``) or a ``reduction`` other than ``"mean"`` or ``"sum"``.
         """
         super().on_train_start()
         sampler = getattr(self.trainer.train_dataloader, "sampler", None)
         self._single_species_steps = isinstance(sampler, SingleSpecieStepSampler)
-        if (
-            self._single_species_steps
-            and self.trainer.world_size > 1
-            and getattr(self.loss_fn, "depends_on_whole_batch", False)
-        ):
+        if not (self._single_species_steps and self.trainer.world_size > 1):
+            return
+        name = type(self.loss_fn).__name__
+        reduction = getattr(self.loss_fn, "reduction", "mean")
+        msg = None
+        if getattr(self.loss_fn, "depends_on_whole_batch", False):
             msg = (
                 f"species_batching='single' on {self.trainer.world_size} ranks reweights each rank's loss as a "
-                f"mean over its values, which {type(self.loss_fn).__name__} is not with these settings (for "
-                "CosineMSELogLoss, max_weight != 1). Use max_weight=1, one process, or species_batching='paired'."
+                f"mean over its values, which {name} is not with these settings (for CosineMSELogLoss, "
+                "max_weight != 1). Use max_weight=1, one process, or species_batching='paired'."
             )
+        elif reduction not in ("mean", "sum"):
+            msg = (
+                f"species_batching='single' on {self.trainer.world_size} ranks combines rank losses as a mean or "
+                f"a sum; {name} has reduction={reduction!r}. Use reduction 'mean' or 'sum', one process, or "
+                "species_batching='paired'."
+            )
+        if msg is not None:
             logger.error(msg)
             raise ValueError(msg)
 
     def _global_one_species_loss(self, loss: torch.Tensor, count: int) -> tuple[torch.Tensor, torch.Tensor, int]:
-        """Reweight this rank's loss in a one-species step so the DDP update is the global supervised mean.
+        """Reweight this rank's loss in a one-species step so the DDP update is the one-process update.
 
-        Ranks of a one-species step can hold different numbers of supervised units ``c_r`` (an uneven
-        last batch, or masks), while DDP averages gradients equally over ranks. Scaling each rank's
-        loss by ``c_r * world_size / C``, with ``C`` the sum over ranks, makes the averaged gradient
-        that of one process holding the whole global batch.
+        DDP averages gradients equally over ranks. Ranks of a one-species step can hold different
+        numbers of supervised units ``c_r`` (an uneven last batch, or masks), with ``C`` their sum.
+        A mean-reduced loss is scaled by ``c_r * world_size / C``, so the averaged gradient is that
+        of the global supervised mean. A sum-reduced loss (``loss_fn.reduction == "sum"``) is scaled
+        by ``world_size``, so the averaged gradient is that of the global sum.
 
         Args:
-            loss: This rank's loss, a mean over its ``count`` supervised units.
+            loss: This rank's loss over its ``count`` supervised units.
             count: This rank's supervised units (:func:`supervised_count`).
 
         Returns:
-            The scaled loss for backward, the global step loss ``sum(c_r * loss_r) / C`` for
-            logging (equal on every rank), and ``C`` as its logging weight.
+            The scaled loss for backward, the global step loss for logging (equal on every rank:
+            ``sum(c_r * loss_r) / C`` for a mean, ``sum(loss_r)`` for a sum), and ``C`` as its
+            logging weight.
         """
         local = torch.tensor(float(count), device=loss.device)
         total = self.trainer.strategy.reduce(local.clone(), reduce_op="sum")
-        weight = torch.where(total > 0, local * self.trainer.world_size / total.clamp(min=1), torch.zeros_like(local))
+        world = self.trainer.world_size
+        if getattr(self.loss_fn, "reduction", "mean") == "sum":
+            weight = torch.full_like(local, float(world))
+        else:
+            weight = torch.where(total > 0, local * world / total.clamp(min=1), torch.zeros_like(local))
         scaled = loss * weight
         global_loss = self.trainer.strategy.reduce(scaled.detach().clone(), reduce_op="mean")
         return scaled, global_loss, int(total.item())
