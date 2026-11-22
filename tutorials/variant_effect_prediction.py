@@ -28,7 +28,6 @@ from tempfile import TemporaryDirectory
 
 import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
 
 import regrex
 
@@ -53,8 +52,8 @@ workdir = TemporaryDirectory()
 root = Path(workdir.name)
 fasta = root / "toy.fa"
 vcf = root / "toy.vcf"
-fasta.write_text(f">chrToy\n{reference}\n")
-vcf.write_text(
+_ = fasta.write_text(f">chrToy\n{reference}\n")
+_ = vcf.write_text(
     "##fileformat=VCFv4.2\n"
     "##contig=<ID=chrToy,length=" + str(input_length) + ">\n"
     "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
@@ -84,7 +83,7 @@ ax.axhline(0, color="black", linewidth=0.8)
 ax.set_ylabel("ALT − REF prediction")
 ax.set_title("Predicted effect of a synthetic SNP")
 fig.tight_layout()
-fig
+plt.show()
 
 # %% [markdown]
 # ## Use a real variant set
@@ -99,3 +98,13 @@ fig
 # For a GWAS table, first load `VariantData.from_tsv(...)` so the source
 # column names are explicit. The loader currently scores SNP alleles; it skips
 # indels and symbolic alleles.
+#
+# Paired windows that already exist, for example from an MPRA design, need no
+# genome at all:
+#
+# ```python
+# from regrex.data.inputs.variant_data import VariantData
+#
+# pairs = VariantData.from_sequences(ref_strings, alt_strings, input_length=model.input_length)
+# effects = regrex.score_variants(model, pairs, tracks=track_names)
+# ```

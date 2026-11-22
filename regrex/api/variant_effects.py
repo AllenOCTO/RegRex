@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 
 logger = setup_logger(__name__)
 
+_VCF_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz", ".bcf")
+
 
 @dataclass(frozen=True, eq=False)
 class VariantEffects:
@@ -63,10 +65,11 @@ def score_variants(
     """Predict biallelic SNP effects from a VCF/BCF or ``VariantData``.
 
     The model is used on its current device and retains its training mode.
-    Only VCF/BCF paths are accepted directly; use ``VariantData.from_tsv``
-    for GWAS tables with explicit column options. The reference FASTA is
-    required for file input. Unsupported variant types are handled by the
-    ``VariantData`` loader.
+    Only VCF/BCF paths are accepted directly, and they require the reference
+    FASTA. Load GWAS or other delimited tables with ``VariantData.from_tsv``,
+    which takes explicit column options, and paired REF/ALT windows without a
+    genome with ``VariantData.from_sequences``; pass the resulting
+    ``VariantData``. Unsupported variant types are handled by the loaders.
     """
     from .model import Model
 
@@ -76,6 +79,14 @@ def score_variants(
         raise TypeError(msg)
     module = model.module
     if isinstance(variants, (str, Path)):
+        if not str(variants).lower().endswith(_VCF_SUFFIXES):
+            msg = (
+                f"{variants} is not a VCF/BCF file. Load tables with VariantData.from_tsv(path, fasta_path, "
+                "input_length=model.input_length, ...) or paired strings with VariantData.from_sequences(...), "
+                "then pass the VariantData."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
         if fasta is None:
             msg = "fasta is required when variants is a VCF/BCF path."
             logger.error(msg)

@@ -7,8 +7,9 @@ import pandas as pd
 import pytest
 import torch
 
+import regrex
 from regrex.data.inputs.sequence_data import SequenceData
-from regrex.data.inputs.variant_data import _normalise_chrom
+from regrex.data.inputs.variant_data import VariantData, _normalise_chrom
 from regrex.data.inputs.variant_data import _parse_gwas_allele as _parse_risk_allele
 from regrex.inference import _load_seq_data, load_sequences_from_fasta, load_sequences_from_tabular
 from regrex.inference_tasks import (
@@ -2157,6 +2158,17 @@ class TestRunVariantEffects:
         assert "ref" in df.columns
         assert "alt" in df.columns
         assert df["alt"].iloc[0] == "C"
+
+    def test_matches_public_api(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        """The runner's TSV carries the same paired predictions as regrex.score_variants."""
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
+        run_variant_effects(conv_model, cfg, tmp_path)
+        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        variants = VariantData.from_tsv(gwas_tsv, fasta_path, input_length=SEQ_LEN)
+        effects = regrex.score_variants(regrex.Model.from_module(conv_model), variants, tracks=[0])
+        assert len(df) == len(effects.variants) == 1
+        for column, expected in (("ref", effects.reference), ("alt", effects.alternate), ("delta", effects.delta)):
+            np.testing.assert_allclose(df[f"{column}_track_0"].to_numpy(), expected[:, 0], rtol=1e-5)
 
     def test_identity_mutation_gives_zero_delta(self, conv_model, tmp_path, fasta_path, tmp_path_factory):
         """When the risk allele equals the reference base, delta must be 0."""

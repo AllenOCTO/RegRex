@@ -13,7 +13,10 @@ memory and returns the paired predictions and ALT-minus-REF values. The Hydra
 runner uses this same scoring path, then writes its existing rankings and plots.
 This separates prediction from reporting; the alternative of exposing the
 runner directly would require Python callers to construct Hydra configuration
-and an output directory. Input parsing remains in `VariantData`.
+and an output directory. Input parsing remains in `VariantData`: VCF/BCF paths
+are accepted directly, delimited tables go through `VariantData.from_tsv`, and
+paired REF/ALT strings go through `VariantData.from_sequences`, which needs no
+reference genome.
 
 ::: regrex.api.variant_effects
     options:

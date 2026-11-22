@@ -7,7 +7,7 @@ Each record is a biallelic SNP; indels and multi-allelic sites are skipped.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -17,7 +17,7 @@ from tqdm import tqdm
 
 from regrex.data.inputs.base import BaseSequenceData
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
+from regrex.utils.sequence_encoding import PADDING_INDEX, seq_to_indices, validate_dna_sequence
 
 logger = setup_logger(__name__)
 
@@ -334,6 +334,69 @@ class VariantData(BaseSequenceData):
                 self._alt[start:end],
                 self._metadata_df.iloc[start:end],
             )
+
+    # ------------------------------------------------------------------
+    # Factory: paired DNA strings (no reference genome)
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def from_sequences(
+        cls,
+        wt_sequences: Sequence[str],
+        alt_sequences: Sequence[str],
+        metadata_df: pd.DataFrame | None = None,
+        input_length: int | None = None,
+        bin_size: int = 1,
+    ) -> VariantData:
+        """Build paired windows from reference and alternate DNA strings.
+
+        Use this when the windows already exist, for example from an MPRA
+        design, so no reference genome is needed. Each pair must have equal
+        length; windows shorter than ``input_length`` are right-padded with
+        :data:`~regrex.utils.sequence_encoding.PADDING_INDEX`. ``input_length``
+        defaults to the longest window. ``metadata_df`` supplies one row per
+        pair and defaults to an empty frame.
+        """
+        if len(wt_sequences) != len(alt_sequences):
+            msg = f"Got {len(wt_sequences)} wt_sequences but {len(alt_sequences)} alt_sequences."
+            logger.error(msg)
+            raise ValueError(msg)
+        for index, (wt, alt) in enumerate(zip(wt_sequences, alt_sequences, strict=True)):
+            if len(wt) != len(alt):
+                msg = f"Pair {index}: wt length {len(wt)} != alt length {len(alt)}."
+                logger.error(msg)
+                raise ValueError(msg)
+            if not (validate_dna_sequence(wt) and validate_dna_sequence(alt)):
+                msg = f"Pair {index}: sequences must contain only A, C, G, T or N."
+                logger.error(msg)
+                raise ValueError(msg)
+        lengths = [len(wt) for wt in wt_sequences]
+        if input_length is None:
+            if not lengths:
+                msg = "input_length is required when no sequences are given."
+                logger.error(msg)
+                raise ValueError(msg)
+            input_length = max(lengths)
+        if lengths and max(lengths) > input_length:
+            msg = f"Longest window {max(lengths)} exceeds input_length {input_length}."
+            logger.error(msg)
+            raise ValueError(msg)
+
+        def encode(strings: Sequence[str]) -> torch.Tensor:
+            encoded = torch.full((len(strings), input_length), PADDING_INDEX, dtype=torch.int64)
+            for row, seq in enumerate(strings):
+                encoded[row, : len(seq)] = torch.from_numpy(seq_to_indices(seq.upper()).astype(np.int64))
+            return encoded
+
+        if metadata_df is None:
+            metadata_df = pd.DataFrame(index=range(len(wt_sequences)))
+        return cls(
+            wt_sequences=encode(wt_sequences),
+            alt_sequences=encode(alt_sequences),
+            metadata_df=metadata_df,
+            input_length=input_length,
+            bin_size=bin_size,
+        )
 
     # ------------------------------------------------------------------
     # Factory: VCF / GVCF

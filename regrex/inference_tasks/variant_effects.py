@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import torch
 from omegaconf import DictConfig
+
 from regrex.api.model import Model
 from regrex.api.variant_effects import score_variants
 from regrex.inference_tasks._common import sanitize_track_name

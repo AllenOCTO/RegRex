@@ -30,7 +30,12 @@ def test_paired_predictions_and_selected_track_order():
     np.testing.assert_allclose(result.delta, (expected_alt - expected_ref).numpy(), rtol=1e-5)
     assert result.tracks == ("track_2", "track_0")
     assert list(result.to_dataframe().filter(regex="^(ref|alt|delta)_").columns) == [
-        "ref_track_2", "alt_track_2", "delta_track_2", "ref_track_0", "alt_track_0", "delta_track_0"
+        "ref_track_2",
+        "alt_track_2",
+        "delta_track_2",
+        "ref_track_0",
+        "alt_track_0",
+        "delta_track_0",
     ]
 
 
@@ -57,3 +62,27 @@ def test_vcf_input_and_bin_reduction(tmp_path):
     assert result.delta.shape == (1, 1)
     assert result.variants.iloc[0]["pos"] == 32
     np.testing.assert_allclose(result.delta, result.alternate - result.reference)
+
+
+def test_rejects_table_path_with_next_action(tmp_path):
+    module = ConvScalarModel(seq_len=32, num_tracks=3).eval()
+    table = tmp_path / "gwas.tsv"
+    table.write_text("CHR_ID\tCHR_POS\n1\t16\n")
+    with pytest.raises(ValueError, match="VariantData.from_tsv"):
+        regrex.score_variants(regrex.Model.from_module(module), table, fasta=tmp_path / "ref.fa", tracks=0)
+
+
+def test_from_sequences_scores_without_a_genome():
+    torch.manual_seed(1)
+    module = ConvScalarModel(seq_len=32, num_tracks=3).eval()
+    model = regrex.Model.from_module(module)
+    encoded = _variants()
+    ref = ["ACGT" * 8, "TGCA" * 8]
+    alt = [seq[:15] + new + seq[16:] for seq, new in zip(ref, ["A", "C"], strict=True)]
+    from_strings = VariantData.from_sequences(ref, alt, encoded.metadata_df)
+    torch.testing.assert_close(from_strings.wt_sequences, encoded.wt_sequences)
+    torch.testing.assert_close(from_strings.alt_sequences, encoded.alt_sequences)
+    result = regrex.score_variants(model, from_strings, tracks=[2, 0])
+    expected = regrex.score_variants(model, encoded, tracks=[2, 0])
+    np.testing.assert_allclose(result.delta, expected.delta)
+    assert list(result.to_dataframe()["alt"]) == ["A", "C"]

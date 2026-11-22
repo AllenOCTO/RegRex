@@ -25,8 +25,8 @@ if TYPE_CHECKING:
         VariantEffects,
         contributions,
         list_models,
-        set_config_dirs,
         score_variants,
+        set_config_dirs,
     )
 
 __version__ = "0.9.0"  # x-release-please-version
