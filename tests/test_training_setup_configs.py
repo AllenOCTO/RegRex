@@ -128,6 +128,7 @@ def test_borzoi_reference_resolves_optimizer_schedule_clipping_and_l2() -> None:
     assert cfg.regularization.l2 == {"kernels": 2e-8, "transformer": 1e-8}
     # Reference model selection: see tests/training/test_borzoi_selection_preset.py for stop parity.
     assert cfg.callbacks.early_stopping._target_ == "regrex.training.callbacks.MinEpochsEarlyStopping"
+    assert cfg.callbacks.model_checkpoint._target_ == "regrex.training.callbacks.FiniteScoreModelCheckpoint"
     assert cfg.callbacks.early_stopping.patience == 31
     for name in ("model_checkpoint", "early_stopping"):
         assert (cfg.callbacks[name].monitor, cfg.callbacks[name].mode) == ("val__weighted_r_r2", "max")

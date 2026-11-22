@@ -174,7 +174,7 @@ def _assert_selection(root: Path, run_dir: Path) -> None:
     assert len(rows) == ran, (stats, ran)
 
     last = torch.load(run_dir / "checkpoints" / "last.ckpt", map_location="cpu", weights_only=False)
-    (checkpoint_state,) = [v for k, v in last["callbacks"].items() if k.startswith("ModelCheckpoint")]
+    (checkpoint_state,) = [v for k, v in last["callbacks"].items() if k.startswith("FiniteScoreModelCheckpoint")]
     match = re.search(r"epoch=(\d+)", Path(checkpoint_state["best_model_path"]).name)
     assert match and int(match.group(1)) == best_epoch, (checkpoint_state["best_model_path"], stats)
     assert float(checkpoint_state["best_model_score"]) == pytest.approx(max(stats), rel=1e-6)

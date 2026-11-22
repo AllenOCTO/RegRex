@@ -11,8 +11,9 @@
 # patience = 30 + 1 = 31. MinEpochsEarlyStopping re-checks patience at each epoch after
 # min_epochs instead of latching a stop signal raised earlier. check_finite is off because
 # baskerville counts a NaN statistic as unimproved. Deliberate deviation (Kasia, 2026-11-21): a
-# NaN epoch is never the best, so after a NaN first epoch the first finite statistic becomes the
-# best; baskerville keeps the NaN first epoch as best and stops at train_epochs_min. The TF-era
+# NaN epoch is never the best (FiniteScoreModelCheckpoint): until the first finite statistic
+# there is no best checkpoint, only last.ckpt, and the first finite statistic becomes the best;
+# baskerville keeps the NaN first epoch as best and stops at train_epochs_min. The TF-era
 # trainer behind the Borzoi paper was not found; this is baskerville's PyTorch rule.
 #
 # norm_type batch-sync: sync_batchnorm converts BatchNorm to SyncBatchNorm under DDP; on one
@@ -40,6 +41,7 @@ trainer:
 
 callbacks:
   model_checkpoint:
+    _target_: regrex.training.callbacks.FiniteScoreModelCheckpoint
     monitor: val__weighted_r_r2
     mode: max
     filename: '{epoch:02d}-{val__weighted_r_r2:.4f}'

@@ -420,8 +420,10 @@ each epoch after `min_epochs`. A NaN statistic counts as no improvement
 (`check_finite: false`), as in baskerville. One deliberate difference: a NaN epoch
 is never the best checkpoint. If the first epoch scores NaN, baskerville keeps it
 as the best for the rest of training, because no later score compares greater
-than NaN, and stops at epoch 130. Here the first finite score becomes the best,
-and patience counts from there. This parity holds for validation once
+than NaN, and stops at epoch 130. Here an epoch with a NaN score gets no ranked
+checkpoint (`FiniteScoreModelCheckpoint`). Until the first finite score, the run
+has no best checkpoint, only `last.ckpt`. The first finite score then becomes the
+best, and patience counts from there. This parity holds for validation once
 per epoch (`val_check_interval: 1.0`). The paper's TensorFlow trainer was not
 available, so this is baskerville's PyTorch rule.
 
@@ -430,8 +432,11 @@ layers are unchanged.
 
 Under DDP, validation uses Lightning's padded `DistributedSampler`. A
 multi-species validation epoch has `N` bundle indices, where `N` is the largest
-species' row count. When `N` does not divide evenly across `W` ranks, the first
-`(-N) mod W` indices, at most `W - 1`, are scored twice. A repeated index repeats
+species' row count. When `N` does not divide evenly across `W` ranks, the sampler
+adds `(-N) mod W` extra indices, at most `W - 1`, by cycling from index 0 until
+the padding is filled. If `N` is at least that padding, the first `(-N) mod W`
+indices are scored twice. If `N` is smaller, some are scored more often: with 2
+indices on 8 ranks, the sampler yields `0,1,0,1,0,1,0,1`. A repeated index repeats
 the row of each species that has one at that index. The same rows repeat every
 epoch, but their effect on the statistic depends on that epoch's predictions, so
 the comparison between epochs, and therefore the selected checkpoint, can shift

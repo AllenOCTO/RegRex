@@ -67,8 +67,9 @@ SCENARIOS = {
     "boundary_stops": _rise_then_flat({98: 0.7}),
     # Best at 99: only 30 unimproved at epoch 129, so epoch 130 runs.
     "boundary_continues": _rise_then_flat({99: 0.7}),
-    # Best at 140 after min_epochs; ties and NaN count as unimproved.
-    "nan_and_ties_after_min": _with(_rise_then_flat({140: 0.9}), e150=NAN, e160=0.9, e165=NAN),
+    # The best at 120 keeps the run alive past min_epochs; the best at 140 is followed by NaN,
+    # a tie and NaN, which count as unimproved.
+    "nan_and_ties_after_min": _with(_rise_then_flat({120: 0.5, 140: 0.9}), e150=NAN, e160=0.9, e165=NAN),
     # Always improving: run to train_epochs_max.
     "never_plateaus": [0.001 * e for e in range(TRAIN_EPOCHS_MAX)],
 }
@@ -104,14 +105,22 @@ class _ScriptedStatistic(L.LightningModule):
         return self.train_dataloader()
 
 
-def _fit(stats: list[float], cfg: DictConfig, tmp_path: Path, early_stopping: L.Callback | None = None):
+def _run(
+    stats: list[float],
+    cfg: DictConfig,
+    tmp_path: Path,
+    early_stopping: L.Callback | None = None,
+    *,
+    min_epochs: int | None = None,
+    max_epochs: int | None = None,
+):
     checkpoint_cfg = OmegaConf.to_container(cfg.callbacks.model_checkpoint, resolve=False)
     assert isinstance(checkpoint_cfg, dict)
     checkpoint_cfg["dirpath"] = str(tmp_path / "checkpoints")
     checkpoint = hydra.utils.instantiate(checkpoint_cfg)
     trainer = L.Trainer(
-        max_epochs=cfg.trainer.max_epochs,
-        min_epochs=cfg.trainer.min_epochs,
+        max_epochs=max_epochs or cfg.trainer.max_epochs,
+        min_epochs=min_epochs or cfg.trainer.min_epochs,
         callbacks=[early_stopping or hydra.utils.instantiate(cfg.callbacks.early_stopping), checkpoint],
         accelerator="cpu",
         devices=1,
@@ -122,6 +131,12 @@ def _fit(stats: list[float], cfg: DictConfig, tmp_path: Path, early_stopping: L.
         default_root_dir=tmp_path,
     )
     trainer.fit(_ScriptedStatistic(stats))
+    return checkpoint, trainer
+
+
+def _fit(stats: list[float], cfg: DictConfig, tmp_path: Path, early_stopping: L.Callback | None = None):
+    """Run the scripted statistic and return (best epoch, epochs run)."""
+    checkpoint, trainer = _run(stats, cfg, tmp_path, early_stopping)
     match = re.search(r"epoch=(\d+)", Path(checkpoint.best_model_path).name)
     assert match, checkpoint.best_model_path
     return int(match.group(1)), trainer.current_epoch
@@ -155,6 +170,7 @@ def test_scenarios_cover_both_boundaries():
     assert _baskerville(SCENARIOS["boundary_stops"]) == (98, TRAIN_EPOCHS_MIN)
     assert _baskerville(SCENARIOS["boundary_continues"]) == (99, TRAIN_EPOCHS_MIN + 1)
     assert _baskerville(SCENARIOS["late_best_after_patience"]) == (120, 120 + PATIENCE + 2)
+    assert _baskerville(SCENARIOS["nan_and_ties_after_min"]) == (140, 140 + PATIENCE + 2)
     assert _baskerville(SCENARIOS["never_plateaus"])[1] == TRAIN_EPOCHS_MAX
 
 
@@ -183,3 +199,18 @@ def test_first_epoch_nan_recovers_on_the_first_finite_score(stats, expected, pre
     """
     assert _baskerville(stats) == (0, TRAIN_EPOCHS_MIN)
     assert _fit(stats, preset, tmp_path) == expected
+
+
+def test_all_nan_run_has_no_best_checkpoint(preset, tmp_path):
+    """Review T81-R4: before any finite score there is no best, but last.ckpt and stopping still work."""
+    early_stopping = hydra.utils.instantiate(preset.callbacks.early_stopping, patience=2)
+    checkpoint, trainer = _run([NAN] * 4, preset, tmp_path, early_stopping, min_epochs=2, max_epochs=4)
+    assert trainer.current_epoch == 2  # two NaN epochs exhaust patience 2: stopped before the cap of 4
+    assert checkpoint.best_model_path == ""
+    assert checkpoint.best_k_models == {}
+    ckpts = sorted(p.name for p in (tmp_path / "checkpoints").iterdir())
+    assert ckpts == ["last.ckpt"]
+    state = torch.load(tmp_path / "checkpoints" / "last.ckpt", weights_only=False)
+    (saved,) = (v for k, v in state["callbacks"].items() if k.startswith("FiniteScoreModelCheckpoint"))
+    assert saved["best_model_path"] == ""
+    assert saved["best_model_score"] is None
