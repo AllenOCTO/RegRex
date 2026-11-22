@@ -223,7 +223,7 @@ through this storage module; attribution does not interpret storage metadata its
 
 ## Stored-data specificity
 
-::: regrex.data.storage.specificity
+::: regrex.api.data.Data.compute_specificity
     options:
       show_source: true
 

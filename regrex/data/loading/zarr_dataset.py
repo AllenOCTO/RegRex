@@ -601,7 +601,8 @@ class SingleSpecieDataset(Dataset):
         if "is_specific" not in self._sequences.columns:
             msg = (
                 f"[{self.species}] specificity_filter is enabled but the sequence annotation has "
-                "no 'is_specific' variable; run scripts/compute_specificity.py to compute it."
+                f"no 'is_specific' variable. Run Data(zarr_root).select(species={self.species!r})"
+                ".compute_specificity(persist=True) before loading this split."
             )
             logger.error(msg)
             raise ValueError(msg)

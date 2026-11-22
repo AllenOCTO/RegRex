@@ -20,7 +20,7 @@ This guide walks you through preparing a single-species zarr dataset for trainin
         shift_pad=3,
         target_metadata={"target": {"kind": "continuous"}},
     )
-    scores, metadata = data.specificity(method="proportion")
+    scores, metadata = data.compute_specificity(method="proportion", persist=False)
     saved = data.to_zarr("prepared.zarr")  # optional; does not change data
     ```
 
@@ -69,12 +69,15 @@ spans are not inspected. Failed public construction does not publish a dataset.
 | Large builds | Direct disk construction keeps DNA/target buffers bounded, but region tables and annotations still grow with row count |
 | Training | Declare a split explicitly and persist before multiprocessing; in-memory `Data` is process-owned |
 
-`data.specificity()` reads selected targets in row batches and returns scores,
-flags and parameters without writing annotations. Scores use the selected tracks;
-the standard-deviation cutoff uses the selected sequence population. Selecting
-different tracks or rows can therefore change both scores and flags. Negative
-targets are clipped to zero, silent rows score zero, and empty selections or
-non-finite targets are rejected. It is not an automatic finetuning filter.
+`data.compute_specificity()` reads targets in row batches, returns scores, flags and
+parameters, and publishes scores and flags for a full stored species by default.
+Pass `persist=False` for in-memory data, subset views, or read-only scoring.
+Scores use the selected tracks. Only selected rows with fully valid target windows
+contribute to the cutoff. Rows with invalid windows keep their IDs and receive a
+`NaN` score and an `is_specific` flag of `False`. Selecting different tracks or
+rows can therefore change both scores and flags. Negative targets are clipped to
+zero, and silent rows score zero. Scoring requires at least one valid row and
+rejects non-finite values in valid rows. It is not an automatic finetuning filter.
 
 `Data.to_zarr()` exports already prepared values and geometry; it currently loads
 the selected values into memory. Use construction-time `output` for datasets too
@@ -86,6 +89,96 @@ Keep chunk defaults unchanged until representative local/NFS loader and training
 measurements justify a change. Larger extraction batches and hash reads remain
 bounded, but region metadata scales with dataset size. FASTA locality/coalescing
 and model-training throughput need separate evaluation.
+
+## Fit normalization weights from Zarr
+
+```python
+from regrex import Data
+
+data = Data("prepared.zarr").select(species="human")
+scores, stats = data.compute_specificity(method="gini", persist=True)
+data.fit_peak_normalization(
+    input_space="cpm",
+    output_space="normalized_cpm",
+    fit_scope="dataset",
+    fit_population="prepared-v1/all-rows",
+)
+normalized = Data("prepared.zarr").select(species="human").isel(sequences=[0]).normalized_target()
+```
+
+Publish specificity on the full stored species. Publication saves
+`specificity_score` and `is_specific` as sequence annotations without changing
+targets. Windows with target-invalid bins keep their stored IDs, receive a NaN
+score and a false flag, and do not enter the population threshold. Use
+`persist=False` to score a selection without writing. To replace scores or
+regenerate missing provenance, use `persist=True, overwrite=True`. After a
+write, related views of the same `Data` object see the updated annotations;
+reopen independently created `Data` objects before reading them again.
+The fit uses the saved numeric scores, not the `is_specific` flags, and computes its
+low-specificity cutoff over the valid fitting rows. For training-only fitting,
+explicitly select the training rows before calling `fit_peak_normalization` and
+set `fit_scope="train"`. A split declaration alone does not select training rows.
+All tracks must remain in store order. Explicitly selecting all rows or tracks
+in their stored order is equivalent to leaving that axis unselected.
+
+Use `method="gini"` for CREsted-style fitting. Proportion scores are also supported
+but use a different cutoff statistic. Fitting verifies
+that scores describe the current targets by scanning the source in bounded reads,
+then saves the weights and fitting provenance as species metadata in Zarr. Use
+`return_weights=True` to also get the weights keyed by track ID, or `overwrite=True`
+to replace an existing fit. `normalized_target()` reads the saved weights directly
+from Zarr and applies them to the selected rows without refitting. It allocates
+the selected result and processes at most `chunk_size` rows at once. Select fewer
+rows if the result itself is too large. Neither call rewrites the raw target array or
+stores a separate normalized array.
+
+### Lower-level target processing
+
+`regrex.data.targets.peak_normalization.PeakNormalizationFitter` implements the
+[CREsted peak-scaling approach](https://crested.readthedocs.io/en/latest/api/_autosummary/crested.pp.normalize_peaks.html)
+through the shared `TargetFitter` / `TargetTransform` contracts. It consumes a
+reusable `TargetChunkSource` of scalar targets `(B, 1, C)` and returns a fitted
+`PeakNormalization` stage for `TargetPipeline`. It does not modify source
+values or write datasets. There is currently no CLI or automatic training-loader
+integration for this stage.
+
+The caller must supply `input_space`, a distinct `output_space`, `fit_scope`
+(`"dataset"` or `"train"`), and `fit_population` identifying the dataset revision
+and selected rows. The source must contain exactly that population: the fitter
+does not perform or verify a split. Dataset-wide fitting uses validation/test
+distributions; choose training-only fitting for experiment-learned preprocessing.
+Reuse the resulting weights on held-out data and later subsets without refitting.
+Keep the recorded track order when applying them.
+
+For each track, fitting selects the top fraction of peaks above `peak_threshold`,
+then keeps peaks with Gini strictly below the population mean minus
+`gini_std_threshold` standard deviations. As in CREsted, a `1e-7` offset is added
+only for Gini scoring, not for thresholds on peak height or for fitting weights.
+Each retained mean is scaled to the largest retained mean across tracks. Unlike
+CREsted's reversed NumPy sort, RegRex breaks ties at the top-k cutoff by preferring
+earlier source rows, so selection is consistent across chunk sizes. This can
+change the fitted weights or whether a track has any qualifying peaks.
+Empty selections fail explicitly rather than substituting unit weights.
+Defaults are `peak_threshold=0`, `gini_std_threshold=1`, and `top_k_percent=0.01`
+(a fraction, not a percentage from 0 to 100).
+
+Fitting makes two chunked passes and retains one Gini score per valid row plus
+per-track top candidates. It excludes invalid bins and rejects negative or
+nonfinite valid measurements. The stage record saves fitting-population provenance,
+a digest of the ordered valid fitting values, selection parameters, ordered tracks,
+and fitted weights. `TargetPipeline.fingerprint` identifies the fitted processing.
+The value digest is not a dataset/row-ID fingerprint; the caller must identify the
+source revision and row selection in `fit_population`.
+
+Save `transform.record.to_dict()` as JSON and reconstruct with
+`PeakNormalization(TargetStageRecord.from_dict(saved_record))`.
+Apply with `TargetPipeline([transform]).forward_chunk(chunk)` to preserve invalid
+fill values. The inverse divides by the weights, up to floating-point rounding.
+Application is differentiable and preserves floating-point dtype and device.
+Scaling uses higher precision for low-precision inputs before casting the result
+back, and raises if the result overflows the output dtype.
+Normalization-weight plots, persisted derived-target views, and specificity
+publication against those views are separate from this low-level fitting API.
 
 ## Prerequisites
 

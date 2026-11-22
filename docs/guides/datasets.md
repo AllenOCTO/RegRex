@@ -268,12 +268,21 @@ add.
 
 ## Change annotations
 
-Use the preparation scripts for standard steps. Each writes through the same failure-safe path:
+To save a specificity filter for training, score all rows and tracks of one stored species:
 
-| Step | Command | Writes |
+```python
+from regrex import Data
+
+data = Data(store).select(species="human")
+scores, metadata = data.compute_specificity(persist=True)
+```
+
+This writes `specificity_score` and `is_specific` to `sequences`. To inspect scores for a
+selection without changing the store, call `selection.compute_specificity(persist=False)`.
+
+| Other preparation steps | Command | Writes |
 |------|---------|--------|
 | Orthology-aware splits | `scripts/assign_orthology_splits.py --column fold_0` | a split variable on each species' `sequences` |
-| Specificity | `scripts/compute_specificity.py` | `specificity_score`, `is_specific` |
 | Tiny copy for tests | `scripts/create_tiny_dataset.py` | a subsetted store with both annotations |
 
 For your own variables, use the one-call helpers. Extra keyword arguments are stored as attrs:
