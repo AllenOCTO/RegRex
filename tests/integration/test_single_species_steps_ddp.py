@@ -2,6 +2,7 @@
 
 import csv
 import json
+from collections.abc import Callable, Iterable
 from datetime import timedelta
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from lightning.pytorch.loggers import CSVLogger
 from lightning.pytorch.strategies import DDPStrategy
 
 from regrex.data.loading.lightning_datamodule import ZarrDataModule
+from regrex.losses.cosinemselog import CosineMSELogLoss
 from regrex.models.base import BaseModel, ModelConstraints
 from regrex.models.lightning_module import BaseLightningModule
 from tests.data.store_helpers import make_store
@@ -36,10 +38,11 @@ class _TwoHeadModel(BaseModel):
 
     constraints = ModelConstraints("profile", bin_size=4)
 
-    def __init__(self, trunk: float = 0.5) -> None:
+    def __init__(self, trunk: float = 0.5, species: tuple[str, ...] = tuple(TRACKS)) -> None:
         super().__init__()
         self.trunk = torch.nn.Parameter(torch.tensor(trunk))
-        self.heads = torch.nn.ParameterDict({sp: torch.nn.Parameter(torch.zeros(len(n))) for sp, n in TRACKS.items()})
+        self.tracks = {sp: TRACKS[sp] for sp in species}
+        self.heads = torch.nn.ParameterDict({sp: torch.nn.Parameter(torch.zeros(len(TRACKS[sp]))) for sp in species})
 
     def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
         signal = self.trunk * x.float().mean(dim=1).view(-1, 1, 1)
@@ -50,7 +53,7 @@ class _TwoHeadModel(BaseModel):
 
     @property
     def target_names(self) -> dict[str, list[str]]:
-        return TRACKS
+        return self.tracks
 
     @property
     def input_length(self) -> int:
@@ -141,13 +144,16 @@ def _fit(
     learning_rate: float = 0.1,
     gradient_clip_val: float | None = 0.2,
     batch_size: int = 2,
+    species: tuple[str, ...] = tuple(TRACKS),
+    loss_fn: torch.nn.Module | None = None,
+    wrap_train_loader: Callable[[Iterable], Iterable] | None = None,
 ) -> Path:
     record_dir = tmp_path / "records"
     record_dir.mkdir()
     datamodule = ZarrDataModule(
         zarr_root=_store(tmp_path, train_rows, human_targets),
         mode="multi-species",
-        species=list(TRACKS),
+        species=list(species),
         split_config=SPLIT,
         batch_size=batch_size,
         num_workers=0,
@@ -155,11 +161,14 @@ def _fit(
         seed=3,
         species_batching=species_batching,
     )
+    if wrap_train_loader is not None:
+        build_loader = datamodule.train_dataloader
+        datamodule.train_dataloader = lambda: wrap_train_loader(build_loader())  # type: ignore[method-assign]
     module = _RecordingModule(
         str(record_dir),
         mode="multi-species",
-        species=list(TRACKS),
-        target_names=TRACKS,
+        species=list(species),
+        target_names={sp: TRACKS[sp] for sp in species},
         model_config={},
         optimizer_config={"_target_": "torch.optim.SGD", "lr": learning_rate},
         scheduler_config=None,
@@ -167,8 +176,8 @@ def _fit(
         learning_rate=learning_rate,
         train_metrics_config=[{"_target_": "regrex.training.metrics.MaskedMeanAbsoluteError"}],
         val_metrics_config=[{"_target_": "regrex.training.metrics.MaskedMeanAbsoluteError"}],
-        network=_TwoHeadModel(trunk),
-        loss_fn=torch.nn.MSELoss(),
+        network=_TwoHeadModel(trunk, species),
+        loss_fn=torch.nn.MSELoss() if loss_fn is None else loss_fn,
     )
     trainer = L.Trainer(
         accelerator="cpu",
@@ -224,15 +233,17 @@ def test_ddp_that_cannot_skip_changing_heads_fails_before_training(tmp_path, fin
         _fit(tmp_path, find_unused_parameters=find_unused_parameters, static_graph=static_graph, epochs=1)
 
 
+@pytest.mark.parametrize("species", [("human", "mouse"), ("human",)], ids=["two-species", "one-species"])
 @pytest.mark.parametrize("devices", [1, 2])
-def test_uneven_rank_batches_give_the_one_process_update_and_step_loss(tmp_path, devices):
+def test_uneven_rank_batches_give_the_one_process_update_and_step_loss(tmp_path, devices, species):
     """Three human rows split 2:1 over two ranks update and log like one process holding all three.
 
     One global batch of three rows: batch 4 on one process, batch 2 per rank on two. Zero
     predictions, MSE over two tracks, targets 0, 0 and 3: the global supervised mean has loss
     mean(t**2) = 3 and each head's gradient is -2 * mean(t) / 2 = -1, so one SGD step with lr 1
     sets each human head to 1. An equal average over ranks would give 1.5 or 0.75 instead,
-    depending on which row lands alone.
+    depending on which row lands alone. Weighting follows the configured single mode, so it also
+    applies when ``species`` lists only human.
     """
     record_dir = _fit(
         tmp_path,
@@ -245,6 +256,7 @@ def test_uneven_rank_batches_give_the_one_process_update_and_step_loss(tmp_path,
         learning_rate=1.0,
         gradient_clip_val=None,
         logger=CSVLogger(tmp_path, name="csv"),
+        species=species,
     )
     record = json.loads((record_dir / "rank0.json").read_text())
     (human_step,) = [step["step"] for step in record["steps"] if step["species"] == "human"]
@@ -272,3 +284,38 @@ def test_one_species_steps_log_per_species_values_per_epoch_only(tmp_path, speci
             expected = {f"{key}_step", f"{key}_epoch"} if per_species_step_columns else {key}
             assert expected <= set(header), (key, header)
             assert (f"{key}_step" in header) is per_species_step_columns
+
+
+def test_ddp_single_species_steps_reject_a_loss_that_is_not_a_mean_over_values(tmp_path):
+    # max_weight != 1 weights the cosine term by the batch's MSE, so rank reweighting cannot reproduce it.
+    with pytest.raises(Exception, match="max_weight != 1"):
+        _fit(tmp_path, epochs=1, loss_fn=CosineMSELogLoss(max_weight=3.0))
+
+
+class _DropMouseFromSecondBatch:
+    """A paired loader whose second batch lacks mouse, as when one species runs out first."""
+
+    def __init__(self, loader: Iterable) -> None:
+        self.loader = loader
+
+    def __iter__(self):
+        for i, batch in enumerate(self.loader):
+            yield {"human": batch["human"]} if i == 1 else batch
+
+    def __len__(self) -> int:
+        return len(self.loader)  # type: ignore[arg-type]
+
+
+def test_paired_logging_keeps_its_arguments_when_a_batch_lacks_a_species(tmp_path):
+    """Regression: per-species on_step was decided per batch, so a full batch after a partial one raised."""
+    _fit(
+        tmp_path,
+        devices=1,
+        epochs=1,
+        species_batching="paired",
+        logger=CSVLogger(tmp_path, name="csv"),
+        train_rows={"human": 6, "mouse": 6},
+        wrap_train_loader=_DropMouseFromSecondBatch,
+    )
+    header = (tmp_path / "csv" / "version_0" / "metrics.csv").read_text().splitlines()[0].split(",")
+    assert {"train__loss__human_step", "train__loss__mouse_step"} <= set(header)

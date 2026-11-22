@@ -75,3 +75,9 @@ class TestCosineMSELogLoss:
         # weight = mse_loss.clamp(0, 1). When mse_loss is very small,
         # cosine contribution vanishes.  Just verify it's finite.
         assert torch.isfinite(loss)
+
+
+@pytest.mark.parametrize(("max_weight", "expected"), [(1.0, False), (3.0, True), (0.5, True)])
+def test_depends_on_whole_batch_only_when_the_cosine_weight_varies(max_weight, expected):
+    """Distributed one-species steps rely on this flag to reject a loss they cannot split over ranks."""
+    assert CosineMSELogLoss(max_weight=max_weight).depends_on_whole_batch is expected

@@ -58,6 +58,7 @@ from omegaconf import ListConfig, OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 from torchmetrics import Metric
 
+from regrex.data.loading.zarr_dataset import SingleSpecieStepSampler
 from regrex.losses.regularization import KernelL2
 from regrex.models.base import BaseModel
 from regrex.models.model_factory import build_model_from_config
@@ -568,10 +569,13 @@ class BaseLightningModule(L.LightningModule):
         )
 
         is_train = prefix == "train"
-        # A one-species training step (species_batching="single") logs per-species values per
-        # epoch only: Lightning re-emits a key's last step value on every later step of the epoch,
-        # so per-species step columns would repeat stale values on the other species' steps.
-        per_species_on_step = not (is_train and len(self.species) > 1 and len(losses) == 1)
+        # Decided once per run from the training loader, never from this batch, so a paired batch
+        # that lacks a species keeps the same logging arguments (see on_train_start).
+        single_species_steps = is_train and self._single_species_steps
+        # One-species steps of several species log per-species values per epoch only: Lightning
+        # re-emits a key's last step value on every later step of the epoch, so per-species step
+        # columns would repeat stale values on the other species' steps.
+        per_species_on_step = not (single_species_steps and len(self.species) > 1)
         total_loss = torch.tensor(0.0, device=self.device)
         counts = {sp: supervised_count(self.loss_fn, masks[sp]) for sp in losses}
         for sp in self.species:
@@ -659,7 +663,7 @@ class BaseLightningModule(L.LightningModule):
         # step under DDP also weights ranks by their supervised units (see below).
         logged_loss = supervised_weighted_mean(losses, counts).detach()
         logged_count = sum(counts.values())
-        if not per_species_on_step and self.trainer.world_size > 1:
+        if single_species_steps and self.trainer.world_size > 1:
             (sp,) = losses
             avg_loss, logged_loss, logged_count = self._global_one_species_loss(avg_loss, counts[sp])
         self.log(
@@ -672,6 +676,32 @@ class BaseLightningModule(L.LightningModule):
             batch_size=logged_count,
         )
         return self._regularized_objective(avg_loss, prefix, species=list(losses))
+
+    _single_species_steps: bool = False
+
+    def on_train_start(self) -> None:
+        """Detect one-species optimizer steps and reject losses their DDP reweighting cannot reproduce.
+
+        Raises:
+            ValueError: Distributed one-species steps with a loss that is not a mean over the batch's
+                values (``loss_fn.depends_on_whole_batch``), whose split-batch loss would differ from
+                the one-process loss.
+        """
+        super().on_train_start()
+        sampler = getattr(self.trainer.train_dataloader, "sampler", None)
+        self._single_species_steps = isinstance(sampler, SingleSpecieStepSampler)
+        if (
+            self._single_species_steps
+            and self.trainer.world_size > 1
+            and getattr(self.loss_fn, "depends_on_whole_batch", False)
+        ):
+            msg = (
+                f"species_batching='single' on {self.trainer.world_size} ranks reweights each rank's loss as a "
+                f"mean over its values, which {type(self.loss_fn).__name__} is not with these settings (for "
+                "CosineMSELogLoss, max_weight != 1). Use max_weight=1, one process, or species_batching='paired'."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
 
     def _global_one_species_loss(self, loss: torch.Tensor, count: int) -> tuple[torch.Tensor, torch.Tensor, int]:
         """Reweight this rank's loss in a one-species step so the DDP update is the global supervised mean.

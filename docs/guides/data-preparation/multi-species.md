@@ -461,7 +461,10 @@ uv run python regrex/train.py ... ++data.species_batching=single trainer=ddp
 - **Uneven rank batches.** DDP averages gradients equally over ranks, so on a 2:1 split the lone
   row would count twice. Each rank's loss is scaled by its share of the step's supervised units,
   so the update and the logged `train__loss_step` equal those of one process holding the whole
-  global batch.
+  global batch. This holds for losses that average over values or windows (MSE, Poisson,
+  Poisson-multinomial, `cosinemselogloss` with `max_weight: 1`). `cosinemselogloss` with
+  `max_weight ≠ 1` weights its cosine term by the batch's own MSE, which no reweighting of
+  per-rank losses reproduces, so multi-GPU single mode rejects it before the first step.
 - **Steps per epoch.** Paired mode takes about `min(rows) / (batch_size × world size)` steps, each
   over every species. Single mode takes about `Σ rows_s / (batch_size × world size)` steps (one
   per global batch, minus left-out tails), each over one species. For human and mouse the epoch therefore has more, cheaper steps, and
