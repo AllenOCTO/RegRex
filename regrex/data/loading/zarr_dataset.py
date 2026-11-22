@@ -997,17 +997,17 @@ class SingleSpecieStepSampler(DistributedSampler):
         )
         self.batch_size = batch_size
 
-    def _global_batches(self, size: int, rows: np.ndarray | None = None) -> list[np.ndarray]:
-        """Cut one species' permuted rows (or ``range(size)`` when counting) into this epoch's global batches."""
-        rows = np.arange(size) if rows is None else rows
+    def _counts(self, size: int) -> tuple[int, int]:
+        """Return ``(steps, rows_left_out)`` for a species of ``size`` rows, without building index arrays."""
+        full, tail = divmod(size, self.batch_size * self.num_replicas)
+        keep_tail = tail >= self.num_replicas and not self.drop_last
+        return full + int(keep_tail), 0 if keep_tail else tail
+
+    def _global_batches(self, rows: np.ndarray) -> list[np.ndarray]:
+        """Cut one species' permuted rows into this epoch's global batches (see :meth:`_counts`)."""
         width = self.batch_size * self.num_replicas
-        batches = []
-        for start in range(0, size, width):
-            batch = rows[start : start + width]
-            if len(batch) < self.num_replicas or (self.drop_last and len(batch) < width):
-                continue
-            batches.append(batch)
-        return batches
+        steps, _ = self._counts(len(rows))
+        return [rows[i * width : (i + 1) * width] for i in range(steps)]
 
     def epoch_steps(self) -> list[tuple[str, np.ndarray]]:
         """Return this epoch's ``(species, global_batch_rows)`` steps, identical on every rank."""
@@ -1015,20 +1015,17 @@ class SingleSpecieStepSampler(DistributedSampler):
         steps = [
             (species, batch)
             for species, size in self.dataset_sizes.items()
-            for batch in self._global_batches(size, rng.permutation(size))
+            for batch in self._global_batches(rng.permutation(size))
         ]
         return [steps[i] for i in rng.permutation(len(steps))]
 
     def dropped_rows_per_species(self) -> dict[str, int]:
         """Training rows per species that this epoch's steps leave out (see the class docstring)."""
-        return {
-            species: size - sum(len(batch) for batch in self._global_batches(size))
-            for species, size in self.dataset_sizes.items()
-        }
+        return {species: self._counts(size)[1] for species, size in self.dataset_sizes.items()}
 
     def steps_per_species(self) -> dict[str, int]:
         """Optimizer steps each species contributes per epoch."""
-        return {species: len(self._global_batches(size)) for species, size in self.dataset_sizes.items()}
+        return {species: self._counts(size)[0] for species, size in self.dataset_sizes.items()}
 
     def _rank_rows(self, batch: np.ndarray) -> tuple[int, ...]:
         base, extra = divmod(len(batch), self.num_replicas)

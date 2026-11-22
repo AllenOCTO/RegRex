@@ -130,3 +130,18 @@ def test_is_a_distributed_sampler_so_lightning_keeps_it():
 def test_rejects_undefined_configurations(sizes, batch_size, match):
     with pytest.raises(ValueError, match=match):
         SingleSpecieStepSampler(sizes, batch_size, 42, num_replicas=2, rank=0)
+
+
+@pytest.mark.parametrize("drop_last", [False, True])
+@pytest.mark.parametrize("world", [1, 2, 3])
+@pytest.mark.parametrize("batch_size", [1, 2, 3])
+def test_arithmetic_counts_match_the_rows_the_steps_yield(batch_size, world, drop_last):
+    """``len`` and the left-out counts are computed without index arrays; check them against the yielded rows."""
+    for size in range(world, 14):
+        sizes = {"human": size}
+        per_rank = _rank_steps(sizes, batch_size, world, drop_last=drop_last)
+        sampler = SingleSpecieStepSampler(sizes, batch_size, 42, num_replicas=world, rank=0, drop_last=drop_last)
+        seen = sum(_rows_seen(per_rank).get("human", Counter()).values())
+        assert sampler.dropped_rows_per_species() == {"human": size - seen}, size
+        assert sampler.steps_per_species() == {"human": len(per_rank[0])}, size
+        assert all(rows for steps in per_rank for _, rows in steps), size  # no rank is ever given an empty batch
