@@ -353,16 +353,98 @@ L2 coefficients by default: `2e-8` for general kernels and `1e-8` for transforme
 kernels. This applies to `model=borzoi` on the CLI and `Model("borzoi")` in
 Python without changing the optimizer. Select `training=borzoi_reference`
 or pass `config="borzoi_reference"` in Python to also use Adam at `6e-5` with
-no weight decay, 20,000 optimizer steps of linear warmup, and global
-gradient-norm clipping at `0.15`.
+no weight decay, 20,000 optimizer steps of linear warmup, global
+gradient-norm clipping at `0.15`, and the
+[reference model selection](#borzoi-reference-selection).
 
 The preset does not select the loss or augmentation. The command above uses
 plain Poisson loss and reverse complementation without shifts. To approximate
 the reference recipe more closely, select `loss=poisson_multinomial` (which uses
 `total_weight=0.2`) and, with compatible split annotations and stored shift flanks,
 `datamodule=published` (reverse complementation and shifts up to 3 bp). The preset
-does not match the reference batch size, epoch limits, or early-stopping settings;
-it is a starting point for comparisons, not a reproduction of the published run.
+does not match the reference batch size; it is a starting point for comparisons,
+not a reproduction of the published run.
+
+#### Borzoi reference selection
+
+`training=borzoi_reference` also selects and stops like the Borzoi reference
+trainer (baskerville, with calico/borzoi `examples/params.json`):
+
+- checkpointing and early stopping monitor `val__weighted_r_r2` in max mode, with
+  `min_delta: 0`;
+- training runs for at least 130 epochs and at most 180 epochs;
+- training stops after 31 epochs without a new best;
+- `trainer.sync_batchnorm=true`.
+
+`model.weight_init=reference` initialises a new Borzoi like the reference:
+
+- Keras `lecun_normal` for convolution, dense and head kernels;
+- `he_normal` for the transformer tower, including the attention's relative-position
+  biases;
+- zero attention output projections, as in the TensorFlow attention layer, so each
+  attention block starts as an identity residual;
+- zero biases.
+
+The default `pytorch` keeps PyTorch's and borzoi-pytorch's layer initialisation.
+Pretrained and checkpoint weights are never reinitialised.
+
+```bash
+uv run python regrex/train.py \
+    model=borzoi model.weight_init=reference \
+    data=borzoi_paper datamodule=published data.zarr_root=/path/to/dataset.zarr \
+    loss=poisson_multinomial \
+    training=borzoi_reference trainer=ddp trainer.devices=8 \
+    name=borzoi_reference
+```
+
+`val__weighted_r_r2` is the sum over species of `track_r + 0.25 * track_r2`:
+
+- `track_r` is each track's Pearson r over every valid position of every
+  validation sequence, averaged over tracks (NaN tracks skipped).
+- `track_r2` is the coefficient of determination `1 - SSE / Syy` on the same
+  pooled values. It is not r squared.
+
+Both are computed in the stored target space. Change the weights with
+`r_weight`/`r2_weight` on the `PooledTrackPearsonR2` entry in
+`conf/metrics/profile_regression.yaml`.
+
+Lightning counts patience differently from baskerville. Baskerville stops before
+epoch `ei` when `ei >= train_epochs_min` and more than `patience` epochs have
+passed without improvement. Lightning stops once its wait count reaches
+`patience`. Baskerville's patience 30 is therefore Lightning patience 31.
+
+Stock Lightning early stopping also latches a stop signal raised before
+`min_epochs`, so training would end at epoch 130 even after a later improvement.
+The preset uses `MinEpochsEarlyStopping` instead, which checks patience again at
+each epoch after `min_epochs`. A NaN statistic counts as no improvement
+(`check_finite: false`), as in baskerville. One deliberate difference: a NaN epoch
+is never the best checkpoint. If the first epoch scores NaN, baskerville keeps it
+as the best for the rest of training, because no later score compares greater
+than NaN, and stops at epoch 130. Here an epoch with a NaN score gets no ranked
+checkpoint (`FiniteScoreModelCheckpoint`). Until the first finite score, the run
+has no best checkpoint, only `last.ckpt`. The first finite score then becomes the
+best, and patience counts from there. This parity holds for validation once
+per epoch (`val_check_interval: 1.0`). The paper's TensorFlow trainer was not
+available, so this is baskerville's PyTorch rule.
+
+Synchronised batch norm takes effect only under DDP. On one device, BatchNorm
+layers are unchanged.
+
+Under DDP, validation uses Lightning's padded `DistributedSampler`. A
+multi-species validation epoch has `N` bundle indices, where `N` is the largest
+species' row count. When `N` does not divide evenly across `W` ranks, the sampler
+adds `(-N) mod W` extra indices, at most `W - 1`, by cycling from index 0 until
+the padding is filled. If `N` is at least that padding, the first `(-N) mod W`
+indices are scored twice. If `N` is smaller, some are scored more often: with 2
+indices on 8 ranks, the sampler yields `0,1,0,1,0,1,0,1`. A repeated index repeats
+the row of each species that has one at that index. The same rows repeat every
+epoch, but their effect on the statistic depends on that epoch's predictions, so
+the comparison between epochs, and therefore the selected checkpoint, can shift
+slightly. It affects every validation metric. For the Borzoi paper split on 8 GPUs
+(6,910 bundles), 2 of 6,910 human and 6,318 mouse rows are scored twice.
+
+Precision stays at the default `trainer.precision=bf16-mixed`. Use
+`trainer.precision=16-mixed` or `trainer.precision=32-true` to override it.
 
 ### Kernel L2 regularization
 
@@ -719,6 +801,11 @@ Metrics are logged with double-underscore grouping:
 - `train__loss`, `val__loss`, `test__loss`
 - `val__corr`, `test__corr` (mean Pearson correlation)
 - `val__corr__<track_name>` (per-track correlation)
+- `val__track_r`, `val__track_r2` (profile tasks: pooled per-track r and R², track means)
+- `val__weighted_r_r2` (profile tasks: Borzoi selection statistic, summed over species)
+
+Multi-species runs suffix each per-species metric with the species name, for example
+`val__track_r__human`.
 
 To disable W&B:
 

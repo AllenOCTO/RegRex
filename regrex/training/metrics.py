@@ -401,6 +401,167 @@ class PearsonCorrMeanAcrossBatchPerTarget(PearsonCorrAcrossBatchPerTarget):
         return super().compute().mean()  # scalar
 
 
+# Rows of PooledTrackPearsonR2's moment state, one column per track.
+_COUNT, _MEAN_P, _MEAN_Y, _S_PP, _S_YY, _S_PY, _SSE = range(7)
+
+
+def merge_track_moments(moments: torch.Tensor) -> torch.Tensor:
+    """Merge stacked ``(K, 7, C)`` per-track moments into one ``(7, C)`` state (Chan et al.).
+
+    Each slice holds a count, the two means, the centred sums of squares and cross-products
+    and the squared error of disjoint data; this is :class:`PooledTrackPearsonR2`'s rank
+    reduction and batch accumulation. Centred sums never subtract two large raw moments, so a
+    small positive variance survives, and data with equal means keep exactly-zero spreads.
+    """
+    merged = moments[0].clone()
+    for other in moments[1:]:
+        merged = _merge_pair(merged, other)
+    return merged
+
+
+def _merge_pair(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    n_a, n_b = a[_COUNT], b[_COUNT]
+    n = n_a + n_b
+    weight_b = n_b / n.clamp(min=1)
+    delta_p = b[_MEAN_P] - a[_MEAN_P]
+    delta_y = b[_MEAN_Y] - a[_MEAN_Y]
+    between = n_a * weight_b  # n_a * n_b / n
+    merged = torch.empty_like(a)
+    merged[_COUNT] = n
+    merged[_MEAN_P] = a[_MEAN_P] + delta_p * weight_b
+    merged[_MEAN_Y] = a[_MEAN_Y] + delta_y * weight_b
+    merged[_S_PP] = a[_S_PP] + b[_S_PP] + delta_p * delta_p * between
+    merged[_S_YY] = a[_S_YY] + b[_S_YY] + delta_y * delta_y * between
+    merged[_S_PY] = a[_S_PY] + b[_S_PY] + delta_p * delta_y * between
+    merged[_SSE] = a[_SSE] + b[_SSE]
+    return merged
+
+
+def _masked_mean(x: torch.Tensor, valid: torch.Tensor, count: torch.Tensor) -> torch.Tensor:
+    """Per-column mean of the valid rows, centred on the first valid value.
+
+    Centring keeps a constant column's mean exactly equal to that constant (baskerville does the
+    same), so its spread below is exactly zero.
+    """
+    origin = x.gather(0, valid.int().argmax(dim=0, keepdim=True))
+    offset = torch.where(valid, x - origin, 0.0).sum(dim=0) / count.clamp(min=1)
+    return torch.where(count > 0, origin[0] + offset, 0.0)
+
+
+def _track_moments(p: torch.Tensor, y: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
+    """``(7, C)`` moments of ``(rows, C)`` float64 predictions and targets over their valid rows."""
+    count = valid.sum(dim=0).double()
+    mean_p, mean_y = _masked_mean(p, valid, count), _masked_mean(y, valid, count)
+    dp = torch.where(valid, p - mean_p, 0.0)
+    dy = torch.where(valid, y - mean_y, 0.0)
+    sse = torch.where(valid, (y - p).square(), 0.0)
+    return torch.stack([count, mean_p, mean_y, dp.square().sum(0), dy.square().sum(0), (dp * dy).sum(0), sse.sum(0)])
+
+
+class PooledTrackPearsonR2(torchmetrics.Metric):
+    """Per-track Pearson r and R² pooled over every valid position, as in Borzoi training.
+
+    Each track pools all of its valid ``(sequence, bin)`` pairs across the epoch, following
+    baskerville's ``TrackMetrics``: ``r`` is the Pearson correlation of the pooled pairs and
+    ``R² = 1 - SSE / Syy`` is the coefficient of determination (not ``r`` squared). A track
+    with fewer than two valid pairs scores NaN; ``r`` is NaN without variance in either
+    input; a constant target scores ``R² = 1`` for an exact fit and ``0`` otherwise; a
+    nonfinite squared error scores NaN. Values are computed in the space the targets are
+    stored in; no transform is applied.
+
+    The state is one float64 ``(7, C)`` tensor of per-track sufficient statistics: count,
+    means, centred sums of squares and cross-products, and squared error. Each batch is
+    centred on its first valid value per track, as baskerville does, so a constant track has
+    exactly zero spread; batches and ranks merge with Chan's formula
+    (:func:`merge_track_moments`). No per-position values are stored, so memory is ``O(C)``.
+
+    :meth:`compute` returns the track means (``nanmean`` over tracks) logged as
+    ``track_r`` and ``track_r2``, and the selection score
+    ``weighted_r_r2 = r_weight * track_r + r2_weight * track_r2``. The Lightning module sums
+    the selection score over species into ``val__weighted_r_r2`` (see ``selection_key``).
+    """
+
+    higher_is_better: bool = True
+    full_state_update: bool = False
+    log_key: str = "track_r_r2"
+    is_per_target: bool = False
+    selection_key: str = "weighted_r_r2"
+
+    # Bounds each float64 temporary at 32 MiB (or one track if a track is larger).
+    _chunk_elements: int = 1 << 22
+
+    moments: torch.Tensor
+
+    def __init__(self, r_weight: float = 1.0, r2_weight: float = 0.25) -> None:
+        """Initialize the metric.
+
+        Args:
+            r_weight: Weight of the track-mean Pearson r in the selection score.
+            r2_weight: Weight of the track-mean R² in the selection score. The defaults are
+                baskerville's ``stop_stat: {"weighted_r_r2": {"r": 1, "r2": 0.25}}``.
+        """
+        super().__init__()
+        self.r_weight = float(r_weight)
+        self.r2_weight = float(r2_weight)
+        # The track count is only known at the first update, so the state starts empty.
+        self.add_state("moments", default=torch.zeros(7, 0, dtype=torch.float64), dist_reduce_fx=merge_track_moments)
+
+    @torch.no_grad()
+    def update(self, preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None = None) -> None:
+        """Accumulate one batch.
+
+        Args:
+            preds: ``(B, L, C)`` predictions.
+            target: ``(B, L, C)`` targets.
+            mask: Optional ``(B, L, C)`` validity mask; only positions with ``mask == 1`` count.
+        """
+        if preds.dim() != 3 or preds.shape != target.shape or (mask is not None and mask.shape != preds.shape):
+            message = (
+                "PooledTrackPearsonR2 expects (B, L, C) preds, target and mask of one shape; got "
+                f"{tuple(preds.shape)}, {tuple(target.shape)}, {None if mask is None else tuple(mask.shape)}."
+            )
+            logger.error(message)
+            raise ValueError(message)
+        rows, num_tracks = preds.shape[0] * preds.shape[1], preds.shape[2]
+        if self.moments.shape[1] == 0:
+            self.moments = torch.zeros(7, num_tracks, dtype=torch.float64, device=preds.device)
+        elif self.moments.shape[1] != num_tracks:
+            message = f"PooledTrackPearsonR2 accumulated {self.moments.shape[1]} tracks; got a batch with {num_tracks}."
+            logger.error(message)
+            raise ValueError(message)
+        if rows == 0:
+            return
+        batch = torch.zeros_like(self.moments)
+        chunk = max(1, self._chunk_elements // rows)
+        for start in range(0, num_tracks, chunk):
+            tracks = slice(start, start + chunk)
+            p = preds[..., tracks].reshape(rows, -1).double()
+            y = target[..., tracks].reshape(rows, -1).double()
+            valid = torch.ones_like(p, dtype=torch.bool) if mask is None else mask[..., tracks].reshape(rows, -1).bool()
+            batch[:, tracks] = _track_moments(p, y, valid)
+        self.moments = _merge_pair(self.moments, batch)
+
+    def compute_per_track(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return float64 per-track ``(r, r2)``, each ``(C,)``; empty before any update."""
+        n, spp, syy, spy, sse = (self.moments[i] for i in (_COUNT, _S_PP, _S_YY, _S_PY, _SSE))
+        paired = n >= 2
+        nan = torch.full_like(n, torch.nan)
+        r = torch.where(paired & (spp > 0) & (syy > 0), spy / (spp * syy).sqrt(), nan)
+        r2 = torch.where(syy == 0, (sse == 0).double(), 1 - sse / syy)
+        r2 = torch.where(paired & sse.isfinite(), r2, nan)
+        return r, r2
+
+    def compute(self) -> dict[str, torch.Tensor]:
+        """Return float32 scalars ``track_r``, ``track_r2`` and ``weighted_r_r2``."""
+        r, r2 = self.compute_per_track()
+        track_r, track_r2 = r.nanmean(), r2.nanmean()
+        return {
+            "track_r": track_r.float(),
+            "track_r2": track_r2.float(),
+            self.selection_key: (self.r_weight * track_r + self.r2_weight * track_r2).float(),
+        }
+
+
 class MaskedMeanAbsoluteError(torchmetrics.Metric):
     """Mean absolute error on masked, flattened predictions.
 

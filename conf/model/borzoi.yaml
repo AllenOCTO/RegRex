@@ -26,3 +26,7 @@ pos_dropout: 0.01
 use_checkpointing: false  # true recomputes activations in backward (conv tower, unet1, transformer) to save memory
 # Requires `uv sync` followed by `uv sync --group flash-attn`.
 use_flash_attention: false  # true builds flashzoi attention; raises if flash-attn is not installed.
+# pytorch: PyTorch layer defaults. reference: Keras lecun_normal for conv/dense kernels,
+# he_normal for the transformer tower, zero attention output projections and biases
+# (calico/borzoi params.json with the TF MultiheadAttention). New models only.
+weight_init: pytorch

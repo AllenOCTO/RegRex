@@ -5,14 +5,16 @@ The opt-in ``borzoi_reference`` training preset also selects Adam without weight
 """
 
 import contextlib
+import math
 from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 import torch
 import torch.nn as nn
 from borzoi_pytorch import Borzoi
+from borzoi_pytorch.pytorch_borzoi_transformer import Attention, FlashAttention
 from torch.utils.checkpoint import checkpoint
 
 from regrex.models.base import BaseModel, KernelGroup, ModelConstraints
@@ -672,9 +674,93 @@ class BorzoiWrapper(BaseModel):
         return wrapper
 
 
+def _truncated_unit_normal_std(bound: float) -> float:
+    """Standard deviation of a standard normal truncated to ``[-bound, bound]``.
+
+    ``Var = 1 - 2 * bound * pdf(bound) / (cdf(bound) - cdf(-bound))``; equals
+    ``scipy.stats.truncnorm.std(-bound, bound)``.
+    """
+    pdf = math.exp(-bound * bound / 2) / math.sqrt(2 * math.pi)
+    mass = math.erf(bound / math.sqrt(2))
+    return math.sqrt(1 - 2 * bound * pdf / mass)
+
+
+# Keras' truncated-normal ``VarianceScaling`` cuts draws at two standard deviations, which
+# shrinks their spread to 0.8796 of the requested std; Keras divides the std by this factor
+# (its literal ``.87962566103423978``, "scipy.stats.truncnorm.std(a=-2, b=2, loc=0., scale=1.)",
+# keras/initializers VarianceScaling) so the drawn std equals ``sqrt(scale / fan_in)``.
+_KERAS_TRUNCATION_BOUND = 2.0
+_KERAS_TRUNCATED_NORMAL_STD = _truncated_unit_normal_std(_KERAS_TRUNCATION_BOUND)
+
+
+def _keras_variance_scaling_(weight: torch.Tensor, scale: float, fan_in: int | None = None) -> None:
+    """Keras ``VarianceScaling(scale, "fan_in", "truncated_normal")`` in place.
+
+    ``scale=1`` is ``lecun_normal`` and ``scale=2`` is ``he_normal``; the bounds are two
+    standard deviations of the underlying normal, as in Keras. ``fan_in`` defaults to
+    PyTorch's fan-in of ``weight``.
+    """
+    if fan_in is None:
+        fan_in, _ = nn.init._calculate_fan_in_and_fan_out(weight)
+    std = math.sqrt(scale / fan_in) / _KERAS_TRUNCATED_NORMAL_STD
+    bound = _KERAS_TRUNCATION_BOUND * std
+    nn.init.trunc_normal_(weight, mean=0.0, std=std, a=-bound, b=bound)
+
+
+def initialize_reference_weights(model: Borzoi) -> None:
+    """Initialise a newly built Borzoi like the reference Borzoi recipe.
+
+    calico/borzoi ``examples/params.json`` sets ``kernel_initializer: lecun_normal`` for
+    the model and ``he_normal`` for the transformer tower, whose attention is the
+    TensorFlow ``MultiheadAttention`` of the basenji/baskerville lineage (calico/basenji
+    ``06ce5d387e``, ``basenji/layers.py``): projections ``he_normal``, the final output
+    projection zero (``zero_initialize=True``, not overridden by the Borzoi block; borzoi-pytorch
+    also zeroes it), and the
+    relative-position biases ``r_w_bias``/``r_r_bias`` ``he_normal``.
+
+    Here, in Keras' truncated form:
+
+    * every ``nn.Conv1d`` and ``nn.Linear`` outside ``model.transformer`` (convolution
+      towers, U-net, heads) gets ``lecun_normal``;
+    * every ``nn.Linear`` inside ``model.transformer`` gets ``he_normal``, except each
+      attention output projection (``Attention.to_out``, ``FlashAttention.mha.out_proj``),
+      which is zero;
+    * ``Attention.rel_content_bias``/``rel_pos_bias``, shaped ``(1, heads, 1, key)`` as in
+      TensorFlow, get ``he_normal`` with Keras' fan-in for that shape (``heads``);
+    * every bias of those layers is zero.
+
+    Kernel fan-in is PyTorch's (input channels per group times kernel width).
+    Normalisation layers keep their PyTorch initialisation. Draws come from the global
+    torch RNG, which training seeds from the experiment seed.
+    """
+    output_projections = set()
+    relative_biases = []
+    for module in model.transformer.modules():
+        if isinstance(module, Attention):
+            output_projections.add(id(module.to_out))
+            relative_biases += [module.rel_content_bias, module.rel_pos_bias]
+        elif isinstance(module, FlashAttention):
+            output_projections.add(id(module.mha.out_proj))
+    tower = {id(module) for module in model.transformer.modules() if isinstance(module, nn.Linear)}
+    for module in model.modules():
+        if not isinstance(module, (nn.Conv1d, nn.Linear)):
+            continue
+        if id(module) in output_projections:
+            nn.init.zeros_(module.weight)
+        else:
+            _keras_variance_scaling_(module.weight, scale=2.0 if id(module) in tower else 1.0)
+        if module.bias is not None:
+            nn.init.zeros_(module.bias)
+    with torch.no_grad():
+        for bias in relative_biases:
+            # Keras fan-in of a (1, heads, 1, key) weight: shape[-2] * prod(shape[:-2]).
+            _keras_variance_scaling_(bias, scale=2.0, fan_in=bias.shape[-2] * math.prod(bias.shape[:-2]))
+
+
 def create_borzoi(
     target_names: list[str] | dict[str, list[str]],
     species_list: list[str] | None = None,
+    weight_init: Literal["pytorch", "reference"] = "pytorch",
     **model_config,
 ) -> BorzoiWrapper:
     """
@@ -687,6 +773,10 @@ def create_borzoi(
     species_list
         Species names. ``None`` infers single-species (list target_names)
         or multi-species (dict target_names) automatically.
+    weight_init
+        ``"pytorch"`` keeps the PyTorch layer defaults. ``"reference"`` applies
+        :func:`initialize_reference_weights` to the new model. Weights loaded afterwards
+        from a checkpoint replace either initialisation.
     **model_config
         All other BorzoiWrapper constructor kwargs (from Hydra config).
 
@@ -735,8 +825,16 @@ def create_borzoi(
 
     logger.debug(f"Output heads: {output_heads}")
 
+    if weight_init not in ("pytorch", "reference"):
+        msg = f"weight_init must be 'pytorch' or 'reference'; got {weight_init!r}"
+        logger.error(msg)
+        raise ValueError(msg)
+
     bw = BorzoiWrapper(output_heads=output_heads, **model_config)
     bw.target_names = target_names
+    if weight_init == "reference":
+        logger.info("Initialising Borzoi with the reference lecun_normal/he_normal scheme")
+        initialize_reference_weights(bw.model)
 
     return bw
 
