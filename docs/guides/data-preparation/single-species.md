@@ -20,7 +20,7 @@ This guide walks you through preparing a single-species zarr dataset for trainin
         shift_pad=3,
         target_metadata={"target": {"kind": "continuous"}},
     )
-    scores, metadata = data.specificity(method="proportion", persist=False)
+    scores, metadata = data.compute_specificity(method="proportion", persist=False)
     saved = data.to_zarr("prepared.zarr")  # optional; does not change data
     ```
 
@@ -69,14 +69,15 @@ spans are not inspected. Failed public construction does not publish a dataset.
 | Large builds | Direct disk construction keeps DNA/target buffers bounded, but region tables and annotations still grow with row count |
 | Training | Declare a split explicitly and persist before multiprocessing; in-memory `Data` is process-owned |
 
-`data.specificity()` reads targets in row batches, returns scores, flags and
+`data.compute_specificity()` reads targets in row batches, returns scores, flags and
 parameters, and publishes scores and flags for a full stored species by default.
 Pass `persist=False` for in-memory data, subset views, or read-only scoring.
-Scores use the selected tracks;
-the standard-deviation cutoff uses the selected sequence population. Selecting
-different tracks or rows can therefore change both scores and flags. Negative
-targets are clipped to zero, silent rows score zero, and empty selections or
-non-finite targets are rejected. It is not an automatic finetuning filter.
+Scores use the selected tracks. Only selected rows with fully valid target windows
+contribute to the cutoff. Rows with invalid windows keep their IDs and receive a
+`NaN` score and an `is_specific` flag of `False`. Selecting different tracks or
+rows can therefore change both scores and flags. Negative targets are clipped to
+zero, and silent rows score zero. Scoring requires at least one valid row and
+rejects non-finite values in valid rows. It is not an automatic finetuning filter.
 
 `Data.to_zarr()` exports already prepared values and geometry; it currently loads
 the selected values into memory. Use construction-time `output` for datasets too
