@@ -29,8 +29,10 @@ from tempfile import TemporaryDirectory
 
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 
 import regrex
+from regrex.data.inputs.variant_data import VariantData
 from regrex.plotting import CATEGORY_COLORS, PUBLICATION_RC, plot_signed_bars
 
 plt.style.use(PUBLICATION_RC)  # the shared publication style for figures composed in this notebook
@@ -97,6 +99,48 @@ fig = plot_signed_bars(
     title="Predicted effect of a synthetic SNP",
 )
 plt.show()
+
+# %% [markdown]
+# ## Three ways to supply variants
+#
+# `score_variants` takes a VCF/BCF path, as above, or a `VariantData` built by
+# one of its loaders. A GWAS Catalog table carries chromosome, position and a
+# `rs<ID>-<ALLELE>` risk allele in named columns, so `VariantData.from_tsv`
+# asks for those column names explicitly and still needs the FASTA. Paired
+# reference and alternate windows that already exist, for example from an MPRA
+# design, go straight to `VariantData.from_sequences` with no genome at all.
+# All three routes describe the same SNP here and must agree.
+
+# %%
+gwas = root / "gwas.tsv"
+pd.DataFrame(
+    {
+        "SNPS": ["rs1"],
+        "CHR_ID": ["chrToy"],
+        "CHR_POS": [position],
+        "STRONGEST SNP-RISK ALLELE": [f"rs1-{alt_base}"],
+        "DISEASE/TRAIT": ["toy trait"],
+    }
+).to_csv(gwas, sep="\t", index=False)
+from_table = VariantData.from_tsv(
+    gwas,
+    fasta,
+    input_length=input_length,
+    chr_col="CHR_ID",
+    pos_col="CHR_POS",
+    allele_col="STRONGEST SNP-RISK ALLELE",
+)
+
+alternate = reference[: position - 1] + alt_base + reference[position:]
+from_strings = VariantData.from_sequences([reference], [alternate], pd.DataFrame({"variant_id": ["toy_snp"]}))
+
+routes = {
+    "VCF path": effects,
+    "VariantData.from_tsv": regrex.score_variants(model, from_table, tracks=track_names),
+    "VariantData.from_sequences": regrex.score_variants(model, from_strings, tracks=track_names),
+}
+agreement = pd.DataFrame({route: result.delta[0] for route, result in routes.items()}, index=track_names).T
+agreement.round(4)
 
 # %% [markdown]
 # ## Score a panel of SNPs
@@ -179,23 +223,15 @@ plt.show()
 #
 # ## Use a real variant set
 #
-# For a VCF/BCF, provide the matching indexed reference FASTA:
+# For a VCF/BCF, provide the reference FASTA of the build the model was
+# trained on; the BG-human checkpoints expect hg38. Chromosome names may carry
+# or omit the `chr` prefix on either side:
 #
 # ```python
 # effects = regrex.score_variants(model, "variants.vcf.gz", fasta="hg38.fa", tracks=["cell_type"])
 # effects.to_dataframe().to_csv("effects.tsv", sep="\t", index=False)
 # ```
 #
-# For a GWAS table, first load `VariantData.from_tsv(...)` so the source
-# column names are explicit. The loader currently scores SNP alleles; it skips
-# indels and symbolic alleles.
-#
-# Paired windows that already exist, for example from an MPRA design, need no
-# genome at all:
-#
-# ```python
-# from regrex.data.inputs.variant_data import VariantData
-#
-# pairs = VariantData.from_sequences(ref_strings, alt_strings, input_length=model.input_length)
-# effects = regrex.score_variants(model, pairs, tracks=track_names)
-# ```
+# GWAS tables and paired windows follow the two `VariantData` routes shown
+# above. The loaders score SNP alleles only; indels and symbolic alleles are
+# skipped with a count in the log.
