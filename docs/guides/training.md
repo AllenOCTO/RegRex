@@ -801,11 +801,23 @@ Metrics are logged with double-underscore grouping:
 - `train__loss`, `val__loss`, `test__loss`
 - `val__corr`, `test__corr` (mean Pearson correlation)
 - `val__corr__<track_name>` (per-track correlation)
+- `train__corr__<track_name>_epoch` (per-track training correlation, once per epoch)
 - `val__track_r`, `val__track_r2` (profile tasks: pooled per-track r and R², track means)
 - `val__weighted_r_r2` (profile tasks: Borzoi selection statistic, summed over species)
 
 Multi-species runs suffix each per-species metric with the species name, for example
 `val__track_r__human`.
+
+Training metrics are logged per step and per epoch as `train__corr_step` and
+`train__corr_epoch` (with `__<species>` in multi-species runs). Per-track training
+values are logged once per epoch, as `train__corr__<track_name>_epoch`, so their cost
+does not grow with the number of tracks per step. Each is the mean of the batch values
+weighted by supervised rows, `sum(value * rows) / sum(rows)` over every batch on every
+GPU, reduced with one all-reduce at the end of the epoch.
+
+The aggregate keys use Lightning's epoch mean. Under DDP on the Gloo backend it
+truncates the mean supervised-row count per GPU to an integer, so an aggregate can
+differ slightly from the mean of its per-track values.
 
 To disable W&B:
 

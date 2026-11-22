@@ -476,7 +476,7 @@ def test_all_excluded_train_batch_logs_zero_weight_without_nan_or_missing_classe
 def test_ddp_rank_without_supervised_rows_keeps_the_synced_step_and_epoch_values():
     """Two CPU ranks: rank 0 draws the 8 supervised rows, rank 1 the 8 all-fill rows. ``compute()`` already
     synchronises the ranks, so the empty rank holds the group's AUROC; the logged step value (mean over
-    ranks) and the epoch value (weight 0 on the empty rank) must both equal the supervised rows alone."""
+    ranks) and the epoch values (weight 0 on the empty rank) must all equal the supervised rows alone."""
     model = _tiny_dilated_cnn()
     patterns = ["XXXXXXXXXXXXXXXX", "................"] * 8  # even rows supervised, odd rows all fill
     content_mask = torch.cat([content(p) for p in patterns])
@@ -521,6 +521,8 @@ def test_ddp_rank_without_supervised_rows_keeps_the_synced_step_and_epoch_values
     trainer.fit(module, train_dataloaders=loader)
     logged = trainer.callback_metrics
     for suffix in ("step", "epoch"):  # at 9c861aa0 the step values were half the reference
-        torch.testing.assert_close(logged[f"train__auroc__a_{suffix}"], expected[0], msg=suffix)
-        torch.testing.assert_close(logged[f"train__auroc__b_{suffix}"], expected[1], msg=suffix)
         torch.testing.assert_close(logged[f"train__auroc_{suffix}"], expected.mean(), msg=suffix)
+    # Per-target values are logged per epoch only, after one reduction of their weighted sums.
+    assert "train__auroc__a_step" not in logged
+    torch.testing.assert_close(logged["train__auroc__a_epoch"], expected[0])
+    torch.testing.assert_close(logged["train__auroc__b_epoch"], expected[1])

@@ -10,6 +10,7 @@ from torch import Tensor
 from regrex.models.base import ModelConstraints
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.utils.sequence_encoding import NUM_BASES
+from tests.models.lightning_helpers import end_train_epoch
 
 # ---------------------------------------------------------------------------
 # Mock model – replaces DilatedCNN during tests to avoid slow computation
@@ -405,10 +406,12 @@ class TestMultiSpeciesSpecific:
         logged = {}
         module.log = lambda name, value, **kw: logged.update({name: value})
         module.training_step(sample_multi_batch, 0)
+        assert not any(key.startswith("train__corr__human__") for key in logged), "per-target values are epoch-only"
+        end_train_epoch(module)
 
         # Per-target keys include species and target name
-        assert "train__corr__human__human_track_0" in logged
-        assert "train__corr__mouse__mouse_track_0" in logged
+        assert "train__corr__human__human_track_0_epoch" in logged
+        assert "train__corr__mouse__mouse_track_0_epoch" in logged
         # Mean keys per species
         assert "train__corr__human" in logged
         assert "train__corr__mouse" in logged
@@ -476,7 +479,8 @@ class TestSingleTrackPerTargetLogging:
         logged: dict = {}
         module.log = lambda name, value, **kw: logged.update({name: value})
         module.training_step(self._batch(), 0)
-        assert "train__corr__track_0" in logged
+        end_train_epoch(module)
+        assert "train__corr__track_0_epoch" in logged
         assert "train__corr" in logged
 
     def test_val_epoch_end_single_track(self):
@@ -517,5 +521,6 @@ class TestSingleTrackPerTargetLogging:
         logged: dict = {}
         module.log = lambda name, value, **kw: logged.update({name: value})
         module.training_step({"human": _sp_batch(), "mouse": _sp_batch()}, 0)
-        assert "train__corr__human__h0" in logged
-        assert "train__corr__mouse__m0" in logged
+        end_train_epoch(module)
+        assert "train__corr__human__h0_epoch" in logged
+        assert "train__corr__mouse__m0_epoch" in logged
