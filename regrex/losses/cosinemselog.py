@@ -48,6 +48,15 @@ class CosineMSELogLoss(nn.Module):
         self.max_weight = max_weight
         self.multiplier = multiplier
 
+    @property
+    def depends_on_whole_batch(self) -> bool:
+        """Whether the loss is not a plain mean over the batch's values.
+
+        With ``max_weight != 1`` the cosine weight is the batch's clamped MSE, so the loss of a
+        batch split over ranks is not a weighted mean of the parts' losses.
+        """
+        return self.max_weight != 1
+
     def forward(self, y_pred: torch.Tensor, y_true: torch.Tensor) -> torch.Tensor:
         """Compute combined cosine + log-MSE loss.
 

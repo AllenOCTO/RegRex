@@ -58,6 +58,7 @@ from omegaconf import ListConfig, OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 from torchmetrics import Metric
 
+from regrex.data.loading.zarr_dataset import SingleSpecieStepSampler
 from regrex.losses.regularization import KernelL2
 from regrex.models.base import BaseModel
 from regrex.models.model_factory import build_model_from_config
@@ -568,8 +569,22 @@ class BaseLightningModule(L.LightningModule):
         )
 
         is_train = prefix == "train"
+        # Decided once per run from the training loader, never from this batch, so a paired batch
+        # that lacks a species keeps the same logging arguments (see on_train_start).
+        single_species_steps = is_train and self._single_species_steps
+        # One-species steps of several species log per-species values per epoch only: Lightning
+        # re-emits a key's last step value on every later step of the epoch, so per-species step
+        # columns would repeat stale values on the other species' steps.
+        per_species_on_step = not (single_species_steps and len(self.species) > 1)
         total_loss = torch.tensor(0.0, device=self.device)
         counts = {sp: supervised_count(self.loss_fn, masks[sp]) for sp in losses}
+        # A one-species DDP step combines its ranks into the one-process loss (see
+        # _global_one_species_loss); the species' loss is logged from that global value too, so
+        # per-species epoch losses do not depend on the GPU count.
+        global_step = None
+        if single_species_steps and self.trainer.world_size > 1:
+            (one_species,) = losses
+            global_step = self._global_one_species_loss(losses[one_species], counts[one_species])
         for sp in self.species:
             if sp not in losses:
                 if is_train:
@@ -599,12 +614,12 @@ class BaseLightningModule(L.LightningModule):
             loss_val = losses[sp]
             self.log(
                 f"{prefix}__loss__{sp}",
-                loss_val,
+                loss_val if global_step is None else global_step[1],
                 prog_bar=False,
-                on_step=is_train,
+                on_step=is_train and per_species_on_step,
                 on_epoch=True,
                 sync_dist=True,
-                batch_size=counts[sp],
+                batch_size=counts[sp] if global_step is None else global_step[2],
             )
             total_loss = total_loss + loss_val
 
@@ -630,7 +645,7 @@ class BaseLightningModule(L.LightningModule):
                             f"train__{log_key}__{sp}",
                             value.mean(),
                             prog_bar=True,
-                            on_step=True,
+                            on_step=per_species_on_step,
                             on_epoch=True,
                             sync_dist=True,
                             batch_size=rows,
@@ -640,7 +655,7 @@ class BaseLightningModule(L.LightningModule):
                             f"train__{log_key}__{sp}",
                             value,
                             prog_bar=True,
-                            on_step=True,
+                            on_step=per_species_on_step,
                             on_epoch=True,
                             sync_dist=True,
                             batch_size=rows,
@@ -651,17 +666,85 @@ class BaseLightningModule(L.LightningModule):
 
         avg_loss = total_loss / len(losses)
         # The optimisation loss stays the plain mean over species. The logged value is
-        # weighted by supervised count so that it agrees with its epoch weight.
+        # weighted by supervised count so that it agrees with its epoch weight. A one-species
+        # step under DDP also weights ranks by their supervised units (see below).
+        logged_loss = supervised_weighted_mean(losses, counts).detach()
+        logged_count = sum(counts.values())
+        if global_step is not None:
+            avg_loss, logged_loss, logged_count = global_step
         self.log(
             f"{prefix}__loss",
-            supervised_weighted_mean(losses, counts).detach(),
+            logged_loss,
             prog_bar=True,
             on_step=is_train,
             on_epoch=True,
             sync_dist=True,
-            batch_size=sum(counts.values()),
+            batch_size=logged_count,
         )
         return self._regularized_objective(avg_loss, prefix, species=list(losses))
+
+    _single_species_steps: bool = False
+
+    def on_train_start(self) -> None:
+        """Detect one-species optimizer steps and reject losses their DDP reweighting cannot reproduce.
+
+        Raises:
+            ValueError: Distributed one-species steps with a loss whose split-batch value is neither a
+                mean nor a sum of per-rank parts: ``loss_fn.depends_on_whole_batch`` (CosineMSELogLoss
+                with ``max_weight != 1``) or a ``reduction`` other than ``"mean"`` or ``"sum"``.
+        """
+        super().on_train_start()
+        sampler = getattr(self.trainer.train_dataloader, "sampler", None)
+        self._single_species_steps = isinstance(sampler, SingleSpecieStepSampler)
+        if not (self._single_species_steps and self.trainer.world_size > 1):
+            return
+        name = type(self.loss_fn).__name__
+        reduction = getattr(self.loss_fn, "reduction", "mean")
+        msg = None
+        if getattr(self.loss_fn, "depends_on_whole_batch", False):
+            msg = (
+                f"species_batching='single' on {self.trainer.world_size} ranks reweights each rank's loss as a "
+                f"mean over its values, which {name} is not with these settings (for CosineMSELogLoss, "
+                "max_weight != 1). Use max_weight=1, one process, or species_batching='paired'."
+            )
+        elif reduction not in ("mean", "sum"):
+            msg = (
+                f"species_batching='single' on {self.trainer.world_size} ranks combines rank losses as a mean or "
+                f"a sum; {name} has reduction={reduction!r}. Use reduction 'mean' or 'sum', one process, or "
+                "species_batching='paired'."
+            )
+        if msg is not None:
+            logger.error(msg)
+            raise ValueError(msg)
+
+    def _global_one_species_loss(self, loss: torch.Tensor, count: int) -> tuple[torch.Tensor, torch.Tensor, int]:
+        """Reweight this rank's loss in a one-species step so the DDP update is the one-process update.
+
+        DDP averages gradients equally over ranks. Ranks of a one-species step can hold different
+        numbers of supervised units ``c_r`` (an uneven last batch, or masks), with ``C`` their sum.
+        A mean-reduced loss is scaled by ``c_r * world_size / C``, so the averaged gradient is that
+        of the global supervised mean. A sum-reduced loss (``loss_fn.reduction == "sum"``) is scaled
+        by ``world_size``, so the averaged gradient is that of the global sum.
+
+        Args:
+            loss: This rank's loss over its ``count`` supervised units.
+            count: This rank's supervised units (:func:`supervised_count`).
+
+        Returns:
+            The scaled loss for backward, the global step loss for logging (equal on every rank:
+            ``sum(c_r * loss_r) / C`` for a mean, ``sum(loss_r)`` for a sum), and ``C`` as its
+            logging weight.
+        """
+        local = torch.tensor(float(count), device=loss.device)
+        total = self.trainer.strategy.reduce(local.clone(), reduce_op="sum")
+        world = self.trainer.world_size
+        if getattr(self.loss_fn, "reduction", "mean") == "sum":
+            weight = torch.full_like(local, float(world))
+        else:
+            weight = torch.where(total > 0, local * world / total.clamp(min=1), torch.zeros_like(local))
+        scaled = loss * weight
+        global_loss = self.trainer.strategy.reduce(scaled.detach().clone(), reduce_op="mean")
+        return scaled, global_loss, int(total.item())
 
     # ------------------------------------------------------------------
     # Epoch-end hooks

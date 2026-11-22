@@ -4,12 +4,13 @@ Multi-mode datasets for single and multi-species Enformer training.
 
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
 import torch
-from torch.utils.data import Dataset, Sampler
+import torch.distributed as dist
+from torch.utils.data import Dataset, DistributedSampler, Sampler
 
 from regrex.data.loading.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
 from regrex.data.storage.annotation_storage import AnnotationRef, resolve
@@ -741,6 +742,13 @@ class SingleSpecieDataset(Dataset):
         return sample
 
 
+class SpeciesRows(NamedTuple):
+    """One rank's rows of one species for a single optimizer step."""
+
+    species: str
+    rows: tuple[int, ...]
+
+
 class MultiSpecieRandomDataset(Dataset):
     """Bundle rows from several species, one sample per species per item.
 
@@ -827,8 +835,21 @@ class MultiSpecieRandomDataset(Dataset):
         """Number of integer indices: the largest species' row count."""
         return max(self.dataset_sizes.values(), default=0)
 
-    def __getitem__(self, idx: int | Mapping[str, int]) -> dict[str, dict[str, Any]]:
-        """Return a ``{species: sample}`` bundle for an integer index or a ``{species: row}`` mapping."""
+    def __getitem__(self, idx: int | Mapping[str, int] | SpeciesRows) -> Any:
+        """Return the samples selected by ``idx``.
+
+        An integer index or a ``{species: row}`` mapping returns one ``{species: sample}`` bundle.
+        A :class:`SpeciesRows` batch index, drawn by :class:`SingleSpecieStepSampler`, returns a
+        list of one-species bundles, ``[{species: sample}, ...]``, for
+        :func:`collate_multispecies_random` to batch.
+        """
+        if isinstance(idx, SpeciesRows):
+            if idx.species not in self.datasets:
+                msg = f"[{self.split}] unknown species {idx.species!r} in index; dataset holds {self.species_list}."
+                logger.error(msg)
+                raise KeyError(msg)
+            dataset = self.datasets[idx.species]
+            return [{idx.species: dataset[row]} for row in idx.rows]
         if isinstance(idx, Mapping):
             unknown = sorted(set(idx) - set(self.species_list))
             if unknown:
@@ -895,6 +916,134 @@ class MultiSpecieEpochSampler(Sampler[dict[str, int]]):
     def set_epoch(self, epoch: int) -> None:
         """Select the epoch whose rows the next iteration draws."""
         self.epoch = epoch
+
+
+class SingleSpecieStepSampler(DistributedSampler):
+    """Yield one single-species batch per optimizer step, using each training row at most once per epoch.
+
+    Use for: multi-species training where each optimizer step sees one species (Baskerville-style
+    batches), selected with ``ZarrDataModule(species_batching="single")``.
+
+    Each epoch permutes every species' rows from ``(seed, epoch)`` and cuts each permutation into
+    global batches of ``batch_size * num_replicas`` rows. The global batches of all species are
+    then shuffled together from the same generator, so species interleave in a seeded order. Every
+    rank derives the same step list and takes its own contiguous slice of each global batch, so all
+    ranks train the same species at every step on disjoint rows.
+
+    No row is repeated within an epoch. Incomplete global batches: a species' last global batch
+    keeps its ``r`` remaining rows and is split as evenly as possible across ranks (per-rank sizes
+    differ by at most one). When ``r < num_replicas`` some rank would get no row, so that tail is
+    dropped: at most ``num_replicas - 1`` rows per species per epoch go unseen (none on a single
+    process), and the permutation makes them different rows each epoch. With ``drop_last`` a step
+    is also dropped when any rank's batch would be smaller than ``batch_size``. Each epoch logs the
+    dropped row count per species. Uneven per-rank sizes are reweighted in the training step so the
+    gradient is the global supervised mean.
+
+    Each yielded item is a :class:`SpeciesRows` batch index for this rank, so the DataLoader is
+    built with ``batch_size=None``. Subclassing :class:`~torch.utils.data.DistributedSampler` makes
+    Lightning keep this sampler instead of wrapping it (its documented ``use_distributed_sampler``
+    behaviour); Lightning calls :meth:`set_epoch` before every epoch.
+    """
+
+    def __init__(
+        self,
+        dataset_sizes: Mapping[str, int],
+        batch_size: int,
+        seed: int,
+        *,
+        num_replicas: int | None = None,
+        rank: int | None = None,
+        drop_last: bool = False,
+    ):
+        """
+        Args:
+            dataset_sizes: Training row count of each species, in a rank-independent order.
+            batch_size: Rows per rank per step.
+            seed: Experiment seed; each epoch's order is drawn from ``(seed, epoch)``.
+            num_replicas: Number of ranks; defaults to the initialised process group, else 1.
+            rank: This process's rank; defaults to the initialised process group, else 0.
+            drop_last: Drop steps whose per-rank batch would be smaller than ``batch_size``.
+
+        Raises:
+            ValueError: ``batch_size`` is not positive, the rank is out of range, or a species has
+                fewer training rows than there are ranks.
+        """
+        distributed = dist.is_available() and dist.is_initialized()
+        if num_replicas is None:
+            num_replicas = dist.get_world_size() if distributed else 1
+        if rank is None:
+            rank = dist.get_rank() if distributed else 0
+        self.dataset_sizes = {species: int(size) for species, size in dataset_sizes.items()}
+        if batch_size < 1:
+            msg = f"Single-species steps need a positive batch_size; got {batch_size}."
+            logger.error(msg)
+            raise ValueError(msg)
+        too_small = {species: size for species, size in self.dataset_sizes.items() if size < num_replicas}
+        if too_small:
+            msg = (
+                f"Single-species steps give every one of {num_replicas} ranks a distinct row, but species "
+                f"{too_small} have fewer training rows. Use fewer ranks or drop these species."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        # DistributedSampler validates the rank and stores num_replicas/rank/seed/epoch/drop_last.
+        super().__init__(
+            range(sum(self.dataset_sizes.values())),  # type: ignore[arg-type]
+            num_replicas=num_replicas,
+            rank=rank,
+            shuffle=True,
+            seed=seed,
+            drop_last=drop_last,
+        )
+        self.batch_size = batch_size
+
+    def _counts(self, size: int) -> tuple[int, int]:
+        """Return ``(steps, rows_left_out)`` for a species of ``size`` rows, without building index arrays."""
+        full, tail = divmod(size, self.batch_size * self.num_replicas)
+        keep_tail = tail >= self.num_replicas and not self.drop_last
+        return full + int(keep_tail), 0 if keep_tail else tail
+
+    def _global_batches(self, rows: np.ndarray) -> list[np.ndarray]:
+        """Cut one species' permuted rows into this epoch's global batches (see :meth:`_counts`)."""
+        width = self.batch_size * self.num_replicas
+        steps, _ = self._counts(len(rows))
+        return [rows[i * width : (i + 1) * width] for i in range(steps)]
+
+    def epoch_steps(self) -> list[tuple[str, np.ndarray]]:
+        """Return this epoch's ``(species, global_batch_rows)`` steps, identical on every rank."""
+        rng = np.random.default_rng((self.seed, self.epoch))
+        steps = [
+            (species, batch)
+            for species, size in self.dataset_sizes.items()
+            for batch in self._global_batches(rng.permutation(size))
+        ]
+        return [steps[i] for i in rng.permutation(len(steps))]
+
+    def dropped_rows_per_species(self) -> dict[str, int]:
+        """Training rows per species that this epoch's steps leave out (see the class docstring)."""
+        return {species: self._counts(size)[1] for species, size in self.dataset_sizes.items()}
+
+    def steps_per_species(self) -> dict[str, int]:
+        """Optimizer steps each species contributes per epoch."""
+        return {species: self._counts(size)[0] for species, size in self.dataset_sizes.items()}
+
+    def _rank_rows(self, batch: np.ndarray) -> tuple[int, ...]:
+        base, extra = divmod(len(batch), self.num_replicas)
+        start = self.rank * base + min(self.rank, extra)
+        return tuple(int(row) for row in batch[start : start + base + (self.rank < extra)])
+
+    def __iter__(self) -> Iterator[SpeciesRows]:  # type: ignore[override]
+        steps = self.epoch_steps()
+        if self.rank == 0:
+            logger.info(
+                f"Epoch {self.epoch}: {len(steps):,} single-species steps per rank {self.steps_per_species()}; "
+                f"rows left out {self.dropped_rows_per_species()}"
+            )
+        for species, batch in steps:
+            yield SpeciesRows(species, self._rank_rows(batch))
+
+    def __len__(self) -> int:
+        return sum(self.steps_per_species().values())
 
 
 def collate_multispecies_random(batch_list):

@@ -819,6 +819,12 @@ The aggregate keys use Lightning's epoch mean. Under DDP on the Gloo backend it
 truncates the mean supervised-row count per GPU to an integer, so an aggregate can
 differ slightly from the mean of its per-track values.
 
+!!! warning "Multi-species `species_batching: single`"
+    Per-species training metrics (`train__loss__<species>`, `train__<metric>__<species>`) are
+    logged per epoch only, with no `_step` columns; `train__loss_step` is the loss of the one
+    species trained in that step. See
+    [One species per optimizer step](data-preparation/multi-species.md#one-species-per-optimizer-step).
+
 To disable W&B:
 
 ```bash

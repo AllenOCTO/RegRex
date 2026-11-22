@@ -419,6 +419,65 @@ seed: ${seed}
 - `samples_per_specie`: Training rows drawn per species each epoch (null = the smallest species'
   row count). Larger species contribute a new random subset each epoch, drawn from `seed` and the
   epoch number; validation and test always use every row of every species.
+- `species_batching`: `paired` (default) or `single`; see below.
+
+#### One species per optimizer step
+
+`species_batching: paired` (the default) bundles every species into each step and averages their
+losses. `species_batching: single` follows Baskerville's `MultiSampler`: each optimizer step trains
+on a batch of one species, with that species' loss alone. Each epoch uses every training row of
+every species at most once: no row repeats, and only short tails are left out (below).
+
+```bash
+uv run python regrex/train.py ... ++data.species_batching=single trainer=ddp
+```
+
+!!! warning "Per-species training metrics are logged per epoch only in `single` mode"
+    With `species_batching: single`, per-species training values such as
+    `train__loss__human` and `train__mae__mouse` are logged once per epoch, with no `_step`
+    columns. The per-step training loss is `train__loss_step`: the loss of the one species
+    trained in that step. The epoch log line `Epoch N: ... single-species steps per rank
+    {...}; rows left out {...}` gives the steps and the left-out rows per species.
+
+    Why: Lightning re-emits a key's last step value on every later step until the epoch
+    ends. Per-species step columns would therefore repeat a stale mouse value on every
+    human step, and the reverse. Paired mode keeps its `_step` and `_epoch` columns, and
+    validation logging is unchanged in both modes.
+
+- **Epoch order.** Each species' rows are permuted from `(seed, epoch)` and cut into global
+  batches of `batch_size × world size` rows. The global batches of all species are shuffled
+  together, so species interleave in a seeded order that changes every epoch. Every rank
+  computes the same order and takes its own slice, so all ranks train the same species at each
+  step on disjoint rows.
+- **Incomplete global batches.** A species' last global batch keeps its remaining rows, split
+  across ranks as evenly as possible (per-rank sizes differ by at most one). If fewer rows remain
+  than there are ranks, some rank would get no row, so those rows are left out of that epoch: at
+  most `world size − 1` rows per species per epoch (none on one process), a different subset
+  each epoch because the permutation changes. Example: 5 rows, `batch_size: 1`, two GPUs give
+  two steps over four rows. `drop_last: true` also leaves out a step whose per-rank batch would
+  be smaller than `batch_size`, so with `batch_size > 1` it can drop a whole tail (7 and 3 rows,
+  `batch_size: 2`, two GPUs: 4 human rows and no mouse step). With `batch_size: 1` (the
+  `published` datamodule) it changes nothing.
+- **Uneven rank batches.** DDP averages gradients equally over ranks, so on a 2:1 split the lone
+  row would count twice. Each rank's loss is scaled by its share of the step's supervised units,
+  so the update and the logged `train__loss_step` equal those of one process holding the whole
+  global batch. This holds for losses that average over values or windows (MSE, Poisson,
+  Poisson-multinomial, `cosinemselogloss` with `max_weight: 1`). A sum-reduced loss, such as
+  `loss=l1` (`reduction: sum`), is scaled by the world size instead, so the ranks add up to the
+  one-process sum. A loss with any other `reduction` is rejected before the first step. `cosinemselogloss` with
+  `max_weight ≠ 1` weights its cosine term by the batch's own MSE, which no reweighting of
+  per-rank losses reproduces, so multi-GPU single mode rejects it before the first step.
+- **Steps per epoch.** Paired mode takes about `min(rows) / (batch_size × world size)` steps, each
+  over every species. Single mode takes about `Σ rows_s / (batch_size × world size)` steps (one
+  per global batch, minus left-out tails), each over one species. For human and mouse the epoch therefore has more, cheaper steps, and
+  step-based schedules (warmup, decay) and `gradient_clip_val` act per single-species step: a
+  20,000-step warmup ends after fewer epochs than in paired mode.
+- **Requirements.** `mode: multi-species`, `samples_per_specie: null` and
+  `trainer.accumulate_grad_batches: 1`. Under DDP the other species' heads receive no gradient
+  in a step, so use `trainer=ddp` (`find_unused_parameters: true`, `static_graph: false`).
+  A DDP strategy without `find_unused_parameters`, or with `static_graph`, fails before training
+  starts, because which heads go unused changes from step to step. Every species needs at least one training row per rank.
+- **Unchanged.** Validation and test loaders, and the paired default.
 
 ### 8. Understanding the splits
 
