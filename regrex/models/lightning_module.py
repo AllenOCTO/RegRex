@@ -734,9 +734,8 @@ class BaseLightningModule(L.LightningModule):
     def on_train_epoch_end(self) -> None:
         """Log each target's training metric for the epoch after one all-reduce of all their sums.
 
-        Each value is the supervised-row-weighted mean of the per-batch values over every rank,
-        the statistic Lightning gives ``self.log(value, batch_size=rows, on_epoch=True,
-        sync_dist=True)``, under the same ``<key>_epoch`` name.
+        Each value is the supervised-row-weighted mean ``sum(value * rows) / sum(rows)`` of the
+        per-batch values over every rank, logged as ``<key>_epoch``.
         """
         sums = self._train_target_epoch_sums()
         epoch = sums.compute(lambda state: self.trainer.strategy.reduce(state, reduce_op="sum"), device=self.device)

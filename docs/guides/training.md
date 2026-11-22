@@ -810,17 +810,14 @@ Multi-species runs suffix each per-species metric with the species name, for exa
 
 Training metrics are logged per step and per epoch as `train__corr_step` and
 `train__corr_epoch` (with `__<species>` in multi-species runs). Per-track training
-values are logged once per epoch only. Logging thousands of Borzoi tracks every step
-cost one log call and, on several GPUs, one all-reduce per track per step. Each
-per-track value is the mean of the batch values weighted by supervised rows, over
-every rank. One all-reduce at epoch end sums those values.
+values are logged once per epoch, as `train__corr__<track_name>_epoch`, so their cost
+does not grow with the number of tracks per step. Each is the mean of the batch values
+weighted by supervised rows, `sum(value * rows) / sum(rows)` over every batch on every
+GPU, reduced with one all-reduce at the end of the epoch.
 
-Compared with earlier runs, the per-track `train__corr__<track_name>_step` columns are
-gone and the `train__corr__<track_name>_epoch` columns keep their name. On several GPUs
-they are now the exact weighted mean. Lightning's own epoch mean, still used for the
-aggregate keys, truncates the summed supervised rows to an integer mean over ranks, so
-earlier per-track values could differ slightly when that sum did not divide by the GPU
-count.
+The aggregate keys use Lightning's epoch mean. Under DDP on the Gloo backend it
+truncates the mean supervised-row count per GPU to an integer, so an aggregate can
+differ slightly from the mean of its per-track values.
 
 To disable W&B:
 

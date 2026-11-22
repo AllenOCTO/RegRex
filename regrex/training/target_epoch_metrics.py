@@ -8,10 +8,9 @@ supervised-row-weighted sum of its per-batch values, the summed supervised rows 
 number of batches that reached it. One all-reduce of the concatenated state at epoch end
 replaces the per-step collectives.
 
-The epoch value matches Lightning's ``on_epoch`` mean of ``self.log(value, batch_size=rows)``
-under ``sync_dist=True``: ``sum(value * rows) / sum(rows)`` over every batch on every rank.
-It is ``NaN`` when batches reached a metric but none had a supervised row (Lightning's
-``0 / 0``), and absent when no batch reached it, as an unlogged key would be.
+The epoch value is the supervised-row-weighted mean ``sum(value * rows) / sum(rows)`` over
+every batch on every rank. It is ``NaN`` when batches reached a metric but none had a
+supervised row, and absent when no batch reached it.
 """
 
 from collections.abc import Callable, Sequence
