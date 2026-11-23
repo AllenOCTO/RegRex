@@ -293,3 +293,4 @@ batch["content_mask"].sum(dim=1)  # biological positions per row; 48 means no pa
 #   Lightning datamodule, and the lentiMPRA recipe in `regrex.data.preparation.mpra_preparation` adds the
 #   assay's defaults.
 # - [Training](../../../guides/training/) takes the saved store from here.
+## meaning from the output of this notebook? what is meant by this?
