@@ -24,6 +24,9 @@
 # 3. Extract species-aware layer embeddings
 # 4. Visualise them with UMAP, t-SNE, and PCA
 
+# The plot outputs show 6 data points or maybe data clusters. I'm guessing that's not expected, if it is, 
+# it would be good to prepare the viewer that that's what they should expect as a minimal demo.
+
 # %% [markdown]
 # ## Setup
 
