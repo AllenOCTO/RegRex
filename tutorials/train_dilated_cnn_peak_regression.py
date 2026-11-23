@@ -36,6 +36,7 @@ logger = setup_logger(__name__)
 # This is the exact output path used by the dataset-building tutorial.
 zarr_root = Path("zarr/M1/human/M1_human")
 output_dir = Path("model-zoo/M1_human_DCNN")
+# zarr files not found when later loaded attempted 
 
 # %% [markdown]
 # ## Load the dataset and define the train/validation split
