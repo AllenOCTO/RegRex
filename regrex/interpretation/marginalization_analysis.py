@@ -68,8 +68,10 @@ def run_marginalization_analysis(
     dict[str, dict[str, Any]]
         Results keyed by motif sequence. Each inner dict contains keys
         mean_effect, max_effect, predictions_before, predictions_after,
-        and optionally position_effects, whose entries record the motif's centre
-        ``position``, its ``start``, the ``fraction`` and the effects.
+        and optionally position_effects, whose entries record the motif's actual centre
+        ``position`` (``start + len(motif) // 2``), its ``start``, the centre that was
+        requested (``requested_position``, which differs only when the motif was shifted
+        inwards at a sequence end), the ``fraction`` and the effects.
 
     Examples
     --------
@@ -186,7 +188,8 @@ def run_marginalization_analysis(
             max_effect = (y_after - y_before).abs().max().item()
 
             position_effects[pos_name] = {
-                "position": pos,
+                "position": start + len(test_motif) // 2,
+                "requested_position": pos,
                 "start": start,
                 "fraction": pos_fraction,
                 "mean_effect": effect,
@@ -270,7 +273,7 @@ def _save_marginalization_summary(results: dict, output_dir: Path):
             if "position_effects" in data:
                 f.write("\n  Position-specific effects:\n")
                 for pos_name, pos_data in data["position_effects"].items():
-                    f.write(f"    {pos_name}: {pos_data['mean_effect']:.6f}\n")
+                    f.write(f"    {pos_name} (centre {pos_data['position']}): {pos_data['mean_effect']:.6f}\n")
 
         f.write("\n" + "=" * 60 + "\n")
 

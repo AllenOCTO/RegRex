@@ -180,7 +180,7 @@ def test_analysis_centres_the_motif_like_marginalize(small_cnn):
 
     torch.testing.assert_close(results[MOTIF]["predictions_after"], centred)
     mid = results[MOTIF]["position_effects"]["mid"]
-    assert mid["position"] == SEQ_LEN // 2
+    assert mid["position"] == mid["requested_position"] == SEQ_LEN // 2
     assert mid["start"] == SEQ_LEN // 2 - len(MOTIF) // 2
     torch.testing.assert_close(torch.tensor(mid["mean_effect"]), torch.tensor(results[MOTIF]["mean_effect"]))
 
@@ -199,6 +199,11 @@ def test_analysis_keeps_edge_positions_inside_the_sequence(small_cnn):
 
     assert effects["left_end"]["start"] == 0
     assert effects["right_end"]["start"] == SEQ_LEN - len(MOTIF)
+    # The reported position is where the motif's centre actually landed, not where it was asked for.
+    assert effects["left_end"]["position"] == len(MOTIF) // 2
+    assert effects["left_end"]["requested_position"] == 0
+    assert effects["right_end"]["position"] == SEQ_LEN - len(MOTIF) + len(MOTIF) // 2
+    assert effects["right_end"]["requested_position"] == SEQ_LEN
     assert effects["left_end"]["mean_effect"] != effects["right_end"]["mean_effect"]
 
 
