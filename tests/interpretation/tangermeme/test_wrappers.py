@@ -3,6 +3,7 @@
 import importlib
 from unittest.mock import MagicMock, patch
 
+import lightning as L
 import pytest
 import torch
 import torch.nn as nn
@@ -14,8 +15,13 @@ from regrex.interpretation.tangermeme.wrappers import (
     SEQUENCE_CODES,
     TangermemeWrapper,
     load_model_for_tangermeme,
+    unwrap_model,
 )
 from regrex.interpretation.utils import concrete_base_mask
+from regrex.models.dilated_cnn import DilatedCNN
+from regrex.models.lightning_module import BaseLightningModule
+
+from .conftest import _dilated_cnn_kwargs
 
 _CFG_NO_WRAPPER = OmegaConf.create(
     {
@@ -209,3 +215,87 @@ class TestSequenceCodes:
         wrapper = TangermemeWrapper(nn.Identity(), cfg, extra_inputs=(SEQUENCE_CODES,))
 
         torch.testing.assert_close(wrapper(placeholder, integer.float()), padded_sequence.one_hot.permute(0, 2, 1))
+
+
+def _lightning_checkpoint(path) -> BaseLightningModule:
+    """Save a small single-species DilatedCNN Lightning module as a checkpoint and return the module."""
+    kwargs = _dilated_cnn_kwargs()
+    model_config = {"_target_": "regrex.models.dilated_cnn.create_dilated_cnn", **kwargs}
+    del model_config["num_classes"], model_config["target_names"]
+    torch.manual_seed(0)
+    module = BaseLightningModule(
+        mode="single-species",
+        species="human",
+        target_names=kwargs["target_names"],
+        model_config=model_config,
+        optimizer_config={"_target_": "torch.optim.Adam", "_partial_": True},
+        scheduler_config={},
+        loss_fn_config={"_target_": "torch.nn.MSELoss"},
+        learning_rate=1e-3,
+        train_metrics_config=[],
+        val_metrics_config=[],
+    )
+    # The keys Lightning's load_from_checkpoint reads; Trainer.save_checkpoint writes the same.
+    checkpoint = {
+        "pytorch-lightning_version": L.__version__,
+        "hyper_parameters": dict(module.hparams),
+        "state_dict": module.state_dict(),
+    }
+    torch.save(checkpoint, path)
+    return module.eval()
+
+
+class TestLightningModules:
+    """A checkpoint-loaded Lightning module is driven through the BaseModel it contains."""
+
+    def test_loader_returns_lightning_module_and_wrapper_reaches_its_model(self, tmp_path, acgt_onehot) -> None:
+        path = tmp_path / "tiny.ckpt"
+        _lightning_checkpoint(path)
+        cfg = OmegaConf.create(
+            {"model_class": "regrex.models.lightning_module.BaseLightningModule", "requires_wrapper": False}
+        )
+
+        loaded = load_model_for_tangermeme(str(path), cfg, device="cpu")
+
+        assert isinstance(loaded, BaseLightningModule)
+        assert type(unwrap_model(loaded)) is DilatedCNN
+        wrapper = TangermemeWrapper(loaded)
+        assert wrapper.model is loaded.model
+        with torch.no_grad():
+            expected = loaded.model.forward_onehot(acgt_onehot.transpose(1, 2))
+            torch.testing.assert_close(wrapper(acgt_onehot), expected)
+
+    def test_loader_wraps_the_inner_model_when_required(self, tmp_path) -> None:
+        path = tmp_path / "tiny.ckpt"
+        _lightning_checkpoint(path)
+        cfg = OmegaConf.create(
+            {
+                "model_class": "regrex.models.lightning_module.BaseLightningModule",
+                "requires_wrapper": True,
+                "wrapper": {"transpose_input": True, "disable_checkpointing": False},
+            }
+        )
+
+        loaded = load_model_for_tangermeme(str(path), cfg, device="cpu")
+
+        assert isinstance(loaded, TangermemeWrapper)
+        assert type(loaded.model) is DilatedCNN
+
+    def test_deep_lift_shap_runs_on_a_checkpoint_loaded_module(self, tmp_path, acgt_onehot) -> None:
+        from regrex.interpretation import deep_lift_shap
+
+        path = tmp_path / "tiny.ckpt"
+        _lightning_checkpoint(path)
+        cfg = OmegaConf.create(
+            {"model_class": "regrex.models.lightning_module.BaseLightningModule", "requires_wrapper": False}
+        )
+        loaded = load_model_for_tangermeme(str(path), cfg, device="cpu")
+
+        attributions = deep_lift_shap(loaded, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
+
+        assert attributions.shape == acgt_onehot.shape
+        assert torch.isfinite(attributions).all()
+        assert attributions.abs().sum() > 0
+        n_tracks = loaded.model.num_tracks
+        with pytest.raises(IndexError):
+            deep_lift_shap(loaded, acgt_onehot, target=n_tracks, n_shuffles=2, random_state=0, device="cpu")

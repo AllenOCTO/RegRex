@@ -14,7 +14,7 @@ from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_onehot
 
 from .inputs import decode_onehot_input, with_placeholder_bases
-from .wrappers import CONTENT_MASK, SEQUENCE_CODES, TangermemeWrapper
+from .wrappers import CONTENT_MASK, SEQUENCE_CODES, TangermemeWrapper, unwrap_model
 
 logger = setup_logger(__name__)
 
@@ -87,7 +87,7 @@ def deep_lift_shap(
         logger.error(msg)
         raise ValueError(msg)
 
-    base_model = model.model if isinstance(model, TangermemeWrapper) else model
+    base_model = unwrap_model(model)
     if isinstance(base_model, BaseModel):
         base_model.track_names_for_species(species)  # validates the species
         if target is not None:

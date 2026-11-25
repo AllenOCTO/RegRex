@@ -14,7 +14,7 @@ from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import NUM_BASES, indices_to_onehot, seq_to_indices
 
 from .inputs import decode_onehot_input
-from .wrappers import CONTENT_MASK, TangermemeWrapper
+from .wrappers import CONTENT_MASK, TangermemeWrapper, unwrap_model
 
 logger = setup_logger(__name__)
 
@@ -125,7 +125,7 @@ def marginalize(
         msg = f"content_mask must be (B, L) = {(n_sequences, seq_len)}; got {tuple(content_mask.shape)}"
         logger.error(msg)
         raise ValueError(msg)
-    base_model = model.model if isinstance(model, TangermemeWrapper) else model
+    base_model = unwrap_model(model)
     if content_mask is not None and not isinstance(base_model, BaseModel):
         logger.warning("%s is not a BaseModel; content_mask cannot be forwarded to it.", type(model).__name__)
         content_mask = None

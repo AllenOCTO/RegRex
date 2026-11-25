@@ -706,7 +706,8 @@ for example through `load_model_for_tangermeme` with `requires_wrapper: true`.
 
 - **Layout and forward path**: tangermeme supplies `(batch, 4, length)`; a `BaseModel` is reached
   through `forward_onehot` on channels-last `(batch, length, 4)`, with the species head selected.
-  Plain modules receive the tensor transposed when `transpose_input` is set.
+  A `BaseLightningModule` loaded from a training checkpoint is unwrapped to the `BaseModel` it
+  trains. Plain modules receive the tensor transposed when `transpose_input` is set.
 - **Hooks**: the model is a real child module, so tangermeme's DeepLIFT rescale-rule hooks reach its
   nonlinear layers and completeness holds.
 - **Gradient checkpointing**: disabled when `disable_checkpointing` is set (the default), because it

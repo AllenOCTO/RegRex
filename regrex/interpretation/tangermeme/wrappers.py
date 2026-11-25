@@ -16,6 +16,7 @@ from omegaconf import DictConfig
 
 from regrex.models.base import BaseModel
 from regrex.models.forward import forward_onehot_with_content_mask
+from regrex.models.lightning_module import BaseLightningModule
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import NUM_BASES
 
@@ -41,15 +42,17 @@ class TangermemeWrapper(nn.Module):
     hooks with `model.apply(...)`, which only reaches nonlinear layers that are visible in
     the module tree, and `.to(device)` must move the parameters.
 
-    A `BaseModel` is reached through
-    `forward_onehot_with_content_mask()` on channels-last
-    `(B, L, 4)` input, with the species head selected by `species`. Any other module is
-    called with the tensor transposed when `transpose_input` is set, else unchanged, and a
-    species-keyed dict output is resolved with `species`.
+    A `BaseModel` is reached through `forward_onehot_with_content_mask()` on channels-last
+    `(B, L, 4)` input, with the species head selected by `species`. A `BaseLightningModule`,
+    as loaded from a training checkpoint, is unwrapped to the `BaseModel` it trains, since
+    its own `forward` is the integer path. Any other module is called with the tensor
+    transposed when `transpose_input` is set, else unchanged, and a species-keyed dict
+    output is resolved with `species`.
 
     Args:
-        model: The model to wrap. Wrapping a `TangermemeWrapper` unwraps it first, so the
-            options below always apply to the underlying model.
+        model: The model to wrap. A `TangermemeWrapper` or Lightning module is unwrapped
+            first (see `unwrap_model()`), so the options below always apply to the
+            underlying model.
         config: Wrapper configuration from the model config. Keys: `transpose_input`
             (default True; only used for non-BaseModel modules) and `disable_checkpointing`
             (default True; gradient checkpointing is incompatible with DeepLIFT/SHAP).
@@ -81,7 +84,7 @@ class TangermemeWrapper(nn.Module):
         super().__init__()
         if isinstance(model, TangermemeWrapper):
             config = model.config if config is None else config
-            model = model.model
+        model = unwrap_model(model)
         unknown = set(extra_inputs) - set(_EXTRA_INPUTS)
         if unknown:
             msg = f"Unknown wrapper inputs {sorted(unknown)}; choose from {list(_EXTRA_INPUTS)}."
@@ -163,9 +166,23 @@ class TangermemeWrapper(nn.Module):
         return out
 
 
+def unwrap_model(model: nn.Module) -> nn.Module:
+    """Return the module the adapters drive: a wrapper's or Lightning module's inner model.
+
+    ``TangermemeWrapper`` and :class:`~regrex.models.lightning_module.BaseLightningModule`
+    layers are stripped, in any nesting, until a module that is neither remains.
+    """
+    while isinstance(model, TangermemeWrapper | BaseLightningModule):
+        model = model.model
+    return model
+
+
 def load_model_for_tangermeme(checkpoint_path: str, model_config: DictConfig, device: str = "cpu") -> nn.Module:
     """
     Load a model from checkpoint and wrap it for interpretability.
+
+    A Lightning checkpoint loads as the Lightning module; the adapters reach the
+    ``BaseModel`` inside it through :func:`unwrap_model`.
 
     Args:
         checkpoint_path: Path to checkpoint file
