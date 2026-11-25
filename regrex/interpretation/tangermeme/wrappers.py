@@ -19,13 +19,18 @@ from regrex.models.forward import forward_onehot_with_content_mask
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import NUM_BASES
 
+from .inputs import restore_canonical_rows
+
 logger = setup_logger(__name__)
 
 #: Auxiliary per-row inputs the wrapper understands. tangermeme passes them positionally
 #: after ``X`` (its ``args``), indexed with the same rows as ``X``, so every evaluated
 #: sequence, input or reference, travels with its own values.
 CONTENT_MASK = "content_mask"
-_EXTRA_INPUTS = (CONTENT_MASK,)
+#: Integer codes ``(B, L)`` of each row. tangermeme accepts only one base per position, so
+#: N and padding travel as a placeholder base; the wrapper restores the canonical rows.
+SEQUENCE_CODES = "sequence_codes"
+_EXTRA_INPUTS = (CONTENT_MASK, SEQUENCE_CODES)
 
 
 class TangermemeWrapper(nn.Module):
@@ -57,6 +62,8 @@ class TangermemeWrapper(nn.Module):
         extra_inputs: Names, in order, of the auxiliary ``(B, L)`` inputs tangermeme passes
             after ``X``. ``"content_mask"`` (True marks biological content) is handed to a
             BaseModel that declares ``consumes_content_mask``; other models cannot take it.
+            ``"sequence_codes"`` (the rows' canonical integer codes) restores N and padding
+            rows in ``x`` before the model runs, for any model.
     """
 
     model: nn.Module
@@ -125,6 +132,9 @@ class TangermemeWrapper(nn.Module):
             raise ValueError(msg)
         aux = dict(zip(self.extra_inputs, extra, strict=True))
         content_mask = aux.get(CONTENT_MASK)
+        codes = aux.get(SEQUENCE_CODES)
+        if codes is not None:
+            x = restore_canonical_rows(x, codes)  # N and padding back to their canonical rows
 
         out: torch.Tensor
         if isinstance(self.model, BaseModel):

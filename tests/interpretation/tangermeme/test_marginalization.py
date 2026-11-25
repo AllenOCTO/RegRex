@@ -1,8 +1,7 @@
 """Regression tests for Tangermeme marginalization on real BaseModels (RegRex #343).
 
-The adapter must reach the model through ``forward_onehot``, refuse padding with an
-actionable error, keep N as encoded, and hand the content mask to models that consume one,
-row by row. The substitution is project-owned (tangermeme's rejects N), so its placement
+The adapter must reach the model through ``forward_onehot``, keep N and padding as
+encoded, and hand the content mask to models that consume one, row by row. The substitution is project-owned (tangermeme's rejects N), so its placement
 and bounds are pinned here too.
 """
 
@@ -11,7 +10,15 @@ import torch
 
 from regrex.data.inputs.sequence_data import SequenceData
 from regrex.interpretation import marginalize, run_marginalization_analysis
-from regrex.utils.sequence_encoding import N_INDEX, NUM_BASES, ONEHOT_N, indices_to_seq, seq_to_indices
+from regrex.utils.sequence_encoding import (
+    N_INDEX,
+    NUM_BASES,
+    ONEHOT_N,
+    ONEHOT_PAD,
+    PADDING_INDEX,
+    indices_to_seq,
+    seq_to_indices,
+)
 
 from .conftest import SEQ_LEN, owner_of_rows
 
@@ -28,16 +35,23 @@ def test_marginalize_runs_on_dilated_cnn(small_cnn, acgt_onehot):
     assert not torch.allclose(y_before, y_after), "substituting the motif must change a nonlinear model's output"
 
 
-def test_marginalize_rejects_padding_before_calling_the_model(recording_cnn, padded_sequence):
+def test_marginalize_accepts_padding_and_keeps_it_as_encoded(recording_cnn, padded_sequence):
     X = padded_sequence.one_hot.permute(0, 2, 1).contiguous()
+    is_pad = padded_sequence.integer_encoded[0] == PADDING_INDEX
+    assert is_pad.any()
 
-    with pytest.raises(ValueError) as excinfo:
-        marginalize(recording_cnn, X, MOTIF, device="cpu")
+    y_before, y_after = marginalize(recording_cnn, X, MOTIF, device="cpu")
 
-    assert not recording_cnn.seen_inputs, "the model was called on refused input"
-    msg = str(excinfo.value)
-    assert msg.startswith("marginalize cannot score")
-    assert "padding position(s)" in msg and "Crop each sequence" in msg
+    seen = torch.cat(recording_cnn.seen_inputs)  # (rows, L, 4)
+    torch.testing.assert_close(
+        seen[:, is_pad],
+        torch.tensor(ONEHOT_PAD).expand(seen.shape[0], int(is_pad.sum()), NUM_BASES),
+        msg="padding was rewritten before reaching the model",
+    )
+    with torch.no_grad():
+        expected = recording_cnn.forward_onehot(padded_sequence.one_hot)
+    torch.testing.assert_close(y_before, expected)
+    assert not torch.allclose(y_before, y_after)
 
 
 def test_marginalize_keeps_n_as_encoded(recording_cnn, n_sequence):
@@ -101,12 +115,17 @@ def test_marginalize_forwards_each_rows_content_mask(recording_cnn, masked_pair)
     assert set(owners.tolist()) == {0, 1}, "some sequence was never evaluated"
 
 
-def test_analysis_rejects_padded_sequences_before_any_motif(recording_cnn, padded_sequence):
-    with pytest.raises(ValueError, match=r"^run_marginalization_analysis cannot score"):
-        run_marginalization_analysis(
-            model=recording_cnn, seq_data=padded_sequence, motifs=[MOTIF, "CACGTG"], device="cpu", batch_size=2
-        )
-    assert not recording_cnn.seen_inputs, "the model was called on refused input"
+def test_analysis_accepts_padded_sequences_and_forwards_their_mask(recording_cnn, padded_sequence):
+    results = run_marginalization_analysis(
+        model=recording_cnn, seq_data=padded_sequence, motifs=[MOTIF], device="cpu", batch_size=2
+    )
+
+    assert recording_cnn.seen_masks, "model was never called through forward_onehot"
+    for mask in recording_cnn.seen_masks:
+        assert mask is not None and torch.equal(mask, padded_sequence.content_mask.expand(mask.shape[0], -1))
+    with torch.no_grad():
+        expected = recording_cnn.forward_onehot(padded_sequence.one_hot, content_mask=padded_sequence.content_mask)
+    torch.testing.assert_close(results[MOTIF]["predictions_before"], expected)
 
 
 def test_analysis_keeps_n_in_predictions_before(small_cnn, n_sequence):

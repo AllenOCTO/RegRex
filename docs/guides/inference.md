@@ -233,10 +233,8 @@ uv run python regrex/interpret.py \
 Each motif is centred on the sequence midpoint, and position testing centres it at
 `input_length * fraction`. Motifs may contain N as a wildcard that keeps the sequence's own
 base. The marginalization, seqlets and genomic-region methods, and `contributions` with
-`backend=tangermeme`, run on tangermeme, which has no representation for padding: sequences
-shorter than `model.input_length` are refused with an error listing the options (crop to
-content, extend with real flanking genome, or use `backend=gradient`, which holds padding
-fixed). N is accepted and scores zero.
+`backend=tangermeme`, run on tangermeme. Padding and N are held fixed, score zero and reach
+the model as encoded, as in the native methods; tangermeme itself never sees them.
 
 ## Python API workflow
 

@@ -40,11 +40,10 @@
 # method works, not biological findings: a motif inserted into random sequence lacks
 # the cooperating sites it would have in a real enhancer.
 #
-# Sequences must fill the model's input length with bases or N. The analysis
-# runs on tangermeme, which has no representation for padding, so padded
-# `SequenceData` is refused with an error that lists the alternatives (crop to
-# content, extend with flanking genome, or use the native gradient methods).
-# The synthetic sequences below are full length, so this does not arise here.
+# Sequences may hold bases, N or padding. The analysis runs on tangermeme, which
+# cannot represent padding itself, so the adapter restores padding and N before
+# the model runs; both are held fixed. The synthetic sequences below are full
+# length, so padding does not arise here.
 #
 # ## Library functions used in this tutorial
 #

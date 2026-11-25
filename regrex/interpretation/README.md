@@ -238,11 +238,10 @@ canonical encoding from `regrex.utils.sequence_encoding`:
 
 - **A/C/G/T and N are accepted.** N stays all-zero, is never shuffled into references, and
   scores zero, as in the native gradient methods.
-- **Padding is refused.** tangermeme has no representation for the padding row, so a
-  padded sequence raises a `ValueError` that counts the padded positions, names the
-  sequences and lists your options: crop to content, extend with real flanking genome,
-  substitute bases yourself and pass `content_mask`, or use the native methods
-  (`saliency_map`, `integrated_gradients`, `in_silico_mutagenesis`), which hold padding fixed.
+- **Padding is accepted.** tangermeme itself cannot represent the padding row, so the adapter
+  hands it a placeholder base and `TangermemeWrapper` restores the canonical row before the
+  model runs. Padding is never shuffled into references and scores zero. Fill is identified
+  by `content_mask`, never by nucleotide value, so pass the mask for mask-aware models.
 - **`content_mask`** `(B, L)` is optional. Mask-aware models receive it with every evaluated
   row, and positions it marks as fill are held fixed in the references and score zero.
 
@@ -359,7 +358,8 @@ Marginalization tests the effect of specific motifs by substituting them into se
 4. Returns predictions before and after substitution, each `(B, output_bins, C)` for the selected species
 5. You compute the effect as the difference in predictions
 
-Sequences follow the same *Input requirements* as attribution: bases or N, no padding.
+Sequences follow the same *Input requirements* as attribution: bases, N or padding in the
+canonical encoding; N and padding reach the model as encoded.
 
 ### Example usage (Marginalization)
 
@@ -794,7 +794,7 @@ Cross-check computational predictions with:
 1. **Tensor shape mismatches**: Check dimension order (`(batch, 4, length)` vs `(batch, length, 4)`)
 2. **OOM errors**: Reduce batch size, reduce n_shuffles, or use CPU
 3. **Gradient checkpointing**: Must be disabled for DeepLIFT/SHAP (`TangermemeWrapper` handles this)
-4. **Padded sequences**: tangermeme refuses padding; the error lists the options, or use the gradient backend
+4. **Padded sequences**: accepted and held fixed; pass `content_mask` so mask-aware models treat fill as fill
 5. **Device mismatches**: Ensure model and data are on the same device
 6. **Seqlets empty results**: Can happen with low-attribution sequences or edge cases in the algorithm
 

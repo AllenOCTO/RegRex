@@ -4,9 +4,8 @@ Contract under test (RegRex #343): the Tangermeme adapter must
 
 * adapt Tangermeme's ``(B, 4, L)`` input to the canonical ``(B, L, 4)``
   :meth:`~regrex.models.base.BaseModel.forward_onehot` path, so real models run;
-* refuse padded input before the model runs, with an error that lists the caller's
-  options, instead of rewriting padding to a guessed base;
-* keep N as encoded, hold it fixed in the references and score it zero;
+* keep N and padding as encoded, hold them fixed in the references and score them zero,
+  instead of rewriting them to a guessed base;
 * hand the caller's ``content_mask`` to models that consume one, row by row, and hold
   fill positions fixed in the references and at zero in the scores;
 * resolve species and track explicitly, and explain the summed tracks for ``target=None``;
@@ -22,7 +21,7 @@ import torch
 import torch.nn.functional as F
 
 from regrex.interpretation import deep_lift_shap
-from regrex.utils.sequence_encoding import N_INDEX, NUM_BASES, ONEHOT_N, ONEHOT_PAD, indices_to_onehot
+from regrex.utils.sequence_encoding import N_INDEX, NUM_BASES, ONEHOT_N, ONEHOT_PAD, PADDING_INDEX, indices_to_onehot
 from tests.interpretation.conftest import MultiSpeciesModel
 
 from .conftest import SEQ_LEN, owner_of_rows
@@ -77,28 +76,58 @@ class TestRealModels:
 
 
 class TestPaddedInput:
-    """Padding is refused up front; nothing is substituted and the model never runs."""
+    """Padding is accepted: the model sees it as encoded, references keep it, and it scores zero."""
 
-    def test_rejects_padding_before_calling_the_model(self, recording_conv_model, padded_sequence):
+    def test_padding_reaches_the_model_as_encoded_and_scores_zero(self, recording_conv_model, padded_sequence):
         X = padded_sequence.one_hot.permute(0, 2, 1).contiguous()
+        integer = padded_sequence.integer_encoded[0]
+        is_pad = integer == PADDING_INDEX
+        is_n = integer == N_INDEX
+        assert is_pad.any() and is_n.any()
 
-        with pytest.raises(ValueError) as excinfo:
-            deep_lift_shap(recording_conv_model, X, target=0, n_shuffles=2, random_state=0, device="cpu")
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", message="Convergence deltas too high", category=RuntimeWarning)
+            attributions = deep_lift_shap(
+                recording_conv_model, X, target=0, n_shuffles=N_SHUFFLES, random_state=0, device="cpu"
+            )
 
-        assert not recording_conv_model.seen_inputs, "the model was called on refused input"
-        msg = str(excinfo.value)
-        assert msg.startswith("deep_lift_shap cannot score")
-        assert "padding position(s)" in msg
-        assert "N position" not in msg, "N is allowed and must not be reported as refused"
-        for option in ("Crop each sequence", "flanking genome", "content_mask", "in_silico_mutagenesis"):
-            assert option in msg, f"error message does not offer: {option}"
+        seen = torch.cat(recording_conv_model.seen_inputs)  # (rows, L, 4)
+        assert seen.shape[0] >= 1 + N_SHUFFLES
+        pad_rows = torch.tensor(ONEHOT_PAD).expand(seen.shape[0], int(is_pad.sum()), NUM_BASES)
+        torch.testing.assert_close(seen[:, is_pad], pad_rows, msg="padding was rewritten before reaching the model")
+        n_rows = torch.tensor(ONEHOT_N).expand(seen.shape[0], int(is_n.sum()), NUM_BASES)
+        torch.testing.assert_close(seen[:, is_n], n_rows, msg="N was rewritten before reaching the model")
+        assert _reference_rows(seen, X.transpose(1, 2)).shape[0] == N_SHUFFLES, "references were not shuffled"
 
-    def test_rejection_names_only_the_offending_sequence(self, recording_conv_model, acgt_onehot):
+        fixed = is_pad | is_n
+        assert torch.all(attributions[0][:, fixed] == 0), "N and padding must score zero"
+        assert attributions[0][:, ~fixed].abs().sum() > 0
+
+    def test_padded_input_travels_with_its_mask_to_a_mask_aware_model(self, recording_cnn, padded_sequence):
+        X = padded_sequence.one_hot.permute(0, 2, 1).contiguous()
+        content_mask = padded_sequence.content_mask
+        is_pad = padded_sequence.integer_encoded[0] == PADDING_INDEX
+
+        attributions = deep_lift_shap(
+            recording_cnn, X, target=0, n_shuffles=2, random_state=0, device="cpu", content_mask=content_mask
+        )
+
+        assert recording_cnn.seen_masks, "model was never called through forward_onehot"
+        for x, mask in zip(recording_cnn.seen_inputs, recording_cnn.seen_masks, strict=True):
+            assert mask is not None and torch.equal(mask, content_mask[0].expand(x.shape[0], -1))
+            torch.testing.assert_close(
+                x[:, is_pad], torch.tensor(ONEHOT_PAD).expand(x.shape[0], int(is_pad.sum()), NUM_BASES)
+            )
+        assert torch.all(attributions[0][:, ~content_mask[0]] == 0), "fill positions must score zero"
+        assert attributions[0][:, content_mask[0]].abs().sum() > 0
+
+    def test_non_canonical_rows_are_rejected_before_calling_the_model(self, recording_conv_model, acgt_onehot):
         X = acgt_onehot.clone()
-        X[1, :, 5] = torch.tensor(ONEHOT_PAD)
+        X[1, :, 5] = torch.tensor([0.5, 0.5, 0.0, 0.0])
 
-        with pytest.raises(ValueError, match=r"1 padding position\(s\) in sequence\(s\) 1\b"):
+        with pytest.raises(ValueError, match=r"1 row\(s\) in sequence\(s\) 1\b"):
             deep_lift_shap(recording_conv_model, X, target=0, n_shuffles=2, random_state=0, device="cpu")
+        assert not recording_conv_model.seen_inputs, "the model was called on refused input"
 
 
 class TestN:

@@ -36,7 +36,7 @@ regrex.interpretation.tangermeme.marginalization.*
 regrex.interpretation.tangermeme.wrappers.*
 -->
 
-## Tangermeme input validation
+## Tangermeme input decoding
 
 ::: regrex.interpretation.tangermeme.inputs
     options:

@@ -1,32 +1,27 @@
-"""Input validation shared by the tangermeme adapters.
+"""Input decoding shared by the tangermeme adapters.
 
-tangermeme scores DNA as one-hot with at most one base per position: A/C/G/T, or N as an
-all-zero column, which is also the canonical RegRex ``ONEHOT_N``. The canonical padding
-row (``ONEHOT_PAD``, uniform 0.25) has no tangermeme representation and would have to be
-rewritten to an invented base, so the adapters refuse it and tell the caller how to proceed.
+tangermeme scores one-hot DNA with exactly one base per position. RegRex sequences may
+also hold N (the all-zero row ``ONEHOT_N``) and padding (the uniform row ``ONEHOT_PAD``),
+which attribution holds fixed and scores zero. The adapters decode the canonical rows here,
+hand tangermeme a placeholder base at every fixed position so its validation passes, and
+restore the canonical rows inside :class:`~regrex.interpretation.tangermeme.wrappers.TangermemeWrapper`
+before the model sees them. The model is therefore evaluated on exactly the input it was
+given, and fill is identified by the caller's ``content_mask``, never by nucleotide value.
 """
 
 import torch
 
+from regrex.interpretation.utils import concrete_base_mask
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import NUM_BASES, PADDING_INDEX, indices_to_onehot, one_hot_to_indices
+from regrex.utils.sequence_encoding import NUM_BASES, indices_to_onehot, one_hot_to_indices
 
 logger = setup_logger(__name__)
 
 _MAX_LISTED = 5
 
-OPTIONS_FOR_PADDED_INPUT = """\
-tangermeme requires every position to be a base (A/C/G/T) or N. Options:
-  1. Crop each sequence to its content before encoding, if the model accepts that length
-     (see model.input_length).
-  2. Extend short sequences with their real flanking genome instead of padding, so every
-     position holds a real base.
-  3. Replace padding with concrete bases yourself and pass content_mask so mask-aware
-     models still treat fill as fill; fill positions are then held fixed and score zero,
-     but the choice of base is yours to justify.
-  4. Use the native methods, which hold padding fixed and score it zero:
-     regrex.interpretation.saliency_map, integrated_gradients and in_silico_mutagenesis
-     (inference: method=contributions with backend=gradient)."""
+#: Base written where a sequence holds N or padding before tangermeme sees it. The wrapper
+#: restores the canonical row from the sequence codes, so the model never sees this base.
+PLACEHOLDER_INDEX = 0
 
 
 def _sequence_list(positions: torch.Tensor) -> str:
@@ -37,10 +32,11 @@ def _sequence_list(positions: torch.Tensor) -> str:
     return f"sequence(s) {shown}{more}"
 
 
-def require_scorable_onehot(X: torch.Tensor, *, caller: str) -> torch.Tensor:
-    """Return the ``(B, L)`` integer encoding of ``X``, or raise if tangermeme cannot score it.
+def decode_onehot_input(X: torch.Tensor, *, caller: str) -> torch.Tensor:
+    """Return the ``(B, L)`` integer codes of a channels-first one-hot batch.
 
-    N is accepted and decoded to :data:`~regrex.utils.sequence_encoding.N_INDEX`.
+    A/C/G/T, N (:data:`~regrex.utils.sequence_encoding.N_INDEX`) and padding
+    (:data:`~regrex.utils.sequence_encoding.PADDING_INDEX`) are all accepted.
 
     Parameters
     ----------
@@ -52,9 +48,9 @@ def require_scorable_onehot(X: torch.Tensor, *, caller: str) -> torch.Tensor:
     Raises
     ------
     ValueError
-        If ``X`` is not ``(B, 4, L)``, or any position is padding or a row that is neither
-        a canonical base nor N. The message counts each kind, names the sequences affected
-        and lists the caller's options.
+        If ``X`` is not ``(B, 4, L)``, or any row is neither a canonical base, N nor padding
+        (for example a soft or multi-hot row). The message counts the rows and names the
+        sequences affected.
     """
     if X.dim() != 3 or X.size(1) != NUM_BASES:
         msg = f"{caller}: X must be one-hot in channels-first layout (B, {NUM_BASES}, L); got {tuple(X.shape)}"
@@ -63,17 +59,49 @@ def require_scorable_onehot(X: torch.Tensor, *, caller: str) -> torch.Tensor:
 
     channels_last = X.detach().cpu().transpose(1, 2)  # (B, L, 4)
     integer = torch.from_numpy(one_hot_to_indices(channels_last)).to(torch.long)  # (B, L)
-    is_pad = integer == PADDING_INDEX
     # Rows the decoder had to resolve by argmax: neither a canonical base, N nor padding.
     other = ~(indices_to_onehot(integer) == channels_last.to(torch.float32)).all(dim=-1)
-    if not is_pad.any() and not other.any():
+    if not other.any():
         return integer
 
-    problems = []
-    for name, flagged in (("padding", is_pad), ("non-one-hot rows", other)):
-        if flagged.any():
-            problems.append(f"{int(flagged.sum())} {name} position(s) in {_sequence_list(flagged)}")
-    n_bad = int((is_pad | other).sum())
-    msg = f"{caller} cannot score {n_bad} of {integer.numel()} positions: {'; '.join(problems)}.\n{OPTIONS_FOR_PADDED_INPUT}"
+    msg = (
+        f"{caller} cannot score {int(other.sum())} of {integer.numel()} positions: "
+        f"{int(other.sum())} row(s) in {_sequence_list(other)} are neither a canonical base, N nor padding. "
+        "Encode sequences with regrex.utils.sequence_encoding so every row is A/C/G/T, N or padding."
+    )
     logger.error(msg)
     raise ValueError(msg)
+
+
+def with_placeholder_bases(onehot: torch.Tensor, fixed: torch.Tensor) -> torch.Tensor:
+    """Copy of channels-last one-hot ``(..., L, 4)`` with ``fixed`` ``(..., L)`` rows set to the placeholder base.
+
+    ``fixed`` broadcasts against the leading dimensions, so one ``(L,)`` mask serves a
+    ``(R, L, 4)`` stack of references.
+    """
+    if onehot.shape[-1] != NUM_BASES or fixed.shape != onehot.shape[-fixed.dim() - 1 : -1]:
+        msg = f"one-hot {tuple(onehot.shape)} and fixed-position mask {tuple(fixed.shape)} do not align"
+        logger.error(msg)
+        raise ValueError(msg)
+    placeholder = indices_to_onehot(torch.tensor(PLACEHOLDER_INDEX)).to(onehot.dtype)  # (4,)
+    return torch.where(fixed.unsqueeze(-1).to(onehot.device), placeholder.to(onehot.device), onehot)
+
+
+def restore_canonical_rows(x: torch.Tensor, codes: torch.Tensor) -> torch.Tensor:
+    """Write the canonical N and padding rows back into channels-first ``x`` ``(B, 4, L)``.
+
+    ``codes`` ``(B, L)`` are the sequence's integer codes as handed through tangermeme,
+    which casts auxiliary inputs to the model dtype; they are rounded back to integers.
+    Positions holding a base keep ``x`` and its gradient; fixed positions take the
+    canonical row and receive no gradient, matching the zero score the adapters assign.
+    """
+    if codes.shape != (x.size(0), x.size(2)):
+        msg = f"sequence codes must be (B, L) = {(x.size(0), x.size(2))}; got {tuple(codes.shape)}"
+        logger.error(msg)
+        raise ValueError(msg)
+    integer = codes.detach().round().to(torch.long)
+    fixed = ~concrete_base_mask(integer)  # (B, L): N or padding
+    if not fixed.any():
+        return x
+    canonical = indices_to_onehot(integer).to(device=x.device, dtype=x.dtype).transpose(1, 2)  # (B, 4, L)
+    return torch.where(fixed.unsqueeze(1).to(x.device), canonical, x)

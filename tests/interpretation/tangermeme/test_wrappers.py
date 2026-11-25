@@ -8,10 +8,14 @@ import torch
 import torch.nn as nn
 from omegaconf import OmegaConf
 
+from regrex.interpretation.tangermeme.inputs import with_placeholder_bases
 from regrex.interpretation.tangermeme.wrappers import (
+    CONTENT_MASK,
+    SEQUENCE_CODES,
     TangermemeWrapper,
     load_model_for_tangermeme,
 )
+from regrex.interpretation.utils import concrete_base_mask
 
 _CFG_NO_WRAPPER = OmegaConf.create(
     {
@@ -180,3 +184,28 @@ class TestRewrap:
             deep_lift_shap(
                 user_wrapper, acgt_onehot, target=n_mouse_tracks, species="mouse", n_shuffles=2, device="cpu"
             )
+
+
+class TestSequenceCodes:
+    """``sequence_codes`` restores the N and padding rows that tangermeme saw as a placeholder base."""
+
+    def test_padded_input_matches_the_integer_forward(self, small_cnn, padded_sequence) -> None:
+        integer = padded_sequence.integer_encoded  # (B, L) with N and padding
+        fixed = ~concrete_base_mask(integer)
+        assert fixed.any()
+        placeholder = with_placeholder_bases(padded_sequence.one_hot, fixed).permute(0, 2, 1)  # (B, 4, L)
+        wrapper = TangermemeWrapper(small_cnn, extra_inputs=(CONTENT_MASK, SEQUENCE_CODES))
+
+        with torch.no_grad():
+            # tangermeme hands auxiliary inputs over cast to the model dtype.
+            out = wrapper(placeholder, padded_sequence.content_mask.float(), integer.float())
+            expected = small_cnn(integer, content_mask=padded_sequence.content_mask)
+        torch.testing.assert_close(out, expected)
+
+    def test_codes_work_without_a_content_mask_on_any_module(self, padded_sequence) -> None:
+        integer = padded_sequence.integer_encoded
+        placeholder = with_placeholder_bases(padded_sequence.one_hot, ~concrete_base_mask(integer)).permute(0, 2, 1)
+        cfg = OmegaConf.create({"transpose_input": False, "disable_checkpointing": False})
+        wrapper = TangermemeWrapper(nn.Identity(), cfg, extra_inputs=(SEQUENCE_CODES,))
+
+        torch.testing.assert_close(wrapper(placeholder, integer.float()), padded_sequence.one_hot.permute(0, 2, 1))

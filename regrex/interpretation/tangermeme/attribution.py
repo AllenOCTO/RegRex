@@ -4,9 +4,6 @@ Attribution methods for model interpretability.
 Wraps tangermeme's attribution methods for use with RegRex models.
 """
 
-import contextlib
-import io
-
 import torch
 from omegaconf import DictConfig
 from tangermeme.deep_lift_shap import deep_lift_shap as _tangermeme_deep_lift_shap
@@ -14,10 +11,10 @@ from tangermeme.deep_lift_shap import deep_lift_shap as _tangermeme_deep_lift_sh
 from regrex.interpretation.utils import concrete_base_mask, make_baselines, scored_positions
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import N_INDEX
+from regrex.utils.sequence_encoding import indices_to_onehot
 
-from .inputs import require_scorable_onehot
-from .wrappers import CONTENT_MASK, TangermemeWrapper
+from .inputs import decode_onehot_input, with_placeholder_bases
+from .wrappers import CONTENT_MASK, SEQUENCE_CODES, TangermemeWrapper
 
 logger = setup_logger(__name__)
 
@@ -37,15 +34,19 @@ def deep_lift_shap(
     Compute DeepLIFT/SHAP attributions using tangermeme.
 
     Importance scores compare the model prediction on each sequence with its predictions on
-    dinucleotide-shuffled references. Every position must be a base or N: padded input is
-    refused with an error that lists the caller's options. N positions, and positions a
-    ``content_mask`` marks as fill, are held fixed in the references and score zero.
+    dinucleotide-shuffled references. Every position must be a base, N or padding in the
+    canonical encoding. N and padding are held fixed in the references, score zero and reach
+    the model as encoded: tangermeme itself sees a placeholder base there, which
+    :class:`~regrex.interpretation.tangermeme.wrappers.TangermemeWrapper` replaces with the
+    canonical row before the model runs. Fill is identified by ``content_mask``, never by
+    nucleotide value; positions it marks as fill are also held fixed and score zero.
 
     Args:
         model: A :class:`~regrex.models.base.BaseModel`, reached through its differentiable
             ``forward_onehot`` path. Plain modules that accept ``(B, 4, L)`` also work but
             cannot validate ``target`` or take a content mask.
-        X: One-hot sequences in tangermeme's channels-first layout ``(B, 4, L)``, A/C/G/T or N.
+        X: One-hot sequences in tangermeme's channels-first layout ``(B, 4, L)`` in the
+            canonical encoding: A/C/G/T, N or padding.
         target: Track index to explain. ``None`` explains the sum over all tracks of the
             selected species.
         n_shuffles: Number of dinucleotide-shuffled references per sequence.
@@ -63,8 +64,8 @@ def deep_lift_shap(
         Positive values indicate nucleotides that increase the prediction.
 
     Raises:
-        ValueError: If ``X`` has the wrong shape or any padding or non-one-hot position, or
-            ``target`` is out of range for the species.
+        ValueError: If ``X`` has the wrong shape or a row that is neither a canonical base,
+            N nor padding, or ``target`` is out of range for the species.
 
     Examples:
         >>> from regrex.interpretation import deep_lift_shap
@@ -79,7 +80,7 @@ def deep_lift_shap(
         >>> importance = attr.abs().sum(dim=1)  # Sum across nucleotides
         >>> top_positions = importance.argmax(dim=1)
     """
-    integer = require_scorable_onehot(X, caller="deep_lift_shap")  # (B, L)
+    integer = decode_onehot_input(X, caller="deep_lift_shap")  # (B, L)
     n_sequences, seq_len = integer.shape
     if content_mask is not None and content_mask.shape != (n_sequences, seq_len):
         msg = f"content_mask must be (B, L) = {(n_sequences, seq_len)}; got {tuple(content_mask.shape)}"
@@ -96,23 +97,36 @@ def deep_lift_shap(
         content_mask = None
 
     concrete = concrete_base_mask(integer)  # (B, L), A/C/G/T
+    fixed = ~concrete  # (B, L), N or padding: never shuffled or scored, restored for the model
     scored = concrete if content_mask is None else scored_positions(integer, content_mask.detach().cpu())
 
-    # References shuffle only scored positions, so N and fill stay identical to the input
-    # and contribute nothing to the convergence sum, as in the native methods.
+    # References shuffle only scored positions, so N, padding and fill stay identical to the
+    # input and contribute nothing to the convergence sum, as in the native methods.
+    # tangermeme validates every column as one base, so N and padding travel as a
+    # placeholder base and are restored by the wrapper from the sequence codes.
     seed = random_state if random_state is not None else int(torch.randint(0, 2**31 - 1, (1,)).item())
     references = torch.stack(
         [
-            make_baselines(
-                integer[b], "dinucleotide_shuffle", num_baselines=n_shuffles, seed=seed + b, scored=scored[b]
+            with_placeholder_bases(
+                make_baselines(
+                    integer[b], "dinucleotide_shuffle", num_baselines=n_shuffles, seed=seed + b, scored=scored[b]
+                ),
+                fixed[b],
             )
             for b in range(n_sequences)
         ]
     )  # (B, R, L, 4)
     references = references.permute(0, 1, 3, 2).contiguous()  # (B, R, 4, L)
+    X_tangermeme = with_placeholder_bases(indices_to_onehot(integer), fixed).permute(0, 2, 1).contiguous()  # (B, 4, L)
 
-    extra_inputs = () if content_mask is None else (CONTENT_MASK,)
-    extra_args = None if content_mask is None else (content_mask.detach().cpu().bool(),)
+    extra_inputs: list[str] = []
+    extra_args: list[torch.Tensor] = []
+    if content_mask is not None:
+        extra_inputs.append(CONTENT_MASK)
+        extra_args.append(content_mask.detach().cpu().bool())
+    if fixed.any():
+        extra_inputs.append(SEQUENCE_CODES)
+        extra_args.append(integer)
 
     # A plain module receives tangermeme's own layout; a user's wrapper keeps its config.
     wrapper_config = None if isinstance(model, TangermemeWrapper) else DictConfig({"transpose_input": False})
@@ -131,26 +145,18 @@ def deep_lift_shap(
         f"device={device}, scored positions={int(scored.sum())}/{scored.numel()}"
     )
 
-    # tangermeme's one-hot validation wants every column to sum to 1, which N fails; only_warn
-    # downgrades that to a message printed to stdout, which is captured and logged instead.
-    has_n = bool((integer == N_INDEX).any())
-    captured = io.StringIO()
-    with contextlib.redirect_stdout(captured) if has_n else contextlib.nullcontext():
-        attributions = _tangermeme_deep_lift_shap(
-            model=wrapped_model,
-            X=X.detach().cpu().to(torch.float32),
-            args=extra_args,
-            target=0 if target is None else target,
-            references=references,
-            n_shuffles=n_shuffles,
-            batch_size=batch_size,
-            random_state=random_state,
-            only_warn=has_n,
-            device=device,
-            verbose=True,
-        )
-    if captured.getvalue():
-        logger.debug("tangermeme validation on N positions: %s", captured.getvalue().strip())
+    attributions = _tangermeme_deep_lift_shap(
+        model=wrapped_model,
+        X=X_tangermeme,
+        args=tuple(extra_args) if extra_args else None,
+        target=0 if target is None else target,
+        references=references,
+        n_shuffles=n_shuffles,
+        batch_size=batch_size,
+        random_state=random_state,
+        device=device,
+        verbose=True,
+    )
 
     attributions = attributions.to(torch.float32)
     attributions[~scored.unsqueeze(1).expand_as(attributions)] = 0.0

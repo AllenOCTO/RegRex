@@ -13,7 +13,7 @@ from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import NUM_BASES, indices_to_onehot, seq_to_indices
 
-from .inputs import require_scorable_onehot
+from .inputs import decode_onehot_input
 from .wrappers import CONTENT_MASK, TangermemeWrapper
 
 logger = setup_logger(__name__)
@@ -77,14 +77,15 @@ def marginalize(
 
     Predicts each sequence as given and again after writing the motif into it at one
     position; the difference is the motif's marginal effect in that background. Every
-    position of ``X`` must be a base or N: padded input is refused with an error that lists
-    the caller's options. tangermeme's own ``substitute`` rejects N, so the substitution is
-    done here and only the batched prediction is tangermeme's.
+    position of ``X`` must be a base, N or padding in the canonical encoding; N and padding
+    reach the model as encoded. tangermeme's own ``substitute`` rejects N, so the
+    substitution is done here and only the batched prediction is tangermeme's.
 
     Args:
         model: A :class:`~regrex.models.base.BaseModel`, reached through its ``forward_onehot``
             path. Plain modules that accept ``(B, 4, L)`` also work but cannot take a content mask.
-        X: One-hot sequences in tangermeme's channels-first layout ``(B, 4, L)``, A/C/G/T or N.
+        X: One-hot sequences in tangermeme's channels-first layout ``(B, 4, L)`` in the
+            canonical encoding: A/C/G/T, N or padding.
         motif: A string over A/C/G/T/N, or a one-hot tensor ``(4, K)`` or ``(M, 4, K)`` with
             ``M`` 1 or ``B``. N, and any all-zero column, leaves the sequence unchanged there.
         start: Start position of the substitution; ``None`` centres the motif.
@@ -102,8 +103,8 @@ def marginalize(
             y_after: Predictions after motif substitution
 
     Raises:
-        ValueError: If ``X`` has the wrong shape or any padding or non-one-hot position, the
-            motif has bases other than A/C/G/T/N or is longer than the sequence, or ``start``
+        ValueError: If ``X`` has the wrong shape or a row that is neither a canonical base,
+            N nor padding, the motif has bases other than A/C/G/T/N or is longer than the sequence, or ``start``
             places it outside the sequence.
 
     Examples:
@@ -118,7 +119,7 @@ def marginalize(
         >>> # Test motif at specific position
         >>> y_before, y_after = marginalize(model, X, "GATAA", start=1000)
     """
-    integer = require_scorable_onehot(X, caller="marginalize")  # (B, L)
+    integer = decode_onehot_input(X, caller="marginalize")  # (B, L)
     n_sequences, seq_len = integer.shape
     if content_mask is not None and content_mask.shape != (n_sequences, seq_len):
         msg = f"content_mask must be (B, L) = {(n_sequences, seq_len)}; got {tuple(content_mask.shape)}"
