@@ -719,11 +719,18 @@ for example through `load_model_for_tangermeme` with `requires_wrapper: true`.
   A `BaseLightningModule` loaded from a training checkpoint is unwrapped to the `BaseModel` it
   trains. Plain modules receive the tensor transposed when `transpose_input` is set.
 - **Hooks**: the model is a real child module, so tangermeme's DeepLIFT rescale-rule hooks reach its
-  nonlinear layers and completeness holds.
+  nonlinear layers and completeness holds. tangermeme keeps one activation pair per module, so a
+  stateless module registered in several places (Borzoi's trunk `MaxPool1d`) gets its own copy in
+  each extra slot for the run, through `shared_modules_separated`, and the originals are put back.
+- **Model mode**: the wrapper reports its model's `training` flag rather than a fresh module's
+  default; attribution evaluates the model, and its probe of an unnamed head runs in evaluation
+  mode, in the model's dtype, without touching BatchNorm statistics.
 - **Gradient checkpointing**: incompatible with DeepLIFT/SHAP. `deep_lift_shap` switches it off on
   the model only for its run, through `gradient_checkpointing_disabled`, and restores the previous
   setting afterwards, so a model reused for training keeps its memory setting. A wrapper you build
-  yourself with `disable_checkpointing` set (the default) disables it permanently at construction.
+  yourself with `disable_checkpointing` set (the default) disables it permanently at construction;
+  passing that wrapper to `deep_lift_shap` or `marginalize` does not disable it again, so a setting
+  you re-enabled afterwards is kept.
 - **Output reduction**: `sum_bins` gives tangermeme the `(batch, tracks)` it needs for its
   convergence check; `sum_tracks` explains the whole output.
 

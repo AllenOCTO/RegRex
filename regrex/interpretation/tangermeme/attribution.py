@@ -4,7 +4,10 @@ Attribution methods for model interpretability.
 Wraps tangermeme's attribution methods for use with RegRex models.
 """
 
+import copy
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Literal, get_args
 
 import torch
@@ -14,7 +17,7 @@ from tangermeme.deep_lift_shap import deep_lift_shap as _tangermeme_deep_lift_sh
 from tangermeme.predict import predict as _tangermeme_predict
 from tqdm import tqdm
 
-from regrex.interpretation.utils import concrete_base_mask, make_baselines, scored_positions
+from regrex.interpretation.utils import concrete_base_mask, eval_mode, make_baselines, scored_positions
 from regrex.models import tracks as track_helpers
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
@@ -200,13 +203,14 @@ def deep_lift_shap(
     # placeholder base and are restored by the wrapper from the sequence codes.
     seed = random_state if random_state is not None else int(torch.randint(0, 2**31 - 1, (1,)).item())
 
-    # A plain module receives tangermeme's own layout; a user's wrapper keeps its config.
+    # A plain module receives tangermeme's own layout; a user's wrapper keeps its config, except
+    # that construction-time disabling of checkpointing is off: the run below switches
+    # checkpointing off for itself and restores it afterwards.
     extra_inputs = [
         name for name, used in ((CONTENT_MASK, mask_rows is not None), (SEQUENCE_CODES, bool(fixed.any()))) if used
     ]
-    # Checkpointing is switched off only for the run below, then restored.
     wrapper_config = (
-        None
+        DictConfig({**model.config, "disable_checkpointing": False})
         if isinstance(model, TangermemeWrapper)
         else DictConfig({"transpose_input": False, "disable_checkpointing": False})
     )
@@ -234,7 +238,7 @@ def deep_lift_shap(
 
     attribution_chunks: list[torch.Tensor] = []
     residual_chunks: list[torch.Tensor] = []
-    with gradient_checkpointing_disabled(base_model):
+    with gradient_checkpointing_disabled(base_model), shared_modules_separated(base_model):
         for first in tqdm(range(0, n_sequences, chunk), desc="DeepLIFT/SHAP chunks", disable=n_chunks == 1):
             rows = slice(first, min(first + chunk, n_sequences))
             references = (
@@ -358,6 +362,43 @@ def _warn_about_unsupported_modules(model: nn.Module) -> None:
     )
 
 
+@contextmanager
+def shared_modules_separated(model: nn.Module) -> Iterator[None]:
+    """Give every extra registration of a shared rescale-rule module its own copy for the block.
+
+    tangermeme keeps one activation pair per module, so a module registered in several places
+    and run more than once per forward pass, such as the single ``MaxPool1d`` borzoi-pytorch
+    puts in ``res_tower``, ``unet1`` and the trunk, has its earlier activations overwritten and
+    the backward pass fails on mismatched shapes. While the block runs, each duplicate slot
+    holds a deep copy of the module; the copies carry no parameters or buffers, so the forward
+    pass is unchanged. The originals are put back afterwards, also on error, so the caller's
+    module graph is as it was. Modules with parameters or buffers are left alone, because
+    copying them would untie shared weights.
+    """
+    first_seen: set[int] = set()
+    swapped: list[tuple[nn.Module, str, nn.Module]] = []
+    names: list[str] = []
+    for name, module in model.named_modules(remove_duplicate=False):
+        if id(module) not in first_seen:
+            first_seen.add(id(module))
+            continue
+        stateless = next(module.parameters(), None) is None and next(module.buffers(), None) is None
+        if type(module) not in RESCALE_RULE_MODULES or not stateless:
+            continue
+        parent_name, _, attr = name.rpartition(".")
+        parent = model.get_submodule(parent_name) if parent_name else model
+        swapped.append((parent, attr, module))
+        names.append(name)
+        setattr(parent, attr, copy.deepcopy(module))
+    if names:
+        logger.info("Separated shared module registrations for attribution: %s", ", ".join(names))
+    try:
+        yield
+    finally:
+        for parent, attr, module in reversed(swapped):
+            setattr(parent, attr, module)
+
+
 def completeness_residuals(
     wrapped_model: TangermemeWrapper,
     X: torch.Tensor,
@@ -431,12 +472,13 @@ def _validate_target(
         base_model.validate_track_indices([target], species)
         return
     logger.info("%s names no tracks for %r; validating target against its output.", type(base_model).__name__, species)
-    try:
-        device = next(base_model.parameters()).device
-    except StopIteration:
-        device = probe_input.device
-    with torch.no_grad():
-        out = wrapped_model(probe_input.to(device), *(arg[:1].to(device) for arg in probe_args))
+    # As tangermeme runs the model: on its device, in its dtype and in evaluation mode.
+    param = next(base_model.parameters(), None)
+    device, dtype = (probe_input.device, probe_input.dtype) if param is None else (param.device, param.dtype)
+    with torch.no_grad(), eval_mode(wrapped_model):
+        out = wrapped_model(
+            probe_input.to(device=device, dtype=dtype), *(arg[:1].to(device=device, dtype=dtype) for arg in probe_args)
+        )
     if out.dim() != 2:
         msg = f"Expected the wrapped model to reduce to (1, C); got {tuple(out.shape)}"
         logger.error(msg)

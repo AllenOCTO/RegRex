@@ -168,10 +168,10 @@ def marginalize(
 
     # The wrapper reaches the one-hot path and selects the species head; tangermeme's
     # predict() moves it, and so the model, to the device. A plain module receives
-    # tangermeme's own layout; a user's wrapper keeps its config. No gradients are taken,
-    # so the model's checkpointing setting is left alone.
+    # tangermeme's own layout; a user's wrapper keeps its config minus construction-time
+    # disabling of checkpointing: no gradients are taken, so that setting is left alone.
     wrapper_config = (
-        None
+        DictConfig({**model.config, "disable_checkpointing": False})
         if isinstance(model, TangermemeWrapper)
         else DictConfig({"transpose_input": False, "disable_checkpointing": False})
     )

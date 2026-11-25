@@ -353,6 +353,20 @@ class TestDtype:
         assert torch.isfinite(attributions).all()
         assert attributions.abs().sum() > 0
 
+    def test_unnamed_track_probe_follows_the_model_dtype(self, acgt_onehot):
+        """The probe that sizes an unnamed head must run in the model's dtype, like tangermeme's own passes."""
+        torch.manual_seed(0)
+        model = ConvScalarModel(seq_len=SEQ_LEN, num_tracks=3).to(torch.bfloat16).eval()
+        model._target_names = []
+
+        attributions = deep_lift_shap(model, acgt_onehot, target=2, n_shuffles=2, random_state=0, device="cpu")
+        assert attributions.dtype == torch.float32
+        assert torch.isfinite(attributions).all()
+        assert attributions.abs().sum() > 0
+
+        with pytest.raises(IndexError, match="3 output tracks"):
+            deep_lift_shap(model, acgt_onehot, target=3, n_shuffles=2, random_state=0, device="cpu")
+
 
 class _EnformerStyleGELU(torch.nn.Module):
     """enformer-pytorch's GELU: ``x * sigmoid(1.702 x)``, a module tangermeme has no rescale rule for."""
@@ -496,3 +510,76 @@ class TestReferenceMemory:
         torch.testing.assert_close(chunked, one_pass)
         assert torch.all(chunked[2][:, ~padded.content_mask[0]] == 0)
         assert chunked.abs().sum() > 0
+
+
+class _UnnamedBatchNormModel(ConvScalarModel):
+    """ConvScalarModel with BatchNorm after the convolution and no track names."""
+
+    def __init__(self, seq_len: int, num_tracks: int = 3) -> None:
+        super().__init__(seq_len=seq_len, num_tracks=num_tracks)
+        self.norm = torch.nn.BatchNorm1d(self.conv.out_channels)
+        self._target_names = []
+
+    def _forward_impl(self, x: torch.Tensor) -> torch.Tensor:
+        h = self.activation(self.norm(self.conv(x.transpose(1, 2))))
+        return self.head(self.pool(h).squeeze(-1)).unsqueeze(1)
+
+
+class TestModelMode:
+    """Attribution evaluates the model; it must not train BatchNorm or flip the caller's mode on the way."""
+
+    def test_unnamed_track_probe_does_not_update_batch_norm_of_a_training_model(self, acgt_onehot):
+        torch.manual_seed(0)
+        model = _UnnamedBatchNormModel(seq_len=SEQ_LEN).train()
+        before = model.norm.running_mean.clone()
+
+        deep_lift_shap(model, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
+
+        torch.testing.assert_close(model.norm.running_mean, before)
+
+
+class _TwoPoolModel(ConvScalarModel):
+    """conv → max-pool → ReLU → max-pool → mean → head, with the two pools one module or two."""
+
+    def __init__(self, seq_len: int, *, shared: bool) -> None:
+        super().__init__(seq_len=seq_len, num_tracks=3)
+        self.pool_a = torch.nn.MaxPool1d(2)
+        self.pool_b = self.pool_a if shared else torch.nn.MaxPool1d(2)
+
+    def _forward_impl(self, x: torch.Tensor) -> torch.Tensor:
+        h = self.pool_a(self.conv(x.transpose(1, 2)))
+        h = self.pool_b(self.activation(h))
+        return self.head(h.mean(dim=-1)).unsqueeze(1)
+
+
+class TestSharedModules:
+    """One stateless module registered twice, as Borzoi's trunk max-pool is, must not corrupt the per-module hooks."""
+
+    def test_shared_pool_matches_separate_pools_and_is_restored(self, acgt_onehot):
+        torch.manual_seed(0)
+        shared = _TwoPoolModel(SEQ_LEN, shared=True).eval()
+        separate = _TwoPoolModel(SEQ_LEN, shared=False).eval()
+        separate.load_state_dict(shared.state_dict())
+
+        expected = deep_lift_shap(separate, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
+        attributions = deep_lift_shap(shared, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
+
+        torch.testing.assert_close(attributions, expected)
+        assert expected.abs().sum() > 0
+        assert shared.pool_b is shared.pool_a, "the caller's module graph was not restored"
+
+    def test_runs_on_borzoi_whose_trunk_reuses_one_max_pool(self):
+        """borzoi-pytorch registers one MaxPool1d in ``res_tower``, ``unet1`` and the trunk."""
+        from regrex.models.borzoi import create_borzoi
+
+        torch.manual_seed(0)
+        input_length = 8192  # 256 bins at 32 bp; the crop keeps the central 7
+        model = create_borzoi(["a", "b"], input_length=input_length, output_bins=7, dim=32, depth=1, heads=1).eval()
+        indices = torch.randint(0, NUM_BASES, (1, input_length), generator=torch.Generator().manual_seed(0))
+        X = indices_to_onehot(indices).permute(0, 2, 1).contiguous()
+
+        attributions = deep_lift_shap(model, X, target=0, n_shuffles=2, random_state=0, device="cpu")
+
+        assert attributions.shape == X.shape
+        assert torch.isfinite(attributions).all()
+        assert attributions.abs().sum() > 0

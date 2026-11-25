@@ -98,6 +98,9 @@ class TangermemeWrapper(nn.Module):
             logger.error(msg)
             raise TypeError(msg)
         self.model = model
+        # A new module starts in training mode. Report the model's mode instead, so a library
+        # that restores ``training`` on return puts the model back as it was, not into training.
+        self.training = model.training
         self.extra_inputs = tuple(extra_inputs)
         self.config: DictConfig = DictConfig({}) if config is None else config
         self.species = species

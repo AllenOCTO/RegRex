@@ -167,6 +167,12 @@ class TestTangermemeWrapperOnBaseModel:
             expected = small_cnn.forward_onehot(acgt_onehot.transpose(1, 2))
         torch.testing.assert_close(out, expected)
 
+    def test_wrapper_mirrors_the_model_mode(self, small_cnn) -> None:
+        """A fresh module defaults to training mode; the wrapper must report the model's mode instead."""
+        cfg = OmegaConf.create({"transpose_input": True, "disable_checkpointing": False})
+        assert not TangermemeWrapper(small_cnn.eval(), cfg).training
+        assert TangermemeWrapper(small_cnn.train(), cfg).training
+
 
 class TestRewrap:
     """Wrapping a wrapper unwraps it, so per-call options always apply to the model itself."""
@@ -355,3 +361,21 @@ class TestScopedCheckpointing:
         plain = nn.Linear(4, 2)
         with gradient_checkpointing_disabled(plain):
             pass  # modules without the API are left alone
+
+    def test_rewrapping_a_user_wrapper_keeps_re_enabled_checkpointing(self, acgt_onehot) -> None:
+        """A default user wrapper disables checkpointing when built; switching it back on later must stick."""
+        from regrex.interpretation import deep_lift_shap, marginalize
+
+        torch.manual_seed(0)
+        model = _CheckpointingConvModel(seq_len=acgt_onehot.shape[-1], num_tracks=3).eval()
+        user_wrapper = TangermemeWrapper(model)  # default config: disables at construction
+        assert not model.gradient_checkpointing
+        model.set_gradient_checkpointing(True)
+        model.states_seen.clear()
+
+        deep_lift_shap(user_wrapper, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
+        assert model.states_seen and not any(model.states_seen), "the model ran with checkpointing on"
+        assert model.gradient_checkpointing, "rewrapping the user's wrapper disabled checkpointing for good"
+
+        marginalize(user_wrapper, acgt_onehot, motif="ACGT", device="cpu")
+        assert model.gradient_checkpointing, "marginalize must leave checkpointing unchanged"
