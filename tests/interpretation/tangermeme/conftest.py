@@ -58,8 +58,8 @@ class RecordingConvModel(ConvScalarModel):
         return super()._forward_impl(x)
 
 
-def _dilated_cnn_kwargs() -> dict:
-    return {
+def _dilated_cnn_kwargs(**overrides) -> dict:
+    kwargs = {
         "input_length": SEQ_LEN,
         "num_classes": NUM_TRACKS,
         "target_names": [f"track_{i}" for i in range(NUM_TRACKS)],
@@ -79,6 +79,8 @@ def _dilated_cnn_kwargs() -> dict:
         "output_activation": None,
         "dense_bias": True,
     }
+    kwargs.update(overrides)
+    return kwargs
 
 
 @pytest.fixture()
@@ -86,6 +88,19 @@ def small_cnn() -> DilatedCNN:
     """A small real DilatedCNN: integer ``forward``, one-hot ``forward_onehot``, content-mask GAP."""
     torch.manual_seed(0)
     return DilatedCNN(**_dilated_cnn_kwargs()).eval()
+
+
+@pytest.fixture()
+def pooled_cnn() -> DilatedCNN:
+    """A small real DilatedCNN with a MaxPool1d after the first convolution.
+
+    MaxPool1d is one of the modules tangermeme hooks for its DeepLIFT rescale rule, so this
+    is the model that shows whether a content mask can travel through a pooled model.
+    """
+    torch.manual_seed(0)
+    return DilatedCNN(
+        **_dilated_cnn_kwargs(first_conv_pool={"_target_": "torch.nn.MaxPool1d", "kernel_size": 2})
+    ).eval()
 
 
 @pytest.fixture()

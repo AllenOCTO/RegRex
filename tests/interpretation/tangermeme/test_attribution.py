@@ -199,6 +199,26 @@ class TestContentMask:
             references[:, fill], explained[:, fill].expand(N_SHUFFLES, -1, -1), msg="fill was shuffled"
         )
 
+    def test_content_mask_travels_through_a_max_pooled_model(self, pooled_cnn, masked_sequence):
+        """tangermeme hooks MaxPool1d; downsampling the mask must not disturb those hooks."""
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", message="Convergence deltas too high", category=RuntimeWarning)
+            attributions = deep_lift_shap(
+                pooled_cnn,
+                masked_sequence.X,
+                target=0,
+                n_shuffles=N_SHUFFLES,
+                random_state=0,
+                device="cpu",
+                content_mask=masked_sequence.content_mask,
+            )
+
+        assert attributions.shape == masked_sequence.X.shape
+        assert torch.isfinite(attributions).all()
+        fill = ~masked_sequence.content_mask[0]
+        assert torch.all(attributions[0][:, fill] == 0)
+        assert attributions[0][:, ~fill].abs().sum() > 0
+
     def test_each_row_gets_its_own_content_mask(self, recording_cnn, masked_pair):
         """Two sequences with different masks, batched so Tangermeme mixes their pairs."""
         content_mask = masked_pair.content_mask

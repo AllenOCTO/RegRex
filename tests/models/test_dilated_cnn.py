@@ -912,6 +912,39 @@ class TestContentMaskGAP:
         with pytest.raises(ValueError, match="parameter-free"):
             model(seq, content_mask=content_mask)
 
+    @pytest.mark.parametrize(
+        "pool",
+        [
+            {"_target_": "torch.nn.MaxPool1d", "kernel_size": 2},
+            {"_target_": "torch.nn.AvgPool1d", "kernel_size": 4, "stride": 2},
+            {"_target_": "torch.nn.LPPool1d", "norm_type": 2, "kernel_size": 2},
+        ],
+        ids=["max", "avg", "lp"],
+    )
+    def test_mask_downsampling_never_calls_the_pool_module(self, pool):
+        """The mask shrinks like the features but never passes through ``first_pool`` itself.
+
+        Attribution hooks on the pool module (tangermeme's DeepLIFT rule for MaxPool1d)
+        record every call; a second call carrying the single-channel mask would overwrite
+        the feature activations and break the backward pass.
+        """
+        model = DilatedCNN(**_minimal_kwargs(first_conv_pool=pool))
+        model.eval()
+        seq, content_mask = self._n_padded_seq(model.input_length, content_len=128)
+        calls: list[torch.Size] = []
+        handle = model.first_pool.register_forward_hook(lambda _m, inputs, _out: calls.append(inputs[0].shape))
+
+        with torch.no_grad():
+            masked = model(seq, content_mask=content_mask)
+            unmasked = model(seq)
+        handle.remove()
+
+        assert len(calls) == 2 and all(shape[1] == model.first_conv.out_channels for shape in calls), (
+            "first_pool must see only the feature maps, once per forward"
+        )
+        assert torch.isfinite(masked).all()
+        assert not torch.allclose(masked, unmasked), "the downsampled mask must still reach the GAP"
+
     @pytest.mark.skipif(not torch.cuda.is_available(), reason="mixed-device test needs CUDA")
     def test_cpu_content_mask_with_gpu_sequence(self, minimal_kwargs):
         """A CPU content_mask must be moved onto the sequence's device, not error out."""
