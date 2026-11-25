@@ -19,6 +19,7 @@ from .wrappers import CONTENT_MASK, TangermemeWrapper, unwrap_model
 logger = setup_logger(__name__)
 
 _MOTIF_BASES = frozenset("ACGTN")
+_MAX_LISTED = 5
 
 
 def _motif_to_onehot(motif: str | torch.Tensor, seq_len: int) -> torch.Tensor:
@@ -37,6 +38,20 @@ def _motif_to_onehot(motif: str | torch.Tensor, seq_len: int) -> torch.Tensor:
             onehot = onehot.unsqueeze(0)
         if onehot.dim() != 3 or onehot.size(1) != NUM_BASES:
             msg = f"One-hot motif must be (4, K) or (M, 4, K); got {tuple(motif.shape)}"
+            logger.error(msg)
+            raise ValueError(msg)
+        # Every column must be one base or an all-zero wildcard: the substituted window is
+        # evaluated as is, so a padding, soft or multi-hot column would reach the model unchecked.
+        columns = onehot.transpose(1, 2)  # (M, K, 4)
+        is_base = (columns == 1.0).sum(dim=-1).eq(1) & (columns == 0.0).sum(dim=-1).eq(NUM_BASES - 1)
+        is_wildcard = (columns == 0.0).all(dim=-1)
+        invalid = ~(is_base | is_wildcard)
+        if invalid.any():
+            where = invalid.nonzero()[:_MAX_LISTED].tolist()
+            msg = (
+                f"One-hot motif has {int(invalid.sum())} column(s) that are neither a single base nor an "
+                f"all-zero wildcard (motif, column): {where}. Padding, soft and multi-hot columns are not accepted."
+            )
             logger.error(msg)
             raise ValueError(msg)
     if onehot.size(-1) > seq_len:
@@ -87,7 +102,8 @@ def marginalize(
         X: One-hot sequences in tangermeme's channels-first layout ``(B, 4, L)`` in the
             canonical encoding: A/C/G/T, N or padding.
         motif: A string over A/C/G/T/N, or a one-hot tensor ``(4, K)`` or ``(M, 4, K)`` with
-            ``M`` 1 or ``B``. N, and any all-zero column, leaves the sequence unchanged there.
+            ``M`` 1 or ``B`` whose columns are each one base or all zero. N, and an all-zero
+            column, leaves the sequence unchanged there.
         start: Start position of the substitution; ``None`` centres the motif.
         batch_size: Batch size for processing
         device: Device to use ('cuda' or 'cpu')
@@ -104,8 +120,9 @@ def marginalize(
 
     Raises:
         ValueError: If ``X`` has the wrong shape or a row that is neither a canonical base,
-            N nor padding, the motif has bases other than A/C/G/T/N or is longer than the sequence, or ``start``
-            places it outside the sequence.
+            N nor padding, the motif has bases other than A/C/G/T/N, a tensor motif has a column
+            that is neither one base nor all zero, the motif is longer than the sequence, or
+            ``start`` places it outside the sequence.
 
     Examples:
         >>> from regrex.interpretation import marginalize

@@ -84,6 +84,32 @@ def test_substitution_is_centred_and_wildcards_keep_the_sequence(recording_cnn, 
     torch.testing.assert_close(after[:, untouched], before[:, untouched])
 
 
+def test_tensor_motif_with_wildcard_column_substitutes_like_the_string(recording_cnn, acgt_onehot):
+    """A one-hot tensor motif is accepted when every column is one base or all zero."""
+    from regrex.utils.sequence_encoding import indices_to_onehot
+
+    motif = "GANAA"
+    tensor_motif = indices_to_onehot(torch.as_tensor(seq_to_indices(motif).astype("int64"))).T  # (4, K), N all-zero
+    _, after_string = marginalize(recording_cnn, acgt_onehot, motif, device="cpu")
+    _, after_tensor = marginalize(recording_cnn, acgt_onehot, tensor_motif, device="cpu")
+    torch.testing.assert_close(after_tensor, after_string)
+
+
+@pytest.mark.parametrize(
+    "column",
+    [[0.25, 0.25, 0.25, 0.25], [0.5, 0.5, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 2.0]],
+    ids=["padding", "soft", "multi-hot", "scaled"],
+)
+def test_tensor_motif_columns_must_be_a_base_or_wildcard(recording_cnn, acgt_onehot, column):
+    motif = torch.zeros(NUM_BASES, 5)
+    motif[0, :] = 1.0  # AAAAA
+    motif[:, 2] = torch.tensor(column)
+
+    with pytest.raises(ValueError, match=r"neither a single base nor an all-zero wildcard .*\[\[0, 2\]\]"):
+        marginalize(recording_cnn, acgt_onehot, motif, device="cpu")
+    assert not recording_cnn.seen_inputs, "the model was called on a refused motif"
+
+
 @pytest.mark.parametrize("start", [-1, SEQ_LEN - len(MOTIF) + 1])
 def test_substitution_outside_the_sequence_is_rejected(recording_cnn, acgt_onehot, start):
     with pytest.raises(ValueError, match="outside"):
