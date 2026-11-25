@@ -190,12 +190,15 @@ def gradient_checkpointing_disabled(model: nn.Module) -> Iterator[None]:
     DeepLIFT/SHAP needs the activations of one forward pass during the backward pass, which
     checkpointing recomputes, so it must be off while tangermeme runs. The
     :class:`~regrex.models.base.BaseModel` inside ``model`` (see :func:`unwrap_model`) is
-    switched off only if it was on, and switched back on when the block ends, also on error,
-    so a model reused for training afterwards keeps its memory setting. Modules that are not
-    a ``BaseModel`` are left alone.
+    switched off only if it was on, and put back as its
+    :meth:`~regrex.models.base.BaseModel.gradient_checkpointing_state` recorded when the block
+    ends, also on error, so a model reused for training afterwards keeps its memory setting,
+    per component where the model switches them separately. Modules that are not a
+    ``BaseModel`` are left alone.
     """
     base = unwrap_model(model)
     was_enabled = isinstance(base, BaseModel) and base.gradient_checkpointing
+    state = cast(BaseModel, base).gradient_checkpointing_state() if was_enabled else None
     if was_enabled:
         logger.info("Disabling gradient checkpointing on %s for attribution.", type(base).__name__)
         cast(BaseModel, base).set_gradient_checkpointing(False)
@@ -203,7 +206,7 @@ def gradient_checkpointing_disabled(model: nn.Module) -> Iterator[None]:
         yield
     finally:
         if was_enabled:
-            cast(BaseModel, base).set_gradient_checkpointing(True)
+            cast(BaseModel, base).restore_gradient_checkpointing(state)
             logger.info("Restored gradient checkpointing on %s.", type(base).__name__)
 
 

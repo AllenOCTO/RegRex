@@ -556,6 +556,20 @@ class BaseModel(ABC, nn.Module):
         must keep :attr:`gradient_checkpointing` in step.
         """
 
+    def gradient_checkpointing_state(self) -> object:
+        """Snapshot of the checkpointing configuration, for :meth:`restore_gradient_checkpointing`.
+
+        The default is the :attr:`gradient_checkpointing` flag. A model whose components are
+        switched separately overrides this pair so a scoped change, such as
+        :func:`regrex.interpretation.tangermeme.wrappers.gradient_checkpointing_disabled`, puts
+        every component back as it was rather than switching them all on.
+        """
+        return self.gradient_checkpointing
+
+    def restore_gradient_checkpointing(self, state: object) -> None:
+        """Put checkpointing back as :meth:`gradient_checkpointing_state` recorded it."""
+        self.set_gradient_checkpointing(bool(state))
+
     def disable_gradient_checkpointing(self) -> None:
         """Disable gradient checkpointing for interpretability tools (e.g., DeepLIFT/SHAP).
 

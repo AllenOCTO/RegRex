@@ -330,24 +330,42 @@ class AlphaGenomeWrapper(BaseModel):
 
     _CHECKPOINTED_COMPONENTS = ("encoder", "tower", "decoder")
 
-    def _checkpointed_components(self) -> list[Any]:
-        return [
-            component
+    def _checkpointed_components(self) -> dict[str, Any]:
+        """alphagenome-pytorch's encoder, tower and decoder, by name, where each has its own switch."""
+        return {
+            name: component
             for name in self._CHECKPOINTED_COMPONENTS
             if (component := getattr(self.model, name, None)) is not None
             and hasattr(component, "gradient_checkpointing")
-        ]
+        }
 
     @property
     def gradient_checkpointing(self) -> bool:
         """Whether any of alphagenome-pytorch's encoder, tower or decoder checkpoints activations."""
-        return any(bool(component.gradient_checkpointing) for component in self._checkpointed_components())
+        return any(bool(component.gradient_checkpointing) for component in self._checkpointed_components().values())
 
     def set_gradient_checkpointing(self, enabled: bool) -> None:
         """Switch checkpointing on alphagenome-pytorch's encoder, tower and decoder."""
-        for component in self._checkpointed_components():
+        for component in self._checkpointed_components().values():
             component.gradient_checkpointing = enabled
         logger.info("Gradient checkpointing %s on AlphaGenome", "enabled" if enabled else "disabled")
+
+    def gradient_checkpointing_state(self) -> dict[str, bool]:
+        """The encoder, tower and decoder switches by name, so a scoped change restores each one."""
+        return {
+            name: bool(component.gradient_checkpointing) for name, component in self._checkpointed_components().items()
+        }
+
+    def restore_gradient_checkpointing(self, state: object) -> None:
+        """Put each component's switch back as :meth:`gradient_checkpointing_state` recorded it."""
+        if not isinstance(state, dict):
+            msg = f"AlphaGenome checkpointing state must be a dict of component flags; got {type(state).__name__}"
+            logger.error(msg)
+            raise TypeError(msg)
+        components = self._checkpointed_components()
+        for name, enabled in state.items():
+            components[name].gradient_checkpointing = enabled
+        logger.info("Restored gradient checkpointing on AlphaGenome: %s", state)
 
     def predict_on_sequence(
         self,
