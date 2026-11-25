@@ -735,6 +735,16 @@ class TestGradientCheckpointing:
         wrapper.disable_gradient_checkpointing()
         assert wrapper.model.use_checkpointing is False
 
+    def test_setting_round_trips_and_is_reported(self, mock_enformer_from_hparams) -> None:
+        wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
+        wrapper.model.use_checkpointing = True
+        wrapper.model._trunk._transformer = []
+        assert wrapper.gradient_checkpointing is True
+        wrapper.set_gradient_checkpointing(False)
+        assert wrapper.gradient_checkpointing is False and wrapper.model.use_checkpointing is False
+        wrapper.set_gradient_checkpointing(True)
+        assert wrapper.gradient_checkpointing is True and wrapper.model.use_checkpointing is True
+
 
 class TestFreezingStructure:
     """Validate that freezing_structure paths match actual submodule names."""

@@ -328,17 +328,26 @@ class AlphaGenomeWrapper(BaseModel):
         """
         return self._input_length
 
-    def disable_gradient_checkpointing(self) -> None:
-        """Disable gradient checkpointing for interpretability tools (e.g., DeepLIFT/SHAP).
+    _CHECKPOINTED_COMPONENTS = ("encoder", "tower", "decoder")
 
-        Gradient checkpointing is incompatible with attribution methods that require
-        multiple backward passes through the same activations.
-        """
-        for component_name in ("encoder", "tower", "decoder"):
-            component = getattr(self.model, component_name, None)
-            if component is not None and hasattr(component, "gradient_checkpointing"):
-                component.gradient_checkpointing = False
-        logger.info("Gradient checkpointing disabled on AlphaGenome")
+    def _checkpointed_components(self) -> list[Any]:
+        return [
+            component
+            for name in self._CHECKPOINTED_COMPONENTS
+            if (component := getattr(self.model, name, None)) is not None
+            and hasattr(component, "gradient_checkpointing")
+        ]
+
+    @property
+    def gradient_checkpointing(self) -> bool:
+        """Whether any of alphagenome-pytorch's encoder, tower or decoder checkpoints activations."""
+        return any(bool(component.gradient_checkpointing) for component in self._checkpointed_components())
+
+    def set_gradient_checkpointing(self, enabled: bool) -> None:
+        """Switch checkpointing on alphagenome-pytorch's encoder, tower and decoder."""
+        for component in self._checkpointed_components():
+            component.gradient_checkpointing = enabled
+        logger.info("Gradient checkpointing %s on AlphaGenome", "enabled" if enabled else "disabled")
 
     def predict_on_sequence(
         self,

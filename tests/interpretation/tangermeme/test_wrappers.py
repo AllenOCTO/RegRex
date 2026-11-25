@@ -14,12 +14,14 @@ from regrex.interpretation.tangermeme.wrappers import (
     CONTENT_MASK,
     SEQUENCE_CODES,
     TangermemeWrapper,
+    gradient_checkpointing_disabled,
     load_model_for_tangermeme,
     unwrap_model,
 )
 from regrex.interpretation.utils import concrete_base_mask
 from regrex.models.dilated_cnn import DilatedCNN
 from regrex.models.lightning_module import BaseLightningModule
+from tests.interpretation.conftest import ConvScalarModel
 
 from .conftest import _dilated_cnn_kwargs
 
@@ -299,3 +301,57 @@ class TestLightningModules:
         n_tracks = loaded.model.num_tracks
         with pytest.raises(IndexError):
             deep_lift_shap(loaded, acgt_onehot, target=n_tracks, n_shuffles=2, random_state=0, device="cpu")
+
+
+class _CheckpointingConvModel(ConvScalarModel):
+    """ConvScalarModel with a checkpointing switch that records its state at every forward."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._checkpointing = True
+        self.states_seen: list[bool] = []
+
+    @property
+    def gradient_checkpointing(self) -> bool:
+        return self._checkpointing
+
+    def set_gradient_checkpointing(self, enabled: bool) -> None:
+        self._checkpointing = enabled
+
+    def _forward_impl(self, x: torch.Tensor) -> torch.Tensor:
+        self.states_seen.append(self._checkpointing)
+        return super()._forward_impl(x)
+
+
+class TestScopedCheckpointing:
+    """Attribution switches checkpointing off for its run only and restores the caller's setting."""
+
+    def test_deep_lift_shap_restores_checkpointing(self, acgt_onehot) -> None:
+        from regrex.interpretation import deep_lift_shap
+
+        torch.manual_seed(0)
+        model = _CheckpointingConvModel(seq_len=acgt_onehot.shape[-1], num_tracks=3).eval()
+        assert model.gradient_checkpointing
+
+        deep_lift_shap(model, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
+
+        assert model.states_seen and not any(model.states_seen), "the model ran with checkpointing on"
+        assert model.gradient_checkpointing, "checkpointing was not restored after attribution"
+
+    def test_context_manager_restores_on_error_and_leaves_disabled_models_alone(self) -> None:
+        model = _CheckpointingConvModel(seq_len=16, num_tracks=1)
+        # A wrapper that does not disable at construction, so the scoped switch is what is tested.
+        wrapper = TangermemeWrapper(model, OmegaConf.create({"transpose_input": False, "disable_checkpointing": False}))
+        with pytest.raises(RuntimeError, match="boom"), gradient_checkpointing_disabled(wrapper):
+            assert not model.gradient_checkpointing
+            raise RuntimeError("boom")
+        assert model.gradient_checkpointing
+
+        model.set_gradient_checkpointing(False)
+        with gradient_checkpointing_disabled(model):
+            assert not model.gradient_checkpointing
+        assert not model.gradient_checkpointing
+
+        plain = nn.Linear(4, 2)
+        with gradient_checkpointing_disabled(plain):
+            pass  # modules without the API are left alone

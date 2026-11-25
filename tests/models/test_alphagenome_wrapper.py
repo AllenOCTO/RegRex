@@ -531,6 +531,21 @@ class TestGradientCheckpointing:
         for component_name in ("encoder", "tower", "decoder"):
             assert getattr(mock_instance, component_name).gradient_checkpointing is False
 
+    def test_setting_round_trips_and_is_reported(self, mock_alphagenome_cls) -> None:
+        mock_cls, mock_instance = mock_alphagenome_cls
+        for component_name in ("encoder", "tower", "decoder"):
+            component = MagicMock()
+            component.gradient_checkpointing = True
+            setattr(mock_instance, component_name, component)
+
+        wrapper = AlphaGenomeWrapper(input_length=_TEST_INPUT, bin_size=_BIN_SIZE, output_bins=_TEST_BINS)
+        assert wrapper.gradient_checkpointing is True
+        wrapper.set_gradient_checkpointing(False)
+        assert wrapper.gradient_checkpointing is False
+        wrapper.set_gradient_checkpointing(True)
+        assert wrapper.gradient_checkpointing is True
+        assert all(getattr(mock_instance, n).gradient_checkpointing is True for n in ("encoder", "tower", "decoder"))
+
 
 class TestLoadAlphagenomePretrained:
     """Tests for load_alphagenome_pretrained factory function."""

@@ -21,7 +21,7 @@ from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_onehot
 
 from .inputs import decode_onehot_input, with_placeholder_bases
-from .wrappers import CONTENT_MASK, SEQUENCE_CODES, TangermemeWrapper, unwrap_model
+from .wrappers import CONTENT_MASK, SEQUENCE_CODES, TangermemeWrapper, gradient_checkpointing_disabled, unwrap_model
 
 logger = setup_logger(__name__)
 
@@ -204,7 +204,12 @@ def deep_lift_shap(
     extra_inputs = [
         name for name, used in ((CONTENT_MASK, mask_rows is not None), (SEQUENCE_CODES, bool(fixed.any()))) if used
     ]
-    wrapper_config = None if isinstance(model, TangermemeWrapper) else DictConfig({"transpose_input": False})
+    # Checkpointing is switched off only for the run below, then restored.
+    wrapper_config = (
+        None
+        if isinstance(model, TangermemeWrapper)
+        else DictConfig({"transpose_input": False, "disable_checkpointing": False})
+    )
     wrapped_model = TangermemeWrapper(
         model, wrapper_config, species=species, sum_bins=True, sum_tracks=target is None, extra_inputs=extra_inputs
     )
@@ -229,58 +234,59 @@ def deep_lift_shap(
 
     attribution_chunks: list[torch.Tensor] = []
     residual_chunks: list[torch.Tensor] = []
-    for first in tqdm(range(0, n_sequences, chunk), desc="DeepLIFT/SHAP chunks", disable=n_chunks == 1):
-        rows = slice(first, min(first + chunk, n_sequences))
-        references = (
-            torch.stack(
-                [
-                    with_placeholder_bases(
-                        make_baselines(
-                            integer[b],
-                            "dinucleotide_shuffle",
-                            num_baselines=n_shuffles,
-                            seed=seed + b,
-                            scored=scored[b],
-                        ),
-                        fixed[b],
-                    )
-                    for b in range(rows.start, rows.stop)
-                ]
-            )
-            .permute(0, 1, 3, 2)
-            .contiguous()
-        )  # (chunk, R, 4, L)
-        X_chunk = _tangermeme_rows(integer[rows], fixed[rows])  # (chunk, 4, L)
-        args = tuple(_chunk_args(mask_rows, integer, fixed, rows)) or None
-
-        attributions = _tangermeme_deep_lift_shap(
-            model=wrapped_model,
-            X=X_chunk,
-            args=args,
-            target=0 if target is None else target,
-            references=references,
-            n_shuffles=n_shuffles,
-            batch_size=batch_size,
-            random_state=random_state,
-            device=device,
-            verbose=n_chunks == 1,
-        ).to(torch.float32)
-        attributions[~scored[rows].unsqueeze(1).expand_as(attributions)] = 0.0
-        attribution_chunks.append(attributions)
-
-        if completeness != "off":
-            residual_chunks.append(
-                completeness_residuals(
-                    wrapped_model,
-                    X_chunk,
-                    references,
-                    attributions,
-                    target=0 if target is None else target,
-                    args=args,
-                    batch_size=batch_size,
-                    device=device,
+    with gradient_checkpointing_disabled(base_model):
+        for first in tqdm(range(0, n_sequences, chunk), desc="DeepLIFT/SHAP chunks", disable=n_chunks == 1):
+            rows = slice(first, min(first + chunk, n_sequences))
+            references = (
+                torch.stack(
+                    [
+                        with_placeholder_bases(
+                            make_baselines(
+                                integer[b],
+                                "dinucleotide_shuffle",
+                                num_baselines=n_shuffles,
+                                seed=seed + b,
+                                scored=scored[b],
+                            ),
+                            fixed[b],
+                        )
+                        for b in range(rows.start, rows.stop)
+                    ]
                 )
-            )
+                .permute(0, 1, 3, 2)
+                .contiguous()
+            )  # (chunk, R, 4, L)
+            X_chunk = _tangermeme_rows(integer[rows], fixed[rows])  # (chunk, 4, L)
+            args = tuple(_chunk_args(mask_rows, integer, fixed, rows)) or None
+
+            attributions = _tangermeme_deep_lift_shap(
+                model=wrapped_model,
+                X=X_chunk,
+                args=args,
+                target=0 if target is None else target,
+                references=references,
+                n_shuffles=n_shuffles,
+                batch_size=batch_size,
+                random_state=random_state,
+                device=device,
+                verbose=n_chunks == 1,
+            ).to(torch.float32)
+            attributions[~scored[rows].unsqueeze(1).expand_as(attributions)] = 0.0
+            attribution_chunks.append(attributions)
+
+            if completeness != "off":
+                residual_chunks.append(
+                    completeness_residuals(
+                        wrapped_model,
+                        X_chunk,
+                        references,
+                        attributions,
+                        target=0 if target is None else target,
+                        args=args,
+                        batch_size=batch_size,
+                        device=device,
+                    )
+                )
 
     attributions = torch.cat(attribution_chunks)  # (B, 4, L)
     if residual_chunks:

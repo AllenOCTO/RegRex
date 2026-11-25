@@ -7,7 +7,8 @@ and, for DeepLIFT, expects ``(B, n_targets)`` back. RegRex models expose the int
 latter fits. :class:`TangermemeWrapper` bridges the two.
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import cast
 
 import torch
@@ -55,7 +56,9 @@ class TangermemeWrapper(nn.Module):
             underlying model.
         config: Wrapper configuration from the model config. Keys: `transpose_input`
             (default True; only used for non-BaseModel modules) and `disable_checkpointing`
-            (default True; gradient checkpointing is incompatible with DeepLIFT/SHAP).
+            (default True; gradient checkpointing is incompatible with DeepLIFT/SHAP). The
+            constructor's disabling is permanent on the model; `deep_lift_shap()` instead
+            scopes it with `gradient_checkpointing_disabled()` and restores the setting.
             Defaults to the unwrapped model's config when re-wrapping, else to the defaults.
         species: Species head for multi-species models; single-species models ignore it.
         sum_bins: Reduce `(B, output_bins, C)` to `(B, C)` by summing bins, which is
@@ -175,6 +178,30 @@ def unwrap_model(model: nn.Module) -> nn.Module:
     while isinstance(model, TangermemeWrapper | BaseLightningModule):
         model = model.model
     return model
+
+
+@contextmanager
+def gradient_checkpointing_disabled(model: nn.Module) -> Iterator[None]:
+    """Disable activation checkpointing on the model for the block and restore it afterwards.
+
+    DeepLIFT/SHAP needs the activations of one forward pass during the backward pass, which
+    checkpointing recomputes, so it must be off while tangermeme runs. The
+    :class:`~regrex.models.base.BaseModel` inside ``model`` (see :func:`unwrap_model`) is
+    switched off only if it was on, and switched back on when the block ends, also on error,
+    so a model reused for training afterwards keeps its memory setting. Modules that are not
+    a ``BaseModel`` are left alone.
+    """
+    base = unwrap_model(model)
+    was_enabled = isinstance(base, BaseModel) and base.gradient_checkpointing
+    if was_enabled:
+        logger.info("Disabling gradient checkpointing on %s for attribution.", type(base).__name__)
+        cast(BaseModel, base).set_gradient_checkpointing(False)
+    try:
+        yield
+    finally:
+        if was_enabled:
+            cast(BaseModel, base).set_gradient_checkpointing(True)
+            logger.info("Restored gradient checkpointing on %s.", type(base).__name__)
 
 
 def load_model_for_tangermeme(checkpoint_path: str, model_config: DictConfig, device: str = "cpu") -> nn.Module:

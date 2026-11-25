@@ -720,8 +720,10 @@ for example through `load_model_for_tangermeme` with `requires_wrapper: true`.
   trains. Plain modules receive the tensor transposed when `transpose_input` is set.
 - **Hooks**: the model is a real child module, so tangermeme's DeepLIFT rescale-rule hooks reach its
   nonlinear layers and completeness holds.
-- **Gradient checkpointing**: disabled when `disable_checkpointing` is set (the default), because it
-  is incompatible with DeepLIFT/SHAP.
+- **Gradient checkpointing**: incompatible with DeepLIFT/SHAP. `deep_lift_shap` switches it off on
+  the model only for its run, through `gradient_checkpointing_disabled`, and restores the previous
+  setting afterwards, so a model reused for training keeps its memory setting. A wrapper you build
+  yourself with `disable_checkpointing` set (the default) disables it permanently at construction.
 - **Output reduction**: `sum_bins` gives tangermeme the `(batch, tracks)` it needs for its
   convergence check; `sum_tracks` explains the whole output.
 
@@ -804,7 +806,7 @@ Cross-check computational predictions with:
 
 1. **Tensor shape mismatches**: Check dimension order (`(batch, 4, length)` vs `(batch, length, 4)`)
 2. **OOM errors**: Reduce batch size, reduce n_shuffles, or use CPU
-3. **Gradient checkpointing**: Must be disabled for DeepLIFT/SHAP (`TangermemeWrapper` handles this)
+3. **Gradient checkpointing**: Must be off for DeepLIFT/SHAP; `deep_lift_shap` disables it for the run and restores it
 4. **Padded sequences**: accepted and held fixed; pass `content_mask` so mask-aware models treat fill as fill
 5. **Device mismatches**: Ensure model and data are on the same device
 6. **Seqlets empty results**: Can happen with low-attribution sequences or edge cases in the algorithm
