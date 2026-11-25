@@ -10,8 +10,10 @@ from omegaconf import DictConfig
 from regrex.data.inputs.base import BaseSequenceData
 from regrex.inference_tasks._common import resolve_target_track
 from regrex.models.base import BaseModel
+from regrex.models.forward import forward_with_content_mask
 from regrex.utils.crop_geometry import centered_window_start
 from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_utils import content_mask_for_length
 
 logger = setup_logger(__name__)
 
@@ -65,12 +67,12 @@ def run_genomic_region(
         chrom, start, end = _resolve_coordinates(i, meta, region_cfg, model.input_length)
         logger.info(f"\nProcessing region {i + 1}: {chrom}:{start}-{end}")
 
-        seq_tensor, start, end = _load_sequence(region_cfg, chrom, start, end, model, sequences, i, device)
+        seq_tensor, content_mask, start, end = _load_sequence(region_cfg, chrom, start, end, model, seq_data, i, device)
 
         # Model prediction
         species = region_cfg.get("species", "human")
         with torch.no_grad():
-            predictions = model(seq_tensor)
+            predictions = forward_with_content_mask(model, seq_tensor, content_mask=content_mask)
             if isinstance(predictions, dict):
                 predictions = predictions[species]
             predictions = predictions.cpu().numpy()[0]  # (n_bins, n_targets)
@@ -89,7 +91,7 @@ def run_genomic_region(
 
         # Attributions
         attributions = _compute_attributions(
-            region_cfg, seq_tensor, model, target_idx, device, species, indices_to_onehot, deep_lift_shap
+            region_cfg, seq_tensor, content_mask, model, target_idx, device, species, indices_to_onehot, deep_lift_shap
         )
 
         # Annotations
@@ -155,12 +157,16 @@ def _resolve_coordinates(i, meta, region_cfg, input_length) -> tuple[str, int, i
     return chrom, start, end
 
 
-def _load_sequence(region_cfg, chrom, start, end, model, sequences, i, device) -> tuple[torch.Tensor, int, int]:
-    """Load sequence from FASTA or pre-encoded tensor.
+def _load_sequence(
+    region_cfg, chrom, start, end, model, seq_data, i, device
+) -> tuple[torch.Tensor, torch.Tensor, int, int]:
+    """Load sequence from FASTA or pre-encoded tensor, with its content mask.
 
     Returns:
-        Tuple of (sequence_tensor, start, end) where start/end may be updated
-        if the region was recentered to fit the model input length.
+        Tuple of (sequence_tensor, content_mask, start, end) where start/end may be updated
+        if the region was recentered to fit the model input length. Both tensors are
+        ``(1, input_length)``; a FASTA window is real genome throughout, so its mask is all
+        content, while a pre-encoded sequence keeps the mask its container recorded.
     """
     if region_cfg.get("fasta_file"):
         from pyfaidx import Fasta
@@ -182,8 +188,10 @@ def _load_sequence(region_cfg, chrom, start, end, model, sequences, i, device) -
 
         fasta = Fasta(region_cfg.fasta_file)
         sequence_str = str(fasta[chrom][start:end]).upper()
-        return torch.from_numpy(seq_to_indices(sequence_str)).long().unsqueeze(0).to(device), start, end
-    return sequences[i : i + 1].to(device), start, end
+        seq_tensor = torch.from_numpy(seq_to_indices(sequence_str)).long().unsqueeze(0).to(device)
+        content_mask = torch.from_numpy(content_mask_for_length(len(sequence_str), model.input_length)).unsqueeze(0)
+        return seq_tensor, content_mask.to(device), start, end
+    return seq_data.integer_encoded[i : i + 1].to(device), seq_data.content_mask[i : i + 1].to(device), start, end
 
 
 def _load_target_data(region_cfg, chrom, start, end, n_input_bins, model_bin_size, viz_cfg):
@@ -206,9 +214,9 @@ def _load_target_data(region_cfg, chrom, start, end, n_input_bins, model_bin_siz
 
 
 def _compute_attributions(
-    region_cfg, seq_tensor, model, target_idx, device, species, indices_to_onehot, deep_lift_shap
+    region_cfg, seq_tensor, content_mask, model, target_idx, device, species, indices_to_onehot, deep_lift_shap
 ):
-    """Compute attribution scores if enabled."""
+    """Compute attribution scores if enabled; the content mask travels with the sequence."""
     if not region_cfg.get("compute_attributions", True):
         return None
 
@@ -225,6 +233,7 @@ def _compute_attributions(
         random_state=region_cfg.get("random_state", 42),
         device=device,
         species=species,
+        content_mask=content_mask,
     )
     return attr_tensor[0].abs().sum(dim=0).cpu().numpy()
 

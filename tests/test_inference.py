@@ -30,6 +30,45 @@ from tests.interpretation.conftest import ConvScalarModel, MultiSpeciesModel
 
 SEQ_LEN = 64
 NUM_TRACKS = 3
+CONTENT_LEN = 40  # shorter sequence that is centre-padded to SEQ_LEN in the mask tests
+
+
+class MaskRecordingConvModel(ConvScalarModel):
+    """ConvScalarModel that consumes a ``content_mask`` and records every mask it is given.
+
+    Tangermeme-backed tasks must hand the sequence container's mask to the attribution
+    adapter; this model shows whether it arrived, and with which values, without mocking.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.seen_masks: list[torch.Tensor | None] = []
+
+    @property
+    def consumes_content_mask(self) -> bool:
+        return True
+
+    def forward(self, x: torch.Tensor, content_mask: torch.Tensor | None = None) -> torch.Tensor:  # type: ignore[override]
+        self.seen_masks.append(None if content_mask is None else content_mask.detach().cpu().clone())
+        return super().forward(x)
+
+    def forward_onehot(self, x, species=None, content_mask=None):  # type: ignore[override]
+        self.seen_masks.append(None if content_mask is None else content_mask.detach().cpu().clone())
+        return super().forward_onehot(x, species=species)
+
+
+def _padded_seq_data(n: int = 1) -> SequenceData:
+    """``n`` sequences of ``CONTENT_LEN`` real bases, centre-padded to ``SEQ_LEN``."""
+    seqs = [("ACGT" * (CONTENT_LEN // 4))[i:] + "A" * i for i in range(n)]
+    return SequenceData(seqs, input_length=SEQ_LEN, metadata_df=pd.DataFrame({"sequence": seqs}))
+
+
+def _assert_masks_match(seen: list, expected: torch.Tensor) -> None:
+    """Every evaluated batch carried the container's mask, row for row."""
+    assert seen, "the model never received a call"
+    for mask in seen:
+        assert mask is not None, "content_mask was dropped on the way to the model"
+        assert torch.equal(mask, expected.expand(mask.shape[0], -1)), "a batch travelled with a different mask"
 
 
 @pytest.fixture()
@@ -764,6 +803,37 @@ class TestRunContributions:
         assert (tmp_path / "contributions_0.png").exists()
         assert (tmp_path / "contributions_1.png").exists()
 
+    def test_contributions_tangermeme_backend_forwards_content_mask(self, tmp_path: Path):
+        """A padded sequence's content mask reaches a mask-aware model through the tangermeme backend."""
+        from omegaconf import OmegaConf
+
+        model = MaskRecordingConvModel(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS).eval()
+        seq_data = _padded_seq_data()
+        assert not seq_data.content_mask.all()
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "plot": {"dpi": 50, "max_plot_points": 50000},
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
+                "method": {
+                    "name": "contributions",
+                    "backend": "tangermeme",
+                    "target_idx": 0,
+                    "style": "logo",
+                    "n_sequences": 1,
+                    "batch_size": 1,
+                    "n_shuffles": 2,
+                    "random_state": 42,
+                },
+            }
+        )
+
+        run_contributions(model, seq_data, cfg, tmp_path)
+
+        _assert_masks_match(model.seen_masks, seq_data.content_mask)
+        assert (tmp_path / "contributions_0.png").exists()
+
     def test_contributions_gradient_backend_explicit(self, conv_model, tmp_path: Path):
         """Test contributions with explicitly set gradient backend."""
         from omegaconf import OmegaConf
@@ -838,6 +908,37 @@ class TestRunSeqlets:
         )
 
         run_seqlets(conv_model, seq_data, cfg, tmp_path)
+        assert (tmp_path / "seqlets.csv").exists()
+
+    def test_seqlets_forward_content_mask(self, tmp_path: Path):
+        """A padded sequence's content mask reaches a mask-aware model during seqlet attribution."""
+        from omegaconf import OmegaConf
+
+        model = MaskRecordingConvModel(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS).eval()
+        seq_data = _padded_seq_data()
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "plot": {"dpi": 50, "max_plot_points": 50000},
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
+                "method": {
+                    "name": "seqlets",
+                    "target_idx": 0,
+                    "n_sequences": 1,
+                    "n_shuffles": 2,
+                    "batch_size": 1,
+                    "random_state": 42,
+                    "motifs_file": None,
+                    "visualize": False,
+                    "plot_top_n": 5,
+                },
+            }
+        )
+
+        run_seqlets(model, seq_data, cfg, tmp_path)
+
+        _assert_masks_match(model.seen_masks, seq_data.content_mask)
         assert (tmp_path / "seqlets.csv").exists()
 
     def test_seqlets_with_visualization(self, conv_model, tmp_path: Path):
@@ -1215,6 +1316,80 @@ class TestRunGenomicRegion:
         run_genomic_region(conv_model, seq_data, cfg, tmp_path)
         # Function should complete without raising exceptions
         assert (tmp_path / "genomic_region_plot.png").exists()
+
+    def test_genomic_region_forwards_content_mask(self, tmp_path: Path):
+        """A pre-encoded padded region keeps its content mask for the prediction and the attribution."""
+        from omegaconf import OmegaConf
+
+        model = MaskRecordingConvModel(seq_len=SEQ_LEN, num_tracks=NUM_TRACKS).eval()
+        seq_data = _padded_seq_data()
+        seq_data.metadata_df["chromosome"] = ["chr1"]
+        seq_data.metadata_df["start"] = [1000]
+        seq_data.metadata_df["end"] = [1000 + SEQ_LEN]
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "model": {"bin_size": 1},
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
+                "method": {
+                    "name": "genomic_region",
+                    "n_regions": 1,
+                    "target_track": 0,
+                    "compute_attributions": True,
+                    "n_shuffles": 2,
+                    "random_state": 42,
+                    "chromosome_column": "chromosome",
+                    "start_column": "start",
+                    "end_column": "end",
+                    "fasta_file": None,
+                    "bigwig_file": None,
+                    "gtf_file": None,
+                    "enhancer_file": None,
+                    "phylop_file": None,
+                    "visualization": {
+                        "output_file": "genomic_region_plot.png",
+                        "dpi": 50,
+                        "figsize_width": 10,
+                        "figsize_per_track": 1.5,
+                        "show_target": True,
+                        "show_prediction": True,
+                        "show_attribution": True,
+                        "show_genes": False,
+                        "show_phylop": False,
+                        "show_enhancers": False,
+                        "gene_track": {"show_gene_names": True, "font_size": 8, "max_gene_name_length": 20},
+                        "attribution_track": {"plot_type": "line", "color": "purple"},
+                    },
+                },
+            }
+        )
+
+        run_genomic_region(model, seq_data, cfg, tmp_path)
+
+        _assert_masks_match(model.seen_masks, seq_data.content_mask)
+        assert (tmp_path / "genomic_region_plot.png").exists()
+
+    def test_genomic_region_fasta_window_is_all_content(self, conv_model, tmp_path: Path):
+        """A FASTA window is real genome throughout, so its mask marks every position as content."""
+        from omegaconf import OmegaConf
+
+        from regrex.inference_tasks.genomic_region import _load_sequence
+
+        fasta = tmp_path / "ref.fa"
+        fasta.write_text(">chr1\n" + "ACGT" * (SEQ_LEN // 2) + "\n")
+        region_cfg = OmegaConf.create({"fasta_file": str(fasta)})
+
+        empty = SequenceData.from_integer_encoded_with_model(
+            torch.empty(0, SEQ_LEN, dtype=torch.long), model=conv_model
+        )
+        seq_tensor, content_mask, start, end = _load_sequence(
+            region_cfg, "chr1", 10, 10 + SEQ_LEN, conv_model, empty, 0, "cpu"
+        )
+
+        assert (start, end) == (10, 10 + SEQ_LEN)
+        assert seq_tensor.shape == content_mask.shape == (1, SEQ_LEN)
+        assert content_mask.dtype == torch.bool and content_mask.all()
 
     def test_genomic_region_auto_centres_oversized_region(self, conv_model, tmp_path: Path):
         """Regression: a TSV region larger than input_length should be auto-centred, not error."""

@@ -55,7 +55,7 @@ def run_seqlets(
     onehot = indices_to_onehot(seq_subset).to(device)  # (n, length, 4)
     onehot_tangermeme = onehot.permute(0, 2, 1)  # (n, 4, length)
 
-    # Compute attributions
+    # Compute attributions; the content mask keeps fill out of mask-aware models and the scores.
     logger.info("Computing attributions with deep_lift_shap...")
     attributions = deep_lift_shap(
         model=model,
@@ -66,6 +66,7 @@ def run_seqlets(
         random_state=seqlets_cfg.get("random_state", 42),
         device=device,
         species=species,
+        content_mask=seq_data.content_mask[:n],
     )
 
     # Analyze seqlets

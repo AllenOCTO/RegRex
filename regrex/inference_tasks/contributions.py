@@ -88,7 +88,14 @@ def run_contributions(
 
             if backend == "tangermeme":
                 attributions, scores_tensor = _compute_tangermeme(
-                    model, seq_tensor, target_idx, cont_cfg, device, species, indices_to_onehot
+                    model,
+                    seq_tensor,
+                    seq_data.content_mask[i : i + 1],
+                    target_idx,
+                    cont_cfg,
+                    device,
+                    species,
+                    indices_to_onehot,
                 )
                 if aggregate:
                     if target_idx not in all_attributions:
@@ -199,8 +206,12 @@ def _single_species(model: BaseModel, row_species: list, target_spec: object) ->
     return row_species[0]
 
 
-def _compute_tangermeme(model, seq_tensor, target_idx, cont_cfg, device, species, indices_to_onehot):
-    """Compute attributions via tangermeme deep_lift_shap."""
+def _compute_tangermeme(model, seq_tensor, content_mask, target_idx, cont_cfg, device, species, indices_to_onehot):
+    """Compute attributions via tangermeme deep_lift_shap.
+
+    ``content_mask`` ``(1, L)`` travels with the sequence so mask-aware models treat fill as
+    fill and fill positions are held fixed and score zero.
+    """
     from regrex.interpretation import deep_lift_shap
 
     onehot = indices_to_onehot(seq_tensor).to(device)  # (1, length, 4)
@@ -215,6 +226,7 @@ def _compute_tangermeme(model, seq_tensor, target_idx, cont_cfg, device, species
         random_state=cont_cfg.get("random_state", 42),
         device=device,
         species=species,
+        content_mask=content_mask,
     )
     scores_tensor = attributions.permute(0, 2, 1).unsqueeze(1)  # (1, 1, length, 4)
     return attributions, scores_tensor
