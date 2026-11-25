@@ -45,10 +45,11 @@ class TestRealModels:
         assert torch.isfinite(attributions).all()
         assert attributions.abs().sum() > 0, "gradient did not reach the input"
 
-    def test_runs_on_alphagenome_wrapper(self):
+    @staticmethod
+    def _mock_alphagenome(input_length: int = 1024, bin_size: int = 128):
+        """An AlphaGenomeWrapper over a differentiable stand-in backend with three unnamed tracks."""
         from regrex.models.alphagenome import AlphaGenomeWrapper
 
-        input_length, bin_size = 1024, 128
         bins = input_length // bin_size
 
         def _differentiable_backend(dna_sequence, organism_index, resolutions=None, heads=None, **_):
@@ -64,15 +65,29 @@ class TestRealModels:
         backend = MagicMock(side_effect=_differentiable_backend)
         with patch("regrex.models.alphagenome.AlphaGenome", return_value=backend):
             model = AlphaGenomeWrapper(input_length=input_length, bin_size=bin_size, output_bins=bins)
-        model.target_names = ["softplus", "tanh", "square"]
-
         indices = torch.randint(0, NUM_BASES, (1, input_length), generator=torch.Generator().manual_seed(3))
-        X = indices_to_onehot(indices).permute(0, 2, 1).contiguous()
+        return model, indices_to_onehot(indices).permute(0, 2, 1).contiguous()
+
+    def test_runs_on_alphagenome_wrapper(self):
+        model, X = self._mock_alphagenome()
+        model.target_names = ["softplus", "tanh", "square"]
 
         attributions = deep_lift_shap(model, X, target=1, n_shuffles=2, random_state=0, device="cpu")
         assert attributions.shape == X.shape
         assert torch.isfinite(attributions).all()
         assert attributions.abs().sum() > 0
+
+    def test_alphagenome_without_track_names_validates_target_against_its_output(self):
+        """The unmodified load path names no tracks; the head's width still bounds the target."""
+        model, X = self._mock_alphagenome()
+        assert model.target_names == []
+
+        attributions = deep_lift_shap(model, X, target=2, n_shuffles=2, random_state=0, device="cpu")
+        assert attributions.shape == X.shape
+        assert attributions.abs().sum() > 0
+
+        with pytest.raises(IndexError, match="3 output tracks"):
+            deep_lift_shap(model, X, target=3, n_shuffles=2, random_state=0, device="cpu")
 
 
 class TestPaddedInput:

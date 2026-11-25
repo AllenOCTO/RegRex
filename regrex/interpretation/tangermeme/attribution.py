@@ -9,6 +9,7 @@ from omegaconf import DictConfig
 from tangermeme.deep_lift_shap import deep_lift_shap as _tangermeme_deep_lift_shap
 
 from regrex.interpretation.utils import concrete_base_mask, make_baselines, scored_positions
+from regrex.models import tracks as track_helpers
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_onehot
@@ -89,9 +90,7 @@ def deep_lift_shap(
 
     base_model = unwrap_model(model)
     if isinstance(base_model, BaseModel):
-        base_model.track_names_for_species(species)  # validates the species
-        if target is not None:
-            base_model.validate_track_indices([target], species)
+        track_names = base_model.track_names_for_species(species)  # validates the species
     elif content_mask is not None:
         logger.warning("%s is not a BaseModel; content_mask cannot be forwarded to it.", type(model).__name__)
         content_mask = None
@@ -133,6 +132,8 @@ def deep_lift_shap(
     wrapped_model = TangermemeWrapper(
         model, wrapper_config, species=species, sum_bins=True, sum_tracks=target is None, extra_inputs=extra_inputs
     )
+    if target is not None and isinstance(base_model, BaseModel):
+        _validate_target(base_model, target, species, track_names, wrapped_model, X_tangermeme[:1], extra_args)
 
     if str(device).startswith("cuda"):
         torch.cuda.empty_cache()
@@ -163,3 +164,36 @@ def deep_lift_shap(
 
     logger.info(f"Computed attributions with shape: {tuple(attributions.shape)}")
     return attributions
+
+
+def _validate_target(
+    base_model: BaseModel,
+    target: int,
+    species: str,
+    track_names: list[str],
+    wrapped_model: TangermemeWrapper,
+    probe_input: torch.Tensor,
+    probe_args: list[torch.Tensor],
+) -> None:
+    """Check ``target`` against the species' tracks, or against the model output when none are named.
+
+    A model can emit tracks without naming them, for example AlphaGenome loaded with its
+    pretrained head and no track metadata; ``target_names`` is then empty although every
+    index below the head's width is valid. One forward of the explained sequence through the
+    wrapper gives the actual track count. The wrapper reduces to ``(1, C)``.
+    """
+    if track_names:
+        base_model.validate_track_indices([target], species)
+        return
+    logger.info("%s names no tracks for %r; validating target against its output.", type(base_model).__name__, species)
+    try:
+        device = next(base_model.parameters()).device
+    except StopIteration:
+        device = probe_input.device
+    with torch.no_grad():
+        out = wrapped_model(probe_input.to(device), *(arg[:1].to(device) for arg in probe_args))
+    if out.dim() != 2:
+        msg = f"Expected the wrapped model to reduce to (1, C); got {tuple(out.shape)}"
+        logger.error(msg)
+        raise ValueError(msg)
+    track_helpers.validate_track_indices([target], out.shape[-1])
