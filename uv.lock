@@ -5701,7 +5701,7 @@ requires-dist = [
     { name = "s3fs", marker = "extra == 'notebooks'", specifier = ">=2025.10.0" },
     { name = "scikit-learn", specifier = ">=1.6.0" },
     { name = "scipy", specifier = ">=1.14" },
-    { name = "tangermeme", specifier = ">=0.4.0" },
+    { name = "tangermeme", specifier = ">=1.0.4" },
     { name = "tfmindi", specifier = ">=2.0.0" },
     { name = "torch", marker = "sys_platform != 'linux' and sys_platform != 'win32'", specifier = ">=2.8.0" },
     { name = "torch", marker = "sys_platform == 'linux' or sys_platform == 'win32'", specifier = ">=2.8.0", index = "https://download.pytorch.org/whl/cu128" },
