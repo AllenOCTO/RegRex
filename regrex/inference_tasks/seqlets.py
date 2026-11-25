@@ -66,6 +66,7 @@ def run_seqlets(
         random_state=seqlets_cfg.get("random_state", 42),
         device=device,
         species=species,
+        completeness=seqlets_cfg.get("completeness", "report"),
         content_mask=seq_data.content_mask[:n],
     )
 

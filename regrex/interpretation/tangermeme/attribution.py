@@ -4,9 +4,14 @@ Attribution methods for model interpretability.
 Wraps tangermeme's attribution methods for use with RegRex models.
 """
 
+from collections import Counter
+from typing import Literal, get_args
+
 import torch
+import torch.nn as nn
 from omegaconf import DictConfig
 from tangermeme.deep_lift_shap import deep_lift_shap as _tangermeme_deep_lift_shap
+from tangermeme.predict import predict as _tangermeme_predict
 
 from regrex.interpretation.utils import concrete_base_mask, make_baselines, scored_positions
 from regrex.models import tracks as track_helpers
@@ -19,6 +24,70 @@ from .wrappers import CONTENT_MASK, SEQUENCE_CODES, TangermemeWrapper, unwrap_mo
 
 logger = setup_logger(__name__)
 
+Completeness = Literal["report", "strict", "off"]
+COMPLETENESS_MODES: tuple[str, ...] = get_args(Completeness)
+
+#: Largest completeness residual, relative to the prediction difference it should equal
+#: (floored at 1 in absolute terms), that ``completeness="strict"`` accepts. Matches the
+#: absolute threshold tangermeme warns at.
+COMPLETENESS_TOLERANCE = 1e-3
+
+#: Nonlinear modules tangermeme 1.0.4 replaces with the DeepLIFT rescale rule (its
+#: ``_NON_LINEAR_OPS``). Other nonlinear leaves fall back to the plain gradient, so
+#: attributions through them are gradient x (input - reference) and completeness suffers.
+RESCALE_RULE_MODULES: frozenset[type[nn.Module]] = frozenset(
+    {
+        nn.ReLU,
+        nn.ReLU6,
+        nn.RReLU,
+        nn.SELU,
+        nn.CELU,
+        nn.GELU,
+        nn.SiLU,
+        nn.Mish,
+        nn.GLU,
+        nn.ELU,
+        nn.LeakyReLU,
+        nn.Sigmoid,
+        nn.Tanh,
+        nn.Softplus,
+        nn.Softshrink,
+        nn.LogSigmoid,
+        nn.PReLU,
+        nn.MaxPool1d,
+        nn.MaxPool2d,
+        nn.Softmax,
+    }
+)
+
+#: Leaf modules that are linear (or affine in eval mode), so the rescale rule is not needed.
+LINEAR_LEAF_MODULES: frozenset[type[nn.Module]] = frozenset(
+    {
+        nn.Conv1d,
+        nn.Conv2d,
+        nn.ConvTranspose1d,
+        nn.Linear,
+        nn.Embedding,
+        nn.BatchNorm1d,
+        nn.BatchNorm2d,
+        nn.AvgPool1d,
+        nn.AvgPool2d,
+        nn.AdaptiveAvgPool1d,
+        nn.AdaptiveAvgPool2d,
+        nn.Dropout,
+        nn.Dropout1d,
+        nn.Identity,
+        nn.Flatten,
+        nn.Unflatten,
+        nn.Upsample,
+        nn.ZeroPad1d,
+        nn.ConstantPad1d,
+        nn.ReflectionPad1d,
+        nn.ReplicationPad1d,
+        nn.PixelShuffle,
+    }
+)
+
 
 def deep_lift_shap(
     model: torch.nn.Module,
@@ -30,6 +99,8 @@ def deep_lift_shap(
     device: str = "cuda",
     species: str = "human",
     content_mask: torch.Tensor | None = None,
+    completeness: Completeness = "report",
+    completeness_tolerance: float = COMPLETENESS_TOLERANCE,
 ) -> torch.Tensor:
     """
     Compute DeepLIFT/SHAP attributions using tangermeme.
@@ -41,6 +112,14 @@ def deep_lift_shap(
     :class:`~regrex.interpretation.tangermeme.wrappers.TangermemeWrapper` replaces with the
     canonical row before the model runs. Fill is identified by ``content_mask``, never by
     nucleotide value; positions it marks as fill are also held fixed and score zero.
+
+    DeepLIFT is exact only for operations tangermeme's rescale rule covers
+    (:data:`RESCALE_RULE_MODULES`). Nonlinear leaf modules outside that set are reported
+    with a warning before the run; nonlinearities applied as functions rather than modules
+    cannot be seen this way. The completeness residual, how far the attributions of each
+    sequence sum from the prediction difference they explain, is the check that covers
+    both, and is reported by default (see ``completeness``). A small residual is a
+    diagnostic, not proof that every operation has a valid rule.
 
     Args:
         model: A :class:`~regrex.models.base.BaseModel`, reached through its differentiable
@@ -59,6 +138,11 @@ def deep_lift_shap(
             to a BaseModel that declares ``consumes_content_mask`` with every evaluated row,
             input or reference; fill positions are neither shuffled nor scored. Other models
             cannot take it; it is then ignored with a warning.
+        completeness: ``"report"`` (default) logs the residuals; ``"strict"`` also raises
+            when any residual exceeds ``completeness_tolerance``; ``"off"`` skips the extra
+            forward passes (one per sequence and reference) the residuals need.
+        completeness_tolerance: Largest residual ``"strict"`` accepts, relative to the
+            prediction difference it should equal (floored at 1 in absolute terms).
 
     Returns:
         Attribution scores, shape ``(B, 4, L)``, float32, on the CPU.
@@ -66,7 +150,8 @@ def deep_lift_shap(
 
     Raises:
         ValueError: If ``X`` has the wrong shape or a row that is neither a canonical base,
-            N nor padding, or ``target`` is out of range for the species.
+            N nor padding, ``target`` is out of range for the species, or ``completeness``
+            is ``"strict"`` and a residual exceeds the tolerance.
 
     Examples:
         >>> from regrex.interpretation import deep_lift_shap
@@ -81,6 +166,10 @@ def deep_lift_shap(
         >>> importance = attr.abs().sum(dim=1)  # Sum across nucleotides
         >>> top_positions = importance.argmax(dim=1)
     """
+    if completeness not in COMPLETENESS_MODES:
+        msg = f"completeness must be one of {COMPLETENESS_MODES}; got {completeness!r}"
+        logger.error(msg)
+        raise ValueError(msg)
     integer = decode_onehot_input(X, caller="deep_lift_shap")  # (B, L)
     n_sequences, seq_len = integer.shape
     if content_mask is not None and content_mask.shape != (n_sequences, seq_len):
@@ -89,11 +178,13 @@ def deep_lift_shap(
         raise ValueError(msg)
 
     base_model = unwrap_model(model)
+    track_names: list[str] = []
     if isinstance(base_model, BaseModel):
         track_names = base_model.track_names_for_species(species)  # validates the species
     elif content_mask is not None:
         logger.warning("%s is not a BaseModel; content_mask cannot be forwarded to it.", type(model).__name__)
         content_mask = None
+    _warn_about_unsupported_modules(base_model)
 
     concrete = concrete_base_mask(integer)  # (B, L), A/C/G/T
     fixed = ~concrete  # (B, L), N or padding: never shuffled or scored, restored for the model
@@ -146,10 +237,11 @@ def deep_lift_shap(
         f"device={device}, scored positions={int(scored.sum())}/{scored.numel()}"
     )
 
+    args = tuple(extra_args) if extra_args else None
     attributions = _tangermeme_deep_lift_shap(
         model=wrapped_model,
         X=X_tangermeme,
-        args=tuple(extra_args) if extra_args else None,
+        args=args,
         target=0 if target is None else target,
         references=references,
         n_shuffles=n_shuffles,
@@ -162,8 +254,105 @@ def deep_lift_shap(
     attributions = attributions.to(torch.float32)
     attributions[~scored.unsqueeze(1).expand_as(attributions)] = 0.0
 
+    if completeness != "off":
+        residuals = completeness_residuals(
+            wrapped_model,
+            X_tangermeme,
+            references,
+            attributions,
+            target=0 if target is None else target,
+            args=args,
+            batch_size=batch_size,
+            device=device,
+        )
+        _report_completeness(residuals, completeness, completeness_tolerance)
+
     logger.info(f"Computed attributions with shape: {tuple(attributions.shape)}")
     return attributions
+
+
+def unsupported_nonlinear_modules(model: nn.Module) -> Counter[str]:
+    """Count leaf modules of ``model`` that are neither linear nor covered by the rescale rule.
+
+    Returns class names with their counts. Classes are matched exactly: a subclass of a
+    covered activation is not covered, because tangermeme looks modules up by type. This
+    cannot see nonlinearities applied as functions (``F.gelu``, ``torch.sigmoid``) rather
+    than modules; the completeness residual is the check for those.
+    """
+    counts: Counter[str] = Counter()
+    for module in model.modules():
+        if next(module.children(), None) is not None:
+            continue
+        kind = type(module)
+        if kind in RESCALE_RULE_MODULES or kind in LINEAR_LEAF_MODULES:
+            continue
+        counts[kind.__name__] += 1
+    return counts
+
+
+def _warn_about_unsupported_modules(model: nn.Module) -> None:
+    counts = unsupported_nonlinear_modules(model)
+    if not counts:
+        return
+    listed = ", ".join(f"{name} x{count}" for name, count in sorted(counts.items()))
+    logger.warning(
+        "DeepLIFT rescale rule does not cover these leaf modules; attributions through them are "
+        "plain gradients and completeness may fail: %s. Check the reported completeness residuals.",
+        listed,
+    )
+
+
+def completeness_residuals(
+    wrapped_model: TangermemeWrapper,
+    X: torch.Tensor,
+    references: torch.Tensor,
+    attributions: torch.Tensor,
+    *,
+    target: int,
+    args: tuple[torch.Tensor, ...] | None,
+    batch_size: int,
+    device: str,
+) -> torch.Tensor:
+    """Per-sequence completeness residual of DeepLIFT attributions, ``(B,)`` on the CPU.
+
+    DeepLIFT promises that the attributions of a sequence sum to the difference between its
+    prediction and the mean prediction over its references. The residual is the absolute
+    gap, divided by that difference floored at 1, so it reads as a relative error for large
+    outputs and an absolute one near zero. ``X`` and ``references`` are what tangermeme was
+    given, ``(B, 4, L)`` and ``(B, R, 4, L)``; ``args`` are the same per-row auxiliary inputs.
+    """
+    n_sequences, n_references = references.shape[:2]
+    all_rows = torch.cat([X, references.flatten(0, 1)])  # (B + B*R, 4, L)
+    all_args = None
+    if args is not None:
+        all_args = tuple(torch.cat([arg, arg.repeat_interleave(n_references, dim=0)]) for arg in args)
+    with torch.no_grad():
+        outputs = _tangermeme_predict(wrapped_model, all_rows, args=all_args, batch_size=batch_size, device=device)
+    outputs = outputs[:, target].to(torch.float32)  # (B + B*R,)
+    predicted_difference = outputs[:n_sequences] - outputs[n_sequences:].view(n_sequences, n_references).mean(dim=1)
+    explained = attributions.to(torch.float32).sum(dim=(1, 2))
+    return (explained - predicted_difference).abs() / predicted_difference.abs().clamp(min=1.0)
+
+
+def _report_completeness(residuals: torch.Tensor, completeness: Completeness, tolerance: float) -> None:
+    worst = float(residuals.max())
+    message = (
+        f"Completeness residuals over {residuals.numel()} sequence(s): max {worst:.2e}, "
+        f"mean {float(residuals.mean()):.2e} (tolerance {tolerance:.0e})"
+    )
+    if worst <= tolerance:
+        logger.info(message)
+        return
+    over = int((residuals > tolerance).sum())
+    message = (
+        f"{message}; {over} sequence(s) exceed it. Some operation in the model has no DeepLIFT "
+        "rescale rule (see the module warning above, or a functional nonlinearity), so these "
+        "attributions are not exact DeepLIFT scores."
+    )
+    if completeness == "strict":
+        logger.error(message)
+        raise ValueError(message)
+    logger.warning(message)
 
 
 def _validate_target(

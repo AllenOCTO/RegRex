@@ -233,6 +233,7 @@ def _compute_attributions(
         random_state=region_cfg.get("random_state", 42),
         device=device,
         species=species,
+        completeness=region_cfg.get("completeness", "report"),
         content_mask=content_mask,
     )
     return attr_tensor[0].abs().sum(dim=0).cpu().numpy()

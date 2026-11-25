@@ -226,6 +226,7 @@ def _compute_tangermeme(model, seq_tensor, content_mask, target_idx, cont_cfg, d
         random_state=cont_cfg.get("random_state", 42),
         device=device,
         species=species,
+        completeness=cont_cfg.get("completeness", "report"),
         content_mask=content_mask,
     )
     scores_tensor = attributions.permute(0, 2, 1).unsqueeze(1)  # (1, 1, length, 4)

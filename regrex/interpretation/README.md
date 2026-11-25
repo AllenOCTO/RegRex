@@ -242,6 +242,16 @@ canonical encoding from `regrex.utils.sequence_encoding`:
   hands it a placeholder base and `TangermemeWrapper` restores the canonical row before the
   model runs. Padding is never shuffled into references and scores zero. Fill is identified
   by `content_mask`, never by nucleotide value, so pass the mask for mask-aware models.
+- **Completeness is checked.** DeepLIFT is exact only for operations tangermeme's rescale rule
+  covers; nonlinear leaf modules outside that set (for example enformer-pytorch's own `GELU`)
+  are named in a warning before the run, and functional nonlinearities cannot be seen at all.
+  After the run the completeness residual of every sequence, how far its attributions sum
+  from the prediction difference they explain, is logged (`completeness="report"`, the
+  default). `completeness="strict"` raises when a residual exceeds `completeness_tolerance`;
+  `completeness="off"` skips the extra forward passes. In inference, set
+  `method.completeness` for `contributions` (tangermeme backend), `seqlets` and
+  `genomic_region`. A small residual is a diagnostic, not proof that every operation has a
+  valid rule.
 - **`content_mask`** `(B, L)` is optional. Mask-aware models receive it with every evaluated
   row, and positions it marks as fill are held fixed in the references and score zero.
 

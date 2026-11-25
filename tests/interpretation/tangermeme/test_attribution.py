@@ -21,8 +21,9 @@ import torch
 import torch.nn.functional as F
 
 from regrex.interpretation import deep_lift_shap
+from regrex.interpretation.tangermeme.attribution import completeness_residuals, unsupported_nonlinear_modules
 from regrex.utils.sequence_encoding import N_INDEX, NUM_BASES, ONEHOT_N, ONEHOT_PAD, PADDING_INDEX, indices_to_onehot
-from tests.interpretation.conftest import MultiSpeciesModel
+from tests.interpretation.conftest import ConvScalarModel, MultiSpeciesModel
 
 from .conftest import SEQ_LEN, owner_of_rows
 
@@ -346,3 +347,94 @@ class TestDtype:
         assert attributions.shape == acgt_onehot.shape
         assert torch.isfinite(attributions).all()
         assert attributions.abs().sum() > 0
+
+
+class _EnformerStyleGELU(torch.nn.Module):
+    """enformer-pytorch's GELU: ``x * sigmoid(1.702 x)``, a module tangermeme has no rescale rule for."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return torch.sigmoid(1.702 * x) * x
+
+
+class TestCompleteness:
+    """Residuals are reported by default, strict raises, and uncovered modules are named up front."""
+
+    def test_relu_conv_model_is_covered_and_residuals_are_small(self, recording_conv_model, acgt_onehot, caplog):
+        assert not unsupported_nonlinear_modules(recording_conv_model)
+
+        with caplog.at_level("INFO", logger="regrex.interpretation.tangermeme.attribution"):
+            deep_lift_shap(
+                recording_conv_model, acgt_onehot, target=0, n_shuffles=N_SHUFFLES, random_state=0, device="cpu"
+            )
+
+        reports = [r for r in caplog.records if r.getMessage().startswith("Completeness residuals")]
+        assert len(reports) == 1 and reports[0].levelname == "INFO"
+        assert not any("rescale rule does not cover" in r.getMessage() for r in caplog.records)
+
+    def test_custom_gelu_is_named_and_breaks_completeness(self, acgt_onehot, caplog):
+        torch.manual_seed(0)
+        model = ConvScalarModel(seq_len=SEQ_LEN, num_tracks=3).eval()
+        model.activation = _EnformerStyleGELU()
+        assert unsupported_nonlinear_modules(model) == {"_EnformerStyleGELU": 1}
+
+        with caplog.at_level("WARNING", logger="regrex.interpretation.tangermeme.attribution"):
+            deep_lift_shap(model, acgt_onehot, target=0, n_shuffles=N_SHUFFLES, random_state=0, device="cpu")
+        warnings_seen = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+        assert any("_EnformerStyleGELU x1" in m for m in warnings_seen), warnings_seen
+
+        with pytest.raises(ValueError, match="Completeness residuals"):
+            deep_lift_shap(
+                model,
+                acgt_onehot,
+                target=0,
+                n_shuffles=N_SHUFFLES,
+                random_state=0,
+                device="cpu",
+                completeness="strict",
+                completeness_tolerance=1e-6,
+            )
+
+    def test_residuals_separate_covered_from_uncovered_activations(self, acgt_onehot):
+        """Direct residuals: a ReLU model closes to float precision; the custom GELU does not."""
+        from regrex.interpretation.tangermeme.wrappers import TangermemeWrapper
+
+        residuals = {}
+        for name, activation in (("relu", torch.nn.ReLU()), ("gelu", _EnformerStyleGELU())):
+            torch.manual_seed(0)
+            model = ConvScalarModel(seq_len=SEQ_LEN, num_tracks=3).eval()
+            model.activation = activation
+            attributions = deep_lift_shap(
+                model, acgt_onehot, target=1, n_shuffles=N_SHUFFLES, random_state=0, device="cpu", completeness="off"
+            )
+            # Rebuild the exact references deep_lift_shap used (same seed and shuffles).
+            from regrex.interpretation.utils import make_baselines
+            from regrex.utils.sequence_encoding import one_hot_to_indices
+
+            integer = torch.from_numpy(one_hot_to_indices(acgt_onehot.transpose(1, 2))).long()
+            references = torch.stack(
+                [make_baselines(integer[b], "dinucleotide_shuffle", N_SHUFFLES, seed=b) for b in range(2)]
+            ).permute(0, 1, 3, 2)
+            wrapped = TangermemeWrapper(model, None, sum_bins=True)
+            residuals[name] = completeness_residuals(
+                wrapped, acgt_onehot, references, attributions, target=1, args=None, batch_size=8, device="cpu"
+            )
+
+        assert residuals["relu"].shape == (2,)
+        assert float(residuals["relu"].max()) < 1e-4
+        assert float(residuals["gelu"].max()) > float(residuals["relu"].max())
+
+    def test_completeness_off_skips_the_extra_forward_passes(self, acgt_onehot):
+        from tests.interpretation.tangermeme.conftest import RecordingConvModel
+
+        rows = {}
+        for mode in ("report", "off"):
+            torch.manual_seed(0)
+            model = RecordingConvModel(seq_len=SEQ_LEN, num_tracks=3).eval()
+            deep_lift_shap(model, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu", completeness=mode)
+            rows[mode] = sum(x.shape[0] for x in model.seen_inputs)
+        assert rows["off"] < rows["report"]
+
+    def test_unknown_completeness_mode_is_rejected(self, recording_conv_model, acgt_onehot):
+        with pytest.raises(ValueError, match="completeness must be one of"):
+            deep_lift_shap(recording_conv_model, acgt_onehot, target=0, device="cpu", completeness="maybe")
+        assert not recording_conv_model.seen_inputs
