@@ -21,7 +21,12 @@ import torch
 import torch.nn.functional as F
 
 from regrex.interpretation import deep_lift_shap
-from regrex.interpretation.tangermeme.attribution import completeness_residuals, unsupported_nonlinear_modules
+from regrex.interpretation.tangermeme import attribution as attribution_module
+from regrex.interpretation.tangermeme.attribution import (
+    completeness_residuals,
+    sequences_per_chunk,
+    unsupported_nonlinear_modules,
+)
 from regrex.utils.sequence_encoding import N_INDEX, NUM_BASES, ONEHOT_N, ONEHOT_PAD, PADDING_INDEX, indices_to_onehot
 from tests.interpretation.conftest import ConvScalarModel, MultiSpeciesModel
 
@@ -438,3 +443,56 @@ class TestCompleteness:
         with pytest.raises(ValueError, match="completeness must be one of"):
             deep_lift_shap(recording_conv_model, acgt_onehot, target=0, device="cpu", completeness="maybe")
         assert not recording_conv_model.seen_inputs
+
+
+class TestReferenceMemory:
+    """References are built per chunk sized by batch_size, with identical results to one pass."""
+
+    @pytest.mark.parametrize(
+        ("batch_size", "n_shuffles", "expected"), [(32, 20, 2), (1, 20, 1), (40, 20, 2), (41, 20, 3)]
+    )
+    def test_sequences_per_chunk(self, batch_size, n_shuffles, expected):
+        assert sequences_per_chunk(batch_size, n_shuffles) == expected
+
+    def test_chunked_runs_match_a_single_pass_and_bound_references(self, masked_pair, monkeypatch):
+        """Three sequences with masks and padding, explained in chunks of one, equal the one-chunk result."""
+        from regrex.data.inputs.sequence_data import SequenceData
+        from regrex.utils.sequence_encoding import indices_to_seq
+
+        # Two masked full-length sequences plus a padded one, so masks and codes are both sliced per chunk.
+        padded = SequenceData([indices_to_seq(masked_pair.indices[0, :40].numpy())], input_length=SEQ_LEN)
+        X = torch.cat([masked_pair.X, padded.one_hot.permute(0, 2, 1)])
+        content_mask = torch.cat([masked_pair.content_mask, padded.content_mask])
+
+        seen_chunks: list[int] = []
+        real = attribution_module._tangermeme_deep_lift_shap
+
+        def _spy(*args, **kwargs):
+            seen_chunks.append(kwargs["references"].shape[0])
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(attribution_module, "_tangermeme_deep_lift_shap", _spy)
+
+        def _run(batch_size):
+            torch.manual_seed(0)
+            model = ConvScalarModel(seq_len=SEQ_LEN, num_tracks=3).eval()
+            return deep_lift_shap(
+                model,
+                X,
+                target=0,
+                n_shuffles=2,
+                batch_size=batch_size,
+                random_state=0,
+                device="cpu",
+                content_mask=content_mask,
+            )
+
+        one_pass = _run(batch_size=6)  # 3 sequences x 2 shuffles: everything in one chunk
+        assert seen_chunks == [3]
+        seen_chunks.clear()
+        chunked = _run(batch_size=2)  # one sequence per chunk
+        assert seen_chunks == [1, 1, 1], "references must be materialised per chunk of ceil(batch_size / n_shuffles)"
+
+        torch.testing.assert_close(chunked, one_pass)
+        assert torch.all(chunked[2][:, ~padded.content_mask[0]] == 0)
+        assert chunked.abs().sum() > 0
