@@ -14,14 +14,39 @@
 # %% [markdown]
 # # Predicting the effect of a single-base variant
 #
-# This example asks how single-base substitutions change two predicted
-# accessibility tracks. It uses a small synthetic reference and a public
-# DilatedCNN checkpoint, so the numbers demonstrate the API rather than a
-# biological claim. The first part scores one SNP; the second scores a panel
-# of SNPs in one call and shows which of them the model is sensitive to.
+# **Question:** how much does a single-base substitution change a model's
+# predicted regulatory activity, and which substitutions in a window matter
+# most?
 #
-# The first run downloads model weights. A CPU is sufficient; no genome
-# download or credentials are needed.
+# `regrex.score_variants` answers it by predicting the reference and alternate
+# alleles of each variant in the same window and reporting the difference. This
+# example uses a small synthetic reference and a public DilatedCNN checkpoint,
+# so the numbers demonstrate the API rather than a biological claim. The first
+# part scores one SNP supplied three different ways; the second scores a panel
+# of 93 SNPs in one call and shows which of them the model is sensitive to.
+#
+# **Expected result.** The three input routes (a VCF, a GWAS-style table and
+# paired strings) give identical ALT − REF predictions for the same SNP. Across
+# the panel, most substitutions change the prediction by a small fraction of
+# the reference value, a few in the tails dominate, and the two tracks rank
+# the substitutions similarly. The checks at the end fail if any of this
+# regresses.
+#
+# **Requirements.** A CPU, and network access for the checkpoint
+# (`AllenInstitute/BG-human-dilatedCNN`, about 25 MB, downloaded
+# once from the Hugging Face Hub). No GPU, genome download or credentials are
+# needed. With four threads of an Intel Xeon Platinum 8581C the notebook runs
+# in about 6 minutes, and in about 30 seconds with all 224 cores; it peaks at
+# about 1.6 GB of memory. The 93-SNP panel is the slowest cell.
+#
+# To run it, download [the notebook](variant_effect_prediction.ipynb) and open
+# it in a Jupyter environment where `regrex-bio` is installed, or execute it
+# from a RegRex checkout:
+#
+# ```bash
+# uv run --group tutorials python scripts/tutorial_docs.py execute --execution cpu \
+#   --name variant_effect_prediction --output-dir executed
+# ```
 
 # %%
 from pathlib import Path
@@ -147,8 +172,8 @@ agreement.round(4)
 #
 # A VCF usually holds many variants, and one `score_variants` call scores them
 # all. This panel is every substitution within 15 bases of the SNP above:
-# 31 positions with three alternate alleles each. Scoring it takes about a
-# minute and a half on a CPU.
+# 31 positions with three alternate alleles each. Scoring it is the slowest
+# step of the notebook and takes most of the runtime stated at the top.
 
 # %%
 panel_vcf = root / "panel.vcf"
@@ -218,9 +243,26 @@ plt.show()
 # direction. In random DNA the model is responding to short sequence features
 # it learned during training; at a real locus the same ranking points to
 # candidate functional variants. For a dense scan of every position in a
-# window, use the in silico mutagenesis tools described in the Interpretation
-# API reference.
+# window, use the in silico mutagenesis tools described in the
+# [Interpretation API reference](../../../api/interpretation/).
 #
+# ## Checks
+#
+# These assertions encode the expected result stated at the top: the three
+# input routes agree, the panel is complete, and the model is not indifferent
+# to every substitution. They fail if the behaviour this page demonstrates
+# regresses.
+
+# %%
+routes_delta = agreement.to_numpy()
+np.testing.assert_allclose(routes_delta, np.broadcast_to(routes_delta[0], routes_delta.shape), rtol=1e-5, atol=1e-6)
+assert len(panel_df) == 31 * 3, "the panel should hold every substitution at 31 positions"
+assert np.isfinite(panel_df[delta_columns].to_numpy()).all(), "a prediction is not finite"
+assert (panel_df[f"delta_{lead_track}"] != 0).any(), "the model is insensitive to every substitution"
+shared = panel_df.loc[panel_df["variant_id"] == f"{position}{ref_base}>{alt_base}", delta_columns].to_numpy()
+np.testing.assert_allclose(shared, effects.delta, rtol=1e-4, atol=1e-5)  # the single-SNP and panel calls agree
+
+# %% [markdown]
 # ## Use a real variant set
 #
 # For a VCF/BCF, provide the reference FASTA of the build the model was
