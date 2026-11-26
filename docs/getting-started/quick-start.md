@@ -46,7 +46,7 @@ training from scratch are listed [below](#available-models).
 **Try it yourself!** This example predicts CAGE activity around two human promoters,
 **HBE1** and **ACTB**, for **K562** and **HepG2**. It uses one CUDA GPU, downloads
 pretrained weights on first use, and caches a checksum-verified hg38 sequence file under 1 MB.
-The [input bundle](https://regrex-data.s3.amazonaws.com/tutorial/attribution/v1/README.md)
+The [input bundle](https://regrex-data.s3.amazonaws.com/tutorial/attribution/v2/README.md)
 records sources and licences. No training or W&B setup is required.
 
 ```python
