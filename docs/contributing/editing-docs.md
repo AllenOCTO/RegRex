@@ -368,9 +368,10 @@ The Quick Start page includes named code sections directly from
 `tutorials/api_quick_start.py` through MkDocs snippets. Edit that source to keep the
 page and executable notebook aligned. Run it with the tutorial runner's
 `--execution gpu --name api_quick_start` selection. The static
-`docs/assets/quick-start-hbe1.png` is the notebook's PNG figure output, exported
-without redrawing or recoloring it; regenerate it when the example changes.
-Its caption must retain the prediction/measurement distinction and training-overlap caveat.
+`docs/assets/quick-start-hbe1.png` and `docs/assets/quick-start-actb.png` are the
+notebook's PNG figure outputs, exported without redrawing or recoloring them; regenerate
+them when the example changes. Their captions must retain the prediction/measurement
+distinction and the Enformer split overlap caveat.
 
 ### Reviewing a PR preview
 

@@ -1,15 +1,17 @@
-"""Prepare the input bundle of the two Enformer attribution tutorials.
+"""Prepare the input bundle of the Enformer attribution tutorials and the Python quick start.
 
-The tutorials read version 1 of the bundle from ``s3://regrex-data/tutorial/attribution/v1/``
-(public, also served at https://regrex-data.s3.amazonaws.com/tutorial/attribution/v1/) and
-pin each file's SHA-256. This script builds it from pinned public sources, checks every
-input, and writes the files with a README and SHA-256 sums:
+The tutorials read the bundle from ``s3://regrex-data/tutorial/attribution/<version>/``
+(public, also served at https://regrex-data.s3.amazonaws.com/tutorial/attribution/<version>/)
+and pin each file's SHA-256. This script builds version 2 from pinned public sources, checks
+every input, and writes the files with a README and SHA-256 sums:
 
     uv run python scripts/prepare_attribution_tutorial_data.py data/attribution
-    aws s3 sync data/attribution s3://regrex-data/tutorial/attribution/v1/
+    aws s3 sync data/attribution s3://regrex-data/tutorial/attribution/v2/
 
 A published version never changes. A rebuild with different contents goes to the next
-version prefix, and the tutorials' base URL and checksums move with it.
+version prefix, and the tutorials' base URL and checksums move with it. Version 1 holds the
+HBE1, ALB and LDLR rows and stays published for the attribution tutorials; version 2 adds
+the ACTB row for the quick start.
 """
 
 import argparse
@@ -91,6 +93,18 @@ LOCI = [
         "HepG2",
         "706e45458a04211361fd6e1f668bdd86d35447d7ff28a8d67e5e9b6e672da5e4",
         "7f056d548bc32f8ab89a70aa6e4a032fe96a0cbf62ec23016c39dec6c9d50491",
+    ),
+    # A housekeeping promoter active in both cell types, for the quick start's second figure.
+    Locus(
+        "ACTB",
+        "chr7",
+        5_530_600 - INPUT_LENGTH // 2,
+        5_530_600,
+        -1,
+        "NM_001101.5",
+        "K562,HepG2",
+        "fee7679f0c4eaae4b23ade11bb2636ca35fcbf507bae327f16c9832271708e02",
+        "f0b97a3e13dbfab10737c0d8ff56874ff0a3e2d8a48c1f985449701a4fbf9f4e",
     ),
     # The Karollus et al. 2023 window: the TSS is 64 bp right of the input centre, in bin 448.
     Locus(
@@ -209,13 +223,15 @@ def prepare_mpra(ldlr: pd.Series) -> pd.DataFrame:
 
 README = """# Enformer attribution tutorial inputs
 
-Inputs of the RegRex tutorials *Enformer attribution at a promoter, by cell type*
+Inputs of the RegRex tutorials *Python quick start: from DNA to a plot*
+(`tutorials/api_quick_start.py`), *Enformer attribution at a promoter, by cell type*
 (`tutorials/gradient_attribution.py`) and *Enformer attribution against experiment:
 LDLR saturation mutagenesis* (`tutorials/attribution_validation_ldlr.py`). This is
-version 1, at `https://regrex-data.s3.amazonaws.com/tutorial/attribution/v1/`; no
-credentials are needed. The tutorials download these files, check them against the
-SHA-256 pinned in their source and cache them. A published version never changes; a
-rebuild with different contents is published as the next version.
+version 2, at `https://regrex-data.s3.amazonaws.com/tutorial/attribution/v2/`; no
+credentials are needed. It adds the ACTB row to version 1, whose other rows and files are
+unchanged and which stays published at `.../attribution/v1/`. The tutorials download these
+files, check them against the SHA-256 pinned in their source and cache them. A published
+version never changes; a rebuild with different contents is published as the next version.
 
 The bundle was built by `scripts/prepare_attribution_tutorial_data.py` in the RegRex
 repository, which downloads every source below, checks its SHA-256 and the checks
@@ -225,7 +241,7 @@ listed, and writes these files. Rerun it to reproduce or update the bundle.
 
 | File | Contents |
 |---|---|
-| `loci.tsv` | One row per promoter: `name`, `chrom`, `window_start` (0-based start of the 196,608 bp Enformer input), `tss` (0-based), `strand`, RefSeq `transcript`, the `cell_type` where the gene is active, `enformer_split` (the Enformer train/valid/test regions the window overlaps) and the upper-case hg38 `sequence` of the window |
+| `loci.tsv` | One row per promoter: `name`, `chrom`, `window_start` (0-based start of the 196,608 bp Enformer input), `tss` (0-based), `strand`, RefSeq `transcript`, the `cell_type` where the gene is active (comma-separated when it is active in both), `enformer_split` (the Enformer train/valid/test regions the window overlaps) and the upper-case hg38 `sequence` of the window |
 | `motifs.tsv` | JASPAR 2024 position frequency matrices of the two factor sets, one row per motif position: `motif`, `factor_set` (`erythroid` or `liver`), `position` and the `A`, `C`, `G`, `T` frequencies |
 | `ldlr_mpra.tsv` | Kircher et al. 2019 single-nucleotide substitutions of the LDLR promoter, both libraries (`LDLR`, `LDLR.2`): `library`, `position` (1-based, GRCh38), `input_position` (0-based, in the LDLR window of `loci.tsv`), `ref`, `alt`, `tags` (barcodes), `log2_effect` (log2 expression of alt relative to ref) and `p_value` |
 | `SHA256SUMS` | SHA-256 of each file above |

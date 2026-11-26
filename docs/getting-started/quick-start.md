@@ -41,11 +41,11 @@ weights. For example, `enformer-pretrained` selects public pretrained Enformer w
 Some listed models require access to private weights. Architecture configurations for
 training from scratch are listed [below](#available-models).
 
-### Load one real sequence
+### Load two real sequences
 
-**Try it yourself!** This example predicts CAGE activity around the human **HBE1**
-promoter for **K562** and **HepG2**. It uses one CUDA GPU, downloads pretrained weights
-on first use, and caches a checksum-verified hg38 sequence file under 1 MB.
+**Try it yourself!** This example predicts CAGE activity around two human promoters,
+**HBE1** and **ACTB**, for **K562** and **HepG2**. It uses one CUDA GPU, downloads
+pretrained weights on first use, and caches a checksum-verified hg38 sequence file under 1 MB.
 The [input bundle](https://regrex-data.s3.amazonaws.com/tutorial/attribution/v1/README.md)
 records sources and licences. No training or W&B setup is required.
 
@@ -65,15 +65,21 @@ With the imports and input above, this is the path from checkpoint to figure:
 and device placement; `inference_mode` avoids storing gradients. Select Enformer's
 `human` head, then its K562 and HepG2 CAGE tracks (4828 and 5109, FANTOM5 libraries
 `CNhs11250` and `CNhs12328`). The [runnable notebook](../generated/tutorials/api_quick_start.ipynb)
-checks those identities and the output shape.
+checks those identities, the output shape and the expected cell-type pattern at each promoter.
 
 ![Two stacked tracks showing pretrained Enformer CAGE predictions for K562 and HepG2 across the HBE1 window, with a shared vertical scale](../assets/quick-start-hbe1.png)
 
-*Predictions from the example above, not experimental measurements. Each output bin
-spans 128 bp; the 896 bins cover the central 114,688 bp of the input. The x-axis is a
-bin index, not a genomic coordinate. The low HepG2 row is the expected result: HBE1
-encodes embryonic ε-globin, which K562 transcribes and HepG2 does not. This locus
-overlaps Enformer's training regions, so this figure demonstrates the API rather than
+*HBE1: predictions from the example above, not experimental measurements. Each output bin
+spans 128 bp; the 896 bins cover the central 114,688 bp of the input, so the TSS is at
+the centre. The x-axis is a bin index, not a genomic coordinate. The low HepG2 row is the
+expected result: HBE1 encodes embryonic ε-globin, which K562 transcribes and HepG2 does
+not. This window overlaps Enformer's training regions.*
+
+![Two stacked tracks showing pretrained Enformer CAGE predictions for K562 and HepG2 across the ACTB window, both peaking at the centre](../assets/quick-start-actb.png)
+
+*ACTB: the same two tracks for a housekeeping promoter. β-actin is expressed in both cell
+lines and the model predicts a strong peak at the TSS in each. This window overlaps
+Enformer's validation regions. Together, the two figures demonstrate the API, not
 held-out performance.*
 
 To explain individual bases or switch to the **ALB** promoter, continue to the
