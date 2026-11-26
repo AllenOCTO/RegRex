@@ -6,6 +6,7 @@ keeps only helpers that operate on pre-built tensors (model output
 reductions and integrated-gradients baselines).
 """
 
+from collections.abc import Iterator
 from contextlib import contextmanager
 
 import torch
@@ -24,19 +25,23 @@ logger = setup_logger(__name__)
 
 
 @contextmanager
-def eval_mode(model: torch.nn.Module):
-    """Temporarily switch *model* to `eval` mode and restore on exit.
+def eval_mode(model: torch.nn.Module) -> Iterator[None]:
+    """Run the block with *model* in `eval` mode and put every module's mode back afterwards.
 
-    All interpretation methods need `training=False` (BatchNorm / Dropout
-    behaviour) but should not silently mutate caller state.
+    Interpretation needs `training=False` (BatchNorm / Dropout behaviour) but must not
+    mutate caller state. Modes are restored per module rather than by `model.train()` on
+    the root: a partially frozen model keeps its frozen BatchNorm and Dropout in eval (see
+    `regrex.training.freezing.set_train_modes()`), and a root `train()` would flip
+    them. The restore also undoes mode changes made inside the block, such as a library's
+    own `eval()` or `train()` on the model.
     """
-    was_training = model.training
+    modes = [(module, module.training) for module in model.modules()]
     model.eval()
     try:
         yield
     finally:
-        if was_training:
-            model.train()
+        for module, was_training in modes:
+            module.training = was_training
 
 
 def reduce_output(

@@ -206,9 +206,8 @@ def deep_lift_shap(
     # A plain module receives tangermeme's own layout; a user's wrapper keeps its config, except
     # that construction-time disabling of checkpointing is off: the run below switches
     # checkpointing off for itself and restores it afterwards.
-    extra_inputs = [
-        name for name, used in ((CONTENT_MASK, mask_rows is not None), (SEQUENCE_CODES, bool(fixed.any()))) if used
-    ]
+    has_fixed = bool(fixed.any())  # once: every chunk must match the wrapper's auxiliary-input signature
+    extra_inputs = [name for name, used in ((CONTENT_MASK, mask_rows is not None), (SEQUENCE_CODES, has_fixed)) if used]
     wrapper_config = (
         DictConfig({**model.config, "disable_checkpointing": False})
         if isinstance(model, TangermemeWrapper)
@@ -219,7 +218,7 @@ def deep_lift_shap(
     )
     if target is not None and isinstance(base_model, BaseModel):
         probe = _tangermeme_rows(integer[:1], fixed[:1])
-        probe_args = _chunk_args(mask_rows, integer, fixed, slice(0, 1))
+        probe_args = _chunk_args(mask_rows, integer, has_fixed, slice(0, 1))
         _validate_target(base_model, target, species, track_names, wrapped_model, probe, probe_args)
 
     if str(device).startswith("cuda"):
@@ -238,7 +237,12 @@ def deep_lift_shap(
 
     attribution_chunks: list[torch.Tensor] = []
     residual_chunks: list[torch.Tensor] = []
-    with gradient_checkpointing_disabled(base_model), shared_modules_separated(base_model):
+    # Every module's mode is put back afterwards, whatever tangermeme sets on the model.
+    with (
+        eval_mode(wrapped_model),
+        gradient_checkpointing_disabled(base_model),
+        shared_modules_separated(base_model),
+    ):
         for first in tqdm(range(0, n_sequences, chunk), desc="DeepLIFT/SHAP chunks", disable=n_chunks == 1):
             rows = slice(first, min(first + chunk, n_sequences))
             references = (
@@ -261,7 +265,7 @@ def deep_lift_shap(
                 .contiguous()
             )  # (chunk, R, 4, L)
             X_chunk = _tangermeme_rows(integer[rows], fixed[rows])  # (chunk, 4, L)
-            args = tuple(_chunk_args(mask_rows, integer, fixed, rows)) or None
+            args = tuple(_chunk_args(mask_rows, integer, has_fixed, rows)) or None
 
             attributions = _tangermeme_deep_lift_shap(
                 model=wrapped_model,
@@ -320,13 +324,17 @@ def _tangermeme_rows(integer: torch.Tensor, fixed: torch.Tensor) -> torch.Tensor
 
 
 def _chunk_args(
-    mask_rows: torch.Tensor | None, integer: torch.Tensor, fixed: torch.Tensor, rows: slice
+    mask_rows: torch.Tensor | None, integer: torch.Tensor, has_fixed: bool, rows: slice
 ) -> list[torch.Tensor]:
-    """The wrapper's auxiliary inputs for ``rows``, in ``extra_inputs`` order: mask, then codes if any N or padding."""
+    """The wrapper's auxiliary inputs for ``rows``, in ``extra_inputs`` order: mask, then codes.
+
+    ``has_fixed`` is whether any row of the whole batch holds N or padding; it is decided
+    once because the wrapper's input signature is fixed for the run.
+    """
     args: list[torch.Tensor] = []
     if mask_rows is not None:
         args.append(mask_rows[rows])
-    if fixed.any():
+    if has_fixed:
         args.append(integer[rows])
     return args
 
@@ -472,7 +480,8 @@ def _validate_target(
         base_model.validate_track_indices([target], species)
         return
     logger.info("%s names no tracks for %r; validating target against its output.", type(base_model).__name__, species)
-    # As tangermeme runs the model: on its device, in its dtype and in evaluation mode.
+    # As tangermeme runs the model: on its device, in its dtype and in evaluation mode;
+    # eval_mode puts every module's mode back, so a partially frozen model keeps its layout.
     param = next(base_model.parameters(), None)
     device, dtype = (probe_input.device, probe_input.dtype) if param is None else (param.device, param.dtype)
     with torch.no_grad(), eval_mode(wrapped_model):

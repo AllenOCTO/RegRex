@@ -513,12 +513,13 @@ class TestReferenceMemory:
 
 
 class _UnnamedBatchNormModel(ConvScalarModel):
-    """ConvScalarModel with BatchNorm after the convolution and no track names."""
+    """ConvScalarModel with BatchNorm after the convolution and, unless ``named``, no track names."""
 
-    def __init__(self, seq_len: int, num_tracks: int = 3) -> None:
+    def __init__(self, seq_len: int, num_tracks: int = 3, *, named: bool = False) -> None:
         super().__init__(seq_len=seq_len, num_tracks=num_tracks)
         self.norm = torch.nn.BatchNorm1d(self.conv.out_channels)
-        self._target_names = []
+        if not named:
+            self._target_names = []
 
     def _forward_impl(self, x: torch.Tensor) -> torch.Tensor:
         h = self.activation(self.norm(self.conv(x.transpose(1, 2))))
@@ -536,6 +537,39 @@ class TestModelMode:
         deep_lift_shap(model, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
 
         torch.testing.assert_close(model.norm.running_mean, before)
+
+    @staticmethod
+    def _partially_frozen(model: torch.nn.Module) -> dict[str, bool]:
+        """Freeze conv and norm, keep the head trainable, and return the per-module modes that layout sets."""
+        from regrex.training.freezing import set_train_modes
+
+        for parameter in [*model.conv.parameters(), *model.norm.parameters()]:
+            parameter.requires_grad_(False)
+        set_train_modes(model)
+        modes = {name: module.training for name, module in model.named_modules()}
+        assert model.training and model.head.training and not model.norm.training, "not a mixed layout"
+        return modes
+
+    def test_deep_lift_shap_keeps_the_module_modes_of_a_partially_frozen_model(self, acgt_onehot):
+        """Restoring only the root flag would put frozen BatchNorm back into training mode."""
+        torch.manual_seed(0)
+        model = _UnnamedBatchNormModel(seq_len=SEQ_LEN)  # unnamed: the probe runs too
+        before = self._partially_frozen(model)
+
+        deep_lift_shap(model, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
+
+        assert {name: module.training for name, module in model.named_modules()} == before
+
+    def test_marginalize_keeps_the_module_modes_of_a_partially_frozen_model(self, acgt_onehot):
+        from regrex.interpretation import marginalize
+
+        torch.manual_seed(0)
+        model = _UnnamedBatchNormModel(seq_len=SEQ_LEN, named=True)
+        before = self._partially_frozen(model)
+
+        marginalize(model, acgt_onehot, motif="ACGT", device="cpu")
+
+        assert {name: module.training for name, module in model.named_modules()} == before
 
 
 class _TwoPoolModel(ConvScalarModel):

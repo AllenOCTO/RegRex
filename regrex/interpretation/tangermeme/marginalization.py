@@ -9,6 +9,7 @@ import torch
 from omegaconf import DictConfig
 from tangermeme.predict import predict as _tangermeme_predict
 
+from regrex.interpretation.utils import eval_mode
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import NUM_BASES, indices_to_onehot, seq_to_indices
@@ -176,7 +177,7 @@ def marginalize(
         else DictConfig({"transpose_input": False, "disable_checkpointing": False})
     )
     extra_inputs = () if content_mask is None else (CONTENT_MASK,)
-    wrapped_model = TangermemeWrapper(model, wrapper_config, species=species, extra_inputs=extra_inputs).eval()
+    wrapped_model = TangermemeWrapper(model, wrapper_config, species=species, extra_inputs=extra_inputs)
     extra_args = None if content_mask is None else (content_mask.detach().bool(),)
 
     X_perturb = _substitute(X, motif_onehot, start)
@@ -184,8 +185,10 @@ def marginalize(
     logger.info(
         f"Marginalizing motif: {motif if isinstance(motif, str) else 'custom'}, position: {start}, device={device}"
     )
-    y_before = _tangermeme_predict(wrapped_model, X, args=extra_args, batch_size=batch_size, device=device)
-    y_after = _tangermeme_predict(wrapped_model, X_perturb, args=extra_args, batch_size=batch_size, device=device)
+    # Evaluated for the two passes only; every module's mode is put back afterwards.
+    with eval_mode(wrapped_model):
+        y_before = _tangermeme_predict(wrapped_model, X, args=extra_args, batch_size=batch_size, device=device)
+        y_after = _tangermeme_predict(wrapped_model, X_perturb, args=extra_args, batch_size=batch_size, device=device)
 
     logger.info(f"Marginalization complete. Predictions shape: {tuple(y_before.shape)}")
     return y_before, y_after
