@@ -566,8 +566,10 @@ def _pool_mask(pool: nn.Module, mask: torch.Tensor) -> torch.Tensor:
     *module*: attribution hooks on that module (tangermeme's DeepLIFT rescale rule for
     ``MaxPool1d``) record each call's input and output, and a second call with the
     single-channel mask would overwrite the feature activations and break the backward
-    pass. ``MaxPool1d`` and ``AvgPool1d`` use their functional forms; any other
-    parameter-free pool runs its ``forward`` directly, which bypasses module hooks.
+    pass. ``MaxPool1d`` and ``AvgPool1d`` use their functional forms; an ``nn.Sequential``
+    is walked child by child; any other parameter-free leaf pool runs its ``forward``
+    directly, which bypasses module hooks. A composite of another kind is refused, because
+    its ``forward`` would call its children and so their hooks.
     """
     with torch.no_grad():
         if isinstance(pool, nn.MaxPool1d):
@@ -576,6 +578,18 @@ def _pool_mask(pool: nn.Module, mask: torch.Tensor) -> torch.Tensor:
             return F.avg_pool1d(
                 mask, pool.kernel_size, pool.stride, pool.padding, pool.ceil_mode, pool.count_include_pad
             )
+        if isinstance(pool, nn.Sequential):
+            for child in pool:
+                mask = _pool_mask(child, mask)
+            return mask
+        if next(pool.children(), None) is not None:
+            msg = (
+                f"content_mask needs a first_pool that is MaxPool1d, AvgPool1d, a parameter-free leaf pool, or an "
+                f"nn.Sequential of those; got {type(pool).__name__} with child modules, whose forward hooks would "
+                "see the mask. Use one of those pools, or run without a content_mask."
+            )
+            logger.error(msg)
+            raise TypeError(msg)
         return cast(torch.Tensor, pool.forward(mask))
 
 
