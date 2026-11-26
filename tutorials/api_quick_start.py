@@ -22,9 +22,11 @@
 # and draw two predicted tracks. No training, Hydra command or W&B login is needed.
 #
 # **Expected result:** *HBE1* encodes embryonic ε-globin. The erythroleukaemia line K562
-# transcribes it; the liver line HepG2 does not. A good model should therefore predict
-# clear CAGE peaks in the K562 track and more than tenfold less signal in the HepG2 track
-# across the same window.
+# transcribes it; the liver line HepG2 does not. For this pretrained checkpoint and this
+# input window, the K562 track carries a clear CAGE peak at the TSS and the HepG2 track
+# stays low everywhere: the K562 value at the TSS is more than ten times the largest HepG2
+# value anywhere in the window. That ratio describes this checkpoint on this sequence; it
+# is not a threshold every model must meet.
 #
 # **Requirements:** install RegRex first. This example uses one CUDA GPU and network
 # access for public model weights and a checksum-verified sequence file under 1 MB.
@@ -89,7 +91,7 @@ hbe1 = pd.read_csv(path, sep="\t", index_col="name").loc["HBE1"]
 # CAGE predicts transcription-initiation signal in the model's training-target units.
 # Both rows share the same vertical scale, with cell types labelled explicitly. That shared
 # scale is what shows the contrast: the HepG2 row is expected to stay low across the
-# window, more than tenfold below the K562 peaks, so it looks almost flat. It is a
+# window, more than tenfold below the K562 peak at the TSS, so it looks almost flat. It is a
 # prediction of little activity, not an empty track.
 
 # %%
@@ -110,8 +112,10 @@ plt.show()
 #
 # Verify the output dimensions, finite predictions and the precise FANTOM5 libraries
 # behind the selected track indices. Descriptions alone need not be unique. The last
-# check is the biology the question asked about: the K562 maximum must exceed the
-# HepG2 maximum at least tenfold, so a flat HepG2 row passes and a lost contrast fails.
+# check is the contrast the figure shows for this checkpoint and input: the K562 value at
+# the TSS bin must exceed the largest HepG2 value anywhere in the window at least tenfold,
+# so a low HepG2 row passes and a lost contrast fails. The TSS sits in the central output
+# bin because the input window is centred on it.
 
 # %%
 from regrex.interpretation import load_target_metadata
@@ -123,9 +127,19 @@ assert prediction.shape == (1, model.output_bins, len(model.target_names["human"
 assert profiles.shape == (model.output_bins, 2)
 assert torch.isfinite(prediction).all()
 assert len(axes) == 2
-k562_max, hepg2_max = profiles.max(axis=0)
-assert k562_max > 10 * hepg2_max, f"K562 max {k562_max:.2f} is not 10x the HepG2 max {hepg2_max:.2f}"
-metadata.loc[[4828, 5109], ["identifier", "description"]].assign(max_predicted_cage=[k562_max, hepg2_max])
+tss_bin = model.output_bins // 2
+k562_at_tss, hepg2_window_max = profiles[tss_bin, 0], profiles[:, 1].max()
+assert k562_at_tss > 10 * hepg2_window_max, (
+    f"K562 at the TSS ({k562_at_tss:.1f}) is not tenfold the HepG2 window maximum ({hepg2_window_max:.1f})"
+)
+pd.DataFrame(
+    {
+        "identifier": metadata.loc[[4828, 5109], "identifier"].tolist(),
+        "cell type": ["K562", "HepG2"],
+        "statistic": ["predicted CAGE at the TSS bin", "largest predicted CAGE in the window"],
+        "value": [k562_at_tss, hepg2_window_max],
+    }
+).round(1)
 
 # %%
 {"peak_gpu_allocated_gb": torch.cuda.max_memory_allocated() / 1e9}
