@@ -55,10 +55,11 @@ from tempfile import TemporaryDirectory
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from scipy import stats
 
 import regrex
 from regrex.data.inputs.variant_data import VariantData
-from regrex.plotting import CATEGORY_COLORS, PUBLICATION_RC, plot_signed_bars
+from regrex.plotting import PUBLICATION_RC, plot_distributions, plot_signed_bars
 
 plt.style.use(PUBLICATION_RC)  # the shared publication style for figures composed in this notebook
 
@@ -191,22 +192,22 @@ len(panel_df)
 # %% [markdown]
 # ### Most substitutions barely matter
 #
-# A histogram of every predicted change shows the bulk of the panel piled up
-# around zero, a few units either way against a reference prediction that is
-# far larger (the `ref_` columns). Only a handful of substitutions sit in the
-# tails.
+# One violin per track of every predicted change shows the bulk of the panel
+# piled up around zero, a few units either way against a reference prediction
+# that is far larger (the `ref_` columns). Only a handful of substitutions,
+# the points in the tails, stand out.
 
 # %%
-fig, ax = plt.subplots(figsize=(5, 3))
-bins = np.linspace(panel_df[delta_columns].min().min(), panel_df[delta_columns].max().max(), 25)
-for name, color in zip(track_names, CATEGORY_COLORS, strict=False):
-    ax.hist(panel_df[f"delta_{name}"], bins=bins, alpha=0.6, color=color, label=name)
-ax.axvline(0, color="black", linewidth=0.8)
-ax.set_xlabel("ALT − REF prediction")
-ax.set_ylabel("Substitutions")
-ax.set_title(f"All {len(panel_df)} predicted changes")
-ax.legend(frameon=False)
-fig.tight_layout()
+fig = plot_distributions(
+    [panel_df[column].to_numpy() for column in delta_columns],
+    labels=track_names,
+    kind="violin",
+    points=True,
+    ylabel="ALT − REF prediction",
+    title=f"All {len(panel_df)} predicted changes in the panel",
+    figsize=(5.5, 3.2),
+)
+_ = fig.axes[0].axhline(0, color="black", linewidth=0.8)
 plt.show()
 
 # %% [markdown]
@@ -239,8 +240,18 @@ fig.tight_layout()
 plt.show()
 
 # %% [markdown]
+# How closely do the two tracks agree? A rank correlation over the whole panel
+# and the share of substitutions with the same sign of change put a number on it.
+
+# %%
+rank_correlation = stats.spearmanr(panel_df[delta_columns[0]], panel_df[delta_columns[1]]).statistic
+same_sign = (np.sign(panel_df[delta_columns[0]]) == np.sign(panel_df[delta_columns[1]])).mean()
+pd.Series({"Spearman correlation": rank_correlation, "Same direction": same_sign}, name="Both tracks").round(3)
+
+# %% [markdown]
 # The two tracks largely agree on which substitutions matter and in which
-# direction. In random DNA the model is responding to short sequence features
+# direction: Spearman ρ ≈ 0.99, and 90 of the 93 substitutions move both
+# tracks the same way. In random DNA the model is responding to short sequence features
 # it learned during training; at a real locus the same ranking points to
 # candidate functional variants. For a dense scan of every position in a
 # window, use the in silico mutagenesis tools described in the
