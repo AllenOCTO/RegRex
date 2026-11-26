@@ -37,7 +37,8 @@ import pandas as pd
 import torch
 
 import regrex as rr
-from regrex.interpretation import load_target_metadata, style_track_axis
+from regrex.interpretation import load_target_metadata
+from regrex.plotting import style_axis
 
 zarr_root = Path("data/enformer_barnyard/dataset.zarr")
 output_dir = Path("runs/enformer-human")
@@ -285,7 +286,7 @@ def plot_pretrained_profiles(
         ax.plot(positions_kb, predictions[0, :, track_index], color="tab:blue", label="Pretrained Enformer")
         ax.set_title(metadata.loc[track_index, "description"], fontsize=10)
         ax.set_ylabel("Signal")
-        style_track_axis(ax)
+        style_axis(ax)
     axes[0].legend()
     axes[-1].set_xlabel("Position relative to sequence centre (kb)")
     fig.suptitle(sequence_id)
