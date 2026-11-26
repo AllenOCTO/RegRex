@@ -21,6 +21,11 @@
 # *HBE1* promoter in K562 and HepG2? List the available models, load a real sequence,
 # and draw two predicted tracks. No training, Hydra command or W&B login is needed.
 #
+# **Expected result:** *HBE1* encodes embryonic ε-globin. The erythroleukaemia line K562
+# transcribes it; the liver line HepG2 does not. A good model should therefore predict
+# clear CAGE peaks in the K562 track and more than tenfold less signal in the HepG2 track
+# across the same window.
+#
 # **Requirements:** install RegRex first. This example uses one CUDA GPU and network
 # access for public model weights and a checksum-verified sequence file under 1 MB.
 # Tested on an NVIDIA L40S: about one minute with cached downloads and 3.8 GB peak
@@ -82,7 +87,10 @@ hbe1 = pd.read_csv(path, sep="\t", index_col="name").loc["HBE1"]
 # The horizontal axis is the output-bin index, **not a genomic coordinate**. Each bin
 # spans 128 bp; the 896 output bins cover the central 114,688 bp of the input.
 # CAGE predicts transcription-initiation signal in the model's training-target units.
-# Both rows share the same vertical scale, with cell types labelled explicitly.
+# Both rows share the same vertical scale, with cell types labelled explicitly. That shared
+# scale is what shows the contrast: the HepG2 row is expected to stay low across the
+# window, more than tenfold below the K562 peaks, so it looks almost flat. It is a
+# prediction of little activity, not an empty track.
 
 # %%
 # --8<-- [start:prediction]
@@ -101,7 +109,9 @@ plt.show()
 # ## Check the result
 #
 # Verify the output dimensions, finite predictions and the precise FANTOM5 libraries
-# behind the selected track indices. Descriptions alone need not be unique.
+# behind the selected track indices. Descriptions alone need not be unique. The last
+# check is the biology the question asked about: the K562 maximum must exceed the
+# HepG2 maximum at least tenfold, so a flat HepG2 row passes and a lost contrast fails.
 
 # %%
 from regrex.interpretation import load_target_metadata
@@ -113,7 +123,9 @@ assert prediction.shape == (1, model.output_bins, len(model.target_names["human"
 assert profiles.shape == (model.output_bins, 2)
 assert torch.isfinite(prediction).all()
 assert len(axes) == 2
-metadata.loc[[4828, 5109], ["identifier", "description"]]
+k562_max, hepg2_max = profiles.max(axis=0)
+assert k562_max > 10 * hepg2_max, f"K562 max {k562_max:.2f} is not 10x the HepG2 max {hepg2_max:.2f}"
+metadata.loc[[4828, 5109], ["identifier", "description"]].assign(max_predicted_cage=[k562_max, hepg2_max])
 
 # %%
 {"peak_gpu_allocated_gb": torch.cuda.max_memory_allocated() / 1e9}
