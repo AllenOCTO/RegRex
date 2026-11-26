@@ -35,9 +35,10 @@
 # data and gets close to the reference without the probe stage.
 #
 # **Modes.** The published preview sets `REGREX_TUTORIAL_MODE=preview`: a short real fine-tuning
-# run (a handful of batches, one epoch) and a small test subset, enough to exercise the complete
-# path on a GPU in a few minutes. Set `REGREX_TUTORIAL_MODE=full` for the complete training split,
-# several epochs and the whole held-out fold; the numbers quoted below come from that mode.
+# run (96 batches, one epoch) and a small test subset, enough to exercise the complete path on a
+# GPU in a few minutes. Its figure shows a model that has barely started training, not a result.
+# Set `REGREX_TUTORIAL_MODE=full` for the complete training split, several epochs and the whole
+# held-out fold; the numbers quoted below come from that mode.
 
 # %% [markdown]
 # ## Setup
@@ -93,12 +94,18 @@ CSV = DATA_DIR / f"{CELL_TYPE}_train.csv"  # forward-strand constructs, one row 
 STORE = DATA_DIR / f"{CELL_TYPE}.zarr"  # the persistent dataset store regrex.Data opens
 RUN_DIR = REPO / "outputs" / f"alphagenome_mpra_{CELL_TYPE}_{TUTORIAL_MODE}"
 
-# Training budget per mode. The preview trains on a few batches only; full mode uses the complete
-# training split (98,336 constructs) for a few epochs, about 3 minutes per epoch on one L40S GPU.
+# Training budget per mode. The preview trains on 96 batches of 32 constructs (3,072 of the
+# 98,336 in the training split) for one epoch, under a minute on one H200 GPU; full mode uses the
+# complete split for a few epochs, about 3 minutes per epoch on one L40S GPU.
 BATCH_SIZE = 32 if PREVIEW else 256
 MAX_EPOCHS = 1 if PREVIEW else 4
 NUM_WORKERS = 0 if PREVIEW else 4
-PREVIEW_TRAIN_BATCHES, PREVIEW_VAL_BATCHES, PREVIEW_TEST_ROWS = 24, 4, 512
+PREVIEW_TRAIN_BATCHES, PREVIEW_VAL_BATCHES, PREVIEW_TEST_ROWS = 96, 4, 512
+# Pearson r on the held-out constructs must clear this floor, or the evaluation cell raises. The
+# full-mode floor sits well under the 0.887 this tutorial reached, so normal hardware and
+# dependency variation passes while a broken head or evaluation path does not. The preview floor
+# only rules out an uncorrelated or inverted prediction.
+MIN_PEARSON_R = 0.1 if PREVIEW else 0.8
 logger.info("Running the %s tutorial in %s mode on %s", CELL_TYPE, TUTORIAL_MODE, DEVICE)
 
 # %% [markdown]
@@ -401,8 +408,26 @@ scope = (
     else f"complete held-out test fold ({len(test_ids)} constructs)"
 )
 logger.info("%s: Pearson r = %.3f (reference two-stage recipe: 0.864 probe, 0.887 fine-tuned)", scope, r)
+if not r > MIN_PEARSON_R:
+    msg = f"Pearson r = {r:.3f} on the {scope} is below the {TUTORIAL_MODE}-mode floor of {MIN_PEARSON_R}"
+    logger.error(msg)
+    raise RuntimeError(msg)
 pd.DataFrame({"id": test_ids, "measured": measured[:, 0, 0].numpy(), "predicted": predicted[:, 0, 0].numpy()}).head()
 
+# %% [markdown]
+# ## Measured against predicted
+#
+# Each point is one held-out construct: its published activity on the x axis and the model's
+# prediction on the y axis. The dashed line is **`y = x`**, where a perfect predictor would place
+# every point; it is a reference, not a fit to the data. Points below it are under-predicted,
+# points above it over-predicted, and the Pearson *r* in the corner is computed on exactly the
+# points drawn.
+#
+# What to expect depends on the mode. In **preview** mode the model has taken 96 optimizer steps
+# while the learning rate was still warming up, so the cloud is loose and sits roughly along the
+# line with an *r* well below the reference; that is the expected picture of a model that has only
+# just started training. In **full** mode the points tighten along the diagonal and *r* reaches
+# the values quoted below.
 # %%
 fig = plot_measured_predicted(
     measured[:, 0, 0].numpy(),
@@ -418,7 +443,8 @@ plt.show()
 # 11 minutes on one L40S GPU) this direct encoder fine-tune reached a Pearson *r* of **0.887** on the
 # 12,298 held-out constructs (validation `val__corr` 0.892 at the selected epoch), the value the
 # reference's 150-epoch two-stage schedule reports for its fine-tuned model. The preview numbers
-# only show that the path works. To go further: train for more epochs (early stopping on the validation loss
+# only show that the path works; the seeded preview gave *r* = 0.32 on the 512 constructs on one
+# H200, and a value far below the reference is normal for so few steps. To go further: train for more epochs (early stopping on the validation loss
 # is already configured), run the two-stage recipe (`config_finetune_alphagenome_mpra`), or
 # fine-tune the head only first by passing `freezing={"unfreeze_groups": ["head"]}` and starting a
 # second `Training` from `result.load_model("best")`.
