@@ -18,7 +18,7 @@ defaults:
   - override hydra/job_logging: custom
   - _self_
 
-seed: 2301
+seed: 42
 mode: ${data.mode}
 # Output dir is hydraruns/${name}; auto-resume picks up <output_dir>/checkpoints/last.ckpt
 # so a preempted job resumes cleanly. IMPORTANT: keep `name` unique per run — include

@@ -66,7 +66,7 @@ defaults:
   - _self_
 
 name: lab_run
-seed: 37
+seed: 42
 ```
 
 Compose it without starting training:

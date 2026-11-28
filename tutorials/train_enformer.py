@@ -147,7 +147,7 @@ training = rr.experiments.Training(
     learning_rate=5e-4,
     num_workers=0,
     augment=[{"stochastic_shift": {"max_shift": 3, "p_no_shift": 1 / 7}}],
-    seed=2137,
+    seed=42,
     output_dir=output_dir,
     overrides=[
         "optimizer=adam",
@@ -334,7 +334,7 @@ plot_pretrained_profiles(
 # | Adam learning rate | 0.0001 with the warmup preset | constant 0.00001 |
 # | Batch size per GPU / accumulation | 1 / 1 | 1 / 1 |
 #
-# Both examples use one GPU, BF16, seed 2137 and activation checkpointing.
+# Both examples use one GPU, BF16, seed 42 and activation checkpointing.
 # The multi-GPU section below identifies the settings to change for your hardware.
 #
 # Set `ZARR_ROOT` to a complete human/mouse barnyard store and `RUN_ROOT` to a
@@ -385,7 +385,7 @@ plot_pretrained_profiles(
 #   - _self_
 #
 # name: enformer_phase1
-# seed: 2137
+# seed: 42
 # learning_rate: 0.0001
 # logger: null
 #

@@ -73,7 +73,7 @@ PREVIEW = TUTORIAL_MODE == "preview"
 
 CELL_TYPE = "HepG2"  # human_legnet also provides K562 and WTC11
 SPECIES = "Homo_sapiens"
-SEED = 2301
+SEED = 42
 
 
 def find_repo_root(start: Path) -> Path:

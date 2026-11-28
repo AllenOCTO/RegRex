@@ -99,7 +99,7 @@ dm = SequenceRegressionDataModule(
     input_length=INPUT_LENGTH,
     splitter=ColumnSplitter("partition"),
     species="Homo_sapiens",
-    seed=17,
+    seed=42,
     batch_size=4,
 )
 report = dm.to_store(
@@ -131,7 +131,7 @@ messy_dm = SequenceRegressionDataModule(
     input_length=INPUT_LENGTH,
     splitter=ColumnSplitter("partition"),
     species="Homo_sapiens",
-    seed=17,
+    seed=42,
     batch_size=4,
 )
 try:
@@ -220,7 +220,7 @@ modified_dm = SequenceRegressionDataModule(
     input_length=MODIFIED_LENGTH,
     splitter=ColumnSplitter("partition"),
     species="Homo_sapiens",
-    seed=17,
+    seed=42,
 )
 report = modified_dm.to_store(
     workdir / "modified.zarr",
