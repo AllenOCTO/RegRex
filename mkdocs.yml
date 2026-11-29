@@ -95,7 +95,13 @@ markdown_extensions:
       line_spans: __span
       pygments_lang_class: true
   - pymdownx.inlinehilite
-  - pymdownx.snippets
+  - pymdownx.snippets:
+      # Resolve snippet paths against the repo root rather than the working
+      # directory, so `mkdocs serve -f path/to/mkdocs.yml` from elsewhere still
+      # finds them. `check_paths` turns a missing snippet into a build error
+      # instead of a silently empty code block.
+      base_path: [!relative $config_dir]
+      check_paths: true
   - pymdownx.tabbed:
       alternate_style: true
   - def_list
@@ -198,8 +204,6 @@ extra:
         text: Hydra
         title: Uses Hydra configuration or a Hydra CLI entry point
     pages:
-      getting-started/quick-start.md: [api, hydra]
-
       generated/tutorials/api_quick_start.ipynb: [api]
       generated/tutorials/build_zarr_peak_regression.ipynb: [api]
       generated/tutorials/supervised_table_export.ipynb: [api]
@@ -242,7 +246,7 @@ extra:
 
 extra_css:
   # Refresh this hash when editing the stylesheet so previews do not reuse stale CSS.
-  - stylesheets/extra.css?v=7f1a97a29b44
+  - stylesheets/extra.css?v=02a35daad1ab
 
 extra_javascript:
   - javascripts/tutorial-code.js

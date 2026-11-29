@@ -520,3 +520,11 @@
     border-left: 1px solid var(--regrex-border);
   }
 }
+
+/* Compact in-page jump buttons. The homepage hides its table of contents, so
+   these stand in as section navigation and should not compete with the hero's
+   call to action. */
+.md-typeset .md-button.regrex-jump {
+  padding: 0.3em 1em;
+  font-size: 0.6rem;
+}

@@ -14,7 +14,7 @@
 <div markdown="1">
 
 [Install RegRex](installation.md), then try the Python example below or choose a
-[real-data tutorial](../index.md#try-it-yourself). Prediction needs no training run
+[real-data tutorial](../index.md#try-regrex). Prediction needs no training run
 or W&B login; [set up W&B](installation.md#experiment-tracking-with-wb) when you train.
 
 </div>
