@@ -7,3 +7,11 @@
     <strong>Open the stable documentation.</strong>
   </a>
 {% endblock %}
+
+{% block libs %}
+  {{ super() }}
+  {#- Interface badge data from `extra.interface_badges` in mkdocs.yml. -#}
+  <script id="interface-badges" type="application/json">
+    {{- config.extra.interface_badges | default({}, true) | tojson -}}
+  </script>
+{% endblock %}

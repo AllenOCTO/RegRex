@@ -40,6 +40,12 @@
   --regrex-border: #d9d7ca;
   --regrex-rule: #879781;
   --regrex-focus: #315133;
+  --regrex-badge-hydra-fg: #315133;
+  --regrex-badge-hydra-bg: #3151331f;
+  --regrex-badge-hydra-border: #31513359;
+  --regrex-badge-api-fg: #7a4a1e;
+  --regrex-badge-api-bg: #7a4a1e1f;
+  --regrex-badge-api-border: #7a4a1e59;
 }
 
 [data-md-color-scheme="slate"] {
@@ -74,6 +80,12 @@
   --regrex-border: #4b554c;
   --regrex-rule: #768870;
   --regrex-focus: #b9cbb0;
+  --regrex-badge-hydra-fg: #c3d4ba;
+  --regrex-badge-hydra-bg: #c3d4ba1f;
+  --regrex-badge-hydra-border: #c3d4ba66;
+  --regrex-badge-api-fg: #e9c383;
+  --regrex-badge-api-bg: #e9c3831f;
+  --regrex-badge-api-border: #e9c38366;
 }
 
 /* Distinguish the current page and section without relying on color alone. */
@@ -400,5 +412,111 @@
   .md-typeset .regrex-pose {
     max-width: 8rem;
     justify-self: center;
+  }
+}
+
+/* Interface badges in the sidebar: which interface a page actually uses.
+   Tagging lives in `extra.interface_badges` in mkdocs.yml; the markup is added
+   by javascripts/nav-badges.js. */
+.nav-badge-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+  gap: 0.2rem;
+  margin-left: 0.3rem;
+  vertical-align: baseline;
+}
+
+/* Material lays nav links out as a flex row and clips the label's overflow, so
+   let the row wrap and keep badges on the next line when the title is long. */
+.md-sidebar--primary .md-nav__link {
+  flex-wrap: wrap;
+}
+
+.nav-badge {
+  display: inline-block;
+  padding: 0 0.3em;
+  border: 1px solid var(--regrex-border);
+  border-radius: 0.2rem;
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  /* Keep the badge from inheriting the active link's heavier weight. */
+  font-feature-settings: "tnum";
+}
+
+.nav-badge--hydra {
+  color: var(--regrex-badge-hydra-fg);
+  background-color: var(--regrex-badge-hydra-bg);
+  border-color: var(--regrex-badge-hydra-border);
+}
+
+.nav-badge--api {
+  color: var(--regrex-badge-api-fg);
+  background-color: var(--regrex-badge-api-bg);
+  border-color: var(--regrex-badge-api-border);
+}
+
+/* The active entry is already bold and tinted; keep badges from competing. */
+.md-nav__link--active .nav-badge {
+  opacity: 0.9;
+}
+
+@media screen and (max-width: 76.1875em) {
+  /* The drawer nav has roomier rows, so align badges with the larger text. */
+  .nav-badge {
+    font-size: 0.68rem;
+  }
+}
+
+/* Below Material's drawer breakpoint the navigation slides to a separate panel
+   per level, so reaching a tutorial means drilling in and backing out again.
+   Expand sections in place instead: the drawer becomes one scrollable tree that
+   matches the wide-screen sidebar, and Material already marks the active page's
+   ancestors as open, so the drawer lands on the current page. */
+@media screen and (max-width: 76.1875em) {
+  .md-nav--primary .md-nav__item--nested > .md-nav:not(.md-nav--secondary) {
+    position: static;
+    display: none;
+    height: auto;
+    transform: none;
+    opacity: 1;
+    background-color: transparent;
+    transition: none;
+  }
+
+  .md-nav--primary .md-nav__toggle:checked ~ .md-nav:not(.md-nav--secondary) {
+    display: block;
+  }
+
+  /* Each sliding panel carried a back link as its header; inline sections need none. */
+  .md-nav--primary .md-nav__item--nested > .md-nav > .md-nav__title {
+    display: none;
+  }
+
+  /* The chevron pointed into a sub-panel; turn it down to mean "expanded". */
+  .md-nav--primary .md-nav__item--nested > .md-nav__link .md-nav__icon,
+  .md-nav--primary .md-nav__item--nested > .md-nav__container .md-nav__icon {
+    transition: transform 0.2s;
+  }
+
+  .md-nav--primary
+    .md-nav__toggle:checked
+    ~ .md-nav__link
+    .md-nav__icon,
+  .md-nav--primary
+    .md-nav__toggle:checked
+    ~ .md-nav__container
+    .md-nav__icon {
+    transform: rotate(90deg);
+  }
+
+  /* Indent each level, and mark it, so the tree stays readable when open. */
+  .md-nav--primary .md-nav__item--nested > .md-nav > .md-nav__list {
+    margin-left: 0.6rem;
+    border-left: 1px solid var(--regrex-border);
   }
 }

@@ -246,7 +246,35 @@ When you update a docstring in the Python source, the API docs update automatica
 
 1. Create the `.md` file in the appropriate directory
 2. Add it to the `nav` section in `mkdocs.yml`
-3. Preview locally with `uv run mkdocs serve`
+3. Tag the interface it uses under `extra.interface_badges.pages`
+4. Preview locally with `uv run mkdocs serve`
+
+## Sidebar interface badges
+
+Sidebar entries carry a small badge saying which interface the page drives RegRex
+through, so a reader scanning the navigation can tell a configuration workflow from
+a Python one before opening anything.
+
+| Badge | Meaning |
+| --- | --- |
+| `Hydra` | The page uses Hydra configuration or a Hydra CLI entry point |
+| `API` | The page uses the Python API |
+
+Tag pages in `mkdocs.yml`, keyed by the path MkDocs reads them from. A page may carry
+both badges, and an untagged page simply has none:
+
+```yaml
+extra:
+  interface_badges:
+    pages:
+      guides/training.md: [hydra]
+      generated/tutorials/train_enformer.ipynb: [hydra, api]
+```
+
+Tag by what the page's own examples actually run, not by what it mentions in passing:
+a guide that links to a Python tutorial but only shows CLI commands is `hydra` alone.
+`docs/javascripts/nav-badges.js` reads this mapping and adds the markup; the labels and
+tooltips are configured alongside it under `extra.interface_badges.labels`.
 
 ## Building for deployment
 
