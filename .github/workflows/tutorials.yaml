@@ -1,20 +1,8 @@
 name: Validate Tutorials
 
 on:
+  # No path filter: every PR gets a docs preview.
   pull_request:
-    paths:
-      - 'tutorials/**'
-      - 'docs/**'
-      - 'scripts/tutorial_docs.py'
-      - 'tests/scripts/test_tutorial_docs.py'
-      - 'tests/scripts/test_tutorial_preview.py'
-      - 'regrex/**'
-      - 'data/**'
-      - 'mkdocs.yml'
-      - 'pyproject.toml'
-      - 'uv.lock'
-      - '.github/workflows/tutorials.yaml'
-      - '.github/workflows/tutorials-preview.yaml'
   workflow_dispatch:
 
 permissions:
@@ -52,7 +40,7 @@ jobs:
         run: uv sync --group dev --group docs
 
       - name: Test tutorial tooling
-        run: uv run pytest tests/scripts/test_tutorial_docs.py tests/scripts/test_tutorial_preview.py --no-cov
+        run: uv run pytest tests/scripts/test_tutorial_docs.py tests/scripts/test_pages_branch.py --no-cov
 
       - name: Validate tutorial sources
         run: uv run python scripts/tutorial_docs.py validate
@@ -65,7 +53,6 @@ jobs:
           uv run mkdocs build --strict
 
       - name: Upload source-only documentation
-        id: preview
         uses: actions/upload-artifact@v7
         with:
           name: tutorial-source-docs-${{ github.sha }}
@@ -73,19 +60,80 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Add reviewer instructions
-        env:
-          PREVIEW_URL: ${{ steps.preview.outputs.artifact-url }}
+  publish-preview:
+    name: Publish source-only PR preview
+    needs: validate
+    # Same-repository PRs only: the job pushes to gh-pages with the workflow token.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: docs-preview-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+      pages: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PREVIEW_URL: https://reimagined-lamp-kznyv6q.pages.github.io/previews/pr-${{ github.event.pull_request.number }}/
+
+    steps:
+      - name: Check that the PR is open at this head
+        id: head
         run: |
-          {
-            echo "## Source-only tutorial documentation"
-            echo
-            echo "Download the [documentation artifact]($PREVIEW_URL), unzip it, then run from the extracted directory:"
-            echo
-            echo '```bash'
-            echo "python -m http.server 8000"
-            echo '```'
-            echo
-            echo "Open http://localhost:8000/ and select the tutorial from the navigation."
-            echo "Run the approved Beaker workflow for a preview with validated outputs."
-          } >> "$GITHUB_STEP_SUMMARY"
+          # A closed PR's preview was already removed; do not recreate it.
+          pr_status="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '"\(.state) \(.head.sha)"')"
+          read -r state current <<< "$pr_status"
+          if [[ "$state" != "open" || "$current" != "$HEAD_SHA" ]]; then
+            echo "::notice::PR #$PR_NUMBER is $state at $current; not publishing a preview of $HEAD_SHA"
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout preview tooling
+        if: steps.head.outputs.current == 'true'
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts/pages_branch.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Download source-only documentation
+        if: steps.head.outputs.current == 'true'
+        run: |
+          gh run download "$GITHUB_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name "tutorial-source-docs-$GITHUB_SHA" \
+            --dir build/site
+
+      - name: Checkout Pages branch
+        if: steps.head.outputs.current == 'true'
+        uses: actions/checkout@v6
+        with:
+          ref: gh-pages
+          path: build/pages
+
+      - name: Publish preview
+        id: publish
+        if: steps.head.outputs.current == 'true'
+        run: |
+          git -C build/pages config user.name "github-actions[bot]"
+          git -C build/pages config user.email "github-actions[bot]@users.noreply.github.com"
+          scripts/pages_branch.sh publish-preview build/pages "pr-$PR_NUMBER" build/site source "$HEAD_SHA"
+
+      - name: Wait for Pages and share preview
+        if: steps.publish.outputs.changed == 'true'
+        env:
+          PAGES_COMMIT: ${{ steps.publish.outputs.commit_sha }}
+        run: |
+          scripts/pages_branch.sh wait-build build/pages "$PAGES_COMMIT"
+          scripts/pages_branch.sh comment "$PR_NUMBER" \
+            "**Docs preview** (source only, tutorials not executed) for \`$HEAD_SHA\`: $PREVIEW_URL
+
+          Add the \`docs-preview\` label to execute the tutorials on Beaker; the executed site replaces this one at the same URL."
+          echo "Docs preview: $PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"
