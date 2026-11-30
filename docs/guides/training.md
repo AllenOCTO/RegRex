@@ -630,7 +630,7 @@ the composed YAML settings.
 | `trainer.devices=N` | Number of GPUs | auto |
 | `trainer.accelerator=cpu` | Force CPU | auto |
 | `learning_rate=1e-4` | Learning rate | `1e-4` |
-| `seed=42` | Random seed | `2137` |
+| `seed=42` | Random seed | `42` |
 
 ### Scheduler
 

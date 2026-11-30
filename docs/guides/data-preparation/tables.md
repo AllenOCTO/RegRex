@@ -131,7 +131,7 @@ dm = SequenceRegressionDataModule(
     input_length=2114,
     splitter=ColumnSplitter("partition"),
     species="Homo_sapiens",
-    seed=17,
+    seed=42,
     batch_size=32,
 )
 report = dm.to_store("peaks.zarr", preparation="strict", id_column="peak_id", duplicate_sequence_policy="auto")
@@ -149,7 +149,7 @@ dm = SequenceRegressionDataModule(
     input_length=281,
     splitter=ColumnSplitter("partition"),
     species="Homo_sapiens",
-    seed=17,
+    seed=42,
     batch_size=32,
     drop_last=True,
 )
@@ -184,7 +184,7 @@ dm = SequenceRegressionDataModule(
     target_columns=["activity"],
     input_length=281,
     splitter=ColumnSplitter("partition"),
-    seed=17,
+    seed=42,
 )
 report = dm.to_store(
     "modified-constructs.zarr", preparation="configured", id_column="construct_id", duplicate_sequence_policy="allow"
@@ -204,7 +204,7 @@ dm = SequenceClassificationDataModule(
     class_names=["low", "mid", "high"],             # kept in this order; None resolves sorted labels
     input_length=2114,
     splitter=KFoldSplitter(n_splits=5, fold=2),     # stratified by class, from seed
-    seed=17,
+    seed=42,
 )
 report = dm.to_store("enhancers.zarr", preparation="configured", id_column="enhancer_id", duplicate_sequence_policy="reject")
 ```
@@ -230,7 +230,7 @@ report = prepare_table_store(
     sequence_length=281,
     target=ContinuousTargets(["activity"]),
     splitter=ColumnSplitter("partition"),
-    seed=17,
+    seed=42,
     preparation="configured",
     id_column="construct_id",
     duplicate_sequence_policy="allow",

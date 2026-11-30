@@ -296,11 +296,11 @@ def test_stage1_wiring_labels_report_rows_and_applies_data_overrides(tmp_path: P
 def test_data_overrides_merge_before_interpolations_resolve() -> None:
     resolved = _resolve_data_config(
         "demo/single_species",
-        seed=2137,
+        seed=7,
         datamodule="demo/default",
         data_overrides={"batch_size": 2, "samples_per_specie": "${data.batch_size}", "zarr_root": "/elsewhere.zarr"},
     )
-    assert resolved.seed == 2137
+    assert resolved.seed == 7
     assert resolved.batch_size == 2
     assert resolved.samples_per_specie == 2
     assert resolved.zarr_root == "/elsewhere.zarr"

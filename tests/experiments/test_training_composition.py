@@ -423,7 +423,7 @@ def test_selection_keeps_partitions_rows_and_track_order(data: Data, tmp_path: P
 def test_precedence_runs_from_setup_to_arguments_to_overrides(data: Data, tmp_path: Path) -> None:
     base = rexp.Training(model=_tiny(), data=data, task="peak_regression").preview()
     assert base["config"]["learning_rate"] == 1e-4 and base["origins"].get("learning_rate") is None
-    assert base["seed"] == 2137 and base["config"]["data"]["augmentations"] == ["reverse_complement"]
+    assert base["seed"] == 42 and base["config"]["data"]["augmentations"] == ["reverse_complement"]
 
     training = _training(
         _tiny(),

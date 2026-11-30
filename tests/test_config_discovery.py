@@ -158,7 +158,7 @@ def test_source_discovery_is_cwd_independent(decoy_cwd: Path) -> None:
     assert _config._config_root() == ROOT / "conf"
     with initialize_config_dir(config_dir=_config._config_path(), version_base=None):
         cfg = compose(config_name="config_train", overrides=["data=demo/single_species", "datamodule=demo/default"])
-    assert cfg.seed == 2137
+    assert cfg.seed == 42
     assert "decoy" not in cfg
 
 
@@ -217,7 +217,7 @@ def test_python_composition_preserves_hydra_state(
         assert cfg.data.seed == 37
         assert overrides == ["seed=37", "data=demo/single_species", "datamodule=demo/default"]
         cfg.seed = 99
-        assert _config._compose_config("config_train").seed == 2137
+        assert _config._compose_config("config_train").seed == 42
         assert _config._compose_config() == {}
         searchpath = (f"hydra.searchpath=[{extra_configs.as_uri()}]",)
         selected = _config._compose_config(overrides=(*searchpath, "+method=runner"))
