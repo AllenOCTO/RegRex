@@ -406,40 +406,61 @@ on/off-target declarations. Replay such jobs through the CLI.
 
 ## How generation works
 
+<div class="regrex-guide-intro" markdown="1">
+
+<div markdown="1">
+
 Generation uses [Ledidi](https://github.com/jmschrei/ledidi) or [GrAdaBeam](https://github.com/move37-labs/gradabeam) to optimize DNA sequences.
+The outputs are model-guided candidates; they still need experimental testing.
 
 The workflow:
 
 1. A **sequence provider** generates an initial sequence (random, from file, or from a genomic region)
 2. The sequence is padded to the model's input length (e.g., 196,608 bp for Enformer)
-3. Ledidi iteratively modifies the design region to push the model's predictions toward target values
+3. The selected optimizer modifies the design region to move model predictions toward the objective
 4. Optimized sequences and history are saved
 
+</div>
+
+<figure class="regrex-pose" markdown="1">
+
+![Professor Rex uses tweezers to place a block into a row on a lab bench](../assets/rex-edit-matched.png){ width="332" height="320" loading="lazy" }
+
+<figcaption>Optimize predictions, then test the candidates.</figcaption>
+</figure>
+
+</div>
+
 ```console
-Sequence Provider → Padding → Oracle (Model) → Ledidi Optimization → Designed Sequences
+Sequence Provider → Padding → Oracle (Model) → Optimizer → Designed Sequences
 ```
 
 ## Basic usage
 
-Design a 256 bp sequence that maximizes DNASE in HepG2 and minimizes it in HCT116:
+First [set up W&B](../getting-started/installation.md#experiment-tracking-with-wb)
+with your API key in `.env` and an account or team you can write to.
+
+Design a 256 bp sequence targeting predicted DNase activity of **4.0 in HepG2**
+and **0.0 in K562**. These are model-output targets, not measured activities:
 
 ```bash
 uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
     loss@generator.method_params.output_loss=poisson \
-    name=hepg2_high_hct116_low
+    name=hepg2_high_k562_low
 ```
 
 ## Verify your installation
 
 `generator=demo/ledidi` runs the whole pipeline on a small DilatedCNN defined inline
 in the config. It needs no checkpoint, no download and no GPU, and finishes in a few
-seconds on CPU. `WANDB_MODE=disabled` keeps it from needing W&B credentials too, since
-`config_generate.yaml` logs to W&B by default:
+seconds on CPU. It logs to W&B by default; use the
+[W&B setup instructions](../getting-started/installation.md#experiment-tracking-with-wb)
+above. If you prefer not to log, that section also explains the optional opt-out:
 
 ```bash
-WANDB_MODE=disabled uv run python regrex/generate.py \
+uv run python regrex/generate.py \
     generator=demo/ledidi \
     generation_objective@generator.generation_objective=composite_specificity \
     data=generate/random data.length=128 \

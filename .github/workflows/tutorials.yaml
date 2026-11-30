@@ -4,14 +4,17 @@ on:
   pull_request:
     paths:
       - 'tutorials/**'
+      - 'docs/**'
       - 'scripts/tutorial_docs.py'
       - 'tests/scripts/test_tutorial_docs.py'
+      - 'tests/scripts/test_tutorial_preview.py'
       - 'regrex/**'
       - 'data/**'
       - 'mkdocs.yml'
       - 'pyproject.toml'
       - 'uv.lock'
       - '.github/workflows/tutorials.yaml'
+      - '.github/workflows/tutorials-preview.yaml'
   workflow_dispatch:
 
 permissions:
@@ -49,7 +52,7 @@ jobs:
         run: uv sync --group dev --group docs
 
       - name: Test tutorial tooling
-        run: uv run pytest tests/scripts/test_tutorial_docs.py --no-cov
+        run: uv run pytest tests/scripts/test_tutorial_docs.py tests/scripts/test_tutorial_preview.py --no-cov
 
       - name: Validate tutorial sources
         run: uv run python scripts/tutorial_docs.py validate
@@ -77,10 +80,10 @@ jobs:
           {
             echo "## Source-only tutorial documentation"
             echo
-            echo "Download the [documentation artifact]($PREVIEW_URL), unzip it, then run:"
+            echo "Download the [documentation artifact]($PREVIEW_URL), unzip it, then run from the extracted directory:"
             echo
             echo '```bash'
-            echo "python -m http.server 8000 --directory site"
+            echo "python -m http.server 8000"
             echo '```'
             echo
             echo "Open http://localhost:8000/ and select the tutorial from the navigation."
