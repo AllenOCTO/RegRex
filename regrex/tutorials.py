@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import re
 from dataclasses import dataclass
 from importlib.resources import as_file, files
 from importlib.resources.abc import Traversable
@@ -23,6 +24,7 @@ logger = setup_logger(__name__)
 Execution = Literal["cpu", "gpu", "blocked", "manual"]
 EXECUTION_MODES: set[str] = {"cpu", "gpu", "blocked", "manual"}
 GENERATED_METADATA_KEY = "regrex_tutorial"
+DOCS_URL = "https://reimagined-lamp-kznyv6q.pages.github.io/"
 
 
 def _absolute_local_paths(source: Path) -> list[str]:
@@ -190,6 +192,20 @@ def _tutorial_directory() -> Traversable:
     return Path(__file__).resolve().parents[1] / "tutorials"
 
 
+def _rewrite_exported_links(notebook: nbformat.NotebookNode, tutorial_names: set[str]) -> None:
+    """Adapt MkDocs-relative links to exported notebooks and published documentation."""
+
+    def sibling_link(match: re.Match[str]) -> str:
+        name = match.group(1)
+        return f"{name}.ipynb" if name in tutorial_names else match.group(0)
+
+    for cell in notebook.cells:
+        if cell.cell_type != "markdown":
+            continue
+        cell.source = re.sub(r"(?<=\]\()\.\./([a-zA-Z0-9_]+)/(?=[#?)]|$)", sibling_link, cell.source)
+        cell.source = re.sub(r"(?<=\]\()\.\./\.\./\.\./(?=(?:guides|api|getting-started)/)", DOCS_URL, cell.source)
+
+
 def export_tutorials(output_dir: Path, *, overwrite: bool = False) -> list[Path]:
     """Convert bundled tutorials without executing them or deleting unrelated files.
 
@@ -218,8 +234,10 @@ def export_tutorials(output_dir: Path, *, overwrite: bool = False) -> list[Path]
                     "--overwrite to replace regular files. Symbolic links are never overwritten."
                 )
             notebooks = [_source_notebook(spec) for spec in specs]
+            tutorial_names = {spec.name for spec in specs}
             output_dir.mkdir(parents=True, exist_ok=True)
             for spec, notebook, output in zip(specs, notebooks, outputs, strict=True):
+                _rewrite_exported_links(notebook, tutorial_names)
                 notebook.cells.insert(0, _status_cell(spec))
                 with output.open("w" if overwrite else "x", encoding="utf-8") as handle:
                     nbformat.write(notebook, handle)

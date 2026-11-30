@@ -1,8 +1,10 @@
 """Notebook export from source checkouts and installed wheels."""
 
+import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 import nbformat
@@ -38,6 +40,39 @@ def test_export_converts_cells_without_executing(tutorial_source: Path, tmp_path
     assert notebook.cells[2].execution_count is None
     metadata = notebook.metadata["regrex_tutorial"]
     assert metadata["source_sha256"] == tutorials._source_hash(tutorial_source / "example.py")
+
+
+def test_export_rewrites_documentation_links_only_in_markdown(tutorial_source: Path, tmp_path: Path) -> None:
+    (tutorial_source / "manifest.yaml").write_text(
+        (tutorial_source / "manifest.yaml").read_text()
+        + "  - name: companion\n    title: Companion\n    execution: cpu\n"
+    )
+    (tutorial_source / "companion.py").write_text("# %%\n1 + 1\n")
+    (tutorial_source / "example.py").write_text(
+        "# %% [markdown]\n"
+        "# [Companion](../companion/#section) [Guide](../../../guides/training/#multi-gpu-training)\n"
+        "# [API](../../../api/utils/) [External](https://example.com/) [Anchor](#section)\n"
+        "# [Installation](../../../getting-started/installation/) [Unknown](../unknown/)\n"
+        "# %%\n"
+        'text = "[Companion](../companion/)"\n'
+    )
+
+    tutorials.export_tutorials(tmp_path / "notebooks")
+    notebook = nbformat.read(tmp_path / "notebooks" / "example.ipynb", as_version=4)
+
+    assert "[Companion](companion.ipynb#section)" in notebook.cells[1].source
+    assert "[Guide](https://reimagined-lamp-kznyv6q.pages.github.io/guides/training/#multi-gpu-training)" in (
+        notebook.cells[1].source
+    )
+    assert "[API](https://reimagined-lamp-kznyv6q.pages.github.io/api/utils/)" in notebook.cells[1].source
+    assert "[External](https://example.com/)" in notebook.cells[1].source
+    assert "[Anchor](#section)" in notebook.cells[1].source
+    assert "[Installation](https://reimagined-lamp-kznyv6q.pages.github.io/getting-started/installation/)" in (
+        notebook.cells[1].source
+    )
+    assert "[Unknown](../unknown/)" in notebook.cells[1].source
+    assert notebook.cells[2].source == 'text = "[Companion](../companion/)"'
+    assert (tmp_path / "notebooks" / "companion.ipynb").is_file()
 
 
 @pytest.mark.parametrize("execution", ["gpu", "blocked", "manual"])
@@ -131,6 +166,15 @@ def test_cli_reports_missing_notebook_support(
     assert not (tmp_path / "notebooks").exists()
 
 
+def test_alphagenome_export_explains_checkout_requirement(tmp_path: Path) -> None:
+    tutorials.export_tutorials(tmp_path)
+
+    notebook = nbformat.read(tmp_path / "alphagenome_mpra_finetuning.ipynb", as_version=4)
+    intro = "\n".join(cell.source for cell in notebook.cells[:3] if cell.cell_type == "markdown")
+    assert "RegRex checkout" in intro
+    assert "scripts/mpra/prepare_lentimpra.py" in intro
+
+
 @pytest.mark.integration
 def test_installed_wheel_exports_bundled_sources(tmp_path: Path) -> None:
     dist = tmp_path / "dist"
@@ -185,3 +229,24 @@ assert "nbclient" not in sys.modules
         assert all(
             cell.execution_count is None and not cell.outputs for cell in notebook.cells if cell.cell_type == "code"
         )
+        for cell in notebook.cells:
+            if cell.cell_type != "markdown":
+                continue
+            for link in re.findall(r"\]\(([^)]+)\)", cell.source):
+                assert not link.startswith("../"), (path.name, link)
+                parsed = urlsplit(link)
+                if link.startswith(tutorials.DOCS_URL):
+                    page = ROOT / "docs" / parsed.path.lstrip("/")
+                    assert page.with_suffix(".md").is_file() or (page / "index.md").is_file(), link
+                elif not parsed.netloc and parsed.path.endswith(".ipynb"):
+                    assert (output / parsed.path).is_file(), (path.name, link)
+    attribution = nbformat.read(output / "gradient_attribution.ipynb", as_version=4)
+    attribution_markdown = "\n".join(cell.source for cell in attribution.cells if cell.cell_type == "markdown")
+    assert "(attribution_validation_ldlr.ipynb)" in attribution_markdown
+    design = nbformat.read(output / "sequence_design.ipynb", as_version=4)
+    design_markdown = "\n".join(cell.source for cell in design.cells if cell.cell_type == "markdown")
+    assert "(https://reimagined-lamp-kznyv6q.pages.github.io/guides/generation/)" in design_markdown
+    alphagenome = nbformat.read(output / "alphagenome_mpra_finetuning.ipynb", as_version=4)
+    intro = "\n".join(cell.source for cell in alphagenome.cells[:3] if cell.cell_type == "markdown")
+    assert "RegRex checkout" in intro
+    assert "scripts/mpra/prepare_lentimpra.py" in intro

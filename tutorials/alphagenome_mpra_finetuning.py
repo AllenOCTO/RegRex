@@ -38,6 +38,15 @@
 # run (a handful of batches, one epoch) and a small test subset, enough to exercise the complete
 # path on a GPU in a few minutes. Set `REGREX_TUTORIAL_MODE=full` for the complete training split,
 # several epochs and the whole held-out fold; the numbers quoted below come from that mode.
+#
+# **Requirements.** Run this notebook from within a RegRex checkout: data preparation uses
+# the checkout-only `scripts/mpra/prepare_lentimpra.py`, which is not included in package
+# installations. Open the notebook from a subdirectory of the checkout so its kernel's
+# working directory is inside the checkout. The checkout needs writable `data/` and `outputs/`
+# directories, a CUDA GPU, and network access to download the dataset and model weights.
+# A package-only install in an unrelated analysis directory is not sufficient.
+# See the [installation guide](../../../getting-started/installation/) for checkout setup
+# and notebook export.
 
 # %% [markdown]
 # ## Setup
@@ -81,7 +90,10 @@ def find_repo_root(start: Path) -> Path:
     for candidate in (start, *start.parents):
         if (candidate / "scripts" / "mpra" / "prepare_lentimpra.py").is_file():
             return candidate
-    msg = f"Could not find the RegRex repository above {start}"
+    msg = (
+        f"Could not find the RegRex repository above {start}; run this notebook from a RegRex checkout "
+        "containing scripts/mpra/prepare_lentimpra.py."
+    )
     logger.error(msg)
     raise FileNotFoundError(msg)
 
