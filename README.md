@@ -28,6 +28,18 @@ cd RegRex
 uv sync
 ```
 
+To open editable tutorial notebooks:
+
+```bash
+uv sync --extra notebooks
+uv run regrex-tutorials --output-dir tutorials/notebooks
+uv run jupyter lab tutorials/notebooks
+```
+
+Only Python tutorial sources are tracked; notebooks are generated locally without
+executing code. For installation directly from GitHub into your own uv project,
+see the [installation guide](docs/getting-started/installation.md#from-github-into-your-own-project).
+
 | Workflow | Command |
 |---|---|
 | Train | `uv run python regrex/train.py data=demo/single_species datamodule=demo/default trainer.max_epochs=5 name=quick_train` |

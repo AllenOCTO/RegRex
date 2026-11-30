@@ -3,26 +3,26 @@
 from __future__ import annotations
 
 import argparse
-import ast
 import base64
-import hashlib
 import os
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-import jupytext
 import nbformat
-import yaml
 from nbclient import NotebookClient
 
+from regrex.tutorials import (
+    GENERATED_METADATA_KEY,
+    TutorialSpec,
+    _source_hash,
+    _source_notebook,
+    _status_cell,
+    load_manifest,
+)
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
-Execution = Literal["cpu", "gpu", "blocked", "manual"]
-EXECUTION_MODES: set[str] = {"cpu", "gpu", "blocked", "manual"}
-GENERATED_METADATA_KEY = "regrex_tutorial"
 FIGURE_MIME_TYPES = {
     ".gif": "image/gif",
     ".jpeg": "image/jpeg",
@@ -33,151 +33,6 @@ FIGURE_MIME_TYPES = {
 }
 
 
-def _absolute_local_paths(source: Path) -> list[str]:
-    """Return absolute filesystem path literals found in Python code."""
-    tree = ast.parse(source.read_text(), filename=str(source))
-    return sorted(
-        {
-            node.value
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("/")
-        }
-    )
-
-
-@dataclass(frozen=True)
-class TutorialSpec:
-    """Execution and presentation configuration for one tutorial."""
-
-    name: str
-    title: str
-    execution: Execution
-    source: Path
-    kernel: str
-    timeout_minutes: int
-    gpu_count: int
-    minimum_figures: int
-    environment: dict[str, str]
-    reason: str | None
-
-
-def _source_hash(source: Path) -> str:
-    return hashlib.sha256(source.read_bytes()).hexdigest()
-
-
-def load_manifest(manifest_path: Path) -> list[TutorialSpec]:
-    """Load and validate the tutorial manifest."""
-    raw = yaml.safe_load(manifest_path.read_text())
-    if not isinstance(raw, dict) or raw.get("version") != 1:
-        logger.error("Tutorial manifest %s must declare version: 1", manifest_path)
-        raise ValueError("Tutorial manifest must declare version: 1")
-
-    defaults = raw.get("defaults", {})
-    entries = raw.get("tutorials")
-    if not isinstance(defaults, dict) or not isinstance(entries, list):
-        logger.error("Tutorial manifest %s has invalid defaults or tutorials", manifest_path)
-        raise ValueError("Tutorial manifest defaults must be a mapping and tutorials must be a list")
-
-    tutorial_dir = manifest_path.parent
-    specs: list[TutorialSpec] = []
-    seen_names: set[str] = set()
-    for entry in entries:
-        if not isinstance(entry, dict):
-            logger.error("Tutorial manifest entries must be mappings: %r", entry)
-            raise ValueError("Tutorial manifest entries must be mappings")
-
-        name = entry.get("name")
-        execution = entry.get("execution")
-        if not isinstance(name, str) or not name:
-            logger.error("Tutorial manifest entry has an invalid name: %r", name)
-            raise ValueError("Every tutorial must have a non-empty name")
-        if name in seen_names:
-            logger.error("Tutorial manifest contains duplicate name %s", name)
-            raise ValueError(f"Duplicate tutorial name: {name}")
-        if execution not in EXECUTION_MODES:
-            logger.error("Tutorial %s has unsupported execution mode %r", name, execution)
-            raise ValueError(f"Unsupported execution mode for {name}: {execution}")
-
-        source = tutorial_dir / f"{name}.py"
-        if not source.is_file():
-            logger.error("Tutorial source does not exist: %s", source)
-            raise FileNotFoundError(f"Tutorial source does not exist: {source}")
-        if execution in {"cpu", "gpu"}:
-            local_paths = _absolute_local_paths(source)
-            if local_paths:
-                paths = ", ".join(local_paths)
-                logger.error("Executable tutorial %s contains absolute local paths: %s", name, paths)
-                raise ValueError(f"Executable tutorial {name} contains absolute local paths: {paths}")
-
-        reason = entry.get("reason")
-        if execution in {"blocked", "manual"} and not isinstance(reason, str):
-            logger.error("Tutorial %s must explain why execution is %s", name, execution)
-            raise ValueError(f"Tutorial {name} must provide a reason")
-
-        gpu_count = entry.get("gpu_count", 0)
-        if execution == "gpu" and (not isinstance(gpu_count, int) or gpu_count < 1):
-            logger.error("GPU tutorial %s must request at least one GPU", name)
-            raise ValueError(f"GPU tutorial {name} must request at least one GPU")
-
-        timeout_minutes = entry.get("timeout_minutes", defaults.get("timeout_minutes", 30))
-        if not isinstance(timeout_minutes, int) or timeout_minutes < 1:
-            logger.error("Tutorial %s has invalid timeout_minutes %r", name, timeout_minutes)
-            raise ValueError(f"Tutorial {name} must have a positive timeout_minutes")
-
-        minimum_figures = entry.get("minimum_figures", 0)
-        if not isinstance(minimum_figures, int) or minimum_figures < 0:
-            logger.error("Tutorial %s has invalid minimum_figures %r", name, minimum_figures)
-            raise ValueError(f"Tutorial {name} must have a non-negative minimum_figures")
-
-        environment = entry.get("environment", {})
-        if not isinstance(environment, dict) or not all(
-            isinstance(key, str) and isinstance(value, str) for key, value in environment.items()
-        ):
-            logger.error("Tutorial %s has invalid environment %r", name, environment)
-            raise ValueError(f"Tutorial {name} environment must map strings to strings")
-
-        title = entry.get("title")
-        kernel = entry.get("kernel", defaults.get("kernel", "python3"))
-        if not isinstance(title, str) or not isinstance(kernel, str):
-            logger.error("Tutorial %s must have string title and kernel values", name)
-            raise ValueError(f"Tutorial {name} must have string title and kernel values")
-
-        specs.append(
-            TutorialSpec(
-                name=name,
-                title=title,
-                execution=execution,
-                source=source,
-                kernel=kernel,
-                timeout_minutes=timeout_minutes,
-                gpu_count=gpu_count,
-                minimum_figures=minimum_figures,
-                environment=dict(environment),
-                reason=reason,
-            )
-        )
-        seen_names.add(name)
-
-    source_names = {path.stem for path in tutorial_dir.glob("*.py")}
-    unlisted = source_names - seen_names
-    if unlisted:
-        names = ", ".join(sorted(unlisted))
-        logger.error("Tutorial sources are missing from %s: %s", manifest_path, names)
-        raise ValueError(f"Tutorial sources missing from manifest: {names}")
-    return specs
-
-
-def _source_notebook(spec: TutorialSpec) -> nbformat.NotebookNode:
-    notebook = jupytext.read(spec.source)
-    notebook.metadata[GENERATED_METADATA_KEY] = {
-        "execution": spec.execution,
-        "environment": spec.environment,
-        "source": spec.source.name,
-        "source_sha256": _source_hash(spec.source),
-    }
-    return notebook
-
-
 def _validate_executed_notebook(spec: TutorialSpec, notebook_path: Path) -> nbformat.NotebookNode:
     notebook = nbformat.read(notebook_path, as_version=4)
     metadata = notebook.metadata.get(GENERATED_METADATA_KEY, {})
@@ -186,15 +41,6 @@ def _validate_executed_notebook(spec: TutorialSpec, notebook_path: Path) -> nbfo
         logger.error("Executed notebook %s does not match %s", notebook_path, spec.source)
         raise ValueError(f"Executed notebook is stale: {notebook_path}")
     return notebook
-
-
-def _status_cell(spec: TutorialSpec) -> nbformat.NotebookNode:
-    if spec.execution in {"blocked", "manual"}:
-        detail = spec.reason
-    else:
-        detail = f"Run the `{spec.execution}` tutorial workflow to generate validated outputs."
-    text = f"> **Tutorial execution status:** This source-only rendering has not been executed. {detail}"
-    return nbformat.v4.new_markdown_cell(text)
 
 
 def _append_saved_figures(notebook: nbformat.NotebookNode, figure_dir: Path) -> None:

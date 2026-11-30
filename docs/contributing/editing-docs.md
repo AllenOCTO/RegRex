@@ -107,6 +107,13 @@ Tutorials in `tutorials/` are maintained only as Jupytext percent-format `.py`
 scripts. Generated `.ipynb` files and their outputs are build artifacts and
 must not be committed.
 
+For editable local notebooks, run `uv sync --extra notebooks` followed by
+`uv run regrex-tutorials --output-dir tutorials/notebooks`. This exports without
+execution and protects existing notebooks from accidental overwrites. See
+[installation](../getting-started/installation.md#exporting-tutorial-notebooks)
+for GitHub package installs and output-directory options. Continue editing the
+percent-format sources when contributing changes.
+
 Add every tutorial to `tutorials/manifest.yaml`. The manifest records whether
 the tutorial can run on a CPU, requires a GPU, is blocked on non-public data, or
 has external side effects that require manual execution.
