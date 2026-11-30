@@ -37,7 +37,8 @@ import pandas as pd
 import torch
 
 import regrex as rr
-from regrex.interpretation import load_target_metadata, style_track_axis
+from regrex.interpretation import load_target_metadata
+from regrex.plotting import style_axis
 
 zarr_root = Path("data/enformer_barnyard/dataset.zarr")
 output_dir = Path("runs/enformer-human")
@@ -147,7 +148,7 @@ training = rr.experiments.Training(
     learning_rate=5e-4,
     num_workers=0,
     augment=[{"stochastic_shift": {"max_shift": 3, "p_no_shift": 1 / 7}}],
-    seed=2137,
+    seed=42,
     output_dir=output_dir,
     overrides=[
         "optimizer=adam",
@@ -285,7 +286,7 @@ def plot_pretrained_profiles(
         ax.plot(positions_kb, predictions[0, :, track_index], color="tab:blue", label="Pretrained Enformer")
         ax.set_title(metadata.loc[track_index, "description"], fontsize=10)
         ax.set_ylabel("Signal")
-        style_track_axis(ax)
+        style_axis(ax)
     axes[0].legend()
     axes[-1].set_xlabel("Position relative to sequence centre (kb)")
     fig.suptitle(sequence_id)
@@ -334,7 +335,7 @@ plot_pretrained_profiles(
 # | Adam learning rate | 0.0001 with the warmup preset | constant 0.00001 |
 # | Batch size per GPU / accumulation | 1 / 1 | 1 / 1 |
 #
-# Both examples use one GPU, BF16, seed 2137 and activation checkpointing.
+# Both examples use one GPU, BF16, seed 42 and activation checkpointing.
 # The multi-GPU section below identifies the settings to change for your hardware.
 #
 # Set `ZARR_ROOT` to a complete human/mouse barnyard store and `RUN_ROOT` to a
@@ -385,7 +386,7 @@ plot_pretrained_profiles(
 #   - _self_
 #
 # name: enformer_phase1
-# seed: 2137
+# seed: 42
 # learning_rate: 0.0001
 # logger: null
 #

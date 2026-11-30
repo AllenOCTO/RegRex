@@ -8,7 +8,7 @@ hyperparameters described for CREsted's ``dilated_cnn`` zoo architecture.
 Note on regularization
 ----------------------
 The published architecture applies a Keras L2 kernel regularizer (``l2(1e-5)``)
-to each convolution kernel. Set ``kernel_l2=1e-5`` to add the identical
+to each convolution kernel. Set ``regularization.l2.kernels=1e-5`` in training to add the identical
 ``1e-5 * sum(w^2)`` term to the task loss. Keep optimizer ``weight_decay=0``;
 optimizer weight decay has different parameter scope and AdamW is decoupled from
 the adaptive update.
@@ -24,7 +24,7 @@ import torch
 import torch.nn as nn
 from omegaconf import DictConfig
 
-from regrex.models.base import BaseModel, ModelConstraints
+from regrex.models.base import BaseModel, KernelGroup, ModelConstraints
 from regrex.models.pooling import masked_mean
 from regrex.utils.crop_geometry import center_crop_bounds
 from regrex.utils.logger import setup_logger
@@ -90,9 +90,6 @@ class DilatedCNN(BaseModel):
         (fan-in, ReLU gain) with zeroed biases — the PyTorch equivalent of the
         Keras ``he_normal`` initializer named in CREsted's published
         ``dilated_cnn`` description.
-    kernel_l2
-        Coefficient for explicit L2 regularization of convolution kernels only.
-        ``0.0`` disables explicit regularization.
     """
 
     # Global average pooling: one output bin at 1 bp per bin. The minimum input length
@@ -131,20 +128,13 @@ class DilatedCNN(BaseModel):
         output_activation: dict | DictConfig | None,
         dense_bias: bool,
         weight_init: str | None = None,
-        kernel_l2: float = 0.0,
     ):
         super().__init__()
-
-        if kernel_l2 < 0:
-            msg = f"kernel_l2 must be non-negative, got {kernel_l2}"
-            logger.error(msg)
-            raise ValueError(msg)
 
         self._input_length = input_length
         self._num_classes = num_classes
         self._target_names = list(target_names) if not isinstance(target_names, list) else target_names
         self._output_bins = output_bins
-        self.kernel_l2 = kernel_l2
 
         if self._output_bins != 1:
             msg = (
@@ -296,16 +286,10 @@ class DilatedCNN(BaseModel):
         """
         return True
 
-    def regularization_loss(self) -> torch.Tensor:
-        """Return Keras-style L2 regularization over convolution kernels only."""
-        if self.kernel_l2 == 0:
-            return self.first_conv.weight.new_zeros(())
-        squared_norm = self.first_conv.weight.square().sum()
-        for layer_module in self.dil_layers:
-            layer_dict = cast(nn.ModuleDict, layer_module)
-            conv = cast(nn.Conv1d, layer_dict["conv"])
-            squared_norm = squared_norm + conv.weight.square().sum()
-        return self.kernel_l2 * squared_norm
+    @property
+    def regularization_groups(self) -> Mapping[str, tuple[KernelGroup, ...]]:
+        """Declare stem and dilated convolution kernels, excluding the dense readout."""
+        return {"kernels": (KernelGroup(("first_conv", "dil_layers"), module_types=(nn.Conv1d,)),)}
 
     @property
     def freezing_structure(self) -> dict[str, list[str]]:
@@ -459,6 +443,7 @@ class DilatedCNN(BaseModel):
                 raise ValueError(msg)
             # Match x's device and dtype: the mask may arrive on CPU while x is on GPU.
             mask = content_mask.unsqueeze(1).to(device=x.device, dtype=x.dtype)  # (B, 1, L)
+            has_content = (mask > 0).any(dim=2).squeeze(1)  # (B,), before the pool and crops
 
         # First conv block
         x = self.first_conv(x)
@@ -505,6 +490,20 @@ class DilatedCNN(BaseModel):
         # GAP -> linear -> activation. With a content mask, average over real
         # positions only (de-diluted); otherwise the plain unmasked mean.
         if mask is not None:
+            # A row whose content lies entirely in the receptive-field margin cropped above
+            # would be pooled over nothing and predicted from the bias alone, while the
+            # support mask (a fact about the data) still supervises it. Refuse such rows.
+            # An all-fill row has nothing to see and is excluded downstream, so it passes.
+            hidden = has_content & ~(mask.squeeze(1) > 0).any(dim=1)
+            if hidden.any():
+                rows = torch.nonzero(hidden).flatten().tolist()
+                msg = (
+                    f"Rows {rows} have content only in the receptive-field margin that DilatedCNN "
+                    "crops before pooling, so their prediction cannot depend on it. Trim the fill so "
+                    "the content reaches the pooled region, or drop these rows."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
             x = masked_mean(x, mask, dim=2)  # (B, num_filters)
         else:
             x = self.gap(x).squeeze(-1)  # (B, num_filters)

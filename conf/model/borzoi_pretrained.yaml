@@ -1,8 +1,10 @@
 _target_: regrex.models.borzoi.BorzoiWrapper.from_pretrained
 model_name: johahi/borzoi-replicate-0
+revision: 521db103372769581b8d1d616e6a3b496da490c5  # Hub commit; the loader verifies every saved tensor
 targets_dir: null  # Use default data directory
 
 # Architecture specs for the published Borzoi model
 input_length: 196608  # Input sequence length in base pairs
 bin_size: 32          # Base pairs per output bin
 output_bins: 6144     # Number of output bins
+use_checkpointing: false  # true recomputes activations in backward to save memory when fine-tuning

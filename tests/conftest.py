@@ -5,10 +5,13 @@ far more memory, disk or network than an ordinary runner has. Such tests are col
 normally, so ``-m`` selection still sees them, but without ``--run-heavy`` they are
 skipped before any fixture runs. ``-m heavy`` alone therefore selects them without
 running them. Resource requirements and commands are in
-``docs/guides/training_acceptance.md``.
+``docs/contributing/training-acceptance.md``.
 """
 
+from collections.abc import Iterator
+
 import pytest
+import torch
 
 pytest_plugins = ["pytester"]  # the policy's own tests run small inner pytest sessions
 
@@ -52,3 +55,17 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         reason = heavy_skip_reason(mark, item)  # validated even when heavy tests run
         if not run_heavy:
             item.add_marker(pytest.mark.skip(reason=reason))
+
+
+@pytest.fixture(autouse=True)
+def _restore_torch_threads() -> Iterator[None]:
+    """Undo a test's change to torch's intra-op thread count.
+
+    numba's parallel kernels (``regrex.utils.sequence_shuffle``) start an OpenMP pool sized to
+    the CPU count, which raises ``torch.get_num_threads()`` for the rest of the process. A later
+    test that compares in-process training with a fresh subprocess bit for bit then fails.
+    """
+    threads = torch.get_num_threads()
+    yield
+    if torch.get_num_threads() != threads:
+        torch.set_num_threads(threads)

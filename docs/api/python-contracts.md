@@ -1,19 +1,15 @@
-# Python API contracts (contract-only scaffold)
+# Python API contracts
 
-**Status: contracts, with the runnable surface in `regrex.experiments`.** `Data`, `Model`, `Task`,
-`TrainingResult`, `TrainingStageResult`, `TargetMetadata`, `ContributionScores` and `contributions`
-are importable from `regrex`, alongside `set_config_dirs`; `regrex.experiments.Training` runs training
-([Training declaration and preview](#training-declaration-and-preview)). The value records,
-[stored Data access](#stored-data-access), [in-memory Data](#in-memory-data),
-[Model declarations](#model-declarations) and [Task declarations](#task-declarations)
-are implemented. `set_config_dirs` stores validated global defaults, which `Data(config=...)`, `Model` and
-`Task` declarations consume. Every other constructor, factory, operation and property on
-`Data` and `Model` logs and raises `NotImplementedError`, as does
-filtered `Task.list`. Apart from Data, Model, Task and `Training`, they do not compose
-Hydra, read checkpoints or build models; only `Training.run` trains or creates
-directories, only `Task` and `Training` export YAML, and only Data and `Training.run`
-read stored or supplied values. The existing CLI/runtime is unchanged; this page
-describes the approved target behavior for future runtime work.
+`Data`, `Model`, `Task`, `TrainingResult`, `TrainingStageResult`, `TargetMetadata`, `ContributionScores`
+and `contributions` are importable from `regrex`, alongside `set_config_dirs`;
+`regrex.experiments.Training` runs training on the CLI's core path
+([Training declaration and preview](#training-declaration-and-preview)). This page specifies their
+behavior. `set_config_dirs` stores validated global defaults, which `Data(config=...)`, `Model` and
+`Task` declarations consume.
+
+Not implemented: `Data.load`, `Data.to_xarray` and `Data.describe` log and raise
+`NotImplementedError`, as do `Training(two_stage=...)`, `Training(resume=...)` and two-stage
+training setups.
 
 Root API declarations and module exports (`evaluation`, `generating`, `hub`, `models`,
 `training`, `utils`) import on access. Plain `import regrex` does not load the API
@@ -64,7 +60,7 @@ collision; the zoo index stays bundled-only. They are exported as
 path-based YAML factories restore recorded configuration and search directories, rather than reinterpreting an export using new global
 defaults. The global setting and internal capture/composition are implemented;
 `Data(config=...)`, `Model`, `Task`, `Task.list`, `Training` and the YAML factories use them, while the other
-constructors do not yet. An explicit
+constructors do not. An explicit
 capture and a `hydra.searchpath` specification in the same composition fail rather
 than silently combining.
 
@@ -90,7 +86,7 @@ allowed only when every duplicate row has a complete real and distinct
 duplicates are rejected. Short DNA sequences at distinct genomic loci can
 legitimately match, which is why auto mode does not enforce blanket DNA
 uniqueness. `"allow"` and `"reject"` explicitly override this rule. A persisted
-store will record and verify the selected policy.
+store records and verifies the selected policy.
 `target_metadata` is keyed by target array name (`"target"` for an unnamed array)
 and requires `kind` as one of `counts`, `continuous`, `binary` or `categorical`;
 categorical targets also require `class_order`. Scientific kind, class order and
@@ -127,7 +123,7 @@ loading never generates new splits. Target masking and normalization are deferre
 
 `Data(path)` opens an existing RegRex Zarr store, or a directory containing exactly one,
 from metadata only. Opening fails when a species has no registered tracks annotation, or
-when that annotation's row count differs from the target's C tracks. These parts run today:
+when that annotation's row count differs from the target's C tracks. Stored Data supports:
 
 ```python
 data = Data("dataset.zarr")
@@ -186,8 +182,8 @@ view.isel(sequences=[0])      # the first row of this view: seq_9
 Opening and species selection read no values. Sequence selection needs the verified
 `sequences` table, so its first use scans stored DNA as above; track selection reads
 only the tracks table. `seq` and `target` read only the selected rows and tracks.
-`describe`, `load`, `to_xarray` and `to_zarr` still raise `NotImplementedError` on
-stored Data. `Data(path)` with `config_dirs` or config parameters raises `TypeError`;
+`describe`, `load` and `to_xarray` raise `NotImplementedError`. `Data(path)` with `config_dirs`
+or config parameters raises `TypeError`;
 use [`Data(config=...)`](#configured-data-split-views-and-replay) instead.
 
 #### Stored scientific metadata
@@ -221,8 +217,24 @@ Data("dataset.zarr").preview()["species"]["mouse"]["undeclared"]  # e.g. ("stran
   most one such variable is allowed, and only on tracks.
 - `has_target_mask` is true when the sequence annotation has `left_pad`, `right_pad`,
   `tgt_n_left_invalid` and `tgt_n_right_invalid`, so the loader emits `target_mask`. When
-  false, no explicit geometric mask is provided and training derives one from
-  `content_mask`. Incomplete sets fail at open with the loader's rules.
+  false, no explicit geometric mask is provided. Incomplete sets fail at open with the
+  loader's rules.
+- Training supervises a stored value only when two facts agree: the assay validity
+  `target_mask`, when the loader emits one, and the input support reduced from
+  `content_mask` by the model's declared output geometry. A scalar model pools its
+  input, so any content in the scored region (the whole window, or the measured interval when
+  `target_coordinates` record one) supports its one prediction wherever the fill lies; a profile bin
+  needs essentially all of its bases, including the single bin of a one-bin profile; a
+  one-bin output without `ModelConstraints.output_geometry` is refused. An all-fill row
+  stays out of the loss even when its value is marked valid, so an invalid (NaN) value there
+  never reaches the target checks, while a NaN in a supervised bin stops the run. The logged
+  `train__loss` and `val__loss` epoch means weight each batch by its supervised values (or
+  windows, for a structure-aware loss), not by its row count. `DilatedCNN` refuses a row
+  whose content lies only in the receptive-field margin it crops before pooling: the data
+  rule would supervise it, but its prediction could not depend on the content. Training-time
+  metrics apply the same mask: row-level metrics (scalar correlation, CCC, zero penalty,
+  classification) drop rows with no supervised value, and per-sequence correlation ignores
+  excluded bins, including invalid values stored there.
 - Undeclared metadata still opens and previews: `preview()` reports `kind: None` or
   `stranded: None` and lists the field in `undeclared`. `target_metadata` and `stranded` raise
   `ValueError` naming the species, arrays and the declaring call. Invalid declarations
@@ -328,8 +340,15 @@ subset.config
 - In-memory Data supports `split` and `preview`, but `config` raises `ValueError` naming
   the persistence requirement; nothing is saved implicitly.
 
-Training/inference adapters for this mapping and loader execution of `selection` are later
-work; the existing training CLI does not read `selection`.
+`ZarrDataModule`, `Training` and the training CLI honour `selection`. Selected target columns
+are read directly from Zarr, not loaded in full and sliced afterwards. Track labels, model
+output size and per-track transform parameters follow the view's track order.
+For sequences, the loader computes the split, intersects it with the selected rows in view
+order, then applies any specificity filter. Training rejects empty selections or a selection
+with no training rows; an empty validation/test intersection is skipped by the loader.
+With reverse-complement augmentation enabled, a selected stranded track must include its
+partner; pairing indices are remapped to the selected track order. Published derived target
+arrays must match the full source track order before selection is applied.
 
 ### In-memory Data
 
@@ -495,8 +514,8 @@ Model("crested").target_names                     # ValueError: filled from Data
   source checkpoint; reloading then replaces them with the saved weights, so `Model.from_checkpoint` returns
   the trained outputs, never the selection reapplied.
 - `training_config` and `provenance` return the run config and provenance saved with a
-  checkpoint, and are `None` when none was saved. No current checkpoint format saves
-  them, so they are `None` for every Model today.
+  checkpoint, and are `None` when none was saved. Every checkpoint the training runner writes
+  carries them (see `regrex.training.run_metadata`).
 
 `Model.from_checkpoint(path, checkpoint_source="auto")` loads now, without another
 training run, using the same resolver and loaders; each call loads another module,
@@ -531,9 +550,12 @@ predictions = outputs["human"]                     # single-species models retur
 
 <!-- end pretrained-models-table -->
 
-Enformer and Borzoi carry human and mouse heads: their `module(x)` returns a species
-dict, `forward_onehot(x, species=...)` selects one head, and consumers such as
-`contributions` take `species=`. A load that cannot reach its weights raises the
+Enformer carries human and mouse heads. A pretrained Borzoi carries only the heads
+whose saved tensors its artifact holds, each verified on load: the `borzoi-pretrained*`
+replicates are human-only (no trained mouse head), and `johahi/borzoi-replicate-0-mouse`
+is mouse-only. Their `module(x)` returns a species dict keyed by those heads,
+`forward_onehot(x, species=...)` selects one head, and consumers such as
+`contributions` take `species=`; a species without a head raises. A load that cannot reach its weights raises the
 Hub's or the wrapper's own `OSError` with a note naming the source and the likely
 causes. An operating-system failure during a download, such as a full disk or an
 unwritable cache directory, and any error from a config whose loader reads a local
@@ -552,8 +574,8 @@ what was built or loaded. Editing weights in place, replacing a parameter or cha
 buffer such as batch-norm statistics breaks replay until the weights are saved as a
 checkpoint and loaded with `from_checkpoint`; a borrowed module never replays. The
 check compares content digests taken at build/load time, so it does not depend on how
-the edit was made; it never resets or saves the model. It is internal until
-experiment export uses it.
+the edit was made; it never resets or saves the model. A `Training` whose Model cannot
+replay lists the reason among its export blockers.
 
 ### Task declarations
 
@@ -659,9 +681,10 @@ follow the configured or borrowed loss, including subclasses of a borrowed loss;
 rows containing only 0 or 1 with exactly one entry equal to 1, not soft-label
 distributions. Before the first batch, the declared `class_order` must equal the
 loaded training dataset's track axis, in order; this checks the declared order, not
-whether classes were relabelled consistently before the store was written. Every training
-and validation row must be supervised, with no scalar bin invalid in `target_mask`
-or, without one, the content mask, until classification metrics consume the mask.
+whether classes were relabelled consistently before the store was written. A row whose
+scalar bin is invalid in `target_mask` or, without one, in the content mask (an all-fill
+window) is excluded: it reaches neither the loss nor the classification metrics, and its
+target is not checked.
 
 #### Typed recipes
 
@@ -695,14 +718,14 @@ and fixes the capability metadata, which no external preset may declare or chang
 `InferenceTask.list`, `preview`, `requires`, `to_yaml` and `from_yaml` follow `Task`;
 loading YAML of the other recipe family fails and names the right class.
 
-Declaring an inference recipe runs nothing. These recipes have no CLI entrypoint
-yet: `regrex-inference` and `regrex-interpret` reject `method=predict` and
-`method=dilated_cnn_embeddings` before loading a model. The operations that bind
-recipes to a Model and Data are not part of `regrex.experiments` yet.
+Declaring an inference recipe runs nothing. These recipes have no CLI entry point:
+`regrex-inference` and `regrex-interpret` reject `method=predict` and
+`method=dilated_cnn_embeddings` before loading a model, and `regrex.experiments` has no
+operation that binds them to a Model and Data.
 
 ## Training declaration and preview
 
-**Status: implemented for single-stage runs.** `regrex.experiments.Training` binds a `Model`,
+`regrex.experiments.Training` runs single-stage training. It binds a `Model`,
 `Data` and a `Task` into one run on the CLI's training configuration. It composes,
 previews, exports YAML and runs on the same core path as `python -m regrex.train`
 ([Running](#running)).
@@ -727,7 +750,7 @@ checkpoint (`Model(..., checkpoint=...)` or `Model.from_checkpoint`) and `defaul
 declaration without weights; preview records which. A borrowed `Model.from_module` gives no
 weight origin, so it needs `config=` explicitly. These rules apply to the final config, after
 overrides and when reading YAML: finetuning settings fail for a Model without weights, and
-`two_stage.enabled` fails until staged execution exists. `two_stage=` and `resume=` raise
+`two_stage.enabled` fails because staged execution is not implemented. `two_stage=` and `resume=` raise
 `NotImplementedError`.
 
 ### Composition and precedence
@@ -781,7 +804,7 @@ override changes the execution checks too. Training also fails when the Data cho
 rows have no train or no validation rows under that split, when it selects no sequences or
 tracks, and when the task's `target_array` is a `target__*` array
 without a materialization record: `Data.target` reads such arrays, but the training loader
-needs the record for their track order (D37). With a live module, `freezing` groups are
+needs the record for their track order. With a live module, `freezing` groups are
 checked against its `freezing_structure`.
 
 ### Preview
@@ -831,9 +854,9 @@ behind the CLI, and returns a `TrainingResult` with one stage, `train`:
 
 Every unmasked target must be finite (`targets.finite`), for any task. Execution checks from
 preview's `pending` list are enforced too: target requirements (`targets.finite_nonnegative`,
-`targets.integer_counts` for counts targets, `targets.one_hot`) and every scalar target bin
-being supervised (`target_mask.valid_scalar_bins`) on every training and validation batch,
-before it reaches the loss, an optimizer step or a metric; `predictions.nonnegative` on every
+`targets.integer_counts` for counts targets, `targets.one_hot`) on the supervised targets of
+every training and validation batch, before it reaches the loss, an optimizer step or a
+metric; `predictions.nonnegative` on every
 forward pass; the declared `class_order` against the loaded training dataset's track axis
 (`targets.class_order_labels`, re-read from the store at datamodule setup), train and
 validation rows on the split whose track axis is the built model's `target_names` in order
@@ -1071,7 +1094,7 @@ ism = rr.contributions(model, peaks, tracks="Microglia", method="ism", positions
 
 | `method` | Scores | Options |
 |---|---|---|
-| `"integrated_gradients"` | `g_c - sum_d r_d g_d` averaged over baselines *r*; observed scores sum to `f(x) - mean f(r)` | `baseline_type` (`"dinucleotide_shuffle"`, `"shuffle"`, `"zeros"`), `num_baselines`, `num_steps`, `seed` |
+| `"integrated_gradients"` | `g_c - sum_d r_d g_d` averaged over baselines *r*; observed scores sum to `f(x) - mean f(r)` | `baseline_type` (`"dinucleotide_shuffle"`, `"shuffle"`, `"zeros"`), `gap_handling` (`"segment"`, `"join"`), `num_baselines`, `num_steps`, `seed` |
 | `"saliency"` | input gradient; observed = gradient × input | none |
 | `"ism"` | prediction change per substitution, mean-centred over the four bases | `positions` window |
 
@@ -1095,11 +1118,24 @@ tracks are nearly free only for ISM.
 
 Expected integrated gradients compares against dinucleotide-shuffled baselines by default:
 they keep the sequence's dinucleotide composition, so CpG and other dinucleotide content does
-not itself score as signal. A plain `"shuffle"` keeps only base
-composition. Both shuffle the A/C/G/T positions joined across any interior N, so a baseline
-can contain dinucleotides that span an N in the input.
-Repeated valid references are accepted, including identity-only shuffles for homopolymers
-and short sequences; lack of shuffle diversity does not abort a batch.
+not itself score as signal. A plain `"shuffle"` keeps only base composition. Both shuffles
+move only scored positions; N, padding and fill are copied unchanged. A dinucleotide shuffle
+samples uniformly among the strings with the same adjacent-pair counts and end bases.
+
+`gap_handling` sets how N, padding and fill split the scored bases:
+
+| `gap_handling` | Shuffled unit | Kept |
+|---|---|---|
+| `"segment"` (default) | each contiguous run of scored bases on its own | per run: base composition; for `"dinucleotide_shuffle"` also the run's end bases and pair counts, so every adjacent pair of the sequence, including pairs that touch a gap, keeps its count |
+| `"join"` | the scored bases read in order as one sequence, written back to their positions | composition (and for `"dinucleotide_shuffle"` pair counts) of that joined sequence only; a base can move across a gap, so pairs next to a gap may change |
+
+Under `"segment"`, a dinucleotide shuffle cannot change a run of three or fewer bases, so
+references for sequences with many N or fill gaps move fewer positions. Baselines are a
+function of the seed, the sequence and its scored positions; repeated valid references are accepted, including references
+identical to the input for homopolymers and short runs. When more than half the scored
+positions equal the input in every shuffled baseline, a warning reports the observed
+fraction. That fraction describes the drawn references; it does not prove a position
+cannot move.
 
 ### Migrating from earlier contribution scores
 
@@ -1111,13 +1147,14 @@ recompute them.
 | Integrated-gradients scores whose observed bases did not sum to the prediction change | Projected hypothetical scores; observed scores sum to `f(x) - mean f(r)` up to `completeness_residual` |
 | `saliency_map` returned gradient × input | It returns the gradient; `observed_scores` gives gradient × input |
 | `baseline_type="random"`, shuffling every position including padding | `"shuffle"` or `"dinucleotide_shuffle"` (default), holding N and padding fixed |
+| Shuffles joined the A/C/G/T bases across interior N and fill | `gap_handling="segment"` (default) shuffles each run separately; `gap_handling="join"` keeps joining, with different draws for the same seed |
 | `in_silico_mutagenesis` mutated N | N and padding are never mutated and score zero |
 | CLI `mutagenesis` returned raw deltas, so logos were empty | Mean-centred deltas (`center_ism`) |
 
 ## Usage
 
-The approved interface, as it runs today (single stage; see
-[Running](#running) for what `run()` checks and restores):
+A single-stage run end to end (see [Running](#running) for what `run()` checks and
+restores):
 
 ```python
 import regrex as rr
@@ -1141,13 +1178,11 @@ from_file = rexp.Training(
 )
 ```
 
-`result.stages` holds the one `train` stage until staged runs (`stages`, `resume="auto"`) land;
-`result.stages["train"].load_model()` then selects that stage's best checkpoint.
+`result.stages` holds the one `train` stage, because `Training` runs a single stage;
+`result.stages["train"].load_model()` selects that stage's best checkpoint.
 
-For small MPRA/classification inputs, the approved target is
+For small MPRA/classification inputs, build the Data in memory with
 `Data.from_arrays(seq, targets, tracks=track_table, sequences=sequence_table,
 species="human", target_metadata={"target": {"kind": "continuous"}})`.
 Keep the new object returned by `.to_zarr(path)` for exportable use; the original
-in-memory Data is unchanged. Tutorial migration, config/runtime implementation,
-and the separate interpretation prerequisite are outside this contract-only
-surface.
+in-memory Data is unchanged.

@@ -2,6 +2,7 @@
 # Finetuning a pretrained backbone: Adam with linear warmup, one stage that trains only
 # the new head. The checkpoint and head are chosen by the calling config.
 defaults:
+  - /regularization: default
   - /trainer: default
   - /optimizer: adam
   - /scheduler: warmup

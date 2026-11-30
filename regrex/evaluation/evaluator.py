@@ -4,7 +4,9 @@ Iterates over manifest entries, loads models and data, runs predictions,
 computes metrics, and produces a tidy results DataFrame.
 """
 
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import cast
 
@@ -13,9 +15,10 @@ import pandas as pd
 import torch
 from hydra.errors import HydraException
 from hydra.utils import instantiate
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig, OmegaConf, open_dict
 
 from regrex._config import _compose_config, _config_root
+from regrex.evaluation.accessibility import write_accessibility_report
 from regrex.evaluation.manifest import (
     EvalEntry,
     EvaluationManifest,
@@ -31,6 +34,7 @@ from regrex.evaluation.metrics_registry import (
 )
 from regrex.evaluation.predictor import (
     PredBundle,
+    _resolve_prediction_routes,
     inverse_transform_bundle,
     predict_and_cache,
     resolve_inverse_transform,
@@ -38,6 +42,7 @@ from regrex.evaluation.predictor import (
 from regrex.evaluation.score_source import build_score_source
 from regrex.evaluation.validated_enhancers import (
     ValidatedEnhancerResult,
+    entry_plot_subdirs,
     finalize_validated_enhancer_entry,
     score_validated_enhancer_entry,
     supported_labels,
@@ -65,14 +70,23 @@ class EvaluationResults:
     validated_enhancer: ValidatedEnhancerResult | None = None
 
 
-def _resolve_data_config(dataset_name: str, seed: int, datamodule: str | None = None) -> DictConfig:
+def _resolve_data_config(
+    dataset_name: str,
+    seed: int,
+    datamodule: str | None = None,
+    *,
+    data_overrides: Mapping[str, object] | None = None,
+) -> DictConfig:
     """Compose a dataset and its explicit loading preset without changing Hydra state.
 
     Args:
-        dataset_name: Name matching a YAML file under ``conf/data/``.
+        dataset_name: Name of a ``conf/data/*`` config.
         seed: Random seed to interpolate into the config.
         datamodule: Loading preset from ``conf/datamodule/``. Required for dataset-only
             configs; omit when the data config already defines a complete datamodule.
+        data_overrides: Entry-specific data settings merged into the composed ``data`` node
+            before its interpolations resolve, so a derived setting such as
+            ``${data.batch_size}`` sees the overridden value.
 
     Returns:
         Resolved DictConfig for the data module.
@@ -107,6 +121,10 @@ def _resolve_data_config(dataset_name: str, seed: int, datamodule: str | None = 
             msg = f"data={dataset_name} requires an explicit datamodule loading selector."
         logger.error(msg)
         raise ValueError(msg)
+    if data_overrides:
+        # Entry overrides may add datamodule parameters the preset leaves at their defaults.
+        with open_dict(cfg):
+            cfg.merge_with({"data": dict(data_overrides)})
     resolved = OmegaConf.to_container(cfg.data, resolve=True)
     return cast(DictConfig, OmegaConf.create(resolved))
 
@@ -114,6 +132,39 @@ def _resolve_data_config(dataset_name: str, seed: int, datamodule: str | None = 
 #: Value of the ``reporting_space`` result column for each space metrics can be computed in.
 MODEL_SPACE = "model"
 COVERAGE_SPACE = "coverage"
+
+
+def _eval_track_indices(target_names: Sequence[str], eval_tracks: list[str], species: str | None) -> list[int]:
+    """Resolve an ordered panel without guessing among missing or duplicate model names."""
+    counts = Counter(target_names)
+    missing = [name for name in eval_tracks if counts[name] == 0]
+    if missing:
+        msg = f"Unknown eval_tracks for species {species!r}: {missing}; use names from the model's target_names."
+        logger.error(msg)
+        raise ValueError(msg)
+    ambiguous = [name for name in eval_tracks if counts[name] > 1]
+    if ambiguous:
+        msg = f"eval_tracks are ambiguous for species {species!r}: duplicate model target names {ambiguous}."
+        logger.error(msg)
+        raise ValueError(msg)
+    positions = {name: index for index, name in enumerate(target_names)}
+    return [positions[name] for name in eval_tracks]
+
+
+def _select_eval_tracks(bundle: PredBundle, eval_tracks: list[str] | None) -> PredBundle:
+    """Select the same track panel from every view without altering the cached bundle."""
+    if eval_tracks is None:
+        return bundle
+    indices = _eval_track_indices(bundle.target_names, eval_tracks, bundle.species)
+    return replace(
+        bundle,
+        preds=bundle.preds[..., indices],
+        targets=bundle.targets[..., indices],
+        mask=bundle.mask[..., indices],
+        preds_collapsed=bundle.preds_collapsed[..., indices],
+        targets_collapsed=bundle.targets_collapsed[..., indices],
+        target_names=list(eval_tracks),
+    )
 
 
 def _compute_metrics_for_bundle(
@@ -152,7 +203,20 @@ def _compute_metrics_for_bundle(
             value_np = value.cpu().numpy()
 
         elif spec.engine == "numpy":
-            metric_result = compute_numpy_metric(spec, bundle.preds_collapsed, bundle.targets_collapsed)
+            # The supervision mask is uniform across tracks, so a row either has a
+            # supervised value for every track or for none; collapsed rows without
+            # one are not observations and must not enter the metric as (0, 0).
+            valid_rows = bundle.mask.reshape(bundle.mask.shape[0], -1).any(axis=1)
+            if not valid_rows.all():
+                logger.info(
+                    "Metric '%s': dropping %d of %d rows with no supervised value",
+                    metric_name,
+                    int((~valid_rows).sum()),
+                    valid_rows.size,
+                )
+            metric_result = compute_numpy_metric(
+                spec, bundle.preds_collapsed[valid_rows], bundle.targets_collapsed[valid_rows]
+            )
             if isinstance(metric_result, (int, float)):
                 value_np = np.array([metric_result])
             else:
@@ -243,10 +307,35 @@ def _run_stage1_evaluation(
         logger.info("  Dataset: %s", entry.dataset)
         logger.info("  Splits: %s", entry.splits)
         logger.info("  Metrics: %s", entry.metrics)
+        if entry.eval_tracks is not None:
+            logger.info("  Evaluation tracks: %s", entry.eval_tracks)
 
         model = load_model(entry.model, device=str(device))
+        if entry.eval_tracks is not None:
+            if "pearson_specificity" in entry.metrics and len(entry.eval_tracks) < 2:
+                msg = "pearson_specificity requires at least two eval_tracks."
+                logger.error(msg)
+                raise ValueError(msg)
+            multiclass_metrics = [
+                name
+                for name in entry.metrics
+                if name in METRIC_REGISTRY
+                and getattr(METRIC_REGISTRY[name].torchmetrics_class, "task", None) == "multiclass"
+            ]
+            for route in _resolve_prediction_routes(model, entry.eval_species):
+                indices = _eval_track_indices(route.target_names, entry.eval_tracks, route.species)
+                if multiclass_metrics and len(indices) != len(route.target_names):
+                    msg = (
+                        f"eval_tracks cannot exclude classes for multiclass metrics {multiclass_metrics} "
+                        f"(species {route.species!r}); use the full target vocabulary or separate entries."
+                    )
+                    logger.error(msg)
+                    raise ValueError(msg)
 
-        data_cfg = _resolve_data_config(entry.dataset, seed, datamodule=entry.datamodule)
+        data_cfg = _resolve_data_config(
+            entry.dataset, seed, datamodule=entry.datamodule, data_overrides=entry.data_overrides
+        )
+        resolved_data = cast(dict[str, object], OmegaConf.to_container(data_cfg, resolve=True))
         datamodule = instantiate(data_cfg)
         needs_train_val = any(s in ("train", "val") for s in entry.splits)
         if needs_train_val:
@@ -262,12 +351,13 @@ def _run_stage1_evaluation(
             device=device,
             cache_dir=cache_dir,
             model_reference=entry.model,
-            data_config=cast(dict[str, object], OmegaConf.to_container(data_cfg, resolve=True)),
+            data_config=resolved_data,
             species_list=entry.eval_species,
             use_cache=use_cache,
         )
 
         for bundle in bundles.values():
+            bundle = _select_eval_tracks(bundle, entry.eval_tracks)
             # Optionally score in raw coverage space. Applied after caching so the cache always
             # holds native model output and its identity is independent of the reporting space.
             # Each bundle is already one (split, head), so invert it in its own species/vocabulary.
@@ -300,6 +390,35 @@ def _run_stage1_evaluation(
 
             metric_results = _compute_metrics_for_bundle(bundle, entry.metrics, device, metric_batch_size)
 
+            if entry.accessibility is not None:
+                per_track = write_accessibility_report(
+                    bundle,
+                    entry.accessibility,
+                    output_dir=Path(cfg.get("output_dir", "eval_output")),
+                    entry_name=entry.name,
+                    model_reference=entry.model,
+                    dataset=entry.dataset,
+                    reporting_space=reporting_space,
+                    seed=seed,
+                    data_config=resolved_data,
+                    inverse_transform=transform.record.to_dict() if transform is not None else None,
+                )
+                for metric in ("pearson", "spearman"):
+                    values = per_track[metric].dropna().to_numpy()
+                    metric_results.append(
+                        {
+                            "metric": f"accessibility_{metric}",
+                            "mean": float(values.mean()) if values.size else float("nan"),
+                            "median": float(np.median(values)) if values.size else float("nan"),
+                            "std": float(values.std()) if values.size else float("nan"),
+                            "n_tracks": len(per_track),
+                            "target_names": per_track["track"].tolist(),
+                            "reporting_space": (
+                                f"log1p({reporting_space})" if entry.accessibility.log_transform else reporting_space
+                            ),
+                        }
+                    )
+
             for result in metric_results:
                 all_rows.append(
                     {
@@ -312,10 +431,10 @@ def _run_stage1_evaluation(
                         "median": result["median"],
                         "std": result["std"],
                         "n_tracks": result["n_tracks"],
-                        "target_names": list(bundle.target_names),
+                        "target_names": result.get("target_names", list(bundle.target_names)),
                         # Values from different spaces are not comparable, and nothing else in
                         # the row distinguishes them.
-                        "reporting_space": reporting_space,
+                        "reporting_space": result.get("reporting_space", reporting_space),
                     }
                 )
 
@@ -397,7 +516,9 @@ def _finalize_scored_entries(scored_entries: list, output_dir: Path) -> Validate
     finalized against the enhancer IDs (and, when requested, target labels)
     retained by every member of that cohort. Membership, the shared sets and
     every per-entry result depend only on the declared cohorts, not on entry
-    order; output rows follow manifest order.
+    order; output rows follow manifest order. Each entry's figures go to its own
+    directory from :func:`entry_plot_subdirs`, so entries whose names share a
+    basename (the same model in two cohorts) never overwrite each other.
 
     Args:
         scored_entries: Scored entries (``_ScoredEntry``) in manifest order.
@@ -417,6 +538,7 @@ def _finalize_scored_entries(scored_entries: list, output_dir: Path) -> Validate
         shared_labels_by_cohort[cohort] = _resolve_shared_labels(members, [member.entry for member in members])
         shared_ids_by_cohort[cohort] = _resolve_shared_enhancer_ids(members, cohort)
 
+    plots_subdirs = entry_plot_subdirs(scored.entry.name for scored in scored_entries)
     results: list[ValidatedEnhancerResult] = []
     for scored in scored_entries:
         cohort = scored.entry.cohort
@@ -432,6 +554,7 @@ def _finalize_scored_entries(scored_entries: list, output_dir: Path) -> Validate
                 output_dir=output_dir,
                 shared_labels=shared_labels,
                 shared_enhancer_ids=shared_enhancer_ids,
+                plots_subdir=plots_subdirs[scored.entry.name],
             )
         )
 

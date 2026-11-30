@@ -1,8 +1,7 @@
 """Tests for the three concrete Splitter strategies.
 
 All tests work on a tiny in-memory DataFrame or a raw numpy array — no CSV or
-datamodule instantiation needed.  This is the payoff of moving validation and split
-logic into self-contained dataclasses.
+datamodule instantiation needed, because splitters validate and split on their own.
 """
 
 from __future__ import annotations

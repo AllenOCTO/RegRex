@@ -74,6 +74,16 @@ def test_deterministic_rc_keeps_channel_meaning(tmp_path, bins, stranded):
     torch.testing.assert_close(sample["target"], expected)
 
 
+@pytest.mark.parametrize("indices", [[2], [1, 2, 0]])
+def test_selected_strands_drive_training_requirements(tmp_path, indices):
+    module, target = _module(tmp_path, strands=["+", "-", "."], pair=[1, 0, 2], setup=False)
+    module.selection = {"zarr_root": module.zarr_root, "species": "human", "tracks": indices}
+    module.setup("train")
+    validate_data_requirements(_config(rc=(False,) if indices == [2] else (True,)), module)
+    partners = [2] if indices == [2] else [0, 2, 1]
+    torch.testing.assert_close(module.train_dataset[0]["target"], target.flip(0)[:, partners])
+
+
 @pytest.mark.parametrize("bins", [1, 4])
 @pytest.mark.parametrize("pair", [None, [0, 1, 2], [1, 0, 2]])
 def test_unstranded_rc_requires_self_pairing_when_present(tmp_path, bins, pair):

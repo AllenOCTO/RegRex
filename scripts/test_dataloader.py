@@ -44,7 +44,7 @@ def main(cfg: DictConfig):
     if isinstance(species_list, str):
         species_list = [species_list]
 
-    # For now, test first species only (Mode 1)
+    # Test the first species only
     test_species = species_list[0]
     logger.info(f"Testing with species: {test_species}")
 

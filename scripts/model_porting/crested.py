@@ -125,9 +125,8 @@ def _bn_config(keras_bn: Any) -> dict[str, Any]:
     cfg = keras_bn.get_config()
     return {
         "_target_": "torch.nn.BatchNorm1d",
-        # according to copilot:
-        # Keras BN: moving = m*moving + (1-m)*batch
-        # PyTorch BN: running = (1-m)*running + m*batch  => invert
+        # Keras BN updates moving = m*moving + (1-m)*batch; PyTorch BN updates
+        # running = (1-m')*running + m'*batch, so the PyTorch momentum is m' = 1 - m.
         "momentum": 1.0 - float(cfg["momentum"]),
         "eps": float(cfg["epsilon"]),
     }

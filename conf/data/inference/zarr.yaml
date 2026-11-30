@@ -4,7 +4,7 @@
 #
 # Example:
 #   data=inference/zarr \
-#   data.zarr_root=/data/aland/L1_and_L2_5.zarr \
+#   data.zarr_root=/path/to/dataset.zarr \
 #   method=seqlets method.n_sequences=50
 
 zarr_root: ???                     # Required: path to .zarr dataset root

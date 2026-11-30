@@ -195,7 +195,7 @@ class TestGenerateModelCard:
         assert "- pytorch" in card
         assert "- lightning" in card
         assert "- regrex" in card
-        # Should NOT contain the old inline-list format
+        # Tags render as a YAML block list, not an inline list
         assert "tags: [" not in card
 
     def test_metrics_are_sorted_alphabetically(self, checkpoint_path):

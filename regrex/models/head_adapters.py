@@ -19,12 +19,13 @@ All adapters:
 
 from abc import abstractmethod
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
 import torch
 import torch.nn as nn
 
-from regrex.models.base import BaseModel, CutPoint, ModelConstraints
+from regrex.models.base import BaseModel, CutPoint, KernelGroup, ModelConstraints
 from regrex.utils.logger import setup_logger
 
 if TYPE_CHECKING:
@@ -137,6 +138,13 @@ class _DelegatingAdapter(BaseAdapter):
     shared delegation forwards optional model arguments without reimplementing pooling,
     sequence conversion, or other architecture-specific prediction behavior.
     """
+
+    @property
+    def regularization_groups(self) -> Mapping[str, tuple[KernelGroup, ...]]:
+        return {
+            name: tuple(group.prefixed("base_model") for group in groups)
+            for name, groups in self.base_model.regularization_groups.items()
+        }
 
     @property
     def consumes_content_mask(self) -> bool:
@@ -314,6 +322,18 @@ class BorzoiAdapter(BaseAdapter):
 
         return (BorzoiWrapper,)
 
+    @property
+    def regularization_groups(self) -> Mapping[str, tuple[KernelGroup, ...]]:
+        """Select the executed backbone and replacement head as a single-head objective."""
+        return {
+            name: tuple(
+                replace(group.prefixed("base_model"), species=None)
+                for group in groups
+                if group.species is None or group.species == self.species
+            )
+            for name, groups in self.base_model.regularization_groups.items()
+        }
+
     def __init__(
         self,
         model: BaseModel,
@@ -347,7 +367,7 @@ class BorzoiAdapter(BaseAdapter):
         super().__init__(model, num_tracks)
 
         # Warn about unused kwargs (e.g., post_transformer_embed from Enformer configs).
-        # head_factory is now an explicit parameter, so it is never silently swallowed here.
+        # head_factory is an explicit parameter, so these kwargs never contain it.
         if kwargs:
             logger.debug(f"Ignoring unused kwargs for BorzoiAdapter: {list(kwargs.keys())}")
 
@@ -679,10 +699,6 @@ class DilatedCNNAdapter(_DelegatingAdapter):
         # This wrapper neither replaces another head nor participates in prediction.
         self._inner = _DelegatingAdapter(model, num_tracks)
 
-    def regularization_loss(self) -> torch.Tensor:
-        """Return the base DilatedCNN kernel regularization loss."""
-        return self.base_model.regularization_loss()
-
 
 def _unbiased_linear(in_features: int, num_tracks: int) -> nn.Linear:
     return nn.Linear(in_features, num_tracks, bias=False)
@@ -967,7 +983,7 @@ class GenericHeadAdapter(_DelegatingAdapter):
             head_factory: Optional callable ``(in_features, num_tracks) -> nn.Module``
                           that builds the replacement head. When provided, it is used
                           directly instead of mirroring the old head's type. When
-                          ``None`` (default), the previous behavior is preserved.
+                          ``None`` (default), the replacement mirrors the old head.
 
         Raises:
             ValueError: If ``head_attr_name`` is missing, the old head type is

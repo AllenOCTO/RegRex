@@ -118,7 +118,7 @@ wandb_project = "M1_human_DCNN"
 # | Scheduler | Linear warmup, 5000 iterations | Gradually reaches the base learning rate |
 # | Augmentation | Reverse complement, stochastic shift | Applies reverse complement and random shifts to the input sequences |
 # | Precision | BF16 mixed | Requires a compatible CUDA GPU |
-# | Seed | 2137 | Seeds initialization and training randomness |
+# | Seed | 42 | Seeds initialization and training randomness |
 # | Checkpoints | Every epoch plus last | Keeps all epoch checkpoints |
 # | Experiment tracking | W&B | Logs metrics and run configuration to your project |
 
@@ -132,7 +132,7 @@ training = rexp.Training(
     learning_rate=1e-3,
     num_workers=8,
     augment=["reverse_complement", "stochastic_shift"],
-    seed=2137,
+    seed=42,
     output_dir=output_dir,
     overrides=[
         "name=M1_human_DCNN_128_l2",

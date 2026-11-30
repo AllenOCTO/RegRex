@@ -7,7 +7,7 @@ compatibility with training, inference, generation, and finetuning pipelines.
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
@@ -168,6 +168,28 @@ class ModelConstraints:
 
 
 @dataclass(frozen=True)
+class KernelGroup:
+    """Select kernels by module path, with optional species ownership.
+
+    Paths and excluded subtrees are relative to the declaring model. Only ``weight``
+    parameters of the specified module types participate; biases and normalization do not.
+    """
+
+    paths: tuple[str, ...]
+    module_types: tuple[type[nn.Module], ...] = (nn.Conv1d, nn.Linear)
+    exclude: tuple[str, ...] = ()
+    species: str | None = None
+
+    def prefixed(self, prefix: str) -> "KernelGroup":
+        """Rebase a declaration when its model is wrapped without registering aliases."""
+        return replace(
+            self,
+            paths=tuple(f"{prefix}.{path}" if path else prefix for path in self.paths),
+            exclude=tuple(f"{prefix}.{path}" if path else prefix for path in self.exclude),
+        )
+
+
+@dataclass(frozen=True)
 class CutPoint:
     """A named point inside a backbone where a new head can attach.
 
@@ -187,17 +209,28 @@ class CutPoint:
     freezing
         Freezing groups (group name -> backbone module paths) for a model whose head
         attaches here; the attached model adds its own ``"head"`` group.
+    regularization_groups
+        Kernel groups executed up to this cut, relative to the backbone. ``None``
+        means L2 is unsupported at this cut; an empty mapping explicitly selects only
+        the replacement readout.
     """
 
     bin_size: int
     channels: int
     constraints: ModelConstraints | None = None
     freezing: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    regularization_groups: Mapping[str, tuple[KernelGroup, ...]] | None = None
 
     def __post_init__(self) -> None:
         # Store a read-only copy so later edits to the caller's mapping cannot change it.
         frozen = MappingProxyType({group: tuple(paths) for group, paths in self.freezing.items()})
         object.__setattr__(self, "freezing", frozen)
+        if self.regularization_groups is not None:
+            object.__setattr__(
+                self,
+                "regularization_groups",
+                MappingProxyType({name: tuple(groups) for name, groups in self.regularization_groups.items()}),
+            )
 
     def input_bins(self, input_length: int) -> int:
         """Number of bins the cut point produces for ``input_length`` bp (ceil)."""
@@ -258,6 +291,19 @@ class BaseModel(ABC, nn.Module):
     #: and provenance; see :mod:`regrex.training.run_metadata`). Checkpoint loaders set it;
     #: ``None`` for a built or borrowed module and for checkpoints written without it.
     run_metadata: Mapping[str, Any] | None = None
+    #: The load record of the published pretrained artifact this module was built from: artifact
+    #: and dependency identity, the heads whose saved tensors were verified (with their digests)
+    #: and the audit outcome. Only a verified native-weight loader sets it (see
+    #: :func:`regrex.models._borzoi_loading.load_verified_borzoi`); it describes the weights at
+    #: load time, not edits made since; :func:`regrex.training.run_metadata.pretrained_starts`
+    #: checks it against the live tensors when a run starts. ``None`` for built and borrowed
+    #: modules; checkpoint loaders and ``adopt_checkpoint`` clear it.
+    pretrained_load: Mapping[str, Any] | None = None
+
+    @property
+    def regularization_groups(self) -> Mapping[str, tuple[KernelGroup, ...]]:
+        """Declare eligible kernel groups; undeclared models support only disabled L2."""
+        return {}
 
     @abstractmethod
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -572,7 +618,7 @@ class BaseModel(ABC, nn.Module):
         includes fill positions:
 
         - binned models (``output_bins > 1``): ``None``/``False`` extract the insert
-          bins only (historical behaviour); ``True`` returns all output bins.
+          bins only (the default); ``True`` returns all output bins.
         - scalar/GAP models (``output_bins == 1``): models that consume content masks
           exclude fill for ``None``/``False`` and include it for ``True``. Models without
           masked pooling include fill for ``None``/``True`` and reject explicit ``False``.

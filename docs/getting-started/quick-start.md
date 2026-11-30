@@ -148,7 +148,7 @@ Output directory pattern depends on the entry point:
 | DilatedCNN | `model=dilated_cnn` | 2,114 bp | 1 bin × N tracks |
 | Pretrained Enformer | `model=enformer_pretrained` | 196,608 bp | 896 bins × 5,313 tracks |
 | Borzoi | `model=borzoi` | 524,288 bp | 6,144 bins × N tracks |
-| Pretrained Borzoi | `model=borzoi_pretrained` | 524,288 bp | 6,144 bins × 7,611 (human) / 2,608 (mouse) tracks |
+| Pretrained Borzoi | `model=borzoi_pretrained` | 524,288 bp | 6,144 bins × 7,611 (human) tracks; replicate 0 has no trained mouse head |
 | AlphaGenome | `model=alphagenome` | 1,048,576 bp | 8,192 bins × 5,930 (human) / 1,128 (mouse) tracks |
 
 ## First runs by task

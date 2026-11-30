@@ -5,14 +5,16 @@ the same values as the training metric classes on identical input. This guards
 against issue #1 (metric-granularity divergence).
 """
 
+from itertools import permutations
+
 import numpy as np
 import pytest
 import torch
 
 from regrex.evaluation.metrics_registry import (
     METRIC_REGISTRY,
+    _pearson_normal_scores_per_target,
     _pearson_per_locus,
-    _pearson_qn_centered_per_target,
     _r2_per_target,
     _spearman_per_target,
     compute_numpy_metric,
@@ -200,9 +202,9 @@ class TestNumpyMetrics:
         assert np.all(np.isfinite(result))
         assert np.all(result >= -1.0) and np.all(result <= 1.0)
 
-    def test_qn_centered_range(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
+    def test_normal_scores_range(self, collapsed_data: tuple[np.ndarray, np.ndarray]) -> None:
         preds, targets = collapsed_data
-        result = _pearson_qn_centered_per_target(preds, targets)
+        result = _pearson_normal_scores_per_target(preds, targets)
         assert result.shape == (5,)
         assert np.all(np.isfinite(result))
         assert np.all(result >= -1.0) and np.all(result <= 1.0)
@@ -213,6 +215,161 @@ class TestNumpyMetrics:
         result = compute_numpy_metric(spec, preds, targets)
         assert isinstance(result, np.ndarray)
         assert result.shape == (5,)
+
+
+class TestSpecificityMetric:
+    """Specificity measures differential activity, not shared sequence strength."""
+
+    @staticmethod
+    def compute(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
+        return compute_numpy_metric(METRIC_REGISTRY["pearson_specificity"], preds, targets)
+
+    def test_shared_profile_has_no_specificity(self, caplog: pytest.LogCaptureFixture) -> None:
+        rng = np.random.default_rng(42)
+        shared = rng.normal(3.0, 1.5, (200, 1))
+        targets = np.exp(shared + rng.normal(0.0, 0.3, (200, 4)))
+        preds = np.repeat(np.exp(shared), 4, axis=1)
+
+        assert np.mean(_pearson_normal_scores_per_target(preds, targets)) > 0.9
+        np.testing.assert_allclose(self.compute(preds, targets), np.zeros(4), atol=1e-12)
+        assert "constant residuals" in caplog.text
+
+    def test_matches_log_then_quantile_normalize_then_center(self) -> None:
+        """A hand-calculated reference distinguishes normalization order and tie handling."""
+        preds_log = np.array([[0, 3, 5], [2, 0, 1], [4, 1, 0], [6, 1, 2]], dtype=float)
+        targets_log = np.array([[0, 4, 6], [3, 0, 1], [3, 1, 0], [7, 2, 3]], dtype=float)
+        # Means of sorted log-columns: predictions [0, 4/3, 7/3, 14/3],
+        # targets [0, 5/3, 8/3, 17/3]. Ties average the reference values.
+        pred_qn = np.array([[0, 14 / 3, 14 / 3], [4 / 3, 0, 4 / 3], [7 / 3, 11 / 6, 0], [14 / 3, 11 / 6, 7 / 3]])
+        target_qn = np.array([[0, 17 / 3, 17 / 3], [13 / 6, 0, 5 / 3], [13 / 6, 5 / 3, 0], [17 / 3, 8 / 3, 8 / 3]])
+        pred_residuals = pred_qn - pred_qn.mean(axis=1, keepdims=True)
+        target_residuals = target_qn - target_qn.mean(axis=1, keepdims=True)
+        expected = np.array([np.corrcoef(pred_residuals[:, c], target_residuals[:, c])[0, 1] for c in range(3)])
+
+        np.testing.assert_allclose(self.compute(np.exp2(preds_log) - 1, np.exp2(targets_log) - 1), expected)
+
+    def test_perfect_specificity_and_target_permutation(self) -> None:
+        rng = np.random.default_rng(7)
+        targets = rng.lognormal(size=(50, 4))
+        np.testing.assert_allclose(self.compute(targets, targets), np.ones(4))
+        permuted = targets[:, [2, 0, 3, 1]]
+        assert np.mean(self.compute(permuted, targets)) < 0.0
+        np.testing.assert_allclose(
+            self.compute(permuted[:, ::-1], targets[:, ::-1]), self.compute(permuted, targets)[::-1]
+        )
+
+    def test_constant_residual_is_invariant_to_target_order(self) -> None:
+        targets = np.array([[1.0, 0.0, 3.0], [1.0, 1.0, 1.0], [1.0, 3.0, 0.0]])
+        expected = np.array([0.0, 1.0, 1.0])
+        for order in permutations(range(3)):
+            permuted = self.compute(targets[:, order], targets[:, order])
+            np.testing.assert_allclose(permuted[np.argsort(order)], expected, atol=1e-12)
+
+    @pytest.mark.parametrize("scale", [1e-18, 1e-160, 1e-300])
+    def test_small_varying_activity_remains_resolvable(self, scale: float) -> None:
+        targets = scale * np.array([[0.0, 1.0], [1.0, 0.0], [2.0, 3.0]])
+        np.testing.assert_allclose(self.compute(targets, targets), np.ones(2))
+
+    def test_small_variation_on_a_nonzero_baseline_is_not_constant(self) -> None:
+        targets = 1.0 + 1e-15 * np.array([[0.0, 1.0], [1.0, 0.0], [2.0, 3.0]])
+        np.testing.assert_allclose(self.compute(targets, targets), np.ones(2))
+
+    def test_constant_measurements_return_zero(self) -> None:
+        rng = np.random.default_rng(7)
+        np.testing.assert_allclose(self.compute(rng.random((10, 3)), np.zeros((10, 3))), np.zeros(3))
+
+
+class TestProportionMetric:
+    """Proportion retains cell identity while removing each sequence's total activity."""
+
+    @staticmethod
+    def compute(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
+        return compute_numpy_metric(METRIC_REGISTRY["pearson_proportion"], preds, targets)
+
+    def test_matches_reference_and_perfect_prediction(self) -> None:
+        preds = np.array([[1, 2, 7], [6, 2, 2], [4, 4, 0], [1, 1, 2]])
+        targets = np.array([[2, 6, 2], [5, 4, 1], [1, 2, 1], [3, 0, 1]])
+        pred_shares = np.array([[0.1, 0.2, 0.7], [0.6, 0.2, 0.2], [0.5, 0.5, 0], [0.25, 0.25, 0.5]])
+        target_shares = np.array([[0.2, 0.6, 0.2], [0.5, 0.4, 0.1], [0.25, 0.5, 0.25], [0.75, 0, 0.25]])
+        expected = np.array([np.corrcoef(pred_shares[:, c], target_shares[:, c])[0, 1] for c in range(3)])
+
+        np.testing.assert_allclose(self.compute(preds, targets), expected)
+        np.testing.assert_allclose(self.compute(targets, targets), np.ones(3))
+
+    def test_independent_sequence_scaling_invariance(self) -> None:
+        preds = np.array([[0.9, 0.8, 0.7], [0.7, 0.9, 0.8], [0.8, 0.7, 0.9]])
+        targets = np.array([[0.6, 0.3, 0.1], [0.2, 0.5, 0.3], [0.4, 0.1, 0.5]])
+        expected = self.compute(preds, targets)
+        # Finite activities can still overflow a naive row sum.
+        pred_scale = np.array([1e308, 1e-300, 3.0])[:, None]
+        target_scale = np.array([1e-300, 4.0, 1e308])[:, None]
+        with np.errstate(over="raise", divide="raise", invalid="raise"):
+            np.testing.assert_allclose(self.compute(preds * pred_scale, targets * target_scale), expected)
+
+    def test_cell_identity_matters_not_max_over_sum(self) -> None:
+        targets = np.array([[1, 9], [2, 8], [6, 4], [8, 2]])
+        preds = targets[:, ::-1]
+        np.testing.assert_allclose(preds.max(axis=1) / preds.sum(axis=1), targets.max(axis=1) / targets.sum(axis=1))
+        np.testing.assert_allclose(self.compute(preds, targets), [-1.0, -1.0])
+
+    def test_zero_totals_use_common_row_mask(self, caplog: pytest.LogCaptureFixture) -> None:
+        preds = np.array([[0, 0], [1, 3], [0, 0], [2, 3], [4, 1]])
+        targets = np.array([[3, 1], [0, 0], [0, 0], [1, 4], [3, 2]])
+        np.testing.assert_allclose(self.compute(preds, targets), self.compute(preds[3:], targets[3:]))
+        assert "excludes 3 sequences" in caplog.text
+
+    @pytest.mark.parametrize("valid_count", [0, 1])
+    def test_insufficient_valid_rows_fail(self, valid_count: int, caplog: pytest.LogCaptureFixture) -> None:
+        preds = np.array([[0, 0], [1, 2], [3, 4]])
+        targets = np.array([[1, 2], [0, 0], [0, valid_count]])
+        with pytest.raises(ValueError, match="at least two valid sequences"):
+            self.compute(preds, targets)
+        assert f"excludes {3 - valid_count} sequences" in caplog.text
+
+    @pytest.mark.parametrize("swap", [False, True])
+    def test_constant_share_columns_return_zero(self, swap: bool, caplog: pytest.LogCaptureFixture) -> None:
+        preds = np.array([[4, 0, 1, 3], [4, 0, 2, 2], [4, 0, 3, 1]])
+        targets = np.array([[1, 3, 3, 1], [2, 2, 2, 2], [3, 1, 1, 3]])
+        if swap:
+            preds, targets = targets, preds
+        np.testing.assert_allclose(self.compute(preds, targets), [0, 0, -1, -1])
+        assert "undefined for 2 targets with constant shares" in caplog.text
+
+    def test_identical_nonbinary_shares_return_zero(self, caplog: pytest.LogCaptureFixture) -> None:
+        activities = np.tile([1.0, 2.0, 7.0], (7, 1))
+        np.testing.assert_array_equal(self.compute(activities, activities), np.zeros(3))
+        assert "undefined for 3 targets with constant shares" in caplog.text
+
+    def test_constant_share_with_varying_row_maxima(self, caplog: pytest.LogCaptureFixture) -> None:
+        activities = np.array([[10, 1, 89], [10, 2, 88], [10, 32, 58], [10, 73, 17]])
+        np.testing.assert_allclose(self.compute(activities, activities), [0, 1, 1])
+        assert "undefined for 1 targets with constant shares" in caplog.text
+
+    def test_tiny_varying_share_preserves_correlation(self) -> None:
+        activities = np.array([[1, 1e-200], [1, 2e-200], [1, 4e-200]])
+        np.testing.assert_allclose(self.compute(activities, activities), [0, 1])
+
+
+class TestActivityMetricInputs:
+    """Activity-based correlations share shape, finiteness, and sign requirements."""
+
+    @pytest.mark.parametrize("metric", ["specificity", "proportion"])
+    @pytest.mark.parametrize(
+        ("preds", "targets"),
+        [
+            (np.ones(3), np.ones(3)),
+            (np.ones((3, 2)), np.ones((3, 3))),
+            (np.ones((1, 3)), np.ones((1, 3))),
+            (np.ones((3, 1)), np.ones((3, 1))),
+            (np.ones((0, 3)), np.ones((0, 3))),
+            (np.full((3, 2), -1.0), np.ones((3, 2))),
+            (np.ones((3, 2)), np.full((3, 2), np.nan)),
+            (np.full((3, 2), np.inf), np.ones((3, 2))),
+        ],
+    )
+    def test_invalid_inputs_fail_explicitly(self, metric: str, preds: np.ndarray, targets: np.ndarray) -> None:
+        with pytest.raises(ValueError, match=f"{metric.capitalize()} requires"):
+            compute_numpy_metric(METRIC_REGISTRY[f"pearson_{metric}"], preds, targets)
 
 
 class TestRegistryCompleteness:

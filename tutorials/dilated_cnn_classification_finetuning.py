@@ -73,7 +73,7 @@ from regrex.training.metrics import (
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger("classification_finetuning")
-torch.manual_seed(2301)
+torch.manual_seed(42)
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 # Set to your table (columns: a sequence column + one categorical label column).

@@ -15,22 +15,18 @@
 
 ## LedidiWithCallback
 
-::: regrex.generating.generator.LedidiWithCallback
+::: regrex.generating._ledidi.LedidiWithCallback
     options:
       show_source: true
 
 ## LoggingWrapper
 
-::: regrex.generating.generator.LoggingWrapper
+::: regrex.generating._reporting.LoggingWrapper
     options:
       show_source: true
 
 ## Utility functions
 
-::: regrex.generating.generator.compute_sequence_stats
-    options:
-      show_source: false
-
-::: regrex.generating.generator.ledidi_with_callback
+::: regrex.generating._ledidi.ledidi_with_callback
     options:
       show_source: false

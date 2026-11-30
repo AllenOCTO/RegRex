@@ -7,7 +7,7 @@ This creates a small dataset perfect for testing training loops (2-3 epochs).
 Usage:
 
 python scripts/create_tiny_dataset.py \
-    --input-path /scratch1/ \
+    --input-path /path/to/dataset \
     --output-path /path/to/tiny/dataset \
     --species species1 species2 \
     --fraction 0.1 \

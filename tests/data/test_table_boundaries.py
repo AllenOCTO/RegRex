@@ -31,7 +31,7 @@ def _dm(path: Path, **kwargs) -> SequenceRegressionDataModule:
 
 
 # --------------------------------------------------------------------------- #
-# R2: rows no split claims are excluded before their values are validated
+# Rows no split claims are excluded before their values are validated
 # --------------------------------------------------------------------------- #
 
 
@@ -91,7 +91,7 @@ def test_classification_class_vocabulary_is_resolved_before_splitting(tmp_path: 
 
 
 # --------------------------------------------------------------------------- #
-# R3: annotations cannot replace generated fields
+# Annotations cannot replace generated fields
 # --------------------------------------------------------------------------- #
 
 
@@ -231,7 +231,7 @@ def test_custom_splitter_extra_columns_must_exist_and_may_name_declared_columns(
 
 
 # --------------------------------------------------------------------------- #
-# Round 3: generated-name collisions, post-preparation snapshot edits, coordinate roles
+# Generated-name collisions, post-preparation snapshot edits, coordinate roles
 # --------------------------------------------------------------------------- #
 
 

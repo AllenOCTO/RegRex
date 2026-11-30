@@ -14,7 +14,7 @@
 | `regrex.data.targets` | Target encoding, geometry, transformations and numerical scoring |
 
 Package initializers only expose exports. Internal integrations should import the
-owning module directly. Dataset layouts and validation guarantees are unchanged.
+owning module directly.
 
 ## Public and deep imports
 
@@ -223,7 +223,7 @@ through this storage module; attribution does not interpret storage metadata its
 
 ## Stored-data specificity
 
-::: regrex.data.storage.specificity
+::: regrex.api.data.Data.compute_specificity
     options:
       show_source: true
 

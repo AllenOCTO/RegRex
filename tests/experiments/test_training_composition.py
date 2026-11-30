@@ -8,6 +8,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import hydra.utils
@@ -27,8 +28,10 @@ from regrex._config import _ConfigContext
 from regrex.data.storage.annotation_access import add_annotation_variable, add_split
 from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.models import _checkpoint_reference, _model_declaration
+from regrex.models.base import CutPoint, ModelConstraints
 from regrex.models.dilated_cnn import create_dilated_cnn
-from tests.api.test_model import ARCHITECTURE, TINY, _save_dilated_cnn
+from regrex.models.head_builder import attach_head
+from tests.api.test_model import ARCHITECTURE, TINY, TinyEncoderModel, _save_dilated_cnn
 from tests.data.store_helpers import make_store
 
 LENGTH = 32
@@ -92,6 +95,44 @@ def _tiny(**params: Any) -> Model:
 
 def _training(model: Model, data: Data, task: Any = "peak_regression", **kwargs: Any) -> rexp.Training:
     return rexp.Training(model=model, data=data, task=task, **{**BASIC, **kwargs})
+
+
+def test_invalid_regularization_fails_during_composition(data: Data) -> None:
+    with pytest.raises(ValueError, match="regularization.l2.kernels must be finite and non-negative"):
+        _training(_tiny(), data, overrides=["regularization.l2.kernels=-0.1"])
+
+
+def test_crested_model_defaults_to_kernel_l2_without_switching_training_setup(tmp_path: Path) -> None:
+    data = _data(tmp_path / "crested.zarr", input_length=2114)
+    model = Model("crested")
+    task = "peak_regression_poisson"
+
+    training = rexp.Training(model=model, data=data, task=task)
+    default = training.preview()
+    assert default["setup"] == "default"
+    assert default["config"]["regularization"]["l2"] == {"kernels": 1e-5, "transformer": 0.0}
+    assert default["config"]["optimizer"]["_target_"] == "torch.optim.AdamW"
+
+    crested = rexp.Training(model=model, data=data, task=task, config="crested").preview()
+    assert crested["setup"] == "crested"
+    assert crested["config"]["regularization"]["l2"] == {"kernels": 1e-5, "transformer": 0.0}
+    assert crested["config"]["optimizer"]["_target_"] == "torch.optim.Adam"
+    assert crested["config"]["optimizer"]["weight_decay"] == 0
+
+    disabled = rexp.Training(model=model, data=data, task=task, overrides=["regularization.l2.kernels=0"]).preview()
+    assert disabled["config"]["regularization"]["l2"]["kernels"] == 0
+    replayed = rexp.Training.from_yaml(training.to_yaml(tmp_path / "crested.yaml")).preview()
+    assert replayed["config"]["regularization"] == default["config"]["regularization"]
+
+
+def test_borzoi_model_defaults_to_published_kernel_l2(tmp_path: Path) -> None:
+    data = _data(tmp_path / "borzoi.zarr", input_length=1024, output_bins=2)
+    model = Model("borzoi", output_bins=2)
+    training = rexp.Training(model=model, data=data, task="profile_regression")
+    preview = training.preview()
+    assert preview["setup"] == "default"
+    assert preview["config"]["regularization"]["l2"] == {"kernels": 2e-8, "transformer": 1e-8}
+    assert preview["config"]["optimizer"]["_target_"] == "torch.optim.AdamW"
 
 
 def _rules(preview: Any, section: str) -> dict[str, dict[str, Any]]:
@@ -365,7 +406,7 @@ def test_selection_keeps_partitions_rows_and_track_order(data: Data, tmp_path: P
     assert preview["config"]["data"]["split_config"] == {"method": "annotation", "column": "fold_0"}
     assert preview["config"]["data"]["selection"]["tracks"] == [1, 0]
     assert preview["config"]["data"]["selection"]["sequences"] == [3, 0, 2]
-    assert "loader.selection" in {item["check"] for item in preview["compatibility"]["pending"]}
+    assert "loader.selection" not in {item["check"] for item in preview["compatibility"]["pending"]}
 
     replayed = rexp.Training.from_yaml(reversed_model.to_yaml(tmp_path / "view.yaml"))
     assert list(replayed._data.tracks["track_id"]) == ["t1", "t0"]
@@ -382,7 +423,7 @@ def test_selection_keeps_partitions_rows_and_track_order(data: Data, tmp_path: P
 def test_precedence_runs_from_setup_to_arguments_to_overrides(data: Data, tmp_path: Path) -> None:
     base = rexp.Training(model=_tiny(), data=data, task="peak_regression").preview()
     assert base["config"]["learning_rate"] == 1e-4 and base["origins"].get("learning_rate") is None
-    assert base["seed"] == 2137 and base["config"]["data"]["augmentations"] == ["reverse_complement"]
+    assert base["seed"] == 42 and base["config"]["data"]["augmentations"] == ["reverse_complement"]
 
     training = _training(
         _tiny(),
@@ -775,7 +816,7 @@ def test_multi_species_data_and_wrong_inputs_fail(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Review regressions
+# Regressions: setup declarations, adaptation and overrides
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize("model_adaptation", [None, "head", "output_tracks"])
 @pytest.mark.parametrize("setup_adaptation", ["adapter", "output_tracks", "both"])
@@ -975,6 +1016,40 @@ def test_input_shorter_than_the_receptive_field_fails_from_metadata(data: Data, 
     assert "needs input_length >= 61 bp" in _rules(live, "failures")["binding.min_input_length"]["reason"]
     assert _rules(_training(_tiny(), data).preview(), "passed")["binding.min_input_length"]["reason"] == (
         "input_length=32 >= the model's minimum 5 bp"
+    )
+
+
+class _CutMinimumModel(TinyEncoderModel):
+    """The tiny encoder backbone (minimum 64 bp) with its own 16 bp minimum at the ``encoder`` cut point."""
+
+    cut_points = MappingProxyType(
+        {
+            "encoder": CutPoint(
+                bin_size=8, channels=4, constraints=ModelConstraints("profile", min_input_length=16), freezing={}
+            )
+        }
+    )
+
+
+def test_head_at_a_cut_point_is_bound_by_the_cut_point_minimum(data: Data) -> None:
+    """A head at a cut point runs only the layers up to it: the backbone's deeper minimum does not apply.
+
+    The Data is 32 bp, below the backbone's 64 bp floor and above the cut point's 16 bp floor
+    (the AlphaGenome case: a 281 bp MPRA head at the encoder, under the transformer's 2,048 bp floor).
+    """
+    head = {
+        "_target_": "regrex.models.readout_head.ScalarReadoutHead",
+        "attach": "encoder",
+        "pooling": {"_target_": "regrex.models.pooling.FlattenPool", "n_bins": 4},
+    }
+    attached, _ = attach_head(_CutMinimumModel(list(TRACKS)), head, num_tracks=len(TRACKS), input_length=LENGTH)
+    attached.target_names = list(TRACKS)
+    assert attached.cut_point.constraints is not None and attached.cut_point.constraints.min_input_length == 16
+
+    preview = _training(Model.from_module(attached), data, task="mpra_regression", config="finetune").preview()
+    assert not _rules(preview, "failures"), _rules(preview, "failures")
+    assert _rules(preview, "passed")["binding.min_input_length"]["reason"] == (
+        f"input_length={LENGTH} >= the model's minimum 16 bp"
     )
 
 

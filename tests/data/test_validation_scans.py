@@ -230,5 +230,5 @@ def test_duplicate_check_auxiliary_memory_stays_below_regression_budget(tmp_path
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
-    # Excludes preloaded annotations and DNA reads; the previous dictionaries used over 8 MiB.
+    # Excludes preloaded annotations and DNA reads; per-row Python dictionaries would exceed 8 MiB.
     assert peak < 4 * 1024 * 1024

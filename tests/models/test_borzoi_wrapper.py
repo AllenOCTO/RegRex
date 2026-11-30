@@ -14,63 +14,199 @@ from unittest.mock import Mock, patch
 
 import pytest
 import torch
+from borzoi_pytorch import Borzoi
 from borzoi_pytorch.pytorch_borzoi_utils import TargetLengthCrop
 
+from regrex.losses.regularization import KernelL2
+from regrex.models import _borzoi_loading
 from regrex.models.base import BaseModel
-from regrex.models.borzoi import BorzoiWrapper
+from regrex.models.borzoi import BORZOI_HEAD_IN_CHANNELS, BorzoiWrapper
+from regrex.models.head_adapters import BorzoiAdapter
+from regrex.models.lightning_module import BaseLightningModule
 from regrex.utils.sequence_encoding import NUM_BASES
+
+
+class _FakeBorzoiTrunk(torch.nn.Module):
+    """Stands in for upstream ``borzoi_pytorch.Borzoi`` built without its fixed heads.
+
+    Provides what :class:`BorzoiWrapper` calls: ``get_embs_after_crop`` returning
+    ``(B, 1920, bins)`` zeros that stay on the input's autograd graph,
+    ``final_joined_convs``, ``final_softplus``, ``crop`` and ``use_checkpointing``.
+    The wrapper attaches its own named heads as ``_heads``.
+    """
+
+    def __init__(self, bins: int = 8) -> None:
+        super().__init__()
+        self.bins = bins
+        self.use_checkpointing = False
+        self.crop = TargetLengthCrop(8)
+        self.final_joined_convs = torch.nn.Identity()
+        self.final_softplus = torch.nn.Softplus()
+        # The segments gradient checkpointing wraps; empty, as the fake computes no trunk.
+        self.res_tower = torch.nn.Sequential()
+        self.unet1 = torch.nn.Identity()
+        self.transformer = torch.nn.Sequential()
+
+    def get_embs_after_crop(self, x: torch.Tensor) -> torch.Tensor:
+        return (x.mean(dim=(1, 2)) * 0.0).view(-1, 1, 1).expand(-1, BORZOI_HEAD_IN_CHANNELS, self.bins)
+
+
+def _fill_ones(module: torch.nn.Module) -> None:
+    with torch.no_grad():
+        for parameter in module.parameters():
+            parameter.fill_(1)
+
+
+@pytest.fixture
+def small_borzoi_kernels(monkeypatch: pytest.MonkeyPatch) -> torch.nn.Module:
+    """A one-channel stand-in for the upstream Borzoi trunk, built without heads.
+
+    :class:`BorzoiWrapper` attaches its own ``_heads``; the head width is patched to the
+    trunk's single channel so the all-ones penalties stay small enough to check by hand.
+    """
+    model = torch.nn.Module()
+    model.crop = TargetLengthCrop(8)
+    model.conv_dna = torch.nn.Conv1d(NUM_BASES, 1, 1)
+    model.transformer = torch.nn.Sequential(torch.nn.LayerNorm(1), torch.nn.Linear(1, 1))
+    model.separable0 = torch.nn.Sequential(torch.nn.Conv1d(1, 1, 3), torch.nn.Conv1d(1, 1, 1))
+    model.separable1 = torch.nn.Sequential(torch.nn.Conv1d(1, 1, 3), torch.nn.Conv1d(1, 1, 1))
+    model.res_tower = torch.nn.Sequential()
+    model.unet1 = torch.nn.Identity()
+    model.get_embs_after_crop = model.conv_dna
+    model.final_joined_convs = torch.nn.Identity()
+    model.final_softplus = torch.nn.Identity()
+    monkeypatch.setattr("regrex.models.borzoi.BORZOI_HEAD_IN_CHANNELS", 1)
+    monkeypatch.setattr("regrex.models.borzoi.Borzoi.from_hparams", lambda **kwargs: model)
+    return model
+
+
+def _ones_wrapper() -> BorzoiWrapper:
+    """A two-species wrapper over the ``small_borzoi_kernels`` trunk with every parameter set to one."""
+    wrapper = BorzoiWrapper(output_heads={"human": 1, "mouse": 2}, input_length=8, bin_size=1, output_bins=8)
+    _fill_ones(wrapper)
+    return wrapper
+
+
+class TestKernelRegularization:
+    @pytest.mark.parametrize(
+        ("species", "head_gradients", "expected"),
+        [
+            (None, {"human": 0.2, "mouse": 0.2}, 1.2),
+            (["human"], {"human": 0.4}, 1.1),
+            (["mouse"], {"mouse": 0.4}, 1.3),
+        ],
+    )
+    def test_selected_kernel_penalties_and_gradients(
+        self, small_borzoi_kernels, species, head_gradients, expected
+    ) -> None:
+        wrapper = _ones_wrapper()
+        penalty = KernelL2({"l2": {"kernels": 0.2, "transformer": 0.1}})(wrapper, species=species)
+        torch.testing.assert_close(penalty, torch.tensor(expected))
+        penalty.backward()
+
+        gradients = {"conv_dna.weight": 0.4, "transformer.1.weight": 0.2}
+        gradients.update({f"_heads.{head}.weight": value for head, value in head_gradients.items()})
+        for name, parameter in small_borzoi_kernels.named_parameters():
+            if name in gradients:
+                torch.testing.assert_close(parameter.grad, torch.full_like(parameter, gradients[name]))
+            else:
+                assert parameter.grad is None, name
+
+    def test_default_has_no_kernel_penalty(self, small_borzoi_kernels) -> None:
+        wrapper = _ones_wrapper()
+        torch.testing.assert_close(KernelL2()(wrapper), torch.tensor(0.0))
+
+    def test_pretrained_model_keeps_regularization_disabled(self, small_borzoi_kernels, monkeypatch, tmp_path) -> None:
+        small_borzoi_kernels._heads = torch.nn.ModuleDict(
+            {"human": torch.nn.Conv1d(1, 1, 1), "mouse": torch.nn.Conv1d(1, 2, 1)}
+        )
+        _fill_ones(small_borzoi_kernels)
+        for species, tracks in {"human": 1, "mouse": 2}.items():
+            rows = "".join(f"t{i}\ttrack {i}\n" for i in range(tracks))
+            (tmp_path / f"targets_{species}.txt").write_text("identifier\tdescription\n" + rows)
+        monkeypatch.setattr(
+            _borzoi_loading, "load_verified_borzoi", lambda *args, **kwargs: (small_borzoi_kernels, None)
+        )
+        wrapper = BorzoiWrapper.from_pretrained(targets_dir=tmp_path, input_length=8, bin_size=1, output_bins=8)
+        torch.testing.assert_close(KernelL2()(wrapper), torch.tensor(0.0))
+        torch.testing.assert_close(KernelL2({"l2": {"kernels": 0.2}})(wrapper), torch.tensor(1.1))
+
+    def test_adapter_regularizes_only_the_replacement_head_and_backbone(self, small_borzoi_kernels) -> None:
+        wrapper = _ones_wrapper()
+        old_head = small_borzoi_kernels._heads["human"]
+        adapter = BorzoiAdapter(wrapper, num_tracks=3, species="human")
+        with torch.no_grad():
+            small_borzoi_kernels._heads["human"].weight.fill_(2)
+        penalty = KernelL2({"l2": {"kernels": 0.2, "transformer": 0.1}})(adapter)
+        torch.testing.assert_close(penalty, torch.tensor(3.3))
+        penalty.backward()
+        torch.testing.assert_close(
+            small_borzoi_kernels._heads["human"].weight.grad,
+            torch.full_like(small_borzoi_kernels._heads["human"].weight, 0.8),
+        )
+        assert old_head.weight.grad is None
+        assert small_borzoi_kernels._heads["mouse"].weight.grad is None
+
+    @pytest.mark.parametrize("prefix", ["train", "val"])
+    @pytest.mark.parametrize("active", [["human"], ["human", "mouse"]])
+    def test_multi_species_objective_weights_only_active_heads(
+        self, small_borzoi_kernels, monkeypatch, prefix, active
+    ) -> None:
+        wrapper = _ones_wrapper()
+        wrapper.target_names = {"human": ["h"], "mouse": ["m0", "m1"]}
+        module = BaseLightningModule(
+            mode="multi-species",
+            species=["human", "mouse"],
+            target_names=wrapper.target_names,
+            model_config={},
+            optimizer_config={},
+            scheduler_config=None,
+            loss_fn_config=None,
+            learning_rate=1e-3,
+            train_metrics_config=[],
+            val_metrics_config=[],
+            network=wrapper,
+            loss_fn=torch.nn.MSELoss(),
+            regularization_config={"l2": {"kernels": 0.2, "transformer": 0.1}},
+        )
+        batch = {
+            species: {
+                "seq": torch.zeros(1, 8, dtype=torch.long),
+                "target": torch.full((1, 8, wrapper.output_heads[species]), float(species == "mouse")),
+                "content_mask": torch.ones(1, 8, dtype=torch.bool),
+            }
+            for species in active
+        }
+        logged = {}
+        monkeypatch.setattr(module, "log", lambda name, value, **kw: logged.__setitem__(name, value))
+        objective = module.training_step(batch, 0) if prefix == "train" else module.validation_step(batch, 0)
+        expected_penalty = 1.1 if len(active) == 1 else 1.2
+        expected_data = 9.0 if len(active) == 1 else 6.5
+        expected_log = 9.0 if len(active) == 1 else (9.0 + 2 * 4.0) / 3
+        torch.testing.assert_close(objective, torch.tensor(expected_data + expected_penalty))
+        torch.testing.assert_close(logged[f"{prefix}__loss"], torch.tensor(expected_log))
+        torch.testing.assert_close(logged[f"{prefix}__regularization_loss"], torch.tensor(expected_penalty))
+        objective.backward()
+        torch.testing.assert_close(
+            small_borzoi_kernels.transformer[1].weight.grad,
+            torch.full_like(small_borzoi_kernels.transformer[1].weight, 0.2),
+        )
+        if len(active) == 1:
+            assert small_borzoi_kernels._heads["mouse"].weight.grad is None
 
 
 @pytest.fixture
 def mock_borzoi_from_hparams():
-    """Mock Borzoi.from_hparams to avoid loading actual model."""
+    """Patch Borzoi.from_hparams with a small fake trunk that returns 8 bins."""
     with patch("regrex.models.borzoi.Borzoi.from_hparams") as mock:
-        # Create a mock model that returns predictable outputs
-        mock_model = Mock()
-        mock_model.use_checkpointing = False
-        mock_model.crop = TargetLengthCrop(8)
-
-        # Make the mock callable and return a tensor (not dict)
-        # Borzoi returns (B, tracks, T) which gets transposed to (B, T, tracks)
-        def mock_forward(seq, head="human"):
-            # Return (B, tracks, bins) format - Borzoi native format
-            # Preserve requires_grad if input has it
-            output = torch.zeros(seq.shape[0], 4, 8)
-            if seq.requires_grad:
-                output = output.requires_grad_(True)
-            return output
-
-        mock_model.side_effect = mock_forward
-
-        mock.return_value = mock_model
+        mock.return_value = _FakeBorzoiTrunk()
         yield mock
 
 
 @pytest.fixture
-def mock_borzoi_multi_species():
-    """Mock Borzoi for multi-species models."""
-    with patch("regrex.models.borzoi.Borzoi.from_hparams") as mock:
-        mock_model = Mock()
-        mock_model.use_checkpointing = False
-        mock_model.crop = TargetLengthCrop(8)
-
-        # Support both single-head and return_all_heads=True calling conventions.
-        def mock_forward(seq, head="human", return_all_heads=False, **kwargs):
-            # Return (B, tracks, bins) format - Borzoi native format
-            if return_all_heads:
-                return {
-                    "human": torch.zeros(seq.shape[0], 4, 8),
-                    "mouse": torch.zeros(seq.shape[0], 4, 8),
-                }
-            output = torch.zeros(seq.shape[0], 4, 8)
-            if seq.requires_grad:
-                output = output.requires_grad_(True)
-            return output
-
-        mock_model.side_effect = mock_forward
-
-        mock.return_value = mock_model
-        yield mock
+def mock_borzoi_multi_species(mock_borzoi_from_hparams):
+    """The same fake trunk; the wrapper attaches one head per species."""
+    return mock_borzoi_from_hparams
 
 
 class TestModelProperties:
@@ -659,7 +795,7 @@ class TestModelDimParameter:
 
 
 class TestFlashAttention:
-    """Test use_flash_attention opt-in and fallback behavior."""
+    """use_flash_attention builds flashzoi attention, and fails without flash-attn."""
 
     def test_disabled_by_default(self, mock_borzoi_from_hparams):
         """flashed kwarg should not be passed when use_flash_attention is False."""
@@ -668,10 +804,10 @@ class TestFlashAttention:
         call_kwargs = mock_borzoi_from_hparams.call_args[1]
         assert "flashed" not in call_kwargs
 
-    def test_falls_back_with_warning_when_unavailable(self, mock_borzoi_from_hparams, caplog):
-        """Should warn and use standard attention if flash-attn isn't installed."""
-        with patch("regrex.models.borzoi.importlib.util.find_spec", return_value=None):
-            with caplog.at_level("WARNING"):
+    def test_raises_when_flash_attn_is_not_installed(self, mock_borzoi_from_hparams):
+        """Requesting flashzoi without flash-attn fails instead of building standard Borzoi."""
+        with patch.dict(sys.modules, {"flash_attn": None}):  # `import flash_attn` raises ImportError
+            with pytest.raises(ImportError, match="use_flash_attention=True needs flash-attn"):
                 BorzoiWrapper(
                     output_heads={"human": 4},
                     input_length=512,
@@ -679,17 +815,31 @@ class TestFlashAttention:
                     output_bins=8,
                     use_flash_attention=True,
                 )
+        mock_borzoi_from_hparams.assert_not_called()
 
-        call_kwargs = mock_borzoi_from_hparams.call_args[1]
-        assert "flashed" not in call_kwargs
-        assert "flash-attn is not installed" in caplog.text
+    def test_raises_when_flash_attn_import_breaks(self, mock_borzoi_from_hparams):
+        """A flash-attn build that fails to load (e.g. ABI mismatch, OSError) also fails loudly."""
+        real_import = __import__
+
+        def broken_import(name, *args, **kwargs):
+            if name == "flash_attn":
+                raise OSError("undefined symbol: _ZN3c10")
+            return real_import(name, *args, **kwargs)
+
+        with patch("builtins.__import__", side_effect=broken_import):
+            with pytest.raises(ImportError, match="undefined symbol"):
+                BorzoiWrapper(
+                    output_heads={"human": 4},
+                    input_length=512,
+                    bin_size=32,
+                    output_bins=8,
+                    use_flash_attention=True,
+                )
+        mock_borzoi_from_hparams.assert_not_called()
 
     def test_enables_flashed_when_available(self, mock_borzoi_from_hparams):
         """Should forward flashed=True to Borzoi.from_hparams when flash-attn is installed."""
-        with (
-            patch("regrex.models.borzoi.importlib.util.find_spec", return_value=Mock()),
-            patch.dict(sys.modules, {"flash_attn": Mock()}),
-        ):
+        with patch.dict(sys.modules, {"flash_attn": Mock()}):
             BorzoiWrapper(
                 output_heads={"human": 4},
                 input_length=512,
@@ -701,32 +851,13 @@ class TestFlashAttention:
         call_kwargs = mock_borzoi_from_hparams.call_args[1]
         assert call_kwargs["flashed"] is True
 
-    def test_falls_back_with_warning_when_import_fails(self, mock_borzoi_from_hparams, caplog):
-        """Should warn and fall back if flash-attn is found but fails to import (e.g. ABI mismatch)."""
-        with (
-            patch("regrex.models.borzoi.importlib.util.find_spec", return_value=Mock()),
-            patch.dict(sys.modules, {"flash_attn": None}),
-            caplog.at_level("WARNING"),
-        ):
-            BorzoiWrapper(
-                output_heads={"human": 4},
-                input_length=512,
-                bin_size=32,
-                output_bins=8,
-                use_flash_attention=True,
-            )
-
-        call_kwargs = mock_borzoi_from_hparams.call_args[1]
-        assert "flashed" not in call_kwargs
-        assert "flash-attn could not be imported" in caplog.text
-
 
 class TestPredictOnDesign:
     """Test inherited BaseModel.predict_on_design for BorzoiWrapper.
 
     Regression tests for a bug where a declared ``output_bins`` larger than the
     model's actual output caused silent NaN in ``predict_on_design`` (the design
-    slice landed outside the true bin range). The guard now raises instead.
+    slice landed outside the true bin range). The guard raises instead.
     """
 
     def test_short_design_no_nan(self, mock_borzoi_from_hparams):
@@ -751,8 +882,8 @@ class TestPredictOnDesign:
         """When output_bins property doesn't match actual output, raise ValueError.
 
         Regression test: a declared ``output_bins`` larger than the model's
-        actual output previously produced wrong bin indices and silent NaN for
-        short design sequences. Now we fail loudly.
+        actual output would give wrong bin indices and silent NaN for short design
+        sequences, so the guard fails loudly.
         """
         # Mock returns 8 bins, but we claim 16 — simulates the mismatch
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=512, bin_size=32, output_bins=16)
@@ -773,16 +904,7 @@ class TestPredictOnDesign:
         # Mock returns 8 bins → output window is 8 * 32 = 256 bp.
         # A 128bp input_length with 8 output bins → design = 128bp = 4 bins.
         # That fits. But if we force output to 2 bins, a 128bp design = 4 bins > 2.
-        mock_model = Mock()
-        mock_model.use_checkpointing = False
-        mock_model.crop = TargetLengthCrop(8)
-
-        # Return only 2 bins
-        def mock_forward_small(seq, head="human"):
-            return torch.zeros(seq.shape[0], 4, 2)
-
-        mock_model.side_effect = mock_forward_small
-        mock_borzoi_from_hparams.return_value = mock_model
+        mock_borzoi_from_hparams.return_value = _FakeBorzoiTrunk(bins=2)  # only 2 bins
 
         wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=128, bin_size=32, output_bins=2)
         wrapper.eval()
@@ -800,13 +922,149 @@ class TestPredictOnDesign:
 
 
 class TestGradientCheckpointing:
-    """Test disable_gradient_checkpointing()."""
+    """``use_checkpointing`` recomputes Borzoi activations in backward with unchanged outputs and gradients."""
 
-    def test_disables_use_checkpointing(self, mock_borzoi_from_hparams) -> None:
-        wrapper = BorzoiWrapper(output_heads={"human": 4}, input_length=524288, bin_size=32, output_bins=8)
-        wrapper.model.use_checkpointing = True
-        wrapper.disable_gradient_checkpointing()
-        assert wrapper.model.use_checkpointing is False
+    TINY = {"dim": 32, "depth": 2, "heads": 1, "input_length": 4096, "output_bins": 16}
+
+    @staticmethod
+    def _step(wrapper: BorzoiWrapper, tokens: torch.Tensor) -> tuple[torch.Tensor, dict[str, torch.Tensor], int]:
+        """One forward/backward; returns the output, the parameter gradients and the bytes autograd kept."""
+        kept = 0
+
+        def pack(tensor: torch.Tensor) -> torch.Tensor:
+            nonlocal kept
+            kept += tensor.numel() * tensor.element_size()
+            return tensor
+
+        wrapper.zero_grad()
+        with torch.autograd.graph.saved_tensors_hooks(pack, lambda tensor: tensor):
+            output = wrapper(tokens)
+        if isinstance(output, dict):  # pretrained outputs stay species-keyed
+            (output,) = output.values()
+        output.square().mean().backward()
+        grads = {name: param.grad.clone() for name, param in wrapper.named_parameters() if param.grad is not None}
+        return output.detach(), grads, kept
+
+    def _pair(self) -> tuple[BorzoiWrapper, BorzoiWrapper]:
+        torch.manual_seed(0)
+        plain = BorzoiWrapper(output_heads={"human": 3}, use_checkpointing=False, **self.TINY).eval()
+        checkpointed = BorzoiWrapper(output_heads={"human": 3}, use_checkpointing=True, **self.TINY).eval()
+        checkpointed.load_state_dict(plain.state_dict())
+        return plain, checkpointed
+
+    @pytest.mark.slow
+    def test_same_outputs_and_gradients_with_less_kept_activation_memory(self) -> None:
+        plain, checkpointed = self._pair()
+        tokens = torch.randint(0, NUM_BASES, (2, self.TINY["input_length"]))
+        out_plain, grads_plain, kept_plain = self._step(plain, tokens)
+        out_ckpt, grads_ckpt, kept_ckpt = self._step(checkpointed, tokens)
+        torch.testing.assert_close(out_ckpt, out_plain)
+        assert grads_ckpt.keys() == grads_plain.keys() and grads_plain
+        for name, grad in grads_plain.items():
+            torch.testing.assert_close(grads_ckpt[name], grad, msg=name)
+        assert kept_ckpt < kept_plain / 2, (kept_ckpt, kept_plain)
+
+    @pytest.mark.slow
+    def test_training_mode_updates_batchnorm_statistics_once(self) -> None:
+        """In training mode (dropout, BatchNorm batch statistics) a step matches the plain model exactly,
+        including the BatchNorm running statistics that the backward-pass recompute must not update again."""
+        plain, checkpointed = self._pair()
+        plain.train()
+        checkpointed.train()
+        tokens = torch.randint(0, NUM_BASES, (2, self.TINY["input_length"]))
+        torch.manual_seed(1)
+        out_plain, grads_plain, _ = self._step(plain, tokens)
+        torch.manual_seed(1)
+        out_ckpt, grads_ckpt, _ = self._step(checkpointed, tokens)
+        torch.testing.assert_close(out_ckpt, out_plain)
+        for name, grad in grads_plain.items():
+            torch.testing.assert_close(grads_ckpt[name], grad, msg=name)
+        buffers_plain = dict(plain.named_buffers())
+        stats = [name for name in buffers_plain if "running_" in name or "num_batches_tracked" in name]
+        assert stats
+        for name, buffer in checkpointed.named_buffers():
+            torch.testing.assert_close(buffer, buffers_plain[name], msg=name)
+        assert all(m.momentum == 0.1 for m in checkpointed.modules() if isinstance(m, torch.nn.BatchNorm1d))
+
+    @pytest.mark.slow
+    def test_disable_gradient_checkpointing_keeps_activations_again(self) -> None:
+        plain, checkpointed = self._pair()
+        tokens = torch.randint(0, NUM_BASES, (1, self.TINY["input_length"]))
+        checkpointed.disable_gradient_checkpointing()
+        assert checkpointed.model.use_checkpointing is False
+        assert self._step(checkpointed, tokens)[2] == self._step(plain, tokens)[2]
+
+    def test_parameter_names_are_unchanged(self) -> None:
+        plain, checkpointed = self._pair()
+        assert list(checkpointed.state_dict()) == list(plain.state_dict())
+
+    @pytest.mark.slow
+    def test_per_target_input_gradients_from_one_forward(self) -> None:
+        """Attribution takes one input gradient per track from a single forward (``retain_graph=True``);
+        every backward recomputes the checkpointed blocks and must match the plain model."""
+        plain, checkpointed = self._pair()
+        onehot = torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (2, self.TINY["input_length"])), NUM_BASES)
+        per_model = []
+        for wrapper in (plain, checkpointed):
+            x = onehot.float().requires_grad_()
+            output = wrapper.forward_onehot(x)
+            tracks = output.shape[-1]
+            per_model.append(
+                [torch.autograd.grad(output[..., c].sum(), x, retain_graph=c < tracks - 1)[0] for c in range(tracks)]
+            )
+        for grad_ckpt, grad_plain in zip(per_model[1], per_model[0], strict=True):
+            torch.testing.assert_close(grad_ckpt, grad_plain)
+
+    @pytest.mark.slow
+    def test_checkpointing_survives_deepcopy_and_pickle(self) -> None:
+        import copy
+        import pickle
+
+        plain, checkpointed = self._pair()
+        tokens = torch.randint(0, NUM_BASES, (1, self.TINY["input_length"]))
+        out_plain, grads_plain, kept_plain = self._step(plain, tokens)
+        for clone in (copy.deepcopy(checkpointed), pickle.loads(pickle.dumps(checkpointed))):
+            out_clone, grads_clone, kept_clone = self._step(clone, tokens)
+            torch.testing.assert_close(out_clone, out_plain)
+            for name, grad in grads_plain.items():
+                torch.testing.assert_close(grads_clone[name], grad, msg=name)
+            assert kept_clone < kept_plain / 2, (kept_clone, kept_plain)
+
+    @pytest.mark.slow
+    def test_from_pretrained_checkpoints(self, tmp_path) -> None:
+        torch.manual_seed(0)
+        Borzoi.from_hparams(enable_human_head=True, bins_to_return=16, dim=32, depth=1, heads=1).save_pretrained(
+            tmp_path / "a"
+        )
+        tokens = torch.randint(0, NUM_BASES, (1, self.TINY["input_length"]))
+        kept = {}
+        for enabled in (False, True):
+            wrapper = BorzoiWrapper.from_pretrained(
+                str(tmp_path / "a"), input_length=self.TINY["input_length"], output_bins=16, use_checkpointing=enabled
+            )
+            kept[enabled] = self._step(wrapper, tokens)[2]
+        # Less saving than the scratch model: the uncheckpointed 7,611-track head output is a large share.
+        assert kept[True] < 0.6 * kept[False], kept
+
+    @pytest.mark.slow
+    @pytest.mark.skipif(torch.cuda.device_count() < 2, reason="DataParallel replication needs two CUDA devices")
+    def test_data_parallel_replicas_checkpoint_their_own_parameters(self) -> None:
+        """Each DataParallel replica must recompute with its own device's parameters."""
+        plain, checkpointed = self._pair()
+        plain, checkpointed = plain.cuda(0), checkpointed.cuda(0)
+        tokens = torch.randint(0, NUM_BASES, (2, self.TINY["input_length"]), device="cuda:0")
+        out_plain, grads_plain, _ = self._step(plain, tokens)
+        parallel = torch.nn.DataParallel(checkpointed, device_ids=[0, 1])
+        parallel.zero_grad()
+        out_parallel = parallel(tokens)
+        out_parallel.square().mean().backward()
+        # Each GPU runs half the batch, so its kernels round differently from the one-GPU
+        # reference; a replica bound to the original module fails with a device mismatch instead.
+        close = {"rtol": 1e-4, "atol": 1e-4}
+        torch.testing.assert_close(out_parallel.detach(), out_plain, **close)
+        for name, param in checkpointed.named_parameters():
+            if name in grads_plain:
+                torch.testing.assert_close(param.grad, grads_plain[name], msg=name, **close)
 
 
 class TestFreezingStructure:
@@ -871,14 +1129,50 @@ class TestRealBorzoiCrop:
         assert not torch.equal(central, seen["bins"][:, start + 1 : start + 8])  # a one-bin shift is visible
         torch.testing.assert_close(seen["kept"], central, rtol=0, atol=0)
 
-    def test_from_pretrained_declares_the_actual_crop(self) -> None:
-        """``output_bins`` follows the crop the loaded model applies, and that crop becomes exact."""
+    def test_from_pretrained_declares_the_actual_crop(self, tmp_path) -> None:
+        """``output_bins`` follows the crop the loaded artifact applies, and that crop becomes exact."""
+        from borzoi_pytorch import Borzoi
+
         from regrex.models.output_crop import ExactOutputCrop
 
-        model = Mock()
-        model.crop = TargetLengthCrop(6144)
-        model.config = Mock(output_heads={"human": 2}, return_center_bins_only=True, bins_to_return=6144)
-        with patch("regrex.models.borzoi.Borzoi.from_pretrained", return_value=model):
-            wrapper = BorzoiWrapper.from_pretrained(output_bins=16384)
+        Borzoi.from_hparams(bins_to_return=6144, **self.TINY).save_pretrained(tmp_path / "a")  # human_head.*
+        wrapper = BorzoiWrapper.from_pretrained(str(tmp_path / "a"), output_bins=16384)
         assert wrapper.output_bins == 6144
-        assert isinstance(model.crop, ExactOutputCrop) and model.crop.target_length == 6144
+        assert isinstance(wrapper.model.crop, ExactOutputCrop) and wrapper.model.crop.target_length == 6144
+
+
+class TestUpstreamHeads:
+    """RegRex keeps named heads under ``model._heads`` on top of upstream ``borzoi_pytorch.Borzoi``."""
+
+    TINY = {"dim": 32, "depth": 1, "heads": 1}
+
+    def test_scratch_model_has_only_named_heads(self) -> None:
+        wrapper = BorzoiWrapper(output_heads={"human": 3, "mouse": 2}, input_length=8192, output_bins=7, **self.TINY)
+        assert not hasattr(wrapper.model, "human_head") and not hasattr(wrapper.model, "mouse_head")
+        head_keys = sorted(key for key in wrapper.state_dict() if "head" in key)
+        assert head_keys == [f"model._heads.{s}.{p}" for s in ("human", "mouse") for p in ("bias", "weight")]
+        assert wrapper.model._heads["human"].out_channels == 3
+        assert wrapper.model._heads["mouse"].out_channels == 2
+
+    @pytest.mark.slow
+    @pytest.mark.parametrize("enabled", [("human",), ("mouse",), ("human", "mouse")])
+    def test_upstream_artifact_heads_load_and_match_upstream_forward(self, tmp_path, enabled) -> None:
+        """An artifact saved by upstream Borzoi (``human_head.*`` / ``mouse_head.*``) loads with its
+        own head tensors, and each species' output equals upstream ``Borzoi.forward`` exactly."""
+        torch.manual_seed(0)
+        upstream = Borzoi.from_hparams(
+            enable_human_head="human" in enabled, enable_mouse_head="mouse" in enabled, bins_to_return=16, **self.TINY
+        ).eval()
+        upstream.save_pretrained(tmp_path / "a")
+        wrapper = BorzoiWrapper.from_pretrained(str(tmp_path / "a"), input_length=8192, output_bins=16).eval()
+        assert list(wrapper.output_heads) == list(enabled) and not wrapper.is_single_head
+        for species in enabled:
+            saved = upstream.state_dict()[f"{species}_head.weight"]
+            torch.testing.assert_close(wrapper.model._heads[species].weight, saved, rtol=0, atol=0)
+        x = torch.nn.functional.one_hot(torch.randint(0, NUM_BASES, (1, 8192)), NUM_BASES).float()
+        with torch.no_grad():
+            got = wrapper(x)
+            for species in enabled:
+                expected = upstream(x.transpose(1, 2), is_human=species == "human").transpose(1, 2)
+                torch.testing.assert_close(got[species], expected, rtol=0, atol=0)
+                torch.testing.assert_close(wrapper.forward_onehot(x, species=species), expected, rtol=0, atol=0)

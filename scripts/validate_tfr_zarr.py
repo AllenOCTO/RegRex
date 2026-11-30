@@ -17,7 +17,7 @@ visible, not just asserted.
 
 Usage:
     CUDA_VISIBLE_DEVICES="" uv run python scripts/validate_tfr_zarr.py \
-        --source enformer --species-dir /scratch/kasia/basenji_barnyard/data/human \
+        --source enformer --species-dir <basenji_barnyard>/data/human \
         --zarr-root gs://.../dataset.zarr --species human \
         --input-length 196608 --bin-size 128 --genome-index 0 --out-dir /tmp/val_enformer
 """

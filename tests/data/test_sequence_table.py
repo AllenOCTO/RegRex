@@ -187,7 +187,7 @@ def test_blank_sequence_row_dropped(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Shared lossless reading: the in-memory path now rejects what pandas would silently alter
+# Shared lossless reading: the in-memory path rejects what pandas would silently alter
 # ---------------------------------------------------------------------------
 
 

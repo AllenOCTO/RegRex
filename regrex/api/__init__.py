@@ -1,4 +1,4 @@
-"""Public Python API contracts; value records, metadata schemas and config-directory defaults are implemented."""
+"""Public Python API: Data, Model and Task declarations, value records, metadata schemas and config-directory defaults."""
 
 from __future__ import annotations
 

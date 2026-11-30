@@ -167,9 +167,10 @@ model-specific `target_to_track`, and may override any shared field; an
 optional `name` labels it (defaulting to `model`) and must be unique across
 the validated-enhancer entries. Tables
 are combined across models (each row carries a ``model`` column), while
-plots are namespaced under ``plots/<model_slug>/`` and an extra overlay
-ROC at ``plots/roc_overall.png`` lets the models be compared on a single
-figure (see [Outputs](#outputs) below).
+plots are namespaced under ``plots/<model_slug>/``. Comparison figures
+that overlay models are drawn per cohort under ``plots/_cohorts/<cohort>/``,
+because only a cohort's members are scored on one matched population (see
+[Outputs](#outputs) below).
 
 Declare a `cohort` to make the comparison head-to-head: every entry with the
 same `cohort` name is scored only on the enhancer IDs retained by **all** of
@@ -232,8 +233,8 @@ A single manifest can request **both** evaluation modes — there is no need to
 split them across files. Each entry carries its own `entry_type`; the evaluator
 dispatches per entry and writes whichever artifact sets the entries produce
 (Stage 1 → `summary.*`; validated-enhancer → `validated_enhancers__*` + plots).
-`entry_type` defaults to `stage1` when omitted, so existing Stage 1 manifests
-keep working unchanged.
+`entry_type` defaults to `stage1` when omitted, so a Stage 1 entry needs no
+`entry_type`.
 
 Because the model is the thing you usually vary, put it **once** at the shared
 `manifest` level. A shared `model` (string or list) is merged into every entry,
@@ -428,7 +429,7 @@ set and what each model drops; rows outside the shared set appear in
 Set `restrict_to_shared_targets: true` together with `cohort` when building a
 multi-model manifest to compare them fairly. When omitted the field defaults to
 `false`: each model ranks against its full track set and every mapped track must
-exist in every model (validation is strict), so existing manifests are unaffected.
+exist in every model (validation is strict).
 
 #### Sequence source
 
@@ -471,11 +472,18 @@ uv run python regrex/evaluate.py eval=motor_cortex_enhancers.manifest
 
 A single set of tables lives at the top of ``output_dir`` (every row carries
 a ``model`` column so multi-model runs are easy to slice), while plots are
-namespaced per model under ``output_dir/plots/``. The ``<model_slug>`` is
-the entry's ``model`` value with non-alphanumeric characters replaced by
-``_``; for path-like references the basename is used and any ``.ckpt``
-suffix is stripped (e.g. ``BG-human-enformer`` stays as-is;
-``/data/checkpoints/my_finetune.ckpt`` becomes ``my_finetune``).
+namespaced per entry under ``output_dir/plots/``. The ``<model_slug>`` is
+the entry's ``name`` (which defaults to its ``model``) with characters other
+than letters, digits, ``.``, ``_`` and ``-`` replaced by ``_``; for path-like
+names the basename is used and any ``.ckpt`` suffix is stripped (e.g.
+``BG-human-enformer`` stays as-is; ``/data/checkpoints/my_finetune.ckpt``
+becomes ``my_finetune``). When two entries would get the same slug, ignoring
+case, only those entries are widened: first with the parent directory
+(``c1/m_full`` and ``c2/m_full`` become ``c1_m_full`` and ``c2_m_full``;
+``/runA/best.ckpt`` becomes ``runA_best``), then with the whole name, and
+finally with a short digest of the name. A slug longer than 100 characters
+keeps its first 89 characters plus a digest of the name. Entries never share a
+plot directory.
 
 Tables (parquet **and** CSV):
 
@@ -503,11 +511,39 @@ use numeric and string IDs combine in one file.
 
 Plots:
 
-- ``plots/<model_slug>/`` — per-model figures:
+- ``plots/<model_slug>/`` — per-entry figures:
   ``confusion_target_vs_predicted.png``, ``min_gap_per_celltype.png``, and
   ``roc_overall.png`` / ``roc_per_celltype.png`` when ``class_column`` is set.
-- ``plots/roc_overall.png`` — only when more than one model was run; an
-  overlay of every model's overall ROC on the same axes.
+  An independent entry (no ``cohort``) also gets
+  ``accuracy_per_celltype_by_model.png``, its per-cell-type top-1 accuracy.
+- ``plots/_cohorts/<cohort>/`` — one directory per declared cohort, comparing
+  only that cohort's members on their matched rows:
+  ``accuracy_per_celltype_by_model.png`` (one bar per member) and, when the
+  cohort has more than one member and ``class_column`` is set,
+  ``roc_overall.png`` (one curve per member). ``<cohort>`` is the cohort name
+  with characters other than letters, digits, ``.``, ``_`` and ``-`` replaced
+  by ``_`` and shortened like a long entry slug; two cohorts that would share a
+  directory (for example ``pair A`` and ``pair_a``) are rejected when the
+  manifest is loaded.
+
+No figure compares entries from different cohorts, or an independent entry with
+anything; compare those from the combined tables.
+
+Each run redraws the comparison figures when it writes into an existing
+``output_dir``. It first removes ``accuracy_per_celltype_by_model.png`` from
+``plots/`` and from every directory directly under it, including those of
+entries that were removed or renamed, and ``roc_overall.png`` from ``plots/``.
+Under ``plots/_cohorts/`` it removes both figures from every cohort directory and
+then any cohort directory left empty. A figure the run did not produce therefore
+cannot sit beside its tables. Other files are left in place, including the
+evaluator's per-entry figures for entries no longer in the manifest; use a fresh
+``output_dir`` per experiment to keep those apart.
+
+Cleanup never follows a symlink, so it cannot delete files outside
+``output_dir``. If any path a comparison figure would be written through is a
+symlink (``plots/`` itself, ``plots/_cohorts/``, a cohort directory, an independent
+entry's directory, or the figure file), the run stops with an error before
+drawing any comparison figure; the tables are already written.
 
 In the CSV outputs, list-valued columns (e.g. ``target_tracks``) are joined with ``;``.
 

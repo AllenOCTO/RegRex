@@ -60,7 +60,8 @@ def load_model_from_pretrained(
             or ``"alphagenome"``.
         model_type: Required for ``source="huggingface"``. Explicitly specifies the model
             architecture: ``"enformer"`` or ``"borzoi"``.
-        **model_kwargs: Additional kwargs passed to the underlying loader.
+        **model_kwargs: Additional kwargs passed to the underlying loader
+            (for ``"huggingface"`` Borzoi, ``revision`` selects the Hub commit).
             For ``"huggingface_checkpoint"``: ``filename`` (optional; by default the
             repo's ``.ckpt`` file is found by listing it), ``architecture`` (optional;
             must match the architecture the checkpoint declares), ``map_location``
@@ -133,6 +134,28 @@ def _alphagenome_weights_are_local(model_name: str) -> bool:
     return Path(model_name).exists() or model_name.endswith((".safetensors", ".pt", ".pth"))
 
 
+def _check_from_pretrained_kwargs(wrapper: Any, kwargs: dict[str, Any]) -> None:
+    """Raise unless ``wrapper.from_pretrained`` accepts every key of *kwargs* (named, or via ``**kwargs``).
+
+    A registry entry's options (e.g. ``revision``) reach the wrapper as keyword arguments; an
+    option the wrapper does not define would otherwise fail as a bare ``TypeError``.
+    """
+    import inspect
+
+    parameters = inspect.signature(wrapper.from_pretrained).parameters
+    if any(p.kind is p.VAR_KEYWORD for p in parameters.values()):
+        return  # the wrapper takes any option itself
+    named = {name for name, p in parameters.items() if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)}
+    unknown = sorted(set(kwargs) - named)
+    if unknown:
+        msg = (
+            f"{wrapper.__name__}.from_pretrained does not accept {unknown}; its options are "
+            f"{sorted(named - {'cls', 'model_name', 'token'})}. Remove them from the registry entry or call."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+
 def load_pretrained_weights(
     architecture: str,
     repo_id: str,
@@ -161,14 +184,18 @@ def load_pretrained_weights(
 
     resolved_token = get_hf_token(token)
 
+    wrapper: type[BaseModel] | None = None
     if architecture == "enformer":
         from regrex.models.enformer import EnformerWrapper
 
-        return EnformerWrapper.from_pretrained(repo_id, token=resolved_token, **from_pretrained_kwargs)
-    if architecture == "borzoi":
+        wrapper = EnformerWrapper
+    elif architecture == "borzoi":
         from regrex.models.borzoi import BorzoiWrapper
 
-        return BorzoiWrapper.from_pretrained(repo_id, token=resolved_token, **from_pretrained_kwargs)
+        wrapper = BorzoiWrapper
+    if wrapper is not None:
+        _check_from_pretrained_kwargs(wrapper, from_pretrained_kwargs)
+        return wrapper.from_pretrained(repo_id, token=resolved_token, **from_pretrained_kwargs)  # type: ignore[attr-defined]
 
     msg = (
         f"Pretrained-weight loading not supported for architecture '{architecture}'. "
@@ -329,7 +356,20 @@ def load_lightning_checkpoint(
     from regrex.training.run_metadata import read_run_metadata
 
     model.run_metadata = read_run_metadata(checkpoint)  # the run that wrote it, when recorded
+    clear_pretrained_load(model)
     return model
+
+
+def clear_pretrained_load(model: Any) -> None:
+    """Drop ``pretrained_load`` from every :class:`BaseModel` in a module reloaded from a checkpoint.
+
+    Rebuilding a fine-tuned checkpoint loads its pretrained artifact as a scaffold and then
+    overwrites the weights with the checkpoint's, so that load record no longer describes
+    them. What the run started from stays in ``run_metadata["provenance"]["pretrained"]``.
+    """
+    for module in model.modules():
+        if isinstance(module, BaseModel):
+            module.pretrained_load = None
 
 
 def _load_checkpoint_source(

@@ -167,6 +167,84 @@ class TestDinucleotideComposition:
         design_block = padded[0, 64:128]
         assert _dinuc_counts(left_flank) == _dinuc_counts(design_block)
 
+    def test_flank_stream_is_copies_in_order_truncated_then_split(self):
+        # design 64 bp, target 264 -> 100 + 100 bp flanks: ceil(200 / 64) = 4 copies, the
+        # fourth truncated to 8 bp. Left then right flank is the stream in copy order.
+        design = _onehot_design(torch.randint(0, 4, (1, 64), generator=torch.Generator().manual_seed(2)))
+        padded, mask = fill_design_to_length(design, 264, 1, FillConfig(strategy="dinucleotide_shuffle", seed=4))
+        assert padded.dtype == design.dtype and int(mask[0].sum()) == 64
+        stream = torch.cat([padded[0, :100], padded[0, 164:]])
+        design_idx = design[0].argmax(-1)
+        blocks = [stream[i : i + 64] for i in (0, 64, 128)]
+        for block in blocks:
+            assert _dinuc_counts(block) == _dinuc_counts(design[0])
+            assert (int(block[0].argmax()), int(block[-1].argmax())) == (int(design_idx[0]), int(design_idx[-1]))
+        assert int(stream[192].argmax()) == int(design_idx[0])  # truncated fourth copy starts a shuffle
+        assert len({tuple(block.argmax(-1).tolist()) for block in blocks}) == 3  # independent copies
+
+    def test_flanks_keep_n_and_padding_and_shuffle_runs_between_them(self):
+        # 20 bp design: run AACGTTGCAA, N, run CCGGTAT, then two padding positions. Target 60
+        # -> 20 + 20 bp flanks, each one full shuffle of the design.
+        design = torch.tensor(
+            [[float(c == b) for c in "ACGT"] for b in "AACGTTGCAA"]
+            + [ONEHOT_N]
+            + [[float(c == b) for c in "ACGT"] for b in "CCGGTAT"]
+            + [ONEHOT_PAD, ONEHOT_PAD]
+        ).unsqueeze(0)
+        padded, mask = fill_design_to_length(design, 60, 1, FillConfig(strategy="dinucleotide_shuffle", seed=0))
+        assert int(mask[0].sum()) == 20
+        for flank in (padded[0, :20], padded[0, 40:]):
+            torch.testing.assert_close(flank[10], torch.tensor(ONEHOT_N))
+            torch.testing.assert_close(flank[18:], torch.tensor([ONEHOT_PAD, ONEHOT_PAD]))
+            for run in (slice(0, 10), slice(11, 18)):
+                assert _dinuc_counts(flank[run]) == _dinuc_counts(design[0, run])
+
+    def test_all_n_design_gives_n_flanks(self):
+        design = torch.zeros(1, 8, 4)
+        padded, _ = fill_design_to_length(design, 24, 1, FillConfig(strategy="dinucleotide_shuffle", seed=0))
+        torch.testing.assert_close(padded, torch.zeros(1, 24, 4))
+
+    def test_positions_outside_source_mask_become_padding_in_flanks(self):
+        design = _onehot_design(torch.randint(0, 4, (1, 16), generator=torch.Generator().manual_seed(6)))
+        source_mask = torch.ones(1, 16, dtype=torch.bool)
+        source_mask[:, 12:] = False
+        padded, _ = fill_design_to_length(
+            design, 48, 1, FillConfig(strategy="dinucleotide_shuffle", seed=0), source_mask=source_mask
+        )
+        for flank in (padded[0, :16], padded[0, 32:]):
+            torch.testing.assert_close(flank[12:], torch.tensor([ONEHOT_PAD] * 4))
+            assert _dinuc_counts(flank[:12]) == _dinuc_counts(design[0, :12])
+        torch.testing.assert_close(padded[0, 16:32], design[0])
+
+    def test_seed_changes_flanks_and_dtype_is_kept(self):
+        design = _onehot_design(torch.randint(0, 4, (2, 64), generator=torch.Generator().manual_seed(3))).double()
+        a, _ = fill_design_to_length(design, 192, 1, FillConfig(strategy="dinucleotide_shuffle", seed=1))
+        b, _ = fill_design_to_length(design, 192, 1, FillConfig(strategy="dinucleotide_shuffle", seed=2))
+        assert a.dtype == torch.float64
+        assert not torch.equal(a[:, :64], b[:, :64])
+        torch.testing.assert_close(a[:, 64:128], design)
+
+    def test_unseeded_fill_draws_its_seed_from_the_context_generator(self, caplog):
+        from regrex.utils.fill_strategies import FillContext
+
+        design = _onehot_design(torch.randint(0, 4, (1, 32), generator=torch.Generator().manual_seed(5)))
+
+        def context(seed, generator):
+            return FillContext(design, 40, 40, design.device, design.dtype, generator, seed, {})
+
+        reference = torch.Generator().manual_seed(9)
+        drawn_seed = int(torch.randint(0, 2**32, (1,), generator=reference))
+        generator = torch.Generator().manual_seed(9)
+        unseeded = FILL_STRATEGIES["dinucleotide_shuffle"](context(None, generator))
+        seeded = FILL_STRATEGIES["dinucleotide_shuffle"](context(drawn_seed, torch.Generator()))
+        assert all(torch.equal(u, s) for u, s in zip(unseeded, seeded, strict=True))
+        assert torch.equal(
+            torch.randint(0, 2**32, (1,), generator=generator), torch.randint(0, 2**32, (1,), generator=reference)
+        )
+        with caplog.at_level("WARNING"):
+            fill_design_to_length(design, 112, 1, FillConfig(strategy="dinucleotide_shuffle", seed=None))
+        assert "not reproducible" in caplog.text
+
 
 class TestGenomicAndQuietLocus:
     def test_genomic_flanks_from_fasta(self, synthetic_genome):

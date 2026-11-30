@@ -4,7 +4,7 @@ import pytest
 import torch
 from ledidi import Ledidi
 
-from regrex.generating.generator import LedidiWithCallback
+from regrex.generating._ledidi import LedidiWithCallback
 from regrex.utils.sequence_encoding import seq_to_one_hot_torch
 
 

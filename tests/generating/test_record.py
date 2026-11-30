@@ -96,11 +96,9 @@ def test_retained_indices_already_name_the_draw_at_each_rank():
     """The generator reorders retained_indices with the same permutation it sorts by.
 
     They therefore arrive in the candidates' current order and are the answer as
-    they stand. This test previously asserted the permutation applied *again*,
-    which is the defect the reviewer found as T44-R8: it was written from reading
-    the record code rather than from what the generator actually hands it.
+    they stand; applying the permutation again would reorder them twice.
     ``test_generate_record_integration`` pins the same contract against the real
-    generator, which is what would have caught the mistake.
+    generator rather than against the record code alone.
     """
     results = _results(
         candidate_order="rank",
@@ -148,7 +146,7 @@ def test_candidate_table_falls_back_to_positional_track_names():
 
 
 def test_candidate_table_refuses_to_let_one_track_name_hold_two_columns():
-    """Review finding T44-R9: the second column silently replaced the first.
+    """Regression: the second column silently replaced the first.
 
     Columns are keyed by track name, so two oracles both predicting ``cellA``
     left one ``opt_cellA`` holding the later oracle's numbers and no trace of
@@ -405,9 +403,9 @@ def test_an_all_digit_identity_still_joins_to_its_run(tmp_path):
 def test_writing_a_run_clears_the_flanks_an_earlier_run_left_behind(tmp_path):
     """One directory holds one run; a reader finds the flanks by existence.
 
-    A second run with recording off used to inherit the first run's
-    ``fill_context.npz``, so reopening it reported flanks that belonged to another
-    design and called a re-measurement an exact replay.
+    A second run with recording off must not inherit the first run's
+    ``fill_context.npz``; otherwise reopening it reports flanks that belong to another
+    design and calls a re-measurement an exact replay.
     """
     run = tmp_path / "design"
     config = {"seed": 0, "name": "design"}
@@ -459,7 +457,7 @@ def test_dna_strings_survive_csv_missing_value_inference(tmp_path, sequence):
 
 
 def test_two_runs_that_differ_only_in_their_initial_weights_are_different_runs():
-    """A large tensor used to be recorded by shape and dtype alone.
+    """A large tensor is recorded by its content, not by shape and dtype alone.
 
     Two Ledidi runs started from different initial weights design different
     sequences, so a digest that cannot tell them apart gives two designs one
@@ -489,7 +487,7 @@ def test_an_unsupported_dtype_does_not_break_the_identity():
 
 
 def test_two_fill_placements_are_different_runs():
-    """A live object used to be recorded as its class name, which both of these share."""
+    """A live object is recorded by more than its class name, which both of these share."""
     left = FillConfig(strategy="N", placement="left")
     right = FillConfig(strategy="N", placement="right")
 
@@ -549,7 +547,7 @@ def test_a_run_keeps_the_trajectory_it_wrote_itself(tmp_path):
 
 
 def test_a_design_that_set_nothing_is_not_recorded_as_adenines(tmp_path):
-    """T45's witness: an all-protected run returns an unchanged zero one-hot.
+    """An all-protected run returns an unchanged zero one-hot.
 
     Decoding it by argmax wrote ``AAAA…`` into the record and the FASTA — a
     sequence the optimizer never produced, saved as though it were the result.

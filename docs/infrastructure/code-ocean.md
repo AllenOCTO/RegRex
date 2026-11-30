@@ -1,7 +1,8 @@
 # CodeOcean
 
-!!! note "Placeholder"
-    This section will be expanded with detailed CodeOcean setup instructions.
+!!! note "Scope"
+    This page covers capsule and environment setup. It does not document data asset
+    configuration or result publishing.
 
 [CodeOcean](https://codeocean.com/) provides reproducible compute capsules for scientific workflows.
 
@@ -46,5 +47,3 @@ uv run python regrex/train.py \
     data=your_config \
     name=codeocean_run
 ```
-
-Detailed setup instructions, including data asset configuration and result publishing, will be added as we establish CodeOcean workflows.

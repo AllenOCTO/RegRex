@@ -230,3 +230,13 @@ def test_grouped_heatmap_restores_rc_on_success_and_validation_error():
         with pytest.raises(ValueError, match="column_groups"):
             plot_heatmap(np.zeros((2, 4)), column_groups=[("bad", 0, 0)])
         assert dict(mpl.rcParams) == before
+
+
+def test_colorbar_extends_only_where_values_exceed_the_limits():
+    values = np.array([[-0.4, 0.5], [0.9, np.nan]])
+    below = plot_heatmap(values, vmin=0.0, vmax=1.0)
+    assert below.axes[0].images[0].colorbar.extend == "min"  # nothing reaches the top of the scale
+    both = plot_heatmap(values, vmin=0.0, vmax=0.8)
+    assert both.axes[0].images[0].colorbar.extend == "both"
+    inside = plot_heatmap(values, vmin=-1.0, vmax=1.0)
+    assert inside.axes[0].images[0].colorbar.extend == "neither"  # the missing cell is grey, not clipped

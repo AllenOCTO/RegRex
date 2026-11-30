@@ -178,7 +178,10 @@ class TestIntegratedGradients:
         kwargs = {"target_idx": [0, 1], "num_baselines": 3, "seed": 3}
         integrated_gradients_with_residual(conv_model, padded_sequences, num_steps=64, **kwargs)
         assert "increase num_steps" not in caplog.text
-        integrated_gradients_with_residual(conv_model, padded_sequences, num_steps=1, **kwargs)
+        # The zeros baseline is deterministic, so the coarse case does not depend on shuffle draws.
+        integrated_gradients_with_residual(
+            conv_model, padded_sequences, target_idx=[0, 1], baseline_type="zeros", num_steps=1
+        )
         assert "increase num_steps" in caplog.text
 
     def test_warns_when_the_error_has_no_prediction_change(self, caplog):
