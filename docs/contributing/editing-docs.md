@@ -315,6 +315,18 @@ a guide that links to a Python tutorial but only shows CLI commands is `hydra` a
 `docs/javascripts/nav-badges.js` reads this mapping and adds the markup; the labels and
 tooltips are configured alongside it under `extra.interface_badges.labels`.
 
+### Cache-busting assets
+
+`docs/stylesheets/extra.css` and the files in `docs/javascripts/` are referenced
+from `mkdocs.yml` with a `?v=` query string. After editing one, refresh its value
+or readers keep the cached copy against freshly built pages:
+
+```bash
+shasum -a 256 docs/stylesheets/extra.css | cut -c1-12
+```
+
+Paste the first 12 characters into that file's `?v=` in `mkdocs.yml`.
+
 ## Building for deployment
 
 ```bash

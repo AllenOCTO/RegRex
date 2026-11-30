@@ -156,8 +156,10 @@
         keys.forEach(function (key) {
           group.appendChild(buildBadge(key, config.labels));
         });
-        // Appended to the row, not inside `.md-ellipsis`, which clips overflow
-        // and would hide the badges in the narrow drawer.
+        // Appended to the row itself, not inside `.md-ellipsis`, which clips
+        // overflow and would hide the badges in the narrow drawer. Last, so
+        // the title is read before its tags; the stylesheet then pushes the
+        // group to the right edge to line the badges up in their own column.
         target.appendChild(group);
       });
     });

@@ -283,10 +283,12 @@ extra:
 
 extra_css:
   # Refresh this hash when editing the stylesheet so previews do not reuse stale CSS.
-  - stylesheets/extra.css?v=bae139572ddb
+  - stylesheets/extra.css?v=8aa164e3dec1
 
 extra_javascript:
-  - javascripts/tutorial-code.js
-  - javascripts/nav-badges.js
+  # Versioned for the same reason as the stylesheet: without it a reader keeps
+  # running a cached script against freshly built pages.
+  - javascripts/tutorial-code.js?v=88f15e207f87
+  - javascripts/nav-badges.js?v=e361c8215e4c
 
 copyright: Copyright &copy; 2025-2026 Allen Institute

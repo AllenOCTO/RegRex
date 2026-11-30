@@ -422,25 +422,55 @@
   display: inline-flex;
   flex-wrap: wrap;
   flex: 0 0 auto;
-  gap: 0.2rem;
-  margin-left: 0.3rem;
+  gap: 0.15rem;
+  /* Pushed to the row's right edge, so badges line up in a column of their own
+     instead of starting at a different point on every row. */
+  margin-left: auto;
+  padding-left: 0.4rem;
   vertical-align: baseline;
 }
 
-/* Material lays nav links out as a flex row and clips the label's overflow, so
-   let the row wrap and keep badges on the next line when the title is long. */
+/* Keep every row on one flex line. Wrapping was how badges avoided being
+   clipped before the label could shrink; now it only pushes the badge below a
+   long title and out of its column. */
 .md-sidebar--primary .md-nav__link {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  /* Hold the badge level with the title's first line, not centred against a
+     title that runs to two or three. */
+  align-items: flex-start;
+}
+
+/* The label's flex basis is its full single-line width, so a long title would
+   not fit beside a badge and wrapped to the line below, stranding the badge on
+   a line of its own. A zero basis lets it start next to the badge and wrap
+   within itself instead. */
+/* The badge group's auto margin claims the row's free space, so an expand or
+   table-of-contents chevron ends up flush against the title. Give it room. */
+.md-sidebar--primary .md-nav__link > .md-nav__icon {
+  margin-left: 0.25rem;
+}
+
+.md-sidebar--primary .md-nav__link > .md-ellipsis {
+  /* Shrinks when the row is tight, but does not grow: the leftover width is
+     what `margin-left: auto` on the badge group uses to reach the edge. */
+  flex: 0 1 auto;
+  min-width: 0;
+  /* Wrap instead of clipping. Sharing the row with a badge leaves less width,
+     and Material's default would cut the title off mid-word ("Classificati…")
+     rather than carry it to a second line. */
+  white-space: normal;
+  text-overflow: clip;
+  overflow: visible;
 }
 
 .nav-badge {
   display: inline-block;
-  padding: 0 0.3em;
+  padding: 0 0.25em;
   border: 1px solid var(--regrex-border);
-  border-radius: 0.2rem;
-  font-size: 0.62rem;
+  border-radius: 0.15rem;
+  font-size: 0.5rem;
   font-weight: 700;
-  line-height: 1.5;
+  line-height: 1.45;
   letter-spacing: 0.02em;
   text-transform: uppercase;
   white-space: nowrap;
@@ -468,7 +498,7 @@
 @media screen and (max-width: 76.1875em) {
   /* The drawer nav has roomier rows, so align badges with the larger text. */
   .nav-badge {
-    font-size: 0.68rem;
+    font-size: 0.56rem;
   }
 }
 
@@ -693,7 +723,7 @@
   }
 
   .nav-badge {
-    font-size: 0.62rem;
+    font-size: 0.5rem;
   }
 
   /* `toc.integrate` puts the current page's table of contents in this sidebar.
