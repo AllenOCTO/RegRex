@@ -87,7 +87,7 @@ jobs:
       current: ${{ steps.target.outputs.current }}
       pr_number: ${{ steps.target.outputs.pr_number }}
     steps:
-      - name: Check that the target is the current PR head
+      - name: Check that the PR is open at the target commit
         id: target
         env:
           GH_TOKEN: ${{ github.token }}
@@ -106,14 +106,15 @@ jobs:
             echo "pr_number=$PR_NUMBER"
             echo "commit_sha=$TARGET_COMMIT_SHA"
           } >> "$GITHUB_OUTPUT"
-          PR_HEAD_SHA="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)"
-          if [[ "$PR_HEAD_SHA" == "$TARGET_COMMIT_SHA" ]]; then
+          pr_status="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '"\(.state) \(.head.sha)"')"
+          read -r PR_STATE PR_HEAD_SHA <<< "$pr_status"
+          if [[ "$PR_STATE" == "open" && "$PR_HEAD_SHA" == "$TARGET_COMMIT_SHA" ]]; then
             echo "current=true" >> "$GITHUB_OUTPUT"
           elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
-            echo "commit_sha must match the current PR head ($PR_HEAD_SHA)" >&2
+            echo "PR #$PR_NUMBER must be open at commit_sha; it is $PR_STATE at $PR_HEAD_SHA" >&2
             exit 1
           else
-            echo "::notice::PR #$PR_NUMBER moved to $PR_HEAD_SHA; the run for that push executes it"
+            echo "::notice::PR #$PR_NUMBER is $PR_STATE at $PR_HEAD_SHA; not executing $TARGET_COMMIT_SHA"
             echo "current=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -229,7 +230,6 @@ jobs:
       - name: Checkout preview tooling
         uses: actions/checkout@v6
         with:
-          ref: dev
           sparse-checkout: scripts/pages_branch.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -246,9 +246,11 @@ jobs:
         run: |
           test -f build/downloaded/commit-sha.txt
           test "$(tr -d '\n' < build/downloaded/commit-sha.txt)" = "$TARGET_COMMIT_SHA"
-          PR_HEAD_SHA="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)"
-          if [[ "$PR_HEAD_SHA" != "$TARGET_COMMIT_SHA" ]]; then
-            echo "::notice::PR #$PR_NUMBER moved to $PR_HEAD_SHA during execution; not publishing stale output"
+          # A PR closed during execution has had its preview removed; do not recreate it.
+          pr_status="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '"\(.state) \(.head.sha)"')"
+          read -r PR_STATE PR_HEAD_SHA <<< "$pr_status"
+          if [[ "$PR_STATE" != "open" || "$PR_HEAD_SHA" != "$TARGET_COMMIT_SHA" ]]; then
+            echo "::notice::PR #$PR_NUMBER is $PR_STATE at $PR_HEAD_SHA after execution; not publishing $TARGET_COMMIT_SHA"
             echo "current=false" >> "$GITHUB_OUTPUT"
           else
             echo "current=true" >> "$GITHUB_OUTPUT"

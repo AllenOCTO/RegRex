@@ -38,7 +38,16 @@ jobs:
           path: build/pages
 
       - name: Remove preview
+        id: remove
         run: |
           git -C build/pages config user.name "github-actions[bot]"
           git -C build/pages config user.email "github-actions[bot]@users.noreply.github.com"
           scripts/pages_branch.sh delete-preview build/pages "pr-${{ github.event.pull_request.number }}"
+
+      # Pushes made with the workflow token do not start a Pages build on their own.
+      - name: Rebuild Pages without the preview
+        if: steps.remove.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAGES_COMMIT: ${{ steps.remove.outputs.commit_sha }}
+        run: scripts/pages_branch.sh wait-build build/pages "$PAGES_COMMIT"

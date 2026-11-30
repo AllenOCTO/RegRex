@@ -442,7 +442,7 @@ site to `gh-pages`. It waits for GitHub Pages before updating the PR comment.
 
 Each PR runs at most one Beaker execution at a time. A push during a run queues
 the new head; a further push replaces that queued run. The running execution is
-never cancelled, but it skips publishing if the PR has moved on. Every preview
+never cancelled, but it skips publishing if the PR has moved on or closed. Every preview
 and production writer pushes to `gh-pages` through `scripts/pages_branch.sh`,
 which retries against the latest remote branch. Previews therefore never wait
 behind, or cancel, a production deploy.

@@ -1,21 +1,8 @@
 name: Validate Tutorials
 
 on:
+  # No path filter: every PR gets a docs preview.
   pull_request:
-    paths:
-      - 'tutorials/**'
-      - 'docs/**'
-      - 'scripts/tutorial_docs.py'
-      - 'tests/scripts/test_tutorial_docs.py'
-      - 'tests/scripts/test_pages_branch.py'
-      - 'scripts/pages_branch.sh'
-      - 'regrex/**'
-      - 'data/**'
-      - 'mkdocs.yml'
-      - 'pyproject.toml'
-      - 'uv.lock'
-      - '.github/workflows/tutorials.yaml'
-      - '.github/workflows/tutorials-preview.yaml'
   workflow_dispatch:
 
 permissions:
@@ -95,12 +82,14 @@ jobs:
       PREVIEW_URL: https://reimagined-lamp-kznyv6q.pages.github.io/previews/pr-${{ github.event.pull_request.number }}/
 
     steps:
-      - name: Check that the PR head is unchanged
+      - name: Check that the PR is open at this head
         id: head
         run: |
-          current="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)"
-          if [[ "$current" != "$HEAD_SHA" ]]; then
-            echo "::notice::PR #$PR_NUMBER moved to $current; its own run publishes the preview"
+          # A closed PR's preview was already removed; do not recreate it.
+          pr_status="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '"\(.state) \(.head.sha)"')"
+          read -r state current <<< "$pr_status"
+          if [[ "$state" != "open" || "$current" != "$HEAD_SHA" ]]; then
+            echo "::notice::PR #$PR_NUMBER is $state at $current; not publishing a preview of $HEAD_SHA"
             echo "current=false" >> "$GITHUB_OUTPUT"
           else
             echo "current=true" >> "$GITHUB_OUTPUT"
