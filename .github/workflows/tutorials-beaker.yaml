@@ -1,6 +1,11 @@
 name: Run Tutorials on Beaker
 
+# Executes every cpu and gpu tutorial for a PR head and publishes the rendered site at
+# /previews/pr-N/, replacing the source-only preview from Validate Tutorials.
+# Runs on every push to a same-repository PR labelled `docs-preview`, or on dispatch.
 on:
+  pull_request:
+    types: [labeled, opened, reopened, synchronize]
   workflow_dispatch:
     inputs:
       commit_sha:
@@ -20,10 +25,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: tutorial-beaker-${{ inputs.commit_sha || github.sha }}
-  cancel-in-progress: false
-
 env:
   BEAKER_ORGANIZATION: ai1
   BEAKER_WORKSPACE: ai1/RegRex-CI
@@ -34,7 +35,7 @@ env:
 jobs:
   dry-run:
     name: Validate Beaker workload
-    if: inputs.dry_run
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run
     runs-on: ubuntu-latest
     steps:
       - name: Checkout workflow source
@@ -69,16 +70,68 @@ jobs:
             --cluster "$BEAKER_CLUSTER" \
             --dry-run
 
+  resolve:
+    name: Resolve preview target
+    # PR events run only for the docs-preview label; adding any other label is ignored.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && !inputs.dry_run) ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       contains(github.event.pull_request.labels.*.name, 'docs-preview') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'docs-preview'))
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      commit_sha: ${{ steps.target.outputs.commit_sha }}
+      current: ${{ steps.target.outputs.current }}
+      pr_number: ${{ steps.target.outputs.pr_number }}
+    steps:
+      - name: Check that the target is the current PR head
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number || github.event.pull_request.number }}
+          TARGET_COMMIT_SHA: ${{ inputs.commit_sha || github.event.pull_request.head.sha }}
+        run: |
+          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "pr_number must be numeric" >&2
+            exit 1
+          fi
+          if [[ ! "$TARGET_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "commit_sha must be a full lowercase commit SHA" >&2
+            exit 1
+          fi
+          {
+            echo "pr_number=$PR_NUMBER"
+            echo "commit_sha=$TARGET_COMMIT_SHA"
+          } >> "$GITHUB_OUTPUT"
+          PR_HEAD_SHA="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)"
+          if [[ "$PR_HEAD_SHA" == "$TARGET_COMMIT_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "commit_sha must match the current PR head ($PR_HEAD_SHA)" >&2
+            exit 1
+          else
+            echo "::notice::PR #$PR_NUMBER moved to $PR_HEAD_SHA; the run for that push executes it"
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          fi
+
   execute:
     name: Execute tutorials on Beaker
-    if: github.event_name == 'workflow_dispatch' && !inputs.dry_run
+    needs: resolve
+    if: needs.resolve.outputs.current == 'true'
+    # One run per PR at a time. A newer push replaces a pending run instead of
+    # cancelling the running one, which would leave its Beaker job running unwatched.
+    concurrency:
+      group: tutorial-beaker-pr-${{ needs.resolve.outputs.pr_number }}
+      cancel-in-progress: false
     permissions:
       contents: read
-      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 360
-    environment:
-      name: tutorial-compute
+    env:
+      TARGET_COMMIT_SHA: ${{ needs.resolve.outputs.commit_sha }}
 
     steps:
       - name: Checkout trusted submission tooling
@@ -90,34 +143,12 @@ jobs:
       - name: Checkout requested tutorial source
         uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.commit_sha }}
+          ref: ${{ needs.resolve.outputs.commit_sha }}
           path: target-source
           persist-credentials: false
 
-      - name: Verify current PR head
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ inputs.pr_number }}
-          TARGET_COMMIT_SHA: ${{ inputs.commit_sha }}
-        run: |
-          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
-            echo "pr_number must be numeric" >&2
-            exit 1
-          fi
-          PR_HEAD_SHA="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)"
-          if [[ "$PR_HEAD_SHA" != "$TARGET_COMMIT_SHA" ]]; then
-            echo "commit_sha must match the current PR head" >&2
-            exit 1
-          fi
-
       - name: Create exact source archive
-        env:
-          TARGET_COMMIT_SHA: ${{ inputs.commit_sha }}
         run: |
-          if [[ ! "$TARGET_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "commit_sha must be a full lowercase commit SHA" >&2
-            exit 1
-          fi
           test "$(git -C target-source rev-parse HEAD)" = "$TARGET_COMMIT_SHA"
           mkdir -p build/source
           git -C target-source archive \
@@ -136,7 +167,6 @@ jobs:
       - name: Submit workload and download results
         env:
           BEAKER_TOKEN: ${{ secrets.BEAKER_TOKEN_TEMP }}
-          TARGET_COMMIT_SHA: ${{ inputs.commit_sha }}
         run: |
           uv run --with 'beaker-py>=2.6,<3' \
             python scripts/submit_beaker_workload.py tutorials \
@@ -153,7 +183,7 @@ jobs:
         id: preview
         uses: actions/upload-artifact@v7
         with:
-          name: executed-tutorial-preview-${{ inputs.commit_sha }}
+          name: executed-tutorial-preview-${{ needs.resolve.outputs.commit_sha }}
           path: build/beaker-tutorials/
           if-no-files-found: error
           retention-days: 14
@@ -177,120 +207,75 @@ jobs:
 
   publish:
     name: Publish PR tutorial preview
-    needs: execute
+    needs: [resolve, execute]
     if: needs.execute.result == 'success'
     concurrency:
-      group: documentation-pages
+      group: docs-preview-pr-${{ needs.resolve.outputs.pr_number }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    environment:
-      name: tutorial-preview
+    timeout-minutes: 15
     permissions:
       actions: read
       contents: write
       pages: write
       pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
+      TARGET_COMMIT_SHA: ${{ needs.resolve.outputs.commit_sha }}
+      PREVIEW_URL: https://reimagined-lamp-kznyv6q.pages.github.io/previews/pr-${{ needs.resolve.outputs.pr_number }}/
 
     steps:
+      - name: Checkout preview tooling
+        uses: actions/checkout@v6
+        with:
+          ref: dev
+          sparse-checkout: scripts/pages_branch.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Download rendered site
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TARGET_COMMIT_SHA: ${{ inputs.commit_sha }}
         run: |
           gh run download "$GITHUB_RUN_ID" \
             --repo "$GITHUB_REPOSITORY" \
             --name "executed-tutorial-preview-$TARGET_COMMIT_SHA" \
-            --dir downloaded
+            --dir build/downloaded
 
       - name: Verify preview provenance
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ inputs.pr_number }}
-          TARGET_COMMIT_SHA: ${{ inputs.commit_sha }}
+        id: provenance
         run: |
-          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
-            echo "pr_number must be numeric" >&2
-            exit 1
-          fi
-          test -f downloaded/site/index.html
-          test -f downloaded/commit-sha.txt
-          test "$(tr -d '\n' < downloaded/commit-sha.txt)" = "$TARGET_COMMIT_SHA"
-          test -z "$(find downloaded/site -type l -print -quit)"
+          test -f build/downloaded/commit-sha.txt
+          test "$(tr -d '\n' < build/downloaded/commit-sha.txt)" = "$TARGET_COMMIT_SHA"
           PR_HEAD_SHA="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)"
           if [[ "$PR_HEAD_SHA" != "$TARGET_COMMIT_SHA" ]]; then
-            echo "The PR advanced after tutorial execution; refusing to publish stale output" >&2
-            exit 1
+            echo "::notice::PR #$PR_NUMBER moved to $PR_HEAD_SHA during execution; not publishing stale output"
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Checkout Pages branch
+        if: steps.provenance.outputs.current == 'true'
         uses: actions/checkout@v6
         with:
           ref: gh-pages
-          path: pages
+          path: build/pages
 
-      - name: Update preview
-        id: update
-        env:
-          PREVIEW_NAME: pr-${{ inputs.pr_number }}
+      - name: Publish preview
+        id: publish
+        if: steps.provenance.outputs.current == 'true'
         run: |
-          git -C pages config user.name "github-actions[bot]"
-          git -C pages config user.email "github-actions[bot]@users.noreply.github.com"
-          git -C pages rm -r --ignore-unmatch "previews/$PREVIEW_NAME"
-          mkdir -p "pages/previews/$PREVIEW_NAME"
-          cp -a downloaded/site/. "pages/previews/$PREVIEW_NAME/"
-          git -C pages add "previews/$PREVIEW_NAME"
-          if git -C pages diff --cached --quiet; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git -C pages commit -m "docs: publish tutorial preview $PREVIEW_NAME"
-          git -C pages push origin gh-pages
-          echo "changed=true" >> "$GITHUB_OUTPUT"
-          echo "commit_sha=$(git -C pages rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          git -C build/pages config user.name "github-actions[bot]"
+          git -C build/pages config user.email "github-actions[bot]@users.noreply.github.com"
+          scripts/pages_branch.sh publish-preview \
+            build/pages "pr-$PR_NUMBER" build/downloaded/site executed "$TARGET_COMMIT_SHA"
 
-      - name: Request and verify Pages build
-        if: steps.update.outputs.changed == 'true'
+      - name: Wait for Pages and share preview
+        if: steps.publish.outputs.changed == 'true'
         env:
-          EXPECTED_COMMIT: ${{ steps.update.outputs.commit_sha }}
-          GH_TOKEN: ${{ github.token }}
+          PAGES_COMMIT: ${{ steps.publish.outputs.commit_sha }}
         run: |
-          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
-          sleep 2
-          for _ in {1..60}; do
-            latest="$(gh api "repos/$GITHUB_REPOSITORY/pages/builds/latest")"
-            commit="$(jq -r .commit <<< "$latest")"
-            status="$(jq -r .status <<< "$latest")"
-            case "$status" in
-              built)
-                if [[ "$commit" = "$EXPECTED_COMMIT" ]]; then
-                  exit 0
-                fi
-                ;;
-              errored)
-                if [[ "$commit" = "$EXPECTED_COMMIT" ]]; then
-                  echo "GitHub Pages build failed" >&2
-                  exit 1
-                fi
-                ;;
-            esac
-            sleep 5
-          done
-          echo "Timed out waiting for GitHub Pages" >&2
-          exit 1
-
-      - name: Share preview
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PREVIEW_URL: https://reimagined-lamp-kznyv6q.pages.github.io/previews/pr-${{ inputs.pr_number }}/
-          PR_NUMBER: ${{ inputs.pr_number }}
-        run: |
-          {
-            echo "## Executed tutorial preview"
-            echo
-            echo "$PREVIEW_URL"
-            echo
-            echo "Built from \`${{ inputs.commit_sha }}\`."
-          } >> "$GITHUB_STEP_SUMMARY"
-          gh pr comment "$PR_NUMBER" \
-            --repo "$GITHUB_REPOSITORY" \
-            --body "Executed tutorial preview for \`${{ inputs.commit_sha }}\`: $PREVIEW_URL"
+          scripts/pages_branch.sh wait-build build/pages "$PAGES_COMMIT"
+          scripts/pages_branch.sh comment "$PR_NUMBER" \
+            "**Docs preview** with executed tutorials for \`$TARGET_COMMIT_SHA\`: $PREVIEW_URL"
+          echo "Executed docs preview: $PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"
