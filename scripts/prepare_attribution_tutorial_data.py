@@ -9,9 +9,9 @@ every input, and writes the files with a README and SHA-256 sums:
     aws s3 sync data/attribution s3://regrex-data/tutorial/attribution/v2/
 
 A published version never changes. A rebuild with different contents goes to the next
-version prefix, and the tutorials' base URL and checksums move with it. Version 1 holds the
-HBE1, ALB and LDLR rows and stays published for the attribution tutorials; version 2 adds
-the ACTB row for the quick start.
+version prefix, and the tutorials' base URL and checksums move with it. Version 2 adds the
+ACTB row to version 1's HBE1, ALB and LDLR rows; version 1 stays published for released
+docs that pin it.
 """
 
 import argparse
