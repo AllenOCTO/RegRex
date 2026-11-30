@@ -1,14 +1,14 @@
 """Publication of one complete species group: core arrays, both annotations and target metadata.
 
 Every builder that assembles a species from in-memory arrays and tables runs the same sequence of
-core writes: :func:`~regrex.data.storage.store_arrays.write_species_arrays`, then
-:func:`~regrex.data.storage.annotation_access.publish_frame` for the ``sequences`` and ``tracks``
-annotations, then :func:`~regrex.data.storage.target_storage.publish_target_metadata`. This module holds
-that sequence once. :func:`publish_new_store` adds the lifecycle of a new on-disk store: a
-:class:`SpeciesPublication` is written into a hidden sibling directory that is renamed into place
+core writes: `write_species_arrays()`, then
+[`publish_frame()`][regrex.data.storage.annotation_access.publish_frame] for the `sequences` and `tracks`
+annotations, then `publish_target_metadata()`. This module holds
+that sequence once. `publish_new_store()` adds the lifecycle of a new on-disk store: a
+`SpeciesPublication` is written into a hidden sibling directory that is renamed into place
 only after every write succeeds, so a failed run leaves nothing at the destination. Table export
-(:mod:`regrex.data.preparation.table_export`) and ``Data.to_zarr`` publish through it; the in-memory store
-keeps its own finalizer (:mod:`regrex.data.storage.memory_store`). Streaming genomic builders write arrays
+(`regrex.data.preparation.table_export`) and `Data.to_zarr` publish through it; the in-memory store
+keeps its own finalizer (`regrex.data.storage.memory_store`). Streaming genomic builders write arrays
 in batches and are not callers.
 """
 
@@ -74,16 +74,16 @@ def write_species_dataset(
     Args:
         store_path: Dataset store; created when absent.
         species: New species group name.
-        seq: Canonical integer DNA ``(N, L)``.
-        targets: ``target`` (required) and derived ``target__<name>`` arrays, ``(N, output_bins, C)``.
-        ids: The ``N`` sequence IDs in row order.
-        sequences: The sequences annotation, aligned to the ``N`` rows by its ``id`` column.
-        tracks: The tracks annotation, ``C`` rows with ``track_id``.
+        seq: Canonical integer DNA `(N, L)`.
+        targets: `target` (required) and derived `target__<name>` arrays, `(N, output_bins, C)`.
+        ids: The `N` sequence IDs in row order.
+        sequences: The sequences annotation, aligned to the `N` rows by its `id` column.
+        tracks: The tracks annotation, `C` rows with `track_id`.
         target_metadata: Declared kind (and class order) per target array.
         produced_by: Component recorded as the annotations' producer.
         duplicate_sequence_policy: Persisted duplicate handling for the sequences annotation.
-        array_attrs: Attrs per core array name, for example ``{"seq": {"shift_pad": 2}}``; see
-            :func:`~regrex.data.storage.store_arrays.write_species_arrays`.
+        array_attrs: Attrs per core array name, for example `{"seq": {"shift_pad": 2}}`; see
+            `write_species_arrays()`.
     """
     write_species_arrays(store_path, species, seq=seq, targets=targets, ids=ids, array_attrs=array_attrs)
     publish_frame(
@@ -112,20 +112,20 @@ def write_species_dataset(
 
 @dataclass(frozen=True)
 class SpeciesPublication:
-    """One complete species group ready to publish: the arguments of :func:`write_species_dataset`.
+    """One complete species group ready to publish: the arguments of `write_species_dataset()`.
 
     Attributes:
         species: New species group name.
-        seq: Canonical integer DNA ``(N, L)``.
-        targets: ``target`` (required) and derived ``target__<name>`` arrays, ``(N, output_bins, C)``.
-        ids: The ``N`` sequence IDs in row order.
-        sequences: The sequences annotation, aligned to the ``N`` rows by its ``id`` column.
-        tracks: The tracks annotation, ``C`` rows with ``track_id``.
+        seq: Canonical integer DNA `(N, L)`.
+        targets: `target` (required) and derived `target__<name>` arrays, `(N, output_bins, C)`.
+        ids: The `N` sequence IDs in row order.
+        sequences: The sequences annotation, aligned to the `N` rows by its `id` column.
+        tracks: The tracks annotation, `C` rows with `track_id`.
         target_metadata: Declared kind (and class order) per target array.
         produced_by: Component recorded as the annotations' producer.
         duplicate_sequence_policy: Persisted duplicate handling for the sequences annotation.
         array_attrs: Attrs per core array name that are part of the stored geometry contract, such
-            as the ``seq`` ``shift_pad`` flank; empty for arrays without one.
+            as the `seq` `shift_pad` flank; empty for arrays without one.
     """
 
     species: str
@@ -141,7 +141,7 @@ class SpeciesPublication:
 
 
 def require_new_store_path(output_path: str | Path) -> Path:
-    """Return ``output_path`` as a local path that does not exist yet.
+    """Return `output_path` as a local path that does not exist yet.
 
     Raises:
         ValueError: The path is a URL.
@@ -160,11 +160,11 @@ def require_new_store_path(output_path: str | Path) -> Path:
 
 
 def publish_new_store(output_path: str | Path, publication: SpeciesPublication, *, label: str) -> Path:
-    """Write ``publication`` as a new single-species store at ``output_path``, all or nothing.
+    """Write `publication` as a new single-species store at `output_path`, all or nothing.
 
-    The store is written into a hidden sibling directory (``.<name>.partial-<random>``) and renamed
-    to ``output_path`` only after every write succeeds; a failure removes the partial directory and
-    leaves nothing at ``output_path``. The parent directory is created when absent. This follows the
+    The store is written into a hidden sibling directory (`.<name>.partial-<random>`) and renamed
+    to `output_path` only after every write succeeds; a failure removes the partial directory and
+    leaves nothing at `output_path`. The parent directory is created when absent. This follows the
     store's one-writer contract: the destination is checked before writing and the rename is not a
     lock, so two concurrent exports to the same path are not protected against each other.
 
@@ -174,12 +174,12 @@ def publish_new_store(output_path: str | Path, publication: SpeciesPublication, 
         label: Names the operation in log messages.
 
     Returns:
-        ``output_path`` as a :class:`~pathlib.Path`.
+        `output_path` as a `Path`.
 
     Raises:
-        FileExistsError: ``output_path`` exists.
-        ValueError: ``output_path`` is a URL, or the publication fails validation (see
-            :func:`write_species_dataset`).
+        FileExistsError: `output_path` exists.
+        ValueError: `output_path` is a URL, or the publication fails validation (see
+            `write_species_dataset()`).
     """
     with new_store_destination(output_path, label=label) as staging:
         write_species_dataset(

@@ -1,28 +1,28 @@
 """Configurable, reproducible sequence-fill strategies for inference on short designs.
 
-When a design sequence is shorter than a model's ``input_length`` it must be filled
+When a design sequence is shorter than a model's `input_length` it must be filled
 out to the full window before the model can run.  *How* the flanking context is filled
 changes what the model sees, so this module exposes a small **registry** of fill
-strategies (mirroring ``regrex.evaluation.metrics_registry``) that a user can select by
+strategies (mirroring `regrex.evaluation.metrics_registry`) that a user can select by
 name and parameterise via Hydra:
 
-- ``pad_token`` — uniform :data:`~regrex.utils.sequence_encoding.ONEHOT_PAD` (``[0.25]*4``).
-- ``N`` — :data:`~regrex.utils.sequence_encoding.ONEHOT_N` (``[0, 0, 0, 0]``, no signal).
-- ``random`` — i.i.d. uniform A/C/G/T one-hot (seeded).
-- ``dinucleotide_shuffle`` — composition-matched control derived by dinucleotide-shuffling
-  the design (reuses :func:`tangermeme.ersatz.dinucleotide_shuffle`).
-- ``genomic`` — real endogenous flanks fetched from a FASTA, per-sequence: each design
-  is extended with the up/downstream genome at its own ``(chrom, start, end)`` locus.
-- ``quiet_locus`` — flanks sampled from a user-supplied silent/background region.
+- `pad_token` — uniform `ONEHOT_PAD` (`[0.25]*4`).
+- `N` — `ONEHOT_N` (`[0, 0, 0, 0]`, no signal).
+- `random` — i.i.d. uniform A/C/G/T one-hot (seeded).
+- `dinucleotide_shuffle` — composition-matched control derived by dinucleotide-shuffling
+  the design (reuses `tangermeme.ersatz.dinucleotide_shuffle()`).
+- `genomic` — real endogenous flanks fetched from a FASTA, per-sequence: each design
+  is extended with the up/downstream genome at its own `(chrom, start, end)` locus.
+- `quiet_locus` — flanks sampled from a user-supplied silent/background region.
 
-The single entry point is :func:`fill_design_to_length`, which places the design within
-the window (``center`` default; ``left``/``right`` optional), applies the chosen strategy
+The single entry point is `fill_design_to_length()`, which places the design within
+the window (`center` default; `left`/`right` optional), applies the chosen strategy
 to the flanks, and returns both the filled one-hot sequence and a bp-resolution
-``content_mask`` (polarity from :mod:`regrex.utils.sequence_encoding`: ``True`` = real
-insert/content, ``False`` = fill).
+`content_mask` (polarity from `regrex.utils.sequence_encoding`: `True` = real
+insert/content, `False` = fill).
 
 Fill flanks are constants with respect to the design, so the differentiable design path
-(``forward_onehot`` used by Ledidi) keeps gradient flow through the insert region.
+(`forward_onehot` used by Ledidi) keeps gradient flow through the insert region.
 """
 
 from __future__ import annotations
@@ -63,25 +63,25 @@ VALID_PLACEMENTS = (PLACEMENT_CENTER, PLACEMENT_LEFT, PLACEMENT_RIGHT)
 class FillConfig:
     """User-selectable, reproducible sequence-fill configuration.
 
-    This is the Hydra ``_target_`` for ``conf/fill/*.yaml``.
+    This is the Hydra `_target_` for `conf/fill/*.yaml`.
 
     Args:
-        strategy: Fill-strategy name; must be a key of :data:`FILL_STRATEGIES`.
+        strategy: Fill-strategy name; must be a key of `FILL_STRATEGIES`.
         placement: Where to place the insert in the window
-            (``'center'``/``'left'``/``'right'``).
-        seed: Seed for stochastic strategies (``random``, ``dinucleotide_shuffle``,
-            and seeded ``quiet_locus`` sampling). ``None`` is non-reproducible and warns.
+            (`'center'`/`'left'`/`'right'`).
+        seed: Seed for stochastic strategies (`random`, `dinucleotide_shuffle`,
+            and seeded `quiet_locus` sampling). `None` is non-reproducible and warns.
         include_fill_in_signal: Controls whether the pooled/extracted model output
-            includes fill positions. ``None`` (default) preserves the historical
+            includes fill positions. `None` (default) preserves the historical
             behaviour (insert-only for binned models); see
-            :meth:`~regrex.models.base.BaseModel.predict_on_design`.
+            [`predict_on_design()`][regrex.models.base.BaseModel.predict_on_design].
         resample_each_call: In generation, whether to rebuild context on every oracle
-            call. ``False`` keeps one context fixed within a design run so prediction
+            call. `False` keeps one context fixed within a design run so prediction
             changes reflect insert edits. One-shot inference is always stateless.
-        strategy_kwargs: Per-strategy keyword arguments. For ``genomic`` (per-sequence):
-            ``genome`` plus ``chrom``/``start``/``end`` (and optional ``chrom_length``) as
-            scalars or per-item lists of length ``B``. For ``quiet_locus``: ``genome``,
-            ``chrom``, ``start`` (and optional ``end`` for seeded offset sampling).
+        strategy_kwargs: Per-strategy keyword arguments. For `genomic` (per-sequence):
+            `genome` plus `chrom`/`start`/`end` (and optional `chrom_length`) as
+            scalars or per-item lists of length `B`. For `quiet_locus`: `genome`,
+            `chrom`, `start` (and optional `end` for seeded offset sampling).
     """
 
     strategy: str = "random"
@@ -122,12 +122,12 @@ class PlacementGeometry:
     def output_bin_slice(self, output_bins: int, placement: str) -> tuple[int, int]:
         """Return the output-bin interval covering the adjusted insert region.
 
-        The interval is translated from the recorded insert position (``left_pad``) through the
-        model's bin-grid centre crop (:func:`~regrex.utils.crop_geometry.output_bins_covering_span`),
+        The interval is translated from the recorded insert position (`left_pad`) through the
+        model's bin-grid centre crop (`output_bins_covering_span()`),
         not re-centred in the output: for a 256 bp insert centred in a 2048 bp / 128 bp / 7-bin
-        model the insert sits at input bins ``[7, 9)`` and the output keeps bins ``[4, 11)``, so the
-        insert maps to output bins ``[3, 5)``. The interval is not clipped; the caller validates
-        it against ``output_bins``.
+        model the insert sits at input bins `[7, 9)` and the output keeps bins `[4, 11)`, so the
+        insert maps to output bins `[3, 5)`. The interval is not clipped; the caller validates
+        it against `output_bins`.
         """
         if placement != PLACEMENT_CENTER and output_bins * self.bin_size != self.target_length:
             msg = (
@@ -198,9 +198,9 @@ def _fill_random(ctx: FillContext) -> tuple[torch.Tensor, torch.Tensor]:
 def _fill_dinucleotide_shuffle(ctx: FillContext) -> tuple[torch.Tensor, torch.Tensor]:
     """Composition-matched flanks via dinucleotide shuffling of the design.
 
-    One shuffle stream (length ``ceil(total / L) * L``) is generated and split into the
-    left and right flanks, so each ``L``-length block preserves the design's dinucleotide
-    composition exactly (``tangermeme`` keeps a Eulerian path with fixed endpoints).
+    One shuffle stream (length `ceil(total / L) * L`) is generated and split into the
+    left and right flanks, so each `L`-length block preserves the design's dinucleotide
+    composition exactly (`tangermeme` keeps a Eulerian path with fixed endpoints).
     """
     from tangermeme.ersatz import dinucleotide_shuffle
 
@@ -249,7 +249,7 @@ def _flank_from_numpy(flank_np: np.ndarray, ctx: FillContext) -> torch.Tensor:
 
 
 def _as_per_item(value: Any, batch_size: int, name: str) -> list[Any]:
-    """Normalise a genomic coordinate to a per-item list of length ``batch_size``.
+    """Normalise a genomic coordinate to a per-item list of length `batch_size`.
 
     Genomic fill is endogenous and therefore per-sequence: each design carries its own
     locus. A scalar is broadcast to the whole batch; a list/tuple must match the batch.
@@ -266,13 +266,13 @@ def _as_per_item(value: Any, batch_size: int, name: str) -> list[Any]:
 def _fill_genomic(ctx: FillContext) -> tuple[torch.Tensor, torch.Tensor]:
     """Extend each design with its own endogenous genomic flanks.
 
-    Genomic fill is per-sequence: every design has its own ``(chrom, start, end)`` locus.
-    The left flank is the genome immediately upstream of ``start`` and the right flank the
-    genome immediately downstream of ``end``; the design is placed between them so the
-    window reconstructs the real contiguous locus. ``end - start`` must therefore equal the
+    Genomic fill is per-sequence: every design has its own `(chrom, start, end)` locus.
+    The left flank is the genome immediately upstream of `start` and the right flank the
+    genome immediately downstream of `end`; the design is placed between them so the
+    window reconstructs the real contiguous locus. `end - start` must therefore equal the
     design length — a mismatch would splice a differently-sized interval (an indel, which
     needs explicit semantics and is out of scope). Coordinates may be scalars (broadcast
-    across the batch) or per-item lists of length ``B``.
+    across the batch) or per-item lists of length `B`.
     """
     kw = ctx.strategy_kwargs
     _require_kwargs(kw, ("genome", "chrom", "start", "end"), "genomic")
@@ -372,10 +372,10 @@ def compute_placement_geometry(
 ) -> PlacementGeometry:
     """Compute shared input placement and output extraction geometry.
 
-    Reuses :func:`~regrex.utils.sequence_utils.calculate_padding` for the ceil-to-bin
+    Reuses [`calculate_padding()`][regrex.utils.sequence_utils.calculate_padding] for the ceil-to-bin
     adjustment, total-pad computation, and the "design exceeds window" guard, then splits
-    the total pad according to ``placement``.  ``target_length`` and the adjusted design
-    length are both multiples of ``bin_size``, so the ``left``/``right`` splits stay
+    the total pad according to `placement`.  `target_length` and the adjusted design
+    length are both multiples of `bin_size`, so the `left`/`right` splits stay
     bin-aligned (the insert starts on a bin boundary), keeping bin extraction well defined.
     """
     adjusted, left_pad, right_pad = calculate_padding(design_length, target_length, bin_size, align_to_bins=True)
@@ -412,7 +412,7 @@ def compute_placement_geometry(
 def compute_placement_pads(
     design_length: int, target_length: int, bin_size: int, placement: str
 ) -> tuple[int, int, int]:
-    """Return ``(adjusted_design_length, left_pad, right_pad)`` for compatibility."""
+    """Return `(adjusted_design_length, left_pad, right_pad)` for compatibility."""
     geometry = compute_placement_geometry(design_length, target_length, bin_size, placement)
     return geometry.adjusted_design_length, geometry.left_pad, geometry.right_pad
 
@@ -425,30 +425,30 @@ def fill_design_to_length(
     fill_template: torch.Tensor | None = None,
     source_mask: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Fill a short design out to ``target_length`` using the configured strategy.
+    """Fill a short design out to `target_length` using the configured strategy.
 
     Tensor-shape contract (B=batch, L=length, C=4 channels):
 
-    - ``design``: channels-last one-hot ``(B, L_design, 4)``. May carry gradient
+    - `design`: channels-last one-hot `(B, L_design, 4)`. May carry gradient
       (the differentiable design path); the returned tensor preserves it through the
       insert region while flanks are constants.
-    - returns ``(padded, content_mask)`` where ``padded`` is ``(B, target_length, 4)``
-      and ``content_mask`` is ``(B, target_length)`` bool with ``True`` at insert
-      positions and ``False`` at fill positions (polarity per
-      :mod:`regrex.utils.sequence_encoding`).
+    - returns `(padded, content_mask)` where `padded` is `(B, target_length, 4)`
+      and `content_mask` is `(B, target_length)` bool with `True` at insert
+      positions and `False` at fill positions (polarity per
+      `regrex.utils.sequence_encoding`).
 
-    A sub-bin inner gap (present only when ``L_design`` is not a multiple of ``bin_size``)
-    is filled with ``N`` regardless of strategy — it is a ``< bin_size`` alignment artifact,
-    not experimental context, and is marked as fill in ``content_mask``.
+    A sub-bin inner gap (present only when `L_design` is not a multiple of `bin_size`)
+    is filled with `N` regardless of strategy — it is a `< bin_size` alignment artifact,
+    not experimental context, and is marked as fill in `content_mask`.
 
     Args:
-        design: Channels-last one-hot design ``(B, L_design, 4)``.
-        target_length: Full model window length in bp (must be a multiple of ``bin_size``).
+        design: Channels-last one-hot design `(B, L_design, 4)`.
+        target_length: Full model window length in bp (must be a multiple of `bin_size`).
         bin_size: Model output bin size in bp.
         config: Fill configuration (strategy, placement, seed, kwargs).
         source_mask: Optional authoritative bool mask (1|B, L_design). False insert
             positions remain excluded even if their encoding contains ordinary bases.
-        fill_template: Optional pre-materialized ``(1|B, target_length, 4)`` context.
+        fill_template: Optional pre-materialized `(1|B, target_length, 4)` context.
             The current insert replaces the template's insert positions while its
             flanks remain fixed. Used by generation oracles, not one-shot inference.
 

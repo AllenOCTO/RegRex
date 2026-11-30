@@ -1,12 +1,12 @@
 """Score sources: a uniform interface over the things that score enhancers.
 
-A :class:`ScoreSource` produces a ``(N, C)`` score matrix for a
+A `ScoreSource` produces a `(N, C)` score matrix for a
 validated-enhancer entry. Two concrete sources exist:
 
-- :class:`SequenceScoreSource` wraps a trained :class:`~regrex.models.base.BaseModel`
+- `SequenceScoreSource` wraps a trained [`BaseModel`][regrex.models.base.BaseModel]
   and scores by running the sequence forward path (FASTA or an explicit
   sequence column).
-- :class:`BigWigScoreSource` wraps a :class:`~regrex.data.preparation.bigwig_signal.BigWigSignalReader`
+- `BigWigScoreSource` wraps a `BigWigSignalReader`
   and scores by reading measured signal at each enhancer's genomic coordinate.
 
 This is the abstraction that lets a trained model and a measured-signal oracle
@@ -35,7 +35,7 @@ _BIGWIG_PREFIX = "bigwig:"
 
 @runtime_checkable
 class ScoreSource(Protocol):
-    """Produces a ``(N, C)`` score matrix for a validated-enhancer entry."""
+    """Produces a `(N, C)` score matrix for a validated-enhancer entry."""
 
     @property
     def needs_sequence_input(self) -> bool:
@@ -43,7 +43,7 @@ class ScoreSource(Protocol):
         ...
 
     def track_names(self, species: str | None) -> list[str]:
-        """The track vocabulary this source scores onto (what ``target_to_track`` maps to)."""
+        """The track vocabulary this source scores onto (what `target_to_track` maps to)."""
         ...
 
     def score(
@@ -52,7 +52,7 @@ class ScoreSource(Protocol):
         entry: ValidatedEnhancerEntry,
         skipped: list[dict[str, object]],
     ) -> tuple[torch.Tensor, pd.DataFrame]:
-        """Return ``(scores, filtered_table)``; record dropped rows into ``skipped``."""
+        """Return `(scores, filtered_table)`; record dropped rows into `skipped`."""
         ...
 
     def close(self) -> None:
@@ -129,10 +129,10 @@ class BigWigScoreSource:
 
 
 def as_score_source(obj: ScoreSource | BaseModel) -> ScoreSource:
-    """Return ``obj`` unchanged if it is a score source, else wrap a model in one.
+    """Return `obj` unchanged if it is a score source, else wrap a model in one.
 
     Lets the public validated-enhancer entry points accept either a
-    :class:`ScoreSource` or a plain :class:`~regrex.models.base.BaseModel`.
+    `ScoreSource` or a plain [`BaseModel`][regrex.models.base.BaseModel].
     """
     if isinstance(obj, BaseModel):
         return SequenceScoreSource(obj)
@@ -150,11 +150,11 @@ def build_score_source(
     registry_path: Path | None = None,
     **zoo_kwargs: object,
 ) -> ScoreSource:
-    """Resolve a manifest ``model`` reference to the score source it names.
+    """Resolve a manifest `model` reference to the score source it names.
 
-    A ``bigwig:`` prefix yields a :class:`BigWigScoreSource`; anything else is
-    loaded through the model zoo (:func:`~regrex.models.model_zoo.load_model`)
-    and wrapped in a :class:`SequenceScoreSource`.
+    A `bigwig:` prefix yields a `BigWigScoreSource`; anything else is
+    loaded through the model zoo ([`load_model()`][regrex.models.model_zoo.load_model])
+    and wrapped in a `SequenceScoreSource`.
     """
     if model_ref.startswith(_BIGWIG_PREFIX):
         manifest_path = model_ref.removeprefix(_BIGWIG_PREFIX)

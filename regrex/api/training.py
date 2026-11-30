@@ -69,7 +69,7 @@ class TrainingStageResult:
     Metrics are final captured trainer metrics, not best-checkpoint re-evaluation
     or implicit test metrics. Config is complete and resolved, not identity-filtered;
     provenance records actual execution. Artifact names map only to written paths.
-    ``best_checkpoint`` and ``last_checkpoint`` identify the stage's selected
+    `best_checkpoint` and `last_checkpoint` identify the stage's selected
     best and latest saved checkpoint paths, or None when unavailable.
     Artifacts contain only paths written by this execution.
     Mappings are shallow, read-only copies; nested objects/tensors are not frozen.
@@ -94,7 +94,7 @@ class TrainingStageResult:
     def load_model(self, checkpoint: Literal["best", "last"] | str | Path = "best") -> Model:
         """Load stage best/last by selector or recorded path, without optimizer state.
 
-        Loading delegates to the shared Model checkpoint loader (``Model.from_checkpoint``,
+        Loading delegates to the shared Model checkpoint loader (`Model.from_checkpoint`,
         local files only) and returns a new Model each call, so earlier candidates are not
         changed. A selector with no recorded checkpoint fails.
         """
@@ -105,12 +105,12 @@ class TrainingStageResult:
 class TrainingResult:
     """Record the selected best model and actual run outputs.
 
-    ``model`` is the usable best model selected from the final stage, after
+    `model` is the usable best model selected from the final stage, after
     terminal training state is captured and the selected checkpoint is restored.
     The checkpoint-backed wrapper is exportable when unchanged; each subsequent
     run rebuilds it without mutating this result. Selection must fail clearly if
     no best checkpoint exists, rather than silently substituting final weights.
-    ``stages`` is a nonempty mapping in execution order. Metrics and checkpoint
+    `stages` is a nonempty mapping in execution order. Metrics and checkpoint
     paths must match its final named stage. Config/provenance/artifacts describe
     the whole execution, not just that stage, and retain their supplied values.
     Mappings are shallow, read-only copies; nested values remain mutable.
@@ -159,8 +159,8 @@ class TrainingResult:
     def load_model(self, checkpoint: Literal["best", "last"] | str | Path = "best") -> Model:
         """Load final-stage best/last by selector or recorded path, without trainer state.
 
-        Loading delegates to the shared Model checkpoint loader (``Model.from_checkpoint``,
-        local files only) and returns a new Model each call, without changing ``model`` or
+        Loading delegates to the shared Model checkpoint loader (`Model.from_checkpoint`,
+        local files only) and returns a new Model each call, without changing `model` or
         earlier candidates. A selector with no recorded checkpoint fails.
         """
         return _load_recorded(self, checkpoint, "TrainingResult")

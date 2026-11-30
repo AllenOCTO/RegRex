@@ -37,7 +37,7 @@ logger = setup_logger(__name__)
 
 def build_celltype_union_mapping(zarr_root: str | Path, species_list: list[str]) -> dict:
     """Build a union mapping of track (cell type) names across species, from each species'
-    tracks annotation (see :mod:`regrex.data.storage.annotations`)."""
+    tracks annotation (see `regrex.data.storage.annotations`)."""
     store_path = str(zarr_root)
     root = open_store(store_path)
     inventory = read_inventory(root)
@@ -96,7 +96,7 @@ class SingleSpecieDataset(Dataset):
     A registered tracks annotation is required because it is the authoritative source of target
     labels and target-axis order. The sequence annotation is optional; features that depend on
     per-window metadata (such as annotation- or chromosome-based splits and specificity
-    filtering) raise a clear ``ValueError`` when it is absent.
+    filtering) raise a clear `ValueError` when it is absent.
     """
 
     def __init__(
@@ -113,14 +113,14 @@ class SingleSpecieDataset(Dataset):
     ):
         """
         Args:
-            zarr_root: Dataset directory or the ``*.zarr`` store inside it
+            zarr_root: Dataset directory or the `*.zarr` store inside it
             split: 'train', 'val', or 'test'
             species: Species name
             split_config: Split configuration (see _compute_split_indices)
             target_array: Source or published derived target array to load.
             augmentations: Ordered list of augmentations to apply, each either a bare
-                name (e.g. ``"reverse_complement"``) or a single-key mapping of name to
-                its params (e.g. ``{"stochastic_shift": {"max_shift": 4}}``). See
+                name (e.g. `"reverse_complement"`) or a single-key mapping of name to
+                its params (e.g. `{"stochastic_shift": {"max_shift": 4}}`). See
                 `regrex.data.loading.augmentations` for the registry of available augmentations.
                 A `StochasticShift` entry, if present, always runs first regardless of
                 its position in this list — it determines the crop window (falling back
@@ -305,19 +305,19 @@ class SingleSpecieDataset(Dataset):
     def from_dataset_dir(cls, path: str | Path, species: str, split: str, **kwargs: Any) -> "SingleSpecieDataset":
         """Construct from a dataset directory (or a store path) using the canonical layout.
 
-        Resolves ``path`` to its Zarr store -- either the ``*.zarr`` store itself or a dataset
+        Resolves `path` to its Zarr store -- either the `*.zarr` store itself or a dataset
         directory containing one -- then delegates to the normal constructor, which reads the
         dataset's own registered annotations.
 
         Args:
-            path: Dataset directory or the ``*.zarr`` store path.
+            path: Dataset directory or the `*.zarr` store path.
             species: Species group to load.
-            split: ``'train'``, ``'val'``, or ``'test'``.
-            **kwargs: Forwarded to :class:`SingleSpecieDataset` (notably the required
-                ``split_config``).
+            split: `'train'`, `'val'`, or `'test'`.
+            **kwargs: Forwarded to `SingleSpecieDataset` (notably the required
+                `split_config`).
 
         Returns:
-            A :class:`SingleSpecieDataset` for the requested species and split.
+            A `SingleSpecieDataset` for the requested species and split.
         """
         store_path = resolve_store_path(path)
         return cls(zarr_root=store_path, split=split, species=species, **kwargs)
@@ -353,16 +353,16 @@ class SingleSpecieDataset(Dataset):
             split_config: Must contain {split}_chroms for each split. Chromosomes always come
                 from the dataset's own sequence annotation.
 
-                Each ``{split}_chroms`` accepts these forms:
+                Each `{split}_chroms` accepts these forms:
                 - an explicit list -> exactly those chromosomes;
-                - ``[]`` -> no windows for that split (any split);
-                - ``"auto"`` -> **train only**: every chromosome in the data not
-                  listed in ``val_chroms``/``test_chroms``. Using ``"auto"`` for
-                  ``val_chroms``/``test_chroms`` is an error.
-                Only explicit non-string collections on ``val_chroms``/``test_chroms``
-                reserve chromosomes away from an ``"auto"`` train split. A missing
-                ``val_chroms`` or ``test_chroms`` key reserves nothing; the selected
-                split's own ``{split}_chroms`` key is still required.
+                - `[]` -> no windows for that split (any split);
+                - `"auto"` -> **train only**: every chromosome in the data not
+                  listed in `val_chroms`/`test_chroms`. Using `"auto"` for
+                  `val_chroms`/`test_chroms` is an error.
+                Only explicit non-string collections on `val_chroms`/`test_chroms`
+                reserve chromosomes away from an `"auto"` train split. A missing
+                `val_chroms` or `test_chroms` key reserves nothing; the selected
+                split's own `{split}_chroms` key is still required.
 
         Returns:
             List of indices for windows on specified chromosomes
@@ -474,10 +474,10 @@ class SingleSpecieDataset(Dataset):
         """Load precomputed splits from a variable on the dataset's own sequence annotation.
 
         Args:
-            split_config: ``column`` (default ``"split"``) names the sequence-annotation
+            split_config: `column` (default `"split"`) names the sequence-annotation
                 variable holding train/val/test assignments. Naming the variable lets one
-                dataset hold several split schemes at once (e.g. ``split``, ``fold_0``, ...)
-                and a config select one. The named variable must carry role ``split``
+                dataset hold several split schemes at once (e.g. `split`, `fold_0`, ...)
+                and a config select one. The named variable must carry role `split`
                 (see `regrex.data.storage.annotations`); its values are then guaranteed by the
                 annotation's own write-time validation, so they are not re-checked here.
 
@@ -527,13 +527,13 @@ class SingleSpecieDataset(Dataset):
         return indices
 
     def _apply_specificity_filter(self, split_config: dict) -> None:
-        """Optionally restrict ``self.indices`` to specific peaks.
+        """Optionally restrict `self.indices` to specific peaks.
 
-        Reads ``split_config["specificity_filter"]`` and, when enabled and the current split is
-        listed in ``apply_to``, intersects the base split indices with rows where the (already
-        loaded) sequence annotation's ``is_specific`` variable is ``True``.
+        Reads `split_config["specificity_filter"]` and, when enabled and the current split is
+        listed in `apply_to`, intersects the base split indices with rows where the (already
+        loaded) sequence annotation's `is_specific` variable is `True`.
 
-        Split-config schema::
+        Split-config schema:
 
             specificity_filter:
               enabled: bool              # default false; no-op when false
@@ -588,7 +588,7 @@ class SingleSpecieDataset(Dataset):
         """Content identity of the sequence and tracks annotations this dataset read.
 
         A verified annotation reuses its registered digest; one read with
-        ``verify_annotations=False`` is digested from disk instead and marked ``verified: False``,
+        `verify_annotations=False` is digested from disk instead and marked `verified: False`,
         so an evaluation cache is never reused when the masks or row selection it was built from
         changed without a corresponding registration.
 
@@ -605,7 +605,7 @@ class SingleSpecieDataset(Dataset):
     def target_transform_params(self) -> SoftClipParams | None:
         """Per-track soft-clip params describing the stored target space, if recorded.
 
-        ``None`` means the target space is *unknown*, not that it is raw coverage: a zarr
+        `None` means the target space is *unknown*, not that it is raw coverage: a zarr
         converted from published TFRecords before these attrs were persisted still holds
         squashed targets, and its parameters simply cannot be recovered from the store.
         Callers must not treat a missing record as "no inverse needed".
@@ -719,7 +719,7 @@ class MultiSpecieRandomDataset(Dataset):
     ):
         """
         Args:
-            zarr_root: Dataset directory or the ``*.zarr`` store inside it
+            zarr_root: Dataset directory or the `*.zarr` store inside it
             split: 'train', 'val', or 'test'
             species_list: List of species to include
             split_config: Split configuration (passed to SingleSpecieDataset)

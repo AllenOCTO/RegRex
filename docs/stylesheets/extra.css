@@ -519,6 +519,26 @@
     margin-left: 0.6rem;
     border-left: 1px solid var(--regrex-border);
   }
+
+  /* Set the top-level sections apart. Without this an expanded section's last
+     entry sits flush against the next section's label, and the two read as one
+     list: in the sidebar, "Hugging Face Hub" looked like a sibling of "Guides"
+     rather than the last tutorial. Only the outermost level gets the gap, so
+     nested groups stay tight. */
+  .md-nav--primary > .md-nav__list > .md-nav__item {
+    margin-top: 0.4rem;
+  }
+
+  .md-nav--primary
+    > .md-nav__list
+    > .md-nav__item--nested
+    > .md-nav
+    > .md-nav__list {
+    /* Larger than the gap between collapsed sections, so the end of an open
+       section reads as a break rather than another row. Adjacent margins
+       collapse, so this is the whole gap, not an addition to it. */
+    margin-bottom: 1rem;
+  }
 }
 
 /* Compact in-page jump buttons. The homepage hides its table of contents, so
@@ -527,4 +547,196 @@
 .md-typeset .md-button.regrex-jump {
   padding: 0.3em 1em;
   font-size: 0.6rem;
+}
+
+/* API reference summary tables.
+
+   Each table is a two-column list of symbol and docstring summary. Markdown
+   requires a header row, but there is nothing to label, so the empty row is
+   hidden rather than rendered as a blank band above every table. */
+.md-typeset .api-summary thead {
+  display: none;
+}
+
+/* Fixed layout so the symbol column is a predictable share of the width.
+   Left to size itself, it either collapses (once wrapping is allowed, the
+   browser shrinks it to the narrowest break) or forces the table wider than
+   the page (when wrapping is not). */
+.md-typeset .api-summary table {
+  /* Material renders tables as inline-block so wide ones can scroll, which
+     makes both `width` and `table-layout` inert here. These tables are two
+     columns of known shape and should simply fill the page. */
+  display: table;
+  width: 100%;
+  table-layout: fixed;
+}
+
+.md-typeset .api-summary td:first-child {
+  width: 34%;
+  /* Fully qualified names are one long token; let them break rather than
+     spill out of the cell. */
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.md-typeset .api-summary td:last-child {
+  vertical-align: top;
+}
+
+@media screen and (max-width: 44.9375em) {
+  /* No room for two columns on a phone: stack the whole table so each symbol
+     gets the full width and its summary sits underneath. */
+  .md-typeset .api-summary table,
+  .md-typeset .api-summary tbody,
+  .md-typeset .api-summary tr {
+    display: block;
+    width: auto;
+  }
+
+  .md-typeset .api-summary td:first-child,
+  .md-typeset .api-summary td:last-child {
+    display: block;
+    width: auto;
+    border-top: none;
+  }
+
+  .md-typeset .api-summary td:first-child {
+    padding-bottom: 0;
+  }
+
+  .md-typeset .api-summary td:last-child {
+    padding-top: 0.1rem;
+  }
+
+  /* One rule between entries, now that the row is no longer a table row. */
+  .md-typeset .api-summary tr + tr {
+    border-top: 0.05rem solid var(--regrex-border);
+  }
+}
+
+/* Permanent sidebar below Material's 1220px breakpoint.
+
+   Material hides the sidebar behind the hamburger below 76.25em, which means
+   anything short of a wide desktop window — a docs pane beside an editor, a
+   tablet, a split screen — loses the navigation entirely. The drawer markup is
+   already a usable tree thanks to the accordion rules above, so rather than
+   rebuild the wide-screen sidebar this docks that drawer open and takes it out
+   of the off-canvas layer.
+
+   The floor is 45em (720px): the sidebar is 12.1rem wide, so below that it
+   would leave too little room for the content and the drawer is the better
+   answer. Phones keep the hamburger. */
+@media screen and (min-width: 45em) and (max-width: 76.1875em) {
+  /* Out of the fixed off-canvas layer and back into the page flow. */
+  .md-sidebar--primary {
+    position: sticky;
+    top: 2.4rem;
+    left: 0;
+    z-index: 1;
+    width: 12.1rem;
+    height: auto;
+    padding: 1.2rem 0;
+    background-color: transparent;
+    box-shadow: none;
+    transition: none;
+    align-self: flex-start;
+  }
+
+  /* Neutralise the open-drawer slide, so toggling it changes nothing. */
+  [data-md-toggle="drawer"]:checked ~ .md-container .md-sidebar--primary {
+    box-shadow: none;
+    transform: none;
+  }
+
+  /* The drawer pinned its scroll area to the viewport; bound it to the sidebar. */
+  .md-sidebar--primary .md-sidebar__scrollwrap {
+    position: static;
+    margin: 0 0.2rem;
+    max-height: calc(100vh - 4.8rem);
+    overflow-y: auto;
+    scroll-snap-type: none;
+  }
+
+  .md-nav--primary,
+  .md-nav--primary .md-nav {
+    position: static;
+    height: auto;
+    background-color: transparent;
+  }
+
+  .md-nav--primary .md-nav__title ~ .md-nav__list {
+    overflow: visible;
+    box-shadow: none;
+    scroll-snap-type: none;
+  }
+
+  /* Drawer chrome: the site-name header and the button that opened it. */
+  .md-nav--primary > .md-nav__title,
+  .md-header__button[for="__drawer"] {
+    display: none;
+  }
+
+  /* Drawer rows are sized for touch and ruled with borders; the permanent
+     sidebar is read at a glance, so match the wide-screen scale instead. */
+  .md-nav--primary .md-nav__item {
+    border-top: none;
+  }
+
+  .md-nav--primary .md-nav__item,
+  .md-nav--primary .md-nav__title {
+    font-size: 0.7rem;
+    line-height: 1.3;
+  }
+
+  .md-nav--primary .md-nav__link {
+    padding: 0.2rem 0.8rem;
+  }
+
+  .nav-badge {
+    font-size: 0.62rem;
+  }
+
+  /* `toc.integrate` puts the current page's table of contents in this sidebar.
+     In the drawer it is a slide-in panel: positioned absolutely, hidden with
+     opacity and pushed offscreen. Docking the sidebar returned it to the flow
+     while it was still invisible, leaving a blank ~360px gap under the current
+     page. Open it in place, which is what the wide layout does with it. */
+  .md-nav--integrated
+    > .md-nav__list
+    > .md-nav__item--active
+    .md-nav--secondary {
+    display: block;
+    visibility: visible;
+    opacity: 1;
+    transform: none;
+    margin-bottom: 1.25em;
+    border-left: 0.05rem solid var(--md-primary-fg-color);
+  }
+
+  .md-nav--integrated
+    > .md-nav__list
+    > .md-nav__item--active
+    .md-nav--secondary
+    > .md-nav__list {
+    padding-bottom: 0;
+    overflow: visible;
+  }
+
+  /* The panel's own "On this page" header, and the chevron that used to open
+     it: the contents are always open now, so the control does nothing.
+     `md-nav__link--active` is only ever the current page, so this leaves the
+     expand chevrons on section rows alone. */
+  .md-nav--integrated
+    > .md-nav__list
+    > .md-nav__item--active
+    .md-nav--secondary
+    > .md-nav__title,
+  .md-nav--primary .md-nav__link--active > .md-nav__icon {
+    display: none;
+  }
+
+  /* Keep the content clear of the sidebar, as Material does when wide. */
+  [dir="ltr"] .md-sidebar--primary:not([hidden]) ~ .md-content > .md-content__inner {
+    margin-left: 1.2rem;
+  }
 }

@@ -15,12 +15,12 @@ FIGURE_DIRNAME = "figures"
 
 
 def log_figure(trainer: L.Trainer, key: str, fig: plt.Figure, epoch: int | None = None) -> None:
-    """Send ``fig`` to W&B, or save it as a PNG when the run has no W&B logger, then close it.
+    """Send `fig` to W&B, or save it as a PNG when the run has no W&B logger, then close it.
 
-    W&B loggers receive ``{key: wandb.Image(fig), "epoch": epoch}``. Without one, global rank 0
-    writes ``<log dir>/figures/<key>_epoch<epoch>.png`` (``<key>.png`` when ``epoch`` is ``None``).
-    The log dir is the first logger's ``log_dir`` (beside ``metrics.csv`` for ``CSVLogger``), else
-    ``trainer.default_root_dir``.
+    W&B loggers receive `{key: wandb.Image(fig), "epoch": epoch}`. Without one, global rank 0
+    writes `<log dir>/figures/<key>_epoch<epoch>.png` (`<key>.png` when `epoch` is `None`).
+    The log dir is the first logger's `log_dir` (beside `metrics.csv` for `CSVLogger`), else
+    `trainer.default_root_dir`.
     """
     try:
         wandb_loggers = [run_logger for run_logger in trainer.loggers if isinstance(run_logger, WandbLogger)]
@@ -37,7 +37,7 @@ def log_figure(trainer: L.Trainer, key: str, fig: plt.Figure, epoch: int | None 
 def _figure_dir(trainer: L.Trainer) -> Path:
     """Return the rank-0 figure directory.
 
-    Reads the logger directly because ``Trainer.log_dir`` broadcasts across ranks and would hang
+    Reads the logger directly because `Trainer.log_dir` broadcasts across ranks and would hang
     when only rank 0 calls it.
     """
     log_dir = getattr(trainer.loggers[0], "log_dir", None) if trainer.loggers else None

@@ -7,7 +7,7 @@ from regrex.training.callbacks._figure_logging import log_figure
 
 
 class LearningRateFinderWithPlot(LearningRateFinder):
-    """Run Lightning's LR finder at fit start and log the loss-vs-LR curve with ``log_figure``."""
+    """Run Lightning's LR finder at fit start and log the loss-vs-LR curve with `log_figure`."""
 
     def on_fit_start(self, trainer, pl_module):
         """Execute LR range test and log the resulting plot."""

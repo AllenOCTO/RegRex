@@ -28,29 +28,29 @@ def compute_specificity(
 ) -> tuple[pd.DataFrame, dict]:
     """Compute per-sequence specificity scores for one species.
 
-    Reads ``<zarr_root>/<species>/target`` and ``<zarr_root>/<species>/id`` and returns a
-    dataframe with columns ``id``, ``specificity``, ``method`` and ``is_specific``, alongside a
+    Reads `<zarr_root>/<species>/target` and `<zarr_root>/<species>/id` and returns a
+    dataframe with columns `id`, `specificity`, `method` and `is_specific`, alongside a
     metadata dict recording the exact parameters used (for provenance).
-    Stored targets and IDs must have shapes ``(N, output_bins, C)`` and ``(N,)``
+    Stored targets and IDs must have shapes `(N, output_bins, C)` and `(N,)`
     with the same row count; their shapes are checked before reading values.
 
-    The target array is streamed over the sequence (``N``) axis in ``chunk_size``
-    blocks: only the aggregated ``(N, C)`` slice per chunk and the final
-    ``(N,)`` scores are held in memory, never the full ``(N, output_bins, C)`` array. This
+    The target array is streamed over the sequence (`N`) axis in `chunk_size`
+    blocks: only the aggregated `(N, C)` slice per chunk and the final
+    `(N,)` scores are held in memory, never the full `(N, output_bins, C)` array. This
     keeps peak-height zarrs with millions of sequences within RAM.
 
     Args:
         zarr_root: Path to the zarr root.
         species: Species group inside the zarr.
-        method: Score to compute (``"gini"`` or ``"proportion"``).
-        rule: Rule to derive ``is_specific`` from the score. Only ``"std"``
-            (``mean + std_threshold * std``) is shipped in v1.
+        method: Score to compute (`"gini"` or `"proportion"`).
+        rule: Rule to derive `is_specific` from the score. Only `"std"`
+            (`mean + std_threshold * std`) is shipped in v1.
         std_threshold: Threshold in standard deviations above the mean.
-        aggregator: Reduction across the ``output_bins`` axis when ``output_bins > 1``.
+        aggregator: Reduction across the `output_bins` axis when `output_bins > 1`.
         chunk_size: Number of sequences read per streaming block.
 
     Returns:
-        Tuple of (dataframe with columns ``id``, ``specificity``, ``method``, ``is_specific``,
+        Tuple of (dataframe with columns `id`, `specificity`, `method`, `is_specific`,
         metadata dict).
 
     Raises:

@@ -12,7 +12,7 @@ OutputGeometry = Literal["scalar", "profile"]
 
 
 class TargetFacts(TypedDict):
-    """One target array of one species. ``kind`` is ``None`` when undeclared."""
+    """One target array of one species. `kind` is `None` when undeclared."""
 
     kind: str | None
     output_bins: int
@@ -21,7 +21,7 @@ class TargetFacts(TypedDict):
 
 
 class SpeciesFacts(TypedDict):
-    """One selected species: its target arrays, ordered track IDs and strandedness (``None``: undeclared)."""
+    """One selected species: its target arrays, ordered track IDs and strandedness (`None`: undeclared)."""
 
     targets: dict[str, TargetFacts]
     track_ids: tuple[str, ...]
@@ -35,9 +35,9 @@ DataFacts = Mapping[str, SpeciesFacts]
 class ModelFacts(TypedDict):
     """The model's output geometry and architecture.
 
-    ``architectures`` holds the class or factory paths that identify the architecture: a
-    declared config ``_target_``, or every class path of a live module (so subclasses
-    match their bases); empty when undeclared. ``deferred`` names the unknown facts that
+    `architectures` holds the class or factory paths that identify the architecture: a
+    declared config `_target_`, or every class path of a live module (so subclasses
+    match their bases); empty when undeclared. `deferred` names the unknown facts that
     loading the declared checkpoint would fix.
     """
 
@@ -54,12 +54,12 @@ class AugmentFacts(TypedDict):
 
 
 def class_paths(cls: type) -> tuple[str, ...]:
-    """Return the import paths of *cls* and its bases, most specific first, without ``object``."""
+    """Return the import paths of *cls* and its bases, most specific first, without `object`."""
     return tuple(f"{base.__module__}.{base.__qualname__}" for base in cls.__mro__ if base is not object)
 
 
 def data_facts(preview: Mapping[str, Any], track_ids: Mapping[str, Sequence[str]]) -> dict[str, SpeciesFacts]:
-    """Project a ``Data.preview()`` mapping and per-species selected track IDs into data facts."""
+    """Project a `Data.preview()` mapping and per-species selected track IDs into data facts."""
     facts: dict[str, SpeciesFacts] = {}
     for species, entry in preview["species"].items():
         targets: dict[str, TargetFacts] = {}
@@ -76,11 +76,11 @@ def data_facts(preview: Mapping[str, Any], track_ids: Mapping[str, Sequence[str]
 
 
 def model_facts(preview: Mapping[str, Any], *, module_type: type | None = None) -> ModelFacts:
-    """Project a ``Model._preview()`` mapping into model facts.
+    """Project a `Model._preview()` mapping into model facts.
 
     *module_type* is the class of the live module, when one exists; it identifies the
     architecture instead of the config. An unresolved value of an unloaded
-    checkpoint-backed declaration is fixed by loading (``deferred``); otherwise it is
+    checkpoint-backed declaration is fixed by loading (`deferred`); otherwise it is
     undeclared.
     """
     record = preview["values"]["output_geometry"]

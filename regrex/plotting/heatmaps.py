@@ -51,31 +51,31 @@ def plot_heatmap(
     figsize: tuple[float, float] | None = None,
     max_cells: int = MAX_HEATMAP_CELLS,
 ) -> plt.Figure:
-    """Draw a ``(rows, cols)`` matrix as coloured cells.
+    """Draw a `(rows, cols)` matrix as coloured cells.
 
     Args:
-        values: ``(rows, cols)`` matrix; ``NaN`` cells are drawn in light grey.
-        row_labels: ``rows`` tick labels. col_labels: ``cols`` tick labels. Labels are hidden
+        values: `(rows, cols)` matrix; `NaN` cells are drawn in light grey.
+        row_labels: `rows` tick labels. col_labels: `cols` tick labels. Labels are hidden
             along an axis with more than *max_tick_labels* entries.
-        column_groups: Ordered ``(label, start, end)`` tuples with half-open column-index spans.
+        column_groups: Ordered `(label, start, end)` tuples with half-open column-index spans.
             Spans must be nonempty, in bounds and non-overlapping; gaps are allowed. The matrix
             is never reordered. Interior span edges get white separators at cell boundaries;
             labels are centred above spans, independently of individual column tick visibility.
         group_xlabel: Label for the optional top group axis.
         group_label_rotation: Rotation of group labels in degrees (default 90).
-        kind: ``"sequential"`` for magnitudes (viridis, data range) or ``"diverging"`` for signed
+        kind: `"sequential"` for magnitudes (viridis, data range) or `"diverging"` for signed
             values (RdBu, symmetric about zero unless *vmin*/*vmax* are given).
         vmin: Lower colour limit. vmax: Upper colour limit.
         cmap: Colour map overriding the one implied by *kind*.
         annotate: Write each value into its cell using *fmt*; text colour adapts to the cell.
         colorbar: Draw a colour bar labelled *colorbar_label*.
         xlabel: X label. ylabel: Y label. title: Axes title.
-        ax: Existing axes; a styled figure is created when ``None``.
+        ax: Existing axes; a styled figure is created when `None`.
         figsize: Figure size when a figure is created.
-        max_cells: Budget beyond which a :class:`~regrex.plotting.style.PlotBudgetWarning` is raised.
+        max_cells: Budget beyond which a [`PlotBudgetWarning`][regrex.plotting.style.PlotBudgetWarning] is raised.
 
     Returns:
-        The figure holding the axes; the image is ``ax.images[0]``.
+        The figure holding the axes; the image is `ax.images[0]`.
     """
     values = np.asarray(values, dtype=float)
     if values.ndim != 2:

@@ -41,7 +41,7 @@ def run_marginalization_analysis(
     model
         Model to analyze (must be a BaseModel).
     seq_data
-        Encoded sequences as a :class:`~regrex.data.inputs.base.BaseSequenceData`
+        Encoded sequences as a [`BaseSequenceData`][regrex.data.inputs.base.BaseSequenceData]
         instance. Converted to channels-first one-hot internally.
     motifs
         List of motif sequences to test (e.g., ["GATAA", "CACGTG"]).

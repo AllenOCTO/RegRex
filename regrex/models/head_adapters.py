@@ -1,17 +1,17 @@
 """
 Model adapters for finetuning.
 
-Adapters are heads that attach at a backbone's implicit ``output`` cut point: they wrap
+Adapters are heads that attach at a backbone's implicit `output` cut point: they wrap
 a pretrained model, replace its final prediction head and keep the BaseModel interface.
-A head config names the adapter class in ``_target_``; the shared head builder
-(:mod:`regrex.models.head_builder`) checks it against the backbone and builds it.
+A head config names the adapter class in `_target_`; the shared head builder
+(`regrex.models.head_builder`) checks it against the backbone and builds it.
 Model-specific adapters (e.g. EnformerAdapter wrapping
 enformer_pytorch.HeadAdapterWrapper) sit next to a generic fallback for models without
 custom adapters.
 
 All adapters:
 - Accept a pretrained BaseModel instance and new num_tracks
-- Declare the backbone classes they accept (``accepted_backbones``)
+- Declare the backbone classes they accept (`accepted_backbones`)
 - Replace the final prediction head with a randomly-initialized head
 - Preserve all BaseModel interface properties and methods
 - Handle integer-encoded input via forward() (not one-hot)
@@ -37,9 +37,9 @@ class BaseAdapter(BaseModel):
     """
     Abstract base class for model adapters.
 
-    Inherits from :class:`~regrex.models.base.BaseModel`, so all
-    adapters are valid :class:`BaseModel` instances.  The full BaseModel API
-    (``spec``, ``output_length_bp``, ``list_layers()``, ``predict_on_design()``,
+    Inherits from [`BaseModel`][regrex.models.base.BaseModel], so all
+    adapters are valid `BaseModel` instances.  The full BaseModel API
+    (`spec`, `output_length_bp`, `list_layers()`, `predict_on_design()`,
     etc.) is available on every concrete adapter without any extra code.
 
     All adapters wrap a pretrained model and replace its prediction head.
@@ -65,9 +65,9 @@ class BaseAdapter(BaseModel):
 
     @classmethod
     def constraints_for(cls, head_params: Mapping[str, Any], cut: CutPoint | None) -> ModelConstraints | None:
-        """Head-specific geometry rules; ``None`` keeps the backbone's own constraints.
+        """Head-specific geometry rules; `None` keeps the backbone's own constraints.
 
-        ``head_params`` are the config parameters; nested ``_target_`` components are not
+        `head_params` are the config parameters; nested `_target_` components are not
         instantiated, so the rules can be checked before anything is built.
         """
         return None
@@ -143,7 +143,7 @@ class _DelegatingAdapter(BaseAdapter):
         return self.base_model.consumes_content_mask
 
     def forward(self, x: torch.Tensor, content_mask: torch.Tensor | None = None, **kwargs: Any) -> torch.Tensor:
-        """Delegate integer ``(B, L)`` input and optional arguments to the backbone."""
+        """Delegate integer `(B, L)` input and optional arguments to the backbone."""
         if content_mask is not None:
             kwargs["content_mask"] = content_mask
         return self.base_model(x, **kwargs)
@@ -155,7 +155,7 @@ class _DelegatingAdapter(BaseAdapter):
         content_mask: torch.Tensor | None = None,
         **kwargs: Any,
     ) -> torch.Tensor:
-        """Delegate one-hot ``(B, L, 4)`` input without interrupting gradients."""
+        """Delegate one-hot `(B, L, 4)` input without interrupting gradients."""
         if content_mask is not None:
             kwargs["content_mask"] = content_mask
         return self.base_model.forward_onehot(x, species=species, **kwargs)
@@ -278,10 +278,10 @@ class EnformerAdapter(BaseAdapter):
         """
         Freezing structure for EnformerAdapter.
 
-        Paths use ``base_model.model`` to refer to the pretrained Enformer backbone,
-        because PyTorch's ``named_modules()`` deduplicates shared module objects and
-        the backbone is first registered under ``base_model.model``.
-        ``adapted_model.to_tracks`` is the new randomly-initialized head.
+        Paths use `base_model.model` to refer to the pretrained Enformer backbone,
+        because PyTorch's `named_modules()` deduplicates shared module objects and
+        the backbone is first registered under `base_model.model`.
+        `adapted_model.to_tracks` is the new randomly-initialized head.
         """
         return {
             "backbone": ["base_model.model"],
@@ -330,19 +330,19 @@ class BorzoiAdapter(BaseAdapter):
             num_tracks: Number of output tracks for new head
             species: Species head to replace. If None, automatically selects:
                      - "human" if available, otherwise first available species
-            head_factory: Optional ``(in_features, num_tracks) -> nn.Module`` callable
+            head_factory: Optional `(in_features, num_tracks) -> nn.Module` callable
                           that builds the replacement head. Borzoi's head operates in
-                          conv format ``(B, C, L)``, so a custom head must be channel-wise
-                          (Conv1d-like), not a ``Linear`` over flattened features. When
-                          ``None`` (default), the pretrained ``Conv1d(in_channels,
+                          conv format `(B, C, L)`, so a custom head must be channel-wise
+                          (Conv1d-like), not a `Linear` over flattened features. When
+                          `None` (default), the pretrained ``Conv1d(in_channels,
                           num_tracks, kernel_size=1)`` head is mirrored.
             **kwargs: Additional kwargs (ignored, for compatibility with other adapters)
 
         Raises:
-            TypeError: If ``head_factory`` does not return an ``nn.Module``.
+            TypeError: If `head_factory` does not return an `nn.Module`.
             ValueError: If the model lacks Borzoi head structure, the requested
-                ``species`` is unavailable, or a ``head_factory`` head's output width
-                does not match ``num_tracks``.
+                `species` is unavailable, or a `head_factory` head's output width
+                does not match `num_tracks`.
         """
         super().__init__(model, num_tracks)
 
@@ -449,14 +449,14 @@ class BorzoiAdapter(BaseAdapter):
         """
         Freezing structure for BorzoiAdapter.
 
-        Paths use ``base_model.model`` because ``adapted_model`` and ``base_model`` are
-        the same BorzoiWrapper object; PyTorch's ``named_modules()`` only registers it
-        under the first-encountered name (``base_model``).
+        Paths use `base_model.model` because `adapted_model` and `base_model` are
+        the same BorzoiWrapper object; PyTorch's `named_modules()` only registers it
+        under the first-encountered name (`base_model`).
 
-        - ``base_model.model`` — full Borzoi backbone (for coarse-grained freezing)
-        - ``base_model.model.conv_dna``, ``base_model.model.res_tower`` — convolutional tower
-        - ``base_model.model.transformer`` — transformer
-        - ``base_model.model._heads.{species}`` — the replaced output head
+        - `base_model.model` — full Borzoi backbone (for coarse-grained freezing)
+        - `base_model.model.conv_dna`, `base_model.model.res_tower` — convolutional tower
+        - `base_model.model.transformer` — transformer
+        - `base_model.model._heads.{species}` — the replaced output head
         """
         return {
             "backbone": ["base_model.model"],
@@ -471,13 +471,13 @@ class AlphaGenomeAdapter(BaseAdapter):
     Adapter for AlphaGenome genomic-track finetuning.
 
     Replaces the target-modality head with a fresh
-    :class:`~alphagenome_pytorch.heads.GenomeTracksHead` for ``num_tracks`` and runs the
+    `GenomeTracksHead` for `num_tracks` and runs the
     full pretrained backbone (encoder + transformer tower + embedders), returning binned
-    ``(B, output_bins, C)``. The backbone can be frozen via :func:`apply_freezing_config`.
+    `(B, output_bins, C)`. The backbone can be frozen via `apply_freezing_config()`.
 
     Scalar (e.g. MPRA) readouts attach a
-    :class:`~regrex.models.readout_head.ScalarReadoutHead` at the AlphaGenome
-    ``encoder`` cut point through :mod:`regrex.models.head_builder` instead.
+    `ScalarReadoutHead` at the AlphaGenome
+    `encoder` cut point through `regrex.models.head_builder` instead.
 
     Example:
         >>> from regrex.models.alphagenome import AlphaGenomeWrapper
@@ -502,11 +502,11 @@ class AlphaGenomeAdapter(BaseAdapter):
         Initialize AlphaGenome adapter.
 
         Args:
-            model: Pretrained :class:`~regrex.models.alphagenome.AlphaGenomeWrapper`.
+            model: Pretrained `AlphaGenomeWrapper`.
             num_tracks: Number of output tracks for the new head.
             modality: Assay modality whose head to replace
-                (``"atac"`` | ``"dnase"`` | ``"rna_seq"`` | ``"procap"`` |
-                ``"cage"`` | ``"chip_tf"`` | ``"chip_histone"``).
+                (`"atac"` | `"dnase"` | `"rna_seq"` | `"procap"` |
+                `"cage"` | `"chip_tf"` | `"chip_histone"`).
             primary_resolution: Output resolution in bp (1 or 128).
         """
         super().__init__(model, num_tracks)
@@ -556,10 +556,10 @@ class AlphaGenomeAdapter(BaseAdapter):
         Forward pass with integer-encoded input.
 
         Args:
-            x: Integer-encoded ``(B, L)`` sequence.
+            x: Integer-encoded `(B, L)` sequence.
 
         Returns:
-            ``(B, output_bins, C)`` predictions.
+            `(B, output_bins, C)` predictions.
         """
         return self.adapted_model.forward(x)
 
@@ -568,11 +568,11 @@ class AlphaGenomeAdapter(BaseAdapter):
         Forward pass with one-hot input.
 
         Args:
-            x: One-hot ``(B, L, 4)`` sequence.
+            x: One-hot `(B, L, 4)` sequence.
             species: Unused; organism is fixed at wrapper construction time.
 
         Returns:
-            ``(B, output_bins, C)`` predictions; gradients are preserved.
+            `(B, output_bins, C)` predictions; gradients are preserved.
         """
         return self.adapted_model.forward_onehot(x, species=species)
 
@@ -581,14 +581,14 @@ class AlphaGenomeAdapter(BaseAdapter):
         """
         Named module groups for selective freezing.
 
-        Because :attr:`base_model` is registered under ``base_model`` in
-        :meth:`named_modules`, all backbone paths are prefixed accordingly.
+        Because `base_model` is registered under `base_model` in
+        `named_modules()`, all backbone paths are prefixed accordingly.
 
-        - ``backbone`` — entire AlphaGenome model.
-        - ``encoder`` — CNN sequence encoder.
-        - ``transformer`` — transformer tower.
-        - ``embedders`` — output embedders and decoder (upstream of heads).
-        - ``head`` — the replaced prediction head for the target modality.
+        - `backbone` — entire AlphaGenome model.
+        - `encoder` — CNN sequence encoder.
+        - `transformer` — transformer tower.
+        - `embedders` — output embedders and decoder (upstream of heads).
+        - `head` — the replaced prediction head for the target modality.
         """
         return {
             "backbone": ["base_model.model"],
@@ -607,12 +607,12 @@ class DilatedCNNAdapter(_DelegatingAdapter):
     """
     Adapter for DilatedCNN models.
 
-    Replaces ``output_linear`` (the final ``nn.Linear`` layer) with a new
-    randomly-initialized linear layer for ``num_tracks`` output tracks, while
+    Replaces `output_linear` (the final `nn.Linear` layer) with a new
+    randomly-initialized linear layer for `num_tracks` output tracks, while
     preserving the pretrained convolutional backbone.
 
     Readout replacement happens only at construction, using the same helper as
-    :class:`GenericHeadAdapter` with ``head_attr_name="output_linear"``. Both adapters
+    `GenericHeadAdapter` with `head_attr_name="output_linear"`. Both adapters
     inherit their prediction entry points from one delegating wrapper; DilatedCNN
     itself owns sequence conversion, pooling, and content-mask handling. The adapter
     and its registered module paths remain for checkpoint compatibility.
@@ -646,16 +646,16 @@ class DilatedCNNAdapter(_DelegatingAdapter):
         Args:
             model: Pretrained DilatedCNN model
             num_tracks: Number of output tracks for the new head
-            head_factory: Optional ``(in_features, num_tracks) -> nn.Module`` callable
-                          used by the shared readout replacement helper. When ``None``
-                          (default), the ``output_linear`` layer is replaced by a
-                          fresh ``nn.Linear`` (legacy behavior).
-            disable_output_activation: Replace the base model's ``output_activation``
-                with :class:`torch.nn.Identity`. Set for classification finetuning so
+            head_factory: Optional `(in_features, num_tracks) -> nn.Module` callable
+                          used by the shared readout replacement helper. When `None`
+                          (default), the `output_linear` layer is replaced by a
+                          fresh `nn.Linear` (legacy behavior).
+            disable_output_activation: Replace the base model's `output_activation`
+                with `torch.nn.Identity`. Set for classification finetuning so
                 the head emits raw logits (the pretrained regression model applies
-                ``Softplus``, which is invalid for ``CrossEntropyLoss``/``BCEWithLogitsLoss``).
-            dense_bias: Whether the default replacement ``nn.Linear`` has a bias, as in
-                ``DilatedCNN(dense_bias=...)``. ``False`` with a ``head_factory`` raises.
+                `Softplus`, which is invalid for `CrossEntropyLoss`/`BCEWithLogitsLoss`).
+            dense_bias: Whether the default replacement `nn.Linear` has a bias, as in
+                `DilatedCNN(dense_bias=...)`. `False` with a `head_factory` raises.
             **kwargs: Additional kwargs (ignored, for interface compatibility)
         """
         if kwargs:
@@ -689,12 +689,12 @@ def _unbiased_linear(in_features: int, num_tracks: int) -> nn.Linear:
 
 
 def dilated_cnn_with_linear_output(model: BaseModel, *, action: str) -> "DilatedCNN":
-    """Return the DilatedCNN whose linear ``output_linear`` *model* exposes, or raise.
+    """Return the DilatedCNN whose linear `output_linear` *model* exposes, or raise.
 
-    Supported: a bare :class:`~regrex.models.dilated_cnn.DilatedCNN` and a
-    :class:`DilatedCNNAdapter` over one, both with a plain ``nn.Linear`` readout. Any
-    other architecture, wrapper or readout (for example an MLP from a ``head_factory``)
-    raises ``ValueError``: *action* ("select outputs of", "replace the head of") names
+    Supported: a bare [`DilatedCNN`][regrex.models.dilated_cnn.DilatedCNN] and a
+    `DilatedCNNAdapter` over one, both with a plain `nn.Linear` readout. Any
+    other architecture, wrapper or readout (for example an MLP from a `head_factory`)
+    raises `ValueError`: *action* ("select outputs of", "replace the head of") names
     the operation in the message. The returned backbone is the one inside *model*, not
     a copy.
     """
@@ -743,12 +743,12 @@ _ELEMENTWISE_ACTIVATIONS: tuple[type[nn.Module], ...] = (
 
 
 def dilated_cnn_output_rows(model: BaseModel, names: Sequence[str]) -> list[int]:
-    """Return the ``output_linear`` rows of the saved outputs called *names*, in that order.
+    """Return the `output_linear` rows of the saved outputs called *names*, in that order.
 
     Rows are found by the checkpoint's own track names, never by position or size.
     Selecting rows must not change the kept outputs, so the output activation must act
-    on each output independently (:data:`_ELEMENTWISE_ACTIVATIONS` or none); an activation
-    that couples outputs (``Softmax``) or has per-output parameters (``PReLU``) is rejected.
+    on each output independently (`_ELEMENTWISE_ACTIVATIONS` or none); an activation
+    that couples outputs (`Softmax`) or has per-output parameters (`PReLU`) is rejected.
     Nothing is modified.
 
     Args:
@@ -799,17 +799,17 @@ def dilated_cnn_output_rows(model: BaseModel, names: Sequence[str]) -> list[int]
 
 
 def _infer_head_out_width(module: nn.Module) -> int | None:
-    """Return the output width of a head module, or ``None`` if undeterminable.
+    """Return the output width of a head module, or `None` if undeterminable.
 
-    Inspects the last ``nn.Linear`` (``out_features``) or ``nn.Conv1d``
-    (``out_channels``) contained in ``module``. Used to validate a custom head
-    produced by a ``head_factory`` against the requested ``num_tracks``.
+    Inspects the last `nn.Linear` (`out_features`) or `nn.Conv1d`
+    (`out_channels`) contained in `module`. Used to validate a custom head
+    produced by a `head_factory` against the requested `num_tracks`.
 
     Args:
         module: The head module to inspect.
 
     Returns:
-        The output width of the terminal Linear/Conv1d layer, or ``None`` when
+        The output width of the terminal Linear/Conv1d layer, or `None` when
         no such layer is found (an exotic head whose width cannot be verified).
     """
     for layer in reversed(list(module.modules())):
@@ -828,29 +828,29 @@ def build_replacement_head(
 ) -> nn.Module:
     """Build a replacement prediction head, honoring an optional custom factory.
 
-    Shared by the adapters so the ``head_factory`` contract (build, type-check, and
+    Shared by the adapters so the `head_factory` contract (build, type-check, and
     output-width validation) lives in one place rather than being reimplemented per
     adapter.
 
-    When ``head_factory`` is given it is called as ``head_factory(in_features,
-    num_tracks)`` and validated. When ``None``, ``default_factory`` builds the head
+    When `head_factory` is given it is called as ``head_factory(in_features,
+    num_tracks)` and validated. When `None`, `default_factory`` builds the head
     (each adapter's mirror-the-old-head behavior).
 
     Args:
-        in_features: Input width passed to ``head_factory`` — channels for a Conv1d
+        in_features: Input width passed to `head_factory` — channels for a Conv1d
             head, in-features for a Linear head.
-        num_tracks: Required output width ``C`` of the new head.
+        num_tracks: Required output width `C` of the new head.
         default_factory: Zero-arg callable building the default head when no
-            ``head_factory`` is supplied.
-        head_factory: Optional ``(in_features, num_tracks) -> nn.Module`` builder.
+            `head_factory` is supplied.
+        head_factory: Optional `(in_features, num_tracks) -> nn.Module` builder.
 
     Returns:
         The replacement head module.
 
     Raises:
-        TypeError: If ``head_factory`` does not return an ``nn.Module``.
-        ValueError: If the ``head_factory`` head's terminal Linear/Conv1d output width
-            is determinable and does not equal ``num_tracks``.
+        TypeError: If `head_factory` does not return an `nn.Module`.
+        ValueError: If the `head_factory` head's terminal Linear/Conv1d output width
+            is determinable and does not equal `num_tracks`.
     """
     if head_factory is None:
         return default_factory()
@@ -875,7 +875,7 @@ def _replace_prediction_head(
 ) -> None:
     """Replace a model's readout in place at construction, without wrapping the model.
 
-    Mirror a Linear/Conv1d readout by default, or use ``head_factory``. Prediction
+    Mirror a Linear/Conv1d readout by default, or use `head_factory`. Prediction
     execution remains the model's responsibility; no forwarding methods are changed.
     """
     if not hasattr(model, head_attr_name):
@@ -932,7 +932,7 @@ class GenericHeadAdapter(_DelegatingAdapter):
     By default the replacement mirrors the old head's type (Linear or Conv1d)
     with a new output width. For classifier finetuning or other cases where the
     replacement head needs a different architecture than the pretrained
-    regression head, pass ``head_factory`` to build the head explicitly.
+    regression head, pass `head_factory` to build the head explicitly.
     Replacement is a construction-time operation; prediction entry points and
     content-mask support are inherited from the shared delegating wrapper.
 
@@ -964,16 +964,16 @@ class GenericHeadAdapter(_DelegatingAdapter):
             num_tracks: Number of output tracks for new head
             head_attr_name: Name of the attribute containing the final layer
                            (e.g. "output_linear", "head", "final_conv").
-            head_factory: Optional callable ``(in_features, num_tracks) -> nn.Module``
+            head_factory: Optional callable `(in_features, num_tracks) -> nn.Module`
                           that builds the replacement head. When provided, it is used
                           directly instead of mirroring the old head's type. When
-                          ``None`` (default), the previous behavior is preserved.
+                          `None` (default), the previous behavior is preserved.
 
         Raises:
-            ValueError: If ``head_attr_name`` is missing, the old head type is
-                unsupported, or a ``head_factory`` head's output width does not
-                match ``num_tracks``.
-            TypeError: If ``head_factory`` does not return an ``nn.Module``.
+            ValueError: If `head_attr_name` is missing, the old head type is
+                unsupported, or a `head_factory` head's output width does not
+                match `num_tracks`.
+            TypeError: If `head_factory` does not return an `nn.Module`.
         """
         super().__init__(model, num_tracks)
         self._head_attr_name = head_attr_name

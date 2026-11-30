@@ -9,7 +9,7 @@ Runs one interpretation method per invocation. Available methods:
 - **marginalization** — test effect of inserting motifs
 - **genomic_region** — visualize predictions and annotations at a genomic locus
 
-Usage examples::
+Usage examples:
 
     # Gradient-based contribution scores
     uv run python regrex/interpret.py \\
@@ -64,7 +64,7 @@ logger = setup_logger(__name__)
 
 @hydra.main(version_base=None, config_path=_config_path(), config_name="config_interpret")
 def main(cfg: DictConfig) -> None:
-    """Run the interpretability analysis selected by ``method.name``."""
+    """Run the interpretability analysis selected by `method.name`."""
     load_dotenv()
     device: str  # Resolved after validation; the marginalization runner reads it at dispatch.
     runners = {

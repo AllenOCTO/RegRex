@@ -1,55 +1,55 @@
 """Private checkpoint-string resolution and fresh model loading.
 
-:func:`_resolve_checkpoint_reference` maps a checkpoint string to one source
-without building anything; :func:`_load_checkpoint_reference` builds a new
-:class:`~regrex.models.base.BaseModel` from that source with the existing
+`_resolve_checkpoint_reference()` maps a checkpoint string to one source
+without building anything; `_load_checkpoint_reference()` builds a new
+[`BaseModel`][regrex.models.base.BaseModel] from that source with the existing
 model-zoo leaf loaders. Sources are tried in this order, and the first match
 is final:
 
-1. **zoo** — a name in ``conf/checkpoint/zoo/aliases.yaml``;
-2. **config** — a ``checkpoint/`` config option, e.g. ``enformer_official``;
-3. **s3** — an ``s3://`` URI, selected by its scheme alone;
+1. **zoo** — a name in `conf/checkpoint/zoo/aliases.yaml`;
+2. **config** — a `checkpoint/` config option, e.g. `enformer_official`;
+3. **s3** — an `s3://` URI, selected by its scheme alone;
 4. **huggingface** — a syntactically valid repo ID whose metadata probe succeeds;
-5. **local** — an existing file after ``~`` expansion.
+5. **local** — an existing file after `~` expansion.
 
 A zoo or config name therefore wins over a same-named file in the working
 directory. Any error from the Hugging Face probe propagates, including
-``RepositoryNotFoundError`` (a missing repo and a private repo without access
-look the same), ``GatedRepoError``, authentication, 5xx, connection and offline
+`RepositoryNotFoundError` (a missing repo and a private repo without access
+look the same), `GatedRepoError`, authentication, 5xx, connection and offline
 errors; resolution never falls through to a same-named local file on an
-ambiguous answer. Bare and single-slash local spellings such as ``best.ckpt``
-or ``checkpoints/best.ckpt`` are valid repo IDs and are probed first, so an
+ambiguous answer. Bare and single-slash local spellings such as `best.ckpt`
+or `checkpoints/best.ckpt` are valid repo IDs and are probed first, so an
 offline caller gets a network error for them. Spell local files as
-``./best.ckpt`` or with an absolute path: these are not valid repo IDs and
+`./best.ckpt` or with an absolute path: these are not valid repo IDs and
 skip the probe.
 
-The order above is ``checkpoint_source="auto"``, the default. Any other
-:data:`CheckpointSource` value selects that one source: the string must fit it
-(for example an existing file for ``"local"``, an ``s3://`` URI for ``"s3"``),
-or resolution fails without trying another source. ``"local"`` never contacts
-the Hub, so ``best.ckpt`` resolves offline.
+The order above is `checkpoint_source="auto"`, the default. Any other
+`CheckpointSource` value selects that one source: the string must fit it
+(for example an existing file for `"local"`, an `s3://` URI for `"s3"`),
+or resolution fails without trying another source. `"local"` never contacts
+the Hub, so `best.ckpt` resolves offline.
 
 Once a source is selected, its composition, download and load errors
 propagate; no other source is tried. A loader instantiated from a descriptor
-raises its own exception, not Hydra's ``InstantiationException`` wrapper. A
+raises its own exception, not Hydra's `InstantiationException` wrapper. A
 Hugging Face probe failure, a Hub error from any loader, and a connectivity
-``OSError`` from a loader that downloads its weights, keep their type and carry a note
-(logged and attached with ``add_note``) naming the reference and source that could not
-be reached, the likely causes and the local-path spelling. An ``OSError`` that carries
-an ``errno`` is an operating-system failure (a full disk, an unwritable cache directory,
+`OSError` from a loader that downloads its weights, keep their type and carry a note
+(logged and attached with `add_note`) naming the reference and source that could not
+be reached, the likely causes and the local-path spelling. An `OSError` that carries
+an `errno` is an operating-system failure (a full disk, an unwritable cache directory,
 a missing file), not a reachability problem, and propagates unchanged from any loader;
 so does every error from a descriptor whose loader reads a local file, such as
-``load_lightning_checkpoint`` or AlphaGenome weights on disk.
+`load_lightning_checkpoint` or AlphaGenome weights on disk.
 
-Public :func:`~regrex.models.model_zoo.load_model` uses this same order. Its
+Public [`load_model()`][regrex.models.model_zoo.load_model] uses this same order. Its
 settings reach both steps as optional keyword arguments: a caller *registry*
-(a loaded ``registry_path`` file) replaces the bundled zoo names in step 1 and
+(a loaded `registry_path` file) replaces the bundled zoo names in step 1 and
 must be passed to both steps; *hf_token* reaches the probe and the download;
 *cache_dir*, *device* and *s3_kwargs* reach the loaders. Omitted, each keeps
-its default: bundled zoo names, the ``HF_TOKEN`` environment token, the default
+its default: bundled zoo names, the `HF_TOKEN` environment token, the default
 cache and no device mapping.
 
-An optional :class:`~regrex._config._ConfigContext` adds captured external
+An optional `_ConfigContext` adds captured external
 config directories to the config lookup. A config reference keeps the context
 it was found with, so loading composes from the same directories. The zoo index
 stays bundled-only; without a context, lookup uses packaged configs as before.
@@ -87,10 +87,10 @@ CheckpointSource = Literal["auto", _SourceKind]
 class _CheckpointReference:
     """A resolved checkpoint source.
 
-    ``location`` is the zoo name, ``checkpoint/`` config option, S3 URI,
-    Hugging Face repo ID, or absolute local path, according to ``kind``.
-    ``config_context`` is the explicit context a ``config`` reference was found
-    with; loading reuses it. It is ``None`` for other kinds and no-context lookups.
+    `location` is the zoo name, `checkpoint/` config option, S3 URI,
+    Hugging Face repo ID, or absolute local path, according to `kind`.
+    `config_context` is the explicit context a `config` reference was found
+    with; loading reuses it. It is `None` for other kinds and no-context lookups.
     """
 
     kind: _SourceKind
@@ -99,7 +99,7 @@ class _CheckpointReference:
 
 
 def _check_checkpoint_source(checkpoint_source: object) -> CheckpointSource:
-    """Return *checkpoint_source* if it is a :data:`CheckpointSource` value; raise ``ValueError`` otherwise."""
+    """Return *checkpoint_source* if it is a `CheckpointSource` value; raise `ValueError` otherwise."""
     if checkpoint_source not in get_args(CheckpointSource):
         msg = f"Unknown checkpoint_source {checkpoint_source!r}. Expected one of {list(get_args(CheckpointSource))}."
         logger.error(msg)
@@ -120,13 +120,13 @@ def _resolve_checkpoint_reference(
     See the module docstring for the source order, *checkpoint_source*, the
     Hugging Face ambiguity rule and the optional *registry* and *hf_token*. The
     optional Hugging Face metadata probe is this function's only network call.
-    *config_context* only changes the ``checkpoint/`` config lookup.
+    *config_context* only changes the `checkpoint/` config lookup.
 
     Raises
     ------
     FileNotFoundError
-        If no source matches, or ``checkpoint_source="local"`` names no file; the
-        ``"auto"`` message lists each source and why it missed.
+        If no source matches, or `checkpoint_source="local"` names no file; the
+        `"auto"` message lists each source and why it missed.
     ValueError
         If *checkpoint_source* is unknown, or *reference* does not fit the
         explicit source it names.
@@ -152,11 +152,11 @@ def _classify_checkpoint_reference(
     checkpoint_source: CheckpointSource = "auto",
     registry: Mapping[str, dict] | None = None,
 ) -> _CheckpointReference | None:
-    """Select the source for *reference* offline, or return ``None`` when only the Hugging Face probe decides.
+    """Select the source for *reference* offline, or return `None` when only the Hugging Face probe decides.
 
-    This is :func:`_resolve_checkpoint_reference` up to its probe: ``None`` means
-    *reference* is a valid repo ID that resolution would probe, under ``"auto"`` or
-    ``"huggingface"``. It never contacts the network and raises the same errors.
+    This is `_resolve_checkpoint_reference()` up to its probe: `None` means
+    *reference* is a valid repo ID that resolution would probe, under `"auto"` or
+    `"huggingface"`. It never contacts the network and raises the same errors.
     """
     checkpoint_source = _check_checkpoint_source(checkpoint_source)
     if checkpoint_source != "auto":
@@ -205,7 +205,7 @@ def _classify_explicit_source(
     config_context: "_ConfigContext | None",
     registry: Mapping[str, dict] | None,
 ) -> _CheckpointReference | None:
-    """Classify *reference* as *source* only; no other source is tried. ``None`` awaits the Hugging Face probe."""
+    """Classify *reference* as *source* only; no other source is tried. `None` awaits the Hugging Face probe."""
     if source == "local":
         local_path = Path(reference).expanduser().absolute()
         if local_path.is_file():
@@ -291,9 +291,9 @@ def _load_checkpoint_reference(
     Every call constructs a fresh module in eval mode, whichever loader built it;
     no model is cached. *device* maps checkpoint weights when loading; placement
     is left to the caller. Pass the *registry* the reference was resolved with. Loader
-    errors propagate; an ``OSError`` that :func:`_looks_unreachable` from a loader
+    errors propagate; an `OSError` that `_looks_unreachable()` from a loader
     that downloads its weights carries the reachability note. A zoo name, S3 URI or
-    repo ID always downloads; a ``checkpoint/`` config downloads only when its
+    repo ID always downloads; a `checkpoint/` config downloads only when its
     descriptor selects such a loader.
     """
     try:
@@ -308,9 +308,9 @@ def _load_checkpoint_reference(
 
 
 def _load_checkpoint_descriptor(descriptor: Mapping[str, Any]) -> BaseModel:
-    """Build a new model in eval mode from an inline ``conf/checkpoint/`` loader descriptor.
+    """Build a new model in eval mode from an inline `conf/checkpoint/` loader descriptor.
 
-    Errors propagate as for :func:`_load_checkpoint_reference`, including the note
+    Errors propagate as for `_load_checkpoint_reference()`, including the note
     when the descriptor selects a loader that downloads its weights.
     """
     with _remote_descriptor_note(descriptor, str(descriptor.get("path", descriptor["_target_"])), "mapping"):
@@ -322,10 +322,10 @@ def _in_eval_mode(loaded: BaseModel) -> BaseModel:
     """Return *loaded* in eval mode.
 
     The Lightning loader already returns eval mode, but the native Enformer, Borzoi
-    and AlphaGenome ``from_pretrained`` paths set it on the inner library model only,
+    and AlphaGenome `from_pretrained` paths set it on the inner library model only,
     leaving the wrapper's own flag in training mode. Normalizing here gives every
-    checkpoint reference the same mode; the model zoo's ``load_model`` then applies
-    its ``mode`` argument on top.
+    checkpoint reference the same mode; the model zoo's `load_model` then applies
+    its `mode` argument on top.
     """
     if not isinstance(loaded, BaseModel):
         return loaded  # the callers report the type error themselves
@@ -349,12 +349,12 @@ def _is_hub_error(exc: BaseException) -> bool:
 def _looks_unreachable(exc: OSError, *, downloads: bool) -> bool:
     """Return whether *exc* says a remote source could not be reached.
 
-    A Hub error does, from any loader. Any other ``OSError`` does only when the loader
-    *downloads* its weights and the error carries no ``errno``: connectivity errors from
-    ``requests`` and ``transformers`` (which raises a plain ``OSError`` when the Hub
-    cannot be reached) leave ``errno`` unset, while operating-system failures such as a
-    full disk (``ENOSPC``), an unwritable cache directory (``EACCES``) or a missing file
-    (``ENOENT``) set it. A downloading loader can fail on its own disk, and that failure
+    A Hub error does, from any loader. Any other `OSError` does only when the loader
+    *downloads* its weights and the error carries no `errno`: connectivity errors from
+    `requests` and `transformers` (which raises a plain `OSError` when the Hub
+    cannot be reached) leave `errno` unset, while operating-system failures such as a
+    full disk (`ENOSPC`), an unwritable cache directory (`EACCES`) or a missing file
+    (`ENOENT`) set it. A downloading loader can fail on its own disk, and that failure
     must not be blamed on the network or on credentials.
     """
     if _is_hub_error(exc):
@@ -364,11 +364,11 @@ def _looks_unreachable(exc: OSError, *, downloads: bool) -> bool:
 
 @contextmanager
 def _remote_descriptor_note(descriptor: Mapping[str, Any], reference: str, source: str) -> Iterator[None]:
-    """Attach the reachability note to an ``OSError`` raised while downloading a descriptor's weights.
+    """Attach the reachability note to an `OSError` raised while downloading a descriptor's weights.
 
-    The note is attached when the error :func:`_looks_unreachable` given whether the
+    The note is attached when the error `_looks_unreachable()` given whether the
     descriptor's source selection downloads
-    (:func:`~regrex.models.model_zoo._downloads_weights`). A descriptor whose loader
+    (`_downloads_weights()`). A descriptor whose loader
     reads a local file raises that loader's error unchanged: a missing file has no Hub
     to reach.
     """
@@ -382,7 +382,7 @@ def _remote_descriptor_note(descriptor: Mapping[str, Any], reference: str, sourc
 
 @contextmanager
 def _loader_errors() -> Iterator[None]:
-    """Re-raise a loader's own error rather than Hydra's ``InstantiationException`` wrapper."""
+    """Re-raise a loader's own error rather than Hydra's `InstantiationException` wrapper."""
     from hydra.errors import InstantiationException
 
     try:

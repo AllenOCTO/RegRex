@@ -2,7 +2,7 @@
 
 Coordinates describe the nominal input, not stored shift flanks or a scalar
 model's interface bin size. They travel with batches as four integers:
-``[input_length, start, end, aggregation_width]``.
+`[input_length, start, end, aggregation_width]`.
 """
 
 from collections.abc import Mapping
@@ -54,10 +54,10 @@ def compute_target_windows(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Crop padded nominal input windows to their target intervals in one batch.
 
-    Inputs and outputs are matching ``(N,)`` integer arrays. Return genomic starts,
-    ends, left pads and right pads, excluding stored shift flanks. ``bin_grid``
-    crops whole bins; ``bp_centered`` centres in bp, including scalar targets.
-    Odd surplus belongs on the end side, as in :func:`target_bounds`.
+    Inputs and outputs are matching `(N,)` integer arrays. Return genomic starts,
+    ends, left pads and right pads, excluding stored shift flanks. `bin_grid`
+    crops whole bins; `bp_centered` centres in bp, including scalar targets.
+    Odd surplus belongs on the end side, as in `target_bounds()`.
 
     Clipping preserves the conceptual target width even for targets entirely in
     padding (their real-base bounds may cross). Full-length targets are identity.

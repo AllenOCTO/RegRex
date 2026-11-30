@@ -2,20 +2,20 @@
 
 Shared foundation for the supervised sequence-to-target data modules that read a table
 (CSV/TSV) of DNA sequences paired with target column(s):
-:class:`~regrex.data.loading.sequence_classification.SequenceClassificationDataModule`
-(categorical) and :class:`~regrex.data.loading.sequence_regression.SequenceRegressionDataModule`
+`SequenceClassificationDataModule`
+(categorical) and `SequenceRegressionDataModule`
 (continuous). It owns the parts that do not depend on the target type — reading and
 cleaning the table, splitting into train/val/test, and serving dataloaders — and delegates
-the target-specific pieces to three hooks (:meth:`_target_columns`, :meth:`_prepare`,
-:meth:`_build_dataset`). Sequence encoding / crop-pad / validation is handled by the
-:class:`~regrex.data.inputs.sequence_data.SequenceData` subclass each hook builds.
+the target-specific pieces to three hooks (`_target_columns()`, `_prepare()`,
+`_build_dataset()`). Sequence encoding / crop-pad / validation is handled by the
+[`SequenceData`][regrex.data.inputs.sequence_data.SequenceData] subclass each hook builds.
 
 Distinct from the zarr/BigWig genomic-track path
-(:class:`~regrex.data.loading.lightning_datamodule.ZarrDataModule`): this is for smaller,
+([`ZarrDataModule`][regrex.data.loading.lightning_datamodule.ZarrDataModule]): this is for smaller,
 file-backed sets of individual sequences (e.g. designed CREs, MPRA libraries).
 
-The split strategy is a :class:`~regrex.data.preparation.splitters.Splitter` instance passed at
-construction.  See :mod:`regrex.data.preparation.splitters` for built-in strategies and how to add
+The split strategy is a `Splitter` instance passed at
+construction.  See `regrex.data.preparation.splitters` for built-in strategies and how to add
 a new one.
 """
 
@@ -50,19 +50,19 @@ logger = setup_logger(__name__)
 
 
 class SequenceItemDataset(Dataset):
-    """Per-item adapter over prepared arrays serving ``{"seq", "target", "content_mask"}``.
+    """Per-item adapter over prepared arrays serving `{"seq", "target", "content_mask"}`.
 
-    ``__getitem__`` returns ``{"seq": LongTensor (input_length,), "target": FloatTensor (1, C),
-    "content_mask": BoolTensor (input_length,)}``. ``content_mask`` is ``True`` at real
-    biological positions and ``False`` at padding (polarity per
-    :data:`~regrex.utils.sequence_encoding.CONTENT_MASK_CONTENT`); it is carried through the
-    batch for mask-aware pooling. ``celltype_names`` is the name ``train.py`` reads to size
+    `__getitem__` returns ``{"seq": LongTensor (input_length,), "target": FloatTensor (1, C),
+    "content_mask": BoolTensor (input_length,)}`. `content_mask` is `True`` at real
+    biological positions and `False` at padding (polarity per
+    `CONTENT_MASK_CONTENT`); it is carried through the
+    batch for mask-aware pooling. `celltype_names` is the name `train.py` reads to size
     the finetuning head.
 
     The tensors are the dataset's values; nothing is encoded, cropped, padded or converted here.
-    :func:`from_sequence_data` adapts an in-memory :class:`~regrex.data.inputs.sequence_data.SequenceData`
+    `from_sequence_data()` adapts an in-memory [`SequenceData`][regrex.data.inputs.sequence_data.SequenceData]
     container, and the table datamodules pass the rows of a
-    :class:`~regrex.data.preparation.table_preparation.PreparedTable`.
+    [`PreparedTable`][regrex.data.preparation.table_preparation.PreparedTable].
     """
 
     def __init__(
@@ -87,7 +87,7 @@ class SequenceItemDataset(Dataset):
 
     @classmethod
     def from_sequence_data(cls, data: SequenceData, targets: torch.Tensor, celltype_names: list[str]) -> Self:
-        """Adapt a sequence container: its integer encoding, its content mask and a precomputed ``(N, 1, C)`` target."""
+        """Adapt a sequence container: its integer encoding, its content mask and a precomputed `(N, 1, C)` target."""
         return cls(data.integer_encoded, targets, data.content_mask, celltype_names)
 
     @property
@@ -108,9 +108,9 @@ class SequenceItemDataset(Dataset):
 class SequenceTableDataModule(L.LightningDataModule):
     """Read a CSV/TSV of sequences + target(s), prepare it, split it and serve dataloaders.
 
-    Subclasses name the target recipe; everything else (the ``configured`` preparation,
-    per-split datasets over the prepared arrays, dataloaders and :meth:`to_store`) is shared.
-    The split strategy is an injected :class:`~regrex.data.preparation.splitters.Splitter` — the datamodule
+    Subclasses name the target recipe; everything else (the `configured` preparation,
+    per-split datasets over the prepared arrays, dataloaders and `to_store()`) is shared.
+    The split strategy is an injected `Splitter` — the datamodule
     has no split-specific parameters of its own.
     """
 
@@ -132,18 +132,18 @@ class SequenceTableDataModule(L.LightningDataModule):
         """Initialize the shared table-backed data module.
 
         Args:
-            table_path: Path to a ``.csv`` or ``.tsv``/``.tab`` table.
+            table_path: Path to a `.csv` or `.tsv`/`.tab` table.
             sequence_column: Column holding DNA strings.
             input_length: Model input length; sequences are center cropped/padded to it.
             splitter: Strategy that produces train/val/test row indices.  See
-                :mod:`regrex.data.preparation.splitters` for built-in options.
+                `regrex.data.preparation.splitters` for built-in options.
             batch_size: Samples per batch.
             num_workers: DataLoader worker processes.
             pin_memory: Pin memory for GPU transfer.
             drop_last: Drop the last (incomplete) training batch.
             seed: Random seed forwarded to the splitter for reproducibility.
-            species: Species group name used by :meth:`to_store`; also read by ``train.py``.
-            mode: Must be ``"single-species"`` (accepted so ``cfg.mode = ${data.mode}``
+            species: Species group name used by `to_store()`; also read by `train.py`.
+            mode: Must be `"single-species"` (accepted so `cfg.mode = ${data.mode}`
                 resolves).
         """
         super().__init__()
@@ -196,7 +196,7 @@ class SequenceTableDataModule(L.LightningDataModule):
     def _specification(self) -> TableSpecification:
         """The table specification built from this datamodule's configuration.
 
-        ``setup()`` and :meth:`to_store` prepare the table from it, so the datasets served and the
+        `setup()` and `to_store()` prepare the table from it, so the datasets served and the
         store written describe the same sequence column, input length, targets, splitter and seed.
         """
         return TableSpecification(
@@ -208,12 +208,12 @@ class SequenceTableDataModule(L.LightningDataModule):
         )
 
     def _prepare(self) -> PreparedTable:
-        """Read the table and prepare it under the ``configured`` policy.
+        """Read the table and prepare it under the `configured` policy.
 
-        Reading is shared with stored preparation (:func:`~regrex.data.preparation.table_source.read_table`):
+        Reading is shared with stored preparation (`read_table()`):
         every cell is text, and NUL bytes or repeated header names fail instead of silently
-        truncating or renaming fields. The ``configured`` policy
-        (:data:`~regrex.data.preparation.table_preparation.PREPARATION_MODES`) is this datamodule's explicit
+        truncating or renaming fields. The `configured` policy
+        (`PREPARATION_MODES`) is this datamodule's explicit
         normalization, crop/pad and split handling; the prepared arrays are what the datasets serve.
         """
         return prepare_table(read_table(self.table_path), self._specification(), preparation="configured")
@@ -272,41 +272,41 @@ class SequenceTableDataModule(L.LightningDataModule):
         split_name: str = "split",
         description: str | None = None,
     ) -> TablePreparation:
-        """Write this datamodule's table to a new dataset store that ``regrex.Data(path)`` opens.
+        """Write this datamodule's table to a new dataset store that `regrex.Data(path)` opens.
 
         The sequence column, input length, targets, species, splitter and seed come from this
         datamodule; only the destination and the export settings below are given here. The table
-        is read from ``table_path`` now and prepared once, whether or not ``setup()`` has run, and
+        is read from `table_path` now and prepared once, whether or not `setup()` has run, and
         nothing on the datamodule changes: no datasets, no cached table, no splitter state. A
         table changed between calls therefore gives a different store; the same table gives the
-        rows ``setup()`` would serve (:func:`~regrex.data.preparation.table_preparation.prepare_table` is the
-        one preparation behind both). Batching, shuffling, ``drop_last`` and training augmentation
+        rows `setup()` would serve ([`prepare_table()`][regrex.data.preparation.table_preparation.prepare_table] is the
+        one preparation behind both). Batching, shuffling, `drop_last` and training augmentation
         play no part: the store holds rows in source order.
 
-        ``preparation="strict"`` stores the table exactly and fails on anything this datamodule
-        would clean, drop, crop or pad; ``preparation="configured"`` stores what ``setup()`` would
+        `preparation="strict"` stores the table exactly and fails on anything this datamodule
+        would clean, drop, crop or pad; `preparation="configured"` stores what `setup()` would
         serve (the same cleaning, crop/pad geometry, class order and split membership), with the
-        fill marked in the stored geometry so ``content_mask`` is ``True`` only at biological
-        positions. See :func:`~regrex.data.preparation.table_export.prepare_table_store` for the policies,
+        fill marked in the stored geometry so `content_mask` is `True` only at biological
+        positions. See [`prepare_table_store()`][regrex.data.preparation.table_export.prepare_table_store] for the policies,
         the store layout and the recorded provenance.
 
         Args:
             output_path: New local store path; must not exist.
-            preparation: ``"strict"`` or ``"configured"``.
-            duplicate_sequence_policy: ``"reject"``, ``"allow"`` or ``"auto"`` for the final stored
+            preparation: `"strict"` or `"configured"`.
+            duplicate_sequence_policy: `"reject"`, `"allow"` or `"auto"` for the final stored
                 sequences (cropping included).
-            id_column: Unique non-blank IDs; ``None`` generates IDs naming the source row.
+            id_column: Unique non-blank IDs; `None` generates IDs naming the source row.
             annotations: Further source columns to store, by name.
             split_name: Stored split variable when the splitter generates assignments.
             description: One line describing the sequences annotation.
 
         Returns:
-            The written store's summary; open ``report.store_path`` with ``regrex.Data`` and
-            choose ``report.split_column``.
+            The written store's summary; open `report.store_path` with `regrex.Data` and
+            choose `report.split_column`.
 
         Raises:
-            FileExistsError: ``output_path`` exists.
-            ValueError: The table is invalid under ``preparation``; see ``prepare_table_store``.
+            FileExistsError: `output_path` exists.
+            ValueError: The table is invalid under `preparation`; see `prepare_table_store`.
         """
         specification = dataclasses.replace(
             self._specification(),

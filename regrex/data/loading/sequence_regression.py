@@ -1,22 +1,22 @@
 """Sequence-to-value regression data.
 
 Loads a table (CSV/TSV) of DNA sequences paired with one or more continuous target
-columns and serves integer-encoded sequences with ``(1, C)`` float targets for finetuning
-a GAP/scalar regressor (e.g. an AlphaGenome encoder + MLP head) with ``MSELoss`` and
+columns and serves integer-encoded sequences with `(1, C)` float targets for finetuning
+a GAP/scalar regressor (e.g. an AlphaGenome encoder + MLP head) with `MSELoss` and
 correlation metrics — the MPRA-activity counterpart of
-:class:`~regrex.data.loading.sequence_classification.SequenceClassificationDataModule`.
+`SequenceClassificationDataModule`.
 
 Table reading, splitting, and dataloaders come from
-:class:`~regrex.data.loading.sequence_table.SequenceTableDataModule`; this module supplies the
+`SequenceTableDataModule`; this module supplies the
 continuous target hooks. Encoding is delegated to
-:class:`~regrex.data.inputs.regression_sequence_data.RegressionSequenceData`
-(a :class:`~regrex.data.inputs.sequence_data.SequenceData` subclass).
+`RegressionSequenceData`
+(a [`SequenceData`][regrex.data.inputs.sequence_data.SequenceData] subclass).
 
-The split strategy is a :class:`~regrex.data.preparation.splitters.Splitter` passed at construction.
-:class:`~regrex.data.preparation.splitters.ColumnSplitter` is the typical choice for MPRA datasets
+The split strategy is a `Splitter` passed at construction.
+`ColumnSplitter` is the typical choice for MPRA datasets
 with pre-defined folds. Targets are shaped
-``(1, C)`` so ``process_single_batch``'s crop/mask path is a no-op and predictions/targets
-line up as ``(B, C)`` for ``MSELoss``.
+`(1, C)` so `process_single_batch`'s crop/mask path is a no-op and predictions/targets
+line up as `(B, C)` for `MSELoss`.
 """
 
 from __future__ import annotations
@@ -33,10 +33,10 @@ logger = setup_logger(__name__)
 
 
 class SequenceRegressionDataset(SequenceItemDataset):
-    """Per-item regression dataset over an in-memory :class:`~regrex.data.inputs.regression_sequence_data.RegressionSequenceData`.
+    """Per-item regression dataset over an in-memory `RegressionSequenceData`.
 
-    ``target`` is ``(1, C)`` float32 and ``celltype_names`` are the container's target names. The
-    table datamodule serves prepared arrays through :class:`SequenceItemDataset` directly; this
+    `target` is `(1, C)` float32 and `celltype_names` are the container's target names. The
+    table datamodule serves prepared arrays through `SequenceItemDataset` directly; this
     class adapts an independently built container.
     """
 
@@ -47,8 +47,8 @@ class SequenceRegressionDataset(SequenceItemDataset):
 class SequenceRegressionDataModule(SequenceTableDataModule):
     """Sequence-to-value regression from a CSV/TSV table with continuous target column(s).
 
-    The split strategy is a :class:`~regrex.data.preparation.splitters.Splitter` instance.
-    See :mod:`regrex.data.preparation.splitters` for the three built-in strategies.
+    The split strategy is a `Splitter` instance.
+    See `regrex.data.preparation.splitters` for the three built-in strategies.
     """
 
     def __init__(
@@ -70,18 +70,18 @@ class SequenceRegressionDataModule(SequenceTableDataModule):
         """Initialize the data module.
 
         Args:
-            table_path: Path to a ``.csv`` or ``.tsv``/``.tab`` table.
+            table_path: Path to a `.csv` or `.tsv`/`.tab` table.
             sequence_column: Column holding DNA strings.
             target_columns: One column name or a list of continuous target columns.
             input_length: Model input length; sequences are center cropped/padded to it.
-            splitter: Split strategy.  See :mod:`regrex.data.preparation.splitters`.
+            splitter: Split strategy.  See `regrex.data.preparation.splitters`.
             batch_size: Samples per batch.
             num_workers: DataLoader worker processes.
             pin_memory: Pin memory for GPU transfer.
             drop_last: Drop the last (incomplete) training batch.
             seed: Seed forwarded to the splitter for reproducibility.
-            species: Species tag; read by ``train.py`` for interface parity.
-            mode: Must be ``"single-species"`` (so ``cfg.mode = ${data.mode}`` resolves).
+            species: Species tag; read by `train.py` for interface parity.
+            mode: Must be `"single-species"` (so `cfg.mode = ${data.mode}` resolves).
         """
         super().__init__(
             table_path=table_path,

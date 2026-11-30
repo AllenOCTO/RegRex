@@ -130,9 +130,9 @@ class LedidiWithCallback(Ledidi):
             min_improvement: Minimum relative total-loss improvement required
                 to reset early stopping.
             trajectory_interval: Capture sampled pre-update state at iteration
-                1 and every N iterations. ``None`` disables capture.
+                1 and every N iterations. `None` disables capture.
             loss_balance: Optional normalized output/edit-loss composition.
-                Omission preserves Ledidi's canonical ``output_loss + l * input_loss``.
+                Omission preserves Ledidi's canonical `output_loss + l * input_loss`.
         """
         if not math.isfinite(min_improvement) or min_improvement < 0:
             msg = "min_improvement must be finite and non-negative"
@@ -218,7 +218,7 @@ class LedidiWithCallback(Ledidi):
         references: torch.Tensor,
         inpainting_mask: torch.Tensor,
     ) -> torch.Tensor:
-        """Return differentiable edit-count proxies shaped ``(B,)``."""
+        """Return differentiable edit-count proxies shaped `(B,)`."""
         differences = torch.abs(sampled_sequences[:, :, inpainting_mask] - references[:, :, inpainting_mask])
         per_position_differences = differences.sum(dim=1)
         reference_indices = EditAccounting.discrete_indices(references)[:, inpainting_mask]
@@ -363,16 +363,16 @@ class LedidiWithCallback(Ledidi):
         """Apply Ledidi with optional scalar history and sampled trajectories.
 
         Args:
-            X: One-hot stage initialization ``B`` of shape ``(1, 4, L)``.
-            y_bar: Target predictions of shape ``(1, C)``.
-            edit_reference: Optional persistent original sequence ``A`` of shape
-                ``(1, 4, L)`` used for all edit penalties. Defaults to ``X`` for
+            X: One-hot stage initialization `B` of shape `(1, 4, L)`.
+            y_bar: Target predictions of shape `(1, C)`.
+            edit_reference: Optional persistent original sequence `A` of shape
+                `(1, 4, L)` used for all edit penalties. Defaults to `X` for
                 canonical single-stage Ledidi use.
-            content_mask: Authoritative biological positions, shape ``(1, L)``.
-                This controls edit accounting; ``input_mask`` controls freezing.
+            content_mask: Authoritative biological positions, shape `(1, L)`.
+                This controls edit accounting; `input_mask` controls freezing.
 
         Returns:
-            Best designed sequence, or ``(sequence, history)`` when scalar
+            Best designed sequence, or `(sequence, history)` when scalar
             history or trajectory capture is enabled.
         """
         has_distinct_edit_reference = edit_reference is not None
@@ -614,37 +614,37 @@ def ledidi_with_callback(
     """
     Wrapper around ledidi that uses LedidiWithCallback for real-time logging.
 
-    Two different things can come back, and ``n_samples`` chooses between them:
+    Two different things can come back, and `n_samples` chooses between them:
 
-    - Without ``n_samples`` the result is the whole optimization batch that
-      ``fit_transform`` retained: all ``batch_size`` sequences from the iteration
+    - Without `n_samples` the result is the whole optimization batch that
+      `fit_transform` retained: all `batch_size` sequences from the iteration
       with the lowest *mean* total loss. The batch is kept or discarded together,
       so no candidate in it is individually selected or marked best. If no
       iteration improved on the starting point, the single input sequence comes
       back instead.
-    - With ``n_samples`` the result is ``n_samples`` fresh draws from the fitted
+    - With `n_samples` the result is `n_samples` fresh draws from the fitted
       distribution, taken *after* the best weights are restored. They are samples
       around the optimum, not ranked candidates: only a generation objective can
-      order them (see :data:`CANDIDATE_ORDER_RANK`). Drawing consumes
-      ``ceil(n_samples / batch_size)`` batches from the global torch RNG, so a run
+      order them (see `CANDIDATE_ORDER_RANK`). Drawing consumes
+      `ceil(n_samples / batch_size)` batches from the global torch RNG, so a run
       reproduces only under the same seed.
 
     Args:
         model: Oracle model.
-        X: One-hot stage initialization ``B`` of shape ``(1, 4, L)``.
+        X: One-hot stage initialization `B` of shape `(1, 4, L)`.
         y_bar: Target prediction(s).
         callback: Optional per-iteration logging callable.
-        edit_reference: Optional persistent original sequence ``A`` used for
-            cumulative edit penalties; defaults to ``X`` for single-stage use.
-        content_mask: Authoritative biological positions of shape ``(1, L)``
+        edit_reference: Optional persistent original sequence `A` used for
+            cumulative edit penalties; defaults to `X` for single-stage use.
+        content_mask: Authoritative biological positions of shape `(1, L)`
             used for edit penalties and diagnostics against the persistent reference.
-        **kwargs: Passed to ``LedidiWithCallback``.
+        **kwargs: Passed to `LedidiWithCallback`.
 
     Returns:
         Designed sequence(s), optionally with designers and/or histories.
 
     Raises:
-        ValueError: If ``n_repeats`` or ``n_samples`` is not a positive integer.
+        ValueError: If `n_repeats` or `n_samples` is not a positive integer.
     """
     return_designer = kwargs.pop("return_designer", False)
     return_history = kwargs.pop("return_history", False)
@@ -734,12 +734,12 @@ def compute_sequence_stats(x: torch.Tensor) -> dict[str, float]:
     """Compute GC content and nucleotide composition from a one-hot tensor.
 
     Args:
-        x (torch.Tensor): One-hot encoded sequence tensor of shape ``(4, L)`` or ``(B, 4, L)``.
+        x (torch.Tensor): One-hot encoded sequence tensor of shape `(4, L)` or `(B, 4, L)`.
             Channels are ordered A, C, G, T.
             If batched, stats are computed for the first sequence only.
 
     Returns:
-        Dict with keys ``gc_content``, ``frac_A``, ``frac_C``, ``frac_G``, ``frac_T``.
+        Dict with keys `gc_content`, `frac_A`, `frac_C`, `frac_G`, `frac_T`.
         All values are fractions in [0, 1].
     """
     if x.dim() == 3:
@@ -769,7 +769,7 @@ class LoggingWrapper(torch.nn.Module):
         original_sequence: Starting sequence for edit-count computation.
         log_every_n: Log every N forward calls.
         log_sequences: Whether to store sequence snapshots.
-        content_mask: Authoritative biological positions for edit counts, shape ``(1, L)``.
+        content_mask: Authoritative biological positions for edit counts, shape `(1, L)`.
     """
 
     def __init__(
@@ -848,7 +848,7 @@ class LoggingWrapper(torch.nn.Module):
 
 
 def _coerce_fill_config(raw: "Any") -> "FillConfig | None":
-    """Build a :class:`FillConfig` from a config value (mapping, FillConfig, or None)."""
+    """Build a `FillConfig` from a config value (mapping, FillConfig, or None)."""
     from regrex.utils.fill_strategies import FillConfig
 
     if raw is None or isinstance(raw, FillConfig):
@@ -866,9 +866,9 @@ class DesignOracle(torch.nn.Module):
     """
     Model-agnostic oracle for Ledidi sequence optimization.
 
-    Wraps any model that implements ``predict_on_design()`` (i.e. any
-    :class:`~regrex.models.base.BaseModel` subclass or
-    :class:`~regrex.models.enformer.EnformerWrapper`).
+    Wraps any model that implements `predict_on_design()` (i.e. any
+    [`BaseModel`][regrex.models.base.BaseModel] subclass or
+    [`EnformerWrapper`][regrex.models.enformer.EnformerWrapper]).
 
     The model handles its own padding, forward pass, bin extraction,
     and species selection internally.  This wrapper just freezes the
@@ -928,10 +928,10 @@ class DesignOracle(torch.nn.Module):
         Forward pass: delegates to model.predict_on_design().
 
         Args:
-            x: ``(B, 4, design_length)`` — channels-first one-hot sequence.
+            x: `(B, 4, design_length)` — channels-first one-hot sequence.
 
         Returns:
-            ``(B, n_tracks)`` if reduce is set, else ``(B, design_bins, n_tracks)``.
+            `(B, n_tracks)` if reduce is set, else `(B, design_bins, n_tracks)`.
         """
         # Preserve the legacy call signature when no fill config is set, so
         # implementations that predate the `fill` parameter keep working.
@@ -994,14 +994,14 @@ class DesignOracle(torch.nn.Module):
 
 
 class MultiModelDesignOracle(torch.nn.Module):
-    """Wraps multiple :class:`DesignOracle` instances, concatenating outputs along the last dim.
+    """Wraps multiple `DesignOracle` instances, concatenating outputs along the last dim.
 
     Each oracle retains its own padding, species, and track-reduction config.
 
     Parameters
     ----------
     oracles:
-        One :class:`DesignOracle` per model.
+        One `DesignOracle` per model.
     """
 
     def __init__(self, oracles: list[DesignOracle]):
@@ -1012,10 +1012,10 @@ class MultiModelDesignOracle(torch.nn.Module):
         """Forward pass: concatenate oracle outputs along the last dimension.
 
         Args:
-            x: ``(B, 4, design_length)`` — channels-first one-hot sequence.
+            x: `(B, 4, design_length)` — channels-first one-hot sequence.
 
         Returns:
-            ``(B, sum_of_n_tracks)`` — predictions from all oracles concatenated.
+            `(B, sum_of_n_tracks)` — predictions from all oracles concatenated.
         """
         return torch.cat([oracle(x) for oracle in self.oracles], dim=-1)
 
@@ -1065,7 +1065,7 @@ class MultiModelDesignOracle(torch.nn.Module):
 class SequenceGenerator:
     """Optimizes short sequences using a selected method and one or more oracle models.
 
-    Multiple models are wrapped in a :class:`MultiModelDesignOracle` that
+    Multiple models are wrapped in a `MultiModelDesignOracle` that
     concatenates their predictions before computing the loss.
     """
 
@@ -1179,15 +1179,15 @@ class SequenceGenerator:
 
     @staticmethod
     def _resolve_input_mask(mask_cfg: Any) -> list[int]:
-        """Expand an ``input_mask`` config value into a flat sorted list of indices.
+        """Expand an `input_mask` config value into a flat sorted list of indices.
 
         Accepted formats:
 
         * **Plain list of ints** – returned as-is after validation.
-        * **Dict with ``ranges`` key** – each range is ``[start, end]``
+        * **Dict with `ranges` key** – each range is `[start, end]`
           (inclusive on both ends) and all ranges are expanded and merged.
 
-        Examples (YAML)::
+        Examples (YAML):
 
             # Plain list
             input_mask: [0, 1, 2, 500, 501]
@@ -1197,7 +1197,7 @@ class SequenceGenerator:
               ranges: [[0, 100], [900, 1023]]
 
         Args:
-            mask_cfg: Raw config value for ``input_mask``.
+            mask_cfg: Raw config value for `input_mask`.
 
         Returns:
             Sorted, deduplicated list of integer position indices.
@@ -1256,7 +1256,7 @@ class SequenceGenerator:
 
         Args:
             device: Target device for tensors.
-            model: Oracle model with ``target_names`` attribute.
+            model: Oracle model with `target_names` attribute.
             config: Target config dict.
 
         Returns:
@@ -1478,10 +1478,10 @@ class SequenceGenerator:
 
         Returns:
             Dict with original/designed sequences, predictions, history, etc.
-            ``candidate_order`` says how ``designed_sequences`` is ordered:
-            :data:`CANDIDATE_ORDER_RANK` when ``generation_objective`` scored every
+            `candidate_order` says how `designed_sequences` is ordered:
+            `CANDIDATE_ORDER_RANK` when `generation_objective` scored every
             candidate and they are sorted best first, otherwise
-            :data:`CANDIDATE_ORDER_SAMPLE` for draws in the order they were taken.
+            `CANDIDATE_ORDER_SAMPLE` for draws in the order they were taken.
             The saved filenames and headers use the same word.
         """
         configured_device = self.device
@@ -2009,8 +2009,8 @@ class SequenceGenerator:
         """Convert batch of one-hot tensors to list of nucleotide strings.
 
         Decoded through indices, so a column the design never set stays what it is:
-        an all-zero column is ``N`` and a uniform column is padding, and taking the
-        argmax reads both as ``A``. A run that protected every position would
+        an all-zero column is `N` and a uniform column is padding, and taking the
+        argmax reads both as `A`. A run that protected every position would
         otherwise be reported as a sequence of adenines it never produced.
 
         Args:
@@ -2026,13 +2026,13 @@ class SequenceGenerator:
 
         Returns one inner list per model so that per-model namespaces stay
         separate.  Callers that need a flat list can use
-        ``[n for names in result for n in names]``.
+        `[n for names in result for n in names]`.
 
         Returns:
             List of per-model track-name lists.
 
         Raises:
-            ValueError: If any model does not expose ``target_names``.
+            ValueError: If any model does not expose `target_names`.
         """
         per_model_names: list[list[str]] = []
         for model, config in zip(self.models, self.target_configs, strict=True):
@@ -2058,16 +2058,16 @@ class SequenceGenerator:
         """Name the prediction axis the way the oracles actually produce it.
 
         Each oracle contributes the tracks it was *asked* for, in that order —
-        not every track its model predicts. A run designing for ``cellC`` alone
+        not every track its model predicts. A run designing for `cellC` alone
         records a one-column prediction, so handing the writer the model's whole
-        track list made the count disagree and the column reopen as ``track0``,
+        track list made the count disagree and the column reopen as `track0`,
         losing the biological label the run was about.
 
         A name two oracles both predict is qualified with the oracle it came
         from: those are different numbers from different models, and one column
         cannot stand for both.
 
-        Returns ``None`` when a model names no tracks at all, so positional
+        Returns `None` when a model names no tracks at all, so positional
         labels stay the honest answer rather than a half-invented one.
         """
         per_oracle: list[list[str]] = []
@@ -2085,7 +2085,7 @@ class SequenceGenerator:
 
         Concatenates biological names, prediction positions and signal values
         across models. Original oracle indices remain in each model's metadata;
-        differing policies are reported as ``mixed``.
+        differing policies are reported as `mixed`.
 
         Returns:
             Combined reporting metadata with prediction_indices in the concatenated
@@ -2208,11 +2208,11 @@ class SequenceGenerator:
         enough — two runs starting from different sequences, or scored by different
         objectives, would otherwise share one identity and merge in a collection.
 
-        ``replay`` states what this record cannot reconstruct, rather than leaving
+        `replay` states what this record cannot reconstruct, rather than leaving
         a reader to infer that from what is missing.
 
         Whichever document is recorded, it carries the canonical settings block
-        under :data:`SETTINGS_KEY`. That block is what a reader reads: the two
+        under `SETTINGS_KEY`. That block is what a reader reads: the two
         paths spell their own documents differently, so describing a run from
         either one means describing it from something neither of them invented.
         """
@@ -2239,7 +2239,7 @@ class SequenceGenerator:
         return config
 
     def _composed_settings(self, results: dict[str, Any]) -> dict[str, Any]:
-        """The canonical settings block for this run; see :func:`composed_settings`."""
+        """The canonical settings block for this run; see `composed_settings()`."""
         supplied = (self.run_config or {}).get(SETTINGS_KEY, {})
         declared_oracles = supplied.get("oracles", []) if isinstance(supplied, Mapping) else []
         declarations = [entry.get("checkpoint") for entry in declared_oracles]
@@ -2327,10 +2327,10 @@ class SequenceGenerator:
     ):
         """Save designed sequences to simple text files.
 
-        Candidate files are named for how they are ordered: ``designed_sequence_rank{i}.txt``
-        only when ``results["candidate_order"]`` is :data:`CANDIDATE_ORDER_RANK`, and
-        ``designed_sequence_sample{i}.txt`` otherwise. A single candidate keeps the plain
-        ``designed_sequence.txt`` name.
+        Candidate files are named for how they are ordered: `designed_sequence_rank{i}.txt`
+        only when `results["candidate_order"]` is `CANDIDATE_ORDER_RANK`, and
+        `designed_sequence_sample{i}.txt` otherwise. A single candidate keeps the plain
+        `designed_sequence.txt` name.
 
         Args:
             results: Results dictionary from generate()
@@ -2591,11 +2591,11 @@ class SequenceGenerator:
         return changes
 
     def _display_track_names(self, target_metadata: list[dict], sparsity_mode: str, n_tracks: int) -> list[str]:
-        """Name the ``n_tracks`` prediction columns model by model, in output order.
+        """Name the `n_tracks` prediction columns model by model, in output order.
 
-        Sparse (``"ignore"``) outputs hold only each model's selected tracks, named by
-        ``track_names_resolved`` or, for index-based targets, by looking each model's
-        ``selected_tracks`` up in that model's own track names. Zero-mode outputs hold every track
+        Sparse (`"ignore"`) outputs hold only each model's selected tracks, named by
+        `track_names_resolved` or, for index-based targets, by looking each model's
+        `selected_tracks` up in that model's own track names. Zero-mode outputs hold every track
         of every model. When the metadata cannot account for every column, the columns are
         numbered rather than given a plausible name.
         """
@@ -2640,7 +2640,7 @@ class SequenceGenerator:
         vmax: float | None = None,
         center: float = 0.0,
     ) -> None:
-        """Log a sequences x tracks heatmap to W&B; diverging maps are centred on ``center``."""
+        """Log a sequences x tracks heatmap to W&B; diverging maps are centred on `center`."""
         import matplotlib.pyplot as plt
 
         from regrex.plotting import plot_heatmap

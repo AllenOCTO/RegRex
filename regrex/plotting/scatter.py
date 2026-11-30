@@ -27,7 +27,7 @@ METRIC_LABELS = {"pearson": "r", "spearman": "ρ", "n": "n"}
 def paired_metrics(
     measured: np.ndarray, predicted: np.ndarray, metrics: Sequence[str] = ("pearson", "spearman")
 ) -> dict[str, float]:
-    """Return ``n`` and the requested correlations over the finite paired observations only."""
+    """Return `n` and the requested correlations over the finite paired observations only."""
     measured = np.asarray(measured, dtype=float).ravel()
     predicted = np.asarray(predicted, dtype=float).ravel()
     if measured.shape != predicted.shape:
@@ -78,21 +78,21 @@ def plot_measured_predicted(
     highlight colour (for example significant variants); the metrics still cover all points.
 
     Args:
-        measured: ``(N,)`` measured values (x axis).
-        predicted: ``(N,)`` predicted values (y axis).
-        identity: Draw the ``y = x`` line.
-        zero_lines: Draw ``x = 0`` and ``y = 0`` reference lines (signed effects).
-        highlight: ``(N,)`` boolean mask of points to emphasise.
+        measured: `(N,)` measured values (x axis).
+        predicted: `(N,)` predicted values (y axis).
+        identity: Draw the `y = x` line.
+        zero_lines: Draw `x = 0` and `y = 0` reference lines (signed effects).
+        highlight: `(N,)` boolean mask of points to emphasise.
         highlight_label: Legend text for the highlighted points.
         base_label: Legend text for the remaining points.
-        metrics: Metrics to annotate: any of ``"pearson"`` and ``"spearman"``; ``n`` is always shown.
+        metrics: Metrics to annotate: any of `"pearson"` and `"spearman"`; `n` is always shown.
         xlabel: X label. ylabel: Y label. title: Axes title.
         color: Colour of the base points; defaults to the neutral mark colour.
         size: Marker area in points²; defaults shrink with the number of points.
         alpha: Marker opacity; defaults decrease with the number of points.
-        ax: Existing axes; a styled square figure is created when ``None``.
+        ax: Existing axes; a styled square figure is created when `None`.
         figsize: Figure size when a figure is created.
-        max_points: Budget beyond which a :class:`~regrex.plotting.style.PlotBudgetWarning` is raised.
+        max_points: Budget beyond which a [`PlotBudgetWarning`][regrex.plotting.style.PlotBudgetWarning] is raised.
 
     Returns:
         The figure holding the axes.

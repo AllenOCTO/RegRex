@@ -2,70 +2,61 @@
 
 ## Contribution scores (public API)
 
-::: regrex.api.attribution
-    options:
-      show_source: false
+<!-- autosummary:
+regrex.api.attribution.*
+-->
 
 ## Gradient-based attribution
 
-::: regrex.interpretation.gradient.attribution
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.interpretation.gradient.attribution.*
+-->
 
 ## DeepLIFT/SHAP attribution (tangermeme)
 
-::: regrex.interpretation.tangermeme.attribution
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.interpretation.tangermeme.attribution.*
+-->
 
 ## Seqlet discovery (tangermeme)
 
-::: regrex.interpretation.tangermeme.seqlets
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.interpretation.tangermeme.seqlets.*
+-->
 
 ## Motif marginalization (tangermeme)
 
-::: regrex.interpretation.tangermeme.marginalization
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.interpretation.tangermeme.marginalization.*
+-->
 
 ## Tangermeme model wrappers
 
-::: regrex.interpretation.tangermeme.wrappers
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.interpretation.tangermeme.wrappers.*
+-->
 
 ## Marginalization analysis
 
-::: regrex.interpretation.marginalization_analysis
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.interpretation.marginalization_analysis.*
+-->
 
 ## Genomic region analysis
 
-::: regrex.interpretation.genomic.annotations
-    options:
-      show_source: true
-
-::: regrex.interpretation.genomic.visualization
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.interpretation.genomic.annotations.*
+regrex.interpretation.genomic.visualization.*
+-->
 
 ## Target utilities
 
-::: regrex.interpretation.target_utils
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.interpretation.target_utils.*
+-->
 
 ## Embeddings
 
-::: regrex.interpretation.embeddings
-    options:
-      show_source: true
-
-## Utilities
-
-::: regrex.interpretation.utils
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.interpretation.embeddings.*
+-->

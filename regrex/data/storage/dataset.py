@@ -1,9 +1,9 @@
 """Self-describing RegRex dataset format and one-call loader.
 
-Current datasets are one Zarr store at schema version :data:`DATASET_SCHEMA_VERSION` (see
-:mod:`regrex.data.storage.dataset_store`). Each species group contains aligned ``seq``, ``target`` and
-``id`` arrays plus, optionally, registered ``sequences`` and ``tracks`` annotations (see
-:mod:`regrex.data.storage.annotations`).
+Current datasets are one Zarr store at schema version `DATASET_SCHEMA_VERSION` (see
+`regrex.data.storage.dataset_store`). Each species group contains aligned `seq`, `target` and
+`id` arrays plus, optionally, registered `sequences` and `tracks` annotations (see
+`regrex.data.storage.annotations`).
 """
 
 from __future__ import annotations
@@ -42,10 +42,10 @@ logger = setup_logger(__name__)
 
 
 def _variable_roles(root: zarr.Group, entry: AnnotationEntry | None) -> dict[str, object]:
-    """Role attr of each registered annotation variable (``None`` when unset), from array attrs only.
+    """Role attr of each registered annotation variable (`None` when unset), from array attrs only.
 
     Reads each variable array's attrs directly off the Zarr group metadata -- the same cheap,
-    metadata-only survey :func:`~regrex.data.storage.annotation_storage.variable_names` does -- rather than
+    metadata-only survey `variable_names()` does -- rather than
     loading and validating the annotation's values.
     """
     if entry is None:
@@ -58,19 +58,19 @@ def _variable_roles(root: zarr.Group, entry: AnnotationEntry | None) -> dict[str
 def resolve_store_path(path: str | Path) -> str:
     """Resolve a dataset path to its Zarr store root.
 
-    Accepts either the store itself (``.../foo.zarr``) or a directory containing exactly one
-    ``*.zarr`` store. This keeps the loader tolerant of both a bare dataset directory and callers
+    Accepts either the store itself (`.../foo.zarr`) or a directory containing exactly one
+    `*.zarr` store. This keeps the loader tolerant of both a bare dataset directory and callers
     that already hold a store path directly.
 
     Args:
-        path: A ``*.zarr`` store, or a directory containing exactly one.
+        path: A `*.zarr` store, or a directory containing exactly one.
 
     Returns:
         The resolved store path.
 
     Raises:
-        FileNotFoundError: No ``*.zarr`` store found under a directory.
-        ValueError: The directory contains more than one ``*.zarr`` store (ambiguous).
+        FileNotFoundError: No `*.zarr` store found under a directory.
+        ValueError: The directory contains more than one `*.zarr` store (ambiguous).
     """
     s = str(path)
     # A ``.zarr`` name is taken as a store even if broken, so ``zarr.open_group`` surfaces
@@ -104,27 +104,27 @@ class SpeciesInfo:
 
     Attributes:
         name: Species group name.
-        n_samples: Number of windows ``N`` (``target`` axis 0).
-        input_length: Model-input sequence length ``L``: the stored ``seq`` width minus the
-            ``shift_pad`` flank recorded on each side (``0`` when the attr is absent).
-        output_bins: Target bins per window (``target`` axis 1).
-        n_tracks_data: Output tracks ``C`` in the stored target array (``target`` axis 2).
-        target_arrays: Names of target arrays present (``target`` plus any ``target__*``).
-        sequence_variables: Variable names on the registered sequence annotation, or ``()`` when
+        n_samples: Number of windows `N` (`target` axis 0).
+        input_length: Model-input sequence length `L`: the stored `seq` width minus the
+            `shift_pad` flank recorded on each side (`0` when the attr is absent).
+        output_bins: Target bins per window (`target` axis 1).
+        n_tracks_data: Output tracks `C` in the stored target array (`target` axis 2).
+        target_arrays: Names of target arrays present (`target` plus any `target__*`).
+        sequence_variables: Variable names on the registered sequence annotation, or `()` when
             none is registered.
-        n_tracks_anno: Row count of the registered tracks annotation. :func:`open_dataset`
-            requires one per species with ``n_tracks_anno == n_tracks_data``; ``None`` only
+        n_tracks_anno: Row count of the registered tracks annotation. `open_dataset()`
+            requires one per species with `n_tracks_anno == n_tracks_data`; `None` only
             for instances built without a store.
-        split_variables: Names of the sequence variables with role ``split`` -- the values
-            ``split_config: {method: annotation, column: ...}`` can select -- or ``()`` when no
+        split_variables: Names of the sequence variables with role `split` -- the values
+            `split_config: {method: annotation, column: ...}` can select -- or `()` when no
             sequence annotation is registered.
-        target_metadata: Validated declared metadata (``kind``, categorical ``class_order``) per
-            target array, from the group's ``regrex_target_metadata`` attr. Arrays without an
+        target_metadata: Validated declared metadata (`kind`, categorical `class_order`) per
+            target array, from the group's `regrex_target_metadata` attr. Arrays without an
             entry are undeclared.
-        strand_variable: Name of the tracks variable with role ``strand``, or ``None`` when no
+        strand_variable: Name of the tracks variable with role `strand`, or `None` when no
             strandedness is declared.
         has_target_invalidity: Whether the sequence annotation declares all four geometry
-            variables, so the loader emits a per-row ``target_mask``.
+            variables, so the loader emits a per-row `target_mask`.
     """
 
     name: str
@@ -155,9 +155,9 @@ class SpeciesInfo:
 
     @property
     def split_options(self) -> tuple[str, ...]:
-        """Ways this species can be split for training: ``"chromosome"`` when the sequence
-        annotation has coordinates (``split_config.method: chromosome``), then each split
-        variable (``method: annotation`` with ``column``). Empty means it cannot be trained yet."""
+        """Ways this species can be split for training: `"chromosome"` when the sequence
+        annotation has coordinates (`split_config.method: chromosome`), then each split
+        variable (`method: annotation` with `column`). Empty means it cannot be trained yet."""
         by_chromosome = ("chromosome",) if "chromosome" in self.sequence_variables else ()
         return by_chromosome + self.split_variables
 
@@ -167,11 +167,11 @@ class RegRexDataset:
     """Light, read-only handle describing a RegRex dataset's layout.
 
     Holds discovered metadata only (no open array handles), so it is cheap to create and
-    safe to pass around. Use :meth:`describe` for a readable summary, or
-    :meth:`regrex.data.loading.zarr_dataset.SingleSpecieDataset.from_dataset_dir` to load samples.
+    safe to pass around. Use `describe()` for a readable summary, or
+    [`regrex.data.loading.zarr_dataset.SingleSpecieDataset.from_dataset_dir()`][regrex.data.loading.zarr_dataset.SingleSpecieDataset.from_dataset_dir] to load samples.
 
     Attributes:
-        store_path: Path to the resolved ``*.zarr`` store root.
+        store_path: Path to the resolved `*.zarr` store root.
         schema_version: Store schema version.
         species: Per-species discovered metadata.
         inventory: Registered annotation inventory.
@@ -194,7 +194,7 @@ class RegRexDataset:
         the cost (dataset open, preview, or a pre-flight check) rather than paying it per sample.
 
         Returns:
-            One :class:`~regrex.data.storage.annotation_storage.AnnotationStatus` per registered entry.
+            One [`AnnotationStatus`][regrex.data.storage.annotation_storage.AnnotationStatus] per registered entry.
         """
         root = open_store(self.store_path)
         return tuple(check_entry(root, entry) for entry in self.inventory.entries)
@@ -232,21 +232,21 @@ def open_dataset(path: str | Path) -> RegRexDataset:
     """Open a RegRex dataset and describe its layout without loading sequence or target arrays.
 
     Args:
-        path: A ``*.zarr`` store, or a directory containing exactly one.
+        path: A `*.zarr` store, or a directory containing exactly one.
 
     Returns:
-        A :class:`RegRexDataset` handle with discovered species, target arrays, annotation
+        A `RegRexDataset` handle with discovered species, target arrays, annotation
         availability, and schema version.
 
     Raises:
-        UnsupportedDatasetError: The store does not use :data:`DATASET_SCHEMA_VERSION` or carries
-            the development ``annotations/regions`` layout (see :func:`open_store`).
+        UnsupportedDatasetError: The store does not use `DATASET_SCHEMA_VERSION` or carries
+            the development `annotations/regions` layout (see `open_store()`).
         ValueError: The store contains no species group or a species' core arrays violate the
             canonical shape, dtype, or alignment contract, or declared target metadata is invalid.
         TypeError: The declared target metadata attr or an entry has the wrong type.
         MissingAnnotationError: A species has no registered tracks annotation.
         InvalidAnnotationError: The tracks annotation's row count differs from the target's
-            ``C``, a strand role is misplaced or repeated, or the sequence annotation declares
+            `C`, a strand role is misplaced or repeated, or the sequence annotation declares
             an incomplete set of geometry variables.
     """
     store_path = resolve_store_path(path)

@@ -24,25 +24,25 @@ def resolve_content_mask(
 ) -> torch.Tensor:
     """Resolve the bp-resolution content mask for a batch, preferring an explicit one.
 
-    Polarity (see :data:`~regrex.utils.sequence_encoding.CONTENT_MASK_CONTENT`):
-    ``True`` = real biological content, ``False`` = fill/padding.
+    Polarity (see `CONTENT_MASK_CONTENT`):
+    `True` = real biological content, `False` = fill/padding.
 
-    - If ``batch`` carries ``"content_mask"`` it is used directly (moved to ``seq``'s
-      device, cast to ``bool``).
-    - Otherwise the mask is *inferred* from ``seq != pad_value`` and a one-time
+    - If `batch` carries `"content_mask"` it is used directly (moved to `seq`'s
+      device, cast to `bool`).
+    - Otherwise the mask is *inferred* from `seq != pad_value` and a one-time
       deprecation warning is emitted. This is a documented transitional shim (not a
-      silent fallback): the inferred mask is correct **only** for pad-token / ``-1``
-      fill, because with ``N`` padding a real ``N`` base is indistinguishable from an
-      ``N`` pad. Producers should emit an explicit ``content_mask`` (see
-            :class:`~regrex.data.inputs.sequence_data.SequenceData`).
+      silent fallback): the inferred mask is correct **only** for pad-token / `-1`
+      fill, because with `N` padding a real `N` base is indistinguishable from an
+      `N` pad. Producers should emit an explicit `content_mask` (see
+            [`SequenceData`][regrex.data.inputs.sequence_data.SequenceData]).
 
     Args:
-        batch: Batch dict, optionally containing ``"content_mask"`` of shape ``(B, L)``.
-        seq: Integer-encoded sequence tensor ``(B, L)``.
-        pad_value: Fill value used to infer the mask when ``content_mask`` is absent.
+        batch: Batch dict, optionally containing `"content_mask"` of shape `(B, L)`.
+        seq: Integer-encoded sequence tensor `(B, L)`.
+        pad_value: Fill value used to infer the mask when `content_mask` is absent.
 
     Returns:
-        Boolean content mask ``(B, L)`` on ``seq``'s device.
+        Boolean content mask `(B, L)` on `seq`'s device.
     """
     if "content_mask" in batch:
         return batch["content_mask"].to(seq.device, non_blocking=True).bool()
@@ -61,23 +61,23 @@ def resolve_content_mask(
 
 
 def _resolve_and_check_content_mask(batch: dict[str, torch.Tensor], seq: torch.Tensor) -> torch.Tensor:
-    """Resolve the content mask for a batch and validate its shape against ``seq``.
+    """Resolve the content mask for a batch and validate its shape against `seq`.
 
-    Thin wrapper around :func:`resolve_content_mask` that also enforces the ``(B, L)``
+    Thin wrapper around `resolve_content_mask()` that also enforces the `(B, L)`
     shape contract. Called by the batch processors so the content mask is carried and
     validated end-to-end (and the one-time fallback deprecation surfaces) *before*
     mask-aware pooling consumes it in a follow-up. The returned mask does not yet feed
     the loss, so this is behaviour-neutral.
 
     Args:
-        batch: Batch dict, optionally containing ``"content_mask"``.
-        seq: Integer-encoded sequence tensor ``(B, L)``.
+        batch: Batch dict, optionally containing `"content_mask"`.
+        seq: Integer-encoded sequence tensor `(B, L)`.
 
     Returns:
-        Boolean content mask ``(B, L)`` on ``seq``'s device.
+        Boolean content mask `(B, L)` on `seq`'s device.
 
     Raises:
-        ValueError: If the resolved mask shape does not match ``seq``.
+        ValueError: If the resolved mask shape does not match `seq`.
     """
     content_mask = resolve_content_mask(batch, seq)
     if content_mask.shape != seq.shape:
@@ -92,19 +92,19 @@ def center_crop_target(
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     """Select the model's input-relative central bins from a target and optional mask.
 
-    A crop of a crop is not generally a direct centre crop. With ``input_bins=16``,
+    A crop of a crop is not generally a direct centre crop. With `input_bins=16`,
     a stored 7-bin target starts at input bin 4, while 4 model bins start at bin 6:
-    keep target indices ``[2, 6)``, not the independently centred ``[1, 5)``.
+    keep target indices `[2, 6)`, not the independently centred `[1, 5)`.
 
     Args:
-        target: Target tensor ``(B, L, C)``.
-        mask: Optional mask tensor ``(B, L)`` or ``(B, L, C)``.
+        target: Target tensor `(B, L, C)`.
+        mask: Optional mask tensor `(B, L)` or `(B, L, C)`.
         output_length: Desired temporal length after cropping.
         input_bins: Original model-input bin count. Both the stored target and model
             output are centred on this grid. If omitted, the target is the full grid.
 
     Returns:
-        Tuple of (cropped_target, cropped_mask). Mask is ``None`` if input mask was ``None``.
+        Tuple of (cropped_target, cropped_mask). Mask is `None` if input mask was `None`.
         Mask shape is preserved: 2-D input returns 2-D, 3-D returns 3-D.
     """
     start, end = center_crop_bounds(target.size(1), output_length)
@@ -119,17 +119,17 @@ def center_crop_target(
 
 
 def content_mask_for_output(content_mask: torch.Tensor, output_bins: int, bin_size: int) -> torch.Tensor:
-    """Crop a ``(B, L)`` content mask to the bp span the model's ``output_bins`` cover.
+    """Crop a `(B, L)` content mask to the bp span the model's `output_bins` cover.
 
     The model crops its binned output on the bin grid, so the span is
-    :func:`~regrex.utils.crop_geometry.center_crop_bins_to_bp` of the ``L // bin_size`` input
-    bins, not a bp-centred crop (for ``L=2048``, ``bin_size=128``, ``output_bins=7`` the span
-    starts at bp ``512``, not ``576``). Masks that already cover ``output_bins * bin_size`` or
+    `center_crop_bins_to_bp()` of the `L // bin_size` input
+    bins, not a bp-centred crop (for `L=2048`, `bin_size=128`, `output_bins=7` the span
+    starts at bp `512`, not `576`). Masks that already cover `output_bins * bin_size` or
     fewer bp are returned unchanged.
 
     Raises:
-        ValueError: ``L`` is not a multiple of ``bin_size`` while a crop is needed, or
-            ``output_bins`` exceeds the input bins.
+        ValueError: `L` is not a multiple of `bin_size` while a crop is needed, or
+            `output_bins` exceeds the input bins.
     """
     seq_len = content_mask.size(1)
     if seq_len <= output_bins * bin_size:
@@ -153,33 +153,33 @@ def bin_mask_from_content_mask(
 ) -> torch.Tensor:
     """Reduce a bp-resolution content mask to a bin-level loss/metric mask.
 
-    Canonical ``content_mask (B, L) -> bin_mask (B, n_bins, n_channels)`` reduction.
-    The pooling mechanics (exact-division ``reshape().mean()`` or adaptive pooling)
+    Canonical `content_mask (B, L) -> bin_mask (B, n_bins, n_channels)` reduction.
+    The pooling mechanics (exact-division `reshape().mean()` or adaptive pooling)
     match the historical sequence-derived mask; only the source of validity changes
-    (an explicit content mask instead of ``seq != PADDING_INDEX``), so the pad value
+    (an explicit content mask instead of `seq != PADDING_INDEX`), so the pad value
     no longer affects masking.
 
     The bin-validity rule branches on output geometry:
 
-    - **Multi-bin** (``n_bins > 1``): a bin is valid only if more than
-      :data:`_MULTI_BIN_CONTENT_THRESHOLD` of its positions are content. Conservative:
+    - **Multi-bin** (`n_bins > 1`): a bin is valid only if more than
+      `_MULTI_BIN_CONTENT_THRESHOLD` of its positions are content. Conservative:
       a bin that is mostly chromosome-end padding is not supervised.
-    - **Single-bin / GAP** (``n_bins == 1``): a bin is valid if it contains *any*
+    - **Single-bin / GAP** (`n_bins == 1`): a bin is valid if it contains *any*
       content. The whole construct pools to one bin, so a near-full-content rule would
       drop every short/padded sample from the loss. Every real sample has content, so
-      it stays supervised (the masked GAP already de-dilutes its ``(B, 1, C)`` output).
+      it stays supervised (the masked GAP already de-dilutes its `(B, 1, C)` output).
 
     Args:
-        content_mask: Boolean bp-resolution mask ``(B, L)``; ``True``
-            (:data:`~regrex.utils.sequence_encoding.CONTENT_MASK_CONTENT`) marks real
-            content, ``False`` marks fill/padding.
+        content_mask: Boolean bp-resolution mask `(B, L)`; `True`
+            (`CONTENT_MASK_CONTENT`) marks real
+            content, `False` marks fill/padding.
         n_bins: Number of bins in the target.
         n_channels: Number of channels in the target.
         bin_size: Number of base pairs per bin (default: 128).
 
     Returns:
-        Mask tensor ``(B, n_bins, n_channels)`` where 1=valid, 0=masked, on
-        ``content_mask``'s device.
+        Mask tensor `(B, n_bins, n_channels)` where 1=valid, 0=masked, on
+        `content_mask`'s device.
     """
     device = content_mask.device
     B, L = content_mask.shape
@@ -220,25 +220,25 @@ def bin_mask_from_content_mask(
 def create_bin_mask_from_sequence(seq: torch.Tensor, n_bins: int, n_channels: int, bin_size: int = 128) -> torch.Tensor:
     """Back-compat shim: build a bin mask from a sentinel-padded sequence.
 
-    Infers the content mask as ``seq != PADDING_INDEX`` and delegates to
-    :func:`bin_mask_from_content_mask`. Correct only for ``-1``/pad-token fill — with
-    ``N`` padding a real ``N`` base is indistinguishable from an ``N`` pad (see
-    :func:`resolve_content_mask`). Prefer building the bin mask from an explicit
-    ``content_mask`` via :func:`bin_mask_from_content_mask`.
+    Infers the content mask as `seq != PADDING_INDEX` and delegates to
+    `bin_mask_from_content_mask()`. Correct only for `-1`/pad-token fill — with
+    `N` padding a real `N` base is indistinguishable from an `N` pad (see
+    `resolve_content_mask()`). Prefer building the bin mask from an explicit
+    `content_mask` via `bin_mask_from_content_mask()`.
 
-    Intentionally silent (no deprecation warning): unlike :func:`resolve_content_mask`,
+    Intentionally silent (no deprecation warning): unlike `resolve_content_mask()`,
     which runs on the live per-batch training path, this shim is not called by any batch
     processor and is retained only for tests and external back-compat, so a per-call
     warning would be noise.
 
     Args:
-        seq: Sequence tensor ``(B, L)`` with :data:`PADDING_INDEX` for padding.
+        seq: Sequence tensor `(B, L)` with `PADDING_INDEX` for padding.
         n_bins: Number of bins in the target.
         n_channels: Number of channels in the target.
         bin_size: Number of base pairs per bin (default: 128).
 
     Returns:
-        Mask tensor ``(B, n_bins, n_channels)`` where 1=valid, 0=padded.
+        Mask tensor `(B, n_bins, n_channels)` where 1=valid, 0=padded.
     """
     return bin_mask_from_content_mask(seq != PADDING_INDEX, n_bins, n_channels, bin_size)
 
@@ -248,25 +248,25 @@ def select_valid_bins(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Select valid bins for the loss, **preserving the track (C) axis**.
 
-    A bin is kept if all its tracks are valid (``mask.all(dim=-1)``), yielding
-    ``(N_valid_bins, C)`` tensors. Keeping the trailing ``C`` axis is required
-    by profile losses such as :class:`CosineMSELogLoss`, whose cosine term
-    operates across cell types (``dim=-1``); flattening with ``output[mask]``
-    would collapse ``C`` and make that term degenerate.
+    A bin is kept if all its tracks are valid (`mask.all(dim=-1)`), yielding
+    `(N_valid_bins, C)` tensors. Keeping the trailing `C` axis is required
+    by profile losses such as `CosineMSELogLoss`, whose cosine term
+    operates across cell types (`dim=-1`); flattening with `output[mask]`
+    would collapse `C` and make that term degenerate.
 
     For element-wise losses (Poisson, MSE, ...) the result is numerically
-    identical to the flattened form: their ``mean``/``sum`` reduction is over
+    identical to the flattened form: their `mean`/`sum` reduction is over
     all elements regardless of shape, and the bin mask is uniform across the
-    track axis (see :func:`bin_mask_from_content_mask`), so ``all`` and
-    ``any`` select the same bins.
+    track axis (see `bin_mask_from_content_mask()`), so `all` and
+    `any` select the same bins.
 
     Args:
-        output: Predictions ``(B, L, C)``.
-        target: Targets ``(B, L, C)``.
-        mask: Boolean validity mask ``(B, L, C)``.
+        output: Predictions `(B, L, C)`.
+        target: Targets `(B, L, C)`.
+        mask: Boolean validity mask `(B, L, C)`.
 
     Returns:
-        Tuple of ``(output_valid, target_valid)``, each ``(N_valid_bins, C)``.
+        Tuple of `(output_valid, target_valid)`, each `(N_valid_bins, C)`.
     """
     valid = mask.all(dim=-1)  # (B, L); == any() under the channel-uniform mask
     return output[valid], target[valid]
@@ -277,17 +277,17 @@ def compute_masked_loss(
 ) -> torch.Tensor:
     """Apply the mask and compute the loss, dispatching on the loss's structure needs.
 
-    Structure-aware losses (``loss_fn.needs_window_structure``) require the intact
-    ``(B, L, C)`` window to reduce over positions per sample; they receive the
+    Structure-aware losses (`loss_fn.needs_window_structure`) require the intact
+    `(B, L, C)` window to reduce over positions per sample; they receive the
     unflattened tensors plus the mask. Element-wise losses take the existing
-    flattened ``(N_valid_bins, C)`` fast path, which is numerically identical for
-    them (see :func:`select_valid_bins`).
+    flattened `(N_valid_bins, C)` fast path, which is numerically identical for
+    them (see `select_valid_bins()`).
 
     Args:
         loss_fn: Loss function.
-        output: Predictions ``(B, L, C)``.
-        target: Targets ``(B, L, C)``.
-        mask: Boolean validity mask ``(B, L, C)``.
+        output: Predictions `(B, L, C)`.
+        target: Targets `(B, L, C)`.
+        mask: Boolean validity mask `(B, L, C)`.
 
     Returns:
         Scalar loss.
@@ -304,8 +304,8 @@ def forward_batch(
     """Predict from a batch using the shared sequence and content-mask contract.
 
     Used by loss/metric processing and prediction visualization. Move sequences to
-    ``device``, normalize invalid indices, resolve and check the explicit/fallback
-    ``(B, L)`` content mask, and forward it only to models that consume it.
+    `device`, normalize invalid indices, resolve and check the explicit/fallback
+    `(B, L)` content mask, and forward it only to models that consume it.
     Returns predictions (a tensor or species-keyed mapping) and the resolved mask.
     No loss is computed and autograd/precision contexts are left to the caller.
     """
@@ -334,13 +334,13 @@ def prepare_targets(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Crop targets and resolve the effective supervision mask for loss and validation.
 
-    With ``target_coordinates (B, 4)``, validate the measured interval and select
+    With `target_coordinates (B, 4)`, validate the measured interval and select
     supervision on the declared model geometry, never by tensor shape alone.
     Without coordinates, retain the historical input-grid crop (unverified legacy
-    placement). Scalar geometry never treats interface ``bin_size=1`` as one bp.
+    placement). Scalar geometry never treats interface `bin_size=1` as one bp.
 
-    Targets are ``(B, output_bins, C)`` after selection. An explicit
-    ``target_mask`` ``(B, output_bins)`` takes precedence; otherwise reduce the
+    Targets are `(B, output_bins, C)` after selection. An explicit
+    `target_mask` `(B, output_bins)` takes precedence; otherwise reduce the
     content mask over the scored region on the original input bin grid, not the
     wider model input. Both target and content-mask crops use that grid so odd
     bin counts stay aligned. The returned mask is boolean, contiguous and has
@@ -447,13 +447,13 @@ def process_single_batch(
     """Process a single-species batch.
 
     Args:
-        batch: Dict with ``"seq"`` and ``"target"`` keys.
+        batch: Dict with `"seq"` and `"target"` keys.
         model: Sequence-to-function model.
         loss_fn: Loss function.
         device: Target device.
 
     Returns:
-        Tuple of ``(loss, output, target, mask)``.
+        Tuple of `(loss, output, target, mask)`.
     """
     output, content_mask = forward_batch(batch, model, device)
     assert isinstance(output, torch.Tensor), "Single-species model must return a tensor"
@@ -510,7 +510,7 @@ def process_multi_batch(
         species_list: Species to process.
 
     Returns:
-        Tuple of ``(losses, outputs, targets, masks)`` dicts keyed by species.
+        Tuple of `(losses, outputs, targets, masks)` dicts keyed by species.
     """
     losses = {}
     outputs = {}
@@ -549,7 +549,7 @@ def process_multi_batch_cross_species() -> dict[str, torch.Tensor]:
     """Process a multi-species batch with orthologous targets (Mode 4).
 
     Not yet implemented. Requires data loader modifications to provide
-    orthologous targets. See ``zarr_dataset.py`` for TODOs.
+    orthologous targets. See `zarr_dataset.py` for TODOs.
     """
     raise NotImplementedError(
         "Mode 4 requires data loader modifications to provide orthologous targets. See zarr_dataset.py for TODOs."

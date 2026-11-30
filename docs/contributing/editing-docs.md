@@ -232,15 +232,54 @@ Accuracy and readability govern every metaphor.
 
 ## API reference pages
 
-API pages use `mkdocstrings` directives to pull documentation from Python docstrings:
+Every documented symbol gets its own page under `/api/reference/`, built from the
+source docstrings. You do not write those pages: `scripts/gen_api_pages.py` generates
+them during the build, along with the summary tables that link to them. They are
+deliberately left out of `nav`: the sidebar lists the module pages, and the tables
+are how you reach a symbol.
+
+What you edit is the **curated list** of what is public. Each module page in
+`docs/api/` keeps its prose and declares its symbols in an autosummary marker, so a
+symbol is listed next to the explanation it belongs to:
 
 ```markdown
-::: regrex.models.base.BaseModel
-    options:
-      show_source: true
+## Base interface
+
+All models implement `BaseModel`.
+
+<!-- autosummary:
+regrex.models.base.BaseModel
+regrex.models.model_zoo.load_model
+-->
 ```
 
-When you update a docstring in the Python source, the API docs update automatically on rebuild.
+At build time the marker becomes a two-column table of symbol name and docstring
+summary, each row linking to that symbol's page. A trailing `.*` expands to every
+public class and function in a module, which keeps modules whose whole surface is
+public short:
+
+```markdown
+<!-- autosummary:
+regrex.utils.sequence_encoding.*
+-->
+```
+
+Three consequences worth knowing:
+
+- **The marker is the public API.** A symbol nobody lists gets no page and no table
+  row; it is still importable and readable in source. Adding a public function means
+  adding one line to the relevant `docs/api/*.md`.
+- **Names shorten themselves.** A symbol re-exported at the package root is listed as
+  `regrex.Data` rather than `regrex.api.data.Data`, so the table shows the import
+  readers should actually write.
+- **Docstring style is detected per symbol.** The global style is Google. The
+  generator overrides it to NumPy for the symbols whose docstrings use underlined
+  section headers, because a mismatched parser silently renders the whole parameter
+  block as one run-on paragraph instead of a field list. Prefer Google style
+  (`Args:`) in new code so the override is not needed.
+
+`mkdocs serve` watches `regrex/` and the generator, so editing a docstring reloads the
+preview.
 
 ## Adding a new page
 
@@ -293,6 +332,7 @@ Output goes to `site/`. Permanent deployments execute tutorials on Beaker and pu
 | `pymdownx.superfences` | Fenced code blocks, mermaid diagrams |
 | `pymdownx.snippets` | Include file content |
 | `mkdocstrings` | Auto-generate API docs from docstrings |
+| `gen-files` | Runs `scripts/gen_api_pages.py` to build the API reference |
 | `git-revision-date-localized` | "Last updated" timestamps |
 
 ## Tutorials

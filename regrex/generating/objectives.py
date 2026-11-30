@@ -47,8 +47,8 @@ def _aggregate(
 class ObjectiveComponent(torch.nn.Module, ABC):
     """Base class for one dimensionless term in an output objective.
 
-    Subclasses implement :meth:`per_sequence_loss`. If a term needs a scale,
-    derive and store it in :meth:`prepare`; preparation runs once per design
+    Subclasses implement `per_sequence_loss()`. If a term needs a scale,
+    derive and store it in `prepare()`; preparation runs once per design
     stage so the objective does not drift during optimization.
     """
 
@@ -66,7 +66,7 @@ class ObjectiveComponent(torch.nn.Module, ABC):
 
     @property
     def baseline(self) -> torch.Tensor:
-        """Return frozen baseline predictions shaped ``(1, C)``."""
+        """Return frozen baseline predictions shaped `(1, C)`."""
         if self._baseline.numel() == 0:
             _raise_value_error("prepare() must be called before evaluating an objective component")
         return self._baseline
@@ -107,11 +107,11 @@ class ObjectiveComponent(torch.nn.Module, ABC):
         """Return a dimensionless loss for each sequence.
 
         Args:
-            predictions: Oracle outputs shaped ``(B, C)``, where ``C`` is the
+            predictions: Oracle outputs shaped `(B, C)`, where `C` is the
                 number of oracle output tracks exposed to the objective.
 
         Returns:
-            Losses shaped ``(B,)``.
+            Losses shaped `(B,)`.
         """
 
     def forward(self, predictions: torch.Tensor) -> torch.Tensor:
@@ -303,7 +303,7 @@ class WeightedCompositeObjective(torch.nn.Module):
         """Freeze stage-start predictions and prepare every component.
 
         Args:
-            baseline: Stage-start predictions shaped ``(1, C)``.
+            baseline: Stage-start predictions shaped `(1, C)`.
             on_target_indices: Unique output indices to activate; remaining
                 outputs are treated as off-targets.
         """
@@ -330,7 +330,7 @@ class WeightedCompositeObjective(torch.nn.Module):
                 component.prepare(self._baseline, on_indices, off_indices)
 
     def component_per_sequence_losses(self, predictions: torch.Tensor) -> dict[str, torch.Tensor]:
-        """Return unweighted component losses, each shaped ``(B,)``."""
+        """Return unweighted component losses, each shaped `(B,)`."""
         if self._baseline.numel() == 0:
             _raise_value_error("prepare() must be called before evaluating the objective")
         if predictions.ndim != 2 or predictions.shape[1] != self._baseline.shape[1]:

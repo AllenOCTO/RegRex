@@ -1,22 +1,46 @@
 # API Reference
 
-Auto-generated from source docstrings.
+Every public symbol has its own page, generated from the source docstrings. The
+tables below and on each module page link to them.
 
 **Start here:** [Python quick start: list models and plot a prediction](../getting-started/quick-start.md#python-api-from-dna-to-a-plot).
 For an executable notebook with a real HBE1 sequence, use [From DNA to a plot](../generated/tutorials/api_quick_start.ipynb).
 
-The [Python API contracts](python-contracts.md) document the approved
-`Data -> Model -> TrainingTask -> Training -> TrainingResult` interface.
-`regrex.experiments.Training` composes, previews, exports and runs single-stage training
-on the CLI's core path; the contracts mark what is still pending.
+## Core workflow
+
+```python
+import regrex
+```
+
+These are re-exported at the package root and are the stable entry points for the
+`Data -> Model -> Task -> TrainingResult` workflow. The
+[Python API contracts](python-contracts.md) record which parts of that interface are
+approved and which are still pending.
+
+<!-- autosummary:
+regrex.api.data.Data
+regrex.api.model.Model
+regrex.api.task.Task
+regrex.api.training.TrainingResult
+regrex.api.training.TrainingStageResult
+regrex.models.model_zoo.list_models
+regrex.api.attribution.contributions
+regrex.api.attribution.ContributionScores
+regrex.api.generation.GenerationResult
+regrex.api.generation.GenerationCollection
+regrex.data.storage.target_storage.TargetMetadata
+regrex.api._config_context.set_config_dirs
+-->
 
 ## Modules
 
-| Module | Description |
-|--------|-------------|
-| [Data](data.md) | DataModule, zarr datasets, sequence providers |
-| [Models](models.md) | BaseModel interface, Enformer, DilatedCNN, Lightning modules |
-| [Training](training.md) | Callbacks, schedulers, metrics, batch utilities |
-| [Generating](generating.md) | SequenceGenerator, oracle, sequence design |
-| [Interpretation](interpretation.md) | Attribution methods, embeddings, interpretation utilities |
-| [Utils](utils.md) | Sequence encoding, logging, track utilities |
+| Module | Responsibility |
+|--------|----------------|
+| [Data](data.md) | Sequence containers, dataset stores, annotations, datamodules |
+| [Models](models.md) | `BaseModel`, the model zoo, Enformer, DilatedCNN |
+| [Training](training.md) | Metrics, schedulers, callbacks |
+| [Evaluation](evaluation.md) | Manifests, predictors, metrics registry, reporting |
+| [Generating](generating.md) | Sequence design and the design oracle |
+| [Interpretation](interpretation.md) | Attribution, marginalization, embeddings |
+| [Plotting](plotting.md) | Publication style and figure primitives |
+| [Utils](utils.md) | Sequence encoding, padding geometry, tracks, logging |

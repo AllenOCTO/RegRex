@@ -53,7 +53,7 @@ logger = setup_logger(__name__)
 class EvaluationResults:
     """Combined output of a unified evaluation run.
 
-    Holds whichever per-mode results the manifest produced; a field is ``None``
+    Holds whichever per-mode results the manifest produced; a field is `None`
     when the manifest contained no entries of that type.
 
     Args:
@@ -69,9 +69,9 @@ def _resolve_data_config(dataset_name: str, seed: int, datamodule: str | None = 
     """Compose a dataset and its explicit loading preset without changing Hydra state.
 
     Args:
-        dataset_name: Name matching a YAML file under ``conf/data/``.
+        dataset_name: Name matching a YAML file under `conf/data/`.
         seed: Random seed to interpolate into the config.
-        datamodule: Loading preset from ``conf/datamodule/``. Required for dataset-only
+        datamodule: Loading preset from `conf/datamodule/`. Required for dataset-only
             configs; omit when the data config already defines a complete datamodule.
 
     Returns:
@@ -126,13 +126,13 @@ def _compute_metrics_for_bundle(
 
     Args:
         bundle: Prediction results for one split and one model head.
-        metric_names: List of metric keys from :data:`METRIC_REGISTRY`.
+        metric_names: List of metric keys from `METRIC_REGISTRY`.
         device: Device for torchmetrics computation.
         metric_batch_size: Chunk size for torchmetrics updates (bounds peak memory).
 
     Returns:
         List of result dicts, one per metric, with keys:
-        ``metric``, ``mean``, ``median``, ``std``, ``n_values``, ``per_target_values``.
+        `metric`, `mean`, `median`, `std`, `n_values`, `per_target_values`.
     """
     results = []
 
@@ -183,17 +183,17 @@ def run_evaluation(
 ) -> EvaluationResults:
     """Single entry point for evaluation.
 
-    Partitions the manifest's entries by ``entry_type`` and runs each pipeline,
-    returning an :class:`EvaluationResults` carrying the Stage 1 DataFrame and/or
-    the validated-enhancer result (each ``None`` when that mode had no entries).
+    Partitions the manifest's entries by `entry_type` and runs each pipeline,
+    returning an `EvaluationResults` carrying the Stage 1 DataFrame and/or
+    the validated-enhancer result (each `None` when that mode had no entries).
 
     Args:
         manifest: Parsed evaluation manifest.
-        cfg: Top-level Hydra config (``seed``, ``device``, ``cache_dir``,
-            ``output_dir``).
+        cfg: Top-level Hydra config (`seed`, `device`, `cache_dir`,
+            `output_dir`).
 
     Returns:
-        An :class:`EvaluationResults` with the Stage 1 and/or validated-enhancer
+        An `EvaluationResults` with the Stage 1 and/or validated-enhancer
         results filled in for whichever entry types the manifest contained.
     """
     stage1 = manifest.stage1_entries
@@ -217,13 +217,13 @@ def _run_stage1_evaluation(
 
     Args:
         entries: Parsed Stage 1 evaluation entries.
-        cfg: Top-level Hydra config with keys: ``seed``, ``device``,
-            ``cache_dir``, ``output_dir``.
+        cfg: Top-level Hydra config with keys: `seed`, `device`,
+            `cache_dir`, `output_dir`.
 
     Returns:
-        Tidy DataFrame with columns: ``model``, ``dataset``, ``split``,
-        ``species``, ``metric``, ``mean``, ``median``, ``std``, ``n_tracks``, ``target_names``,
-        and ``reporting_space`` (``"model"`` or ``"coverage"``; values from different spaces are
+        Tidy DataFrame with columns: `model`, `dataset`, `split`,
+        `species`, `metric`, `mean`, `median`, `std`, `n_tracks`, `target_names`,
+        and `reporting_space` (`"model"` or `"coverage"`; values from different spaces are
         not comparable).
     """
     device = torch.device(cfg.get("device", "cpu"))
@@ -335,7 +335,7 @@ def _run_stage1_evaluation(
 def _resolve_shared_labels(scored_entries: list, entries: list[ValidatedEnhancerEntry]) -> set[str] | None:
     """Intersect the supported labels across one cohort's entries when restriction is requested.
 
-    Returns ``None`` when no entry sets ``restrict_to_shared_targets`` (so each
+    Returns `None` when no entry sets `restrict_to_shared_targets` (so each
     model uses its full track set). Otherwise returns the set of labels every
     model can predict, logging the shared set and what each model drops. For a
     single entry this is simply its own supported labels.
@@ -366,7 +366,7 @@ def _resolve_shared_enhancer_ids(scored_entries: list, cohort: str) -> set[objec
     """Intersect the enhancer IDs retained by every member of one matched cohort.
 
     The cohort's input table was checked by
-    :func:`~regrex.evaluation.validated_enhancers.validate_cohort_enhancer_ids`
+    `validate_cohort_enhancer_ids()`
     before scoring, so every ID here names exactly one input row. An empty
     intersection is an error because no head-to-head metric can be computed.
 
@@ -391,16 +391,16 @@ def _resolve_shared_enhancer_ids(scored_entries: list, cohort: str) -> set[objec
 def _finalize_scored_entries(scored_entries: list, output_dir: Path) -> ValidatedEnhancerResult:
     """Finalize scored entries, matching populations only inside each declared cohort.
 
-    Entries without a ``cohort`` are independent: their rows are never
-    intersected with another entry, and ``restrict_to_shared_targets`` restricts
-    them to their own supported labels. Entries sharing a ``cohort`` are
+    Entries without a `cohort` are independent: their rows are never
+    intersected with another entry, and `restrict_to_shared_targets` restricts
+    them to their own supported labels. Entries sharing a `cohort` are
     finalized against the enhancer IDs (and, when requested, target labels)
     retained by every member of that cohort. Membership, the shared sets and
     every per-entry result depend only on the declared cohorts, not on entry
     order; output rows follow manifest order.
 
     Args:
-        scored_entries: Scored entries (``_ScoredEntry``) in manifest order.
+        scored_entries: Scored entries (`_ScoredEntry`) in manifest order.
         output_dir: Root of the eval output for per-model plots.
 
     Returns:
@@ -446,8 +446,8 @@ def _finalize_scored_entries(scored_entries: list, output_dir: Path) -> Validate
 def _validate_cohort_tables(entries: list[ValidatedEnhancerEntry]) -> None:
     """Check each matched cohort's enhancer table identifies every row once, before any model loads.
 
-    Cohort members share ``enhancer_table`` and ``enhancer_id_column`` (enforced
-    by :func:`validate_validated_enhancer_cohorts`), so one table per cohort is read.
+    Cohort members share `enhancer_table` and `enhancer_id_column` (enforced
+    by `validate_validated_enhancer_cohorts()`), so one table per cohort is read.
     """
     checked: set[str] = set()
     for entry in entries:
@@ -464,20 +464,20 @@ def _run_validated_enhancer_evaluation(
     """Run validated natural enhancer evaluation for a list of entries.
 
     Scores every entry first (loading each model once, then freeing it), then
-    finalizes them with :func:`_finalize_scored_entries`: entries that declare
-    the same ``cohort`` are evaluated on the enhancer IDs (and, with
-    ``restrict_to_shared_targets``, the target labels) retained by every member
-    of that cohort, while entries without a ``cohort`` keep their own
+    finalizes them with `_finalize_scored_entries()`: entries that declare
+    the same `cohort` are evaluated on the enhancer IDs (and, with
+    `restrict_to_shared_targets`, the target labels) retained by every member
+    of that cohort, while entries without a `cohort` keep their own
     populations. The per-entry summary, per-row, skipped and row-accounting
-    tables (each carrying ``model`` and ``cohort`` columns) are concatenated
+    tables (each carrying `model` and `cohort` columns) are concatenated
     into a single combined result.
 
     Args:
         entries: Parsed validated-enhancer entries.
-        cfg: Top-level Hydra config; uses ``device``, ``seed``, ``output_dir``.
+        cfg: Top-level Hydra config; uses `device`, `seed`, `output_dir`.
 
     Returns:
-        Combined result across all models, or ``None`` if no entries produced output.
+        Combined result across all models, or `None` if no entries produced output.
     """
     device = cfg.get("device", "cpu")
     output_dir = Path(cfg.get("output_dir", "eval_output"))

@@ -2,10 +2,10 @@
 
 A view is one store, an ordered tuple of species, the stored row positions selected on each
 axis of a single species (an absent axis is unselected) and an optional split choice. These
-rules read store metadata only: no ``seq``, ``target`` or ``id`` chunks and no annotation
+rules read store metadata only: no `seq`, `target` or `id` chunks and no annotation
 values. Membership of rows in a split is resolved where values are read, by the loader.
 
-The replayable form is a plain mapping in the ``data`` config group's vocabulary::
+The replayable form is a plain mapping in the `data` config group's vocabulary:
 
     zarr_root: /abs/path/dataset.zarr   # local paths are absolute; URIs keep their scheme
     mode: single-species                # or multi-species, with a list of species
@@ -17,8 +17,8 @@ The replayable form is a plain mapping in the ``data`` config group's vocabulary
       tracks: [2, 0]                    # stored row positions, in view order
       sequences: []                     # empty selects no rows; omitted selects all
 
-``selection`` repeats the source so positions are never applied to another store or species,
-even when ``zarr_root`` or ``species`` is overridden on replay.
+`selection` repeats the source so positions are never applied to another store or species,
+even when `zarr_root` or `species` is overridden on replay.
 """
 
 from __future__ import annotations
@@ -81,14 +81,14 @@ def local_source(path: str | Path) -> str:
 
 
 def is_persistent(store_path: str) -> bool:
-    """Whether a store outlives this process; ``memory://`` stores (``Data.from_arrays``) do not."""
+    """Whether a store outlives this process; `memory://` stores (`Data.from_arrays`) do not."""
     return not store_path.startswith(_MEMORY_SCHEME)
 
 
 def check_positions(values: object, count: int, *, axis: AxisName, label: str, within: str, hint: str) -> list[int]:
     """Return unique zero-based positions below *count* as ints, keeping their order.
 
-    *within* names what the positions count, such as ``"this view of 3 sequences"``; *hint*
+    *within* names what the positions count, such as `"this view of 3 sequences"`; *hint*
     finishes the type errors, naming how to select by ID instead.
     """
     if isinstance(values, str | bytes | Mapping) or not isinstance(values, Sequence | np.ndarray):
@@ -127,11 +127,11 @@ class SplitChoice:
     """A declared way to partition a species' sequences, carried by a view without reading rows.
 
     Attributes:
-        method: ``"annotation"`` (a sequences column with role ``split``) or ``"chromosome"``.
-        column: The split column for ``"annotation"``; ``None`` for ``"chromosome"``.
-        chromosomes: For ``"chromosome"``, the explicit ``(key, value)`` pairs among
-            ``train_chroms``/``val_chroms``/``test_chroms``; each value is a tuple of chromosome
-            names or ``"auto"`` (train only). Names are checked against rows by the loader.
+        method: `"annotation"` (a sequences column with role `split`) or `"chromosome"`.
+        column: The split column for `"annotation"`; `None` for `"chromosome"`.
+        chromosomes: For `"chromosome"`, the explicit `(key, value)` pairs among
+            `train_chroms`/`val_chroms`/`test_chroms`; each value is a tuple of chromosome
+            names or `"auto"` (train only). Names are checked against rows by the loader.
     """
 
     method: str
@@ -139,7 +139,7 @@ class SplitChoice:
     chromosomes: tuple[tuple[str, tuple[str, ...] | str], ...] = ()
 
     def to_config(self) -> dict[str, object]:
-        """Return a new ``split_config`` mapping in the loader's vocabulary."""
+        """Return a new `split_config` mapping in the loader's vocabulary."""
         if self.method == _ANNOTATION:
             return {"method": _ANNOTATION, "column": self.column}
         return {"method": _CHROMOSOME} | {
@@ -148,10 +148,10 @@ class SplitChoice:
 
 
 def annotation_split(info: SpeciesInfo, column: object, *, label: str) -> SplitChoice:
-    """Choose sequences column *column*, which must carry role ``split`` on *info*.
+    """Choose sequences column *column*, which must carry role `split` on *info*.
 
-    Roles come from variable metadata; a column's name never implies one. ``"chromosome"``
-    partitions need explicit chromosome lists, so they are chosen only through ``split_config``.
+    Roles come from variable metadata; a column's name never implies one. `"chromosome"`
+    partitions need explicit chromosome lists, so they are chosen only through `split_config`.
     """
     if not isinstance(column, str):
         _fail(TypeError, f"{label}: the split is a sequences column name (str), got {column!r}.")
@@ -204,7 +204,7 @@ def _chromosome_split(info: SpeciesInfo, split_config: Mapping[str, object], *, 
 
 
 def configured_split(info: SpeciesInfo, split_config: object, *, label: str) -> SplitChoice:
-    """Validate a ``split_config`` mapping for *info* against its declared metadata."""
+    """Validate a `split_config` mapping for *info* against its declared metadata."""
     if not isinstance(split_config, Mapping):
         _fail(TypeError, f"{label}: split_config must be a mapping with a 'method', got {split_config!r}.")
     method = split_config.get("method")
@@ -228,7 +228,7 @@ def configured_split(info: SpeciesInfo, split_config: object, *, label: str) -> 
 def _selected_positions(
     store_path: str, info: SpeciesInfo, selection: object, *, label: str
 ) -> dict[AxisName, npt.NDArray[np.intp]]:
-    """Validate a recorded ``selection`` against its source and return read-only stored positions."""
+    """Validate a recorded `selection` against its source and return read-only stored positions."""
     if not isinstance(selection, Mapping):
         _fail(TypeError, f"{label}: selection must be a mapping recorded by Data.config, got {selection!r}.")
     unknown = sorted(set(selection) - {"zarr_root", "species", *_AXES})
@@ -272,8 +272,8 @@ def resolve_view(
 ) -> tuple[tuple[SpeciesInfo, ...], dict[AxisName, npt.NDArray[np.intp]], SplitChoice | None]:
     """Return the species, stored positions and split that *settings* select in *dataset*.
 
-    *settings* holds ``mode`` and ``species`` with their types already checked, plus optional
-    ``split_config`` (``None`` for no split) and ``selection``. Only metadata is read.
+    *settings* holds `mode` and `species` with their types already checked, plus optional
+    `split_config` (`None` for no split) and `selection`. Only metadata is read.
     """
     names = [settings["species"]] if settings["mode"] == SINGLE_SPECIES else list(settings["species"])
     by_name = {info.name: info for info in dataset.species}
@@ -306,7 +306,7 @@ def view_config(
     *,
     label: str,
 ) -> dict[str, object]:
-    """Return a new replayable ``data`` group mapping for a view of a persistent store.
+    """Return a new replayable `data` group mapping for a view of a persistent store.
 
     Strings are escaped for literal OmegaConf resolution when saved as YAML.
 

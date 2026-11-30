@@ -6,7 +6,7 @@ on reference vs alternative allele sequences.
 
 Input: GWAS Catalog TSV or VCF/BCF file + reference genome FASTA.
 
-Usage examples::
+Usage examples:
 
     # GWAS Catalog input
     uv run python regrex/variant_effects.py \\

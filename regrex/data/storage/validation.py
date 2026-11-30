@@ -177,7 +177,7 @@ def finalize_dataset(
 ) -> Path:
     """Fully verify a local dataset and atomically publish its version certificate.
 
-    Use ``read_only=True`` with an external certificate path to leave the store
+    Use `read_only=True` with an external certificate path to leave the store
     untouched. Finalize only with no concurrent readers or writers. Certificates bind
     to this filesystem instance; copying a store requires re-finalization. No target
     value checks beyond the existing structural contract are claimed.
@@ -251,7 +251,7 @@ def prepare_validation(
 ) -> dict[str, Any]:
     """Coordinate a fresh check or reuse a current certificate/run receipt.
 
-    Must be called by every rank within :func:`validation_group`.
+    Must be called by every rank within `validation_group()`.
     Receipts are held only by a datamodule inside an explicitly started run.
     Without a filesystem fingerprint, each rank must verify its own store.
     """

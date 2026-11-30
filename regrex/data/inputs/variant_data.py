@@ -30,8 +30,8 @@ logger = setup_logger(__name__)
 def _normalise_chrom(chrom: str, fasta_keys: set[str]) -> str | None:
     """Return the FASTA key matching chrom, tolerating chr-prefix differences.
 
-    Tries *chrom* as-is, with a ``chr`` prefix added, and with a ``chr``
-    prefix removed.  Returns ``None`` when no match is found.
+    Tries *chrom* as-is, with a `chr` prefix added, and with a `chr`
+    prefix removed.  Returns `None` when no match is found.
     """
     candidates = [chrom, f"chr{chrom}"]
     if chrom.lower().startswith("chr"):
@@ -45,10 +45,10 @@ def _normalise_chrom(chrom: str, fasta_keys: set[str]) -> str | None:
 def _parse_gwas_allele(risk_allele_str: str) -> str | None:
     """Extract the risk allele from a GWAS Catalog STRONGEST SNP-RISK ALLELE value.
 
-    GWAS Catalog encodes risk alleles as ``rs<ID>-<ALLELE>`` (e.g. ``rs805297-A``).
+    GWAS Catalog encodes risk alleles as `rs<ID>-<ALLELE>` (e.g. `rs805297-A`).
 
-    Returns the uppercase allele, or ``None`` when the allele is missing,
-    ambiguous (``?``), or contains non-ACGT characters.
+    Returns the uppercase allele, or `None` when the allele is missing,
+    ambiguous (`?`), or contains non-ACGT characters.
     """
     if not isinstance(risk_allele_str, str):
         return None
@@ -64,10 +64,10 @@ def _parse_gwas_allele(risk_allele_str: str) -> str | None:
 
 
 def _parse_variant_id(variant_id: str) -> tuple[str, int, str, str] | None:
-    """Parse a colon-delimited variant ID in the format ``chrom:pos:ref:alt``.
+    """Parse a colon-delimited variant ID in the format `chrom:pos:ref:alt`.
 
-    Accepts the common ``chr1:1027869:C:T`` notation.  Returns
-    ``(chrom, pos_1based, ref, alt)`` or ``None`` when parsing fails,
+    Accepts the common `chr1:1027869:C:T` notation.  Returns
+    `(chrom, pos_1based, ref, alt)` or `None` when parsing fails,
     the position is not a positive integer, or either allele is not a
     single ACGT nucleotide.  Only SNPs are accepted.
     """
@@ -104,7 +104,7 @@ def _build_wt_alt_tensors(
     Parameters
     ----------
     fasta
-        Open ``pyfaidx.Fasta`` handle.
+        Open `pyfaidx.Fasta` handle.
     chrom
         Chromosome name (must be a key in fasta).
     pos_1based
@@ -117,9 +117,9 @@ def _build_wt_alt_tensors(
     Returns
     -------
     wt_tensor : torch.Tensor
-        Integer-encoded WT window, shape ``(input_length,)``, dtype int64.
+        Integer-encoded WT window, shape `(input_length,)`, dtype int64.
     alt_tensor : torch.Tensor
-        Integer-encoded ALT window, shape ``(input_length,)``, dtype int64.
+        Integer-encoded ALT window, shape `(input_length,)`, dtype int64.
     ref_base : str
         Reference base read from the FASTA at this position.
     """
@@ -164,36 +164,36 @@ class VariantData(BaseSequenceData):
     variant, along with a metadata DataFrame that carries variant
     coordinates and any passthrough columns from the source file.
 
-    As a :class:`~regrex.data.inputs.base.BaseSequenceData`, the
+    As a [`BaseSequenceData`][regrex.data.inputs.base.BaseSequenceData], the
     **WT (reference)** windows are exposed through the shared interface
-    (:attr:`integer_encoded`, :attr:`one_hot`, :attr:`padding_mask`,
-    :meth:`prepare_onehot`, …), so a ``VariantData`` can be passed
-    anywhere a ``BaseSequenceData`` is expected and runs against the
-    reference allele.  The variant-specific :attr:`alt_sequences` and the
-    paired :meth:`iter_batches` iterator give access to the ALT windows.
+    (`integer_encoded`, `one_hot`, `padding_mask`,
+    `prepare_onehot()`, …), so a `VariantData` can be passed
+    anywhere a `BaseSequenceData` is expected and runs against the
+    reference allele.  The variant-specific `alt_sequences` and the
+    paired `iter_batches()` iterator give access to the ALT windows.
 
     Do not instantiate directly; use the factory methods:
 
-    * :meth:`from_vcf` — VCF, VCF.gz, BCF, or GVCF via pysam
-    * :meth:`from_tsv` — GWAS Catalog TSV or any tab/comma-delimited file
+    * `from_vcf()` — VCF, VCF.gz, BCF, or GVCF via pysam
+    * `from_tsv()` — GWAS Catalog TSV or any tab/comma-delimited file
 
     Parameters
     ----------
     wt_sequences
-        Integer-encoded WT windows, shape ``(N, L)``, dtype int64.
+        Integer-encoded WT windows, shape `(N, L)`, dtype int64.
     alt_sequences
-        Integer-encoded ALT windows, shape ``(N, L)``, dtype int64.
+        Integer-encoded ALT windows, shape `(N, L)`, dtype int64.
     metadata_df
-        DataFrame with ``N`` rows.  Must include at minimum ``chrom``,
-        ``pos``, ``ref``, ``alt`` columns.
+        DataFrame with `N` rows.  Must include at minimum `chrom`,
+        `pos`, `ref`, `alt` columns.
     input_length
-        Target sequence length (``L``).  Defaults to the second
-        dimension of *wt_sequences* when ``None``.
+        Target sequence length (`L`).  Defaults to the second
+        dimension of *wt_sequences* when `None`.
     bin_size
         Bin size used for padding alignment.  Defaults to 1.
     device
         Device that one-hot batches are moved to in
-        :meth:`prepare_onehot` / :meth:`iter_onehot_batches`.
+        `prepare_onehot()` / `iter_onehot_batches()`.
 
     Example
     -------
@@ -244,22 +244,22 @@ class VariantData(BaseSequenceData):
 
     @property
     def integer_encoded(self) -> torch.Tensor:
-        """WT (reference) integer-encoded sequences, shape ``(N, L)``, dtype int64."""
+        """WT (reference) integer-encoded sequences, shape `(N, L)`, dtype int64."""
         return self._integer_encoded
 
     @property
     def wt_sequences(self) -> torch.Tensor:
-        """WT integer-encoded sequences, shape ``(N, L)`` (alias for :attr:`integer_encoded`)."""
+        """WT integer-encoded sequences, shape `(N, L)` (alias for `integer_encoded`)."""
         return self._integer_encoded
 
     @property
     def alt_sequences(self) -> torch.Tensor:
-        """ALT integer-encoded sequences, shape ``(N, L)``."""
+        """ALT integer-encoded sequences, shape `(N, L)`."""
         return self._alt
 
     @property
     def metadata_df(self) -> pd.DataFrame:
-        """Variant metadata DataFrame with ``N`` rows."""
+        """Variant metadata DataFrame with `N` rows."""
         return self._metadata_df
 
     @property
@@ -270,11 +270,11 @@ class VariantData(BaseSequenceData):
     def metadata(self) -> list[dict]:
         """Per-variant metadata dictionaries.
 
-        Each dict contains ``original_length``, ``target_length``,
-        ``left_pad``, ``right_pad`` (windows are right-padded with
-        :data:`~regrex.utils.sequence_encoding.PADDING_INDEX`
+        Each dict contains `original_length`, `target_length`,
+        `left_pad`, `right_pad` (windows are right-padded with
+        `PADDING_INDEX`
         near chromosome ends), plus every column from
-        :attr:`metadata_df` (``chrom``, ``pos``, ``ref``, ``alt``, …).
+        `metadata_df` (`chrom`, `pos`, `ref`, `alt`, …).
         Columns whose names overlap with the reserved keys are skipped
         (with a warning).
         """
@@ -298,7 +298,7 @@ class VariantData(BaseSequenceData):
         return result
 
     def __getitem__(self, key: int | slice | list[int] | torch.Tensor) -> VariantData:
-        """Return a new ``VariantData`` containing the selected variants."""
+        """Return a new `VariantData` containing the selected variants."""
         indices = self._normalize_index(key)
         return VariantData(
             wt_sequences=self._integer_encoded[indices].clone(),
@@ -310,7 +310,7 @@ class VariantData(BaseSequenceData):
         )
 
     def iter_batches(self, batch_size: int) -> Iterator[tuple[torch.Tensor, torch.Tensor, pd.DataFrame]]:
-        """Yield ``(wt_batch, alt_batch, meta_batch)`` for each mini-batch.
+        """Yield `(wt_batch, alt_batch, meta_batch)` for each mini-batch.
 
         Parameters
         ----------
@@ -320,11 +320,11 @@ class VariantData(BaseSequenceData):
         Yields
         ------
         wt_batch : torch.Tensor
-            Shape ``(B, L)``.
+            Shape `(B, L)`.
         alt_batch : torch.Tensor
-            Shape ``(B, L)``.
+            Shape `(B, L)`.
         meta_batch : pd.DataFrame
-            Slice of :attr:`metadata_df` with ``B`` rows.
+            Slice of `metadata_df` with `B` rows.
         """
         n = len(self)
         for start in range(0, n, batch_size):
@@ -350,7 +350,7 @@ class VariantData(BaseSequenceData):
         """Load biallelic SNPs from a VCF, VCF.gz, BCF, or GVCF file.
 
         Multi-allelic sites are expanded to one record per ALT allele.
-        Indels, symbolic alleles (``<NON_REF>``, ``<*>``, etc.), and
+        Indels, symbolic alleles (`<NON_REF>`, `<*>`, etc.), and
         records on chromosomes absent from the FASTA are skipped with a
         warning summary at the end.
 
@@ -359,11 +359,11 @@ class VariantData(BaseSequenceData):
         vcf_path
             Path to VCF, VCF.gz, BCF, or GVCF file.
         fasta_path
-            Path to reference genome FASTA (must have a ``.fai`` index).
+            Path to reference genome FASTA (must have a `.fai` index).
         input_length
             Model input length; sequence windows are centred on each variant.
         max_variants
-            Maximum number of SNPs to load (``None`` = all).
+            Maximum number of SNPs to load (`None` = all).
 
         Returns
         -------
@@ -486,9 +486,9 @@ class VariantData(BaseSequenceData):
     ) -> VariantData:
         """Load biallelic SNPs from a GWAS Catalog TSV or any delimited file.
 
-        All original file columns are carried through into :attr:`metadata_df`
+        All original file columns are carried through into `metadata_df`
         so that downstream outputs can include GWAS annotation columns.
-        ``ref`` and ``alt`` columns (derived from the FASTA) are added;
+        `ref` and `alt` columns (derived from the FASTA) are added;
         they overwrite any existing columns with those names.
 
         Parameters
@@ -500,22 +500,22 @@ class VariantData(BaseSequenceData):
         input_length
             Model input length; windows are centred on each variant.
         sep
-            Column separator (``\\t`` for TSV, ``","`` for CSV).
+            Column separator (`\\t` for TSV, `","` for CSV).
         chr_col
-            Column name for chromosome (default: GWAS Catalog ``CHR_ID``).
+            Column name for chromosome (default: GWAS Catalog `CHR_ID`).
         pos_col
-            Column name for position (default: GWAS Catalog ``CHR_POS``).
+            Column name for position (default: GWAS Catalog `CHR_POS`).
         allele_col
             Column name for risk allele (default: GWAS Catalog
-            ``STRONGEST SNP-RISK ALLELE``).  Ignored when *variant_col*
+            `STRONGEST SNP-RISK ALLELE`).  Ignored when *variant_col*
             is set.
         variant_col
             Optional column name containing variants in
-            ``chrom:pos:ref:alt`` format (e.g. ``chr1:1027869:C:T``).
+            `chrom:pos:ref:alt` format (e.g. `chr1:1027869:C:T`).
             When provided, *chr_col*, *pos_col*, and *allele_col* are
             ignored.
         max_variants
-            Cap on number of rows processed (``None`` = all).
+            Cap on number of rows processed (`None` = all).
 
         Returns
         -------

@@ -27,7 +27,7 @@ class EditDiagnostics:
 class HardEditBudget:
     """Metadata aligned with candidates retained by a strict nucleotide edit cap.
 
-    ``retained_indices`` records each returned candidate's position in the
+    `retained_indices` records each returned candidate's position in the
     unfiltered optimizer output.
     """
 
@@ -40,10 +40,10 @@ class HardEditBudget:
 
 
 def validate_edit_fraction(value: object, name: str = "edit_fraction") -> float:
-    """Return a finite fraction in ``[0, 1]``.
+    """Return a finite fraction in `[0, 1]`.
 
     Raises:
-        ValueError: If ``value`` is not a finite real number in ``[0, 1]``.
+        ValueError: If `value` is not a finite real number in `[0, 1]`.
     """
     if isinstance(value, bool) or not isinstance(value, Real):
         msg = f"{name} must be a finite number in [0, 1], got {value!r}"
@@ -58,7 +58,7 @@ def validate_edit_fraction(value: object, name: str = "edit_fraction") -> float:
 
 
 def hard_edit_allowance(fraction: float, design_length: int) -> int:
-    """Convert a fractional cap to ``floor(fraction * design_length)`` edits."""
+    """Convert a fractional cap to `floor(fraction * design_length)` edits."""
     validated = validate_edit_fraction(fraction, "hard_edit_budget_fraction")
     if not isinstance(design_length, int) or isinstance(design_length, bool) or design_length <= 0:
         msg = f"design_length must be a positive integer, got {design_length!r}"
@@ -100,8 +100,8 @@ class EditAccounting:
     """Measure discrete edits against one persistent original sequence.
 
     Args:
-        edit_reference: Channels-first one-hot original of shape ``(1, 4, L)``.
-        content_mask: Authoritative biological-content geometry, shape ``(1, L)``.
+        edit_reference: Channels-first one-hot original of shape `(1, 4, L)`.
+        content_mask: Authoritative biological-content geometry, shape `(1, L)`.
     """
 
     def __init__(self, edit_reference: torch.Tensor, *, content_mask: torch.Tensor | None = None) -> None:
@@ -124,7 +124,7 @@ class EditAccounting:
 
     @property
     def valid_position_mask(self) -> torch.Tensor:
-        """Return the persistent reference content mask of shape ``(L,)``."""
+        """Return the persistent reference content mask of shape `(L,)`."""
         return self._valid_position_mask
 
     def edit_counts(
@@ -133,15 +133,15 @@ class EditAccounting:
         *,
         comparison: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Count discrete edits for candidates of shape ``(B, 4, L)``.
+        """Count discrete edits for candidates of shape `(B, 4, L)`.
 
         Args:
             candidates: Candidate one-hot or probability tensors.
-            comparison: Optional stage initialization of shape ``(1, 4, L)``;
+            comparison: Optional stage initialization of shape `(1, 4, L)`;
                 the persistent original reference is used when omitted.
 
         Returns:
-            Integer edit counts of shape ``(B,)``.
+            Integer edit counts of shape `(B,)`.
         """
         comparison = self._edit_reference if comparison is None else comparison
         self._validate_comparison(comparison, "comparison")
@@ -173,7 +173,7 @@ class EditAccounting:
     ) -> tuple[torch.Tensor, HardEditBudget | None]:
         """Retain candidates within a cumulative hard edit cap, preserving order.
 
-        A ``None`` cap leaves candidates unfiltered. Budget decisions always use
+        A `None` cap leaves candidates unfiltered. Budget decisions always use
         the persistent original reference, never a stage initialization.
 
         Raises:
@@ -218,8 +218,8 @@ class EditAccounting:
     def discrete_indices(sequences: torch.Tensor) -> torch.Tensor:
         """Convert channels-first sequence encodings to discrete base indices.
 
-        ``argmax`` alone maps canonical ``N`` (`[0, 0, 0, 0]`) to A. Preserve
-        the encoding contract by assigning those positions :data:`N_INDEX`.
+        `argmax` alone maps canonical `N` (`[0, 0, 0, 0]`) to A. Preserve
+        the encoding contract by assigning those positions `N_INDEX`.
         Padding is separately excluded by the persistent reference mask.
         """
         indices = sequences.argmax(dim=1)
@@ -231,7 +231,7 @@ class EditAccounting:
     def _position_mask(sequences: torch.Tensor) -> torch.Tensor:
         """Return content positions, treating only canonical uniform padding as fill.
 
-        A canonical ``N`` is represented by ``[0, 0, 0, 0]`` and is therefore
+        A canonical `N` is represented by `[0, 0, 0, 0]` and is therefore
         biological content even though it does not sum to one. Candidate
         distributions from Ledidi do sum to one at every position, so their
         representation cannot be used to infer the reference's padding mask.

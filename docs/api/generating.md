@@ -2,35 +2,18 @@
 
 ## SequenceGenerator
 
-::: regrex.generating.generator.SequenceGenerator
-    options:
-      show_source: true
-      members_order: source
+<!-- autosummary:
+regrex.generating.generator.SequenceGenerator
+-->
 
 ## DesignOracle
 
-::: regrex.generating.generator.DesignOracle
-    options:
-      show_source: true
-
-## LedidiWithCallback
-
-::: regrex.generating.generator.LedidiWithCallback
-    options:
-      show_source: true
-
-## LoggingWrapper
-
-::: regrex.generating.generator.LoggingWrapper
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.generating.generator.DesignOracle
+-->
 
 ## Utility functions
 
-::: regrex.generating.generator.compute_sequence_stats
-    options:
-      show_source: false
-
-::: regrex.generating.generator.ledidi_with_callback
-    options:
-      show_source: false
+<!-- autosummary:
+regrex.generating.generator.compute_sequence_stats
+-->

@@ -65,47 +65,47 @@ class AlphaGenomeWrapper(BaseModel):
     """
     AlphaGenome wrapper providing a consistent interface for pretraining and finetuning.
 
-    Wraps the ``alphagenome_pytorch.AlphaGenome`` model and adapts it to the
-    :class:`~regrex.models.base.BaseModel` interface.
+    Wraps the `alphagenome_pytorch.AlphaGenome` model and adapts it to the
+    [`BaseModel`][regrex.models.base.BaseModel] interface.
 
     AlphaGenome architecture
     ------------------------
-    - Input: one-hot DNA of shape ``(B, 131072, 4)`` (NLC channels-last).
+    - Input: one-hot DNA of shape `(B, 131072, 4)` (NLC channels-last).
     - Trunk: CNN encoder + organism embedding + transformer tower + decoder.
     - Outputs: per-modality predictions at 1 bp and/or 128 bp resolution.
 
     The wrapper exposes a **primary modality** and **primary resolution** so that
-    the existing training pipeline receives a plain ``(B, output_bins, C)`` tensor.
-    For multi-modality inference use the underlying ``self.model`` directly.
+    the existing training pipeline receives a plain `(B, output_bins, C)` tensor.
+    For multi-modality inference use the underlying `self.model` directly.
 
     Parameters
     ----------
     organism_index
         Organism to run (0 = human, 1 = mouse).
     primary_modality
-        Modality whose output is returned from ``forward`` and ``forward_onehot``.
+        Modality whose output is returned from `forward` and `forward_onehot`.
         Must be one of the heads registered in the model
-        (e.g. ``"atac"``, ``"dnase"``, ``"rna_seq"``).
+        (e.g. `"atac"`, `"dnase"`, `"rna_seq"`).
     primary_resolution
         Resolution in bp to extract from the modality output (1 or 128).
     input_length
         Input sequence length in base pairs.
     bin_size
-        Base pairs per output bin (must equal ``primary_resolution``).
+        Base pairs per output bin (must equal `primary_resolution`).
     output_bins
-        Number of output bins at ``primary_resolution``.
+        Number of output bins at `primary_resolution`.
     gradient_checkpointing
         Enable gradient checkpointing to reduce GPU memory usage.
     prediction_space
-        Prediction space returned by both forward paths. ``"experimental"``
-        matches RegRex's raw BigWig target and inference contract; ``"model"``
+        Prediction space returned by both forward paths. `"experimental"`
+        matches RegRex's raw BigWig target and inference contract; `"model"`
         is for losses that also scale targets into AlphaGenome model space.
 
     Cut points
     ----------
-    ``encoder``: the CNN sequence encoder trunk, ``(B, ceil(L / 128), 1536)`` from
-    :meth:`embed`. A head attached here takes any input length; the full-model
-    ``min_input_length`` does not apply.
+    `encoder`: the CNN sequence encoder trunk, `(B, ceil(L / 128), 1536)` from
+    `embed()`. A head attached here takes any input length; the full-model
+    `min_input_length` does not apply.
     """
 
     constraints = ModelConstraints("profile", min_input_length=ALPHAGENOME_MIN_INPUT_LENGTH)
@@ -136,15 +136,15 @@ class AlphaGenomeWrapper(BaseModel):
 
         Args:
             organism_index: Organism to run (0 = human, 1 = mouse).
-            primary_modality: Modality returned from ``forward`` / ``forward_onehot``.
+            primary_modality: Modality returned from `forward` / `forward_onehot`.
             primary_resolution: Resolution in bp to extract (1 or 128).
             input_length: Input sequence length in base pairs.
-            bin_size: Base pairs per output bin (should equal ``primary_resolution``).
-            output_bins: Number of output bins at ``primary_resolution``.
+            bin_size: Base pairs per output bin (should equal `primary_resolution`).
+            output_bins: Number of output bins at `primary_resolution`.
             gradient_checkpointing: Enable gradient checkpointing.
             num_organisms: Number of organisms in the model (default: 2).
-            prediction_space: Output space for both forward paths. ``"experimental"``
-                returns measured-signal units; ``"model"`` returns the space used
+            prediction_space: Output space for both forward paths. `"experimental"`
+                returns measured-signal units; `"model"` returns the space used
                 by AlphaGenome losses after targets are scaled.
         """
         super().__init__()
@@ -180,18 +180,18 @@ class AlphaGenomeWrapper(BaseModel):
         """
         Forward pass (training path).
 
-        Accepts integer-encoded ``(B, L)`` or one-hot ``(B, L, 4)`` input.
+        Accepts integer-encoded `(B, L)` or one-hot `(B, L, 4)` input.
         Integer input is converted to one-hot using the project's canonical
-        :func:`~regrex.utils.sequence_encoding.indices_to_onehot`.
+        [`indices_to_onehot()`][regrex.utils.sequence_encoding.indices_to_onehot].
 
         Args:
             x: Input sequence tensor.
-                 - Integer-encoded: ``(B, L)`` with values in {0..4, -1}.
-                 - One-hot: ``(B, L, 4)`` (channels-last).
+                 - Integer-encoded: `(B, L)` with values in {0..4, -1}.
+                 - One-hot: `(B, L, 4)` (channels-last).
 
         Returns:
-            torch.Tensor: Predictions ``(B, output_bins, C)`` for
-                ``primary_modality`` at ``primary_resolution``.
+            torch.Tensor: Predictions `(B, output_bins, C)` for
+                `primary_modality` at `primary_resolution`.
         """
         if x.dim() == 2 and x.dtype in (torch.int32, torch.int64, torch.long):
             from regrex.utils.sequence_encoding import indices_to_onehot
@@ -222,20 +222,20 @@ class AlphaGenomeWrapper(BaseModel):
         """
         Forward pass on one-hot input (design/generation path).
 
-        AlphaGenome expects channels-last ``(B, L, 4)`` input, which matches
+        AlphaGenome expects channels-last `(B, L, 4)` input, which matches
         the project convention, so no transposition is needed.
 
         Parameters
         ----------
         x
-            One-hot sequence, channels-last: ``(B, input_length, 4)``.
+            One-hot sequence, channels-last: `(B, input_length, 4)`.
         species
             Unused. Present for interface compatibility.
 
         Returns
         -------
-        Predictions ``(B, output_bins, C)`` for ``primary_modality``
-        at ``primary_resolution``.
+        Predictions `(B, output_bins, C)` for `primary_modality`
+        at `primary_resolution`.
         """
         org_idx = self._get_organism_tensor(x.size(0), x.device)
         outputs = self.model(
@@ -294,11 +294,11 @@ class AlphaGenomeWrapper(BaseModel):
 
         Returns:
             Dict mapping group names to module path patterns for AlphaGenome:
-            - ``"backbone"``: Full AlphaGenome model.
-            - ``"encoder"``: CNN sequence encoder.
-            - ``"transformer"``: Transformer tower.
-            - ``"decoder"``: Sequence decoder.
-            - ``"heads"``: Output prediction heads.
+            - `"backbone"`: Full AlphaGenome model.
+            - `"encoder"`: CNN sequence encoder.
+            - `"transformer"`: Transformer tower.
+            - `"decoder"`: Sequence decoder.
+            - `"heads"`: Output prediction heads.
         """
         return {
             "backbone": ["model"],
@@ -309,9 +309,9 @@ class AlphaGenomeWrapper(BaseModel):
         }
 
     def embed(self, x: torch.Tensor, at: str) -> torch.Tensor:
-        """Return the encoder trunk for one-hot ``x`` ``(B, L, 4)`` as ``(B, ceil(L / 128), 1536)``.
+        """Return the encoder trunk for one-hot `x` `(B, L, 4)` as `(B, ceil(L / 128), 1536)`.
 
-        Differentiable with respect to ``x``. ``at`` must be ``"encoder"``.
+        Differentiable with respect to `x`. `at` must be `"encoder"`.
         """
         if at != "encoder":
             return super().embed(x, at)
@@ -351,14 +351,14 @@ class AlphaGenomeWrapper(BaseModel):
         Convenience method for inference on sequences with automatic signal extraction.
 
         Args:
-            seq: Input sequence tensor ``(B, L, 4)`` (should match input_length).
-            metadata: Metadata dict from ``GenomicRegionProvider.get_sequence()``.
+            seq: Input sequence tensor `(B, L, 4)` (should match input_length).
+            metadata: Metadata dict from `GenomicRegionProvider.get_sequence()`.
             species: Unused (AlphaGenome organism is set at construction time).
             extract_design: If True, extract only bins for the original design region.
 
         Returns:
-            Tuple of ``(predictions, info_dict)``:
-                - predictions: ``(B, design_bins, C)`` or ``(B, output_bins, C)``.
+            Tuple of `(predictions, info_dict)`:
+                - predictions: `(B, design_bins, C)` or `(B, output_bins, C)`.
                 - info_dict: Dict with extraction details.
         """
         from regrex.utils.sequence_utils import compute_output_bin_mapping, extract_sequence_signal
@@ -398,34 +398,34 @@ class AlphaGenomeWrapper(BaseModel):
         Load a pretrained AlphaGenome model.
 
         Weights can be supplied as a local file path **or** downloaded from
-        HuggingFace Hub.  When ``weights_path`` is ``None`` the file is fetched
-        from ``repo_id`` via :func:`huggingface_hub.hf_hub_download`.
+        HuggingFace Hub.  When `weights_path` is `None` the file is fetched
+        from `repo_id` via `huggingface_hub.hf_hub_download()`.
 
         Args:
-            weights_path: Path to a local ``.pt`` / ``.safetensors`` weights
-                file.  If ``None``, the file is downloaded from HuggingFace Hub.
+            weights_path: Path to a local `.pt` / `.safetensors` weights
+                file.  If `None`, the file is downloaded from HuggingFace Hub.
             organism_index: Organism to run (0 = human, 1 = mouse).
-            primary_modality: Modality returned from ``forward``.
-            primary_resolution: Resolution in bp returned from ``forward`` (1 or 128).
+            primary_modality: Modality returned from `forward`.
+            primary_resolution: Resolution in bp returned from `forward` (1 or 128).
             input_length: Input sequence length in base pairs.
             bin_size: Base pairs per output bin.
-            output_bins: Number of output bins at ``primary_resolution``.
+            output_bins: Number of output bins at `primary_resolution`.
             gradient_checkpointing: Enable gradient checkpointing.
             repo_id: HuggingFace Hub repository ID.
-                Default: ``"gtca/alphagenome_pytorch"``.
+                Default: `"gtca/alphagenome_pytorch"`.
             filename: Filename within the HF repository to download.
-                Default: ``"model_all_folds.safetensors"`` (ensemble of all folds).
-                Other options: ``"model_fold_0.safetensors"`` through
-                ``"model_fold_3.safetensors"``.
+                Default: `"model_all_folds.safetensors"` (ensemble of all folds).
+                Other options: `"model_fold_0.safetensors"` through
+                `"model_fold_3.safetensors"`.
             cache_dir: Directory for caching downloaded weights.
-                Passed as ``local_dir`` to :func:`~huggingface_hub.hf_hub_download`.
-                If ``None``, uses the HuggingFace default cache
-                (``~/.cache/huggingface/hub``).
+                Passed as `local_dir` to `hf_hub_download()`.
+                If `None`, uses the HuggingFace default cache
+                (`~/.cache/huggingface/hub`).
             token: HuggingFace Hub token passed to
-                :func:`~huggingface_hub.hf_hub_download` for private repositories.
-                If ``None``, the Hub's default credentials apply.
-            prediction_space: Output space for both forward paths. ``"experimental"``
-                matches measured signal; ``"model"`` requires scaled targets.
+                `hf_hub_download()` for private repositories.
+                If `None`, the Hub's default credentials apply.
+            prediction_space: Output space for both forward paths. `"experimental"`
+                matches measured signal; `"model"` requires scaled targets.
             **kwargs: Additional kwargs (ignored, for interface compatibility).
 
         Returns:
@@ -508,23 +508,23 @@ def create_alphagenome(
     **kwargs,
 ) -> AlphaGenomeWrapper:
     """
-    Factory function for creating an ``AlphaGenomeWrapper`` from a Hydra config.
+    Factory function for creating an `AlphaGenomeWrapper` from a Hydra config.
 
-    This is the ``_target_`` for ``conf/model/alphagenome.yaml``.
+    This is the `_target_` for `conf/model/alphagenome.yaml`.
 
     Args:
         organism_index: Organism to run (0 = human, 1 = mouse).
-        primary_modality: Modality returned from ``forward``.
-        primary_resolution: Resolution in bp returned from ``forward`` (1 or 128).
+        primary_modality: Modality returned from `forward`.
+        primary_resolution: Resolution in bp returned from `forward` (1 or 128).
         input_length: Input sequence length in base pairs.
         bin_size: Base pairs per output bin.
-        output_bins: Number of output bins at ``primary_resolution``.
+        output_bins: Number of output bins at `primary_resolution`.
         gradient_checkpointing: Enable gradient checkpointing.
         num_organisms: Number of organisms supported by the model.
         target_names: Injected by Lightning module at runtime; unused here.
         species_list: Injected by Lightning module at runtime; unused here.
         prediction_space: Output space for both forward paths.
-        **kwargs: Forwarded to ``AlphaGenomeWrapper`` (ignored, for compatibility).
+        **kwargs: Forwarded to `AlphaGenomeWrapper` (ignored, for compatibility).
 
     Returns:
         AlphaGenomeWrapper instance.
@@ -573,35 +573,35 @@ def load_alphagenome_pretrained(
     prediction_space: AlphaGenomePredictionSpace = ALPHAGENOME_DEFAULT_PREDICTION_SPACE,
     **kwargs,
 ) -> AlphaGenomeWrapper:
-    """Load pretrained AlphaGenome weights and populate ``target_names`` from track metadata.
+    """Load pretrained AlphaGenome weights and populate `target_names` from track metadata.
 
-    This is the Hydra ``_target_`` for ``conf/model/alphagenome_pretrained_*.yaml``.
-    Unlike :meth:`AlphaGenomeWrapper.from_pretrained`, which leaves ``target_names``
-    empty, this factory reads the ``alphagenome_pytorch`` track-metadata parquet
-    and sets ``target_names`` to the list of track names for *primary_modality*.
-    This allows the ``variant_effects`` inference task to correctly label output
-    columns and honour ``target_idx`` filtering.
+    This is the Hydra `_target_` for `conf/model/alphagenome_pretrained_*.yaml`.
+    Unlike `AlphaGenomeWrapper.from_pretrained()`, which leaves `target_names`
+    empty, this factory reads the `alphagenome_pytorch` track-metadata parquet
+    and sets `target_names` to the list of track names for *primary_modality*.
+    This allows the `variant_effects` inference task to correctly label output
+    columns and honour `target_idx` filtering.
 
-    ``input_length`` defaults to 131,072 bp (2^17) rather than the canonical
+    `input_length` defaults to 131,072 bp (2^17) rather than the canonical
     1,048,576 bp pretraining window, which is more practical for variant scoring
     on a GPU with limited memory.
 
     Args:
-        weights_path: Path to a local ``.safetensors`` or ``.pt`` weights file.
-        primary_modality: AlphaGenome output modality (``"atac"``, ``"dnase"``,
-            ``"chip_histone"``, ``"chip_tf"``, ``"cage"``, ``"rna_seq"``).
+        weights_path: Path to a local `.safetensors` or `.pt` weights file.
+        primary_modality: AlphaGenome output modality (`"atac"`, `"dnase"`,
+            `"chip_histone"`, `"chip_tf"`, `"cage"`, `"rna_seq"`).
         input_length: Sequence window size in bp fed to the model.
         primary_resolution: Output bin size in bp (128 by default).
         organism_index: 0 = human, 1 = mouse.
         track_metadata_path: Optional explicit path to the
-            ``track_metadata_human.parquet`` file shipped with
-            ``alphagenome_pytorch``.  When ``None`` the file is located
-            automatically via ``importlib.resources``.
+            `track_metadata_human.parquet` file shipped with
+            `alphagenome_pytorch`.  When `None` the file is located
+            automatically via `importlib.resources`.
         prediction_space: Output space for both forward paths.
         **kwargs: Ignored (Hydra compatibility).
 
     Returns:
-        :class:`AlphaGenomeWrapper` with ``target_names`` populated for the
+        `AlphaGenomeWrapper` with `target_names` populated for the
         requested modality.
     """
     import importlib.resources as ilr

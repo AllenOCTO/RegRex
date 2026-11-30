@@ -44,6 +44,27 @@ theme:
   icon:
     repo: fontawesome/brands/github
 
+# `mkdocs serve` watches docs/ and mkdocs.yml only. The API reference is built
+# from the package source by a script, so both have to be watched too or the
+# preview silently serves a stale reference.
+watch:
+  - regrex
+  - scripts/gen_api_pages.py
+
+# Fail the build on links that point at a page or heading that does not exist,
+# so moved anchors cannot rot silently.
+validation:
+  links:
+    not_found: warn
+    anchors: warn
+  # Symbol pages are reached from the summary tables on the API pages, not from
+  # the sidebar, so their absence from `nav` is deliberate rather than an
+  # oversight worth logging 240-odd times.
+  nav:
+    omitted_files: info
+not_in_nav: |
+  api/reference/**
+
 plugins:
   - search
   - mkdocs-jupyter:
@@ -53,6 +74,12 @@ plugins:
       ignore_h1_titles: true
       remove_tag_config:
         remove_input_tags: ["hide-input"]
+  # Generates one reference page per public API symbol and expands the
+  # `<!-- autosummary: -->` markers in docs/api/*.md into summary tables.
+  # Must run before mkdocstrings, which renders the pages it writes.
+  - gen-files:
+      scripts:
+        - scripts/gen_api_pages.py
   - mkdocstrings:
       handlers:
         python:
@@ -64,6 +91,16 @@ plugins:
             show_symbol_type_toc: true
             members_order: source
             heading_level: 2
+            # Signature in its own code block under the heading, with resolved
+            # annotations linking to the types they name.
+            separate_signature: true
+            show_signature_annotations: true
+            signature_crossrefs: true
+            line_length: 80
+            # Parameters as a field list (name, type, description) rather than
+            # a table, which reads better for long descriptions.
+            docstring_section_style: list
+            merge_init_into_class: true
   - git-committers:
       enabled: !ENV [ENABLE_GIT_COMMITTERS, true]
       repository: AllenOCTO/RegRex
@@ -246,7 +283,7 @@ extra:
 
 extra_css:
   # Refresh this hash when editing the stylesheet so previews do not reuse stale CSS.
-  - stylesheets/extra.css?v=02a35daad1ab
+  - stylesheets/extra.css?v=bae139572ddb
 
 extra_javascript:
   - javascripts/tutorial-code.js

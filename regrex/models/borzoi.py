@@ -25,12 +25,12 @@ BORZOI_DEFAULT_DIM: int = 1536  # This is the default model dimension used in th
 
 
 def _set_output_crop(borzoi: Borzoi, output_bins: int) -> None:
-    """Make *borzoi* return exactly ``output_bins`` bins, in place of its upstream crop.
+    """Make *borzoi* return exactly `output_bins` bins, in place of its upstream crop.
 
-    The upstream ``TargetLengthCrop`` trims both ends equally and so returns one bin fewer
+    The upstream `TargetLengthCrop` trims both ends equally and so returns one bin fewer
     than requested for an odd difference (and none for one bin from an even count).
-    ``Borzoi.forward`` and ``Borzoi.predict`` read ``self.crop`` / ``self.crop.target_length``,
-    which :class:`~regrex.models.output_crop.ExactOutputCrop` provides.
+    `Borzoi.forward` and `Borzoi.predict` read `self.crop` / `self.crop.target_length`,
+    which `ExactOutputCrop` provides.
     """
     from borzoi_pytorch.pytorch_borzoi_utils import TargetLengthCrop
 
@@ -49,7 +49,7 @@ class BorzoiWrapper(BaseModel):
     Borzoi wrapper that provides a consistent interface for both
     single-species and multi-species training modes.
 
-    Inherits from :class:`BaseModel` to satisfy the common model API.
+    Inherits from `BaseModel` to satisfy the common model API.
     """
 
     # Crop rule: output_bins <= input_length // bin_size.
@@ -85,11 +85,11 @@ class BorzoiWrapper(BaseModel):
             bin_size: Base pairs per output bin.
             output_bins: Number of output bins.
             dim: Model hidden dimension.
-            use_flash_attention: Use flash-attention kernels (``flashzoi``) instead of
-                standard attention. Requires the optional ``flash-attn`` package
-                (run ``uv sync`` first, then ``uv sync --group flash-attn``); falls
+            use_flash_attention: Use flash-attention kernels (`flashzoi`) instead of
+                standard attention. Requires the optional `flash-attn` package
+                (run `uv sync` first, then `uv sync --group flash-attn`); falls
                 back to standard attention with a warning if it is not installed.
-            **borzoi_kwargs: Extra kwargs forwarded to ``Borzoi.from_hparams``.
+            **borzoi_kwargs: Extra kwargs forwarded to `Borzoi.from_hparams`.
         """
         super().__init__()
 
@@ -149,18 +149,18 @@ class BorzoiWrapper(BaseModel):
         """
         Forward pass (training path).
 
-        Accepts either integer-encoded ``(B, L)`` or one-hot ``(B, L, 4)``
+        Accepts either integer-encoded `(B, L)` or one-hot `(B, L, 4)`
         input. Integer input is converted to one-hot, and channels-last
         format is converted to channels-first before being passed to Borzoi.
 
         Args:
             x: Input sequence tensor.
-                 - Integer-encoded: ``(B, L)`` with values in {0..4, -1}.
-                 - One-hot: ``(B, L, 4)`` (channels-last).
+                 - Integer-encoded: `(B, L)` with values in {0..4, -1}.
+                 - One-hot: `(B, L, 4)` (channels-last).
 
         Returns:
-            Single-species: ``(B, output_bins, C)`` tensor.
-            Multi-species: ``dict[species, (B, output_bins, C)]``.
+            Single-species: `(B, output_bins, C)` tensor.
+            Multi-species: `dict[species, (B, output_bins, C)]`.
         """
         # Convert integer-encoded input to one-hot
         if x.dim() == 2 and x.dtype in (torch.int32, torch.int64, torch.long):
@@ -233,9 +233,9 @@ class BorzoiWrapper(BaseModel):
         Returns:
             Dict mapping group names to module path patterns for Borzoi:
             - "backbone": Full Borzoi model
-            - "conv_tower": Early convolutional layers (``model.conv_dna``, ``model.res_tower``)
-            - "transformer": Transformer layers (``model.transformer``)
-            - "head": Output head layers (``model._heads``)
+            - "conv_tower": Early convolutional layers (`model.conv_dna`, `model.res_tower`)
+            - "transformer": Transformer layers (`model.transformer`)
+            - "head": Output head layers (`model._heads`)
         """
         return {
             "backbone": ["model"],
@@ -344,20 +344,20 @@ class BorzoiWrapper(BaseModel):
         """
         Forward pass on one-hot input (design/generation path).
 
-        Borzoi expects ``(B, 4, L)`` channels-first input.
+        Borzoi expects `(B, 4, L)` channels-first input.
         For multi-species models, selects the requested species head.
 
         Parameters
         ----------
         x
-            One-hot sequence, channels-last: ``(B, input_length, 4)``.
+            One-hot sequence, channels-last: `(B, input_length, 4)`.
         species
             For multi-species models, which species head to use.
             Required when the model has multiple output heads.
 
         Returns
         -------
-        Model predictions: ``(B, output_bins, C)``.
+        Model predictions: `(B, output_bins, C)`.
         """
         # Convert from channels-last to channels-first
         if x.dim() == 3 and x.size(-1) == 4:
@@ -499,7 +499,7 @@ def create_borzoi(
     target_names
         Track names. List for single-species, dict for multi-species.
     species_list
-        Species names. ``None`` infers single-species (list target_names)
+        Species names. `None` infers single-species (list target_names)
         or multi-species (dict target_names) automatically.
     **model_config
         All other BorzoiWrapper constructor kwargs (from Hydra config).

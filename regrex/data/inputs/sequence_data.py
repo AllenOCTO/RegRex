@@ -3,7 +3,7 @@ High-level SequenceData class for model inference.
 
 Provides a convenient wrapper around raw DNA strings that handles
 encoding, padding, and cropping so that downstream code
-(``contribution_scores``, ``extract_layer_embeddings``, …) can accept
+(`contribution_scores`, `extract_layer_embeddings`, …) can accept
 variable-length inputs without manual preprocessing.
 
 Example
@@ -42,13 +42,13 @@ class SequenceData(BaseSequenceData):
 
     The class lazily encodes, pads/crops, and converts sequences so that
     downstream functions can work with a single object instead of
-    requiring the user to manually call ``seq_to_indices``,
-    ``indices_to_onehot``, etc.
+    requiring the user to manually call `seq_to_indices`,
+    `indices_to_onehot`, etc.
 
     Parameters
     ----------
     sequences
-        One or more DNA strings (``ACGTN``).  A single string is
+        One or more DNA strings (`ACGTN`).  A single string is
         automatically wrapped in a list.
     input_length
         Target sequence length in base pairs.  Every sequence is padded
@@ -57,11 +57,11 @@ class SequenceData(BaseSequenceData):
         Bin size used for padding alignment. Defaults to 1.
     device
         Device that one-hot batches are moved to in
-        :meth:`prepare_onehot` / :meth:`iter_onehot_batches`.
+        `prepare_onehot()` / `iter_onehot_batches()`.
     metadata_df
-        Optional :class:`pandas.DataFrame` with one row per sequence.
+        Optional `pandas.DataFrame` with one row per sequence.
         The DataFrame index is used as sequence names.  Any extra
-        columns are preserved and returned by :meth:`metadata`.
+        columns are preserved and returned by `metadata()`.
 
     Raises
     ------
@@ -144,8 +144,8 @@ class SequenceData(BaseSequenceData):
         """Original DNA strings as provided by the caller.
 
         When the instance was built from a pre-encoded integer tensor
-        (via :meth:`from_integer_encoded`), the strings are derived from
-        the integer tensor on access, with padding stripped and ``N``
+        (via `from_integer_encoded()`), the strings are derived from
+        the integer tensor on access, with padding stripped and `N`
         positions preserved.
         """
         if self._raw_sequences is None:
@@ -173,7 +173,7 @@ class SequenceData(BaseSequenceData):
         return int(self._integer_encoded.shape[0])
 
     def __getitem__(self, key: int | slice | list[int] | torch.Tensor) -> SequenceData:
-        """Return a new ``SequenceData`` containing the selected rows.
+        """Return a new `SequenceData` containing the selected rows.
 
         Parameters
         ----------
@@ -215,16 +215,16 @@ class SequenceData(BaseSequenceData):
         Parameters
         ----------
         sequences
-            One or more DNA strings (``ACGTN``).
+            One or more DNA strings (`ACGTN`).
         model
-            Model whose ``input_length``, ``bin_size`` and parameter
+            Model whose `input_length`, `bin_size` and parameter
             device define the container geometry.
         metadata_df
             Optional per-sequence metadata DataFrame.
 
         Returns
         -------
-        :class:`SequenceData` bound to the model's geometry and device.
+        `SequenceData` bound to the model's geometry and device.
         """
         device = next(model.parameters()).device
         return cls(
@@ -245,20 +245,20 @@ class SequenceData(BaseSequenceData):
         metadata_df: pd.DataFrame | None = None,
         content_mask: torch.Tensor | None = None,
     ) -> SequenceData:
-        """Build a :class:`SequenceData` from a pre-encoded integer tensor.
+        """Build a `SequenceData` from a pre-encoded integer tensor.
 
         This is the preferred path when you already have an integer
         tensor and want to
         avoid a lossy round-trip through DNA strings (which would clip
-        :data:`~regrex.utils.sequence_encoding.PADDING_INDEX`
-        positions to ``A``).
+        `PADDING_INDEX`
+        positions to `A`).
 
         Parameters
         ----------
         integer_encoded
-            Integer-encoded sequences, shape ``(N, L)``.  ``L`` must
+            Integer-encoded sequences, shape `(N, L)`.  `L` must
             equal *input_length*; the tensor is consumed as-is so any
-            existing padding markers (``PADDING_INDEX``) are preserved
+            existing padding markers (`PADDING_INDEX`) are preserved
             end-to-end.
         input_length
             Expected sequence length in base pairs.
@@ -269,9 +269,9 @@ class SequenceData(BaseSequenceData):
         metadata_df
             Optional per-sequence metadata DataFrame.
         content_mask
-            Optional authoritative boolean content mask ``(N, L)`` (``True`` = content), for
-            example from stored padding geometry. Without it, :attr:`content_mask` falls back
-            to ``integer_encoded != PADDING_INDEX``.
+            Optional authoritative boolean content mask `(N, L)` (`True` = content), for
+            example from stored padding geometry. Without it, `content_mask` falls back
+            to `integer_encoded != PADDING_INDEX`.
 
         Raises
         ------
@@ -324,19 +324,19 @@ class SequenceData(BaseSequenceData):
     ) -> SequenceData:
         """Build from a pre-encoded integer tensor using a model for geometry.
 
-        Convenience wrapper around :meth:`from_integer_encoded` that
-        extracts ``input_length``, ``bin_size``, and device from *model*.
+        Convenience wrapper around `from_integer_encoded()` that
+        extracts `input_length`, `bin_size`, and device from *model*.
 
         Parameters
         ----------
         integer_encoded
-            Integer-encoded sequences, shape ``(N, L)``.
+            Integer-encoded sequences, shape `(N, L)`.
         model
             Model whose geometry and device define the container.
         metadata_df
             Optional per-sequence metadata DataFrame.
         content_mask
-            Optional authoritative content mask, as for :meth:`from_integer_encoded`.
+            Optional authoritative content mask, as for `from_integer_encoded()`.
         """
         device = next(model.parameters()).device
         return cls.from_integer_encoded(
@@ -354,36 +354,36 @@ class SequenceData(BaseSequenceData):
 
     @property
     def integer_encoded(self) -> torch.Tensor:
-        """Integer-encoded sequences, shape ``(N, L)``.
+        """Integer-encoded sequences, shape `(N, L)`.
 
-        Sequences are centre-padded (with ``pad_value``, default
-        :data:`~regrex.utils.sequence_encoding.PADDING_INDEX`)
-        to ``model.input_length``.  Built eagerly at construction.
+        Sequences are centre-padded (with `pad_value`, default
+        `PADDING_INDEX`)
+        to `model.input_length`.  Built eagerly at construction.
 
         Returns
         -------
-        ``torch.Tensor`` with dtype ``torch.int64``.
+        `torch.Tensor` with dtype `torch.int64`.
         """
         return self._integer_encoded
 
     @property
     def content_mask(self) -> torch.Tensor:
-        """Boolean content mask, shape ``(N, L)``; ``True`` = real content, ``False`` = fill.
+        """Boolean content mask, shape `(N, L)`; `True` = real content, `False` = fill.
 
-        Polarity is fixed (``True`` = content, ``False`` = fill/padding; see
-        :data:`~regrex.utils.sequence_encoding.CONTENT_MASK_CONTENT`) and is *independent
-        of* ``pad_value``: it is derived from each sequence's original length and the
-        centre pad/crop geometry, so it is correct even when padding uses ``N``. There the
-        fill-value heuristic ``integer_encoded != PADDING_INDEX`` breaks down: with no
-        ``-1`` present it marks *every* position as content, so it cannot distinguish a
-        real ``N`` base (genuinely content) from an ``N`` pad (fill) and silently counts
+        Polarity is fixed (`True` = content, `False` = fill/padding; see
+        `CONTENT_MASK_CONTENT`) and is *independent
+        of* `pad_value`: it is derived from each sequence's original length and the
+        centre pad/crop geometry, so it is correct even when padding uses `N`. There the
+        fill-value heuristic `integer_encoded != PADDING_INDEX` breaks down: with no
+        `-1` present it marks *every* position as content, so it cannot distinguish a
+        real `N` base (genuinely content) from an `N` pad (fill) and silently counts
         the padding as content.
 
         For containers built from a pre-encoded integer tensor
-        (:meth:`from_integer_encoded`) the raw lengths are unknown, so the mask falls
-        back to ``integer_encoded != PADDING_INDEX`` — correct because that path always
-        pads with :data:`~regrex.utils.sequence_encoding.PADDING_INDEX` — unless an explicit
-        ``content_mask`` was given there.
+        (`from_integer_encoded()`) the raw lengths are unknown, so the mask falls
+        back to `integer_encoded != PADDING_INDEX` — correct because that path always
+        pads with `PADDING_INDEX` — unless an explicit
+        `content_mask` was given there.
         """
         if self._content_mask is not None:
             return self._content_mask
@@ -399,9 +399,9 @@ class SequenceData(BaseSequenceData):
     def metadata(self) -> list[dict]:
         """Per-sequence metadata dictionaries.
 
-        Each dict contains ``original_length``, ``target_length``,
-        ``left_pad``, ``right_pad``, and ``name`` (from
-        ``metadata_df.index``).  Any extra columns in ``metadata_df``
+        Each dict contains `original_length`, `target_length`,
+        `left_pad`, `right_pad`, and `name` (from
+        `metadata_df.index`).  Any extra columns in `metadata_df`
         are included as well; columns whose names overlap with the
         reserved keys are skipped (with a warning).
         """

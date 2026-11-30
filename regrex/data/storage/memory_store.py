@@ -1,8 +1,8 @@
 """Dataset stores held in this process's memory, for data that was never saved.
 
-Each store lives at its own ``memory://regrex-<uuid>.zarr`` URL in fsspec's in-process memory
+Each store lives at its own `memory://regrex-<uuid>.zarr` URL in fsspec's in-process memory
 filesystem, so the regular store readers and writers work on it unchanged. The store is deleted
-when its :class:`MemoryStore` handle is garbage collected; every object reading the store must
+when its `MemoryStore` handle is garbage collected; every object reading the store must
 hold the handle. The memory filesystem is per process, so a handle cannot be pickled.
 """
 
@@ -94,7 +94,7 @@ _NO_ROLES: Mapping[str, Role] = MappingProxyType({})
 def _declared_roles(
     roles: object, frame: pd.DataFrame, axis: AnnotationAxis, role: Role, *, argument: str, label: str
 ) -> dict[str, Role]:
-    """Validate ``{column: role}`` declarations on a supplied table; values are checked on publication.
+    """Validate `{column: role}` declarations on a supplied table; values are checked on publication.
 
     The ID column and coordinates cannot take a role: coordinate roles are implied by their names.
     """
@@ -148,10 +148,10 @@ def build_memory_store(
 ) -> MemoryStore:
     """Validate and publish a dataset in RAM, removing partial writes on failure.
 
-    Inputs use the stored contract: integer DNA ``(N, L)``, named targets
-    ``(N, output_bins, C)``, and annotation tables aligned to those axes. ``sequence_roles``
-    declares ``{column: "split"}`` on the sequences table and ``track_roles`` at most one
-    ``{column: "strand"}`` on the tracks table; roles are never inferred from names, and the
+    Inputs use the stored contract: integer DNA `(N, L)`, named targets
+    `(N, output_bins, C)`, and annotation tables aligned to those axes. `sequence_roles`
+    declares `{column: "split"}` on the sequences table and `track_roles` at most one
+    `{column: "strand"}` on the tracks table; roles are never inferred from names, and the
     sequences table may not use the loader-reserved geometry names.
     The returned owner must stay alive for as long as any reader uses its URL.
     Caller arrays and tables are not mutated or retained by the store.

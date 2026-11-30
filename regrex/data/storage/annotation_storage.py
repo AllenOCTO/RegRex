@@ -4,7 +4,7 @@ The inventory names the authoritative generation of every annotation. Publicatio
 verifies all candidates before switching the inventory once, then deletes superseded generations.
 A failure before the switch leaves the previous generations authoritative.
 
-Public convenience writes live in :mod:`regrex.data.storage.annotation_access`. Replacing
+Public convenience writes live in `regrex.data.storage.annotation_access`. Replacing
 annotations requires one writer while no process reads the dataset; concurrent writers and
 reading while writing are unsupported. The inventory update is a single atomic metadata-object
 replacement on local disk and object stores.
@@ -51,9 +51,9 @@ class AnnotationStatus:
 
     Attributes:
         entry: The checked entry.
-        state: ``"ok"``, ``"missing"`` (registered group absent) or ``"invalid"`` (malformed,
+        state: `"ok"`, `"missing"` (registered group absent) or `"invalid"` (malformed,
             misaligned, wrong row count or digest mismatch).
-        detail: Explanation for non-``"ok"`` states.
+        detail: Explanation for non-`"ok"` states.
     """
 
     entry: store.AnnotationEntry
@@ -69,8 +69,8 @@ def annotation_label(species: str, axis: AxisName) -> str:
 def check_store_alignment(ds: xr.Dataset, axis: AnnotationAxis, group: zarr.Group, *, label: str) -> None:
     """Check a validated annotation against a species' signal arrays without writing.
 
-    Sequence rows match ``id (N,)``, ``seq (N, L)`` and ``target (N, output_bins, C)``;
-    track rows match ``C``. Reads IDs but only inspects the signal arrays' shapes.
+    Sequence rows match `id (N,)`, `seq (N, L)` and `target (N, output_bins, C)`;
+    track rows match `C`. Reads IDs but only inspects the signal arrays' shapes.
 
     Raises:
         InvalidAnnotationError: Annotation IDs or row counts do not match the stored arrays.
@@ -143,7 +143,7 @@ class AnnotationRef:
         return self.entry.species
 
     def dataset(self) -> xr.Dataset:
-        """The annotation as an in-memory :class:`xarray.Dataset`."""
+        """The annotation as an in-memory `xarray.Dataset`."""
         if self._ds is None:
             self._ds = _read_annotation(
                 self.root.store, self.entry.path, self.axis, label=annotation_label(self.species, self.axis.name)
@@ -158,7 +158,7 @@ class AnnotationRef:
         """Content identity for cache keys.
 
         A verified reference reuses the registered digest. An unverified one is digested from the
-        loaded content and marked ``verified: False``, so a cache never matches changed content.
+        loaded content and marked `verified: False`, so a cache never matches changed content.
         """
         if self.verified:
             return self.entry.identity()
@@ -199,14 +199,14 @@ def resolve(
 ) -> AnnotationRef:
     """Resolve a registered annotation.
 
-    Presence is always checked. With ``verify=True`` the full contract is applied (row count,
+    Presence is always checked. With `verify=True` the full contract is applied (row count,
     alignment, digest) and the loaded content is kept on the reference.
 
     Args:
         store_path: Dataset store.
         species: Species group.
         axis: Annotation axis.
-        root: Root returned by :func:`regrex.data.storage.dataset_store.open_store`, reused without revalidating
+        root: Root returned by [`regrex.data.storage.dataset_store.open_store()`][regrex.data.storage.dataset_store.open_store], reused without revalidating
             the store layout.
         inventory: Already-read inventory to reuse.
         verify: Apply the full verification contract.
@@ -248,17 +248,17 @@ def publish(
 
     Args:
         store_path: Dataset store.
-        species: Species group (must hold ``id`` and ``target``).
+        species: Species group (must hold `id` and `target`).
         axis: Annotation axis.
         ds: The annotation.
         produced_by: Component writing it (recorded in the inventory).
         provenance: JSON mapping stored as the dataset-level provenance attr; when omitted the
-            attr already on ``ds`` (if any) is kept.
+            attr already on `ds` (if any) is kept.
         relabel_tracks: Allow replacing a registered tracks annotation with a different
-            ``track_id`` order (see :func:`publish_many`).
-        duplicate_sequence_policy: Persisted duplicate handling for sequence rows. ``auto``
-            allows duplicates only at distinct complete genomic coordinates; ``allow`` and
-            ``reject`` override it. Valid only for the ``sequences`` axis.
+            `track_id` order (see `publish_many()`).
+        duplicate_sequence_policy: Persisted duplicate handling for sequence rows. `auto`
+            allows duplicates only at distinct complete genomic coordinates; `allow` and
+            `reject` override it. Valid only for the `sequences` axis.
 
     Returns:
         The registered entry.
@@ -280,7 +280,7 @@ def publish(
 def _check_track_order_kept(
     registered: xr.Dataset, candidate: xr.Dataset, schema: AnnotationAxis, *, label: str
 ) -> None:
-    """Reject a tracks replacement whose ``track_id`` order differs from the registered one."""
+    """Reject a tracks replacement whose `track_id` order differs from the registered one."""
     old = [str(value) for value in registered[schema.dim].values]
     new = [str(value) for value in candidate[schema.dim].values]
     if old != new:
@@ -304,17 +304,17 @@ def publish_many(
     """Atomically register several annotations after staging and verifying every generation.
 
     The inventory is switched once, after every candidate passes the same validation and
-    read-back checks as :func:`publish`. If staging or verification fails, all prior inventory
+    read-back checks as `publish()`. If staging or verification fails, all prior inventory
     entries and their generations remain authoritative; a retry removes unregistered staged
     generations before writing fresh candidates.
 
-    Replacing a registered tracks annotation must keep its ``track_id`` order: the labels would
-    otherwise move while the ``target`` channels stay put. ``relabel_tracks=True`` allows a new
-    order, for a ``target`` that was rewritten to match it.
+    Replacing a registered tracks annotation must keep its `track_id` order: the labels would
+    otherwise move while the `target` channels stay put. `relabel_tracks=True` allows a new
+    order, for a `target` that was rewritten to match it.
 
     Raises:
         InvalidAnnotationError: A candidate fails validation or alignment, or would reorder a
-            registered tracks annotation without ``relabel_tracks``.
+            registered tracks annotation without `relabel_tracks`.
     """
     import regrex
 
@@ -410,7 +410,7 @@ def _read_partition_column(
 
     Only selected values are materialized (Zarr may decode their containing chunks).
     IDs, other annotation variables and DNA are not read. Full readers still use
-    ``resolve``; this preview never populates a validation session. Concurrent writes
+    `resolve`; this preview never populates a validation session. Concurrent writes
     remain unsupported, even though observable generation changes are rejected.
     """
     axis = ann.SEQUENCES

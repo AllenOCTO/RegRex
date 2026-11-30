@@ -673,18 +673,18 @@ def plot_variant_effect(
     alt_allele
         Alternate (risk) allele character.
     wt_bins
-        WT model output, shape ``(n_bins,)``.
+        WT model output, shape `(n_bins,)`.
     alt_bins
         ALT model output, same shape as *wt_bins*.
     bin_size
         Genomic bp per output bin (used for WT/ALT/delta track x-axis).
     model_bin_size
         Genomic bp per input bin used for annotation tracks (PhyloP).  When
-        ``None``, falls back to *bin_size*.
+        `None`, falls back to *bin_size*.
     title
         Figure title.
     genes, phylop_scores, ccre_tracks, enhancers
-        Optional annotation data — same format as :func:`plot_genomic_region`.
+        Optional annotation data — same format as `plot_genomic_region()`.
     figsize_width
         Figure width in inches.
     figsize_per_track
@@ -693,7 +693,7 @@ def plot_variant_effect(
         Figure DPI.
     plot_start, plot_end
         Optional custom plot region (genomic coordinates). If specified, zooms
-        the x-axis to this subset of the sequence window. When ``None``, shows
+        the x-axis to this subset of the sequence window. When `None`, shows
         the full window.
 
     Returns

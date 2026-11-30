@@ -1,4 +1,4 @@
-"""Public contribution scores: input conversion over ``regrex.interpretation.gradient.attribution``."""
+"""Public contribution scores: input conversion over `regrex.interpretation.gradient.attribution`."""
 
 from __future__ import annotations
 
@@ -31,18 +31,18 @@ class ContributionScores:
     """Contribution scores for each sequence, track, position and base.
 
     Attributes:
-        scores: Hypothetical scores ``(N, C, L, 4)``, one per base at every position, in
-            track order. ``"ism"`` scores are prediction changes mean-centred over the four
-            bases, so ``scores[..., b] - scores[..., wild type]`` is the effect of mutating
-            to ``b``. N and padding positions are zero.
-        sequences: The scored integer-encoded sequences ``(N, L)``.
-        content_mask: ``(N, L)``, ``True`` at biological content and ``False`` at fill,
+        scores: Hypothetical scores `(N, C, L, 4)`, one per base at every position, in
+            track order. `"ism"` scores are prediction changes mean-centred over the four
+            bases, so `scores[..., b] - scores[..., wild type]` is the effect of mutating
+            to `b`. N and padding positions are zero.
+        sequences: The scored integer-encoded sequences `(N, L)`.
+        content_mask: `(N, L)`, `True` at biological content and `False` at fill,
             as the model saw it.
         sequence_ids: One identifier per row.
         tracks: The explained track names, in score order.
         method: The attribution method.
-        completeness_residual: For integrated gradients, ``(N, C)``: the summed observed
-            scores minus ``f(input) - mean f(baseline)``, in model-output units; ``None``
+        completeness_residual: For integrated gradients, `(N, C)`: the summed observed
+            scores minus `f(input) - mean f(baseline)`, in model-output units; `None`
             for other methods.
     """
 
@@ -56,7 +56,7 @@ class ContributionScores:
 
     @property
     def observed(self) -> npt.NDArray[np.float32]:
-        """Return each position's observed-base score, ``(N, C, L, 4)``, as a logo shows it."""
+        """Return each position's observed-base score, `(N, C, L, 4)`, as a logo shows it."""
         from regrex.interpretation.gradient.attribution import observed_scores
 
         return observed_scores(torch.from_numpy(self.scores), torch.from_numpy(self.sequences)).numpy()
@@ -75,23 +75,23 @@ class ContributionScores:
     ) -> plt.Figure:
         """Plot the observed-base scores of one sequence, for one track or one row per track.
 
-        The x axis shows input positions unless ``origin`` is given. Further keyword arguments
-        (``origin``, ``strand``, ``regions``, ``region_labels``, ``mark``, ``tick_step``, ...) are
-        passed to :func:`regrex.plotting.plot_contribution_scores`.
+        The x axis shows input positions unless `origin` is given. Further keyword arguments
+        (`origin`, `strand`, `regions`, `region_labels`, `mark`, `tick_step`, ...) are
+        passed to `regrex.plotting.plot_contribution_scores()`.
 
         Args:
-            sequence: Row position, or a value of ``sequence_ids``.
-            track: Position in ``tracks`` or a track name for a single plot. A sequence of them, or
-                ``None`` for every track, draws one row per track on a shared x axis and y scale
-                with :func:`regrex.plotting.plot_contribution_tracks`, which is how cell types
+            sequence: Row position, or a value of `sequence_ids`.
+            track: Position in `tracks` or a track name for a single plot. A sequence of them, or
+                `None` for every track, draws one row per track on a shared x axis and y scale
+                with `regrex.plotting.plot_contribution_tracks()`, which is how cell types
                 are compared.
             start: First input position to draw; defaults to the first content position.
             end: End input position (exclusive); defaults to one past the last content position.
-            style: ``"logo"`` or ``"bar"``.
-            title: Title; defaults to ``"<sequence id> | <track> | <method>"`` for one track and
-                ``"<sequence id> | <method>"`` for several.
+            style: `"logo"` or `"bar"`.
+            title: Title; defaults to `"<sequence id> | <track> | <method>"` for one track and
+                `"<sequence id> | <method>"` for several.
             ax: Existing axes to draw on; one axes per track when several tracks are drawn.
-            **plot_options: Options of :func:`regrex.plotting.plot_contribution_scores`.
+            **plot_options: Options of `regrex.plotting.plot_contribution_scores()`.
         """
         from matplotlib.axes import Axes
 
@@ -163,28 +163,28 @@ def contributions(
         >>> scores.plot(0)
 
     Args:
-        model: A live Model, such as ``Model.from_checkpoint(...)``; it runs on its module's
+        model: A live Model, such as `Model.from_checkpoint(...)`; it runs on its module's
             current device and is left in its current training mode.
         sequences: A single-species Data view (every selected row is read), DNA strings
             (centre-padded or cropped to the model's input length) or integer-encoded
-            sequences ``(N, input_length)``.
+            sequences `(N, input_length)`.
         tracks: Track names or indices to explain separately; required unless the model has
             one track.
-        method: ``"integrated_gradients"`` (expected IG over shuffled baselines),
-            ``"saliency"`` (input gradients) or ``"ism"`` (in-silico mutagenesis).
+        method: `"integrated_gradients"` (expected IG over shuffled baselines),
+            `"saliency"` (input gradients) or `"ism"` (in-silico mutagenesis).
         species: Species head of a multi-species model.
         batch_size: Inputs per forward pass: path points for integrated gradients, mutants for
             ISM, sequences for saliency. Defaults to the method's own default.
         reduce_bins: How each track's output bins are reduced to one value to explain.
-        bins: ``(start, end)`` window of output bins to reduce, end exclusive; all bins by
+        bins: `(start, end)` window of output bins to reduce, end exclusive; all bins by
             default. Use it to explain one locus of a profile model.
-        baseline_type: Integrated gradients only: ``"dinucleotide_shuffle"`` (default),
-            ``"shuffle"`` or ``"zeros"``. Baselines keep N and padding fixed.
+        baseline_type: Integrated gradients only: `"dinucleotide_shuffle"` (default),
+            `"shuffle"` or `"zeros"`. Baselines keep N and padding fixed.
         num_baselines: Integrated gradients only: shuffled baselines to average over.
         num_steps: Integrated gradients only: trapezoid intervals along each path. Check
-            ``completeness_residual`` and increase it when the residual is large.
+            `completeness_residual` and increase it when the residual is large.
         seed: Integrated gradients only: seed for the baseline shuffles.
-        positions: ISM only: ``(start, end)`` window of input positions to mutate.
+        positions: ISM only: `(start, end)` window of input positions to mutate.
 
     Raises:
         ValueError: An option the method does not take, or tracks missing for a multi-track

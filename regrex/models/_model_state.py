@@ -1,22 +1,22 @@
 """Private live Model state: one declaration or module per instance, materialized at most once.
 
-A :class:`_ModelState` has one of three origins:
+A `_ModelState` has one of three origins:
 
-- ``"declaration"`` — a :class:`~regrex.models._model_declaration._Declaration` that
-  stays unbuilt until :meth:`_ModelState.materialize` builds it once under a seed;
-- ``"checkpoint"`` — a module loaded by :meth:`_ModelState.from_checkpoint` through the
+- `"declaration"` — a `_Declaration` that
+  stays unbuilt until `_ModelState.materialize()` builds it once under a seed;
+- `"checkpoint"` — a module loaded by `_ModelState.from_checkpoint()` through the
   shared resolver and loaders;
-- ``"module"`` — a caller's :class:`~regrex.models.base.BaseModel`, borrowed as is by
-  :meth:`_ModelState.from_module`.
+- `"module"` — a caller's [`BaseModel`][regrex.models.base.BaseModel], borrowed as is by
+  `_ModelState.from_module()`.
 
-Once a module exists, :meth:`_ModelState.materialize` returns that exact object for any
-seed: it never rebuilds, reloads, reseeds, copies or moves it. :meth:`_ModelState.replay`
+Once a module exists, `_ModelState.materialize()` returns that exact object for any
+seed: it never rebuilds, reloads, reseeds, copies or moves it. `_ModelState.replay()`
 reports whether the current weights can be reproduced from a recipe (the declaration
 config and seed, or the checkpoint reference). It compares a per-tensor SHA-256 digest of
 every parameter and persistent buffer against the digest taken when the module was
 built or loaded, so in-place edits made through any path are detected, not only edits a
 wrapper could observe. Digests run only at materialization/loading and in
-:meth:`_ModelState.replay`, never on property access, preview or forward.
+`_ModelState.replay()`, never on property access, preview or forward.
 """
 
 from __future__ import annotations
@@ -59,10 +59,10 @@ _Origin = Literal["declaration", "checkpoint", "module"]
 class _Replay:
     """Whether the current model can be reproduced, and from what.
 
-    ``recipe`` is ``{"origin", "config", "seed"}``: the declaration config and the seed
-    that initialized it (``None`` while unbuilt: the run supplies it), or the
-    checkpoint config with ``seed=None``. When the current weights cannot be
-    reproduced, ``recipe`` is ``None`` and ``reason`` says why and what to do.
+    `recipe` is `{"origin", "config", "seed"}`: the declaration config and the seed
+    that initialized it (`None` while unbuilt: the run supplies it), or the
+    checkpoint config with `seed=None`. When the current weights cannot be
+    reproduced, `recipe` is `None` and `reason` says why and what to do.
     """
 
     recipe: Mapping[str, Any] | None
@@ -73,7 +73,7 @@ def tensor_digest(tensor: torch.Tensor) -> str:
     """Return a SHA-256 digest of one tensor's dtype, shape and raw bytes.
 
     Hashing the bytes rather than a numpy view of the values is what makes every
-    dtype a model can hold work: ``bfloat16`` has no numpy equivalent and would
+    dtype a model can hold work: `bfloat16` has no numpy equivalent and would
     otherwise raise. The digest is independent of device and of autograd version
     counters, so the same weights hash the same wherever they are.
 
@@ -89,7 +89,7 @@ def tensor_digest(tensor: torch.Tensor) -> str:
 def _state_digest(module: BaseModel) -> dict[str, str]:
     """Return a SHA-256 digest of each parameter and persistent buffer, by state-dict name.
 
-    See :func:`tensor_digest` for what each digest covers. Tensors are copied to the
+    See `tensor_digest()` for what each digest covers. Tensors are copied to the
     host one at a time.
     """
     return {name: tensor_digest(tensor) for name, tensor in module.state_dict(keep_vars=True).items()}
@@ -98,8 +98,8 @@ def _state_digest(module: BaseModel) -> dict[str, str]:
 def state_fingerprint(module: BaseModel) -> str:
     """Return one short digest of a module's whole state, for recording which oracle ran.
 
-    Built from :func:`_state_digest`, so every dtype a model can hold is covered:
-    hashing the raw bytes directly through numpy rejects ``bfloat16``, which has no
+    Built from `_state_digest()`, so every dtype a model can hold is covered:
+    hashing the raw bytes directly through numpy rejects `bfloat16`, which has no
     numpy equivalent, and a run should not fail over how its provenance is computed.
     """
     combined = hashlib.sha256()
@@ -112,7 +112,7 @@ def state_fingerprint(module: BaseModel) -> str:
 class _ModelState:
     """Instance-owned Model state; see the module docstring.
 
-    Use :meth:`declared`, :meth:`from_checkpoint` or :meth:`from_module` to create one.
+    Use `declared()`, `from_checkpoint()` or `from_module()` to create one.
     """
 
     def __init__(
@@ -145,7 +145,7 @@ class _ModelState:
     ) -> _ModelState:
         """Resolve and load *reference* now with the shared resolver and loaders.
 
-        A ``Path`` is always local; a string follows *checkpoint_source* (``"auto"`` is
+        A `Path` is always local; a string follows *checkpoint_source* (`"auto"` is
         the D23 order and may probe Hugging Face). Resolution and loader errors propagate.
         """
         checkpoint_source = _check_checkpoint_source(checkpoint_source)
@@ -197,7 +197,7 @@ class _ModelState:
         return f"Model.from_module({type(self._module).__name__})"
 
     def module(self) -> BaseModel:
-        """Return the live module, or raise ``RuntimeError`` for an unbuilt declaration (nothing is built)."""
+        """Return the live module, or raise `RuntimeError` for an unbuilt declaration (nothing is built)."""
         if self._module is None:
             _fail(
                 RuntimeError,
@@ -230,10 +230,10 @@ class _ModelState:
 
         After a run restores its best checkpoint into the module, that file (not the
         config and seed, or the checkpoint the run started from) is what reproduces the
-        module: the state becomes a loaded checkpoint, as ``Model.from_checkpoint(path)``
+        module: the state becomes a loaded checkpoint, as `Model.from_checkpoint(path)`
         would be, without loading another module. *metadata* is the run metadata block the
-        file carries (``None`` when it carries none); it becomes the module's
-        ``run_metadata`` too. A borrowed module stays borrowed, since its checkpoints record
+        file carries (`None` when it carries none); it becomes the module's
+        `run_metadata` too. A borrowed module stays borrowed, since its checkpoints record
         no architecture.
         """
         if self.origin == "module":
@@ -250,7 +250,7 @@ class _ModelState:
 
     @property
     def run_metadata(self) -> Mapping[str, Any] | None:
-        """The run metadata block saved with a loaded checkpoint, or ``None``; a read-only deep copy."""
+        """The run metadata block saved with a loaded checkpoint, or `None`; a read-only deep copy."""
         return None if self._run_metadata is None else MappingProxyType(copy.deepcopy(self._run_metadata))
 
     # ------------------------------------------------------------------
@@ -276,10 +276,10 @@ class _ModelState:
     def value(self, name: str) -> _Value:
         """Return property *name* with its source, without raising or logging.
 
-        A live module answers geometry and track names itself (source ``"module"``);
-        ``output_geometry`` is scalar for cut-point heads and follows the backbone's
+        A live module answers geometry and track names itself (source `"module"`);
+        `output_geometry` is scalar for cut-point heads and follows the backbone's
         constraints for output adapters, with the declaration used only as a fallback.
-        An unbuilt declaration answers from its config (see ``_resolve``).
+        An unbuilt declaration answers from its config (see `_resolve`).
         """
         if self._module is None:
             return _resolve(self.declaration, name)
@@ -299,7 +299,7 @@ class _ModelState:
         )
 
     def get(self, name: str) -> Any:
-        """Return property *name*, raising its ``ValueError`` (logged) when it is not known."""
+        """Return property *name*, raising its `ValueError` (logged) when it is not known."""
         resolved = self.value(name)
         if resolved.reason is not None:
             _fail(ValueError, resolved.reason)
@@ -314,7 +314,7 @@ class _ModelState:
         return declaration.checkpoint is not None and not declaration.at_cut_point
 
     def supported_heads(self) -> tuple[str, ...]:
-        """Return the ``conf/head/`` configs whose head class accepts this architecture."""
+        """Return the `conf/head/` configs whose head class accepts this architecture."""
         if self._module is not None:
             return _supported_heads(type(self._module), self.context)
         return _supported_heads(self.declaration.model_class, self.context)

@@ -1,8 +1,8 @@
 """Differentiable pooling primitives shared by models and readout heads.
 
-Lives under :mod:`regrex.models` (not ``utils``) so that model architectures and the
+Lives under `regrex.models` (not `utils`) so that model architectures and the
 planned scalar readout head can import it without pulling data/model packages into a
-cycle; it depends only on :mod:`torch` and the project logger.
+cycle; it depends only on `torch` and the project logger.
 """
 
 from typing import Any, ClassVar
@@ -17,33 +17,33 @@ logger = setup_logger(__name__)
 
 
 def masked_mean(x: torch.Tensor, mask: torch.Tensor, dim: int, keepdim: bool = False) -> torch.Tensor:
-    """Mean of ``x`` over ``dim`` counting only positions where ``mask`` is truthy.
+    """Mean of `x` over `dim` counting only positions where `mask` is truthy.
 
-    Computes ``sum(x * mask) / clamp(sum(mask), min=1)`` reduced over ``dim``. Fully
-    differentiable w.r.t. ``x`` (and ``mask`` when it is a float tensor requiring grad):
-    it uses no host-synchronising ops (no ``.item()`` / ``.cpu()`` / ``.numpy()``), so it
-    is safe inside ``forward`` / ``forward_onehot`` and training paths.
+    Computes `sum(x * mask) / clamp(sum(mask), min=1)` reduced over `dim`. Fully
+    differentiable w.r.t. `x` (and `mask` when it is a float tensor requiring grad):
+    it uses no host-synchronising ops (no `.item()` / `.cpu()` / `.numpy()`), so it
+    is safe inside `forward` / `forward_onehot` and training paths.
 
-    Shape contract: ``mask`` must broadcast to ``x``'s shape. A per-position content mask
-    of shape ``(B, L)`` reducing features ``(B, C, L)`` over ``dim=-1`` must first be
-    unsqueezed to ``(B, 1, L)`` by the caller so it broadcasts across channels. ``mask`` is
-    moved to ``x``'s device, so a boolean content mask (``True`` = keep), including one
+    Shape contract: `mask` must broadcast to `x`'s shape. A per-position content mask
+    of shape `(B, L)` reducing features `(B, C, L)` over `dim=-1` must first be
+    unsqueezed to `(B, 1, L)` by the caller so it broadcasts across channels. `mask` is
+    moved to `x`'s device, so a boolean content mask (`True` = keep), including one
     on a different device, works directly. FP16/BF16 values and masks are promoted to
     FP32 for multiplication, sums, counts and division; the result is cast back to the
     feature dtype. This avoids overflowing an intermediate sum when the mean is finite.
 
-    Empty-mask behaviour: if every position selected by ``dim`` is masked out, the
-    denominator is clamped to 1 and the slice returns ``0`` rather than ``NaN``. A real
+    Empty-mask behaviour: if every position selected by `dim` is masked out, the
+    denominator is clamped to 1 and the slice returns `0` rather than `NaN`. A real
     sample always has content, so this only guards degenerate all-fill inputs.
 
     Args:
         x: Values to average; any shape.
-        mask: Broadcasts to ``x``; truthy positions are averaged.
+        mask: Broadcasts to `x`; truthy positions are averaged.
         dim: Dimension to reduce.
-        keepdim: If ``True``, keep the reduced dimension as size 1.
+        keepdim: If `True`, keep the reduced dimension as size 1.
 
     Returns:
-        Masked mean with ``dim`` reduced (kept as size 1 when ``keepdim``).
+        Masked mean with `dim` reduced (kept as size 1 when `keepdim`).
     """
     if not -x.dim() <= dim < x.dim():
         msg = f"dim {dim} out of range for tensor of rank {x.dim()}"
@@ -67,8 +67,8 @@ def masked_mean(x: torch.Tensor, mask: torch.Tensor, dim: int, keepdim: bool = F
 def _apply_bin_mask(x: torch.Tensor, bin_mask: torch.Tensor | None) -> torch.Tensor:
     """Zero out fill bins so they contribute nothing to a subsequent reshape/pool.
 
-    ``x`` is ``(B, input_bins, in_channels)``; ``bin_mask`` is ``(B, input_bins)`` bool
-    (``True`` = content). ``None`` leaves ``x`` unchanged.
+    `x` is `(B, input_bins, in_channels)`; `bin_mask` is `(B, input_bins)` bool
+    (`True` = content). `None` leaves `x` unchanged.
     """
     if bin_mask is None:
         return x
@@ -83,24 +83,24 @@ def _require_positive(owner: type, name: str, value: int | None) -> None:
 
 
 class PoolingStrategy(nn.Module):
-    """Collapse a per-bin representation ``(B, input_bins, in_channels)`` to a fixed
-    ``(B, feature_dim)`` vector for :class:`~regrex.models.readout_head.ScalarReadoutHead`.
+    """Collapse a per-bin representation `(B, input_bins, in_channels)` to a fixed
+    `(B, feature_dim)` vector for `ScalarReadoutHead`.
 
-    Subclasses implement :meth:`feature_dim` — so the readout head can size its MLP before
-    any forward — and :meth:`forward`. ``forward`` receives channels-last ``x`` and an
-    optional ``bin_mask`` ``(B, input_bins)`` bool (``True`` = real content; ``None`` = all
-    content). All strategies are differentiable with respect to ``x`` and safe in
-    ``forward`` / ``forward_onehot`` and training paths.
+    Subclasses implement `feature_dim()` — so the readout head can size its MLP before
+    any forward — and `forward()`. `forward` receives channels-last `x` and an
+    optional `bin_mask` `(B, input_bins)` bool (`True` = real content; `None` = all
+    content). All strategies are differentiable with respect to `x` and safe in
+    `forward` / `forward_onehot` and training paths.
 
     A head attached at a backbone cut point extracts biological spans before encoding
-    for :class:`AdaptiveAvgPoolFlatten`; its cut-point outputs need no ``bin_mask``.
+    for `AdaptiveAvgPoolFlatten`; its cut-point outputs need no `bin_mask`.
     Other strategies pool the full frame.
 
-    ``auto_params`` names the constructor parameters that a head config may write as
-    ``auto``; the head builder fills them with the cut point's bin count before
-    instantiation, so the strategy never sees the string. :meth:`check_bins` is the one
+    `auto_params` names the constructor parameters that a head config may write as
+    `auto`; the head builder fills them with the cut point's bin count before
+    instantiation, so the strategy never sees the string. `check_bins()` is the one
     bin-count rule. It reads constructor parameters, so the head builder can check a
-    config before anything is built; :meth:`check_input_bins` applies it in :meth:`forward`.
+    config before anything is built; `check_input_bins()` applies it in `forward()`.
     """
 
     auto_params: ClassVar[tuple[str, ...]] = ()
@@ -111,29 +111,29 @@ class PoolingStrategy(nn.Module):
 
     @classmethod
     def check_params(cls, **params: Any) -> None:
-        """Raise ``ValueError`` if ``params`` are invalid constructor parameters.
+        """Raise `ValueError` if `params` are invalid constructor parameters.
 
         Shared by the constructor and config-level checks. The default accepts any.
         """
 
     @classmethod
     def check_bins(cls, input_bins: int, **params: Any) -> None:  # noqa: ARG003
-        """Raise ``ValueError`` if a strategy built with ``params`` cannot pool ``input_bins`` bins.
+        """Raise `ValueError` if a strategy built with `params` cannot pool `input_bins` bins.
 
-        ``params`` are the constructor parameters. The default accepts any bin count.
+        `params` are the constructor parameters. The default accepts any bin count.
         """
 
     def check_input_bins(self, input_bins: int) -> None:
-        """Raise ``ValueError`` if this strategy cannot pool ``input_bins`` bins (see :meth:`check_bins`)."""
+        """Raise `ValueError` if this strategy cannot pool `input_bins` bins (see `check_bins()`)."""
 
     def forward(self, x: torch.Tensor, bin_mask: torch.Tensor | None = None) -> torch.Tensor:
         raise NotImplementedError
 
 
 class MeanPool(PoolingStrategy):
-    """Masked global mean over the bin axis -> ``(B, in_channels)``.
+    """Masked global mean over the bin axis -> `(B, in_channels)`.
 
-    Bin-count-agnostic: works for any ``input_bins`` and is the safe choice when the bin
+    Bin-count-agnostic: works for any `input_bins` and is the safe choice when the bin
     count varies between samples.
     """
 
@@ -147,17 +147,17 @@ class MeanPool(PoolingStrategy):
 
 
 class FlattenPool(PoolingStrategy):
-    """Flatten a fixed ``n_bins`` bin axis -> ``(B, n_bins * in_channels)``.
+    """Flatten a fixed `n_bins` bin axis -> `(B, n_bins * in_channels)`.
 
-    Position-preserving and **fixed-length**: ``input_bins`` must equal ``n_bins`` exactly.
+    Position-preserving and **fixed-length**: `input_bins` must equal `n_bins` exactly.
     Each output feature is tied to a specific bin position, so a mismatched or varying bin
     count would silently misalign the MLP's position-specific weights — instead of
-    cropping or padding, :meth:`forward` raises. Use :class:`CenterCropPool` when you
-    deliberately want to keep the central ``n_bins`` of a longer input.
+    cropping or padding, `forward()` raises. Use `CenterCropPool` when you
+    deliberately want to keep the central `n_bins` of a longer input.
 
-    A ``bin_mask`` is not supported (zeroing individual bins is incoherent with fixed
-    position-specific weights); passing one raises. See :class:`PoolingStrategy` on the
-    unwired ``bin_mask`` hook (#260).
+    A `bin_mask` is not supported (zeroing individual bins is incoherent with fixed
+    position-specific weights); passing one raises. See `PoolingStrategy` on the
+    unwired `bin_mask` hook (#260).
     """
 
     auto_params = ("n_bins",)
@@ -199,10 +199,10 @@ class FlattenPool(PoolingStrategy):
 
 
 class CenterCropPool(PoolingStrategy):
-    """Strict center-crop the bin axis to ``n_bins`` and flatten -> ``(B, n_bins * in_channels)``.
+    """Strict center-crop the bin axis to `n_bins` and flatten -> `(B, n_bins * in_channels)`.
 
-    Unlike :class:`FlattenPool` it never pads: ``input_bins`` must be ``>= n_bins`` (raises
-    otherwise). Use when you want to keep exactly the central ``n_bins`` and treat a short
+    Unlike `FlattenPool` it never pads: `input_bins` must be `>= n_bins` (raises
+    otherwise). Use when you want to keep exactly the central `n_bins` and treat a short
     input as a configuration error rather than silently padding.
     """
 
@@ -239,19 +239,19 @@ class CenterCropPool(PoolingStrategy):
 
 
 class AdaptiveAvgPoolFlatten(PoolingStrategy):
-    """Adaptive-average-pool the bin axis to a fixed ``output_bins``, then flatten ->
-    ``(B, output_bins * in_channels)``.
+    """Adaptive-average-pool the bin axis to a fixed `output_bins`, then flatten ->
+    `(B, output_bins * in_channels)`.
 
-    Resamples any ``input_bins`` to ``output_bins`` (no crop/pad edge loss), so it tolerates
+    Resamples any `input_bins` to `output_bins` (no crop/pad edge loss), so it tolerates
     a varying bin count while still keeping some positional resolution, and flattens the
-    result (hence the ``Flatten`` suffix — it is not a mean).
+    result (hence the `Flatten` suffix — it is not a mean).
 
-    With a ``bin_mask``, each row must contain one non-empty contiguous valid span
-    (``True`` = content). Each sample is pooled over that span only, then the fixed-width
+    With a `bin_mask`, each row must contain one non-empty contiguous valid span
+    (`True` = content). Each sample is pooled over that span only, then the fixed-width
     results are stacked. Padding of otherwise identical bin representations cannot change
     the pooled result, but this cannot undo alignment or boundary effects from an encoder
     that has already processed padded sequences. Partial edge bins retained by the caller
-    are part of the span. ``None`` preserves the original behavior and pools every input bin.
+    are part of the span. `None` preserves the original behavior and pools every input bin.
     """
 
     @classmethod

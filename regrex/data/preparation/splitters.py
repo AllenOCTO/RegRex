@@ -1,10 +1,10 @@
-"""Pluggable split strategies for :class:`~regrex.data.loading.sequence_table.SequenceTableDataModule`.
+"""Pluggable split strategies for `SequenceTableDataModule`.
 
-Each strategy is a ``@dataclass`` that validates its own parameters in ``__post_init__``
-and implements :class:`Splitter`.  Pass an instance as the ``splitter`` argument to the
+Each strategy is a `@dataclass` that validates its own parameters in `__post_init__`
+and implements `Splitter`.  Pass an instance as the `splitter` argument to the
 datamodule — the module has no split-specific parameters of its own.
 
-Adding a new strategy: one new :class:`Splitter` subclass + one config preset.
+Adding a new strategy: one new `Splitter` subclass + one config preset.
 No edits to the datamodule are needed.
 """
 
@@ -30,13 +30,13 @@ def _fail(exc_type: type[Exception], message: str) -> NoReturn:
 
 
 class SplitIndices(NamedTuple):
-    """Row indices produced by :meth:`Splitter.split`.
+    """Row indices produced by `Splitter.split()`.
 
     Attributes:
         train: Integer row indices for the training split.
         val: Integer row indices for the validation split.
-        test: Integer row indices for the test split, or ``None`` when the strategy
-            defines no test split (``KFoldSplitter`` and ``RandomSplitter``).
+        test: Integer row indices for the test split, or `None` when the strategy
+            defines no test split (`KFoldSplitter` and `RandomSplitter`).
     """
 
     train: np.ndarray
@@ -45,11 +45,11 @@ class SplitIndices(NamedTuple):
 
 
 class Splitter(ABC):
-    """Strategy that maps a loaded ``DataFrame`` to train/val/test row indices.
+    """Strategy that maps a loaded `DataFrame` to train/val/test row indices.
 
-    Subclass and implement :meth:`split`.  All concrete splitters are ``@dataclass``\\s
-    that validate their own parameters in ``__post_init__``, so misconfiguration is
-    caught at construction time (i.e. at Hydra ``instantiate`` time, before any data is
+    Subclass and implement `split()`.  All concrete splitters are `@dataclass`\\s
+    that validate their own parameters in `__post_init__`, so misconfiguration is
+    caught at construction time (i.e. at Hydra `instantiate` time, before any data is
     touched).  Illegal parameter combinations are structurally impossible rather than
     detected by cross-parameter guards.
     """
@@ -58,18 +58,18 @@ class Splitter(ABC):
     def split(self, df: pd.DataFrame, *, stratify_labels: np.ndarray | None, seed: int) -> SplitIndices:
         """Return row indices for train/val/test splits.
 
-        Contract for every strategy, built in or custom: read ``df`` only (never mutate it or
-        the labels), be deterministic for ``seed``, and return 1-D integer arrays of distinct row
-        positions in ``[0, len(df))`` with no row in two splits. The order within an array is the
+        Contract for every strategy, built in or custom: read `df` only (never mutate it or
+        the labels), be deterministic for `seed`, and return 1-D integer arrays of distinct row
+        positions in `[0, len(df))` with no row in two splits. The order within an array is the
         order a per-split dataset serves. A row in no array is left out by the configured
         preparation and rejected by strict export. Returned membership is validated by
-        :func:`split_assignments`; the strategy need not re-validate it.
+        `split_assignments()`; the strategy need not re-validate it.
 
         Args:
             df: The full (already-cleaned) table.  Strategies read only the columns
-                returned by :meth:`extra_columns` from it.
+                returned by `extra_columns()` from it.
             stratify_labels: Integer class labels of the rows (classification);
-                ``None`` for regression.  Strategies that do not stratify ignore this
+                `None` for regression.  Strategies that do not stratify ignore this
                 argument.
             seed: Global random seed forwarded from the datamodule.
         """
@@ -83,7 +83,7 @@ class Splitter(ABC):
         return []
 
     def describe(self) -> str:
-        """One-line label used in ``setup()`` log messages and error text."""
+        """One-line label used in `setup()` log messages and error text."""
         return type(self).__name__
 
 
@@ -91,8 +91,8 @@ class Splitter(ABC):
 class KFoldSplitter(Splitter):
     """Stratified (classification) or plain (regression) K-fold cross-validation.
 
-    Fold ``fold`` is held out as validation; the remaining ``n_splits - 1`` folds train.
-    Across all ``n_splits`` folds, the validation sets partition the dataset exactly once
+    Fold `fold` is held out as validation; the remaining `n_splits - 1` folds train.
+    Across all `n_splits` folds, the validation sets partition the dataset exactly once
     (no overlap, full coverage) — suitable for out-of-fold prediction.
     """
 
@@ -128,10 +128,10 @@ class KFoldSplitter(Splitter):
 class RandomSplitter(Splitter):
     """N independent random train/val draws of fixed fractional size.
 
-    Each of the ``n_splits`` draws is a fresh stratified (classification) or plain
-    (regression) random split; ``fold`` selects which draw to use.
+    Each of the `n_splits` draws is a fresh stratified (classification) or plain
+    (regression) random split; `fold` selects which draw to use.
 
-    Unlike :class:`KFoldSplitter`, draws are **independent** and the validation sets
+    Unlike `KFoldSplitter`, draws are **independent** and the validation sets
     are **not disjoint** across folds — do not pool validation predictions across folds
     as out-of-fold coverage.  Use this strategy to average multiple random 80/20 splits
     and estimate variance without the exhaustive-coverage constraint of K-fold.
@@ -177,16 +177,16 @@ class ColumnSplitter(Splitter):
     """Assign rows to train/val/test by string values in a CSV column.
 
     Suitable for any pre-defined split: MPRA cross-validation folds mapped to
-    train/val/test labels, species-stratified holdout (mouse rows → ``"train"``, human
-    rows → ``"val"``), or temporally-ordered splits.
+    train/val/test labels, species-stratified holdout (mouse rows → `"train"`, human
+    rows → `"val"`), or temporally-ordered splits.
 
-    ``split_column`` is a required field — constructing ``ColumnSplitter`` without it
-    is a ``TypeError``, so the "split_column set but wrong mode" footgun from the
+    `split_column` is a required field — constructing `ColumnSplitter` without it
+    is a `TypeError`, so the "split_column set but wrong mode" footgun from the
     flat-params API is structurally impossible.
 
     By default values are matched after trimming whitespace and ignoring case, and rows
     whose value matches no label are dropped from every split with a warning (the
-    in-memory datamodules' behavior). ``strict=True`` matches values exactly and fails on
+    in-memory datamodules' behavior). `strict=True` matches values exactly and fails on
     the first unknown value, so a stored split keeps every row and its literal label.
     """
 
@@ -243,19 +243,19 @@ class ColumnSplitter(Splitter):
 
 
 def split_assignments(split: SplitIndices, n_rows: int, *, label: str, allow_unassigned: bool = False) -> np.ndarray:
-    """Per-row ``train``/``val``/``test`` assignments in source order from a strategy's indices.
+    """Per-row `train`/`val`/`test` assignments in source order from a strategy's indices.
 
-    Verifies that every index is in ``[0, n_rows)`` and that no row is assigned twice. By default
+    Verifies that every index is in `[0, n_rows)` and that no row is assigned twice. By default
     every row must be assigned, so a stored split keeps each source row exactly once; with
-    ``allow_unassigned`` a row no split claims (a tolerant :class:`ColumnSplitter` drops unknown
-    values) is returned as ``""`` for the caller to report and exclude.
+    `allow_unassigned` a row no split claims (a tolerant `ColumnSplitter` drops unknown
+    values) is returned as `""` for the caller to report and exclude.
 
     Returns:
-        A ``str`` object array of shape ``(n_rows,)``.
+        A `str` object array of shape `(n_rows,)`.
 
     Raises:
         ValueError: An index is out of bounds, a row appears in two splits, or (unless
-            ``allow_unassigned``) a row is unassigned.
+            `allow_unassigned`) a row is unassigned.
     """
     assignments = np.full(n_rows, "", dtype=object)
     for name, indices in (("train", split.train), ("val", split.val), ("test", split.test)):
@@ -304,8 +304,8 @@ def check_stratified_folds(labels: npt.NDArray[np.int64], num_classes: int, spli
     """Reject a stratified K-fold split that some class is too small to fill.
 
     Raises:
-        ValueError: ``splitter`` is a :class:`~regrex.data.preparation.splitters.KFoldSplitter` and the smallest
-            class has fewer samples than ``n_splits``.
+        ValueError: `splitter` is a `KFoldSplitter` and the smallest
+            class has fewer samples than `n_splits`.
     """
     if not isinstance(splitter, KFoldSplitter):
         return

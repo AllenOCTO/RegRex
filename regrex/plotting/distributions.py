@@ -51,7 +51,7 @@ def plot_distributions(
             Singleton/constant box groups use Matplotlib's degenerate box; violin groups use a
             horizontal mark at the value instead of estimating a density. Inputs are not modified.
         labels: One ordered display label per group, including any caller-computed sample counts.
-        kind: ``"box"`` or ``"violin"``.
+        kind: `"box"` or `"violin"`.
         colors: One colour per group; defaults to the shared ordered palette. Repeat a signal
             colour for groups with the same meaning.
         showmedians: Draw medians. showmeans: Draw means.
@@ -65,12 +65,12 @@ def plot_distributions(
         width: Box/violin width in group units, greater than zero and at most one.
         alpha: Body opacity. label_rotation: X tick rotation in degrees.
         xlabel: X label. ylabel: Y label. title: Axes title.
-        ax: Existing axes; a styled figure is created when ``None``.
+        ax: Existing axes; a styled figure is created when `None`.
         figsize: Figure size when a figure is created.
         max_points: Warning budget for the optional overlay (no points are removed).
 
     Returns:
-        The figure holding the axes. Positions are ``1 … len(labels)``.
+        The figure holding the axes. Positions are `1 … len(labels)`.
     """
     if kind not in ("box", "violin"):
         msg = f"kind must be 'box' or 'violin', got {kind!r}"

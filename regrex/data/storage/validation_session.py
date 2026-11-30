@@ -18,9 +18,9 @@ from regrex.data.storage.validation import VALIDATION_ATTR
 class ValidationReport:
     """Work and outcomes for one setup operation, not a reusable integrity certificate.
 
-    ``statuses`` records executed full checks; ``reused_annotations`` records entries
+    `statuses` records executed full checks; `reused_annotations` records entries
     covered by an accepted proof instead. Neither includes presence-only reads.
-    ``completed`` means setup succeeded, not that this process performed full checks.
+    `completed` means setup succeeded, not that this process performed full checks.
     """
 
     store_path: str

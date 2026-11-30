@@ -4,31 +4,32 @@
 
 The canonical encoding for DNA sequences used throughout the codebase.
 
-::: regrex.utils.sequence_encoding
-    options:
-      show_source: true
-      members_order: source
+<!-- autosummary:
+regrex.utils.sequence_encoding.*
+-->
 
 ## Logger
 
-::: regrex.utils.logger
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.utils.logger.setup_logger
+regrex.utils.logger.enable_stats
+regrex.utils.logger.get_system_stats
+-->
 
 ## Sequence utilities
 
-::: regrex.utils.sequence_utils
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.utils.sequence_utils.*
+-->
 
 ## Track utilities
 
-::: regrex.utils.track_utils
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.utils.track_utils.*
+-->
 
 ## Versioning
 
-::: regrex.utils.versioning
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.utils.versioning.*
+-->

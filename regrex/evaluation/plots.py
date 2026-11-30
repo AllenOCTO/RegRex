@@ -1,7 +1,7 @@
 """Plotting helpers for validated-enhancer evaluation outputs.
 
 Most plots derive from the per-row results table produced by
-:func:`regrex.evaluation.validated_enhancers.run_validated_enhancer_eval`.
+`regrex.evaluation.validated_enhancers.run_validated_enhancer_eval()`.
 The cell-type x enhancer prediction-heatmap helpers at the bottom of this module
 work directly from a model's per-enhancer score matrix instead.
 """
@@ -54,8 +54,8 @@ def plot_confusion(per_row: pd.DataFrame, out: Path) -> None:
     """Row-normalized confusion heatmap: target label vs predicted target label.
 
     Both axes use the set of target labels in sorted order. The predicted top-1
-    track is mapped to its target label via ``predicted_top1_target_label``
-    (populated in :mod:`regrex.evaluation.validated_enhancers`); a
+    track is mapped to its target label via `predicted_top1_target_label`
+    (populated in `regrex.evaluation.validated_enhancers`); a
     track outside the target_to_track mapping falls back to the track name.
     """
     predicted_col = (
@@ -98,7 +98,7 @@ def plot_confusion(per_row: pd.DataFrame, out: Path) -> None:
 def plot_roc_overall(per_row_full: pd.DataFrame, out: Path, model_col: str = "model") -> None:
     """Overall ROC of best_target_score vs is_positive.
 
-    When ``model_col`` is present in ``per_row_full`` and contains more than
+    When `model_col` is present in `per_row_full` and contains more than
     one distinct value, one curve is drawn per model; otherwise a single
     overall curve is drawn. Models (or the full table) with only one class
     present are skipped.
@@ -246,14 +246,14 @@ def plot_accuracy_per_celltype_by_model(per_row_full: pd.DataFrame, out: Path, m
     """Grouped bar chart of per cell type top-1 accuracy, one bar per model.
 
     A row is a hit when its predicted top-1 track is among the row's target
-    tracks (see :func:`_annotate_hits`); accuracy is the mean hit rate per
-    ``(model, target cell type)``. Cell types a model has no rows for are left
+    tracks (see `_annotate_hits()`); accuracy is the mean hit rate per
+    `(model, target cell type)`. Cell types a model has no rows for are left
     blank for that model. Gives an overall view of where each model — including
     a measured-signal oracle — succeeds across cell types.
 
     Args:
-        per_row_full: Combined per-row table across models (needs ``model_col``,
-            ``target_label``, ``predicted_top1_track``, and ``target_tracks``).
+        per_row_full: Combined per-row table across models (needs `model_col`,
+            `target_label`, `predicted_top1_track`, and `target_tracks`).
         out: Output PNG path.
         model_col: Column identifying the model.
     """
@@ -312,11 +312,11 @@ def plot_validated_enhancer_results(per_row: pd.DataFrame, output_dir: Path) -> 
     """Generate validated-enhancer plots: confusion, ROC overall/per-cell-type, and min-gap violin.
 
     The confusion and min-gap plots are restricted to true-positive rows when
-    ``is_positive`` is available. ROC plots use the full per-row table because
+    `is_positive` is available. ROC plots use the full per-row table because
     AUROC requires both classes.
 
     Args:
-        per_row: DataFrame produced by ``run_validated_enhancer_eval``.
+        per_row: DataFrame produced by `run_validated_enhancer_eval`.
         output_dir: Directory where PNGs are written; created if missing.
 
     Returns:
@@ -381,11 +381,11 @@ class PredictionMatrix:
     """Cell-type x enhancer prediction matrix.
 
     Attributes:
-        scores: ``(n_celltypes, n_enhancers)`` float array of predicted scores.
+        scores: `(n_celltypes, n_enhancers)` float array of predicted scores.
         celltypes: Row labels — the model's output track names.
         enhancer_ids: Column labels — one identifier per enhancer.
         target_labels: Annotated target cell type for each enhancer column,
-            parallel to ``enhancer_ids``.
+            parallel to `enhancer_ids`.
     """
 
     scores: np.ndarray
@@ -398,8 +398,8 @@ class PredictionMatrix:
 class GroupSpan:
     """A contiguous run of columns sharing one target label.
 
-    ``[start, end)`` is a half-open column-index interval into
-    :attr:`PredictionMatrix.scores`.
+    `[start, end)` is a half-open column-index interval into
+    `PredictionMatrix.scores`.
     """
 
     label: str
@@ -413,23 +413,23 @@ def build_prediction_matrix(
     enhancer_ids: list[str],
     target_labels: list[str],
 ) -> PredictionMatrix:
-    """Assemble a :class:`PredictionMatrix` from per-enhancer scores.
+    """Assemble a `PredictionMatrix` from per-enhancer scores.
 
     Args:
-        scores: ``(n_enhancers, n_celltypes)`` score array (the layout returned
+        scores: `(n_enhancers, n_celltypes)` score array (the layout returned
             by the validated-enhancer scorer); transposed internally so cell
             types index the rows. A torch tensor is accepted and moved to CPU.
-        celltypes: Model track names, length ``n_celltypes``.
-        enhancer_ids: Enhancer identifiers, length ``n_enhancers``.
+        celltypes: Model track names, length `n_celltypes`.
+        enhancer_ids: Enhancer identifiers, length `n_enhancers`.
         target_labels: Annotated target cell type per enhancer, length
-            ``n_enhancers``.
+            `n_enhancers`.
 
     Returns:
-        A :class:`PredictionMatrix` with ``scores`` of shape
-        ``(n_celltypes, n_enhancers)``.
+        A `PredictionMatrix` with `scores` of shape
+        `(n_celltypes, n_enhancers)`.
 
     Raises:
-        ValueError: If ``scores`` is not 2-D or any label length disagrees with
+        ValueError: If `scores` is not 2-D or any label length disagrees with
             the score array.
     """
     if hasattr(scores, "detach"):  # torch.Tensor
@@ -471,10 +471,10 @@ def sort_celltypes(matrix: PredictionMatrix) -> PredictionMatrix:
 
 
 def order_enhancers_by_target(matrix: PredictionMatrix) -> tuple[PredictionMatrix, list[GroupSpan]]:
-    """Sort columns by ``(target_label, enhancer_id)`` and return group spans.
+    """Sort columns by `(target_label, enhancer_id)` and return group spans.
 
     Returns:
-        The reordered matrix and one :class:`GroupSpan` per contiguous run of
+        The reordered matrix and one `GroupSpan` per contiguous run of
         equal target labels, in column order.
     """
     order = sorted(
@@ -502,11 +502,11 @@ def normalize_scores(scores: np.ndarray, mode: NormalizeMode) -> tuple[np.ndarra
     """Normalize the heatmap values, returning the array and a colorbar label.
 
     Modes:
-        ``none``: raw predicted scores (no transform).
-        ``per_enhancer``: z-score each enhancer column across cell types — makes
+        `none`: raw predicted scores (no transform).
+        `per_enhancer`: z-score each enhancer column across cell types — makes
             which cell type a model favors per enhancer comparable across
             enhancers with different baseline magnitudes.
-        ``per_celltype``: z-score each cell-type row across enhancers.
+        `per_celltype`: z-score each cell-type row across enhancers.
 
     Columns/rows with zero variance map to all-zeros to avoid division by zero.
     """
@@ -528,7 +528,7 @@ def normalize_scores(scores: np.ndarray, mode: NormalizeMode) -> tuple[np.ndarra
 
 
 def matrix_to_dataframe(matrix: PredictionMatrix) -> pd.DataFrame:
-    """Return the matrix as a DataFrame with a ``(target_label, enhancer_id)`` column index."""
+    """Return the matrix as a DataFrame with a `(target_label, enhancer_id)` column index."""
     columns = pd.MultiIndex.from_arrays(
         [matrix.target_labels, matrix.enhancer_ids],
         names=["target_label", "enhancer_id"],
@@ -547,15 +547,15 @@ def plot_prediction_heatmap(
     dpi: int = 300,
     max_xticklabels: int = 60,
 ) -> Path:
-    """Render a cell-type x enhancer heatmap to ``output_path``.
+    """Render a cell-type x enhancer heatmap to `output_path`.
 
     Rows are the model's predicted cell types; columns are enhancers grouped by
     annotated target cell type (drawn as a top axis with white separators).
     Enhancer identifiers are shown on the bottom axis only when there are at
-    most ``max_xticklabels`` columns.
+    most `max_xticklabels` columns.
 
     Returns:
-        ``output_path``.
+        `output_path`.
     """
     values, cbar_label = normalize_scores(matrix.scores, normalize)
     n_rows, n_cols = values.shape

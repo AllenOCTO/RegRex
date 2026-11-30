@@ -2,29 +2,29 @@
 
 Loads a table (CSV/TSV) of DNA sequences paired with a categorical label column and
 serves integer-encoded sequences with one-hot targets for finetuning a GAP/scalar
-classifier (e.g. DilatedCNN) with ``CrossEntropyLoss`` and the classification metrics.
+classifier (e.g. DilatedCNN) with `CrossEntropyLoss` and the classification metrics.
 
 Table reading, splitting, and dataloaders come from
-:class:`~regrex.data.loading.sequence_table.SequenceTableDataModule`; this module supplies the
+`SequenceTableDataModule`; this module supplies the
 categorical target hooks. Encoding is delegated to
-:class:`~regrex.data.inputs.labeled_sequence_data.LabeledSequenceData`
-(a :class:`~regrex.data.inputs.sequence_data.SequenceData` subclass), so it reuses the shared
+`LabeledSequenceData`
+(a [`SequenceData`][regrex.data.inputs.sequence_data.SequenceData] subclass), so it reuses the shared
 crop/pad/validate path. Two conventions keep it compatible with the existing training
 pipeline unchanged:
 
-* Padding uses ``N`` (``pad_value=N_INDEX``, one-hot ``[0, 0, 0, 0]``) rather than
-  ``-1``. Masked pooling has since landed: a GAP model excludes fill from its pool via
-  ``content_mask`` (so short sequences are no longer diluted) and the loss-side bin
+* Padding uses `N` (`pad_value=N_INDEX`, one-hot `[0, 0, 0, 0]`) rather than
+  `-1`. Masked pooling has since landed: a GAP model excludes fill from its pool via
+  `content_mask` (so short sequences are no longer diluted) and the loss-side bin
   mask keeps a single-bin sample on any content (so it is no longer dropped). The pad
-  value therefore no longer affects masking; ``N`` padding is retained only pending the
+  value therefore no longer affects masking; `N` padding is retained only pending the
   follow-up flip to the pad-token.
-* Targets are shaped ``(1, C)`` (one bin, C classes) so ``process_single_batch``'s
-  crop/mask path is a no-op and ``select_valid_bins`` yields ``(B, C)`` logits and
-  one-hot targets — exactly what ``CrossEntropyLoss`` (class-probability targets)
+* Targets are shaped `(1, C)` (one bin, C classes) so `process_single_batch`'s
+  crop/mask path is a no-op and `select_valid_bins` yields `(B, C)` logits and
+  one-hot targets — exactly what `CrossEntropyLoss` (class-probability targets)
   expects.
 
-The split strategy is a :class:`~regrex.data.preparation.splitters.Splitter` passed at construction.
-See :mod:`regrex.data.preparation.splitters` for built-in strategies.
+The split strategy is a `Splitter` passed at construction.
+See `regrex.data.preparation.splitters` for built-in strategies.
 """
 
 from __future__ import annotations
@@ -41,10 +41,10 @@ logger = setup_logger(__name__)
 
 
 class SequenceClassificationDataset(SequenceItemDataset):
-    """Per-item classification dataset over an in-memory :class:`~regrex.data.inputs.labeled_sequence_data.LabeledSequenceData`.
+    """Per-item classification dataset over an in-memory `LabeledSequenceData`.
 
-    ``target`` is the one-hot class ``(1, C)`` float32 and ``celltype_names`` are the class names.
-    The table datamodule serves prepared arrays through :class:`SequenceItemDataset` directly; this
+    `target` is the one-hot class `(1, C)` float32 and `celltype_names` are the class names.
+    The table datamodule serves prepared arrays through `SequenceItemDataset` directly; this
     class adapts an independently built container.
     """
 
@@ -55,8 +55,8 @@ class SequenceClassificationDataset(SequenceItemDataset):
 class SequenceClassificationDataModule(SequenceTableDataModule):
     """Sequence-to-label classification from a CSV/TSV table.
 
-    The split strategy is a required :class:`~regrex.data.preparation.splitters.Splitter` instance; the
-    Hydra config layer defaults it to :class:`~regrex.data.preparation.splitters.KFoldSplitter`.
+    The split strategy is a required `Splitter` instance; the
+    Hydra config layer defaults it to `KFoldSplitter`.
     """
 
     def __init__(
@@ -79,12 +79,12 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
         """Initialize the data module.
 
         Args:
-            table_path: Path to a ``.csv`` or ``.tsv``/``.tab`` table.
+            table_path: Path to a `.csv` or `.tsv`/`.tab` table.
             sequence_column: Column holding DNA strings.
             label_column: Column holding categorical labels.
             input_length: Model input length; sequences are center cropped/padded to it.
-            splitter: Split strategy.  See :mod:`regrex.data.preparation.splitters`.
-            class_names: Fixed class order (e.g. ordinal). If ``None``, sorted unique
+            splitter: Split strategy.  See `regrex.data.preparation.splitters`.
+            class_names: Fixed class order (e.g. ordinal). If `None`, sorted unique
                 labels are used. Every observed label must appear here.
             batch_size: Samples per batch.
             num_workers: DataLoader worker processes.
@@ -93,9 +93,9 @@ class SequenceClassificationDataModule(SequenceTableDataModule):
                 batch breaking BatchNorm in train mode. Ignored for validation.
             seed: Seed forwarded to the splitter for reproducibility.
             species: Species tag; inert for this single-species classifier but read
-                by ``train.py`` (``cfg.data.species``) for interface parity.
-            mode: Must be ``"single-species"``; classification uses the single-species
-                training path. Accepted so ``cfg.mode = ${data.mode}`` resolves.
+                by `train.py` (`cfg.data.species`) for interface parity.
+            mode: Must be `"single-species"`; classification uses the single-species
+                training path. Accepted so `cfg.mode = ${data.mode}` resolves.
         """
         super().__init__(
             table_path=table_path,

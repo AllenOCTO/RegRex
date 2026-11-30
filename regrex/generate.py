@@ -20,15 +20,15 @@ logger = setup_logger(__name__, level="DEBUG")
 
 
 def _detached_generator_config(cfg: DictConfig) -> DictConfig:
-    """Resolve the generator subtree against the config root and drop ``models``.
+    """Resolve the generator subtree against the config root and drop `models`.
 
-    ``cfg.generator`` may hold absolute interpolations (``${fill}``, ``${seed}``)
-    and Hydra resolvers (``${hydra:runtime.output_dir}``). Both need the live
+    `cfg.generator` may hold absolute interpolations (`${fill}`, `${seed}`)
+    and Hydra resolvers (`${hydra:runtime.output_dir}`). Both need the live
     config root and the active Hydra job, so resolution happens here, while the
     subtree is still attached and the job is still running, rather than inside
-    ``instantiate``.
+    `instantiate`.
 
-    ``models`` is excluded because the oracle models are instantiated separately
+    `models` is excluded because the oracle models are instantiated separately
     and passed to the generator as a keyword argument; leaving the configs in
     place would build every model a second time.
     """
@@ -45,10 +45,10 @@ def _detached_generator_config(cfg: DictConfig) -> DictConfig:
 def _replayable_config(cfg: DictConfig) -> dict:
     """Resolve the run's own settings for the durable record.
 
-    Hydra's ``hydra`` subtree is excluded: it is runtime bookkeeping rather than
+    Hydra's `hydra` subtree is excluded: it is runtime bookkeeping rather than
     the scientific settings, and resolving it outside a sweep fails on
-    ``hydra.sweep.subdir``, which interpolates the job number a single run has
-    never defined. Hydra already saves its own config under ``.hydra/``.
+    `hydra.sweep.subdir`, which interpolates the job number a single run has
+    never defined. Hydra already saves its own config under `.hydra/`.
     """
     own = OmegaConf.create({key: value for key, value in cfg.items() if key != "hydra"})
     return canonical_config(own)

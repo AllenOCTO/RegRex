@@ -20,7 +20,7 @@ def _format_metric_value(value: float | int) -> str:
     Returns
     -------
     str
-        ``"%.4f"``-formatted string for floats, plain string for integers.
+        `"%.4f"`-formatted string for floats, plain string for integers.
     """
     if isinstance(value, float):
         return f"{value:.4f}"
@@ -41,34 +41,34 @@ def generate_model_card(
     """Generate a minimal HuggingFace model card from checkpoint hyperparameters.
 
     Extracts architecture, target names, and training metadata from the
-    Lightning checkpoint's ``hyper_parameters`` dict and renders them with a
-    Jinja2 template located at ``regrex/hub/templates/model_card.md.j2``.
+    Lightning checkpoint's `hyper_parameters` dict and renders them with a
+    Jinja2 template located at `regrex/hub/templates/model_card.md.j2`.
 
     Parameters
     ----------
     checkpoint_path : str or Path
-        Path to the Lightning ``.ckpt`` file.
+        Path to the Lightning `.ckpt` file.
     repo_id : str
-        HuggingFace repository ID (e.g. ``"org/model-name"``).
+        HuggingFace repository ID (e.g. `"org/model-name"`).
     description : str or None
         Optional model description to include in the card.
     tags : list of str or None
         Additional tags for the model card metadata. Values are emitted as
         bare YAML scalars, so avoid characters that break YAML block sequences:
-        ``[``, ``{``, ``&``, ``*``, ``!``, and leading ``#``. Alphanumeric
-        strings and ``language:en``-style colon tags are safe.
+        `[`, `{`, `&`, `*`, `!`, and leading `#`. Alphanumeric
+        strings and `language:en`-style colon tags are safe.
     metrics : dict of str to float or None
         Training/validation metrics to include in the card.
     license : str or None
-        SPDX identifier or ``"other"`` for a custom license, emitted as the
-        ``license`` card-metadata field. For a custom license, set this to
-        ``"other"`` and provide ``license_name``/``license_link``.
+        SPDX identifier or `"other"` for a custom license, emitted as the
+        `license` card-metadata field. For a custom license, set this to
+        `"other"` and provide `license_name`/`license_link`.
     license_name : str or None
         Human-readable license name, required by HuggingFace when
-        ``license="other"``.
+        `license="other"`.
     license_link : str or None
-        Link to the license text (a repo-relative filename such as ``"LICENSE"``
-        or a URL), used with ``license="other"``.
+        Link to the license text (a repo-relative filename such as `"LICENSE"`
+        or a URL), used with `license="other"`.
 
     Returns
     -------
@@ -132,12 +132,12 @@ def _extract_hyperparameters(checkpoint_path: Path) -> dict[str, Any]:
     Parameters
     ----------
     checkpoint_path : Path
-        Path to the ``.ckpt`` file.
+        Path to the `.ckpt` file.
 
     Returns
     -------
     dict
-        The ``hyper_parameters`` dict from the checkpoint, or empty dict
+        The `hyper_parameters` dict from the checkpoint, or empty dict
         if not found.
     """
     import torch
@@ -149,7 +149,7 @@ def _extract_hyperparameters(checkpoint_path: Path) -> dict[str, Any]:
 def _get_architecture(hparams: dict[str, Any]) -> str | None:
     """Extract architecture name from checkpoint hyperparameters.
 
-    Looks for ``model_config._target_`` and extracts the class/function name.
+    Looks for `model_config._target_` and extracts the class/function name.
 
     Parameters
     ----------

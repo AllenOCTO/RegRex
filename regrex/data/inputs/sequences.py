@@ -549,14 +549,14 @@ class GenomicRegionProvider(SequenceProvider):
 
 
 class SequenceDataProvider(SequenceProvider):
-    """Serve one sequence from a :class:`~regrex.data.inputs.base.BaseSequenceData` container.
+    """Serve one sequence from a [`BaseSequenceData`][regrex.data.inputs.base.BaseSequenceData] container.
 
-    Converts the selected row from container layout ``(N, L, 4)`` to generation
-    layout ``(1, 4, L)``. Encoding, padding and cropping are handled by the container.
+    Converts the selected row from container layout `(N, L, 4)` to generation
+    layout `(1, 4, L)`. Encoding, padding and cropping are handled by the container.
     An explicit *index* is required when the container contains multiple sequences.
 
-    Preserves the container's authoritative content mask. Padding uses ``0.25``
-    per base, distinct from ``N`` (all zeros).
+    Preserves the container's authoritative content mask. Padding uses `0.25`
+    per base, distinct from `N` (all zeros).
 
     Parameters
     ----------
@@ -596,7 +596,7 @@ class SequenceDataProvider(SequenceProvider):
         return self.seq_data.content_mask[self.index : self.index + 1]
 
     def get_sequences(self, batch_size: int = 1) -> torch.Tensor:
-        """Return the selected sequence repeated *batch_size* times, shape ``(batch_size, 4, L)``."""
+        """Return the selected sequence repeated *batch_size* times, shape `(batch_size, 4, L)`."""
         one_hot = self.seq_data[self.index].one_hot  # (1, L, 4)
         channels_first = one_hot.permute(0, 2, 1).contiguous()
         if batch_size == 1:

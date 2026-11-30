@@ -17,7 +17,7 @@ logger = setup_logger(__name__)
 
 
 def _stringify_list_columns(df: pd.DataFrame) -> pd.DataFrame:
-    """Return a copy of ``df`` with list-valued cells joined with ``;`` for CSV output."""
+    """Return a copy of `df` with list-valued cells joined with `;` for CSV output."""
     out = df.copy()
     for col in out.columns:
         if out[col].dtype == object and out[col].map(lambda v: isinstance(v, list)).any():
@@ -26,9 +26,9 @@ def _stringify_list_columns(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def write_table(df: pd.DataFrame, output_dir: Path, name: str) -> Path:
-    """Write ``df`` to ``{output_dir}/{name}.parquet`` and ``{output_dir}/{name}.csv``.
+    """Write `df` to `{output_dir}/{name}.parquet` and `{output_dir}/{name}.csv`.
 
-    List-valued columns are joined with ``;`` in the CSV for readability;
+    List-valued columns are joined with `;` in the CSV for readability;
     parquet preserves the native list dtype.
 
     Args:
@@ -55,7 +55,7 @@ def write_summary(
     """Write Stage 1 evaluation results to parquet and CSV.
 
     Args:
-        results_df: Tidy DataFrame from :func:`run_evaluation`.
+        results_df: Tidy DataFrame from `run_evaluation()`.
         output_dir: Directory to write artifacts to.
 
     Returns:
@@ -70,15 +70,15 @@ def write_validated_enhancer_summary(
 ) -> None:
     """Write the combined validated-enhancer tables and overall comparison plots.
 
-    Writes ``validated_enhancers__summary``, ``validated_enhancers__per_row``,
-    ``validated_enhancers__skipped`` and ``validated_enhancers__row_accounting``
+    Writes `validated_enhancers__summary`, `validated_enhancers__per_row`,
+    `validated_enhancers__skipped` and `validated_enhancers__row_accounting`
     (parquet + CSV each), plus a per-cell-type top-1 accuracy bar chart across
-    models at ``plots/accuracy_per_celltype_by_model.png``. When the per-row table spans
+    models at `plots/accuracy_per_celltype_by_model.png`. When the per-row table spans
     more than one model, also renders an overlay ROC of all models at
-    ``plots/roc_overall.png`` for direct comparison.
+    `plots/roc_overall.png` for direct comparison.
 
     Args:
-        result: Combined result from :func:`run_evaluation` for a
+        result: Combined result from `run_evaluation()` for a
             validated-enhancer manifest.
         output_dir: Root directory for eval artifacts.
     """
@@ -105,12 +105,12 @@ def log_to_wandb(
     """Log evaluation metrics to W&B.
 
     Creates a new W&B run (or resumes) and logs each metric row as a summary value keyed as
-    ``eval__{metric}__{model}__{split}``, extended with ``__{species}`` for rows carrying a head
-    identity and ``__{reporting_space}`` when present, so multi-species heads and the same entry
+    `eval__{metric}__{model}__{split}`, extended with `__{species}` for rows carrying a head
+    identity and `__{reporting_space}` when present, so multi-species heads and the same entry
     scored in model vs coverage space do not overwrite each other.
 
     Args:
-        results_df: Tidy DataFrame from :func:`run_evaluation`.
+        results_df: Tidy DataFrame from `run_evaluation()`.
         project: W&B project name.
         run_name: Optional run name.
     """

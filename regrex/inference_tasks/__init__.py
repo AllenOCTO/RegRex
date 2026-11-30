@@ -1,7 +1,7 @@
 """Inference task runners.
 
 Each module implements a single inference task (embeddings, contributions, etc.).
-The entry point in ``inference.py`` dispatches to the appropriate runner.
+The entry point in `inference.py` dispatches to the appropriate runner.
 """
 
 from regrex.inference_tasks.contributions import run_contributions

@@ -2,30 +2,30 @@
 
 ## Manifest
 
-::: regrex.evaluation.manifest
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.evaluation.manifest.*
+-->
 
 ## Metrics Registry
 
-::: regrex.evaluation.metrics_registry
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.evaluation.metrics_registry.*
+-->
 
 ## Predictor
 
-::: regrex.evaluation.predictor
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.evaluation.predictor.*
+-->
 
 ## Evaluator
 
-::: regrex.evaluation.evaluator
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.evaluation.evaluator.*
+-->
 
 ## Reporter
 
-::: regrex.evaluation.reporter
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.evaluation.reporter.*
+-->
