@@ -12,12 +12,13 @@ The general Allen Institute AI Hub and OCTO AI use [Beaker](https://beaker-docs.
 
 ## Overview
 
-We maintain two Docker images, both built on `ai1-fab/cuda12.8-dev-ubuntu22.04-notorch`:
+We maintain three Docker images, all built on `ai1-fab/cuda12.8-dev-ubuntu22.04-notorch`:
 
 | Image | Purpose | Includes repo? | Use case |
 |-------|---------|----------------|----------|
 | `rr-session` | Interactive sessions | No | Development, debugging, exploration |
 | `rr-experiment` | Experiments | Yes (`main` branch, `uv sync` pre-run) | Training runs, generation, evaluation |
+| `rr-experiment-flash-attn` | Experiments with flash-attn | Yes (`rr-experiment` plus `flash-attn`) | Borzoi runs with `use_flash_attention=true` |
 
 !!! note
     `rr-session` is intentionally minimal — install your Python environment via `uv sync` inside the container and keep it persistent across sessions in your home directory. `rr-experiment` ships with the repo and dependencies pre-installed at `/work/RegRex`. The image contains no GitHub credential; inject `RR_GITHUB_TOKEN` into a task as `GITHUB_TOKEN` when fetching another commit.
@@ -30,6 +31,7 @@ We maintain two Docker images, both built on `ai1-fab/cuda12.8-dev-ubuntu22.04-n
 | Username | `kasia` |
 | Interactive image | `rr-session` |
 | Experiment image | `rr-experiment` |
+| Flash-attn experiment image | `rr-experiment-flash-attn` |
 
 Change the workspace and username if you are building your own images or running in a different workspace.
 
@@ -201,6 +203,11 @@ Once you have a spec you are happy with, collect these steps into a `submit_expe
 - Repo and deps are pre-installed at `/work/RegRex`
 - Optionally update to a different branch at runtime (see the setup script above)
 
+**Beaker experiments with flash-attn (`rr-experiment-flash-attn`):**
+
+- Same as `rr-experiment`, with `flash-attn` compiled against the image's torch
+- Use the [flash-attn setup script](#flash-attn-experiment-image) instead of the one above
+
 ## Building your own images
 
 !!! important
@@ -368,6 +375,128 @@ instead.
     read-only token in `RR_GITHUB_TOKEN` and revoke the embedded token. A legacy
     image retained for rollback must not retain a usable credential.
 
+### Flash-attn experiment image
+
+`rr-experiment-flash-attn` adds `flash-attn` to `rr-experiment`, enabling Borzoi's
+flashzoi attention path (`model.use_flash_attention=true`). Skip it unless you need
+flashzoi: `flash-attn` is compiled from source, which takes one to several hours.
+
+The default `FLASH_ATTN_CUDA_ARCHS="80;90"` supports A100 and L40/L40S (sm_80 kernels)
+and H100/H200 (sm_90 kernels). See
+[supported GPUs](docker.md#optional-flash-attn-image) for other values.
+
+`flash-attn` is tied to the exact torch build it was compiled against. Each job therefore
+checks that the commit it runs locks the same torch as the image, and stops otherwise.
+Rebuild both experiment images after the torch version in `uv.lock` changes on `main`.
+
+??? note "Dockerfile.experiment-flash-attn"
+    ```dockerfile
+    # Build on the experiment image built from Dockerfile.experiment.
+    ARG BASE_IMAGE=rr-experiment-candidate:cuda12.8-dev-ubuntu22.04-notorch
+    FROM ${BASE_IMAGE}
+    SHELL ["/bin/bash", "-c"]
+
+    # GPU architectures to compile kernels for. flash-attn ignores
+    # TORCH_CUDA_ARCH_LIST and accepts only 80 (A100, L40/L40S), 90 (H100/H200),
+    # 100 and 120; build time grows with each one. MAX_JOBS parallel nvcc jobs with
+    # NVCC_THREADS threads each need roughly MAX_JOBS * NVCC_THREADS * 5 GB of RAM.
+    ARG FLASH_ATTN_CUDA_ARCHS="80;90"
+    ARG MAX_JOBS="2"
+    ARG NVCC_THREADS="2"
+    # FLASH_ATTENTION_FORCE_BUILD skips setup.py's download of a prebuilt wheel,
+    # so the kernels always match the locked torch. UV_NO_SYNC keeps `uv run`
+    # from changing the environment during a job.
+    ENV FLASH_ATTN_CUDA_ARCHS=${FLASH_ATTN_CUDA_ARCHS} \
+        MAX_JOBS=${MAX_JOBS} \
+        NVCC_THREADS=${NVCC_THREADS} \
+        FLASH_ATTENTION_FORCE_BUILD=TRUE \
+        UV_NO_SYNC=1
+
+    # flash-attn silently skips unknown architecture values; fail early instead.
+    RUN for arch in ${FLASH_ATTN_CUDA_ARCHS//;/ }; do \
+          case "$arch" in 80|90|100|120) ;; \
+            *) echo "Unsupported FLASH_ATTN_CUDA_ARCHS value '$arch'; use 80, 90, 100 and/or 120." >&2; exit 1 ;; \
+          esac; \
+        done
+
+    # ninja shares the flash-attn dependency group, so `uv sync` would build
+    # flash-attn before installing it; without ninja the compile runs serially
+    # and ignores MAX_JOBS. Install it first.
+    RUN uv pip install "ninja>=1.11.1" && \
+      uv sync --frozen --inexact --group flash-attn && \
+      git diff --exit-code && \
+      uv run --no-sync python -c "import torch; print(torch.__version__)" \
+        > /etc/regrex-flash-attn-torch && \
+      so=$(uv run --no-sync python -c "import torch, flash_attn_2_cuda; print(flash_attn_2_cuda.__file__)") && \
+      built=$(cuobjdump --list-elf "$so" | grep -oE 'sm_[0-9]+' | sort -u | tr '\n' ' ') && \
+      echo "flash_attn_2_cuda kernels: $built" && \
+      for arch in ${FLASH_ATTN_CUDA_ARCHS//;/ }; do \
+        grep -qw "sm_$arch" <<<"$built" || { echo "Missing sm_$arch kernels in $so" >&2; exit 1; }; \
+      done
+    ```
+
+    The last lines fail the build if the compiled extension cannot load against the
+    installed torch (torch must be imported first), or lacks kernels for a requested
+    architecture. `/etc/regrex-flash-attn-torch` records that torch version for the
+    job-time check below.
+
+Build `rr-experiment-candidate` first, as described above, then:
+
+```bash
+docker build -f Dockerfile.experiment-flash-attn \
+  --build-arg FLASH_ATTN_CUDA_ARCHS="80;90" \
+  --tag rr-experiment-flash-attn-candidate:cuda12.8-dev-ubuntu22.04-notorch .
+
+beaker image create \
+  --name rr-experiment-flash-attn-candidate \
+  --workspace <WORKSPACE_NAME> \
+  rr-experiment-flash-attn-candidate:cuda12.8-dev-ubuntu22.04-notorch
+```
+
+Promote it the same way as `rr-experiment`.
+
+In tasks on this image, use this setup script instead of the one in
+[step 4](#compose-and-submit-step-by-step):
+
+```python
+setup_script = """\
+set -euo pipefail
+cd /work/RegRex
+export HYDRA_FULL_ERROR=1
+export HYDRA_OUTPUT_DIR=/output
+
+git fetch origin dev
+unset GITHUB_TOKEN
+git checkout --detach COMMIT_SHA
+uv sync --frozen --inexact --group flash-attn
+
+built_torch=$(cat /etc/regrex-flash-attn-torch)
+locked_torch=$(uv run --no-sync python -c "import torch; print(torch.__version__)")
+if [ "$locked_torch" != "$built_torch" ]; then
+  echo "COMMIT_SHA locks torch $locked_torch, but flash-attn in this image was built for torch $built_torch." >&2
+  echo "Use rr-experiment without flash attention, or rebuild rr-experiment-flash-attn from a commit that locks torch $locked_torch." >&2
+  exit 1
+fi
+uv run --no-sync python -c "import flash_attn_2_cuda"
+
+echo "Commit: $(git rev-parse HEAD)"
+"""
+```
+
+Each flag avoids a specific failure:
+
+- `--inexact`: keeps packages outside the requested groups; a plain `uv sync` removes them.
+- `--group flash-attn`: keeps `flash-attn` and `ninja` in the synced set.
+- `uv run --no-sync`: `UV_NO_SYNC=1` already prevents `uv run` from syncing; use
+  `--no-sync` as well in commands you copy elsewhere. Never run a bare `uv sync` in these tasks.
+
+A commit that locks a different torch passes `uv sync` and then stops at the check. The
+upgraded torch is downloaded first, but `flash-attn` is never rebuilt or loaded against it.
+
+Set `model.use_flash_attention=true` in the task command. If `flash-attn` cannot be
+imported, Borzoi logs `use_flash_attention=True but flash-attn ...` and falls back to
+standard attention, so check the task log for that warning.
+
 ## Verifying your setup
 
 Walk through [Compose and submit, step by step](#compose-and-submit-step-by-step) with the image set to your own and submit the example task. Check that it runs successfully with GPU support — the task should reach the `running` state on your cluster and stream logs in the Beaker UI.
@@ -392,4 +521,12 @@ beaker secret read RR_GITHUB_TOKEN --workspace <WORKSPACE_NAME> | \
   test -z "$worktree_status"
   uv run --no-sync python -c "import regrex, torch; print(torch.__version__)"
 '
+```
+
+For `rr-experiment-flash-attn`, also run the flash-attn kernel on a GPU, locally or in a
+Beaker smoke task:
+
+```bash
+docker run --rm --gpus all <IMAGE_TAG> \
+  uv run --no-sync python -c "import torch; from flash_attn import flash_attn_func; q = torch.randn(1, 128, 8, 64, device='cuda', dtype=torch.float16); print(flash_attn_func(q, q, q).shape)"
 ```
