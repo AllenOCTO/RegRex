@@ -22,7 +22,7 @@
 # See the [utility API](../../../api/utils/) and the
 # [inference guide](../../../guides/inference/#filling-short-sequences-at-inference).
 #
-# **Requirements:** one CUDA GPU with about 16 GB of memory (a CPU works but is much
+# **Requirements:** one CUDA GPU with about 5 GB of memory (a CPU works but is much
 # slower), and network access for the first run,
 # which downloads about 1 GB of Enformer weights. The insert is random synthetic DNA,
 # so the bar heights show how much fill moves a prediction, not the activity of a

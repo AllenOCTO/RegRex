@@ -34,7 +34,7 @@
 # Because it only requires forward passes (no gradients), it works with any
 # `BaseModel` — including non-differentiable wrappers.
 #
-# **Requirements:** one CUDA GPU with 16–24 GB of memory, and network access for the
+# **Requirements:** one CUDA GPU with about 24 GB of memory, and network access for the
 # first run, which downloads about 1 GB of Enformer weights from Hugging Face. The
 # background sequences are random synthetic DNA, so the effects below show how the
 # method works, not biological findings: a motif inserted into random sequence lacks
@@ -71,8 +71,9 @@ logger = setup_logger("marginalization_tutorial")
 # - `DEVICE` — automatically selects GPU if available; Enformer inference is
 #   ~10× faster on GPU than CPU.
 # - `BATCH_SIZE` — number of (sequence, motif-substituted) pairs per forward
-#   pass.  8 fits on a 24 GB GPU; Enformer at 32 runs out of memory there.
-#   Keep it at 8 if you raise `N_SEQUENCES`.
+#   pass. At 8 the run peaked at about 24 GB of GPU memory on an L40S; at 32
+#   Enformer runs out of memory on a 24 GB GPU once `N_SEQUENCES` exceeds 8.
+#   Lower it to 4 on a smaller GPU.
 # - `RANDOM_SEED` — ensures the synthetic sequences are reproducible.
 
 # %%
