@@ -8,7 +8,7 @@ The general Allen Institute AI Hub and OCTO AI use [Beaker](https://beaker-docs.
     - For OCTO AI related questions, ask in the #compute-chat on Slack.
 
 !!! info "OCTO-specific reference, not part of the package"
-    Beaker is internal Allen Institute / OCTO infrastructure, and the `RegRex` codebase is intentionally [infrastructure-independent](index.md). The Beaker images, the `beaker-py` submission script, and the Dockerfiles on this page are therefore **not shipped with the package** — they live here as a copy-paste reference for OCTO users. If you run elsewhere, the same `uv run python regrex/...` commands apply. The collapsible blocks below hold the full, OCTO-specific contents.
+    Beaker is internal Allen Institute / OCTO infrastructure, and the `RegRex` codebase is intentionally [infrastructure-independent](index.md). The Beaker images, the `beaker-py` submission script, and the Dockerfiles on this page are therefore **not shipped with the package** — they live here as a copy-paste reference for OCTO users. If you run elsewhere, the same `uv run regrex-...` commands apply. The collapsible blocks below hold the full, OCTO-specific contents.
 
 ## Overview
 
@@ -152,7 +152,7 @@ git checkout -B BRANCH_NAME origin/BRANCH_NAME
 
 ```python
 command = (
-    "uv run python regrex/generate.py "
+    "uv run regrex-generate "
     "model=enformer_pretrained "
     "name=example_generation_run "
     "logger.project=nautilex"
@@ -454,11 +454,11 @@ Rebuild both experiment images after the torch version in `uv.lock` changes on `
           esac; \
         done
 
-    # ninja shares the flash-attn dependency group, so `uv sync` would build
+    # ninja shares the flash-attn extra, so `uv sync` would build
     # flash-attn before installing it; without ninja the compile runs serially
     # and ignores MAX_JOBS. Install it first.
     RUN uv pip install "ninja>=1.11.1" && \
-      uv sync --frozen --inexact --group flash-attn && \
+      uv sync --frozen --inexact --extra flash-attn && \
       git diff --exit-code && \
       uv run --no-sync python -c "import torch; print(torch.__version__)" \
         > /etc/regrex-flash-attn-torch && \
@@ -503,7 +503,7 @@ export HYDRA_OUTPUT_DIR=/output
 git fetch origin dev
 unset GITHUB_TOKEN
 git checkout --detach COMMIT_SHA
-uv sync --frozen --inexact --group flash-attn
+uv sync --frozen --inexact --extra flash-attn
 
 built_torch=$(cat /etc/regrex-flash-attn-torch)
 locked_torch=$(uv run --no-sync python -c "import torch; print(torch.__version__)")
@@ -520,8 +520,8 @@ echo "Commit: $(git rev-parse HEAD)"
 
 Each flag avoids a specific failure:
 
-- `--inexact`: keeps packages outside the requested groups; a plain `uv sync` removes them.
-- `--group flash-attn`: keeps `flash-attn` and `ninja` in the synced set.
+- `--inexact`: keeps packages outside the requested groups and extras; a plain `uv sync` removes them.
+- `--extra flash-attn`: keeps `flash-attn` and `ninja` in the synced set.
 - `uv run --no-sync`: `UV_NO_SYNC=1` already prevents `uv run` from syncing; use
   `--no-sync` as well in commands you copy elsewhere. Never run a bare `uv sync` in these tasks.
 

@@ -153,7 +153,7 @@ regrex-train --config-name config_finetune --cfg job
 ```
 
 Omit `--cfg job` to train after supplying the required data/model settings.
-In a checkout, use `uv run regrex-train` or `uv run python regrex/train.py`.
+In a checkout, use `uv run regrex-train`.
 Select groups with overrides such as `data=demo/single_species datamodule=demo/default`.
 A `conf/` directory in the working directory is never selected implicitly.
 
@@ -197,21 +197,27 @@ Use `--config-path /absolute/path/to/complete_conf` only to **replace** the main
 configuration root with a complete configuration tree. It does not keep packaged
 defaults available automatically.
 
-## Dependency groups
+## Optional dependencies
 
-Dependencies are organized into groups so you only install what you need:
+Install only what you need. **Extras** are part of the package, so they work with
+both pip and uv; **groups** exist only in a source checkout. With pip, name the extra
+in the requirement from [From GitHub](#from-github-into-your-own-project), for example
+`pip install "regrex-bio[s3] @ git+https://github.com/AllenOCTO/RegRex.git@main"`.
 
-The `notebooks` **extra** above works with GitHub package installs.
-The groups below are for working inside a source checkout; they are not pip extras.
-
-| Group | Command | What it adds |
-|-------|---------|-------------|
+| Extra | Checkout command | What it adds |
+|-------|------------------|--------------|
 | *(core)* | `uv sync` | PyTorch, Lightning, Hydra, W&B, model packages |
+| `notebooks` | `uv sync --extra notebooks` | Jupyter and tutorial downloads |
+| `s3` | `uv sync --extra s3` | boto3 + s3fs, for `s3://` checkpoints and Zarr stores |
+| `gcs` | `uv sync --extra gcs` | gcsfs, for `gs://` published TFRecords |
+| `tf` | `uv sync --extra tf` | TensorFlow, to read published TFRecords |
+| `flash-attn` | Two-stage install below | FlashAttention kernels for Borzoi |
+
+| Group (checkout only) | Command | What it adds |
+|-----------------------|---------|--------------|
 | `dev` | `uv sync --group dev` | pytest, ruff, mypy, pre-commit |
 | `docs` | `uv sync --group docs` | MkDocs, mkdocstrings |
-| `s3` | `uv sync --group s3` | boto3 + s3fs, for loading checkpoints from `s3://` |
-| `crested` | `uv sync --group crested` | CREsted + TensorFlow |
-| `flash-attn` | Two-stage install below | FlashAttention kernels for Borzoi |
+| `crested` | `uv sync --group crested` | CREsted + TensorFlow, for porting CREsted models |
 
 Combine groups and extras in one command:
 
@@ -221,30 +227,43 @@ uv sync --group dev --extra notebooks
 
 !!! warning "FlashAttention requires a two-stage install"
     `flash-attn` is compiled against the installed PyTorch version, so install core
-    dependencies before selecting its group:
+    dependencies before selecting its extra:
 
     ```bash
     uv sync
-    uv sync --group flash-attn
+    uv sync --extra flash-attn
+    ```
+
+    With pip, install RegRex first, then repeat the install with the extra and
+    `--no-build-isolation` so flash-attn builds against that PyTorch:
+
+    ```bash
+    pip install "regrex-bio @ git+https://github.com/AllenOCTO/RegRex.git@main"
+    pip install --no-build-isolation "regrex-bio[flash-attn] @ git+https://github.com/AllenOCTO/RegRex.git@main"
     ```
 
     This requires a CUDA development environment with `nvcc`; alternatively, use the
     dedicated [flash-attn Docker image](../infrastructure/docker.md#optional-flash-attn-image).
 
 !!! note "Only needed for S3"
-    The `s3` group is required to load checkpoints from `s3://` URIs (via
-    `load_model`) or to read zarr datasets hosted on S3. Without it, those paths
-    raise an error telling you to install the group. Loading from HuggingFace
-    or local files needs no extra group.
+    The `s3` extra is required to load checkpoints from `s3://` URIs (via
+    `load_model`) or to read Zarr datasets hosted on S3. Without it, those paths
+    raise an error telling you to install the extra. Loading from HuggingFace
+    or local files needs no extra.
+
+!!! note "PyTorch CUDA build"
+    In a checkout, uv installs PyTorch's CUDA 12.8 build on Linux and Windows. pip
+    installs PyPI's default PyTorch build; to choose another CUDA build, install
+    PyTorch first from [pytorch.org](https://pytorch.org/get-started/locally/).
 
 !!! note "No need for `crested` group"
     The `crested` group is used for porting CREsted models to RegRex. It requires TensorFlow and is not needed for training or inference with the built-in PyTorch models, so most users can skip it.
 
-You can install all general-purpose groups while excluding the special framework and
-source-build groups with:
+You can install all general-purpose groups and extras while excluding the special
+framework and source-build ones with:
 
 ```bash
-uv sync --all-groups --no-group crested --no-group flash-attn
+uv sync --all-groups --no-group crested --all-extras --no-extra flash-attn --no-extra tf
 ```
 
 ## Verify installation

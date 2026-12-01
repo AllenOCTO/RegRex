@@ -5,15 +5,15 @@
 
     ```bash
     # Inference: embeddings
-    uv run python regrex/inference.py \
+    uv run regrex-inference \
         data.file_path=sequences.tsv method=embeddings
 
     # Interpretation: attribution scores, seqlets, ISM, etc.
-    uv run python regrex/interpret.py \
+    uv run regrex-interpret \
         data.file_path=sequences.tsv method=contributions
 
     # Variant effect prediction: GWAS/VCF + reference FASTA
-    uv run python regrex/variant_effects.py \
+    uv run regrex-variant-effects \
         variant_effects.gwas_file=gwas.tsv \
         variant_effects.fasta_file=hg38.fa
     ```
@@ -108,13 +108,13 @@ Run the five interpretation methods with `interpret.py`, and embeddings with
 
 ```bash
 # From a TSV/CSV file
-uv run python regrex/inference.py \
+uv run regrex-inference \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     method=embeddings
 
 # From a FASTA file
-uv run python regrex/inference.py \
+uv run regrex-inference \
     model=enformer_pretrained \
     data=inference/fasta \
     data.file_path=/path/to/sequences.fa \
@@ -124,7 +124,7 @@ uv run python regrex/inference.py \
 ### Interpretation: Contribution scores
 
 ```bash
-uv run python regrex/interpret.py \
+uv run regrex-interpret \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     method=contributions \
@@ -162,7 +162,7 @@ species of a per-species model raise, so run them one species at a time.
 ### Interpretation: Seqlet discovery (motif patterns)
 
 ```bash
-uv run python regrex/interpret.py \
+uv run regrex-interpret \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     method=seqlets \
@@ -175,13 +175,13 @@ By default runs on a 10 bp centred window. Use `start`/`end` to target a specifi
 
 ```bash
 # Default 10 bp centre window (fast smoke test)
-uv run python regrex/interpret.py \
+uv run regrex-interpret \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     method=saturation_mutagenesis
 
 # Specific 200 bp region of interest
-uv run python regrex/interpret.py \
+uv run regrex-interpret \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     method=saturation_mutagenesis \
@@ -200,13 +200,13 @@ Pin specific devices with `method.devices=[cuda:0,cuda:1]`.
 
 ```bash
 # From a GWAS Catalog TSV
-uv run python regrex/variant_effects.py \
+uv run regrex-variant-effects \
     model=enformer_pretrained \
     variant_effects.gwas_file=/path/to/gwas.tsv \
     variant_effects.fasta_file=/path/to/hg38.fa
 
 # From a VCF/BCF
-uv run python regrex/variant_effects.py \
+uv run regrex-variant-effects \
     model=enformer_pretrained \
     variant_effects.vcf_file=/path/to/variants.vcf \
     variant_effects.fasta_file=/path/to/hg38.fa
@@ -215,7 +215,7 @@ uv run python regrex/variant_effects.py \
 ### Interpretation: Genomic region visualization
 
 ```bash
-uv run python regrex/interpret.py \
+uv run regrex-interpret \
     model=enformer_pretrained \
     data.file_path=/path/to/regions.tsv \
     method=genomic_region
@@ -224,7 +224,7 @@ uv run python regrex/interpret.py \
 ### Interpretation: Motif marginalization
 
 ```bash
-uv run python regrex/interpret.py \
+uv run regrex-interpret \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     method=marginalization
@@ -417,7 +417,7 @@ Key points:
 Generation composes seeded random fill by default. Select another preset with, for example:
 
 ```bash
-uv run python regrex/generate.py fill=dinucleotide_shuffle
+uv run regrex-generate fill=dinucleotide_shuffle
 ```
 
 For multi-model generation the preset is applied to every model; override individual

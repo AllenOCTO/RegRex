@@ -101,7 +101,7 @@ AlphaGenome uses a third parameterization, already implemented upstream in
 ## Reproduce & verify
 
 ```bash
-uv sync --group tf --group gcs
+uv sync --extra tf --extra gcs
 uv run python scripts/convert_published_tfrecords.py            # both datasets, human+mouse
 uv run python scripts/validate_tfr_zarr.py --source borzoi ...  # fidelity vs source records
 ```

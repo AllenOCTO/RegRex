@@ -22,7 +22,7 @@
     #    leave null to skip). To compare several models, add more `entries:` (or a
     #    shared `model:` list) and give them one `cohort` by hand — see below.
     # 4. Run evaluation.
-    uv run python regrex/evaluate.py eval=motor_cortex.manifest output_dir=eval_output
+    uv run regrex-evaluate eval=motor_cortex.manifest output_dir=eval_output
     ```
 
     The CLI scaffolds a single-entry stub. To compare multiple models, hand-edit
@@ -465,7 +465,7 @@ and min-gap plots restrict to positive rows.
 ### 4. Run
 
 ```bash
-uv run python regrex/evaluate.py eval=motor_cortex_enhancers.manifest
+uv run regrex-evaluate eval=motor_cortex_enhancers.manifest
 ```
 
 ## Outputs

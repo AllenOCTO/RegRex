@@ -218,7 +218,7 @@ class BorzoiWrapper(BaseModel):
                 with rotary embeddings) instead of Borzoi's relative-position attention.
                 It is a different architecture: Borzoi weights do not load into it, and it
                 runs only in fp16/bf16. Requires the optional `flash-attn` package
-                (run `uv sync` first, then `uv sync --group flash-attn`).
+                (run `uv sync` first, then `uv sync --extra flash-attn`).
 
         Raises:
             ImportError: `use_flash_attention=True` and `flash-attn` cannot be imported.
@@ -234,7 +234,7 @@ class BorzoiWrapper(BaseModel):
                 # from Borzoi's, so standard attention would train another model than the one configured.
                 msg = (
                     f"use_flash_attention=True needs flash-attn, which could not be imported ({exc}). "
-                    "Use the Dockerfile.flash-attn image, or run `uv sync` and then `uv sync --group flash-attn`; "
+                    "Use the Dockerfile.flash-attn image, or run `uv sync` and then `uv sync --extra flash-attn`; "
                     "set use_flash_attention=false for standard Borzoi attention."
                 )
                 logger.error(msg)
