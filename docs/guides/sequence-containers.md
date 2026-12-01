@@ -294,9 +294,9 @@ Complete worked examples live in the
 To run them as notebooks:
 
 ```bash
-uv sync --group notebooks
-uv run jupytext --to notebook tutorials/dilated_cnn_inference.py
-uv run jupyter notebook tutorials/dilated_cnn_inference.ipynb
+uv sync --extra notebooks
+uv run regrex-tutorials --output-dir tutorials/notebooks
+uv run jupyter lab tutorials/notebooks/dilated_cnn_inference.ipynb
 ```
 
 ## See also

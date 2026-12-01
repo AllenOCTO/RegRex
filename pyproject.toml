@@ -122,13 +122,6 @@ dev = [
     "nvitop>=1.6.2",
     "pytest-xdist>=3.8.0",
 ]
-notebooks = [
-    { include-group = "tutorials" },
-    "ipynbname>=2025.8.0.0",
-    "ipywidgets>=8.1.7",
-    "jupyter>=1.1.1",
-    "notebook>=7.4.7",
-]
 docs = [
     { include-group = "tutorials" },
     "mkdocs>=1.5.3",

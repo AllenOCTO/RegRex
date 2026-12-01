@@ -106,7 +106,7 @@ those variables available to notebooks as well, start Jupyter from the repositor
 root with:
 
 ```bash
-uv run --env-file .env --group notebooks jupyter lab
+uv run --env-file .env --extra notebooks jupyter lab
 ```
 
 For an already-running notebook, load the local file before starting a run:
@@ -197,16 +197,15 @@ The groups below are for working inside a source checkout; they are not pip extr
 |-------|---------|-------------|
 | *(core)* | `uv sync` | PyTorch, Lightning, Hydra, W&B, model packages |
 | `dev` | `uv sync --group dev` | pytest, ruff, mypy, pre-commit |
-| `notebooks` | `uv sync --group notebooks` | Jupyter, ipykernel, jupytext |
 | `docs` | `uv sync --group docs` | MkDocs, mkdocstrings |
 | `s3` | `uv sync --group s3` | boto3 + s3fs, for loading checkpoints from `s3://` |
 | `crested` | `uv sync --group crested` | CREsted + TensorFlow |
 | `flash-attn` | Two-stage install below | FlashAttention kernels for Borzoi |
 
-Install multiple groups at once:
+Combine groups and extras in one command:
 
 ```bash
-uv sync --group dev --group notebooks
+uv sync --group dev --extra notebooks
 ```
 
 !!! warning "FlashAttention requires a two-stage install"
