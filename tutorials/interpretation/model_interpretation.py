@@ -13,145 +13,207 @@
 # ---
 
 # %% [markdown]
-# # Model interpretation tutorial
-# This tutorial demonstrates how to extract and visualise embeddings from a
-# pretrained Enformer model.
+# # Which Enformer layer knows an enhancer's cell type?
 #
-# It covers:
+# **Question:** each enhancer in the Allen Institute enhancer AAV screen was tested in mouse
+# cortex and labels one target cell type, such as layer 5 extratelencephalic neurons or
+# astrocytes. Enformer never saw these AAV labeling results. Its mouse training tracks do include
+# single-cell chromatin accessibility of broad brain cell types: astrocytes, oligodendrocytes,
+# microglia, endothelial cells, and excitatory and inhibitory neurons. They do not include most
+# of the finer types here, such as Lamp5, Vip or Sst Chodl interneurons. Do its internal
+# representations separate the enhancers by the cell type they label, and at which depth of
+# the network?
 #
-# 1. Load a pretrained Enformer model
-# 2. Generate deterministic sequences with embedded regulatory motifs
-# 3. Extract species-aware layer embeddings
-# 4. Visualise them with UMAP, t-SNE, and PCA
-
-# %% [markdown]
-# ## Setup
+# **Approach:** embed each enhancer at every layer of the pretrained Enformer, then ask how well
+# a linear classifier (a *probe*) recovers the target cell type from that layer alone.
+#
+# **Expected result:** across nine cell types, probe balanced accuracy at the first layer is
+# no better than counting 6-mers. It roughly doubles through the convolutional tower, peaks
+# near its end, and stays there through the transformer.
+#
+# **Requirements:** one CUDA GPU; the page runs in about 2 minutes on an L40S once the
+# weights are cached. A CPU works but takes much longer. Downloads the public Enformer weights (about 1 GB) and a
+# checksum-verified 0.15 MB table of enhancers.
 
 # %%
-import os
-from pathlib import Path
-
+import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
+import pooch
 import torch
-from omegaconf import OmegaConf
+from sklearn.decomposition import PCA
+from sklearn.feature_extraction.text import CountVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.manifold import TSNE
+from sklearn.metrics import balanced_accuracy_score
+from sklearn.model_selection import PredefinedSplit, cross_val_predict
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
-from regrex.data import SequenceData, generate_synthetic_sequence
-from regrex.inference_tasks.embeddings import run_embeddings
-from regrex.models.enformer import EnformerWrapper
-from regrex.utils.logger import setup_logger
-
-logger = setup_logger("enformer_interpretation")
-
-# %% [markdown]
-# ## Configuration
-
-# %%
-DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-BATCH_SIZE = 1
-N_SEQUENCES_PER_SPECIES = 3
-RANDOM_SEED = 42
-OUTPUT_DIR = Path(os.environ.get("REGREX_TUTORIAL_OUTPUT_DIR", "output")) / "model_interpretation"
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+from regrex.data import SequenceData
+from regrex.interpretation import extract_pooled_embeddings
+from regrex.models import load_model
+from regrex.plotting import SIGNAL_COLORS, category_colors, legend_below, style_axis
 
 # %% [markdown]
-# ## Load model
-
-# %%
-model = EnformerWrapper.from_pretrained()
-model.to(DEVICE)
-model.eval()
-
-INPUT_LENGTH = model.input_length
-BIN_SIZE = model.bin_size
-logger.info(f"Loaded pretrained Enformer on {DEVICE} (input_length={INPUT_LENGTH}, bin_size={BIN_SIZE})")
-logger.info(f"Species heads: { {k: len(v) for k, v in model.target_names.items()} }")
-
-# %% [markdown]
-# ## Generate portable input sequences
+# ## Load the enhancers
 #
-# Each species receives the same three motif programs on independently seeded
-# random backgrounds. This keeps the tutorial deterministic and self-contained
-# while giving the embedding plots controlled sequence differences to recover.
+# The [cortical enhancer bundle](https://regrex-data.s3.amazonaws.com/tutorial/cortical-enhancers/v1/README.md)
+# holds Table S2 of [Ben-Simon et al. 2025](https://www.cell.com/cell/fulltext/S0092-8674(25)00513-6) with each
+# tested sequence: one row per enhancer, its genome (`mm10` or `hg38`), its target cell type
+# (`primary_tcp`), the labeling outcome and a `fold` (0–4). Human and mouse versions of the same
+# enhancer share a fold, so a probe is never tested on the ortholog of a training enhancer.
+#
+# We keep enhancers that labeled their target cell type (`On_Target_strong` or
+# `On_Target_weak`), drop repeated sequences and keep cell types with at least
+# `MIN_ENHANCERS` examples. The table counts each cell type's enhancers by genome. Most are
+# mouse, and the human share varies by cell type.
 
 # %%
-ASSEMBLY_TO_SPECIES = {"hg38": "human", "mm10": "mouse"}
-MOTIF_PROGRAMS = {
-    "GATA": "GATAAG",
-    "E-box": "CACGTG",
-    "CTCF": "CCGCGTGGTGGCAG",
-}
+MIN_ENHANCERS = 15
 
-sequences = []
-metadata_rows = []
-for assembly_index, (assembly, species) in enumerate(ASSEMBLY_TO_SPECIES.items()):
-    for sequence_index, (program_name, motif) in enumerate(MOTIF_PROGRAMS.items()):
-        motif_start = INPUT_LENGTH // 2 - len(motif) // 2
-        sequences.append(
-            generate_synthetic_sequence(
-                INPUT_LENGTH,
-                motifs={motif: [motif_start]},
-                random_seed=RANDOM_SEED + assembly_index * N_SEQUENCES_PER_SPECIES + sequence_index,
-            )
-        )
-        metadata_rows.append(
-            {
-                "Enhancer ID": f"{species}-{program_name.lower()}",
-                "Species": assembly,
-                "Primary TCP": program_name,
-                "Class": "synthetic",
-                "enformer_species": species,
-            }
-        )
-
-metadata = pd.DataFrame(metadata_rows)
-seq_data = SequenceData.from_model(sequences, model=model, metadata_df=metadata)
-logger.info(f"Generated {len(seq_data)} self-contained sequence examples")
-
-# %% [markdown]
-# ## Extract layer embeddings
-#
-# We hook into one of the transformer tower layers and extract the
-# hidden-state activations.  Because Enformer is multi-species, we process
-# human and mouse sequences separately (each needs `species` passed to the
-# forward call).
-
-# %%
-layers = model.list_layers()
-logger.info(f"Total named layers: {len(layers)}")
-# you can inspect the layers to pick a suitable one
-layers[-5:]
-
-# %% [markdown]
-# For Enformer specifically, the meaningful extraction points are:
-#
-# - **`model.final_pointwise`** — 3072-dim, the canonical embedding. Best general-purpose choice.
-# - **`model.transformer`** — 1536-dim, post-transformer but pre-pointwise projection. Same information content, just before the upproject + nonlinearity. Useful if you want a lower-dim representation without PCA.
-# - **`model.transformer.N`** — individual transformer block outputs (N=0..10). Useful for probing how representations evolve across depth — earlier blocks capture more local grammar, later blocks more long-range regulatory logic.
-# - **`model.conv_tower`** — 1536-dim, pre-transformer. Pure local motif features, no long-range attention. Good baseline to measure what the transformer adds.
-# - **`model.stem`** — 768-dim, very low-level. Mostly k-mer detectors. Rarely useful except for probing.
-#
-# In practice, for most downstream tasks (variant effect prediction, enhancer classification, etc.), `final_pointwise` and `model.transformer` (last block output) are the two worth comparing. The rest are mainly useful for interpretability/probing experiments.
-
-# %%
-EMBED_LAYER = "model.transformer"  # the final transformer block output
-
-# run_embeddings handles per-species extraction, UMAP/PCA/t-SNE, and saves plots.
-color_cols = ["Primary TCP", "Class", "enformer_species"]
-emb_cfg = OmegaConf.create(
-    {
-        "method": {
-            "name": "embeddings",
-            "layer": EMBED_LAYER,
-            "batch_size": BATCH_SIZE,
-            "umap": {"enabled": True, "n_neighbors": 2, "min_dist": 0.3, "color_by": color_cols},
-            "tsne": {"enabled": True, "perplexity": 2, "color_by": color_cols},
-            "pca": {"enabled": True, "color_by": color_cols},
-        },
-        "data": {"species_column": "enformer_species"},
-        "save_embeddings": False,
-        "seed": RANDOM_SEED,
-        "plot": {"dpi": 150},
-    }
+path = pooch.retrieve(
+    "https://regrex-data.s3.amazonaws.com/tutorial/cortical-enhancers/v1/cortical_enhancers.tsv.gz",
+    known_hash="sha256:42fce06f7aba4506fa698115ff384f72320101a98293214d83afe8fa605454a8",
 )
-all_embeddings = run_embeddings(model, seq_data, emb_cfg, OUTPUT_DIR)
-logger.info(f"Extracted embeddings with shape {tuple(all_embeddings.shape)}")
+table = pd.read_csv(path, sep="\t")
+on_target = table[table["labeling"].str.startswith("On_Target", na=False)].drop_duplicates("sequence")
+counts = on_target["primary_tcp"].value_counts()
+enhancers = on_target[on_target["primary_tcp"].isin(counts.index[counts >= MIN_ENHANCERS])].reset_index(drop=True)
+cell_types = enhancers["primary_tcp"].value_counts()
+pd.crosstab(enhancers["genome"], enhancers["primary_tcp"], margins=True)[[*cell_types.index, "All"]]
+
+# %% [markdown]
+# ## Embed every enhancer at every layer
+#
+# `load_model` downloads Enformer and returns it in evaluation mode. `SequenceData.from_model`
+# centres each enhancer in Enformer's 196,608 bp input and pads the rest. Each AAV tested the
+# enhancer on its own, outside its genome, so the model sees it the same way.
+#
+# A layer outputs one vector per bin (a stretch of the input). `extract_pooled_embeddings`
+# averages each layer over the bins that hold the enhancer, ignoring the padding, and captures
+# all layers in one forward pass. It needs each layer's layout: Enformer's convolutions output
+# `(B, channels, bins)` and its transformer blocks `(B, bins, channels)`. We take the stem
+# (2 bp bins), the six convolution blocks (4 bp to 128 bp bins) and the eleven transformer
+# blocks (128 bp bins). The final pointwise layer is cropped to the centre of the input and
+# cannot be pooled this way, so we leave it out. Enformer's forward pass needs a species head;
+# every layer we read comes before the heads, so `species="mouse"` does not change the
+# embeddings of the human enhancers.
+
+# %%
+device = "cuda" if torch.cuda.is_available() else "cpu"
+model = load_model("enformer-pretrained", device=device)
+sequences = SequenceData.from_model(enhancers["sequence"].tolist(), model=model)
+
+LAYERS = {
+    "model.stem": "channels_first",
+    **{f"model.conv_tower.{block}": "channels_first" for block in range(6)},
+    **{f"model.transformer.{block}": "channels_last" for block in range(11)},
+}
+embeddings = extract_pooled_embeddings(model, sequences, LAYERS, species="mouse", batch_size=4)
+{name: tuple(values.shape) for name, values in list(embeddings.items())[::6]}
+
+# %% [markdown]
+# ## Probe each layer
+#
+# For every layer we standardise the embeddings, reduce them to 32 principal components and fit
+# a logistic regression. We score it with balanced accuracy, the mean recall over cell types,
+# so the many L5 ET enhancers do not dominate. `cross_val_predict` holds out one `fold` at a
+# time, so each enhancer is predicted by a probe that never saw it or its ortholog.
+#
+# Two baselines use no model. The first reads only each enhancer's GC content and length,
+# which differ between cell types and between genomes. The second reads the frequency of every
+# 6-mer.
+
+# %%
+labels = enhancers["primary_tcp"]
+folds = PredefinedSplit(enhancers["fold"])
+
+
+def probe_accuracy(features: np.ndarray) -> float:
+    components = min(32, features.shape[1])
+    probe = make_pipeline(StandardScaler(), PCA(components, random_state=0), LogisticRegression(max_iter=2000))
+    predicted = cross_val_predict(probe, features, labels, cv=folds)
+    return balanced_accuracy_score(labels, predicted)
+
+
+kmer_counts = CountVectorizer(analyzer="char", ngram_range=(6, 6), lowercase=False).fit_transform(enhancers["sequence"])
+kmer_counts = kmer_counts.toarray()  # (enhancers, distinct 6-mers)
+kmer_frequency = kmer_counts / kmer_counts.sum(axis=1, keepdims=True)
+kmer_accuracy = probe_accuracy(kmer_frequency)
+gc_length = np.column_stack(
+    [enhancers["sequence"].str.count("[GC]") / enhancers["sequence"].str.len(), enhancers["sequence"].str.len()]
+)
+gc_length_accuracy = probe_accuracy(gc_length)
+accuracy = pd.Series({name: probe_accuracy(values.numpy()) for name, values in embeddings.items()})
+accuracy.index = accuracy.index.str.removeprefix("model.")
+baselines = pd.Series({"GC and length": gc_length_accuracy, "6-mer counts": kmer_accuracy})
+pd.concat([baselines, accuracy]).round(2).to_frame("balanced accuracy").transpose()
+
+# %%
+chance = 1 / len(cell_types)
+fig, ax = plt.subplots(figsize=(7.2, 3.6))
+conv_layers = accuracy.index.str.startswith(("stem", "conv_tower")).sum()
+ax.axvspan(-0.5, conv_layers - 0.5, color=SIGNAL_COLORS["shade"], alpha=0.12, label="convolutions")
+ax.plot(range(len(accuracy)), accuracy, marker="o", color=SIGNAL_COLORS["predicted"], label="Enformer layer")
+ax.axhline(kmer_accuracy, color=SIGNAL_COLORS["highlight"], linestyle="--", label="6-mer counts")
+ax.axhline(gc_length_accuracy, color=SIGNAL_COLORS["alternative"], linestyle="-.", label="GC and length")
+ax.axhline(chance, color=SIGNAL_COLORS["neutral"], linestyle=":", label="chance")
+ax.set_xticks(range(len(accuracy)), accuracy.index, rotation=60, ha="right")
+ax.set_ylim(0, None)
+ax.set_ylabel("Balanced accuracy")
+ax.set_title(f"Decoding the target cell type of {len(enhancers)} enhancers ({len(cell_types)} cell types)")
+style_axis(ax, bottom_spine=True)
+legend_below(ax)
+plt.show()
+
+# %% [markdown]
+# The stem, which mostly detects short motifs, is about as good as 6-mer counts, and GC content
+# with length alone does no better. Accuracy climbs through the convolution blocks, which
+# combine motifs over longer stretches, and levels off in the last of them. The transformer
+# adds little here. Its strength is relating distant parts of the 196 kb input, and here the
+# input holds one isolated enhancer.
+#
+# These scores are descriptive. With 16 to 40 enhancers per cell type, neighbouring layers
+# differ by a few correct calls, so read the shape of the curve rather than the exact peak.
+#
+# ## See the difference
+#
+# t-SNE places enhancers with similar embeddings close together. We compare the stem with the
+# best layer, colouring each enhancer by the broad class of its target cell type, because the
+# palette has eight colours and there are nine cell types. t-SNE never sees the labels, so any
+# grouping by colour comes from the embeddings.
+
+# %%
+best_layer = accuracy.idxmax()
+cell_class = enhancers["cell_class"]
+colors = category_colors(sorted(cell_class.unique()))
+
+fig, axes = plt.subplots(1, 2, figsize=(7.2, 3.6))
+for ax, layer in zip(axes, ["stem", best_layer], strict=True):
+    standardised = StandardScaler().fit_transform(embeddings[f"model.{layer}"].numpy())
+    coordinates = TSNE(random_state=0).fit_transform(PCA(32, random_state=0).fit_transform(standardised))
+    for name, color in colors.items():
+        selected = (cell_class == name).to_numpy()
+        ax.scatter(*coordinates[selected].T, s=10, color=color, label=name)
+    ax.set_title(f"{layer} (balanced accuracy {accuracy[layer]:.2f})")
+    ax.set_xticks([])
+    ax.set_yticks([])
+fig.legend(*axes[0].get_legend_handles_labels(), loc="lower center", ncol=len(colors), frameon=False)
+fig.subplots_adjust(bottom=0.12)
+plt.show()
+
+# %% [markdown]
+# At the stem the three classes overlap. At the best layer the non-neuronal enhancers (mostly
+# astrocyte and oligodendrocyte) form their own group, and glutamatergic and GABAergic
+# enhancers lean apart. Enformer was trained on astrocyte and oligodendrocyte accessibility,
+# which likely helps it separate the non-neuronal group. The probe, which sees all embedding dimensions, separates them better
+# than these two-dimensional maps show.
+#
+# ## Try next
+#
+# - Set `MIN_ENHANCERS = 8` to probe more and rarer cell types. Chance drops and the curve gets noisier.
+# - Probe the broad `cell_class` instead of `primary_tcp`; set `labels = enhancers["cell_class"]`.
+# - The same probe works for any model: pass its layer names and layouts from `model.list_layers()`.
+# - Embed each enhancer in its genomic context with `regrex.data.GenomicData`, which reads the
+#   surrounding genome from a FASTA file, to give the transformer distant sequence to relate.

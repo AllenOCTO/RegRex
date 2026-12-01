@@ -124,8 +124,9 @@ mechanisms.
   chosen-first analysis separate from the optional post-hoc check. **Real data.**
 - [Marginalization analysis](../generated/tutorials/marginalization_analysis.ipynb)
   — explore motif and position effects. **Synthetic.**
-- [Model interpretation](../generated/tutorials/model_interpretation.ipynb)
-  — extract embeddings and compare dimensionality-reduction views. **Synthetic.**
+- [Enhancer cell types across Enformer layers](../generated/tutorials/model_interpretation.ipynb)
+  — probe every Enformer layer for the cell type that cortical enhancers label in mouse.
+  **Real data.**
 
 The first two need a CUDA GPU, pretrained Enformer weights, and versioned inputs from
 the tutorial S3 bucket; check each notebook's memory and download requirements.
@@ -178,7 +179,7 @@ documentation build, because they need private data, long runs, or an external a
 | [Attribution at a promoter](../generated/tutorials/gradient_attribution.ipynb) | GPU | Real | Pretrained weights, S3 inputs |
 | [Attribution vs LDLR experiment](../generated/tutorials/attribution_validation_ldlr.ipynb) | GPU | Real | Pretrained weights, S3 inputs |
 | [Marginalization analysis](../generated/tutorials/marginalization_analysis.ipynb) | GPU | Synthetic | |
-| [Model interpretation](../generated/tutorials/model_interpretation.ipynb) | GPU | Synthetic | |
+| [Enhancer cell types across Enformer layers](../generated/tutorials/model_interpretation.ipynb) | GPU | Real | Pretrained weights, S3 inputs |
 | [Designing a sequence for one cell type](../generated/tutorials/sequence_design.ipynb) | CPU | Synthetic | |
 | [Genomic region visualization](../generated/tutorials/genomic_region_visualization.ipynb) | GPU | Synthetic | |
 | [Inference fill strategies](../generated/tutorials/inference_fill_strategies.ipynb) | GPU | Synthetic | |

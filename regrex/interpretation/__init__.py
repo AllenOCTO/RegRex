@@ -13,6 +13,7 @@ Plus shared utilities for embeddings, target selection, and genomic analysis.
 # Shared utilities
 from regrex.interpretation.embeddings import (
     extract_layer_embeddings,
+    extract_pooled_embeddings,
 )
 
 # Genomic region analysis
@@ -73,6 +74,7 @@ __all__ = [
     "load_model_for_tangermeme",
     # Shared utilities
     "extract_layer_embeddings",
+    "extract_pooled_embeddings",
     "load_target_metadata",
     "resolve_targets",
     "get_target_info",
