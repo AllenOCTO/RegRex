@@ -57,6 +57,11 @@ class TutorialSpec:
     reason: str | None
 
 
+def group_folder(group: str) -> str:
+    """Return the source folder name for a navigation group, e.g. ``"Dilated CNN"`` -> ``"dilated_cnn"``."""
+    return re.sub(r"[^a-z0-9]+", "_", group.lower()).strip("_")
+
+
 def _source_hash(source: Path) -> str:
     return hashlib.sha256(source.read_bytes()).hexdigest()
 
@@ -95,7 +100,16 @@ def load_manifest(manifest_path: Path) -> list[TutorialSpec]:
             logger.error("Tutorial %s has unsupported execution mode %r", name, execution)
             raise ValueError(f"Unsupported execution mode for {name}: {execution}")
 
-        source = tutorial_dir / f"{name}.py"
+        group = entry.get("group")
+        if not isinstance(group, str) or not group.strip():
+            logger.error("Tutorial %s must name its documentation group", name)
+            raise ValueError(f"Tutorial {name} must have a non-empty group")
+        if group in seen_groups and specs[-1].group != group:
+            logger.error("Tutorial group %r is split in %s; list its tutorials together", group, manifest_path)
+            raise ValueError(f"Tutorials in group {group!r} must be listed together")
+        seen_groups.add(group)
+
+        source = tutorial_dir / group_folder(group) / f"{name}.py"
         if not source.is_file():
             logger.error("Tutorial source does not exist: %s", source)
             raise FileNotFoundError(f"Tutorial source does not exist: {source}")
@@ -133,15 +147,6 @@ def load_manifest(manifest_path: Path) -> list[TutorialSpec]:
             logger.error("Tutorial %s has invalid environment %r", name, environment)
             raise ValueError(f"Tutorial {name} environment must map strings to strings")
 
-        group = entry.get("group")
-        if not isinstance(group, str) or not group.strip():
-            logger.error("Tutorial %s must name its documentation group", name)
-            raise ValueError(f"Tutorial {name} must have a non-empty group")
-        if group in seen_groups and specs[-1].group != group:
-            logger.error("Tutorial group %r is split in %s; list its tutorials together", group, manifest_path)
-            raise ValueError(f"Tutorials in group {group!r} must be listed together")
-        seen_groups.add(group)
-
         title = entry.get("title")
         kernel = entry.get("kernel", defaults.get("kernel", "python3"))
         if not isinstance(title, str) or not isinstance(kernel, str):
@@ -165,12 +170,14 @@ def load_manifest(manifest_path: Path) -> list[TutorialSpec]:
         )
         seen_names.add(name)
 
-    source_names = {path.stem for path in tutorial_dir.glob("*.py")}
-    unlisted = source_names - seen_names
+    candidates = {*tutorial_dir.glob("*.py")}
+    for group in seen_groups:
+        candidates.update((tutorial_dir / group_folder(group)).glob("*.py"))
+    unlisted = candidates - {spec.source for spec in specs}
     if unlisted:
-        names = ", ".join(sorted(unlisted))
-        logger.error("Tutorial sources are missing from %s: %s", manifest_path, names)
-        raise ValueError(f"Tutorial sources missing from manifest: {names}")
+        names = ", ".join(sorted(path.relative_to(tutorial_dir).as_posix() for path in unlisted))
+        logger.error("Tutorial sources are missing from %s or outside their group folder: %s", manifest_path, names)
+        raise ValueError(f"Tutorial sources missing from manifest or outside their group folder: {names}")
     return specs
 
 
@@ -204,8 +211,7 @@ def export_layout(specs: list[TutorialSpec]) -> dict[str, str]:
     group_sizes: dict[str, int] = {}
     for spec in specs:
         if spec.group not in group_dirs:
-            slug = re.sub(r"[^a-z0-9]+", "_", spec.group.lower()).strip("_")
-            group_dirs[spec.group] = f"{len(group_dirs) + 1:02d}_{slug}"
+            group_dirs[spec.group] = f"{len(group_dirs) + 1:02d}_{group_folder(spec.group)}"
         group_sizes[spec.group] = group_sizes.get(spec.group, 0) + 1
         layout[spec.name] = f"{group_dirs[spec.group]}/{group_sizes[spec.group]:02d}_{spec.name}.ipynb"
     return layout

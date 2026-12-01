@@ -4,7 +4,7 @@
 # encoder linear probe (Stage 1) followed by full encoder fine-tuning (Stage 2), scoring
 # the 281 bp reporter construct (CRE + promoter + barcode) down to one activity value.
 #
-# Prepare the data with the companion tutorial (tutorials/alphagenome_mpra_finetuning.py):
+# Prepare the data with the companion tutorial (tutorials/alphagenome/alphagenome_mpra_finetuning.py):
 # it downloads from human_legnet, builds the 281 bp construct + fold split via
 # scripts/mpra/prepare_lentimpra.py, and keeps forward-strand rows only (drops rev==1).
 # Then point this config at the resulting CSV:

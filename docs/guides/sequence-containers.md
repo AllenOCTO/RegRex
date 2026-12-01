@@ -285,10 +285,10 @@ scores over the input region instead of the full padded window.
 Complete worked examples live in the
 [tutorials](https://github.com/AllenOCTO/RegRex/tree/main/tutorials):
 
-- `tutorials/dilated_cnn_inference.py` — `GenomicData.from_model` driving
+- `tutorials/dilated_cnn/dilated_cnn_inference.py` — `GenomicData.from_model` driving
   batched inference of a brain-cell-type DilatedCNN over ~1k regions, with
   per-cell-type correlation analysis.
-- `tutorials/model_interpretation.py` — `SequenceData.from_model` over
+- `tutorials/interpretation/model_interpretation.py` — `SequenceData.from_model` over
   synthetic motif sequences, then layer-embedding extraction on Enformer.
 
 To run them as notebooks:
@@ -296,7 +296,7 @@ To run them as notebooks:
 ```bash
 uv sync --extra notebooks
 uv run regrex-tutorials --output-dir tutorials/notebooks
-uv run jupyter lab tutorials/notebooks/dilated_cnn_inference.ipynb
+uv run jupyter lab tutorials/notebooks/03_dilated_cnn/04_dilated_cnn_inference.ipynb
 ```
 
 ## See also

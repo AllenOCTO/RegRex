@@ -25,7 +25,8 @@ def _repository_layout() -> dict[str, str]:
 def tutorial_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     directory = tmp_path / "sources"
     directory.mkdir()
-    (directory / "example.py").write_text(
+    (directory / "basics").mkdir()
+    (directory / "basics" / "example.py").write_text(
         "# %% [markdown]\n# # Example\n\n# %%\nraise RuntimeError('Do not execute during export')\n"
     )
     (directory / "manifest.yaml").write_text(
@@ -45,7 +46,7 @@ def test_export_converts_cells_without_executing(tutorial_source: Path, tmp_path
     assert notebook.cells[1].outputs == []
     assert notebook.cells[1].execution_count is None
     metadata = notebook.metadata["regrex_tutorial"]
-    assert metadata["source_sha256"] == tutorials._source_hash(tutorial_source / "example.py")
+    assert metadata["source_sha256"] == tutorials._source_hash(tutorial_source / "basics" / "example.py")
 
 
 def test_export_rewrites_documentation_links_only_in_markdown(tutorial_source: Path, tmp_path: Path) -> None:
@@ -53,8 +54,8 @@ def test_export_rewrites_documentation_links_only_in_markdown(tutorial_source: P
         (tutorial_source / "manifest.yaml").read_text()
         + "  - name: companion\n    title: Companion\n    group: Basics\n    execution: cpu\n"
     )
-    (tutorial_source / "companion.py").write_text("# %%\n1 + 1\n")
-    (tutorial_source / "example.py").write_text(
+    (tutorial_source / "basics" / "companion.py").write_text("# %%\n1 + 1\n")
+    (tutorial_source / "basics" / "example.py").write_text(
         "# %% [markdown]\n"
         "# [Companion](../companion/#section) [Guide](../../../guides/training/#multi-gpu-training)\n"
         "# [API](../../../api/utils/) [External](https://example.com/) [Anchor](#section)\n"
@@ -100,7 +101,7 @@ def test_export_checks_all_conflicts_before_writing(tutorial_source: Path, tmp_p
     manifest.write_text(
         manifest.read_text() + "  - name: another\n    title: Another\n    group: Basics\n    execution: cpu\n"
     )
-    (tutorial_source / "another.py").write_text("# %%\n1 + 1\n")
+    (tutorial_source / "basics" / "another.py").write_text("# %%\n1 + 1\n")
     destination = tmp_path / "notebooks"
     existing = destination / "01_basics" / "02_another.ipynb"
     existing.parent.mkdir(parents=True)
@@ -179,8 +180,9 @@ def test_export_orders_notebooks_by_manifest_group(tutorial_source: Path, tmp_pa
         + "  - name: second\n    title: Second\n    group: Basics\n    execution: cpu\n"
         + "  - name: first_model\n    title: First model\n    group: Custom model\n    execution: cpu\n"
     )
-    (tutorial_source / "second.py").write_text("# %% [markdown]\n# [Model](../first_model/#setup)\n")
-    (tutorial_source / "first_model.py").write_text(
+    (tutorial_source / "basics" / "second.py").write_text("# %% [markdown]\n# [Model](../first_model/#setup)\n")
+    (tutorial_source / "custom_model").mkdir()
+    (tutorial_source / "custom_model" / "first_model.py").write_text(
         "# %% [markdown]\n# [Basics](../example/) [Download](first_model.ipynb)\n"
     )
 
@@ -199,8 +201,9 @@ def test_export_orders_notebooks_by_manifest_group(tutorial_source: Path, tmp_pa
 
 def test_load_manifest_requires_contiguous_groups(tutorial_source: Path) -> None:
     manifest = tutorial_source / "manifest.yaml"
-    for name in ("model", "late"):
-        (tutorial_source / f"{name}.py").write_text("# %%\n1\n")
+    (tutorial_source / "models").mkdir()
+    for path in ("models/model.py", "basics/late.py"):
+        (tutorial_source / path).write_text("# %%\n1\n")
     manifest.write_text(
         manifest.read_text()
         + "  - name: model\n    title: Model\n    group: Models\n    execution: cpu\n"
@@ -311,7 +314,6 @@ assert "nbclient" not in sys.modules
     )
     assert result.returncode == 0, result.stdout + result.stderr
     layout = _repository_layout()
-    assert set(layout) == {path.stem for path in (ROOT / "tutorials").glob("*.py")}
     assert {path.relative_to(output).as_posix() for path in output.rglob("*.ipynb")} == set(layout.values())
     for path in output.rglob("*.ipynb"):
         notebook = nbformat.read(path, as_version=4)

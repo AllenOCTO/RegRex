@@ -224,9 +224,9 @@ def prepare_mpra(ldlr: pd.Series) -> pd.DataFrame:
 README = """# Enformer attribution tutorial inputs
 
 Inputs of the RegRex tutorials *Python quick start: from DNA to a plot*
-(`tutorials/api_quick_start.py`), *Enformer attribution at a promoter, by cell type*
-(`tutorials/gradient_attribution.py`) and *Enformer attribution against experiment:
-LDLR saturation mutagenesis* (`tutorials/attribution_validation_ldlr.py`). This is
+(`tutorials/start_here/api_quick_start.py`), *Enformer attribution at a promoter, by cell type*
+(`tutorials/interpretation/gradient_attribution.py`) and *Enformer attribution against experiment:
+LDLR saturation mutagenesis* (`tutorials/interpretation/attribution_validation_ldlr.py`). This is
 version 2, at `https://regrex-data.s3.amazonaws.com/tutorial/attribution/v2/`; no
 credentials are needed. It adds the ACTB row to version 1, whose other rows and files are
 unchanged and which stays published at `.../attribution/v1/`. The tutorials download these

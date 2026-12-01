@@ -321,7 +321,7 @@ def test_enformer_tutorial_training_configs(
     species: list[str],
     distributed_strategy: str,
 ) -> None:
-    source = (CONF.parent / "tutorials" / "train_enformer.py").read_text()
+    source = (CONF.parent / "tutorials" / "enformer" / "train_enformer.py").read_text()
     yaml_blocks = re.findall(r"^# ```yaml\n(.*?)^# ```$", source, flags=re.MULTILINE | re.DOTALL)
     assert len(yaml_blocks) == 2
     config_dir = tmp_path / "configs"

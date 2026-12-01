@@ -211,7 +211,7 @@ Pre-commit runs Ruff formatting and linting, standard file checks, lock-file val
 Update user-facing documentation whenever behavior, configuration, an entry point, or a public interface changes. Extend an appropriate existing page where possible.
 
 - API documentation is generated from docstrings with mkdocstrings. Add a `:::` directive to the appropriate `docs/api/*.md` page for new public APIs.
-- Tutorials use Jupytext percent-format `.py` files as their source of truth. Edit the `.py` source, not the generated `.ipynb`, and regenerate the notebook with `uv run jupytext --to notebook tutorials/my_tutorial.py` when required.
+- Tutorials use Jupytext percent-format `.py` files as their source of truth. Edit the `.py` source, not the generated `.ipynb`, and regenerate the notebook with `uv run jupytext --to notebook tutorials/<section>/my_tutorial.py` when required.
 - Add a new Markdown page only when the material does not fit an existing page, and register it in `mkdocs.yml`.
 
 Build documentation as CI does:
