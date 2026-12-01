@@ -7,7 +7,7 @@
 # model's input_length automatically.
 #
 # Usage:
-#   uv run regrex-inference \
+#   uv run python regrex/inference.py \
 #     data=inference/fasta \
 #     data.file_path=my_sequences.fa \
 #     method=embeddings

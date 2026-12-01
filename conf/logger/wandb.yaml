@@ -1,7 +1,5 @@
 _target_: lightning.pytorch.loggers.WandbLogger
-project: regrex
-# null uses W&B's default: WANDB_ENTITY if set, else your account's default entity.
-# Override with logger.entity=<account-or-team>.
-entity: null
+project: setting_up_enformer_retrain
+entity: RegRex
 save_dir: ${hydra:runtime.output_dir}
 name: ${name}

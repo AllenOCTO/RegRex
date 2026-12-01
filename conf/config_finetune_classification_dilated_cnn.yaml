@@ -5,7 +5,7 @@
 # activation disabled (raw logits). Set the data table/columns and the pretrained
 # repo, then sweep `data.splitter.fold` for out-of-fold evaluation, e.g.:
 #
-#   uv run regrex-train --config-name config_finetune_classification_dilated_cnn \
+#   uv run python regrex/train.py --config-name config_finetune_classification_dilated_cnn \
 #     data.table_path=/path/to/enhancers.tsv \
 #     data.sequence_column=sequence data.label_column=cell_class \
 #     finetuning.pretrained_model.name=AllenInstitute/BG-human-dilatedCNN

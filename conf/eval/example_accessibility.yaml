@@ -8,12 +8,12 @@
 # entry is checked for before inference. See docs/guides/evaluation.md.
 #
 # Run on the demo store:
-#   uv run regrex-evaluate eval=example_accessibility \
+#   uv run python regrex/evaluate.py eval=example_accessibility \
 #       eval.manifest.entries.0.model=/path/to/checkpoint.ckpt
 #
 # Point the same entry at your own store with `data_overrides` (merged into the
 # composed data config, so keep its tracks in the checkpoint's order):
-#   uv run regrex-evaluate eval=example_accessibility \
+#   uv run python regrex/evaluate.py eval=example_accessibility \
 #       eval.manifest.entries.0.model=/path/to/checkpoint.ckpt \
 #       '+eval.manifest.entries.0.data_overrides={zarr_root: /path/to/dataset.zarr, num_workers: 0}'
 

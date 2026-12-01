@@ -2,7 +2,7 @@
 
 !!! tip "TL;DR"
     ```bash
-    uv run regrex-generate \
+    uv run python regrex/generate.py \
         generator=ledidi_example \
         model=enformer_pretrained \
         loss@generator.method_params.output_loss=poisson \
@@ -161,7 +161,7 @@ Optimizer iteration is a separate plot axis, so history never rewinds W&B's step
 A self-contained command-line example uses the same engine:
 
 ```bash
-WANDB_MODE=disabled uv run regrex-generate \
+WANDB_MODE=disabled uv run python regrex/generate.py \
     generator=gradabeam_example \
     generation_objective@generator.generation_objective=composite_specificity \
     data=generate/random data.length=128
@@ -337,7 +337,7 @@ result = experiment.run()
 ```
 
 ```bash
-uv run regrex-generate --config-dir "$PWD/jobs" --config-name design
+uv run python regrex/generate.py --config-dir "$PWD/jobs" --config-name design
 ```
 
 Export requires named objective/loss presets (or validated component recipes restored
@@ -444,7 +444,7 @@ Design a 256 bp sequence targeting predicted DNase activity of **4.0 in HepG2**
 and **0.0 in K562**. These are model-output targets, not measured activities:
 
 ```bash
-uv run regrex-generate \
+uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
     loss@generator.method_params.output_loss=poisson \
@@ -460,7 +460,7 @@ seconds on CPU. It logs to W&B by default; use the
 above. If you prefer not to log, that section also explains the optional opt-out:
 
 ```bash
-uv run regrex-generate \
+uv run python regrex/generate.py \
     generator=demo/ledidi \
     generation_objective@generator.generation_objective=composite_specificity \
     data=generate/random data.length=128 \
@@ -490,7 +490,7 @@ Adding `--multirun seed=1,2` puts each job under its own `job0/`, `job1/` direct
 Use top-level `model=...` and any generator config without embedded `models`.
 
 ```bash
-uv run regrex-generate \
+uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
     loss@generator.method_params.output_loss=poisson \
@@ -503,7 +503,7 @@ Multi-model generation uses multiple oracle models simultaneously. An included e
 uses two DilatedCNN models (human and macaque Basal Ganglia) from HuggingFace Hub:
 
 ```bash
-uv run regrex-generate \
+uv run python regrex/generate.py \
     generator=ledidi_multi_model_example \
     loss@generator.method_params.input_loss=l1 \
     loss@generator.method_params.output_loss=poisson \
@@ -518,7 +518,7 @@ To create your own multi-model config, define a `models` list and a matching `ta
 directly from architecture-specific classes. For custom configs, use `hydra.searchpath`:
 
 ```bash
-uv run regrex-generate \
+uv run python regrex/generate.py \
     hydra.searchpath=[file:///path/to/my/configs] \
     generator=my_multi_model_generator \
     loss@generator.method_params.output_loss=mse \
@@ -532,7 +532,7 @@ For single-model configs, see `conf/generator/ledidi_example.yaml`.
 The example config (`conf/generator/ledidi_example.yaml`) targets two DNASE tracks. You can design for any of Enformer's 5,313 human output tracks. Remove the preset's targets with `~` before adding your own; `++` would merge your tracks into the preset's two:
 
 ```bash
-uv run regrex-generate \
+uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
     loss@generator.method_params.output_loss=poisson \
@@ -587,7 +587,7 @@ Use the public sequence-provider exports in configs, for example
 ### Sequence from a fasta file
 
 ```bash
-uv run regrex-generate \
+uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
     data=generate/fasta \
@@ -603,7 +603,7 @@ uv run regrex-generate \
 ### From a training checkpoint
 
 ```bash
-uv run regrex-generate \
+uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_from_checkpoint \
     model.checkpoint_path=/path/to/checkpoint.ckpt \
@@ -614,7 +614,7 @@ uv run regrex-generate \
 ### Pretrained Enformer (default)
 
 ```bash
-uv run regrex-generate \
+uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
     loss@generator.method_params.output_loss=poisson \
@@ -737,7 +737,7 @@ A `--multirun` sweep gives every job its own directory under
 `hydraruns/<name>/<date>/<time>/job<N>/`:
 
 ```bash
-uv run regrex-generate --multirun \
+uv run python regrex/generate.py --multirun \
     generator=ledidi_example \
     model=enformer_pretrained \
     loss@generator.method_params.output_loss=poisson \
@@ -803,7 +803,7 @@ the original sequence A and supply the stage-1 result B through the optional
 initialization provider:
 
 ```bash
-uv run regrex-generate \
+uv run python regrex/generate.py \
     data=generate/fasta \
     data.file_path=/path/to/original_A.fa \
     data@generator.initialization_sequence_provider=generate/fasta \

@@ -44,7 +44,7 @@ docker run --rm --gpus all regrex:latest \
 
 # e.g. launch training
 docker run --rm --gpus all regrex:latest \
-  uv run regrex-train ...
+  uv run python regrex/train.py ...
 ```
 
 Mount host directories for data and outputs so results persist outside the container:
@@ -54,7 +54,7 @@ docker run --rm --gpus all \
   -v "$PWD/data:/work/RegRex/data" \
   -v "$PWD/outputs:/work/RegRex/outputs" \
   regrex:latest \
-  uv run regrex-train ...
+  uv run python regrex/train.py ...
 ```
 
 ## Notes
@@ -122,13 +122,13 @@ docker run --rm --gpus all \
 
     ```bash
     export FLASH_ATTENTION_FORCE_BUILD=TRUE FLASH_ATTN_CUDA_ARCHS="80;90" MAX_JOBS=2 NVCC_THREADS=2
-    uv sync --extra flash-attn --no-install-package flash-attn
-    PATH="$PWD/.venv/bin:$PATH" uv sync --extra flash-attn
+    uv sync --group flash-attn --no-install-package flash-attn
+    PATH="$PWD/.venv/bin:$PATH" uv sync --group flash-attn
     ```
 
     The slow part only happens once, at image build time. `flash-attn` is a normal
     `uv.lock`-pinned package once built — any later
-    `uv sync --frozen --no-dev --extra flash-attn` (e.g. in a container started from this
+    `uv sync --frozen --no-dev --group flash-attn` (e.g. in a container started from this
     image, or a derived Dockerfile `FROM regrex:flash-attn`) just audits the venv against
     the lockfile, sees it already satisfied, and returns in under a second. It does not
     re-download or recompile.

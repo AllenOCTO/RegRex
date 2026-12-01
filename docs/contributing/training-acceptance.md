@@ -105,19 +105,19 @@ OUT=/tmp/regrex-acceptance
 uv run python examples/training_acceptance/make_store.py dilated_cnn $OUT/dilated_cnn.zarr
 
 # Scratch
-uv run regrex-train --config-dir examples/training_acceptance/conf \
+uv run python regrex/train.py --config-dir examples/training_acceptance/conf \
     --config-name acceptance_dilated_cnn \
     data.zarr_root=$OUT/dilated_cnn.zarr hydra.run.dir=$OUT/scratch
 
 # Head-only finetune from that checkpoint, with new targets
 uv run python examples/training_acceptance/make_store.py dilated_cnn $OUT/new_tracks.zarr --tracks new_b new_a
-uv run regrex-train --config-dir examples/training_acceptance/conf \
+uv run python regrex/train.py --config-dir examples/training_acceptance/conf \
     --config-name acceptance_dilated_cnn_finetune \
     data.zarr_root=$OUT/new_tracks.zarr hydra.run.dir=$OUT/head_only \
     "finetuning.pretrained_model.name='$(ls $OUT/scratch/checkpoints/*.ckpt)'"
 
 # Full-model finetune: same targets, no new head, nothing frozen
-uv run regrex-train --config-dir examples/training_acceptance/conf \
+uv run python regrex/train.py --config-dir examples/training_acceptance/conf \
     --config-name acceptance_dilated_cnn_finetune \
     data.zarr_root=$OUT/dilated_cnn.zarr hydra.run.dir=$OUT/full \
     "finetuning.pretrained_model.name='$(ls $OUT/scratch/checkpoints/*.ckpt)'" \
@@ -195,14 +195,14 @@ BOUND="~logger callbacks.visualize_tracks=null callbacks.correlation_heatmap=nul
     trainer.max_epochs=1 +trainer.limit_train_batches=8 +trainer.limit_val_batches=4"
 
 # Enformer: EleutherAI/enformer-official-rough; 196,608 bp windows, 896 bins of 128 bp
-uv run regrex-train --config-name config_finetune name=acceptance_enformer_pretrained \
+uv run python regrex/train.py --config-name config_finetune name=acceptance_enformer_pretrained \
     data.zarr_root=<store> $BOUND
 # Borzoi: johahi/borzoi-replicate-0; 524,288 bp windows, 6,144 bins of 32 bp
-uv run regrex-train --config-name config_finetune_borzoi data.zarr_root=<store> $BOUND
+uv run python regrex/train.py --config-name config_finetune_borzoi data.zarr_root=<store> $BOUND
 # AlphaGenome: gtca/alphagenome_pytorch (model_all_folds); ATAC at 128 bp, experimental space
-uv run regrex-train --config-name config_finetune_alphagenome data.zarr_root=<store> $BOUND
+uv run python regrex/train.py --config-name config_finetune_alphagenome data.zarr_root=<store> $BOUND
 # DilatedCNN: AllenInstitute/BG-human-dilatedCNN; the checkpoint fixes its input length
-uv run regrex-train --config-name config_finetune name=acceptance_dilated_cnn_pretrained \
+uv run python regrex/train.py --config-name config_finetune name=acceptance_dilated_cnn_pretrained \
     checkpoint@finetuning.pretrained_model=bg_human_dilated_cnn head@finetuning.adapter=dilated_cnn \
     datamodule=scalar task=peak_regression_poisson data.zarr_root=<store> $BOUND
 ```

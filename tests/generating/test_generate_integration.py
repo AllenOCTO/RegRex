@@ -294,36 +294,6 @@ class TestEndToEndWorkflow:
         # Should complete successfully
         assert success or mock_ledidi_with_callback.called
 
-    @pytest.mark.parametrize("entity", ["my-team", None])
-    @patch("regrex.generate.wandb")
-    @patch("regrex.generating._ledidi.ledidi_with_callback")
-    def test_logger_entity_reaches_wandb(self, mock_ledidi_with_callback, mock_wandb, entity, tmp_path, monkeypatch):
-        """`logger.entity` selects the W&B entity, as it does for training; null leaves W&B's default."""
-        monkeypatch.chdir(tmp_path)
-        mock_ledidi_with_callback.return_value = torch.softmax(torch.randn(1, 4, 2048), dim=1)
-        mock_wandb.run = None
-        cfg = OmegaConf.create(
-            {
-                "seed": 0,
-                "logger": {"entity": entity, "project": "p", "name": "n"},
-                "model": {"_target_": "tests.generating.test_generate_integration.MockEnformerModel"},
-                "data": {
-                    "_target_": "regrex.data.inputs.sequences.RandomSequenceProvider",
-                    "length": 2048,
-                    "random_state": 42,
-                },
-                "generator": {
-                    "_target_": "regrex.generating.generator.SequenceGenerator",
-                    "target_configs": {"tracks": [0], "signals": [2.0], "species": "human", "reduce": "mean"},
-                    "max_iter": 5,
-                    "method_params": {"lr": 0.01},
-                },
-            }
-        )
-        main.__wrapped__(cfg)
-        mock_wandb.init.assert_called_once()
-        assert mock_wandb.init.call_args.kwargs["entity"] == entity
-
     @patch("regrex.generate.wandb")
     @patch("regrex.generating._ledidi.ledidi_with_callback")
     def test_full_workflow_yaml_sequences(self, mock_ledidi_with_callback, mock_wandb):

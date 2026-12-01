@@ -393,7 +393,7 @@ class Generation:
         The file is the CLI's primary config, and designs the same sequence again in
         a fresh process:
 
-            regrex-generate --config-dir <dir> --config-name <name>
+            python regrex/generate.py --config-dir <dir> --config-name <name>
 
         It names the objective, the losses and a named fill in `defaults` so they
         compose from the same `conf/` groups the Python call used, records the

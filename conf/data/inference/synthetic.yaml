@@ -4,7 +4,7 @@
 # Generates random sequences with embedded motifs at specific positions.
 #
 # Usage:
-#   uv run regrex-interpret \
+#   uv run python regrex/interpret.py \
 #     data=inference/synthetic \
 #     method=marginalization
 

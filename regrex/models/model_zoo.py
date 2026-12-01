@@ -58,7 +58,6 @@ _CHECKPOINT_GROUP = "checkpoint"
 _ALIASES_FILE = ("zoo", "aliases.yaml")
 _ALIAS_REQUIRED_FIELDS = {"checkpoint", "description"}
 _ALIAS_OPTIONAL_FIELDS = {"private"}
-_PRIVATE_NOTE = "Private: needs a Hugging Face token with access to the repository (hf_token or HF_TOKEN)."
 
 # Loader targets a zoo name may select, with the keyword arguments load_model()
 # controls for each at call time. A descriptor must not set them.
@@ -115,22 +114,6 @@ class _CheckpointAlias:
     checkpoint: str
     description: str
     descriptor: DictConfig
-    private: bool = False
-
-
-def _private_flag(name: str, entry: Mapping[str, Any], label: str) -> bool:
-    """Return *entry*'s optional `private` flag, which must be a boolean."""
-    private = entry.get("private", False)
-    if not isinstance(private, bool):
-        msg = f"Model '{name}' in {label} has private={private!r}; use true or false."
-        logger.error(msg)
-        raise ValueError(msg)
-    return private
-
-
-def _listed_description(description: str, private: bool) -> str:
-    """Return *description* as `list_models()` shows it, noting when the weights need a token."""
-    return f"{description} {_PRIVATE_NOTE}" if private else description
 
 
 def _load_bundled_registry() -> dict[str, _CheckpointAlias]:
@@ -180,10 +163,7 @@ def _load_bundled_registry() -> dict[str, _CheckpointAlias]:
         descriptor = OmegaConf.create(descriptor_file.read_text(encoding="utf-8"))
         _validate_alias_descriptor(name, checkpoint, descriptor)
         registry[name] = _CheckpointAlias(
-            checkpoint=checkpoint,
-            description=entry["description"],
-            descriptor=cast(DictConfig, descriptor),
-            private=_private_flag(name, entry, index_label),
+            checkpoint=checkpoint, description=entry["description"], descriptor=cast(DictConfig, descriptor)
         )
     return registry
 
@@ -246,7 +226,6 @@ def _load_registry(path: Path) -> dict[str, dict]:
             msg = f"Model '{name}' in {path} is missing fields: {missing}"
             logger.error(msg)
             raise ValueError(msg)
-        _private_flag(name, entry, str(path))
         registry[name] = entry
     return registry
 
@@ -257,22 +236,14 @@ def _load_registry(path: Path) -> dict[str, dict]:
 def list_models(registry_path: Path | None = None) -> dict[str, str]:
     """Return `{name: description}` for every registered model.
 
-    A model whose weights are private has its description end with a note that
-    loading it needs a Hugging Face token with access to the repository.
-
     Parameters
     ----------
     registry_path
         Read this YAML registry file instead of the bundled zoo names.
     """
     if registry_path is not None:
-        return {
-            name: _listed_description(entry["description"], entry.get("private", False))
-            for name, entry in _load_registry(registry_path).items()
-        }
-    return {
-        name: _listed_description(alias.description, alias.private) for name, alias in _load_bundled_registry().items()
-    }
+        return {name: entry["description"] for name, entry in _load_registry(registry_path).items()}
+    return {name: alias.description for name, alias in _load_bundled_registry().items()}
 
 
 def load_model(

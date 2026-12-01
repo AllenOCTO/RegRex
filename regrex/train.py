@@ -15,12 +15,12 @@ To add a new model for training from scratch:
 
 1. Create a factory function (e.g., `create_my_model(target_names, ...)`)
 2. Create a config file in `conf/model/my_model.yaml` with `_target_:` pointing to the factory
-3. Use it: `uv run regrex-train model=my_model`
+3. Use it: `uv run python regrex/train.py model=my_model`
 
 To finetune a pretrained model:
 
-    uv run regrex-train --config-name config_finetune
-    uv run regrex-train --config-name config_finetune_borzoi
+    uv run python regrex/train.py --config-name config_finetune
+    uv run python regrex/train.py --config-name config_finetune_borzoi
 
 **Two-stage finetuning** (optional): add a `two_stage` block to a finetuning config to
 run a frozen-backbone head probe (Stage 1) followed by a reload-best + unfreeze + continue

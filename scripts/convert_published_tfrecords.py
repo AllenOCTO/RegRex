@@ -30,7 +30,7 @@ Example (all three datasets, human+mouse, to the canonical GCS paths):
         --out-root /scratch/tmp/zarr --chunk-size 1 --n-workers 48 --limit 5000
 
 Requires the ``tf`` and (for ``gs://`` I/O) ``gcs`` dependency groups:
-    uv sync --extra tf --extra gcs
+    uv sync --group tf --group gcs
 """
 
 import argparse
