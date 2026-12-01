@@ -639,6 +639,31 @@ class _TwoActivationModel(ConvScalarModel):
         return self.head(h.mean(dim=-1)).unsqueeze(1)
 
 
+class _DeviceRecordingModel(ConvScalarModel):
+    """ConvScalarModel that records the device of every batch it evaluates."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.seen_devices: list[str] = []
+
+    def _forward_impl(self, x: torch.Tensor) -> torch.Tensor:
+        self.seen_devices.append(x.device.type)
+        return super()._forward_impl(x)
+
+
+class TestDevice:
+    @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
+    def test_cpu_model_is_never_run_on_the_cpu_when_cuda_is_requested(self, acgt_onehot: torch.Tensor):
+        """The validation probes run after the move to the requested device, not before it."""
+        torch.manual_seed(0)
+        model = _DeviceRecordingModel(seq_len=SEQ_LEN, num_tracks=3).eval()
+
+        deep_lift_shap(model, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cuda")
+
+        assert model.seen_devices, "the model was never evaluated"
+        assert set(model.seen_devices) == {"cuda"}
+
+
 class TestSharedModules:
     """One stateless module registered twice, as Borzoi's trunk max-pool is, must not corrupt the per-module hooks."""
 

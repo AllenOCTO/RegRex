@@ -147,7 +147,8 @@ def deep_lift_shap(
         random_state: Seed for the shuffles; ``None`` draws one from the global torch RNG.
             Row ``b`` of ``X`` shuffles with ``random_state + b``, so a caller that explains
             row ``b`` of a larger input on its own passes ``random_state + b`` to match.
-        device: Device to use ('cuda' or 'cpu')
+        device: Device to use ('cuda' or 'cpu'). The model is moved there before anything is
+            run on it, the validation forwards included, and stays there afterwards.
         species: For multi-species models, which species to compute attributions for
         content_mask: Optional boolean ``(B, L)`` mask, True for biological content. Handed
             to a BaseModel that declares ``consumes_content_mask`` with every evaluated row,
@@ -232,6 +233,8 @@ def deep_lift_shap(
     wrapped_model = TangermemeWrapper(
         model, wrapper_config, species=species, sum_bins=True, sum_tracks=target is None, extra_inputs=extra_inputs
     )
+    # tangermeme moves the model to `device` itself; doing it first runs the probes below there too.
+    wrapped_model.to(device)
     probe = _tangermeme_rows(integer[:1], fixed[:1])  # (1, 4, L)
     probe_args = _chunk_args(mask_rows, integer, has_fixed, slice(0, 1))
     if target is not None and isinstance(base_model, BaseModel):
