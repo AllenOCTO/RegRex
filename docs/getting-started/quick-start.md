@@ -1,11 +1,85 @@
 # Quick start
 
 !!! tip "TL;DR"
-    Everything runs via Hydra CLI. Configs live in `conf/`. Override any parameter on the command line.
+    Start with the [Python API](#python-api-from-dna-to-a-plot): list models, load a real
+    sequence, and plot pretrained predictions. Use the [configuration system](#configuration-system)
+    below when you are ready to run reproducible CLI workflows.
 
 !!! warning "Beta status"
     The project is in active development and may introduce breaking changes between versions.
     Pin a commit or release for long-running analyses.
+
+<div class="regrex-guide-intro" markdown="1">
+
+<div markdown="1">
+
+[Install RegRex](installation.md), then try the Python example below or choose a
+[real-data tutorial](../index.md#try-it-yourself). Prediction needs no training run
+or W&B login; [set up W&B](installation.md#experiment-tracking-with-wb) when you train.
+
+</div>
+
+<figure class="regrex-pose" markdown="1">
+
+![Professor Rex holds a pointer and opens his other hand in a welcoming gesture](../assets/rex-guide-matched.png){ width="1254" height="1254" loading="lazy" }
+
+<figcaption>Discover a model, make a prediction, then explore.</figcaption>
+</figure>
+
+</div>
+
+## Python API: from DNA to a plot
+
+### List available pretrained models
+
+```python
+--8<-- "tutorials/api_quick_start.py:discovery"
+```
+
+This returns a dictionary of **checkpoint names and descriptions**, without downloading
+weights. For example, `enformer-pretrained` selects public pretrained Enformer weights.
+Some listed models require access to private weights. Architecture configurations for
+training from scratch are listed [below](#available-models).
+
+### Load one real sequence
+
+**Try it yourself!** This example predicts CAGE activity around the human **HBE1**
+promoter for **K562** and **HepG2**. It uses one CUDA GPU, downloads pretrained weights
+on first use, and caches a checksum-verified hg38 sequence file under 1 MB.
+The [input bundle](https://regrex-data.s3.amazonaws.com/tutorial/attribution/v1/README.md)
+records sources and licences. No training or W&B setup is required.
+
+```python
+--8<-- "tutorials/api_quick_start.py:inputs"
+```
+
+### Predict and plot
+
+With the imports and input above, this is the path from checkpoint to figure:
+
+```python
+--8<-- "tutorials/api_quick_start.py:prediction"
+```
+
+`load_model` returns an evaluation-mode model. `SequenceData` handles DNA encoding
+and device placement; `inference_mode` avoids storing gradients. Select Enformer's
+`human` head, then its K562 and HepG2 CAGE tracks (4828 and 5109, FANTOM5 libraries
+`CNhs11250` and `CNhs12328`). The [runnable notebook](../generated/tutorials/api_quick_start.ipynb)
+checks those identities and the output shape.
+
+![Two stacked tracks showing pretrained Enformer CAGE predictions for K562 and HepG2 across the HBE1 window, with a shared vertical scale](../assets/quick-start-hbe1.png)
+
+*Predictions from the example above, not experimental measurements. Each output bin
+spans 128 bp; the 896 bins cover the central 114,688 bp of the input. The x-axis is a
+bin index, not a genomic coordinate. The low HepG2 row is the expected result: HBE1
+encodes embryonic ε-globin, which K562 transcribes and HepG2 does not. This locus
+overlaps Enformer's training regions, so this figure demonstrates the API rather than
+held-out performance.*
+
+To explain individual bases or switch to the **ALB** promoter, continue to the
+[promoter-attribution tutorial](../generated/tutorials/gradient_attribution.ipynb).
+See the [model-loading reference](../api/models.md#discover-and-load-pretrained-models)
+for checkpoint options and the [plotting reference](../api/plotting.md) for other figures.
 
 ## Configuration system
 

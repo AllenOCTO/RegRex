@@ -1,5 +1,21 @@
 # Models API
 
+## Discover and load pretrained models
+
+Start with the [Python quick start](../getting-started/quick-start.md#python-api-from-dna-to-a-plot)
+for an end-to-end prediction plot. `regrex.list_models()` exposes the same registry
+as `regrex.models.list_models()`; `load_model()` returns the underlying PyTorch model.
+`regrex.Model.from_checkpoint()` wraps a loaded checkpoint for notebook workflows
+such as training, interpretation, and design.
+
+::: regrex.models.model_zoo.list_models
+    options:
+      show_source: false
+
+::: regrex.models.model_zoo.load_model
+    options:
+      show_source: false
+
 ## Base interface
 
 All models implement `BaseModel`. See [Contributing > Adding a new model](../contributing/development.md#adding-a-new-model) for how to implement it.

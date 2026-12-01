@@ -10,7 +10,7 @@ defaults:
   - override hydra/job_logging: custom
   - _self_
 
-seed: 2301
+seed: 42
 
 mode: ${data.mode}
 name: finetune_borzoi_${mode}

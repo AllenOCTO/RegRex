@@ -80,13 +80,17 @@ model = rr.Model("dilated_cnn", data=data)
 #
 # 1. Sign in to [Weights & Biases](https://wandb.ai/) and create a project named
 #    `M1_human_DCNN` under your account or team.
-# 2. On the machine running this notebook, authenticate from a terminal:
+# 2. Put your W&B API key in the repository-root `.env` file, using the name
+#    `WANDB_API_KEY`. This local file is ignored by Git; keep the key out of
+#    notebook cells and configuration files. Start Jupyter from the repository root:
 #
 #    ```bash
-#    uv run wandb login
+#    uv run --env-file .env --group notebooks jupyter lab
 #    ```
 #
-#    Follow the login prompt. Keep your API key out of notebook cells and configuration files.
+#    See [W&B setup](../../../getting-started/installation/#experiment-tracking-with-wb)
+#    for how to obtain the key, load `.env` into an existing notebook, or optionally
+#    disable tracking. The recommended path keeps metrics and configuration in W&B.
 # 3. Set `wandb_entity` below to your W&B username, and `wandb_project`
 #    to the project name you chose. Your account must have permission to write to that project.
 #
@@ -114,7 +118,7 @@ wandb_project = "M1_human_DCNN"
 # | Scheduler | Linear warmup, 5000 iterations | Gradually reaches the base learning rate |
 # | Augmentation | Reverse complement, stochastic shift | Applies reverse complement and random shifts to the input sequences |
 # | Precision | BF16 mixed | Requires a compatible CUDA GPU |
-# | Seed | 2137 | Seeds initialization and training randomness |
+# | Seed | 42 | Seeds initialization and training randomness |
 # | Checkpoints | Every epoch plus last | Keeps all epoch checkpoints |
 # | Experiment tracking | W&B | Logs metrics and run configuration to your project |
 
@@ -128,7 +132,7 @@ training = rexp.Training(
     learning_rate=1e-3,
     num_workers=8,
     augment=["reverse_complement", "stochastic_shift"],
-    seed=2137,
+    seed=42,
     output_dir=output_dir,
     overrides=[
         "name=M1_human_DCNN_128_l2",

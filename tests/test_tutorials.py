@@ -61,13 +61,13 @@ def test_export_rewrites_documentation_links_only_in_markdown(tutorial_source: P
     notebook = nbformat.read(tmp_path / "notebooks" / "example.ipynb", as_version=4)
 
     assert "[Companion](companion.ipynb#section)" in notebook.cells[1].source
-    assert "[Guide](https://reimagined-lamp-kznyv6q.pages.github.io/guides/training/#multi-gpu-training)" in (
+    assert "[Guide](https://reimagined-lamp-kznyv6q.pages.github.io/dev/guides/training/#multi-gpu-training)" in (
         notebook.cells[1].source
     )
-    assert "[API](https://reimagined-lamp-kznyv6q.pages.github.io/api/utils/)" in notebook.cells[1].source
+    assert "[API](https://reimagined-lamp-kznyv6q.pages.github.io/dev/api/utils/)" in notebook.cells[1].source
     assert "[External](https://example.com/)" in notebook.cells[1].source
     assert "[Anchor](#section)" in notebook.cells[1].source
-    assert "[Installation](https://reimagined-lamp-kznyv6q.pages.github.io/getting-started/installation/)" in (
+    assert "[Installation](https://reimagined-lamp-kznyv6q.pages.github.io/dev/getting-started/installation/)" in (
         notebook.cells[1].source
     )
     assert "[Unknown](../unknown/)" in notebook.cells[1].source
@@ -236,7 +236,8 @@ assert "nbclient" not in sys.modules
                 assert not link.startswith("../"), (path.name, link)
                 parsed = urlsplit(link)
                 if link.startswith(tutorials.DOCS_URL):
-                    page = ROOT / "docs" / parsed.path.lstrip("/")
+                    assert parsed.path.startswith("/dev/"), link
+                    page = ROOT / "docs" / parsed.path.removeprefix("/dev/")
                     assert page.with_suffix(".md").is_file() or (page / "index.md").is_file(), link
                 elif not parsed.netloc and parsed.path.endswith(".ipynb"):
                     assert (output / parsed.path).is_file(), (path.name, link)
@@ -245,7 +246,7 @@ assert "nbclient" not in sys.modules
     assert "(attribution_validation_ldlr.ipynb)" in attribution_markdown
     design = nbformat.read(output / "sequence_design.ipynb", as_version=4)
     design_markdown = "\n".join(cell.source for cell in design.cells if cell.cell_type == "markdown")
-    assert "(https://reimagined-lamp-kznyv6q.pages.github.io/guides/generation/)" in design_markdown
+    assert "(https://reimagined-lamp-kznyv6q.pages.github.io/dev/guides/generation/)" in design_markdown
     alphagenome = nbformat.read(output / "alphagenome_mpra_finetuning.ipynb", as_version=4)
     intro = "\n".join(cell.source for cell in alphagenome.cells[:3] if cell.cell_type == "markdown")
     assert "RegRex checkout" in intro

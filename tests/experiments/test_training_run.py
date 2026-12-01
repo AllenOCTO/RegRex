@@ -953,10 +953,11 @@ def test_run_restores_the_best_epoch_not_the_last(tmp_path):
         learning_rate=family.learning_rate,
         output_dir=tmp_path / "run",
         config_dirs=[conf],
-        overrides=[*OVERRIDES, "callbacks.model_checkpoint.mode=max"],  # select the worst epoch
+        # Select the first epoch regardless of the seed or validation loss trajectory.
+        overrides=[*OVERRIDES, "callbacks.model_checkpoint.monitor=epoch", "callbacks.model_checkpoint.mode=min"],
     )
     result = training.run()
-    assert result.last_checkpoint is not None and not result.best_checkpoint.name.startswith("epoch=02")
+    assert result.last_checkpoint is not None and result.best_checkpoint.name.startswith("epoch=00")
     best, last = _state(result.load_model("best").module), _state(result.load_model("last").module)
     assert _changed(best, last)  # the selection differs from the final weights
     for name, value in _state(model.module).items():

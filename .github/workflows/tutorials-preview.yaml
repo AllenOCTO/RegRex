@@ -1,150 +1,53 @@
-name: Publish Tutorial Preview
+name: Remove PR Docs Preview
 
+# Validate Tutorials publishes a source-only preview for every same-repository PR, and
+# Run Tutorials on Beaker replaces it with executed output. This workflow removes the
+# preview once the PR is closed or merged.
 on:
   pull_request:
     types: [closed]
-  workflow_dispatch:
-    inputs:
-      run_id:
-        description: Validate Tutorials workflow run containing the site artifact
-        required: false
-        type: string
-      preview_name:
-        description: Preview path name, for example pr-322
-        required: true
-        type: string
-      operation:
-        description: Publish or remove the preview
-        required: true
-        default: publish
-        type: choice
-        options:
-          - publish
-          - delete
 
 permissions:
-  actions: read
   contents: write
   pages: write
 
-concurrency:
-  group: documentation-pages
-  cancel-in-progress: false
-
 jobs:
-  publish:
-    name: Publish temporary site
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    environment:
-      name: tutorial-preview
-    steps:
-      - name: Validate inputs
-        env:
-          OPERATION: ${{ inputs.operation }}
-          PREVIEW_NAME: ${{ inputs.preview_name }}
-          RUN_ID: ${{ inputs.run_id }}
-        run: |
-          if [[ ! "$PREVIEW_NAME" =~ ^pr-[0-9]+$ ]]; then
-            echo "preview_name must have pr-N form" >&2
-            exit 1
-          fi
-          if [[ "$OPERATION" == "publish" && ! "$RUN_ID" =~ ^[0-9]+$ ]]; then
-            echo "run_id must be numeric when publishing" >&2
-            exit 1
-          fi
-
-      - name: Download rendered site
-        if: inputs.operation == 'publish'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ inputs.run_id }}
-        run: gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --dir downloaded
-
-      - name: Locate rendered site
-        if: inputs.operation == 'publish'
-        run: |
-          mapfile -t indexes < <(find downloaded -path '*/site/index.html' -type f)
-          if [[ "${#indexes[@]}" -ne 1 ]]; then
-            echo "Expected exactly one rendered site artifact" >&2
-            exit 1
-          fi
-          echo "SITE_DIR=$(dirname "${indexes[0]}")" >> "$GITHUB_ENV"
-
-      - name: Checkout Pages branch
-        uses: actions/checkout@v6
-        with:
-          ref: gh-pages
-          path: pages
-
-      - name: Update preview
-        env:
-          OPERATION: ${{ inputs.operation }}
-          PREVIEW_NAME: ${{ inputs.preview_name }}
-        run: |
-          git -C pages config user.name "github-actions[bot]"
-          git -C pages config user.email "github-actions[bot]@users.noreply.github.com"
-          git -C pages rm -r --ignore-unmatch "previews/$PREVIEW_NAME"
-          if [[ "$OPERATION" == "publish" ]]; then
-            mkdir -p "pages/previews/$PREVIEW_NAME"
-            cp -a "$SITE_DIR/." "pages/previews/$PREVIEW_NAME/"
-            git -C pages add "previews/$PREVIEW_NAME"
-          fi
-          if git -C pages diff --cached --quiet; then
-            echo "Preview already matches the requested state"
-            exit 0
-          fi
-          git -C pages commit -m "docs: $OPERATION tutorial preview $PREVIEW_NAME"
-          git -C pages push origin gh-pages
-
-      - name: Request Pages build
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
-
-      - name: Add preview link
-        if: inputs.operation == 'publish'
-        env:
-          PREVIEW_NAME: ${{ inputs.preview_name }}
-        run: |
-          {
-            echo "## Tutorial preview"
-            echo
-            echo "https://reimagined-lamp-kznyv6q.pages.github.io/previews/$PREVIEW_NAME/"
-            echo
-            echo "Rerun this workflow with operation=delete when review is complete."
-          } >> "$GITHUB_STEP_SUMMARY"
-
   cleanup:
     name: Remove closed PR preview
-    if: github.event_name == 'pull_request'
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Share the per-PR group with the publishers; never the production deploy group,
+    # whose single pending slot would otherwise drop the merge's own docs deploy.
+    concurrency:
+      group: docs-preview-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
 
     steps:
+      - name: Checkout preview tooling
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts/pages_branch.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Checkout Pages branch
         uses: actions/checkout@v6
         with:
           ref: gh-pages
-          path: pages
+          path: build/pages
 
       - name: Remove preview
         id: remove
-        env:
-          PREVIEW_NAME: pr-${{ github.event.pull_request.number }}
         run: |
-          git -C pages config user.name "github-actions[bot]"
-          git -C pages config user.email "github-actions[bot]@users.noreply.github.com"
-          git -C pages rm -r --ignore-unmatch "previews/$PREVIEW_NAME"
-          if git -C pages diff --cached --quiet; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git -C pages commit -m "docs: delete tutorial preview $PREVIEW_NAME"
-          git -C pages push origin gh-pages
-          echo "changed=true" >> "$GITHUB_OUTPUT"
+          git -C build/pages config user.name "github-actions[bot]"
+          git -C build/pages config user.email "github-actions[bot]@users.noreply.github.com"
+          scripts/pages_branch.sh delete-preview build/pages "pr-${{ github.event.pull_request.number }}"
 
-      - name: Request Pages build
+      # Pushes made with the workflow token do not start a Pages build on their own.
+      - name: Rebuild Pages without the preview
         if: steps.remove.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
+          PAGES_COMMIT: ${{ steps.remove.outputs.commit_sha }}
+        run: scripts/pages_branch.sh wait-build build/pages "$PAGES_COMMIT"

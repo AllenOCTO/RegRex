@@ -99,7 +99,7 @@ dm = SequenceRegressionDataModule(
     input_length=INPUT_LENGTH,
     splitter=ColumnSplitter("partition"),
     species="Homo_sapiens",
-    seed=17,
+    seed=42,
     batch_size=4,
 )
 report = dm.to_store(
@@ -131,7 +131,7 @@ messy_dm = SequenceRegressionDataModule(
     input_length=INPUT_LENGTH,
     splitter=ColumnSplitter("partition"),
     species="Homo_sapiens",
-    seed=17,
+    seed=42,
     batch_size=4,
 )
 try:
@@ -220,7 +220,7 @@ modified_dm = SequenceRegressionDataModule(
     input_length=MODIFIED_LENGTH,
     splitter=ColumnSplitter("partition"),
     species="Homo_sapiens",
-    seed=17,
+    seed=42,
 )
 report = modified_dm.to_store(
     workdir / "modified.zarr",
@@ -292,4 +292,6 @@ batch["content_mask"].sum(dim=1)  # biological positions per row; 48 means no pa
 # - `prepare_table_store` in `regrex.data.preparation.table_export` runs the same operation without a
 #   Lightning datamodule, and the lentiMPRA recipe in `regrex.data.preparation.mpra_preparation` adds the
 #   assay's defaults.
-# - [Training](../../../guides/training/) takes the saved store from here.
+# - The store written above (`report.store_path`) is the dataset that training reads. Pass it as
+#   `data.zarr_root=...` on the command line, or open it with `regrex.Data(store_path)` and hand that
+#   `Data` to `regrex.experiments.Training`; see [Training](../../../guides/training/).

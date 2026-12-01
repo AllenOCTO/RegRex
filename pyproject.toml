@@ -164,8 +164,13 @@ flash-attn = [
     # "torch>=2.8.0". Building from source avoids that at the cost of a slow (~15-40 min) build.
     # Requires: install core dependencies first with `uv sync`; use a CUDA *devel* image/host
     # with nvcc on PATH matching the CUDA major version torch was built against (see
-    # Dockerfile.flash-attn); and set TORCH_CUDA_ARCH_LIST for your GPU(s) before
-    # `uv sync --group flash-attn` (see tool.uv.no-build-isolation-package).
+    # Dockerfile.flash-attn); and set FLASH_ATTN_CUDA_ARCHS for your GPU(s) before
+    # `uv sync --group flash-attn` (see tool.uv.no-build-isolation-package). flash-attn
+    # ignores TORCH_CUDA_ARCH_LIST; "80;90" covers A100, L40/L40S, H100 and H200.
+    # ninja must be installed before flash-attn builds (the non-isolated build sees only
+    # the venv, and without ninja torch compiles serially, ignoring MAX_JOBS): first run
+    # `uv sync --group flash-attn --no-install-package flash-attn`. Set
+    # FLASH_ATTENTION_FORCE_BUILD=TRUE so setup.py compiles instead of downloading a wheel.
     "flash-attn",
     "ninja>=1.11.1",
 ]

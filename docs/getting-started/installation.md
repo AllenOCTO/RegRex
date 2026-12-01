@@ -18,8 +18,7 @@
 
 ### From GitHub into your own project
 
-RegRex is installed directly from GitHub; no PyPI release is required.
-In an existing uv project, add the development version with notebook support:
+In an existing uv project, add the development version from GitHub with notebook support:
 
 ```bash
 uv add "regrex-bio[notebooks] @ git+https://github.com/AllenOCTO/RegRex.git@dev"
@@ -81,6 +80,53 @@ your own project's `.gitignore` if you want the same behavior there.
 !!! tip "Prefer a container?"
     A general-purpose GPU Docker image is provided at the project root — see [Docker](../infrastructure/docker.md).
 
+## Experiment tracking with W&B
+
+W&B records training and design runs so you can compare metrics and recover the
+configuration behind a result. Set it up before following a tutorial that logs runs.
+
+1. Sign in to [Weights & Biases](https://wandb.ai/) and get your
+   [API key](https://wandb.ai/authorize).
+2. Add the key to a local `.env` file in the repository root. Replace the placeholder
+   below in your local file; `.env` is ignored by Git. Keep the key out of notebooks,
+   YAML configs, screenshots, and commits.
+
+    ```dotenv
+    WANDB_API_KEY=your-wandb-api-key
+    ```
+
+3. Choose a W&B account or team and project that you can write to. For training CLI
+   runs, set `logger.entity=your-account-or-team logger.project=your-project` in
+   addition to the tutorial's model and data settings. The bundled training logger
+   names the `RegRex` team; change it if you do not have access. For generation,
+   set `WANDB_ENTITY=your-account-or-team` in `.env` and use `logger.project` to
+   choose the project. In Python training tutorials, set the tutorial's
+   `wandb_entity` and `wandb_project` variables.
+
+The training and generation CLI entrypoints load `.env` automatically. To make
+those variables available to notebooks as well, start Jupyter from the repository
+root with:
+
+```bash
+uv run --env-file .env --group notebooks jupyter lab
+```
+
+For an already-running notebook, load the local file before starting a run:
+
+```python
+from dotenv import load_dotenv
+
+load_dotenv(".env")  # Path relative to the notebook's working directory.
+```
+
+W&B uses `WANDB_API_KEY` to authenticate when the run starts. RegRex manages the
+run; no separate `wandb.init()` call is needed in the training tutorial.
+
+??? note "Prefer not to use W&B?"
+    Set `WANDB_MODE=disabled` in `.env`, or prefix an individual command with
+    `WANDB_MODE=disabled`. This disables W&B tracking for that run; RegRex still
+    writes its local outputs. No W&B API key is required in disabled mode.
+
 ## Configuration discovery
 
 Wheels include the same Hydra YAML configs as the repository's `conf/` tree.
@@ -117,7 +163,7 @@ defaults:
   - _self_
 
 name: lab_run
-seed: 37
+seed: 42
 ```
 
 Compose it without starting training:

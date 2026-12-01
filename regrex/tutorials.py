@@ -24,7 +24,7 @@ logger = setup_logger(__name__)
 Execution = Literal["cpu", "gpu", "blocked", "manual"]
 EXECUTION_MODES: set[str] = {"cpu", "gpu", "blocked", "manual"}
 GENERATED_METADATA_KEY = "regrex_tutorial"
-DOCS_URL = "https://reimagined-lamp-kznyv6q.pages.github.io/"
+DOCS_URL = "https://reimagined-lamp-kznyv6q.pages.github.io/dev/"
 
 
 def _absolute_local_paths(source: Path) -> list[str]:
