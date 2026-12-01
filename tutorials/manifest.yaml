@@ -20,7 +20,7 @@ tutorials:
   - name: build_zarr_peak_regression
     title: Building a peak-regression dataset store
     execution: manual
-    reason: Requires the human M1 tutorial data (genome FASTA, merged-peaks BED and per-cell-type bigWigs) synced from s3://regrex-data/. Writes a local store with specificity annotations.
+    reason: Downloads about 10 GB of public human M1 data (genome FASTA, merged-peaks BED and per-cell-type bigWigs) on first run and writes a local store with specificity annotations.
 
   - name: train_dilated_cnn_peak_regression
     title: Training a Dilated CNN for peak regression

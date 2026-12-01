@@ -35,6 +35,7 @@ from regrex.models import load_model
 from regrex.plotting import plot_grouped_bars
 from regrex.utils.fill_strategies import FillConfig
 from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import indices_to_onehot
 
 logger = setup_logger("inference_fill_strategies")
 
@@ -71,7 +72,7 @@ logger.info(f"input_length={model.input_length}, bin_size={model.bin_size}, outp
 # %%
 torch.manual_seed(SEED)
 idx = torch.randint(0, 4, (1, DESIGN_LENGTH))
-design = torch.nn.functional.one_hot(idx, num_classes=4).float().permute(0, 2, 1).to(DEVICE)  # (1, 4, L)
+design = indices_to_onehot(idx).permute(0, 2, 1).to(DEVICE)  # (1, L, 4) -> channels-first (1, 4, L)
 
 # %% [markdown]
 # ## Predict under each fill strategy

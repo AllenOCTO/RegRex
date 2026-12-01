@@ -12,128 +12,140 @@
 # ---
 
 # %% [markdown]
-# # Pushing a Model to HuggingFace Hub
+# # Push a model to Hugging Face Hub
 #
-# This tutorial shows how to share a trained RegRex model on
-# [HuggingFace Hub](https://huggingface.co/). Pushing uploads the Lightning
-# checkpoint and auto-generates a model card from checkpoint metadata.
-
-# %% [markdown]
-# ## Setup
+# **Question:** how do you share a trained RegRex checkpoint so that others can load it with one
+# `load_model` call?
+#
+# **Expected result:** a private repository `<your-username>/regrex-tutorial-model` on
+# [Hugging Face Hub](https://huggingface.co/) holding a checkpoint and a model card generated from
+# its metadata, and the same model loaded back from the Hub.
+#
+# **Requirements.** A Hugging Face account and a token with write access in the `HF_TOKEN`
+# environment variable or a `.env` file; see the
+# [Hugging Face Hub guide](../../../guides/huggingface-hub/). No GPU or downloads are needed: the
+# model to share is trained for one epoch on random data, which takes under a minute on a CPU.
+#
+# !!! warning "This notebook writes to your Hugging Face account"
+#     Running it creates or updates the private repository named below. The documentation build
+#     never runs it. Delete the repository afterwards if you do not need it (see the last section).
 
 # %%
 import tempfile
+from pathlib import Path
 
-import torch
+import numpy as np
+import pandas as pd
+from huggingface_hub import whoami
+from IPython.display import Markdown, display
 
-from regrex.hub import generate_model_card, push_to_hub
+import regrex as rr
+from regrex.experiments import Training
+from regrex.hub import generate_model_card, get_hf_token, push_to_hub
+from regrex.models import load_model
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger("push_model_to_hub")
 
 # %% [markdown]
-# ## Configuration
+# ## Make a checkpoint to share
 #
-# Set `CHECKPOINT_PATH` to your trained `.ckpt` file and `REPO_ID` to the
-# HuggingFace repository you want to create or update.
+# Any Lightning `.ckpt` written by RegRex training can be pushed; with your own run, set
+# `checkpoint_path` to its best checkpoint and skip this section. Here we write one quickly: a
+# `dilated_cnn` trained for one epoch on random sequences with random targets for two made-up
+# cell types. It learns nothing, but it is a real checkpoint with the metadata the Hub card and
+# `load_model` read.
 #
-# Authentication is resolved automatically from the `HF_TOKEN` environment
-# variable or the `.env` file. See the
-# [HuggingFace Hub guide](../../../guides/huggingface-hub/) for setup details.
+# The three overrides keep the run local and portable: `~logger` turns off W&B logging, and the
+# trainer runs on the CPU in 32-bit precision.
 
 # %%
-# Replace with your actual checkpoint path and repo ID.
-# CHECKPOINT_PATH = "outputs/checkpoints/best.ckpt"
-# REPO_ID = "AllenInstitute/my-enhancer-model"
+rng = np.random.default_rng(0)
+n_sequences, input_length = 48, 2114
+tracks = ["cell_type_a", "cell_type_b"]
+workdir = Path(tempfile.mkdtemp(prefix="regrex-hub-"))
 
-# For this tutorial we use a synthetic checkpoint so the card can be rendered
-# without a real training run.
-_tmp = tempfile.NamedTemporaryFile(suffix=".ckpt", delete=False)
-torch.save(
-    {
-        "hyper_parameters": {
-            "model_config": {"_target_": "regrex.models.dilated_cnn.create_dilated_cnn"},
-            "target_names": ["Microglia", "Astrocytes", "Excitatory_neurons", "Inhibitory_neurons"],
-            "species": "human",
-        }
-    },
-    _tmp.name,
+data = rr.Data.from_arrays(
+    rng.integers(0, 4, size=(n_sequences, input_length)),  # integer DNA, (N, L)
+    rng.random((n_sequences, 1, len(tracks)), dtype=np.float32),  # targets, (N, output_bins, C)
+    tracks=pd.DataFrame({"track_id": tracks, "strand": "."}),
+    track_roles={"strand": "strand"},
+    sequences=pd.DataFrame({"id": [f"seq{i}" for i in range(n_sequences)], "fold": ["train"] * 40 + ["val"] * 8}),
+    sequence_roles={"fold": "split"},
+    species="human",
+    target_metadata={"target": {"kind": "continuous"}},
+).to_zarr(workdir / "random.zarr").split("fold")
+
+training = Training(
+    model=rr.Model("dilated_cnn"),
+    data=data,
+    task="peak_regression",
+    max_epochs=1,
+    batch_size=8,
+    num_workers=0,
+    seed=0,
+    output_dir=workdir / "run",
+    overrides=["~logger", "trainer.accelerator=cpu", "trainer.precision=32"],
 )
-CHECKPOINT_PATH = _tmp.name
-REPO_ID = "AllenInstitute/my-enhancer-model"
+checkpoint_path = training.run().best_checkpoint
+logger.info("Checkpoint to share: %s", checkpoint_path)
+
+# %% [markdown]
+# ## Choose the destination
+#
+# Every Hugging Face account can create repositories under its own username, so the destination
+# is derived from your token.
+
+# %%
+token = get_hf_token(required=True)
+REPO_ID = f"{whoami(token=token)['name']}/regrex-tutorial-model"
+DESCRIPTION = "DilatedCNN trained for one epoch on random data while following the RegRex Hub tutorial."
+TAGS = ["regrex", "tutorial"]  # alphanumeric only; avoid [, {, &, *, !, leading #
+logger.info("Destination repository: %s", REPO_ID)
 
 # %% [markdown]
 # ## Preview the model card
 #
-# Before pushing, it is useful to inspect the auto-generated model card.
-# `generate_model_card` reads architecture, species, and target track names
-# directly from the checkpoint's `hyper_parameters` dict.
+# `generate_model_card` reads the architecture, species and track names from the checkpoint.
+# `push_to_hub` uploads the same card as the repository's `README.md`.
 
 # %%
-card = generate_model_card(
-    CHECKPOINT_PATH,
-    REPO_ID,
-    description="Sequence-to-function model trained on human brain enhancers.",
-    tags=["brain", "enhancer", "human"],  # alphanumeric only; avoid [, {, &, *, !, leading #
-    metrics={
-        "eval__pearson_mean": 0.72,
-        "eval__pearson_median": 0.68,
-        "train__loss": 0.034,
-    },
-)
-print(card)
+card = generate_model_card(checkpoint_path, REPO_ID, description=DESCRIPTION, tags=TAGS)
+display(Markdown(card))
 
 # %% [markdown]
-# ## Push to Hub
+# ## Push to the Hub
 #
-# `push_to_hub` will:
-# 1. Create the repository if it does not exist.
-# 2. Upload the `.ckpt` file.
-# 3. Generate and upload the model card as `README.md`.
+# `push_to_hub` creates the repository if it does not exist, uploads the checkpoint and writes the
+# model card. `private=True` keeps the repository visible only to you: a new repository is created
+# private, and if the repository already exists as a public one, `push_to_hub` stops instead of
+# uploading.
 #
-# Metrics are loaded automatically from the W&B summary file adjacent to the
-# checkpoint if present. Pass `metrics=` explicitly to override.
+# For a real model, add what readers need to reuse it: evaluation metrics with
+# `metrics={"eval__pearson_mean": ..., "train__loss": ...}` (read from a W&B summary next to the
+# checkpoint when omitted), and a license with `license=` or `license_file=`.
 
 # %%
-url = push_to_hub(
-    CHECKPOINT_PATH,
-    repo_id=REPO_ID,
-    private=True,
-    description="Sequence-to-function model trained on human brain enhancers.",
-    tags=["brain", "enhancer", "human"],  # alphanumeric only; avoid [, {, &, *, !, leading #
-)
-logger.info(f"Model available at: {url}")
+url = push_to_hub(checkpoint_path, repo_id=REPO_ID, private=True, description=DESCRIPTION, tags=TAGS)
+logger.info("Model available at: %s", url)
 
 # %% [markdown]
-# ## Push with explicit metrics
+# ## Load the model back
 #
-# If W&B is not available or you want to include specific metrics, pass them
-# directly. Keys follow the `train__loss` / `eval__corr__{track}` convention.
+# Anyone with access to the repository loads it in one line. For a private repository,
+# `load_model` uses the same `HF_TOKEN`.
 
 # %%
-metrics = {
-    "eval__pearson_mean": 0.72,
-    "eval__pearson_median": 0.68,
-    "train__loss": 0.034,
-}
-
-url = push_to_hub(
-    CHECKPOINT_PATH,
-    repo_id=REPO_ID,
-    private=True,
-    description="Sequence-to-function model trained on human brain enhancers.",
-    tags=["brain", "enhancer", "human"],
-    metrics=metrics,
-)
-logger.info(f"Model available at: {url}")
-
-# %% [markdown]
-# ## Loading the model back
-#
-# Once pushed, anyone with access can load the model in one line:
-
-# %%
-from regrex.models import load_model
-
 model = load_model(REPO_ID)
-logger.info(f"Loaded model with {len(model.target_names)} tracks, input_length={model.input_length}")
+logger.info("Loaded %s with tracks %s", type(model).__name__, model.target_names)
+
+# %% [markdown]
+# ## Clean up
+#
+# To delete the tutorial repository:
+#
+# ```python
+# from huggingface_hub import delete_repo
+#
+# delete_repo(REPO_ID, token=token)
+# ```

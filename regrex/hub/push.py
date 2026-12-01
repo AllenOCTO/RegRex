@@ -37,7 +37,8 @@ def push_to_hub(
     repo_id : str
         HuggingFace repository ID (e.g. `"org/model-name"`).
     private : bool
-        Whether to create a private repository.
+        Whether the repository must be private. A new repository is created private; an
+        existing public repository is refused rather than uploaded to.
     token : str or None
         HuggingFace token. Resolved via `get_hf_token()`
         if not provided.
@@ -78,6 +79,8 @@ def push_to_hub(
         If the checkpoint file does not exist.
     AuthenticationError
         If no token is available (token is required for pushing).
+    ValueError
+        If ``private`` is true but ``repo_id`` already exists as a public repository.
     """
     from huggingface_hub import HfApi
 
@@ -96,6 +99,14 @@ def push_to_hub(
         private=private,
         exist_ok=True,
     )
+    # create_repo leaves an existing repository's visibility unchanged; never publish a private upload.
+    if private and not api.repo_info(repo_id=repo_id).private:
+        message = (
+            f"Repository {repo_id} is public, so uploading would publish the checkpoint despite private=True. "
+            "Make the repository private on the Hub, choose another repo_id, or pass private=False to publish."
+        )
+        logger.error(message)
+        raise ValueError(message)
 
     # Upload checkpoint
     logger.info(f"Uploading checkpoint: {checkpoint_path.name}")

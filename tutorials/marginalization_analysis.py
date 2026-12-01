@@ -28,7 +28,8 @@
 # 1. Takes a set of background sequences.
 # 2. Substitutes the motif into a fixed position (default: sequence centre).
 # 3. Runs the model on both the original and the substituted sequence.
-# 4. Records the mean and max prediction change across all sequences and tracks.
+# 4. Records the signed mean and the largest absolute prediction change across all
+#    sequences, bins and tracks.
 #
 # Because it only requires forward passes (no gradients), it works with any
 # `BaseModel` — including non-differentiable wrappers.
@@ -41,8 +42,7 @@
 # | `compare_motif_effects` | `regrex.interpretation` | **Library** |
 # | `generate_synthetic_sequence` | `regrex.data` | **Library** |
 # | `SequenceData` | `regrex.data` | **Library** |
-# | Position effect bar chart | This notebook | Ad-hoc matplotlib |
-# | Per-track delta bar chart | This notebook | Ad-hoc matplotlib |
+# | `plot_signed_bars` | `regrex.plotting` | **Library** |
 
 # %% [markdown]
 # ## Setup
@@ -138,17 +138,16 @@ logger.info(f"Created {len(seq_data)} background sequences ({INPUT_LENGTH:,} bp 
 # `tangermeme.substitute()` both require concrete bases.
 #
 # Choose consensus sequences for the motifs you want to test.  The examples
-# below cover four TF families commonly studied in enhancer biology:
-# GATA, E-box/MYC, AP-1, CTCF, and OCT.
+# below cover five TF families commonly studied in enhancer biology:
+# GATA, E-box/MYC, AP-1, CTCF and OCT.
 
 # %%
 MOTIFS = [
-    "GATAAG",  # GATA family
+    "AGATAA",  # GATA (WGATAR)
     "CACGTG",  # E-box / MYC
-    "TGACTCA",  # AP-1 / TRE (T replaced ambiguous S=C/G)
-    "CCACAATG",  # CTCF core (N replaced with A)
-    "AGATAA",  # GATA extended
-    "ATGCAAAT",  # OCT motif core
+    "TGACTCA",  # AP-1 / TRE (TGASTCA, S resolved to C)
+    "CCACCAGGGGGCGC",  # CTCF core of the JASPAR MA0139.1 consensus
+    "ATGCAAAT",  # OCT octamer
 ]
 
 # %% [markdown]
@@ -160,13 +159,17 @@ MOTIFS = [
 # For each motif the function:
 # 1. Substitutes the motif at `position = input_length // 2` in every sequence.
 # 2. Runs a batched forward pass on both the original and substituted sequences.
-# 3. Computes `mean_effect = mean(|after − before|)` and
-#    `max_effect = max(|after − before|)` aggregated over all sequences,
-#    bins, and tracks.
+# 3. Computes `mean_effect = mean(after − before)` and
+#    `max_effect = max(|after − before|)` over all sequences, bins and tracks.
 #
 # The returned dict is keyed by motif string.  Each value contains:
-# - `mean_effect` — scalar, mean absolute prediction change
-# - `max_effect` — scalar, maximum absolute prediction change
+# - `mean_effect` — scalar, signed mean prediction change
+# - `max_effect` — scalar, largest absolute prediction change
+#
+# `mean_effect` averages over all 896 bins and 5,313 human tracks, so increases
+# and decreases in different tracks cancel and the value stays small. Use it for a
+# quick ranking only; the per-track view at the end of this tutorial shows which
+# tracks respond.
 # - `predictions_before` — tensor `(B, output_bins, num_tracks)`
 # - `predictions_after`  — tensor `(B, output_bins, num_tracks)`
 #
@@ -199,10 +202,10 @@ for motif, data in results.items():
 # five evenly-spaced fractions of the input length and records the effect at
 # each position.
 #
-# Enformer is position-sensitive: its 896 output bins each correspond to a
-# 128 bp genomic window, and the model's attention layers down-weight signal
-# from the flanks relative to the centre.  A motif near position 0.5 (centre)
-# typically has a larger effect than one at 0.15 or 0.85.
+# Enformer predicts only the central 114,688 bp of its 196,608 bp input: 896
+# output bins of 128 bp, covering input fractions of about 0.21 to 0.79. Motifs at
+# 0.15 and 0.85 therefore lie outside the predicted region and can change the
+# output only through long-range context.
 #
 # `position_testing` fields:
 # - `motif_index` — index into the `motifs` list passed to this call (always
@@ -243,13 +246,9 @@ for pos_name, pos_data in pos_effects.items():
 # %% [markdown]
 # ### Position effect bar chart
 #
-# **Ad-hoc tutorial plot — not a library function.**
-# This is plain matplotlib code written for this notebook to visualise the
-# `position_effects` dict returned by `run_marginalization_analysis`.  There is
-# no `plot_position_effects` function in `regrex.interpretation`.
-#
-# Bars above zero (red) mean the motif increases predicted activity at that
-# position; bars below zero (blue) mean it decreases it.
+# `plot_signed_bars` draws the `position_effects` returned by
+# `run_marginalization_analysis`. Bars above zero mean the motif increases the
+# mean prediction at that position; bars below zero mean it decreases it.
 
 # %%
 if pos_effects:
@@ -279,7 +278,6 @@ compare_motif_effects(results, top_k=len(MOTIFS))
 # %% [markdown]
 # ## Inspect raw predictions per track
 #
-# **Ad-hoc tutorial plot — not a library function.**
 # `run_marginalization_analysis` returns full prediction tensors under
 # `predictions_before` and `predictions_after`, both of shape
 # `(B, output_bins, num_tracks)`.  The library reports a single scalar
@@ -293,7 +291,10 @@ compare_motif_effects(results, top_k=len(MOTIFS))
 # 3. Plot as a horizontal bar chart with track names from
 #    `model.target_names["human"]` (Enformer-specific).
 #
-# This is optional diagnostic code; for a different model use
+# For the CTCF motif, the most affected tracks are CTCF ChIP-seq tracks across cell
+# types: the model recognises the inserted site.
+#
+# For a different model use
 # `model.target_names` directly (single-species models return a flat list).
 
 # %%
@@ -315,5 +316,3 @@ fig = plot_signed_bars(
     figsize=(5, 3.2),
 )
 plt.show()
-
-logger.info("Tutorial complete.")
