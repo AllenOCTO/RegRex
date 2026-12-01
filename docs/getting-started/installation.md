@@ -3,7 +3,7 @@
 !!! tip "TL;DR"
     ```bash
     curl -LsSf https://astral.sh/uv/install.sh | sh
-    git clone git@github.com:AllenOCTO/RegRex.git
+    git clone https://github.com/AllenOCTO/RegRex.git
     cd RegRex
     uv sync
     ```
@@ -18,21 +18,21 @@
 
 ### From GitHub into your own project
 
-In an existing uv project, add the development version from GitHub with notebook support:
+In an existing uv project, add the latest release from GitHub with notebook support:
 
 ```bash
-uv add "regrex-bio[notebooks] @ git+https://github.com/AllenOCTO/RegRex.git@dev"
+uv add "regrex-bio[notebooks] @ git+https://github.com/AllenOCTO/RegRex.git@main"
 uv run regrex-tutorials --output-dir tutorials/notebooks
 uv run jupyter lab tutorials/notebooks
 ```
 
 For a new analysis project, first run `uv init my-analysis` and `cd my-analysis`.
-For reproducible work, replace `dev` in the GitHub URL with a full commit SHA.
+For reproducible work, replace `main` in the GitHub URL with a release tag or a full commit SHA.
 
 The equivalent pip installation into an activated environment is:
 
 ```bash
-pip install "regrex-bio[notebooks] @ git+https://github.com/AllenOCTO/RegRex.git@dev"
+pip install "regrex-bio[notebooks] @ git+https://github.com/AllenOCTO/RegRex.git@main"
 regrex-tutorials --output-dir tutorials/notebooks
 jupyter lab tutorials/notebooks
 ```
@@ -44,8 +44,8 @@ jupyter lab tutorials/notebooks
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # Clone and install core dependencies
-git clone git@github.com:AllenOCTO/RegRex.git
-# or: git clone https://github.com/AllenOCTO/RegRex.git
+git clone https://github.com/AllenOCTO/RegRex.git
+# or, with an SSH key on GitHub: git clone git@github.com:AllenOCTO/RegRex.git
 cd RegRex
 uv sync
 ```
@@ -256,7 +256,8 @@ uv run python -c "import torch; import regrex; print(f'v{regrex.__version__}, CU
 
 ## Troubleshooting
 
-**CUDA out of memory:** Reduce batch size (`data.batch_size=2`) or enable gradient checkpointing (`model.use_checkpointing=true`).
+**CUDA out of memory:** Reduce batch size (`data.batch_size=2`) or enable gradient checkpointing: `model.use_checkpointing=true` for Enformer and Borzoi,
+`model.gradient_checkpointing=true` for `model=alphagenome`.
 
 **Import errors:** Try `uv cache clean && uv sync`.
 

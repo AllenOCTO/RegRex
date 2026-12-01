@@ -111,17 +111,19 @@ uv run python regrex/train.py \
 
 ### Config groups
 
-Switch entire config sections using group overrides:
+Switch entire config sections using group overrides. The lines below are override
+fragments, not standalone commands: append them to a complete command such as the
+one above, which already sets `name`, `data`, and `datamodule`.
 
-```bash
+```text
 # Switch model architecture
-uv run python regrex/train.py model=dilated_cnn
+model=dilated_cnn
 
 # Switch dataset
-uv run python regrex/train.py data=demo/single_species datamodule=demo/default
+data=demo/single_species datamodule=demo/default
 
 # Switch scheduler
-uv run python regrex/train.py scheduler=linear_warmup_linear_decay
+scheduler=linear_warmup_linear_decay
 ```
 
 Available configs are in subdirectories of `conf/` (e.g., `conf/model/`, `conf/data/`, `conf/scheduler/`).
@@ -157,7 +159,16 @@ Output directory pattern depends on the entry point:
 | Pretrained Enformer | `model=enformer_pretrained` | 196,608 bp | 896 bins × 5,313 tracks |
 | Borzoi | `model=borzoi` | 524,288 bp | 6,144 bins × N tracks |
 | Pretrained Borzoi | `model=borzoi_pretrained` | 524,288 bp | 6,144 bins × 7,611 (human) tracks; replicate 0 has no trained mouse head |
-| AlphaGenome | `model=alphagenome` | 1,048,576 bp | 8,192 bins × 5,930 (human) / 1,128 (mouse) tracks |
+| AlphaGenome | `model=alphagenome` | 1,048,576 bp | 8,192 bins × the tracks of one organism and one modality (`organism_index: 0`, human; `primary_modality: atac` by default), not all 5,930 human tracks at once |
+
+!!! info "Model names cheat sheet"
+    The same model appears under three naming forms. Use the form that matches where you type it:
+
+    | Where | Form | Examples |
+    |-------|------|----------|
+    | `load_model()` / `Model.from_checkpoint()` | Zoo alias | `enformer-pretrained`, `borzoi-pretrained`, `alphagenome-pretrained`, `BG-human-dilatedCNN` |
+    | Hydra `model=` | Model preset | `enformer_pretrained`, `borzoi_pretrained`, `alphagenome`, `dilated_cnn` |
+    | Hydra `checkpoint@finetuning.pretrained_model=` (finetuning configs) | Checkpoint descriptor | `enformer_official`, `borzoi_replicate_0`, `alphagenome_all_folds` |
 
 ## First runs by task
 
