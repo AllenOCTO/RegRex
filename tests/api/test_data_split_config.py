@@ -150,7 +150,6 @@ def test_explicit_parameters_replace_preset_values_as_python_values(store: str, 
         ("demo/narrow", {}),
         ("demo/wide", {}),
         ("demo/single_species", {"species": "toy"}),
-        ("demo/single_species_scalar_output", {"species": "toy"}),
         ("demo/multi_species", {"species": ("toy",)}),
     ],
 )
@@ -172,6 +171,20 @@ def test_nested_demo_presets_open_through_data_config(tmp_path: Path, preset: st
     assert list(data.tracks["track_id"]) == ["track1", "track2"]
     np.testing.assert_array_equal(np.asarray(data.seq()), raw["seq"][:])
     np.testing.assert_array_equal(np.asarray(data.target()), raw["target"][:])
+
+
+DEMO_DATA_PRESETS = sorted((Path(__file__).parents[2] / "conf" / "data" / "demo").glob("*.yaml"))
+BUNDLED_DEMO_PRESETS = [path for path in DEMO_DATA_PRESETS if yaml.safe_load(path.read_text())["zarr_root"] != "???"]
+
+
+@pytest.mark.parametrize("preset_file", BUNDLED_DEMO_PRESETS, ids=lambda path: path.stem)
+def test_demo_presets_with_a_bundled_store_read_it(preset_file: Path) -> None:
+    """A ``data/demo/*`` preset that names a store in the repository reads it at the current schema."""
+    repo_root = preset_file.parents[3]
+    preset = yaml.safe_load(preset_file.read_text())
+    data = Data(config=f"demo/{preset_file.stem}", zarr_root=repo_root / preset["zarr_root"])
+    assert data.species == (preset["species"],)
+    assert len(data.sequences) == np.asarray(data.target()).shape[0] > 0
 
 
 def test_overrides_apply_before_dependent_preset_fields_resolve(tmp_path: Path) -> None:

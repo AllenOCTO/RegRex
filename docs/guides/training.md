@@ -2,7 +2,7 @@
 
 !!! tip "TL;DR"
     ```bash
-    uv run python regrex/train.py data=demo/single_species datamodule=demo/default trainer.max_epochs=5 name=test
+    uv run regrex-train data=demo/single_species datamodule=demo/default trainer.max_epochs=5 name=test
     ```
 
 ## How training works
@@ -280,7 +280,7 @@ Use the existing-store startup benchmark to measure your actual workload.
 ### Enformer (default)
 
 ```bash
-uv run python regrex/train.py \
+uv run regrex-train \
     data=demo/single_species datamodule=demo/default \
     trainer.max_epochs=5 \
     name=enformer_test
@@ -291,13 +291,13 @@ uv run python regrex/train.py \
 DilatedCNN and CREsted predict one output bin per track, so the scalar
 `task=peak_regression_poisson` needs a scalar dataset with one output bin. The
 profile store `data=demo/single_species` does not fit; these examples use the scalar
-toy store, which you build once with
-`uv run python -m regrex.data.preparation.zarr_build preprocess=demo/single_species_scalar_output`.
+toy store bundled at `tests/fixtures/toy_dataset_scalar_output/` (rebuild it with
+`uv run python -m regrex.data.preparation.zarr_build preprocess=demo/single_species_scalar_output`).
 For a worked run on real data, see
 [Train a DilatedCNN on human motor-cortex data](../generated/tutorials/train_dilated_cnn_peak_regression.ipynb).
 
 ```bash
-uv run python regrex/train.py \
+uv run regrex-train \
     model=dilated_cnn \
     task=peak_regression_poisson \
     data=demo/single_species_scalar_output datamodule=demo/default \
@@ -314,7 +314,7 @@ training setup uses AdamW, while `training=crested` selects Adam without weight
 decay:
 
 ```bash
-uv run python regrex/train.py \
+uv run regrex-train \
         model=crested \
         task=peak_regression_poisson \
         training=crested \
@@ -348,7 +348,7 @@ defaults:
 ### Borzoi
 
 ```bash
-uv run python regrex/train.py \
+uv run regrex-train \
     model=borzoi training=borzoi_reference \
     data=single_species datamodule=profile \
     trainer.max_epochs=5 \
@@ -397,7 +397,7 @@ The default `pytorch` keeps PyTorch's and borzoi-pytorch's layer initialisation.
 Pretrained and checkpoint weights are never reinitialised.
 
 ```bash
-uv run python regrex/train.py \
+uv run regrex-train \
     model=borzoi model.weight_init=reference \
     data=borzoi_paper datamodule=published data.zarr_root=/path/to/dataset.zarr \
     loss=poisson_multinomial \
@@ -494,7 +494,7 @@ hyperparameters; no regularization tensors are added to the model state.
 ### AlphaGenome
 
 ```bash
-uv run python regrex/train.py \
+uv run regrex-train \
     model=alphagenome \
     data=single_species datamodule=profile_small_batch \
     data.zarr_root=/path/to/alphagenome_data.zarr \
@@ -698,7 +698,7 @@ Multi-species mode trains a shared encoder with species-specific output heads.
 Create your own data config following the [multi-species data preparation guide](data-preparation/multi-species.md) and pass it via `hydra.searchpath`:
 
 ```bash
-uv run python regrex/train.py \
+uv run regrex-train \
     hydra.searchpath=[file:///path/to/my/configs] \
     data=my_multi_species \
     trainer.max_epochs=20 \
@@ -708,7 +708,7 @@ uv run python regrex/train.py \
 ## Resume from checkpoint
 
 ```bash
-uv run python regrex/train.py \
+uv run regrex-train \
     data=single_species datamodule=profile \
     +resume_from_checkpoint=/path/to/checkpoint.ckpt \
     name=resumed_run
@@ -761,7 +761,7 @@ logs in a single run across restarts.
 Lightning automatically uses all available GPUs. To control GPU count:
 
 ```bash
-uv run python regrex/train.py \
+uv run regrex-train \
     data=single_species datamodule=profile \
     trainer.devices=2 \
     name=multi_gpu_run
@@ -798,7 +798,7 @@ Figure callbacks upload to W&B. Without a W&B logger they save PNG files to
 Disable a callback by setting it to null:
 
 ```bash
-uv run python regrex/train.py callbacks.early_stopping=null
+uv run regrex-train callbacks.early_stopping=null
 ```
 
 ## W&B logging
@@ -835,6 +835,6 @@ differ slightly from the mean of its per-track values.
 To disable W&B, remove the logger group, or keep it and set `WANDB_MODE=disabled`:
 
 ```bash
-uv run python regrex/train.py ~logger
-WANDB_MODE=disabled uv run python regrex/train.py
+uv run regrex-train ~logger
+WANDB_MODE=disabled uv run regrex-train
 ```

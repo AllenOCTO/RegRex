@@ -5,7 +5,7 @@
 # entry in `manifest.entries`; an entry may override any of them.
 #
 # Run:
-#   uv run python regrex/evaluate.py eval=example_validated_enhancer
+#   uv run regrex-evaluate eval=example_validated_enhancer
 #
 # Scaffold a single-entry stub from a CSV (fills target_to_track with nulls to edit),
 # then set `model` and add more entries by hand to compare models:

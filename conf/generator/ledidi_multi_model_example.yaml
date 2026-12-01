@@ -8,7 +8,7 @@
 # for private repos — see docs/getting-started/installation.md.
 #
 # Usage:
-#   uv run python regrex/generate.py \
+#   uv run regrex-generate \
 #       generator=ledidi_multi_model_example \
 #       loss@generator.method_params.input_loss=l1 \
 #       loss@generator.method_params.output_loss=poisson

@@ -83,9 +83,9 @@ model = load_model("AllenInstitute/BG-human-dilatedCNN", checkpoint_source="hugg
 The two model configs expose the same option, for example
 `model=borzoi_from_checkpoint model.name=best.ckpt model.checkpoint_source=local`.
 
-!!! note "S3 needs the `s3` group"
-    Loading from `s3://` requires the optional `s3` dependency group
-    (`uv sync --group s3`); otherwise `load_model` raises a clear error.
+!!! note "S3 needs the `s3` extra"
+    Loading from `s3://` requires the optional `s3` extra
+    (`uv sync --extra s3` or `pip install "regrex-bio[s3]"`); otherwise `load_model` raises a clear error.
     Credentials use the standard AWS chain (env vars, `~/.aws/credentials`,
     `AWS_PROFILE`, or an IAM role).
 
@@ -141,7 +141,7 @@ callbacks:
 Or via command line:
 
 ```bash
-uv run python regrex/train.py \
+uv run regrex-train \
     +callbacks@callbacks.huggingface=huggingface \
     callbacks.huggingface.repo_id="<your-org>/<model-name>"
 ```

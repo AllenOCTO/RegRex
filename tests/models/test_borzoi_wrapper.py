@@ -10,17 +10,25 @@ Test coverage includes:
 """
 
 import sys
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
 import torch
 from borzoi_pytorch import Borzoi
 from borzoi_pytorch.pytorch_borzoi_utils import TargetLengthCrop
+from omegaconf import OmegaConf
 
 from regrex.losses.regularization import KernelL2
 from regrex.models import _borzoi_loading
 from regrex.models.base import BaseModel
-from regrex.models.borzoi import BORZOI_HEAD_IN_CHANNELS, BorzoiWrapper
+from regrex.models.borzoi import (
+    BORZOI_DEFAULT_BIN_SIZE,
+    BORZOI_DEFAULT_INPUT_LENGTH,
+    BORZOI_DEFAULT_OUTPUT_BINS,
+    BORZOI_HEAD_IN_CHANNELS,
+    BorzoiWrapper,
+)
 from regrex.models.head_adapters import BorzoiAdapter
 from regrex.models.lightning_module import BaseLightningModule
 from regrex.utils.sequence_encoding import NUM_BASES
@@ -1184,3 +1192,10 @@ class TestUpstreamHeads:
                 expected = upstream(x.transpose(1, 2), is_human=species == "human").transpose(1, 2)
                 torch.testing.assert_close(got[species], expected, rtol=0, atol=0)
                 torch.testing.assert_close(wrapper.forward_onehot(x, species=species), expected, rtol=0, atol=0)
+
+
+def test_pretrained_model_config_uses_the_published_geometry():
+    """`model=borzoi_pretrained` feeds the 524,288 bp window the published weights were trained on."""
+    config = OmegaConf.load(Path(__file__).parents[2] / "conf" / "model" / "borzoi_pretrained.yaml")
+    published = (BORZOI_DEFAULT_INPUT_LENGTH, BORZOI_DEFAULT_BIN_SIZE, BORZOI_DEFAULT_OUTPUT_BINS)
+    assert (config.input_length, config.bin_size, config.output_bins) == published

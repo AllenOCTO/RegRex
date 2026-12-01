@@ -57,7 +57,7 @@ tutorials:
     execution: manual
     timeout_minutes: 30
     minimum_figures: 1
-    reason: Requires a human barnyard Zarr store, configured input/output paths, a CUDA GPU with BF16 support and network access for public pretrained Enformer weights. Optional TFRecord preparation is disabled by default and requires raw records, indexed hg38 and the tf group. Executable cells run four training batches and plot a separate pretrained model; the illustrative one-epoch-per-phase human/mouse CLI commands are documentation only and are not launched by notebook execution.
+    reason: Requires a human barnyard Zarr store, configured input/output paths, a CUDA GPU with BF16 support and network access for public pretrained Enformer weights. Optional TFRecord preparation is disabled by default and requires raw records, indexed hg38 and the tf extra. Executable cells run four training batches and plot a separate pretrained model; the illustrative one-epoch-per-phase human/mouse CLI commands are documentation only and are not launched by notebook execution.
 
   - name: alphagenome_mpra_finetuning
     group: AlphaGenome

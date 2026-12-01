@@ -97,6 +97,8 @@ def main(cfg: DictConfig):
         logger.info("Initializing W&B logging...")
         resolved_cfg = OmegaConf.to_container(cfg, resolve=True)
         wandb_logger = wandb.init(
+            # null keeps W&B's default: WANDB_ENTITY if set, else the account's default entity.
+            entity=cfg.logger.get("entity"),
             project=cfg.logger.project,
             name=cfg.logger.name,
             config=wandb_run_config(resolved_cfg, upload_sequences=upload_sequences),  # type: ignore[arg-type]
