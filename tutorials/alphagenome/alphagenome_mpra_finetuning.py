@@ -243,8 +243,8 @@ plt.show()
 # %% [markdown]
 # The preview trains on 768 constructs for a minute, so its correlation only shows that the path
 # works. In full mode (4 epochs over 98,336 training constructs, batch 256) this direct fine-tune
-# reached Pearson *r* = **0.890** on the 12,298 test constructs (validation `val__corr` 0.891) in
-# a single run with seed 2301. The reference's two-stage schedule reports 0.889 on HepG2 after
+# reached Pearson *r* = **0.890** on the 12,298 test constructs (validation `val__corr` 0.894) in
+# a single run with seed 42. The reference's two-stage schedule reports 0.889 on HepG2 after
 # fine-tuning the encoder and 0.864 with the frozen encoder (JAX checkpoints; its PyTorch ports
 # give 0.888 and 0.868), per its
 # [published checkpoints](https://huggingface.co/Al-Murphy/alphagenome-encoder-ft).
