@@ -594,6 +594,8 @@ def _plot_top_hits(
         alt_bins = both_out[1, :, ti].cpu().numpy()
 
         n_input_bins = input_length // model_bin_size
+        # A pooled scalar output summarises the whole input, so its one bin spans the window.
+        track_bin_size = input_length if len(wt_bins) == 1 else model_bin_size
 
         # Genomic annotations
         genes = load_genes_from_gtf(ve_cfg.gtf_file, chrom, window_start, window_end) if ve_cfg.get("gtf_file") else []
@@ -644,7 +646,7 @@ def _plot_top_hits(
             alt_allele=alt_allele,
             wt_bins=wt_bins,
             alt_bins=alt_bins,
-            bin_size=model_bin_size,
+            bin_size=track_bin_size,
             model_bin_size=model_bin_size,
             title=plot_title,
             genes=genes or None,
