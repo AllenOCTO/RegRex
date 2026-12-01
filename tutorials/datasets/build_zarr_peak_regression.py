@@ -12,7 +12,7 @@
 # ---
 
 # %% [markdown]
-# # Building a Zarr dataset for peak-regression.
+# # Building a Zarr dataset for peak regression
 #
 # To train a RegRex peak-regression model on your own data, you need:
 #

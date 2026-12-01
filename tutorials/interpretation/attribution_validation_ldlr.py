@@ -98,7 +98,7 @@ from regrex.plotting import (
     shade_regions,
 )
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import seq_to_indices
+from regrex.utils.sequence_encoding import NUC_TO_IDX, seq_to_indices
 
 logger = setup_logger("attribution_validation_ldlr")
 plt.style.use(PUBLICATION_RC)  # the shared publication style for figures composed in this notebook
@@ -309,9 +309,9 @@ fragment_share = float(per_position[slice(*fragment)].sum()) / observed_sum
 logger.info(f"The 318 bp fragment carries {100 * fragment_share:.0f}% of the summed IG scores")
 
 # %% [markdown]
-# The 1.1% residual means the scores add up to the prediction change at 64 steps; it
-# checks only that total, since errors at individual bases could cancel. About half of
-# the prediction change is credited to the 318 bp fragment and the rest to the
+# The 3.4% residual means the scores add up to the prediction change at 64 steps; it
+# checks only that total, since errors at individual bases could cancel. Just over half
+# of the prediction change (57%) is credited to the 318 bp fragment and the rest to the
 # surrounding 196 kb. Within the fragment, the largest positive scores fall on the
 # C-rich cores of repeats 1 and 3, a block between -20 and the TSS, and the first 60 bp
 # of the transcript; repeat 2 (SRE-1) scores near zero or below.
@@ -357,9 +357,8 @@ ism = rr.contributions(
 # and without the substitution:
 
 # %%
-BASE_INDEX = {base: i for i, base in enumerate("ACGT")}
 positions = mpra["input_position"].to_numpy()
-alt_base, ref_base = mpra["alt"].map(BASE_INDEX).to_numpy(), mpra["ref"].map(BASE_INDEX).to_numpy()
+alt_base, ref_base = mpra["alt"].map(NUC_TO_IDX).to_numpy(), mpra["ref"].map(NUC_TO_IDX).to_numpy()
 references = output[0, BINS[0] : BINS[1], [TRACK_INDEX, dnase_index]].sum(dim=0).float().cpu().numpy()
 changes = ism.scores[0][:, positions, alt_base] - ism.scores[0][:, positions, ref_base]  # (tracks, variants)
 predicted = np.log2((references[:, None] + changes) / references[:, None])

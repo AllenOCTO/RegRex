@@ -111,7 +111,7 @@ plt.show()
 pearson = log_measured.corrwith(log_predicted).sort_values().rename("Pearson r")
 plot_grouped_bars(
     pearson,
-    ylabel="Pearson r (log scale)",
+    ylabel="Pearson r of log(1 + x) values",
     title="Measured vs predicted accessibility, per cell type",
     reference=pearson.mean(),
     reference_label=f"mean = {pearson.mean():.2f}",
