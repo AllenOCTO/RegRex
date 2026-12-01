@@ -98,6 +98,7 @@ tutorials:
     gpu_count: 1
 
   - name: variant_effect_prediction
+    group: Interpretation
     title: Predicting the effect of a single-base variant
     execution: cpu
     timeout_minutes: 10
