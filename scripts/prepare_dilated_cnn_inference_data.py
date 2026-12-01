@@ -109,7 +109,9 @@ The regions are a uniform random sample (NumPy `default_rng({seed})`, without re
 
 - Measured accessibility: Allen Institute, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); cite
   Johansen, Fu et al. 2025, https://doi.org/10.64898/2025.12.15.694496, which also describes the model.
-- Sequences: UCSC Genome Browser `hg38` (GRCh38, Genome Reference Consortium).
+- Sequences: UCSC Genome Browser `hg38` (GRCh38, Genome Reference Consortium), built from GenBank data, on which
+  NCBI places no restrictions of use or distribution
+  (https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/README.txt, "GenBank Data Usage").
 """
 
 
