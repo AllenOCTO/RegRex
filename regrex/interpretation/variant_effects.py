@@ -8,6 +8,7 @@ inputs and hand a model and a `VariantData` to `predict_variant_effects` or
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
@@ -24,12 +25,16 @@ from regrex.models.base import BaseModel, model_output_geometry
 from regrex.models.forward import forward_with_content_mask
 from regrex.utils.crop_geometry import center_crop_bounds
 from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import reverse_complement
 from regrex.utils.sequence_utils import content_mask_for_padding
 
 logger = setup_logger(__name__)
 
 #: Prefixes of the per-track columns `VariantEffects.to_dataframe` adds: REF, ALT and ALT minus REF.
 _PREDICTION_COLUMN_PREFIXES = ("ref", "alt", "delta")
+#: Digest size used to recognise identical reference windows; 16 bytes makes a collision
+#: between different windows practically impossible.
+_REFERENCE_DIGEST_BYTES = 16
 #: Prefix of the optional per-track log2 fold change column of `VariantEffects.to_dataframe`.
 _LOG2_FOLD_CHANGE_PREFIX = "log2fc"
 
@@ -163,21 +168,29 @@ def _predict_pairs(
     batch_size: int,
     summarise: Callable[[torch.Tensor, npt.NDArray[np.int64]], torch.Tensor],
     summary_shape: tuple[int, ...],
+    windows: npt.NDArray[np.int64] | None = None,
+    average_reverse_complement: bool = False,
 ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.float32]]:
     """Predict the REF and ALT window of every variant and keep a summary of each prediction.
 
     The one place the model is run on variants: on its current device, in evaluation mode
     with every module's mode put back afterwards, without gradients, and with the content
-    mask of padded windows.
+    mask of padded windows. Variants that share a reference window, such as every
+    substitution at one locus, share one reference prediction.
 
     Args:
         model: The model to score with.
         variants: Paired REF and ALT windows ``(N, input_length)`` of the model's input length.
         species: Species whose output is used; required for a multi-species model.
-        batch_size: Variants per forward pass; each pass holds the REF and ALT windows.
+        batch_size: Variants per forward pass; each pass holds ``2 * batch_size`` windows.
         summarise: Maps predictions ``(B, output_bins, C)`` for the variants ``rows``
             ``(B,)`` to the tensor kept for each, ``(B, *summary_shape)``.
         summary_shape: Shape of one summary, used when there are no variants.
+        windows: Bin ranges ``(N, 2)`` when ``summarise`` reduces each variant over its own
+            bins; two variants then share a reference prediction only if their ranges agree.
+        average_reverse_complement: Also predict the reverse complement of every window and
+            average the two summaries, with the reversed prediction's bins put back in
+            forward-strand order.
 
     Returns:
         The REF and ALT summaries, each ``(N, *summary_shape)``, float32.
@@ -190,41 +203,64 @@ def _predict_pairs(
         msg = "batch_size must be positive."
         logger.error(msg)
         raise ValueError(msg)
+    if average_reverse_complement and model.output_bins > 1 and (model.input_length - model.output_length_bp) % 2:
+        msg = (
+            f"average_reverse_complement needs an output centred on the input, but {type(model).__name__} covers "
+            f"{model.output_length_bp} of {model.input_length} positions, an odd difference, so the reversed "
+            "prediction would be shifted by one position. Score this model without average_reverse_complement."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
     device = next(model.parameters()).device
+    n_variants = len(variants)
     geometry = variants.metadata()
-    ref_chunks: list[npt.NDArray[np.float32]] = []
-    alt_chunks: list[npt.NDArray[np.float32]] = []
-    offset = 0
+    left_pad = np.asarray([row["left_pad"] for row in geometry], dtype=np.int64)  # (N,)
+    right_pad = np.asarray([row["right_pad"] for row in geometry], dtype=np.int64)  # (N,)
+    wt_sequences, alt_sequences = variants.wt_sequences, variants.alt_sequences  # (N, input_length) each
+
+    # Variants that share a reference window (and its bins) share one reference prediction.
+    first_rows, group = _reference_groups(wt_sequences, windows)
+    if len(first_rows) < n_variants:
+        logger.info("Scoring %d distinct reference window(s) for %d variant(s).", len(first_rows), n_variants)
+    # Sequences to predict: the distinct reference windows, then every alternate window.
+    source_rows = np.concatenate([first_rows, np.arange(n_variants, dtype=np.int64)])
+    is_alternate = np.concatenate([np.zeros(len(first_rows), dtype=bool), np.ones(n_variants, dtype=bool)])
+
+    def predict(sequences: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        """Predictions ``(B, output_bins, C)`` of the selected species for ``sequences`` ``(B, input_length)``."""
+        output = forward_with_content_mask(model, sequences, content_mask=mask)
+        if isinstance(output, dict):
+            output = output[species]
+        if output.ndim != 3 or output.shape[0] != len(sequences):
+            msg = f"Model output must be (B, output_bins, C); got {tuple(output.shape)}."
+            logger.error(msg)
+            raise ValueError(msg)
+        return output
+
+    chunks: list[npt.NDArray[np.float32]] = []
+    sequences_per_pass = 2 * batch_size  # a REF and an ALT window per variant, as when they were paired
     with (
         torch.no_grad(),
         eval_mode(model),
-        tqdm(total=len(variants), desc="Scoring variants", unit="var") as progress,
+        tqdm(total=len(source_rows), desc="Scoring variants", unit="seq") as progress,
     ):
-        for ref, alt, _ in variants.iter_batches(batch_size):
-            count = len(ref)
-            rows = geometry[offset : offset + count]
-            left_pad = np.asarray([row["left_pad"] for row in rows], dtype=np.int64)
-            right_pad = np.asarray([row["right_pad"] for row in rows], dtype=np.int64)
-            mask = torch.from_numpy(content_mask_for_padding(left_pad, right_pad, model.input_length))
-            paired = torch.cat((ref, alt), dim=0).to(device)
-            paired_mask = torch.cat((mask, mask), dim=0).to(device)
-            output = forward_with_content_mask(model, paired, content_mask=paired_mask)
-            if isinstance(output, dict):
-                output = output[species]
-            if output.ndim != 3 or output.shape[0] != 2 * count:
-                msg = f"Model output must be (B, output_bins, C); got {tuple(output.shape)}."
-                logger.error(msg)
-                raise ValueError(msg)
-            variant_rows = np.arange(offset, offset + count, dtype=np.int64)
-            summary = summarise(output, np.concatenate([variant_rows, variant_rows]))
-            ref_chunks.append(summary[:count].to(torch.float32).cpu().numpy())
-            alt_chunks.append(summary[count:].to(torch.float32).cpu().numpy())
-            offset += count
-            progress.update(count)
-    empty = np.empty((0, *summary_shape), dtype=np.float32)
-    reference = np.concatenate(ref_chunks) if ref_chunks else empty
-    alternate = np.concatenate(alt_chunks) if alt_chunks else empty
-    return reference, alternate
+        for start in range(0, len(source_rows), sequences_per_pass):
+            rows = source_rows[start : start + sequences_per_pass]
+            from_alternate = torch.from_numpy(is_alternate[start : start + sequences_per_pass]).unsqueeze(1)
+            row_index = torch.from_numpy(rows)
+            sequences = torch.where(from_alternate, alt_sequences[row_index], wt_sequences[row_index]).to(device)
+            mask = torch.from_numpy(content_mask_for_padding(left_pad[rows], right_pad[rows], model.input_length))
+            mask = mask.to(device)  # (B, input_length)
+            summary = summarise(predict(sequences, mask), rows)
+            if average_reverse_complement:
+                # Reverse the bins so the prediction is back in the forward strand's coordinates.
+                flipped = predict(reverse_complement(sequences), mask.flip(1)).flip(1)
+                summary = (summary + summarise(flipped, rows)) / 2
+            chunks.append(summary.to(torch.float32).cpu().numpy())
+            progress.update(len(rows))
+    summaries = np.concatenate(chunks) if chunks else np.empty((0, *summary_shape), dtype=np.float32)
+    return summaries[: len(first_rows)][group], summaries[len(first_rows) :]
 
 
 def variant_bin_windows(model: BaseModel, variants: VariantData, flank_bins: int) -> npt.NDArray[np.int64]:
@@ -267,6 +303,34 @@ def variant_bin_windows(model: BaseModel, variants: VariantData, flank_bins: int
     return np.stack([first, last], axis=1).astype(np.int64)
 
 
+def _reference_groups(
+    wt_sequences: torch.Tensor, windows: npt.NDArray[np.int64] | None
+) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64]]:
+    """Group variants whose reference prediction is the same.
+
+    Two variants share a reference prediction when their reference windows ``(input_length,)``
+    are identical and, with ``windows`` ``(N, 2)``, they are reduced over the same bins.
+
+    Returns:
+        ``first_rows`` ``(U,)``, the first variant of each of the ``U`` groups, and ``group``
+        ``(N,)``, the group of every variant, so ``first_rows[group]`` maps each variant to
+        the row whose reference prediction it uses.
+    """
+    groups: dict[bytes, int] = {}
+    first_rows: list[int] = []
+    group = np.empty(len(wt_sequences), dtype=np.int64)
+    for row in range(len(wt_sequences)):
+        key = hashlib.blake2b(wt_sequences[row].cpu().numpy().tobytes(), digest_size=_REFERENCE_DIGEST_BYTES)
+        if windows is not None:
+            key.update(windows[row].tobytes())
+        digest = key.digest()
+        if digest not in groups:
+            groups[digest] = len(first_rows)
+            first_rows.append(row)
+        group[row] = groups[digest]
+    return np.asarray(first_rows, dtype=np.int64), group
+
+
 def predict_variant_effects(
     model: BaseModel,
     variants: VariantData,
@@ -277,12 +341,15 @@ def predict_variant_effects(
     reduce_bins: Literal["sum", "mean"] = "sum",
     bins: tuple[int, int] | None = None,
     variant_flank_bins: int | None = None,
+    average_reverse_complement: bool = False,
 ) -> VariantEffects:
     """Predict REF, ALT and ALT minus REF for every variant, reduced over output bins.
 
     The model is used on its current device. It is scored in evaluation mode, so dropout
     and batch statistics do not change the predictions, and every module's training mode
-    is put back afterwards. Padded windows are scored with their content mask.
+    is put back afterwards. Padded windows are scored with their content mask. Variants
+    that share a reference window, such as every substitution at one locus, share one
+    reference prediction.
 
     Args:
         model: The model to score with.
@@ -290,13 +357,18 @@ def predict_variant_effects(
         tracks: Track names or indices, returned in this order. May be omitted only for a
             single-track model. Selected tracks must have distinct names.
         species: Species whose tracks are scored; required for a multi-species model.
-        batch_size: Variants per forward pass; each pass holds the REF and ALT windows.
+        batch_size: Variants per forward pass; each pass holds ``2 * batch_size`` windows.
         reduce_bins: How the output bins are reduced, ``"sum"`` or ``"mean"``.
         bins: Half-open range ``(first, last)`` of output bins to reduce over; all bins
             when omitted.
         variant_flank_bins: Reduce over the output bin that holds each variant and this
             many bins on each side instead (see `variant_bin_windows`), so a local effect
             is not diluted by the rest of a long output. Cannot be combined with ``bins``.
+        average_reverse_complement: Also predict the reverse complement of every window
+            and average the two predictions, bin by bin, which removes the model's strand
+            bias and doubles the forward passes. The tracks are averaged as they are, so
+            this suits unstranded tracks; a stranded track would need its opposite-strand
+            partner instead.
 
     Returns:
         The predictions ``(N, C)`` in selected track order, with the variant metadata and
@@ -304,7 +376,8 @@ def predict_variant_effects(
 
     Raises:
         ValueError: If the window length differs from the model's input length, an option
-            is out of range, the selected tracks are empty, repeated or share a name, or
+            is out of range or does not suit the model's output, the selected tracks are
+            empty, repeated or share a name, or
             the variant metadata already holds a ``ref_``, ``alt_``, ``delta_`` or
             ``log2fc_`` column of a selected track (each prediction gets its own column in
             `VariantEffects.to_dataframe`).
@@ -353,6 +426,8 @@ def predict_variant_effects(
         batch_size=batch_size,
         summarise=reduce,
         summary_shape=(len(track_names),),
+        windows=windows,
+        average_reverse_complement=average_reverse_complement,
     )
     skipped = variants.skipped
     if skipped:
@@ -374,6 +449,7 @@ def predict_variant_profiles(
     tracks: str | int | Sequence[str | int] | None = None,
     species: str | None = None,
     batch_size: int = 32,
+    average_reverse_complement: bool = False,
 ) -> VariantProfiles:
     """Predict REF and ALT in every output bin for every variant.
 
@@ -387,7 +463,9 @@ def predict_variant_profiles(
         tracks: Track names or indices, returned in this order. May be omitted only for a
             single-track model. Selected tracks must have distinct names.
         species: Species whose tracks are scored; required for a multi-species model.
-        batch_size: Variants per forward pass; each pass holds the REF and ALT windows.
+        batch_size: Variants per forward pass; each pass holds ``2 * batch_size`` windows.
+        average_reverse_complement: Also predict the reverse complement of every window
+            and average the two profiles bin by bin, as in `predict_variant_effects`.
 
     Returns:
         The predictions ``(N, output_bins, C)`` in selected track order, with the variant
@@ -395,8 +473,8 @@ def predict_variant_profiles(
 
     Raises:
         ValueError: If the window length differs from the model's input length,
-            ``batch_size`` is not positive, or the selected tracks are empty, repeated or
-            share a name.
+            ``batch_size`` is not positive, ``average_reverse_complement`` does not suit the
+            model's output, or the selected tracks are empty, repeated or share a name.
     """
     track_indices, track_names = _selected_tracks(model, tracks, species)
 
@@ -411,5 +489,6 @@ def predict_variant_profiles(
         batch_size=batch_size,
         summarise=select,
         summary_shape=(model.output_bins, len(track_names)),
+        average_reverse_complement=average_reverse_complement,
     )
     return VariantProfiles(variants.metadata_df.copy(), tuple(track_names), reference, alternate)

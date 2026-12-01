@@ -78,6 +78,7 @@ def score_variants(
     reduce_bins: Literal["sum", "mean"] = "sum",
     bins: tuple[int, int] | None = None,
     variant_flank_bins: int | None = None,
+    average_reverse_complement: bool = False,
     max_variants: int | None = None,
 ) -> VariantEffects:
     """Predict biallelic SNP effects from a VCF/BCF or ``VariantData``.
@@ -100,6 +101,10 @@ def score_variants(
     reduces over the bin that holds each variant and that many bins on each
     side, which keeps a local effect from being diluted by a long output.
 
+    ``average_reverse_complement`` also predicts the reverse complement of
+    every window and averages the two, which removes strand bias for unstranded
+    tracks at twice the forward passes.
+
     Records the loaders cannot score (indels, unknown chromosomes, a REF allele
     that disagrees with the FASTA) are left out; ``VariantEffects.skipped``
     counts them by reason. ``VariantEffects.log2_fold_change`` gives the ratio
@@ -115,6 +120,7 @@ def score_variants(
         reduce_bins=reduce_bins,
         bins=bins,
         variant_flank_bins=variant_flank_bins,
+        average_reverse_complement=average_reverse_complement,
     )
 
 
@@ -126,6 +132,7 @@ def variant_profiles(
     tracks: str | int | Sequence[str | int] | None = None,
     species: str | None = None,
     batch_size: int = 32,
+    average_reverse_complement: bool = False,
     max_variants: int | None = None,
 ) -> VariantProfiles:
     """Predict REF and ALT in every output bin for each variant, shaped ``(N, output_bins, C)``.
@@ -142,4 +149,11 @@ def variant_profiles(
     `score_variants`, and the model is run the same way.
     """
     module, variants = _scoring_inputs("variant_profiles", model, variants, fasta, max_variants)
-    return predict_variant_profiles(module, variants, tracks=tracks, species=species, batch_size=batch_size)
+    return predict_variant_profiles(
+        module,
+        variants,
+        tracks=tracks,
+        species=species,
+        batch_size=batch_size,
+        average_reverse_complement=average_reverse_complement,
+    )

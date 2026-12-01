@@ -14,6 +14,7 @@ from regrex.interpretation.variant_effects import (
     predict_variant_profiles,
     variant_bin_windows,
 )
+from regrex.utils.sequence_encoding import PADDING_INDEX, reverse_complement
 from tests.interpretation.conftest import ConvScalarModel
 
 SEQ_LEN = 32
@@ -287,3 +288,168 @@ def test_variant_flank_bins_rejects_inputs_it_cannot_place():
     same = torch.tensor([[0, 1, 2, 3] * 8], dtype=torch.long)
     with pytest.raises(ValueError, match="identical REF and ALT windows"):
         predict_variant_effects(model, VariantData(same, same.clone(), pd.DataFrame(index=[0])), variant_flank_bins=0)
+
+
+def _panel(seq_len: int = SEQ_LEN) -> VariantData:
+    """Every substitution at two positions of one reference window, then one variant on another window."""
+    reference = torch.randint(0, 4, (seq_len,), generator=torch.Generator().manual_seed(0))  # not periodic
+    other = reference.flip(0)
+    refs, alts = [], []
+    for position in (13, 18):
+        for shift in (1, 2, 3):
+            alt = reference.clone()
+            alt[position] = (alt[position] + shift) % 4
+            refs.append(reference)
+            alts.append(alt)
+    alt = other.clone()
+    alt[16] = (alt[16] + 1) % 4
+    refs.append(other)
+    alts.append(alt)
+    return VariantData(torch.stack(refs), torch.stack(alts), pd.DataFrame({"variant_id": range(len(refs))}))
+
+
+def _forwarded_rows(model: torch.nn.Module) -> list[int]:
+    """Record the batch size of every forward pass of ``model``."""
+    seen: list[int] = []
+    model.register_forward_pre_hook(lambda _module, inputs: seen.append(len(inputs[0])))
+    return seen
+
+
+def _one_at_a_time(model: torch.nn.Module, variants: VariantData, **options) -> VariantEffects:
+    parts = [predict_variant_effects(model, variants[[row]], **options) for row in range(len(variants))]
+    return VariantEffects(
+        variants.metadata_df,
+        parts[0].tracks,
+        np.concatenate([part.reference for part in parts]),
+        np.concatenate([part.alternate for part in parts]),
+        np.concatenate([part.delta for part in parts]),
+    )
+
+
+def test_variants_on_one_reference_window_share_its_prediction():
+    torch.manual_seed(0)
+    model = _ProfileModel(seq_len=SEQ_LEN, num_tracks=2).eval()
+    panel = _panel()
+    expected = _one_at_a_time(model, panel, tracks=[0, 1])
+    seen = _forwarded_rows(model)
+
+    effects = predict_variant_effects(model, panel, tracks=[0, 1], batch_size=2)
+
+    assert sum(seen) == 2 + len(panel), "two distinct reference windows and every alternate window"
+    assert max(seen) <= 4, "a pass holds at most 2 * batch_size windows"
+    np.testing.assert_allclose(effects.reference, expected.reference, rtol=1e-5, atol=1e-7)
+    np.testing.assert_allclose(effects.alternate, expected.alternate, rtol=1e-5, atol=1e-7)
+    np.testing.assert_allclose(effects.delta, expected.delta, rtol=1e-4, atol=1e-7)
+
+
+def test_a_shared_reference_window_is_scored_once_per_bin_window():
+    torch.manual_seed(0)
+    model = _ProfileModel(seq_len=SEQ_LEN, num_tracks=2).eval()
+    panel = _panel()  # positions 13 and 18 fall in different output bins of the same reference window
+    expected = _one_at_a_time(model, panel, tracks=[0, 1], variant_flank_bins=0)
+    seen = _forwarded_rows(model)
+
+    effects = predict_variant_effects(model, panel, tracks=[0, 1], variant_flank_bins=0)
+
+    assert sum(seen) == 3 + len(panel), "one reference per (window, bins) pair"
+    np.testing.assert_allclose(effects.reference, expected.reference, rtol=1e-5, atol=1e-7)
+    np.testing.assert_allclose(effects.alternate, expected.alternate, rtol=1e-5, atol=1e-7)
+    assert not np.allclose(effects.reference[0], effects.reference[3]), "the two bins should differ"
+
+
+@pytest.mark.parametrize("variant_flank_bins", [None, 0])
+def test_average_reverse_complement_is_the_mean_of_both_strands(variant_flank_bins):
+    torch.manual_seed(0)
+    model = _ProfileModel(seq_len=SEQ_LEN, num_tracks=2).eval()
+    variants = _variants_at([9, 13])  # output bins 0 and 1
+
+    effects = predict_variant_effects(
+        model, variants, tracks=[0, 1], average_reverse_complement=True, variant_flank_bins=variant_flank_bins
+    )
+
+    def both_strands(sequences: torch.Tensor) -> torch.Tensor:
+        with torch.no_grad():
+            forward = model(sequences)  # (N, output_bins, C)
+            reverse = model(reverse_complement(sequences)).flip(1)  # back in forward-strand bin order
+        return (forward + reverse) / 2
+
+    bins = [(0, 4), (0, 4)] if variant_flank_bins is None else [(0, 1), (1, 2)]
+    for row, (first, last) in enumerate(bins):
+        expected_ref = both_strands(variants.wt_sequences)[row, first:last].sum(dim=0)
+        expected_alt = both_strands(variants.alt_sequences)[row, first:last].sum(dim=0)
+        np.testing.assert_allclose(effects.reference[row], expected_ref.numpy(), rtol=1e-5, atol=1e-7)
+        np.testing.assert_allclose(effects.alternate[row], expected_alt.numpy(), rtol=1e-5, atol=1e-7)
+
+    one_strand = predict_variant_effects(model, variants, tracks=[0, 1], variant_flank_bins=variant_flank_bins)
+    assert not np.allclose(effects.delta, one_strand.delta), "the toy model is not strand-symmetric"
+
+
+def test_average_reverse_complement_scores_both_strands_of_a_sequence_alike():
+    torch.manual_seed(0)
+    model = _ProfileModel(seq_len=SEQ_LEN, num_tracks=1).eval()
+    variants = _variants_at([13])
+    flipped = VariantData(
+        reverse_complement(variants.wt_sequences), reverse_complement(variants.alt_sequences), variants.metadata_df
+    )
+
+    effects = predict_variant_effects(model, variants, average_reverse_complement=True)
+    mirrored = predict_variant_effects(model, flipped, average_reverse_complement=True)
+
+    np.testing.assert_allclose(effects.delta, mirrored.delta, rtol=1e-4, atol=1e-7)
+
+
+class _MaskCheckingModel(ConvScalarModel):
+    """Consumes a content mask and requires it to mark exactly the positions that are not padding."""
+
+    consumes_content_mask = True
+
+    def forward(self, x: torch.Tensor, content_mask: torch.Tensor | None = None) -> torch.Tensor:
+        assert content_mask is not None
+        torch.testing.assert_close(content_mask, x != PADDING_INDEX)
+        return super().forward(x.clamp(min=0))
+
+
+def test_reverse_complement_of_a_padded_window_carries_its_flipped_mask():
+    model = _MaskCheckingModel(seq_len=12, num_tracks=1).eval()
+    variants = VariantData.from_sequences(["ACGTACGT"], ["ACGAACGT"], input_length=12)  # 4 padded positions
+
+    effects = predict_variant_effects(model, variants, average_reverse_complement=True)
+
+    assert np.isfinite(effects.delta).all()
+
+
+class _OffCentreProfileModel(_ProfileModel):
+    """Bins of 1 bp over 3 of 32 positions: an odd difference, so the output is not centred on the input."""
+
+    BIN_SIZE = 1
+    OUTPUT_BINS = 3
+
+
+def test_average_reverse_complement_rejects_an_output_that_is_not_centred():
+    model = _OffCentreProfileModel(seq_len=SEQ_LEN, num_tracks=1).eval()
+    with pytest.raises(ValueError, match="needs an output centred on the input"):
+        predict_variant_effects(model, _variants_at([16]), average_reverse_complement=True)
+    assert predict_variant_effects(model, _variants_at([16])).delta.shape == (1, 1)
+
+
+def test_average_reverse_complement_is_available_from_the_public_api():
+    torch.manual_seed(0)
+    model = _ProfileModel(seq_len=SEQ_LEN, num_tracks=1).eval()
+    expected = predict_variant_effects(model, _variants_at([13]), average_reverse_complement=True)
+    public = regrex.score_variants(regrex.Model.from_module(model), _variants_at([13]), average_reverse_complement=True)
+    np.testing.assert_array_equal(public.delta, expected.delta)
+
+
+def test_profiles_average_both_strands_and_reduce_to_the_averaged_effects():
+    torch.manual_seed(0)
+    model = _ProfileModel(seq_len=SEQ_LEN, num_tracks=2).eval()
+    variants = _variants_at([9, 13])
+
+    profiles = predict_variant_profiles(model, variants, tracks=[0, 1], average_reverse_complement=True)
+
+    with torch.no_grad():
+        forward = model(variants.alt_sequences)  # (N, output_bins, C)
+        reverse = model(reverse_complement(variants.alt_sequences)).flip(1)  # back in forward-strand bin order
+    np.testing.assert_allclose(profiles.alternate, ((forward + reverse) / 2).numpy(), rtol=1e-5, atol=1e-7)
+    effects = predict_variant_effects(model, variants, tracks=[0, 1], average_reverse_complement=True)
+    np.testing.assert_allclose(profiles.delta.sum(axis=1), effects.delta, rtol=1e-4, atol=1e-7)

@@ -216,6 +216,10 @@ Both routes offer the same options:
   or `variant_effects.variant_flank_bins=2` on the command line, sums only the bin that holds
   each variant and two bins on each side. It needs a model that predicts a profile along the
   sequence.
+- **Reverse-complement averaging.** `average_reverse_complement=True` in Python, or
+  `variant_effects.average_reverse_complement=true` on the command line, also predicts the
+  reverse complement of every window and averages the two predictions. This removes the
+  model's strand bias for unstranded tracks and doubles the forward passes.
 - **Skipped records.** Indels, records on a chromosome the FASTA lacks, and records whose REF
   allele disagrees with the FASTA are not scored. `effects.skipped` (and `VariantData.skipped`)
   counts them by reason, and the run logs the counts.

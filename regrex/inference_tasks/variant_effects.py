@@ -71,6 +71,7 @@ def run_variant_effects(
         species=species,
         batch_size=batch_size,
         variant_flank_bins=ve_cfg.get("variant_flank_bins"),
+        average_reverse_complement=ve_cfg.get("average_reverse_complement", False),
     )
     if len(effects.variants) == 0:
         logger.warning("No variants were successfully processed")
@@ -530,6 +531,7 @@ def _plot_top_hits(
         tracks=[target_indices[target_names.index(tname)]],
         species=species,
         batch_size=batch_size,
+        average_reverse_complement=ve_cfg.get("average_reverse_complement", False),
     )
 
     for position, (rank, (_, hit)) in enumerate(enumerate(top_rows.iterrows(), start=1)):
