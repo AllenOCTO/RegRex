@@ -35,11 +35,19 @@
 # %% [markdown]
 # ## Setup
 #
-# This tutorial uses human motor cortex 10X Multiome data from Zemke et al. 2023 which is available from S3:
+# This tutorial uses human motor cortex 10X Multiome data from Zemke et al. 2023. The files are in
+# the public `regrex-data` S3 bucket, so no AWS account is needed (`--no-sign-request`). Download
+# only what the tutorial reads, about 10 GB in total: the hg38 FASTA (3.3 GB), the merged peaks
+# (20 MB) and 19 per-cell-type bigWigs (6.8 GB):
 #
 # ```bash
-# aws s3 sync s3://regrex-data/genomes/human/ ./data/genomes/human/
-# aws s3 sync s3://regrex-data/tutorial/M1-human-zemke/ ./data/M1-human-zemke/
+# S3=s3://regrex-data
+# aws s3 cp --no-sign-request $S3/genomes/human/genome.fa ./data/genomes/human/
+# aws s3 cp --no-sign-request $S3/genomes/human/genome.fa.fai ./data/genomes/human/
+# aws s3 cp --no-sign-request $S3/tutorial/M1-human-zemke/peaks/merged_peaks.bed ./data/M1-human-zemke/peaks/
+# aws s3 sync --no-sign-request --exclude "*" --include "*.bw" \
+#   $S3/tutorial/M1-human-zemke/bigwigs/subclass_CPM_TSS_insertion_10bp/ \
+#   ./data/M1-human-zemke/bigwigs/subclass_CPM_TSS_insertion_10bp/
 # ```
 
 # %%
