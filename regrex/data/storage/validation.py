@@ -47,14 +47,22 @@ def invalidate_validation(root: zarr.Group) -> None:
         fresh.attrs[VALIDATION_ATTR] = {"id": uuid4().hex, "state": "mutable"}
 
 
-def _file_fingerprint(root: zarr.Group) -> str | None:
-    """Fingerprint local file state, not contents; unsupported backends fail closed."""
+def _file_fingerprint(root: zarr.Group) -> dict[str, str] | None:
+    """Fingerprint local file state, not contents; unsupported backends fail closed.
+
+    Returns two digests from one walk. `identity` covers each file's inode, size, mtime and
+    ctime, and keys certificates and run receipts: ctime also changes when a write restores
+    the previous mtime. `contents` leaves ctime out, for detecting writers between two reads:
+    some filesystems, such as Lustre, update ctime seconds after a write completes, with
+    nothing else changing.
+    """
     if not isinstance(root.store, LocalStore):
         return None
     path = Path(root.store.root)
     if path.is_symlink():
         return None
-    digest = hashlib.sha256()
+    identity = hashlib.sha256()
+    contents = hashlib.sha256()
 
     def failed(error: OSError) -> None:
         logger.error("Cannot fingerprint dataset %s: %s", path, error)
@@ -69,9 +77,10 @@ def _file_fingerprint(root: zarr.Group) -> str | None:
         for name in sorted(files):
             item = Path(directory) / name
             stat = item.stat()
-            record = (item.relative_to(path).as_posix(), stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-            digest.update(json.dumps(record, separators=(",", ":")).encode())
-    return digest.hexdigest()
+            record = (item.relative_to(path).as_posix(), stat.st_ino, stat.st_size, stat.st_mtime_ns)
+            contents.update(json.dumps(record, separators=(",", ":")).encode())
+            identity.update(json.dumps((*record, stat.st_ctime_ns), separators=(",", ":")).encode())
+    return {"identity": identity.hexdigest(), "contents": contents.hexdigest()}
 
 
 def _state(session: ValidationSession) -> dict[str, Any]:
@@ -90,6 +99,16 @@ def _state(session: ValidationSession) -> dict[str, Any]:
         "files": _file_fingerprint(root),
     }
     return json.loads(json.dumps(state))
+
+
+def _same_contents(first: dict[str, Any], second: dict[str, Any]) -> bool:
+    """Whether two states describe the same dataset, ignoring ctime-only file changes."""
+
+    def contents(state: dict[str, Any]) -> dict[str, Any]:
+        files = state["files"]
+        return {**state, "files": None if files is None else files["contents"]}
+
+    return contents(first) == contents(second)
 
 
 def _certificate_path(store_path: str, explicit: str | Path | None) -> Path | None:
@@ -219,11 +238,12 @@ def finalize_dataset(
             session.resolve(species, "sequences")
             session.resolve(species, "tracks")
         session.finish()
-        if _state(session) != before:
+        after = _state(session)
+        if not _same_contents(after, before):
             message = "Dataset changed during finalization; retry without writers."
             logger.error(message)
             raise ValueError(message)
-        payload = {"format": VALIDATOR_VERSION, "id": version, "state": before}
+        payload = {"format": VALIDATOR_VERSION, "id": version, "state": after}
         output.parent.mkdir(parents=True, exist_ok=True)
         temporary = output.with_name(output.name + f".{uuid4().hex}.tmp")
         try:
@@ -265,7 +285,7 @@ def prepare_validation(
     if group is not None:
         states: list[Any] = [None] * dist.get_world_size(group)
         dist.all_gather_object(states, state, group=group)
-        if any(other != state for other in states):
+        if not all(_same_contents(other, state) for other in states):
             message = "Distributed ranks see different dataset versions or species; aborting validation."
             logger.error(message)
             raise ValueError(message)
@@ -287,9 +307,10 @@ def prepare_validation(
             for entry in session.inventory.entries:
                 if entry.species in session._species:
                     session.resolve(entry.species, entry.axis)
-            if _state(session) != state:
+            after = _state(session)
+            if not _same_contents(after, state):
                 raise ValueError("Dataset changed during validation; retry without writers.")
-            result[0] = {"state": state, "source": accepted["source"] if accepted else "fresh"}
+            result[0] = {"state": after, "source": accepted["source"] if accepted else "fresh"}
     if group is not None:
         dist.broadcast_object_list(result, src=0, group=group)
     proof = result[0]
@@ -297,7 +318,7 @@ def prepare_validation(
     # receiving a broadcast proof need a fresh comparison.
     if group is not None:
         with validation_errors(group):
-            if proof["state"] != _state(session):
+            if not _same_contents(proof["state"], _state(session)):
                 raise ValueError("Dataset changed before validation results were consumed.")
     session._integrity_verified = True
     session.validation_source = proof["source"] if validate_here else "distributed"
