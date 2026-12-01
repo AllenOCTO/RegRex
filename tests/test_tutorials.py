@@ -141,6 +141,23 @@ def test_export_refuses_symlinks(tutorial_source: Path, tmp_path: Path, overwrit
     assert user_file.read_text() == "User analysis"
 
 
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_export_refuses_linked_section_folders(tutorial_source: Path, tmp_path: Path, overwrite: bool) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    outside = elsewhere / EXAMPLE.name
+    outside.write_text("User analysis")
+    destination = tmp_path / "notebooks"
+    destination.mkdir()
+    (destination / EXAMPLE.parent).symlink_to(elsewhere, target_is_directory=True)
+
+    with pytest.raises(FileExistsError, match="Symbolic links"):
+        tutorials.export_tutorials(destination, overwrite=overwrite)
+
+    assert outside.read_text() == "User analysis"
+    assert [path.name for path in elsewhere.iterdir()] == [EXAMPLE.name]
+
+
 def test_cli_default_and_conflict_exit(tutorial_source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 

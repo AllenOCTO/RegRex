@@ -255,12 +255,17 @@ def export_tutorials(output_dir: Path, *, overwrite: bool = False) -> list[Path]
             specs = load_manifest(tutorial_dir / "manifest.yaml")
             layout = export_layout(specs)
             outputs = [output_dir / layout[spec.name] for spec in specs]
-            conflicts = [path for path in outputs if path.is_symlink() or (path.exists() and not overwrite)]
+            conflicts = [
+                path
+                for path in outputs
+                if path.is_symlink() or path.parent.is_symlink() or (path.exists() and not overwrite)
+            ]
             if conflicts:
                 names = ", ".join(str(path) for path in conflicts)
                 raise FileExistsError(
                     f"Tutorial destinations already exist: {names}. Choose another --output-dir or use "
-                    "--overwrite to replace regular files. Symbolic links are never overwritten."
+                    "--overwrite to replace regular files. Symbolic links, including linked section "
+                    "folders, are never written through."
                 )
             notebooks = [_source_notebook(spec) for spec in specs]
             for spec, notebook, output in zip(specs, notebooks, outputs, strict=True):
