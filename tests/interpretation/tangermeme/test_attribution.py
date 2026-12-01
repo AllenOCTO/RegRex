@@ -221,6 +221,34 @@ class TestContentMask:
             references[:, fill], explained[:, fill].expand(N_SHUFFLES, -1, -1), msg="fill was shuffled"
         )
 
+    def test_mask_a_base_model_does_not_consume_is_reported(self, recording_conv_model, masked_sequence, caplog):
+        """A BaseModel that takes no mask runs without it; the log must say so."""
+        assert not recording_conv_model.consumes_content_mask
+        with caplog.at_level("WARNING", logger="regrex.interpretation.tangermeme.attribution"):
+            deep_lift_shap(
+                recording_conv_model,
+                masked_sequence.X,
+                target=0,
+                n_shuffles=2,
+                random_state=0,
+                device="cpu",
+                content_mask=masked_sequence.content_mask,
+            )
+        assert any("does not consume a content mask" in record.getMessage() for record in caplog.records)
+
+    def test_mask_a_consuming_model_receives_is_not_reported_as_dropped(self, recording_cnn, masked_sequence, caplog):
+        with caplog.at_level("WARNING", logger="regrex.interpretation.tangermeme.attribution"):
+            deep_lift_shap(
+                recording_cnn,
+                masked_sequence.X,
+                target=0,
+                n_shuffles=2,
+                random_state=0,
+                device="cpu",
+                content_mask=masked_sequence.content_mask,
+            )
+        assert not any("content mask" in record.getMessage() for record in caplog.records)
+
     def test_plain_module_keeps_fill_fixed_and_scored_zero(self, masked_sequence):
         """A plain module cannot take the mask, but fill still shapes the references and the scores."""
 

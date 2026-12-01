@@ -153,9 +153,10 @@ def deep_lift_shap(
         species: For multi-species models, which species to compute attributions for
         content_mask: Optional boolean ``(B, L)`` mask, True for biological content. Handed
             to a BaseModel that declares ``consumes_content_mask`` with every evaluated row,
-            input or reference; fill positions are neither shuffled nor scored. Other models
-            cannot take it: it is not forwarded, with a warning, but its fill positions are
-            still held fixed in the references and score zero.
+            input or reference; fill positions are neither shuffled nor scored. Any other
+            model, a BaseModel that does not consume masks or a plain module, runs without
+            it, with a warning, but its fill positions are still held fixed in the references
+            and score zero.
         completeness: ``"report"`` (default) logs the residuals; ``"strict"`` also raises
             when any residual exceeds ``completeness_tolerance``; ``"off"`` skips the extra
             forward passes (one per sequence and reference) the residuals need.
@@ -200,6 +201,12 @@ def deep_lift_shap(
     track_names: list[str] = []
     if isinstance(base_model, BaseModel):
         track_names = base_model.track_names_for_species(species)  # validates the species
+        if content_mask is not None and not base_model.consumes_content_mask:
+            logger.warning(
+                "%s does not consume a content mask, so it runs without content_mask. "
+                "Its fill positions are still held fixed in the references and scored zero.",
+                type(base_model).__name__,
+            )
     elif content_mask is not None:
         logger.warning(
             "%s is not a BaseModel; content_mask cannot be forwarded to it. "

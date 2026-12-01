@@ -745,6 +745,18 @@ class TestGradientCheckpointing:
         wrapper.set_gradient_checkpointing(True)
         assert wrapper.gradient_checkpointing is True and wrapper.model.use_checkpointing is True
 
+    @pytest.mark.parametrize(("enabled", "reported"), [(True, "enabled"), (False, "disabled")])
+    def test_log_reports_the_state_that_was_set(self, mock_enformer_from_hparams, caplog, enabled, reported) -> None:
+        wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
+        wrapper.model.use_checkpointing = not enabled
+        wrapper.model._trunk._transformer = []
+        with caplog.at_level("INFO", logger="regrex.models.enformer"):
+            wrapper.set_gradient_checkpointing(enabled)
+        messages = [record.getMessage().lower() for record in caplog.records]
+        assert messages, "the change must be logged"
+        other = "disabled" if enabled else "enabled"
+        assert all(reported in message and other not in message for message in messages), messages
+
 
 class TestFreezingStructure:
     """Validate that freezing_structure paths match actual submodule names."""

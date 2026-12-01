@@ -347,7 +347,7 @@ plt.savefig("attributions.png")
 
 ### Performance tips
 
-- **Memory**: Attribution analysis requires backpropagation through the entire model. For large models like Enformer, use `batch_size=1` and disable gradient checkpointing (`deep_lift_shap` does this through `TangermemeWrapper` for models that implement `disable_gradient_checkpointing()`).
+- **Memory**: Attribution analysis requires backpropagation through the entire model. For large models like Enformer, use `batch_size=1`. Gradient checkpointing must be off while attributions are computed; `deep_lift_shap` switches it off for the run and restores the model's setting afterwards.
 - **Speed**: Start with fewer shuffles (5-10) for testing, then increase for final analysis.
 - **GPU memory**: Clear cache before running: `torch.cuda.empty_cache()`
 

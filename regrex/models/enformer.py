@@ -328,12 +328,11 @@ class EnformerWrapper(BaseModel):
             self.model.use_checkpointing = enabled
             if enabled and not isinstance(getattr(self.model, "trunk_checkpointed", None), partial):
                 self.model.trunk_checkpointed = partial(_trunk_checkpointed_non_reentrant, self.model)
-            logger.info("%s use_checkpointing on Enformer", "Enabled" if enabled else "Disabled")
         if hasattr(self.model, "_trunk") and hasattr(self.model._trunk, "_transformer"):
             for block in self.model._trunk._transformer:
                 if hasattr(block, "use_checkpointing"):
                     block.use_checkpointing = enabled
-        logger.info("Gradient checkpointing disabled on Enformer")
+        logger.info("Gradient checkpointing %s on Enformer", "enabled" if enabled else "disabled")
 
     def predict_on_sequence(
         self,
