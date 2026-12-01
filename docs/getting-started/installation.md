@@ -105,12 +105,11 @@ configuration behind a result. Set it up before following a tutorial that logs r
     WANDB_API_KEY=your-wandb-api-key
     ```
 
-3. Choose a W&B account or team and project that you can write to. For training CLI
-   runs, set `logger.entity=your-account-or-team logger.project=your-project` in
-   addition to the tutorial's model and data settings. The bundled training logger
-   names the `RegRex` team; change it if you do not have access. For generation,
-   set `WANDB_ENTITY=your-account-or-team` in `.env` and use `logger.project` to
-   choose the project. In Python training tutorials, set the tutorial's
+3. Choose a W&B account or team and project that you can write to. For training and
+   generation CLI runs, set `logger.entity=your-account-or-team logger.project=your-project` in
+   addition to the tutorial's model and data settings. The bundled logger sets no
+   entity, so runs go to `WANDB_ENTITY` when it is set in `.env`, otherwise to your
+   account's default entity. In Python training tutorials, set the tutorial's
    `wandb_entity` and `wandb_project` variables.
 
 The training and generation CLI entrypoints load `.env` automatically. To make
