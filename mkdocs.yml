@@ -182,7 +182,7 @@ nav:
           - "Attribution at a promoter, by cell type": generated/tutorials/gradient_attribution.ipynb
           - "Attribution against experiment: LDLR saturation mutagenesis": generated/tutorials/attribution_validation_ldlr.ipynb
           - Marginalization analysis: generated/tutorials/marginalization_analysis.ipynb
-          - Model interpretation: generated/tutorials/model_interpretation.ipynb
+          - Enhancer cell types across Enformer layers: generated/tutorials/model_interpretation.ipynb
       - Sequence design:
           - Designing a sequence for one cell type: generated/tutorials/sequence_design.ipynb
       - Plotting:
