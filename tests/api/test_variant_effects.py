@@ -86,3 +86,29 @@ def test_from_sequences_scores_without_a_genome():
     expected = regrex.score_variants(model, encoded, tracks=[2, 0])
     np.testing.assert_allclose(result.delta, expected.delta)
     assert list(result.to_dataframe()["alt"]) == ["A", "C"]
+
+
+class _DropoutModel(ConvScalarModel):
+    """ConvScalarModel with dropout after the activation, so training mode changes its predictions."""
+
+    def __init__(self, seq_len: int, num_tracks: int) -> None:
+        super().__init__(seq_len=seq_len, num_tracks=num_tracks)
+        self.dropout = torch.nn.Dropout(0.5)
+
+    def _forward_impl(self, x: torch.Tensor) -> torch.Tensor:
+        h = self.dropout(self.activation(self.conv(x.transpose(1, 2))))
+        return self.head(self.pool(h).squeeze(-1)).unsqueeze(1)
+
+
+def test_training_mode_model_is_scored_in_eval_mode_and_keeps_its_modes():
+    torch.manual_seed(0)
+    module = _DropoutModel(seq_len=32, num_tracks=3).train()
+    module.conv.eval()  # a partially frozen layout must come back as it was
+    modes = {name: child.training for name, child in module.named_modules()}
+
+    scored = regrex.score_variants(regrex.Model.from_module(module), _variants(), tracks=0)
+
+    assert {name: child.training for name, child in module.named_modules()} == modes
+    module.eval()
+    expected = regrex.score_variants(regrex.Model.from_module(module), _variants(), tracks=0)
+    np.testing.assert_allclose(scored.delta, expected.delta)

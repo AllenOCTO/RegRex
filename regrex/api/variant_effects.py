@@ -13,6 +13,7 @@ import pandas as pd
 import torch
 
 from regrex.data.inputs.variant_data import VariantData
+from regrex.interpretation.utils import eval_mode
 from regrex.models.forward import forward_with_content_mask
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_utils import content_mask_for_padding
@@ -64,7 +65,9 @@ def score_variants(
 ) -> VariantEffects:
     """Predict biallelic SNP effects from a VCF/BCF or ``VariantData``.
 
-    The model is used on its current device and retains its training mode.
+    The model is used on its current device. It is scored in evaluation mode,
+    so dropout and batch statistics do not change the predictions, and every
+    module's training mode is put back afterwards.
     Only VCF/BCF paths are accepted directly, and they require the reference
     FASTA. Load GWAS or other delimited tables with ``VariantData.from_tsv``,
     which takes explicit column options, and paired REF/ALT windows without a
@@ -134,15 +137,15 @@ def score_variants(
     ref_chunks: list[npt.NDArray[np.float32]] = []
     alt_chunks: list[npt.NDArray[np.float32]] = []
     offset = 0
-    for ref, alt, _ in variants.iter_batches(batch_size):
-        count = len(ref)
-        rows = geometry[offset : offset + count]
-        left_pad = np.asarray([row["left_pad"] for row in rows], dtype=np.int64)
-        right_pad = np.asarray([row["right_pad"] for row in rows], dtype=np.int64)
-        mask = torch.from_numpy(content_mask_for_padding(left_pad, right_pad, module.input_length))
-        paired = torch.cat((ref, alt), dim=0).to(device)
-        paired_mask = torch.cat((mask, mask), dim=0).to(device)
-        with torch.no_grad():
+    with torch.no_grad(), eval_mode(module):
+        for ref, alt, _ in variants.iter_batches(batch_size):
+            count = len(ref)
+            rows = geometry[offset : offset + count]
+            left_pad = np.asarray([row["left_pad"] for row in rows], dtype=np.int64)
+            right_pad = np.asarray([row["right_pad"] for row in rows], dtype=np.int64)
+            mask = torch.from_numpy(content_mask_for_padding(left_pad, right_pad, module.input_length))
+            paired = torch.cat((ref, alt), dim=0).to(device)
+            paired_mask = torch.cat((mask, mask), dim=0).to(device)
             output = forward_with_content_mask(module, paired, content_mask=paired_mask)
             if isinstance(output, dict):
                 output = output[species]
@@ -154,7 +157,7 @@ def score_variants(
             reduced = selected.sum(dim=1) if reduce_bins == "sum" else selected.mean(dim=1)
             ref_chunks.append(reduced[:count].to(torch.float32).cpu().numpy())
             alt_chunks.append(reduced[count:].to(torch.float32).cpu().numpy())
-        offset += count
+            offset += count
     shape = (0, len(track_names))
     reference = np.concatenate(ref_chunks) if ref_chunks else np.empty(shape, dtype=np.float32)
     alternate = np.concatenate(alt_chunks) if alt_chunks else np.empty(shape, dtype=np.float32)
