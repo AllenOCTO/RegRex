@@ -1,6 +1,6 @@
 site_name: RegRex
 site_description: "RegRex: regulatory regex, nature’s own regular expression. Train and evaluate sequence-to-function models, interpret predictions, and design candidate regulatory sequences."
-site_url: !ENV [DOCS_SITE_URL, https://reimagined-lamp-kznyv6q.pages.github.io/]
+site_url: !ENV [DOCS_SITE_URL, https://allenocto.github.io/RegRex/]
 repo_url: https://github.com/AllenOCTO/RegRex
 repo_name: AllenOCTO/RegRex
 edit_uri: !ENV [DOCS_EDIT_URI, edit/main/docs/]

@@ -52,7 +52,7 @@ jobs:
     environment:
       name: documentation-production
     env:
-      DOCS_SITE_URL: ${{ vars.DOCS_SITE_URL || 'https://reimagined-lamp-kznyv6q.pages.github.io/' }}
+      DOCS_SITE_URL: ${{ vars.DOCS_SITE_URL || 'https://allenocto.github.io/RegRex/' }}
 
     steps:
       - name: Resolve documentation version
