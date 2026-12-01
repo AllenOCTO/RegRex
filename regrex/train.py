@@ -175,6 +175,8 @@ def fit(
             checkpoint carries with the resolved run config (`RunMetadata`).
     """
     is_finetuning = cfg.get("finetuning") is not None
+    # A supplied network runs through the finetuning path but need not be pretrained, so logs say "training".
+    run_kind = "finetuning" if is_finetuning and network is None else "training"
     warm_start_from = cfg.get("warm_start_from")
     if warm_start_from and (network is not None or is_finetuning):
         msg = "Use warm_start_from without a supplied network or finetuning config."
@@ -230,10 +232,14 @@ def fit(
 
         if is_finetuning:
             logger.info(
-                f"Finetuning for {len(target_names)} tracks: {list(target_names)[:5]}{'...' if len(target_names) > 5 else ''}"
+                f"{run_kind.capitalize()} for {len(target_names)} tracks: "
+                f"{list(target_names)[:5]}{'...' if len(target_names) > 5 else ''}"
             )
-            logger.info("Initializing model for finetuning...")
-            logger.info("Finetuning configuration:")
+            if network is None:
+                logger.info("Initializing model for finetuning...")
+            else:
+                logger.info(f"Using the supplied {type(network).__name__}")
+            logger.info(f"{run_kind.capitalize()} configuration:")
             pretrained_cfg = cfg.finetuning.get("pretrained_model") or {}  # null: a supplied network
             for key, label in (
                 ("name", "Pretrained model"),
@@ -246,7 +252,11 @@ def fit(
             if cfg.finetuning.get("adapter"):
                 logger.info(f"  Head: {cfg.finetuning.adapter.get('_target_')}")
             else:
-                logger.info("  Adapter: none (pretrained model is used unchanged)")
+                logger.info(
+                    "  Adapter: none (pretrained model is used unchanged)"
+                    if network is None
+                    else "  Adapter: none (the supplied network trains as is)"
+                )
             freezing = cfg.finetuning.get("freezing") or {}  # null freezing: everything trains
             if "freeze_groups" in freezing:
                 logger.info(f"  Freeze groups: {freezing.get('freeze_groups')}")
@@ -319,7 +329,7 @@ def fit(
         )
 
         # Log configuration summary
-        logger.info(f"{'Finetuning' if is_finetuning else 'Training'} configuration:")
+        logger.info(f"{run_kind.capitalize()} configuration:")
         logger.info(f"  Max epochs: {trainer.max_epochs}")
         logger.info(f"  Devices: {trainer.num_devices}")
         logger.info(f"  Accelerator: {trainer.accelerator}")
@@ -332,7 +342,7 @@ def fit(
         logger.info(f"  Batch size: {cfg.data.batch_size}")
 
         # Fit (Stage 1 when two-stage finetuning is enabled)
-        logger.info(f"Starting {'finetuning' if is_finetuning else 'training'}...")
+        logger.info(f"Starting {run_kind}...")
         # Reseed after construction, so training draws the same stream whether the model was built
         # here, loaded, or supplied already built (Training.run builds it under its own seeded scope).
         L.seed_everything(cfg.seed, workers=True)
@@ -370,7 +380,7 @@ def fit(
         # model defines a test_step (BaseLightningModule does not).
         _run_inloop_test(trainer, model, datamodule)
 
-        logger.info(f"{'Finetuning' if is_finetuning else 'Training'} complete!")
+        logger.info(f"{run_kind.capitalize()} complete!")
 
         # Log final checkpoint paths
         if trainer.checkpoint_callback:

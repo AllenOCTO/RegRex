@@ -304,7 +304,7 @@ def test_each_run_applies_its_own_freezing_to_a_live_model(scratch):
 
 
 @pytest.mark.parametrize("scratch", ["dilated_cnn"], indirect=True)
-def test_borrowed_module_and_live_loss_train_in_place(scratch):
+def test_borrowed_module_and_live_loss_train_in_place(scratch, caplog):
     """``Model.from_module`` and a task's live loss are the very objects the run uses."""
     family = scratch.family
     module = rr.Model.from_checkpoint(scratch.result.best_checkpoint).module
@@ -322,6 +322,10 @@ def test_borrowed_module_and_live_loss_train_in_place(scratch):
     )
     result = training.run()
     assert result.model.module is module and loss.calls > 0
+    # A supplied module need not be pretrained, so the run reports training, not finetuning.
+    assert "Training complete!" in caplog.text
+    stale = ("Starting finetuning", "Finetuning complete!", "pretrained model is used")
+    assert not [m for m in caplog.messages if any(s in m for s in stale)]
     assert _changed(start, _state(module))
     with pytest.raises(ValueError, match="borrowed module"):
         result.load_model("best")
