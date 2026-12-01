@@ -41,6 +41,7 @@ def _write_tutorial(
         "tutorials:\n"
         "  - name: example\n"
         "    title: Example\n"
+        "    group: Basics\n"
         "    execution: cpu\n"
     )
     return manifest

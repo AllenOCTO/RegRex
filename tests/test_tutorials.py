@@ -9,10 +9,16 @@ from zipfile import ZipFile
 
 import nbformat
 import pytest
+import yaml
 
 from regrex import tutorials
 
 ROOT = Path(__file__).resolve().parents[1]
+EXAMPLE = Path("01_basics", "01_example.ipynb")
+
+
+def _repository_layout() -> dict[str, str]:
+    return tutorials.export_layout(tutorials.load_manifest(ROOT / "tutorials" / "manifest.yaml"))
 
 
 @pytest.fixture
@@ -23,7 +29,7 @@ def tutorial_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "# %% [markdown]\n# # Example\n\n# %%\nraise RuntimeError('Do not execute during export')\n"
     )
     (directory / "manifest.yaml").write_text(
-        "version: 1\ntutorials:\n  - name: example\n    title: Example\n    execution: cpu\n"
+        "version: 1\ntutorials:\n  - name: example\n    title: Example\n    group: Basics\n    execution: cpu\n"
     )
     monkeypatch.setattr(tutorials, "_tutorial_directory", lambda: directory)
     return directory
@@ -45,7 +51,7 @@ def test_export_converts_cells_without_executing(tutorial_source: Path, tmp_path
 def test_export_rewrites_documentation_links_only_in_markdown(tutorial_source: Path, tmp_path: Path) -> None:
     (tutorial_source / "manifest.yaml").write_text(
         (tutorial_source / "manifest.yaml").read_text()
-        + "  - name: companion\n    title: Companion\n    execution: cpu\n"
+        + "  - name: companion\n    title: Companion\n    group: Basics\n    execution: cpu\n"
     )
     (tutorial_source / "companion.py").write_text("# %%\n1 + 1\n")
     (tutorial_source / "example.py").write_text(
@@ -58,9 +64,9 @@ def test_export_rewrites_documentation_links_only_in_markdown(tutorial_source: P
     )
 
     tutorials.export_tutorials(tmp_path / "notebooks")
-    notebook = nbformat.read(tmp_path / "notebooks" / "example.ipynb", as_version=4)
+    notebook = nbformat.read(tmp_path / "notebooks" / EXAMPLE, as_version=4)
 
-    assert "[Companion](companion.ipynb#section)" in notebook.cells[0].source
+    assert "[Companion](02_companion.ipynb#section)" in notebook.cells[0].source
     assert "[Guide](https://reimagined-lamp-kznyv6q.pages.github.io/dev/guides/training/#multi-gpu-training)" in (
         notebook.cells[0].source
     )
@@ -72,13 +78,13 @@ def test_export_rewrites_documentation_links_only_in_markdown(tutorial_source: P
     )
     assert "[Unknown](../unknown/)" in notebook.cells[0].source
     assert notebook.cells[1].source == 'text = "[Companion](../companion/)"'
-    assert (tmp_path / "notebooks" / "companion.ipynb").is_file()
+    assert (tmp_path / "notebooks" / "01_basics" / "02_companion.ipynb").is_file()
 
 
 @pytest.mark.parametrize("execution", ["gpu", "blocked", "manual"])
 def test_export_preserves_execution_requirements(tutorial_source: Path, tmp_path: Path, execution: str) -> None:
     (tutorial_source / "manifest.yaml").write_text(
-        f"version: 1\ntutorials:\n  - name: example\n    title: Example\n    execution: {execution}\n"
+        f"version: 1\ntutorials:\n  - name: example\n    title: Example\n    group: Basics\n    execution: {execution}\n"
         "    gpu_count: 1\n    reason: Requires private data or external side effects.\n"
     )
 
@@ -91,24 +97,26 @@ def test_export_preserves_execution_requirements(tutorial_source: Path, tmp_path
 
 def test_export_checks_all_conflicts_before_writing(tutorial_source: Path, tmp_path: Path) -> None:
     manifest = tutorial_source / "manifest.yaml"
-    manifest.write_text(manifest.read_text() + "  - name: another\n    title: Another\n    execution: cpu\n")
+    manifest.write_text(
+        manifest.read_text() + "  - name: another\n    title: Another\n    group: Basics\n    execution: cpu\n"
+    )
     (tutorial_source / "another.py").write_text("# %%\n1 + 1\n")
     destination = tmp_path / "notebooks"
-    destination.mkdir()
-    existing = destination / "another.ipynb"
+    existing = destination / "01_basics" / "02_another.ipynb"
+    existing.parent.mkdir(parents=True)
     existing.write_text("User edits")
 
     with pytest.raises(FileExistsError, match="--overwrite"):
         tutorials.export_tutorials(destination)
 
     assert existing.read_text() == "User edits"
-    assert not (destination / "example.ipynb").exists()
+    assert not (destination / EXAMPLE).exists()
 
 
 def test_export_overwrites_only_named_tutorials(tutorial_source: Path, tmp_path: Path) -> None:
     destination = tmp_path / "notebooks"
-    destination.mkdir()
-    (destination / "example.ipynb").write_text("Old export")
+    (destination / EXAMPLE).parent.mkdir(parents=True)
+    (destination / EXAMPLE).write_text("Old export")
     unrelated = destination / "my-analysis.ipynb"
     unrelated.write_text("User analysis")
 
@@ -121,10 +129,10 @@ def test_export_overwrites_only_named_tutorials(tutorial_source: Path, tmp_path:
 @pytest.mark.parametrize("overwrite", [False, True])
 def test_export_refuses_symlinks(tutorial_source: Path, tmp_path: Path, overwrite: bool) -> None:
     destination = tmp_path / "notebooks"
-    destination.mkdir()
+    (destination / EXAMPLE).parent.mkdir(parents=True)
     user_file = tmp_path / "analysis.ipynb"
     user_file.write_text("User analysis")
-    (destination / "example.ipynb").symlink_to(user_file)
+    (destination / EXAMPLE).symlink_to(user_file)
 
     with pytest.raises(FileExistsError, match="Symbolic links"):
         tutorials.export_tutorials(destination, overwrite=overwrite)
@@ -137,7 +145,7 @@ def test_cli_default_and_conflict_exit(tutorial_source: Path, tmp_path: Path, mo
 
     tutorials.main([])
 
-    assert (tmp_path / "tutorials" / "notebooks" / "example.ipynb").is_file()
+    assert (tmp_path / "tutorials" / "notebooks" / EXAMPLE).is_file()
     with pytest.raises(SystemExit) as exc:
         tutorials.main([])
     assert exc.value.code == 1
@@ -148,7 +156,7 @@ def test_cli_respects_output_directory(tutorial_source: Path, tmp_path: Path) ->
 
     tutorials.main(["--output-dir", str(destination)])
 
-    assert (destination / "example.ipynb").is_file()
+    assert (destination / EXAMPLE).is_file()
 
 
 def test_cli_reports_missing_notebook_support(
@@ -164,10 +172,92 @@ def test_cli_reports_missing_notebook_support(
     assert not (tmp_path / "notebooks").exists()
 
 
+def test_export_orders_notebooks_by_manifest_group(tutorial_source: Path, tmp_path: Path) -> None:
+    manifest = tutorial_source / "manifest.yaml"
+    manifest.write_text(
+        manifest.read_text()
+        + "  - name: second\n    title: Second\n    group: Basics\n    execution: cpu\n"
+        + "  - name: first_model\n    title: First model\n    group: Custom model\n    execution: cpu\n"
+    )
+    (tutorial_source / "second.py").write_text("# %% [markdown]\n# [Model](../first_model/#setup)\n")
+    (tutorial_source / "first_model.py").write_text(
+        "# %% [markdown]\n# [Basics](../example/) [Download](first_model.ipynb)\n"
+    )
+
+    outputs = tutorials.export_tutorials(tmp_path)
+
+    assert [path.relative_to(tmp_path).as_posix() for path in outputs] == [
+        "01_basics/01_example.ipynb",
+        "01_basics/02_second.ipynb",
+        "02_custom_model/01_first_model.ipynb",
+    ]
+    second = nbformat.read(outputs[1], as_version=4)
+    first_model = nbformat.read(outputs[2], as_version=4)
+    assert second.cells[0].source == "[Model](../02_custom_model/01_first_model.ipynb#setup)"
+    assert first_model.cells[0].source == "[Basics](../01_basics/01_example.ipynb) [Download](01_first_model.ipynb)"
+
+
+def test_load_manifest_requires_contiguous_groups(tutorial_source: Path) -> None:
+    manifest = tutorial_source / "manifest.yaml"
+    for name in ("model", "late"):
+        (tutorial_source / f"{name}.py").write_text("# %%\n1\n")
+    manifest.write_text(
+        manifest.read_text()
+        + "  - name: model\n    title: Model\n    group: Models\n    execution: cpu\n"
+        + "  - name: late\n    title: Late\n    group: Basics\n    execution: cpu\n"
+    )
+
+    with pytest.raises(ValueError, match="'Basics' must be listed together"):
+        tutorials.load_manifest(manifest)
+
+
+def test_load_manifest_requires_group(tutorial_source: Path) -> None:
+    manifest = tutorial_source / "manifest.yaml"
+    manifest.write_text(manifest.read_text().replace("    group: Basics\n", ""))
+
+    with pytest.raises(ValueError, match="example must have a non-empty group"):
+        tutorials.load_manifest(manifest)
+
+
+def _tutorial_navigation() -> list[tuple[str, str]]:
+    """Return ``(section, tutorial name)`` pairs from the MkDocs Tutorials navigation."""
+
+    class _Loader(yaml.SafeLoader):
+        pass
+
+    for prefix in ("!", "tag:yaml.org,2002:python/"):
+        _Loader.add_multi_constructor(prefix, lambda loader, suffix, node: None)
+    nav = yaml.load((ROOT / "mkdocs.yml").read_text(), Loader=_Loader)["nav"]
+    [tutorial_nav] = [entry["Tutorials"] for entry in nav if isinstance(entry, dict) and "Tutorials" in entry]
+
+    def walk(section: str, entries: list) -> list[tuple[str, str]]:
+        pairs: list[tuple[str, str]] = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            [(label, value)] = entry.items()
+            if isinstance(value, list):
+                pairs += walk(label, value)
+            elif match := re.fullmatch(r"generated/tutorials/(\w+)\.ipynb", value):
+                pairs.append((section, match.group(1)))
+        return pairs
+
+    return walk("Tutorials", tutorial_nav)
+
+
+def test_manifest_follows_documentation_navigation() -> None:
+    specs = tutorials.load_manifest(ROOT / "tutorials" / "manifest.yaml")
+    navigation = _tutorial_navigation()
+
+    assert [name for _, name in navigation] == [spec.name for spec in specs]
+    groups = {spec.name: spec.group for spec in specs}
+    assert all(section in {"Tutorials", groups[name]} for section, name in navigation), navigation
+
+
 def test_alphagenome_export_runs_without_a_checkout(tmp_path: Path) -> None:
     tutorials.export_tutorials(tmp_path)
 
-    notebook = nbformat.read(tmp_path / "alphagenome_mpra_finetuning.ipynb", as_version=4)
+    notebook = nbformat.read(tmp_path / _repository_layout()["alphagenome_mpra_finetuning"], as_version=4)
     code = "\n".join(cell.source for cell in notebook.cells if cell.cell_type == "code")
     intro = "\n".join(cell.source for cell in notebook.cells[:3] if cell.cell_type == "markdown")
     assert "scripts/" not in code  # checkout-only scripts are not shipped in package installs
@@ -220,9 +310,10 @@ assert "nbclient" not in sys.modules
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    expected = {path.stem for path in (ROOT / "tutorials").glob("*.py")}
-    assert {path.stem for path in output.glob("*.ipynb")} == expected
-    for path in output.glob("*.ipynb"):
+    layout = _repository_layout()
+    assert set(layout) == {path.stem for path in (ROOT / "tutorials").glob("*.py")}
+    assert {path.relative_to(output).as_posix() for path in output.rglob("*.ipynb")} == set(layout.values())
+    for path in output.rglob("*.ipynb"):
         notebook = nbformat.read(path, as_version=4)
         nbformat.validate(notebook)
         assert all(
@@ -232,20 +323,20 @@ assert "nbclient" not in sys.modules
             if cell.cell_type != "markdown":
                 continue
             for link in re.findall(r"\]\(([^)]+)\)", cell.source):
-                assert not link.startswith("../"), (path.name, link)
                 parsed = urlsplit(link)
+                assert parsed.path.endswith(".ipynb") or not link.startswith("../"), (path.name, link)
                 if link.startswith(tutorials.DOCS_URL):
                     assert parsed.path.startswith("/dev/"), link
                     page = ROOT / "docs" / parsed.path.removeprefix("/dev/")
                     assert page.with_suffix(".md").is_file() or (page / "index.md").is_file(), link
                 elif not parsed.netloc and parsed.path.endswith(".ipynb"):
-                    assert (output / parsed.path).is_file(), (path.name, link)
-    attribution = nbformat.read(output / "gradient_attribution.ipynb", as_version=4)
+                    assert (path.parent / parsed.path).is_file(), (path.name, link)
+    attribution = nbformat.read(output / layout["gradient_attribution"], as_version=4)
     attribution_markdown = "\n".join(cell.source for cell in attribution.cells if cell.cell_type == "markdown")
-    assert "(attribution_validation_ldlr.ipynb)" in attribution_markdown
-    design = nbformat.read(output / "sequence_design.ipynb", as_version=4)
+    assert "(02_attribution_validation_ldlr.ipynb)" in attribution_markdown
+    design = nbformat.read(output / layout["sequence_design"], as_version=4)
     design_markdown = "\n".join(cell.source for cell in design.cells if cell.cell_type == "markdown")
     assert "(https://reimagined-lamp-kznyv6q.pages.github.io/dev/guides/generation/)" in design_markdown
-    alphagenome = nbformat.read(output / "alphagenome_mpra_finetuning.ipynb", as_version=4)
+    alphagenome = nbformat.read(output / layout["alphagenome_mpra_finetuning"], as_version=4)
     intro = "\n".join(cell.source for cell in alphagenome.cells[:3] if cell.cell_type == "markdown")
     assert "no RegRex checkout is required" in " ".join(intro.split())

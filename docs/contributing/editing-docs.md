@@ -294,7 +294,10 @@ The Tutorials navigation entry opens this overview before any notebook.
 
 Add every tutorial to `tutorials/manifest.yaml`. The manifest records whether
 the tutorial can run on a CPU, requires a GPU, is blocked on non-public data, or
-has external side effects that require manual execution.
+has external side effects that require manual execution. Its order and `group`
+values must match the Tutorials navigation in `mkdocs.yml` (a test checks this);
+`regrex-tutorials` uses them to number exported notebooks, for example
+`03_dilated_cnn/02_dilated_cnn_finetuning.ipynb`.
 
 Use a manifest `environment` mapping for explicit, bounded documentation modes.
 Those values are recorded in notebook provenance, passed only to that tutorial's

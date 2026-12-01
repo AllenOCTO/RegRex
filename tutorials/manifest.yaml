@@ -6,6 +6,7 @@ defaults:
 
 tutorials:
   - name: api_quick_start
+    group: Start here
     title: "Python quick start: from DNA to a plot"
     execution: gpu
     gpu_count: 1
@@ -13,36 +14,43 @@ tutorials:
     minimum_figures: 1
 
   - name: build_zarr_peak_regression
+    group: Datasets
     title: Building a peak-regression dataset store
     execution: manual
     reason: Downloads about 10 GB of public human M1 data (genome FASTA, merged-peaks BED and per-cell-type bigWigs) on first run and writes a local store with specificity annotations.
 
   - name: supervised_table_export
+    group: Datasets
     title: Saving a sequence table as a dataset store
     execution: cpu
     timeout_minutes: 10
 
   - name: train_dilated_cnn_peak_regression
+    group: Dilated CNN
     title: Training a Dilated CNN for peak regression
     execution: manual
     reason: Requires the human M1 Zarr store from the dataset-building tutorial, a CUDA GPU with BF16 support for a full 100-epoch training run, and W&B authentication to upload metrics and run configuration to the selected project.
 
   - name: dilated_cnn_finetuning
+    group: Dilated CNN
     title: Dilated CNN finetuning
     execution: cpu
     timeout_minutes: 10
 
   - name: dilated_cnn_classification_finetuning
+    group: Dilated CNN
     title: Dilated CNN classification finetuning
     execution: blocked
     reason: Requires a public replacement for the /s3_data benchmark table.
 
   - name: dilated_cnn_inference
+    group: Dilated CNN
     title: Dilated CNN inference
     execution: blocked
     reason: Requires a public replacement for workstation-local AnnData and FASTA paths.
 
   - name: train_enformer
+    group: Enformer
     title: Training Enformer from scratch
     execution: manual
     timeout_minutes: 30
@@ -50,6 +58,7 @@ tutorials:
     reason: Requires a human barnyard Zarr store, configured input/output paths, a CUDA GPU with BF16 support and network access for public pretrained Enformer weights. Optional TFRecord preparation is disabled by default and requires raw records, indexed hg38 and the tf group. Executable cells run four training batches and plot a separate pretrained model; the illustrative one-epoch-per-phase human/mouse CLI commands are documentation only and are not launched by notebook execution.
 
   - name: alphagenome_mpra_finetuning
+    group: AlphaGenome
     title: AlphaGenome lentiMPRA finetuning
     execution: gpu
     gpu_count: 1
@@ -59,53 +68,62 @@ tutorials:
       REGREX_TUTORIAL_MODE: preview
 
   - name: implement_new_model
+    group: Custom model
     title: Implement a new model
     execution: cpu
     timeout_minutes: 10
 
   - name: gradient_attribution
+    group: Interpretation
     minimum_figures: 3
     title: "Enformer attribution at a promoter, by cell type"
     execution: gpu
     gpu_count: 1
 
   - name: attribution_validation_ldlr
+    group: Interpretation
     minimum_figures: 4
     title: "Enformer attribution against experiment: LDLR saturation mutagenesis"
     execution: gpu
     gpu_count: 1
 
   - name: marginalization_analysis
+    group: Interpretation
     minimum_figures: 1
     title: Marginalization analysis
     execution: gpu
     gpu_count: 1
 
   - name: model_interpretation
+    group: Interpretation
     minimum_figures: 1
     title: Model interpretation
     execution: gpu
     gpu_count: 1
 
   - name: sequence_design
+    group: Sequence design
     title: Designing a sequence for one cell type
     execution: cpu
     timeout_minutes: 20
     minimum_figures: 1
 
   - name: genomic_region_visualization
+    group: Plotting
     minimum_figures: 1
     title: Genomic region visualization
     execution: gpu
     gpu_count: 1
 
   - name: inference_fill_strategies
+    group: Inference and padding
     minimum_figures: 1
     title: Inference fill strategies
     execution: gpu
     gpu_count: 1
 
   - name: push_model_to_hub
+    group: Hugging Face Hub
     title: Push a model to Hugging Face Hub
     execution: manual
     reason: Creates or updates an external Hugging Face repository.

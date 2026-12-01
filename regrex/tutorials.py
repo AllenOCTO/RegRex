@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import posixpath
 import re
 from dataclasses import dataclass
 from importlib.resources import as_file, files
@@ -45,6 +46,7 @@ class TutorialSpec:
 
     name: str
     title: str
+    group: str
     execution: Execution
     source: Path
     kernel: str
@@ -75,6 +77,7 @@ def load_manifest(manifest_path: Path) -> list[TutorialSpec]:
     tutorial_dir = manifest_path.parent
     specs: list[TutorialSpec] = []
     seen_names: set[str] = set()
+    seen_groups: set[str] = set()
     for entry in entries:
         if not isinstance(entry, dict):
             logger.error("Tutorial manifest entries must be mappings: %r", entry)
@@ -130,6 +133,15 @@ def load_manifest(manifest_path: Path) -> list[TutorialSpec]:
             logger.error("Tutorial %s has invalid environment %r", name, environment)
             raise ValueError(f"Tutorial {name} environment must map strings to strings")
 
+        group = entry.get("group")
+        if not isinstance(group, str) or not group.strip():
+            logger.error("Tutorial %s must name its documentation group", name)
+            raise ValueError(f"Tutorial {name} must have a non-empty group")
+        if group in seen_groups and specs[-1].group != group:
+            logger.error("Tutorial group %r is split in %s; list its tutorials together", group, manifest_path)
+            raise ValueError(f"Tutorials in group {group!r} must be listed together")
+        seen_groups.add(group)
+
         title = entry.get("title")
         kernel = entry.get("kernel", defaults.get("kernel", "python3"))
         if not isinstance(title, str) or not isinstance(kernel, str):
@@ -140,6 +152,7 @@ def load_manifest(manifest_path: Path) -> list[TutorialSpec]:
             TutorialSpec(
                 name=name,
                 title=title,
+                group=group,
                 execution=execution,
                 source=source,
                 kernel=kernel,
@@ -181,24 +194,44 @@ def _tutorial_directory() -> Traversable:
     return Path(__file__).resolve().parents[1] / "tutorials"
 
 
-def _rewrite_exported_links(notebook: nbformat.NotebookNode, tutorial_names: set[str]) -> None:
+def export_layout(specs: list[TutorialSpec]) -> dict[str, str]:
+    """Map tutorial names to export paths that follow the manifest's group and tutorial order.
+
+    Example: the second tutorial of the third group exports to ``03_dilated_cnn/02_dilated_cnn_finetuning.ipynb``.
+    """
+    layout: dict[str, str] = {}
+    group_dirs: dict[str, str] = {}
+    group_sizes: dict[str, int] = {}
+    for spec in specs:
+        if spec.group not in group_dirs:
+            slug = re.sub(r"[^a-z0-9]+", "_", spec.group.lower()).strip("_")
+            group_dirs[spec.group] = f"{len(group_dirs) + 1:02d}_{slug}"
+        group_sizes[spec.group] = group_sizes.get(spec.group, 0) + 1
+        layout[spec.name] = f"{group_dirs[spec.group]}/{group_sizes[spec.group]:02d}_{spec.name}.ipynb"
+    return layout
+
+
+def _rewrite_exported_links(notebook: nbformat.NotebookNode, layout: dict[str, str], current: str) -> None:
     """Adapt MkDocs-relative links to exported notebooks and published documentation."""
+    current_dir = posixpath.dirname(layout[current])
 
     def sibling_link(match: re.Match[str]) -> str:
         name = match.group(1)
-        return f"{name}.ipynb" if name in tutorial_names else match.group(0)
+        return posixpath.relpath(layout[name], current_dir) if name in layout else match.group(0)
 
     for cell in notebook.cells:
         if cell.cell_type != "markdown":
             continue
         cell.source = re.sub(r"(?<=\]\()\.\./([a-zA-Z0-9_]+)/(?=[#?)]|$)", sibling_link, cell.source)
+        cell.source = re.sub(r"(?<=\]\()([a-zA-Z0-9_]+)\.ipynb(?=[#?)])", sibling_link, cell.source)
         cell.source = re.sub(r"(?<=\]\()\.\./\.\./\.\./(?=(?:guides|api|getting-started)/)", DOCS_URL, cell.source)
 
 
 def export_tutorials(output_dir: Path, *, overwrite: bool = False) -> list[Path]:
     """Convert bundled tutorials without executing them or deleting unrelated files.
 
-    Existing destinations are refused unless ``overwrite`` is explicitly enabled.
+    Notebooks are written to the paths from :func:`export_layout`. Existing destinations are refused
+    unless ``overwrite`` is explicitly enabled.
     """
     try:
         import jupytext  # noqa: F401
@@ -214,7 +247,8 @@ def export_tutorials(output_dir: Path, *, overwrite: bool = False) -> list[Path]
     try:
         with as_file(_tutorial_directory()) as tutorial_dir:
             specs = load_manifest(tutorial_dir / "manifest.yaml")
-            outputs = [output_dir / f"{spec.name}.ipynb" for spec in specs]
+            layout = export_layout(specs)
+            outputs = [output_dir / layout[spec.name] for spec in specs]
             conflicts = [path for path in outputs if path.is_symlink() or (path.exists() and not overwrite)]
             if conflicts:
                 names = ", ".join(str(path) for path in conflicts)
@@ -223,10 +257,9 @@ def export_tutorials(output_dir: Path, *, overwrite: bool = False) -> list[Path]
                     "--overwrite to replace regular files. Symbolic links are never overwritten."
                 )
             notebooks = [_source_notebook(spec) for spec in specs]
-            tutorial_names = {spec.name for spec in specs}
-            output_dir.mkdir(parents=True, exist_ok=True)
-            for notebook, output in zip(notebooks, outputs, strict=True):
-                _rewrite_exported_links(notebook, tutorial_names)
+            for spec, notebook, output in zip(specs, notebooks, outputs, strict=True):
+                _rewrite_exported_links(notebook, layout, spec.name)
+                output.parent.mkdir(parents=True, exist_ok=True)
                 with output.open("w" if overwrite else "x", encoding="utf-8") as handle:
                     nbformat.write(notebook, handle)
                 logger.info("Exported tutorial %s", output)
