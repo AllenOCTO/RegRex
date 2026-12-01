@@ -11,9 +11,9 @@ from regrex.data.inputs.base import BaseSequenceData
 from regrex.inference_tasks._common import resolve_target_track
 from regrex.models.base import BaseModel
 from regrex.models.forward import forward_with_content_mask
-from regrex.utils.crop_geometry import centered_window_start
+from regrex.utils.crop_geometry import centered_window_start, clip_window_to_chromosome
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_utils import content_mask_for_length
+from regrex.utils.sequence_encoding import CONTENT_MASK_CONTENT, CONTENT_MASK_FILL, PADDING_INDEX
 
 logger = setup_logger(__name__)
 
@@ -165,8 +165,13 @@ def _load_sequence(
     Returns:
         Tuple of (sequence_tensor, content_mask, start, end) where start/end may be updated
         if the region was recentered to fit the model input length. Both tensors are
-        ``(1, input_length)``; a FASTA window is real genome throughout, so its mask is all
-        content, while a pre-encoded sequence keeps the mask its container recorded.
+        ``(1, input_length)``. A FASTA window inside the chromosome is real genome
+        throughout, so its mask is all content. A window that overhangs a chromosome end is
+        not shifted: the missing flank is padding, marked as fill in the mask. A pre-encoded
+        sequence keeps the mask its container recorded.
+
+    Raises:
+        ValueError: The FASTA window lies entirely outside the chromosome.
     """
     if region_cfg.get("fasta_file"):
         from pyfaidx import Fasta
@@ -187,10 +192,35 @@ def _load_sequence(
             )
 
         fasta = Fasta(region_cfg.fasta_file)
-        sequence_str = str(fasta[chrom][start:end]).upper()
-        seq_tensor = torch.from_numpy(seq_to_indices(sequence_str)).long().unsqueeze(0).to(device)
-        content_mask = torch.from_numpy(content_mask_for_length(len(sequence_str), model.input_length)).unsqueeze(0)
-        return seq_tensor, content_mask.to(device), start, end
+        chrom_length = len(fasta[chrom])
+        try:
+            clipped_start, clipped_end, left_pad, right_pad = clip_window_to_chromosome(start, end, chrom_length)
+        except ValueError as exc:
+            msg = (
+                f"Region window {chrom}:{start}-{end} lies outside the chromosome: {chrom} is {chrom_length} bp. "
+                f"Choose coordinates between 0 and {chrom_length}."
+            )
+            logger.error(msg)
+            raise ValueError(msg) from exc
+        if left_pad or right_pad:
+            logger.warning(
+                "Window %s:%d-%d overhangs %s (%d bp); padding %d bp on the left and %d bp on the right as fill.",
+                chrom,
+                start,
+                end,
+                chrom,
+                chrom_length,
+                left_pad,
+                right_pad,
+            )
+        content = slice(left_pad, left_pad + clipped_end - clipped_start)
+        indices = np.full(end - start, PADDING_INDEX, dtype=np.int64)
+        indices[content] = seq_to_indices(str(fasta[chrom][clipped_start:clipped_end]).upper())
+        mask = np.full(end - start, CONTENT_MASK_FILL, dtype=bool)
+        mask[content] = CONTENT_MASK_CONTENT
+        seq_tensor = torch.from_numpy(indices).unsqueeze(0).to(device)  # (1, input_length)
+        content_mask = torch.from_numpy(mask).unsqueeze(0).to(device)  # (1, input_length)
+        return seq_tensor, content_mask, start, end
     return seq_data.integer_encoded[i : i + 1].to(device), seq_data.content_mask[i : i + 1].to(device), start, end
 
 

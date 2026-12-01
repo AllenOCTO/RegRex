@@ -834,6 +834,59 @@ class TestRunContributions:
         _assert_masks_match(model.seen_masks, seq_data.content_mask)
         assert (tmp_path / "contributions_0.png").exists()
 
+    def test_contributions_tangermeme_backend_matches_batched_python_for_every_row(self, conv_model, tmp_path: Path):
+        """Row ``i`` shuffles its references with ``random_state + i``, as one batched Python call does."""
+        from omegaconf import OmegaConf
+
+        from regrex.interpretation import deep_lift_shap
+        from regrex.utils.sequence_encoding import indices_to_onehot, indices_to_seq
+
+        generator = torch.Generator().manual_seed(5)
+        indices = torch.randint(0, 4, (2, SEQ_LEN), generator=generator)
+        seqs = [indices_to_seq(row.numpy()) for row in indices]
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=pd.DataFrame({"sequence": seqs}))
+        targets, n_shuffles, random_state = [0, 1], 3, 42
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "plot": {"dpi": 50, "max_plot_points": 50000},
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
+                "method": {
+                    "name": "contributions",
+                    "backend": "tangermeme",
+                    "targets": targets,
+                    "multi_target": {"save_individual": False, "aggregate": True},
+                    "style": "logo",
+                    "n_sequences": 2,
+                    "batch_size": 1,
+                    "n_shuffles": n_shuffles,
+                    "random_state": random_state,
+                },
+            }
+        )
+        run_contributions(conv_model, seq_data, cfg, tmp_path)
+
+        X = indices_to_onehot(indices).permute(0, 2, 1).contiguous()  # (2, 4, L)
+        batched = torch.stack(
+            [
+                deep_lift_shap(
+                    conv_model,
+                    X,
+                    target=t,
+                    n_shuffles=n_shuffles,
+                    batch_size=1,
+                    random_state=random_state,
+                    device="cpu",
+                )
+                for t in targets
+            ]
+        ).mean(dim=0)  # (2, 4, L)
+        assert not torch.allclose(batched[0], batched[1])
+        for row in range(2):
+            saved = torch.load(tmp_path / f"contributions_aggregate_seq{row}.pt")
+            torch.testing.assert_close(saved["mean"], batched[row : row + 1], msg=f"row {row} differs from batched")
+
     def test_contributions_gradient_backend_explicit(self, conv_model, tmp_path: Path):
         """Test contributions with explicitly set gradient backend."""
         from omegaconf import OmegaConf
@@ -1390,6 +1443,59 @@ class TestRunGenomicRegion:
         assert (start, end) == (10, 10 + SEQ_LEN)
         assert seq_tensor.shape == content_mask.shape == (1, SEQ_LEN)
         assert content_mask.dtype == torch.bool and content_mask.all()
+
+    @pytest.mark.parametrize(
+        ("start", "end", "window_start", "content"),
+        [
+            # 100 bp chromosome; a 34 bp interval recentred to SEQ_LEN = 64 overhangs one end.
+            (66, 100, 51, slice(0, 49)),  # window [51, 115): 49 real bases, then 15 past the end
+            (0, 34, -15, slice(15, 64)),  # window [-15, 49): 15 before the start, then 49 real bases
+        ],
+        ids=["chromosome_end", "chromosome_start"],
+    )
+    def test_genomic_region_fasta_window_past_a_chromosome_end_is_padded_with_an_aligned_mask(
+        self, conv_model, tmp_path: Path, start, end, window_start, content
+    ):
+        from omegaconf import OmegaConf
+
+        from regrex.inference_tasks.genomic_region import _load_sequence
+        from regrex.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
+
+        chromosome = ("ACGT" * 25)[:100]
+        fasta = tmp_path / "ref.fa"
+        fasta.write_text(f">chr1\n{chromosome}\n")
+        empty = SequenceData.from_integer_encoded_with_model(
+            torch.empty(0, SEQ_LEN, dtype=torch.long), model=conv_model
+        )
+
+        seq_tensor, content_mask, new_start, new_end = _load_sequence(
+            OmegaConf.create({"fasta_file": str(fasta)}), "chr1", start, end, conv_model, empty, 0, "cpu"
+        )
+
+        assert (new_start, new_end) == (window_start, window_start + SEQ_LEN), "the window must not shift"
+        assert seq_tensor.shape == content_mask.shape == (1, SEQ_LEN)
+        expected_mask = torch.zeros(SEQ_LEN, dtype=torch.bool)
+        expected_mask[content] = True
+        assert torch.equal(content_mask[0], expected_mask)
+        real = chromosome[max(window_start, 0) : min(window_start + SEQ_LEN, len(chromosome))]
+        assert torch.equal(seq_tensor[0, content], torch.from_numpy(seq_to_indices(real)).long())
+        assert torch.all(seq_tensor[0, ~expected_mask] == PADDING_INDEX)
+
+    def test_genomic_region_fasta_window_outside_the_chromosome_names_the_coordinates(self, conv_model, tmp_path: Path):
+        from omegaconf import OmegaConf
+
+        from regrex.inference_tasks.genomic_region import _load_sequence
+
+        fasta = tmp_path / "ref.fa"
+        fasta.write_text(">chr1\n" + "ACGT" * 25 + "\n")
+        empty = SequenceData.from_integer_encoded_with_model(
+            torch.empty(0, SEQ_LEN, dtype=torch.long), model=conv_model
+        )
+
+        with pytest.raises(ValueError, match=r"chr1:200-264 .* chr1 is 100 bp"):
+            _load_sequence(
+                OmegaConf.create({"fasta_file": str(fasta)}), "chr1", 200, 200 + SEQ_LEN, conv_model, empty, 0, "cpu"
+            )
 
     def test_genomic_region_auto_centres_oversized_region(self, conv_model, tmp_path: Path):
         """Regression: a TSV region larger than input_length should be auto-centred, not error."""

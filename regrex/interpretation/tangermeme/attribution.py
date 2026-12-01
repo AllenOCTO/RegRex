@@ -135,7 +135,7 @@ def deep_lift_shap(
     Args:
         model: A :class:`~regrex.models.base.BaseModel`, reached through its differentiable
             ``forward_onehot`` path. Plain modules that accept ``(B, 4, L)`` also work but
-            cannot validate ``target`` or take a content mask.
+            cannot validate ``target`` or be handed a content mask.
         X: One-hot sequences in tangermeme's channels-first layout ``(B, 4, L)`` in the
             canonical encoding: A/C/G/T, N or padding.
         target: Track index to explain. ``None`` explains the sum over all tracks of the
@@ -145,12 +145,15 @@ def deep_lift_shap(
             host memory: references are generated for ``ceil(batch_size / n_shuffles)``
             sequences at a time (see :func:`sequences_per_chunk`), never for the whole batch.
         random_state: Seed for the shuffles; ``None`` draws one from the global torch RNG.
+            Row ``b`` of ``X`` shuffles with ``random_state + b``, so a caller that explains
+            row ``b`` of a larger input on its own passes ``random_state + b`` to match.
         device: Device to use ('cuda' or 'cpu')
         species: For multi-species models, which species to compute attributions for
         content_mask: Optional boolean ``(B, L)`` mask, True for biological content. Handed
             to a BaseModel that declares ``consumes_content_mask`` with every evaluated row,
             input or reference; fill positions are neither shuffled nor scored. Other models
-            cannot take it; it is then ignored with a warning.
+            cannot take it: it is not forwarded, with a warning, but its fill positions are
+            still held fixed in the references and score zero.
         completeness: ``"report"`` (default) logs the residuals; ``"strict"`` also raises
             when any residual exceeds ``completeness_tolerance``; ``"off"`` skips the extra
             forward passes (one per sequence and reference) the residuals need.
@@ -196,14 +199,19 @@ def deep_lift_shap(
     if isinstance(base_model, BaseModel):
         track_names = base_model.track_names_for_species(species)  # validates the species
     elif content_mask is not None:
-        logger.warning("%s is not a BaseModel; content_mask cannot be forwarded to it.", type(model).__name__)
-        content_mask = None
+        logger.warning(
+            "%s is not a BaseModel; content_mask cannot be forwarded to it. "
+            "Its fill positions are still held fixed in the references and scored zero.",
+            type(model).__name__,
+        )
     _warn_about_unsupported_modules(base_model)
 
     concrete = concrete_base_mask(integer)  # (B, L), A/C/G/T
     fixed = ~concrete  # (B, L), N or padding: never shuffled or scored, restored for the model
+    # The mask decides what is shuffled and scored for every model; only a BaseModel is handed it.
     scored = concrete if content_mask is None else scored_positions(integer, content_mask.detach().cpu())
-    mask_rows = None if content_mask is None else content_mask.detach().cpu().bool()
+    forwards_mask = content_mask is not None and isinstance(base_model, BaseModel)
+    mask_rows = content_mask.detach().cpu().bool() if content_mask is not None and forwards_mask else None
 
     # References shuffle only scored positions, so N, padding and fill stay identical to the
     # input and contribute nothing to the convergence sum, as in the native methods.

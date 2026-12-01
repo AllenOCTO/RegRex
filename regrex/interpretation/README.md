@@ -253,7 +253,9 @@ canonical encoding from `regrex.utils.sequence_encoding`:
   `genomic_region`. A small residual is a diagnostic, not proof that every operation has a
   valid rule.
 - **`content_mask`** `(B, L)` is optional. Mask-aware models receive it with every evaluated
-  row, and positions it marks as fill are held fixed in the references and score zero.
+  row, and positions it marks as fill are held fixed in the references and score zero. A plain
+  `nn.Module` cannot be handed the mask, but its fill positions are held fixed and score zero
+  all the same.
 
 ### Example usage
 
@@ -293,6 +295,8 @@ top_positions = importance.topk(10).indices
 - **`n_shuffles`**: Number of background sequences to generate. More shuffles give more stable results but increase runtime. Typical values: 10-20.
 - **`batch_size`**: Number of sequence-reference pairs per forward pass. Use 1 for large models to avoid OOM errors.
 - **`random_state`**: Random seed for reproducibility. `None` draws a seed from the global torch RNG.
+  Row `b` shuffles its references with `random_state + b`; the `contributions` task does the same
+  for sequence `b`, so its scores match one batched call.
 
 ### Interpreting results
 
@@ -722,6 +726,11 @@ for example through `load_model_for_tangermeme` with `requires_wrapper: true`.
   nonlinear layers and completeness holds. tangermeme keeps one activation pair per module, so a
   stateless module registered in several places (Borzoi's trunk `MaxPool1d`) gets its own copy in
   each extra slot for the run, through `shared_modules_separated`, and the originals are put back.
+  One registration called more than once per forward pass, such as a single `self.relu` used after
+  two layers, cannot be separated and is rejected with an error that names it; give each call its
+  own module. tangermeme's hook handles and saved activations are removed after every run, and
+  attributes of the same names that you keep on the model (`handles`, `input`, `output`) are left
+  as they were.
 - **Model mode**: the wrapper reports its model's `training` flag rather than a fresh module's
   default; attribution evaluates the model, and its probe of an unnamed head runs in evaluation
   mode, in the model's dtype, without touching BatchNorm statistics.

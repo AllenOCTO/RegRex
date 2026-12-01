@@ -220,6 +220,43 @@ class TestContentMask:
             references[:, fill], explained[:, fill].expand(N_SHUFFLES, -1, -1), msg="fill was shuffled"
         )
 
+    def test_plain_module_keeps_fill_fixed_and_scored_zero(self, masked_sequence):
+        """A plain module cannot take the mask, but fill still shapes the references and the scores."""
+
+        class PlainRecordingModule(torch.nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.conv = torch.nn.Conv1d(NUM_BASES, 4, kernel_size=3, padding=1)
+                self.activation = torch.nn.ReLU()
+                self.head = torch.nn.Linear(4, 2)
+                self.seen_inputs: list[torch.Tensor] = []
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:  # (B, 4, L) -> (B, 2)
+                self.seen_inputs.append(x.detach().cpu().clone())
+                return self.head(self.activation(self.conv(x)).mean(dim=-1))
+
+        torch.manual_seed(0)
+        model = PlainRecordingModule().eval()
+
+        attributions = deep_lift_shap(
+            model,
+            masked_sequence.X,
+            target=0,
+            n_shuffles=N_SHUFFLES,
+            random_state=0,
+            device="cpu",
+            content_mask=masked_sequence.content_mask,
+        )
+
+        fill = ~masked_sequence.content_mask[0]
+        references = _reference_rows(torch.cat(model.seen_inputs), masked_sequence.X)  # (R, 4, L)
+        assert references.shape[0] == N_SHUFFLES, "references were not shuffled"
+        torch.testing.assert_close(
+            references[:, :, fill], masked_sequence.X[:, :, fill].expand(N_SHUFFLES, -1, -1), msg="fill was shuffled"
+        )
+        assert torch.all(attributions[0][:, fill] == 0), "fill positions must score zero"
+        assert attributions[0][:, ~fill].abs().sum() > 0
+
     def test_content_mask_travels_through_a_max_pooled_model(self, pooled_cnn, masked_sequence):
         """tangermeme hooks MaxPool1d; downsampling the mask must not disturb those hooks."""
         with warnings.catch_warnings():
