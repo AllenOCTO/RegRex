@@ -42,8 +42,9 @@
 # * one CUDA GPU with BF16 support and about 17 GB of memory for the full run, such as an NVIDIA
 #   L40S, A100, H100 or H200;
 # * network access for the data (5–21 MB per cell type) and the pretrained weights (about 1 GB);
-# * about 5 GB of free disk: the saved checkpoint holds the whole model (about 2.5 GB), and the
-#   pretrained weights are cached twice (see the test-fold evaluation).
+# * about 6 GB of free disk: each checkpoint holds the whole model (about 2.5 GB) and a new best
+#   one is written before the previous one is removed, and the pretrained weights (about 1 GB)
+#   are cached twice (see the test-fold evaluation).
 #
 # On an older GPU without BF16 (for example a T4 or V100), add `"trainer.precision=32"` to
 # `overrides` in the training cell; it runs slower and uses more memory.
