@@ -7,7 +7,12 @@ import torch
 
 import regrex
 from regrex.data.inputs.variant_data import VariantData
-from regrex.interpretation.variant_effects import VariantEffects, predict_variant_effects
+from regrex.interpretation.variant_effects import (
+    VariantEffects,
+    VariantProfiles,
+    predict_variant_effects,
+    predict_variant_profiles,
+)
 from tests.interpretation.conftest import ConvScalarModel
 
 SEQ_LEN = 32
@@ -46,3 +51,88 @@ def test_window_length_must_match_the_model():
     model = ConvScalarModel(seq_len=SEQ_LEN * 2, num_tracks=1).eval()
     with pytest.raises(ValueError, match="differs from model input length"):
         predict_variant_effects(model, _variants())
+
+
+class _ProfileModel(ConvScalarModel):
+    """conv → ReLU → dropout → 4 bp bins → central 4 of 8 bins → head: ``(B, 4, C)`` over input positions [8, 24)."""
+
+    BIN_SIZE = 4
+    OUTPUT_BINS = 4
+
+    def __init__(self, seq_len: int, num_tracks: int) -> None:
+        super().__init__(seq_len=seq_len, num_tracks=num_tracks)
+        self.dropout = torch.nn.Dropout(0.5)  # inactive in evaluation mode
+
+    def _forward_impl(self, x: torch.Tensor) -> torch.Tensor:
+        h = self.dropout(self.activation(self.conv(x.transpose(1, 2))))  # (B, n_filters, L)
+        h = torch.nn.functional.avg_pool1d(h, self.BIN_SIZE)  # (B, n_filters, L / 4)
+        first = (h.shape[-1] - self.OUTPUT_BINS) // 2
+        return self.head(h[:, :, first : first + self.OUTPUT_BINS].transpose(1, 2))  # (B, 4, C)
+
+    @property
+    def bin_size(self) -> int:
+        return self.BIN_SIZE
+
+    @property
+    def output_bins(self) -> int:
+        return self.OUTPUT_BINS
+
+
+def test_profiles_hold_every_output_bin_of_the_selected_tracks():
+    torch.manual_seed(0)
+    model = _ProfileModel(seq_len=SEQ_LEN, num_tracks=3).eval()
+
+    profiles = predict_variant_profiles(model, _variants(), tracks=[2, 0], batch_size=1)
+
+    with torch.no_grad():
+        expected_ref = model(_variants().wt_sequences)[:, :, [2, 0]]  # (N, output_bins, C)
+        expected_alt = model(_variants().alt_sequences)[:, :, [2, 0]]
+    assert isinstance(profiles, VariantProfiles)
+    assert profiles.reference.shape == (2, 4, 2)
+    assert profiles.tracks == ("track_2", "track_0")
+    assert profiles.variants["variant_id"].tolist() == ["a", "b"]
+    np.testing.assert_allclose(profiles.reference, expected_ref.numpy(), rtol=1e-5, atol=1e-7)
+    np.testing.assert_allclose(profiles.alternate, expected_alt.numpy(), rtol=1e-5, atol=1e-7)
+    np.testing.assert_allclose(profiles.delta, (expected_alt - expected_ref).numpy(), rtol=1e-4, atol=1e-7)
+
+
+@pytest.mark.parametrize("reduce_bins", ["sum", "mean"])
+def test_profiles_reduce_to_the_scored_effects(reduce_bins):
+    """Both results come from one prediction path, so reducing a profile gives the score."""
+    torch.manual_seed(0)
+    model = _ProfileModel(seq_len=SEQ_LEN, num_tracks=2).eval()
+
+    profiles = predict_variant_profiles(model, _variants(), tracks=[0, 1])
+    effects = predict_variant_effects(model, _variants(), tracks=[0, 1], reduce_bins=reduce_bins, bins=(1, 3))
+
+    reduced = getattr(profiles.reference[:, 1:3], reduce_bins)(axis=1)
+    np.testing.assert_allclose(effects.reference, reduced, rtol=1e-5, atol=1e-7)
+    np.testing.assert_allclose(
+        effects.delta, getattr(profiles.delta[:, 1:3], reduce_bins)(axis=1), rtol=1e-4, atol=1e-7
+    )
+
+
+def test_profiles_are_predicted_in_evaluation_mode_and_keep_the_model_modes():
+    torch.manual_seed(0)
+    model = _ProfileModel(seq_len=SEQ_LEN, num_tracks=1).train()
+    model.conv.eval()  # a partially frozen layout must come back as it was
+    modes = {name: child.training for name, child in model.named_modules()}
+
+    profiles = predict_variant_profiles(model, _variants())
+
+    assert {name: child.training for name, child in model.named_modules()} == modes
+    expected = predict_variant_profiles(model.eval(), _variants())
+    np.testing.assert_allclose(profiles.reference, expected.reference)
+
+
+def test_profiles_of_no_variants_are_empty_and_tracks_are_validated():
+    model = _ProfileModel(seq_len=SEQ_LEN, num_tracks=2).eval()
+    empty = VariantData(
+        torch.empty((0, SEQ_LEN), dtype=torch.long), torch.empty((0, SEQ_LEN), dtype=torch.long), pd.DataFrame()
+    )
+
+    assert predict_variant_profiles(model, empty, tracks=0).reference.shape == (0, 4, 1)
+    with pytest.raises(ValueError, match="Choose tracks"):
+        predict_variant_profiles(model, _variants())
+    with pytest.raises(ValueError, match="tracks must be nonempty and unique"):
+        predict_variant_profiles(model, _variants(), tracks=[0, 0])

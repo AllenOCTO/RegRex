@@ -92,6 +92,23 @@ def _parse_variant_id(variant_id: str) -> tuple[str, int, str, str] | None:
     return chrom, pos, ref, alt
 
 
+def variant_window(pos_1based: int, chrom_length: int, input_length: int) -> tuple[int, int]:
+    """Half-open genomic bounds ``[start, end)`` of the window a loader builds around a variant.
+
+    The window is centred on the variant and shifted to stay inside the chromosome, so the
+    variant sits at ``pos_1based - 1 - start``, which is ``input_length // 2`` away from a
+    chromosome end. On a chromosome shorter than ``input_length`` the window is the whole
+    chromosome.
+    """
+    pos_0 = pos_1based - 1
+    window_start = max(0, pos_0 - input_length // 2)
+    window_end = window_start + input_length
+    if window_end > chrom_length:
+        window_end = chrom_length
+        window_start = max(0, window_end - input_length)
+    return int(window_start), int(window_end)
+
+
 def _build_wt_alt_tensors(
     fasta,
     chrom: str,
@@ -124,15 +141,7 @@ def _build_wt_alt_tensors(
         Reference base read from the FASTA at this position.
     """
     pos_0 = pos_1based - 1
-    chrom_len = len(fasta[chrom])
-    half = input_length // 2
-    window_start = max(0, pos_0 - half)
-    window_end = window_start + input_length
-    if window_end > chrom_len:
-        window_end = chrom_len
-        window_start = max(0, window_end - input_length)
-    window_start = int(window_start)
-    window_end = int(window_end)
+    window_start, window_end = variant_window(pos_1based, len(fasta[chrom]), input_length)
 
     wt_str = str(fasta[chrom][window_start:window_end]).upper()
     var_in_window = pos_0 - window_start

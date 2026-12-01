@@ -23,10 +23,12 @@ if TYPE_CHECKING:
         TrainingResult,
         TrainingStageResult,
         VariantEffects,
+        VariantProfiles,
         contributions,
         list_models,
         score_variants,
         set_config_dirs,
+        variant_profiles,
     )
 
 __version__ = "0.9.0"  # x-release-please-version
@@ -46,7 +48,9 @@ _API_EXPORTS = (
     "list_models",
     "set_config_dirs",
     "VariantEffects",
+    "VariantProfiles",
     "score_variants",
+    "variant_profiles",
 )
 
 __all__ = [
@@ -70,7 +74,9 @@ __all__ = [
     "list_models",
     "set_config_dirs",
     "VariantEffects",
+    "VariantProfiles",
     "score_variants",
+    "variant_profiles",
 ]
 
 

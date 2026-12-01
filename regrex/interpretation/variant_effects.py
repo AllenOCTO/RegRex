@@ -1,13 +1,14 @@
 """Variant effect prediction: paired reference and alternate predictions for a `BaseModel`.
 
-The scoring path shared by `regrex.score_variants` and the Hydra `variant_effects` runner.
-Both only convert their inputs and hand a model and a `VariantData` to
-`predict_variant_effects`.
+The scoring path shared by the public Python API (`regrex.score_variants`,
+`regrex.variant_profiles`) and the Hydra `variant_effects` runner. They only convert their
+inputs and hand a model and a `VariantData` to `predict_variant_effects` or
+`predict_variant_profiles`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -61,6 +62,126 @@ class VariantEffects:
         return frame
 
 
+@dataclass(frozen=True, eq=False)
+class VariantProfiles:
+    """Paired predictions along the model output, both shaped ``(N, output_bins, C)``.
+
+    ``reference`` and ``alternate`` hold every output bin of the selected tracks, in
+    selected track order, so they show where along the output a variant changes the
+    prediction. ``variants`` carries the input metadata in row order. Predictions are in
+    model-output units; they are not measured biological effects.
+    """
+
+    variants: pd.DataFrame
+    tracks: tuple[str, ...]
+    reference: npt.NDArray[np.float32]
+    alternate: npt.NDArray[np.float32]
+
+    @property
+    def delta(self) -> npt.NDArray[np.float32]:
+        """ALT minus REF in every output bin, shape ``(N, output_bins, C)``."""
+        return self.alternate - self.reference
+
+
+def _selected_tracks(
+    model: BaseModel, tracks: str | int | Sequence[str | int] | None, species: str | None
+) -> tuple[list[int], list[str]]:
+    """Resolve ``tracks`` to distinct indices and distinctly named tracks, in the requested order."""
+    if tracks is None:
+        names = model.track_names_for_species(species)
+        if len(names) != 1:
+            msg = "Choose tracks for a multi-track model."
+            logger.error(msg)
+            raise ValueError(msg)
+        tracks = 0
+    track_indices, track_names = model.resolve_tracks(tracks, species)
+    if not track_indices or len(set(track_indices)) != len(track_indices):
+        msg = "tracks must be nonempty and unique."
+        logger.error(msg)
+        raise ValueError(msg)
+    shared_names = sorted({name for name in track_names if track_names.count(name) > 1})
+    if shared_names:
+        msg = (
+            f"Selected tracks share the names {shared_names}, so their predictions cannot be told apart. "
+            "Score tracks with the same name in separate calls, one index each."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    return track_indices, track_names
+
+
+def _predict_pairs(
+    model: BaseModel,
+    variants: VariantData,
+    *,
+    species: str | None,
+    batch_size: int,
+    summarise: Callable[[torch.Tensor, npt.NDArray[np.int64]], torch.Tensor],
+    summary_shape: tuple[int, ...],
+) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.float32]]:
+    """Predict the REF and ALT window of every variant and keep a summary of each prediction.
+
+    The one place the model is run on variants: on its current device, in evaluation mode
+    with every module's mode put back afterwards, without gradients, and with the content
+    mask of padded windows.
+
+    Args:
+        model: The model to score with.
+        variants: Paired REF and ALT windows ``(N, input_length)`` of the model's input length.
+        species: Species whose output is used; required for a multi-species model.
+        batch_size: Variants per forward pass; each pass holds the REF and ALT windows.
+        summarise: Maps predictions ``(B, output_bins, C)`` for the variants ``rows``
+            ``(B,)`` to the tensor kept for each, ``(B, *summary_shape)``.
+        summary_shape: Shape of one summary, used when there are no variants.
+
+    Returns:
+        The REF and ALT summaries, each ``(N, *summary_shape)``, float32.
+    """
+    if variants.input_length != model.input_length:
+        msg = f"Variant window length {variants.input_length} differs from model input length {model.input_length}."
+        logger.error(msg)
+        raise ValueError(msg)
+    if batch_size <= 0:
+        msg = "batch_size must be positive."
+        logger.error(msg)
+        raise ValueError(msg)
+    device = next(model.parameters()).device
+    geometry = variants.metadata()
+    ref_chunks: list[npt.NDArray[np.float32]] = []
+    alt_chunks: list[npt.NDArray[np.float32]] = []
+    offset = 0
+    with (
+        torch.no_grad(),
+        eval_mode(model),
+        tqdm(total=len(variants), desc="Scoring variants", unit="var") as progress,
+    ):
+        for ref, alt, _ in variants.iter_batches(batch_size):
+            count = len(ref)
+            rows = geometry[offset : offset + count]
+            left_pad = np.asarray([row["left_pad"] for row in rows], dtype=np.int64)
+            right_pad = np.asarray([row["right_pad"] for row in rows], dtype=np.int64)
+            mask = torch.from_numpy(content_mask_for_padding(left_pad, right_pad, model.input_length))
+            paired = torch.cat((ref, alt), dim=0).to(device)
+            paired_mask = torch.cat((mask, mask), dim=0).to(device)
+            output = forward_with_content_mask(model, paired, content_mask=paired_mask)
+            if isinstance(output, dict):
+                output = output[species]
+            if output.ndim != 3 or output.shape[0] != 2 * count:
+                msg = f"Model output must be (B, output_bins, C); got {tuple(output.shape)}."
+                logger.error(msg)
+                raise ValueError(msg)
+            variant_rows = np.arange(offset, offset + count, dtype=np.int64)
+            summary = summarise(output, np.concatenate([variant_rows, variant_rows]))
+            ref_chunks.append(summary[:count].to(torch.float32).cpu().numpy())
+            alt_chunks.append(summary[count:].to(torch.float32).cpu().numpy())
+            offset += count
+            progress.update(count)
+    empty = np.empty((0, *summary_shape), dtype=np.float32)
+    reference = np.concatenate(ref_chunks) if ref_chunks else empty
+    alternate = np.concatenate(alt_chunks) if alt_chunks else empty
+    return reference, alternate
+
+
 def predict_variant_effects(
     model: BaseModel,
     variants: VariantData,
@@ -98,14 +219,6 @@ def predict_variant_effects(
             a selected track (each prediction gets its own column in
             `VariantEffects.to_dataframe`).
     """
-    if variants.input_length != model.input_length:
-        msg = f"Variant window length {variants.input_length} differs from model input length {model.input_length}."
-        logger.error(msg)
-        raise ValueError(msg)
-    if batch_size <= 0:
-        msg = "batch_size must be positive."
-        logger.error(msg)
-        raise ValueError(msg)
     if reduce_bins not in ("sum", "mean"):
         msg = "reduce_bins must be 'sum' or 'mean'."
         logger.error(msg)
@@ -114,26 +227,7 @@ def predict_variant_effects(
         msg = f"bins must be a nonempty range within [0, {model.output_bins}]."
         logger.error(msg)
         raise ValueError(msg)
-    if tracks is None:
-        names = model.track_names_for_species(species)
-        if len(names) != 1:
-            msg = "Choose tracks for a multi-track model."
-            logger.error(msg)
-            raise ValueError(msg)
-        tracks = 0
-    track_indices, track_names = model.resolve_tracks(tracks, species)
-    if not track_indices or len(set(track_indices)) != len(track_indices):
-        msg = "tracks must be nonempty and unique."
-        logger.error(msg)
-        raise ValueError(msg)
-    shared_names = sorted({name for name in track_names if track_names.count(name) > 1})
-    if shared_names:
-        msg = (
-            f"Selected tracks share the names {shared_names}, so their predictions cannot be told apart. "
-            "Score tracks with the same name in separate calls, one index each."
-        )
-        logger.error(msg)
-        raise ValueError(msg)
+    track_indices, track_names = _selected_tracks(model, tracks, species)
     taken = sorted(
         {column for name in track_names for column in _prediction_columns(name)} & set(variants.metadata_df.columns)
     )
@@ -145,38 +239,65 @@ def predict_variant_effects(
         logger.error(msg)
         raise ValueError(msg)
 
-    device = next(model.parameters()).device
-    geometry = variants.metadata()
-    ref_chunks: list[npt.NDArray[np.float32]] = []
-    alt_chunks: list[npt.NDArray[np.float32]] = []
-    offset = 0
-    with (
-        torch.no_grad(),
-        eval_mode(model),
-        tqdm(total=len(variants), desc="Scoring variants", unit="var") as progress,
-    ):
-        for ref, alt, _ in variants.iter_batches(batch_size):
-            count = len(ref)
-            rows = geometry[offset : offset + count]
-            left_pad = np.asarray([row["left_pad"] for row in rows], dtype=np.int64)
-            right_pad = np.asarray([row["right_pad"] for row in rows], dtype=np.int64)
-            mask = torch.from_numpy(content_mask_for_padding(left_pad, right_pad, model.input_length))
-            paired = torch.cat((ref, alt), dim=0).to(device)
-            paired_mask = torch.cat((mask, mask), dim=0).to(device)
-            output = forward_with_content_mask(model, paired, content_mask=paired_mask)
-            if isinstance(output, dict):
-                output = output[species]
-            if output.ndim != 3 or output.shape[0] != 2 * count:
-                msg = f"Model output must be (B, output_bins, C); got {tuple(output.shape)}."
-                logger.error(msg)
-                raise ValueError(msg)
-            selected = output[:, slice(*bins) if bins is not None else slice(None), :][:, :, track_indices]
-            reduced = selected.sum(dim=1) if reduce_bins == "sum" else selected.mean(dim=1)
-            ref_chunks.append(reduced[:count].to(torch.float32).cpu().numpy())
-            alt_chunks.append(reduced[count:].to(torch.float32).cpu().numpy())
-            offset += count
-            progress.update(count)
-    shape = (0, len(track_names))
-    reference = np.concatenate(ref_chunks) if ref_chunks else np.empty(shape, dtype=np.float32)
-    alternate = np.concatenate(alt_chunks) if alt_chunks else np.empty(shape, dtype=np.float32)
+    def reduce(output: torch.Tensor, rows: npt.NDArray[np.int64]) -> torch.Tensor:
+        """Reduce predictions ``(B, output_bins, C)`` for variants ``rows`` to ``(B, C)`` over their bins."""
+        selected = output[:, slice(*bins) if bins is not None else slice(None), :][:, :, track_indices]
+        return selected.sum(dim=1) if reduce_bins == "sum" else selected.mean(dim=1)
+
+    reference, alternate = _predict_pairs(
+        model,
+        variants,
+        species=species,
+        batch_size=batch_size,
+        summarise=reduce,
+        summary_shape=(len(track_names),),
+    )
     return VariantEffects(variants.metadata_df.copy(), tuple(track_names), reference, alternate, alternate - reference)
+
+
+def predict_variant_profiles(
+    model: BaseModel,
+    variants: VariantData,
+    *,
+    tracks: str | int | Sequence[str | int] | None = None,
+    species: str | None = None,
+    batch_size: int = 32,
+) -> VariantProfiles:
+    """Predict REF and ALT in every output bin for every variant.
+
+    Use it to see where along the output a variant changes the prediction, for a handful
+    of variants: the result holds ``output_bins`` values per variant and track, where
+    `predict_variant_effects` keeps one. The model is run exactly as there.
+
+    Args:
+        model: The model to score with.
+        variants: Paired REF and ALT windows ``(N, input_length)`` of the model's input length.
+        tracks: Track names or indices, returned in this order. May be omitted only for a
+            single-track model. Selected tracks must have distinct names.
+        species: Species whose tracks are scored; required for a multi-species model.
+        batch_size: Variants per forward pass; each pass holds the REF and ALT windows.
+
+    Returns:
+        The predictions ``(N, output_bins, C)`` in selected track order, with the variant
+        metadata.
+
+    Raises:
+        ValueError: If the window length differs from the model's input length,
+            ``batch_size`` is not positive, or the selected tracks are empty, repeated or
+            share a name.
+    """
+    track_indices, track_names = _selected_tracks(model, tracks, species)
+
+    def select(output: torch.Tensor, rows: npt.NDArray[np.int64]) -> torch.Tensor:
+        """Keep the selected tracks of predictions ``(B, output_bins, C)``."""
+        return output[:, :, track_indices]
+
+    reference, alternate = _predict_pairs(
+        model,
+        variants,
+        species=species,
+        batch_size=batch_size,
+        summarise=select,
+        summary_shape=(model.output_bins, len(track_names)),
+    )
+    return VariantProfiles(variants.metadata_df.copy(), tuple(track_names), reference, alternate)

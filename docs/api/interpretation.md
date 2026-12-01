@@ -9,12 +9,14 @@ regrex.api.attribution.*
 ## Variant effects (public API)
 
 `regrex.score_variants` scores paired reference and alternate SNP windows in
-memory and returns the paired predictions and ALT-minus-REF values. It only
-converts its inputs: the scoring itself is
-`regrex.interpretation.variant_effects.predict_variant_effects`, which takes a
-`BaseModel` and a `VariantData`. The Hydra runner calls that same function, then
-writes its rankings and plots, so the Python API and the command line cannot
-drift apart. Input parsing remains in `VariantData`: VCF/BCF paths are accepted
+memory and returns the paired predictions and ALT-minus-REF values, one per
+variant and track. `regrex.variant_profiles` returns the same predictions in
+every output bin, for looking at where a variant acts. Both only convert their
+inputs: the scoring itself is `predict_variant_effects` and
+`predict_variant_profiles` in `regrex.interpretation.variant_effects`, which take
+a `BaseModel` and a `VariantData` and share one prediction loop. The Hydra runner
+calls those same functions for its table and its top-hit plots, so the Python API
+and the command line cannot drift apart. Input parsing remains in `VariantData`: VCF/BCF paths are accepted
 directly by `regrex.score_variants`, delimited tables go through
 `VariantData.from_tsv`, and paired REF/ALT strings go through
 `VariantData.from_sequences`, which needs no reference genome.

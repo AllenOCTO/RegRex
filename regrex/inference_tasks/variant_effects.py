@@ -5,11 +5,11 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import torch
 from omegaconf import DictConfig
 
+from regrex.data.inputs.variant_data import variant_window
 from regrex.inference_tasks._common import sanitize_track_name
-from regrex.interpretation.variant_effects import predict_variant_effects
+from regrex.interpretation.variant_effects import predict_variant_effects, predict_variant_profiles
 from regrex.models.base import BaseModel, model_output_geometry
 from regrex.utils.logger import setup_logger
 
@@ -37,8 +37,6 @@ def run_variant_effects(
     """
     from pyfaidx import Fasta
 
-    from regrex.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
-
     ve_cfg = cfg.variant_effects
     species = cfg.get("species")
 
@@ -63,7 +61,6 @@ def run_variant_effects(
 
     input_length = model.input_length
     batch_size = ve_cfg.get("batch_size", 32)
-    device = str(next(model.parameters()).device)
     model.eval()
 
     # The scoring path regrex.score_variants uses too.
@@ -90,17 +87,16 @@ def run_variant_effects(
     # Per-target plots
     _generate_plots(
         result_df,
+        variant_data,
         target_indices,
         target_names,
         ve_cfg,
         model,
         cfg,
         output_dir,
-        device,
         species,
+        batch_size,
         input_length,
-        seq_to_indices,
-        PADDING_INDEX,
         Fasta,
     )
 
@@ -402,17 +398,16 @@ def _plot_track_distribution(
 
 def _generate_plots(
     result_df,
+    variant_data,
     target_indices,
     target_names,
     ve_cfg,
     model,
     cfg,
     output_dir,
-    device,
     species,
+    batch_size,
     input_length,
-    seq_to_indices,
-    PADDING_INDEX,
     Fasta,
 ) -> None:
     """Generate distribution histograms and top-N hit plots."""
@@ -427,16 +422,6 @@ def _generate_plots(
     )
 
     fasta = Fasta(ve_cfg.fasta_file)
-
-    def _encode(seq_str: str) -> torch.Tensor:
-        arr = seq_to_indices(seq_str).astype(np.int64)
-        t = torch.from_numpy(arr)
-        n = len(t)
-        if n < input_length:
-            t = torch.cat([t, torch.full((input_length - n,), PADDING_INDEX, dtype=t.dtype)])
-        elif n > input_length:
-            t = t[:input_length]
-        return t
 
     plot_top_n = ve_cfg.get("plot_top_n", 10)
     mapped_gene_col = ve_cfg.get("mapped_gene_col", "MAPPED_GENE")
@@ -456,6 +441,7 @@ def _generate_plots(
         if plot_top_n > 0:
             _plot_top_hits(
                 result_df,
+                variant_data,
                 delta_col,
                 tname,
                 safe_tname,
@@ -465,12 +451,11 @@ def _generate_plots(
                 model,
                 cfg,
                 output_dir,
-                device,
                 species,
+                batch_size,
                 input_length,
                 model_bin_size,
                 fasta,
-                _encode,
                 plot_top_n,
                 mapped_gene_col,
                 load_genes_from_gtf,
@@ -502,6 +487,7 @@ def _plot_histogram(result_df, delta_col, tname, safe_tname, output_dir, *, dpi:
 
 def _plot_top_hits(
     result_df,
+    variant_data,
     delta_col,
     tname,
     safe_tname,
@@ -511,12 +497,11 @@ def _plot_top_hits(
     model,
     cfg,
     output_dir,
-    device,
     species,
+    batch_size,
     input_length,
     model_bin_size,
     fasta,
-    encode_fn,
     plot_top_n,
     mapped_gene_col,
     load_genes_from_gtf,
@@ -530,7 +515,17 @@ def _plot_top_hits(
     top_rows = result_df.reindex(result_df[delta_col].abs().nlargest(plot_top_n).index)
     logger.info(f"Generating top-{plot_top_n} hit plots for {tname}")
 
-    for rank, (_, hit) in enumerate(top_rows.iterrows(), start=1):
+    # result_df rows are the variants in order, so its index selects them. One call predicts
+    # every plotted variant through the scoring path the deltas came from.
+    profiles = predict_variant_profiles(
+        model,
+        variant_data[top_rows.index.to_list()],
+        tracks=[target_indices[target_names.index(tname)]],
+        species=species,
+        batch_size=batch_size,
+    )
+
+    for position, (rank, (_, hit)) in enumerate(enumerate(top_rows.iterrows(), start=1)):
         chrom = str(hit["chrom"])
         try:
             pos = int(hit["pos"])
@@ -539,30 +534,11 @@ def _plot_top_hits(
         alt_allele = str(hit["alt"])
         ref_base = str(hit["ref"])
 
-        pos_0 = pos - 1
-        half = input_length // 2
-        chrom_len = len(fasta[chrom])
-        window_start = max(0, pos_0 - half)
-        window_end = window_start + input_length
-        if window_end > chrom_len:
-            window_end = chrom_len
-            window_start = max(0, window_end - input_length)
-        window_start = int(window_start)
-        window_end = int(window_end)
-        wt_str = str(fasta[chrom][window_start:window_end]).upper()
-        var_in_window = pos_0 - window_start
-        alt_str = wt_str[:var_in_window] + alt_allele + wt_str[var_in_window + 1 :]
-
-        wt_t = encode_fn(wt_str).unsqueeze(0).to(device)
-        alt_t = encode_fn(alt_str).unsqueeze(0).to(device)
-
-        with torch.no_grad():
-            both_out = model(torch.cat([wt_t, alt_t]))
-            if isinstance(both_out, dict):
-                both_out = both_out[species]
-        ti = target_indices[target_names.index(tname)]
-        wt_bins = both_out[0, :, ti].cpu().numpy()
-        alt_bins = both_out[1, :, ti].cpu().numpy()
+        # The window the loader built for this variant, for the annotations and the x axis.
+        window_start, window_end = variant_window(pos, len(fasta[chrom]), input_length)
+        var_in_window = pos - 1 - window_start
+        wt_bins = profiles.reference[position, :, 0]  # (output_bins,)
+        alt_bins = profiles.alternate[position, :, 0]
 
         n_input_bins = input_length // model_bin_size
         # A pooled scalar output summarises the whole input, so its one bin spans the window.

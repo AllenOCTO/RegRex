@@ -201,6 +201,9 @@ Pin specific devices with `method.devices=[cuda:0,cuda:1]`.
 For in-memory Python results, use `regrex.score_variants(model, "variants.vcf",
 fasta="hg38.fa", tracks=["track_name"])`. It returns paired REF and ALT predictions
 and their difference; see the [variant effect tutorial](../generated/tutorials/variant_effect_prediction.ipynb).
+To see where along the output a variant acts, `regrex.variant_profiles(model, variants[rows],
+tracks=["track_name"])` returns REF and ALT in every output bin for the variants you select;
+the command line draws its top-hit plots from the same profiles.
 
 ```bash
 # From a GWAS Catalog TSV

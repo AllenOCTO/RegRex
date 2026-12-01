@@ -139,3 +139,37 @@ def test_metadata_column_named_like_a_prediction_is_rejected():
     frame = regrex.score_variants(model, variants, tracks=1).to_dataframe()  # another track does not collide
     assert frame["delta_track_0"].tolist() == ["mine"]
     assert frame["ref"].tolist() == ["T"]
+
+
+def test_variant_profiles_from_a_vcf_match_the_model_output(tmp_path):
+    reference = "ACGT" * 16
+    fasta = tmp_path / "toy.fa"
+    fasta.write_text(f">chrToy\n{reference}\n")
+    vcf = tmp_path / "toy.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chrToy,length=64>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chrToy\t32\trs1\tT\tA\t.\tPASS\t.\n"
+    )
+    torch.manual_seed(0)
+    module = ConvScalarModel(seq_len=32, num_tracks=3).eval()
+    model = regrex.Model.from_module(module)
+
+    profiles = regrex.variant_profiles(model, vcf, fasta=fasta, tracks=["track_1", "track_0"])
+
+    variants = VariantData.from_vcf(vcf, fasta, input_length=32)
+    with torch.no_grad():
+        expected = module(variants.alt_sequences)[:, :, [1, 0]]
+    assert isinstance(profiles, regrex.VariantProfiles)
+    assert profiles.alternate.shape == (1, module.output_bins, 2)
+    np.testing.assert_allclose(profiles.alternate, expected.numpy(), rtol=1e-5, atol=1e-7)
+    # One prediction path: the profile summed over bins is the score.
+    effects = regrex.score_variants(model, vcf, fasta=fasta, tracks=["track_1", "track_0"])
+    np.testing.assert_allclose(profiles.delta.sum(axis=1), effects.delta, rtol=1e-4, atol=1e-7)
+
+
+def test_variant_profiles_requires_a_model_and_names_the_next_action():
+    module = ConvScalarModel(seq_len=32, num_tracks=1).eval()
+    with pytest.raises(TypeError, match=r"variant_profiles requires a regrex.Model; use Model.from_module\(\)"):
+        regrex.variant_profiles(module, _variants())
