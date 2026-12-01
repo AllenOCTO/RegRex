@@ -117,6 +117,26 @@ class BaseAdapter(BaseModel):
         """Number of output tracks for new head."""
         return self.new_num_tracks
 
+    # Activation checkpointing lives in the backbone; the adapter only replaces its head. Without
+    # this delegation a scoped switch such as `gradient_checkpointing_disabled()` would read the
+    # BaseModel default (off) and leave the backbone checkpointing during attribution.
+    @property
+    def gradient_checkpointing(self) -> bool:
+        """Whether the wrapped backbone checkpoints activations."""
+        return self.base_model.gradient_checkpointing
+
+    def set_gradient_checkpointing(self, enabled: bool) -> None:
+        """Switch activation checkpointing on the wrapped backbone; the head has none."""
+        self.base_model.set_gradient_checkpointing(enabled)
+
+    def gradient_checkpointing_state(self) -> object:
+        """The wrapped backbone's snapshot, so its per-component switches round-trip."""
+        return self.base_model.gradient_checkpointing_state()
+
+    def restore_gradient_checkpointing(self, state: object) -> None:
+        """Put the wrapped backbone back as :meth:`gradient_checkpointing_state` recorded it."""
+        self.base_model.restore_gradient_checkpointing(state)
+
     @property
     def freezing_structure(self) -> dict[str, list[str]]:
         """

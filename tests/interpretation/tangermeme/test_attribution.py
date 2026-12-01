@@ -452,6 +452,89 @@ class _ScaledOutputModel(ConvScalarModel):
         return super()._forward_impl(x) * self.scale
 
 
+class _NonFiniteForARichModel(ConvScalarModel):
+    """ConvScalarModel whose prediction is NaN for rows with more than ``max_a_count`` A bases.
+
+    Shuffled references keep the base composition of their sequence, so a sequence above the
+    threshold is NaN together with all of its references and the other sequences stay finite.
+    """
+
+    def __init__(self, *args, max_a_count: float, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.max_a_count = max_a_count
+
+    def _forward_impl(self, x: torch.Tensor) -> torch.Tensor:
+        out = super()._forward_impl(x)  # (B, 1, C)
+        a_rich = x[:, :, 0].sum(dim=1) > self.max_a_count  # (B,)
+        return out + torch.where(a_rich, torch.nan, 0.0).to(out.dtype).view(-1, 1, 1)
+
+
+def _non_finite_model(acgt_onehot: torch.Tensor) -> tuple[_NonFiniteForARichModel, int]:
+    """A model that is NaN on exactly one of the two sequences, and that sequence's batch index."""
+    a_counts = acgt_onehot[:, 0].sum(dim=1)  # (B,)
+    assert a_counts[0] != a_counts[1], "the fixture sequences must differ in A count"
+    torch.manual_seed(0)
+    model = _NonFiniteForARichModel(seq_len=SEQ_LEN, num_tracks=3, max_a_count=float(a_counts.mean())).eval()
+    return model, int(a_counts.argmax())
+
+
+class TestNonFiniteCompleteness:
+    """A NaN or infinite residual is never reported as passing: strict raises and report warns."""
+
+    def test_strict_raises_on_a_non_finite_prediction(self, acgt_onehot, caplog):
+        model, affected = _non_finite_model(acgt_onehot)
+
+        with (
+            caplog.at_level("ERROR", logger="regrex.interpretation.tangermeme.attribution"),
+            pytest.raises(ValueError, match=r"not finite for 1 of 2 sequence\(s\)") as raised,
+        ):
+            deep_lift_shap(
+                model, acgt_onehot, target=0, n_shuffles=N_SHUFFLES, random_state=0, device="cpu", completeness="strict"
+            )
+
+        message = str(raised.value)
+        assert f"(batch index {affected})" in message
+        assert "Check the model output" in message
+        assert any(r.levelname == "ERROR" and r.getMessage() == message for r in caplog.records)
+
+    def test_report_warns_on_a_non_finite_prediction(self, acgt_onehot, caplog):
+        model, affected = _non_finite_model(acgt_onehot)
+
+        with caplog.at_level("INFO", logger="regrex.interpretation.tangermeme.attribution"):
+            attributions = deep_lift_shap(
+                model, acgt_onehot, target=0, n_shuffles=N_SHUFFLES, random_state=0, device="cpu"
+            )
+
+        reports = [r for r in caplog.records if r.getMessage().startswith("Completeness residuals")]
+        assert len(reports) == 1 and reports[0].levelname == "WARNING", [r.getMessage() for r in caplog.records]
+        assert f"not finite for 1 of 2 sequence(s) (batch index {affected})" in reports[0].getMessage()
+        assert "0 sequence(s) exceed the tolerance" in reports[0].getMessage()
+        assert torch.isfinite(attributions[1 - affected]).all()
+
+    @pytest.mark.parametrize("bad", [torch.nan, torch.inf])
+    def test_non_finite_residual_does_not_hide_finite_ones_above_tolerance(self, bad, caplog):
+        residuals = torch.tensor([0.0, bad, 0.5, bad])
+        relative = torch.tensor([0.0, bad, 0.5, bad])
+        expected = r"not finite for 2 of 4 sequence\(s\) \(batch index 1, 3\).*1 sequence\(s\) exceed the tolerance"
+
+        with pytest.raises(ValueError, match=expected):
+            attribution_module._report_completeness(residuals, relative, "strict", 1e-3)
+
+        caplog.clear()
+        with caplog.at_level("INFO", logger="regrex.interpretation.tangermeme.attribution"):
+            attribution_module._report_completeness(residuals, relative, "report", 1e-3)
+        assert [r.levelname for r in caplog.records] == ["WARNING"]
+        assert re.search(expected, caplog.records[0].getMessage())
+
+    def test_relative_residual_of_a_non_finite_gap_is_not_zero(self):
+        from regrex.interpretation.tangermeme.attribution import relative_completeness_residuals
+
+        gap = torch.tensor([torch.nan, torch.inf, 0.0])
+        relative = relative_completeness_residuals(gap, torch.ones(3), torch.ones(3, NUM_BASES, SEQ_LEN))
+        assert not torch.isfinite(relative[:2]).any()
+        assert relative[2] == 0
+
+
 class TestCompleteness:
     """Residuals are reported by default, strict raises, and uncovered modules are named up front."""
 

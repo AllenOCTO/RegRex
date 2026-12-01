@@ -1010,6 +1010,19 @@ class TestGradientCheckpointing:
         checkpointed.set_gradient_checkpointing(True)
         assert checkpointed.gradient_checkpointing is True and checkpointed.model.use_checkpointing is True
 
+    def test_adapter_reports_and_switches_the_backbone_setting(self) -> None:
+        """A BorzoiAdapter has no switch of its own; attribution's scope must reach the wrapped Borzoi."""
+        from regrex.interpretation.tangermeme.wrappers import gradient_checkpointing_disabled
+
+        _, checkpointed = self._pair()
+        adapter = BorzoiAdapter(checkpointed, num_tracks=2, species="human")
+        assert adapter.gradient_checkpointing is True
+
+        with gradient_checkpointing_disabled(adapter):
+            assert checkpointed.model.use_checkpointing is False
+            assert adapter.gradient_checkpointing is False
+        assert checkpointed.model.use_checkpointing is True and adapter.gradient_checkpointing is True
+
     def test_parameter_names_are_unchanged(self) -> None:
         plain, checkpointed = self._pair()
         assert list(checkpointed.state_dict()) == list(plain.state_dict())
