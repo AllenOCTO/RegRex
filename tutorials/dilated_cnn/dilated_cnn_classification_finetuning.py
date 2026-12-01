@@ -12,181 +12,227 @@
 # ---
 
 # %% [markdown]
-# # Finetuning a Dilated CNN into a sequence classifier
+# # Classifying enhancers by target cell class
 #
-# We adapt the pretrained `BG-human-dilatedCNN` accessibility model into a
-# **classifier** of validated-enhancer properties — here L5ET enhancer **strength**
-# (5 classes) or **specificity** (3 classes) — from a table of (sequence, label) pairs.
+# **Question:** can a pretrained accessibility model tell, from an enhancer's DNA alone,
+# which broad class of cortical cells it drives expression in? We take enhancers that were
+# validated in mouse cortex, each assigned the broad class of the cells it labelled:
+# **glutamatergic**, **GABAergic** or **non-neuronal**, and turn the pretrained `BG-human-dilatedCNN`
+# into a three-class classifier:
 #
-# All the pieces are standard regrex functionality:
-#
-# * data — `SequenceClassificationDataModule` (CSV/TSV → integer sequence + one-hot label)
-# * loss — `conf/loss/cross_entropy.yaml`
-# * metrics — `conf/metrics/classification_multiclass.yaml`
-# * head — `DilatedCNNAdapter(..., disable_output_activation=True)` so the head emits
-#   raw logits (the pretrained regression model applies `Softplus`, invalid for
-#   `CrossEntropyLoss`).
-
-# %% [markdown]
-# ## The recommended way: `train.py`
-#
-# Finetuning is a normal training run — no bespoke script:
-#
-# ```bash
-# uv run python regrex/train.py --config-name config_finetune_classification_dilated_cnn \
-#   data.table_path=/path/to/L5ET_scoring_complete.csv \
-#   data.sequence_column=enhancer_sequence data.label_column=strength
+# ```python
+# data = rr.Data("s3://regrex-data/tutorial/cortical-enhancers/v1/cortical_enhancers.zarr").split("split")
+# model = rr.Model("dilated_cnn", checkpoint="BG-human-dilatedCNN", head="dilated_cnn_logits", data=data)
+# result = rr.experiments.Training(model=model, data=data, task="sequence_classification", ...).run()
+# result.model  # the classifier, with its best-by-validation weights
 # ```
 #
-# 5-fold cross-validation is a Hydra multirun over the fold index (each run writes its
-# own checkpoints + metrics under its Hydra run dir):
+# **Expected result:** training only a new output layer (1,539 parameters) on 184 enhancers
+# reaches a one-vs-rest AUROC of about **0.87** on 63 held-out enhancers, and a balanced
+# accuracy of about 0.7 (chance is 0.33). Non-neuronal enhancers separate best from the
+# rest; most errors confuse the two neuronal classes.
 #
-# ```bash
-# uv run python regrex/train.py -m --config-name config_finetune_classification_dilated_cnn \
-#   data.table_path=/path/to/L5ET_scoring_complete.csv \
-#   data.sequence_column=enhancer_sequence data.label_column=strength \
-#   data.splitter.fold=0,1,2,3,4
-# ```
-#
-# The rest of this tutorial runs the **same building blocks** programmatically so you
-# can inspect each step and evaluate the result (metrics + ROC) on a held-out fold.
+# **Requirements:** install RegRex with the `notebooks` extra, which includes `s3fs` for
+# reading the public `regrex-data` bucket. Training takes about a minute on a GPU or 7
+# minutes on a CPU. Downloads the public 25 MB
+# [`BG-human-dilatedCNN`](https://huggingface.co/AllenInstitute/BG-human-dilatedCNN)
+# checkpoint; the 0.3 MB dataset is read from S3.
 
-# %% [markdown]
-# ## Setup
 # %%
+from pathlib import Path
+
+import fsspec
 import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
 import torch
-import torch.nn as nn
 
-from regrex.data.loading.sequence_classification import SequenceClassificationDataModule
-from regrex.data.preparation.splitters import KFoldSplitter
-from regrex.models.head_adapters import DilatedCNNAdapter
-from regrex.models.model_zoo import load_model
-from regrex.plotting import plot_roc
-from regrex.training.freezing import apply_freezing_config
-from regrex.training.metrics import (
-    MulticlassAUROCMetric,
-    MulticlassBalancedAccuracyMetric,
-    MulticlassF1Metric,
-    MulticlassMCCMetric,
+import regrex as rr
+from regrex.plotting import plot_heatmap, plot_roc
+from regrex.training.metrics import MulticlassAUROCMetric, MulticlassBalancedAccuracyMetric
+
+RUN_DIR = Path("outputs") / "enhancer_classification"  # move it away to run the page again
+fsspec.config.conf["s3"] = {"anon": True}  # the bucket is public: read it without AWS credentials
+
+# %% [markdown]
+# ## Open the validated enhancers
+#
+# The enhancers come from Table S2 of
+# [Ben-Simon, Hooper, Narayan et al. 2025](https://doi.org/10.1016/j.cell.2025.05.002)
+# (cite them when you use the data), a suite of enhancer AAVs for cortical cell types. Each
+# enhancer was designed for one target population (`primary_tcp`, for example `L5_ET` or
+# `Sst`), packaged into an AAV and scored by whether it labelled that population in mouse
+# cortex (`labeling`).
+#
+# The dataset store on S3 keeps the 309 enhancers that labelled their target
+# (`On_Target_strong` or `On_Target_weak`); for them, the target's broad `cell_class` is a
+# validated label. Each row holds the tested genomic sequence, centred in the model's
+# 2,114 bp input with the canonical padding value on both sides, and its class as a one-hot
+# target over the three tracks. The `split` column keeps orthologous mouse and human
+# versions of an enhancer in the same split. The
+# [bundle README](https://regrex-data.s3.amazonaws.com/tutorial/cortical-enhancers/v1/README.md)
+# describes how the store was built; to build one from your own table, see
+# [Saving a sequence table](../supervised_table_export/).
+
+# %%
+data = rr.Data("s3://regrex-data/tutorial/cortical-enhancers/v1/cortical_enhancers.zarr").split("split")
+CLASSES = data.tracks["track_id"].tolist()
+pd.crosstab(data.sequences["cell_class"], data.sequences["split"], margins=True)
+
+# %% [markdown]
+# ## Declare the classifier
+#
+# `BG-human-dilatedCNN` predicts chromatin accessibility in 59 human basal ganglia cell
+# types. The `dilated_cnn_logits` head replaces its last layer with a new one that has one
+# output per class and no output activation, so it returns the raw scores (logits) that
+# the cross-entropy loss expects. The rest of the network keeps its pretrained weights.
+
+# %%
+model = rr.Model("dilated_cnn", checkpoint="BG-human-dilatedCNN", head="dilated_cnn_logits", data=data)
+
+# %% [markdown]
+# ## Train the new output layer
+#
+# The `sequence_classification` task trains with cross-entropy and reports multiclass
+# AUROC, F1, MCC and balanced accuracy. With a checkpoint and a new head, the default is a
+# **linear probe**: only the head trains, and the pretrained network stays frozen. We change:
+#
+# | Argument | Value | Why |
+# | --- | --- | --- |
+# | `max_epochs`, `learning_rate` | `30`, `1e-3` | Enough for 1,539 parameters to converge on 184 enhancers |
+# | `augment` | `[]` | Keep each enhancer in its tested orientation |
+# | `overrides` | see below | Warm the learning rate up over one epoch instead of the default 5,000 steps, train in 32-bit precision so CPUs run it too, keep one best checkpoint and log locally without W&B |
+#
+# `training.preview()` checks the setup against the data and task without building
+# anything; its `stages` entry shows that only the `head` group trains.
+
+# %%
+BATCH_SIZE = 32
+batches_per_epoch = (data.sequences["split"] == "train").sum() // BATCH_SIZE  # the last partial batch is dropped
+training = rr.experiments.Training(
+    model=model,
+    data=data,
+    task="sequence_classification",
+    max_epochs=30,
+    batch_size=BATCH_SIZE,
+    learning_rate=1e-3,
+    num_workers=0,
+    augment=[],
+    seed=0,
+    output_dir=RUN_DIR / "run",
+    overrides=[
+        f"scheduler.total_iters={batches_per_epoch}",
+        "trainer.precision=32",
+        "trainer.devices=1",
+        "trainer.enable_model_summary=false",
+        "callbacks.model_checkpoint.save_top_k=1",
+        "~logger",
+    ],
 )
-from regrex.utils.logger import setup_logger
+training.preview()["stages"]
 
-logger = setup_logger("classification_finetuning")
-torch.manual_seed(42)
-DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-
-# Set to your table (columns: a sequence column + one categorical label column).
-TABLE = "/s3_data/s2f-data/benchmarks/L5ET_scoring_complete.csv"
-SEQUENCE_COLUMN = "enhancer_sequence"
-TARGET = "strength"  # or "specificity"
-INPUT_LENGTH = 2114  # BG-human-dilatedCNN input length
-EPOCHS = 50
+# %%
+result = training.run()
+pd.Series({name: float(value) for name, value in result.metrics.items() if name.startswith("val__")}, name="value")
 
 # %% [markdown]
-# ## Data — one fold of a stratified split
+# These are the validation metrics of the last epoch. `result.model` holds the weights of
+# the best epoch (lowest validation loss).
 #
-# The datamodule center crops/pads sequences to `input_length` (padding with `N`, which
-# is neutral one-hot `[0,0,0,0]`) and returns `{"seq": [B, L], "target": [B, 1, C]}`.
-# We take `fold=0` as validation; sweep `fold` for full cross-validation.
+# ## Score the held-out enhancers
+#
+# The classifier takes integer-encoded sequences and returns one logit per class, shaped
+# `(enhancers, 1, 3)`. AUROC is the mean one-vs-rest area under the ROC curve; balanced
+# accuracy is the mean per-class recall, so the larger GABAergic class cannot dominate it.
+
 # %%
-datamodule = SequenceClassificationDataModule(
-    table_path=TABLE,
-    sequence_column=SEQUENCE_COLUMN,
-    label_column=TARGET,
-    input_length=INPUT_LENGTH,
-    splitter=KFoldSplitter(n_splits=5, fold=0),
-    batch_size=16,
-    num_workers=4,
+test = data.select(sequences=data.sequences["split"] == "test")
+classifier = result.model.module.cpu().eval()
+with torch.inference_mode():
+    logits = classifier(torch.as_tensor(test.seq())).float()
+target = torch.as_tensor(test.target())
+
+scores = {}
+for name, metric in {"AUROC": MulticlassAUROCMetric(), "balanced accuracy": MulticlassBalancedAccuracyMetric()}.items():
+    metric.update(logits, target)
+    scores[name] = metric.compute().item()
+pd.Series(scores, name=f"{len(test.sequences)} test enhancers").round(3)
+
+# %%
+probabilities = torch.softmax(logits[:, 0], dim=-1).numpy()
+true_class = target[:, 0].argmax(dim=-1).numpy()
+plot_roc(
+    {name: (true_class == c, probabilities[:, c]) for c, name in enumerate(CLASSES)},
+    title="Held-out enhancers, one class vs the rest",
 )
-datamodule.setup()
-class_names = datamodule.train_dataset.celltype_names
-logger.info(f"{len(class_names)} classes: {class_names}")
-logger.info(f"train={len(datamodule.train_dataset)}  val={len(datamodule.val_dataset)}")
-
-# %% [markdown]
-# ## Model — pretrained backbone + a fresh logit head
-#
-# `load_model` resolves `BG-human-dilatedCNN` from the model registry. `DilatedCNNAdapter`
-# replaces `output_linear` with a head sized to the number of classes and, with
-# `disable_output_activation=True`, drops the `Softplus` so the head returns logits.
-# We do a **linear probe**: freeze the backbone, train only the head.
-# %%
-pretrained = load_model("BG-human-dilatedCNN", mode="train")
-adapter = DilatedCNNAdapter(pretrained, num_tracks=len(class_names), disable_output_activation=True).to(DEVICE)
-adapter.target_names = class_names
-apply_freezing_config(adapter, {"unfreeze_groups": ["head"]})
-
-# eval() so the frozen backbone's BatchNorm running stats are not updated by finetuning;
-# the head has no BatchNorm and still receives gradients.
-adapter.eval()
-trainable = [p for p in adapter.parameters() if p.requires_grad]
-logger.info(f"Trainable params: {sum(p.numel() for p in trainable)}")
-
-# %% [markdown]
-# ## Finetune — the training loop `train.py` runs for you
-# %%
-loss_fn = nn.CrossEntropyLoss()  # accepts one-hot (class-probability) targets
-optimizer = torch.optim.Adam(trainable, lr=1e-4)
-
-train_loader = datamodule.train_dataloader()
-for epoch in range(EPOCHS):
-    epoch_loss = 0.0
-    for batch in train_loader:
-        seq = batch["seq"].to(DEVICE)
-        target = batch["target"].squeeze(1).to(DEVICE)  # [B, C] one-hot
-        logits = adapter(seq).squeeze(1)  # [B, C]
-        loss = loss_fn(logits, target)
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
-        epoch_loss += loss.item()
-    if epoch % 10 == 0 or epoch == EPOCHS - 1:
-        logger.info(f"epoch {epoch:3d}  train_loss={epoch_loss / len(train_loader):.4f}")
-
-# %% [markdown]
-# ## Evaluate — classification metrics on the held-out fold
-#
-# The metrics are the same `torchmetrics`-backed classes used in training/eval. Macro
-# scores are `nanmean` over classes that have both positives and negatives (a class
-# absent from this small fold contributes `NaN`, not a misleading `0`).
-# %%
-adapter.eval()
-logits_list, targets_list = [], []
-with torch.no_grad():
-    for batch in datamodule.val_dataloader():
-        logits_list.append(adapter(batch["seq"].to(DEVICE)).cpu())  # [B, 1, C]
-        targets_list.append(batch["target"])  # [B, 1, C]
-logits = torch.cat(logits_list)
-targets = torch.cat(targets_list)
-
-for name, metric_cls in {
-    "AUROC": MulticlassAUROCMetric,
-    "macro-F1": MulticlassF1Metric,
-    "MCC": MulticlassMCCMetric,
-    "balanced acc": MulticlassBalancedAccuracyMetric,
-}.items():
-    metric = metric_cls()
-    metric.update(logits, targets)
-    logger.info(f"{name:>14}: {metric.compute().item():.3f}")
-
-# %% [markdown]
-# ## ROC — one-vs-rest per class
-# %%
-probs = torch.softmax(logits.squeeze(1), dim=-1).numpy()
-y_true = targets.squeeze(1).argmax(dim=-1).numpy()
-
-curves = {name: ((y_true == c).astype(int), probs[:, c]) for c, name in enumerate(class_names)}
-fig = plot_roc(curves, title=f"{TARGET} — held-out fold ROC")  # single-class columns are skipped with a warning
 plt.show()
 
 # %% [markdown]
-# ## Cross-validation and next steps
+# Each curve ranks the held-out enhancers by the predicted probability of one class
+# against all others. Non-neuronal enhancers (astrocyte, oligodendrocyte and endothelial)
+# separate best, with an AUC of 0.91; glutamatergic and GABAergic reach 0.85 and 0.86.
 #
-# * For a robust estimate on this small dataset, run all five folds (the multirun command
-#   above, or loop `fold=0..4` here) and pool the held-out predictions before scoring.
-# * A **linear probe** on the frozen accessibility backbone is the quick baseline and
-#   tends to score near chance here. To let the model actually fit the task, unfreeze the
-#   backbone — `apply_freezing_config(adapter, {"unfreeze_groups": ["head", "backbone"]})`
-#   above, or `finetuning.freezing.unfreeze_groups=[head,backbone]` on the `train.py`
-#   command — ideally as a longer GPU job.
+# The confusion matrix assigns each enhancer to its most probable class. Each row is a true
+# class, and the cells show the fraction of its enhancers assigned to each predicted class.
+
+# %%
+predicted_class = probabilities.argmax(axis=1)
+confusion = pd.crosstab(
+    pd.Categorical(np.array(CLASSES)[true_class], CLASSES),
+    pd.Categorical(np.array(CLASSES)[predicted_class], CLASSES),
+    normalize="index",
+    dropna=False,
+)
+plot_heatmap(
+    confusion.to_numpy(),
+    row_labels=CLASSES,
+    col_labels=CLASSES,
+    annotate=True,
+    vmin=0,
+    vmax=1,
+    colorbar_label="Fraction of true class",
+    xlabel="Predicted class",
+    ylabel="True class",
+    title="Held-out enhancers",
+    figsize=(4.5, 3.5),
+)
+plt.show()
+
+# %% [markdown]
+# Most errors fall between the two neuronal classes: 6 of the 21 glutamatergic enhancers
+# are called GABAergic, and 5 of the 30 GABAergic ones glutamatergic. Neuronal enhancers
+# are almost never called non-neuronal, but 3 of the 12 non-neuronal ones are called
+# glutamatergic. The pretrained model learned its features from the basal ganglia, where
+# few neurons are glutamatergic, which may limit how well they separate the two neuronal
+# classes. With 12 to 30 test enhancers per class, each fraction moves by several points
+# between seeds.
+#
+# ## Check the result
+#
+# These checks hold for this checkpoint, dataset and seed. They would fail if the classifier
+# lost its signal or the class order were scrambled between the data and the model.
+
+# %%
+assert CLASSES == ["Glutamatergic", "GABAergic", "Non-neuronal"]
+assert list(classifier.target_names) == CLASSES
+assert logits.shape == (len(test.sequences), 1, len(CLASSES))
+assert scores["AUROC"] > 0.8, f"test AUROC {scores['AUROC']:.3f} dropped"
+assert scores["balanced accuracy"] > 0.6, f"test balanced accuracy {scores['balanced accuracy']:.3f} dropped"
+
+# %% [markdown]
+# ## Next steps
+#
+# * **Cross-validate.** With 63 test enhancers the scores move by a few hundredths between
+#   seeds. The bundle's table, `cortical_enhancers.tsv.gz`, holds every enhancer with five
+#   grouped folds in its `fold` column (`split` is fold 0 as test and fold 1 as
+#   validation). Build a store per fold with `rr.Data.from_arrays` and `to_zarr`, as in
+#   [Saving a sequence table](../supervised_table_export/), to rotate the test set.
+# * **Fine-tune the whole network.** Pass `freezing=None` to `Training` to update the
+#   pretrained layers too. On these 184 enhancers it overfits and scores lower (test AUROC
+#   about 0.77) than the linear probe.
+# * **Ask another question.** Classify finer target populations (`primary_tcp`, also in
+#   `data.sequences`), or predict from the bundle's table whether an enhancer labelled its
+#   target at all (`labeling`).
+# * **Reuse the classifier.** `result.load_model("best")` rebuilds it from the checkpoint
+#   file, as a later session would with `rr.Model.from_checkpoint(path)`;
+#   `training.to_yaml("run.yaml")` writes the configuration for `python -m regrex.train`.
