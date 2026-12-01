@@ -392,9 +392,19 @@ def _warn_about_unsupported_modules(model: nn.Module) -> None:
     )
 
 
-#: Instance attributes tangermeme 1.0.4 writes on the modules of the model it explains: its
-#: hook handles, the saved input and output of each hooked module, and its rule table.
-TANGERMEME_MODULE_ATTRIBUTES: tuple[str, ...] = ("handles", "input", "output", "_NON_LINEAR_OPS")
+#: Instance attributes tangermeme 1.0.4 writes on every module of the model it explains: its
+#: hook handles (set on hooked modules, removed from any module that has them) and its rule table.
+TANGERMEME_MODULE_ATTRIBUTES: tuple[str, ...] = ("handles", "_NON_LINEAR_OPS")
+#: Instance attributes tangermeme 1.0.4 writes only on the modules it hooks: the saved input
+#: and output of the last forward pass.
+TANGERMEME_ACTIVATION_ATTRIBUTES: tuple[str, ...] = ("input", "output")
+
+
+def _tangermeme_attributes(module: nn.Module) -> tuple[str, ...]:
+    """Names tangermeme may write on ``module``; the activation names only where it hooks."""
+    if isinstance(module, tuple(RESCALE_RULE_MODULES)):
+        return TANGERMEME_MODULE_ATTRIBUTES + TANGERMEME_ACTIVATION_ATTRIBUTES
+    return TANGERMEME_MODULE_ATTRIBUTES
 
 
 @contextmanager
@@ -404,17 +414,19 @@ def tangermeme_state_isolated(model: nn.Module) -> Iterator[None]:
     tangermeme stores its hook handles in ``module.handles`` and, when it finishes or fails,
     removes every handle it finds under that name on any module, then deletes the attribute.
     A caller that keeps its own handles there loses its hooks. tangermeme also leaves the
-    saved input and output tensors on every module it hooked.
+    saved ``input`` and ``output`` tensors on every module it hooked.
 
-    While the block runs, attributes of those names that the caller set are taken off the
-    modules, so tangermeme only ever sees its own. Afterwards, also on error, any tangermeme
-    hook still registered is removed, its attributes are deleted, so no saved activation
-    outlives the call, and the caller's attributes are put back as they were.
+    While the block runs, attributes of the names tangermeme uses on a module are taken off
+    it, so tangermeme only ever sees its own. ``input`` and ``output`` are taken only from
+    the rescale-rule modules tangermeme hooks: on any other module they stay in place, so a
+    model whose forward pass reads them keeps working. Afterwards, also on error, any
+    tangermeme hook still registered is removed, its attributes are deleted, so no saved
+    activation outlives the call, and the caller's attributes are put back as they were.
     """
     held: list[tuple[nn.Module, dict[str, object]]] = []
     for module in model.modules():
         attributes = vars(module)
-        taken = {name: attributes.pop(name) for name in TANGERMEME_MODULE_ATTRIBUTES if name in attributes}
+        taken = {name: attributes.pop(name) for name in _tangermeme_attributes(module) if name in attributes}
         if taken:
             held.append((module, taken))
     try:
@@ -424,7 +436,7 @@ def tangermeme_state_isolated(model: nn.Module) -> Iterator[None]:
             attributes = vars(module)
             for handle in attributes.get("handles", ()):
                 handle.remove()
-            for name in TANGERMEME_MODULE_ATTRIBUTES:
+            for name in _tangermeme_attributes(module):
                 attributes.pop(name, None)
         for module, taken in held:
             vars(module).update(taken)

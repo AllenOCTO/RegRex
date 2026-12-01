@@ -781,3 +781,26 @@ class TestCallerState:
         with torch.no_grad():
             model(acgt_onehot)
         assert fired == [(acgt_onehot.shape[0], 8, SEQ_LEN)], "the caller's forward hook no longer fires"
+
+    def test_model_can_read_its_own_input_and_output_attributes_during_attribution(self, acgt_onehot):
+        """tangermeme writes ``input`` and ``output`` only on the modules it hooks; elsewhere they are the model's."""
+
+        class _ScaledModel(ConvScalarModel):
+            def __init__(self, *args, **kwargs) -> None:
+                super().__init__(*args, **kwargs)
+                self.input = 1.0  # plain attributes the forward pass reads, under tangermeme's names
+                self.output = 2.0
+
+            def _forward_impl(self, x: torch.Tensor) -> torch.Tensor:
+                return super()._forward_impl(x * self.input) * self.output
+
+        torch.manual_seed(0)
+        model = _ScaledModel(seq_len=SEQ_LEN, num_tracks=3).eval()
+        torch.manual_seed(0)
+        unscaled = ConvScalarModel(seq_len=SEQ_LEN, num_tracks=3).eval()
+        kwargs = {"target": 0, "n_shuffles": 2, "random_state": 0, "device": "cpu"}
+
+        attributions = deep_lift_shap(model, acgt_onehot, **kwargs)
+
+        torch.testing.assert_close(attributions, 2.0 * deep_lift_shap(unscaled, acgt_onehot, **kwargs))
+        assert (model.input, model.output) == (1.0, 2.0)
