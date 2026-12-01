@@ -15,8 +15,8 @@ script writes ``<out>.provenance.json``: the source repository, commit, path, li
 checksum and size, and the output's checksum, size, rows and split sizes.
 
 Source: the tables in ``datasets/original/`` of https://github.com/autosome-ru/human_legnet
-(MIT license) hold the lentiMPRA measurements of Agarwal et al. (bioRxiv,
-https://doi.org/10.1101/2023.03.05.531189); cite that work when using the data.
+(MIT license) hold the lentiMPRA measurements of Agarwal et al. (Nature 2025,
+https://doi.org/10.1038/s41586-024-08430-9); cite that work when using the data.
 
 Example:
     uv run python scripts/mpra/prepare_lentimpra.py --cell-type HepG2 --out HepG2_train.csv
@@ -45,7 +45,7 @@ SOURCE_REPOSITORY = "https://github.com/autosome-ru/human_legnet"
 SOURCE_REVISION = "a20dbc7d0b08daae3af1aebcfb8a71d9f198ab5d"
 SOURCE_LICENSE = "MIT"
 SOURCE_LICENSE_URL = f"{SOURCE_REPOSITORY}/blob/{SOURCE_REVISION}/LICENSE"
-DATA_CITATION = "Agarwal et al., bioRxiv (2023), https://doi.org/10.1101/2023.03.05.531189"
+DATA_CITATION = "Agarwal et al., Nature 639, 411-420 (2025), https://doi.org/10.1038/s41586-024-08430-9"
 RAW_URL = f"https://raw.githubusercontent.com/autosome-ru/human_legnet/{SOURCE_REVISION}/{{path}}"
 DOWNLOAD_TIMEOUT_S = 120
 _CHUNK_BYTES = 1 << 20
